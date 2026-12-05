@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="./apps/desktop/assets/icon.svg" alt="Phasor Logo" width="84" height="84" />
+<img src="./apps/desktop/assets/icon.png" alt="Phasor Logo" width="96" height="96" />
 
 # Phasor
 

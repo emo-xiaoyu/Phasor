@@ -104,7 +104,7 @@ export function CreateTaskModal() {
       >
         <div className="flex items-center justify-between border-b border-slate-100 bg-slate-50/70 px-6 py-4">
           <div className="flex items-center gap-2.5">
-            <PhasorLogo size={34} className="rounded-[10px] shadow-sm" />
+            <PhasorLogo size={34} />
             <div>
               <h2 className="text-sm font-semibold text-slate-900">{t.createModal.title}</h2>
               <p className="text-[11px] text-slate-500">{t.createModal.subtitle}</p>

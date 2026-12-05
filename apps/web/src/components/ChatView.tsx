@@ -61,7 +61,7 @@ export function ChatView() {
         <div className="phasor-animate-in w-full max-w-2xl space-y-6">
           <div className="text-center">
             <div className="mx-auto mb-3 flex justify-center">
-              <PhasorLogo size={52} className="rounded-2xl shadow-[0_10px_28px_-6px_rgba(14,165,233,0.4)]" />
+              <PhasorLogo size={52} />
             </div>
             <div className="mx-auto mb-3 inline-flex items-center gap-1.5 rounded-full border border-sky-200 bg-white/90 px-3 py-1 text-[11px] font-medium text-sky-700 shadow-xs">
               <Sparkles className="h-3.5 w-3.5 text-sky-500" />

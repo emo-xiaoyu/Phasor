@@ -133,7 +133,7 @@ export function App() {
       <header className="flex h-13 shrink-0 items-center justify-between gap-2 border-b border-slate-200/80 bg-white/85 px-3 backdrop-blur-xl xl:px-4">
         <div className="flex shrink-0 items-center gap-3">
           <div className="flex items-center gap-2.5">
-            <PhasorLogo size={32} className="shadow-[0_4px_14px_-2px_rgba(14,165,233,0.38)] rounded-[9px]" />
+            <PhasorLogo size={32} />
             <div className="leading-tight">
               <div className="text-sm font-bold tracking-tight text-slate-900">Phasor</div>
               <div className="hidden text-[10px] font-medium text-slate-400 xl:block">{t.app.subtitle}</div>

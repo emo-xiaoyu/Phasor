@@ -1,6 +1,16 @@
+/**
+ * Generates all desktop and web icon assets from `apps/desktop/assets/icon-master.png`.
+ * Run with: npx electron scripts/generate-icons.cjs
+ */
+
 const fs = require('node:fs');
 const path = require('node:path');
-const { app, BrowserWindow, nativeImage } = require('electron');
+const { app, nativeImage } = require('electron');
+
+const ROOT = path.resolve(__dirname, '..');
+const DESKTOP_ASSETS = path.join(ROOT, 'apps', 'desktop', 'assets');
+const WEB_PUBLIC = path.join(ROOT, 'apps', 'web', 'public');
+const MASTER_PATH = path.join(DESKTOP_ASSETS, 'icon-master.png');
 
 function buildIcoBuffer(entries) {
   const count = entries.length;
@@ -29,72 +39,67 @@ function buildIcoBuffer(entries) {
   return Buffer.concat([header, ...dirEntries, ...entries.map((e) => e.png)]);
 }
 
-app.whenReady().then(async () => {
-  const rootDir = path.resolve(__dirname, '..');
-  const svgPath = path.join(rootDir, 'apps/desktop/assets/icon.svg');
-  const desktopAssets = path.join(rootDir, 'apps/desktop/assets');
-  const webPublic = path.join(rootDir, 'apps/web/public');
-  fs.mkdirSync(desktopAssets, { recursive: true });
-  fs.mkdirSync(webPublic, { recursive: true });
+function wrapPngInSvg(pngBuffer, size) {
+  const b64 = pngBuffer.toString('base64');
+  return [
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}">`,
+    `  <image href="data:image/png;base64,${b64}" width="${size}" height="${size}" />`,
+    '</svg>',
+    '',
+  ].join('\n');
+}
 
-  const svgContent = fs.readFileSync(svgPath, 'utf8');
-  const html = `<!doctype html><html><body style="margin:0;padding:0;background:transparent;overflow:hidden;width:512px;height:512px;">
-    <img id="img" src="data:image/svg+xml;base64,${Buffer.from(svgContent, 'utf8').toString('base64')}" style="display:block;width:512px;height:512px;" />
-  </body></html>`;
+app.whenReady().then(() => {
+  try {
+    if (!fs.existsSync(MASTER_PATH)) {
+      throw new Error(`Missing master icon: ${MASTER_PATH}`);
+    }
 
-  const win = new BrowserWindow({
-    width: 512,
-    height: 512,
-    useContentSize: true,
-    show: false,
-    frame: false,
-    transparent: true,
-    backgroundColor: '#00000000',
-    webPreferences: { offscreen: false }
-  });
+    fs.mkdirSync(DESKTOP_ASSETS, { recursive: true });
+    fs.mkdirSync(WEB_PUBLIC, { recursive: true });
 
-  await win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
-  await new Promise((r) => setTimeout(r, 250));
+    const master = nativeImage.createFromPath(MASTER_PATH);
+    if (master.isEmpty()) {
+      throw new Error(`Failed to load master icon: ${MASTER_PATH}`);
+    }
 
-  let baseImg = await win.webContents.capturePage();
-  if (baseImg.isEmpty() || baseImg.getSize().width === 0) {
-    const dataUrl = await win.webContents.executeJavaScript(`
-      new Promise((resolve, reject) => {
-        const img = document.getElementById('img');
-        const c = document.createElement('canvas');
-        c.width = 512; c.height = 512;
-        const ctx = c.getContext('2d');
-        ctx.drawImage(img, 0, 0, 512, 512);
-        resolve(c.toDataURL('image/png'));
-      });
-    `);
-    baseImg = nativeImage.createFromDataURL(dataUrl);
+    const sizes = [16, 24, 32, 48, 64, 128, 180, 192, 256, 512];
+    const pngBySize = new Map();
+    for (const size of sizes) {
+      const resized = master.resize({ width: size, height: size, quality: 'best' });
+      pngBySize.set(size, resized.toPNG());
+    }
+
+    fs.writeFileSync(path.join(DESKTOP_ASSETS, 'icon.png'), pngBySize.get(512));
+    fs.writeFileSync(path.join(DESKTOP_ASSETS, 'icon-256.png'), pngBySize.get(256));
+    fs.writeFileSync(
+      path.join(DESKTOP_ASSETS, 'icon.ico'),
+      buildIcoBuffer([16, 24, 32, 48, 64, 128, 256].map((size) => ({ size, png: pngBySize.get(size) })))
+    );
+    fs.writeFileSync(
+      path.join(DESKTOP_ASSETS, 'icon.svg'),
+      wrapPngInSvg(pngBySize.get(512), 512),
+      'utf8'
+    );
+
+    fs.writeFileSync(path.join(WEB_PUBLIC, 'icon-512.png'), pngBySize.get(512));
+    fs.writeFileSync(path.join(WEB_PUBLIC, 'icon-192.png'), pngBySize.get(192));
+    fs.writeFileSync(path.join(WEB_PUBLIC, 'apple-touch-icon.png'), pngBySize.get(180));
+    fs.writeFileSync(path.join(WEB_PUBLIC, 'favicon.png'), pngBySize.get(64));
+    fs.writeFileSync(
+      path.join(WEB_PUBLIC, 'favicon.ico'),
+      buildIcoBuffer([16, 32, 48].map((size) => ({ size, png: pngBySize.get(size) })))
+    );
+    fs.writeFileSync(
+      path.join(WEB_PUBLIC, 'favicon.svg'),
+      wrapPngInSvg(pngBySize.get(256), 256),
+      'utf8'
+    );
+
+    console.log('Generated all desktop and web icons from icon-master.png');
+    app.exit(0);
+  } catch (err) {
+    console.error(err);
+    app.exit(1);
   }
-
-  const png512 = baseImg.resize({ width: 512, height: 512, quality: 'best' }).toPNG();
-  const png256 = baseImg.resize({ width: 256, height: 256, quality: 'best' }).toPNG();
-  const png192 = baseImg.resize({ width: 192, height: 192, quality: 'best' }).toPNG();
-  const png180 = baseImg.resize({ width: 180, height: 180, quality: 'best' }).toPNG();
-
-  fs.writeFileSync(path.join(desktopAssets, 'icon.png'), png512);
-  fs.writeFileSync(path.join(desktopAssets, 'icon-256.png'), png256);
-  fs.writeFileSync(path.join(webPublic, 'icon-512.png'), png512);
-  fs.writeFileSync(path.join(webPublic, 'icon-192.png'), png192);
-  fs.writeFileSync(path.join(webPublic, 'apple-touch-icon.png'), png180);
-
-  const icoDesktopEntries = [16, 32, 48, 64, 128, 256].map((size) => ({
-    size,
-    png: baseImg.resize({ width: size, height: size, quality: 'best' }).toPNG()
-  }));
-  fs.writeFileSync(path.join(desktopAssets, 'icon.ico'), buildIcoBuffer(icoDesktopEntries));
-
-  const icoWebEntries = [16, 32, 48].map((size) => ({
-    size,
-    png: baseImg.resize({ width: size, height: size, quality: 'best' }).toPNG()
-  }));
-  fs.writeFileSync(path.join(webPublic, 'favicon.ico'), buildIcoBuffer(icoWebEntries));
-
-  console.log('Generated Phasor icons successfully.');
-  win.destroy();
-  app.quit();
 });
