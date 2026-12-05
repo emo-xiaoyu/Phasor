@@ -2,15 +2,18 @@ import type { AgentId } from '@phasor/protocol';
 import {
   CheckCircle2,
   Cloud,
+  Download,
+  ExternalLink,
+  Globe,
   KeyRound,
+  Loader2,
   Plus,
   RefreshCw,
-  Terminal,
   Trash2,
   X
 } from 'lucide-react';
 import { useState } from 'react';
-import { api } from '../../api';
+import { api, openExternalBrowserUrl } from '../../api';
 import { useI18n } from '../../i18n';
 import { usePhasorStore } from '../../store';
 import { AgentBrandIcon } from '../AgentBrandIcon';
@@ -53,31 +56,32 @@ export function AccountsPoolTab() {
     quotas,
     agents,
     settings,
+    installJobs,
     saveSettings,
     bootstrap,
     refreshAgents,
-    closeSettings,
     openSettings,
-    setShowInspector,
-    setInspectorTab
+    openAuthModal,
+    startAgentInstall,
+    cancelAgentInstall,
+    switchAgentAccount
   } = usePhasorStore();
-  const { locale } = useI18n();
+  const { t, locale } = useI18n();
   const isZh = locale === 'zh';
 
   const [addingForAgent, setAddingForAgent] = useState<AgentId | null>(null);
-  const [addMode, setAddMode] = useState<'apikey' | 'oauth'>('apikey');
   const [name, setName] = useState('');
   const [planLabel, setPlanLabel] = useState('');
   const [envKey, setEnvKey] = useState('');
   const [envValue, setEnvValue] = useState('');
   const [setAsActive, setSetAsActive] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [switchingId, setSwitchingId] = useState<string | null>(null);
 
   const visibleAgents = agents.filter((a) => a.id !== 'simulator');
 
   const openAddDrawer = (agentId: AgentId) => {
     setAddingForAgent(agentId);
-    setAddMode('apikey');
     setName('');
     setPlanLabel('');
     setEnvKey(DEFAULT_ENV_KEY[agentId] ?? 'API_KEY');
@@ -89,7 +93,7 @@ export function AccountsPoolTab() {
     e.preventDefault();
     if (!addingForAgent || !name.trim()) return;
     const envOverrides: Record<string, string> = {};
-    if (addMode === 'apikey' && envKey.trim() && envValue.trim()) {
+    if (envKey.trim() && envValue.trim()) {
       envOverrides[envKey.trim()] = envValue.trim();
     }
     await api.createQuota({
@@ -103,7 +107,7 @@ export function AccountsPoolTab() {
       fallbackAgentId: null,
       fallbackProfileId: null,
       accountEmail: name.includes('@') ? name.trim() : null,
-      planLabel: planLabel.trim() || null
+      planLabel: planLabel.trim() || 'API Key'
     });
     setAddingForAgent(null);
     await bootstrap();
@@ -194,27 +198,100 @@ export function AccountsPoolTab() {
               ? Math.max(0, Math.round(100 - agent.quotaWindowSecondary.usedPercent))
               : null;
 
+          const installJob = installJobs[agent.id];
+          const isInstalling = installJob?.status === 'running';
+          const hasSignedInAccount = agentProfiles.some((p) => p.authenticated);
+
           return (
             <div key={agent.id} className="space-y-2">
-              <div className="flex items-center justify-between gap-2 px-0.5">
+              <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
                 <div className="flex items-center gap-2">
                   <AgentBrandIcon agentId={agent.id} size={16} />
                   <span className="text-xs font-bold text-slate-900">{agent.label}</span>
                   <span className="text-[11px] text-slate-400">
                     {agentProfiles.length} {isZh ? '个账号' : 'accounts'}
                   </span>
+                  {!agent.available && (
+                    <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-500">
+                      {isZh ? '未安装 CLI' : 'Not installed'}
+                    </span>
+                  )}
                 </div>
-                <button
-                  type="button"
-                  onClick={() => openAddDrawer(agent.id)}
-                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:border-sky-300 hover:text-sky-700"
-                >
-                  <Plus className="h-3 w-3" />
-                  <span>{isZh ? `添加 ${agent.label} 账号` : `Add ${agent.label}`}</span>
-                </button>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {!agent.available && agent.canInstall && (
+                    isInstalling && installJob ? (
+                      <button
+                        type="button"
+                        onClick={() => void cancelAgentInstall(installJob.id)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-1 text-[11px] font-medium text-sky-800"
+                      >
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                        <span>{t.settings.engines.cancelInstall}</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => void startAgentInstall(agent.id, true)}
+                        className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-slate-800"
+                      >
+                        <Download className="h-3 w-3" />
+                        <span>{t.settings.engines.oneClickInstall}</span>
+                      </button>
+                    )
+                  )}
+                  {agent.available && agent.supportsOAuthLogin && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        openAuthModal({
+                          agentId: agent.id,
+                          createNewSlot: hasSignedInAccount,
+                          initialMode: 'oauth'
+                        })
+                      }
+                      className="inline-flex items-center gap-1 rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-1 text-[11px] font-semibold text-sky-700 hover:bg-sky-100"
+                    >
+                      <Globe className="h-3 w-3" />
+                      <span>{isZh ? '浏览器登录新账号' : 'Browser Sign-In'}</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => openAddDrawer(agent.id)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:border-sky-300 hover:text-sky-700"
+                  >
+                    <Plus className="h-3 w-3" />
+                    <span>{isZh ? `添加 ${agent.label} 密钥` : `Add ${agent.label} Key`}</span>
+                  </button>
+                </div>
               </div>
 
-              {/* Inline Add / Login Drawer */}
+              {/* Inline Install Progress Card */}
+              {installJob && (installJob.status === 'running' || installJob.status === 'failed') && (
+                <div className="space-y-1.5 rounded-2xl border border-sky-200 bg-sky-50/50 px-3.5 py-2.5">
+                  {installJob.status === 'running' ? (
+                    <>
+                      <div className="flex items-center gap-2 text-[11px] font-medium text-sky-900">
+                        <Loader2 className="h-3.5 w-3.5 animate-spin text-sky-600" />
+                        <span>
+                          {isZh
+                            ? `正在下载并安装 ${agent.label}，安装完成后将自动就绪...`
+                            : `Downloading and installing ${agent.label}...`}
+                        </span>
+                      </div>
+                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-sky-100">
+                        <div className="h-full w-2/3 animate-pulse rounded-full bg-gradient-to-r from-sky-400 via-sky-500 to-indigo-500" />
+                      </div>
+                    </>
+                  ) : (
+                    <div className="text-[11px] text-rose-800">
+                      {t.settings.engines.installFailed}: {installJob.errorMessage ?? ''}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Inline Add API Key Drawer */}
               {addingForAgent === agent.id && (
                 <form
                   onSubmit={handleCreateAccount}
@@ -222,64 +299,31 @@ export function AccountsPoolTab() {
                 >
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-2">
+                      <KeyRound className="h-3.5 w-3.5 text-amber-600" />
                       <span className="font-semibold text-slate-900">
-                        {isZh ? `添加 ${agent.label} 账号` : `Add ${agent.label} Account`}
+                        {isZh ? `添加 ${agent.label} API Key 账号` : `Add ${agent.label} API Key Account`}
                       </span>
-                      <div className="inline-flex rounded-lg bg-white p-0.5 text-[10px] shadow-2xs">
-                        <button
-                          type="button"
-                          onClick={() => setAddMode('apikey')}
-                          className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-medium ${
-                            addMode === 'apikey' ? 'bg-slate-900 text-white' : 'text-slate-600'
-                          }`}
-                        >
-                          <KeyRound className="h-3 w-3" />
-                          {isZh ? 'API Key / 档案' : 'API Key'}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setAddMode('oauth')}
-                          className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-medium ${
-                            addMode === 'oauth' ? 'bg-slate-900 text-white' : 'text-slate-600'
-                          }`}
-                        >
-                          <Terminal className="h-3 w-3" />
-                          {isZh ? 'CLI OAuth 登录' : 'CLI OAuth'}
-                        </button>
-                      </div>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => setAddingForAgent(null)}
-                      className="rounded p-1 text-slate-400 hover:bg-white hover:text-slate-700"
-                    >
-                      <X className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-
-                  {addMode === 'oauth' && (
-                    <div className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-[11px]">
-                      <div className="min-w-0">
-                        <div className="font-medium text-slate-800">
-                          {isZh ? '在内置终端运行原生登录命令：' : 'Run native CLI login in terminal:'}
-                        </div>
-                        <code className="mt-0.5 block font-mono text-[11px] text-sky-700">
-                          {LOGIN_COMMANDS[agent.id] ?? `${agent.id} login`}
-                        </code>
-                      </div>
+                    <div className="flex items-center gap-2">
+                      {agent.consoleKeyUrl && (
+                        <button
+                          type="button"
+                          onClick={() => void openExternalBrowserUrl(agent.consoleKeyUrl!)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-sky-200 bg-white px-2.5 py-1 text-[10px] font-semibold text-sky-700 hover:bg-sky-50"
+                        >
+                          <ExternalLink className="h-3 w-3" />
+                          <span>{isZh ? '去浏览器获取 Key' : 'Get Key in Browser'}</span>
+                        </button>
+                      )}
                       <button
                         type="button"
-                        onClick={() => {
-                          closeSettings();
-                          setShowInspector(true);
-                          setInspectorTab('terminal');
-                        }}
-                        className="shrink-0 rounded-lg bg-slate-900 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-slate-800"
+                        onClick={() => setAddingForAgent(null)}
+                        className="rounded p-1 text-slate-400 hover:bg-white hover:text-slate-700"
                       >
-                        {isZh ? '打开内置终端' : 'Open Terminal'}
+                        <X className="h-3.5 w-3.5" />
                       </button>
                     </div>
-                  )}
+                  </div>
 
                   <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                     <input
@@ -295,23 +339,21 @@ export function AccountsPoolTab() {
                       placeholder={isZh ? '套餐标签（可选，如 Plus / Pro）' : 'Plan label (optional)'}
                       className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-slate-800 outline-none focus:border-sky-400"
                     />
-                    {addMode === 'apikey' && (
-                      <>
-                        <input
-                          value={envKey}
-                          onChange={(e) => setEnvKey(e.target.value)}
-                          placeholder="ENV KEY"
-                          className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 font-mono text-[11px] text-slate-800 outline-none focus:border-sky-400"
-                        />
-                        <input
-                          type="password"
-                          value={envValue}
-                          onChange={(e) => setEnvValue(e.target.value)}
-                          placeholder={isZh ? 'API Key（仅保存在本机）' : 'API Key (stored locally)'}
-                          className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 font-mono text-[11px] text-slate-800 outline-none focus:border-sky-400"
-                        />
-                      </>
-                    )}
+                    <input
+                      value={envKey}
+                      onChange={(e) => setEnvKey(e.target.value)}
+                      placeholder="ENV KEY"
+                      className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 font-mono text-[11px] text-slate-800 outline-none focus:border-sky-400"
+                      required
+                    />
+                    <input
+                      type="password"
+                      value={envValue}
+                      onChange={(e) => setEnvValue(e.target.value)}
+                      placeholder={isZh ? 'API Key（仅保存在本机）' : 'API Key (stored locally)'}
+                      className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 font-mono text-[11px] text-slate-800 outline-none focus:border-sky-400"
+                      required
+                    />
                   </div>
 
                   <div className="flex items-center justify-between">
@@ -371,10 +413,17 @@ export function AccountsPoolTab() {
                   </div>
                 ) : (
                   agentProfiles.map((q) => {
-                    const isLoggedIn =
-                      agent.authStatus === 'ready' || Object.keys(q.envOverrides ?? {}).length > 0;
-                    const show5h = q.isDefault && primaryRemaining !== null;
-                    const showWeekly = q.isDefault && weeklyRemaining !== null;
+                    const isLoggedIn = Boolean(q.authenticated);
+                    const card5hRemain =
+                      q.window5hRemainingPercent ?? (q.isDefault ? primaryRemaining : null);
+                    const card5hReset =
+                      q.window5hResetsAt ?? (q.isDefault ? agent.quotaWindowPrimary?.resetsAt : null);
+                    const cardWeeklyRemain =
+                      q.windowWeeklyRemainingPercent ?? (q.isDefault ? weeklyRemaining : null);
+                    const cardWeeklyReset =
+                      q.windowWeeklyResetsAt ?? (q.isDefault ? agent.quotaWindowSecondary?.resetsAt : null);
+                    const show5h = card5hRemain !== null && card5hRemain !== undefined;
+                    const showWeekly = cardWeeklyRemain !== null && cardWeeklyRemain !== undefined;
                     const fallbackRemain = Math.max(0, 100 - q.quotaUsedPercent);
 
                     return (
@@ -404,6 +453,16 @@ export function AccountsPoolTab() {
                               >
                                 {isLoggedIn ? (isZh ? '已登录' : 'Signed in') : isZh ? '未登录' : 'Signed out'}
                               </span>
+                              {q.isolatedSlot && (
+                                <span className="rounded bg-sky-50 px-1.5 py-0.5 text-[10px] font-medium text-sky-700">
+                                  {t.settings.engines.isolatedSlotBadge}
+                                </span>
+                              )}
+                              {q.authKind === 'api_key' && (
+                                <span className="rounded bg-violet-50 px-1.5 py-0.5 text-[10px] font-medium text-violet-700">
+                                  {t.settings.engines.apiKeyBadge}
+                                </span>
+                              )}
                               {q.planLabel && (
                                 <span className="rounded bg-sky-50 px-1.5 py-0.5 text-[10px] font-medium text-sky-700">
                                   {q.planLabel}
@@ -413,14 +472,52 @@ export function AccountsPoolTab() {
                           </div>
 
                           <div className="flex shrink-0 items-center gap-1.5">
+                            {!isLoggedIn && (agent.available || Boolean(agent.consoleKeyUrl)) && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  openAuthModal({
+                                    agentId: agent.id,
+                                    profileId: q.id,
+                                    createNewSlot: false,
+                                    initialMode: agent.available && agent.supportsOAuthLogin ? 'oauth' : 'apikey'
+                                  })
+                                }
+                                className="inline-flex items-center gap-1 rounded-lg bg-sky-600 px-2.5 py-0.5 text-[10px] font-semibold text-white hover:bg-sky-700"
+                              >
+                                <ExternalLink className="h-3 w-3" />
+                                {isZh ? '去浏览器登录' : 'Sign in'}
+                              </button>
+                            )}
+                            {isLoggedIn && agent.available && agent.supportsOAuthLogin && q.authKind !== 'api_key' && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  openAuthModal({
+                                    agentId: agent.id,
+                                    profileId: q.id,
+                                    createNewSlot: false,
+                                    initialMode: 'oauth'
+                                  })
+                                }
+                                className="rounded-lg border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-medium text-slate-600 hover:bg-slate-50"
+                              >
+                                {t.settings.engines.reloginAccountBtn}
+                              </button>
+                            )}
                             {!q.isDefault && (
                               <button
                                 type="button"
+                                disabled={switchingId === q.id}
                                 onClick={async () => {
-                                  await api.setDefaultQuota(q.id);
-                                  await bootstrap();
+                                  setSwitchingId(q.id);
+                                  try {
+                                    await switchAgentAccount(q.id);
+                                  } finally {
+                                    setSwitchingId(null);
+                                  }
                                 }}
-                                className="inline-flex items-center gap-1 rounded-lg border border-sky-200 bg-sky-50 px-2 py-0.5 text-[10px] font-semibold text-sky-700 hover:bg-sky-100"
+                                className="inline-flex items-center gap-1 rounded-lg border border-sky-200 bg-sky-50 px-2 py-0.5 text-[10px] font-semibold text-sky-700 hover:bg-sky-100 disabled:opacity-50"
                               >
                                 <CheckCircle2 className="h-3 w-3" />
                                 {isZh ? '设为当前' : 'Activate'}
@@ -456,21 +553,21 @@ export function AccountsPoolTab() {
                                   <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-slate-100">
                                     <div
                                       className={`h-full rounded-full ${
-                                        primaryRemaining <= 15
+                                        card5hRemain <= 15
                                           ? 'bg-rose-500'
-                                          : primaryRemaining <= 40
+                                          : card5hRemain <= 40
                                             ? 'bg-amber-500'
                                             : 'bg-slate-800'
                                       }`}
-                                      style={{ width: `${primaryRemaining}%` }}
+                                      style={{ width: `${card5hRemain}%` }}
                                     />
                                   </div>
                                   <span className="shrink-0 font-mono text-[11px] font-semibold text-slate-700">
-                                    {isZh ? `剩 ${primaryRemaining}%` : `${primaryRemaining}% left`}
+                                    {isZh ? `剩 ${card5hRemain}%` : `${card5hRemain}% left`}
                                   </span>
                                 </div>
                                 <div className="mt-1 text-[10px] text-slate-400">
-                                  {formatResetCountdown(agent.quotaWindowPrimary?.resetsAt, isZh)}
+                                  {formatResetCountdown(card5hReset, isZh)}
                                 </div>
                               </div>
                             )}
@@ -481,21 +578,21 @@ export function AccountsPoolTab() {
                                   <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-slate-100">
                                     <div
                                       className={`h-full rounded-full ${
-                                        weeklyRemaining <= 15
+                                        cardWeeklyRemain <= 15
                                           ? 'bg-rose-500'
-                                          : weeklyRemaining <= 40
+                                          : cardWeeklyRemain <= 40
                                             ? 'bg-amber-500'
                                             : 'bg-slate-800'
                                       }`}
-                                      style={{ width: `${weeklyRemaining}%` }}
+                                      style={{ width: `${cardWeeklyRemain}%` }}
                                     />
                                   </div>
                                   <span className="shrink-0 font-mono text-[11px] font-semibold text-slate-700">
-                                    {isZh ? `剩 ${weeklyRemaining}%` : `${weeklyRemaining}% left`}
+                                    {isZh ? `剩 ${cardWeeklyRemain}%` : `${cardWeeklyRemain}% left`}
                                   </span>
                                 </div>
                                 <div className="mt-1 text-[10px] text-slate-400">
-                                  {formatResetCountdown(agent.quotaWindowSecondary?.resetsAt, isZh)}
+                                  {formatResetCountdown(cardWeeklyReset, isZh)}
                                 </div>
                               </div>
                             )}

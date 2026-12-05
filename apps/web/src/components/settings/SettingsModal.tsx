@@ -24,6 +24,7 @@ import { useRef, useState } from 'react';
 import { useI18n } from '../../i18n';
 import { type SettingsTab, usePhasorStore } from '../../store';
 import { AccountsPoolTab } from './AccountsPoolTab';
+import { AgentAuthModal } from './AgentAuthModal';
 import { AgentEnginesTab } from './AgentEnginesTab';
 import { ChannelsMobileTab } from './ChannelsMobileTab';
 import { GeneralSystemTab } from './GeneralSystemTab';
@@ -232,6 +233,7 @@ export function SettingsModal() {
           </div>
         </div>
       </div>
+      <AgentAuthModal />
     </div>
   );
 }
