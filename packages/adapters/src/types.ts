@@ -5,10 +5,22 @@ import type {
   AgentModelOption,
   ApprovalOption,
   ExecutionMode,
+  ProviderModelSpec,
   ReasoningEffort,
   TransportKind,
   TransportPreference
 } from '@phasor/protocol';
+
+export interface AdapterProviderConfig {
+  id: string;
+  name: string;
+  protocol: 'anthropic' | 'openai';
+  baseUrl: string;
+  apiKey: string;
+  models: ProviderModelSpec[];
+  defaultModelId?: string;
+  smallModelId?: string;
+}
 
 export interface AdapterStreamEvent {
   type: 'thought' | 'tool_call' | 'tool_result' | 'message' | 'artifact' | 'error' | 'rate_limited';
@@ -58,6 +70,7 @@ export interface AdapterRunContext {
   cwd: string;
   prompt: string;
   envOverrides: Record<string, string>;
+  providerConfig?: AdapterProviderConfig | null;
   signal: AbortSignal;
   model?: string | null;
   executionMode?: ExecutionMode;

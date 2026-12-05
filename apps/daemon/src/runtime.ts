@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
+  type AdapterProviderConfig,
   type AgentLoginController,
   CUSTOM_ACP_AGENT_PRESETS,
   checkAgentLatestVersion,
@@ -16,8 +17,11 @@ import {
   getDetectedSystemProxy,
   getIsolatedSlotDirIfOwned,
   hasSecretEnvKey,
+  inferProviderModelSpec,
   inspectQuotaProfileAuth,
   invalidateAntigravityProbeCache,
+  normalizeAnthropicSdkBaseUrl,
+  normalizeOpenAiBaseUrl,
   probeAcpAgent,
   provisionIsolatedAccountSlot,
   runAgentInstall,
@@ -90,6 +94,8 @@ import type {
   StartRunInput,
   SystemDiagnostics,
   Task,
+  TestProviderInput,
+  TestProviderResult,
   UnifiedProvider,
   UpdateTaskInput,
   UpsertBotMemoryInput,
@@ -710,6 +716,31 @@ export class PhasorRuntime {
       syncCustomAcpAgents(next.customAcpAgents);
     }
     setRuntimeProxySettings(next.proxy);
+    if (patch.providers) {
+      const providerById = new Map(nextProviders.map((p) => [p.id, p]));
+      for (const task of this.store.listTasks()) {
+        if (!task.activeProfileId?.startsWith('provider:')) continue;
+        const provId = task.activeProfileId.slice('provider:'.length);
+        const prov = providerById.get(provId);
+        const stillValid = Boolean(
+          prov &&
+            prov.enabled &&
+            prov.apiKey &&
+            prov.targetAgents.includes(task.activeAgentId) &&
+            (task.activeAgentId !== 'codex' || prov.protocol === 'openai')
+        );
+        if (!stillValid) {
+          const fallbackProfile =
+            this.store.listQuotaProfiles().find((q) => q.agentId === task.activeAgentId && q.isDefault)?.id ??
+            this.store.listQuotaProfiles().find((q) => q.agentId === task.activeAgentId)?.id ??
+            null;
+          this.updateTask(task.id, {
+            activeProfileId: fallbackProfile,
+            activeModel: null
+          });
+        }
+      }
+    }
     if (patch.bot) {
       this.bot.syncLifecycle();
     }
@@ -2111,11 +2142,14 @@ When running inside Phasor, these environment variables are injected automatical
     apiKey?: string;
     protocol?: 'anthropic' | 'openai';
   }): Promise<{ ok: boolean; models: ProviderModelSpec[]; detail: string }> {
+    const savedProvider = input.providerId
+      ? (this.store.getSettings().providers ?? []).find((p) => p.id === input.providerId)
+      : undefined;
     let resolvedKey = input.apiKey ?? '';
-    if ((!resolvedKey || resolvedKey === '••••••••') && input.providerId) {
-      const saved = (this.store.getSettings().providers ?? []).find((p) => p.id === input.providerId);
-      resolvedKey = saved?.apiKey ?? '';
+    if ((!resolvedKey || resolvedKey === '••••••••') && savedProvider) {
+      resolvedKey = savedProvider.apiKey ?? '';
     }
+    const existingById = new Map((savedProvider?.models ?? []).map((m) => [m.id, m]));
     const cleanBase = input.baseUrl.trim().replace(/\/+$/, '');
     if (!cleanBase) {
       return { ok: false, models: [], detail: 'Base URL is required' };
@@ -2146,14 +2180,19 @@ When running inside Phasor, these environment variables are injected automatical
         const models: ProviderModelSpec[] = items
           .filter((m) => typeof m.id === 'string' && m.id.trim().length > 0)
           .slice(0, 50)
-          .map((m) => ({
-            id: m.id!.trim(),
-            label: m.display_name?.trim() || '',
-            contextWindow: '128k',
-            maxOutput: '8k',
-            reasoningEfforts: [],
-            supportsVision: false
-          }));
+          .map((m) => {
+            const id = m.id!.trim();
+            const existing = existingById.get(id);
+            const inferred = inferProviderModelSpec({
+              id,
+              label: m.display_name?.trim() || existing?.label || '',
+              contextWindow: existing?.contextWindow || '128k',
+              maxOutput: existing?.maxOutput || '8k',
+              reasoningEfforts: existing?.reasoningEfforts ?? [],
+              supportsVision: existing?.supportsVision ?? false
+            });
+            return inferred;
+          });
         return {
           ok: true,
           models,
@@ -2164,6 +2203,102 @@ When running inside Phasor, these environment variables are injected automatical
       }
     }
     return { ok: false, models: [], detail: lastErr };
+  }
+
+  async testProviderConnection(input: TestProviderInput): Promise<TestProviderResult> {
+    const started = Date.now();
+    const saved = input.providerId
+      ? (this.store.getSettings().providers ?? []).find((p) => p.id === input.providerId)
+      : undefined;
+    let resolvedKey = input.apiKey ?? '';
+    if ((!resolvedKey || resolvedKey === '••••••••') && saved) {
+      resolvedKey = saved.apiKey ?? '';
+    }
+    const cleanBase = input.baseUrl.trim().replace(/\/+$/, '');
+    if (!cleanBase) {
+      return { ok: false, latencyMs: 0, modelUsed: null, detail: 'Base URL is required' };
+    }
+    const modelToTest =
+      input.modelId?.trim() ||
+      saved?.defaultModelId ||
+      saved?.models[0]?.id ||
+      (input.protocol === 'anthropic' ? 'claude-3-5-haiku-latest' : 'gpt-4o-mini');
+
+    try {
+      let url: string;
+      let headers: Record<string, string>;
+      let payload: Record<string, unknown>;
+
+      if (input.protocol === 'anthropic') {
+        const anthropicBase = normalizeAnthropicSdkBaseUrl(cleanBase);
+        url = `${anthropicBase}/v1/messages`;
+        headers = {
+          'content-type': 'application/json',
+          'anthropic-version': '2023-06-01',
+          ...(resolvedKey
+            ? {
+                'x-api-key': resolvedKey,
+                Authorization: `Bearer ${resolvedKey}`
+              }
+            : {})
+        };
+        payload = {
+          model: modelToTest,
+          max_tokens: 8,
+          messages: [{ role: 'user', content: 'ping' }]
+        };
+      } else {
+        const openAiBase = normalizeOpenAiBaseUrl(cleanBase);
+        url = `${openAiBase}/chat/completions`;
+        headers = {
+          'content-type': 'application/json',
+          ...(resolvedKey ? { Authorization: `Bearer ${resolvedKey}` } : {})
+        };
+        payload = {
+          model: modelToTest,
+          max_tokens: 8,
+          messages: [{ role: 'user', content: 'ping' }]
+        };
+      }
+
+      const res = await fetch(url, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(12_000)
+      });
+      const latencyMs = Date.now() - started;
+      const rawText = await res.text().catch(() => '');
+      if (res.ok) {
+        return {
+          ok: true,
+          latencyMs,
+          modelUsed: modelToTest,
+          detail: `OK · HTTP ${res.status} (${latencyMs}ms) · ${modelToTest}`
+        };
+      }
+      let errMsg = `HTTP ${res.status}`;
+      try {
+        const parsed = JSON.parse(rawText) as { error?: { message?: string }; message?: string };
+        const msg = parsed.error?.message || parsed.message;
+        if (msg) errMsg = `HTTP ${res.status}: ${msg}`;
+      } catch {
+        if (rawText.trim()) errMsg = `HTTP ${res.status}: ${rawText.trim().slice(0, 160)}`;
+      }
+      return {
+        ok: false,
+        latencyMs,
+        modelUsed: modelToTest,
+        detail: errMsg
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        latencyMs: Date.now() - started,
+        modelUsed: modelToTest,
+        detail: err instanceof Error ? err.message : String(err)
+      };
+    }
   }
 
   async syncTaskPlugin(pluginId: string): Promise<{ ok: boolean; importedCount: number; detail: string }> {
@@ -3017,7 +3152,6 @@ When running inside Phasor, these environment variables are injected automatical
 
     const latestNode = this.trees.getLatestNode(taskId);
     const baseParentId = input.parentNodeId !== undefined ? input.parentNodeId : (latestNode?.id ?? null);
-
     // Pre-run quota-aware auto-switch when active account is already exhausted
     const accountSettings = this.store.getSettings().accounts;
     if (accountSettings?.autoSwitchOnExhausted && profileId) {
@@ -3045,8 +3179,9 @@ When running inside Phasor, these environment variables are injected automatical
         }
       }
     }
+    const sessionSlotKey = chosenProvider ? `${agentId}@provider:${chosenProvider.id}` : agentId;
     const resumeSessionId =
-      internalOpts?.isFork || isDelegation ? null : (task.sessionIds?.[agentId] ?? null);
+      internalOpts?.isFork || isDelegation ? null : (task.sessionIds?.[sessionSlotKey] ?? null);
 
     const runId = crypto.randomUUID();
     const now = new Date().toISOString();
@@ -3275,12 +3410,24 @@ When running inside Phasor, these environment variables are injected automatical
     const providers = this.store.getSettings().providers ?? [];
     if (profileId?.startsWith('provider:')) {
       const provId = profileId.slice('provider:'.length);
-      return providers.find((p) => p.id === provId && p.enabled && Boolean(p.apiKey));
+      return providers.find(
+        (p) =>
+          p.id === provId &&
+          p.enabled &&
+          Boolean(p.apiKey) &&
+          p.targetAgents.includes(agentId)
+      );
     }
     if (!profileId) {
       const cached = detectAgents().find((a) => a.id === agentId);
       if (cached && cached.authStatus !== 'ready') {
-        return providers.find((p) => p.enabled && Boolean(p.apiKey) && p.targetAgents.includes(agentId));
+        return providers.find(
+          (p) =>
+            p.enabled &&
+            Boolean(p.apiKey) &&
+            p.targetAgents.includes(agentId) &&
+            (agentId !== 'codex' || p.protocol === 'openai')
+        );
       }
     }
     return undefined;
@@ -3303,39 +3450,24 @@ When running inside Phasor, these environment variables are injected automatical
     const engineCfg = allSettings.engines[run.agentId];
     let effectiveModel: string | null = run.model;
     let envOverrides: Record<string, string> = {};
+    let providerConfig: AdapterProviderConfig | null = null;
+    const sessionSlotKey = chosenProvider
+      ? `${run.agentId}@provider:${chosenProvider.id}`
+      : run.agentId;
 
     if (chosenProvider) {
       effectiveModel =
         run.model || chosenProvider.defaultModelId || chosenProvider.models[0]?.id || null;
-      const fastModel = chosenProvider.smallModelId || effectiveModel || '';
-      const providerEnv: Record<string, string> = {};
-
-      if (chosenProvider.protocol === 'anthropic' || run.agentId === 'claude') {
-        if (chosenProvider.baseUrl) providerEnv.ANTHROPIC_BASE_URL = chosenProvider.baseUrl;
-        providerEnv.ANTHROPIC_AUTH_TOKEN = chosenProvider.apiKey;
-        providerEnv.ANTHROPIC_API_KEY = chosenProvider.apiKey;
-        if (effectiveModel) {
-          providerEnv.ANTHROPIC_MODEL = effectiveModel;
-          providerEnv.ANTHROPIC_DEFAULT_SONNET_MODEL = effectiveModel;
-          providerEnv.ANTHROPIC_DEFAULT_OPUS_MODEL = effectiveModel;
-        }
-        if (fastModel) {
-          providerEnv.ANTHROPIC_SMALL_FAST_MODEL = fastModel;
-          providerEnv.ANTHROPIC_DEFAULT_HAIKU_MODEL = fastModel;
-        }
-      } else {
-        if (chosenProvider.baseUrl) providerEnv.OPENAI_BASE_URL = chosenProvider.baseUrl;
-        providerEnv.OPENAI_API_KEY = chosenProvider.apiKey;
-      }
-
-      if (run.agentId === 'dsh') {
-        providerEnv.DEEPSEEK_API_KEY = chosenProvider.apiKey;
-        if (chosenProvider.baseUrl) providerEnv.DEEPSEEK_BASE_URL = chosenProvider.baseUrl;
-      } else if (run.agentId === 'gemini') {
-        providerEnv.GEMINI_API_KEY = chosenProvider.apiKey;
-      }
-
-      envOverrides = providerEnv;
+      providerConfig = {
+        id: chosenProvider.id,
+        name: chosenProvider.name,
+        protocol: chosenProvider.protocol,
+        baseUrl: chosenProvider.baseUrl,
+        apiKey: chosenProvider.apiKey,
+        models: chosenProvider.models,
+        defaultModelId: chosenProvider.defaultModelId,
+        smallModelId: chosenProvider.smallModelId
+      };
     } else {
       const engineEnv: Record<string, string> = {};
       if (engineCfg) {
@@ -3348,27 +3480,16 @@ When running inside Phasor, these environment variables are injected automatical
             engineCfg.providers.find((p) => p.id === engineCfg.activeProviderId && p.enabled) ??
             engineCfg.providers.find((p) => p.enabled);
           if (provider) {
-            if (run.agentId === 'claude') {
-              engineEnv.ANTHROPIC_BASE_URL = provider.baseUrl;
-              if (provider.apiKey) engineEnv.ANTHROPIC_AUTH_TOKEN = provider.apiKey;
-            } else if (run.agentId === 'codex') {
-              engineEnv.OPENAI_BASE_URL = provider.baseUrl;
-              if (provider.apiKey) engineEnv.OPENAI_API_KEY = provider.apiKey;
-            }
+            providerConfig = {
+              id: provider.id,
+              name: provider.name,
+              protocol: run.agentId === 'codex' ? 'openai' : 'anthropic',
+              baseUrl: provider.baseUrl,
+              apiKey: provider.apiKey,
+              models: [],
+              defaultModelId: effectiveModel ?? undefined
+            };
           }
-        }
-      }
-      const fallbackUnified = (allSettings.providers ?? []).find(
-        (p) => p.enabled && p.apiKey && p.targetAgents.includes(run.agentId)
-      );
-      if (fallbackUnified && !(profile?.envOverrides && Object.keys(profile.envOverrides).length > 0)) {
-        if (fallbackUnified.protocol === 'anthropic' || run.agentId === 'claude') {
-          if (fallbackUnified.baseUrl) engineEnv.ANTHROPIC_BASE_URL = fallbackUnified.baseUrl;
-          engineEnv.ANTHROPIC_AUTH_TOKEN = fallbackUnified.apiKey;
-          engineEnv.ANTHROPIC_API_KEY = fallbackUnified.apiKey;
-        } else {
-          if (fallbackUnified.baseUrl) engineEnv.OPENAI_BASE_URL = fallbackUnified.baseUrl;
-          engineEnv.OPENAI_API_KEY = fallbackUnified.apiKey;
         }
       }
       envOverrides = { ...engineEnv, ...(profile?.envOverrides ?? {}) };
@@ -3434,6 +3555,7 @@ When running inside Phasor, these environment variables are injected automatical
         cwd: task.worktreePath,
         prompt: run.prompt,
         envOverrides: runEnvOverrides,
+        providerConfig,
         signal: controller.signal,
         model: effectiveModel,
         executionMode: run.executionMode,
@@ -3497,7 +3619,7 @@ When running inside Phasor, these environment variables are injected automatical
           const latestTask = this.store.getTask(task.id);
           if (latestTask) {
             this.updateTask(task.id, {
-              sessionIds: { ...(latestTask.sessionIds ?? {}), [run.agentId]: sid }
+              sessionIds: { ...(latestTask.sessionIds ?? {}), [sessionSlotKey]: sid }
             } as UpdateTaskInput);
           }
         },

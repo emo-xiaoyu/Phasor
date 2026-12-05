@@ -27,15 +27,33 @@ export const geminiAdapter: AgentAdapter = {
     { id: 'gemini-4-argon', label: 'Gemini 4 Argon', isDefault: false, supportedEfforts: [] }
   ],
   async run(ctx) {
+    const effectiveModel =
+      ctx.model ||
+      ctx.providerConfig?.defaultModelId ||
+      ctx.providerConfig?.models[0]?.id ||
+      null;
     const args = ['--acp'];
-    if (ctx.model) {
-      args.push('-m', ctx.model);
+    if (effectiveModel) {
+      args.push('-m', effectiveModel);
     }
+    const effectiveCtx = ctx.providerConfig
+      ? {
+          ...ctx,
+          model: effectiveModel,
+          envOverrides: {
+            ...ctx.envOverrides,
+            GEMINI_API_KEY: ctx.providerConfig.apiKey,
+            ...(ctx.providerConfig.baseUrl
+              ? { GOOGLE_GEMINI_BASE_URL: ctx.providerConfig.baseUrl }
+              : {})
+          }
+        }
+      : ctx;
     await runAcpSession({
       command: 'gemini',
       args,
       agentLabel: 'Gemini CLI',
-      ctx
+      ctx: effectiveCtx
     });
   }
 };

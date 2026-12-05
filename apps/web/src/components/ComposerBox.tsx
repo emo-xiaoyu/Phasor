@@ -38,19 +38,30 @@ type OpenMenu = 'agent' | 'mode' | 'profile' | 'model' | 'effort' | null;
 
 const EXECUTION_MODES: ExecutionMode[] = ['accept-edits', 'full-auto', 'plan', 'ask'];
 const VALID_EFFORTS: ReasoningEffort[] = ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
+const KNOWN_REASONING_MODEL_REGEX =
+  /^(glm-(4\.[6-9]|5)|deepseek-(reasoner|r1)|kimi|qwen3|doubao-seed|ark-code|minimax-m2)/i;
 
 function toProviderModelOptions(provider: UnifiedProvider): AgentModelOption[] {
   return provider.models
     .filter((m) => m.id.trim().length > 0)
-    .map((m) => ({
-      id: m.id,
-      label: m.label?.trim() || m.id,
-      description: `${provider.name} · ${m.contextWindow}`,
-      isDefault: m.id === provider.defaultModelId,
-      supportedEfforts: m.reasoningEfforts
+    .map((m) => {
+      const explicitEfforts = m.reasoningEfforts
         .map((e) => e.toLowerCase() as ReasoningEffort)
-        .filter((e) => VALID_EFFORTS.includes(e))
-    }));
+        .filter((e) => VALID_EFFORTS.includes(e));
+      const supportedEfforts =
+        explicitEfforts.length > 0
+          ? explicitEfforts
+          : KNOWN_REASONING_MODEL_REGEX.test(m.id.trim())
+            ? (['low', 'medium', 'high'] as ReasoningEffort[])
+            : [];
+      return {
+        id: m.id,
+        label: m.label?.trim() || m.id,
+        description: `${provider.name} · ${m.contextWindow}`,
+        isDefault: m.id === provider.defaultModelId,
+        supportedEfforts
+      };
+    });
 }
 
 export function ComposerBox({
@@ -96,7 +107,11 @@ export function ComposerBox({
   const activeAgent = agents.find((a) => a.id === task.activeAgentId);
   const agentProfiles = quotas.filter((q) => q.agentId === task.activeAgentId);
   const distributedProviders = (settings.providers ?? []).filter(
-    (p) => p.enabled && (p.hasApiKey || Boolean(p.apiKey)) && p.targetAgents.includes(task.activeAgentId)
+    (p) =>
+      p.enabled &&
+      (p.hasApiKey || Boolean(p.apiKey)) &&
+      p.targetAgents.includes(task.activeAgentId) &&
+      (task.activeAgentId !== 'codex' || p.protocol === 'openai')
   );
   const isProviderProfile = Boolean(task.activeProfileId?.startsWith('provider:'));
   const selectedProvider = isProviderProfile
@@ -269,7 +284,10 @@ export function ComposerBox({
     try {
       await api.startRun(task.id, {
         prompt: prompt.trim(),
-        model: task.activeModel ?? null,
+        profileId: selectedProvider
+          ? `provider:${selectedProvider.id}`
+          : (task.activeProfileId ?? null),
+        model: currentModelId ?? null,
         executionMode: task.executionMode ?? 'accept-edits',
         reasoningEffort: currentEffort,
         ...(activeRun ? { activeTurnBehavior: behaviorOverride ?? 'steer' } : {})
@@ -330,9 +348,17 @@ export function ComposerBox({
     setOpenMenu(null);
     const targetAgent = agents.find((a) => a.id === nextAgentId);
     const nextProviders = (settings.providers ?? []).filter(
-      (p) => p.enabled && (p.hasApiKey || Boolean(p.apiKey)) && p.targetAgents.includes(nextAgentId)
+      (p) =>
+        p.enabled &&
+        (p.hasApiKey || Boolean(p.apiKey)) &&
+        p.targetAgents.includes(nextAgentId) &&
+        (nextAgentId !== 'codex' || p.protocol === 'openai')
     );
-    if (selectedProvider && selectedProvider.targetAgents.includes(nextAgentId)) {
+    if (
+      selectedProvider &&
+      selectedProvider.targetAgents.includes(nextAgentId) &&
+      (nextAgentId !== 'codex' || selectedProvider.protocol === 'openai')
+    ) {
       await api.updateTask(task.id, {
         activeAgentId: nextAgentId,
         activeProfileId: `provider:${selectedProvider.id}`,
@@ -920,11 +946,20 @@ export function ComposerBox({
                 <button
                   type="button"
                   onClick={() => setOpenMenu((m) => (m === 'profile' ? null : 'profile'))}
-                  className="inline-flex max-w-full items-center gap-1 overflow-hidden whitespace-nowrap rounded-md px-1.5 py-0.5 text-[11px] text-slate-500 transition hover:bg-slate-100 hover:text-slate-900"
+                  className={`inline-flex max-w-full items-center gap-1 overflow-hidden whitespace-nowrap rounded-md px-1.5 py-0.5 text-[11px] transition hover:bg-slate-100 hover:text-slate-900 ${
+                    selectedProvider ? 'font-medium text-sky-700' : 'text-slate-500'
+                  }`}
                 >
-                  <UserCheck className="h-3 w-3 shrink-0 text-slate-400" />
+                  {selectedProvider ? (
+                    <Cloud className="h-3 w-3 shrink-0 text-sky-600" />
+                  ) : (
+                    <UserCheck className="h-3 w-3 shrink-0 text-slate-400" />
+                  )}
                   <span className="max-w-[76px] truncate">
-                    {activeProfile?.name ?? activeAgent?.activeAccountLabel ?? t.composer.defaultAccount}
+                    {selectedProvider?.name ??
+                      activeProfile?.name ??
+                      activeAgent?.activeAccountLabel ??
+                      t.composer.defaultAccount}
                   </span>
                 </button>
                 {renderProfileMenu('right')}

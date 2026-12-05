@@ -28,6 +28,18 @@ export const dshAdapter: AgentAdapter = {
   ],
   async run(ctx) {
     const cmd = process.env.PHASOR_DSH_CMD || 'dsh';
+    const effectiveModel =
+      ctx.model ||
+      ctx.providerConfig?.defaultModelId ||
+      ctx.providerConfig?.models[0]?.id ||
+      null;
+    const envOverrides = ctx.providerConfig
+      ? {
+          ...ctx.envOverrides,
+          DEEPSEEK_API_KEY: ctx.providerConfig.apiKey,
+          ...(ctx.providerConfig.baseUrl ? { DEEPSEEK_BASE_URL: ctx.providerConfig.baseUrl } : {})
+        }
+      : ctx.envOverrides;
     const wantNative = ctx.preferredTransport === 'native';
 
     if (!wantNative) {
@@ -36,8 +48,8 @@ export const dshAdapter: AgentAdapter = {
           command: cmd,
           args: ['--acp'],
           agentLabel: 'DeepSeek Harness',
-          resolvedModel: ctx.model ?? 'deepseek-v4-pro',
-          ctx
+          resolvedModel: effectiveModel ?? 'deepseek-v4-pro',
+          ctx: { ...ctx, envOverrides }
         });
         return;
       } catch (err) {
@@ -54,14 +66,14 @@ export const dshAdapter: AgentAdapter = {
 
     ctx.onTransportUsed?.('stream-json');
     const args = ['-p', ctx.prompt, '--output-format', 'stream-json'];
-    if (ctx.model) {
-      args.push('--model', ctx.model);
+    if (effectiveModel) {
+      args.push('--model', effectiveModel);
     }
     const exitCode = await spawnLineStream({
       command: cmd,
       args,
       cwd: ctx.cwd,
-      envOverrides: ctx.envOverrides,
+      envOverrides,
       signal: ctx.signal,
       onStdoutLine(line) {
         const trimmed = line.trim();

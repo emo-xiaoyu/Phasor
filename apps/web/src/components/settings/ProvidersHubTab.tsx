@@ -1,5 +1,6 @@
 import type { AgentId, ProviderModelSpec, UnifiedProvider } from '@phasor/protocol';
 import {
+  Activity,
   Check,
   Cloud,
   Download,
@@ -34,7 +35,7 @@ const PROVIDER_PRESETS: ProviderPreset[] = [
     defaultModels: [
       { id: 'doubao-seed-code', label: 'Doubao Seed Code', contextWindow: '256k', maxOutput: '16k', reasoningEfforts: ['low', 'high'], supportsVision: true }
     ],
-    defaultTargets: ['claude', 'codex', 'opencode', 'pi']
+    defaultTargets: ['claude', 'opencode', 'pi']
   },
   {
     presetId: 'volcengine-coding',
@@ -45,7 +46,7 @@ const PROVIDER_PRESETS: ProviderPreset[] = [
     defaultModels: [
       { id: 'ark-code-latest', label: 'Ark Code Latest', contextWindow: '256k', maxOutput: '16k', reasoningEfforts: ['low', 'high'], supportsVision: false }
     ],
-    defaultTargets: ['claude', 'codex', 'opencode', 'pi']
+    defaultTargets: ['claude', 'opencode', 'pi']
   },
   {
     presetId: 'zhipu-glm',
@@ -57,7 +58,7 @@ const PROVIDER_PRESETS: ProviderPreset[] = [
       { id: 'glm-5', label: 'GLM-5', contextWindow: '200k', maxOutput: '16k', reasoningEfforts: ['low', 'high'], supportsVision: true },
       { id: 'glm-4.5-air', label: 'GLM-4.5 Air', contextWindow: '128k', maxOutput: '8k', reasoningEfforts: [], supportsVision: false }
     ],
-    defaultTargets: ['claude', 'codex', 'opencode', 'pi']
+    defaultTargets: ['claude', 'opencode', 'pi']
   },
   {
     presetId: 'zai-glm',
@@ -66,10 +67,11 @@ const PROVIDER_PRESETS: ProviderPreset[] = [
     protocol: 'anthropic',
     badge: 'Z',
     defaultModels: [
-      { id: 'glm-5.3', label: '', contextWindow: '1M', maxOutput: '16k', reasoningEfforts: ['low', 'high'], supportsVision: false },
-      { id: 'glm-5.3-flash', label: '', contextWindow: '1M', maxOutput: '16k', reasoningEfforts: ['low', 'high'], supportsVision: false }
+      { id: 'glm-5.4', label: 'GLM-5.4', contextWindow: '1M', maxOutput: '16k', reasoningEfforts: ['low', 'medium', 'high'], supportsVision: true },
+      { id: 'glm-5.3', label: 'GLM-5.3', contextWindow: '1M', maxOutput: '16k', reasoningEfforts: ['low', 'medium', 'high'], supportsVision: true },
+      { id: 'glm-5.3-flash', label: 'GLM-5.3 Flash', contextWindow: '1M', maxOutput: '16k', reasoningEfforts: ['low', 'medium', 'high'], supportsVision: false }
     ],
-    defaultTargets: ['claude', 'codex', 'opencode', 'pi']
+    defaultTargets: ['claude', 'opencode', 'pi']
   },
   {
     presetId: 'kimi-code',
@@ -80,7 +82,7 @@ const PROVIDER_PRESETS: ProviderPreset[] = [
     defaultModels: [
       { id: 'kimi-for-coding', label: 'Kimi For Coding', contextWindow: '256k', maxOutput: '16k', reasoningEfforts: ['medium', 'high'], supportsVision: true }
     ],
-    defaultTargets: ['claude', 'codex', 'opencode', 'pi']
+    defaultTargets: ['claude', 'opencode', 'pi']
   },
   {
     presetId: 'minimax-cn',
@@ -113,7 +115,7 @@ const PROVIDER_PRESETS: ProviderPreset[] = [
     defaultModels: [
       { id: 'qwen3-coder-plus', label: 'Qwen3 Coder Plus', contextWindow: '256k', maxOutput: '16k', reasoningEfforts: ['medium', 'high'], supportsVision: false }
     ],
-    defaultTargets: ['claude', 'codex', 'opencode', 'pi']
+    defaultTargets: ['claude', 'opencode', 'pi']
   },
   {
     presetId: 'deepseek',
@@ -125,7 +127,7 @@ const PROVIDER_PRESETS: ProviderPreset[] = [
       { id: 'deepseek-chat', label: 'DeepSeek V3', contextWindow: '128k', maxOutput: '8k', reasoningEfforts: [], supportsVision: false },
       { id: 'deepseek-reasoner', label: 'DeepSeek R1', contextWindow: '128k', maxOutput: '16k', reasoningEfforts: ['high'], supportsVision: false }
     ],
-    defaultTargets: ['claude', 'codex', 'opencode', 'pi', 'dsh']
+    defaultTargets: ['claude', 'opencode', 'pi', 'dsh']
   },
   {
     presetId: 'cliproxy',
@@ -159,7 +161,7 @@ const DISTRIBUTABLE_AGENTS: Array<{ id: AgentId; label: string }> = [
 
 export function ProvidersHubTab() {
   const { settings, saveSettings } = usePhasorStore();
-  const { locale } = useI18n();
+  const { t, locale } = useI18n();
   const isZh = locale === 'zh';
 
   const providers = settings.providers ?? [];
@@ -187,7 +189,8 @@ export function ProvidersHubTab() {
     };
   });
   const [fetchingModels, setFetchingModels] = useState(false);
-  const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [testingConnection, setTestingConnection] = useState(false);
+  const [statusMsg, setStatusMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [saving, setSaving] = useState(false);
 
   const selectPreset = (preset: ProviderPreset) => {
@@ -226,10 +229,20 @@ export function ProvidersHubTab() {
         protocol: draft.protocol
       });
       if (res.ok && res.models.length > 0) {
+        const fetchedIds = new Set(res.models.map((m) => m.id));
+        const nextDefault =
+          draft.defaultModelId && fetchedIds.has(draft.defaultModelId)
+            ? draft.defaultModelId
+            : res.models[0]?.id || '';
+        const nextSmall =
+          draft.smallModelId && fetchedIds.has(draft.smallModelId)
+            ? draft.smallModelId
+            : res.models[1]?.id || nextDefault;
         const updatedDraft: UnifiedProvider = {
           ...draft,
           models: res.models,
-          defaultModelId: draft.defaultModelId || res.models[0]?.id || '',
+          defaultModelId: nextDefault,
+          smallModelId: nextSmall,
           verified: true
         };
         setDraft(updatedDraft);
@@ -241,11 +254,33 @@ export function ProvidersHubTab() {
           await saveSettings({ providers: next });
         }
       }
-      setStatusMsg(res.detail);
+      setStatusMsg({ ok: res.ok, text: res.detail });
     } catch (err) {
-      setStatusMsg(err instanceof Error ? err.message : String(err));
+      setStatusMsg({ ok: false, text: err instanceof Error ? err.message : String(err) });
     } finally {
       setFetchingModels(false);
+    }
+  };
+
+  const handleTestConnection = async () => {
+    setTestingConnection(true);
+    setStatusMsg(null);
+    try {
+      const res = await api.testProvider({
+        providerId: draft.id,
+        baseUrl: draft.baseUrl,
+        apiKey: draft.apiKey,
+        protocol: draft.protocol,
+        modelId: draft.defaultModelId || draft.models[0]?.id || undefined
+      });
+      if (res.ok) {
+        setDraft((prev) => ({ ...prev, verified: true }));
+      }
+      setStatusMsg({ ok: res.ok, text: res.detail });
+    } catch (err) {
+      setStatusMsg({ ok: false, text: err instanceof Error ? err.message : String(err) });
+    } finally {
+      setTestingConnection(false);
     }
   };
 
@@ -258,7 +293,10 @@ export function ProvidersHubTab() {
         ? providers.map((p) => (p.id === draft.id ? draft : p))
         : [...providers, draft];
       await saveSettings({ providers: next });
-      setStatusMsg(isZh ? '服务商配置已保存到本地，已分发给勾选的 Agent' : 'Provider saved locally and distributed');
+      setStatusMsg({
+        ok: true,
+        text: isZh ? '服务商配置已保存到本地，已分发给勾选的 Agent' : 'Provider saved locally and distributed'
+      });
     } finally {
       setSaving(false);
     }
@@ -267,7 +305,7 @@ export function ProvidersHubTab() {
   const handleDelete = async () => {
     const next = providers.filter((p) => p.id !== draft.id);
     await saveSettings({ providers: next });
-    setStatusMsg(isZh ? '已移除该服务商配置' : 'Provider removed');
+    setStatusMsg({ ok: true, text: isZh ? '已移除该服务商配置' : 'Provider removed' });
   };
 
   const toggleTargetAgent = (agentId: AgentId) => {
@@ -431,24 +469,36 @@ export function ProvidersHubTab() {
           <div className="flex flex-wrap gap-2">
             {DISTRIBUTABLE_AGENTS.map((a) => {
               const checked = draft.targetAgents.includes(a.id);
+              const codexIncompatible = a.id === 'codex' && draft.protocol === 'anthropic';
               return (
                 <button
                   key={a.id}
                   type="button"
+                  title={codexIncompatible ? t.composer.codexProtocolHint : undefined}
                   onClick={() => toggleTargetAgent(a.id)}
                   className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-[11px] font-medium transition ${
                     checked
-                      ? 'border-sky-300 bg-sky-50 text-sky-900'
+                      ? codexIncompatible
+                        ? 'border-amber-300 bg-amber-50 text-amber-900'
+                        : 'border-sky-300 bg-sky-50 text-sky-900'
                       : 'border-slate-200 bg-slate-50 text-slate-500 hover:bg-slate-100'
                   }`}
                 >
                   <AgentBrandIcon agentId={a.id} size={13} />
                   <span>{a.label}</span>
+                  {codexIncompatible && (
+                    <span className="rounded bg-amber-100 px-1 py-0.2 text-[9px] text-amber-800">
+                      OpenAI
+                    </span>
+                  )}
                   {checked && <Check className="h-3 w-3 text-sky-600" />}
                 </button>
               );
             })}
           </div>
+          {draft.protocol === 'anthropic' && draft.targetAgents.includes('codex') && (
+            <p className="text-[10px] text-amber-700">{t.composer.codexProtocolHint}</p>
+          )}
         </div>
 
         {/* Models Table */}
@@ -645,9 +695,25 @@ export function ProvidersHubTab() {
         </div>
 
         {/* Footer Save Actions */}
-        <div className="flex items-center justify-between gap-2 border-t border-slate-100 pt-3">
-          <div className="text-[11px] text-emerald-700">{statusMsg}</div>
-          <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
+          <div
+            className={`min-w-0 flex-1 truncate text-[11px] ${
+              statusMsg?.ok === false ? 'text-rose-600' : 'text-emerald-700'
+            }`}
+            title={statusMsg?.text}
+          >
+            {statusMsg?.text}
+          </div>
+          <div className="flex shrink-0 items-center gap-2">
+            <button
+              type="button"
+              disabled={testingConnection || !draft.baseUrl}
+              onClick={() => void handleTestConnection()}
+              className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-40"
+            >
+              <Activity className="h-3.5 w-3.5 text-sky-600" />
+              {testingConnection ? t.composer.testingProvider : t.composer.testProviderBtn}
+            </button>
             {providers.some((p) => p.id === draft.id) && (
               <button
                 type="button"

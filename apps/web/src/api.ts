@@ -41,6 +41,8 @@ import type {
   StartRunInput,
   SystemDiagnostics,
   Task,
+  TestProviderInput,
+  TestProviderResult,
   UpdateTaskInput,
   UpsertBotMemoryInput,
   UpsertBotPlaybookInput,
@@ -297,6 +299,11 @@ export const api = {
       '/api/providers/fetch-models',
       { method: 'POST', body: JSON.stringify(input) }
     ),
+  testProvider: (input: TestProviderInput) =>
+    request<TestProviderResult>('/api/settings/providers/test', {
+      method: 'POST',
+      body: JSON.stringify(input)
+    }),
   syncTaskPlugin: (pluginId: string) =>
     request<{ ok: boolean; importedCount: number; detail: string }>(
       `/api/plugins/${encodeURIComponent(pluginId)}/sync`,
