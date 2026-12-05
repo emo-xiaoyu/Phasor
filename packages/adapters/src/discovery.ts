@@ -1,0 +1,1135 @@
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import type {
+  AgentDetection,
+  AgentId,
+  AgentModelOption,
+  DetectedAccount,
+  QuotaWindow,
+  ReasoningEffort
+} from '@phasor/protocol';
+import { buildSubprocessEnv, resolveCommand, resolveSpawnTarget } from './process-helper.js';
+import type { AgentAdapter } from './types.js';
+
+interface DiscoveryCacheEntry {
+  agents: AgentDetection[];
+  expiresAt: number;
+}
+
+const EFFORT_ORDER: ReasoningEffort[] = ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
+let discoveryCache: DiscoveryCacheEntry | null = null;
+let cacheFilePath: string | null = null;
+const CACHE_TTL_MS = 60_000;
+
+export function setDiscoveryCacheFile(filePath: string): void {
+  cacheFilePath = filePath;
+  if (!discoveryCache && fs.existsSync(filePath)) {
+    const cached = readJsonSafe<{ agents?: AgentDetection[] } | AgentDetection[]>(filePath);
+    const list = Array.isArray(cached) ? cached : cached?.agents;
+    if (Array.isArray(list) && list.length > 0) {
+      discoveryCache = { agents: list, expiresAt: Date.now() + CACHE_TTL_MS };
+    }
+  }
+}
+
+export function getCachedAgents(): AgentDetection[] | null {
+  return discoveryCache?.agents ?? null;
+}
+
+export function getCachedDefaultModel(agentId: AgentId): string | null {
+  return discoveryCache?.agents.find((a) => a.id === agentId)?.defaultModel ?? null;
+}
+
+function readJsonSafe<T>(filePath: string): T | null {
+  try {
+    if (!fs.existsSync(filePath)) return null;
+    const raw = fs.readFileSync(filePath, 'utf8').replace(/^\uFEFF/, '');
+    return JSON.parse(raw) as T;
+  } catch {
+    return null;
+  }
+}
+
+function decodeJwtPayload(jwt?: string): Record<string, unknown> | null {
+  if (!jwt || typeof jwt !== 'string' || !jwt.includes('.')) return null;
+  try {
+    const part = jwt.split('.')[1];
+    return JSON.parse(Buffer.from(part, 'base64url').toString('utf8')) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+}
+
+function checkLocalTcp(urlStr: string, timeoutMs = 300): Promise<boolean> {
+  return new Promise((resolve) => {
+    try {
+      const parsed = new URL(urlStr);
+      const port = Number(parsed.port || (parsed.protocol === 'https:' ? 443 : 80));
+      const host = parsed.hostname;
+      const socket = new net.Socket();
+      let settled = false;
+      const done = (ok: boolean) => {
+        if (settled) return;
+        settled = true;
+        socket.destroy();
+        resolve(ok);
+      };
+      socket.setTimeout(timeoutMs);
+      socket.once('connect', () => done(true));
+      socket.once('timeout', () => done(false));
+      socket.once('error', () => done(false));
+      socket.connect(port, host);
+    } catch {
+      resolve(false);
+    }
+  });
+}
+
+function runQuickCommand(
+  command: string,
+  args: string[],
+  timeoutMs = 5000
+): Promise<{ code: number | null; stdout: string; stderr: string }> {
+  return new Promise((resolve) => {
+    const target = resolveSpawnTarget(command, args);
+    const child = spawn(target.command, target.args, {
+      env: buildSubprocessEnv(),
+      shell: target.shell,
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'pipe']
+    });
+    let stdout = '';
+    let stderr = '';
+    let settled = false;
+
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      try {
+        child.kill('SIGTERM');
+      } catch {
+        // Ignore kill error
+      }
+      resolve({ code: null, stdout, stderr });
+    }, timeoutMs);
+
+    child.stdout.on('data', (d: Buffer) => {
+      stdout += d.toString('utf8');
+    });
+    child.stderr.on('data', (d: Buffer) => {
+      stderr += d.toString('utf8');
+    });
+    child.on('error', () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve({ code: -1, stdout, stderr });
+    });
+    child.on('close', (code) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve({ code, stdout, stderr });
+    });
+  });
+}
+
+function getConfigFilePath(agentId: AgentId): string | null {
+  const home = os.homedir();
+  switch (agentId) {
+    case 'claude':
+      return path.join(home, '.claude', 'settings.json');
+    case 'codex':
+      return path.join(home, '.codex', 'config.toml');
+    case 'pi':
+      return path.join(home, '.pi', 'agent', 'settings.json');
+    case 'gemini':
+      return path.join(home, '.gemini', 'settings.json');
+    case 'opencode':
+      return path.join(home, '.config', 'opencode', 'opencode.json');
+    case 'antigravity':
+      return process.platform === 'win32'
+        ? path.join(home, 'AppData', 'Roaming', 'Antigravity', 'User', 'settings.json')
+        : path.join(home, '.gemini', 'antigravity', 'antigravity_state.pbtxt');
+    default:
+      return null;
+  }
+}
+
+async function probeCliVersion(command: string): Promise<string | null> {
+  const res = await runQuickCommand(command, ['--version'], 2200);
+  if (res.code !== 0) return null;
+  const line = `${res.stdout}\n${res.stderr}`
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .find((l) => /\d+\.\d+/.test(l));
+  return line ? line.slice(0, 48) : null;
+}
+
+async function probeCodex(base: AgentDetection): Promise<AgentDetection> {
+  const home = os.homedir();
+  const liveModels: AgentModelOption[] = [];
+  let defaultModel: string | null = null;
+  let liveQuotaPercent: number | null = null;
+  let quotaWindowPrimary: QuotaWindow | null = null;
+  let quotaWindowSecondary: QuotaWindow | null = null;
+  let planType: string | null = null;
+
+  await new Promise<void>((resolve) => {
+    const target = resolveSpawnTarget('codex', ['-c', 'mcp_servers={}', 'app-server']);
+    const child = spawn(target.command, target.args, {
+      env: buildSubprocessEnv(),
+      shell: target.shell,
+      windowsHide: true,
+      stdio: ['pipe', 'pipe', 'pipe']
+    });
+    let buf = '';
+    let settled = false;
+    let gotModels = false;
+    let gotLimits = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      try {
+        child.kill('SIGTERM');
+      } catch {
+        // Ignore kill error
+      }
+      resolve();
+    };
+    const timer = setTimeout(finish, 7000);
+
+    child.on('error', finish);
+    child.stdout.on('data', (chunk: Buffer) => {
+      buf += chunk.toString('utf8');
+      const lines = buf.split(/\r?\n/);
+      buf = lines.pop() ?? '';
+      for (const line of lines) {
+        if (!line.trim()) continue;
+        try {
+          const msg = JSON.parse(line) as {
+            id?: number;
+            result?: Record<string, unknown>;
+          };
+          if (msg.id === 1) {
+            child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'initialized', params: {} })}\n`);
+            child.stdin.write(
+              `${JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'model/list', params: { limit: 100 } })}\n`
+            );
+            child.stdin.write(
+              `${JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'account/rateLimits/read', params: {} })}\n`
+            );
+          } else if (msg.id === 2) {
+            const items = (msg.result?.data as Array<{
+              id?: string;
+              displayName?: string;
+              description?: string;
+              isDefault?: boolean;
+              supportedReasoningEfforts?: Array<string | { reasoningEffort?: string }>;
+            }>) ?? [];
+            const utilityIds = new Set(['codex-auto-review', 'gpt-reserve']);
+            for (const item of items) {
+              if (!item.id || utilityIds.has(item.id)) continue;
+              if (item.isDefault) defaultModel = item.id;
+              const rawEfforts = (item.supportedReasoningEfforts ?? [])
+                .map((e) => (typeof e === 'string' ? e : e.reasoningEffort ?? ''))
+                .filter((e): e is ReasoningEffort =>
+                  EFFORT_ORDER.includes(e as ReasoningEffort)
+                );
+              const supportedEfforts: ReasoningEffort[] =
+                rawEfforts.length > 0 ? rawEfforts : ['low', 'medium', 'high', 'xhigh'];
+              liveModels.push({
+                id: item.id,
+                label: item.displayName ?? item.id,
+                description: item.description,
+                isDefault: Boolean(item.isDefault),
+                supportedEfforts
+              });
+            }
+            if (!defaultModel && liveModels[0]) {
+              defaultModel = liveModels[0].id;
+              liveModels[0].isDefault = true;
+            }
+            gotModels = true;
+            if (gotLimits) finish();
+          } else if (msg.id === 3) {
+            const rateLimits = msg.result?.rateLimits as
+              | {
+                  primary?: { usedPercent?: number; windowDurationMins?: number; resetsAt?: number };
+                  secondary?: { usedPercent?: number; windowDurationMins?: number; resetsAt?: number };
+                  planType?: string;
+                }
+              | undefined;
+            if (typeof rateLimits?.primary?.usedPercent === 'number') {
+              liveQuotaPercent = rateLimits.primary.usedPercent;
+              quotaWindowPrimary = {
+                usedPercent: rateLimits.primary.usedPercent,
+                windowMins: rateLimits.primary.windowDurationMins ?? 300,
+                resetsAt: rateLimits.primary.resetsAt ?? null
+              };
+            }
+            if (typeof rateLimits?.secondary?.usedPercent === 'number') {
+              quotaWindowSecondary = {
+                usedPercent: rateLimits.secondary.usedPercent,
+                windowMins: rateLimits.secondary.windowDurationMins ?? 10080,
+                resetsAt: rateLimits.secondary.resetsAt ?? null
+              };
+            }
+            if (typeof rateLimits?.planType === 'string') {
+              planType = rateLimits.planType;
+            }
+            gotLimits = true;
+            if (gotModels) finish();
+          }
+        } catch {
+          // Ignore malformed JSON line
+        }
+      }
+    });
+
+    child.stdin.write(
+      `${JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'initialize',
+        params: { clientInfo: { name: 'phasor', version: '0.1.0' } }
+      })}\n`
+    );
+  });
+
+  // Fallback to ~/.codex/models_cache.json only when live model/list returns empty
+  if (liveModels.length === 0) {
+    const seen = new Set<string>();
+    const cache = readJsonSafe<{
+      models?: Array<{ slug?: string; display_name?: string; visibility?: string }>;
+    }>(path.join(home, '.codex', 'models_cache.json'));
+    for (const m of cache?.models ?? []) {
+      if (
+        !m.slug ||
+        seen.has(m.slug) ||
+        m.visibility === 'hide' ||
+        m.slug === 'codex-auto-review' ||
+        m.slug === 'gpt-reserve'
+      ) {
+        continue;
+      }
+      seen.add(m.slug);
+      liveModels.push({
+        id: m.slug,
+        label: m.display_name || m.slug,
+        isDefault: false,
+        supportedEfforts: ['low', 'medium', 'high', 'xhigh', 'max']
+      });
+    }
+  }
+
+  // Discover local Codex accounts (active JWT + saved multi-account vault)
+  const accounts: DetectedAccount[] = [];
+  const seenEmails = new Set<string>();
+  const auth = readJsonSafe<{ auth_mode?: string; tokens?: { id_token?: string } }>(
+    path.join(home, '.codex', 'auth.json')
+  );
+  const jwt = decodeJwtPayload(auth?.tokens?.id_token);
+  const activeEmail = typeof jwt?.email === 'string' ? jwt.email : null;
+  const activePlanRaw =
+    (jwt?.['https://api.openai.com/auth'] as { chatgpt_plan_type?: string } | undefined)
+      ?.chatgpt_plan_type ?? planType;
+  const activePlan = activePlanRaw
+    ? activePlanRaw.charAt(0).toUpperCase() + activePlanRaw.slice(1)
+    : 'ChatGPT';
+
+  if (activeEmail) {
+    seenEmails.add(activeEmail);
+    accounts.push({
+      id: `acct-codex-${activeEmail}`,
+      agentId: 'codex',
+      label: `${activeEmail} (${activePlan})`,
+      email: activeEmail,
+      plan: activePlan,
+      source: 'codex-auth',
+      isActive: true,
+      envOverrides: {}
+    });
+  }
+
+  const vault = readJsonSafe<{
+    accounts?: Array<{ email?: string; label?: string; planType?: string }>;
+  }>(path.join(home, '.codex', '.codexhost-native-accounts', 'vault.json'));
+  for (const va of vault?.accounts ?? []) {
+    const email = va.email || va.label;
+    if (!email || seenEmails.has(email)) continue;
+    seenEmails.add(email);
+    const plan = va.planType
+      ? va.planType.charAt(0).toUpperCase() + va.planType.slice(1)
+      : 'ChatGPT';
+    accounts.push({
+      id: `acct-codex-${email}`,
+      agentId: 'codex',
+      label: `${email} (${plan})`,
+      email,
+      plan,
+      source: 'codex-vault',
+      isActive: false,
+      envOverrides: {}
+    });
+  }
+
+  const finalModels = liveModels.length > 0 ? liveModels : base.models;
+  const finalDefault = defaultModel ?? finalModels[0]?.id ?? base.defaultModel;
+  const activeLabel = accounts.find((a) => a.isActive)?.label ?? accounts[0]?.label ?? null;
+  const detailParts = [];
+  if (activeLabel) detailParts.push(activeLabel);
+  else if (planType) detailParts.push(`ChatGPT ${planType}`);
+  if (liveQuotaPercent !== null) detailParts.push(`5h ${liveQuotaPercent}%`);
+
+  return {
+    ...base,
+    authStatus: 'ready',
+    accounts,
+    activeAccountLabel: activeLabel,
+    hasQuotaData: liveQuotaPercent !== null || quotaWindowPrimary !== null || quotaWindowSecondary !== null,
+    liveQuotaPercent,
+    quotaWindowPrimary,
+    quotaWindowSecondary,
+    statusDetail: detailParts.join(' · ') || 'Codex CLI Ready',
+    models: finalModels,
+    defaultModel: finalDefault
+  };
+}
+
+async function probeOpenCode(base: AgentDetection): Promise<AgentDetection> {
+  const models: AgentModelOption[] = [];
+  let defaultModel: string | null = null;
+  const accounts: DetectedAccount[] = [];
+
+  const [authOut] = await Promise.all([
+    runQuickCommand('opencode', ['auth', 'list'], 3500),
+    new Promise<void>((resolve) => {
+      const target = resolveSpawnTarget('opencode', ['acp']);
+      const child = spawn(target.command, target.args, {
+        env: buildSubprocessEnv(),
+        shell: target.shell,
+        stdio: ['pipe', 'pipe', 'pipe']
+      });
+      let buf = '';
+      let settled = false;
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        try {
+          child.kill('SIGTERM');
+        } catch {
+          // Ignore kill error
+        }
+        resolve();
+      };
+      const timer = setTimeout(finish, 4500);
+
+      child.on('error', finish);
+      child.stdout.on('data', (chunk: Buffer) => {
+        buf += chunk.toString('utf8');
+        const lines = buf.split(/\r?\n/);
+        buf = lines.pop() ?? '';
+        for (const line of lines) {
+          if (!line.trim()) continue;
+          try {
+            const msg = JSON.parse(line) as { id?: number; result?: Record<string, unknown> };
+            if (msg.id === 1) {
+              child.stdin.write(
+                `${JSON.stringify({
+                  jsonrpc: '2.0',
+                  id: 2,
+                  method: 'session/new',
+                  params: { cwd: process.cwd(), mcpServers: [] }
+                })}\n`
+              );
+            } else if (msg.id === 2) {
+              const configOpts = (msg.result?.configOptions as Array<{
+                id?: string;
+                currentValue?: string;
+                options?: Array<{ value?: string; name?: string }>;
+              }>) ?? [];
+              const modelOpt = configOpts.find((o) => o.id === 'model');
+              if (modelOpt?.currentValue) {
+                defaultModel = modelOpt.currentValue;
+              }
+              for (const opt of (modelOpt?.options ?? []).slice(0, 60)) {
+                if (!opt.value) continue;
+                models.push({
+                  id: opt.value,
+                  label: opt.name || opt.value,
+                  isDefault: opt.value === defaultModel,
+                  supportedEfforts: []
+                });
+              }
+              finish();
+            }
+          } catch {
+            // Ignore malformed JSON line
+          }
+        }
+      });
+
+      child.stdin.write(
+        `${JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'initialize',
+          params: {
+            protocolVersion: 1,
+            clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
+            clientInfo: { name: 'phasor', version: '0.1.0' }
+          }
+        })}\n`
+      );
+    })
+  ]);
+
+  const cleanAuth = authOut.stdout.replace(/\x1b\[[0-9;]*m/g, '');
+  for (const line of cleanAuth.split(/\r?\n/)) {
+    const m = line.match(/^•\s+(.+?)\s+(?:api|oauth|[A-Z0-9_]+)$/);
+    if (m?.[1]) {
+      const name = m[1].trim();
+      accounts.push({
+        id: `acct-opencode-${name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
+        agentId: 'opencode',
+        label: name,
+        email: null,
+        plan: 'OpenCode Credential',
+        source: 'opencode-auth',
+        isActive: accounts.length === 0,
+        envOverrides: {}
+      });
+    }
+  }
+
+  if (models.length === 0) {
+    const res = await runQuickCommand('opencode', ['models'], 3500);
+    if (res.code === 0) {
+      for (const line of res.stdout.split(/\r?\n/).slice(0, 50)) {
+        const id = line.trim();
+        if (!id || id.includes(' ')) continue;
+        models.push({ id, label: id, isDefault: models.length === 0, supportedEfforts: [] });
+      }
+    }
+  }
+
+  const finalModels = models.length > 0 ? models : base.models;
+  const finalDefault = defaultModel ?? finalModels[0]?.id ?? base.defaultModel;
+  const activeLabel = accounts[0]?.label ?? null;
+
+  return {
+    ...base,
+    authStatus: 'ready',
+    accounts,
+    activeAccountLabel: activeLabel,
+    statusDetail: activeLabel
+      ? `${activeLabel} · ${finalModels.length} 个可用模型`
+      : `${finalModels.length} 个可用模型`,
+    models: finalModels,
+    defaultModel: finalDefault
+  };
+}
+
+async function probePi(base: AgentDetection): Promise<AgentDetection> {
+  const piDir = path.join(os.homedir(), '.pi', 'agent');
+  const settings = readJsonSafe<{ defaultProvider?: string; defaultModel?: string }>(
+    path.join(piDir, 'settings.json')
+  );
+  const auth = readJsonSafe<Record<string, unknown>>(path.join(piDir, 'auth.json')) ?? {};
+  const customModels = readJsonSafe<{
+    providers?: Record<string, { models?: Array<{ id?: string; name?: string }> }>;
+  }>(path.join(piDir, 'models.json'));
+  const storeModels = readJsonSafe<
+    Record<string, { models?: Array<{ id?: string; name?: string }> }>
+  >(path.join(piDir, 'models-store.json'));
+
+  const defaultFull =
+    settings?.defaultProvider && settings?.defaultModel
+      ? `${settings.defaultProvider}/${settings.defaultModel}`
+      : null;
+
+  const models: AgentModelOption[] = [];
+  const seen = new Set<string>();
+  const addModel = (provider: string, id?: string, name?: string) => {
+    if (!id) return;
+    const full = id.includes('/') ? id : `${provider}/${id}`;
+    if (seen.has(full)) return;
+    seen.add(full);
+    models.push({
+      id: full,
+      label: name ? `${name} (${provider})` : full,
+      isDefault: full === defaultFull,
+      supportedEfforts: ['low', 'medium', 'high', 'xhigh']
+    });
+  };
+
+  if (defaultFull) {
+    addModel(settings!.defaultProvider!, settings!.defaultModel!, settings!.defaultModel!);
+  }
+
+  for (const [prov, data] of Object.entries(customModels?.providers ?? {})) {
+    for (const m of data.models ?? []) {
+      addModel(prov, m.id, m.name);
+      if (models.length >= 45) break;
+    }
+  }
+
+  const authProviders = Object.keys(auth);
+  for (const prov of authProviders) {
+    for (const m of storeModels?.[prov]?.models ?? []) {
+      addModel(prov, m.id, m.name);
+      if (models.length >= 60) break;
+    }
+  }
+
+  const accounts: DetectedAccount[] = [];
+  for (const prov of authProviders) {
+    accounts.push({
+      id: `acct-pi-${prov}`,
+      agentId: 'pi',
+      label: prov,
+      email: null,
+      plan: 'Pi Auth',
+      source: 'pi-auth',
+      isActive: prov === settings?.defaultProvider,
+      envOverrides: {}
+    });
+  }
+  for (const prov of Object.keys(customModels?.providers ?? {})) {
+    if (!authProviders.includes(prov)) {
+      accounts.push({
+        id: `acct-pi-${prov}`,
+        agentId: 'pi',
+        label: `${prov} (本地路由)`,
+        email: null,
+        plan: 'Custom Provider',
+        source: 'pi-models',
+        isActive: false,
+        envOverrides: {}
+      });
+    }
+  }
+
+  const finalModels = models.length > 0 ? models : base.models;
+  const finalDefault = defaultFull ?? finalModels[0]?.id ?? base.defaultModel;
+  const activeLabel = accounts.find((a) => a.isActive)?.label ?? accounts[0]?.label ?? null;
+
+  return {
+    ...base,
+    authStatus: authProviders.length > 0 || customModels ? 'ready' : 'unauthenticated',
+    accounts,
+    activeAccountLabel: activeLabel,
+    statusDetail: `${finalModels.length} 个模型 · ${authProviders.length} 个已认证 Provider`,
+    models: finalModels,
+    defaultModel: finalDefault
+  };
+}
+
+async function probeClaude(base: AgentDetection): Promise<AgentDetection> {
+  const home = os.homedir();
+  const claudeSettings = readJsonSafe<{
+    model?: string;
+    env?: Record<string, string>;
+  }>(path.join(home, '.claude', 'settings.json'));
+  const claudeRoot = readJsonSafe<{
+    oauthAccount?: { emailAddress?: string; organizationName?: string; billingType?: string };
+  }>(path.join(home, '.claude.json'));
+
+  const authRes = await runQuickCommand('claude', ['auth', 'status'], 3000);
+  let loggedIn = false;
+  try {
+    const parsed = JSON.parse(authRes.stdout) as { loggedIn?: boolean };
+    loggedIn = Boolean(parsed.loggedIn);
+  } catch {
+    loggedIn = false;
+  }
+
+  const baseUrl = claudeSettings?.env?.ANTHROPIC_BASE_URL;
+  let proxyOffline = false;
+  if (baseUrl && /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?/i.test(baseUrl)) {
+    const alive = await checkLocalTcp(baseUrl, 300);
+    if (!alive) proxyOffline = true;
+  }
+
+  const accounts: DetectedAccount[] = [];
+  const oauthEmail = claudeRoot?.oauthAccount?.emailAddress ?? null;
+  if (loggedIn || oauthEmail) {
+    accounts.push({
+      id: 'acct-claude-oauth',
+      agentId: 'claude',
+      label: oauthEmail ? `${oauthEmail} (OAuth)` : 'Claude 官方订阅 (OAuth)',
+      email: oauthEmail,
+      plan: claudeRoot?.oauthAccount?.billingType ?? 'OAuth',
+      source: 'claude-oauth',
+      isActive: !baseUrl || proxyOffline,
+      envOverrides: { ANTHROPIC_BASE_URL: '' }
+    });
+  }
+  if (baseUrl) {
+    accounts.push({
+      id: 'acct-claude-router',
+      agentId: 'claude',
+      label: `本地路由 (${baseUrl})`,
+      email: null,
+      plan: proxyOffline ? '未启动' : 'Router',
+      source: 'claude-settings',
+      isActive: !proxyOffline,
+      envOverrides: { ANTHROPIC_BASE_URL: baseUrl }
+    });
+  }
+
+  const models: AgentModelOption[] = [];
+  const seen = new Set<string>();
+  const add = (id?: string, label?: string, isDefault = false) => {
+    if (!id || seen.has(id)) return;
+    seen.add(id);
+    models.push({
+      id,
+      label: label ?? id,
+      isDefault,
+      supportedEfforts: ['low', 'medium', 'high', 'max']
+    });
+  };
+
+  if (claudeSettings?.model) {
+    add(claudeSettings.model, `${claudeSettings.model} (本机配置)`, true);
+  }
+  for (const m of base.models) {
+    add(m.id, m.label, models.length === 0);
+  }
+  add(claudeSettings?.env?.ANTHROPIC_DEFAULT_SONNET_MODEL);
+  add(claudeSettings?.env?.ANTHROPIC_DEFAULT_OPUS_MODEL);
+  add(claudeSettings?.env?.ANTHROPIC_DEFAULT_HAIKU_MODEL);
+  add('sonnet', 'Claude Sonnet (CLI 别名)');
+  add('opus', 'Claude Opus (CLI 别名)');
+  add('haiku', 'Claude Haiku (CLI 别名)');
+
+  const activeLabel = accounts.find((a) => a.isActive)?.label ?? accounts[0]?.label ?? null;
+  const authStatus = loggedIn
+    ? 'ready'
+    : proxyOffline
+      ? 'proxy_offline'
+      : 'unauthenticated';
+  const statusDetail =
+    loggedIn && proxyOffline
+      ? `OAuth 已登录 (本地路由 ${baseUrl} 未启动)`
+      : loggedIn
+        ? activeLabel ?? 'Claude OAuth 已连接'
+        : proxyOffline
+          ? `本地路由 ${baseUrl} 未启动`
+          : '需执行 claude 登录';
+
+  return {
+    ...base,
+    authStatus,
+    accounts,
+    activeAccountLabel: activeLabel,
+    statusDetail,
+    models,
+    defaultModel: models[0]?.id ?? base.defaultModel
+  };
+}
+
+function groupAntigravityModels(rawModels: Array<{ id: string; label: string }>): AgentModelOption[] {
+  const familyBuckets = new Map<
+    string,
+    {
+      baseId: string;
+      cleanLabel: string;
+      variants: Array<{ effort: ReasoningEffort; id: string; label: string }>;
+    }
+  >();
+  const standalone: Array<{ id: string; label: string }> = [];
+
+  for (const m of rawModels) {
+    const match = m.id.match(/^(.+)-(low|medium|high|xhigh|max)$/i);
+    if (!match) {
+      standalone.push(m);
+      continue;
+    }
+    const baseId = match[1];
+    const effort = match[2].toLowerCase() as ReasoningEffort;
+    const cleanLabel = m.label.replace(/\s*\((Low|Medium|High|XHigh|Max)\)\s*$/i, '').trim() || baseId;
+    const bucket = familyBuckets.get(baseId) ?? { baseId, cleanLabel, variants: [] };
+    if (!bucket.variants.some((v) => v.effort === effort)) {
+      bucket.variants.push({ effort, id: m.id, label: m.label });
+    }
+    familyBuckets.set(baseId, bucket);
+  }
+
+  const grouped: AgentModelOption[] = [];
+  for (const bucket of familyBuckets.values()) {
+    if (bucket.variants.length >= 2) {
+      const supportedEfforts = EFFORT_ORDER.filter((ef) =>
+        bucket.variants.some((v) => v.effort === ef)
+      );
+      const effortVariantMap: Record<string, string> = {};
+      for (const v of bucket.variants) {
+        effortVariantMap[v.effort] = v.id;
+      }
+      grouped.push({
+        id: bucket.baseId,
+        label: bucket.cleanLabel,
+        isDefault: bucket.baseId === 'gemini-4-neon',
+        supportedEfforts,
+        effortVariantMap
+      });
+    } else {
+      const single = bucket.variants[0];
+      grouped.push({
+        id: single.id,
+        label: single.label,
+        isDefault: false,
+        supportedEfforts: []
+      });
+    }
+  }
+
+  for (const s of standalone) {
+    grouped.push({
+      id: s.id,
+      label: s.label,
+      isDefault: false,
+      supportedEfforts: []
+    });
+  }
+
+  if (grouped.length > 0 && !grouped.some((m) => m.isDefault)) {
+    grouped[0].isDefault = true;
+  }
+  return grouped;
+}
+
+async function probeAntigravity(base: AgentDetection): Promise<AgentDetection> {
+  const home = os.homedir();
+  const [modelsRes, usageRes] = await Promise.all([
+    runQuickCommand('agy', ['models'], 9000),
+    runQuickCommand('agy', ['usage'], 9000)
+  ]);
+
+  const combined = `${modelsRes.stdout}\n${modelsRes.stderr}`;
+  const needsLogin = /please sign in/i.test(combined);
+
+  const rawModels: Array<{ id: string; label: string }> = [];
+  if (!needsLogin && modelsRes.stdout.trim()) {
+    for (const line of modelsRes.stdout.split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (!trimmed || /^fetching/i.test(trimmed)) continue;
+      const parts = trimmed.split('\t');
+      const id = parts[0]?.trim();
+      const label = parts[1]?.trim() || id;
+      if (id && /^[a-z0-9][a-z0-9._-]+$/i.test(id)) {
+        rawModels.push({ id, label });
+      }
+    }
+  }
+  const models: AgentModelOption[] = rawModels.length > 0 ? groupAntigravityModels(rawModels) : [];
+
+  let liveQuotaPercent: number | null = null;
+  let quotaWindowPrimary: QuotaWindow | null = null;
+  let quotaWindowSecondary: QuotaWindow | null = null;
+
+  for (const line of usageRes.stdout.split(/\r?\n/)) {
+    const parts = line.split('\t').map((s) => s.trim());
+    if (parts.length < 3) continue;
+    const [group, metric, pctStr, resetIso] = parts;
+    const pctMatch = pctStr.match(/(\d+)/);
+    if (!pctMatch) continue;
+    const remaining = Number(pctMatch[1]);
+    const used = Math.max(0, Math.min(100, 100 - remaining));
+    const resetsAt = resetIso ? Math.floor(Date.parse(resetIso) / 1000) || null : null;
+
+    if (/gemini/i.test(group)) {
+      if (/five hour/i.test(metric)) {
+        liveQuotaPercent = used;
+        quotaWindowPrimary = { usedPercent: used, windowMins: 300, resetsAt };
+      } else if (/weekly/i.test(metric)) {
+        quotaWindowSecondary = { usedPercent: used, windowMins: 10080, resetsAt };
+      }
+    }
+  }
+
+  const meta = readJsonSafe<{
+    verified?: { email?: string };
+    emailHint?: string;
+  }>(path.join(home, '.gemini', 'antigravity-acp-meta.json'));
+  const email = meta?.verified?.email || meta?.emailHint || null;
+  const accounts: DetectedAccount[] = [];
+  if (email || !needsLogin) {
+    accounts.push({
+      id: 'acct-agy-local',
+      agentId: 'antigravity',
+      label: email ?? 'Antigravity Google Account',
+      email,
+      plan: 'Google Account',
+      source: 'agy-cli',
+      isActive: true,
+      envOverrides: {}
+    });
+  }
+
+  const finalModels = models.length > 0 ? models : base.models;
+  const defaultModel =
+    finalModels.find((m) => m.isDefault)?.id ?? finalModels[0]?.id ?? base.defaultModel;
+  const activeLabel = accounts[0]?.label ?? null;
+  const detailParts = [];
+  if (activeLabel) detailParts.push(activeLabel);
+  if (liveQuotaPercent !== null) detailParts.push(`5h 已用 ${liveQuotaPercent}%`);
+
+  return {
+    ...base,
+    authStatus: needsLogin ? 'unauthenticated' : 'ready',
+    accounts,
+    activeAccountLabel: activeLabel,
+    hasQuotaData: liveQuotaPercent !== null || quotaWindowPrimary !== null || quotaWindowSecondary !== null,
+    liveQuotaPercent,
+    quotaWindowPrimary,
+    quotaWindowSecondary,
+    statusDetail: needsLogin
+      ? '需在终端执行 agy 登录'
+      : detailParts.join(' · ') || 'Antigravity CLI Ready',
+    models: finalModels,
+    defaultModel
+  };
+}
+
+async function probeGemini(base: AgentDetection): Promise<AgentDetection> {
+  const home = os.homedir();
+  const settings = readJsonSafe<{ model?: { name?: string } }>(
+    path.join(home, '.gemini', 'settings.json')
+  );
+  const googleAccounts = readJsonSafe<{ active?: string; old?: string[] }>(
+    path.join(home, '.gemini', 'google_accounts.json')
+  );
+  const configuredModel = settings?.model?.name;
+
+  const accounts: DetectedAccount[] = [];
+  if (googleAccounts?.active) {
+    accounts.push({
+      id: `acct-gemini-${googleAccounts.active}`,
+      agentId: 'gemini',
+      label: googleAccounts.active,
+      email: googleAccounts.active,
+      plan: 'Google Account',
+      source: 'gemini-oauth',
+      isActive: true,
+      envOverrides: {}
+    });
+  }
+  for (const oldEmail of googleAccounts?.old ?? []) {
+    if (!oldEmail || oldEmail === googleAccounts?.active) continue;
+    accounts.push({
+      id: `acct-gemini-${oldEmail}`,
+      agentId: 'gemini',
+      label: oldEmail,
+      email: oldEmail,
+      plan: 'Google Account',
+      source: 'gemini-oauth',
+      isActive: false,
+      envOverrides: {}
+    });
+  }
+
+  let authError: string | null = null;
+  await new Promise<void>((resolve) => {
+    const target = resolveSpawnTarget('gemini', ['--acp']);
+    const child = spawn(target.command, target.args, {
+      env: buildSubprocessEnv(),
+      shell: target.shell,
+      stdio: ['pipe', 'pipe', 'pipe']
+    });
+    let buf = '';
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      try {
+        child.kill('SIGTERM');
+      } catch {
+        // Ignore kill error
+      }
+      resolve();
+    };
+    const timer = setTimeout(finish, 4000);
+    child.on('error', finish);
+    child.stdout.on('data', (chunk: Buffer) => {
+      buf += chunk.toString('utf8');
+      const lines = buf.split(/\r?\n/);
+      buf = lines.pop() ?? '';
+      for (const line of lines) {
+        if (!line.trim()) continue;
+        try {
+          const msg = JSON.parse(line) as { id?: number; error?: { message?: string } };
+          if (msg.id === 1) {
+            child.stdin.write(
+              `${JSON.stringify({
+                jsonrpc: '2.0',
+                id: 2,
+                method: 'session/new',
+                params: { cwd: process.cwd(), mcpServers: [] }
+              })}\n`
+            );
+          } else if (msg.id === 2) {
+            if (msg.error?.message) {
+              authError = msg.error.message;
+            }
+            finish();
+          }
+        } catch {
+          // Ignore malformed JSON line
+        }
+      }
+    });
+    child.stdin.write(
+      `${JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'initialize',
+        params: {
+          protocolVersion: 1,
+          clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
+          clientInfo: { name: 'phasor', version: '0.1.0' }
+        }
+      })}\n`
+    );
+  });
+
+  const models: AgentModelOption[] = [];
+  if (configuredModel) {
+    models.push({ id: configuredModel, label: `${configuredModel} (本机默认)`, isDefault: true, supportedEfforts: [] });
+  }
+  for (const m of base.models) {
+    if (!models.some((x) => x.id === m.id)) {
+      models.push({ ...m, isDefault: models.length === 0 });
+    }
+  }
+
+  const unauth = Boolean(authError && /api key|auth|sign in/i.test(authError));
+  const activeLabel = accounts[0]?.label ?? null;
+
+  return {
+    ...base,
+    authStatus: unauth ? 'unauthenticated' : 'ready',
+    accounts,
+    activeAccountLabel: activeLabel,
+    statusDetail: unauth
+      ? `${activeLabel ? `${activeLabel} · ` : ''}需配置 GEMINI_API_KEY 或切换 OAuth`
+      : activeLabel ?? 'Gemini ACP Ready',
+    models,
+    defaultModel: models[0]?.id ?? base.defaultModel
+  };
+}
+
+export async function discoverAgentsAsync(
+  adapters: AgentAdapter[],
+  opts?: { forceRefresh?: boolean }
+): Promise<AgentDetection[]> {
+  const now = Date.now();
+  if (!opts?.forceRefresh && discoveryCache && now < discoveryCache.expiresAt) {
+    return discoveryCache.agents;
+  }
+
+  const defaultCapabilities = {
+    supportsEffort: false,
+    supportsMode: false,
+    supportsResume: false,
+    supportsFork: false,
+    supportsApproval: false,
+    supportsAcpFallback: false,
+    supportedTransports: ['native' as const]
+  };
+
+  const results = await Promise.all(
+    adapters.map(async (adapter): Promise<AgentDetection> => {
+      const capabilities = adapter.capabilities ?? defaultCapabilities;
+      if (adapter.mode === 'builtin') {
+        return {
+          id: adapter.id,
+          label: adapter.label,
+          available: true,
+          commandPath: 'builtin',
+          mode: 'builtin',
+          transport: adapter.transport,
+          tier: adapter.tier,
+          capabilities,
+          version: 'builtin',
+          authStatus: 'ready',
+          statusDetail: '离线演练沙盒',
+          configFilePath: null,
+          accounts: [],
+          activeAccountLabel: null,
+          hasQuotaData: false,
+          liveQuotaPercent: null,
+          quotaWindowPrimary: null,
+          quotaWindowSecondary: null,
+          models: adapter.models ?? [],
+          defaultModel: adapter.defaultModel ?? null
+        };
+      }
+
+      const found = adapter.commandName ? resolveCommand(adapter.commandName) : null;
+      const version = found && adapter.commandName ? await probeCliVersion(adapter.commandName) : null;
+      const base: AgentDetection = {
+        id: adapter.id,
+        label: adapter.label,
+        available: Boolean(found),
+        commandPath: found,
+        mode: 'cli',
+        transport: adapter.transport,
+        tier: adapter.tier,
+        capabilities,
+        version,
+        authStatus: found ? 'ready' : 'not_installed',
+        statusDetail: found ? null : '未检测到 CLI',
+        configFilePath: getConfigFilePath(adapter.id),
+        accounts: [],
+        activeAccountLabel: null,
+        hasQuotaData: false,
+        liveQuotaPercent: null,
+        quotaWindowPrimary: null,
+        quotaWindowSecondary: null,
+        models: adapter.models ?? [],
+        defaultModel: adapter.defaultModel ?? null
+      };
+
+      if (!found) return base;
+
+      switch (adapter.id) {
+        case 'codex':
+          return probeCodex(base);
+        case 'opencode':
+          return probeOpenCode(base);
+        case 'pi':
+          return probePi(base);
+        case 'claude':
+          return probeClaude(base);
+        case 'antigravity':
+          return probeAntigravity(base);
+        case 'gemini':
+          return probeGemini(base);
+        default:
+          return base;
+      }
+    })
+  );
+
+  discoveryCache = { agents: results, expiresAt: Date.now() + CACHE_TTL_MS };
+  if (cacheFilePath) {
+    try {
+      fs.mkdirSync(path.dirname(cacheFilePath), { recursive: true });
+      const tmp = `${cacheFilePath}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify({ updatedAt: new Date().toISOString(), agents: results }, null, 2), 'utf8');
+      fs.renameSync(tmp, cacheFilePath);
+    } catch {
+      // Ignore cache write errors
+    }
+  }
+  return results;
+}

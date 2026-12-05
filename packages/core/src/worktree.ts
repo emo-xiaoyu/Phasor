@@ -1,0 +1,199 @@
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+
+export interface WorktreeProvisionResult {
+  branchName: string;
+  worktreePath: string;
+  isGitRepo: boolean;
+  isolated: boolean;
+}
+
+export interface GitDiffSnapshot {
+  stat: string;
+  diff: string;
+  changedFiles: string[];
+}
+
+function runGit(args: string[], cwd: string): string {
+  return execFileSync('git', args, {
+    cwd,
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe']
+  }).trim();
+}
+
+export function isGitRepository(dirPath: string): boolean {
+  if (!fs.existsSync(dirPath)) return false;
+  try {
+    const out = runGit(['rev-parse', '--is-inside-work-tree'], dirPath);
+    return out === 'true';
+  } catch {
+    return false;
+  }
+}
+
+export function slugify(input: string): string {
+  return input
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 28) || 'task';
+}
+
+export function provisionWorktree(params: {
+  repoPath: string;
+  taskId: string;
+  title: string;
+  worktreesRoot: string;
+  useWorktree: boolean;
+  branchPrefix?: string;
+}): WorktreeProvisionResult {
+  const resolvedRepo = path.resolve(params.repoPath);
+  fs.mkdirSync(resolvedRepo, { recursive: true });
+
+  const gitRepo = isGitRepository(resolvedRepo);
+  let hasTrackedFiles = false;
+  if (gitRepo) {
+    try {
+      hasTrackedFiles = Boolean(runGit(['ls-files'], resolvedRepo));
+    } catch {
+      hasTrackedFiles = false;
+    }
+  }
+
+  if (!gitRepo || !params.useWorktree || !hasTrackedFiles) {
+    let branchName = 'workspace';
+    if (gitRepo) {
+      try {
+        branchName = runGit(['rev-parse', '--abbrev-ref', 'HEAD'], resolvedRepo);
+      } catch {
+        branchName = 'HEAD';
+      }
+    }
+    return {
+      branchName,
+      worktreePath: resolvedRepo,
+      isGitRepo: gitRepo,
+      isolated: false
+    };
+  }
+
+  fs.mkdirSync(params.worktreesRoot, { recursive: true });
+  const shortId = params.taskId.slice(0, 8);
+  const slug = slugify(params.title);
+  const rawPrefix = (params.branchPrefix ?? 'phasor/').trim() || 'phasor/';
+  const normalizedPrefix =
+    rawPrefix.endsWith('/') || rawPrefix.endsWith('-') ? rawPrefix : `${rawPrefix}/`;
+  const branchName = `${normalizedPrefix}${slug}-${shortId}`;
+  const worktreePath = path.join(params.worktreesRoot, `${slug}-${shortId}`);
+
+  try {
+    runGit(['worktree', 'add', '-b', branchName, worktreePath], resolvedRepo);
+    return {
+      branchName,
+      worktreePath,
+      isGitRepo: true,
+      isolated: true
+    };
+  } catch {
+    // Fallback to direct repo path if repo has no commits yet or worktree add fails
+    return {
+      branchName: 'main',
+      worktreePath: resolvedRepo,
+      isGitRepo: true,
+      isolated: false
+    };
+  }
+}
+
+export function removeWorktree(repoPath: string, worktreePath: string): void {
+  if (path.resolve(repoPath) === path.resolve(worktreePath)) return;
+  if (!fs.existsSync(worktreePath)) return;
+  try {
+    runGit(['worktree', 'remove', '--force', worktreePath], repoPath);
+  } catch {
+    try {
+      fs.rmSync(worktreePath, { recursive: true, force: true });
+    } catch {
+      // Ignore cleanup errors
+    }
+  }
+}
+
+export function captureGitDiff(worktreePath: string): GitDiffSnapshot {
+  if (!isGitRepository(worktreePath)) {
+    return {
+      stat: 'Not a Git repository',
+      diff: '',
+      changedFiles: []
+    };
+  }
+
+  let stat = '';
+  let diff = '';
+  const changedFiles = new Set<string>();
+
+  try {
+    stat = runGit(['diff', '--stat'], worktreePath);
+  } catch {
+    stat = '';
+  }
+
+  try {
+    diff = runGit(['diff'], worktreePath);
+  } catch {
+    diff = '';
+  }
+
+  try {
+    const statusOut = runGit(['status', '--porcelain'], worktreePath);
+    for (const line of statusOut.split(/\r?\n/)) {
+      if (!line.trim()) continue;
+      const filePart = line.slice(3).trim();
+      if (filePart) changedFiles.add(filePart);
+    }
+  } catch {
+    // Ignore status errors
+  }
+
+  return {
+    stat: stat || (changedFiles.size > 0 ? `${changedFiles.size} file(s) changed` : 'Working tree clean'),
+    diff,
+    changedFiles: Array.from(changedFiles)
+  };
+}
+
+export function commitWorktreeChanges(params: {
+  worktreePath: string;
+  message: string;
+  authorName?: string;
+  authorEmail?: string;
+}): { commitSha: string; summary: string } {
+  if (!isGitRepository(params.worktreePath)) {
+    throw new Error('Target directory is not a Git repository.');
+  }
+  const msg = params.message.trim();
+  if (!msg) {
+    throw new Error('Commit message cannot be empty.');
+  }
+
+  runGit(['add', '-A'], params.worktreePath);
+  const statusOut = runGit(['status', '--porcelain'], params.worktreePath);
+  if (!statusOut) {
+    throw new Error('No changes to commit.');
+  }
+
+  const commitArgs: string[] = [];
+  if (params.authorName?.trim()) {
+    commitArgs.push('-c', `user.name=${params.authorName.trim()}`);
+  }
+  if (params.authorEmail?.trim()) {
+    commitArgs.push('-c', `user.email=${params.authorEmail.trim()}`);
+  }
+  commitArgs.push('commit', '-m', msg);
+
+  const summary = runGit(commitArgs, params.worktreePath);
+  const commitSha = runGit(['rev-parse', '--short', 'HEAD'], params.worktreePath);
+  return { commitSha, summary };
+}

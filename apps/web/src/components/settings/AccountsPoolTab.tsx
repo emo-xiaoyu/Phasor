@@ -1,0 +1,501 @@
+import type { AgentId } from '@phasor/protocol';
+import {
+  CheckCircle2,
+  KeyRound,
+  Plus,
+  RefreshCw,
+  Terminal,
+  Trash2,
+  X
+} from 'lucide-react';
+import { useState } from 'react';
+import { api } from '../../api';
+import { useI18n } from '../../i18n';
+import { usePhasorStore } from '../../store';
+import { AgentBrandIcon } from '../AgentBrandIcon';
+
+const DEFAULT_ENV_KEY: Partial<Record<AgentId, string>> = {
+  claude: 'ANTHROPIC_API_KEY',
+  codex: 'OPENAI_API_KEY',
+  gemini: 'GEMINI_API_KEY',
+  antigravity: 'GEMINI_API_KEY',
+  opencode: 'OPENAI_API_KEY',
+  pi: 'OPENAI_API_KEY',
+  dsh: 'DEEPSEEK_API_KEY'
+};
+
+const LOGIN_COMMANDS: Partial<Record<AgentId, string>> = {
+  antigravity: 'agy auth login',
+  claude: 'claude /login',
+  codex: 'codex login',
+  gemini: 'gemini',
+  opencode: 'opencode auth login',
+  pi: 'pi auth'
+};
+
+function formatResetCountdown(resetsAt: number | null | undefined, isZh: boolean): string {
+  if (!resetsAt) return isZh ? '按周期自动重置' : 'Auto resets by window';
+  const diffMs = resetsAt - Date.now();
+  if (diffMs <= 0) return isZh ? '即将重置' : 'Resetting soon';
+  const totalMins = Math.floor(diffMs / 60000);
+  const days = Math.floor(totalMins / (60 * 24));
+  const hours = Math.floor((totalMins % (60 * 24)) / 60);
+  const mins = totalMins % 60;
+  if (days > 0) {
+    return isZh ? `${days} 天 ${hours} 小时后重置` : `Resets in ${days}d ${hours}h`;
+  }
+  return isZh ? `${hours} 小时 ${mins} 分钟后重置` : `Resets in ${hours}h ${mins}m`;
+}
+
+export function AccountsPoolTab() {
+  const {
+    quotas,
+    agents,
+    settings,
+    saveSettings,
+    bootstrap,
+    refreshAgents,
+    closeSettings,
+    setShowInspector,
+    setInspectorTab
+  } = usePhasorStore();
+  const { locale } = useI18n();
+  const isZh = locale === 'zh';
+
+  const [addingForAgent, setAddingForAgent] = useState<AgentId | null>(null);
+  const [addMode, setAddMode] = useState<'apikey' | 'oauth'>('apikey');
+  const [name, setName] = useState('');
+  const [planLabel, setPlanLabel] = useState('');
+  const [envKey, setEnvKey] = useState('');
+  const [envValue, setEnvValue] = useState('');
+  const [setAsActive, setSetAsActive] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+
+  const visibleAgents = agents.filter((a) => a.id !== 'simulator');
+
+  const openAddDrawer = (agentId: AgentId) => {
+    setAddingForAgent(agentId);
+    setAddMode('apikey');
+    setName('');
+    setPlanLabel('');
+    setEnvKey(DEFAULT_ENV_KEY[agentId] ?? 'API_KEY');
+    setEnvValue('');
+    setSetAsActive(true);
+  };
+
+  const handleCreateAccount = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!addingForAgent || !name.trim()) return;
+    const envOverrides: Record<string, string> = {};
+    if (addMode === 'apikey' && envKey.trim() && envValue.trim()) {
+      envOverrides[envKey.trim()] = envValue.trim();
+    }
+    await api.createQuota({
+      name: name.trim(),
+      agentId: addingForAgent,
+      envOverrides,
+      quotaUsedPercent: 0,
+      status: 'healthy',
+      isDefault: setAsActive,
+      autoFallback: true,
+      fallbackAgentId: null,
+      fallbackProfileId: null,
+      accountEmail: name.includes('@') ? name.trim() : null,
+      planLabel: planLabel.trim() || null
+    });
+    setAddingForAgent(null);
+    await bootstrap();
+  };
+
+  return (
+    <div className="space-y-5 text-xs">
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <h3 className="text-base font-bold text-slate-900">
+            {isZh ? '账号' : 'Accounts'}
+          </h3>
+          <p className="mt-0.5 text-[11px] text-slate-500">
+            {isZh
+              ? '管理多个 Antigravity、Claude Code、Codex、Pi、Gemini 账号或 API Key；支持状态栏一键切换，也可为单个会话单独指定账号。'
+              : 'Manage multiple accounts and API keys across agents with dual-window quota bars and automatic rollover.'}
+          </p>
+        </div>
+        <button
+          type="button"
+          disabled={refreshing}
+          onClick={async () => {
+            setRefreshing(true);
+            try {
+              await refreshAgents();
+            } finally {
+              setRefreshing(false);
+            }
+          }}
+          className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
+        >
+          <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+          <span>{isZh ? '刷新账号与额度' : 'Refresh'}</span>
+        </button>
+      </div>
+
+      {/* Global Auto-Switch Toggle Card */}
+      <div className="flex items-center justify-between gap-4 rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs">
+        <div>
+          <div className="text-xs font-semibold text-slate-900">
+            {isZh ? '额度用完时自动换下一个账号' : 'Auto-switch to next account on quota exhaustion'}
+          </div>
+          <p className="mt-0.5 text-[11px] leading-relaxed text-slate-500">
+            {isZh
+              ? '撞上额度上限的会话立即在仍有额度的同 Agent 账号上接着跑，状态栏的当前账号也会跟着换；所有账号都用完时，等待最早的那个重置。'
+              : 'Immediately roll over rate-limited sessions to the next available account and sync the status bar.'}
+          </p>
+        </div>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={settings.accounts.autoSwitchOnExhausted}
+          onClick={() =>
+            void saveSettings({
+              accounts: {
+                ...settings.accounts,
+                autoSwitchOnExhausted: !settings.accounts.autoSwitchOnExhausted
+              }
+            })
+          }
+          className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full transition ${
+            settings.accounts.autoSwitchOnExhausted ? 'bg-sky-600' : 'bg-slate-200'
+          }`}
+        >
+          <span
+            className={`inline-block h-4.5 w-4.5 transform rounded-full bg-white shadow transition ${
+              settings.accounts.autoSwitchOnExhausted ? 'translate-x-5.5' : 'translate-x-1'
+            }`}
+          />
+        </button>
+      </div>
+
+      {/* Per-Agent Account Groups */}
+      <div className="space-y-4">
+        {visibleAgents.map((agent) => {
+          const agentProfiles = quotas.filter((q) => q.agentId === agent.id);
+          const primaryRemaining =
+            agent.quotaWindowPrimary !== null && agent.quotaWindowPrimary !== undefined
+              ? Math.max(0, Math.round(100 - agent.quotaWindowPrimary.usedPercent))
+              : agent.liveQuotaPercent !== null
+                ? Math.max(0, Math.round(100 - agent.liveQuotaPercent))
+                : null;
+          const weeklyRemaining =
+            agent.quotaWindowSecondary !== null && agent.quotaWindowSecondary !== undefined
+              ? Math.max(0, Math.round(100 - agent.quotaWindowSecondary.usedPercent))
+              : null;
+
+          return (
+            <div key={agent.id} className="space-y-2">
+              <div className="flex items-center justify-between gap-2 px-0.5">
+                <div className="flex items-center gap-2">
+                  <AgentBrandIcon agentId={agent.id} size={16} />
+                  <span className="text-xs font-bold text-slate-900">{agent.label}</span>
+                  <span className="text-[11px] text-slate-400">
+                    {agentProfiles.length} {isZh ? '个账号' : 'accounts'}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => openAddDrawer(agent.id)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:border-sky-300 hover:text-sky-700"
+                >
+                  <Plus className="h-3 w-3" />
+                  <span>{isZh ? `添加 ${agent.label} 账号` : `Add ${agent.label}`}</span>
+                </button>
+              </div>
+
+              {/* Inline Add / Login Drawer */}
+              {addingForAgent === agent.id && (
+                <form
+                  onSubmit={handleCreateAccount}
+                  className="space-y-3 rounded-2xl border border-sky-200 bg-sky-50/40 p-4"
+                >
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <span className="font-semibold text-slate-900">
+                        {isZh ? `添加 ${agent.label} 账号` : `Add ${agent.label} Account`}
+                      </span>
+                      <div className="inline-flex rounded-lg bg-white p-0.5 text-[10px] shadow-2xs">
+                        <button
+                          type="button"
+                          onClick={() => setAddMode('apikey')}
+                          className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-medium ${
+                            addMode === 'apikey' ? 'bg-slate-900 text-white' : 'text-slate-600'
+                          }`}
+                        >
+                          <KeyRound className="h-3 w-3" />
+                          {isZh ? 'API Key / 档案' : 'API Key'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setAddMode('oauth')}
+                          className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-medium ${
+                            addMode === 'oauth' ? 'bg-slate-900 text-white' : 'text-slate-600'
+                          }`}
+                        >
+                          <Terminal className="h-3 w-3" />
+                          {isZh ? 'CLI OAuth 登录' : 'CLI OAuth'}
+                        </button>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setAddingForAgent(null)}
+                      className="rounded p-1 text-slate-400 hover:bg-white hover:text-slate-700"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+
+                  {addMode === 'oauth' && (
+                    <div className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-[11px]">
+                      <div className="min-w-0">
+                        <div className="font-medium text-slate-800">
+                          {isZh ? '在内置终端运行原生登录命令：' : 'Run native CLI login in terminal:'}
+                        </div>
+                        <code className="mt-0.5 block font-mono text-[11px] text-sky-700">
+                          {LOGIN_COMMANDS[agent.id] ?? `${agent.id} login`}
+                        </code>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          closeSettings();
+                          setShowInspector(true);
+                          setInspectorTab('terminal');
+                        }}
+                        className="shrink-0 rounded-lg bg-slate-900 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-slate-800"
+                      >
+                        {isZh ? '打开内置终端' : 'Open Terminal'}
+                      </button>
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    <input
+                      value={name}
+                      onChange={(e) => setName(e.target.value)}
+                      placeholder={isZh ? '账号名称或邮箱（如 work@example.com）' : 'Account label or email'}
+                      className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-slate-800 outline-none focus:border-sky-400"
+                      required
+                    />
+                    <input
+                      value={planLabel}
+                      onChange={(e) => setPlanLabel(e.target.value)}
+                      placeholder={isZh ? '套餐标签（可选，如 Plus / Pro）' : 'Plan label (optional)'}
+                      className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-slate-800 outline-none focus:border-sky-400"
+                    />
+                    {addMode === 'apikey' && (
+                      <>
+                        <input
+                          value={envKey}
+                          onChange={(e) => setEnvKey(e.target.value)}
+                          placeholder="ENV KEY"
+                          className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 font-mono text-[11px] text-slate-800 outline-none focus:border-sky-400"
+                        />
+                        <input
+                          type="password"
+                          value={envValue}
+                          onChange={(e) => setEnvValue(e.target.value)}
+                          placeholder={isZh ? 'API Key（仅保存在本机）' : 'API Key (stored locally)'}
+                          className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 font-mono text-[11px] text-slate-800 outline-none focus:border-sky-400"
+                        />
+                      </>
+                    )}
+                  </div>
+
+                  <div className="flex items-center justify-between">
+                    <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-slate-700">
+                      <input
+                        type="checkbox"
+                        checked={setAsActive}
+                        onChange={(e) => setSetAsActive(e.target.checked)}
+                        className="rounded border-slate-300 text-sky-600"
+                      />
+                      <span>{isZh ? '添加后立即设为当前默认账号' : 'Set as active default account'}</span>
+                    </label>
+                    <button
+                      type="submit"
+                      className="rounded-lg bg-slate-900 px-3.5 py-1.5 font-semibold text-white hover:bg-slate-800"
+                    >
+                      {isZh ? '保存账号' : 'Save Account'}
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              {/* Account Cards */}
+              <div className="space-y-2">
+                {agentProfiles.length === 0 ? (
+                  <div className="rounded-2xl border border-dashed border-slate-200 bg-white/70 px-4 py-3 text-[11px] text-slate-400">
+                    {isZh ? '尚未配置账号，点击右上角添加或登录本机 CLI。' : 'No accounts configured yet.'}
+                  </div>
+                ) : (
+                  agentProfiles.map((q) => {
+                    const isLoggedIn =
+                      agent.authStatus === 'ready' || Object.keys(q.envOverrides ?? {}).length > 0;
+                    const show5h = q.isDefault && primaryRemaining !== null;
+                    const showWeekly = q.isDefault && weeklyRemaining !== null;
+                    const fallbackRemain = Math.max(0, 100 - q.quotaUsedPercent);
+
+                    return (
+                      <div
+                        key={q.id}
+                        className={`rounded-2xl border bg-white p-4 shadow-2xs transition ${
+                          q.isDefault ? 'border-slate-300/90' : 'border-slate-200/80'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="truncate font-semibold text-slate-900">
+                                {q.accountEmail || q.name}
+                              </span>
+                              {q.isDefault && (
+                                <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-700">
+                                  {isZh ? '当前' : 'Active'}
+                                </span>
+                              )}
+                              <span
+                                className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                                  isLoggedIn
+                                    ? 'bg-emerald-50 text-emerald-700'
+                                    : 'bg-amber-50 text-amber-700'
+                                }`}
+                              >
+                                {isLoggedIn ? (isZh ? '已登录' : 'Signed in') : isZh ? '未登录' : 'Signed out'}
+                              </span>
+                              {q.planLabel && (
+                                <span className="rounded bg-sky-50 px-1.5 py-0.5 text-[10px] font-medium text-sky-700">
+                                  {q.planLabel}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="flex shrink-0 items-center gap-1.5">
+                            {!q.isDefault && (
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  await api.setDefaultQuota(q.id);
+                                  await bootstrap();
+                                }}
+                                className="inline-flex items-center gap-1 rounded-lg border border-sky-200 bg-sky-50 px-2 py-0.5 text-[10px] font-semibold text-sky-700 hover:bg-sky-100"
+                              >
+                                <CheckCircle2 className="h-3 w-3" />
+                                {isZh ? '设为当前' : 'Activate'}
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => void api.updateQuota(q.id, { quotaUsedPercent: 0, status: 'healthy' })}
+                              className="rounded-lg border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-medium text-slate-600 hover:bg-slate-50"
+                            >
+                              {isZh ? '重置' : 'Reset'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                await api.deleteQuota(q.id);
+                                await bootstrap();
+                              }}
+                              className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-500"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        </div>
+
+                        {/* Dual-Window Quota Bars */}
+                        {show5h || showWeekly ? (
+                          <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                            {show5h && (
+                              <div>
+                                <div className="flex items-center gap-2 text-[11px]">
+                                  <span className="w-8 font-mono text-slate-500">5h</span>
+                                  <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-slate-100">
+                                    <div
+                                      className={`h-full rounded-full ${
+                                        primaryRemaining <= 15
+                                          ? 'bg-rose-500'
+                                          : primaryRemaining <= 40
+                                            ? 'bg-amber-500'
+                                            : 'bg-slate-800'
+                                      }`}
+                                      style={{ width: `${primaryRemaining}%` }}
+                                    />
+                                  </div>
+                                  <span className="shrink-0 font-mono text-[11px] font-semibold text-slate-700">
+                                    {isZh ? `剩 ${primaryRemaining}%` : `${primaryRemaining}% left`}
+                                  </span>
+                                </div>
+                                <div className="mt-1 text-[10px] text-slate-400">
+                                  {formatResetCountdown(agent.quotaWindowPrimary?.resetsAt, isZh)}
+                                </div>
+                              </div>
+                            )}
+                            {showWeekly && (
+                              <div>
+                                <div className="flex items-center gap-2 text-[11px]">
+                                  <span className="w-8 text-slate-500">{isZh ? '本周' : 'Wk'}</span>
+                                  <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-slate-100">
+                                    <div
+                                      className={`h-full rounded-full ${
+                                        weeklyRemaining <= 15
+                                          ? 'bg-rose-500'
+                                          : weeklyRemaining <= 40
+                                            ? 'bg-amber-500'
+                                            : 'bg-slate-800'
+                                      }`}
+                                      style={{ width: `${weeklyRemaining}%` }}
+                                    />
+                                  </div>
+                                  <span className="shrink-0 font-mono text-[11px] font-semibold text-slate-700">
+                                    {isZh ? `剩 ${weeklyRemaining}%` : `${weeklyRemaining}% left`}
+                                  </span>
+                                </div>
+                                <div className="mt-1 text-[10px] text-slate-400">
+                                  {formatResetCountdown(agent.quotaWindowSecondary?.resetsAt, isZh)}
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        ) : (
+                          <div className="mt-2.5 flex items-center gap-2 text-[11px] text-slate-400">
+                            {q.quotaUsedPercent > 0 || q.status === 'exhausted' ? (
+                              <>
+                                <div className="h-1.5 w-32 overflow-hidden rounded-full bg-slate-100">
+                                  <div
+                                    className={`h-full rounded-full ${
+                                      q.status === 'exhausted' ? 'bg-rose-500' : 'bg-sky-500'
+                                    }`}
+                                    style={{ width: `${fallbackRemain}%` }}
+                                  />
+                                </div>
+                                <span className="font-mono text-[10px]">
+                                  {isZh ? `剩 ${fallbackRemain}%` : `${fallbackRemain}% left`}
+                                </span>
+                              </>
+                            ) : (
+                              <span>{isZh ? '还没有额度数据' : 'No live quota telemetry yet'}</span>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}

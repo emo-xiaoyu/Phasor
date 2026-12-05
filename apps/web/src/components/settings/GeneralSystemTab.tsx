@@ -1,0 +1,355 @@
+import type { GeneralSettings, SystemDiagnostics } from '@phasor/protocol';
+import {
+  Bell,
+  Download,
+  FolderOpen,
+  Keyboard,
+  Palette,
+  RefreshCw,
+  Trash2,
+  Upload,
+  Volume2
+} from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { api } from '../../api';
+import { useI18n } from '../../i18n';
+import { playPhasorChime, usePhasorStore } from '../../store';
+
+export function GeneralSystemTab() {
+  const { settings, saveSettings, refreshAgents } = usePhasorStore();
+  const { t, locale, setLocale } = useI18n();
+  const gen = settings.general;
+
+  const [diag, setDiag] = useState<SystemDiagnostics | null>(null);
+  const [loadingDiag, setLoadingDiag] = useState(false);
+  const [importMsg, setImportMsg] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const loadDiag = async () => {
+    setLoadingDiag(true);
+    try {
+      setDiag(await api.getSystemDiagnostics());
+    } finally {
+      setLoadingDiag(false);
+    }
+  };
+
+  useEffect(() => {
+    void loadDiag();
+  }, []);
+
+  const patchGen = (patch: Partial<GeneralSettings>) =>
+    saveSettings({ general: { ...gen, ...patch } });
+
+  const handleToggleDesktopNotify = async (checked: boolean) => {
+    if (checked && typeof Notification !== 'undefined' && Notification.permission === 'default') {
+      await Notification.requestPermission().catch(() => {});
+    }
+    await patchGen({ desktopNotifications: checked });
+  };
+
+  const handleExport = async () => {
+    const data = await api.exportSettings();
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `phasor-settings-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const parsed = JSON.parse(await file.text()) as Record<string, unknown>;
+      await api.importSettings(parsed);
+      await saveSettings(parsed);
+      setImportMsg(t.settings.generalTab.importSuccess);
+      setTimeout(() => setImportMsg(null), 3000);
+    } catch {
+      // Ignore malformed import file
+    } finally {
+      e.target.value = '';
+    }
+  };
+
+  const handleClearCache = async () => {
+    await api.clearSystemCache();
+    await loadDiag();
+    void refreshAgents();
+  };
+
+  return (
+    <div className="space-y-5 text-xs">
+      <div>
+        <h3 className="text-base font-bold text-slate-900">{t.settings.generalTab.title}</h3>
+        <p className="mt-0.5 text-[11px] text-slate-500">{t.settings.generalTab.subtitle}</p>
+      </div>
+
+      {/* Appearance & Motion */}
+      <div className="divide-y divide-slate-100 rounded-2xl border border-slate-200/90 bg-white shadow-2xs">
+        <div className="flex flex-wrap items-center justify-between gap-3 p-4">
+          <div className="flex items-center gap-2 font-semibold text-slate-900">
+            <Palette className="h-4 w-4 text-sky-600" />
+            <span>{t.settings.generalTab.themeLabel}</span>
+          </div>
+          <div className="flex items-center gap-1 rounded-xl border border-slate-200 bg-slate-100/80 p-1">
+            {(['porcelain', 'frost', 'slate'] as const).map((theme) => (
+              <button
+                key={theme}
+                type="button"
+                onClick={() => void patchGen({ surfaceTheme: theme })}
+                className={`rounded-lg px-2.5 py-1 font-medium transition ${
+                  gen.surfaceTheme === theme
+                    ? 'bg-white text-slate-950 shadow-2xs'
+                    : 'text-slate-500 hover:text-slate-900'
+                }`}
+              >
+                {t.settings.generalTab.themes[theme]}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-3 p-4">
+          <span className="font-semibold text-slate-900">{t.settings.generalTab.densityLabel}</span>
+          <div className="flex items-center gap-1 rounded-xl border border-slate-200 bg-slate-100/80 p-1">
+            {(['comfortable', 'compact'] as const).map((density) => (
+              <button
+                key={density}
+                type="button"
+                onClick={() => void patchGen({ uiDensity: density })}
+                className={`rounded-lg px-2.5 py-1 font-medium transition ${
+                  gen.uiDensity === density
+                    ? 'bg-white text-slate-950 shadow-2xs'
+                    : 'text-slate-500 hover:text-slate-900'
+                }`}
+              >
+                {t.settings.generalTab.densities[density]}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-3 p-4">
+          <span className="font-semibold text-slate-900">{t.settings.generalTab.laserLabel}</span>
+          <div className="flex items-center gap-1 rounded-xl border border-slate-200 bg-slate-100/80 p-1">
+            {(['standard', 'subtle', 'off'] as const).map((laser) => (
+              <button
+                key={laser}
+                type="button"
+                onClick={() => void patchGen({ laserIntensity: laser })}
+                className={`rounded-lg px-2.5 py-1 font-medium transition ${
+                  gen.laserIntensity === laser
+                    ? 'bg-white text-slate-950 shadow-2xs'
+                    : 'text-slate-500 hover:text-slate-900'
+                }`}
+              >
+                {t.settings.generalTab.lasers[laser]}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-3 p-4">
+          <span className="font-semibold text-slate-900">{t.settings.generalTab.langLabel}</span>
+          <div className="flex items-center gap-1 rounded-xl border border-slate-200 bg-slate-100/80 p-1">
+            {(['zh', 'en'] as const).map((lang) => (
+              <button
+                key={lang}
+                type="button"
+                onClick={() => setLocale(lang)}
+                className={`rounded-lg px-2.5 py-1 font-medium transition ${
+                  locale === lang
+                    ? 'bg-white text-slate-950 shadow-2xs'
+                    : 'text-slate-500 hover:text-slate-900'
+                }`}
+              >
+                {lang === 'zh' ? '简体中文' : 'English'}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* Notifications & Sound */}
+      <div className="divide-y divide-slate-100 rounded-2xl border border-slate-200/90 bg-white shadow-2xs">
+        <div className="flex items-center justify-between gap-4 p-4">
+          <div className="flex items-center gap-2 font-semibold text-slate-900">
+            <Bell className="h-4 w-4 text-sky-600" />
+            <span>{t.settings.generalTab.desktopNotifyLabel}</span>
+          </div>
+          <input
+            type="checkbox"
+            checked={gen.desktopNotifications}
+            onChange={(e) => void handleToggleDesktopNotify(e.target.checked)}
+            className="h-4 w-4 cursor-pointer accent-sky-600"
+          />
+        </div>
+
+        <div className="flex items-center justify-between gap-4 p-4">
+          <div className="flex items-center gap-2 font-semibold text-slate-900">
+            <Volume2 className="h-4 w-4 text-violet-600" />
+            <span>{t.settings.generalTab.soundLabel}</span>
+          </div>
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => playPhasorChime(settings.notifications.chimePreset ?? 'crystal', 'milestone')}
+              className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100"
+            >
+              {t.settings.generalTab.testSound}
+            </button>
+            <input
+              type="checkbox"
+              checked={gen.soundEffects}
+              onChange={(e) => void patchGen({ soundEffects: e.target.checked })}
+              className="h-4 w-4 cursor-pointer accent-sky-600"
+            />
+          </div>
+        </div>
+      </div>
+
+      {/* Shortcuts Cheat Sheet */}
+      <div className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs">
+        <div className="mb-3 flex items-center gap-2 font-semibold text-slate-900">
+          <Keyboard className="h-4 w-4 text-slate-600" />
+          <span>{t.settings.generalTab.shortcutsTitle}</span>
+        </div>
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+          {t.settings.generalTab.shortcuts.map((sc) => (
+            <div
+              key={sc.keys}
+              className="flex items-center justify-between rounded-xl border border-slate-200/70 bg-slate-50/70 px-3 py-2"
+            >
+              <span className="text-slate-600">{sc.desc}</span>
+              <kbd className="rounded-md border border-slate-200 bg-white px-2 py-0.5 font-mono text-[10px] font-semibold text-slate-700">
+                {sc.keys}
+              </kbd>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* Diagnostics, Backup & Live Logs */}
+      <div className="space-y-3 rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="font-semibold text-slate-900">{t.settings.generalTab.diagTitle}</span>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => void handleExport()}
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100"
+            >
+              <Download className="h-3 w-3" />
+              {t.settings.generalTab.exportBtn}
+            </button>
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100"
+            >
+              <Upload className="h-3 w-3" />
+              {t.settings.generalTab.importBtn}
+            </button>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="application/json"
+              onChange={(e) => void handleImportFile(e)}
+              className="hidden"
+            />
+            {diag && (
+              <button
+                type="button"
+                onClick={() => void api.openLocalPath(diag.dataDir)}
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100"
+              >
+                <FolderOpen className="h-3 w-3 text-sky-600" />
+                {t.settings.generalTab.openDataDir}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => void handleClearCache()}
+              className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-[11px] font-medium text-rose-700 hover:bg-rose-100"
+            >
+              <Trash2 className="h-3 w-3" />
+              {t.settings.generalTab.clearCache}
+            </button>
+            <button
+              type="button"
+              onClick={() => void loadDiag()}
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
+            >
+              <RefreshCw className={`h-3 w-3 ${loadingDiag ? 'animate-spin' : ''}`} />
+              {t.settings.generalTab.refreshDiag}
+            </button>
+          </div>
+        </div>
+
+        {importMsg && (
+          <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-[11px] font-medium text-emerald-800">
+            {importMsg}
+          </div>
+        )}
+
+        {diag && (
+          <>
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+              <div className="rounded-xl bg-slate-50 px-3 py-2">
+                <div className="text-[10px] text-slate-400">PID / Node</div>
+                <div className="font-mono font-semibold text-slate-800">
+                  {diag.pid} · {diag.nodeVersion}
+                </div>
+              </div>
+              <div className="rounded-xl bg-slate-50 px-3 py-2">
+                <div className="text-[10px] text-slate-400">Uptime</div>
+                <div className="font-mono font-semibold text-slate-800">{diag.uptimeSec}s</div>
+              </div>
+              <div className="rounded-xl bg-slate-50 px-3 py-2">
+                <div className="text-[10px] text-slate-400">Tasks / Runs</div>
+                <div className="font-mono font-semibold text-slate-800">
+                  {diag.tasksCount} / {diag.runsCount}
+                </div>
+              </div>
+              <div className="rounded-xl bg-slate-50 px-3 py-2">
+                <div className="text-[10px] text-slate-400">state.json</div>
+                <div className="font-mono font-semibold text-slate-800">
+                  {(diag.stateSizeBytes / 1024).toFixed(1)} KB
+                </div>
+              </div>
+            </div>
+
+            <div>
+              <div className="mb-1.5 text-[11px] font-semibold text-slate-700">
+                {t.settings.generalTab.logsTitle} ({diag.logs.length})
+              </div>
+              <div className="max-h-48 overflow-y-auto rounded-xl border border-slate-200 bg-slate-950 p-3 font-mono text-[10px] leading-relaxed text-slate-200">
+                {diag.logs.map((entry) => (
+                  <div key={entry.id} className="flex gap-2">
+                    <span className="shrink-0 text-slate-500">{entry.timestamp.slice(11, 19)}</span>
+                    <span
+                      className={`shrink-0 uppercase ${
+                        entry.level === 'error'
+                          ? 'text-rose-400'
+                          : entry.level === 'warn'
+                            ? 'text-amber-400'
+                            : 'text-sky-400'
+                      }`}
+                    >
+                      [{entry.scope}]
+                    </span>
+                    <span className="break-all text-slate-100">{entry.message}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}

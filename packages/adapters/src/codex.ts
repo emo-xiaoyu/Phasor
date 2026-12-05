@@ -1,0 +1,455 @@
+import type { ApprovalOption } from '@phasor/protocol';
+import { getCachedDefaultModel } from './discovery.js';
+import { isRateLimitText, spawnLineStream } from './process-helper.js';
+import { JsonRpcStdioClient } from './transports/transport-jsonrpc.js';
+import type { AdapterRunContext, AgentAdapter } from './types.js';
+
+function mapApprovalPolicy(mode: AdapterRunContext['executionMode']): string {
+  if (mode === 'full-auto') return 'never';
+  if (mode === 'ask') return 'untrusted';
+  return 'on-request';
+}
+
+function mapSandboxPolicy(mode: AdapterRunContext['executionMode']): string {
+  if (mode === 'plan') return 'read-only';
+  return 'workspace-write';
+}
+
+async function runCodexAppServer(ctx: AdapterRunContext, effectiveModel: string | null): Promise<void> {
+  if (ctx.signal.aborted) {
+    throw new Error('Run cancelled by user');
+  }
+
+  let activeThreadId: string | null = null;
+  let activeTurnId: string | null = null;
+  let streamedMessage = false;
+  let streamedThought = false;
+  let sawRateLimit = false;
+  let turnSettled = false;
+
+  let resolveTurnRaw!: () => void;
+  let rejectTurnRaw!: (err: Error) => void;
+  const turnDone = new Promise<void>((resolve, reject) => {
+    resolveTurnRaw = resolve;
+    rejectTurnRaw = reject;
+  });
+  const resolveTurn = () => {
+    if (turnSettled) return;
+    turnSettled = true;
+    resolveTurnRaw();
+  };
+  const rejectTurn = (err: Error) => {
+    if (turnSettled) return;
+    turnSettled = true;
+    rejectTurnRaw(err);
+  };
+
+  const flushStreams = () => {
+    if (streamedThought && ctx.emitDelta) {
+      ctx.emitDelta({ channel: 'thought', title: 'Codex Reasoning', delta: '', done: true });
+      streamedThought = false;
+    }
+    if (streamedMessage && ctx.emitDelta) {
+      ctx.emitDelta({ channel: 'message', title: 'Codex Response', delta: '', done: true });
+      streamedMessage = false;
+    }
+  };
+
+  const client = new JsonRpcStdioClient({
+    command: 'codex',
+    args: ['-c', 'mcp_servers={}', 'app-server'],
+    cwd: ctx.cwd,
+    envOverrides: ctx.envOverrides,
+    label: 'Codex app-server',
+    onNotification(method, params) {
+      if (method === 'item/agentMessage/delta') {
+        const delta = typeof params.delta === 'string' ? params.delta : '';
+        if (delta && ctx.emitDelta) {
+          streamedMessage = true;
+          ctx.emitDelta({ channel: 'message', title: 'Codex Response', delta });
+        }
+        return;
+      }
+
+      if (method === 'item/reasoning/summaryTextDelta' || method === 'item/reasoning/textDelta') {
+        const delta = typeof params.delta === 'string' ? params.delta : '';
+        if (delta && ctx.emitDelta) {
+          streamedThought = true;
+          ctx.emitDelta({ channel: 'thought', title: 'Codex Reasoning', delta });
+        }
+        return;
+      }
+
+      if (method === 'item/started') {
+        const item = params.item as Record<string, unknown> | undefined;
+        const itemType = String(item?.type ?? '');
+        if (itemType === 'commandExecution' || itemType === 'mcpToolCall' || itemType === 'fileChange') {
+          flushStreams();
+          const toolCallId = item?.id ? String(item.id) : undefined;
+          const toolName =
+            itemType === 'commandExecution'
+              ? 'run_command'
+              : itemType === 'fileChange'
+                ? 'edit_file'
+                : String(item?.tool ?? item?.name ?? 'mcp');
+          ctx.emit({
+            type: 'tool_call',
+            title:
+              itemType === 'commandExecution'
+                ? `Codex Command: ${String(item?.command ?? 'exec')}`
+                : itemType === 'fileChange'
+                  ? 'Codex File Edit'
+                  : `Codex Tool: ${String(item?.tool ?? item?.name ?? 'mcp')}`,
+            content: JSON.stringify(item, null, 2).slice(0, 900),
+            meta: {
+              ...(toolCallId ? { toolCallId } : {}),
+              toolName
+            }
+          });
+        }
+        return;
+      }
+
+      if (method === 'item/completed') {
+        const item = params.item as Record<string, unknown> | undefined;
+        const itemType = String(item?.type ?? '');
+        if (itemType === 'agentMessage') {
+          if (streamedMessage) {
+            ctx.emitDelta?.({ channel: 'message', title: 'Codex Response', delta: '', done: true });
+            streamedMessage = false;
+          } else if (typeof item?.text === 'string' && item.text.trim()) {
+            ctx.emit({ type: 'message', title: 'Codex Response', content: item.text });
+          }
+        } else if (itemType === 'reasoning') {
+          if (streamedThought) {
+            ctx.emitDelta?.({ channel: 'thought', title: 'Codex Reasoning', delta: '', done: true });
+            streamedThought = false;
+          }
+        } else if (itemType === 'commandExecution') {
+          const toolCallId = item?.id ? String(item.id) : undefined;
+          ctx.emit({
+            type: 'tool_result',
+            title: `Command Result (${String(item?.status ?? 'done')})`,
+            content: String(item?.aggregatedOutput ?? item?.output ?? 'Completed').slice(0, 900),
+            meta: {
+              ...(toolCallId ? { toolCallId } : {}),
+              toolName: 'run_command'
+            }
+          });
+        } else if (itemType === 'fileChange') {
+          const toolCallId = item?.id ? String(item.id) : undefined;
+          const changes = Array.isArray(item?.changes) ? item.changes : [];
+          ctx.emit({
+            type: 'tool_result',
+            title: `File Changes (${changes.length})`,
+            content: JSON.stringify(changes, null, 2).slice(0, 900),
+            meta: {
+              ...(toolCallId ? { toolCallId } : {}),
+              toolName: 'edit_file'
+            }
+          });
+        }
+        return;
+      }
+
+      if (method === 'thread/tokenUsage/updated') {
+        const usage = (params.tokenUsage as Record<string, unknown> | undefined) ?? params;
+        const inTok = typeof usage.inputTokens === 'number' ? usage.inputTokens : typeof usage.input_tokens === 'number' ? usage.input_tokens : null;
+        const outTok = typeof usage.outputTokens === 'number' ? usage.outputTokens : typeof usage.output_tokens === 'number' ? usage.output_tokens : null;
+        if (inTok !== null || outTok !== null) {
+          ctx.onUsage?.({ inputTokens: inTok, outputTokens: outTok });
+        }
+        return;
+      }
+
+      if (method === 'turn/completed') {
+        flushStreams();
+        const turn = params.turn as { status?: string; error?: { message?: string }; usage?: Record<string, unknown> } | undefined;
+        const turnUsage = (turn?.usage ?? params.usage) as Record<string, unknown> | undefined;
+        if (turnUsage) {
+          const inTok = typeof turnUsage.inputTokens === 'number' ? turnUsage.inputTokens : typeof turnUsage.input_tokens === 'number' ? turnUsage.input_tokens : null;
+          const outTok = typeof turnUsage.outputTokens === 'number' ? turnUsage.outputTokens : typeof turnUsage.output_tokens === 'number' ? turnUsage.output_tokens : null;
+          if (inTok !== null || outTok !== null) {
+            ctx.onUsage?.({ inputTokens: inTok, outputTokens: outTok });
+          }
+        }
+        if (turn?.status === 'failed' && turn.error?.message) {
+          const msg = turn.error.message;
+          if (isRateLimitText(msg)) {
+            sawRateLimit = true;
+            ctx.emit({ type: 'rate_limited', title: 'Codex Quota Limit', content: msg });
+            resolveTurn();
+            return;
+          }
+          rejectTurn(new Error(msg));
+          return;
+        }
+        resolveTurn();
+        return;
+      }
+
+      if (method === 'error') {
+        const msg = String((params.error as { message?: string } | undefined)?.message ?? params.message ?? JSON.stringify(params));
+        if (isRateLimitText(msg)) {
+          sawRateLimit = true;
+          ctx.emit({ type: 'rate_limited', title: 'Codex Quota Limit', content: msg });
+        } else {
+          ctx.emit({ type: 'thought', title: 'Codex Notice', content: msg });
+        }
+      }
+    },
+    async onServerRequest(_id, method, params) {
+      if (method === 'item/commandExecution/requestApproval' || method === 'item/fileChange/requestApproval') {
+        flushStreams();
+        const isCmd = method.includes('commandExecution');
+        const toolName = isCmd ? 'codex:command' : 'codex:file_edit';
+        const title = isCmd
+          ? `Codex Command: ${String(params.command ?? 'shell')}`
+          : 'Codex File Modification';
+        const description = isCmd
+          ? `Codex requests permission to execute command in ${String(params.cwd ?? ctx.cwd)}`
+          : 'Codex requests permission to apply file changes in the workspace';
+
+        if (ctx.requestApproval && ctx.executionMode !== 'full-auto') {
+          const options: ApprovalOption[] = [
+            { optionId: 'accept', label: 'Allow Once', kind: 'allow_once' },
+            { optionId: 'acceptForSession', label: 'Always Allow', kind: 'allow_always' },
+            { optionId: 'decline', label: 'Reject', kind: 'reject_once' }
+          ];
+          const decision = await ctx.requestApproval({
+            title,
+            description,
+            toolName,
+            rawInput: params,
+            options
+          });
+          if (!decision.approved) return { decision: 'decline' };
+          return { decision: decision.rememberAlways ? 'acceptForSession' : 'accept' };
+        }
+        return { decision: 'accept' };
+      }
+
+      return {};
+    },
+    onStderrLine(line) {
+      if (isRateLimitText(line)) {
+        sawRateLimit = true;
+        ctx.emit({ type: 'rate_limited', title: 'Codex Quota Limit', content: line });
+      }
+    }
+  });
+
+  const onAbort = () => {
+    if (activeThreadId && activeTurnId) {
+      client.notify('turn/interrupt', { threadId: activeThreadId, turnId: activeTurnId });
+      void client.request('turn/interrupt', { threadId: activeThreadId, turnId: activeTurnId }).catch(() => {});
+    }
+    rejectTurn(new Error('Run cancelled by user'));
+    client.abort('Run cancelled by user');
+    const closeTimer = setTimeout(() => {
+      void client.close();
+    }, 120);
+    closeTimer.unref?.();
+  };
+  ctx.signal.addEventListener('abort', onAbort, { once: true });
+
+  try {
+    await client.request('initialize', {
+      clientInfo: { name: 'phasor', title: 'Phasor Workbench', version: '0.1.0' }
+    });
+    client.notify('initialized', {});
+
+    let threadRes: Record<string, unknown> | null = null;
+    if (ctx.resumeSessionId) {
+      threadRes = await client
+        .request('thread/resume', {
+          threadId: ctx.resumeSessionId,
+          cwd: ctx.cwd,
+          ...(effectiveModel ? { model: effectiveModel } : {})
+        })
+        .catch(() => null);
+    }
+
+    if (!threadRes) {
+      threadRes = await client.request('thread/start', {
+        cwd: ctx.cwd,
+        approvalPolicy: mapApprovalPolicy(ctx.executionMode),
+        sandbox: mapSandboxPolicy(ctx.executionMode),
+        ...(effectiveModel ? { model: effectiveModel } : {})
+      });
+    }
+
+    const threadObj = (threadRes.thread as { id?: string } | undefined) ?? {};
+    activeThreadId = String(threadObj.id ?? threadRes.threadId ?? '');
+    if (!activeThreadId) {
+      throw new Error('Codex app-server did not return a thread id');
+    }
+    ctx.onSessionId?.(activeThreadId);
+
+    const turnRes = await client.request('turn/start', {
+      threadId: activeThreadId,
+      input: [{ type: 'text', text: ctx.prompt }],
+      summary: 'auto',
+      ...(ctx.reasoningEffort ? { effort: ctx.reasoningEffort } : {})
+    });
+    const turnObj = (turnRes.turn as { id?: string } | undefined) ?? {};
+    activeTurnId = typeof turnObj.id === 'string' ? turnObj.id : null;
+
+    await turnDone;
+    if (sawRateLimit) return;
+  } finally {
+    ctx.signal.removeEventListener('abort', onAbort);
+    flushStreams();
+    await client.close();
+  }
+}
+
+async function runCodexExecFallback(ctx: AdapterRunContext, effectiveModel: string | null): Promise<void> {
+  const modelArgs = effectiveModel ? ['-m', effectiveModel] : [];
+  const effortArgs = ctx.reasoningEffort
+    ? ['-c', `model_reasoning_effort="${ctx.reasoningEffort}"`]
+    : [];
+  const sandboxArgs =
+    ctx.executionMode === 'full-auto'
+      ? ['--dangerously-bypass-approvals-and-sandbox']
+      : ctx.executionMode === 'plan'
+        ? ['-s', 'read-only']
+        : ['-s', 'workspace-write'];
+  const resumePermArgs =
+    ctx.executionMode === 'full-auto' ? ['--dangerously-bypass-approvals-and-sandbox'] : [];
+
+  const sharedFlags = [
+    '--json',
+    '--skip-git-repo-check',
+    '-c',
+    'mcp_servers={}',
+    ...modelArgs,
+    ...effortArgs
+  ];
+  const args = ctx.resumeSessionId
+    ? ['exec', 'resume', ctx.resumeSessionId, ...resumePermArgs, ...sharedFlags, ctx.prompt]
+    : ['exec', ...sandboxArgs, ...sharedFlags, ctx.prompt];
+
+  let turnFailedMsg: string | null = null;
+
+  const exitCode = await spawnLineStream({
+    command: 'codex',
+    args,
+    cwd: ctx.cwd,
+    envOverrides: ctx.envOverrides,
+    signal: ctx.signal,
+    onStdoutLine(line) {
+      const trimmed = line.trim();
+      if (!trimmed) return;
+      try {
+        const obj = JSON.parse(trimmed) as Record<string, unknown>;
+        if (typeof obj.thread_id === 'string' && obj.thread_id) {
+          ctx.onSessionId?.(obj.thread_id);
+        } else if (typeof obj.session_id === 'string' && obj.session_id) {
+          ctx.onSessionId?.(obj.session_id);
+        }
+        const type = String(obj.type ?? '');
+        const item = obj.item as Record<string, unknown> | undefined;
+        if (type === 'item.completed' && item) {
+          const itemType = String(item.type ?? '');
+          if (itemType === 'agent_message' && typeof item.text === 'string') {
+            ctx.emit({ type: 'message', title: 'Codex Response', content: item.text });
+          } else if (itemType === 'reasoning' && typeof item.text === 'string') {
+            ctx.emit({ type: 'thought', title: 'Codex Reasoning', content: item.text });
+          } else if (itemType === 'command_execution') {
+            ctx.emit({
+              type: 'tool_call',
+              title: `Command: ${String(item.command ?? 'exec')}`,
+              content: String(item.aggregated_output ?? '')
+            });
+          } else if (itemType === 'error' && typeof item.message === 'string') {
+            if (!/Code Mode is unavailable|Skill descriptions were shortened/i.test(item.message)) {
+              ctx.emit({ type: 'thought', title: 'Codex Notice', content: item.message });
+            }
+          }
+        } else if (type === 'turn.failed') {
+          const errObj = obj.error as { message?: string } | undefined;
+          const msg = errObj?.message ?? String(obj.message ?? 'Codex turn failed');
+          turnFailedMsg = msg;
+          ctx.emit({
+            type: isRateLimitText(msg) ? 'rate_limited' : 'error',
+            title: 'Codex Turn Failed',
+            content: msg
+          });
+        } else if (type === 'error') {
+          const msg = String(obj.message ?? trimmed);
+          ctx.emit({
+            type: isRateLimitText(msg) ? 'rate_limited' : 'error',
+            title: 'Codex Event',
+            content: msg
+          });
+        }
+      } catch {
+        ctx.emit({ type: 'message', title: 'Codex Output', content: trimmed });
+      }
+    },
+    onStderrLine(line) {
+      const trimmed = line.trim();
+      if (!trimmed) return;
+      if (isRateLimitText(trimmed)) {
+        ctx.emit({ type: 'rate_limited', title: 'Quota / Rate Limit', content: trimmed });
+      } else {
+        ctx.emit({ type: 'thought', title: 'Codex Stderr', content: trimmed });
+      }
+    }
+  });
+
+  if (exitCode !== 0 && !ctx.signal.aborted) {
+    throw new Error(turnFailedMsg ?? `Codex CLI exited with code ${exitCode}`);
+  }
+}
+
+export const codexAdapter: AgentAdapter = {
+  id: 'codex',
+  label: 'Codex CLI',
+  mode: 'cli',
+  transport: 'jsonrpc',
+  tier: 'primary',
+  capabilities: {
+    supportsEffort: true,
+    supportsMode: true,
+    supportsResume: true,
+    supportsFork: true,
+    supportsApproval: true,
+    supportsAcpFallback: false,
+    supportedTransports: ['native']
+  },
+  commandName: 'codex',
+  defaultModel: 'gpt-6.2-sol',
+  models: [
+    { id: 'gpt-6.2-sol', label: 'GPT-6.2-Sol', isDefault: true, supportedEfforts: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'] },
+    { id: 'gpt-6.2-astra', label: 'GPT-6.2-Astra', isDefault: false, supportedEfforts: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'] },
+    { id: 'gpt-6.1-terra', label: 'GPT-6.1 Terra', isDefault: false, supportedEfforts: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'] },
+    { id: 'gpt-6.1-sol', label: 'GPT-6.1-Sol', isDefault: false, supportedEfforts: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'] },
+    { id: 'gpt-6-astra', label: 'GPT-6-Astra', isDefault: false, supportedEfforts: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'] },
+    { id: 'gpt-6-sol', label: 'GPT-6-Sol', isDefault: false, supportedEfforts: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'] },
+    { id: 'gpt-6-luna', label: 'GPT-6-Luna', isDefault: false, supportedEfforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
+    { id: 'gpt-5.6-luna', label: 'GPT-5.6-Luna', isDefault: false, supportedEfforts: ['low', 'medium', 'high', 'xhigh', 'max'] }
+  ],
+  async run(ctx) {
+    const effectiveModel = ctx.model || getCachedDefaultModel('codex');
+    ctx.onTransportUsed?.('jsonrpc');
+    try {
+      await runCodexAppServer(ctx, effectiveModel);
+    } catch (err) {
+      if (ctx.signal.aborted) throw err;
+      const errMsg = err instanceof Error ? err.message : String(err);
+      if (isRateLimitText(errMsg)) {
+        ctx.emit({ type: 'rate_limited', title: 'Codex Quota Limit', content: errMsg });
+        return;
+      }
+      ctx.emit({
+        type: 'thought',
+        title: 'Codex Fallback -> exec --json',
+        content: `codex app-server unavailable (${errMsg}). Falling back to codex exec --json.`
+      });
+      ctx.onTransportUsed?.('stream-json');
+      await runCodexExecFallback(ctx, effectiveModel);
+    }
+  }
+};

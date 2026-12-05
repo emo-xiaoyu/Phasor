@@ -1,0 +1,366 @@
+@import "tailwindcss";
+@import "@xyflow/react/dist/style.css";
+
+@layer base {
+  :root {
+    --surface-bg: #f5f6f8;
+    --surface-panel: rgba(255, 255, 255, 0.86);
+    --surface-card: #ffffff;
+    --border-subtle: rgba(15, 23, 42, 0.08);
+    --border-strong: rgba(15, 23, 42, 0.14);
+  }
+
+  html[data-theme="frost"] {
+    --surface-bg: #eef4fa;
+  }
+
+  html[data-theme="slate"] {
+    --surface-bg: #eaedf2;
+  }
+
+  html[data-density="compact"] {
+    font-size: 14.5px;
+  }
+
+  html[data-laser="subtle"] .phasor-laser-edge {
+    opacity: 0.45;
+    filter: none;
+  }
+
+  html[data-laser="off"] .phasor-laser-edge,
+  html[data-laser="off"] .phasor-node-running,
+  html[data-laser="off"] .phasor-node-highlighted,
+  html[data-laser="off"] .phasor-header-laser,
+  html[data-laser="off"] .phasor-composer-running,
+  html[data-laser="off"] .phasor-spine-laser,
+  html[data-laser="off"] .phasor-orb-pulse {
+    animation: none !important;
+    filter: none !important;
+  }
+
+  html[data-laser="off"] .phasor-shimmer-text {
+    animation: none !important;
+    background: none !important;
+    color: #0284c7 !important;
+  }
+
+  body {
+    font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    background-color: var(--surface-bg);
+    color: #0f172a;
+    overflow: hidden;
+  }
+}
+
+/* Tactile porcelain card shadows */
+.phasor-card {
+  background: #ffffff;
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  box-shadow:
+    0 1px 2px rgba(15, 23, 42, 0.04),
+    0 8px 24px -8px rgba(15, 23, 42, 0.07);
+}
+
+.phasor-card-hover {
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 180ms ease;
+}
+.phasor-card-hover:hover {
+  transform: translateY(-1px);
+  border-color: rgba(14, 165, 233, 0.35);
+  box-shadow:
+    0 2px 6px rgba(15, 23, 42, 0.05),
+    0 14px 28px -10px rgba(14, 165, 233, 0.16);
+}
+
+/* Subtle architectural grid background */
+.phasor-grid-bg {
+  background-color: #f6f7fa;
+  background-image:
+    radial-gradient(circle at 15% 15%, rgba(14, 165, 233, 0.07), transparent 40%),
+    radial-gradient(circle at 85% 80%, rgba(124, 58, 237, 0.06), transparent 42%),
+    radial-gradient(rgba(15, 23, 42, 0.07) 1px, transparent 1px);
+  background-size: 100% 100%, 100% 100%, 22px 22px;
+}
+
+/* Crisp optical laser beam animation on light canvas */
+@keyframes phasor-laser-flow {
+  0% {
+    stroke-dashoffset: 36;
+  }
+  100% {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes phasor-node-beam {
+  0%, 100% {
+    box-shadow:
+      0 0 0 1.5px rgba(14, 165, 233, 0.65),
+      0 6px 22px -4px rgba(14, 165, 233, 0.32),
+      0 0 14px rgba(124, 58, 237, 0.16);
+  }
+  50% {
+    box-shadow:
+      0 0 0 2px rgba(124, 58, 237, 0.78),
+      0 8px 28px -4px rgba(124, 58, 237, 0.36),
+      0 0 18px rgba(14, 165, 233, 0.25);
+  }
+}
+
+@keyframes phasor-highlight-ring {
+  0%, 100% {
+    box-shadow:
+      0 0 0 2px rgba(16, 185, 129, 0.9),
+      0 10px 28px -4px rgba(16, 185, 129, 0.35);
+  }
+  50% {
+    box-shadow:
+      0 0 0 3.5px rgba(14, 165, 233, 0.95),
+      0 12px 34px -4px rgba(14, 165, 233, 0.42);
+  }
+}
+
+@keyframes phasor-fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.phasor-animate-in {
+  animation: phasor-fade-up 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.phasor-laser-edge {
+  stroke-dasharray: 10 6;
+  animation: phasor-laser-flow 0.65s linear infinite;
+  filter: drop-shadow(0 0 5px rgba(14, 165, 233, 0.65));
+}
+
+.phasor-node-running {
+  animation: phasor-node-beam 1.8s ease-in-out infinite;
+}
+
+.phasor-node-highlighted {
+  animation: phasor-highlight-ring 1.2s ease-in-out infinite;
+}
+
+/* Light theme scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(15, 23, 42, 0.14);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(14, 165, 233, 0.45);
+}
+
+/* React Flow light overrides */
+.react-flow__controls {
+  border-radius: 12px !important;
+  overflow: hidden;
+  border: 1px solid rgba(15, 23, 42, 0.09) !important;
+  box-shadow: 0 6px 20px -6px rgba(15, 23, 42, 0.12) !important;
+}
+.react-flow__controls button {
+  background-color: #ffffff !important;
+  border-color: rgba(15, 23, 42, 0.08) !important;
+  color: #334155 !important;
+}
+.react-flow__controls button:hover {
+  background-color: #f1f5f9 !important;
+  color: #0284c7 !important;
+}
+
+/* Live Status Danmaku Animations */
+@keyframes phasor-danmaku-float {
+  0% {
+    transform: translateX(102vw);
+    opacity: 0;
+  }
+  6% {
+    opacity: 1;
+  }
+  92% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateX(-110%);
+    opacity: 0;
+  }
+}
+
+@keyframes phasor-danmaku-popup {
+  0% {
+    transform: translate(-50%, -14px) scale(0.95);
+    opacity: 0;
+  }
+  12% {
+    transform: translate(-50%, 0) scale(1);
+    opacity: 1;
+  }
+  85% {
+    transform: translate(-50%, 0) scale(1);
+    opacity: 1;
+  }
+  100% {
+    transform: translate(-50%, -10px) scale(0.96);
+    opacity: 0;
+  }
+}
+
+.phasor-danmaku-float {
+  animation: phasor-danmaku-float 8.6s linear forwards;
+  will-change: transform, opacity;
+}
+
+.phasor-danmaku-popup {
+  animation: phasor-danmaku-popup 4.2s ease-in-out forwards;
+  will-change: transform, opacity;
+}
+
+/* Live Chat & Execution Trace Optical Laser Motion */
+@keyframes phasor-header-sweep {
+  0% {
+    background-position: 200% 0%;
+  }
+  100% {
+    background-position: -200% 0%;
+  }
+}
+
+@keyframes phasor-shimmer-sweep {
+  0% {
+    background-position: 180% 50%;
+  }
+  100% {
+    background-position: -180% 50%;
+  }
+}
+
+@keyframes phasor-spine-flow {
+  0% {
+    background-position: 0% 0%;
+  }
+  100% {
+    background-position: 0% 200%;
+  }
+}
+
+@keyframes phasor-orb-halo {
+  0%, 100% {
+    box-shadow:
+      0 0 0 0 rgba(14, 165, 233, 0.48),
+      0 0 10px rgba(56, 189, 248, 0.45);
+  }
+  50% {
+    box-shadow:
+      0 0 0 5px rgba(124, 58, 237, 0.14),
+      0 0 16px rgba(124, 58, 237, 0.45);
+  }
+}
+
+@keyframes phasor-composer-aura {
+  0%, 100% {
+    border-color: rgba(56, 189, 248, 0.65);
+    box-shadow:
+      0 4px 20px -6px rgba(14, 165, 233, 0.22),
+      0 0 0 2px rgba(56, 189, 248, 0.12);
+  }
+  50% {
+    border-color: rgba(139, 92, 246, 0.72);
+    box-shadow:
+      0 6px 26px -6px rgba(124, 58, 237, 0.26),
+      0 0 0 3px rgba(139, 92, 246, 0.14);
+  }
+}
+
+.phasor-header-laser {
+  background: linear-gradient(90deg, rgba(56, 189, 248, 0.15) 0%, #38bdf8 30%, #6366f1 50%, #c084fc 70%, rgba(56, 189, 248, 0.15) 100%);
+  background-size: 200% 100%;
+  animation: phasor-header-sweep 2.1s linear infinite;
+  box-shadow: 0 1px 10px rgba(14, 165, 233, 0.45);
+}
+
+.phasor-shimmer-text {
+  background: linear-gradient(90deg, #0284c7 0%, #6366f1 35%, #38bdf8 50%, #7c3aed 65%, #0284c7 100%);
+  background-size: 220% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: phasor-shimmer-sweep 2.4s linear infinite;
+}
+
+.phasor-spine-laser {
+  background: linear-gradient(180deg, rgba(14, 165, 233, 0.25) 0%, #38bdf8 40%, #8b5cf6 70%, rgba(14, 165, 233, 0.25) 100%);
+  background-size: 100% 200%;
+  animation: phasor-spine-flow 1.8s linear infinite;
+}
+
+.phasor-orb-pulse {
+  animation: phasor-orb-halo 1.6s ease-in-out infinite;
+}
+
+.phasor-composer-running {
+  animation: phasor-composer-aura 2.2s ease-in-out infinite;
+}
+
+/* Infinite Session Canvas Resizer & MiniMap */
+.phasor-resizer-line {
+  border-color: transparent !important;
+}
+
+.phasor-resizer-handle {
+  width: 8px !important;
+  height: 8px !important;
+  border-radius: 2px !important;
+  background-color: #ffffff !important;
+  border: 1.5px solid #94a3b8 !important;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.14);
+  transition: border-color 150ms ease, transform 150ms ease;
+}
+
+.phasor-resizer-handle:hover,
+.react-flow__node.selected .phasor-resizer-handle {
+  border-color: #0ea5e9 !important;
+  transform: scale(1.12);
+}
+
+.react-flow__minimap {
+  overflow: hidden;
+}
+
+@keyframes phasor-step-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.phasor-step-in {
+  animation: phasor-step-in 160ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.phasor-no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.phasor-no-scrollbar::-webkit-scrollbar {
+  display: none;
+}

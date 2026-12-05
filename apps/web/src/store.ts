@@ -1,0 +1,1580 @@
+import type {
+  AgentDetection,
+  AgentId,
+  ApprovalRequest,
+  Artifact,
+  BotActionKind,
+  BotStateSnapshot,
+  CanvasAccent,
+  CanvasLayoutPreset,
+  CanvasWindowLayout,
+  ChimePreset,
+  DanmakuMode,
+  DanmakuSkin,
+  DiffResponse,
+  EventNode,
+  PhasorSettings,
+  QuotaProfile,
+  Run,
+  SpecialistPreset,
+  Task,
+  UpsertBotMemoryInput,
+  UpsertBotPlaybookInput,
+  WsEvent
+} from '@phasor/protocol';
+import { create } from 'zustand';
+import { api } from './api';
+import type { Locale } from './i18n';
+
+export type MainViewMode = 'chat' | 'board' | 'canvas';
+export type SidebarTab = 'bot' | 'sessions' | 'tasks';
+export type BotSectionTab = 'chat' | 'alerts' | 'briefings' | 'playbooks' | 'memories';
+export type InspectorTab = 'files' | 'diff' | 'tree' | 'preview' | 'terminal';
+export const INSPECTOR_PANEL_ORDER: InspectorTab[] = ['files', 'diff', 'tree', 'preview', 'terminal'];
+export type SettingsTab =
+  | 'bot'
+  | 'agents'
+  | 'accounts'
+  | 'providers'
+  | 'quotas'
+  | 'notifications'
+  | 'plugins'
+  | 'specialists'
+  | 'proxy'
+  | 'permissions'
+  | 'git'
+  | 'projects'
+  | 'skills'
+  | 'mcp'
+  | 'channels'
+  | 'remote'
+  | 'general';
+
+export type OpticalSkin = 'prism' | 'cyber' | 'aurora' | 'solar';
+export type OpticalMode = 'island' | 'stream' | 'stack';
+
+export interface DanmakuItem {
+  id: string;
+  badge: string;
+  text: string;
+  kind: 'info' | 'progress' | 'milestone' | 'warning' | 'crit';
+  skin: OpticalSkin;
+  mode: OpticalMode;
+  lane: number;
+  agentId?: AgentId;
+  taskId?: string;
+  approvalId?: string;
+  metrics?: string;
+  createdAt: number;
+}
+
+const DEFAULT_SETTINGS: PhasorSettings = {
+  engines: {},
+  proxy: {
+    mode: 'system',
+    proxyUrl: 'http://127.0.0.1:7897',
+    noProxy: '127.0.0.1,localhost'
+  },
+  quotaDisplay: {
+    showStatusBar: true,
+    percentMode: 'used',
+    warnThresholdPercent: 85,
+    smartRecommendation: true
+  },
+  accounts: {
+    autoSwitchOnExhausted: true,
+    waitOnAllExhausted: true
+  },
+  providers: [],
+  notifications: {
+    desktopEnabled: true,
+    soundEnabled: false,
+    chimePreset: 'crystal',
+    notifyOnComplete: true,
+    notifyOnApproval: true,
+    notifyOnRateLimit: true,
+    danmakuEnabled: false,
+    danmakuScope: 'all',
+    danmakuStyle: 'witty',
+    danmakuCustomPersona: '',
+    danmakuSkin: 'prism',
+    danmakuMode: 'island',
+    danmakuHeightPercent: 50,
+    interactiveActions: true
+  },
+  taskPlugins: [],
+  permissions: {
+    defaultExecutionMode: 'accept-edits',
+    requireApprovalOnDestructive: true,
+    blockedCommandPatterns: [
+      'rm\\s+-rf\\s+/',
+      'git\\s+reset\\s+--hard',
+      'git\\s+push\\s+--force',
+      'format\\s+[a-z]:',
+      'del\\s+/[fqs]'
+    ]
+  },
+  git: {
+    defaultUseWorktree: true,
+    branchPrefix: 'phasor/',
+    worktreesRoot: '',
+    autoCleanupOnDone: false,
+    gitAuthorName: '',
+    gitAuthorEmail: ''
+  },
+  projects: [],
+  snippets: [],
+  skills: {
+    disabledSkillIds: [],
+    extraSkillDirs: []
+  },
+  mcp: {
+    servers: []
+  },
+  channels: {
+    allowLanAccess: false,
+    requireAccessToken: false,
+    accessToken: '',
+    webhooks: []
+  },
+  remote: {
+    preferredWslDistro: null,
+    sshHosts: []
+  },
+  board: {
+    autoStartOnRunning: true,
+    autoReviewOnReview: false,
+    reviewAgentId: null,
+    reviewPrompt: '请审查当前工作区的代码变更与架构边界，总结改动亮点、潜在风险及验收结论。',
+    pinBlockedFirst: true
+  },
+  general: {
+    surfaceTheme: 'porcelain',
+    uiDensity: 'comfortable',
+    laserIntensity: 'standard',
+    desktopNotifications: true,
+    soundEffects: false
+  },
+  bot: {
+    enabled: false,
+    name: 'Phasor Bot',
+    agentId: 'antigravity',
+    model: null,
+    personaStyle: 'chief-of-staff',
+    customInstruction: '',
+    autonomyLevel: 'assist',
+    patrolIntervalSec: 60,
+    autoHealOnFailure: true,
+    autoBriefingEnabled: true,
+    im: {
+      telegramEnabled: false,
+      telegramBotToken: '',
+      telegramAllowedChatId: '',
+      feishuEnabled: false,
+      feishuWebhookUrl: '',
+      feishuAppId: '',
+      feishuAppSecret: '',
+      feishuVerificationToken: '',
+      syncDesktopAndIm: true
+    }
+  }
+};
+
+export function playPhasorChime(
+  preset: ChimePreset = 'crystal',
+  kind: DanmakuItem['kind'] = 'info'
+): void {
+  if (preset === 'mute') return;
+  try {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const t0 = ctx.currentTime;
+
+    const scheduleNote = (freq: number, start: number, dur: number, peak: number, type: OscillatorType = 'sine') => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, start);
+      gain.gain.setValueAtTime(0.0001, start);
+      gain.gain.linearRampToValueAtTime(peak, start + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.0008, start + dur);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(start);
+      osc.stop(start + dur + 0.02);
+    };
+
+    if (preset === 'harmonic') {
+      const freqs = kind === 'warning' ? [440, 523.25, 659.25] : [523.25, 659.25, 783.99];
+      freqs.forEach((f, i) => scheduleNote(f, t0 + i * 0.045, 0.34, 0.035, 'triangle'));
+    } else if (preset === 'sonar') {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(440, t0);
+      osc.frequency.exponentialRampToValueAtTime(kind === 'warning' ? 370 : 660, t0 + 0.18);
+      gain.gain.setValueAtTime(0.0001, t0);
+      gain.gain.linearRampToValueAtTime(0.05, t0 + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0008, t0 + 0.28);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(t0);
+      osc.stop(t0 + 0.3);
+    } else {
+      // Crystalline fifth (or ascending triad for milestone/crit)
+      const notes =
+        kind === 'milestone' || kind === 'crit'
+          ? [587.33, 739.99, 880]
+          : kind === 'warning'
+            ? [587.33, 493.88]
+            : [587.33, 880];
+      notes.forEach((f, i) => scheduleNote(f, t0 + i * 0.075, 0.24, 0.045, 'sine'));
+    }
+  } catch {
+    // Ignore audio errors
+  }
+}
+
+function maybeNotifyUser(
+  title: string,
+  body: string,
+  gen: PhasorSettings['general'],
+  notif?: PhasorSettings['notifications'],
+  kind: DanmakuItem['kind'] = 'info'
+): void {
+  const soundOn = notif?.soundEnabled ?? gen.soundEffects;
+  const desktopOn = notif?.desktopEnabled ?? gen.desktopNotifications;
+  if (soundOn) {
+    playPhasorChime(notif?.chimePreset ?? 'crystal', kind);
+  }
+  if (desktopOn) {
+    if (window.phasorDesktop?.showNotification) {
+      void window.phasorDesktop.showNotification(title, body);
+    } else if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+      try {
+        new Notification(title, { body });
+      } catch {
+        // Ignore notification errors
+      }
+    }
+  }
+}
+
+export function normalizeOpticalSkin(
+  pref: DanmakuSkin,
+  kind: DanmakuItem['kind']
+): OpticalSkin {
+  if (pref === 'prism' || pref === 'glass') return 'prism';
+  if (pref === 'cyber' || pref === 'neon') return 'cyber';
+  if (pref === 'aurora' || pref === 'banner') return 'aurora';
+  if (pref === 'solar' || pref === 'sticker') return 'solar';
+  if (kind === 'crit') return 'solar';
+  if (kind === 'milestone') return 'aurora';
+  if (kind === 'warning') return 'cyber';
+  return 'prism';
+}
+
+export function normalizeOpticalMode(
+  pref: DanmakuMode,
+  kind: DanmakuItem['kind']
+): OpticalMode {
+  if (pref === 'island' || pref === 'popup') return 'island';
+  if (pref === 'stream' || pref === 'floating') return 'stream';
+  if (pref === 'stack') return 'stack';
+  return kind === 'crit' || kind === 'warning' || kind === 'milestone' ? 'island' : 'stream';
+}
+
+const CANVAS_STORAGE_KEY = 'phasor.canvas.v1';
+const CANVAS_MAX_UNDO = 30;
+const CANVAS_DEFAULT_ACCENTS: CanvasAccent[] = ['slate', 'slate', 'violet', 'sage', 'sky', 'amber'];
+const inFlightHydrations = new Set<string>();
+
+interface PersistedCanvasState {
+  items: CanvasWindowLayout[];
+  initialized: boolean;
+  showMinimap: boolean;
+  showRelations: boolean;
+}
+
+function loadPersistedCanvasState(): PersistedCanvasState {
+  try {
+    const raw = window.localStorage.getItem(CANVAS_STORAGE_KEY);
+    if (!raw) {
+      return { items: [], initialized: false, showMinimap: true, showRelations: false };
+    }
+    const parsed = JSON.parse(raw) as Partial<PersistedCanvasState>;
+    const items = Array.isArray(parsed.items) ? parsed.items : [];
+    return {
+      items,
+      initialized: Boolean(parsed.initialized),
+      showMinimap: typeof parsed.showMinimap === 'boolean' ? parsed.showMinimap : true,
+      showRelations: typeof parsed.showRelations === 'boolean' ? parsed.showRelations : false
+    };
+  } catch {
+    return { items: [], initialized: false, showMinimap: true, showRelations: false };
+  }
+}
+
+function savePersistedCanvasState(state: PersistedCanvasState): void {
+  try {
+    window.localStorage.setItem(CANVAS_STORAGE_KEY, JSON.stringify(state));
+  } catch {
+    // Ignore storage write errors
+  }
+}
+
+export function computePresetLayout(
+  items: CanvasWindowLayout[],
+  preset: CanvasLayoutPreset
+): CanvasWindowLayout[] {
+  const config =
+    preset === 'columns-2'
+      ? { cols: 2, width: 680, height: 680, gapX: 36, gapY: 36 }
+      : preset === 'grid-3col'
+        ? { cols: 3, width: 560, height: 500, gapX: 32, gapY: 32 }
+        : { cols: 2, width: 620, height: 520, gapX: 36, gapY: 36 };
+
+  return items.map((item, idx) => {
+    const col = idx % config.cols;
+    const row = Math.floor(idx / config.cols);
+    return {
+      ...item,
+      x: 40 + col * (config.width + config.gapX),
+      y: 40 + row * (config.height + config.gapY),
+      width: config.width,
+      height: config.height,
+      minimized: false
+    };
+  });
+}
+
+function nextCanvasSlotPosition(items: CanvasWindowLayout[]): { x: number; y: number } {
+  const width = 620;
+  const height = 520;
+  const gapX = 36;
+  const gapY = 36;
+  const idx = items.length;
+  const col = idx % 2;
+  const row = Math.floor(idx / 2);
+  return {
+    x: 40 + col * (width + gapX),
+    y: 40 + row * (height + gapY)
+  };
+}
+
+function loadInitialLocale(): Locale {
+  try {
+    const saved = window.localStorage.getItem('phasor.locale');
+    if (saved === 'en' || saved === 'zh') return saved;
+  } catch {
+    // Ignore storage access errors
+  }
+  return 'zh';
+}
+
+interface PhasorUiState {
+  locale: Locale;
+  connected: boolean;
+  agents: AgentDetection[];
+  specialists: SpecialistPreset[];
+  tasks: Task[];
+  selectedTaskId: string | null;
+  runsByTask: Record<string, Run[]>;
+  nodesByTask: Record<string, EventNode[]>;
+  artifactsByTask: Record<string, Artifact[]>;
+  diffByTask: Record<string, DiffResponse>;
+  filesByTask: Record<string, string[]>;
+  hydratedTaskIds: Record<string, boolean>;
+  quotas: QuotaProfile[];
+  settings: PhasorSettings;
+  systemProxy: string | null;
+  approvals: ApprovalRequest[];
+  streamingNodeIds: Record<string, boolean>;
+
+  viewMode: MainViewMode;
+  sidebarTab: SidebarTab;
+  inspectorTab: InspectorTab;
+  inspectorPanels: InspectorTab[];
+  showInspector: boolean;
+  showTerminal: boolean;
+  highlightedNodeId: string | null;
+  chatFocusTarget: { taskId: string; nodeId: string | null; runId: string | null; seq: number } | null;
+  showQuotaModal: boolean;
+  showCreateModal: boolean;
+  showSettingsModal: boolean;
+  settingsTab: SettingsTab;
+  previewFile: { path: string; content: string } | null;
+  danmakuItems: DanmakuItem[];
+  inspectorWidth: number;
+  inspectorMaximized: boolean;
+
+  botState: BotStateSnapshot;
+  showBotDock: boolean;
+  botDockTab: BotSectionTab;
+
+  canvasItems: CanvasWindowLayout[];
+  canvasInitialized: boolean;
+  canvasPast: CanvasWindowLayout[][];
+  canvasFuture: CanvasWindowLayout[][];
+  canvasShowMinimap: boolean;
+  canvasShowRelations: boolean;
+  canvasBroadcastOpen: boolean;
+  canvasBroadcastTaskIds: string[];
+  canvasFocusSeq: { taskId: string; seq: number } | null;
+  canvasLayoutVersion: number;
+
+  setLocale: (locale: Locale) => void;
+  setConnected: (connected: boolean) => void;
+  setViewMode: (mode: MainViewMode) => void;
+  setSidebarTab: (tab: SidebarTab) => void;
+  createQuickSession: (repoPath?: string) => Promise<Task>;
+  promoteSessionToTask: (taskId: string) => Promise<void>;
+  setInspectorTab: (tab: InspectorTab) => void;
+  setShowInspector: (open: boolean) => void;
+  setInspectorWidth: (width: number) => void;
+  setInspectorMaximized: (maximized: boolean) => void;
+  toggleInspectorDockTab: (tab: InspectorTab) => void;
+  closeInspectorPanel: (tab: InspectorTab) => void;
+  soloInspectorPanel: (tab: InspectorTab) => void;
+  setShowTerminal: (open: boolean) => void;
+  pushDanmaku: (item: Omit<DanmakuItem, 'id' | 'skin' | 'mode' | 'lane' | 'createdAt'> & { skin?: OpticalSkin; mode?: OpticalMode }) => void;
+  dismissDanmaku: (id: string) => void;
+  clearDanmaku: () => void;
+  setHighlightedNodeId: (id: string | null) => void;
+  openProcessTreeInInspector: (nodeId?: string | null) => void;
+  focusNodeInChat: (taskId: string, nodeId: string | null, runId?: string | null) => Promise<void>;
+  openTaskReviewInInspector: (taskId: string) => Promise<void>;
+  setShowQuotaModal: (open: boolean) => void;
+  setShowCreateModal: (open: boolean) => void;
+  openSettings: (tab?: SettingsTab) => void;
+  closeSettings: () => void;
+  saveSettings: (patch: Partial<PhasorSettings>) => Promise<void>;
+  setPreviewFile: (file: { path: string; content: string } | null) => void;
+  openFileInInspector: (taskId: string, filePath: string) => Promise<void>;
+
+  bootstrap: () => Promise<void>;
+  refreshAgents: () => Promise<void>;
+  selectTask: (taskId: string | null) => Promise<void>;
+  hydrateTasks: (taskIds: string[]) => Promise<void>;
+  refreshDiff: (taskId: string) => Promise<void>;
+  applyWsEvent: (evt: WsEvent) => void;
+
+  ensureCanvasInitialized: () => void;
+  addTaskToCanvas: (taskId: string, position?: { x: number; y: number }, focus?: boolean) => void;
+  removeTaskFromCanvas: (taskId: string) => void;
+  updateCanvasWindow: (taskId: string, patch: Partial<CanvasWindowLayout>, recordUndo?: boolean) => void;
+  commitCanvasPositions: (
+    updates: Array<{ taskId: string; x: number; y: number; width?: number; height?: number }>,
+    recordUndo?: boolean
+  ) => void;
+  applyCanvasPreset: (preset: CanvasLayoutPreset) => void;
+  populateActiveToCanvas: () => void;
+  clearCanvas: () => void;
+  undoCanvasLayout: () => void;
+  redoCanvasLayout: () => void;
+  setCanvasShowMinimap: (show: boolean) => void;
+  setCanvasShowRelations: (show: boolean) => void;
+  setCanvasBroadcastOpen: (open: boolean) => void;
+  toggleCanvasBroadcastTask: (taskId: string) => void;
+  setCanvasBroadcastTasks: (ids: string[]) => void;
+  requestCanvasFocus: (taskId: string) => void;
+
+  setShowBotDock: (open: boolean) => void;
+  setBotDockTab: (tab: BotSectionTab) => void;
+  toggleBot: (enabled: boolean) => Promise<void>;
+  refreshBotState: () => Promise<void>;
+  sendBotMessage: (message: string, repoPath?: string) => Promise<void>;
+  cancelBotChat: () => Promise<void>;
+  clearBotMessages: () => Promise<void>;
+  executeBotAction: (input: {
+    messageId?: string;
+    actionId?: string;
+    kind: BotActionKind;
+    payload: Record<string, unknown>;
+  }) => Promise<void>;
+  runBotPatrol: () => Promise<void>;
+  generateBotBriefing: () => Promise<void>;
+  upsertBotMemory: (input: UpsertBotMemoryInput) => Promise<void>;
+  deleteBotMemory: (id: string) => Promise<void>;
+  upsertBotPlaybook: (input: UpsertBotPlaybookInput) => Promise<void>;
+  deleteBotPlaybook: (id: string) => Promise<void>;
+  runBotPlaybook: (id: string, topic?: string, repoPath?: string) => Promise<void>;
+  stopRun: (runId: string, taskId?: string) => Promise<void>;
+}
+
+const initialCanvas = loadPersistedCanvasState();
+
+export const usePhasorStore = create<PhasorUiState>((set, get) => ({
+  locale: loadInitialLocale(),
+  connected: false,
+  agents: [],
+  specialists: [],
+  tasks: [],
+  selectedTaskId: null,
+  runsByTask: {},
+  nodesByTask: {},
+  artifactsByTask: {},
+  diffByTask: {},
+  filesByTask: {},
+  hydratedTaskIds: {},
+  quotas: [],
+  settings: DEFAULT_SETTINGS,
+  systemProxy: null,
+  approvals: [],
+  streamingNodeIds: {},
+
+  viewMode: 'chat',
+  sidebarTab: 'tasks',
+  inspectorTab: 'files',
+  inspectorPanels: ['files'],
+  showInspector: true,
+  showTerminal: false,
+  highlightedNodeId: null,
+  chatFocusTarget: null,
+  showQuotaModal: false,
+  showCreateModal: false,
+  showSettingsModal: false,
+  settingsTab: 'agents',
+  previewFile: null,
+  danmakuItems: [],
+  inspectorWidth: 640,
+  inspectorMaximized: false,
+
+  botState: {
+    status: {
+      enabled: false,
+      busy: false,
+      lastPatrolAt: null,
+      activeAlertsCount: 0,
+      telegramConnected: false,
+      feishuReady: false,
+      memoriesCount: 0,
+      playbooksCount: 0
+    },
+    messages: [],
+    memories: [],
+    playbooks: []
+  },
+  showBotDock: false,
+  botDockTab: 'chat',
+
+  canvasItems: initialCanvas.items,
+  canvasInitialized: initialCanvas.initialized,
+  canvasPast: [],
+  canvasFuture: [],
+  canvasShowMinimap: initialCanvas.showMinimap,
+  canvasShowRelations: initialCanvas.showRelations,
+  canvasBroadcastOpen: false,
+  canvasBroadcastTaskIds: [],
+  canvasFocusSeq: null,
+  canvasLayoutVersion: 0,
+
+  setLocale: (locale) => {
+    try {
+      window.localStorage.setItem('phasor.locale', locale);
+      document.documentElement.lang = locale === 'zh' ? 'zh-CN' : 'en';
+      document.title =
+        locale === 'zh'
+          ? 'Phasor — 多 Agent 编排工作台'
+          : 'Phasor — Multi-Agent Orchestration Workbench';
+    } catch {
+      // Ignore storage errors
+    }
+    set({ locale });
+  },
+  setConnected: (connected) => set({ connected }),
+  setViewMode: (viewMode) => set({ viewMode }),
+  setSidebarTab: (sidebarTab) =>
+    set((state) => ({
+      sidebarTab,
+      ...(sidebarTab === 'bot' ? { viewMode: 'chat' as const, showBotDock: false } : {})
+    })),
+  async createQuickSession(repoPathOverride) {
+    const state = get();
+    const selectedTask = state.tasks.find((t) => t.id === state.selectedTaskId);
+    const repoPath =
+      repoPathOverride?.trim() ||
+      selectedTask?.repoPath ||
+      state.settings.projects[0]?.repoPath ||
+      'D:\\Phasor';
+    const preferredAgent =
+      state.agents.find((a) => a.mode === 'cli' && a.authStatus === 'ready') ??
+      state.agents.find((a) => a.available) ??
+      state.agents[0];
+    const agentId = preferredAgent?.id ?? 'simulator';
+    const created = await api.createTask({
+      title: state.locale === 'zh' ? '新会话' : 'New Session',
+      description: '',
+      repoPath,
+      useWorktree: false,
+      activeAgentId: agentId,
+      activeProfileId: null,
+      activeModel: preferredAgent?.defaultModel ?? null,
+      executionMode: state.settings.permissions.defaultExecutionMode ?? 'accept-edits',
+      reasoningEffort: state.settings.engines[agentId]?.reasoningEffort ?? 'medium',
+      previewUrl: null,
+      kind: 'session'
+    });
+    await get().selectTask(created.id);
+    set({ sidebarTab: 'sessions', viewMode: 'chat' });
+    return created;
+  },
+  async promoteSessionToTask(taskId) {
+    await api.updateTask(taskId, { kind: 'task' });
+    set({ sidebarTab: 'tasks' });
+  },
+  setInspectorTab: (tab) =>
+    set((state) => {
+      const next = state.inspectorPanels.includes(tab)
+        ? state.inspectorPanels
+        : INSPECTOR_PANEL_ORDER.filter((p) => p === tab || state.inspectorPanels.includes(p));
+      return { showInspector: true, inspectorTab: tab, inspectorPanels: next };
+    }),
+  setShowInspector: (showInspector) => set({ showInspector }),
+  setInspectorWidth: (inspectorWidth) => set({ inspectorWidth: Math.max(380, Math.min(1120, inspectorWidth)) }),
+  setInspectorMaximized: (inspectorMaximized) => set({ inspectorMaximized }),
+  toggleInspectorDockTab: (tab) =>
+    set((state) => {
+      if (!state.showInspector) {
+        return { showInspector: true, inspectorPanels: [tab], inspectorTab: tab };
+      }
+      if (state.inspectorPanels.includes(tab)) {
+        const next = state.inspectorPanels.filter((p) => p !== tab);
+        if (next.length === 0) {
+          return { showInspector: false, inspectorMaximized: false };
+        }
+        return { inspectorPanels: next, inspectorTab: next[0] };
+      }
+      const next = INSPECTOR_PANEL_ORDER.filter((p) => p === tab || state.inspectorPanels.includes(p));
+      return { showInspector: true, inspectorPanels: next, inspectorTab: tab };
+    }),
+  closeInspectorPanel: (tab) =>
+    set((state) => {
+      const next = state.inspectorPanels.filter((p) => p !== tab);
+      if (next.length === 0) {
+        return { showInspector: false, inspectorMaximized: false };
+      }
+      return {
+        inspectorPanels: next,
+        inspectorTab: state.inspectorTab === tab ? next[0] : state.inspectorTab
+      };
+    }),
+  soloInspectorPanel: (tab) => set({ showInspector: true, inspectorPanels: [tab], inspectorTab: tab }),
+  setShowTerminal: (showTerminal) => set({ showTerminal }),
+  pushDanmaku: (item) => {
+    const notif = get().settings.notifications;
+    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    const next: DanmakuItem = {
+      id,
+      badge: item.badge,
+      text: item.text,
+      kind: item.kind,
+      skin: item.skin ?? normalizeOpticalSkin(notif.danmakuSkin, item.kind),
+      mode: item.mode ?? normalizeOpticalMode(notif.danmakuMode, item.kind),
+      lane: Math.floor(Math.random() * 4),
+      agentId: item.agentId,
+      taskId: item.taskId,
+      approvalId: item.approvalId,
+      metrics: item.metrics,
+      createdAt: Date.now()
+    };
+    set((state) => ({ danmakuItems: [...state.danmakuItems.slice(-14), next] }));
+    setTimeout(() => {
+      set((state) => ({ danmakuItems: state.danmakuItems.filter((d) => d.id !== id) }));
+    }, 18000);
+  },
+  dismissDanmaku: (id) =>
+    set((state) => ({ danmakuItems: state.danmakuItems.filter((d) => d.id !== id) })),
+  clearDanmaku: () => set({ danmakuItems: [] }),
+  setHighlightedNodeId: (highlightedNodeId) => set({ highlightedNodeId }),
+  openProcessTreeInInspector: (nodeId = null) =>
+    set((state) => {
+      const next = state.inspectorPanels.includes('tree')
+        ? state.inspectorPanels
+        : INSPECTOR_PANEL_ORDER.filter((p) => p === 'tree' || state.inspectorPanels.includes(p));
+      return {
+        showInspector: true,
+        inspectorTab: 'tree',
+        inspectorPanels: next,
+        highlightedNodeId: nodeId
+      };
+    }),
+  async focusNodeInChat(taskId, nodeId, runId = null) {
+    if (get().selectedTaskId !== taskId) {
+      await get().selectTask(taskId);
+    }
+    set((state) => ({
+      viewMode: 'chat',
+      highlightedNodeId: nodeId,
+      chatFocusTarget: {
+        taskId,
+        nodeId,
+        runId,
+        seq: (state.chatFocusTarget?.seq ?? 0) + 1
+      }
+    }));
+  },
+  async openTaskReviewInInspector(taskId) {
+    if (get().selectedTaskId !== taskId) {
+      await get().selectTask(taskId);
+    } else {
+      void get().refreshDiff(taskId);
+    }
+    set((state) => {
+      const next = INSPECTOR_PANEL_ORDER.filter(
+        (p) => p === 'diff' || p === 'tree' || state.inspectorPanels.includes(p)
+      );
+      return {
+        showInspector: true,
+        inspectorTab: 'diff',
+        inspectorPanels: next
+      };
+    });
+  },
+  setShowQuotaModal: (showQuotaModal) => set({ showQuotaModal }),
+  setShowCreateModal: (showCreateModal) => set({ showCreateModal }),
+  openSettings: (tab) =>
+    set((state) => ({
+      showSettingsModal: true,
+      settingsTab: tab ?? state.settingsTab
+    })),
+  closeSettings: () => set({ showSettingsModal: false }),
+  async saveSettings(patch) {
+    const res = await api.updateSettings(patch);
+    set({ settings: res.settings, systemProxy: res.systemProxy });
+  },
+  setPreviewFile: (previewFile) => set({ previewFile }),
+  async openFileInInspector(taskId, filePath) {
+    set((state) => {
+      const next = state.inspectorPanels.includes('files')
+        ? state.inspectorPanels
+        : INSPECTOR_PANEL_ORDER.filter((p) => p === 'files' || state.inspectorPanels.includes(p));
+      return { showInspector: true, inspectorTab: 'files', inspectorPanels: next };
+    });
+    try {
+      const res = await api.readArtifact(taskId, filePath);
+      set({ previewFile: res });
+    } catch {
+      set({ previewFile: { path: filePath, content: 'Unable to read file from workspace.' } });
+    }
+  },
+
+  async bootstrap() {
+    const [agents, specialists, tasks, quotas, approvals, settingsRes, botState] = await Promise.all([
+      api.getAgents(),
+      api.getSpecialists(),
+      api.listTasks(),
+      api.listQuotas(),
+      api.listApprovals(),
+      api.getSettings(),
+      api.getBotState()
+    ]);
+    const currentSelected = get().selectedTaskId;
+    const nextSelected =
+      currentSelected && tasks.some((t) => t.id === currentSelected)
+        ? currentSelected
+        : (tasks[0]?.id ?? null);
+
+    set({
+      agents,
+      specialists,
+      tasks,
+      quotas,
+      approvals,
+      settings: settingsRes.settings,
+      systemProxy: settingsRes.systemProxy,
+      botState,
+      selectedTaskId: nextSelected
+    });
+    if (nextSelected) {
+      await get().selectTask(nextSelected);
+    }
+    const existingIds = new Set(tasks.map((t) => t.id));
+    const validCanvasItems = get().canvasItems.filter((item) => existingIds.has(item.taskId));
+    if (validCanvasItems.length !== get().canvasItems.length) {
+      set({ canvasItems: validCanvasItems, canvasLayoutVersion: get().canvasLayoutVersion + 1 });
+      savePersistedCanvasState({
+        items: validCanvasItems,
+        initialized: get().canvasInitialized,
+        showMinimap: get().canvasShowMinimap,
+        showRelations: get().canvasShowRelations
+      });
+    }
+    if (validCanvasItems.length > 0) {
+      void get().hydrateTasks(validCanvasItems.map((i) => i.taskId));
+    }
+  },
+
+  async refreshAgents() {
+    const [agents, quotas] = await Promise.all([api.getAgents(true), api.listQuotas()]);
+    set({ agents, quotas });
+  },
+
+  async selectTask(taskId) {
+    set({ selectedTaskId: taskId, highlightedNodeId: null });
+    if (!taskId) return;
+    const [runs, nodes, artifacts, diff, files] = await Promise.all([
+      api.listRuns(taskId),
+      api.listTree(taskId),
+      api.listArtifacts(taskId),
+      api.getDiff(taskId),
+      api.listTaskFiles(taskId)
+    ]);
+    set((state) => ({
+      runsByTask: { ...state.runsByTask, [taskId]: runs },
+      nodesByTask: { ...state.nodesByTask, [taskId]: nodes },
+      artifactsByTask: { ...state.artifactsByTask, [taskId]: artifacts },
+      diffByTask: { ...state.diffByTask, [taskId]: diff },
+      filesByTask: { ...state.filesByTask, [taskId]: files },
+      hydratedTaskIds: { ...state.hydratedTaskIds, [taskId]: true }
+    }));
+  },
+
+  async hydrateTasks(taskIds) {
+    const state = get();
+    const toFetch = Array.from(new Set(taskIds)).filter(
+      (id) => id && !state.hydratedTaskIds[id] && !inFlightHydrations.has(id)
+    );
+    if (toFetch.length === 0) return;
+
+    toFetch.forEach((id) => inFlightHydrations.add(id));
+    try {
+      const results = await Promise.all(
+        toFetch.map(async (id) => {
+          try {
+            const [runs, nodes, artifacts, diff, files] = await Promise.all([
+              api.listRuns(id),
+              api.listTree(id),
+              api.listArtifacts(id),
+              api.getDiff(id),
+              api.listTaskFiles(id)
+            ]);
+            return { id, runs, nodes, artifacts, diff, files, ok: true as const };
+          } catch {
+            return { id, ok: false as const };
+          }
+        })
+      );
+
+      set((prev) => {
+        const nextRuns = { ...prev.runsByTask };
+        const nextNodes = { ...prev.nodesByTask };
+        const nextArtifacts = { ...prev.artifactsByTask };
+        const nextDiff = { ...prev.diffByTask };
+        const nextFiles = { ...prev.filesByTask };
+        const nextHydrated = { ...prev.hydratedTaskIds };
+
+        for (const res of results) {
+          if (!res.ok) continue;
+          nextRuns[res.id] = res.runs;
+          nextNodes[res.id] = res.nodes;
+          nextArtifacts[res.id] = res.artifacts;
+          nextDiff[res.id] = res.diff;
+          nextFiles[res.id] = res.files;
+          nextHydrated[res.id] = true;
+        }
+
+        return {
+          runsByTask: nextRuns,
+          nodesByTask: nextNodes,
+          artifactsByTask: nextArtifacts,
+          diffByTask: nextDiff,
+          filesByTask: nextFiles,
+          hydratedTaskIds: nextHydrated
+        };
+      });
+    } finally {
+      toFetch.forEach((id) => inFlightHydrations.delete(id));
+    }
+  },
+
+  async refreshDiff(taskId) {
+    const diff = await api.getDiff(taskId);
+    set((state) => ({
+      diffByTask: { ...state.diffByTask, [taskId]: diff }
+    }));
+  },
+
+  applyWsEvent(evt) {
+    if (evt.event === 'task.updated') {
+      const task = evt.payload;
+      set((state) => {
+        const exists = state.tasks.some((t) => t.id === task.id);
+        const tasks = exists
+          ? state.tasks.map((t) => (t.id === task.id ? task : t))
+          : [task, ...state.tasks];
+        return { tasks };
+      });
+    } else if (evt.event === 'task.deleted') {
+      const id = evt.payload.id;
+      set((state) => {
+        const tasks = state.tasks.filter((t) => t.id !== id);
+        const selectedTaskId =
+          state.selectedTaskId === id ? (tasks[0]?.id ?? null) : state.selectedTaskId;
+        const canvasItems = state.canvasItems.filter((item) => item.taskId !== id);
+        const canvasBroadcastTaskIds = state.canvasBroadcastTaskIds.filter((tid) => tid !== id);
+        const nextHydrated = { ...state.hydratedTaskIds };
+        delete nextHydrated[id];
+        savePersistedCanvasState({
+          items: canvasItems,
+          initialized: state.canvasInitialized,
+          showMinimap: state.canvasShowMinimap,
+          showRelations: state.canvasShowRelations
+        });
+        return {
+          tasks,
+          selectedTaskId,
+          canvasItems,
+          canvasBroadcastTaskIds,
+          hydratedTaskIds: nextHydrated,
+          canvasLayoutVersion:
+            canvasItems.length !== state.canvasItems.length
+              ? state.canvasLayoutVersion + 1
+              : state.canvasLayoutVersion
+        };
+      });
+    } else if (evt.event === 'run.updated') {
+      const run = evt.payload;
+      set((state) => {
+        const list = state.runsByTask[run.taskId] ?? [];
+        const exists = list.some((r) => r.id === run.id);
+        const next = exists
+          ? list.map((r) => (r.id === run.id ? run : r))
+          : [...list, run];
+        return {
+          runsByTask: { ...state.runsByTask, [run.taskId]: next }
+        };
+      });
+      if (run.status === 'completed' || run.status === 'rate_limited') {
+        void get().refreshDiff(run.taskId);
+      }
+      if (run.status === 'completed' || run.status === 'failed' || run.status === 'rate_limited') {
+        const s = get().settings;
+        const shouldNotify =
+          (run.status === 'completed' && s.notifications.notifyOnComplete) ||
+          (run.status === 'rate_limited' && s.notifications.notifyOnRateLimit) ||
+          run.status === 'failed';
+        if (shouldNotify) {
+          maybeNotifyUser(
+            `Phasor · ${run.status === 'completed' ? 'Run Completed' : run.status === 'rate_limited' ? 'Quota Rate Limited' : 'Run Failed'}`,
+            `${run.agentId}${run.model ? ` (${run.model})` : ''}`,
+            s.general,
+            s.notifications,
+            run.status === 'completed' ? 'milestone' : run.status === 'rate_limited' ? 'warning' : 'crit'
+          );
+        }
+        if (
+          s.notifications.danmakuEnabled &&
+          (s.notifications.danmakuScope === 'all' || run.taskId === get().selectedTaskId)
+        ) {
+          const isWitty = s.notifications.danmakuStyle === 'witty';
+          const durSec =
+            run.startedAt && run.endedAt
+              ? Math.max(1, Math.round((Date.parse(run.endedAt) - Date.parse(run.startedAt)) / 1000))
+              : null;
+          get().pushDanmaku({
+            badge: run.status === 'completed' ? (isWitty ? '名场面' : '完成') : run.status === 'rate_limited' ? '限流' : '异常',
+            text:
+              run.status === 'completed'
+                ? isWitty
+                  ? `好家伙，${run.agentId} 一口气干完一轮任务，快去验收！`
+                  : `${run.agentId} 已完成本轮执行`
+                : run.status === 'rate_limited'
+                  ? `${run.agentId} 触发额度上限，准备切换备用账号`
+                  : `${run.agentId} 执行遇到异常，请查看过程树`,
+            kind: run.status === 'completed' ? 'milestone' : run.status === 'rate_limited' ? 'warning' : 'crit',
+            agentId: run.agentId,
+            taskId: run.taskId,
+            metrics: durSec ? `${durSec}s` : undefined
+          });
+        }
+      }
+    } else if (evt.event === 'node.appended') {
+      const node = evt.payload;
+      set((state) => {
+        const list = state.nodesByTask[node.taskId] ?? [];
+        if (list.some((n) => n.id === node.id)) return state;
+        const isStreaming = Boolean(node.meta?.streaming);
+        return {
+          nodesByTask: { ...state.nodesByTask, [node.taskId]: [...list, node] },
+          streamingNodeIds: isStreaming
+            ? { ...state.streamingNodeIds, [node.id]: true }
+            : state.streamingNodeIds
+        };
+      });
+    } else if (evt.event === 'node.delta') {
+      const { taskId, nodeId, delta, done } = evt.payload;
+      set((state) => {
+        const list = state.nodesByTask[taskId] ?? [];
+        const updatedList = list.map((n) =>
+          n.id === nodeId ? { ...n, content: n.content + delta } : n
+        );
+        const nextStreaming = { ...state.streamingNodeIds };
+        if (done) {
+          delete nextStreaming[nodeId];
+        } else {
+          nextStreaming[nodeId] = true;
+        }
+        return {
+          nodesByTask: { ...state.nodesByTask, [taskId]: updatedList },
+          streamingNodeIds: nextStreaming
+        };
+      });
+    } else if (evt.event === 'approval.requested') {
+      const req = evt.payload;
+      set((state) => {
+        if (state.approvals.some((a) => a.id === req.id)) return state;
+        return { approvals: [req, ...state.approvals] };
+      });
+      const s = get().settings;
+      if (s.notifications.notifyOnApproval) {
+        maybeNotifyUser(`Phasor · Approval Required`, req.title, s.general, s.notifications, 'warning');
+      }
+      if (
+        s.notifications.danmakuEnabled &&
+        (s.notifications.danmakuScope === 'all' || req.taskId === get().selectedTaskId)
+      ) {
+        get().pushDanmaku({
+          badge: '审批',
+          text: `${req.agentId} 请求放行：${req.title}`,
+          kind: 'warning',
+          agentId: req.agentId,
+          taskId: req.taskId,
+          approvalId: req.id
+        });
+      }
+    } else if (evt.event === 'approval.resolved') {
+      const resolved = evt.payload;
+      set((state) => ({
+        approvals: state.approvals.filter((a) => a.id !== resolved.id)
+      }));
+    } else if (evt.event === 'artifact.recorded') {
+      const artifact = evt.payload;
+      set((state) => {
+        const list = state.artifactsByTask[artifact.taskId] ?? [];
+        if (list.some((a) => a.id === artifact.id)) return state;
+        return {
+          artifactsByTask: { ...state.artifactsByTask, [artifact.taskId]: [artifact, ...list] }
+        };
+      });
+      void get().refreshDiff(artifact.taskId);
+    } else if (evt.event === 'quota.updated') {
+      const profile = evt.payload;
+      set((state) => {
+        const exists = state.quotas.some((q) => q.id === profile.id);
+        const quotas = exists
+          ? state.quotas.map((q) => (q.id === profile.id ? profile : q))
+          : [...state.quotas, profile];
+        return { quotas };
+      });
+    } else if (evt.event === 'agents.updated') {
+      set({ agents: evt.payload });
+      void api.listQuotas().then((quotas) => set({ quotas })).catch(() => {});
+    } else if (evt.event === 'bot.status') {
+      set((state) => ({
+        botState: { ...state.botState, status: evt.payload }
+      }));
+    } else if (evt.event === 'bot.message') {
+      const msg = evt.payload;
+      set((state) => {
+        const exists = state.botState.messages.some((m) => m.id === msg.id);
+        const messages = exists
+          ? state.botState.messages.map((m) => (m.id === msg.id ? msg : m))
+          : [...state.botState.messages.slice(-199), msg];
+        return {
+          botState: { ...state.botState, messages }
+        };
+      });
+      if (msg.role === 'alert' && get().settings.notifications.danmakuEnabled) {
+        get().pushDanmaku({
+          badge: 'Bot 巡检',
+          text: msg.content.replace(/[*#`]/g, '').slice(0, 72),
+          kind: 'warning'
+        });
+      }
+    } else if (evt.event === 'bot.delta') {
+      const { messageId, delta, done } = evt.payload;
+      set((state) => ({
+        botState: {
+          ...state.botState,
+          messages: state.botState.messages.map((m) =>
+            m.id === messageId
+              ? { ...m, content: m.content + delta, streaming: done ? false : m.streaming }
+              : m
+          )
+        }
+      }));
+    } else if (evt.event === 'bot.cleared') {
+      set((state) => ({
+        botState: { ...state.botState, messages: [] }
+      }));
+    }
+  },
+
+  setShowBotDock: (showBotDock) => set({ showBotDock }),
+  setBotDockTab: (botDockTab) => set({ botDockTab }),
+  async toggleBot(enabled) {
+    const res = await api.toggleBot(enabled);
+    set({ botState: res.state, settings: res.settings });
+  },
+  async refreshBotState() {
+    const botState = await api.getBotState();
+    set({ botState });
+  },
+  async sendBotMessage(message, repoPath) {
+    await api.chatWithBot(message, 'desktop', repoPath);
+  },
+  async cancelBotChat() {
+    await api.cancelBotChat();
+  },
+  async clearBotMessages() {
+    await api.clearBotMessages();
+  },
+  async executeBotAction(input) {
+    const res = await api.executeBotAction(input);
+    if (res.taskId && (input.kind === 'open_task' || input.kind === 'create_task' || input.kind === 'handover_task')) {
+      await get().selectTask(res.taskId);
+      set({ viewMode: 'chat' });
+    }
+  },
+  async runBotPatrol() {
+    await api.runBotPatrol();
+  },
+  async generateBotBriefing() {
+    await api.generateBotBriefing();
+  },
+  async upsertBotMemory(input) {
+    await api.upsertBotMemory(input);
+    await get().refreshBotState();
+  },
+  async deleteBotMemory(id) {
+    await api.deleteBotMemory(id);
+    await get().refreshBotState();
+  },
+  async upsertBotPlaybook(input) {
+    await api.upsertBotPlaybook(input);
+    await get().refreshBotState();
+  },
+  async deleteBotPlaybook(id) {
+    await api.deleteBotPlaybook(id);
+    await get().refreshBotState();
+  },
+  async runBotPlaybook(id, topic, repoPath) {
+    const res = await api.runBotPlaybook(id, topic, repoPath);
+    if (res.tasks[0]?.id) {
+      await get().selectTask(res.tasks[0].id);
+    }
+  },
+  async stopRun(runId, taskId) {
+    const res = await api.cancelRun(runId);
+    const updatedRun = res.run;
+    if (updatedRun) {
+      set((state) => {
+        const list = state.runsByTask[updatedRun.taskId] ?? [];
+        const exists = list.some((r) => r.id === updatedRun.id);
+        const nextRuns = exists
+          ? list.map((r) => (r.id === updatedRun.id ? updatedRun : r))
+          : [...list, updatedRun];
+        const stillRunning = nextRuns.some((r) => r.status === 'running' || r.status === 'queued');
+        const nextTasks =
+          updatedRun.status === 'cancelled' && !stillRunning
+            ? state.tasks.map((t) =>
+                t.id === updatedRun.taskId && t.status === 'running' ? { ...t, status: 'review' as const } : t
+              )
+            : state.tasks;
+        return {
+          runsByTask: { ...state.runsByTask, [updatedRun.taskId]: nextRuns },
+          tasks: nextTasks
+        };
+      });
+    } else if (taskId) {
+      await get().selectTask(taskId);
+    }
+  },
+
+  ensureCanvasInitialized() {
+    const state = get();
+    const existingIds = new Set(state.tasks.map((t) => t.id));
+    const filtered = state.canvasItems.filter((item) => existingIds.has(item.taskId));
+
+    if (state.canvasInitialized && (filtered.length > 0 || state.tasks.length === 0)) {
+      if (filtered.length !== state.canvasItems.length) {
+        set({ canvasItems: filtered, canvasLayoutVersion: state.canvasLayoutVersion + 1 });
+        savePersistedCanvasState({
+          items: filtered,
+          initialized: true,
+          showMinimap: state.canvasShowMinimap,
+          showRelations: state.canvasShowRelations
+        });
+      }
+      if (filtered.length > 0) {
+        void get().hydrateTasks(filtered.map((i) => i.taskId));
+      }
+      return;
+    }
+
+    if (state.tasks.length === 0) {
+      set({ canvasInitialized: true });
+      savePersistedCanvasState({
+        items: [],
+        initialized: true,
+        showMinimap: state.canvasShowMinimap,
+        showRelations: state.canvasShowRelations
+      });
+      return;
+    }
+
+    const sorted = [...state.tasks].sort((a, b) => {
+      const aRun = a.status === 'running' ? 1 : 0;
+      const bRun = b.status === 'running' ? 1 : 0;
+      if (aRun !== bRun) return bRun - aRun;
+      return Date.parse(b.updatedAt) - Date.parse(a.updatedAt);
+    });
+    const top4 = sorted.slice(0, 4);
+    const seed: CanvasWindowLayout[] = top4.map((task, idx) => ({
+      taskId: task.id,
+      x: 40,
+      y: 40,
+      width: 620,
+      height: 520,
+      accent: CANVAS_DEFAULT_ACCENTS[idx % CANVAS_DEFAULT_ACCENTS.length] ?? 'slate',
+      minimized: false,
+      zIndex: idx + 1
+    }));
+    const arranged = computePresetLayout(seed, 'grid-2x2');
+    set({
+      canvasItems: arranged,
+      canvasInitialized: true,
+      canvasLayoutVersion: state.canvasLayoutVersion + 1
+    });
+    savePersistedCanvasState({
+      items: arranged,
+      initialized: true,
+      showMinimap: state.canvasShowMinimap,
+      showRelations: state.canvasShowRelations
+    });
+    void get().hydrateTasks(arranged.map((i) => i.taskId));
+  },
+
+  addTaskToCanvas(taskId, position, focus = true) {
+    const state = get();
+    const maxZ = state.canvasItems.reduce((acc, item) => Math.max(acc, item.zIndex), 0);
+    const existing = state.canvasItems.find((item) => item.taskId === taskId);
+
+    if (existing) {
+      const nextItems = state.canvasItems.map((item) =>
+        item.taskId === taskId ? { ...item, minimized: false, zIndex: maxZ + 1 } : item
+      );
+      set({
+        canvasItems: nextItems,
+        canvasInitialized: true,
+        selectedTaskId: taskId,
+        canvasLayoutVersion: state.canvasLayoutVersion + 1,
+        ...(focus
+          ? { canvasFocusSeq: { taskId, seq: (state.canvasFocusSeq?.seq ?? 0) + 1 } }
+          : {})
+      });
+      savePersistedCanvasState({
+        items: nextItems,
+        initialized: true,
+        showMinimap: state.canvasShowMinimap,
+        showRelations: state.canvasShowRelations
+      });
+      void get().hydrateTasks([taskId]);
+      return;
+    }
+
+    const pos = position ?? nextCanvasSlotPosition(state.canvasItems);
+    const nextAccent =
+      CANVAS_DEFAULT_ACCENTS[state.canvasItems.length % CANVAS_DEFAULT_ACCENTS.length] ?? 'slate';
+    const newItem: CanvasWindowLayout = {
+      taskId,
+      x: Math.round(pos.x),
+      y: Math.round(pos.y),
+      width: 620,
+      height: 520,
+      accent: nextAccent,
+      minimized: false,
+      zIndex: maxZ + 1
+    };
+    const nextItems = [...state.canvasItems, newItem];
+    const nextPast = [...state.canvasPast.slice(-(CANVAS_MAX_UNDO - 1)), state.canvasItems];
+
+    set({
+      canvasItems: nextItems,
+      canvasInitialized: true,
+      canvasPast: nextPast,
+      canvasFuture: [],
+      selectedTaskId: taskId,
+      canvasLayoutVersion: state.canvasLayoutVersion + 1,
+      ...(focus
+        ? { canvasFocusSeq: { taskId, seq: (state.canvasFocusSeq?.seq ?? 0) + 1 } }
+        : {})
+    });
+    savePersistedCanvasState({
+      items: nextItems,
+      initialized: true,
+      showMinimap: state.canvasShowMinimap,
+      showRelations: state.canvasShowRelations
+    });
+    void get().hydrateTasks([taskId]);
+  },
+
+  removeTaskFromCanvas(taskId) {
+    const state = get();
+    if (!state.canvasItems.some((item) => item.taskId === taskId)) return;
+    const nextItems = state.canvasItems.filter((item) => item.taskId !== taskId);
+    const nextPast = [...state.canvasPast.slice(-(CANVAS_MAX_UNDO - 1)), state.canvasItems];
+    set({
+      canvasItems: nextItems,
+      canvasPast: nextPast,
+      canvasFuture: [],
+      canvasBroadcastTaskIds: state.canvasBroadcastTaskIds.filter((id) => id !== taskId),
+      canvasLayoutVersion: state.canvasLayoutVersion + 1
+    });
+    savePersistedCanvasState({
+      items: nextItems,
+      initialized: state.canvasInitialized,
+      showMinimap: state.canvasShowMinimap,
+      showRelations: state.canvasShowRelations
+    });
+  },
+
+  updateCanvasWindow(taskId, patch, recordUndo = false) {
+    const state = get();
+    if (!state.canvasItems.some((item) => item.taskId === taskId)) return;
+    const nextItems = state.canvasItems.map((item) =>
+      item.taskId === taskId ? { ...item, ...patch } : item
+    );
+    const nextPast = recordUndo
+      ? [...state.canvasPast.slice(-(CANVAS_MAX_UNDO - 1)), state.canvasItems]
+      : state.canvasPast;
+    const needsSync =
+      patch.accent !== undefined ||
+      patch.minimized !== undefined ||
+      patch.zIndex !== undefined;
+
+    set({
+      canvasItems: nextItems,
+      canvasPast: nextPast,
+      ...(recordUndo ? { canvasFuture: [] } : {}),
+      ...(needsSync ? { canvasLayoutVersion: state.canvasLayoutVersion + 1 } : {})
+    });
+    savePersistedCanvasState({
+      items: nextItems,
+      initialized: state.canvasInitialized,
+      showMinimap: state.canvasShowMinimap,
+      showRelations: state.canvasShowRelations
+    });
+  },
+
+  commitCanvasPositions(updates, recordUndo = true) {
+    const state = get();
+    if (updates.length === 0) return;
+    const map = new Map(updates.map((u) => [u.taskId, u]));
+    const nextItems = state.canvasItems.map((item) => {
+      const u = map.get(item.taskId);
+      if (!u) return item;
+      return {
+        ...item,
+        x: Math.round(u.x),
+        y: Math.round(u.y),
+        ...(u.width !== undefined ? { width: Math.round(u.width) } : {}),
+        ...(u.height !== undefined ? { height: Math.round(u.height) } : {})
+      };
+    });
+    const nextPast = recordUndo
+      ? [...state.canvasPast.slice(-(CANVAS_MAX_UNDO - 1)), state.canvasItems]
+      : state.canvasPast;
+
+    set({
+      canvasItems: nextItems,
+      canvasPast: nextPast,
+      ...(recordUndo ? { canvasFuture: [] } : {})
+    });
+    savePersistedCanvasState({
+      items: nextItems,
+      initialized: state.canvasInitialized,
+      showMinimap: state.canvasShowMinimap,
+      showRelations: state.canvasShowRelations
+    });
+  },
+
+  applyCanvasPreset(preset) {
+    const state = get();
+    if (state.canvasItems.length === 0) return;
+    const nextItems = computePresetLayout(state.canvasItems, preset);
+    const nextPast = [...state.canvasPast.slice(-(CANVAS_MAX_UNDO - 1)), state.canvasItems];
+    set({
+      canvasItems: nextItems,
+      canvasPast: nextPast,
+      canvasFuture: [],
+      canvasLayoutVersion: state.canvasLayoutVersion + 1
+    });
+    savePersistedCanvasState({
+      items: nextItems,
+      initialized: state.canvasInitialized,
+      showMinimap: state.canvasShowMinimap,
+      showRelations: state.canvasShowRelations
+    });
+  },
+
+  populateActiveToCanvas() {
+    const state = get();
+    if (state.tasks.length === 0) return;
+    const existingMap = new Map(state.canvasItems.map((i) => [i.taskId, i]));
+    const running = state.tasks.filter((t) => t.status === 'running');
+    const rest = state.tasks
+      .filter((t) => t.status !== 'running')
+      .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
+    const chosen = [...running, ...rest].slice(0, running.length > 4 ? 6 : 4);
+    const seed: CanvasWindowLayout[] = chosen.map((task, idx) => {
+      const prev = existingMap.get(task.id);
+      return {
+        taskId: task.id,
+        x: 40,
+        y: 40,
+        width: 620,
+        height: 520,
+        accent: prev?.accent ?? CANVAS_DEFAULT_ACCENTS[idx % CANVAS_DEFAULT_ACCENTS.length] ?? 'slate',
+        minimized: false,
+        zIndex: idx + 1
+      };
+    });
+    const preset: CanvasLayoutPreset = seed.length > 4 ? 'grid-3col' : 'grid-2x2';
+    const nextItems = computePresetLayout(seed, preset);
+    const nextPast = [...state.canvasPast.slice(-(CANVAS_MAX_UNDO - 1)), state.canvasItems];
+
+    set({
+      canvasItems: nextItems,
+      canvasInitialized: true,
+      canvasPast: nextPast,
+      canvasFuture: [],
+      canvasLayoutVersion: state.canvasLayoutVersion + 1
+    });
+    savePersistedCanvasState({
+      items: nextItems,
+      initialized: true,
+      showMinimap: state.canvasShowMinimap,
+      showRelations: state.canvasShowRelations
+    });
+    void get().hydrateTasks(nextItems.map((i) => i.taskId));
+  },
+
+  clearCanvas() {
+    const state = get();
+    if (state.canvasItems.length === 0) return;
+    const nextPast = [...state.canvasPast.slice(-(CANVAS_MAX_UNDO - 1)), state.canvasItems];
+    set({
+      canvasItems: [],
+      canvasInitialized: true,
+      canvasPast: nextPast,
+      canvasFuture: [],
+      canvasBroadcastTaskIds: [],
+      canvasLayoutVersion: state.canvasLayoutVersion + 1
+    });
+    savePersistedCanvasState({
+      items: [],
+      initialized: true,
+      showMinimap: state.canvasShowMinimap,
+      showRelations: state.canvasShowRelations
+    });
+  },
+
+  undoCanvasLayout() {
+    const state = get();
+    if (state.canvasPast.length === 0) return;
+    const previous = state.canvasPast[state.canvasPast.length - 1];
+    const nextPast = state.canvasPast.slice(0, -1);
+    const nextFuture = [state.canvasItems, ...state.canvasFuture].slice(0, CANVAS_MAX_UNDO);
+    const existingIds = new Set(state.tasks.map((t) => t.id));
+    const validPrev = previous.filter((i) => existingIds.has(i.taskId));
+
+    set({
+      canvasItems: validPrev,
+      canvasPast: nextPast,
+      canvasFuture: nextFuture,
+      canvasLayoutVersion: state.canvasLayoutVersion + 1
+    });
+    savePersistedCanvasState({
+      items: validPrev,
+      initialized: state.canvasInitialized,
+      showMinimap: state.canvasShowMinimap,
+      showRelations: state.canvasShowRelations
+    });
+    void get().hydrateTasks(validPrev.map((i) => i.taskId));
+  },
+
+  redoCanvasLayout() {
+    const state = get();
+    if (state.canvasFuture.length === 0) return;
+    const next = state.canvasFuture[0];
+    const nextFuture = state.canvasFuture.slice(1);
+    const nextPast = [...state.canvasPast.slice(-(CANVAS_MAX_UNDO - 1)), state.canvasItems];
+    const existingIds = new Set(state.tasks.map((t) => t.id));
+    const validNext = next.filter((i) => existingIds.has(i.taskId));
+
+    set({
+      canvasItems: validNext,
+      canvasPast: nextPast,
+      canvasFuture: nextFuture,
+      canvasLayoutVersion: state.canvasLayoutVersion + 1
+    });
+    savePersistedCanvasState({
+      items: validNext,
+      initialized: state.canvasInitialized,
+      showMinimap: state.canvasShowMinimap,
+      showRelations: state.canvasShowRelations
+    });
+    void get().hydrateTasks(validNext.map((i) => i.taskId));
+  },
+
+  setCanvasShowMinimap(show) {
+    const state = get();
+    set({ canvasShowMinimap: show });
+    savePersistedCanvasState({
+      items: state.canvasItems,
+      initialized: state.canvasInitialized,
+      showMinimap: show,
+      showRelations: state.canvasShowRelations
+    });
+  },
+
+  setCanvasShowRelations(show) {
+    const state = get();
+    set({ canvasShowRelations: show });
+    savePersistedCanvasState({
+      items: state.canvasItems,
+      initialized: state.canvasInitialized,
+      showMinimap: state.canvasShowMinimap,
+      showRelations: show
+    });
+  },
+
+  setCanvasBroadcastOpen(open) {
+    set({ canvasBroadcastOpen: open });
+  },
+
+  toggleCanvasBroadcastTask(taskId) {
+    set((state) => {
+      const exists = state.canvasBroadcastTaskIds.includes(taskId);
+      const next = exists
+        ? state.canvasBroadcastTaskIds.filter((id) => id !== taskId)
+        : [...state.canvasBroadcastTaskIds, taskId];
+      return { canvasBroadcastTaskIds: next };
+    });
+  },
+
+  setCanvasBroadcastTasks(ids) {
+    set({ canvasBroadcastTaskIds: ids });
+  },
+
+  requestCanvasFocus(taskId) {
+    set((state) => ({
+      canvasFocusSeq: { taskId, seq: (state.canvasFocusSeq?.seq ?? 0) + 1 }
+    }));
+  }
+}));

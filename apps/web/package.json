@@ -1,0 +1,29 @@
+{
+  "name": "@phasor/web",
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --port 5173",
+    "build": "vite build",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@gsap/react": "^2.1.2",
+    "@lobehub/icons-static-svg": "^1.107.0",
+    "@phasor/protocol": "workspace:*",
+    "@xyflow/react": "^12.4.4",
+    "gsap": "^3.15.1",
+    "lucide-react": "^0.475.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "zustand": "^5.0.3"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.0.9",
+    "@types/react": "^19.0.6",
+    "@types/react-dom": "^19.0.3",
+    "@vitejs/plugin-react": "^4.3.4",
+    "tailwindcss": "^4.0.9",
+    "vite": "^6.1.0"
+  }
+}

@@ -1,0 +1,79 @@
+{
+  "name": "@phasor/desktop",
+  "version": "0.1.0",
+  "main": "./dist/main/index.js",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "bundle:daemon": "esbuild ../daemon/src/index.ts --bundle --platform=node --target=node22 --format=cjs --outfile=../daemon/dist/bundle/index.js",
+    "start": "electron .",
+    "dev": "tsc -p tsconfig.json && electron .",
+    "dist": "pnpm run build && pnpm run bundle:daemon && electron-builder",
+    "dist:win": "pnpm run build && pnpm run bundle:daemon && electron-builder --win",
+    "dist:dir": "pnpm run build && pnpm run bundle:daemon && electron-builder --dir",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.4",
+    "electron": "^34.2.0",
+    "electron-builder": "^25.1.8",
+    "esbuild": "^0.25.0"
+  },
+  "build": {
+    "appId": "dev.phasor.workbench",
+    "productName": "Phasor",
+    "directories": {
+      "output": "../../release"
+    },
+    "files": [
+      "dist/**/*",
+      "assets/**/*",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "../daemon/dist/bundle",
+        "to": "daemon",
+        "filter": [
+          "**/*"
+        ]
+      },
+      {
+        "from": "../web/dist",
+        "to": "web-dist",
+        "filter": [
+          "**/*"
+        ]
+      }
+    ],
+    "win": {
+      "icon": "assets/icon.ico",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Phasor"
+    },
+    "mac": {
+      "icon": "assets/icon.png",
+      "target": [
+        "dmg"
+      ]
+    },
+    "linux": {
+      "icon": "assets/icon.png",
+      "target": [
+        "AppImage"
+      ]
+    }
+  }
+}

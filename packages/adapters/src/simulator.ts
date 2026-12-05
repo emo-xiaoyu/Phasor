@@ -1,0 +1,138 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import type { AgentAdapter } from './types.js';
+
+function sleep(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) {
+      reject(new Error('Aborted'));
+      return;
+    }
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new Error('Aborted'));
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+export const simulatorAdapter: AgentAdapter = {
+  id: 'simulator',
+  label: 'Phasor Simulator',
+  mode: 'builtin',
+  transport: 'builtin',
+  tier: 'builtin',
+  capabilities: {
+    supportsEffort: false,
+    supportsMode: true,
+    supportsResume: true,
+    supportsFork: true,
+    supportsApproval: true,
+    supportsAcpFallback: false,
+    supportedTransports: ['native']
+  },
+  defaultModel: 'sim-standard',
+  models: [
+    { id: 'sim-standard', label: 'Phasor Sim Standard', isDefault: true, supportedEfforts: ['low', 'medium', 'high'] },
+    { id: 'sim-deep', label: 'Phasor Sim DeepCheck', isDefault: false, supportedEfforts: ['low', 'medium', 'high'] }
+  ],
+  async run(ctx) {
+    const activeModel = ctx.model ?? 'sim-standard';
+    const activeMode = ctx.executionMode ?? 'accept-edits';
+    ctx.emit({
+      type: 'thought',
+      title: 'Execution Plan',
+      content: `Analyzing workspace at ${ctx.cwd}\nModel: ${activeModel} · Mode: ${activeMode}\nObjective: ${ctx.prompt}`
+    });
+    await sleep(550, ctx.signal);
+
+    if (/quota|rate[\s_-]?limit|exhaust/i.test(ctx.prompt)) {
+      ctx.emit({
+        type: 'rate_limited',
+        title: 'Simulated Quota Ceiling',
+        content: 'Active profile hit simulated rate limit. Use Handover to switch profile or agent seamlessly.'
+      });
+      return;
+    }
+
+    ctx.emit({
+      type: 'tool_call',
+      title: 'Tool: workspace_scan',
+      content: JSON.stringify({ cwd: ctx.cwd, mode: 'inspect' }, null, 2)
+    });
+    await sleep(450, ctx.signal);
+
+    const outDir = path.join(ctx.cwd, '.phasor-deliverables');
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    const relPath = `.phasor-deliverables/deliverable-${stamp}.md`;
+
+    if (ctx.requestApproval && /approve|approval|permission|审批|权限/i.test(ctx.prompt)) {
+      const decision = await ctx.requestApproval({
+        title: `Write Deliverable: ${relPath}`,
+        description: `Phasor Simulator requests permission to write deliverable file in ${ctx.cwd}.`,
+        toolName: 'write_deliverable',
+        rawInput: { filePath: relPath, cwd: ctx.cwd }
+      });
+      if (!decision.approved) {
+        ctx.emit({
+          type: 'error',
+          title: 'Write Rejected by User',
+          content: `Approval denied for ${relPath}. Task stopped safely without modifying files.`
+        });
+        return;
+      }
+    }
+
+    fs.mkdirSync(outDir, { recursive: true });
+    const absPath = path.join(ctx.cwd, relPath);
+    const body = [
+      `# Phasor Deliverable`,
+      ``,
+      `- Generated At: ${new Date().toISOString()}`,
+      `- Workspace: ${ctx.cwd}`,
+      ``,
+      `## Prompt`,
+      ctx.prompt,
+      ``,
+      `## Summary`,
+      `Completed automated execution step and recorded deliverable lineage in the process tree.`
+    ].join('\n');
+    fs.writeFileSync(absPath, body, 'utf8');
+
+    ctx.emit({
+      type: 'tool_result',
+      title: 'Tool Result: write_deliverable',
+      content: `Wrote deliverable artifact to ${relPath}`
+    });
+    await sleep(350, ctx.signal);
+
+    ctx.emit({
+      type: 'artifact',
+      title: 'Deliverable Created',
+      content: `Produced ${relPath} with execution summary.`,
+      filePath: relPath,
+      changeType: 'report'
+    });
+    await sleep(250, ctx.signal);
+
+    const summary = `Task step finished cleanly.\n\n- Deliverable: \`${relPath}\`\n- You can inspect it in **Files** or trace its origin directly on the **Process Tree**.`;
+    if (ctx.emitDelta) {
+      const chunks = summary.match(/.{1,12}/gs) ?? [summary];
+      for (const chunk of chunks) {
+        ctx.emitDelta({ channel: 'message', title: 'Run Summary', delta: chunk });
+        await sleep(35, ctx.signal);
+      }
+      ctx.emitDelta({ channel: 'message', title: 'Run Summary', delta: '', done: true });
+    } else {
+      ctx.emit({
+        type: 'message',
+        title: 'Run Summary',
+        content: summary
+      });
+    }
+  }
+};

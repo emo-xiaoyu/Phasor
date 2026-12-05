@@ -1,0 +1,1086 @@
+import type {
+  AgentDetection,
+  AgentId,
+  ApprovalRequest,
+  DiffResponse,
+  EventNode,
+  Run,
+  Task,
+  TaskChecklistItem,
+  TaskPriority,
+  TaskStatus
+} from '@phasor/protocol';
+import {
+  AlertTriangle,
+  Archive,
+  ArchiveRestore,
+  Check,
+  CheckSquare,
+  ChevronDown,
+  ChevronRight,
+  CopyCheck,
+  FileDiff,
+  Filter,
+  GitBranch,
+  GitCommit,
+  GripVertical,
+  Layers,
+  ListChecks,
+  Play,
+  Plus,
+  RotateCcw,
+  Search,
+  ShieldAlert,
+  Sparkles,
+  Square,
+  Trash2,
+  Zap
+} from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { api } from '../api';
+import { useI18n } from '../i18n';
+import { usePhasorStore } from '../store';
+import { AgentBrandIcon } from './AgentBrandIcon';
+
+type SwimlaneMode = 'none' | 'project' | 'agent';
+
+const PRIORITY_ORDER: Record<TaskPriority, number> = {
+  urgent: 0,
+  high: 1,
+  normal: 2,
+  low: 3
+};
+
+const PRIORITY_CYCLE: TaskPriority[] = ['urgent', 'high', 'normal', 'low'];
+
+const PRIORITY_STYLES: Record<TaskPriority, string> = {
+  urgent: 'border-rose-200 bg-rose-50 text-rose-700',
+  high: 'border-amber-200 bg-amber-50 text-amber-800',
+  normal: 'border-slate-200 bg-slate-50 text-slate-600',
+  low: 'border-slate-200 bg-white text-slate-400'
+};
+
+function buildRunPromptFromTask(task: Task): string {
+  const parts: string[] = [task.title.trim()];
+  if (task.description.trim()) {
+    parts.push(task.description.trim());
+  }
+  const pendingItems = (task.checklist ?? []).filter((c) => !c.done);
+  if (pendingItems.length > 0) {
+    parts.push(`待完成子任务清单：\n${pendingItems.map((c) => `- ${c.text}`).join('\n')}`);
+  }
+  return parts.join('\n\n');
+}
+
+function repoBasename(repoPath: string): string {
+  const clean = repoPath.replace(/[\\/]+$/, '');
+  const parts = clean.split(/[\\/]/);
+  return parts[parts.length - 1] || repoPath;
+}
+
+interface BoardTaskCardProps {
+  task: Task;
+  runs: Run[];
+  nodes: EventNode[];
+  diff?: DiffResponse;
+  pendingApproval?: ApprovalRequest;
+  agents: AgentDetection[];
+  selected: boolean;
+  isDragging: boolean;
+  onToggleSelect: (taskId: string) => void;
+  onDragStart: (e: React.DragEvent, taskId: string) => void;
+  onDragEnd: () => void;
+  onOpenChat: (taskId: string) => void;
+  onInspect: (taskId: string) => void;
+}
+
+function BoardTaskCard({
+  task,
+  runs,
+  nodes,
+  diff,
+  pendingApproval,
+  agents,
+  selected,
+  isDragging,
+  onToggleSelect,
+  onDragStart,
+  onDragEnd,
+  onOpenChat,
+  onInspect
+}: BoardTaskCardProps) {
+  const { t } = useI18n();
+  const stopRun = usePhasorStore((s) => s.stopRun);
+  const [checklistOpen, setChecklistOpen] = useState(false);
+  const [newCheckText, setNewCheckText] = useState('');
+  const [busyAction, setBusyAction] = useState(false);
+
+  const activeRun = runs.find((r) => r.status === 'running');
+  const lastRun = runs.length > 0 ? runs[runs.length - 1] : null;
+  const lastNode = nodes.length > 0 ? nodes[nodes.length - 1] : null;
+  const isFailed = task.status === 'failed' || (!activeRun && lastRun?.status === 'failed');
+  const isRateLimited = !activeRun && lastRun?.status === 'rate_limited';
+  const changedCount = diff?.changedFiles.length ?? 0;
+  const priority: TaskPriority = task.priority ?? 'normal';
+  const checklist = task.checklist ?? [];
+  const doneChecks = checklist.filter((c) => c.done).length;
+  const totalTokens = runs.reduce((acc, r) => acc + (r.inputTokens ?? 0) + (r.outputTokens ?? 0), 0);
+
+  const cyclePriority = async (e: React.MouseEvent) => {
+    e.stopPropagation();
+    const idx = PRIORITY_CYCLE.indexOf(priority);
+    const next = PRIORITY_CYCLE[(idx + 1) % PRIORITY_CYCLE.length];
+    await api.updateTask(task.id, { priority: next });
+  };
+
+  const toggleChecklistItem = async (itemId: string) => {
+    const next = checklist.map((item) => (item.id === itemId ? { ...item, done: !item.done } : item));
+    await api.updateTask(task.id, { checklist: next });
+  };
+
+  const addChecklistItem = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newCheckText.trim()) return;
+    const next: TaskChecklistItem[] = [
+      ...checklist,
+      { id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, text: newCheckText.trim(), done: false }
+    ];
+    setNewCheckText('');
+    await api.updateTask(task.id, { checklist: next });
+  };
+
+  const handleQuickStart = async (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (busyAction || activeRun) return;
+    setBusyAction(true);
+    try {
+      await api.startRun(task.id, { prompt: lastRun?.prompt ?? buildRunPromptFromTask(task) });
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const handleStop = async (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (!activeRun || busyAction) return;
+    setBusyAction(true);
+    try {
+      await stopRun(activeRun.id, task.id);
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const handleAgentChange = async (nextAgent: AgentId) => {
+    if (nextAgent === task.activeAgentId) return;
+    if (runs.length > 0 && !activeRun) {
+      await api.handoverTask(task.id, {
+        targetAgentId: nextAgent,
+        note: 'Handover triggered from Task Board.'
+      });
+    } else {
+      await api.updateTask(task.id, { activeAgentId: nextAgent });
+    }
+  };
+
+  const handleQuickCommit = async (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (busyAction) return;
+    setBusyAction(true);
+    try {
+      await api.commitTaskGit(task.id, `chore: complete ${task.title}`);
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const handleCleanupWorktree = async (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (busyAction) return;
+    setBusyAction(true);
+    try {
+      await api.cleanupWorktree(task.id);
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  return (
+    <div
+      draggable
+      onDragStart={(e) => onDragStart(e, task.id)}
+      onDragEnd={onDragEnd}
+      onClick={() => onOpenChat(task.id)}
+      className={`group phasor-card phasor-card-hover cursor-grab rounded-xl p-3 text-left active:cursor-grabbing ${
+        activeRun
+          ? 'phasor-node-running border-sky-300'
+          : pendingApproval
+            ? 'border-amber-300 bg-amber-50/30'
+            : isFailed
+              ? 'border-rose-300 bg-rose-50/30'
+              : 'border-slate-200/90'
+      } ${selected ? 'ring-2 ring-sky-400/70' : ''} ${isDragging ? 'opacity-50' : ''} ${
+        task.archived ? 'opacity-70' : ''
+      }`}
+    >
+      {/* Top Row: Checkbox + Priority + Title + Grip/Archive */}
+      <div className="flex items-start justify-between gap-1.5">
+        <div className="flex min-w-0 flex-1 items-start gap-1.5">
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onToggleSelect(task.id);
+            }}
+            className="mt-0.5 shrink-0 text-slate-300 transition hover:text-sky-600"
+          >
+            {selected ? (
+              <CheckSquare className="h-3.5 w-3.5 text-sky-600" />
+            ) : (
+              <Square className="h-3.5 w-3.5 opacity-60 group-hover:opacity-100" />
+            )}
+          </button>
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-1">
+              <button
+                type="button"
+                onClick={cyclePriority}
+                className={`rounded border px-1.5 py-0 text-[9px] font-semibold transition ${PRIORITY_STYLES[priority]}`}
+              >
+                {t.board.priorities[priority]}
+              </button>
+              {isFailed && (
+                <span className="inline-flex items-center gap-0.5 rounded bg-rose-100 px-1.5 py-0 text-[9px] font-semibold text-rose-700">
+                  <AlertTriangle className="h-2.5 w-2.5" />
+                  {t.board.badges.failed}
+                </span>
+              )}
+              {isRateLimited && (
+                <span className="inline-flex items-center gap-0.5 rounded bg-amber-100 px-1.5 py-0 text-[9px] font-semibold text-amber-800">
+                  <Zap className="h-2.5 w-2.5" />
+                  {t.board.badges.rateLimited}
+                </span>
+              )}
+              {pendingApproval && (
+                <span className="inline-flex items-center gap-0.5 rounded bg-amber-100 px-1.5 py-0 text-[9px] font-semibold text-amber-800">
+                  <ShieldAlert className="h-2.5 w-2.5 animate-pulse" />
+                  {t.board.badges.pendingApproval}
+                </span>
+              )}
+            </div>
+            <div className="mt-1 line-clamp-2 text-xs font-semibold text-slate-900">{task.title}</div>
+          </div>
+        </div>
+
+        <div className="flex shrink-0 items-center gap-0.5">
+          <button
+            type="button"
+            title={task.archived ? t.board.actions.unarchive : t.board.actions.archive}
+            onClick={(e) => {
+              e.stopPropagation();
+              void api.updateTask(task.id, { archived: !task.archived });
+            }}
+            className="rounded p-1 text-slate-300 opacity-0 transition group-hover:opacity-100 hover:bg-slate-100 hover:text-slate-600"
+          >
+            {task.archived ? <ArchiveRestore className="h-3 w-3" /> : <Archive className="h-3 w-3" />}
+          </button>
+          <GripVertical className="h-3.5 w-3.5 text-slate-300" />
+        </div>
+      </div>
+
+      {task.description && (
+        <p className="mt-1 line-clamp-2 text-[11px] leading-snug text-slate-500">{task.description}</p>
+      )}
+
+      {/* Live Execution / Blocker Micro-Ticker */}
+      {pendingApproval && (
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className="mt-2 rounded-lg border border-amber-200 bg-amber-50/90 p-2 text-[10px] text-amber-900"
+        >
+          <div className="truncate font-semibold">{pendingApproval.title}</div>
+          <div className="mt-1.5 flex items-center justify-end gap-1">
+            <button
+              type="button"
+              onClick={() => void api.resolveApproval(pendingApproval.id, { decision: 'reject' })}
+              className="rounded border border-rose-200 bg-white px-2 py-0.5 font-semibold text-rose-700 hover:bg-rose-50"
+            >
+              {t.approval.reject}
+            </button>
+            <button
+              type="button"
+              onClick={() => void api.resolveApproval(pendingApproval.id, { decision: 'allow_once' })}
+              className="rounded bg-slate-900 px-2 py-0.5 font-semibold text-white hover:bg-slate-800"
+            >
+              {t.approval.allowOnce}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {activeRun && !pendingApproval && (
+        <div className="mt-2 flex items-center justify-between gap-2 rounded-lg border border-sky-200/80 bg-sky-50/70 px-2 py-1 text-[10px] text-sky-800">
+          <span className="truncate font-medium">
+            ⚡ {lastNode?.title ?? t.board.badges.running}
+          </span>
+          <button
+            type="button"
+            disabled={busyAction}
+            onClick={handleStop}
+            className="inline-flex shrink-0 items-center gap-0.5 rounded bg-rose-600 px-1.5 py-0.5 text-[9px] font-semibold text-white hover:bg-rose-500"
+          >
+            <Square className="h-2.5 w-2.5 fill-current" />
+            {t.board.actions.stop}
+          </button>
+        </div>
+      )}
+
+      {!activeRun && isFailed && !pendingApproval && (
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className="mt-2 flex items-center justify-between gap-2 rounded-lg border border-rose-200/90 bg-rose-50/80 px-2 py-1 text-[10px] text-rose-800"
+        >
+          <span className="truncate">{lastRun?.errorMessage ?? t.board.badges.failed}</span>
+          <button
+            type="button"
+            disabled={busyAction}
+            onClick={handleQuickStart}
+            className="inline-flex shrink-0 items-center gap-0.5 rounded bg-rose-600 px-1.5 py-0.5 text-[9px] font-semibold text-white hover:bg-rose-500"
+          >
+            <RotateCcw className="h-2.5 w-2.5" />
+            {t.board.actions.retry}
+          </button>
+        </div>
+      )}
+
+      {/* Checklist Progress & Inline Editor */}
+      <div className="mt-2" onClick={(e) => e.stopPropagation()}>
+        <div className="flex items-center justify-between text-[10px]">
+          <button
+            type="button"
+            onClick={() => setChecklistOpen((v) => !v)}
+            className={`inline-flex items-center gap-1 rounded px-1 py-0.5 font-medium transition ${
+              checklist.length > 0
+                ? 'text-slate-600 hover:bg-slate-100'
+                : 'text-slate-400 opacity-0 group-hover:opacity-100 hover:bg-slate-100 hover:text-slate-600'
+            }`}
+          >
+            <ListChecks className="h-3 w-3 text-sky-600" />
+            <span>
+              {checklist.length > 0 ? `${doneChecks}/${checklist.length}` : t.board.actions.addChecklist}
+            </span>
+            {checklistOpen ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
+          </button>
+
+          {checklist.length > 0 && (
+            <div className="h-1.5 w-20 overflow-hidden rounded-full bg-slate-100">
+              <div
+                className="h-full bg-emerald-500 transition-all"
+                style={{ width: `${Math.round((doneChecks / checklist.length) * 100)}%` }}
+              />
+            </div>
+          )}
+        </div>
+
+        {checklistOpen && (
+          <div className="mt-1.5 space-y-1 rounded-lg border border-slate-200/80 bg-slate-50/70 p-2 text-[11px]">
+            {checklist.map((item) => (
+              <label key={item.id} className="flex cursor-pointer items-center gap-1.5 text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={item.done}
+                  onChange={() => void toggleChecklistItem(item.id)}
+                  className="h-3 w-3 accent-emerald-600"
+                />
+                <span className={item.done ? 'line-through text-slate-400' : ''}>{item.text}</span>
+              </label>
+            ))}
+            <form onSubmit={addChecklistItem} className="flex items-center gap-1 pt-1">
+              <input
+                value={newCheckText}
+                onChange={(e) => setNewCheckText(e.target.value)}
+                placeholder={t.board.actions.addChecklist}
+                className="min-w-0 flex-1 rounded border border-slate-200 bg-white px-2 py-0.5 text-[10px] outline-none focus:border-sky-400"
+              />
+              <button
+                type="submit"
+                disabled={!newCheckText.trim()}
+                className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-semibold text-white disabled:opacity-40"
+              >
+                <Plus className="h-3 w-3" />
+              </button>
+            </form>
+          </div>
+        )}
+      </div>
+
+      {/* Footer Telemetry & Inline Actions */}
+      <div className="mt-2.5 flex flex-wrap items-center justify-between gap-1.5 border-t border-slate-100 pt-2 text-[10px]">
+        <div className="flex min-w-0 items-center gap-1.5">
+          <span className="inline-flex max-w-[115px] items-center gap-1 truncate font-mono text-violet-600">
+            <GitBranch className="h-3 w-3 shrink-0" />
+            <span className="truncate">{task.branchName}</span>
+          </span>
+          {changedCount > 0 && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onInspect(task.id);
+              }}
+              title={t.board.actions.inspect}
+              className="inline-flex items-center gap-0.5 rounded bg-sky-50 px-1.5 py-0.5 font-mono font-semibold text-sky-700 hover:bg-sky-100"
+            >
+              <FileDiff className="h-2.5 w-2.5" />
+              ±{changedCount}
+            </button>
+          )}
+          {totalTokens > 0 && (
+            <span className="rounded bg-slate-100 px-1 py-0.5 font-mono text-[9px] text-slate-500">
+              {(totalTokens / 1000).toFixed(1)}k
+            </span>
+          )}
+        </div>
+
+        <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
+          {!activeRun && (task.status === 'todo' || task.status === 'planning') && (
+            <button
+              type="button"
+              disabled={busyAction}
+              onClick={handleQuickStart}
+              title={t.board.actions.start}
+              className="inline-flex items-center gap-0.5 rounded-md bg-slate-900 px-1.5 py-0.5 text-[10px] font-semibold text-white hover:bg-slate-800"
+            >
+              <Play className="h-2.5 w-2.5 fill-current" />
+              {t.board.actions.start}
+            </button>
+          )}
+
+          {task.status === 'done' && changedCount > 0 && (
+            <button
+              type="button"
+              disabled={busyAction}
+              onClick={handleQuickCommit}
+              className="inline-flex items-center gap-0.5 rounded-md border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 hover:bg-emerald-100"
+            >
+              <GitCommit className="h-2.5 w-2.5" />
+              {t.board.actions.commit}
+            </button>
+          )}
+
+          {task.status === 'done' && task.useWorktree && (
+            <button
+              type="button"
+              disabled={busyAction}
+              onClick={handleCleanupWorktree}
+              className="inline-flex items-center gap-0.5 rounded-md border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-medium text-slate-600 hover:bg-slate-100"
+            >
+              {t.board.actions.cleanupWorktree}
+            </button>
+          )}
+
+          <div className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-1.5 py-0.5 font-medium text-slate-700">
+            <AgentBrandIcon agentId={task.activeAgentId} size={11} />
+            <select
+              value={task.activeAgentId}
+              onChange={(e) => void handleAgentChange(e.target.value as AgentId)}
+              className="bg-transparent text-[10px] font-medium text-slate-700 outline-none"
+            >
+              {agents.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.id}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function BoardView() {
+  const {
+    tasks,
+    runsByTask,
+    nodesByTask,
+    diffByTask,
+    approvals,
+    agents,
+    settings,
+    selectTask,
+    hydrateTasks,
+    setViewMode,
+    setShowCreateModal,
+    saveSettings,
+    openTaskReviewInInspector
+  } = usePhasorStore();
+  const { t } = useI18n();
+  const stopRun = usePhasorStore((s) => s.stopRun);
+
+  const [draggingId, setDraggingId] = useState<string | null>(null);
+  const [dragOverKey, setDragOverKey] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [projectFilter, setProjectFilter] = useState('all');
+  const [agentFilter, setAgentFilter] = useState('all');
+  const [blockedOnly, setBlockedOnly] = useState(false);
+  const [showArchived, setShowArchived] = useState(false);
+  const [swimlaneMode, setSwimlaneMode] = useState<SwimlaneMode>('none');
+  const [selectedIds, setSelectedIds] = useState<Record<string, boolean>>({});
+  const [batchBusy, setBatchBusy] = useState(false);
+
+  const boardCfg = settings.board ?? {
+    autoStartOnRunning: true,
+    autoReviewOnReview: false,
+    reviewAgentId: null,
+    reviewPrompt: '请审查当前工作区的代码变更与架构边界，总结改动亮点、潜在风险及验收结论。',
+    pinBlockedFirst: true
+  };
+
+  useEffect(() => {
+    const ids = tasks.map((item) => item.id);
+    if (ids.length > 0) {
+      void hydrateTasks(ids);
+    }
+  }, [tasks, hydrateTasks]);
+
+  const approvalByTask = useMemo(() => {
+    const map = new Map<string, ApprovalRequest>();
+    for (const req of approvals) {
+      if (req.status === 'pending' && !map.has(req.taskId)) {
+        map.set(req.taskId, req);
+      }
+    }
+    return map;
+  }, [approvals]);
+
+  const archivedCount = useMemo(() => tasks.filter((item) => item.archived).length, [tasks]);
+
+  const distinctProjects = useMemo(() => {
+    const set = new Set<string>();
+    for (const item of tasks) set.add(item.repoPath);
+    return Array.from(set);
+  }, [tasks]);
+
+  const distinctAgents = useMemo(() => {
+    const set = new Set<AgentId>();
+    for (const item of tasks) set.add(item.activeAgentId);
+    return Array.from(set);
+  }, [tasks]);
+
+  const filteredTasks = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return tasks.filter((item) => {
+      if ((item.kind ?? 'task') === 'session') return false;
+      if (!showArchived && item.archived) return false;
+      if (projectFilter !== 'all' && item.repoPath !== projectFilter) return false;
+      if (agentFilter !== 'all' && item.activeAgentId !== agentFilter) return false;
+      if (blockedOnly) {
+        const runs = runsByTask[item.id] ?? [];
+        const lastRun = runs[runs.length - 1];
+        const isBlocked =
+          approvalByTask.has(item.id) ||
+          item.status === 'failed' ||
+          lastRun?.status === 'failed' ||
+          lastRun?.status === 'rate_limited';
+        if (!isBlocked) return false;
+      }
+      if (q) {
+        const hay = `${item.title}\n${item.description}\n${item.branchName}\n${item.activeAgentId}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [tasks, showArchived, projectFilter, agentFilter, blockedOnly, searchQuery, runsByTask, approvalByTask]);
+
+  const runningCount = useMemo(
+    () => filteredTasks.filter((item) => item.status === 'running').length,
+    [filteredTasks]
+  );
+  const failedCount = useMemo(
+    () =>
+      filteredTasks.filter((item) => {
+        const runs = runsByTask[item.id] ?? [];
+        const last = runs[runs.length - 1];
+        return item.status === 'failed' || (item.status !== 'running' && last?.status === 'failed');
+      }).length,
+    [filteredTasks, runsByTask]
+  );
+  const pendingApprovalCount = useMemo(
+    () => filteredTasks.filter((item) => approvalByTask.has(item.id)).length,
+    [filteredTasks, approvalByTask]
+  );
+
+  const columns: Array<{ id: TaskStatus; label: string; dot: string; countBg: string }> = [
+    { id: 'todo', label: t.board.cols.todo, dot: 'bg-slate-400', countBg: 'bg-slate-200/80 text-slate-700' },
+    { id: 'running', label: t.board.cols.running, dot: 'bg-sky-500', countBg: 'bg-sky-100 text-sky-700' },
+    { id: 'review', label: t.board.cols.review, dot: 'bg-violet-500', countBg: 'bg-violet-100 text-violet-700' },
+    { id: 'done', label: t.board.cols.done, dot: 'bg-emerald-500', countBg: 'bg-emerald-100 text-emerald-700' }
+  ];
+
+  const sortColumnTasks = (list: Task[]): Task[] => {
+    return [...list].sort((a, b) => {
+      if (boardCfg.pinBlockedFirst) {
+        const aRuns = runsByTask[a.id] ?? [];
+        const bRuns = runsByTask[b.id] ?? [];
+        const aLast = aRuns[aRuns.length - 1];
+        const bLast = bRuns[bRuns.length - 1];
+        const aScore = approvalByTask.has(a.id)
+          ? 0
+          : a.status === 'failed' || aLast?.status === 'failed' || aLast?.status === 'rate_limited'
+            ? 1
+            : a.status === 'running'
+              ? 2
+              : 3;
+        const bScore = approvalByTask.has(b.id)
+          ? 0
+          : b.status === 'failed' || bLast?.status === 'failed' || bLast?.status === 'rate_limited'
+            ? 1
+            : b.status === 'running'
+              ? 2
+              : 3;
+        if (aScore !== bScore) return aScore - bScore;
+      }
+      const pa = PRIORITY_ORDER[a.priority ?? 'normal'] ?? 2;
+      const pb = PRIORITY_ORDER[b.priority ?? 'normal'] ?? 2;
+      if (pa !== pb) return pa - pb;
+      return Date.parse(b.updatedAt) - Date.parse(a.updatedAt);
+    });
+  };
+
+  const handleDropToColumn = async (taskId: string, colStatus: TaskStatus) => {
+    const task = tasks.find((item) => item.id === taskId);
+    if (!task) return;
+    await api.updateTask(taskId, { status: colStatus });
+
+    const runs = runsByTask[taskId] ?? [];
+    const hasActive = runs.some((r) => r.status === 'running');
+
+    if (colStatus === 'running' && boardCfg.autoStartOnRunning && !hasActive) {
+      await api.startRun(taskId, { prompt: buildRunPromptFromTask(task) });
+    } else if (colStatus === 'review') {
+      await openTaskReviewInInspector(taskId);
+      if (boardCfg.autoReviewOnReview && !hasActive) {
+        await api.startRun(taskId, {
+          prompt: boardCfg.reviewPrompt,
+          agentId: boardCfg.reviewAgentId ?? task.activeAgentId
+        });
+      }
+    }
+  };
+
+  const selectedTaskIds = Object.entries(selectedIds)
+    .filter(([, checked]) => checked)
+    .map(([id]) => id);
+
+  const toggleSelect = (taskId: string) => {
+    setSelectedIds((prev) => ({ ...prev, [taskId]: !prev[taskId] }));
+  };
+
+  const selectDuplicateTasks = () => {
+    const seenTitle = new Set<string>();
+    const dupMap: Record<string, boolean> = {};
+    for (const item of filteredTasks) {
+      const key = item.title.trim().toLowerCase();
+      if (seenTitle.has(key)) {
+        dupMap[item.id] = true;
+      } else {
+        seenTitle.add(key);
+      }
+    }
+    setSelectedIds(dupMap);
+  };
+
+  const archiveAllDone = async () => {
+    setBatchBusy(true);
+    try {
+      const doneTasks = filteredTasks.filter((item) => item.status === 'done' && !item.archived);
+      await Promise.all(doneTasks.map((item) => api.updateTask(item.id, { archived: true })));
+    } finally {
+      setBatchBusy(false);
+    }
+  };
+
+  const runBatchAction = async (kind: 'start' | 'archive' | 'delete') => {
+    if (selectedTaskIds.length === 0 || batchBusy) return;
+    setBatchBusy(true);
+    try {
+      if (kind === 'start') {
+        for (const id of selectedTaskIds) {
+          const item = tasks.find((x) => x.id === id);
+          const hasActive = (runsByTask[id] ?? []).some((r) => r.status === 'running');
+          if (item && !hasActive) {
+            await api.startRun(id, { prompt: buildRunPromptFromTask(item) });
+          }
+        }
+      } else if (kind === 'archive') {
+        await Promise.all(selectedTaskIds.map((id) => api.updateTask(id, { archived: true })));
+      } else if (kind === 'delete') {
+        await Promise.all(selectedTaskIds.map((id) => api.deleteTask(id)));
+      }
+      setSelectedIds({});
+    } finally {
+      setBatchBusy(false);
+    }
+  };
+
+  const swimlanes = useMemo<Array<{ key: string; label: string; items: Task[] }>>(() => {
+    if (swimlaneMode === 'none') {
+      return [{ key: 'all', label: '', items: filteredTasks }];
+    }
+    const groups = new Map<string, { label: string; items: Task[] }>();
+    for (const item of filteredTasks) {
+      const key = swimlaneMode === 'project' ? item.repoPath : item.activeAgentId;
+      const label = swimlaneMode === 'project' ? repoBasename(item.repoPath) : item.activeAgentId;
+      const existing = groups.get(key);
+      if (existing) {
+        existing.items.push(item);
+      } else {
+        groups.set(key, { label, items: [item] });
+      }
+    }
+    return Array.from(groups.entries()).map(([key, val]) => ({ key, ...val }));
+  }, [filteredTasks, swimlaneMode]);
+
+  const toggleAutomation = (patch: Partial<typeof boardCfg>) => {
+    void saveSettings({ board: { ...boardCfg, ...patch } });
+  };
+
+  return (
+    <div className="phasor-grid-bg flex flex-1 flex-col overflow-hidden p-4 xl:p-5">
+      {/* Header Row */}
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="text-sm font-bold text-slate-900">{t.board.title}</h2>
+            {runningCount > 0 && (
+              <span className="rounded-full bg-sky-100 px-2 py-0.5 text-[10px] font-semibold text-sky-700">
+                {runningCount} {t.board.badges.running}
+              </span>
+            )}
+            {pendingApprovalCount > 0 && (
+              <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-800">
+                {pendingApprovalCount} {t.board.badges.pendingApproval}
+              </span>
+            )}
+            {failedCount > 0 && (
+              <span className="rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-semibold text-rose-700">
+                {failedCount} {t.board.badges.failed}
+              </span>
+            )}
+          </div>
+          <p className="text-xs text-slate-500">{t.board.subtitle}</p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {/* Column Automation Pills */}
+          <div className="flex flex-wrap items-center gap-1 rounded-xl border border-slate-200/90 bg-white/90 px-2 py-1 text-[10px] shadow-2xs">
+            <span className="inline-flex items-center gap-1 px-1 font-semibold text-slate-500">
+              <Sparkles className="h-3 w-3 text-sky-600" />
+              {t.board.automation.title}:
+            </span>
+            <button
+              type="button"
+              onClick={() => toggleAutomation({ autoStartOnRunning: !boardCfg.autoStartOnRunning })}
+              className={`rounded-lg px-2 py-0.5 font-medium transition ${
+                boardCfg.autoStartOnRunning
+                  ? 'bg-sky-50 text-sky-700 ring-1 ring-sky-200'
+                  : 'text-slate-500 hover:bg-slate-100'
+              }`}
+            >
+              {t.board.automation.autoStart}
+            </button>
+            <button
+              type="button"
+              onClick={() => toggleAutomation({ autoReviewOnReview: !boardCfg.autoReviewOnReview })}
+              className={`rounded-lg px-2 py-0.5 font-medium transition ${
+                boardCfg.autoReviewOnReview
+                  ? 'bg-violet-50 text-violet-700 ring-1 ring-violet-200'
+                  : 'text-slate-500 hover:bg-slate-100'
+              }`}
+            >
+              {t.board.automation.autoReview}
+            </button>
+            <button
+              type="button"
+              onClick={() => toggleAutomation({ pinBlockedFirst: !boardCfg.pinBlockedFirst })}
+              className={`rounded-lg px-2 py-0.5 font-medium transition ${
+                boardCfg.pinBlockedFirst
+                  ? 'bg-amber-50 text-amber-800 ring-1 ring-amber-200'
+                  : 'text-slate-500 hover:bg-slate-100'
+              }`}
+            >
+              {t.board.automation.pinBlocked}
+            </button>
+          </div>
+
+          <button
+            onClick={() => setShowCreateModal(true)}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-medium text-white shadow-xs transition hover:bg-slate-800"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            {t.board.newTask}
+          </button>
+        </div>
+      </div>
+
+      {/* Filter, Swimlane & Batch Governance Bar */}
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200/80 bg-white/85 px-3 py-2 text-[11px] backdrop-blur-md">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <div className="relative">
+            <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+            <input
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder={t.board.searchPlaceholder}
+              className="w-44 rounded-lg border border-slate-200 bg-slate-50/80 py-1 pr-2.5 pl-7 text-[11px] outline-none focus:border-sky-400 focus:bg-white"
+            />
+          </div>
+
+          {distinctProjects.length > 1 && (
+            <select
+              value={projectFilter}
+              onChange={(e) => setProjectFilter(e.target.value)}
+              className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] text-slate-700 outline-none focus:border-sky-400"
+            >
+              <option value="all">{t.board.allProjects}</option>
+              {distinctProjects.map((repo) => (
+                <option key={repo} value={repo}>
+                  {repoBasename(repo)}
+                </option>
+              ))}
+            </select>
+          )}
+
+          {distinctAgents.length > 1 && (
+            <select
+              value={agentFilter}
+              onChange={(e) => setAgentFilter(e.target.value)}
+              className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] text-slate-700 outline-none focus:border-sky-400"
+            >
+              <option value="all">{t.board.allAgents}</option>
+              {distinctAgents.map((aid) => (
+                <option key={aid} value={aid}>
+                  {aid}
+                </option>
+              ))}
+            </select>
+          )}
+
+          <button
+            type="button"
+            onClick={() => setBlockedOnly((v) => !v)}
+            className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 font-medium transition ${
+              blockedOnly
+                ? 'border-rose-300 bg-rose-50 text-rose-700'
+                : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+            }`}
+          >
+            <Filter className="h-3 w-3" />
+            {t.board.blockedOnly}
+          </button>
+
+          {archivedCount > 0 && (
+            <button
+              type="button"
+              onClick={() => setShowArchived((v) => !v)}
+              className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 font-medium transition ${
+                showArchived
+                  ? 'border-slate-400 bg-slate-100 text-slate-800'
+                  : 'border-slate-200 bg-white text-slate-500 hover:bg-slate-50'
+              }`}
+            >
+              <Archive className="h-3 w-3" />
+              {t.board.showArchived} ({archivedCount})
+            </button>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5">
+          {/* Swimlane Switcher */}
+          <div className="inline-flex rounded-lg border border-slate-200 bg-slate-100/80 p-0.5 text-[10px]">
+            {(['none', 'project', 'agent'] as SwimlaneMode[]).map((mode) => (
+              <button
+                key={mode}
+                type="button"
+                onClick={() => setSwimlaneMode(mode)}
+                className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-medium transition ${
+                  swimlaneMode === mode ? 'bg-white text-sky-700 shadow-2xs' : 'text-slate-500 hover:text-slate-800'
+                }`}
+              >
+                <Layers className="h-3 w-3" />
+                {t.board.swimlanes[mode]}
+              </button>
+            ))}
+          </div>
+
+          <button
+            type="button"
+            onClick={selectDuplicateTasks}
+            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[10px] font-medium text-slate-600 hover:border-sky-300 hover:text-sky-700"
+          >
+            <CopyCheck className="h-3 w-3" />
+            {t.board.actions.selectDuplicates}
+          </button>
+
+          <button
+            type="button"
+            disabled={batchBusy}
+            onClick={() => void archiveAllDone()}
+            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[10px] font-medium text-slate-600 hover:border-emerald-300 hover:text-emerald-700 disabled:opacity-40"
+          >
+            <Check className="h-3 w-3" />
+            {t.board.actions.archiveDone}
+          </button>
+        </div>
+      </div>
+
+      {/* Batch Action Bar */}
+      {selectedTaskIds.length > 0 && (
+        <div className="phasor-animate-in mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-sky-200 bg-sky-50/90 px-3.5 py-2 text-xs text-sky-900">
+          <span className="font-semibold">
+            {t.board.badges.selectedCount}: {selectedTaskIds.length}
+          </span>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              disabled={batchBusy}
+              onClick={() => void runBatchAction('start')}
+              className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+            >
+              <Play className="h-3 w-3" />
+              {t.board.actions.batchStart}
+            </button>
+            <button
+              type="button"
+              disabled={batchBusy}
+              onClick={() => void runBatchAction('archive')}
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+            >
+              <Archive className="h-3 w-3" />
+              {t.board.actions.batchArchive}
+            </button>
+            <button
+              type="button"
+              disabled={batchBusy}
+              onClick={() => void runBatchAction('delete')}
+              className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50"
+            >
+              <Trash2 className="h-3 w-3" />
+              {t.board.actions.batchDelete}
+            </button>
+            <button
+              type="button"
+              onClick={() => setSelectedIds({})}
+              className="rounded-lg px-2 py-1 text-[11px] text-slate-500 hover:bg-white"
+            >
+              {t.board.actions.clearSelection}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Swimlanes + 4 Columns */}
+      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto">
+        {swimlanes.map((lane) => (
+          <div key={lane.key} className="flex flex-col">
+            {swimlaneMode !== 'none' && (
+              <div className="mb-2 flex items-center gap-2 px-1 text-xs font-bold text-slate-700">
+                <span className="rounded-md bg-white px-2 py-0.5 shadow-2xs ring-1 ring-slate-200/80">
+                  {lane.label}
+                </span>
+                <span className="text-[11px] font-normal text-slate-400">({lane.items.length})</span>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 gap-3.5 md:grid-cols-4">
+              {columns.map((col) => {
+                const colTasks = sortColumnTasks(
+                  lane.items.filter((item) => {
+                    if (col.id === 'todo') return item.status === 'todo' || item.status === 'planning';
+                    if (col.id === 'running') return item.status === 'running' || item.status === 'failed';
+                    return item.status === col.id;
+                  })
+                );
+                const dropKey = `${lane.key}:${col.id}`;
+                const isOver = dragOverKey === dropKey;
+
+                return (
+                  <div
+                    key={col.id}
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                      setDragOverKey(dropKey);
+                    }}
+                    onDragLeave={() => setDragOverKey((cur) => (cur === dropKey ? null : cur))}
+                    onDrop={async (e) => {
+                      e.preventDefault();
+                      const droppedId = e.dataTransfer.getData('text/plain') || draggingId;
+                      setDragOverKey(null);
+                      setDraggingId(null);
+                      if (droppedId) {
+                        await handleDropToColumn(droppedId, col.id);
+                      }
+                    }}
+                    className={`flex min-h-[220px] flex-col rounded-2xl border p-3 transition-all ${
+                      isOver
+                        ? 'border-sky-400 bg-sky-50/60 ring-2 ring-sky-400/20'
+                        : 'border-slate-200/80 bg-white/70 backdrop-blur-md'
+                    }`}
+                  >
+                    <div className="mb-2.5 flex items-center justify-between px-1">
+                      <div className="flex items-center gap-2 text-xs font-semibold text-slate-800">
+                        <span className={`h-2 w-2 rounded-full ${col.dot}`} />
+                        <span>{col.label}</span>
+                      </div>
+                      <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${col.countBg}`}>
+                        {colTasks.length}
+                      </span>
+                    </div>
+
+                    <div className="flex-1 space-y-2.5">
+                      {colTasks.length === 0 ? (
+                        <div className="flex h-24 items-center justify-center rounded-xl border border-dashed border-slate-200/80 text-[11px] text-slate-400">
+                          {t.board.emptyCol}
+                        </div>
+                      ) : (
+                        colTasks.map((task) => (
+                          <BoardTaskCard
+                            key={task.id}
+                            task={task}
+                            runs={runsByTask[task.id] ?? []}
+                            nodes={nodesByTask[task.id] ?? []}
+                            diff={diffByTask[task.id]}
+                            pendingApproval={approvalByTask.get(task.id)}
+                            agents={agents}
+                            selected={Boolean(selectedIds[task.id])}
+                            isDragging={draggingId === task.id}
+                            onToggleSelect={toggleSelect}
+                            onDragStart={(e, id) => {
+                              setDraggingId(id);
+                              e.dataTransfer.setData('text/plain', id);
+                              e.dataTransfer.effectAllowed = 'move';
+                            }}
+                            onDragEnd={() => {
+                              setDraggingId(null);
+                              setDragOverKey(null);
+                            }}
+                            onOpenChat={async (id) => {
+                              await selectTask(id);
+                              setViewMode('chat');
+                            }}
+                            onInspect={(id) => void openTaskReviewInInspector(id)}
+                          />
+                        ))
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}

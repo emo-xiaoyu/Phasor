@@ -1,0 +1,719 @@
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import type {
+  ChannelWebhook,
+  CreateSkillInput,
+  CustomMcpServer,
+  DiscoveredMcpServer,
+  DiscoveredSkill,
+  McpProbeResult,
+  SkillSource,
+  SkillsSettings,
+  WslDistroInfo
+} from '@phasor/protocol';
+
+function getSkillRoots(dataDir: string, extraDirs: string[]): Array<{ source: SkillSource; dir: string }> {
+  const home = os.homedir();
+  const roots: Array<{ source: SkillSource; dir: string }> = [
+    { source: 'phasor', dir: path.join(dataDir, 'skills') },
+    { source: 'agents', dir: path.join(home, '.agents', 'skills') },
+    { source: 'claude', dir: path.join(home, '.claude', 'skills') },
+    { source: 'codex', dir: path.join(home, '.codex', 'skills') },
+    { source: 'gemini', dir: path.join(home, '.gemini', 'config', 'skills') }
+  ];
+  for (const extra of extraDirs) {
+    if (extra.trim()) {
+      roots.push({ source: 'phasor', dir: path.resolve(extra.trim()) });
+    }
+  }
+  return roots;
+}
+
+function parseSkillMetadata(content: string, fallbackName: string): { name: string; description: string } {
+  let name = fallbackName;
+  let description = '';
+
+  const fmMatch = content.match(/^---\r?\n([\s\S]*?)\r?\n---/);
+  if (fmMatch?.[1]) {
+    for (const line of fmMatch[1].split(/\r?\n/)) {
+      const m = line.match(/^([a-zA-Z0-9_-]+):\s*(.+)$/);
+      if (!m) continue;
+      const key = m[1].toLowerCase();
+      const val = m[2].trim().replace(/^['"]|['"]$/g, '');
+      if (key === 'name' && val) name = val;
+      if (key === 'description' && val) description = val;
+    }
+  }
+
+  if (!description) {
+    const body = fmMatch ? content.slice(fmMatch[0].length) : content;
+    const firstLine = body
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .find((l) => l && !l.startsWith('#') && !l.startsWith('```'));
+    if (firstLine) {
+      description = firstLine.slice(0, 180);
+    }
+  }
+
+  return { name, description: description || 'Local skill package' };
+}
+
+export function discoverLocalSkills(dataDir: string, settings: SkillsSettings): DiscoveredSkill[] {
+  const disabledSet = new Set(settings.disabledSkillIds);
+  const seenRealPaths = new Set<string>();
+  const results: DiscoveredSkill[] = [];
+
+  for (const root of getSkillRoots(dataDir, settings.extraSkillDirs)) {
+    if (!fs.existsSync(root.dir)) continue;
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(root.dir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+
+    for (const entry of entries) {
+      if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
+      const dirPath = path.join(root.dir, entry.name);
+      const skillFile = path.join(dirPath, 'SKILL.md');
+      if (!fs.existsSync(skillFile)) continue;
+
+      try {
+        const real = fs.realpathSync(skillFile);
+        if (seenRealPaths.has(real)) continue;
+        seenRealPaths.add(real);
+
+        const fd = fs.openSync(skillFile, 'r');
+        const buf = Buffer.alloc(4096);
+        const bytesRead = fs.readSync(fd, buf, 0, buf.length, 0);
+        fs.closeSync(fd);
+        const head = buf.slice(0, bytesRead).toString('utf8');
+        const meta = parseSkillMetadata(head, entry.name);
+        const id = `${root.source}:${entry.name}`;
+
+        results.push({
+          id,
+          name: meta.name,
+          description: meta.description,
+          source: root.source,
+          skillFilePath: skillFile,
+          dirPath,
+          enabled: !disabledSet.has(id)
+        });
+      } catch {
+        // Ignore unreadable skill entries
+      }
+    }
+  }
+
+  return results.sort((a, b) => a.name.localeCompare(b.name));
+}
+
+export function readSkillMarkdown(skillFilePath: string, dataDir: string, extraDirs: string[]): string | null {
+  try {
+    const resolved = fs.realpathSync(skillFilePath);
+    if (path.basename(resolved).toLowerCase() !== 'skill.md') return null;
+
+    const allowed = getSkillRoots(dataDir, extraDirs).some((root) => {
+      if (!fs.existsSync(root.dir)) return false;
+      const realRoot = fs.realpathSync(root.dir);
+      const rel = path.relative(realRoot, resolved);
+      return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
+    });
+    if (!allowed) return null;
+
+    return fs.readFileSync(resolved, 'utf8');
+  } catch {
+    return null;
+  }
+}
+
+export function createPhasorSkill(dataDir: string, input: CreateSkillInput): DiscoveredSkill {
+  const slug =
+    input.slug
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]+/g, '-')
+      .replace(/^-+|-+$/g, '') || `skill-${Date.now()}`;
+  const skillsRoot = path.join(dataDir, 'skills');
+  const dirPath = path.join(skillsRoot, slug);
+  fs.mkdirSync(dirPath, { recursive: true });
+  const skillFilePath = path.join(dirPath, 'SKILL.md');
+  const md = [
+    '---',
+    `name: ${input.name.trim()}`,
+    `description: ${input.description.trim()}`,
+    '---',
+    '',
+    input.body.trim(),
+    ''
+  ].join('\n');
+  fs.writeFileSync(skillFilePath, md, 'utf8');
+  return {
+    id: `phasor:${slug}`,
+    name: input.name.trim(),
+    description: input.description.trim(),
+    source: 'phasor',
+    skillFilePath,
+    dirPath,
+    enabled: true
+  };
+}
+
+export function deletePhasorSkill(dataDir: string, slugOrId: string): boolean {
+  const slug = slugOrId.replace(/^phasor:/, '').trim();
+  if (!slug || slug.includes('..') || slug.includes('/') || slug.includes('\\')) return false;
+  const skillsRoot = path.resolve(dataDir, 'skills');
+  const targetDir = path.resolve(skillsRoot, slug);
+  const rel = path.relative(skillsRoot, targetDir);
+  if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return false;
+  if (!fs.existsSync(targetDir)) return false;
+  fs.rmSync(targetDir, { recursive: true, force: true });
+  return true;
+}
+
+function readJsonSafe<T>(filePath: string): T | null {
+  try {
+    if (!fs.existsSync(filePath)) return null;
+    return JSON.parse(fs.readFileSync(filePath, 'utf8').replace(/^\uFEFF/, '')) as T;
+  } catch {
+    return null;
+  }
+}
+
+function parseTomlStringArray(raw: string): string[] {
+  const out: string[] = [];
+  const regex = /["']([^"']*)["']/g;
+  let m: RegExpExecArray | null;
+  while ((m = regex.exec(raw)) !== null) {
+    out.push(m[1]);
+  }
+  return out;
+}
+
+export function discoverLocalMcpServers(customServers: CustomMcpServer[]): DiscoveredMcpServer[] {
+  const home = os.homedir();
+  const list: DiscoveredMcpServer[] = [];
+
+  for (const s of customServers) {
+    list.push({
+      id: s.id,
+      name: s.name,
+      source: 'phasor',
+      transport: s.transport,
+      command: s.transport === 'stdio' ? s.command : null,
+      args: s.args ?? [],
+      url: s.transport === 'http' ? s.url : null,
+      envKeys: [],
+      enabled: s.enabled,
+      configPath: null
+    });
+  }
+
+  const jsonSources: Array<{
+    source: DiscoveredMcpServer['source'];
+    filePath: string;
+    rootKey: 'mcpServers' | 'mcp';
+  }> = [
+    { source: 'claude', filePath: path.join(home, '.claude.json'), rootKey: 'mcpServers' },
+    {
+      source: 'antigravity',
+      filePath: path.join(home, '.gemini', 'antigravity', 'mcp_config.json'),
+      rootKey: 'mcpServers'
+    },
+    { source: 'gemini', filePath: path.join(home, '.gemini', 'settings.json'), rootKey: 'mcpServers' },
+    { source: 'opencode', filePath: path.join(home, '.config', 'opencode', 'opencode.json'), rootKey: 'mcp' }
+  ];
+
+  for (const src of jsonSources) {
+    const parsed = readJsonSafe<Record<string, unknown>>(src.filePath);
+    const map = parsed?.[src.rootKey] as Record<string, Record<string, unknown>> | undefined;
+    if (!map || typeof map !== 'object') continue;
+
+    for (const [name, cfg] of Object.entries(map)) {
+      if (!cfg || typeof cfg !== 'object') continue;
+      const isHttp = cfg.type === 'http' || cfg.type === 'sse' || Boolean(cfg.url || cfg.serverUrl);
+      let command: string | null = null;
+      let args: string[] = [];
+      if (Array.isArray(cfg.command)) {
+        command = typeof cfg.command[0] === 'string' ? cfg.command[0] : null;
+        args = cfg.command.slice(1).map(String);
+      } else if (typeof cfg.command === 'string') {
+        command = cfg.command;
+        args = Array.isArray(cfg.args) ? cfg.args.map(String) : [];
+      }
+      const envObj = cfg.env && typeof cfg.env === 'object' ? (cfg.env as Record<string, unknown>) : {};
+      list.push({
+        id: `${src.source}:${name}`,
+        name,
+        source: src.source,
+        transport: isHttp ? 'http' : 'stdio',
+        command,
+        args,
+        url: typeof cfg.url === 'string' ? cfg.url : typeof cfg.serverUrl === 'string' ? cfg.serverUrl : null,
+        envKeys: Object.keys(envObj),
+        enabled: cfg.enabled !== false && cfg.disabled !== true,
+        configPath: src.filePath
+      });
+    }
+  }
+
+  // Parse [mcp_servers.<name>] sections from ~/.codex/config.toml
+  const codexTomlPath = path.join(home, '.codex', 'config.toml');
+  if (fs.existsSync(codexTomlPath)) {
+    try {
+      const lines = fs.readFileSync(codexTomlPath, 'utf8').split(/\r?\n/);
+      let currentName: string | null = null;
+      let currentSub: string | null = null;
+      const buckets = new Map<
+        string,
+        { command: string | null; args: string[]; url: string | null; envKeys: string[]; enabled: boolean }
+      >();
+
+      for (const rawLine of lines) {
+        const line = rawLine.trim();
+        if (!line || line.startsWith('#')) continue;
+        const secMatch = line.match(/^\[([^\]]+)\]$/);
+        if (secMatch) {
+          const sec = secMatch[1].trim();
+          if (sec.startsWith('mcp_servers.')) {
+            const rest = sec.slice('mcp_servers.'.length);
+            const parts = rest.split('.');
+            currentName = parts[0]?.replace(/^["']|["']$/g, '') ?? null;
+            currentSub = parts[1] ?? null;
+            if (currentName && !buckets.has(currentName)) {
+              buckets.set(currentName, { command: null, args: [], url: null, envKeys: [], enabled: true });
+            }
+          } else {
+            currentName = null;
+            currentSub = null;
+          }
+          continue;
+        }
+        if (!currentName) continue;
+        const bucket = buckets.get(currentName);
+        if (!bucket) continue;
+
+        const kv = line.match(/^([A-Za-z0-9_-]+)\s*=\s*(.+)$/);
+        if (!kv) continue;
+        const key = kv[1];
+        const val = kv[2].trim();
+        if (currentSub === 'env') {
+          bucket.envKeys.push(key);
+        } else if (key === 'command') {
+          bucket.command = val.replace(/^["']|["']$/g, '');
+        } else if (key === 'args') {
+          bucket.args = parseTomlStringArray(val);
+        } else if (key === 'url') {
+          bucket.url = val.replace(/^["']|["']$/g, '');
+        } else if (key === 'enabled') {
+          bucket.enabled = val !== 'false';
+        }
+      }
+
+      for (const [name, data] of buckets.entries()) {
+        list.push({
+          id: `codex:${name}`,
+          name,
+          source: 'codex',
+          transport: data.url ? 'http' : 'stdio',
+          command: data.command,
+          args: data.args,
+          url: data.url,
+          envKeys: data.envKeys,
+          enabled: data.enabled,
+          configPath: codexTomlPath
+        });
+      }
+    } catch {
+      // Ignore malformed toml
+    }
+  }
+
+  return list;
+}
+
+export async function probeMcpServer(target: {
+  transport: 'stdio' | 'http';
+  command?: string | null;
+  args?: string[];
+  url?: string | null;
+}): Promise<McpProbeResult> {
+  const started = Date.now();
+  if (target.transport === 'http') {
+    if (!target.url) {
+      return {
+        ok: false,
+        latencyMs: 0,
+        serverName: null,
+        serverVersion: null,
+        toolsCount: 0,
+        toolNames: [],
+        detail: 'Missing HTTP URL'
+      };
+    }
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 4000);
+      const res = await fetch(target.url, { method: 'GET', signal: controller.signal });
+      clearTimeout(timer);
+      return {
+        ok: res.status < 500,
+        latencyMs: Date.now() - started,
+        serverName: null,
+        serverVersion: null,
+        toolsCount: 0,
+        toolNames: [],
+        detail: `HTTP ${res.status}`
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        latencyMs: Date.now() - started,
+        serverName: null,
+        serverVersion: null,
+        toolsCount: 0,
+        toolNames: [],
+        detail: err instanceof Error ? err.message : String(err)
+      };
+    }
+  }
+
+  if (!target.command) {
+    return {
+      ok: false,
+      latencyMs: 0,
+      serverName: null,
+      serverVersion: null,
+      toolsCount: 0,
+      toolNames: [],
+      detail: 'Missing stdio command'
+    };
+  }
+
+  return new Promise((resolve) => {
+    const child = spawn(target.command!, target.args ?? [], {
+      shell: process.platform === 'win32',
+      stdio: ['pipe', 'pipe', 'pipe']
+    });
+    let buf = '';
+    let settled = false;
+    let serverName: string | null = null;
+    let serverVersion: string | null = null;
+    let stderrText = '';
+
+    const finish = (ok: boolean, detail: string, toolNames: string[] = []) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      try {
+        child.kill('SIGTERM');
+      } catch {
+        // Ignore kill error
+      }
+      resolve({
+        ok,
+        latencyMs: Date.now() - started,
+        serverName,
+        serverVersion,
+        toolsCount: toolNames.length,
+        toolNames,
+        detail
+      });
+    };
+
+    const timer = setTimeout(() => {
+      finish(false, stderrText.trim() || 'MCP handshake timed out (4.5s)');
+    }, 4500);
+
+    child.on('error', (err) => finish(false, err.message));
+    child.stderr.on('data', (d: Buffer) => {
+      stderrText += d.toString('utf8').slice(0, 300);
+    });
+    child.stdout.on('data', (chunk: Buffer) => {
+      buf += chunk.toString('utf8');
+      const lines = buf.split(/\r?\n/);
+      buf = lines.pop() ?? '';
+      for (const line of lines) {
+        if (!line.trim()) continue;
+        try {
+          const msg = JSON.parse(line) as {
+            id?: number;
+            result?: {
+              serverInfo?: { name?: string; version?: string };
+              tools?: Array<{ name?: string }>;
+            };
+            error?: { message?: string };
+          };
+          if (msg.id === 1) {
+            if (msg.error) {
+              finish(false, msg.error.message ?? 'Initialize failed');
+              return;
+            }
+            serverName = msg.result?.serverInfo?.name ?? null;
+            serverVersion = msg.result?.serverInfo?.version ?? null;
+            child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized', params: {} })}\n`);
+            child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} })}\n`);
+          } else if (msg.id === 2) {
+            const tools = (msg.result?.tools ?? [])
+              .map((t) => t.name)
+              .filter((n): n is string => Boolean(n));
+            finish(true, `Ready (${tools.length} tools)`, tools);
+          }
+        } catch {
+          // Ignore non-JSON stdout banner lines
+        }
+      }
+    });
+
+    child.stdin.write(
+      `${JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'initialize',
+        params: {
+          protocolVersion: '2024-11-05',
+          capabilities: {},
+          clientInfo: { name: 'phasor', version: '0.1.0' }
+        }
+      })}\n`
+    );
+  });
+}
+
+export function syncCustomMcpToLocal(customServers: CustomMcpServer[]): { syncedPaths: string[] } {
+  const home = os.homedir();
+  const enabled = customServers.filter((s) => s.enabled);
+  const targets = [
+    path.join(home, '.claude.json'),
+    path.join(home, '.gemini', 'antigravity', 'mcp_config.json')
+  ];
+  const syncedPaths: string[] = [];
+
+  for (const filePath of targets) {
+    if (!fs.existsSync(path.dirname(filePath))) continue;
+    const current = readJsonSafe<Record<string, unknown>>(filePath) ?? {};
+    const existingMap =
+      current.mcpServers && typeof current.mcpServers === 'object'
+        ? { ...(current.mcpServers as Record<string, unknown>) }
+        : {};
+
+    for (const s of enabled) {
+      existingMap[s.name] =
+        s.transport === 'http'
+          ? { type: 'http', url: s.url }
+          : { type: 'stdio', command: s.command, args: s.args ?? [] };
+    }
+
+    const next = { ...current, mcpServers: existingMap };
+    fs.writeFileSync(filePath, JSON.stringify(next, null, 2), 'utf8');
+    syncedPaths.push(filePath);
+  }
+
+  return { syncedPaths };
+}
+
+export function listWslDistros(): Promise<WslDistroInfo[]> {
+  if (process.platform !== 'win32') {
+    return Promise.resolve([]);
+  }
+  return new Promise((resolve) => {
+    const child = spawn('wsl.exe', ['-l', '-v'], { stdio: ['ignore', 'pipe', 'pipe'] });
+    const chunks: Buffer[] = [];
+    let settled = false;
+    const finish = (list: WslDistroInfo[]) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(list);
+    };
+    const timer = setTimeout(() => {
+      try {
+        child.kill('SIGTERM');
+      } catch {
+        // Ignore kill error
+      }
+      finish([]);
+    }, 3000);
+
+    child.stdout.on('data', (d: Buffer) => chunks.push(d));
+    child.on('error', () => finish([]));
+    child.on('close', (code) => {
+      if (code !== 0) {
+        finish([]);
+        return;
+      }
+      const rawBuf = Buffer.concat(chunks);
+      const hasNulls = rawBuf.includes(0);
+      const text = rawBuf.toString(hasNulls ? 'utf16le' : 'utf8').replace(/\uFEFF/g, '');
+      const distros: WslDistroInfo[] = [];
+      for (const rawLine of text.split(/\r?\n/)) {
+        const trimmed = rawLine.trim();
+        if (!trimmed || /^NAME\s+STATE/i.test(trimmed)) continue;
+        const isDefault = trimmed.startsWith('*');
+        const clean = trimmed.replace(/^\*\s*/, '');
+        const parts = clean.split(/\s{2,}/);
+        if (parts.length >= 3) {
+          distros.push({
+            name: parts[0].trim(),
+            state: parts[1].trim(),
+            version: parts[2].trim(),
+            isDefault
+          });
+        }
+      }
+      finish(distros);
+    });
+  });
+}
+
+export async function testSshHost(profile: {
+  host: string;
+  port: number;
+  user: string;
+  identityFile?: string;
+}): Promise<{ ok: boolean; latencyMs: number; banner: string; sshAuthOk: boolean }> {
+  const started = Date.now();
+  const tcpRes = await new Promise<{ ok: boolean; banner: string }>((resolve) => {
+    const socket = new net.Socket();
+    let settled = false;
+    const done = (ok: boolean, banner: string) => {
+      if (settled) return;
+      settled = true;
+      socket.destroy();
+      resolve({ ok, banner });
+    };
+    socket.setTimeout(3000);
+    socket.once('data', (data) => done(true, data.toString('utf8').trim().slice(0, 120)));
+    socket.once('connect', () => {
+      setTimeout(() => done(true, 'TCP Connected'), 400);
+    });
+    socket.once('timeout', () => done(false, 'TCP timeout (3s)'));
+    socket.once('error', (err) => done(false, err.message));
+    socket.connect(profile.port || 22, profile.host);
+  });
+
+  if (!tcpRes.ok) {
+    return {
+      ok: false,
+      latencyMs: Date.now() - started,
+      banner: tcpRes.banner,
+      sshAuthOk: false
+    };
+  }
+
+  const sshAuthOk = await new Promise<boolean>((resolve) => {
+    const args = [
+      '-o',
+      'BatchMode=yes',
+      '-o',
+      'StrictHostKeyChecking=accept-new',
+      '-o',
+      'ConnectTimeout=3',
+      '-p',
+      String(profile.port || 22)
+    ];
+    if (profile.identityFile?.trim()) {
+      args.push('-i', profile.identityFile.trim());
+    }
+    args.push(`${profile.user}@${profile.host}`, 'echo', 'phasor-ready');
+
+    const child = spawn('ssh', args, { stdio: ['ignore', 'pipe', 'pipe'] });
+    let stdout = '';
+    let settled = false;
+    const done = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(ok);
+    };
+    const timer = setTimeout(() => {
+      try {
+        child.kill('SIGTERM');
+      } catch {
+        // Ignore kill error
+      }
+      done(false);
+    }, 4000);
+    child.stdout.on('data', (d: Buffer) => {
+      stdout += d.toString('utf8');
+    });
+    child.on('error', () => done(false));
+    child.on('close', (code) => done(code === 0 && stdout.includes('phasor-ready')));
+  });
+
+  return {
+    ok: true,
+    latencyMs: Date.now() - started,
+    banner: tcpRes.banner,
+    sshAuthOk
+  };
+}
+
+export async function dispatchWebhookPayload(
+  webhook: ChannelWebhook,
+  title: string,
+  text: string
+): Promise<{ ok: boolean; status: number | null; detail: string }> {
+  let payload: Record<string, unknown>;
+  if (webhook.kind === 'feishu') {
+    payload = {
+      msg_type: 'text',
+      content: { text: `[Phasor] ${title}\n${text}` }
+    };
+  } else if (webhook.kind === 'slack') {
+    payload = { text: `*[Phasor] ${title}*\n${text}` };
+  } else if (webhook.kind === 'discord') {
+    payload = { content: `**[Phasor] ${title}**\n${text}` };
+  } else {
+    payload = {
+      source: 'phasor',
+      title,
+      message: text,
+      timestamp: new Date().toISOString()
+    };
+  }
+
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (webhook.kind === 'generic' && webhook.secret.trim()) {
+      headers.Authorization = `Bearer ${webhook.secret.trim()}`;
+    }
+    const res = await fetch(webhook.url, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(payload),
+      signal: controller.signal
+    });
+    clearTimeout(timer);
+    return {
+      ok: res.ok,
+      status: res.status,
+      detail: `HTTP ${res.status}`
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      status: null,
+      detail: err instanceof Error ? err.message : String(err)
+    };
+  }
+}
+
+export function getLanUrls(port: number): string[] {
+  const urls: string[] = [];
+  const ifaces = os.networkInterfaces();
+  for (const list of Object.values(ifaces)) {
+    for (const addr of list ?? []) {
+      if (addr.family === 'IPv4' && !addr.internal) {
+        urls.push(`http://${addr.address}:${port}`);
+      }
+    }
+  }
+  return urls;
+}

@@ -1,0 +1,366 @@
+import type {
+  AgentDetection,
+  AllowedToolRule,
+  ApprovalRequest,
+  Artifact,
+  BotActionKind,
+  BotMemoryItem,
+  BotMessage,
+  BotMessageSource,
+  BotPlaybook,
+  BotStateSnapshot,
+  ChannelWebhook,
+  CreateQuotaProfileInput,
+  CreateSkillInput,
+  CreateTaskInput,
+  DiffResponse,
+  DirectoryListingResponse,
+  DiscoveredMcpServer,
+  DiscoveredSkill,
+  EventNode,
+  ForkNodeInput,
+  GitOverview,
+  HandoverInput,
+  LanAccessInfo,
+  McpProbeResult,
+  PhasorSettings,
+  PickFolderResponse,
+  ProviderModelSpec,
+  QuotaProfile,
+  ResolveApprovalInput,
+  Run,
+  SpecialistPreset,
+  StartRunInput,
+  SystemDiagnostics,
+  Task,
+  UpdateTaskInput,
+  UpsertBotMemoryInput,
+  UpsertBotPlaybookInput,
+  UpsertSpecialistInput,
+  WorktreeInfo,
+  WsEvent,
+  WslDistroInfo
+} from '@phasor/protocol';
+
+declare global {
+  interface Window {
+    phasorDesktop?: {
+      daemonUrl: string;
+      isElectron: boolean;
+      platform: string;
+      selectFolder?: (defaultPath?: string) => Promise<string | null>;
+      openExternal?: (url: string) => Promise<boolean>;
+      showNotification?: (title: string, body: string) => Promise<boolean>;
+      getAppInfo?: () => Promise<{
+        version: string;
+        platform: string;
+        arch: string;
+        electronVersion: string;
+      }>;
+    };
+  }
+}
+
+export function getApiBase(): string {
+  if (window.phasorDesktop?.daemonUrl) {
+    return window.phasorDesktop.daemonUrl;
+  }
+  return '';
+}
+
+export function getWsUrl(): string {
+  const base = getApiBase();
+  if (base) {
+    return `${base.replace(/^http/, 'ws')}/ws`;
+  }
+  const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+  return `${proto}//${window.location.host}/ws`;
+}
+
+export function getTerminalWsUrl(taskId: string): string {
+  const base = getApiBase();
+  if (base) {
+    return `${base.replace(/^http/, 'ws')}/ws/terminal?taskId=${encodeURIComponent(taskId)}`;
+  }
+  const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+  return `${proto}//${window.location.host}/ws/terminal?taskId=${encodeURIComponent(taskId)}`;
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(`${getApiBase()}${path}`, {
+    ...init,
+    headers: {
+      'Content-Type': 'application/json',
+      ...(init?.headers ?? {})
+    }
+  });
+  if (!res.ok) {
+    const text = await res.text();
+    throw new Error(text || `HTTP ${res.status}`);
+  }
+  return res.json() as Promise<T>;
+}
+
+export const api = {
+  getAgents: (refresh = false) => request<AgentDetection[]>(`/api/agents${refresh ? '?refresh=1' : ''}`),
+  getSpecialists: () => request<SpecialistPreset[]>('/api/specialists'),
+  upsertSpecialist: (input: UpsertSpecialistInput) =>
+    request<SpecialistPreset>('/api/specialists', { method: 'POST', body: JSON.stringify(input) }),
+  deleteSpecialist: (id: string) =>
+    request<{ ok: boolean }>(`/api/specialists/${id}`, { method: 'DELETE' }),
+  getSettings: () => request<{ settings: PhasorSettings; systemProxy: string | null }>('/api/settings'),
+  updateSettings: (patch: Partial<PhasorSettings>) =>
+    request<{ settings: PhasorSettings; systemProxy: string | null }>('/api/settings', {
+      method: 'PATCH',
+      body: JSON.stringify(patch)
+    }),
+  testEndpoint: (url: string) =>
+    request<{ ok: boolean; latencyMs: number; status: number | null; detail: string }>(
+      '/api/settings/test-endpoint',
+      { method: 'POST', body: JSON.stringify({ url }) }
+    ),
+  openLocalPath: (path: string) =>
+    request<{ ok: boolean }>('/api/settings/open-path', {
+      method: 'POST',
+      body: JSON.stringify({ path })
+    }),
+  listDirectories: (dirPath?: string) =>
+    request<DirectoryListingResponse>(
+      dirPath ? `/api/fs/directories?path=${encodeURIComponent(dirPath)}` : '/api/fs/directories'
+    ),
+  pickNativeFolder: (initialPath?: string) =>
+    request<PickFolderResponse>('/api/fs/pick-folder', {
+      method: 'POST',
+      body: JSON.stringify({ initialPath })
+    }),
+  listTasks: () => request<Task[]>('/api/tasks'),
+  createTask: (input: CreateTaskInput) =>
+    request<Task>('/api/tasks', { method: 'POST', body: JSON.stringify(input) }),
+  updateTask: (id: string, patch: UpdateTaskInput) =>
+    request<Task>(`/api/tasks/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }),
+  deleteTask: (id: string) =>
+    request<{ ok: boolean }>(`/api/tasks/${id}`, { method: 'DELETE' }),
+  listRuns: (taskId: string) => request<Run[]>(`/api/tasks/${taskId}/runs`),
+  startRun: (taskId: string, input: StartRunInput) =>
+    request<Run>(`/api/tasks/${taskId}/runs`, { method: 'POST', body: JSON.stringify(input) }),
+  cancelRun: (runId: string) =>
+    request<{ ok: boolean; run?: Run | null }>(`/api/runs/${runId}/cancel`, { method: 'POST' }),
+  handoverTask: (taskId: string, input: HandoverInput) =>
+    request<Run>(`/api/tasks/${taskId}/handover`, { method: 'POST', body: JSON.stringify(input) }),
+  listTree: (taskId: string) => request<EventNode[]>(`/api/tasks/${taskId}/tree`),
+  forkNode: (taskId: string, nodeId: string, input: ForkNodeInput) =>
+    request<Run>(`/api/tasks/${taskId}/nodes/${nodeId}/fork`, {
+      method: 'POST',
+      body: JSON.stringify(input)
+    }),
+  listApprovals: (taskId?: string) =>
+    request<ApprovalRequest[]>(taskId ? `/api/approvals?taskId=${encodeURIComponent(taskId)}` : '/api/approvals'),
+  resolveApproval: (id: string, input: ResolveApprovalInput) =>
+    request<ApprovalRequest>(`/api/approvals/${id}/resolve`, {
+      method: 'POST',
+      body: JSON.stringify(input)
+    }),
+  listArtifacts: (taskId: string) => request<Artifact[]>(`/api/tasks/${taskId}/artifacts`),
+  readArtifact: (taskId: string, filePath: string) =>
+    request<{ path: string; content: string }>(
+      `/api/tasks/${taskId}/artifact-content?path=${encodeURIComponent(filePath)}`
+    ),
+  getDiff: (taskId: string) => request<DiffResponse>(`/api/tasks/${taskId}/diff`),
+  listTaskFiles: (taskId: string) => request<string[]>(`/api/tasks/${taskId}/files`),
+  writeTaskFile: (taskId: string, path: string, content: string) =>
+    request<{ ok: boolean; path: string }>(`/api/tasks/${taskId}/file-content`, {
+      method: 'PUT',
+      body: JSON.stringify({ path, content })
+    }),
+  getGitOverview: (taskId: string) => request<GitOverview>(`/api/tasks/${taskId}/git/overview`),
+  getGitCommitDiff: (taskId: string, sha: string) =>
+    request<{ sha: string; stat: string; diff: string }>(
+      `/api/tasks/${taskId}/git/commit/${encodeURIComponent(sha)}`
+    ),
+  runGitAction: (
+    taskId: string,
+    action: 'checkout' | 'create-branch' | 'fetch' | 'pull' | 'push',
+    branchName?: string
+  ) =>
+    request<{ ok: boolean; output: string }>(`/api/tasks/${taskId}/git/action`, {
+      method: 'POST',
+      body: JSON.stringify({ action, branchName })
+    }),
+  fetchProviderModels: (input: {
+    providerId?: string;
+    baseUrl: string;
+    apiKey?: string;
+    protocol?: 'anthropic' | 'openai';
+  }) =>
+    request<{ ok: boolean; models: ProviderModelSpec[]; detail: string }>(
+      '/api/providers/fetch-models',
+      { method: 'POST', body: JSON.stringify(input) }
+    ),
+  syncTaskPlugin: (pluginId: string) =>
+    request<{ ok: boolean; importedCount: number; detail: string }>(
+      `/api/plugins/${encodeURIComponent(pluginId)}/sync`,
+      { method: 'POST' }
+    ),
+  listAllowlist: () => request<AllowedToolRule[]>('/api/permissions/allowlist'),
+  revokeAllowlist: (scopeKey: string, toolName?: string) =>
+    request<{ ok: boolean }>('/api/permissions/allowlist', {
+      method: 'DELETE',
+      body: JSON.stringify({ scopeKey, toolName })
+    }),
+  listWorktrees: () => request<WorktreeInfo[]>('/api/worktrees'),
+  cleanupWorktree: (taskId: string) =>
+    request<Task>(`/api/tasks/${taskId}/worktree/cleanup`, { method: 'POST' }),
+  commitTaskGit: (taskId: string, message: string) =>
+    request<{ ok: boolean; commitSha: string; summary: string }>(`/api/tasks/${taskId}/git/commit`, {
+      method: 'POST',
+      body: JSON.stringify({ message })
+    }),
+  listSkills: () => request<DiscoveredSkill[]>('/api/skills'),
+  readSkillContent: (filePath: string) =>
+    request<{ path: string; content: string }>(`/api/skills/content?path=${encodeURIComponent(filePath)}`),
+  createSkill: (input: CreateSkillInput) =>
+    request<DiscoveredSkill>('/api/skills', { method: 'POST', body: JSON.stringify(input) }),
+  deleteSkill: (slug: string) =>
+    request<{ ok: boolean }>(`/api/skills/${encodeURIComponent(slug)}`, { method: 'DELETE' }),
+  listMcpServers: () => request<DiscoveredMcpServer[]>('/api/mcp/servers'),
+  probeMcp: (target: {
+    transport: 'stdio' | 'http';
+    command?: string | null;
+    args?: string[];
+    url?: string | null;
+  }) =>
+    request<McpProbeResult>('/api/mcp/probe', { method: 'POST', body: JSON.stringify(target) }),
+  syncMcpToLocal: () => request<{ syncedPaths: string[] }>('/api/mcp/sync', { method: 'POST' }),
+  getChannelsInfo: () => request<LanAccessInfo>('/api/channels/info'),
+  testWebhook: (webhook: ChannelWebhook) =>
+    request<{ ok: boolean; status: number | null; detail: string }>('/api/channels/test-webhook', {
+      method: 'POST',
+      body: JSON.stringify(webhook)
+    }),
+  listWslDistros: () => request<WslDistroInfo[]>('/api/remote/wsl'),
+  testSshHost: (profile: { host: string; port: number; user: string; identityFile?: string }) =>
+    request<{ ok: boolean; latencyMs: number; banner: string; sshAuthOk: boolean }>('/api/remote/test-ssh', {
+      method: 'POST',
+      body: JSON.stringify(profile)
+    }),
+  getSystemDiagnostics: () => request<SystemDiagnostics>('/api/system/diagnostics'),
+  clearSystemCache: () => request<{ ok: boolean }>('/api/system/clear-cache', { method: 'POST' }),
+  exportSettings: () => request<PhasorSettings>('/api/system/export'),
+  importSettings: (patch: Partial<PhasorSettings>) =>
+    request<{ settings: PhasorSettings }>('/api/system/import', {
+      method: 'POST',
+      body: JSON.stringify(patch)
+    }),
+  listQuotas: () => request<QuotaProfile[]>('/api/quotas'),
+  createQuota: (input: CreateQuotaProfileInput) =>
+    request<QuotaProfile>('/api/quotas', { method: 'POST', body: JSON.stringify(input) }),
+  updateQuota: (id: string, patch: Partial<QuotaProfile>) =>
+    request<QuotaProfile>(`/api/quotas/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }),
+  setDefaultQuota: (id: string) =>
+    request<QuotaProfile>(`/api/quotas/${id}/set-default`, { method: 'POST' }),
+  deleteQuota: (id: string) =>
+    request<{ ok: boolean }>(`/api/quotas/${id}`, { method: 'DELETE' }),
+
+  // Phase 2.7: Phasor Bot
+  getBotState: () => request<BotStateSnapshot>('/api/bot/state'),
+  toggleBot: (enabled: boolean) =>
+    request<{ state: BotStateSnapshot; settings: PhasorSettings }>('/api/bot/toggle', {
+      method: 'POST',
+      body: JSON.stringify({ enabled })
+    }),
+  chatWithBot: (message: string, source: BotMessageSource = 'desktop', repoPath?: string) =>
+    request<BotMessage>('/api/bot/chat', {
+      method: 'POST',
+      body: JSON.stringify({ message, source, repoPath })
+    }),
+  cancelBotChat: () => request<{ ok: boolean }>('/api/bot/cancel', { method: 'POST' }),
+  clearBotMessages: () => request<{ ok: boolean }>('/api/bot/messages', { method: 'DELETE' }),
+  executeBotAction: (input: {
+    messageId?: string;
+    actionId?: string;
+    kind: BotActionKind;
+    payload: Record<string, unknown>;
+  }) =>
+    request<{ ok: boolean; resultText: string; taskId?: string }>('/api/bot/actions/execute', {
+      method: 'POST',
+      body: JSON.stringify(input)
+    }),
+  runBotPatrol: () => request<{ alertsCreated: number; summary: string }>('/api/bot/patrol', { method: 'POST' }),
+  generateBotBriefing: () => request<BotMessage>('/api/bot/briefing', { method: 'POST' }),
+  upsertBotMemory: (input: UpsertBotMemoryInput) =>
+    request<BotMemoryItem>('/api/bot/memories', { method: 'POST', body: JSON.stringify(input) }),
+  deleteBotMemory: (id: string) =>
+    request<{ ok: boolean }>(`/api/bot/memories/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  upsertBotPlaybook: (input: UpsertBotPlaybookInput) =>
+    request<BotPlaybook>('/api/bot/playbooks', { method: 'POST', body: JSON.stringify(input) }),
+  deleteBotPlaybook: (id: string) =>
+    request<{ ok: boolean }>(`/api/bot/playbooks/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  runBotPlaybook: (id: string, topic?: string, repoPath?: string) =>
+    request<{ playbook: BotPlaybook; tasks: Task[]; summary: string }>(
+      `/api/bot/playbooks/${encodeURIComponent(id)}/run`,
+      { method: 'POST', body: JSON.stringify({ topic, repoPath }) }
+    ),
+  testBotIm: (channel: 'telegram' | 'feishu') =>
+    request<{ ok: boolean; detail: string }>('/api/bot/im/test', {
+      method: 'POST',
+      body: JSON.stringify({ channel })
+    })
+};
+
+export async function pickLocalFolder(
+  initialPath?: string
+): Promise<{ path: string | null; fallbackToBrowserModal: boolean }> {
+  if (window.phasorDesktop?.selectFolder) {
+    const chosen = await window.phasorDesktop.selectFolder(initialPath);
+    return { path: chosen, fallbackToBrowserModal: false };
+  }
+  try {
+    const res = await api.pickNativeFolder(initialPath);
+    if (!res.supported) {
+      return { path: null, fallbackToBrowserModal: true };
+    }
+    return { path: res.path, fallbackToBrowserModal: false };
+  } catch {
+    return { path: null, fallbackToBrowserModal: true };
+  }
+}
+
+export function connectWs(
+  onEvent: (evt: WsEvent) => void,
+  onStatus: (connected: boolean) => void
+): () => void {
+  let ws: WebSocket | null = null;
+  let closed = false;
+  let retryTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const open = () => {
+    if (closed) return;
+    ws = new WebSocket(getWsUrl());
+    ws.onopen = () => onStatus(true);
+    ws.onclose = () => {
+      onStatus(false);
+      if (!closed) {
+        retryTimer = setTimeout(open, 2000);
+      }
+    };
+    ws.onerror = () => {
+      ws?.close();
+    };
+    ws.onmessage = (msg) => {
+      try {
+        const parsed = JSON.parse(String(msg.data)) as WsEvent;
+        onEvent(parsed);
+      } catch {
+        // Ignore malformed event payloads
+      }
+    };
+  };
+
+  open();
+
+  return () => {
+    closed = true;
+    if (retryTimer) clearTimeout(retryTimer);
+    ws?.close();
+  };
+}

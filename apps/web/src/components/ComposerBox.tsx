@@ -1,0 +1,928 @@
+import type { AgentId, ExecutionMode, ReasoningEffort, Run, Task } from '@phasor/protocol';
+import {
+  AtSign,
+  Bot,
+  Brain,
+  Check,
+  ChevronDown,
+  CornerDownLeft,
+  RefreshCw,
+  Shield,
+  SlidersHorizontal,
+  Square,
+  Terminal,
+  UserCheck
+} from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { api } from '../api';
+import { useI18n } from '../i18n';
+import { usePhasorStore } from '../store';
+import { AgentBrandIcon, ModelBrandIcon } from './AgentBrandIcon';
+import {
+  buildMentionItems,
+  MentionPopover,
+  type MentionItem,
+  type MentionTab
+} from './MentionPopover';
+
+type OpenMenu = 'agent' | 'mode' | 'profile' | 'model' | 'effort' | null;
+
+const EXECUTION_MODES: ExecutionMode[] = ['accept-edits', 'full-auto', 'plan', 'ask'];
+
+export function ComposerBox({
+  task,
+  activeRun,
+  variant = 'full'
+}: {
+  task: Task;
+  activeRun?: Run;
+  variant?: 'full' | 'canvas';
+}) {
+  const {
+    agents,
+    specialists,
+    quotas,
+    settings,
+    filesByTask,
+    diffByTask,
+    openSettings,
+    setShowTerminal,
+    refreshAgents,
+    stopRun
+  } = usePhasorStore();
+  const { t, locale } = useI18n();
+
+  const [prompt, setPrompt] = useState('');
+  const [sending, setSending] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [openMenu, setOpenMenu] = useState<OpenMenu>(null);
+  const [customModel, setCustomModel] = useState('');
+
+  // @ Mention Popover State
+  const [mentionOpen, setMentionOpen] = useState(false);
+  const [mentionTab, setMentionTab] = useState<MentionTab>('agents');
+  const [mentionIndex, setMentionIndex] = useState(0);
+  const [mentionRange, setMentionRange] = useState<{ start: number; end: number; query: string } | null>(
+    null
+  );
+
+  const containerRef = useRef<HTMLDivElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+
+  const activeAgent = agents.find((a) => a.id === task.activeAgentId);
+  const agentProfiles = quotas.filter((q) => q.agentId === task.activeAgentId);
+  const activeProfile =
+    agentProfiles.find((q) => q.id === task.activeProfileId) ??
+    agentProfiles.find((q) => q.isDefault) ??
+    agentProfiles[0];
+
+  const activeModels = activeAgent?.models ?? [];
+  const currentModelId = task.activeModel ?? null;
+  const selectedModelObj =
+    (currentModelId
+      ? activeModels.find((m) => m.id === currentModelId)
+      : activeModels.find((m) => m.isDefault)) ?? activeModels[0];
+  const currentModelLabel =
+    (currentModelId
+      ? activeModels.find((m) => m.id === currentModelId)?.label ?? currentModelId
+      : activeModels.find((m) => m.isDefault)?.label ?? t.composer.cliDefaultModel);
+
+  const supportedEfforts: ReasoningEffort[] =
+    selectedModelObj?.supportedEfforts && selectedModelObj.supportedEfforts.length > 0
+      ? selectedModelObj.supportedEfforts
+      : activeAgent?.capabilities?.supportsEffort
+        ? ['low', 'medium', 'high']
+        : [];
+  const currentEffort: ReasoningEffort = supportedEfforts.includes(task.reasoningEffort)
+    ? task.reasoningEffort
+    : supportedEfforts.includes('medium')
+      ? 'medium'
+      : (supportedEfforts[0] ?? 'medium');
+
+  const files = filesByTask[task.id] ?? [];
+  const changedFiles = diffByTask[task.id]?.changedFiles ?? [];
+
+  const { agentItems, fileItems, snippetItems } = useMemo(
+    () =>
+      buildMentionItems({
+        query: mentionRange?.query ?? '',
+        specialists,
+        agents,
+        quotas,
+        files,
+        changedFiles,
+        snippets: settings.snippets ?? []
+      }),
+    [mentionRange?.query, specialists, agents, quotas, files, changedFiles, settings.snippets]
+  );
+
+  // Close dropdown menus when clicking outside
+  useEffect(() => {
+    const onPointerDown = (e: MouseEvent) => {
+      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+        setOpenMenu(null);
+        setMentionOpen(false);
+      }
+    };
+    window.addEventListener('mousedown', onPointerDown);
+    return () => window.removeEventListener('mousedown', onPointerDown);
+  }, []);
+
+  const detectMentionTrigger = (text: string, cursorPos: number) => {
+    const before = text.slice(0, cursorPos);
+    const atMatch = before.match(/(^|\s)@([^\s@]*)$/);
+    if (atMatch) {
+      const start = cursorPos - atMatch[2].length - 1;
+      setMentionRange({ start, end: cursorPos, query: atMatch[2] });
+      setMentionOpen(true);
+      setMentionIndex(0);
+      if (mentionTab === 'snippets') {
+        setMentionTab('agents');
+      }
+      return;
+    }
+    const slashMatch = before.match(/(^|\s)\/([^\s/]*)$/);
+    if (slashMatch) {
+      const start = cursorPos - slashMatch[2].length - 1;
+      setMentionRange({ start, end: cursorPos, query: slashMatch[2] });
+      setMentionTab('snippets');
+      setMentionOpen(true);
+      setMentionIndex(0);
+      return;
+    }
+    setMentionOpen(false);
+    setMentionRange(null);
+  };
+
+  const handleTextChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
+    const val = e.target.value;
+    setPrompt(val);
+    detectMentionTrigger(val, e.target.selectionStart ?? val.length);
+  };
+
+  const insertMentionItem = (item: MentionItem) => {
+    const token =
+      item.kind === 'specialist'
+        ? `@${locale === 'zh' ? item.preset.nameZh : item.preset.handle} `
+        : item.kind === 'agent'
+          ? `@${item.agent.id} `
+          : item.kind === 'snippet'
+            ? item.snippet.content
+            : `@${item.path} `;
+
+    let nextPrompt: string;
+    let nextCursor: number;
+
+    if (mentionRange) {
+      nextPrompt = prompt.slice(0, mentionRange.start) + token + prompt.slice(mentionRange.end);
+      nextCursor = mentionRange.start + token.length;
+    } else {
+      const prefix = prompt && !prompt.endsWith(' ') ? `${prompt} ` : prompt;
+      nextPrompt = prefix + token;
+      nextCursor = nextPrompt.length;
+    }
+
+    setPrompt(nextPrompt);
+    setMentionOpen(false);
+    setMentionRange(null);
+
+    requestAnimationFrame(() => {
+      if (textareaRef.current) {
+        textareaRef.current.focus();
+        textareaRef.current.setSelectionRange(nextCursor, nextCursor);
+      }
+    });
+  };
+
+  const triggerAtButton = () => {
+    const el = textareaRef.current;
+    const pos = el?.selectionStart ?? prompt.length;
+    const needsSpace = pos > 0 && !/\s/.test(prompt[pos - 1]);
+    const insert = needsSpace ? ' @' : '@';
+    const next = prompt.slice(0, pos) + insert + prompt.slice(pos);
+    const newPos = pos + insert.length;
+    setPrompt(next);
+    setMentionTab('agents');
+    setMentionRange({ start: newPos - 1, end: newPos, query: '' });
+    setMentionOpen(true);
+    setMentionIndex(0);
+    requestAnimationFrame(() => {
+      if (textareaRef.current) {
+        textareaRef.current.focus();
+        textareaRef.current.setSelectionRange(newPos, newPos);
+      }
+    });
+  };
+
+  const handleSend = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    if (!prompt.trim() || sending) return;
+    setSending(true);
+    setOpenMenu(null);
+    setMentionOpen(false);
+    try {
+      await api.startRun(task.id, {
+        prompt: prompt.trim(),
+        model: task.activeModel ?? null,
+        executionMode: task.executionMode ?? 'accept-edits',
+        reasoningEffort: currentEffort
+      });
+      setPrompt('');
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (mentionOpen) {
+      const currentList =
+        mentionTab === 'agents' ? agentItems : mentionTab === 'files' ? fileItems : snippetItems;
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        if (currentList.length > 0) {
+          setMentionIndex((i) => (i + 1) % currentList.length);
+        }
+        return;
+      }
+      if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        if (currentList.length > 0) {
+          setMentionIndex((i) => (i - 1 + currentList.length) % currentList.length);
+        }
+        return;
+      }
+      if (e.key === 'Tab') {
+        e.preventDefault();
+        const tabs: MentionTab[] = ['agents', 'files', 'snippets'];
+        setMentionTab((prev) => tabs[(tabs.indexOf(prev) + 1) % tabs.length]);
+        setMentionIndex(0);
+        return;
+      }
+      if (e.key === 'Enter' && !e.shiftKey) {
+        e.preventDefault();
+        const chosen = currentList[mentionIndex];
+        if (chosen) {
+          insertMentionItem(chosen);
+        }
+        return;
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setMentionOpen(false);
+        return;
+      }
+    }
+
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      void handleSend();
+    }
+  };
+
+  const handleSelectAgent = async (nextAgentId: AgentId) => {
+    setOpenMenu(null);
+    const targetAgent = agents.find((a) => a.id === nextAgentId);
+    const defaultProfile =
+      quotas.find((q) => q.agentId === nextAgentId && q.isDefault) ??
+      quotas.find((q) => q.agentId === nextAgentId);
+    await api.updateTask(task.id, {
+      activeAgentId: nextAgentId,
+      activeProfileId: defaultProfile?.id ?? null,
+      activeModel: targetAgent?.defaultModel ?? null
+    });
+  };
+
+  const handleSelectMode = async (mode: ExecutionMode) => {
+    setOpenMenu(null);
+    await api.updateTask(task.id, { executionMode: mode });
+  };
+
+  const handleSelectProfile = async (profileId: string | null) => {
+    setOpenMenu(null);
+    await api.updateTask(task.id, { activeProfileId: profileId });
+  };
+
+  const handleSelectModel = async (modelId: string | null) => {
+    setOpenMenu(null);
+    setCustomModel('');
+    const nextModel = modelId
+      ? activeModels.find((m) => m.id === modelId)
+      : activeModels.find((m) => m.isDefault);
+    const nextSupported = nextModel?.supportedEfforts ?? [];
+    let nextEffort = task.reasoningEffort;
+    if (nextSupported.length > 0 && !nextSupported.includes(nextEffort)) {
+      nextEffort = nextSupported.includes('medium') ? 'medium' : nextSupported[0];
+    }
+    await api.updateTask(task.id, {
+      activeModel: modelId,
+      ...(nextEffort !== task.reasoningEffort ? { reasoningEffort: nextEffort } : {})
+    });
+  };
+
+  const handleSelectEffort = async (effort: ReasoningEffort) => {
+    setOpenMenu(null);
+    await api.updateTask(task.id, { reasoningEffort: effort });
+  };
+
+  const repoBasename =
+    task.repoPath
+      .replace(/[\\/]+$/, '')
+      .split(/[\\/]/)
+      .pop() || task.repoPath;
+
+  const renderAgentMenu = (align: 'left' | 'right' = 'left') =>
+    openMenu === 'agent' && (
+      <div
+        className={`nodrag nowheel phasor-animate-in absolute bottom-full z-50 mb-1.5 w-76 max-w-[calc(100vw-2rem)] rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl ${
+          align === 'right' ? 'right-0' : 'left-0'
+        }`}
+      >
+        <div className="max-h-72 overflow-y-auto">
+          {agents
+            .filter(
+              (a) =>
+                a.id === task.activeAgentId || settings.engines[a.id]?.enabled !== false
+            )
+            .map((a) => {
+              const prof =
+                quotas.find((q) => q.agentId === a.id && q.isDefault) ??
+                quotas.find((q) => q.agentId === a.id);
+              const selected = a.id === task.activeAgentId;
+              const statusColor =
+                a.authStatus === 'ready'
+                  ? 'bg-emerald-500'
+                  : a.authStatus === 'not_installed'
+                    ? 'bg-slate-300'
+                    : 'bg-amber-400';
+              return (
+                <button
+                  key={a.id}
+                  type="button"
+                  onClick={() => void handleSelectAgent(a.id)}
+                  className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left transition ${
+                    selected ? 'bg-sky-50 text-sky-900' : 'text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  <div className="flex min-w-0 items-center gap-2">
+                    <AgentBrandIcon agentId={a.id} size={16} />
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 font-medium">
+                        <span className="truncate">{a.label}</span>
+                        <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${statusColor}`} />
+                      </div>
+                      {a.statusDetail && (
+                        <div className="truncate text-[10px] text-slate-400">{a.statusDetail}</div>
+                      )}
+                    </div>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1.5 text-[10px] text-slate-400">
+                    {a.hasQuotaData && prof && prof.quotaUsedPercent > 0 && (
+                      <span>{prof.quotaUsedPercent}%</span>
+                    )}
+                    {selected && <Check className="h-3.5 w-3.5 text-sky-600" />}
+                  </div>
+                </button>
+              );
+            })}
+        </div>
+        <div className="mt-1 border-t border-slate-100 pt-1">
+          <button
+            type="button"
+            disabled={refreshing}
+            onClick={async () => {
+              setRefreshing(true);
+              try {
+                await refreshAgents();
+              } finally {
+                setRefreshing(false);
+              }
+            }}
+            className="flex w-full items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-left text-[11px] font-medium text-sky-600 hover:bg-sky-50 disabled:opacity-50"
+          >
+            <RefreshCw className={`h-3 w-3 ${refreshing ? 'animate-spin' : ''}`} />
+            <span>{refreshing ? t.composer.refreshingAgents : t.composer.refreshAgents}</span>
+          </button>
+        </div>
+      </div>
+    );
+
+  const renderModeMenu = (align: 'left' | 'right' = 'left') =>
+    openMenu === 'mode' && (
+      <div
+        className={`nodrag nowheel phasor-animate-in absolute bottom-full z-50 mb-1.5 w-48 max-w-[calc(100vw-2rem)] rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl ${
+          align === 'right' ? 'right-0' : 'left-0'
+        }`}
+      >
+        {EXECUTION_MODES.map((m) => {
+          const selected = (task.executionMode ?? 'accept-edits') === m;
+          return (
+            <button
+              key={m}
+              type="button"
+              onClick={() => void handleSelectMode(m)}
+              className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left transition ${
+                selected ? 'bg-sky-50 font-medium text-sky-900' : 'text-slate-700 hover:bg-slate-50'
+              }`}
+            >
+              <span>{t.composer.modes[m]}</span>
+              {selected && <Check className="h-3.5 w-3.5 text-sky-600" />}
+            </button>
+          );
+        })}
+      </div>
+    );
+
+  const renderProfileMenu = (align: 'left' | 'right' | 'auto' = 'left') =>
+    openMenu === 'profile' && (
+      <div
+        className={`nodrag nowheel phasor-animate-in absolute bottom-full z-50 mb-1.5 w-60 max-w-[calc(100vw-2rem)] rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl ${
+          align === 'right'
+            ? 'right-0'
+            : align === 'auto'
+              ? 'right-0 @[620px]:right-auto @[620px]:left-0'
+              : 'left-0'
+        }`}
+      >
+        {agentProfiles.map((p) => {
+          const selected = p.id === activeProfile?.id;
+          return (
+            <button
+              key={p.id}
+              type="button"
+              onClick={() => void handleSelectProfile(p.id)}
+              className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left transition ${
+                selected ? 'bg-sky-50 font-medium text-sky-900' : 'text-slate-700 hover:bg-slate-50'
+              }`}
+            >
+              <span className="truncate">{p.name}</span>
+              <span className="ml-2 shrink-0 font-mono text-[10px] text-slate-400">
+                {p.quotaUsedPercent}%
+              </span>
+            </button>
+          );
+        })}
+        <div className="mt-1 border-t border-slate-100 pt-1">
+          <button
+            type="button"
+            onClick={() => {
+              setOpenMenu(null);
+              openSettings('accounts');
+            }}
+            className="flex w-full items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-left text-[11px] font-medium text-sky-600 hover:bg-sky-50"
+          >
+            <SlidersHorizontal className="h-3 w-3" />
+            {t.composer.manageProfiles}
+          </button>
+        </div>
+      </div>
+    );
+
+  const renderModelMenu = () =>
+    openMenu === 'model' && (
+      <div className="nodrag nowheel phasor-animate-in absolute right-0 bottom-full z-50 mb-1.5 w-64 max-w-[calc(100vw-2rem)] rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl">
+        <div className="max-h-72 overflow-y-auto pr-0.5">
+          <button
+            type="button"
+            onClick={() => void handleSelectModel(null)}
+            className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left transition ${
+              !currentModelId ? 'bg-sky-50 font-medium text-sky-900' : 'text-slate-700 hover:bg-slate-50'
+            }`}
+          >
+            <span>{t.composer.cliDefaultModel}</span>
+            {!currentModelId && <Check className="h-3.5 w-3.5 text-sky-600" />}
+          </button>
+
+          {activeModels.map((m) => {
+            const selected = currentModelId === m.id;
+            return (
+              <button
+                key={m.id}
+                type="button"
+                onClick={() => void handleSelectModel(m.id)}
+                className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left transition ${
+                  selected ? 'bg-sky-50 font-medium text-sky-900' : 'text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                <div className="flex min-w-0 items-center gap-2">
+                  <ModelBrandIcon
+                    modelId={m.id}
+                    fallbackAgentId={task.activeAgentId}
+                    size={14}
+                  />
+                  <div className="min-w-0">
+                    <div className="truncate">{m.label}</div>
+                    <div className="truncate font-mono text-[10px] text-slate-400">{m.id}</div>
+                  </div>
+                </div>
+                {selected && <Check className="h-3.5 w-3.5 shrink-0 text-sky-600" />}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="mt-1.5 flex items-center gap-1 border-t border-slate-100 pt-1.5">
+          <input
+            value={customModel}
+            onChange={(e) => setCustomModel(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && customModel.trim()) {
+                e.preventDefault();
+                void handleSelectModel(customModel.trim());
+              }
+            }}
+            placeholder={t.composer.customModelPlaceholder}
+            className="min-w-0 flex-1 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 font-mono text-[11px] text-slate-800 outline-none focus:border-sky-400 focus:bg-white"
+          />
+          <button
+            type="button"
+            disabled={!customModel.trim()}
+            onClick={() => void handleSelectModel(customModel.trim())}
+            className="rounded-lg bg-slate-900 px-2 py-1 text-[10px] font-semibold text-white hover:bg-slate-800 disabled:opacity-40"
+          >
+            {t.composer.applyCustomModel}
+          </button>
+        </div>
+      </div>
+    );
+
+  const renderEffortMenu = () =>
+    openMenu === 'effort' && (
+      <div className="nodrag nowheel phasor-animate-in absolute right-0 bottom-full z-50 mb-1.5 w-36 max-w-[calc(100vw-2rem)] rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl">
+        {supportedEfforts.map((ef) => {
+          const selected = currentEffort === ef;
+          return (
+            <button
+              key={ef}
+              type="button"
+              onClick={() => void handleSelectEffort(ef)}
+              className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left transition ${
+                selected
+                  ? 'bg-violet-50 font-semibold text-violet-900'
+                  : 'text-slate-700 hover:bg-slate-50'
+              }`}
+            >
+              <span>{t.composer.efforts[ef]}</span>
+              {selected && <Check className="h-3.5 w-3.5 text-violet-600" />}
+            </button>
+          );
+        })}
+      </div>
+    );
+
+  if (variant === 'canvas') {
+    return (
+      <div
+        ref={containerRef}
+        className="nodrag nowheel @container rounded-b-2xl border-t border-slate-100 bg-white/95 px-3 pt-2 pb-2"
+      >
+        <div className="relative">
+          <div className="nodrag nowheel">
+            <MentionPopover
+              open={mentionOpen}
+              tab={mentionTab}
+              setTab={setMentionTab}
+              agentItems={agentItems}
+              fileItems={fileItems}
+              snippetItems={snippetItems}
+              activeIndex={mentionIndex}
+              setActiveIndex={setMentionIndex}
+              onSelect={insertMentionItem}
+            />
+          </div>
+
+          <form
+            onSubmit={handleSend}
+            className={`rounded-xl border border-slate-200/90 bg-white px-3 pt-2 pb-1.5 shadow-2xs transition focus-within:border-sky-400 focus-within:ring-2 focus-within:ring-sky-500/10 ${
+              activeRun ? 'phasor-composer-running' : ''
+            }`}
+          >
+            <textarea
+              ref={textareaRef}
+              value={prompt}
+              onChange={handleTextChange}
+              onKeyDown={handleKeyDown}
+              rows={2}
+              placeholder={t.chat.inputPlaceholder}
+              className="nodrag nowheel w-full resize-none bg-transparent text-[13px] leading-relaxed text-slate-800 outline-none placeholder:text-slate-400"
+            />
+
+            <div className="mt-1 flex items-center justify-between gap-2 text-xs">
+              <div className="flex min-w-0 items-center gap-1">
+                <button
+                  type="button"
+                  onClick={triggerAtButton}
+                  title={t.composer.atTriggerTip}
+                  className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-slate-400 transition hover:bg-slate-100 hover:text-sky-600"
+                >
+                  <AtSign className="h-3.5 w-3.5" />
+                </button>
+                {activeAgent &&
+                  (activeAgent.authStatus === 'unauthenticated' ||
+                    activeAgent.authStatus === 'proxy_offline') && (
+                    <button
+                      type="button"
+                      onClick={() => setShowTerminal(true)}
+                      className="inline-flex items-center gap-1 truncate rounded-md border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-amber-800 hover:bg-amber-100"
+                    >
+                      <Terminal className="h-3 w-3 shrink-0" />
+                      <span className="truncate">{t.composer.loginInTerminal}</span>
+                    </button>
+                  )}
+              </div>
+
+              <div className="flex min-w-0 shrink-0 items-center gap-1">
+                <div className="relative min-w-0">
+                  <button
+                    type="button"
+                    onClick={() => setOpenMenu((m) => (m === 'model' ? null : 'model'))}
+                    className="inline-flex max-w-full items-center gap-1 overflow-hidden whitespace-nowrap rounded-lg px-1.5 py-1 text-[11px] font-medium text-slate-600 transition hover:bg-slate-100 hover:text-slate-950"
+                  >
+                    <ModelBrandIcon
+                      modelId={currentModelId ?? activeAgent?.defaultModel}
+                      fallbackAgentId={task.activeAgentId}
+                      size={12}
+                    />
+                    <span className="max-w-[115px] truncate">{currentModelLabel}</span>
+                    <ChevronDown className="h-3 w-3 shrink-0 text-slate-400" />
+                  </button>
+                  {renderModelMenu()}
+                </div>
+
+                {supportedEfforts.length > 0 && (
+                  <div className="relative">
+                    <button
+                      type="button"
+                      title={t.composer.effortTip}
+                      onClick={() => setOpenMenu((m) => (m === 'effort' ? null : 'effort'))}
+                      className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg px-1.5 py-1 text-[11px] font-medium text-slate-600 transition hover:bg-slate-100 hover:text-slate-950"
+                    >
+                      <Brain className="h-3 w-3 shrink-0 text-violet-500" />
+                      <span>{t.composer.shortEfforts[currentEffort]}</span>
+                    </button>
+                    {renderEffortMenu()}
+                  </div>
+                )}
+
+                {activeRun ? (
+                  <button
+                    type="button"
+                    onClick={() => void stopRun(activeRun.id, task.id)}
+                    title={t.chat.stopBtn}
+                    className="inline-flex h-6 shrink-0 items-center gap-1 rounded-full border border-rose-200 bg-rose-50 px-2 text-[11px] font-semibold text-rose-700 transition hover:bg-rose-100"
+                  >
+                    <Square className="h-2.5 w-2.5" />
+                    <span>{t.chat.stopBtn}</span>
+                  </button>
+                ) : (
+                  <button
+                    type="submit"
+                    disabled={sending || !prompt.trim()}
+                    title={t.chat.runBtn}
+                    className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-slate-900 text-white shadow-xs transition hover:bg-slate-800 active:scale-[0.97] disabled:bg-slate-200 disabled:text-slate-400 disabled:shadow-none"
+                  >
+                    {sending ? (
+                      <Bot className="h-3 w-3 animate-spin" />
+                    ) : (
+                      <CornerDownLeft className="h-3 w-3" />
+                    )}
+                  </button>
+                )}
+              </div>
+            </div>
+          </form>
+
+          <div className="mt-1.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 px-1 text-[11px] text-slate-500">
+            <div className="flex min-w-0 max-w-full items-center gap-1.5 truncate font-mono">
+              <span className="truncate font-sans font-medium text-slate-600">{repoBasename}</span>
+              <span className="shrink-0 text-slate-300">·</span>
+              <span className="truncate">{task.branchName}</span>
+            </div>
+
+            <div className="ml-auto flex min-w-0 max-w-full flex-wrap items-center gap-1">
+              <div className="relative min-w-0 max-w-full">
+                <button
+                  type="button"
+                  onClick={() => setOpenMenu((m) => (m === 'agent' ? null : 'agent'))}
+                  className="inline-flex max-w-full items-center gap-1 overflow-hidden whitespace-nowrap rounded-md px-1.5 py-0.5 text-[11px] font-medium text-slate-600 transition hover:bg-slate-100 hover:text-slate-900"
+                >
+                  <AgentBrandIcon agentId={task.activeAgentId} size={12} />
+                  <span className="max-w-[88px] truncate">{activeAgent?.label ?? task.activeAgentId}</span>
+                </button>
+                {renderAgentMenu('right')}
+              </div>
+
+              <div className="relative min-w-0 max-w-full">
+                <button
+                  type="button"
+                  onClick={() => setOpenMenu((m) => (m === 'profile' ? null : 'profile'))}
+                  className="inline-flex max-w-full items-center gap-1 overflow-hidden whitespace-nowrap rounded-md px-1.5 py-0.5 text-[11px] text-slate-500 transition hover:bg-slate-100 hover:text-slate-900"
+                >
+                  <UserCheck className="h-3 w-3 shrink-0 text-slate-400" />
+                  <span className="max-w-[76px] truncate">
+                    {activeProfile?.name ?? activeAgent?.activeAccountLabel ?? t.composer.defaultAccount}
+                  </span>
+                </button>
+                {renderProfileMenu('right')}
+              </div>
+
+              <div className="relative shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setOpenMenu((m) => (m === 'mode' ? null : 'mode'))}
+                  className="inline-flex items-center gap-1 whitespace-nowrap rounded-md px-1.5 py-0.5 text-[11px] text-slate-600 transition hover:bg-slate-100 hover:text-slate-900"
+                >
+                  <Shield className="h-3 w-3 shrink-0 text-slate-400" />
+                  <span>{t.composer.modes[task.executionMode ?? 'accept-edits']}</span>
+                </button>
+                {renderModeMenu('right')}
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      ref={containerRef}
+      className="@container border-t border-slate-200/80 bg-white/95 px-3 py-2.5 backdrop-blur-md @[560px]:px-6 @[560px]:py-3.5"
+    >
+      <div className="relative mx-auto max-w-4xl">
+        <MentionPopover
+          open={mentionOpen}
+          tab={mentionTab}
+          setTab={setMentionTab}
+          agentItems={agentItems}
+          fileItems={fileItems}
+          snippetItems={snippetItems}
+          activeIndex={mentionIndex}
+          setActiveIndex={setMentionIndex}
+          onSelect={insertMentionItem}
+        />
+
+        <form
+          onSubmit={handleSend}
+          className={`rounded-2xl border border-slate-200/95 bg-white shadow-[0_4px_20px_-6px_rgba(15,23,42,0.08)] transition focus-within:border-sky-400 focus-within:ring-4 focus-within:ring-sky-500/10 ${
+            activeRun ? 'phasor-composer-running' : ''
+          }`}
+        >
+          {/* Top bar with @ trigger and textarea */}
+          <div className="px-3.5 pt-2.5 pb-1">
+            <div className="mb-1 flex items-center justify-between gap-2">
+              <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={triggerAtButton}
+                  title={t.composer.atTriggerTip}
+                  className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-slate-400 transition hover:bg-slate-100 hover:text-sky-600"
+                >
+                  <AtSign className="h-3.5 w-3.5" />
+                </button>
+                <span className="truncate text-[11px] text-slate-400">{t.composer.atTriggerTip}</span>
+              </div>
+
+              {activeAgent && (activeAgent.authStatus === 'unauthenticated' || activeAgent.authStatus === 'proxy_offline') && (
+                <button
+                  type="button"
+                  onClick={() => setShowTerminal(true)}
+                  className="inline-flex max-w-[55%] shrink-0 items-center gap-1 overflow-hidden whitespace-nowrap rounded-md border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-medium text-amber-800 hover:bg-amber-100"
+                >
+                  <Terminal className="h-3 w-3 shrink-0" />
+                  <span className="truncate">
+                    {activeAgent.statusDetail || t.composer.authBadges[activeAgent.authStatus]} · {t.composer.loginInTerminal}
+                  </span>
+                </button>
+              )}
+            </div>
+
+            <textarea
+              ref={textareaRef}
+              value={prompt}
+              onChange={handleTextChange}
+              onKeyDown={handleKeyDown}
+              rows={2}
+              placeholder={t.chat.inputPlaceholder}
+              className="w-full resize-none bg-transparent py-1 text-sm text-slate-800 outline-none placeholder:text-slate-400"
+            />
+          </div>
+
+          {/* Bottom Interactive Selector Bar */}
+          <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 rounded-b-2xl border-t border-slate-100 bg-slate-50/60 px-2.5 py-2 text-xs @[680px]:flex-nowrap">
+            {/* Left Selectors: Agent · Mode · Profile */}
+            <div className="flex min-w-0 max-w-full flex-wrap items-center gap-x-1 gap-y-1 @[680px]:flex-1 @[680px]:flex-nowrap">
+              {/* 1. Agent Selector */}
+              <div className="relative min-w-0 max-w-full">
+                <button
+                  type="button"
+                  onClick={() => setOpenMenu((m) => (m === 'agent' ? null : 'agent'))}
+                  className="inline-flex max-w-full items-center gap-1.5 overflow-hidden whitespace-nowrap rounded-lg px-1.5 py-1 font-medium text-slate-700 transition hover:bg-white hover:text-slate-950 hover:shadow-2xs"
+                >
+                  <AgentBrandIcon agentId={task.activeAgentId} size={15} />
+                  <span className="max-w-[115px] truncate @[760px]:max-w-[140px]">{activeAgent?.label ?? task.activeAgentId}</span>
+                  <ChevronDown className="h-3 w-3 shrink-0 text-slate-400" />
+                </button>
+                {renderAgentMenu('left')}
+              </div>
+
+              <span className="shrink-0 text-slate-300">·</span>
+
+              {/* 2. Execution Mode Selector */}
+              <div className="relative shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setOpenMenu((m) => (m === 'mode' ? null : 'mode'))}
+                  className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg px-1.5 py-1 text-slate-600 transition hover:bg-white hover:text-slate-950 hover:shadow-2xs"
+                >
+                  <Shield className="h-3 w-3 shrink-0 text-slate-400" />
+                  <span className="whitespace-nowrap">{t.composer.modes[task.executionMode ?? 'accept-edits']}</span>
+                  <ChevronDown className="h-3 w-3 shrink-0 text-slate-400" />
+                </button>
+                {renderModeMenu('left')}
+              </div>
+
+              <span className="shrink-0 text-slate-300">·</span>
+
+              {/* 3. Account / Quota Profile Selector */}
+              <div className="relative min-w-0 max-w-full">
+                <button
+                  type="button"
+                  onClick={() => setOpenMenu((m) => (m === 'profile' ? null : 'profile'))}
+                  className="inline-flex max-w-full items-center gap-1 overflow-hidden whitespace-nowrap rounded-lg px-1.5 py-1 text-slate-600 transition hover:bg-white hover:text-slate-950 hover:shadow-2xs"
+                >
+                  <UserCheck className="h-3 w-3 shrink-0 text-slate-400" />
+                  <span className="max-w-[110px] truncate @[760px]:max-w-[140px]">
+                    {activeProfile?.name ?? activeAgent?.activeAccountLabel ?? t.composer.defaultAccount}
+                  </span>
+                  <ChevronDown className="h-3 w-3 shrink-0 text-slate-400" />
+                </button>
+                {renderProfileMenu('auto')}
+              </div>
+            </div>
+
+            {/* Right Selectors: Model + Effort + Send/Stop */}
+            <div className="ml-auto flex min-w-0 max-w-full shrink-0 items-center gap-1.5">
+              <div className="relative min-w-0">
+                <button
+                  type="button"
+                  onClick={() => setOpenMenu((m) => (m === 'model' ? null : 'model'))}
+                  className="inline-flex max-w-full items-center gap-1.5 overflow-hidden whitespace-nowrap rounded-lg px-2 py-1 font-medium text-slate-700 transition hover:bg-white hover:text-slate-950 hover:shadow-2xs"
+                >
+                  <ModelBrandIcon
+                    modelId={currentModelId ?? activeAgent?.defaultModel}
+                    fallbackAgentId={task.activeAgentId}
+                    size={14}
+                  />
+                  <span className="max-w-[120px] truncate @[760px]:max-w-[155px]">{currentModelLabel}</span>
+                  <ChevronDown className="h-3 w-3 shrink-0 text-slate-400" />
+                </button>
+                {renderModelMenu()}
+              </div>
+
+              {supportedEfforts.length > 0 && (
+                <div className="relative shrink-0">
+                  <button
+                    type="button"
+                    title={t.composer.effortTip}
+                    onClick={() => setOpenMenu((m) => (m === 'effort' ? null : 'effort'))}
+                    className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg border border-slate-200/80 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 transition hover:border-sky-300 hover:text-slate-950"
+                  >
+                    <Brain className="h-3 w-3 shrink-0 text-violet-500" />
+                    <span className="@[560px]:hidden">{t.composer.shortEfforts[currentEffort]}</span>
+                    <span className="hidden @[560px]:inline">{t.composer.efforts[currentEffort]}</span>
+                    <ChevronDown className="h-3 w-3 shrink-0 text-slate-400" />
+                  </button>
+                  {renderEffortMenu()}
+                </div>
+              )}
+
+              {activeRun ? (
+                <button
+                  type="button"
+                  onClick={() => void stopRun(activeRun.id, task.id)}
+                  className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-xl border border-rose-200 bg-rose-50 px-2.5 font-semibold text-rose-700 transition hover:bg-rose-100"
+                >
+                  <Square className="h-3 w-3" />
+                  <span>{t.chat.stopBtn}</span>
+                </button>
+              ) : (
+                <button
+                  type="submit"
+                  disabled={sending || !prompt.trim()}
+                  title={t.chat.runBtn}
+                  className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-xl bg-gradient-to-r from-orange-500 to-amber-500 text-white shadow-[0_3px_10px_-2px_rgba(249,115,22,0.45)] transition hover:brightness-105 active:scale-[0.97] disabled:bg-slate-200 disabled:from-slate-200 disabled:to-slate-200 disabled:text-slate-400 disabled:shadow-none"
+                >
+                  {sending ? (
+                    <Bot className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <CornerDownLeft className="h-3.5 w-3.5" />
+                  )}
+                </button>
+              )}
+            </div>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}

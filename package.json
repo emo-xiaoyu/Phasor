@@ -1,0 +1,23 @@
+{
+  "name": "phasor",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Phasor — Local-first multi-agent orchestration workbench with process tree, deliverable lineage, and continuous handover.",
+  "scripts": {
+    "dev:daemon": "pnpm --filter @phasor/daemon dev",
+    "dev:web": "pnpm --filter @phasor/web dev",
+    "dev:desktop": "pnpm --filter @phasor/desktop dev",
+    "build": "pnpm --filter @phasor/protocol build && pnpm --filter @phasor/core build && pnpm --filter @phasor/adapters build && pnpm --filter @phasor/daemon build && pnpm --filter @phasor/web build && pnpm --filter @phasor/desktop build",
+    "dist:desktop": "pnpm build && pnpm --filter @phasor/desktop dist",
+    "dist:win": "pnpm build && pnpm --filter @phasor/desktop dist:win",
+    "typecheck": "pnpm -r typecheck",
+    "start:daemon": "pnpm --filter @phasor/daemon start"
+  },
+  "devDependencies": {
+    "typescript": "^5.8.2"
+  },
+  "engines": {
+    "node": ">=22.0.0",
+    "pnpm": ">=9.0.0"
+  }
+}

@@ -1,0 +1,667 @@
+import type { AgentId, ProviderModelSpec, UnifiedProvider } from '@phasor/protocol';
+import {
+  Check,
+  Cloud,
+  Download,
+  Plus,
+  Save,
+  Trash2,
+  X
+} from 'lucide-react';
+import { useState } from 'react';
+import { api } from '../../api';
+import { useI18n } from '../../i18n';
+import { usePhasorStore } from '../../store';
+import { AgentBrandIcon } from '../AgentBrandIcon';
+
+interface ProviderPreset {
+  presetId: string;
+  name: string;
+  baseUrl: string;
+  protocol: 'anthropic' | 'openai';
+  badge: string;
+  defaultModels: ProviderModelSpec[];
+  defaultTargets: AgentId[];
+}
+
+const PROVIDER_PRESETS: ProviderPreset[] = [
+  {
+    presetId: 'volcengine-agent',
+    name: '火山方舟 Agent Plan',
+    baseUrl: 'https://ark.cn-beijing.volces.com/api/plan',
+    protocol: 'anthropic',
+    badge: '火山',
+    defaultModels: [
+      { id: 'doubao-seed-code', label: 'Doubao Seed Code', contextWindow: '256k', maxOutput: '16k', reasoningEfforts: ['low', 'high'], supportsVision: true }
+    ],
+    defaultTargets: ['claude', 'codex', 'opencode', 'pi']
+  },
+  {
+    presetId: 'volcengine-coding',
+    name: '火山方舟 Coding Plan',
+    baseUrl: 'https://ark.cn-beijing.volces.com/api/coding',
+    protocol: 'anthropic',
+    badge: '火山',
+    defaultModels: [
+      { id: 'ark-code-latest', label: 'Ark Code Latest', contextWindow: '256k', maxOutput: '16k', reasoningEfforts: ['low', 'high'], supportsVision: false }
+    ],
+    defaultTargets: ['claude', 'codex', 'opencode', 'pi']
+  },
+  {
+    presetId: 'zhipu-glm',
+    name: '智谱 GLM Coding Plan',
+    baseUrl: 'https://open.bigmodel.cn/api/anthropic',
+    protocol: 'anthropic',
+    badge: 'GLM',
+    defaultModels: [
+      { id: 'glm-5', label: 'GLM-5', contextWindow: '200k', maxOutput: '16k', reasoningEfforts: ['low', 'high'], supportsVision: true },
+      { id: 'glm-4.5-air', label: 'GLM-4.5 Air', contextWindow: '128k', maxOutput: '8k', reasoningEfforts: [], supportsVision: false }
+    ],
+    defaultTargets: ['claude', 'codex', 'opencode', 'pi']
+  },
+  {
+    presetId: 'zai-glm',
+    name: 'Z.ai GLM Coding Plan',
+    baseUrl: 'https://api.z.ai/api/anthropic',
+    protocol: 'anthropic',
+    badge: 'Z',
+    defaultModels: [
+      { id: 'glm-5.3', label: '', contextWindow: '1M', maxOutput: '16k', reasoningEfforts: ['low', 'high'], supportsVision: false },
+      { id: 'glm-5.3-flash', label: '', contextWindow: '1M', maxOutput: '16k', reasoningEfforts: ['low', 'high'], supportsVision: false }
+    ],
+    defaultTargets: ['claude', 'codex', 'opencode', 'pi']
+  },
+  {
+    presetId: 'kimi-code',
+    name: 'Kimi Code',
+    baseUrl: 'https://api.kimi.com/coding',
+    protocol: 'anthropic',
+    badge: 'K',
+    defaultModels: [
+      { id: 'kimi-for-coding', label: 'Kimi For Coding', contextWindow: '256k', maxOutput: '16k', reasoningEfforts: ['medium', 'high'], supportsVision: true }
+    ],
+    defaultTargets: ['claude', 'codex', 'opencode', 'pi']
+  },
+  {
+    presetId: 'minimax-cn',
+    name: 'MiniMax（国内）',
+    baseUrl: 'https://api.minimaxi.com/anthropic',
+    protocol: 'anthropic',
+    badge: 'MM',
+    defaultModels: [
+      { id: 'MiniMax-M2.5', label: 'MiniMax M2.5', contextWindow: '200k', maxOutput: '16k', reasoningEfforts: ['low', 'high'], supportsVision: false }
+    ],
+    defaultTargets: ['claude', 'opencode', 'pi']
+  },
+  {
+    presetId: 'minimax-global',
+    name: 'MiniMax（海外）',
+    baseUrl: 'https://api.minimax.io/anthropic',
+    protocol: 'anthropic',
+    badge: 'MM',
+    defaultModels: [
+      { id: 'MiniMax-M2.5', label: 'MiniMax M2.5', contextWindow: '200k', maxOutput: '16k', reasoningEfforts: ['low', 'high'], supportsVision: false }
+    ],
+    defaultTargets: ['claude', 'opencode', 'pi']
+  },
+  {
+    presetId: 'bailian',
+    name: '阿里云百炼 Token Plan',
+    baseUrl: 'https://coding.dashscope.aliyuncs.com/apps/anthropic',
+    protocol: 'anthropic',
+    badge: '百炼',
+    defaultModels: [
+      { id: 'qwen3-coder-plus', label: 'Qwen3 Coder Plus', contextWindow: '256k', maxOutput: '16k', reasoningEfforts: ['medium', 'high'], supportsVision: false }
+    ],
+    defaultTargets: ['claude', 'codex', 'opencode', 'pi']
+  },
+  {
+    presetId: 'deepseek',
+    name: 'DeepSeek（按量计费）',
+    baseUrl: 'https://api.deepseek.com/anthropic',
+    protocol: 'anthropic',
+    badge: 'DS',
+    defaultModels: [
+      { id: 'deepseek-chat', label: 'DeepSeek V3', contextWindow: '128k', maxOutput: '8k', reasoningEfforts: [], supportsVision: false },
+      { id: 'deepseek-reasoner', label: 'DeepSeek R1', contextWindow: '128k', maxOutput: '16k', reasoningEfforts: ['high'], supportsVision: false }
+    ],
+    defaultTargets: ['claude', 'codex', 'opencode', 'pi', 'dsh']
+  },
+  {
+    presetId: 'cliproxy',
+    name: 'CLIProxyAPI',
+    baseUrl: 'http://127.0.0.1:8317/v1',
+    protocol: 'openai',
+    badge: 'CLI',
+    defaultModels: [],
+    defaultTargets: ['claude', 'codex', 'opencode', 'pi']
+  },
+  {
+    presetId: 'custom',
+    name: '自定义服务商',
+    baseUrl: '',
+    protocol: 'openai',
+    badge: '+',
+    defaultModels: [],
+    defaultTargets: ['claude', 'codex']
+  }
+];
+
+const DISTRIBUTABLE_AGENTS: Array<{ id: AgentId; label: string }> = [
+  { id: 'claude', label: 'Claude Code' },
+  { id: 'codex', label: 'Codex' },
+  { id: 'opencode', label: 'OpenCode' },
+  { id: 'pi', label: 'Pi' },
+  { id: 'antigravity', label: 'Antigravity' },
+  { id: 'gemini', label: 'Gemini CLI' },
+  { id: 'dsh', label: 'DeepSeek Harness' }
+];
+
+export function ProvidersHubTab() {
+  const { settings, saveSettings } = usePhasorStore();
+  const { locale } = useI18n();
+  const isZh = locale === 'zh';
+
+  const providers = settings.providers ?? [];
+  const [selectedPresetId, setSelectedPresetId] = useState<string>(
+    providers[0]?.presetId ?? 'zai-glm'
+  );
+  const [draft, setDraft] = useState<UnifiedProvider>(() => {
+    const existing = providers.find((p) => p.presetId === (providers[0]?.presetId ?? 'zai-glm'));
+    if (existing) return existing;
+    const preset = PROVIDER_PRESETS.find((p) => p.presetId === 'zai-glm')!;
+    return {
+      id: `prov-${preset.presetId}`,
+      presetId: preset.presetId,
+      name: preset.name,
+      baseUrl: preset.baseUrl,
+      apiKey: '',
+      protocol: preset.protocol,
+      enabled: true,
+      targetAgents: preset.defaultTargets,
+      models: preset.defaultModels,
+      defaultModelId: preset.defaultModels[0]?.id ?? '',
+      smallModelId: preset.defaultModels[1]?.id ?? preset.defaultModels[0]?.id ?? '',
+      newApiQuotaCheck: false,
+      verified: false
+    };
+  });
+  const [fetchingModels, setFetchingModels] = useState(false);
+  const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  const selectPreset = (preset: ProviderPreset) => {
+    setSelectedPresetId(preset.presetId);
+    setStatusMsg(null);
+    const existing = providers.find((p) => p.presetId === preset.presetId);
+    if (existing) {
+      setDraft(existing);
+    } else {
+      setDraft({
+        id: `prov-${preset.presetId}`,
+        presetId: preset.presetId,
+        name: preset.name,
+        baseUrl: preset.baseUrl,
+        apiKey: '',
+        protocol: preset.protocol,
+        enabled: true,
+        targetAgents: preset.defaultTargets,
+        models: preset.defaultModels,
+        defaultModelId: preset.defaultModels[0]?.id ?? '',
+        smallModelId: preset.defaultModels[1]?.id ?? preset.defaultModels[0]?.id ?? '',
+        newApiQuotaCheck: false,
+        verified: false
+      });
+    }
+  };
+
+  const handleFetchModels = async () => {
+    setFetchingModels(true);
+    setStatusMsg(null);
+    try {
+      const res = await api.fetchProviderModels({
+        providerId: draft.id,
+        baseUrl: draft.baseUrl,
+        apiKey: draft.apiKey,
+        protocol: draft.protocol
+      });
+      if (res.ok && res.models.length > 0) {
+        setDraft((prev) => ({
+          ...prev,
+          models: res.models,
+          defaultModelId: prev.defaultModelId || res.models[0]?.id || '',
+          verified: true
+        }));
+      }
+      setStatusMsg(res.detail);
+    } catch (err) {
+      setStatusMsg(err instanceof Error ? err.message : String(err));
+    } finally {
+      setFetchingModels(false);
+    }
+  };
+
+  const handleSave = async () => {
+    setSaving(true);
+    setStatusMsg(null);
+    try {
+      const exists = providers.some((p) => p.id === draft.id);
+      const next = exists
+        ? providers.map((p) => (p.id === draft.id ? draft : p))
+        : [...providers, draft];
+      await saveSettings({ providers: next });
+      setStatusMsg(isZh ? '服务商配置已保存到本地，已分发给勾选的 Agent' : 'Provider saved locally and distributed');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDelete = async () => {
+    const next = providers.filter((p) => p.id !== draft.id);
+    await saveSettings({ providers: next });
+    setStatusMsg(isZh ? '已移除该服务商配置' : 'Provider removed');
+  };
+
+  const toggleTargetAgent = (agentId: AgentId) => {
+    setDraft((prev) => {
+      const has = prev.targetAgents.includes(agentId);
+      return {
+        ...prev,
+        targetAgents: has
+          ? prev.targetAgents.filter((a) => a !== agentId)
+          : [...prev.targetAgents, agentId]
+      };
+    });
+  };
+
+  return (
+    <div className="space-y-5 text-xs">
+      <div>
+        <h3 className="text-base font-bold text-slate-900">
+          {isZh ? '服务商' : 'Model Providers'}
+        </h3>
+        <p className="mt-0.5 text-[11px] text-slate-500">
+          {isZh
+            ? '让各个 Agent 共用第三方编程套餐或自定义模型 Key（如火山方舟、智谱 GLM、Kimi Code、DeepSeek 等），配置一次即可按需分发给多个 Agent。'
+            : 'Configure third-party coding plan API keys once in Phasor and distribute them to any supported agents without modifying native CLI config files.'}
+        </p>
+      </div>
+
+      {/* Preset Cards Grid */}
+      <div>
+        <div className="mb-2 flex items-center justify-between text-[11px]">
+          <span className="font-semibold text-slate-700">{isZh ? '套餐预设' : 'Presets'}</span>
+          <span className="text-slate-400">
+            {providers.filter((p) => p.enabled && (p.hasApiKey || p.apiKey)).length}{' '}
+            {isZh ? '个已配置' : 'configured'}
+          </span>
+        </div>
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+          {PROVIDER_PRESETS.map((preset) => {
+            const saved = providers.find((p) => p.presetId === preset.presetId);
+            const configured = Boolean(saved && (saved.hasApiKey || saved.apiKey));
+            const active = selectedPresetId === preset.presetId;
+            return (
+              <button
+                key={preset.presetId}
+                type="button"
+                onClick={() => selectPreset(preset)}
+                className={`flex flex-col items-start rounded-xl border p-3 text-left transition ${
+                  active
+                    ? 'border-sky-400 bg-sky-50/50 ring-2 ring-sky-500/15'
+                    : 'border-slate-200/90 bg-white hover:border-slate-300'
+                }`}
+              >
+                <div className="flex w-full items-center justify-between gap-1.5">
+                  <div className="flex min-w-0 items-center gap-1.5">
+                    <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-slate-900 text-[9px] font-bold text-white">
+                      {preset.badge}
+                    </span>
+                    <span className="truncate text-[11px] font-semibold text-slate-900">
+                      {preset.name}
+                    </span>
+                  </div>
+                  <span
+                    className={`shrink-0 rounded px-1.5 py-0.5 text-[9px] font-medium ${
+                      configured
+                        ? 'bg-emerald-50 text-emerald-700'
+                        : 'bg-slate-100 text-slate-400'
+                    }`}
+                  >
+                    {configured ? (isZh ? '已配置' : 'Ready') : isZh ? '未配置' : 'Unset'}
+                  </span>
+                </div>
+                <span className="mt-1.5 w-full truncate font-mono text-[10px] text-slate-400">
+                  {preset.baseUrl || (isZh ? '自己填地址、Key 和模型' : 'Custom endpoint & key')}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Selected Provider Editor */}
+      <div className="space-y-4 rounded-2xl border border-slate-200/90 bg-white p-5 shadow-2xs">
+        <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-3">
+          <div className="flex items-center gap-2">
+            <Cloud className="h-4 w-4 text-sky-600" />
+            <span className="text-sm font-bold text-slate-900">{draft.name}</span>
+          </div>
+          <label className="inline-flex cursor-pointer items-center gap-2 text-[11px] font-medium text-slate-700">
+            <input
+              type="checkbox"
+              checked={draft.enabled}
+              onChange={(e) => setDraft((prev) => ({ ...prev, enabled: e.target.checked }))}
+              className="rounded border-slate-300 text-sky-600"
+            />
+            <span>{isZh ? '启用分发' : 'Enabled'}</span>
+          </label>
+        </div>
+
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div>
+            <label className="mb-1 block text-[11px] font-medium text-slate-700">
+              {isZh ? '名称' : 'Name'}
+            </label>
+            <input
+              value={draft.name}
+              onChange={(e) => setDraft((prev) => ({ ...prev, name: e.target.value }))}
+              className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-slate-900 outline-none focus:border-sky-400 focus:bg-white"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-[11px] font-medium text-slate-700">
+              {isZh ? '协议类型' : 'Protocol'}
+            </label>
+            <select
+              value={draft.protocol}
+              onChange={(e) =>
+                setDraft((prev) => ({
+                  ...prev,
+                  protocol: e.target.value as 'anthropic' | 'openai'
+                }))
+              }
+              className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-slate-900 outline-none focus:border-sky-400 focus:bg-white"
+            >
+              <option value="anthropic">Anthropic Messages API</option>
+              <option value="openai">OpenAI Compatible API</option>
+            </select>
+          </div>
+          <div className="sm:col-span-2">
+            <label className="mb-1 block text-[11px] font-medium text-slate-700">
+              {isZh ? '接口地址（Base URL）' : 'Base URL'}
+            </label>
+            <input
+              value={draft.baseUrl}
+              onChange={(e) => setDraft((prev) => ({ ...prev, baseUrl: e.target.value }))}
+              placeholder="https://api.example.com/anthropic"
+              className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 font-mono text-[11px] text-slate-900 outline-none focus:border-sky-400 focus:bg-white"
+            />
+          </div>
+          <div className="sm:col-span-2">
+            <label className="mb-1 block text-[11px] font-medium text-slate-700">API Key</label>
+            <input
+              type="password"
+              value={draft.apiKey}
+              onChange={(e) => setDraft((prev) => ({ ...prev, apiKey: e.target.value }))}
+              placeholder={isZh ? '输入套餐或服务商 API Key' : 'Enter API Key'}
+              className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 font-mono text-[11px] text-slate-900 outline-none focus:border-sky-400 focus:bg-white"
+            />
+            <p className="mt-1 text-[10px] text-slate-400">
+              {isZh
+                ? '仅保存在本机 Phasor 配置里，不改写各 Agent 原始配置文件，启动子进程时按需注入内存。'
+                : 'Stored locally in Phasor only; never overwrites native CLI configs and injected into child process memory on demand.'}
+            </p>
+          </div>
+        </div>
+
+        {/* Agent Distribution Checkboxes */}
+        <div className="space-y-2 border-t border-slate-100 pt-3">
+          <div className="text-[11px] font-semibold text-slate-800">
+            {isZh ? '分发给以下 Agent 使用' : 'Distribute to Agents'}
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {DISTRIBUTABLE_AGENTS.map((a) => {
+              const checked = draft.targetAgents.includes(a.id);
+              return (
+                <button
+                  key={a.id}
+                  type="button"
+                  onClick={() => toggleTargetAgent(a.id)}
+                  className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-[11px] font-medium transition ${
+                    checked
+                      ? 'border-sky-300 bg-sky-50 text-sky-900'
+                      : 'border-slate-200 bg-slate-50 text-slate-500 hover:bg-slate-100'
+                  }`}
+                >
+                  <AgentBrandIcon agentId={a.id} size={13} />
+                  <span>{a.label}</span>
+                  {checked && <Check className="h-3 w-3 text-sky-600" />}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Models Table */}
+        <div className="space-y-2 border-t border-slate-100 pt-3">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-semibold text-slate-800">
+              {isZh ? '模型列表' : 'Models'}
+            </span>
+            <button
+              type="button"
+              disabled={fetchingModels || !draft.baseUrl}
+              onClick={() => void handleFetchModels()}
+              className="inline-flex items-center gap-1 rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-1 text-[11px] font-semibold text-sky-700 hover:bg-sky-100 disabled:opacity-40"
+            >
+              <Download className="h-3 w-3" />
+              <span>{fetchingModels ? (isZh ? '拉取中...' : 'Fetching...') : isZh ? '从接口获取模型' : 'Fetch Models'}</span>
+            </button>
+          </div>
+
+          <div className="space-y-1.5">
+            <div className="grid grid-cols-12 gap-1.5 px-1 text-[10px] font-medium text-slate-400">
+              <span className="col-span-3">{isZh ? '模型 ID' : 'Model ID'}</span>
+              <span className="col-span-2">{isZh ? '显示名称' : 'Label'}</span>
+              <span className="col-span-2">{isZh ? '上下文' : 'Context'}</span>
+              <span className="col-span-2">{isZh ? '最大输出' : 'Max Out'}</span>
+              <span className="col-span-2">{isZh ? '思考档位' : 'Effort'}</span>
+              <span className="col-span-1 text-center">{isZh ? '图' : 'Vis'}</span>
+            </div>
+
+            {draft.models.map((m, idx) => (
+              <div key={`${m.id}-${idx}`} className="grid grid-cols-12 items-center gap-1.5">
+                <input
+                  value={m.id}
+                  onChange={(e) =>
+                    setDraft((prev) => ({
+                      ...prev,
+                      models: prev.models.map((item, i) =>
+                        i === idx ? { ...item, id: e.target.value } : item
+                      )
+                    }))
+                  }
+                  className="col-span-3 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 font-mono text-[11px] outline-none focus:border-sky-400 focus:bg-white"
+                />
+                <input
+                  value={m.label}
+                  onChange={(e) =>
+                    setDraft((prev) => ({
+                      ...prev,
+                      models: prev.models.map((item, i) =>
+                        i === idx ? { ...item, label: e.target.value } : item
+                      )
+                    }))
+                  }
+                  placeholder={isZh ? '可选' : 'Optional'}
+                  className="col-span-2 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] outline-none focus:border-sky-400 focus:bg-white"
+                />
+                <input
+                  value={m.contextWindow}
+                  onChange={(e) =>
+                    setDraft((prev) => ({
+                      ...prev,
+                      models: prev.models.map((item, i) =>
+                        i === idx ? { ...item, contextWindow: e.target.value } : item
+                      )
+                    }))
+                  }
+                  className="col-span-2 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 font-mono text-[11px] outline-none focus:border-sky-400 focus:bg-white"
+                />
+                <input
+                  value={m.maxOutput}
+                  onChange={(e) =>
+                    setDraft((prev) => ({
+                      ...prev,
+                      models: prev.models.map((item, i) =>
+                        i === idx ? { ...item, maxOutput: e.target.value } : item
+                      )
+                    }))
+                  }
+                  className="col-span-2 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 font-mono text-[11px] outline-none focus:border-sky-400 focus:bg-white"
+                />
+                <input
+                  value={m.reasoningEfforts.join(', ')}
+                  onChange={(e) =>
+                    setDraft((prev) => ({
+                      ...prev,
+                      models: prev.models.map((item, i) =>
+                        i === idx
+                          ? {
+                              ...item,
+                              reasoningEfforts: e.target.value
+                                .split(',')
+                                .map((s) => s.trim())
+                                .filter(Boolean)
+                            }
+                          : item
+                      )
+                    }))
+                  }
+                  placeholder="low, high"
+                  className="col-span-2 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 font-mono text-[11px] outline-none focus:border-sky-400 focus:bg-white"
+                />
+                <div className="col-span-1 flex items-center justify-center gap-1">
+                  <input
+                    type="checkbox"
+                    checked={m.supportsVision}
+                    onChange={(e) =>
+                      setDraft((prev) => ({
+                        ...prev,
+                        models: prev.models.map((item, i) =>
+                          i === idx ? { ...item, supportsVision: e.target.checked } : item
+                        )
+                      }))
+                    }
+                    className="rounded border-slate-300 text-sky-600"
+                  />
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setDraft((prev) => ({
+                        ...prev,
+                        models: prev.models.filter((_, i) => i !== idx)
+                      }))
+                    }
+                    className="text-slate-400 hover:text-rose-500"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </div>
+              </div>
+            ))}
+
+            <button
+              type="button"
+              onClick={() =>
+                setDraft((prev) => ({
+                  ...prev,
+                  models: [
+                    ...prev.models,
+                    {
+                      id: '',
+                      label: '',
+                      contextWindow: '128k',
+                      maxOutput: '8k',
+                      reasoningEfforts: [],
+                      supportsVision: false
+                    }
+                  ]
+                }))
+              }
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-medium text-slate-600 hover:bg-slate-100"
+            >
+              <Plus className="h-3 w-3" />
+              {isZh ? '添加模型' : 'Add Model'}
+            </button>
+          </div>
+
+          {/* Default & Small Model Selectors */}
+          <div className="grid grid-cols-1 gap-3 pt-2 sm:grid-cols-2">
+            <div>
+              <label className="mb-1 block text-[11px] font-medium text-slate-600">
+                {isZh ? '默认模型' : 'Default Model'}
+              </label>
+              <select
+                value={draft.defaultModelId}
+                onChange={(e) => setDraft((prev) => ({ ...prev, defaultModelId: e.target.value }))}
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 font-mono text-[11px] text-slate-800 outline-none focus:border-sky-400 focus:bg-white"
+              >
+                <option value="">{isZh ? '未指定' : 'None'}</option>
+                {draft.models.filter((m) => m.id).map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.id}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="mb-1 block text-[11px] font-medium text-slate-600">
+                {isZh ? '小模型（轻量任务）' : 'Small Model'}
+              </label>
+              <select
+                value={draft.smallModelId}
+                onChange={(e) => setDraft((prev) => ({ ...prev, smallModelId: e.target.value }))}
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 font-mono text-[11px] text-slate-800 outline-none focus:border-sky-400 focus:bg-white"
+              >
+                <option value="">{isZh ? '未指定' : 'None'}</option>
+                {draft.models.filter((m) => m.id).map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.id}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+        </div>
+
+        {/* Footer Save Actions */}
+        <div className="flex items-center justify-between gap-2 border-t border-slate-100 pt-3">
+          <div className="text-[11px] text-emerald-700">{statusMsg}</div>
+          <div className="flex items-center gap-2">
+            {providers.some((p) => p.id === draft.id) && (
+              <button
+                type="button"
+                onClick={() => void handleDelete()}
+                className="inline-flex items-center gap-1 rounded-xl border border-rose-200 bg-rose-50 px-3 py-1.5 font-medium text-rose-700 hover:bg-rose-100"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                {isZh ? '移除' : 'Remove'}
+              </button>
+            )}
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() => void handleSave()}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-4 py-1.5 font-semibold text-white hover:bg-slate-800 disabled:opacity-40"
+            >
+              <Save className="h-3.5 w-3.5" />
+              {saving ? (isZh ? '保存中...' : 'Saving...') : isZh ? '保存并分发' : 'Save & Distribute'}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
