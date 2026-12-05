@@ -1,7 +1,9 @@
 import { spawn } from 'node:child_process';
 import readline from 'node:readline';
 import type { ApprovalOption } from '@phasor/protocol';
-import { buildSubprocessEnv, isRateLimitText, killChildProcessTree, resolveSpawnTarget } from './process-helper.js';
+import { normalizeAcpToolKind } from './acp-registry.js';
+import { buildSubprocessEnv, isRateLimitText, killChildProcessTree, resolveCommand, resolveSpawnTarget } from './process-helper.js';
+import { runAcpSession } from './transports/acp.js';
 import type { AgentAdapter } from './types.js';
 
 export const claudeAdapter: AgentAdapter = {
@@ -10,14 +12,15 @@ export const claudeAdapter: AgentAdapter = {
   mode: 'cli',
   transport: 'stream-json',
   tier: 'primary',
+  acpProtocolMode: 'hybrid_bridge',
   capabilities: {
     supportsEffort: true,
     supportsMode: true,
     supportsResume: true,
     supportsFork: true,
     supportsApproval: true,
-    supportsAcpFallback: false,
-    supportedTransports: ['native']
+    supportsAcpFallback: true,
+    supportedTransports: ['acp', 'native']
   },
   commandName: 'claude',
   defaultModel: 'claude-sonnet-5-5',
@@ -31,6 +34,34 @@ export const claudeAdapter: AgentAdapter = {
     { id: 'claude-sonnet-4-6', label: 'Claude Sonnet 4.6', isDefault: false, supportedEfforts: ['low', 'medium', 'high', 'max'] }
   ],
   async run(ctx) {
+    if (ctx.preferredTransport === 'acp') {
+      const acpBridge =
+        process.env.PHASOR_CLAUDE_ACP_CMD ||
+        resolveCommand('claude-code-acp') ||
+        resolveCommand('claude-agent-acp');
+      if (acpBridge) {
+        try {
+          await runAcpSession({
+            command: acpBridge,
+            args: [],
+            agentLabel: 'Claude Code',
+            resolvedModel: ctx.model ?? null,
+            ctx
+          });
+          return;
+        } catch (err) {
+          if (ctx.signal.aborted || ctx.autoAcpFallback === false) {
+            throw err;
+          }
+          ctx.emit({
+            type: 'thought',
+            title: 'Claude ACP Fallback',
+            content: `External ACP bridge unavailable (${err instanceof Error ? err.message : String(err)}), switching to built-in ACP event translator.`
+          });
+        }
+      }
+    }
+
     ctx.onTransportUsed?.('stream-json');
 
     const permMode =
@@ -220,13 +251,15 @@ export const claudeAdapter: AgentAdapter = {
             }
           } else if (block.type === 'tool_use') {
             flushStreams();
+            const toolName = block.name ?? 'unknown';
             ctx.emit({
               type: 'tool_call',
-              title: `Claude Tool: ${block.name ?? 'unknown'}`,
+              title: `Claude Tool: ${toolName}`,
               content: JSON.stringify(block.input ?? {}, null, 2).slice(0, 900),
               meta: {
                 ...(block.id ? { toolCallId: block.id } : {}),
-                toolName: block.name ?? 'unknown'
+                toolName,
+                acpKind: normalizeAcpToolKind(null, toolName)
               }
             });
           }

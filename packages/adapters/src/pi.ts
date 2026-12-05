@@ -20,6 +20,7 @@ export const piAdapter: AgentAdapter = {
   mode: 'cli',
   transport: 'stream-json',
   tier: 'primary',
+  acpProtocolMode: 'hybrid_bridge',
   capabilities: {
     supportsEffort: true,
     supportsMode: false,
@@ -44,6 +45,9 @@ export const piAdapter: AgentAdapter = {
     ctx.onSessionId?.(sessionFile);
 
     const args = ['-p', ctx.prompt, '--mode', 'json', '--session', sessionFile];
+    if (ctx.envOverrides.PHASOR_PI_PROVIDER && (!ctx.model || !ctx.model.includes('/'))) {
+      args.push('--provider', ctx.envOverrides.PHASOR_PI_PROVIDER);
+    }
     if (ctx.model) {
       args.push('--model', ctx.model);
     }

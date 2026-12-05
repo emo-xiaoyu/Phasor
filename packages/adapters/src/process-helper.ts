@@ -1,11 +1,13 @@
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
 import type { ProxySettings } from '@phasor/protocol';
 
 let cachedSystemProxy: { value: string | null; expiresAt: number } | null = null;
 let cachedNodeExe: string | null = null;
+let customCommandPaths: Partial<Record<string, string | null>> = {};
 let runtimeProxySettings: ProxySettings = {
   mode: 'system',
   proxyUrl: 'http://127.0.0.1:7897',
@@ -14,6 +16,52 @@ let runtimeProxySettings: ProxySettings = {
 
 export function setRuntimeProxySettings(settings: ProxySettings): void {
   runtimeProxySettings = { ...settings };
+}
+
+export function setCustomCommandPaths(paths: Partial<Record<string, string | null>>): void {
+  customCommandPaths = { ...paths };
+}
+
+export function clearResolvedBinaryCache(): void {
+  resolvedBinaryCache.clear();
+}
+
+export function getExtraCliBinDirs(): string[] {
+  const home = os.homedir();
+  const raw =
+    process.platform === 'win32'
+      ? [
+          process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'agy', 'bin') : '',
+          process.env.APPDATA ? path.join(process.env.APPDATA, 'npm') : '',
+          path.join(home, '.local', 'bin'),
+          path.join(home, '.phasor', 'bin'),
+          process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'pnpm') : ''
+        ]
+      : [
+          path.join(home, '.local', 'bin'),
+          path.join(home, '.antigravity', 'bin'),
+          path.join(home, '.opencode', 'bin'),
+          path.join(home, '.phasor', 'bin'),
+          '/opt/homebrew/bin',
+          '/usr/local/bin'
+        ];
+  const seen = new Set<string>();
+  const existing: string[] = [];
+  for (const dir of raw) {
+    if (!dir) continue;
+    const resolved = path.resolve(dir);
+    const key = process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+    if (seen.has(key)) continue;
+    try {
+      if (fs.existsSync(resolved) && fs.statSync(resolved).isDirectory()) {
+        seen.add(key);
+        existing.push(resolved);
+      }
+    } catch {
+      // Ignore inaccessible dir
+    }
+  }
+  return existing;
 }
 
 export function getDetectedSystemProxy(): string | null {
@@ -93,6 +141,16 @@ function resolveBestBinary(command: string): ResolvedBinaryTarget | null {
     return resolvedBinaryCache.get(command) ?? null;
   }
 
+  const customPath = customCommandPaths[command];
+  if (customPath && customPath.trim()) {
+    const trimmedCustom = customPath.trim();
+    if (fs.existsSync(trimmedCustom)) {
+      const target = unwrapWindowsCandidate(trimmedCustom);
+      resolvedBinaryCache.set(command, target);
+      return target;
+    }
+  }
+
   const finder = process.platform === 'win32' ? 'where.exe' : 'which';
   const finderArgs = process.platform === 'win32' ? [command] : ['-a', command];
   let candidates: string[] = [];
@@ -104,8 +162,24 @@ function resolveBestBinary(command: string): ResolvedBinaryTarget | null {
     });
     candidates = out.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
   } catch {
-    resolvedBinaryCache.set(command, null);
-    return null;
+    candidates = [];
+  }
+
+  for (const dir of getExtraCliBinDirs()) {
+    const names =
+      process.platform === 'win32'
+        ? [`${command}.exe`, `${command}.com`, `${command}.cmd`, `${command}.bat`, command]
+        : [command];
+    for (const fileName of names) {
+      const candidatePath = path.join(dir, fileName);
+      try {
+        if (fs.existsSync(candidatePath) && fs.statSync(candidatePath).isFile()) {
+          candidates.push(candidatePath);
+        }
+      } catch {
+        // Ignore stat errors
+      }
+    }
   }
 
   if (candidates.length === 0) {
@@ -305,6 +379,30 @@ export function buildSubprocessEnv(envOverrides: Record<string, string> = {}): N
       if (sysProxy) {
         env.HTTP_PROXY = sysProxy;
         env.HTTPS_PROXY = sysProxy;
+      }
+    }
+  }
+
+  const extraDirs = getExtraCliBinDirs();
+  if (extraDirs.length > 0) {
+    const currentPath = env.PATH || env.Path || '';
+    const existingEntries = currentPath.split(path.delimiter).filter(Boolean);
+    const seenPath = new Set(
+      existingEntries.map((p) => (process.platform === 'win32' ? p.toLowerCase() : p))
+    );
+    const toAppend: string[] = [];
+    for (const dir of extraDirs) {
+      const key = process.platform === 'win32' ? dir.toLowerCase() : dir;
+      if (!seenPath.has(key)) {
+        seenPath.add(key);
+        toAppend.push(dir);
+      }
+    }
+    if (toAppend.length > 0) {
+      const mergedPath = [...existingEntries, ...toAppend].join(path.delimiter);
+      env.PATH = mergedPath;
+      if (process.platform === 'win32' && 'Path' in env) {
+        env.Path = mergedPath;
       }
     }
   }

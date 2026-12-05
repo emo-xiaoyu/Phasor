@@ -1,4 +1,5 @@
 import type {
+  AcpProtocolMode,
   AgentCapabilities,
   AgentId,
   AgentModelOption,
@@ -46,6 +47,13 @@ export interface AdapterUsageReport {
   contextWindowSize?: number | null;
 }
 
+export interface AdapterMcpServerSpec {
+  name: string;
+  command: string;
+  args: string[];
+  env: Array<{ name: string; value: string }>;
+}
+
 export interface AdapterRunContext {
   cwd: string;
   prompt: string;
@@ -57,6 +65,8 @@ export interface AdapterRunContext {
   preferredTransport?: TransportPreference;
   autoAcpFallback?: boolean;
   resumeSessionId?: string | null;
+  sessionPoolKey?: string;
+  mcpServers?: AdapterMcpServerSpec[];
   onSessionId?: (sessionId: string) => void;
   onSessionTitle?: (title: string) => void;
   onTransportUsed?: (transport: TransportKind) => void;
@@ -72,6 +82,11 @@ export interface AgentAdapter {
   mode: 'cli' | 'builtin';
   transport: TransportKind;
   tier: 'primary' | 'extended' | 'builtin';
+  acpProtocolMode?: AcpProtocolMode;
+  isCustomAcp?: boolean;
+  acpCommandArgs?: string[];
+  description?: string | null;
+  installCommandHint?: string | null;
   capabilities?: AgentCapabilities;
   commandName?: string;
   models?: AgentModelOption[];

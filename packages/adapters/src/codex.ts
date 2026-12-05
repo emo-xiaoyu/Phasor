@@ -1,6 +1,8 @@
 import type { ApprovalOption } from '@phasor/protocol';
+import { normalizeAcpToolKind } from './acp-registry.js';
 import { getCachedDefaultModel } from './discovery.js';
-import { isRateLimitText, spawnLineStream } from './process-helper.js';
+import { isRateLimitText, resolveCommand, spawnLineStream } from './process-helper.js';
+import { runAcpSession } from './transports/acp.js';
 import { JsonRpcStdioClient } from './transports/transport-jsonrpc.js';
 import type { AdapterRunContext, AgentAdapter } from './types.js';
 
@@ -80,6 +82,13 @@ async function runCodexAppServer(ctx: AdapterRunContext, effectiveModel: string 
         return;
       }
 
+      if (method === 'item/reasoning/summaryPartAdded') {
+        if (streamedThought && ctx.emitDelta) {
+          ctx.emitDelta({ channel: 'thought', title: 'Codex Reasoning', delta: '\n\n' });
+        }
+        return;
+      }
+
       if (method === 'item/started') {
         const item = params.item as Record<string, unknown> | undefined;
         const itemType = String(item?.type ?? '');
@@ -103,7 +112,11 @@ async function runCodexAppServer(ctx: AdapterRunContext, effectiveModel: string 
             content: JSON.stringify(item, null, 2).slice(0, 900),
             meta: {
               ...(toolCallId ? { toolCallId } : {}),
-              toolName
+              toolName,
+              acpKind: normalizeAcpToolKind(
+                itemType === 'commandExecution' ? 'execute' : itemType === 'fileChange' ? 'edit' : null,
+                toolName
+              )
             }
           });
         }
@@ -124,6 +137,24 @@ async function runCodexAppServer(ctx: AdapterRunContext, effectiveModel: string 
           if (streamedThought) {
             ctx.emitDelta?.({ channel: 'thought', title: 'Codex Reasoning', delta: '', done: true });
             streamedThought = false;
+          } else {
+            const collect = (val: unknown): string[] => {
+              if (!Array.isArray(val)) return typeof val === 'string' && val.trim() ? [val] : [];
+              return val
+                .map((part) =>
+                  typeof part === 'string'
+                    ? part
+                    : part && typeof part === 'object' && typeof (part as { text?: unknown }).text === 'string'
+                      ? String((part as { text: string }).text)
+                      : ''
+                )
+                .filter((s) => s.trim().length > 0);
+            };
+            const parts = [...collect(item?.summary), ...collect(item?.content)];
+            const text = parts.join('\n\n').trim();
+            if (text) {
+              ctx.emit({ type: 'thought', title: 'Codex Reasoning', content: text });
+            }
           }
         } else if (itemType === 'commandExecution') {
           const toolCallId = item?.id ? String(item.id) : undefined;
@@ -133,7 +164,8 @@ async function runCodexAppServer(ctx: AdapterRunContext, effectiveModel: string 
             content: String(item?.aggregatedOutput ?? item?.output ?? 'Completed').slice(0, 900),
             meta: {
               ...(toolCallId ? { toolCallId } : {}),
-              toolName: 'run_command'
+              toolName: 'run_command',
+              acpKind: 'execute'
             }
           });
         } else if (itemType === 'fileChange') {
@@ -145,7 +177,8 @@ async function runCodexAppServer(ctx: AdapterRunContext, effectiveModel: string 
             content: JSON.stringify(changes, null, 2).slice(0, 900),
             meta: {
               ...(toolCallId ? { toolCallId } : {}),
-              toolName: 'edit_file'
+              toolName: 'edit_file',
+              acpKind: 'edit'
             }
           });
         }
@@ -289,7 +322,7 @@ async function runCodexAppServer(ctx: AdapterRunContext, effectiveModel: string 
     const turnRes = await client.request('turn/start', {
       threadId: activeThreadId,
       input: [{ type: 'text', text: ctx.prompt }],
-      summary: 'auto',
+      summary: 'detailed',
       ...(ctx.reasoningEffort ? { effort: ctx.reasoningEffort } : {})
     });
     const turnObj = (turnRes.turn as { id?: string } | undefined) ?? {};
@@ -307,8 +340,8 @@ async function runCodexAppServer(ctx: AdapterRunContext, effectiveModel: string 
 async function runCodexExecFallback(ctx: AdapterRunContext, effectiveModel: string | null): Promise<void> {
   const modelArgs = effectiveModel ? ['-m', effectiveModel] : [];
   const effortArgs = ctx.reasoningEffort
-    ? ['-c', `model_reasoning_effort="${ctx.reasoningEffort}"`]
-    : [];
+    ? ['-c', `model_reasoning_effort="${ctx.reasoningEffort}"`, '-c', 'model_reasoning_summary="detailed"']
+    : ['-c', 'model_reasoning_summary="detailed"'];
   const sandboxArgs =
     ctx.executionMode === 'full-auto'
       ? ['--dangerously-bypass-approvals-and-sandbox']
@@ -410,14 +443,15 @@ export const codexAdapter: AgentAdapter = {
   mode: 'cli',
   transport: 'jsonrpc',
   tier: 'primary',
+  acpProtocolMode: 'hybrid_bridge',
   capabilities: {
     supportsEffort: true,
     supportsMode: true,
     supportsResume: true,
     supportsFork: true,
     supportsApproval: true,
-    supportsAcpFallback: false,
-    supportedTransports: ['native']
+    supportsAcpFallback: true,
+    supportedTransports: ['acp', 'native']
   },
   commandName: 'codex',
   defaultModel: 'gpt-6.2-sol',
@@ -433,6 +467,30 @@ export const codexAdapter: AgentAdapter = {
   ],
   async run(ctx) {
     const effectiveModel = ctx.model || getCachedDefaultModel('codex');
+    if (ctx.preferredTransport === 'acp') {
+      const acpBridge = process.env.PHASOR_CODEX_ACP_CMD || resolveCommand('codex-acp');
+      if (acpBridge) {
+        try {
+          await runAcpSession({
+            command: acpBridge,
+            args: [],
+            agentLabel: 'Codex CLI',
+            resolvedModel: effectiveModel ?? null,
+            ctx
+          });
+          return;
+        } catch (err) {
+          if (ctx.signal.aborted || ctx.autoAcpFallback === false) {
+            throw err;
+          }
+          ctx.emit({
+            type: 'thought',
+            title: 'Codex ACP Fallback',
+            content: `External codex-acp bridge unavailable (${err instanceof Error ? err.message : String(err)}), switching to built-in ACP event translator.`
+          });
+        }
+      }
+    }
     ctx.onTransportUsed?.('jsonrpc');
     try {
       await runCodexAppServer(ctx, effectiveModel);

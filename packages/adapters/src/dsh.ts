@@ -1,20 +1,24 @@
+import { normalizeAcpToolKind } from './acp-registry.js';
 import { isRateLimitText, spawnLineStream } from './process-helper.js';
+import { runAcpSession } from './transports/acp.js';
 import type { AgentAdapter } from './types.js';
 
 export const dshAdapter: AgentAdapter = {
   id: 'dsh',
   label: 'DeepSeek Harness',
   mode: 'cli',
-  transport: 'stream-json',
+  transport: 'acp',
   tier: 'primary',
+  acpProtocolMode: 'native_acp',
+  acpCommandArgs: ['--acp'],
   capabilities: {
     supportsEffort: false,
     supportsMode: false,
     supportsResume: false,
     supportsFork: false,
     supportsApproval: false,
-    supportsAcpFallback: false,
-    supportedTransports: ['native']
+    supportsAcpFallback: true,
+    supportedTransports: ['acp', 'native']
   },
   commandName: 'dsh',
   defaultModel: 'deepseek-v4-pro',
@@ -24,6 +28,31 @@ export const dshAdapter: AgentAdapter = {
   ],
   async run(ctx) {
     const cmd = process.env.PHASOR_DSH_CMD || 'dsh';
+    const wantNative = ctx.preferredTransport === 'native';
+
+    if (!wantNative) {
+      try {
+        await runAcpSession({
+          command: cmd,
+          args: ['--acp'],
+          agentLabel: 'DeepSeek Harness',
+          resolvedModel: ctx.model ?? 'deepseek-v4-pro',
+          ctx
+        });
+        return;
+      } catch (err) {
+        if (ctx.signal.aborted || ctx.autoAcpFallback === false) {
+          throw err;
+        }
+        ctx.emit({
+          type: 'thought',
+          title: 'DSH Transport Fallback',
+          content: `ACP channel unavailable (${err instanceof Error ? err.message : String(err)}), falling back to stream-json.`
+        });
+      }
+    }
+
+    ctx.onTransportUsed?.('stream-json');
     const args = ['-p', ctx.prompt, '--output-format', 'stream-json'];
     if (ctx.model) {
       args.push('--model', ctx.model);
@@ -47,10 +76,15 @@ export const dshAdapter: AgentAdapter = {
               content: String(obj.content ?? obj.text ?? trimmed)
             });
           } else if (type === 'tool_call') {
+            const toolName = String(obj.name ?? 'tool');
             ctx.emit({
               type: 'tool_call',
-              title: `DSH Tool: ${String(obj.name ?? 'tool')}`,
-              content: JSON.stringify(obj.input ?? obj.args ?? {}, null, 2)
+              title: `DSH Tool: ${toolName}`,
+              content: JSON.stringify(obj.input ?? obj.args ?? {}, null, 2),
+              meta: {
+                toolName,
+                acpKind: normalizeAcpToolKind(null, toolName)
+              }
             });
           } else if (type === 'message' || type === 'result') {
             ctx.emit({

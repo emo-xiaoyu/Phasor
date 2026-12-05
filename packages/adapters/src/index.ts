@@ -1,23 +1,33 @@
-import type { AgentDetection, AgentId } from '@phasor/protocol';
+import type { AgentDetection, AgentId, BuiltinAgentId } from '@phasor/protocol';
+import { getCustomAcpAdapter, listCustomAcpAdapters } from './acp-registry.js';
 import { antigravityAdapter } from './antigravity.js';
 import { claudeAdapter } from './claude.js';
 import { codexAdapter } from './codex.js';
 import { discoverAgentsAsync, getCachedAgents, getCachedDefaultModel, setDiscoveryCacheFile } from './discovery.js';
 import { dshAdapter } from './dsh.js';
 import { geminiAdapter } from './gemini.js';
+import { getAgentLifecycleMeta } from './lifecycle.js';
 import { opencodeAdapter } from './opencode.js';
 import { piAdapter } from './pi.js';
-import { getDetectedSystemProxy, resolveCommand, setRuntimeProxySettings } from './process-helper.js';
+import {
+  clearResolvedBinaryCache,
+  getDetectedSystemProxy,
+  resolveCommand,
+  setCustomCommandPaths,
+  setRuntimeProxySettings
+} from './process-helper.js';
 import { simulatorAdapter } from './simulator.js';
 import type { AgentAdapter } from './types.js';
 
 export * from './types.js';
+export * from './acp-registry.js';
 export * from './discovery.js';
+export * from './lifecycle.js';
 export * from './transports/acp.js';
 export * from './transports/http-sse.js';
 export * from './transports/transport-jsonrpc.js';
 
-const ADAPTERS: Record<AgentId, AgentAdapter> = {
+const BUILTIN_ADAPTERS: Record<BuiltinAgentId, AgentAdapter> = {
   antigravity: antigravityAdapter,
   claude: claudeAdapter,
   codex: codexAdapter,
@@ -29,11 +39,19 @@ const ADAPTERS: Record<AgentId, AgentAdapter> = {
 };
 
 export function getAdapter(id: AgentId): AgentAdapter {
-  return ADAPTERS[id];
+  const builtin = BUILTIN_ADAPTERS[id as BuiltinAgentId];
+  if (builtin) return builtin;
+  const custom = getCustomAcpAdapter(id);
+  if (custom) return custom;
+  throw new Error(`Unknown agent adapter: ${id}`);
+}
+
+export function hasAdapter(id: AgentId): boolean {
+  return Boolean(BUILTIN_ADAPTERS[id as BuiltinAgentId] || getCustomAcpAdapter(id));
 }
 
 export function listAdapters(): AgentAdapter[] {
-  return Object.values(ADAPTERS);
+  return [...Object.values(BUILTIN_ADAPTERS), ...listCustomAcpAdapters()];
 }
 
 const DEFAULT_CAPABILITIES = {
@@ -49,6 +67,30 @@ const DEFAULT_CAPABILITIES = {
 export function detectAgents(): AgentDetection[] {
   return listAdapters().map((adapter) => {
     const capabilities = adapter.capabilities ?? DEFAULT_CAPABILITIES;
+    const lifecycle = getAgentLifecycleMeta(adapter.id);
+    const lifecycleFields = {
+      canInstall: lifecycle.canInstall,
+      installCommand: lifecycle.installCommand ?? adapter.installCommandHint ?? null,
+      supportsMirrorInstall: lifecycle.supportsMirrorInstall,
+      supportsOAuthLogin: lifecycle.supportsOAuthLogin,
+      supportsDeviceAuth: lifecycle.supportsDeviceAuth,
+      consoleKeyUrl: lifecycle.consoleKeyUrl,
+      latestVersion: null,
+      updateAvailable: false,
+      updateCheckedAt: null,
+      isCustomAcp: Boolean(adapter.isCustomAcp),
+      acpProtocolMode:
+        adapter.acpProtocolMode ??
+        (adapter.mode === 'builtin'
+          ? 'builtin'
+          : adapter.isCustomAcp
+            ? 'custom_acp'
+            : adapter.transport === 'acp'
+              ? 'native_acp'
+              : 'hybrid_bridge'),
+      acpCommandArgs: adapter.acpCommandArgs ?? [],
+      description: adapter.description ?? null
+    };
     if (adapter.mode === 'builtin') {
       return {
         id: adapter.id,
@@ -70,7 +112,8 @@ export function detectAgents(): AgentDetection[] {
         quotaWindowPrimary: null,
         quotaWindowSecondary: null,
         models: adapter.models ?? [],
-        defaultModel: adapter.defaultModel ?? null
+        defaultModel: adapter.defaultModel ?? null,
+        ...lifecycleFields
       };
     }
     const found = adapter.commandName ? resolveCommand(adapter.commandName) : null;
@@ -94,13 +137,25 @@ export function detectAgents(): AgentDetection[] {
       quotaWindowPrimary: null,
       quotaWindowSecondary: null,
       models: adapter.models ?? [],
-      defaultModel: adapter.defaultModel ?? null
+      defaultModel: adapter.defaultModel ?? null,
+      ...lifecycleFields
     };
   });
 }
 
-export async function detectAgentsLive(opts?: { forceRefresh?: boolean }): Promise<AgentDetection[]> {
+export async function detectAgentsLive(opts?: {
+  forceRefresh?: boolean;
+  activeEnvByAgent?: Partial<Record<AgentId, Record<string, string>>>;
+}): Promise<AgentDetection[]> {
   return discoverAgentsAsync(listAdapters(), opts);
 }
 
-export { getCachedAgents, getCachedDefaultModel, getDetectedSystemProxy, setDiscoveryCacheFile, setRuntimeProxySettings };
+export {
+  clearResolvedBinaryCache,
+  getCachedAgents,
+  getCachedDefaultModel,
+  getDetectedSystemProxy,
+  setCustomCommandPaths,
+  setDiscoveryCacheFile,
+  setRuntimeProxySettings
+};
