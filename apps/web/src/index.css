@@ -345,7 +345,7 @@
 @keyframes phasor-step-in {
   from {
     opacity: 0;
-    transform: translateY(4px);
+    transform: translateY(5px);
   }
   to {
     opacity: 1;
@@ -354,7 +354,71 @@
 }
 
 .phasor-step-in {
-  animation: phasor-step-in 160ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: phasor-step-in 210ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes phasor-ticker-in {
+  from {
+    opacity: 0;
+    transform: translateX(16px);
+    filter: blur(2px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+    filter: blur(0);
+  }
+}
+.phasor-ticker-in {
+  animation: phasor-ticker-in 340ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* Smooth GPU-friendly accordion collapse/expand for execution trace steps & thoughts */
+.phasor-collapse {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 190ms ease;
+}
+
+.phasor-collapse[data-open='true'] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.phasor-collapse-inner {
+  overflow: hidden;
+  min-height: 0;
+}
+
+/* Sleek gliding light-sheen banner for active live execution status */
+@keyframes phasor-banner-sheen {
+  0% {
+    transform: translateX(-120%);
+  }
+  100% {
+    transform: translateX(220%);
+  }
+}
+
+.phasor-live-banner {
+  position: relative;
+  overflow: hidden;
+  background: linear-gradient(90deg, rgba(240, 249, 255, 0.92), rgba(248, 250, 252, 0.96), rgba(245, 243, 255, 0.92));
+  border: 1px solid rgba(14, 165, 233, 0.22);
+  box-shadow: 0 2px 10px -4px rgba(14, 165, 233, 0.16);
+}
+
+.phasor-live-banner::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 45%;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.78), transparent);
+  animation: phasor-banner-sheen 2.2s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  pointer-events: none;
 }
 
 .phasor-no-scrollbar {

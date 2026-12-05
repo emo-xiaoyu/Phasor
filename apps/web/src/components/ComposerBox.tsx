@@ -260,7 +260,7 @@ export function ComposerBox({
     });
   };
 
-  const handleSend = async (e?: React.FormEvent) => {
+  const handleSend = async (e?: React.FormEvent, behaviorOverride?: 'steer' | 'queue') => {
     e?.preventDefault();
     if (!prompt.trim() || sending) return;
     setSending(true);
@@ -271,7 +271,8 @@ export function ComposerBox({
         prompt: prompt.trim(),
         model: task.activeModel ?? null,
         executionMode: task.executionMode ?? 'accept-edits',
-        reasoningEffort: currentEffort
+        reasoningEffort: currentEffort,
+        ...(activeRun ? { activeTurnBehavior: behaviorOverride ?? 'steer' } : {})
       });
       setPrompt('');
     } finally {
@@ -1112,14 +1113,36 @@ export function ComposerBox({
               )}
 
               {activeRun ? (
-                <button
-                  type="button"
-                  onClick={() => void stopRun(activeRun.id, task.id)}
-                  className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-xl border border-rose-200 bg-rose-50 px-2.5 font-semibold text-rose-700 transition hover:bg-rose-100"
-                >
-                  <Square className="h-3 w-3" />
-                  <span>{t.chat.stopBtn}</span>
-                </button>
+                <div className="flex shrink-0 items-center gap-1">
+                  {prompt.trim() && (
+                    <>
+                      <button
+                        type="button"
+                        disabled={sending}
+                        onClick={() => void handleSend(undefined, 'queue')}
+                        className="inline-flex h-7 shrink-0 items-center whitespace-nowrap rounded-xl border border-slate-200 bg-slate-50 px-2 text-[11px] font-medium text-slate-700 transition hover:bg-slate-100 disabled:opacity-50"
+                      >
+                        {t.chat.queueBtn}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={sending}
+                        onClick={() => void handleSend(undefined, 'steer')}
+                        className="inline-flex h-7 shrink-0 items-center whitespace-nowrap rounded-xl bg-sky-600 px-2.5 text-[11px] font-semibold text-white shadow-2xs transition hover:bg-sky-700 disabled:opacity-50"
+                      >
+                        {t.chat.steerBtn}
+                      </button>
+                    </>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => void stopRun(activeRun.id, task.id)}
+                    className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-xl border border-rose-200 bg-rose-50 px-2.5 font-semibold text-rose-700 transition hover:bg-rose-100"
+                  >
+                    <Square className="h-3 w-3" />
+                    <span>{t.chat.stopBtn}</span>
+                  </button>
+                </div>
               ) : (
                 <button
                   type="submit"

@@ -1,4 +1,14 @@
-import { ArrowRightLeft, ArrowUpRight, Play, Plus, Sparkles, Square } from 'lucide-react';
+import {
+  ArrowRightLeft,
+  ArrowUpRight,
+  ChevronRight,
+  LayoutGrid,
+  Merge,
+  Play,
+  Plus,
+  Sparkles,
+  Square
+} from 'lucide-react';
 import { useState } from 'react';
 import { api } from '../api';
 import { useI18n } from '../i18n';
@@ -6,6 +16,7 @@ import { usePhasorStore } from '../store';
 import { AgentBrandIcon } from './AgentBrandIcon';
 import { PhasorLogo } from './PhasorLogo';
 import { SessionConversationPane } from './SessionConversationPane';
+import { SubTopicCreateModal } from './SubTopicCreateModal';
 
 export function ChatView() {
   const {
@@ -17,16 +28,23 @@ export function ChatView() {
     openProcessTreeInInspector,
     setShowCreateModal,
     stopRun,
-    promoteSessionToTask
+    promoteSessionToTask,
+    mergeSubTopicToParent,
+    openTopicTreeOnCanvas
   } = usePhasorStore();
   const { t } = useI18n();
 
   const task = tasks.find((item) => item.id === selectedTaskId);
+  const parentTask = task?.parentTaskId ? tasks.find((item) => item.id === task.parentTaskId) : null;
+  const childSubTopics = task ? tasks.filter((item) => item.parentTaskId === task.id && !item.archived) : [];
   const runs = selectedTaskId ? (runsByTask[selectedTaskId] ?? []) : [];
   const activeRun = runs.find((r) => r.status === 'running');
 
   const [bootingQuick, setBootingQuick] = useState(false);
   const [showHandover, setShowHandover] = useState(false);
+  const [subTopicModalOpen, setSubTopicModalOpen] = useState(false);
+  const [forkFromNodeId, setForkFromNodeId] = useState<string | null>(null);
+  const [mergingBack, setMergingBack] = useState(false);
 
   const launchQuickDemo = async (mode: 'tree' | 'quota') => {
     setBootingQuick(true);
@@ -149,7 +167,27 @@ export function ChatView() {
     <div className="flex flex-1 flex-col overflow-hidden bg-[#F7F8FA]">
       <div className="relative flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 bg-white/90 px-3.5 py-2 text-xs backdrop-blur-md sm:px-5 sm:py-2.5">
         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+          {parentTask && (
+            <button
+              type="button"
+              onClick={() => void selectTask(parentTask.id)}
+              title={t.sidebar.backToParent}
+              className="inline-flex max-w-[160px] items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-slate-600 transition hover:border-sky-300 hover:bg-sky-50 hover:text-sky-700"
+            >
+              <span className="truncate">{parentTask.title}</span>
+              <ChevronRight className="h-3 w-3 shrink-0 text-slate-400" />
+            </button>
+          )}
           <span className="truncate text-sm font-semibold text-slate-900">{task.title}</span>
+          {task.parentTaskId && (
+            <span className="inline-flex shrink-0 items-center rounded-md border border-violet-200/80 bg-violet-50 px-1.5 py-0.5 text-[10px] font-semibold text-violet-700">
+              {task.subTopicKind === 'fork'
+                ? t.sidebar.forkBadge
+                : task.subTopicKind === 'delegate'
+                  ? t.sidebar.delegateBadge
+                  : t.sidebar.subTopicBadge}
+            </span>
+          )}
           {task.kind === 'session' ? (
             <span className="inline-flex shrink-0 items-center gap-1 rounded-md border border-sky-200/80 bg-sky-50 px-2 py-0.5 text-[11px] font-medium text-sky-700">
               {t.sidebar.sessionBadge}
@@ -171,6 +209,49 @@ export function ChatView() {
           )}
         </div>
         <div className="flex shrink-0 items-center gap-2">
+          {parentTask ? (
+            <button
+              type="button"
+              disabled={mergingBack}
+              onClick={async () => {
+                setMergingBack(true);
+                try {
+                  await mergeSubTopicToParent(task.id);
+                } finally {
+                  setMergingBack(false);
+                }
+              }}
+              className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 font-medium text-emerald-700 transition hover:bg-emerald-100 disabled:opacity-50"
+            >
+              <Merge className="h-3.5 w-3.5" />
+              {t.sidebar.mergeToParent}
+            </button>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  setForkFromNodeId(null);
+                  setSubTopicModalOpen(true);
+                }}
+                className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-medium text-slate-700 transition hover:border-sky-300 hover:bg-sky-50 hover:text-sky-700"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                {t.sidebar.newSubTopic}
+              </button>
+              {childSubTopics.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => openTopicTreeOnCanvas(task.id)}
+                  title={t.sidebar.openTreeOnCanvas}
+                  className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1.5 font-medium text-indigo-700 transition hover:bg-indigo-100"
+                >
+                  <LayoutGrid className="h-3.5 w-3.5" />
+                  {t.sidebar.openTreeOnCanvas}
+                </button>
+              )}
+            </>
+          )}
           {task.kind === 'session' && (
             <button
               type="button"
@@ -208,6 +289,21 @@ export function ChatView() {
         variant="full"
         showHandoverExternal={showHandover}
         onCloseHandoverExternal={() => setShowHandover(false)}
+        onForkToSubTopic={(nodeId) => {
+          setForkFromNodeId(nodeId);
+          setSubTopicModalOpen(true);
+        }}
+      />
+
+      <SubTopicCreateModal
+        open={subTopicModalOpen}
+        parentTask={parentTask ?? task}
+        defaultKind={forkFromNodeId ? 'fork' : 'branch'}
+        forkFromNodeId={forkFromNodeId}
+        onClose={() => {
+          setSubTopicModalOpen(false);
+          setForkFromNodeId(null);
+        }}
       />
     </div>
   );

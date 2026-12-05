@@ -1,6 +1,9 @@
 import type {
   AgentDetection,
   AgentId,
+  AgentInstallJob,
+  AgentLoginMode,
+  AgentLoginSession,
   ApprovalRequest,
   Artifact,
   BotActionKind,
@@ -12,7 +15,9 @@ import type {
   DanmakuMode,
   DanmakuSkin,
   DiffResponse,
+  CreateSubTopicInput,
   EventNode,
+  MergeSubTopicBackInput,
   PhasorSettings,
   QuotaProfile,
   Run,
@@ -23,7 +28,7 @@ import type {
   WsEvent
 } from '@phasor/protocol';
 import { create } from 'zustand';
-import { api } from './api';
+import { api, openExternalBrowserUrl } from './api';
 import type { Locale } from './i18n';
 
 export type MainViewMode = 'chat' | 'board' | 'canvas';
@@ -70,6 +75,7 @@ export interface DanmakuItem {
 
 const DEFAULT_SETTINGS: PhasorSettings = {
   engines: {},
+  customAcpAgents: [],
   proxy: {
     mode: 'system',
     proxyUrl: 'http://127.0.0.1:7897',
@@ -146,14 +152,16 @@ const DEFAULT_SETTINGS: PhasorSettings = {
     autoReviewOnReview: false,
     reviewAgentId: null,
     reviewPrompt: '请审查当前工作区的代码变更与架构边界，总结改动亮点、潜在风险及验收结论。',
-    pinBlockedFirst: true
+    pinBlockedFirst: true,
+    columnAgents: {}
   },
   general: {
     surfaceTheme: 'porcelain',
     uiDensity: 'comfortable',
     laserIntensity: 'standard',
     desktopNotifications: true,
-    soundEffects: false
+    soundEffects: false,
+    autoCheckAgentUpdates: true
   },
   bot: {
     enabled: false,
@@ -291,6 +299,15 @@ const CANVAS_STORAGE_KEY = 'phasor.canvas.v1';
 const CANVAS_MAX_UNDO = 30;
 const CANVAS_DEFAULT_ACCENTS: CanvasAccent[] = ['slate', 'slate', 'violet', 'sage', 'sky', 'amber'];
 const inFlightHydrations = new Set<string>();
+const openedAuthUrls = new Set<string>();
+
+export interface AgentAuthModalState {
+  open: boolean;
+  agentId: AgentId;
+  profileId?: string | null;
+  createNewSlot?: boolean;
+  initialMode?: 'oauth' | 'apikey';
+}
 
 interface PersistedCanvasState {
   items: CanvasWindowLayout[];
@@ -406,6 +423,9 @@ interface PhasorUiState {
   showCreateModal: boolean;
   showSettingsModal: boolean;
   settingsTab: SettingsTab;
+  installJobs: Record<string, AgentInstallJob>;
+  activeLoginSession: AgentLoginSession | null;
+  authModalState: AgentAuthModalState | null;
   previewFile: { path: string; content: string } | null;
   danmakuItems: DanmakuItem[];
   inspectorWidth: number;
@@ -432,6 +452,10 @@ interface PhasorUiState {
   setSidebarTab: (tab: SidebarTab) => void;
   createQuickSession: (repoPath?: string) => Promise<Task>;
   promoteSessionToTask: (taskId: string) => Promise<void>;
+  createSubTopic: (parentId: string, input?: Partial<CreateSubTopicInput>) => Promise<Task>;
+  mergeSubTopicToParent: (subTaskId: string, input?: Partial<MergeSubTopicBackInput>) => Promise<void>;
+  promoteSubTopic: (subTaskId: string) => Promise<void>;
+  openTopicTreeOnCanvas: (parentId: string) => void;
   setInspectorTab: (tab: InspectorTab) => void;
   setShowInspector: (open: boolean) => void;
   setInspectorWidth: (width: number) => void;
@@ -451,6 +475,23 @@ interface PhasorUiState {
   setShowCreateModal: (open: boolean) => void;
   openSettings: (tab?: SettingsTab) => void;
   closeSettings: () => void;
+  openAuthModal: (opts: Omit<AgentAuthModalState, 'open'>) => void;
+  closeAuthModal: () => void;
+  startAgentInstall: (agentId: AgentId, useMirror?: boolean) => Promise<AgentInstallJob>;
+  cancelAgentInstall: (jobId: string) => Promise<void>;
+  checkAgentUpdates: (agentId?: AgentId) => Promise<AgentDetection[]>;
+  updateAllAgents: (useMirror?: boolean) => Promise<AgentInstallJob[]>;
+  startAgentLogin: (input: {
+    agentId: AgentId;
+    profileId?: string | null;
+    createNewSlot?: boolean;
+    setAsDefault?: boolean;
+    loginMode?: AgentLoginMode;
+    labelHint?: string;
+  }) => Promise<AgentLoginSession>;
+  submitAgentLoginCode: (sessionId: string, code: string) => Promise<void>;
+  cancelAgentLogin: (sessionId: string) => Promise<void>;
+  switchAgentAccount: (profileId: string) => Promise<void>;
   saveSettings: (patch: Partial<PhasorSettings>) => Promise<void>;
   setPreviewFile: (file: { path: string; content: string } | null) => void;
   openFileInInspector: (taskId: string, filePath: string) => Promise<void>;
@@ -538,6 +579,9 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
   showCreateModal: false,
   showSettingsModal: false,
   settingsTab: 'agents',
+  installJobs: {},
+  activeLoginSession: null,
+  authModalState: null,
   previewFile: null,
   danmakuItems: [],
   inspectorWidth: 640,
@@ -625,6 +669,36 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
   async promoteSessionToTask(taskId) {
     await api.updateTask(taskId, { kind: 'task' });
     set({ sidebarTab: 'tasks' });
+  },
+  async createSubTopic(parentId, input = {}) {
+    const created = await api.createSubTopic(parentId, input);
+    set((state) => ({
+      tasks: [created, ...state.tasks.filter((t) => t.id !== created.id)]
+    }));
+    await get().selectTask(created.id);
+    return created;
+  },
+  async mergeSubTopicToParent(subTaskId, input = {}) {
+    const { parentTask } = await api.mergeSubTopicToParent(subTaskId, input);
+    await get().selectTask(parentTask.id);
+  },
+  async promoteSubTopic(subTaskId) {
+    const promoted = await api.promoteSubTopic(subTaskId);
+    set((state) => ({
+      tasks: state.tasks.map((t) => (t.id === promoted.id ? promoted : t))
+    }));
+  },
+  openTopicTreeOnCanvas(parentId) {
+    const all = get().tasks;
+    const root = all.find((t) => t.id === parentId);
+    if (!root) return;
+    const children = all.filter((t) => t.parentTaskId === parentId && !t.archived);
+    set({ viewMode: 'canvas' });
+    get().addTaskToCanvas(root.id, undefined, true);
+    for (const child of children) {
+      get().addTaskToCanvas(child.id, undefined, false);
+    }
+    get().applyCanvasPreset('columns-2');
   },
   setInspectorTab: (tab) =>
     set((state) => {
@@ -742,6 +816,67 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
       settingsTab: tab ?? state.settingsTab
     })),
   closeSettings: () => set({ showSettingsModal: false }),
+  openAuthModal: (opts) => set({ authModalState: { open: true, ...opts } }),
+  closeAuthModal: () => set({ authModalState: null }),
+  async startAgentInstall(agentId, useMirror = false) {
+    const job = await api.startAgentInstall(agentId, useMirror);
+    set((state) => ({
+      installJobs: { ...state.installJobs, [agentId]: job }
+    }));
+    return job;
+  },
+  async cancelAgentInstall(jobId) {
+    const job = await api.cancelAgentInstall(jobId);
+    set((state) => ({
+      installJobs: { ...state.installJobs, [job.agentId]: job }
+    }));
+  },
+  async checkAgentUpdates(agentId) {
+    const agents = await api.checkAgentUpdates(agentId);
+    set({ agents });
+    return agents;
+  },
+  async updateAllAgents(useMirror = true) {
+    const jobs = await api.updateAllAgents(useMirror);
+    set((state) => {
+      const nextJobs = { ...state.installJobs };
+      for (const job of jobs) {
+        nextJobs[job.agentId] = job;
+      }
+      return { installJobs: nextJobs };
+    });
+    return jobs;
+  },
+  async startAgentLogin(input) {
+    const session = await api.startAgentLogin(input.agentId, {
+      profileId: input.profileId,
+      createNewSlot: input.createNewSlot,
+      setAsDefault: input.setAsDefault,
+      loginMode: input.loginMode,
+      labelHint: input.labelHint
+    });
+    set({ activeLoginSession: session });
+    if (session.authUrl) {
+      const key = `${session.id}:${session.authUrl}`;
+      if (!openedAuthUrls.has(key)) {
+        openedAuthUrls.add(key);
+        void openExternalBrowserUrl(session.authUrl);
+      }
+    }
+    return session;
+  },
+  async submitAgentLoginCode(sessionId, code) {
+    const session = await api.submitAgentLoginCode(sessionId, code);
+    set({ activeLoginSession: session });
+  },
+  async cancelAgentLogin(sessionId) {
+    const session = await api.cancelAgentLogin(sessionId);
+    set({ activeLoginSession: session });
+  },
+  async switchAgentAccount(profileId) {
+    await api.setDefaultQuota(profileId);
+    await get().bootstrap();
+  },
   async saveSettings(patch) {
     const res = await api.updateSettings(patch);
     set({ settings: res.settings, systemProxy: res.systemProxy });
@@ -1073,6 +1208,27 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
     } else if (evt.event === 'agents.updated') {
       set({ agents: evt.payload });
       void api.listQuotas().then((quotas) => set({ quotas })).catch(() => {});
+    } else if (evt.event === 'agent.install.updated') {
+      const job = evt.payload;
+      set((state) => ({
+        installJobs: { ...state.installJobs, [job.agentId]: job }
+      }));
+      if (job.status === 'completed') {
+        void get().refreshAgents();
+      }
+    } else if (evt.event === 'agent.login.updated') {
+      const session = evt.payload;
+      set({ activeLoginSession: session });
+      if (session.authUrl) {
+        const key = `${session.id}:${session.authUrl}`;
+        if (!openedAuthUrls.has(key)) {
+          openedAuthUrls.add(key);
+          void openExternalBrowserUrl(session.authUrl);
+        }
+      }
+      if (session.status === 'completed') {
+        void get().refreshAgents();
+      }
     } else if (evt.event === 'bot.status') {
       set((state) => ({
         botState: { ...state.botState, status: evt.payload }

@@ -1,5 +1,10 @@
 import type {
+  AcpProbeResult,
   AgentDetection,
+  AgentId,
+  AgentInstallJob,
+  AgentLoginMode,
+  AgentLoginSession,
   AllowedToolRule,
   ApprovalRequest,
   Artifact,
@@ -12,7 +17,9 @@ import type {
   ChannelWebhook,
   CreateQuotaProfileInput,
   CreateSkillInput,
+  CreateSubTopicInput,
   CreateTaskInput,
+  CustomAcpAgentConfig,
   DiffResponse,
   DirectoryListingResponse,
   DiscoveredMcpServer,
@@ -23,6 +30,7 @@ import type {
   HandoverInput,
   LanAccessInfo,
   McpProbeResult,
+  MergeSubTopicBackInput,
   PhasorSettings,
   PickFolderResponse,
   ProviderModelSpec,
@@ -103,6 +111,33 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 export const api = {
   getAgents: (refresh = false) => request<AgentDetection[]>(`/api/agents${refresh ? '?refresh=1' : ''}`),
+  getAcpPresets: () =>
+    request<
+      Array<{
+        presetId: string;
+        id: string;
+        label: string;
+        command: string;
+        args: string[];
+        descriptionZh: string;
+        descriptionEn: string;
+        installCommand: string;
+      }>
+    >('/api/agents/acp/presets'),
+  upsertCustomAcpAgent: (config: CustomAcpAgentConfig) =>
+    request<AgentDetection[]>('/api/agents/acp/custom', {
+      method: 'POST',
+      body: JSON.stringify(config)
+    }),
+  deleteCustomAcpAgent: (id: string) =>
+    request<AgentDetection[]>(`/api/agents/acp/custom/${encodeURIComponent(id)}`, {
+      method: 'DELETE'
+    }),
+  probeCustomAcpAgent: (input: { command: string; args: string[]; env?: Record<string, string> }) =>
+    request<AcpProbeResult>('/api/agents/acp/probe', {
+      method: 'POST',
+      body: JSON.stringify(input)
+    }),
   getSpecialists: () => request<SpecialistPreset[]>('/api/specialists'),
   upsertSpecialist: (input: UpsertSpecialistInput) =>
     request<SpecialistPreset>('/api/specialists', { method: 'POST', body: JSON.stringify(input) }),
@@ -124,6 +159,55 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ path })
     }),
+  openExternalUrl: (url: string) =>
+    request<{ ok: boolean }>('/api/settings/open-url', {
+      method: 'POST',
+      body: JSON.stringify({ url })
+    }),
+  listAgentInstallJobs: () => request<AgentInstallJob[]>('/api/agents/install-jobs'),
+  startAgentInstall: (agentId: AgentId, useMirror = false) =>
+    request<AgentInstallJob>(`/api/agents/${encodeURIComponent(agentId)}/install`, {
+      method: 'POST',
+      body: JSON.stringify({ useMirror })
+    }),
+  cancelAgentInstall: (jobId: string) =>
+    request<AgentInstallJob>(`/api/agents/install-jobs/${encodeURIComponent(jobId)}/cancel`, {
+      method: 'POST'
+    }),
+  checkAgentUpdates: (agentId?: AgentId) =>
+    request<AgentDetection[]>('/api/agents/check-updates', {
+      method: 'POST',
+      body: JSON.stringify(agentId ? { agentId } : {})
+    }),
+  updateAllAgents: (useMirror = true) =>
+    request<AgentInstallJob[]>('/api/agents/update-all', {
+      method: 'POST',
+      body: JSON.stringify({ useMirror })
+    }),
+  listAgentLoginSessions: () => request<AgentLoginSession[]>('/api/agents/login-sessions'),
+  startAgentLogin: (
+    agentId: AgentId,
+    input: {
+      profileId?: string | null;
+      createNewSlot?: boolean;
+      setAsDefault?: boolean;
+      loginMode?: AgentLoginMode;
+      labelHint?: string;
+    }
+  ) =>
+    request<AgentLoginSession>(`/api/agents/${encodeURIComponent(agentId)}/login`, {
+      method: 'POST',
+      body: JSON.stringify(input)
+    }),
+  submitAgentLoginCode: (sessionId: string, code: string) =>
+    request<AgentLoginSession>(`/api/agents/login-sessions/${encodeURIComponent(sessionId)}/code`, {
+      method: 'POST',
+      body: JSON.stringify({ code })
+    }),
+  cancelAgentLogin: (sessionId: string) =>
+    request<AgentLoginSession>(`/api/agents/login-sessions/${encodeURIComponent(sessionId)}/cancel`, {
+      method: 'POST'
+    }),
   listDirectories: (dirPath?: string) =>
     request<DirectoryListingResponse>(
       dirPath ? `/api/fs/directories?path=${encodeURIComponent(dirPath)}` : '/api/fs/directories'
@@ -140,6 +224,23 @@ export const api = {
     request<Task>(`/api/tasks/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }),
   deleteTask: (id: string) =>
     request<{ ok: boolean }>(`/api/tasks/${id}`, { method: 'DELETE' }),
+  createSubTopic: (parentId: string, input: Partial<CreateSubTopicInput>) =>
+    request<Task>(`/api/tasks/${encodeURIComponent(parentId)}/subtopics`, {
+      method: 'POST',
+      body: JSON.stringify(input)
+    }),
+  mergeSubTopicToParent: (subTaskId: string, input?: Partial<MergeSubTopicBackInput>) =>
+    request<{ parentTask: Task; handoverNode: EventNode }>(
+      `/api/tasks/${encodeURIComponent(subTaskId)}/merge-to-parent`,
+      {
+        method: 'POST',
+        body: JSON.stringify(input ?? {})
+      }
+    ),
+  promoteSubTopic: (subTaskId: string) =>
+    request<Task>(`/api/tasks/${encodeURIComponent(subTaskId)}/promote`, {
+      method: 'POST'
+    }),
   listRuns: (taskId: string) => request<Run[]>(`/api/tasks/${taskId}/runs`),
   startRun: (taskId: string, input: StartRunInput) =>
     request<Run>(`/api/tasks/${taskId}/runs`, { method: 'POST', body: JSON.stringify(input) }),
@@ -306,6 +407,29 @@ export const api = {
       body: JSON.stringify({ channel })
     })
 };
+
+export async function openExternalBrowserUrl(url: string): Promise<boolean> {
+  if (!/^https?:\/\//i.test(url)) return false;
+  if (window.phasorDesktop?.openExternal) {
+    try {
+      return await window.phasorDesktop.openExternal(url);
+    } catch {
+      // Fall through to daemon/browser fallback
+    }
+  }
+  try {
+    const res = await api.openExternalUrl(url);
+    if (res.ok) return true;
+  } catch {
+    // Fall back to window.open for remote browser clients
+  }
+  try {
+    const opened = window.open(url, '_blank', 'noopener,noreferrer');
+    return Boolean(opened);
+  } catch {
+    return false;
+  }
+}
 
 export async function pickLocalFolder(
   initialPath?: string

@@ -241,13 +241,15 @@ function AssistantTurnCard({
   worktreePath,
   streamingNodeIds,
   onTrace,
-  onOpenFile
+  onOpenFile,
+  onForkToSubTopic
 }: {
   turn: Extract<ChatDisplayItem, { kind: 'assistant_turn' }>;
   worktreePath?: string;
   streamingNodeIds: Record<string, boolean>;
   onTrace: (id: string) => void;
   onOpenFile: (filePath: string) => void;
+  onForkToSubTopic?: (nodeId: string) => void;
 }) {
   const { t, locale } = useI18n();
   const agents = usePhasorStore((s) => s.agents);
@@ -382,6 +384,17 @@ function AssistantTurnCard({
               className="rounded-md p-1 text-slate-400 hover:bg-slate-200/60 hover:text-slate-700"
             >
               {copied ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
+            </button>
+          )}
+          {lastTraceOrMsgId && onForkToSubTopic && (
+            <button
+              type="button"
+              onClick={() => onForkToSubTopic(lastTraceOrMsgId)}
+              title={t.sidebar.forkToSubTopic}
+              className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-medium text-violet-600 hover:bg-violet-50"
+            >
+              <GitFork className="h-3 w-3" />
+              {t.sidebar.forkBadge}
             </button>
           )}
           {lastTraceOrMsgId && (
@@ -578,6 +591,17 @@ function AssistantTurnCard({
                 className="rounded-md p-1 text-slate-400 hover:bg-slate-200/60 hover:text-slate-700"
               >
                 {copied ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
+              </button>
+            )}
+            {lastTraceOrMsgId && onForkToSubTopic && (
+              <button
+                type="button"
+                onClick={() => onForkToSubTopic(lastTraceOrMsgId)}
+                title={t.sidebar.forkToSubTopic}
+                className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 font-sans text-[10px] font-medium text-violet-600 hover:bg-violet-50"
+              >
+                <GitFork className="h-3 w-3" />
+                {t.sidebar.forkBadge}
               </button>
             )}
             {lastTraceOrMsgId && (
@@ -874,12 +898,14 @@ export function SessionConversationPane({
   task,
   variant = 'full',
   showHandoverExternal,
-  onCloseHandoverExternal
+  onCloseHandoverExternal,
+  onForkToSubTopic
 }: {
   task: Task;
   variant?: 'full' | 'canvas';
   showHandoverExternal?: boolean;
   onCloseHandoverExternal?: () => void;
+  onForkToSubTopic?: (nodeId: string) => void;
 }) {
   const {
     nodesByTask,
@@ -1151,6 +1177,7 @@ export function SessionConversationPane({
                       streamingNodeIds={streamingNodeIds}
                       onTrace={handleTrace}
                       onOpenFile={(filePath) => void openFileInInspector(task.id, filePath)}
+                      onForkToSubTopic={onForkToSubTopic}
                     />
                   </div>
                 ) : (

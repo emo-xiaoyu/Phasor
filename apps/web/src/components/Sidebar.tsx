@@ -7,10 +7,15 @@ import {
   Bot,
   Brain,
   CheckSquare,
+  ChevronRight,
   ClipboardList,
-  GitBranch,
+  FolderOpen,
+  FolderTree,
   Layers,
-  MessageSquare,
+  LayoutGrid,
+  List,
+  Merge,
+  MessageCircle,
   Plus,
   Power,
   Radar,
@@ -27,6 +32,8 @@ import { useI18n } from '../i18n';
 import { type BotSectionTab, type SidebarTab, usePhasorStore } from '../store';
 import { AgentBrandIcon } from './AgentBrandIcon';
 import { FluidPillBar } from './FluidPillBar';
+import { FolderPickerModal } from './FolderPickerModal';
+import { SubTopicCreateModal } from './SubTopicCreateModal';
 
 const STATUS_DOT: Record<string, string> = {
   todo: 'bg-slate-400',
@@ -69,6 +76,9 @@ export function Sidebar() {
     selectTask,
     createQuickSession,
     promoteSessionToTask,
+    promoteSubTopic,
+    mergeSubTopicToParent,
+    openTopicTreeOnCanvas,
     addTaskToCanvas,
     setShowCreateModal,
     toggleBot,
@@ -84,6 +94,11 @@ export function Sidebar() {
   const [sessionScope, setSessionScope] = useState<'sessions' | 'all'>('sessions');
   const [sessionRepo, setSessionRepo] = useState('');
   const [creatingSession, setCreatingSession] = useState(false);
+  const [groupByProject, setGroupByProject] = useState(true);
+  const [collapsedProjects, setCollapsedProjects] = useState<Record<string, boolean>>({});
+  const [collapsedTopics, setCollapsedTopics] = useState<Record<string, boolean>>({});
+  const [subTopicParent, setSubTopicParent] = useState<Task | null>(null);
+  const [showSessionFolderPicker, setShowSessionFolderPicker] = useState(false);
 
   const onCanvasIds = new Set(canvasItems.map((item) => item.taskId));
   const standaloneSessions = tasks.filter((item) => !item.archived && item.kind === 'session');
@@ -144,6 +159,21 @@ export function Sidebar() {
     }
   };
 
+  const handlePickSessionFolder = async () => {
+    try {
+      const picked = await api.pickNativeFolder(sessionRepo || undefined);
+      if (picked.supported) {
+        if (!picked.canceled && picked.path) {
+          setSessionRepo(picked.path);
+        }
+        return;
+      }
+    } catch {
+      // Fallback to web folder picker modal
+    }
+    setShowSessionFolderPicker(true);
+  };
+
   const botChannels: Array<{
     id: BotSectionTab;
     icon: typeof Sparkles;
@@ -179,22 +209,25 @@ export function Sidebar() {
 
   return (
     <aside className="flex w-64 shrink-0 flex-col border-r border-slate-200/80 bg-white/85 backdrop-blur-xl xl:w-72">
-      {/* 3-Mode Top Switcher: Bot | 会话 | 任务 */}
-      <div className="border-b border-slate-200/70 p-2.5">
+      {/* 3-Mode Top Switcher: Minimal Thin-Stroke Navigation */}
+      <div className="border-b border-slate-200/60 px-3 pt-2.5 pb-2">
         <FluidPillBar<SidebarTab>
           value={sidebarTab}
           onChange={(tab) => setSidebarTab(tab)}
-          className="grid w-full grid-cols-3"
-          buttonClassName="justify-center px-1.5 py-1.5 text-[11px]"
+          className="grid w-full grid-cols-3 bg-slate-100/75 p-0.5"
+          buttonClassName="justify-center gap-1.5 rounded-lg px-2 py-1.5 text-[11.5px] font-medium"
           options={[
             {
               id: 'bot',
               label: (
-                <span className="inline-flex items-center gap-1">
+                <span className="inline-flex items-center gap-1.5">
                   <span className="relative flex items-center">
-                    <Bot className={`h-3.5 w-3.5 ${botState.status.enabled ? 'text-emerald-600' : ''}`} />
+                    <Sparkles
+                      strokeWidth={1.65}
+                      className={`h-3.5 w-3.5 ${botState.status.enabled ? 'text-emerald-600' : 'text-slate-500'}`}
+                    />
                     {botState.status.enabled && (
-                      <span className="absolute -top-0.5 -right-0.5 h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500" />
+                      <span className="absolute -top-0.5 -right-0.5 h-1.5 w-1.5 rounded-full bg-emerald-500" />
                     )}
                   </span>
                   <span>{t.sidebar.tabs.bot}</span>
@@ -202,22 +235,20 @@ export function Sidebar() {
               ),
               badge:
                 alertCount > 0 ? (
-                  <span className="rounded-full bg-amber-500 px-1 text-[9px] font-bold text-white">
-                    {alertCount}
-                  </span>
+                  <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />
                 ) : undefined
             },
             {
               id: 'sessions',
               label: (
-                <span className="inline-flex items-center gap-1">
-                  <MessageSquare className="h-3.5 w-3.5" />
+                <span className="inline-flex items-center gap-1.5">
+                  <MessageCircle strokeWidth={1.65} className="h-3.5 w-3.5" />
                   <span>{t.sidebar.tabs.sessions}</span>
                 </span>
               ),
               badge:
                 standaloneSessions.length > 0 ? (
-                  <span className="rounded-full bg-slate-200/80 px-1 text-[9px] font-semibold text-slate-600">
+                  <span className="text-[10px] font-normal text-slate-400">
                     {standaloneSessions.length}
                   </span>
                 ) : undefined
@@ -225,14 +256,14 @@ export function Sidebar() {
             {
               id: 'tasks',
               label: (
-                <span className="inline-flex items-center gap-1">
-                  <Layers className="h-3.5 w-3.5" />
+                <span className="inline-flex items-center gap-1.5">
+                  <Layers strokeWidth={1.65} className="h-3.5 w-3.5" />
                   <span>{t.sidebar.tabs.tasks}</span>
                 </span>
               ),
               badge:
                 activeTaskCount > 0 ? (
-                  <span className="rounded-full bg-slate-200/80 px-1 text-[9px] font-semibold text-slate-600">
+                  <span className="text-[10px] font-normal text-slate-400">
                     {activeTaskCount}
                   </span>
                 ) : undefined
@@ -372,51 +403,73 @@ export function Sidebar() {
       {/* MODE 2: SESSIONS */}
       {sidebarTab === 'sessions' && (
         <div className="flex flex-1 flex-col overflow-hidden">
-          <div className="space-y-2 border-b border-slate-200/70 p-3">
+          <div className="space-y-2 border-b border-slate-200/60 px-3 py-2.5">
             <div className="flex items-center gap-1.5">
-              {settings.projects.length > 0 && (
+              <div className="flex min-w-0 flex-1 items-center gap-1 rounded-lg bg-slate-100/75 px-2 py-1 focus-within:bg-white focus-within:ring-1 focus-within:ring-sky-400/60">
+                <FolderOpen strokeWidth={1.65} className="h-3.5 w-3.5 shrink-0 text-slate-400" />
                 <select
                   value={sessionRepo}
                   onChange={(e) => setSessionRepo(e.target.value)}
-                  className="min-w-0 flex-1 truncate rounded-lg border border-slate-200 bg-slate-50 px-2 py-1.5 text-[11px] text-slate-700 outline-none focus:border-sky-400"
+                  className="min-w-0 flex-1 truncate bg-transparent py-0.5 text-[11px] font-medium text-slate-700 outline-none"
                 >
-                  <option value="">{settings.projects[0]?.name || 'Workspace'}</option>
+                  <option value="">{settings.projects[0]?.name || t.sidebar.generalProject}</option>
                   {settings.projects.map((p) => (
                     <option key={p.id} value={p.repoPath}>
                       {p.name}
                     </option>
                   ))}
+                  {sessionRepo && !settings.projects.some((p) => p.repoPath === sessionRepo) && (
+                    <option value={sessionRepo}>
+                      {sessionRepo.replace(/\\/g, '/').split('/').filter(Boolean).pop() || sessionRepo}
+                    </option>
+                  )}
                 </select>
-              )}
+              </div>
+              <button
+                type="button"
+                onClick={() => void handlePickSessionFolder()}
+                title={t.sidebar.chooseWorkspaceFolder}
+                className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-slate-500 transition hover:bg-slate-100 hover:text-slate-900"
+              >
+                <FolderOpen strokeWidth={1.65} className="h-3.5 w-3.5" />
+              </button>
               <button
                 type="button"
                 disabled={creatingSession}
                 onClick={() => void handleNewSession()}
-                className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-white shadow-xs transition hover:bg-slate-800 active:scale-[0.97] disabled:opacity-50"
+                title={t.sidebar.newSession}
+                className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-slate-900 text-white shadow-2xs transition hover:bg-slate-800 active:scale-95 disabled:opacity-50"
               >
-                <Plus className="h-3.5 w-3.5" />
-                {t.sidebar.newSession}
+                <Plus strokeWidth={2} className="h-3.5 w-3.5" />
               </button>
             </div>
+            {sessionRepo && (
+              <div className="truncate font-mono text-[10px] text-slate-400" title={sessionRepo}>
+                {sessionRepo}
+              </div>
+            )}
 
             <div className="relative">
-              <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+              <Search
+                strokeWidth={1.65}
+                className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-400"
+              />
               <input
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder={t.sidebar.searchSessions}
-                className="w-full rounded-lg border border-slate-200/90 bg-slate-50/80 py-1.5 pr-2.5 pl-8 text-xs text-slate-800 outline-none transition placeholder:text-slate-400 focus:border-sky-400 focus:bg-white focus:ring-2 focus:ring-sky-500/10"
+                className="w-full rounded-lg bg-slate-100/75 py-1.5 pr-2.5 pl-8 text-xs text-slate-800 outline-none transition placeholder:text-slate-400 focus:bg-white focus:ring-1 focus:ring-sky-400/60"
               />
             </div>
 
-            <div className="grid grid-cols-2 gap-1 rounded-lg bg-slate-100 p-0.5 text-[10px]">
+            <div className="flex items-center gap-1 text-[11px]">
               <button
                 type="button"
                 onClick={() => setSessionScope('sessions')}
-                className={`rounded-md py-1 font-medium transition ${
+                className={`rounded-md px-2 py-0.5 transition ${
                   effectiveSessionScope === 'sessions'
-                    ? 'bg-white text-slate-900 shadow-2xs'
-                    : 'text-slate-500 hover:text-slate-800'
+                    ? 'bg-slate-900/6 font-semibold text-slate-900'
+                    : 'font-normal text-slate-400 hover:text-slate-700'
                 }`}
               >
                 {t.sidebar.sessionScopeOnly} ({standaloneSessions.length})
@@ -424,10 +477,10 @@ export function Sidebar() {
               <button
                 type="button"
                 onClick={() => setSessionScope('all')}
-                className={`rounded-md py-1 font-medium transition ${
+                className={`rounded-md px-2 py-0.5 transition ${
                   effectiveSessionScope === 'all'
-                    ? 'bg-white text-slate-900 shadow-2xs'
-                    : 'text-slate-500 hover:text-slate-800'
+                    ? 'bg-slate-900/6 font-semibold text-slate-900'
+                    : 'font-normal text-slate-400 hover:text-slate-700'
                 }`}
               >
                 {t.sidebar.sessionScopeAll} ({tasks.filter((x) => !x.archived).length})
@@ -435,9 +488,9 @@ export function Sidebar() {
             </div>
           </div>
 
-          <div className="flex-1 space-y-1.5 overflow-y-auto p-2.5">
+          <div className="flex-1 space-y-0.5 overflow-y-auto px-2 py-2">
             {filteredSessions.length === 0 ? (
-              <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50/60 p-5 text-center text-xs text-slate-500">
+              <div className="rounded-xl border border-dashed border-slate-200/80 bg-slate-50/40 p-5 text-center text-xs text-slate-500">
                 <p className="font-medium text-slate-700">{t.sidebar.emptySessions}</p>
                 <p className="mt-1 text-[11px] text-slate-400">{t.sidebar.emptySessionsHint}</p>
               </div>
@@ -459,67 +512,68 @@ export function Sidebar() {
                       void selectTask(item.id);
                       setViewMode('chat');
                     }}
-                    className={`group cursor-pointer rounded-xl border p-2.5 transition-all ${
+                    className={`group relative cursor-pointer rounded-lg px-2.5 py-2 transition-all ${
                       selected
-                        ? 'border-sky-300 bg-white shadow-[0_2px_12px_-3px_rgba(14,165,233,0.18)] ring-1 ring-sky-500/15'
-                        : 'border-transparent bg-transparent hover:border-slate-200/80 hover:bg-white/90'
+                        ? 'bg-white text-slate-950 shadow-[0_1px_6px_-2px_rgba(15,23,42,0.12)] ring-1 ring-slate-200/90'
+                        : 'text-slate-700 hover:bg-slate-100/75'
                     }`}
                   >
-                    <div className="flex items-start justify-between gap-2">
+                    {selected && (
+                      <span className="absolute top-2 bottom-2 left-0 w-[2.5px] rounded-full bg-sky-500" />
+                    )}
+                    <div className="flex items-center justify-between gap-2">
                       <div className="flex min-w-0 items-center gap-2">
                         <span
-                          className={`relative flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border border-slate-200/80 bg-slate-50 ${
-                            isRunning ? 'ring-2 ring-sky-400/50' : ''
+                          className={`relative flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-slate-100/80 ${
+                            isRunning ? 'ring-1 ring-sky-400/60' : ''
                           }`}
                         >
                           <AgentBrandIcon agentId={item.activeAgentId} size={13} />
+                          <span
+                            className={`absolute -right-0.5 -bottom-0.5 h-1.5 w-1.5 rounded-full ring-1 ring-white ${
+                              STATUS_DOT[item.status] ?? STATUS_DOT.todo
+                            }`}
+                          />
                         </span>
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-1.5">
-                            <span
-                              className={`truncate text-xs font-semibold ${
-                                selected ? 'text-slate-950' : 'text-slate-800'
-                              }`}
-                            >
-                              {item.title}
-                            </span>
-                            {item.kind === 'session' && (
-                              <span className="shrink-0 rounded bg-sky-50 px-1 py-0 text-[9px] font-medium text-sky-700">
-                                {t.sidebar.sessionBadge}
-                              </span>
-                            )}
-                          </div>
-                          <div className="truncate text-[10px] text-slate-400">
-                            {item.activeAgentId} · {formatShortTime(item.updatedAt)}
-                          </div>
-                        </div>
+                        <span
+                          className={`truncate text-[12.5px] ${
+                            selected ? 'font-semibold text-slate-950' : 'font-medium text-slate-700'
+                          }`}
+                        >
+                          {item.title}
+                        </span>
                       </div>
 
                       <div className="flex shrink-0 items-center gap-0.5">
-                        {item.kind === 'session' && (
+                        <span className="text-[10px] text-slate-400 group-hover:hidden">
+                          {formatShortTime(item.updatedAt)}
+                        </span>
+                        <div className="hidden items-center gap-0.5 group-hover:flex">
+                          {item.kind === 'session' && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void promoteSessionToTask(item.id);
+                              }}
+                              title={t.sidebar.promoteToTask}
+                              className="rounded p-0.5 text-slate-400 transition hover:bg-violet-50 hover:text-violet-600"
+                            >
+                              <ArrowUpRight strokeWidth={1.75} className="h-3 w-3" />
+                            </button>
+                          )}
                           <button
                             type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              void promoteSessionToTask(item.id);
-                            }}
-                            title={t.sidebar.promoteToTask}
-                            className="rounded p-1 text-slate-400 opacity-0 transition hover:bg-violet-50 hover:text-violet-600 group-hover:opacity-100"
+                            onClick={(e) => void handleDelete(e, item.id)}
+                            title={t.sidebar.deleteTask}
+                            className="rounded p-0.5 text-slate-400 transition hover:bg-rose-50 hover:text-rose-500"
                           >
-                            <ArrowUpRight className="h-3.5 w-3.5" />
+                            <Trash2 strokeWidth={1.75} className="h-3 w-3" />
                           </button>
-                        )}
-                        <button
-                          type="button"
-                          onClick={(e) => void handleDelete(e, item.id)}
-                          title={t.sidebar.deleteTask}
-                          className="rounded p-1 text-slate-400 opacity-0 transition hover:bg-rose-50 hover:text-rose-500 group-hover:opacity-100"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
+                        </div>
                       </div>
                     </div>
-                    <p className="mt-1.5 truncate text-[11px] text-slate-500">{previewText}</p>
+                    <p className="mt-1 truncate pl-7 text-[11px] text-slate-400">{previewText}</p>
                   </div>
                 );
               })
@@ -528,34 +582,52 @@ export function Sidebar() {
         </div>
       )}
 
-      {/* MODE 3: TASKS */}
+      {/* MODE 3: TASKS (Minimal Porcelain 3-Level Tree) */}
       {sidebarTab === 'tasks' && (
         <div className="flex flex-1 flex-col overflow-hidden">
-          <div className="space-y-2 border-b border-slate-200/70 p-3">
-            <div className="flex items-center justify-between gap-2">
-              <span className="truncate text-[11px] font-semibold tracking-wider text-slate-500 uppercase">
-                {t.sidebar.workspaces} · {activeTaskCount}
-              </span>
+          <div className="space-y-2 border-b border-slate-200/60 px-3 py-2.5">
+            {/* Row 1: Unified Search + Tree/Flat Toggle + Quick Create */}
+            <div className="flex items-center gap-1.5">
+              <div className="relative min-w-0 flex-1">
+                <Search
+                  strokeWidth={1.65}
+                  className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-400"
+                />
+                <input
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder={t.sidebar.searchPlaceholder}
+                  className="w-full rounded-lg bg-slate-100/75 py-1.5 pr-2.5 pl-8 text-xs text-slate-800 outline-none transition placeholder:text-slate-400 focus:bg-white focus:ring-1 focus:ring-sky-400/60"
+                />
+              </div>
               <button
-                onClick={() => setShowCreateModal(true)}
-                className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-white shadow-xs transition hover:bg-slate-800 active:scale-[0.97]"
+                type="button"
+                onClick={() => setGroupByProject((v) => !v)}
+                title={groupByProject ? t.sidebar.flatList : t.sidebar.groupByProject}
+                className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition ${
+                  groupByProject
+                    ? 'bg-slate-200/70 text-slate-800'
+                    : 'text-slate-400 hover:bg-slate-100 hover:text-slate-700'
+                }`}
               >
-                <Plus className="h-3.5 w-3.5" />
-                {t.sidebar.newTask}
+                {groupByProject ? (
+                  <FolderTree strokeWidth={1.65} className="h-3.5 w-3.5" />
+                ) : (
+                  <List strokeWidth={1.65} className="h-3.5 w-3.5" />
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowCreateModal(true)}
+                title={t.sidebar.newTask}
+                className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-slate-900 text-white shadow-2xs transition hover:bg-slate-800 active:scale-95"
+              >
+                <Plus strokeWidth={2} className="h-3.5 w-3.5" />
               </button>
             </div>
 
-            <div className="relative">
-              <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
-              <input
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder={t.sidebar.searchPlaceholder}
-                className="w-full rounded-lg border border-slate-200/90 bg-slate-50/80 py-1.5 pr-2.5 pl-8 text-xs text-slate-800 outline-none transition placeholder:text-slate-400 focus:border-sky-400 focus:bg-white focus:ring-2 focus:ring-sky-500/10"
-              />
-            </div>
-
-            <div className="flex items-center gap-1 overflow-x-auto pb-0.5 text-[10px]">
+            {/* Row 2: Borderless Minimal Status Filter Tabs */}
+            <div className="flex items-center gap-0.5 overflow-x-auto text-[11px]">
               {TASK_FILTERS.map((st) => {
                 const active = taskStatusFilter === st;
                 return (
@@ -563,10 +635,10 @@ export function Sidebar() {
                     key={st}
                     type="button"
                     onClick={() => setTaskStatusFilter(st)}
-                    className={`shrink-0 rounded-md border px-2 py-0.5 font-medium transition ${
+                    className={`shrink-0 rounded-md px-2 py-0.5 transition ${
                       active
-                        ? 'border-sky-300 bg-sky-50 text-sky-800'
-                        : 'border-slate-200 bg-white text-slate-500 hover:text-slate-800'
+                        ? 'bg-slate-900/6 font-semibold text-slate-900'
+                        : 'font-normal text-slate-400 hover:text-slate-700'
                     }`}
                   >
                     {t.sidebar.statusFilters[st]}
@@ -576,9 +648,9 @@ export function Sidebar() {
             </div>
           </div>
 
-          <div className="flex-1 space-y-1.5 overflow-y-auto p-2.5">
+          <div className="flex-1 space-y-2 overflow-y-auto px-2 py-2.5">
             {filteredTasks.length === 0 ? (
-              <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50/60 p-5 text-center text-xs text-slate-500">
+              <div className="rounded-xl border border-dashed border-slate-200/80 bg-slate-50/40 p-5 text-center text-xs text-slate-500">
                 {taskItems.length === 0 ? (
                   <>
                     <p className="font-medium text-slate-700">{t.sidebar.emptyTitle}</p>
@@ -594,113 +666,311 @@ export function Sidebar() {
                   <p>{t.sidebar.noMatch}</p>
                 )}
               </div>
-            ) : (
-              filteredTasks.map((task: Task) => {
+            ) : (() => {
+              const childrenByParent = new Map<string, Task[]>();
+              const rootTasks: Task[] = [];
+              const filteredIdSet = new Set(filteredTasks.map((item) => item.id));
+              for (const task of filteredTasks) {
+                if (task.parentTaskId && filteredIdSet.has(task.parentTaskId)) {
+                  const arr = childrenByParent.get(task.parentTaskId) ?? [];
+                  arr.push(task);
+                  childrenByParent.set(task.parentTaskId, arr);
+                } else {
+                  rootTasks.push(task);
+                }
+              }
+
+              const renderSubTopicTag = (kind?: Task['subTopicKind']) => {
+                const label =
+                  kind === 'fork'
+                    ? t.sidebar.forkBadge
+                    : kind === 'delegate'
+                      ? t.sidebar.delegateBadge
+                      : t.sidebar.subTopicBadge;
+                return (
+                  <span className="shrink-0 text-[10px] font-normal text-slate-400">
+                    {label}
+                  </span>
+                );
+              };
+
+              const renderTaskRow = (task: Task, isChild = false) => {
                 const selected = task.id === selectedTaskId;
                 const onCanvas = viewMode === 'canvas' && onCanvasIds.has(task.id);
                 const hasApproval = approvals.some((a) => a.status === 'pending' && a.taskId === task.id);
                 const checks = task.checklist ?? [];
                 const doneChecks = checks.filter((c) => c.done).length;
+                const children = !isChild ? (childrenByParent.get(task.id) ?? []) : [];
+                const topicCollapsed = Boolean(collapsedTopics[task.id]);
 
                 return (
-                  <div
-                    key={task.id}
-                    draggable
-                    onDragStart={(e) => {
-                      e.dataTransfer.setData('application/phasor-task-id', task.id);
-                      e.dataTransfer.effectAllowed = 'copyMove';
-                    }}
-                    onClick={() => {
-                      void selectTask(task.id);
-                      if (viewMode === 'canvas') {
-                        addTaskToCanvas(task.id, undefined, true);
-                      }
-                    }}
-                    className={`group cursor-pointer rounded-xl border p-3 transition-all ${
-                      selected
-                        ? 'border-sky-300 bg-white shadow-[0_2px_12px_-3px_rgba(14,165,233,0.18)] ring-1 ring-sky-500/15'
-                        : 'border-transparent bg-transparent hover:border-slate-200/80 hover:bg-white/90'
-                    }`}
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="flex min-w-0 items-center gap-2">
-                        <span
-                          className={`h-2 w-2 shrink-0 rounded-full ${STATUS_DOT[task.status] ?? STATUS_DOT.todo}`}
-                        />
-                        <span
-                          className={`truncate text-[13px] font-medium ${
-                            selected ? 'text-slate-950' : 'text-slate-700'
-                          }`}
-                        >
-                          {task.title}
-                        </span>
-                        {onCanvas && (
+                  <div key={task.id} className="space-y-0.5">
+                    <div
+                      draggable
+                      onDragStart={(e) => {
+                        e.dataTransfer.setData('application/phasor-task-id', task.id);
+                        e.dataTransfer.effectAllowed = 'copyMove';
+                      }}
+                      onClick={() => {
+                        void selectTask(task.id);
+                        if (viewMode === 'canvas') {
+                          addTaskToCanvas(task.id, undefined, true);
+                        }
+                      }}
+                      className={`group relative cursor-pointer rounded-lg transition-all ${
+                        isChild ? 'px-2 py-1.5' : 'px-2.5 py-2'
+                      } ${
+                        selected
+                          ? 'bg-white text-slate-950 shadow-[0_1px_6px_-2px_rgba(15,23,42,0.12)] ring-1 ring-slate-200/90'
+                          : 'text-slate-700 hover:bg-slate-100/75'
+                      }`}
+                    >
+                      {selected && (
+                        <span className="absolute top-2 bottom-2 left-0 w-[2.5px] rounded-full bg-sky-500" />
+                      )}
+
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex min-w-0 items-center gap-2">
+                          {!isChild && children.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setCollapsedTopics((prev) => ({ ...prev, [task.id]: !topicCollapsed }));
+                              }}
+                              className="-ml-1 rounded p-0.5 text-slate-400 hover:bg-slate-200/60 hover:text-slate-700"
+                            >
+                              <ChevronRight
+                                strokeWidth={1.75}
+                                className={`h-3 w-3 transition-transform duration-200 ${
+                                  topicCollapsed ? '' : 'rotate-90'
+                                }`}
+                              />
+                            </button>
+                          )}
+
+                          {/* Agent Icon with Corner Status Micro-Dot */}
+                          <span className="relative flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-slate-100/80">
+                            <AgentBrandIcon agentId={task.activeAgentId} size={isChild ? 12 : 13} />
+                            <span
+                              className={`absolute -right-0.5 -bottom-0.5 h-1.5 w-1.5 rounded-full ring-1 ring-white ${
+                                STATUS_DOT[task.status] ?? STATUS_DOT.todo
+                              }`}
+                            />
+                          </span>
+
                           <span
-                            title={t.canvas.onCanvasBadge}
-                            className="h-1.5 w-1.5 shrink-0 rounded-full bg-indigo-400"
-                          />
-                        )}
-                      </div>
-                      <div className="flex shrink-0 items-center gap-0.5">
-                        {hasApproval && (
-                          <ShieldAlert className="h-3.5 w-3.5 animate-pulse text-amber-500" />
-                        )}
-                        {task.archived && (
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              void api.updateTask(task.id, { archived: false });
-                            }}
-                            title={t.sidebar.restoreTask}
-                            className="rounded p-0.5 text-slate-400 transition hover:bg-emerald-50 hover:text-emerald-600"
+                            className={`truncate ${
+                              isChild ? 'text-[12px]' : 'text-[12.5px]'
+                            } ${selected ? 'font-semibold text-slate-950' : 'font-medium text-slate-700'}`}
                           >
-                            <ArchiveRestore className="h-3.5 w-3.5" />
-                          </button>
-                        )}
-                        <button
-                          onClick={(e) => void handleDelete(e, task.id)}
-                          title={t.sidebar.deleteTask}
-                          className="rounded p-0.5 text-slate-400 opacity-0 transition hover:bg-rose-50 hover:text-rose-500 group-hover:opacity-100"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
+                            {task.title}
+                          </span>
+
+                          {isChild && renderSubTopicTag(task.subTopicKind)}
+                          {!isChild && children.length > 0 && (
+                            <span className="shrink-0 text-[10px] font-medium text-slate-400">
+                              {children.length}
+                            </span>
+                          )}
+                          {onCanvas && (
+                            <span
+                              title={t.canvas.onCanvasBadge}
+                              className="h-1.5 w-1.5 shrink-0 rounded-full bg-indigo-400"
+                            />
+                          )}
+                        </div>
+
+                        <div className="flex shrink-0 items-center gap-0.5">
+                          {hasApproval && (
+                            <ShieldAlert strokeWidth={1.75} className="h-3.5 w-3.5 animate-pulse text-amber-500" />
+                          )}
+                          <span className="text-[10px] text-slate-400 group-hover:hidden">
+                            {formatShortTime(task.updatedAt)}
+                          </span>
+                          <div className="hidden items-center gap-0.5 group-hover:flex">
+                            {!isChild && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setSubTopicParent(task);
+                                }}
+                                title={t.sidebar.newSubTopic}
+                                className="rounded p-0.5 text-slate-400 transition hover:bg-slate-200/70 hover:text-slate-800"
+                              >
+                                <Plus strokeWidth={1.75} className="h-3.5 w-3.5" />
+                              </button>
+                            )}
+                            {!isChild && children.length > 0 && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  openTopicTreeOnCanvas(task.id);
+                                }}
+                                title={t.sidebar.openTreeOnCanvas}
+                                className="rounded p-0.5 text-slate-400 transition hover:bg-slate-200/70 hover:text-indigo-600"
+                              >
+                                <LayoutGrid strokeWidth={1.75} className="h-3 w-3" />
+                              </button>
+                            )}
+                            {isChild && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    void mergeSubTopicToParent(task.id);
+                                  }}
+                                  title={t.sidebar.mergeToParent}
+                                  className="rounded p-0.5 text-slate-400 transition hover:bg-emerald-50 hover:text-emerald-600"
+                                >
+                                  <Merge strokeWidth={1.75} className="h-3 w-3" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    void promoteSubTopic(task.id);
+                                  }}
+                                  title={t.sidebar.promoteSubTopic}
+                                  className="rounded p-0.5 text-slate-400 transition hover:bg-violet-50 hover:text-violet-600"
+                                >
+                                  <ArrowUpRight strokeWidth={1.75} className="h-3 w-3" />
+                                </button>
+                              </>
+                            )}
+                            {task.archived && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  void api.updateTask(task.id, { archived: false });
+                                }}
+                                title={t.sidebar.restoreTask}
+                                className="rounded p-0.5 text-slate-400 transition hover:bg-emerald-50 hover:text-emerald-600"
+                              >
+                                <ArchiveRestore strokeWidth={1.75} className="h-3 w-3" />
+                              </button>
+                            )}
+                            <button
+                              onClick={(e) => void handleDelete(e, task.id)}
+                              title={t.sidebar.deleteTask}
+                              className="rounded p-0.5 text-slate-400 transition hover:bg-rose-50 hover:text-rose-500"
+                            >
+                              <Trash2 strokeWidth={1.75} className="h-3 w-3" />
+                            </button>
+                          </div>
+                        </div>
                       </div>
+
+                      {!isChild && (
+                        <div className="mt-1 flex items-center justify-between gap-2 pl-7 text-[10.5px] text-slate-400">
+                          <span className="truncate font-mono">{task.branchName}</span>
+                          <div className="flex shrink-0 items-center gap-1.5">
+                            {checks.length > 0 && (
+                              <span className="inline-flex items-center gap-0.5 text-[10px] text-slate-400">
+                                <CheckSquare strokeWidth={1.6} className="h-2.5 w-2.5" />
+                                {doneChecks}/{checks.length}
+                              </span>
+                            )}
+                            {(task.priority === 'urgent' || task.priority === 'high') && (
+                              <span
+                                className={`text-[9.5px] font-semibold ${
+                                  task.priority === 'urgent' ? 'text-rose-600' : 'text-amber-600'
+                                }`}
+                              >
+                                {t.board.priorities[task.priority]}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      )}
                     </div>
 
-                    <div className="mt-2 flex items-center justify-between gap-2 text-[11px]">
-                      <div className="flex min-w-0 items-center gap-1.5">
-                        <span className="inline-flex min-w-0 items-center gap-1 truncate font-mono text-slate-500">
-                          <GitBranch className="h-3 w-3 shrink-0 text-violet-500" />
-                          <span className="truncate">{task.branchName}</span>
-                        </span>
-                        {checks.length > 0 && (
-                          <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-slate-100 px-1 py-0 text-[9px] font-medium text-slate-600">
-                            <CheckSquare className="h-2.5 w-2.5" />
-                            {doneChecks}/{checks.length}
-                          </span>
-                        )}
-                        {(task.priority === 'urgent' || task.priority === 'high') && (
-                          <span
-                            className={`shrink-0 rounded px-1 py-0 text-[9px] font-semibold ${
-                              task.priority === 'urgent'
-                                ? 'bg-rose-50 text-rose-700'
-                                : 'bg-amber-50 text-amber-700'
-                            }`}
-                          >
-                            {t.board.priorities[task.priority]}
-                          </span>
-                        )}
+                    {!isChild && children.length > 0 && !topicCollapsed && (
+                      <div className="ml-4 space-y-0.5 border-l border-slate-200/80 pl-2">
+                        {children.map((child) => renderTaskRow(child, true))}
                       </div>
-                      <span className="inline-flex shrink-0 items-center gap-1 rounded-md border border-slate-200/80 bg-slate-50 px-1.5 py-0.5 text-[10px] font-medium text-slate-600">
-                        <AgentBrandIcon agentId={task.activeAgentId} size={11} />
-                        {task.activeAgentId}
-                      </span>
-                    </div>
+                    )}
                   </div>
                 );
-              })
-            )}
+              };
+
+              if (!groupByProject) {
+                return rootTasks.map((task) => renderTaskRow(task, false));
+              }
+
+              const projectNameByPath = new Map<string, string>();
+              for (const proj of settings.projects ?? []) {
+                projectNameByPath.set(proj.repoPath.replace(/\\/g, '/').toLowerCase(), proj.name);
+              }
+              const groups = new Map<string, { label: string; repoPath: string; items: Task[] }>();
+              for (const task of rootTasks) {
+                const normPath = (task.repoPath || '').replace(/\\/g, '/').replace(/\/+$/, '');
+                const key = normPath.toLowerCase() || '__general__';
+                const existing = groups.get(key);
+                if (existing) {
+                  existing.items.push(task);
+                } else {
+                  const baseName = normPath.split('/').filter(Boolean).pop() || t.sidebar.generalProject;
+                  const label = projectNameByPath.get(key) ?? baseName;
+                  groups.set(key, { label, repoPath: task.repoPath, items: [task] });
+                }
+              }
+
+              return [...groups.entries()].map(([key, group]) => {
+                const isProjCollapsed = Boolean(collapsedProjects[key]);
+                const hasRunningInGroup = group.items.some(
+                  (item) =>
+                    item.status === 'running' ||
+                    (childrenByParent.get(item.id) ?? []).some((c) => c.status === 'running')
+                );
+                return (
+                  <div key={key} className="space-y-0.5">
+                    <div className="group/proj flex items-center justify-between gap-1 rounded-md px-1.5 py-1 text-[11px] font-medium text-slate-500 transition hover:text-slate-800">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setCollapsedProjects((prev) => ({ ...prev, [key]: !isProjCollapsed }))
+                        }
+                        className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+                      >
+                        <ChevronRight
+                          strokeWidth={1.75}
+                          className={`h-3 w-3 shrink-0 text-slate-400 transition-transform duration-200 ${
+                            isProjCollapsed ? '' : 'rotate-90'
+                          }`}
+                        />
+                        <span className="truncate font-semibold tracking-tight text-slate-600">
+                          {group.label}
+                        </span>
+                        <span className="shrink-0 text-[10px] font-normal text-slate-400">
+                          {group.items.length}
+                        </span>
+                        {hasRunningInGroup && (
+                          <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-sky-500 animate-pulse" />
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setShowCreateModal(true)}
+                        title={t.sidebar.newTask}
+                        className="rounded p-0.5 text-slate-400 opacity-0 transition hover:bg-slate-200/70 hover:text-slate-700 group-hover/proj:opacity-100"
+                      >
+                        <Plus strokeWidth={1.75} className="h-3 w-3" />
+                      </button>
+                    </div>
+                    {!isProjCollapsed && (
+                      <div className="space-y-0.5">
+                        {group.items.map((task) => renderTaskRow(task, false))}
+                      </div>
+                    )}
+                  </div>
+                );
+              });
+            })()}
           </div>
 
           {archivedTaskCount > 0 && (
@@ -722,6 +992,22 @@ export function Sidebar() {
           )}
         </div>
       )}
+
+      <SubTopicCreateModal
+        open={Boolean(subTopicParent)}
+        parentTask={subTopicParent}
+        onClose={() => setSubTopicParent(null)}
+      />
+
+      <FolderPickerModal
+        open={showSessionFolderPicker}
+        initialPath={sessionRepo || undefined}
+        onClose={() => setShowSessionFolderPicker(false)}
+        onSelect={(pickedPath) => {
+          setSessionRepo(pickedPath);
+          setShowSessionFolderPicker(false);
+        }}
+      />
     </aside>
   );
 }

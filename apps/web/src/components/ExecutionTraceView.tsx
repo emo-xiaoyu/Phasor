@@ -71,6 +71,7 @@ interface ThinkingStep {
   title: string;
   content: string;
   implicit: boolean;
+  nextActionSummary?: string;
   startMs: number;
   endMs: number;
   durationMs: number;
@@ -137,6 +138,12 @@ function formatDuration(ms: number, locale: 'zh' | 'en'): string {
   const mins = Math.floor(sec / 60);
   const rem = Math.round(sec % 60);
   return locale === 'zh' ? `${mins} 分 ${rem} 秒` : `${mins}m ${rem}s`;
+}
+
+function formatClock(ms: number): string {
+  const d = new Date(ms);
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
 }
 
 function classifyToolCall(
@@ -486,6 +493,8 @@ export function ExecutionTraceView({
     for (const node of traceNodes) {
       const nodeMs = Date.parse(node.createdAt) || startMs;
       if (node.type === 'thought') {
+        const prevEnd = rawItems.length > 0 ? rawItems[rawItems.length - 1].endMs : startMs;
+        const computedDuration = Math.max(0, nodeMs - prevEnd);
         rawItems.push({
           kind: 'thinking',
           id: node.id,
@@ -493,9 +502,9 @@ export function ExecutionTraceView({
           title: node.title,
           content: node.content,
           implicit: false,
-          startMs: nodeMs,
+          startMs: prevEnd,
           endMs: nodeMs,
-          durationMs: 0,
+          durationMs: computedDuration,
           isStreaming: Boolean(streamingNodeIds[node.id])
         });
       } else if (node.type === 'tool_call') {
@@ -620,7 +629,7 @@ export function ExecutionTraceView({
       }
     }
 
-    // 2. Synthesize implicit thinking intervals where silent reasoning gaps >= 1200ms occur
+    // 2. Keep real plaintext thinking nodes only (do not fabricate empty historical thinking gaps)
     const withThinkingGaps: Array<ThinkingStep | ParsedToolStep> = [];
     const subagentHeadline =
       activeSubagents && activeSubagents.length > 0
@@ -648,7 +657,7 @@ export function ExecutionTraceView({
           kind: 'thinking',
           id: `${run?.id ?? 'live'}-${startMs}-boot`,
           title: emptyActiveTitle,
-          content: t.trace.internalReasoningNote,
+          content: '',
           implicit: true,
           startMs,
           endMs: nowMs,
@@ -657,41 +666,8 @@ export function ExecutionTraceView({
         });
       }
     } else {
-      const firstGap = rawItems[0].startMs - startMs;
-      if (rawItems[0].kind !== 'thinking' && firstGap >= 1200) {
-        withThinkingGaps.push({
-          kind: 'thinking',
-          id: `${run?.id ?? 'run'}-${startMs}-init-think`,
-          title: t.trace.thoughtFor,
-          content: t.trace.internalReasoningNote,
-          implicit: true,
-          startMs,
-          endMs: rawItems[0].startMs,
-          durationMs: firstGap,
-          isStreaming: false
-        });
-      }
-
-      for (let i = 0; i < rawItems.length; i++) {
-        const curr = rawItems[i];
-        withThinkingGaps.push(curr);
-        const next = rawItems[i + 1];
-        if (next) {
-          const gap = next.startMs - curr.endMs;
-          if (curr.kind !== 'thinking' && next.kind !== 'thinking' && gap >= 1200) {
-            withThinkingGaps.push({
-              kind: 'thinking',
-              id: `${curr.id}-gap-think`,
-              title: t.trace.thoughtFor,
-              content: t.trace.internalReasoningNote,
-              implicit: true,
-              startMs: curr.endMs,
-              endMs: next.startMs,
-              durationMs: gap,
-              isStreaming: false
-            });
-          }
-        }
+      for (const item of rawItems) {
+        withThinkingGaps.push(item);
       }
 
       const lastItem = rawItems[rawItems.length - 1];
@@ -705,7 +681,7 @@ export function ExecutionTraceView({
           kind: 'thinking',
           id: `${lastItem.id}-tail-think`,
           title: activePlanTitle ? `${t.trace.executingPlanPrefix}${activePlanTitle}...` : t.trace.thinkingNow,
-          content: t.trace.internalReasoningNote,
+          content: '',
           implicit: true,
           startMs: lastItem.endMs,
           endMs: nowMs,
@@ -811,7 +787,7 @@ export function ExecutionTraceView({
   const renderCategoryBadge = (step: ParsedToolStep) => {
     if (step.category === 'plan') {
       return (
-        <span className="inline-flex shrink-0 items-center gap-1 rounded-md border border-teal-200 bg-teal-50 px-1.5 py-0.5 text-[10px] font-medium text-teal-700">
+        <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-teal-50/90 px-1.5 py-0.5 text-[10.5px] font-medium text-teal-700 ring-1 ring-teal-200/60">
           <ListChecks className="h-3 w-3" />
           {t.trace.updatePlan}
         </span>
@@ -819,7 +795,7 @@ export function ExecutionTraceView({
     }
     if (step.category === 'subagent') {
       return (
-        <span className="inline-flex shrink-0 items-center gap-1 rounded-md border border-indigo-200 bg-indigo-50 px-1.5 py-0.5 text-[10px] font-medium text-indigo-700">
+        <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-indigo-50/90 px-1.5 py-0.5 text-[10.5px] font-medium text-indigo-700 ring-1 ring-indigo-200/60">
           <Bot className="h-3 w-3" />
           {t.trace.callSubagent}
         </span>
@@ -827,7 +803,7 @@ export function ExecutionTraceView({
     }
     if (step.category === 'subagent_wakeup') {
       return (
-        <span className="inline-flex shrink-0 items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700">
+        <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-emerald-50/90 px-1.5 py-0.5 text-[10.5px] font-medium text-emerald-700 ring-1 ring-emerald-200/60">
           <Bot className="h-3 w-3" />
           {t.trace.subagentWakeupBadge}
         </span>
@@ -835,7 +811,7 @@ export function ExecutionTraceView({
     }
     if (step.category === 'skill') {
       return (
-        <span className="inline-flex shrink-0 items-center gap-1 rounded-md border border-violet-200 bg-violet-50 px-1.5 py-0.5 text-[10px] font-medium text-violet-700">
+        <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-violet-50/90 px-1.5 py-0.5 text-[10.5px] font-medium text-violet-700 ring-1 ring-violet-200/60">
           <BookOpen className="h-3 w-3" />
           {t.trace.loadSkill}
         </span>
@@ -843,7 +819,7 @@ export function ExecutionTraceView({
     }
     if (step.category === 'mcp') {
       return (
-        <span className="inline-flex shrink-0 items-center gap-1 rounded-md border border-cyan-200 bg-cyan-50 px-1.5 py-0.5 text-[10px] font-medium text-cyan-700">
+        <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-cyan-50/90 px-1.5 py-0.5 text-[10.5px] font-medium text-cyan-700 ring-1 ring-cyan-200/60">
           <Plug className="h-3 w-3" />
           {t.trace.callMcp}
         </span>
@@ -851,7 +827,7 @@ export function ExecutionTraceView({
     }
     if (step.category === 'file_read') {
       return (
-        <span className="inline-flex shrink-0 items-center gap-1 rounded-md border border-sky-200 bg-sky-50 px-1.5 py-0.5 text-[10px] font-medium text-sky-700">
+        <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-sky-50/90 px-1.5 py-0.5 text-[10.5px] font-medium text-sky-700 ring-1 ring-sky-200/60">
           {step.isSearch ? <Search className="h-3 w-3" /> : <FileCode2 className="h-3 w-3" />}
           {step.isSearch ? t.trace.searchWorkspace : t.trace.readFile}
         </span>
@@ -859,7 +835,7 @@ export function ExecutionTraceView({
     }
     if (step.category === 'file_write') {
       return (
-        <span className="inline-flex shrink-0 items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700">
+        <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-emerald-50/90 px-1.5 py-0.5 text-[10.5px] font-medium text-emerald-700 ring-1 ring-emerald-200/60">
           <FileEdit className="h-3 w-3" />
           {t.trace.editFile}
         </span>
@@ -867,14 +843,14 @@ export function ExecutionTraceView({
     }
     if (step.category === 'command') {
       return (
-        <span className="inline-flex shrink-0 items-center gap-1 rounded-md border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-amber-800">
+        <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-amber-50/90 px-1.5 py-0.5 text-[10.5px] font-medium text-amber-800 ring-1 ring-amber-200/60">
           <Terminal className="h-3 w-3" />
           {t.trace.runCommand}
         </span>
       );
     }
     return (
-      <span className="inline-flex shrink-0 items-center gap-1 rounded-md border border-slate-200 bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-700">
+      <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-slate-100/90 px-1.5 py-0.5 text-[10.5px] font-medium text-slate-700 ring-1 ring-slate-200/70">
         <Wrench className="h-3 w-3" />
         {t.trace.callTool}
       </span>
@@ -895,18 +871,18 @@ export function ExecutionTraceView({
             setOpenStepIds((prev) => ({ ...prev, [step.id]: !prev[step.id] }))
           }
           title={t.trace.inspectStepTip}
-          className={`group/row flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-1.5 py-0.5 text-left text-[11.5px] transition ${
+          className={`group/row flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-1 text-left text-[11.5px] transition-all duration-150 ${
             isStepOpen
-              ? 'bg-slate-100/90 text-slate-900'
+              ? 'bg-slate-100/90 text-slate-900 shadow-2xs ring-1 ring-slate-200/70'
               : 'text-slate-600 hover:bg-slate-100/70 hover:text-slate-900'
           }`}
         >
           <span className="flex min-w-0 items-center gap-1.5">
-            {isStepOpen ? (
-              <ChevronDown className="h-3 w-3 shrink-0 text-slate-400" />
-            ) : (
-              <ChevronRight className="h-3 w-3 shrink-0 text-slate-400 opacity-60 group-hover/row:opacity-100" />
-            )}
+            <ChevronRight
+              className={`h-3 w-3 shrink-0 text-slate-400 transition-transform duration-200 ease-out ${
+                isStepOpen ? 'rotate-90 text-slate-600' : 'opacity-65 group-hover/row:opacity-100'
+              }`}
+            />
             {renderCategoryBadge(step)}
             {step.filePathToOpen ? (
               <button
@@ -938,9 +914,10 @@ export function ExecutionTraceView({
           </span>
         </div>
 
-        {isStepOpen && (
-          <div className="ml-5 space-y-2 rounded-xl border border-slate-200/90 bg-white p-2.5 text-[11px] shadow-2xs">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-1.5">
+        <div className="phasor-collapse" data-open={isStepOpen ? 'true' : 'false'}>
+          <div className="phasor-collapse-inner">
+            <div className="ml-5 space-y-2 border-l-2 border-slate-200/80 py-1.5 pl-3 text-[11px]">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 font-mono text-[10px] text-slate-500">
                 <span>{step.toolName}</span>
                 <span>·</span>
@@ -1016,7 +993,7 @@ export function ExecutionTraceView({
                 <div className="mb-1 text-[10px] font-semibold text-slate-400 uppercase">
                   {t.trace.inputParams}
                 </div>
-                <pre className="max-h-36 overflow-auto rounded-lg bg-slate-50 p-2 font-mono text-[10px] leading-relaxed whitespace-pre-wrap break-words text-slate-700">
+                <pre className="max-h-40 overflow-auto rounded-lg border border-slate-200/70 bg-slate-50/80 p-2 font-mono text-[10.5px] leading-relaxed whitespace-pre-wrap break-words text-slate-700">
                   {step.inputPreview}
                 </pre>
               </div>
@@ -1028,18 +1005,19 @@ export function ExecutionTraceView({
                   {t.trace.outputResult}
                 </div>
                 <pre
-                  className={`max-h-36 overflow-auto rounded-lg p-2 font-mono text-[10px] leading-relaxed whitespace-pre-wrap break-words ${
+                  className={`max-h-56 overflow-auto rounded-lg border p-2 font-mono text-[10.5px] leading-relaxed whitespace-pre-wrap break-words ${
                     step.status === 'error'
-                      ? 'bg-rose-50 text-rose-800'
-                      : 'bg-slate-50 text-slate-700'
+                      ? 'border-rose-200/70 bg-rose-50 text-rose-800'
+                      : 'border-slate-200/70 bg-slate-50/80 text-slate-700'
                   }`}
                 >
                   {step.outputPreview}
                 </pre>
               </div>
             )}
+            </div>
           </div>
-        )}
+        </div>
       </div>
     );
   };
@@ -1104,13 +1082,22 @@ export function ExecutionTraceView({
               const hasPlaintextThought = !entry.implicit && entry.content.trim().length > 0;
               const isOpen =
                 openStepIds[entry.id] ?? (hasPlaintextThought || hasActiveSubagents);
+              const previewSnippet = hasPlaintextThought
+                ? entry.content.replace(/\s+/g, ' ').trim().slice(0, 72)
+                : '';
+              const timeRange =
+                entry.startMs && entry.endMs && entry.endMs > entry.startMs
+                  ? `${formatClock(entry.startMs)} → ${formatClock(entry.endMs)}`
+                  : '';
               return (
                 <div key={entry.id} className="phasor-step-in relative">
                   <span
-                    className={`absolute top-1.5 -left-[22px] flex h-3.5 w-3.5 items-center justify-center rounded-full border bg-white ${
+                    className={`absolute top-1.5 -left-[22px] flex h-3.5 w-3.5 items-center justify-center rounded-full border bg-white transition-all duration-200 ${
                       isActiveThinking
                         ? 'border-sky-400 text-sky-600 phasor-orb-pulse'
-                        : 'border-slate-300 text-slate-500'
+                        : hasPlaintextThought
+                          ? 'border-violet-300 text-violet-500'
+                          : 'border-slate-300 text-slate-400'
                     }`}
                   >
                     <Sparkles className="h-2 w-2" />
@@ -1120,14 +1107,18 @@ export function ExecutionTraceView({
                     onClick={() =>
                       setOpenStepIds((prev) => ({ ...prev, [entry.id]: !isOpen }))
                     }
-                    className="inline-flex max-w-full items-center gap-1.5 rounded-lg px-1 py-0.5 text-[11.5px] text-slate-600 transition hover:bg-slate-100/80 hover:text-slate-900"
+                    className={`group/think inline-flex max-w-full items-center gap-1.5 rounded-lg px-2 py-0.5 text-left text-[11.5px] transition-all duration-150 ${
+                      isOpen
+                        ? 'bg-slate-100/80 text-slate-800'
+                        : 'text-slate-600 hover:bg-slate-100/75 hover:text-slate-900'
+                    }`}
                   >
-                    {isOpen ? (
-                      <ChevronDown className="h-3 w-3 shrink-0 text-slate-400" />
-                    ) : (
-                      <ChevronRight className="h-3 w-3 shrink-0 text-slate-400" />
-                    )}
-                    <span className={isActiveThinking ? 'font-medium phasor-shimmer-text' : ''}>
+                    <ChevronRight
+                      className={`h-3 w-3 shrink-0 text-slate-400 transition-transform duration-200 ease-out ${
+                        isOpen ? 'rotate-90 text-slate-600' : 'opacity-70 group-hover/think:opacity-100'
+                      }`}
+                    />
+                    <span className={isActiveThinking ? 'font-medium phasor-shimmer-text' : 'font-medium'}>
                       {entry.implicit
                         ? isActiveThinking
                           ? entry.title
@@ -1138,6 +1129,11 @@ export function ExecutionTraceView({
                             ? `${t.trace.thoughtFor} ${formatDuration(entry.durationMs, locale)}`
                             : entry.title}
                     </span>
+                    {!isOpen && previewSnippet && (
+                      <span className="min-w-0 truncate text-[11px] font-normal text-slate-400">
+                        · {previewSnippet}
+                      </span>
+                    )}
                     {entry.implicit && isActiveThinking && (
                       <span className="font-mono text-[10px] text-slate-400">
                         {formatDuration(entry.durationMs, locale)}
@@ -1145,18 +1141,18 @@ export function ExecutionTraceView({
                     )}
                   </button>
 
-                  {isOpen && (
-                    hasPlaintextThought ? (
-                      <div className="mt-1 ml-1.5 border-l-2 border-slate-200/90 py-0.5 pl-3 text-[12.5px] leading-relaxed text-slate-500">
-                        <MarkdownView
-                          content={entry.content}
-                          isStreaming={isActiveThinking}
-                          onOpenFile={onOpenFile}
-                        />
-                      </div>
-                    ) : (
-                      <div className="mt-1 ml-3 rounded-xl border border-slate-200/80 bg-white/95 p-2.5 text-xs shadow-2xs">
-                        {hasActiveSubagents && activeSubagents ? (
+                  <div className="phasor-collapse" data-open={isOpen ? 'true' : 'false'}>
+                    <div className="phasor-collapse-inner">
+                      {hasPlaintextThought ? (
+                        <div className="mt-1 ml-2 border-l-2 border-violet-200/80 bg-slate-50/50 py-1.5 pr-2 pl-3 text-[12px] leading-relaxed text-slate-600 rounded-r-lg">
+                          <MarkdownView
+                            content={entry.content}
+                            isStreaming={isActiveThinking}
+                            onOpenFile={onOpenFile}
+                          />
+                        </div>
+                      ) : hasActiveSubagents && activeSubagents ? (
+                        <div className="mt-1 ml-2 rounded-xl border border-slate-200/80 bg-white/95 p-2.5 text-xs shadow-2xs">
                           <div className="space-y-2 text-[11px]">
                             <p className="text-slate-600">{t.trace.subagentWaitingNote}</p>
                             {activeSubagents.map((sa) => (
@@ -1186,12 +1182,29 @@ export function ExecutionTraceView({
                               </div>
                             ))}
                           </div>
-                        ) : (
-                          <p className="text-[11px] text-slate-500">{entry.content}</p>
-                        )}
-                      </div>
-                    )
-                  )}
+                        </div>
+                      ) : (
+                        <div className="mt-1 ml-2 space-y-1 rounded-xl border border-slate-200/75 bg-slate-50/75 px-3 py-2 text-[11px] text-slate-500">
+                          <div className="flex flex-wrap items-center gap-2 text-[10.5px] text-slate-600">
+                            {timeRange && (
+                              <span className="rounded bg-white px-1.5 py-0.5 font-mono text-[10px] text-slate-500 ring-1 ring-slate-200/70">
+                                {timeRange}
+                              </span>
+                            )}
+                            {entry.nextActionSummary && (
+                              <span className="truncate">
+                                <span className="text-slate-400">{t.trace.reasoningIntervalNext}: </span>
+                                <span className="font-mono text-slate-700">{entry.nextActionSummary}</span>
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-[10.5px] text-slate-400">
+                            {entry.content || t.trace.reasoningSilentDetail}
+                          </p>
+                        </div>
+                      )}
+                    </div>
+                  </div>
                 </div>
               );
             }
@@ -1205,7 +1218,7 @@ export function ExecutionTraceView({
               return (
                 <div key={entry.id} className="relative">
                   <span
-                    className={`absolute top-1.5 -left-[22px] flex h-3.5 w-3.5 items-center justify-center rounded-full border bg-white ${
+                    className={`absolute top-2 -left-[22px] flex h-3.5 w-3.5 items-center justify-center rounded-full border bg-white transition-all duration-200 ${
                       singleStep.status === 'running'
                         ? 'border-sky-400 text-sky-600 phasor-orb-pulse'
                         : singleStep.status === 'error'
@@ -1221,9 +1234,9 @@ export function ExecutionTraceView({
             }
 
             return (
-              <div key={entry.id} className="relative">
+              <div key={entry.id} className="phasor-step-in relative">
                 <span
-                  className={`absolute top-1.5 -left-[22px] flex h-3.5 w-3.5 items-center justify-center rounded-full border bg-white ${
+                  className={`absolute top-1.5 -left-[22px] flex h-3.5 w-3.5 items-center justify-center rounded-full border bg-white transition-all duration-200 ${
                     entry.hasRunning
                       ? 'border-sky-400 text-sky-600 phasor-orb-pulse'
                       : 'border-indigo-300 text-indigo-600'
@@ -1240,30 +1253,52 @@ export function ExecutionTraceView({
                       [entry.id]: !(prev[entry.id] ?? batchExpanded)
                     }))
                   }
-                  className="inline-flex max-w-full items-center gap-1.5 rounded-lg px-1.5 py-0.5 text-left text-[11px] text-slate-700 transition hover:bg-slate-100/80"
+                  className={`group/batch inline-flex max-w-full items-center gap-1.5 rounded-lg px-2 py-0.5 text-left text-[11.5px] transition-all duration-150 ${
+                    batchExpanded
+                      ? 'bg-slate-100/80 text-slate-900'
+                      : 'text-slate-700 hover:bg-slate-100/75 hover:text-slate-900'
+                  }`}
                 >
-                  {batchExpanded ? (
-                    <ChevronDown className="h-3 w-3 shrink-0 text-slate-400" />
-                  ) : (
-                    <ChevronRight className="h-3 w-3 shrink-0 text-slate-400" />
-                  )}
+                  <ChevronRight
+                    className={`h-3 w-3 shrink-0 text-slate-400 transition-transform duration-200 ease-out ${
+                      batchExpanded ? 'rotate-90 text-slate-600' : 'opacity-70 group-hover/batch:opacity-100'
+                    }`}
+                  />
                   <span className={entry.hasRunning ? 'font-medium phasor-shimmer-text' : 'font-medium'}>
                     {formatBatchSummary(entry.steps)}
                   </span>
                 </button>
 
-                {batchExpanded && (
-                  <div
-                    className={`mt-1 ml-2 space-y-1 border-l border-slate-200/80 pl-2 ${
-                      entry.steps.length > 8 ? 'max-h-72 overflow-y-auto pr-1' : ''
-                    }`}
-                  >
-                    {entry.steps.map((step) => renderToolStepRow(step))}
+                <div className="phasor-collapse" data-open={batchExpanded ? 'true' : 'false'}>
+                  <div className="phasor-collapse-inner">
+                    <div
+                      className={`mt-1 ml-2 space-y-1 border-l border-slate-200/80 pl-2 ${
+                        entry.steps.length > 8 ? 'max-h-72 overflow-y-auto pr-1' : ''
+                      }`}
+                    >
+                      {entry.steps.map((step) => renderToolStepRow(step))}
+                    </div>
                   </div>
-                )}
+                </div>
               </div>
             );
           })}
+          {isActive && liveStatusText && (
+            <div className="relative pt-0.5">
+              <span className="absolute top-2.5 -left-[22px] flex h-3.5 w-3.5 items-center justify-center rounded-full border border-sky-400 bg-white text-sky-600 phasor-orb-pulse">
+                <Loader2 className="h-2 w-2 animate-spin" />
+              </span>
+              <div
+                key={liveStatusText}
+                className="phasor-live-banner phasor-ticker-in inline-flex max-w-full items-center gap-2 rounded-full px-3 py-1 text-[11.5px]"
+              >
+                <span className="truncate font-medium phasor-shimmer-text">{liveStatusText}</span>
+                <span className="shrink-0 font-mono text-[10px] text-sky-600/80">
+                  {formatDuration(totalDurationMs, locale)}
+                </span>
+              </div>
+            </div>
+          )}
         </div>
       )}
     </div>
