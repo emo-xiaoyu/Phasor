@@ -1,10 +1,19 @@
-import type { AgentId, ExecutionMode, ReasoningEffort, Run, Task } from '@phasor/protocol';
+import type {
+  AgentId,
+  AgentModelOption,
+  ExecutionMode,
+  ReasoningEffort,
+  Run,
+  Task,
+  UnifiedProvider
+} from '@phasor/protocol';
 import {
   AtSign,
   Bot,
   Brain,
   Check,
   ChevronDown,
+  Cloud,
   CornerDownLeft,
   RefreshCw,
   Shield,
@@ -28,6 +37,21 @@ import {
 type OpenMenu = 'agent' | 'mode' | 'profile' | 'model' | 'effort' | null;
 
 const EXECUTION_MODES: ExecutionMode[] = ['accept-edits', 'full-auto', 'plan', 'ask'];
+const VALID_EFFORTS: ReasoningEffort[] = ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
+
+function toProviderModelOptions(provider: UnifiedProvider): AgentModelOption[] {
+  return provider.models
+    .filter((m) => m.id.trim().length > 0)
+    .map((m) => ({
+      id: m.id,
+      label: m.label?.trim() || m.id,
+      description: `${provider.name} · ${m.contextWindow}`,
+      isDefault: m.id === provider.defaultModelId,
+      supportedEfforts: m.reasoningEfforts
+        .map((e) => e.toLowerCase() as ReasoningEffort)
+        .filter((e) => VALID_EFFORTS.includes(e))
+    }));
+}
 
 export function ComposerBox({
   task,
@@ -71,21 +95,43 @@ export function ComposerBox({
 
   const activeAgent = agents.find((a) => a.id === task.activeAgentId);
   const agentProfiles = quotas.filter((q) => q.agentId === task.activeAgentId);
-  const activeProfile =
-    agentProfiles.find((q) => q.id === task.activeProfileId) ??
-    agentProfiles.find((q) => q.isDefault) ??
-    agentProfiles[0];
+  const distributedProviders = (settings.providers ?? []).filter(
+    (p) => p.enabled && (p.hasApiKey || Boolean(p.apiKey)) && p.targetAgents.includes(task.activeAgentId)
+  );
+  const isProviderProfile = Boolean(task.activeProfileId?.startsWith('provider:'));
+  const selectedProvider = isProviderProfile
+    ? distributedProviders.find((p) => `provider:${p.id}` === task.activeProfileId)
+    : !task.activeProfileId &&
+        (activeAgent?.authStatus === 'unauthenticated' || activeAgent?.authStatus === 'proxy_offline')
+      ? distributedProviders[0]
+      : undefined;
+
+  const activeProfile = !selectedProvider
+    ? (agentProfiles.find((q) => q.id === task.activeProfileId) ??
+      agentProfiles.find((q) => q.isDefault) ??
+      agentProfiles[0])
+    : undefined;
 
   const activeModels = activeAgent?.models ?? [];
-  const currentModelId = task.activeModel ?? null;
+  const orderedProviders = selectedProvider
+    ? [selectedProvider, ...distributedProviders.filter((p) => p.id !== selectedProvider.id)]
+    : distributedProviders;
+  const providerModelOptions = orderedProviders.flatMap((p) => toProviderModelOptions(p));
+  const allCandidateModels = selectedProvider
+    ? [...toProviderModelOptions(selectedProvider), ...activeModels]
+    : [...activeModels, ...providerModelOptions];
+
+  const currentModelId =
+    task.activeModel ??
+    (selectedProvider ? (selectedProvider.defaultModelId || selectedProvider.models[0]?.id || null) : null);
   const selectedModelObj =
     (currentModelId
-      ? activeModels.find((m) => m.id === currentModelId)
-      : activeModels.find((m) => m.isDefault)) ?? activeModels[0];
+      ? allCandidateModels.find((m) => m.id === currentModelId)
+      : allCandidateModels.find((m) => m.isDefault)) ?? allCandidateModels[0];
   const currentModelLabel =
-    (currentModelId
-      ? activeModels.find((m) => m.id === currentModelId)?.label ?? currentModelId
-      : activeModels.find((m) => m.isDefault)?.label ?? t.composer.cliDefaultModel);
+    currentModelId
+      ? (allCandidateModels.find((m) => m.id === currentModelId)?.label ?? currentModelId)
+      : (allCandidateModels.find((m) => m.isDefault)?.label ?? t.composer.cliDefaultModel);
 
   const supportedEfforts: ReasoningEffort[] =
     selectedModelObj?.supportedEfforts && selectedModelObj.supportedEfforts.length > 0
@@ -282,6 +328,32 @@ export function ComposerBox({
   const handleSelectAgent = async (nextAgentId: AgentId) => {
     setOpenMenu(null);
     const targetAgent = agents.find((a) => a.id === nextAgentId);
+    const nextProviders = (settings.providers ?? []).filter(
+      (p) => p.enabled && (p.hasApiKey || Boolean(p.apiKey)) && p.targetAgents.includes(nextAgentId)
+    );
+    if (selectedProvider && selectedProvider.targetAgents.includes(nextAgentId)) {
+      await api.updateTask(task.id, {
+        activeAgentId: nextAgentId,
+        activeProfileId: `provider:${selectedProvider.id}`,
+        activeModel:
+          currentModelId ??
+          (selectedProvider.defaultModelId || selectedProvider.models[0]?.id || null)
+      });
+      return;
+    }
+    if (
+      targetAgent &&
+      (targetAgent.authStatus === 'unauthenticated' || targetAgent.authStatus === 'proxy_offline') &&
+      nextProviders.length > 0
+    ) {
+      const prov = nextProviders[0];
+      await api.updateTask(task.id, {
+        activeAgentId: nextAgentId,
+        activeProfileId: `provider:${prov.id}`,
+        activeModel: prov.defaultModelId || prov.models[0]?.id || null
+      });
+      return;
+    }
     const defaultProfile =
       quotas.find((q) => q.agentId === nextAgentId && q.isDefault) ??
       quotas.find((q) => q.agentId === nextAgentId);
@@ -299,22 +371,52 @@ export function ComposerBox({
 
   const handleSelectProfile = async (profileId: string | null) => {
     setOpenMenu(null);
-    await api.updateTask(task.id, { activeProfileId: profileId });
+    const modelIsNative = !task.activeModel || activeModels.some((m) => m.id === task.activeModel);
+    await api.updateTask(task.id, {
+      activeProfileId: profileId,
+      ...(modelIsNative ? {} : { activeModel: activeAgent?.defaultModel ?? null })
+    });
+  };
+
+  const handleSelectUnifiedProvider = async (provider: UnifiedProvider) => {
+    setOpenMenu(null);
+    const provModels = provider.models.map((m) => m.id);
+    const keepModel = task.activeModel && provModels.includes(task.activeModel);
+    const nextModel = keepModel
+      ? task.activeModel
+      : provider.defaultModelId || provider.models[0]?.id || null;
+    await api.updateTask(task.id, {
+      activeProfileId: `provider:${provider.id}`,
+      activeModel: nextModel
+    });
+  };
+
+  const handleSelectProviderModel = async (provider: UnifiedProvider, modelId: string) => {
+    setOpenMenu(null);
+    setCustomModel('');
+    await api.updateTask(task.id, {
+      activeProfileId: `provider:${provider.id}`,
+      activeModel: modelId
+    });
   };
 
   const handleSelectModel = async (modelId: string | null) => {
     setOpenMenu(null);
     setCustomModel('');
     const nextModel = modelId
-      ? activeModels.find((m) => m.id === modelId)
-      : activeModels.find((m) => m.isDefault);
+      ? allCandidateModels.find((m) => m.id === modelId)
+      : allCandidateModels.find((m) => m.isDefault);
     const nextSupported = nextModel?.supportedEfforts ?? [];
     let nextEffort = task.reasoningEffort;
     if (nextSupported.length > 0 && !nextSupported.includes(nextEffort)) {
       nextEffort = nextSupported.includes('medium') ? 'medium' : nextSupported[0];
     }
+    const defaultNativeProfile =
+      agentProfiles.find((q) => q.isDefault)?.id ?? agentProfiles[0]?.id ?? null;
+    const isCustomOrNative = !selectedProvider || (modelId !== null && activeModels.some((m) => m.id === modelId) && !selectedProvider.models.some((m) => m.id === modelId));
     await api.updateTask(task.id, {
       activeModel: modelId,
+      ...(isCustomOrNative && isProviderProfile ? { activeProfileId: defaultNativeProfile } : {}),
       ...(nextEffort !== task.reasoningEffort ? { reasoningEffort: nextEffort } : {})
     });
   };
@@ -435,7 +537,7 @@ export function ComposerBox({
   const renderProfileMenu = (align: 'left' | 'right' | 'auto' = 'left') =>
     openMenu === 'profile' && (
       <div
-        className={`nodrag nowheel phasor-animate-in absolute bottom-full z-50 mb-1.5 w-60 max-w-[calc(100vw-2rem)] rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl ${
+        className={`nodrag nowheel phasor-animate-in absolute bottom-full z-50 mb-1.5 w-68 max-w-[calc(100vw-2rem)] rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl ${
           align === 'right'
             ? 'right-0'
             : align === 'auto'
@@ -443,32 +545,83 @@ export function ComposerBox({
               : 'left-0'
         }`}
       >
-        {agentProfiles.map((p) => {
-          const selected = p.id === activeProfile?.id;
-          return (
-            <button
-              key={p.id}
-              type="button"
-              onClick={() => void handleSelectProfile(p.id)}
-              className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left transition ${
-                selected ? 'bg-sky-50 font-medium text-sky-900' : 'text-slate-700 hover:bg-slate-50'
-              }`}
-            >
-              <span className="truncate">{p.name}</span>
-              <span className="ml-2 shrink-0 font-mono text-[10px] text-slate-400">
-                {p.quotaUsedPercent}%
-              </span>
-            </button>
-          );
-        })}
-        <div className="mt-1 border-t border-slate-100 pt-1">
+        {distributedProviders.length > 0 && (
+          <div className="mb-1.5">
+            <div className="px-2 py-1 text-[10px] font-semibold tracking-wider text-sky-700 uppercase">
+              {t.composer.distributedProvidersGroup}
+            </div>
+            {distributedProviders.map((prov) => {
+              const selected = selectedProvider?.id === prov.id;
+              return (
+                <button
+                  key={prov.id}
+                  type="button"
+                  onClick={() => void handleSelectUnifiedProvider(prov)}
+                  className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left transition ${
+                    selected ? 'bg-sky-50 font-medium text-sky-900' : 'text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  <span className="flex min-w-0 items-center gap-1.5">
+                    <Cloud className="h-3.5 w-3.5 shrink-0 text-sky-600" />
+                    <span className="truncate">{prov.name}</span>
+                  </span>
+                  <span className="ml-2 flex shrink-0 items-center gap-1 font-mono text-[10px] text-slate-400">
+                    <span>{prov.models.length} {t.composer.modelsCountSuffix}</span>
+                    {selected && <Check className="h-3.5 w-3.5 text-sky-600" />}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {agentProfiles.length > 0 && (
+          <div>
+            {distributedProviders.length > 0 && (
+              <div className="border-t border-slate-100 px-2 pt-1.5 pb-0.5 text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
+                {t.composer.nativeAccountsGroup}
+              </div>
+            )}
+            {agentProfiles.map((p) => {
+              const selected = !selectedProvider && p.id === activeProfile?.id;
+              return (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => void handleSelectProfile(p.id)}
+                  className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left transition ${
+                    selected ? 'bg-sky-50 font-medium text-sky-900' : 'text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  <span className="truncate">{p.name}</span>
+                  <span className="ml-2 shrink-0 font-mono text-[10px] text-slate-400">
+                    {p.quotaUsedPercent}%
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        <div className="mt-1 space-y-0.5 border-t border-slate-100 pt-1">
+          <button
+            type="button"
+            onClick={() => {
+              setOpenMenu(null);
+              openSettings('providers');
+            }}
+            className="flex w-full items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-left text-[11px] font-medium text-sky-600 hover:bg-sky-50"
+          >
+            <Cloud className="h-3 w-3" />
+            {t.composer.manageProviders}
+          </button>
           <button
             type="button"
             onClick={() => {
               setOpenMenu(null);
               openSettings('accounts');
             }}
-            className="flex w-full items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-left text-[11px] font-medium text-sky-600 hover:bg-sky-50"
+            className="flex w-full items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-left text-[11px] font-medium text-slate-600 hover:bg-slate-50"
           >
             <SlidersHorizontal className="h-3 w-3" />
             {t.composer.manageProfiles}
@@ -479,8 +632,8 @@ export function ComposerBox({
 
   const renderModelMenu = () =>
     openMenu === 'model' && (
-      <div className="nodrag nowheel phasor-animate-in absolute right-0 bottom-full z-50 mb-1.5 w-64 max-w-[calc(100vw-2rem)] rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl">
-        <div className="max-h-72 overflow-y-auto pr-0.5">
+      <div className="nodrag nowheel phasor-animate-in absolute right-0 bottom-full z-50 mb-1.5 w-72 max-w-[calc(100vw-2rem)] rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl">
+        <div className="max-h-80 overflow-y-auto pr-0.5">
           <button
             type="button"
             onClick={() => void handleSelectModel(null)}
@@ -492,32 +645,82 @@ export function ComposerBox({
             {!currentModelId && <Check className="h-3.5 w-3.5 text-sky-600" />}
           </button>
 
-          {activeModels.map((m) => {
-            const selected = currentModelId === m.id;
+          {orderedProviders.map((prov) => {
+            const opts = toProviderModelOptions(prov);
+            if (opts.length === 0) return null;
             return (
-              <button
-                key={m.id}
-                type="button"
-                onClick={() => void handleSelectModel(m.id)}
-                className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left transition ${
-                  selected ? 'bg-sky-50 font-medium text-sky-900' : 'text-slate-700 hover:bg-slate-50'
-                }`}
-              >
-                <div className="flex min-w-0 items-center gap-2">
-                  <ModelBrandIcon
-                    modelId={m.id}
-                    fallbackAgentId={task.activeAgentId}
-                    size={14}
-                  />
-                  <div className="min-w-0">
-                    <div className="truncate">{m.label}</div>
-                    <div className="truncate font-mono text-[10px] text-slate-400">{m.id}</div>
-                  </div>
+              <div key={prov.id} className="mt-1.5 border-t border-slate-100 pt-1">
+                <div className="flex items-center gap-1.5 px-2.5 py-1 text-[10px] font-semibold text-sky-700">
+                  <Cloud className="h-3 w-3 shrink-0" />
+                  <span className="truncate">{prov.name}</span>
                 </div>
-                {selected && <Check className="h-3.5 w-3.5 shrink-0 text-sky-600" />}
-              </button>
+                {opts.map((m) => {
+                  const selected =
+                    currentModelId === m.id &&
+                    (!selectedProvider || selectedProvider.id === prov.id);
+                  return (
+                    <button
+                      key={`${prov.id}:${m.id}`}
+                      type="button"
+                      onClick={() => void handleSelectProviderModel(prov, m.id)}
+                      className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left transition ${
+                        selected ? 'bg-sky-50 font-medium text-sky-900' : 'text-slate-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      <div className="flex min-w-0 items-center gap-2">
+                        <ModelBrandIcon
+                          modelId={m.id}
+                          fallbackAgentId={task.activeAgentId}
+                          size={14}
+                        />
+                        <div className="min-w-0">
+                          <div className="truncate">{m.label}</div>
+                          <div className="truncate font-mono text-[10px] text-slate-400">{m.id}</div>
+                        </div>
+                      </div>
+                      {selected && <Check className="h-3.5 w-3.5 shrink-0 text-sky-600" />}
+                    </button>
+                  );
+                })}
+              </div>
             );
           })}
+
+          {activeModels.length > 0 && (
+            <div className={orderedProviders.length > 0 ? 'mt-1.5 border-t border-slate-100 pt-1' : ''}>
+              {orderedProviders.length > 0 && (
+                <div className="px-2.5 py-1 text-[10px] font-semibold text-slate-400">
+                  {t.composer.nativeModelsGroup}
+                </div>
+              )}
+              {activeModels.map((m) => {
+                const selected = !selectedProvider && currentModelId === m.id;
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => void handleSelectModel(m.id)}
+                    className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left transition ${
+                      selected ? 'bg-sky-50 font-medium text-sky-900' : 'text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    <div className="flex min-w-0 items-center gap-2">
+                      <ModelBrandIcon
+                        modelId={m.id}
+                        fallbackAgentId={task.activeAgentId}
+                        size={14}
+                      />
+                      <div className="min-w-0">
+                        <div className="truncate">{m.label}</div>
+                        <div className="truncate font-mono text-[10px] text-slate-400">{m.id}</div>
+                      </div>
+                    </div>
+                    {selected && <Check className="h-3.5 w-3.5 shrink-0 text-sky-600" />}
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
 
         <div className="mt-1.5 flex items-center gap-1 border-t border-slate-100 pt-1.5">
@@ -616,7 +819,8 @@ export function ComposerBox({
                 >
                   <AtSign className="h-3.5 w-3.5" />
                 </button>
-                {activeAgent &&
+                {!selectedProvider &&
+                  activeAgent &&
                   (activeAgent.authStatus === 'unauthenticated' ||
                     activeAgent.authStatus === 'proxy_offline') && (
                     <button
@@ -782,7 +986,9 @@ export function ComposerBox({
                 <span className="truncate text-[11px] text-slate-400">{t.composer.atTriggerTip}</span>
               </div>
 
-              {activeAgent && (activeAgent.authStatus === 'unauthenticated' || activeAgent.authStatus === 'proxy_offline') && (
+              {!selectedProvider &&
+                activeAgent &&
+                (activeAgent.authStatus === 'unauthenticated' || activeAgent.authStatus === 'proxy_offline') && (
                 <button
                   type="button"
                   onClick={() => setShowTerminal(true)}
@@ -843,16 +1049,25 @@ export function ComposerBox({
 
               <span className="shrink-0 text-slate-300">·</span>
 
-              {/* 3. Account / Quota Profile Selector */}
+              {/* 3. Account / Quota Profile / Distributed Provider Selector */}
               <div className="relative min-w-0 max-w-full">
                 <button
                   type="button"
                   onClick={() => setOpenMenu((m) => (m === 'profile' ? null : 'profile'))}
-                  className="inline-flex max-w-full items-center gap-1 overflow-hidden whitespace-nowrap rounded-lg px-1.5 py-1 text-slate-600 transition hover:bg-white hover:text-slate-950 hover:shadow-2xs"
+                  className={`inline-flex max-w-full items-center gap-1 overflow-hidden whitespace-nowrap rounded-lg px-1.5 py-1 transition hover:bg-white hover:text-slate-950 hover:shadow-2xs ${
+                    selectedProvider ? 'font-medium text-sky-700' : 'text-slate-600'
+                  }`}
                 >
-                  <UserCheck className="h-3 w-3 shrink-0 text-slate-400" />
+                  {selectedProvider ? (
+                    <Cloud className="h-3 w-3 shrink-0 text-sky-600" />
+                  ) : (
+                    <UserCheck className="h-3 w-3 shrink-0 text-slate-400" />
+                  )}
                   <span className="max-w-[110px] truncate @[760px]:max-w-[140px]">
-                    {activeProfile?.name ?? activeAgent?.activeAccountLabel ?? t.composer.defaultAccount}
+                    {selectedProvider?.name ??
+                      activeProfile?.name ??
+                      activeAgent?.activeAccountLabel ??
+                      t.composer.defaultAccount}
                   </span>
                   <ChevronDown className="h-3 w-3 shrink-0 text-slate-400" />
                 </button>

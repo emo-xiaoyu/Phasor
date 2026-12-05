@@ -1,6 +1,7 @@
 import type { AgentId } from '@phasor/protocol';
 import {
   CheckCircle2,
+  Cloud,
   KeyRound,
   Plus,
   RefreshCw,
@@ -56,6 +57,7 @@ export function AccountsPoolTab() {
     bootstrap,
     refreshAgents,
     closeSettings,
+    openSettings,
     setShowInspector,
     setInspectorTab
   } = usePhasorStore();
@@ -178,6 +180,9 @@ export function AccountsPoolTab() {
       <div className="space-y-4">
         {visibleAgents.map((agent) => {
           const agentProfiles = quotas.filter((q) => q.agentId === agent.id);
+          const distributed = (settings.providers ?? []).filter(
+            (p) => p.enabled && (p.hasApiKey || Boolean(p.apiKey)) && p.targetAgents.includes(agent.id)
+          );
           const primaryRemaining =
             agent.quotaWindowPrimary !== null && agent.quotaWindowPrimary !== undefined
               ? Math.max(0, Math.round(100 - agent.quotaWindowPrimary.usedPercent))
@@ -331,7 +336,36 @@ export function AccountsPoolTab() {
 
               {/* Account Cards */}
               <div className="space-y-2">
-                {agentProfiles.length === 0 ? (
+                {distributed.map((prov) => (
+                  <div
+                    key={prov.id}
+                    className="flex items-center justify-between gap-3 rounded-2xl border border-sky-200/90 bg-sky-50/40 px-4 py-3 shadow-2xs"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <Cloud className="h-3.5 w-3.5 shrink-0 text-sky-600" />
+                        <span className="truncate font-semibold text-slate-900">{prov.name}</span>
+                        <span className="rounded bg-sky-100 px-1.5 py-0.5 text-[10px] font-semibold text-sky-800">
+                          {isZh ? '服务商分发套餐' : 'Distributed Provider'}
+                        </span>
+                        <span className="rounded bg-white px-1.5 py-0.5 font-mono text-[10px] text-slate-500">
+                          {prov.models.length} {isZh ? '个模型' : 'models'}
+                        </span>
+                      </div>
+                      <div className="mt-0.5 truncate font-mono text-[10px] text-slate-400">
+                        {prov.baseUrl}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => openSettings('providers')}
+                      className="shrink-0 rounded-lg border border-sky-200 bg-white px-2.5 py-1 text-[10px] font-semibold text-sky-700 hover:bg-sky-50"
+                    >
+                      {isZh ? '管理套餐' : 'Configure'}
+                    </button>
+                  </div>
+                ))}
+                {agentProfiles.length === 0 && distributed.length === 0 ? (
                   <div className="rounded-2xl border border-dashed border-slate-200 bg-white/70 px-4 py-3 text-[11px] text-slate-400">
                     {isZh ? '尚未配置账号，点击右上角添加或登录本机 CLI。' : 'No accounts configured yet.'}
                   </div>

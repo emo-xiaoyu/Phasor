@@ -204,6 +204,17 @@ export function PersonalBotTab() {
               className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs outline-none focus:border-sky-400"
             >
               <option value="">Default</option>
+              {(settings.providers ?? [])
+                .filter((p) => p.enabled && (p.hasApiKey || Boolean(p.apiKey)) && p.targetAgents.includes(draft.agentId) && p.models.length > 0)
+                .map((p) => (
+                  <optgroup key={p.id} label={p.name}>
+                    {p.models.map((m) => (
+                      <option key={`${p.id}:${m.id}`} value={m.id}>
+                        {m.label || m.id}
+                      </option>
+                    ))}
+                  </optgroup>
+                ))}
               {(selectedEngine?.models ?? []).map((m) => (
                 <option key={m.id} value={m.id}>
                   {m.label || m.id}

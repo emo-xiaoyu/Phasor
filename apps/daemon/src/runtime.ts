@@ -65,6 +65,7 @@ import type {
   StartRunInput,
   SystemDiagnostics,
   Task,
+  UnifiedProvider,
   UpdateTaskInput,
   UpsertBotMemoryInput,
   UpsertBotPlaybookInput,
@@ -1855,12 +1856,21 @@ export class PhasorRuntime {
       }
     }
 
-    const profileId =
+    let profileId =
       input.profileId !== undefined
         ? input.profileId
         : agentId === task.activeAgentId
           ? task.activeProfileId
           : (this.store.listQuotaProfiles().find((p) => p.agentId === agentId && p.isDefault)?.id ?? null);
+
+    const chosenProvider = this.resolveUnifiedProvider(agentId, profileId);
+    if (chosenProvider) {
+      profileId = `provider:${chosenProvider.id}`;
+      const provModelIds = new Set(chosenProvider.models.map((m) => m.id));
+      if (!model || (input.model === undefined && provModelIds.size > 0 && !provModelIds.has(model))) {
+        model = chosenProvider.defaultModelId || chosenProvider.models[0]?.id || model;
+      }
+    }
 
     const latestNode = this.trees.getLatestNode(taskId);
     const baseParentId = input.parentNodeId !== undefined ? input.parentNodeId : (latestNode?.id ?? null);
@@ -2090,6 +2100,21 @@ export class PhasorRuntime {
     return null;
   }
 
+  private resolveUnifiedProvider(agentId: AgentId, profileId: string | null): UnifiedProvider | undefined {
+    const providers = this.store.getSettings().providers ?? [];
+    if (profileId?.startsWith('provider:')) {
+      const provId = profileId.slice('provider:'.length);
+      return providers.find((p) => p.id === provId && p.enabled && Boolean(p.apiKey));
+    }
+    if (!profileId) {
+      const cached = detectAgents().find((a) => a.id === agentId);
+      if (cached && cached.authStatus !== 'ready') {
+        return providers.find((p) => p.enabled && Boolean(p.apiKey) && p.targetAgents.includes(agentId));
+      }
+    }
+    return undefined;
+  }
+
   private async executeRun(
     task: Task,
     run: Run,
@@ -2098,44 +2123,85 @@ export class PhasorRuntime {
     autoHopCount = 0
   ): Promise<void> {
     const adapter = getAdapter(run.agentId);
-    const profile = run.profileId ? this.store.getQuotaProfile(run.profileId) : undefined;
+    const chosenProvider = this.resolveUnifiedProvider(run.agentId, run.profileId);
+    const profile =
+      !chosenProvider && run.profileId && !run.profileId.startsWith('provider:')
+        ? this.store.getQuotaProfile(run.profileId)
+        : undefined;
     const allSettings = this.store.getSettings();
     const engineCfg = allSettings.engines[run.agentId];
-    const engineEnv: Record<string, string> = {};
-    if (engineCfg) {
-      if (engineCfg.authMode === 'api_key' && engineCfg.apiKey) {
-        if (run.agentId === 'claude') engineEnv.ANTHROPIC_API_KEY = engineCfg.apiKey;
-        else if (run.agentId === 'codex') engineEnv.OPENAI_API_KEY = engineCfg.apiKey;
-        else if (run.agentId === 'gemini') engineEnv.GEMINI_API_KEY = engineCfg.apiKey;
-      } else if (engineCfg.authMode === 'provider') {
-        const provider =
-          engineCfg.providers.find((p) => p.id === engineCfg.activeProviderId && p.enabled) ??
-          engineCfg.providers.find((p) => p.enabled);
-        if (provider) {
-          if (run.agentId === 'claude') {
-            engineEnv.ANTHROPIC_BASE_URL = provider.baseUrl;
-            if (provider.apiKey) engineEnv.ANTHROPIC_AUTH_TOKEN = provider.apiKey;
-          } else if (run.agentId === 'codex') {
-            engineEnv.OPENAI_BASE_URL = provider.baseUrl;
-            if (provider.apiKey) engineEnv.OPENAI_API_KEY = provider.apiKey;
+    let effectiveModel: string | null = run.model;
+    let envOverrides: Record<string, string> = {};
+
+    if (chosenProvider) {
+      effectiveModel =
+        run.model || chosenProvider.defaultModelId || chosenProvider.models[0]?.id || null;
+      const fastModel = chosenProvider.smallModelId || effectiveModel || '';
+      const providerEnv: Record<string, string> = {};
+
+      if (chosenProvider.protocol === 'anthropic' || run.agentId === 'claude') {
+        if (chosenProvider.baseUrl) providerEnv.ANTHROPIC_BASE_URL = chosenProvider.baseUrl;
+        providerEnv.ANTHROPIC_AUTH_TOKEN = chosenProvider.apiKey;
+        providerEnv.ANTHROPIC_API_KEY = chosenProvider.apiKey;
+        if (effectiveModel) {
+          providerEnv.ANTHROPIC_MODEL = effectiveModel;
+          providerEnv.ANTHROPIC_DEFAULT_SONNET_MODEL = effectiveModel;
+          providerEnv.ANTHROPIC_DEFAULT_OPUS_MODEL = effectiveModel;
+        }
+        if (fastModel) {
+          providerEnv.ANTHROPIC_SMALL_FAST_MODEL = fastModel;
+          providerEnv.ANTHROPIC_DEFAULT_HAIKU_MODEL = fastModel;
+        }
+      } else {
+        if (chosenProvider.baseUrl) providerEnv.OPENAI_BASE_URL = chosenProvider.baseUrl;
+        providerEnv.OPENAI_API_KEY = chosenProvider.apiKey;
+      }
+
+      if (run.agentId === 'dsh') {
+        providerEnv.DEEPSEEK_API_KEY = chosenProvider.apiKey;
+        if (chosenProvider.baseUrl) providerEnv.DEEPSEEK_BASE_URL = chosenProvider.baseUrl;
+      } else if (run.agentId === 'gemini') {
+        providerEnv.GEMINI_API_KEY = chosenProvider.apiKey;
+      }
+
+      envOverrides = providerEnv;
+    } else {
+      const engineEnv: Record<string, string> = {};
+      if (engineCfg) {
+        if (engineCfg.authMode === 'api_key' && engineCfg.apiKey) {
+          if (run.agentId === 'claude') engineEnv.ANTHROPIC_API_KEY = engineCfg.apiKey;
+          else if (run.agentId === 'codex') engineEnv.OPENAI_API_KEY = engineCfg.apiKey;
+          else if (run.agentId === 'gemini') engineEnv.GEMINI_API_KEY = engineCfg.apiKey;
+        } else if (engineCfg.authMode === 'provider') {
+          const provider =
+            engineCfg.providers.find((p) => p.id === engineCfg.activeProviderId && p.enabled) ??
+            engineCfg.providers.find((p) => p.enabled);
+          if (provider) {
+            if (run.agentId === 'claude') {
+              engineEnv.ANTHROPIC_BASE_URL = provider.baseUrl;
+              if (provider.apiKey) engineEnv.ANTHROPIC_AUTH_TOKEN = provider.apiKey;
+            } else if (run.agentId === 'codex') {
+              engineEnv.OPENAI_BASE_URL = provider.baseUrl;
+              if (provider.apiKey) engineEnv.OPENAI_API_KEY = provider.apiKey;
+            }
           }
         }
       }
-    }
-    const unifiedProvider = (allSettings.providers ?? []).find(
-      (p) => p.enabled && p.apiKey && p.targetAgents.includes(run.agentId)
-    );
-    if (unifiedProvider) {
-      if (unifiedProvider.protocol === 'anthropic' || run.agentId === 'claude') {
-        if (unifiedProvider.baseUrl) engineEnv.ANTHROPIC_BASE_URL = unifiedProvider.baseUrl;
-        engineEnv.ANTHROPIC_AUTH_TOKEN = unifiedProvider.apiKey;
-        engineEnv.ANTHROPIC_API_KEY = unifiedProvider.apiKey;
-      } else {
-        if (unifiedProvider.baseUrl) engineEnv.OPENAI_BASE_URL = unifiedProvider.baseUrl;
-        engineEnv.OPENAI_API_KEY = unifiedProvider.apiKey;
+      const fallbackUnified = (allSettings.providers ?? []).find(
+        (p) => p.enabled && p.apiKey && p.targetAgents.includes(run.agentId)
+      );
+      if (fallbackUnified && !(profile?.envOverrides && Object.keys(profile.envOverrides).length > 0)) {
+        if (fallbackUnified.protocol === 'anthropic' || run.agentId === 'claude') {
+          if (fallbackUnified.baseUrl) engineEnv.ANTHROPIC_BASE_URL = fallbackUnified.baseUrl;
+          engineEnv.ANTHROPIC_AUTH_TOKEN = fallbackUnified.apiKey;
+          engineEnv.ANTHROPIC_API_KEY = fallbackUnified.apiKey;
+        } else {
+          if (fallbackUnified.baseUrl) engineEnv.OPENAI_BASE_URL = fallbackUnified.baseUrl;
+          engineEnv.OPENAI_API_KEY = fallbackUnified.apiKey;
+        }
       }
+      envOverrides = { ...engineEnv, ...(profile?.envOverrides ?? {}) };
     }
-    const envOverrides = { ...engineEnv, ...(profile?.envOverrides ?? {}) };
     const controller = new AbortController();
     this.activeControllers.set(run.id, controller);
 
@@ -2173,7 +2239,7 @@ export class PhasorRuntime {
         prompt: run.prompt,
         envOverrides,
         signal: controller.signal,
-        model: run.model,
+        model: effectiveModel,
         executionMode: run.executionMode,
         reasoningEffort: run.reasoningEffort ?? engineCfg?.reasoningEffort ?? 'medium',
         preferredTransport:

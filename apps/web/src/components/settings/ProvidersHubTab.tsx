@@ -226,12 +226,20 @@ export function ProvidersHubTab() {
         protocol: draft.protocol
       });
       if (res.ok && res.models.length > 0) {
-        setDraft((prev) => ({
-          ...prev,
+        const updatedDraft: UnifiedProvider = {
+          ...draft,
           models: res.models,
-          defaultModelId: prev.defaultModelId || res.models[0]?.id || '',
+          defaultModelId: draft.defaultModelId || res.models[0]?.id || '',
           verified: true
-        }));
+        };
+        setDraft(updatedDraft);
+        if (updatedDraft.apiKey || updatedDraft.hasApiKey || providers.some((p) => p.id === updatedDraft.id)) {
+          const exists = providers.some((p) => p.id === updatedDraft.id);
+          const next = exists
+            ? providers.map((p) => (p.id === updatedDraft.id ? updatedDraft : p))
+            : [...providers, updatedDraft];
+          await saveSettings({ providers: next });
+        }
       }
       setStatusMsg(res.detail);
     } catch (err) {
