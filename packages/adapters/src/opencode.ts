@@ -1,5 +1,11 @@
+import {
+  normalizeAiSdkAnthropicBaseUrl,
+  normalizeOpenAiBaseUrl,
+  stripProviderPrefix,
+  toProviderSlug
+} from './provider-helper.js';
 import { runAcpSession } from './transports/acp.js';
-import type { AgentAdapter } from './types.js';
+import type { AdapterRunContext, AgentAdapter } from './types.js';
 
 export const opencodeAdapter: AgentAdapter = {
   id: 'opencode',
@@ -25,11 +31,75 @@ export const opencodeAdapter: AgentAdapter = {
     { id: 'deepseek/deepseek-chat', label: 'DeepSeek Chat', isDefault: false, supportedEfforts: [] }
   ],
   async run(ctx) {
+    let effectiveCtx: AdapterRunContext = ctx;
+    let resolvedModel: string | null | undefined = ctx.model;
+
+    if (ctx.providerConfig) {
+      const providerSlug = toProviderSlug(ctx.providerConfig.id);
+      const rawModelId = stripProviderPrefix(
+        ctx.model || ctx.providerConfig.defaultModelId || ctx.providerConfig.models[0]?.id || '',
+        providerSlug
+      );
+      const qualifiedModel = rawModelId ? `${providerSlug}/${rawModelId}` : null;
+      const rawSmall = stripProviderPrefix(
+        ctx.providerConfig.smallModelId || rawModelId,
+        providerSlug
+      );
+      const qualifiedSmall = rawSmall ? `${providerSlug}/${rawSmall}` : qualifiedModel;
+      const baseURL =
+        ctx.providerConfig.protocol === 'anthropic'
+          ? normalizeAiSdkAnthropicBaseUrl(ctx.providerConfig.baseUrl)
+          : normalizeOpenAiBaseUrl(ctx.providerConfig.baseUrl);
+
+      const modelsMap: Record<string, { name: string }> = {};
+      for (const m of ctx.providerConfig.models) {
+        if (!m.id.trim()) continue;
+        modelsMap[m.id] = { name: m.label?.trim() || m.id };
+      }
+      if (rawModelId && !modelsMap[rawModelId]) {
+        modelsMap[rawModelId] = { name: rawModelId };
+      }
+      if (rawSmall && !modelsMap[rawSmall]) {
+        modelsMap[rawSmall] = { name: rawSmall };
+      }
+
+      const openCodeConfig = {
+        ...(qualifiedModel ? { model: qualifiedModel } : {}),
+        ...(qualifiedSmall ? { small_model: qualifiedSmall } : {}),
+        provider: {
+          [providerSlug]: {
+            npm:
+              ctx.providerConfig.protocol === 'anthropic'
+                ? '@ai-sdk/anthropic'
+                : '@ai-sdk/openai-compatible',
+            name: ctx.providerConfig.name,
+            options: {
+              baseURL,
+              apiKey: ctx.providerConfig.apiKey
+            },
+            models: modelsMap
+          }
+        }
+      };
+
+      resolvedModel = qualifiedModel;
+      effectiveCtx = {
+        ...ctx,
+        model: qualifiedModel,
+        envOverrides: {
+          ...ctx.envOverrides,
+          OPENCODE_CONFIG_CONTENT: JSON.stringify(openCodeConfig)
+        }
+      };
+    }
+
     await runAcpSession({
       command: 'opencode',
       args: ['acp'],
       agentLabel: 'OpenCode',
-      ctx
+      resolvedModel,
+      baseModel: resolvedModel,
+      ctx: effectiveCtx
     });
   }
 };

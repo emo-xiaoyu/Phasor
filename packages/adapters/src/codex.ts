@@ -1,8 +1,42 @@
 import type { ApprovalOption } from '@phasor/protocol';
 import { getCachedDefaultModel } from './discovery.js';
 import { isRateLimitText, spawnLineStream } from './process-helper.js';
+import { normalizeOpenAiBaseUrl } from './provider-helper.js';
 import { JsonRpcStdioClient } from './transports/transport-jsonrpc.js';
 import type { AdapterRunContext, AgentAdapter } from './types.js';
+
+function buildCodexProviderArgsAndEnv(ctx: AdapterRunContext): {
+  configArgs: string[];
+  envOverrides: Record<string, string>;
+} {
+  if (!ctx.providerConfig) {
+    return { configArgs: [], envOverrides: ctx.envOverrides };
+  }
+  if (ctx.providerConfig.protocol === 'anthropic') {
+    throw new Error(
+      `Codex CLI 仅支持 OpenAI Responses 协议接口，不支持 Anthropic Messages 协议服务商（${ctx.providerConfig.name}）。请切换为 Claude Code / Pi CLI / OpenCode 使用该服务商，或将该服务商改为 OpenAI 兼容协议地址。`
+    );
+  }
+  const baseUrl = normalizeOpenAiBaseUrl(ctx.providerConfig.baseUrl);
+  return {
+    configArgs: [
+      '-c',
+      'model_provider="phasor"',
+      '-c',
+      `model_providers.phasor.name=${JSON.stringify(ctx.providerConfig.name)}`,
+      '-c',
+      `model_providers.phasor.base_url=${JSON.stringify(baseUrl)}`,
+      '-c',
+      'model_providers.phasor.env_key="PHASOR_PROVIDER_API_KEY"',
+      '-c',
+      'model_providers.phasor.wire_api="responses"'
+    ],
+    envOverrides: {
+      ...ctx.envOverrides,
+      PHASOR_PROVIDER_API_KEY: ctx.providerConfig.apiKey
+    }
+  };
+}
 
 function mapApprovalPolicy(mode: AdapterRunContext['executionMode']): string {
   if (mode === 'full-auto') return 'never';
@@ -55,11 +89,13 @@ async function runCodexAppServer(ctx: AdapterRunContext, effectiveModel: string 
     }
   };
 
+  const providerSetup = buildCodexProviderArgsAndEnv(ctx);
+
   const client = new JsonRpcStdioClient({
     command: 'codex',
-    args: ['-c', 'mcp_servers={}', 'app-server'],
+    args: ['-c', 'mcp_servers={}', ...providerSetup.configArgs, 'app-server'],
     cwd: ctx.cwd,
-    envOverrides: ctx.envOverrides,
+    envOverrides: providerSetup.envOverrides,
     label: 'Codex app-server',
     onNotification(method, params) {
       if (method === 'item/agentMessage/delta') {
@@ -318,11 +354,13 @@ async function runCodexExecFallback(ctx: AdapterRunContext, effectiveModel: stri
   const resumePermArgs =
     ctx.executionMode === 'full-auto' ? ['--dangerously-bypass-approvals-and-sandbox'] : [];
 
+  const providerSetup = buildCodexProviderArgsAndEnv(ctx);
   const sharedFlags = [
     '--json',
     '--skip-git-repo-check',
     '-c',
     'mcp_servers={}',
+    ...providerSetup.configArgs,
     ...modelArgs,
     ...effortArgs
   ];
@@ -336,7 +374,7 @@ async function runCodexExecFallback(ctx: AdapterRunContext, effectiveModel: stri
     command: 'codex',
     args,
     cwd: ctx.cwd,
-    envOverrides: ctx.envOverrides,
+    envOverrides: providerSetup.envOverrides,
     signal: ctx.signal,
     onStdoutLine(line) {
       const trimmed = line.trim();
@@ -433,6 +471,11 @@ export const codexAdapter: AgentAdapter = {
   ],
   async run(ctx) {
     const effectiveModel = ctx.model || getCachedDefaultModel('codex');
+    if (ctx.providerConfig?.protocol === 'anthropic') {
+      throw new Error(
+        `Codex CLI 仅支持 OpenAI Responses 协议接口，不支持 Anthropic Messages 协议服务商（${ctx.providerConfig.name}）。请切换为 Claude Code / Pi CLI / OpenCode 使用该服务商，或将该服务商改为 OpenAI 兼容协议地址。`
+      );
+    }
     ctx.onTransportUsed?.('jsonrpc');
     try {
       await runCodexAppServer(ctx, effectiveModel);

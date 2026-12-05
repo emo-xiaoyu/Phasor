@@ -17,6 +17,7 @@ import {
   ResolveApprovalInputSchema,
   SshHostProfileSchema,
   StartRunInputSchema,
+  TestProviderInputSchema,
   UpdateTaskInputSchema,
   UpsertBotMemoryInputSchema,
   UpsertBotPlaybookInputSchema,
@@ -398,6 +399,15 @@ export function startDaemon(options: DaemonOptions = {}) {
         protocol: body.protocol
       })
     );
+  });
+
+  app.post('/api/settings/providers/test', async (c) => {
+    const body = await c.req.json();
+    const parsed = TestProviderInputSchema.safeParse(body);
+    if (!parsed.success) {
+      return c.json({ error: parsed.error.flatten() }, 400);
+    }
+    return c.json(await runtime.testProviderConnection(parsed.data));
   });
 
   app.post('/api/plugins/:id/sync', async (c) => {

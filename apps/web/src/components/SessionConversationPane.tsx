@@ -888,6 +888,7 @@ export function SessionConversationPane({
     approvals,
     agents,
     quotas,
+    settings,
     chatFocusTarget,
     selectTask,
     openProcessTreeInInspector,
@@ -1004,6 +1005,7 @@ export function SessionConversationPane({
     try {
       await api.startRun(task.id, {
         prompt: lastRun.prompt,
+        profileId: task.activeProfileId ?? lastRun.profileId ?? null,
         model: task.activeModel ?? lastRun.model ?? null,
         executionMode: task.executionMode ?? 'accept-edits',
         reasoningEffort: task.reasoningEffort ?? 'medium'
@@ -1030,6 +1032,13 @@ export function SessionConversationPane({
   };
 
   const targetProfiles = quotas.filter((q) => q.agentId === handoverAgent);
+  const targetProviders = (settings.providers ?? []).filter(
+    (p) =>
+      p.enabled &&
+      (p.hasApiKey || Boolean(p.apiKey)) &&
+      p.targetAgents.includes(handoverAgent) &&
+      (handoverAgent !== 'codex' || p.protocol === 'openai')
+  );
   const runsById = new Map(runs.map((r) => [r.id, r]));
   const isCanvas = variant === 'canvas';
 
@@ -1068,6 +1077,11 @@ export function SessionConversationPane({
               className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-slate-800 outline-none focus:border-sky-400"
             >
               <option value="">{t.chat.defaultProfile}</option>
+              {targetProviders.map((prov) => (
+                <option key={`prov-${prov.id}`} value={`provider:${prov.id}`}>
+                  ☁ {prov.name} ({prov.defaultModelId || prov.models[0]?.id || prov.protocol})
+                </option>
+              ))}
               {targetProfiles.map((p) => (
                 <option key={p.id} value={p.id}>
                   {p.name} ({p.quotaUsedPercent}{t.chat.usedSuffix})

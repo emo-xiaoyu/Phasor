@@ -3,7 +3,40 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { isRateLimitText, spawnLineStream } from './process-helper.js';
+import {
+  inferProviderModelSpec,
+  normalizeAnthropicSdkBaseUrl,
+  normalizeOpenAiBaseUrl,
+  parseTokenSpecCount,
+  stripProviderPrefix,
+  toProviderSlug
+} from './provider-helper.js';
 import type { AgentAdapter } from './types.js';
+
+const PHASOR_PI_EXTENSION_SOURCE = `export default function (pi) {
+  const raw = process.env.PHASOR_PI_PROVIDER_SPEC;
+  if (!raw) return;
+  const spec = JSON.parse(raw);
+  pi.registerProvider(spec.providerId, {
+    name: spec.name,
+    baseUrl: spec.baseUrl,
+    api: spec.api,
+    apiKey: '$PHASOR_PROVIDER_API_KEY',
+    authHeader: true,
+    models: spec.models
+  });
+}
+`;
+
+function ensurePhasorPiExtensionFile(): string {
+  const extDir = path.join(os.homedir(), '.phasor', 'pi-extensions');
+  fs.mkdirSync(extDir, { recursive: true });
+  const extFile = path.join(extDir, 'phasor-provider.mjs');
+  if (!fs.existsSync(extFile) || fs.readFileSync(extFile, 'utf8') !== PHASOR_PI_EXTENSION_SOURCE) {
+    fs.writeFileSync(extFile, PHASOR_PI_EXTENSION_SOURCE, 'utf8');
+  }
+  return extFile;
+}
 
 function resolvePiSessionFile(resumeSessionId?: string | null): string {
   if (resumeSessionId && resumeSessionId.trim()) {
@@ -44,10 +77,70 @@ export const piAdapter: AgentAdapter = {
     ctx.onSessionId?.(sessionFile);
 
     const args = ['-p', ctx.prompt, '--mode', 'json', '--session', sessionFile];
-    if (ctx.model) {
+    const piEnvOverrides: Record<string, string> = { ...ctx.envOverrides };
+    let allowThinkingFlag = true;
+
+    if (ctx.providerConfig) {
+      const providerSlug = toProviderSlug(ctx.providerConfig.id);
+      const rawModelId = stripProviderPrefix(
+        ctx.model || ctx.providerConfig.defaultModelId || ctx.providerConfig.models[0]?.id || '',
+        providerSlug
+      );
+      const api =
+        ctx.providerConfig.protocol === 'anthropic' ? 'anthropic-messages' : 'openai-completions';
+      const baseUrl =
+        ctx.providerConfig.protocol === 'anthropic'
+          ? normalizeAnthropicSdkBaseUrl(ctx.providerConfig.baseUrl)
+          : normalizeOpenAiBaseUrl(ctx.providerConfig.baseUrl);
+
+      const normalizedModels = ctx.providerConfig.models
+        .filter((m) => m.id.trim().length > 0)
+        .map((m) => inferProviderModelSpec(m));
+
+      if (rawModelId && !normalizedModels.some((m) => m.id === rawModelId)) {
+        normalizedModels.push(
+          inferProviderModelSpec({
+            id: rawModelId,
+            label: rawModelId,
+            contextWindow: '128k',
+            maxOutput: '16k',
+            reasoningEfforts: [],
+            supportsVision: false
+          })
+        );
+      }
+
+      const specModels = normalizedModels.map((m) => ({
+        id: m.id,
+        name: m.label?.trim() || m.id,
+        reasoning: (m.reasoningEfforts?.length ?? 0) > 0,
+        input: m.supportsVision ? ['text', 'image'] : ['text'],
+        contextWindow: parseTokenSpecCount(m.contextWindow, 128000),
+        maxTokens: parseTokenSpecCount(m.maxOutput, 16384)
+      }));
+
+      const activeSpecModel = specModels.find((m) => m.id === rawModelId) ?? specModels[0];
+      allowThinkingFlag = Boolean(activeSpecModel?.reasoning);
+
+      const extPath = ensurePhasorPiExtensionFile();
+      args.push('-e', extPath, '--provider', providerSlug);
+      if (rawModelId) {
+        args.push('--model', rawModelId);
+      }
+
+      piEnvOverrides.PHASOR_PI_PROVIDER_SPEC = JSON.stringify({
+        providerId: providerSlug,
+        name: ctx.providerConfig.name,
+        baseUrl,
+        api,
+        models: specModels
+      });
+      piEnvOverrides.PHASOR_PROVIDER_API_KEY = ctx.providerConfig.apiKey;
+    } else if (ctx.model) {
       args.push('--model', ctx.model);
     }
-    if (ctx.reasoningEffort) {
+
+    if (ctx.reasoningEffort && allowThinkingFlag) {
       args.push(
         '--thinking',
         ctx.reasoningEffort === 'max' || ctx.reasoningEffort === 'ultra' ? 'xhigh' : ctx.reasoningEffort
@@ -56,6 +149,8 @@ export const piAdapter: AgentAdapter = {
 
     let streamedMessage = false;
     let streamedThought = false;
+    let fatalPiError: string | null = null;
+    let sawRateLimit = false;
 
     const flushStreams = () => {
       if (streamedThought && ctx.emitDelta) {
@@ -72,7 +167,7 @@ export const piAdapter: AgentAdapter = {
       command: 'pi',
       args,
       cwd: ctx.cwd,
-      envOverrides: ctx.envOverrides,
+      envOverrides: piEnvOverrides,
       signal: ctx.signal,
       onStdoutLine(line) {
         const trimmed = line.trim();
@@ -101,11 +196,16 @@ export const piAdapter: AgentAdapter = {
             } | undefined;
 
             if (msg?.stopReason === 'error' && msg.errorMessage) {
-              ctx.emit({
-                type: isRateLimitText(msg.errorMessage) ? 'rate_limited' : 'error',
-                title: 'Pi Error',
-                content: msg.errorMessage
-              });
+              if (isRateLimitText(msg.errorMessage)) {
+                sawRateLimit = true;
+                ctx.emit({
+                  type: 'rate_limited',
+                  title: 'Pi Quota Limit',
+                  content: msg.errorMessage
+                });
+              } else {
+                fatalPiError = msg.errorMessage;
+              }
               return;
             }
             if (type === 'turn_end') return;
@@ -156,6 +256,10 @@ export const piAdapter: AgentAdapter = {
     });
 
     flushStreams();
+
+    if (fatalPiError && !sawRateLimit && !ctx.signal.aborted) {
+      throw new Error(fatalPiError);
+    }
 
     if (exitCode !== 0 && !ctx.signal.aborted) {
       throw new Error(`Pi CLI exited with code ${exitCode}`);

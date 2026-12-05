@@ -694,6 +694,23 @@ export const UnifiedProviderSchema = z.object({
 });
 export type UnifiedProvider = z.infer<typeof UnifiedProviderSchema>;
 
+export const TestProviderInputSchema = z.object({
+  providerId: z.string().optional(),
+  baseUrl: z.string().min(1),
+  apiKey: z.string().default(''),
+  protocol: z.enum(['anthropic', 'openai']).default('anthropic'),
+  modelId: z.string().optional()
+});
+export type TestProviderInput = z.infer<typeof TestProviderInputSchema>;
+
+export const TestProviderResultSchema = z.object({
+  ok: z.boolean(),
+  latencyMs: z.number(),
+  modelUsed: z.string().nullable().default(null),
+  detail: z.string()
+});
+export type TestProviderResult = z.infer<typeof TestProviderResultSchema>;
+
 export const TaskSourcePluginKindSchema = z.enum([
   'github',
   'gitlab',
