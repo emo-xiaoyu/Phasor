@@ -18,8 +18,10 @@ import {
   Terminal,
   Wrench
 } from 'lucide-react';
+import { AnimatePresence, motion } from 'motion/react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useI18n } from '../i18n';
+import { applePanelSpring } from '../lib/motion';
 import { MarkdownView } from './MarkdownView';
 
 type ToolCategory =
@@ -914,9 +916,18 @@ export function ExecutionTraceView({
           </span>
         </div>
 
-        <div className="phasor-collapse" data-open={isStepOpen ? 'true' : 'false'}>
-          <div className="phasor-collapse-inner">
-            <div className="ml-5 space-y-2 border-l-2 border-slate-200/80 py-1.5 pl-3 text-[11px]">
+        <AnimatePresence initial={false}>
+          {isStepOpen && (
+            <motion.div
+              key={`${step.id}-body`}
+              layout="position"
+              initial={{ height: 0, opacity: 0 }}
+              animate={{ height: 'auto', opacity: 1 }}
+              exit={{ height: 0, opacity: 0 }}
+              transition={applePanelSpring}
+              className="overflow-hidden"
+            >
+              <div className="ml-5 space-y-2 border-l-2 border-slate-200/80 py-1.5 pl-3 text-[11px]">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 font-mono text-[10px] text-slate-500">
                 <span>{step.toolName}</span>
@@ -1015,16 +1026,17 @@ export function ExecutionTraceView({
                 </pre>
               </div>
             )}
-            </div>
-          </div>
-        </div>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
       </div>
     );
   };
 
   if (!expanded) {
     return (
-      <div className="phasor-animate-in pl-8">
+      <motion.div layout="position" transition={applePanelSpring} className="pl-8">
         <button
           type="button"
           onClick={() => setExpanded(true)}
@@ -1039,12 +1051,12 @@ export function ExecutionTraceView({
             · {formatDuration(totalDurationMs, locale)}
           </span>
         </button>
-      </div>
+      </motion.div>
     );
   }
 
   return (
-    <div className="phasor-animate-in pl-8">
+    <motion.div layout="position" transition={applePanelSpring} className="pl-8">
       {/* Collapse Trigger when inspecting a completed turn */}
       {!effectiveTurnRunning && (
         <button
@@ -1141,9 +1153,18 @@ export function ExecutionTraceView({
                     )}
                   </button>
 
-                  <div className="phasor-collapse" data-open={isOpen ? 'true' : 'false'}>
-                    <div className="phasor-collapse-inner">
-                      {hasPlaintextThought ? (
+                  <AnimatePresence initial={false}>
+                    {isOpen && (
+                      <motion.div
+                        key={`${entry.id}-thought`}
+                        layout="position"
+                        initial={{ height: 0, opacity: 0 }}
+                        animate={{ height: 'auto', opacity: 1 }}
+                        exit={{ height: 0, opacity: 0 }}
+                        transition={applePanelSpring}
+                        className="overflow-hidden"
+                      >
+                        {hasPlaintextThought ? (
                         <div className="mt-1 ml-2 border-l-2 border-violet-200/80 bg-slate-50/50 py-1.5 pr-2 pl-3 text-[12px] leading-relaxed text-slate-600 rounded-r-lg">
                           <MarkdownView
                             content={entry.content}
@@ -1203,8 +1224,9 @@ export function ExecutionTraceView({
                           </p>
                         </div>
                       )}
-                    </div>
-                  </div>
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
                 </div>
               );
             }
@@ -1269,17 +1291,27 @@ export function ExecutionTraceView({
                   </span>
                 </button>
 
-                <div className="phasor-collapse" data-open={batchExpanded ? 'true' : 'false'}>
-                  <div className="phasor-collapse-inner">
-                    <div
-                      className={`mt-1 ml-2 space-y-1 border-l border-slate-200/80 pl-2 ${
-                        entry.steps.length > 8 ? 'max-h-72 overflow-y-auto pr-1' : ''
-                      }`}
+                <AnimatePresence initial={false}>
+                  {batchExpanded && (
+                    <motion.div
+                      key={`${entry.id}-batch`}
+                      layout="position"
+                      initial={{ height: 0, opacity: 0 }}
+                      animate={{ height: 'auto', opacity: 1 }}
+                      exit={{ height: 0, opacity: 0 }}
+                      transition={applePanelSpring}
+                      className="overflow-hidden"
                     >
-                      {entry.steps.map((step) => renderToolStepRow(step))}
-                    </div>
-                  </div>
-                </div>
+                      <div
+                        className={`mt-1 ml-2 space-y-1 border-l border-slate-200/80 pl-2 ${
+                          entry.steps.length > 8 ? 'max-h-72 overflow-y-auto pr-1' : ''
+                        }`}
+                      >
+                        {entry.steps.map((step) => renderToolStepRow(step))}
+                      </div>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
               </div>
             );
           })}
@@ -1301,6 +1333,6 @@ export function ExecutionTraceView({
           )}
         </div>
       )}
-    </div>
+    </motion.div>
   );
 }

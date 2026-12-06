@@ -17,8 +17,10 @@ import {
   ShieldAlert,
   Terminal
 } from 'lucide-react';
+import { AnimatePresence, motion, MotionConfig } from 'motion/react';
 import { useEffect } from 'react';
 import { connectWs } from './api';
+import { applePanelSpring, viewTransitionVariants } from './lib/motion';
 import { AgentBrandIcon } from './components/AgentBrandIcon';
 import { PhasorLogo } from './components/PhasorLogo';
 import { ApprovalDock } from './components/ApprovalDock';
@@ -127,11 +129,25 @@ export function App() {
     })
     .filter(({ agent, profile }) => agent.hasQuotaData || profile?.status === 'exhausted');
 
+  const isMacElectron =
+    typeof window !== 'undefined' &&
+    Boolean(window.phasorDesktop?.isElectron && window.phasorDesktop?.platform === 'darwin');
+  const reducedMotionMode = settings.general.laserIntensity === 'off' ? 'always' : 'user';
+
   return (
-    <div className="flex h-screen w-screen flex-col overflow-hidden bg-[var(--surface-bg)] text-slate-900">
+    <MotionConfig reducedMotion={reducedMotionMode}>
+    <div
+      className={`flex h-screen w-screen flex-col overflow-hidden text-slate-900 ${
+        isMacElectron ? 'bg-transparent' : 'bg-[var(--surface-bg)]'
+      }`}
+    >
       {/* Frosted Light Top Bar */}
-      <header className="flex h-13 shrink-0 items-center justify-between gap-2 border-b border-slate-200/80 bg-white/85 px-3 backdrop-blur-xl xl:px-4">
-        <div className="flex shrink-0 items-center gap-3">
+      <header
+        className={`apple-drag-region flex h-13 shrink-0 items-center justify-between gap-2 border-b border-slate-200/75 bg-white/78 pr-3 backdrop-blur-2xl backdrop-saturate-150 xl:pr-4 ${
+          isMacElectron ? 'pl-[82px]' : 'pl-3 xl:pl-4'
+        }`}
+      >
+        <div className="apple-no-drag flex shrink-0 items-center gap-3">
           <div className="flex items-center gap-2.5">
             <PhasorLogo size={32} />
             <div className="leading-tight">
@@ -142,8 +158,9 @@ export function App() {
         </div>
 
         {/* Segmented View Switcher */}
-        <nav aria-label="Main Views" className="shrink-0">
+        <nav aria-label="Main Views" className="apple-no-drag shrink-0">
           <FluidPillBar
+            groupId="main-views"
             variant="header"
             value={viewMode}
             onChange={(id) => setViewMode(id)}
@@ -164,7 +181,7 @@ export function App() {
         </nav>
 
         {/* Right Controls */}
-        <div className="flex min-w-0 shrink-0 items-center gap-1.5 text-xs xl:gap-2">
+        <div className="apple-no-drag flex min-w-0 shrink-0 items-center gap-1.5 text-xs xl:gap-2">
           {approvals.length > 0 && (
             <div className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-amber-300 bg-amber-50 px-2.5 py-1 text-[11px] font-semibold text-amber-800">
               <ShieldAlert className="h-3.5 w-3.5 shrink-0 animate-pulse text-amber-600" />
@@ -290,15 +307,67 @@ export function App() {
       {/* Main 3-Pane Workspace */}
       <div className="flex flex-1 overflow-hidden">
         <Sidebar />
-        <div className="flex flex-1 flex-col overflow-hidden">
-          <main className="flex flex-1 overflow-hidden">
-            {viewMode === 'chat' && (sidebarTab === 'bot' ? <BotWorkspaceView /> : <ChatView />)}
-            {viewMode === 'board' && <BoardView />}
-            {viewMode === 'canvas' && <CanvasView />}
+        <div
+          className={`flex flex-1 flex-col overflow-hidden ${
+            isMacElectron ? 'bg-[var(--surface-bg)]' : ''
+          }`}
+        >
+          <main className="relative flex flex-1 overflow-hidden">
+            <AnimatePresence mode="wait" initial={false}>
+              {viewMode === 'chat' && (
+                <motion.div
+                  key={sidebarTab === 'bot' ? 'view-bot' : 'view-chat'}
+                  variants={viewTransitionVariants}
+                  initial="initial"
+                  animate="animate"
+                  exit="exit"
+                  className="flex flex-1 overflow-hidden"
+                >
+                  {sidebarTab === 'bot' ? <BotWorkspaceView /> : <ChatView />}
+                </motion.div>
+              )}
+              {viewMode === 'board' && (
+                <motion.div
+                  key="view-board"
+                  variants={viewTransitionVariants}
+                  initial="initial"
+                  animate="animate"
+                  exit="exit"
+                  className="flex flex-1 overflow-hidden"
+                >
+                  <BoardView />
+                </motion.div>
+              )}
+              {viewMode === 'canvas' && (
+                <motion.div
+                  key="view-canvas"
+                  variants={viewTransitionVariants}
+                  initial="initial"
+                  animate="animate"
+                  exit="exit"
+                  className="flex flex-1 overflow-hidden"
+                >
+                  <CanvasView />
+                </motion.div>
+              )}
+            </AnimatePresence>
           </main>
           <TerminalDrawer />
         </div>
-        {showInspector && <InspectorPanel />}
+        <AnimatePresence initial={false}>
+          {showInspector && (
+            <motion.div
+              key="inspector-panel-wrap"
+              initial={{ opacity: 0, x: 24 }}
+              animate={{ opacity: 1, x: 0 }}
+              exit={{ opacity: 0, x: 20 }}
+              transition={applePanelSpring}
+              className="flex shrink-0 overflow-hidden"
+            >
+              <InspectorPanel />
+            </motion.div>
+          )}
+        </AnimatePresence>
       </div>
 
       <DanmakuOverlay />
@@ -434,5 +503,6 @@ export function App() {
         </div>
       </footer>
     </div>
+    </MotionConfig>
   );
 }

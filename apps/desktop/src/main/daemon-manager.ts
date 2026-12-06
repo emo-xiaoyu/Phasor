@@ -170,7 +170,7 @@ export async function ensureDaemonRunning(): Promise<string> {
   });
   child.unref();
 
-  for (let i = 0; i < 30; i += 1) {
+  for (let i = 0; i < 160; i += 1) {
     if (await probeHealth(targetUrl)) {
       return targetUrl;
     }

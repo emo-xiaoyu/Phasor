@@ -548,6 +548,89 @@ interface PhasorUiState {
 
 const initialCanvas = loadPersistedCanvasState();
 
+interface PendingNodeDelta {
+  taskId: string;
+  nodeId: string;
+  delta: string;
+  done: boolean;
+}
+
+const pendingNodeDeltas = new Map<string, PendingNodeDelta>();
+let deltaFlushRafId: number | null = null;
+
+function flushNodeDeltas(
+  setState: (
+    partial:
+      | Partial<PhasorUiState>
+      | ((state: PhasorUiState) => Partial<PhasorUiState> | PhasorUiState)
+  ) => void
+): void {
+  if (deltaFlushRafId !== null && typeof cancelAnimationFrame !== 'undefined') {
+    cancelAnimationFrame(deltaFlushRafId);
+  }
+  deltaFlushRafId = null;
+  if (pendingNodeDeltas.size === 0) return;
+
+  const batch = Array.from(pendingNodeDeltas.values());
+  pendingNodeDeltas.clear();
+
+  const byTask = new Map<string, Map<string, PendingNodeDelta>>();
+  for (const item of batch) {
+    let taskMap = byTask.get(item.taskId);
+    if (!taskMap) {
+      taskMap = new Map();
+      byTask.set(item.taskId, taskMap);
+    }
+    taskMap.set(item.nodeId, item);
+  }
+
+  setState((state) => {
+    const nextNodesByTask = { ...state.nodesByTask };
+    const nextStreaming = { ...state.streamingNodeIds };
+    let nodesChanged = false;
+
+    for (const [taskId, nodeMap] of byTask) {
+      const list = nextNodesByTask[taskId];
+      if (!list || list.length === 0) {
+        for (const [nodeId, item] of nodeMap) {
+          if (item.done) {
+            delete nextStreaming[nodeId];
+          } else {
+            nextStreaming[nodeId] = true;
+          }
+        }
+        continue;
+      }
+
+      let taskModified = false;
+      const updatedList = list.map((n) => {
+        const entry = nodeMap.get(n.id);
+        if (!entry) return n;
+        taskModified = true;
+        return { ...n, content: n.content + entry.delta };
+      });
+
+      if (taskModified) {
+        nextNodesByTask[taskId] = updatedList;
+        nodesChanged = true;
+      }
+
+      for (const [nodeId, item] of nodeMap) {
+        if (item.done) {
+          delete nextStreaming[nodeId];
+        } else {
+          nextStreaming[nodeId] = true;
+        }
+      }
+    }
+
+    return {
+      ...(nodesChanged ? { nodesByTask: nextNodesByTask } : {}),
+      streamingNodeIds: nextStreaming
+    };
+  });
+}
+
 export const usePhasorStore = create<PhasorUiState>((set, get) => ({
   locale: loadInitialLocale(),
   connected: false,
@@ -1128,6 +1211,9 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
         }
       }
     } else if (evt.event === 'node.appended') {
+      if (pendingNodeDeltas.size > 0) {
+        flushNodeDeltas(set);
+      }
       const node = evt.payload;
       set((state) => {
         const list = state.nodesByTask[node.taskId] ?? [];
@@ -1142,22 +1228,19 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
       });
     } else if (evt.event === 'node.delta') {
       const { taskId, nodeId, delta, done } = evt.payload;
-      set((state) => {
-        const list = state.nodesByTask[taskId] ?? [];
-        const updatedList = list.map((n) =>
-          n.id === nodeId ? { ...n, content: n.content + delta } : n
-        );
-        const nextStreaming = { ...state.streamingNodeIds };
-        if (done) {
-          delete nextStreaming[nodeId];
-        } else {
-          nextStreaming[nodeId] = true;
-        }
-        return {
-          nodesByTask: { ...state.nodesByTask, [taskId]: updatedList },
-          streamingNodeIds: nextStreaming
-        };
-      });
+      const key = `${taskId}::${nodeId}`;
+      const existing = pendingNodeDeltas.get(key);
+      if (existing) {
+        existing.delta += delta;
+        existing.done = existing.done || Boolean(done);
+      } else {
+        pendingNodeDeltas.set(key, { taskId, nodeId, delta, done: Boolean(done) });
+      }
+      if (done || typeof requestAnimationFrame === 'undefined') {
+        flushNodeDeltas(set);
+      } else if (deltaFlushRafId === null) {
+        deltaFlushRafId = requestAnimationFrame(() => flushNodeDeltas(set));
+      }
     } else if (evt.event === 'approval.requested') {
       const req = evt.payload;
       set((state) => {

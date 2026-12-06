@@ -1,7 +1,9 @@
 import { Check, ShieldAlert, ShieldCheck, X } from 'lucide-react';
+import { AnimatePresence, motion } from 'motion/react';
 import { useState } from 'react';
 import { api } from '../api';
 import { useI18n } from '../i18n';
+import { applePanelSpring, appleTap } from '../lib/motion';
 import { usePhasorStore } from '../store';
 
 export function ApprovalDock() {
@@ -19,12 +21,11 @@ export function ApprovalDock() {
     ? approvals.filter((a) => !visibleCanvasTaskIds.has(a.taskId))
     : approvals;
 
-  if (dockApprovals.length === 0) return null;
-
   const current = dockApprovals[0];
-  const isExpanded = expandedId === current.id;
+  const isExpanded = current ? expandedId === current.id : false;
 
   const handleResolve = async (decision: 'allow_once' | 'allow_always' | 'reject') => {
+    if (!current) return;
     setBusyId(current.id);
     try {
       await api.resolveApproval(current.id, { decision });
@@ -34,8 +35,18 @@ export function ApprovalDock() {
   };
 
   return (
-    <div className="fixed right-6 bottom-6 z-50 w-full max-w-md phasor-animate-in">
-      <div className="overflow-hidden rounded-2xl border border-amber-300/90 bg-white/95 shadow-[0_20px_50px_-12px_rgba(245,158,11,0.32)] backdrop-blur-xl">
+    <AnimatePresence>
+      {current && (
+        <motion.div
+          key={current.id}
+          layout
+          initial={{ opacity: 0, y: 20, scale: 0.96, filter: 'blur(4px)' }}
+          animate={{ opacity: 1, y: 0, scale: 1, filter: 'blur(0px)' }}
+          exit={{ opacity: 0, y: 14, scale: 0.96, filter: 'blur(2px)' }}
+          transition={applePanelSpring}
+          className="fixed right-6 bottom-11 z-50 w-full max-w-md"
+        >
+          <div className="apple-glass-panel overflow-hidden rounded-2xl ring-1 ring-amber-400/45">
         <div className="flex items-center justify-between border-b border-amber-100 bg-amber-50/90 px-4 py-2.5 text-xs">
           <div className="flex items-center gap-2 font-semibold text-amber-900">
             <ShieldAlert className="h-4 w-4 text-amber-600" />
@@ -99,7 +110,8 @@ export function ApprovalDock() {
               <ShieldCheck className="h-3.5 w-3.5" />
               {t.approval.allowAlways}
             </button>
-            <button
+            <motion.button
+              whileTap={appleTap}
               type="button"
               disabled={busyId === current.id}
               onClick={() => void handleResolve('allow_once')}
@@ -107,10 +119,12 @@ export function ApprovalDock() {
             >
               <Check className="h-3.5 w-3.5" />
               {t.approval.allowOnce}
-            </button>
+            </motion.button>
           </div>
         </div>
-      </div>
-    </div>
+          </div>
+        </motion.div>
+      )}
+    </AnimatePresence>
   );
 }

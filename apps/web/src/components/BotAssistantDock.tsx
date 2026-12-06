@@ -17,8 +17,10 @@ import {
   Workflow,
   X
 } from 'lucide-react';
+import { AnimatePresence, motion } from 'motion/react';
 import { useEffect, useRef, useState } from 'react';
 import { useI18n } from '../i18n';
+import { applePanelSpring } from '../lib/motion';
 import { type BotSectionTab, usePhasorStore } from '../store';
 import { MarkdownView } from './MarkdownView';
 
@@ -246,7 +248,7 @@ function BotAssistantPanel({ mode }: { mode: 'dock' | 'workspace' }) {
 
   const outerClass = isWorkspace
     ? 'flex flex-1 flex-col overflow-hidden bg-[#F7F8FA]'
-    : 'fixed top-14 right-3 bottom-10 z-40 flex w-[410px] max-w-[calc(100vw-24px)] flex-col overflow-hidden rounded-2xl border border-slate-200/90 bg-white/95 shadow-[0_24px_60px_-14px_rgba(15,23,42,0.25)] backdrop-blur-xl sm:w-[445px]';
+    : 'apple-glass-panel flex h-full w-full flex-col overflow-hidden rounded-2xl';
 
   const contentWrapClass = isWorkspace ? 'mx-auto w-full max-w-4xl' : 'w-full';
 
@@ -713,11 +715,24 @@ export function BotAssistantDock() {
   const sidebarTab = usePhasorStore((s) => s.sidebarTab);
   const viewMode = usePhasorStore((s) => s.viewMode);
 
-  if (!showBotDock || (sidebarTab === 'bot' && viewMode === 'chat')) {
-    return null;
-  }
+  const visible = showBotDock && !(sidebarTab === 'bot' && viewMode === 'chat');
 
-  return <BotAssistantPanel mode="dock" />;
+  return (
+    <AnimatePresence>
+      {visible && (
+        <motion.div
+          key="bot-assistant-dock"
+          initial={{ opacity: 0, x: 24, scale: 0.97, filter: 'blur(4px)' }}
+          animate={{ opacity: 1, x: 0, scale: 1, filter: 'blur(0px)' }}
+          exit={{ opacity: 0, x: 20, scale: 0.97, filter: 'blur(2px)' }}
+          transition={applePanelSpring}
+          className="fixed top-14 right-3 bottom-10 z-40 flex w-[410px] max-w-[calc(100vw-24px)] sm:w-[445px]"
+        >
+          <BotAssistantPanel mode="dock" />
+        </motion.div>
+      )}
+    </AnimatePresence>
+  );
 }
 
 export function BotWorkspaceView() {

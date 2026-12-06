@@ -26,9 +26,11 @@ import {
   Trash2,
   Workflow
 } from 'lucide-react';
+import { motion } from 'motion/react';
 import { useState } from 'react';
 import { api } from '../api';
 import { useI18n } from '../i18n';
+import { applePanelSpring } from '../lib/motion';
 import { type BotSectionTab, type SidebarTab, usePhasorStore } from '../store';
 import { AgentBrandIcon } from './AgentBrandIcon';
 import { FluidPillBar } from './FluidPillBar';
@@ -207,11 +209,20 @@ export function Sidebar() {
     }
   ];
 
+  const isMacElectron =
+    typeof window !== 'undefined' &&
+    Boolean(window.phasorDesktop?.isElectron && window.phasorDesktop?.platform === 'darwin');
+
   return (
-    <aside className="flex w-64 shrink-0 flex-col border-r border-slate-200/80 bg-white/85 backdrop-blur-xl xl:w-72">
+    <aside
+      className={`flex w-64 shrink-0 flex-col border-r border-slate-200/75 backdrop-blur-2xl backdrop-saturate-150 xl:w-72 ${
+        isMacElectron ? 'bg-white/55' : 'bg-white/78'
+      }`}
+    >
       {/* 3-Mode Top Switcher: Minimal Thin-Stroke Navigation */}
       <div className="border-b border-slate-200/60 px-3 pt-2.5 pb-2">
         <FluidPillBar<SidebarTab>
+          groupId="sidebar-tabs"
           value={sidebarTab}
           onChange={(tab) => setSidebarTab(tab)}
           className="grid w-full grid-cols-3 bg-slate-100/75 p-0.5"
@@ -506,16 +517,18 @@ export function Sidebar() {
                 const isRunning = item.status === 'running';
 
                 return (
-                  <div
+                  <motion.div
+                    layout="position"
+                    transition={applePanelSpring}
                     key={item.id}
                     onClick={() => {
                       void selectTask(item.id);
                       setViewMode('chat');
                     }}
-                    className={`group relative cursor-pointer rounded-lg px-2.5 py-2 transition-all ${
+                    className={`group relative cursor-pointer rounded-lg px-2.5 py-2 transition-colors ${
                       selected
-                        ? 'bg-white text-slate-950 shadow-[0_1px_6px_-2px_rgba(15,23,42,0.12)] ring-1 ring-slate-200/90'
-                        : 'text-slate-700 hover:bg-slate-100/75'
+                        ? 'bg-white text-slate-950 shadow-[0_1px_3px_rgba(15,23,42,0.06),0_6px_18px_-6px_rgba(15,23,42,0.1)] ring-[0.5px] ring-slate-900/10'
+                        : 'text-slate-700 hover:bg-black/[0.035]'
                     }`}
                   >
                     {selected && (
@@ -574,7 +587,7 @@ export function Sidebar() {
                       </div>
                     </div>
                     <p className="mt-1 truncate pl-7 text-[11px] text-slate-400">{previewText}</p>
-                  </div>
+                  </motion.div>
                 );
               })
             )}
