@@ -1,0 +1,208 @@
+import {
+  CreateTaskInputSchema,
+  ForkNodeInputSchema,
+  GitCommitInputSchema,
+  HandoverInputSchema,
+  ResolveApprovalInputSchema,
+  StartRunInputSchema,
+  UpdateTaskInputSchema
+} from '@phasor/protocol';
+import type { Hono } from 'hono';
+import type { PhasorRuntime } from '../runtime.js';
+import type { TerminalManager } from '../terminal.js';
+
+export function registerTaskRoutes(
+  app: Hono,
+  runtime: PhasorRuntime,
+  terminals: TerminalManager
+): void {
+  app.get('/api/tasks', (c) => c.json(runtime.listTasks()));
+
+  app.post('/api/tasks', async (c) => {
+    const body = await c.req.json();
+    const parsed = CreateTaskInputSchema.safeParse(body);
+    if (!parsed.success) {
+      return c.json({ error: parsed.error.flatten() }, 400);
+    }
+    const task = runtime.createTask(parsed.data);
+    return c.json(task, 201);
+  });
+
+  app.get('/api/tasks/:id', (c) => {
+    const task = runtime.getTask(c.req.param('id'));
+    if (!task) return c.json({ error: 'Task not found' }, 404);
+    return c.json(task);
+  });
+
+  app.patch('/api/tasks/:id', async (c) => {
+    const body = await c.req.json();
+    const parsed = UpdateTaskInputSchema.safeParse(body);
+    if (!parsed.success) {
+      return c.json({ error: parsed.error.flatten() }, 400);
+    }
+    const updated = runtime.updateTask(c.req.param('id'), parsed.data);
+    if (!updated) return c.json({ error: 'Task not found' }, 404);
+    return c.json(updated);
+  });
+
+  app.delete('/api/tasks/:id', (c) => {
+    const id = c.req.param('id');
+    terminals.closeTask(id);
+    const ok = runtime.deleteTask(id);
+    if (!ok) return c.json({ error: 'Task not found' }, 404);
+    return c.json({ ok: true });
+  });
+
+  app.get('/api/tasks/:id/runs', (c) => {
+    return c.json(runtime.listRuns(c.req.param('id')));
+  });
+
+  app.post('/api/tasks/:id/runs', async (c) => {
+    const body = await c.req.json();
+    const parsed = StartRunInputSchema.safeParse(body);
+    if (!parsed.success) {
+      return c.json({ error: parsed.error.flatten() }, 400);
+    }
+    try {
+      const run = runtime.startRun(c.req.param('id'), parsed.data);
+      return c.json(run, 201);
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 404);
+    }
+  });
+
+  app.post('/api/runs/:runId/cancel', (c) => {
+    const cancelled = runtime.cancelRun(c.req.param('runId'));
+    return c.json({ ok: Boolean(cancelled), run: cancelled });
+  });
+
+  app.post('/api/tasks/:id/handover', async (c) => {
+    const body = await c.req.json();
+    const parsed = HandoverInputSchema.safeParse(body);
+    if (!parsed.success) {
+      return c.json({ error: parsed.error.flatten() }, 400);
+    }
+    try {
+      const run = runtime.handoverTask(c.req.param('id'), parsed.data);
+      return c.json(run, 201);
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 404);
+    }
+  });
+
+  app.get('/api/tasks/:id/tree', (c) => {
+    return c.json(runtime.listTreeNodes(c.req.param('id')));
+  });
+
+  app.post('/api/tasks/:id/nodes/:nodeId/fork', async (c) => {
+    const body = await c.req.json();
+    const parsed = ForkNodeInputSchema.safeParse(body);
+    if (!parsed.success) {
+      return c.json({ error: parsed.error.flatten() }, 400);
+    }
+    try {
+      const run = runtime.forkFromNode(c.req.param('id'), c.req.param('nodeId'), parsed.data);
+      return c.json(run, 201);
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 404);
+    }
+  });
+
+  app.get('/api/approvals', (c) => {
+    const taskId = c.req.query('taskId');
+    return c.json(runtime.listApprovals(taskId));
+  });
+
+  app.post('/api/approvals/:id/resolve', async (c) => {
+    const body = await c.req.json();
+    const parsed = ResolveApprovalInputSchema.safeParse(body);
+    if (!parsed.success) {
+      return c.json({ error: parsed.error.flatten() }, 400);
+    }
+    const resolved = runtime.resolveApproval(c.req.param('id'), parsed.data);
+    if (!resolved) return c.json({ error: 'Approval request not found' }, 404);
+    return c.json(resolved);
+  });
+
+  app.get('/api/tasks/:id/artifacts', (c) => {
+    return c.json(runtime.listArtifacts(c.req.param('id')));
+  });
+
+  app.get('/api/tasks/:id/artifact-content', (c) => {
+    const filePath = c.req.query('path');
+    if (!filePath) return c.json({ error: 'Missing path query parameter' }, 400);
+    const content = runtime.readArtifactFile(c.req.param('id'), filePath);
+    if (content === null) return c.json({ error: 'Artifact file not found' }, 404);
+    return c.json({ path: filePath, content });
+  });
+
+  app.get('/api/tasks/:id/diff', async (c) => {
+    const diff = await runtime.getDiffAsync(c.req.param('id'));
+    if (!diff) return c.json({ error: 'Task not found' }, 404);
+    return c.json(diff);
+  });
+
+  app.get('/api/tasks/:id/files', (c) => {
+    return c.json(runtime.listWorkspaceFiles(c.req.param('id')));
+  });
+
+  app.put('/api/tasks/:id/file-content', async (c) => {
+    const body = (await c.req.json()) as { path?: string; content?: string };
+    if (!body.path || typeof body.content !== 'string') {
+      return c.json({ error: 'Missing path or content' }, 400);
+    }
+    const ok = runtime.writeWorkspaceFile(c.req.param('id'), body.path, body.content);
+    if (!ok) return c.json({ error: 'Unable to write file' }, 403);
+    return c.json({ ok: true, path: body.path });
+  });
+
+  app.get('/api/tasks/:id/git/overview', (c) => {
+    const overview = runtime.getGitOverview(c.req.param('id'));
+    if (!overview) return c.json({ error: 'Task not found' }, 404);
+    return c.json(overview);
+  });
+
+  app.get('/api/tasks/:id/git/commit/:sha', (c) => {
+    const detail = runtime.getGitCommitDiff(c.req.param('id'), c.req.param('sha'));
+    if (!detail) return c.json({ error: 'Commit not found' }, 404);
+    return c.json(detail);
+  });
+
+  app.post('/api/tasks/:id/git/action', async (c) => {
+    const body = (await c.req.json()) as {
+      action?: 'checkout' | 'create-branch' | 'fetch' | 'pull' | 'push';
+      branchName?: string;
+    };
+    if (!body.action) return c.json({ error: 'Missing action' }, 400);
+    try {
+      const res = runtime.runGitAction(c.req.param('id'), body.action, body.branchName);
+      return c.json(res);
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+    }
+  });
+
+  app.get('/api/worktrees', (c) => {
+    return c.json(runtime.listWorktrees());
+  });
+
+  app.post('/api/tasks/:id/worktree/cleanup', (c) => {
+    const updated = runtime.cleanupTaskWorktree(c.req.param('id'));
+    if (!updated) return c.json({ error: 'Task not found' }, 404);
+    return c.json(updated);
+  });
+
+  app.post('/api/tasks/:id/git/commit', async (c) => {
+    const body = await c.req.json();
+    const parsed = GitCommitInputSchema.safeParse(body);
+    if (!parsed.success) {
+      return c.json({ error: parsed.error.flatten() }, 400);
+    }
+    try {
+      const res = await runtime.commitTaskChangesAsync(c.req.param('id'), parsed.data.message);
+      return c.json({ ok: true, ...res });
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+    }
+  });
+}
