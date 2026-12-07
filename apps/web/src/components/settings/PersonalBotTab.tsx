@@ -405,8 +405,16 @@ export function PersonalBotTab() {
 
         {/* Feishu */}
         <div className="space-y-2 rounded-xl border border-slate-200/80 bg-slate-50/70 p-3">
-          <div className="flex items-center justify-between">
-            <span className="font-semibold text-slate-800">{t.settings.botTab.feishuTitle}</span>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <span className="font-semibold text-slate-800">{t.settings.botTab.feishuTitle}</span>
+              {botState.status.feishuWsConnected && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 ring-1 ring-emerald-200">
+                  <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500" />
+                  {t.settings.botTab.feishuWsLive}
+                </span>
+              )}
+            </div>
             <label className="flex items-center gap-1.5 text-[11px]">
               <input
                 type="checkbox"
@@ -419,7 +427,46 @@ export function PersonalBotTab() {
               <span>{t.settings.botTab.feishuEnable}</span>
             </label>
           </div>
+          <label className="flex cursor-pointer items-center gap-2 text-[11px] text-slate-600">
+            <input
+              type="checkbox"
+              checked={draft.im.feishuLongConnectionEnabled ?? true}
+              onChange={(e) =>
+                setDraft({
+                  ...draft,
+                  im: { ...draft.im, feishuLongConnectionEnabled: e.target.checked }
+                })
+              }
+              className="h-3.5 w-3.5 accent-sky-600"
+            />
+            <span>{t.settings.botTab.feishuLongConnLabel}</span>
+          </label>
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            <input
+              value={draft.im.feishuAppId}
+              onChange={(e) =>
+                setDraft({ ...draft, im: { ...draft.im, feishuAppId: e.target.value } })
+              }
+              placeholder={t.settings.botTab.feishuAppIdLabel}
+              className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 font-mono text-[11px] outline-none focus:border-sky-400"
+            />
+            <input
+              type="password"
+              value={draft.im.feishuAppSecret}
+              onChange={(e) =>
+                setDraft({ ...draft, im: { ...draft.im, feishuAppSecret: e.target.value } })
+              }
+              placeholder={t.settings.botTab.feishuAppSecretLabel}
+              className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 font-mono text-[11px] outline-none focus:border-sky-400"
+            />
+            <input
+              value={draft.im.feishuChatId ?? ''}
+              onChange={(e) =>
+                setDraft({ ...draft, im: { ...draft.im, feishuChatId: e.target.value } })
+              }
+              placeholder={t.settings.botTab.feishuChatIdLabel}
+              className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 font-mono text-[11px] outline-none focus:border-sky-400"
+            />
             <input
               value={draft.im.feishuWebhookUrl}
               onChange={(e) =>
@@ -428,7 +475,7 @@ export function PersonalBotTab() {
               placeholder={t.settings.botTab.feishuWebhookLabel}
               className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 font-mono text-[11px] outline-none focus:border-sky-400"
             />
-            <div className="flex gap-2">
+            <div className="flex gap-2 sm:col-span-2">
               <input
                 type="password"
                 value={draft.im.feishuVerificationToken}
@@ -448,6 +495,7 @@ export function PersonalBotTab() {
               </button>
             </div>
           </div>
+          <div className="text-[10px] text-sky-700">{t.settings.botTab.approvalCardHint}</div>
           <div className="flex flex-wrap items-center gap-2 pt-0.5 text-[10px] text-slate-500">
             <span>{t.settings.botTab.feishuCallbackHint}</span>
             <code className="rounded bg-white px-1.5 py-0.5 font-mono text-slate-700">{callbackUrl}</code>

@@ -38,6 +38,14 @@ import type {
   WsEvent
 } from '@phasor/protocol';
 import { BotFleetService } from './bot-fleet.js';
+import { FeishuLongConnectionClient } from './services/feishu-ws.js';
+import {
+  buildFeishuApprovalCard,
+  buildTelegramApprovalPayload,
+  formatDecisionLabel,
+  parseFeishuCardApprovalAction,
+  parseTelegramApprovalCallback
+} from './services/im-cards.js';
 
 export interface BotRuntimeHost {
   log(level: 'info' | 'warn' | 'error', scope: string, message: string): void;
@@ -66,15 +74,18 @@ const ACTION_TAG_REGEX = /<phasor-actions>([\s\S]*?)<\/phasor-actions>/gi;
 export class PhasorBotController {
   private patrolTimer: ReturnType<typeof setInterval> | null = null;
   private telegramController: AbortController | null = null;
+  private feishuWsClient: FeishuLongConnectionClient | null = null;
   private activeChatController: AbortController | null = null;
   private telegramUpdateOffset = 0;
   private lastTelegramChatId: string | null = null;
+  private lastFeishuChatId: string | null = null;
   private busy = false;
   private lastPatrolAt: string | null = null;
   private readonly botWorkspaceDir: string;
 
   private readonly seenRunAlerts = new Set<string>();
   private readonly seenApprovalAlerts = new Set<string>();
+  private readonly pushedApprovalCards = new Set<string>();
   private readonly autoHealedTasks = new Set<string>();
   private readonly seenFeishuEventIds = new Set<string>();
   readonly fleet: BotFleetService;
@@ -115,6 +126,10 @@ export class PhasorBotController {
       this.telegramController.abort();
       this.telegramController = null;
     }
+    if (this.feishuWsClient) {
+      this.feishuWsClient.stop();
+      this.feishuWsClient = null;
+    }
   }
 
   syncLifecycle(): void {
@@ -139,6 +154,17 @@ export class PhasorBotController {
 
     if (botCfg.im.telegramEnabled && botCfg.im.telegramBotToken.trim()) {
       this.startTelegramPolling();
+    }
+    if (
+      botCfg.im.feishuEnabled &&
+      botCfg.im.feishuLongConnectionEnabled &&
+      botCfg.im.feishuAppId.trim() &&
+      botCfg.im.feishuAppSecret.trim()
+    ) {
+      this.startFeishuLongConnection(
+        botCfg.im.feishuAppId.trim(),
+        botCfg.im.feishuAppSecret.trim()
+      );
     }
 
     if (this.store.listBotMessages().length === 0) {
@@ -190,6 +216,7 @@ export class PhasorBotController {
           botCfg.im.feishuEnabled &&
           (botCfg.im.feishuWebhookUrl.trim() || (botCfg.im.feishuAppId.trim() && botCfg.im.feishuAppSecret.trim()))
       ),
+      feishuWsConnected: Boolean(this.feishuWsClient?.isConnected()),
       memoriesCount: this.store.listBotMemories().length,
       playbooksCount: this.store.listBotPlaybooks().length,
       botsCount: this.fleet.listProfiles().filter((b) => !b.archived).length,
@@ -844,6 +871,12 @@ export class PhasorBotController {
         this.seenRunAlerts.add(run.id);
         void this.handleRunFailureAlert(run);
       }
+    } else if (evt.event === 'approval.requested') {
+      const approval = evt.payload;
+      if (!this.pushedApprovalCards.has(approval.id)) {
+        this.pushedApprovalCards.add(approval.id);
+        void this.pushApprovalCardToIm(approval);
+      }
     }
   }
 
@@ -1481,7 +1514,42 @@ export class PhasorBotController {
     });
   }
 
-  // Bi-directional IM Bridges (Telegram & Feishu)
+  // Bi-directional IM Bridges (Telegram Long Polling & Feishu Long Connection / Interactive Cards)
+  private startFeishuLongConnection(appId: string, appSecret: string): void {
+    const client = new FeishuLongConnectionClient({
+      appId,
+      appSecret,
+      onEventPayload: async (payload) => this.handleFeishuInboundWebhook(payload),
+      onStatusChange: () => {
+        this.emitStatus();
+      },
+      onLog: (level, msg) => {
+        this.host.log(level, 'bot:feishu', msg);
+      }
+    });
+    this.feishuWsClient = client;
+    client.start();
+  }
+
+  private async pushApprovalCardToIm(approval: ApprovalRequest): Promise<void> {
+    const botCfg = this.store.getSettings().bot;
+    if (!botCfg.enabled || !botCfg.im.syncDesktopAndIm) return;
+    const task = this.host.getTask(approval.taskId);
+    const taskTitle = task?.title;
+
+    if (botCfg.im.telegramEnabled && botCfg.im.telegramBotToken.trim()) {
+      const chatId = this.lastTelegramChatId || botCfg.im.telegramAllowedChatId.trim();
+      if (chatId) {
+        const payload = buildTelegramApprovalPayload(approval, taskTitle);
+        void this.sendTelegramMessage(botCfg.im.telegramBotToken.trim(), chatId, payload.text, payload.reply_markup);
+      }
+    }
+    if (botCfg.im.feishuEnabled) {
+      const card = buildFeishuApprovalCard(approval, { taskTitle });
+      void this.sendFeishuInteractiveCard(card);
+    }
+  }
+
   private startTelegramPolling(): void {
     const controller = new AbortController();
     this.telegramController = controller;
@@ -1496,8 +1564,9 @@ export class PhasorBotController {
       if (!botCfg.enabled || !botCfg.im.telegramEnabled || !token) break;
 
       try {
+        const allowedUpdates = encodeURIComponent(JSON.stringify(['message', 'callback_query']));
         const res = await fetch(
-          `https://api.telegram.org/bot${token}/getUpdates?timeout=15&offset=${this.telegramUpdateOffset}`,
+          `https://api.telegram.org/bot${token}/getUpdates?timeout=15&offset=${this.telegramUpdateOffset}&allowed_updates=${allowedUpdates}`,
           { signal }
         );
         if (!res.ok) {
@@ -1508,17 +1577,50 @@ export class PhasorBotController {
           result?: Array<{
             update_id: number;
             message?: { chat?: { id?: number | string }; text?: string };
+            callback_query?: {
+              id: string;
+              data?: string;
+              message?: { message_id?: number; text?: string; chat?: { id?: number | string } };
+            };
           }>;
         };
         backoffMs = 1500;
 
         for (const update of json.result ?? []) {
           this.telegramUpdateOffset = Math.max(this.telegramUpdateOffset, update.update_id + 1);
+          const allowed = botCfg.im.telegramAllowedChatId.trim();
+
+          // Handle interactive approval button callbacks
+          if (update.callback_query?.id && update.callback_query.data) {
+            const cb = update.callback_query;
+            const cbChatId = cb.message?.chat?.id ? String(cb.message.chat.id) : '';
+            if (allowed && cbChatId && allowed !== cbChatId) continue;
+            const parsedCb = parseTelegramApprovalCallback(cb.data ?? '');
+            if (parsedCb) {
+              const resolved = this.host.resolveApproval(parsedCb.approvalId, {
+                decision: parsedCb.decision
+              });
+              const statusText = resolved
+                ? formatDecisionLabel(parsedCb.decision)
+                : '⚠️ 该审批已处理或已过期';
+              await this.answerTelegramCallback(token, cb.id, statusText);
+              if (cbChatId && cb.message?.message_id) {
+                const origText = cb.message.text ?? '🛡️ Phasor 权限审批请求';
+                await this.editTelegramMessage(
+                  token,
+                  cbChatId,
+                  cb.message.message_id,
+                  `${origText}\n\n${statusText}`
+                );
+              }
+            }
+            continue;
+          }
+
           const chatId = update.message?.chat?.id ? String(update.message.chat.id) : '';
           const msgText = update.message?.text?.trim() ?? '';
           if (!chatId || !msgText) continue;
 
-          const allowed = botCfg.im.telegramAllowedChatId.trim();
           if (allowed && allowed !== chatId) continue;
 
           this.lastTelegramChatId = chatId;
@@ -1561,14 +1663,20 @@ export class PhasorBotController {
     }
   }
 
-  private async sendTelegramText(token: string, chatId: string, text: string): Promise<boolean> {
+  private async sendTelegramMessage(
+    token: string,
+    chatId: string,
+    text: string,
+    replyMarkup?: Record<string, unknown>
+  ): Promise<boolean> {
     try {
       const res = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           chat_id: chatId,
-          text: text.slice(0, 3900)
+          text: text.slice(0, 3900),
+          ...(replyMarkup ? { reply_markup: replyMarkup } : {})
         }),
         signal: AbortSignal.timeout(8000)
       });
@@ -1578,23 +1686,146 @@ export class PhasorBotController {
     }
   }
 
-  private async sendFeishuText(text: string): Promise<boolean> {
-    const im = this.store.getSettings().bot.im;
-    if (!im.feishuWebhookUrl.trim()) return false;
+  private async sendTelegramText(token: string, chatId: string, text: string): Promise<boolean> {
+    return this.sendTelegramMessage(token, chatId, text);
+  }
+
+  private async answerTelegramCallback(
+    token: string,
+    callbackQueryId: string,
+    text: string
+  ): Promise<void> {
     try {
-      const res = await fetch(im.feishuWebhookUrl.trim(), {
+      await fetch(`https://api.telegram.org/bot${token}/answerCallbackQuery`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          msg_type: 'text',
-          content: { text: text.slice(0, 4000) }
+          callback_query_id: callbackQueryId,
+          text: text.slice(0, 180)
         }),
-        signal: AbortSignal.timeout(8000)
+        signal: AbortSignal.timeout(5000)
       });
+    } catch {
+      // Ignore callback ack errors
+    }
+  }
+
+  private async editTelegramMessage(
+    token: string,
+    chatId: string,
+    messageId: number,
+    text: string
+  ): Promise<void> {
+    try {
+      await fetch(`https://api.telegram.org/bot${token}/editMessageText`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          chat_id: chatId,
+          message_id: messageId,
+          text: text.slice(0, 3900)
+        }),
+        signal: AbortSignal.timeout(5000)
+      });
+    } catch {
+      // Ignore edit errors
+    }
+  }
+
+  private async fetchFeishuTenantToken(appId: string, appSecret: string): Promise<string | null> {
+    try {
+      const res = await fetch(
+        'https://open.feishu.cn/open-apis/auth/v3/tenant_access_token/internal',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ app_id: appId, app_secret: appSecret }),
+          signal: AbortSignal.timeout(8000)
+        }
+      );
+      if (!res.ok) return null;
+      const json = (await res.json()) as { code?: number; tenant_access_token?: string };
+      return json.code === 0 && json.tenant_access_token ? json.tenant_access_token : null;
+    } catch {
+      return null;
+    }
+  }
+
+  private async sendFeishuOpenApiMessage(
+    msgType: 'text' | 'interactive',
+    contentObj: Record<string, unknown>
+  ): Promise<boolean> {
+    const im = this.store.getSettings().bot.im;
+    const chatId = this.lastFeishuChatId || im.feishuChatId.trim();
+    if (!chatId || !im.feishuAppId.trim() || !im.feishuAppSecret.trim()) return false;
+    const tenantToken = await this.fetchFeishuTenantToken(
+      im.feishuAppId.trim(),
+      im.feishuAppSecret.trim()
+    );
+    if (!tenantToken) return false;
+    try {
+      const res = await fetch(
+        'https://open.feishu.cn/open-apis/im/v1/messages?receive_id_type=chat_id',
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${tenantToken}`
+          },
+          body: JSON.stringify({
+            receive_id: chatId,
+            msg_type: msgType,
+            content: JSON.stringify(contentObj)
+          }),
+          signal: AbortSignal.timeout(8000)
+        }
+      );
       return res.ok;
     } catch {
       return false;
     }
+  }
+
+  private async sendFeishuText(text: string): Promise<boolean> {
+    const im = this.store.getSettings().bot.im;
+    if (im.feishuWebhookUrl.trim()) {
+      try {
+        const res = await fetch(im.feishuWebhookUrl.trim(), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            msg_type: 'text',
+            content: { text: text.slice(0, 4000) }
+          }),
+          signal: AbortSignal.timeout(8000)
+        });
+        if (res.ok) return true;
+      } catch {
+        // Fallback to OpenAPI if configured
+      }
+    }
+    return this.sendFeishuOpenApiMessage('text', { text: text.slice(0, 4000) });
+  }
+
+  private async sendFeishuInteractiveCard(card: Record<string, unknown>): Promise<boolean> {
+    const im = this.store.getSettings().bot.im;
+    if (im.feishuWebhookUrl.trim()) {
+      try {
+        const res = await fetch(im.feishuWebhookUrl.trim(), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            msg_type: 'interactive',
+            card
+          }),
+          signal: AbortSignal.timeout(8000)
+        });
+        if (res.ok) return true;
+      } catch {
+        // Fallback to OpenAPI if configured
+      }
+    }
+    return this.sendFeishuOpenApiMessage('interactive', card);
   }
 
   async handleFeishuInboundWebhook(body: Record<string, unknown>): Promise<Record<string, unknown>> {
@@ -1609,6 +1840,43 @@ export class PhasorBotController {
     }
 
     const header = body.header as { event_id?: string; event_type?: string; token?: string } | undefined;
+    if (im.feishuVerificationToken.trim() && header?.token && header.token !== im.feishuVerificationToken.trim()) {
+      return { error: 'Invalid verification token' };
+    }
+
+    // Handle Feishu Interactive Approval Card button clicks (v2 card.action.trigger or legacy action.value)
+    const cardAction = parseFeishuCardApprovalAction(body);
+    if (cardAction) {
+      const existing = this.host.listApprovals().find((a) => a.id === cardAction.approvalId);
+      const resolved = this.host.resolveApproval(cardAction.approvalId, {
+        decision: cardAction.decision
+      });
+      const label = formatDecisionLabel(cardAction.decision);
+      if (!resolved) {
+        return {
+          toast: {
+            type: 'warning',
+            content: '该审批已处理或已过期'
+          }
+        };
+      }
+      const task = this.host.getTask(resolved.taskId);
+      const updatedCard = buildFeishuApprovalCard(existing ?? resolved, {
+        taskTitle: task?.title,
+        resolvedDecision: cardAction.decision
+      });
+      return {
+        toast: {
+          type: cardAction.decision === 'reject' ? 'info' : 'success',
+          content: label
+        },
+        card: {
+          type: 'raw',
+          data: updatedCard
+        }
+      };
+    }
+
     if (header?.event_id) {
       if (this.seenFeishuEventIds.has(header.event_id)) {
         return { ok: true, deduplicated: true };
@@ -1620,11 +1888,12 @@ export class PhasorBotController {
       }
     }
 
-    if (im.feishuVerificationToken.trim() && header?.token && header.token !== im.feishuVerificationToken.trim()) {
-      return { error: 'Invalid verification token' };
+    const event = body.event as
+      | { message?: { content?: string; message_type?: string; chat_id?: string } }
+      | undefined;
+    if (event?.message?.chat_id) {
+      this.lastFeishuChatId = event.message.chat_id;
     }
-
-    const event = body.event as { message?: { content?: string; message_type?: string } } | undefined;
     const rawContent = event?.message?.content;
     if (typeof rawContent === 'string') {
       let text = rawContent;

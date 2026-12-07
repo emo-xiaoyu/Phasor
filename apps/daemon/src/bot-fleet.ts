@@ -235,10 +235,12 @@ export class BotFleetService {
         telegramBotToken: '',
         telegramAllowedChatId: '',
         feishuEnabled: false,
+        feishuLongConnectionEnabled: true,
         feishuWebhookUrl: '',
         feishuAppId: '',
         feishuAppSecret: '',
         feishuVerificationToken: '',
+        feishuChatId: '',
         syncDesktopAndIm: true
       },
       bootstrapState: input.runBootstrap ? 'creating' : 'ready',

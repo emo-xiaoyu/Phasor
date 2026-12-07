@@ -1163,11 +1163,13 @@ export const BotImBridgeConfigSchema = z.object({
   hasTelegramToken: z.boolean().optional(),
   telegramAllowedChatId: z.string().default(''),
   feishuEnabled: z.boolean().default(false),
+  feishuLongConnectionEnabled: z.boolean().default(true),
   feishuWebhookUrl: z.string().default(''),
   feishuAppId: z.string().default(''),
   feishuAppSecret: z.string().default(''),
   hasFeishuSecret: z.boolean().optional(),
   feishuVerificationToken: z.string().default(''),
+  feishuChatId: z.string().default(''),
   syncDesktopAndIm: z.boolean().default(true)
 });
 export type BotImBridgeConfig = z.infer<typeof BotImBridgeConfigSchema>;
@@ -1466,6 +1468,7 @@ export const BotRuntimeStatusSchema = z.object({
   activeAlertsCount: z.number().default(0),
   telegramConnected: z.boolean().default(false),
   feishuReady: z.boolean().default(false),
+  feishuWsConnected: z.boolean().default(false),
   memoriesCount: z.number().default(0),
   playbooksCount: z.number().default(0),
   botsCount: z.number().default(0),

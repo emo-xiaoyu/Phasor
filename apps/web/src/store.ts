@@ -476,6 +476,7 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
       activeAlertsCount: 0,
       telegramConnected: false,
       feishuReady: false,
+      feishuWsConnected: false,
       memoriesCount: 0,
       playbooksCount: 0,
       botsCount: 0,

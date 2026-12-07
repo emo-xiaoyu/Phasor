@@ -127,10 +127,12 @@ export const DEFAULT_SETTINGS: PhasorSettings = {
       telegramBotToken: '',
       telegramAllowedChatId: '',
       feishuEnabled: false,
+      feishuLongConnectionEnabled: true,
       feishuWebhookUrl: '',
       feishuAppId: '',
       feishuAppSecret: '',
       feishuVerificationToken: '',
+      feishuChatId: '',
       syncDesktopAndIm: true
     }
   }

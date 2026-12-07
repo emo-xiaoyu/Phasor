@@ -908,6 +908,10 @@ export const MESSAGES = {
         feishuAppSecretLabel: '飞书 App Secret（可选）',
         feishuVerifyLabel: '事件订阅 Verification Token（可选）',
         feishuCallbackHint: '入站事件回调地址（支持局域网/内网穿透接入）：',
+        feishuLongConnLabel: '启用飞书 WebSocket 长连接（免公网 IP，自动接收消息与审批卡片点击）',
+        feishuChatIdLabel: '默认飞书群 / 会话 chat_id（可选）',
+        feishuWsLive: '长连接在线',
+        approvalCardHint: '权限审批请求将自动推送为交互式按钮卡片（支持一键允许 / 始终允许 / 拒绝）。',
         testBtn: '测试连通性',
         saveBtn: '保存助手配置'
       }
@@ -1963,6 +1967,10 @@ export const MESSAGES = {
         feishuAppSecretLabel: 'Feishu App Secret (optional)',
         feishuVerifyLabel: 'Event Verification Token (optional)',
         feishuCallbackHint: 'Inbound Event Callback Endpoint:',
+        feishuLongConnLabel: 'Enable Feishu WebSocket Long Connection (no public IP needed for messages & approval cards)',
+        feishuChatIdLabel: 'Default Feishu chat_id (optional)',
+        feishuWsLive: 'WS Connected',
+        approvalCardHint: 'Approval requests are pushed immediately as interactive button cards (Allow Once / Always / Reject).',
         testBtn: 'Test Connection',
         saveBtn: 'Save Bot Settings'
       }
