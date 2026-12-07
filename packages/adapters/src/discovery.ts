@@ -643,9 +643,24 @@ async function probeClaude(base: AgentDetection): Promise<AgentDetection> {
 
   const authRes = await runQuickCommand('claude', ['auth', 'status'], 3000);
   let loggedIn = false;
+  let authPlan: string | null = null;
+  let authEmail: string | null = null;
   try {
-    const parsed = JSON.parse(authRes.stdout) as { loggedIn?: boolean };
+    const parsed = JSON.parse(authRes.stdout) as {
+      loggedIn?: boolean;
+      email?: string;
+      subscriptionType?: string;
+      plan?: string;
+      authMethod?: string;
+    };
     loggedIn = Boolean(parsed.loggedIn);
+    if (typeof parsed.email === 'string' && parsed.email.trim()) {
+      authEmail = parsed.email.trim();
+    }
+    const rawSub = parsed.subscriptionType || parsed.plan || null;
+    if (typeof rawSub === 'string' && rawSub.trim()) {
+      authPlan = rawSub.trim().charAt(0).toUpperCase() + rawSub.trim().slice(1);
+    }
   } catch {
     loggedIn = false;
   }
@@ -658,14 +673,28 @@ async function probeClaude(base: AgentDetection): Promise<AgentDetection> {
   }
 
   const accounts: DetectedAccount[] = [];
-  const oauthEmail = claudeRoot?.oauthAccount?.emailAddress ?? null;
+  const oauthEmail = claudeRoot?.oauthAccount?.emailAddress ?? authEmail ?? null;
+  const rawBilling = claudeRoot?.oauthAccount?.billingType;
+  const formattedPlan =
+    authPlan ??
+    (rawBilling
+      ? /max/i.test(rawBilling)
+        ? 'Max'
+        : /pro/i.test(rawBilling)
+          ? 'Pro'
+          : /team/i.test(rawBilling)
+            ? 'Team'
+            : /enterprise/i.test(rawBilling)
+              ? 'Enterprise'
+              : 'OAuth'
+      : 'OAuth');
   if (loggedIn || oauthEmail) {
     accounts.push({
       id: 'acct-claude-oauth',
       agentId: 'claude',
-      label: oauthEmail ? `${oauthEmail} (OAuth)` : 'Claude 官方订阅 (OAuth)',
+      label: oauthEmail ? `${oauthEmail} (${formattedPlan})` : `Claude 官方订阅 (${formattedPlan})`,
       email: oauthEmail,
-      plan: claudeRoot?.oauthAccount?.billingType ?? 'OAuth',
+      plan: formattedPlan,
       source: 'claude-oauth',
       isActive: !baseUrl || proxyOffline,
       envOverrides: { ANTHROPIC_BASE_URL: '' }

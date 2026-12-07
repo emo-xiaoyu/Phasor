@@ -69,6 +69,7 @@ export interface AdapterRunContext {
   reasoningEffort?: ReasoningEffort;
   preferredTransport?: TransportPreference;
   autoAcpFallback?: boolean;
+  isolateSkills?: boolean;
   resumeSessionId?: string | null;
   onSessionId?: (sessionId: string) => void;
   onSessionTitle?: (title: string) => void;
