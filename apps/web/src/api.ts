@@ -73,6 +73,22 @@ declare global {
   }
 }
 
+const ACCESS_TOKEN_STORAGE_KEY = 'phasor_access_token';
+
+export function getStoredAccessToken(): string {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const fromUrl = params.get('token')?.trim();
+    if (fromUrl) {
+      window.sessionStorage.setItem(ACCESS_TOKEN_STORAGE_KEY, fromUrl);
+      return fromUrl;
+    }
+    return window.sessionStorage.getItem(ACCESS_TOKEN_STORAGE_KEY) ?? '';
+  } catch {
+    return '';
+  }
+}
+
 export function getApiBase(): string {
   if (window.phasorDesktop?.daemonUrl) {
     return window.phasorDesktop.daemonUrl;
@@ -80,29 +96,38 @@ export function getApiBase(): string {
   return '';
 }
 
+function appendTokenParam(url: string): string {
+  const token = getStoredAccessToken();
+  if (!token) return url;
+  const sep = url.includes('?') ? '&' : '?';
+  return `${url}${sep}token=${encodeURIComponent(token)}`;
+}
+
 export function getWsUrl(): string {
   const base = getApiBase();
   if (base) {
-    return `${base.replace(/^http/, 'ws')}/ws`;
+    return appendTokenParam(`${base.replace(/^http/, 'ws')}/ws`);
   }
   const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-  return `${proto}//${window.location.host}/ws`;
+  return appendTokenParam(`${proto}//${window.location.host}/ws`);
 }
 
 export function getTerminalWsUrl(taskId: string): string {
   const base = getApiBase();
   if (base) {
-    return `${base.replace(/^http/, 'ws')}/ws/terminal?taskId=${encodeURIComponent(taskId)}`;
+    return appendTokenParam(`${base.replace(/^http/, 'ws')}/ws/terminal?taskId=${encodeURIComponent(taskId)}`);
   }
   const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-  return `${proto}//${window.location.host}/ws/terminal?taskId=${encodeURIComponent(taskId)}`;
+  return appendTokenParam(`${proto}//${window.location.host}/ws/terminal?taskId=${encodeURIComponent(taskId)}`);
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const token = getStoredAccessToken();
   const res = await fetch(`${getApiBase()}${path}`, {
     ...init,
     headers: {
       'Content-Type': 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...(init?.headers ?? {})
     }
   });

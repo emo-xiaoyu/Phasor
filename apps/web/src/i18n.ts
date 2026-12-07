@@ -25,6 +25,13 @@ export const MESSAGES = {
       botOn: 'Bot 已开启',
       botOff: '开启 Bot',
       openBotDock: '呼出 / 收起个人助手坞 (Ctrl + .)',
+      loadingView: '正在加载模块...',
+      errorBoundary: {
+        title: '当前视图发生渲染异常',
+        subtitle: '错误已被隔离在当前模块，不影响后台任务与其它视图运行。',
+        retry: '重试渲染',
+        reload: '刷新工作台'
+      },
       quotaPopover: {
         titleSuffix: '额度详情',
         refreshTip: '刷新实时额度',
@@ -1048,6 +1055,13 @@ export const MESSAGES = {
       botOn: 'Bot Active',
       botOff: 'Enable Bot',
       openBotDock: 'Toggle Personal Assistant Dock (Ctrl + .)',
+      loadingView: 'Loading module...',
+      errorBoundary: {
+        title: 'View failed to render',
+        subtitle: 'The error is isolated to this panel; background runs and other views remain unaffected.',
+        retry: 'Retry View',
+        reload: 'Reload Workbench'
+      },
       quotaPopover: {
         titleSuffix: 'Quota Details',
         refreshTip: 'Refresh live quota',

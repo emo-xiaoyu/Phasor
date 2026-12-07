@@ -1,33 +1,34 @@
-import type {
-  AgentDetection,
-  AgentId,
-  ApprovalRequest,
-  Artifact,
-  BotActionKind,
-  BotChatInput,
-  BotGroup,
-  BotProfile,
-  BotStateSnapshot,
-  CanvasAccent,
-  CanvasLayoutPreset,
-  CanvasWindowLayout,
-  ChimePreset,
-  CreateBotGroupInput,
-  CreateBotProfileInput,
-  DanmakuMode,
-  DanmakuSkin,
-  DiffResponse,
-  EventNode,
-  PhasorSettings,
-  QuotaProfile,
-  Run,
-  SpecialistPreset,
-  Task,
-  UpdateBotGroupInput,
-  UpdateBotProfileInput,
-  UpsertBotMemoryInput,
-  UpsertBotPlaybookInput,
-  WsEvent
+import {
+  type AgentDetection,
+  type AgentId,
+  type ApprovalRequest,
+  type Artifact,
+  type BotActionKind,
+  type BotChatInput,
+  type BotGroup,
+  type BotProfile,
+  type BotStateSnapshot,
+  type CanvasAccent,
+  type CanvasLayoutPreset,
+  type CanvasWindowLayout,
+  type ChimePreset,
+  type CreateBotGroupInput,
+  type CreateBotProfileInput,
+  createDefaultSettings,
+  type DanmakuMode,
+  type DanmakuSkin,
+  type DiffResponse,
+  type EventNode,
+  type PhasorSettings,
+  type QuotaProfile,
+  type Run,
+  type SpecialistPreset,
+  type Task,
+  type UpdateBotGroupInput,
+  type UpdateBotProfileInput,
+  type UpsertBotMemoryInput,
+  type UpsertBotPlaybookInput,
+  type WsEvent
 } from '@phasor/protocol';
 import { create } from 'zustand';
 import { api } from './api';
@@ -76,117 +77,7 @@ export interface DanmakuItem {
   createdAt: number;
 }
 
-const DEFAULT_SETTINGS: PhasorSettings = {
-  engines: {},
-  proxy: {
-    mode: 'system',
-    proxyUrl: 'http://127.0.0.1:7897',
-    noProxy: '127.0.0.1,localhost'
-  },
-  quotaDisplay: {
-    showStatusBar: true,
-    percentMode: 'used',
-    warnThresholdPercent: 85,
-    smartRecommendation: true
-  },
-  accounts: {
-    autoSwitchOnExhausted: true,
-    waitOnAllExhausted: true
-  },
-  providers: [],
-  notifications: {
-    desktopEnabled: true,
-    soundEnabled: false,
-    chimePreset: 'crystal',
-    notifyOnComplete: true,
-    notifyOnApproval: true,
-    notifyOnRateLimit: true,
-    danmakuEnabled: false,
-    danmakuScope: 'all',
-    danmakuStyle: 'witty',
-    danmakuCustomPersona: '',
-    danmakuSkin: 'prism',
-    danmakuMode: 'island',
-    danmakuHeightPercent: 50,
-    interactiveActions: true
-  },
-  taskPlugins: [],
-  permissions: {
-    defaultExecutionMode: 'accept-edits',
-    requireApprovalOnDestructive: true,
-    blockedCommandPatterns: [
-      'rm\\s+-rf\\s+/',
-      'git\\s+reset\\s+--hard',
-      'git\\s+push\\s+--force',
-      'format\\s+[a-z]:',
-      'del\\s+/[fqs]'
-    ]
-  },
-  git: {
-    defaultUseWorktree: true,
-    branchPrefix: 'phasor/',
-    worktreesRoot: '',
-    autoCleanupOnDone: false,
-    gitAuthorName: '',
-    gitAuthorEmail: ''
-  },
-  projects: [],
-  snippets: [],
-  skills: {
-    disabledSkillIds: [],
-    extraSkillDirs: []
-  },
-  mcp: {
-    servers: []
-  },
-  channels: {
-    allowLanAccess: false,
-    requireAccessToken: false,
-    accessToken: '',
-    webhooks: []
-  },
-  remote: {
-    preferredWslDistro: null,
-    sshHosts: []
-  },
-  board: {
-    autoStartOnRunning: true,
-    autoReviewOnReview: false,
-    reviewAgentId: null,
-    reviewPrompt: '请审查当前工作区的代码变更与架构边界，总结改动亮点、潜在风险及验收结论。',
-    pinBlockedFirst: true
-  },
-  general: {
-    surfaceTheme: 'porcelain',
-    uiDensity: 'comfortable',
-    laserIntensity: 'standard',
-    desktopNotifications: true,
-    soundEffects: false
-  },
-  bot: {
-    enabled: false,
-    name: 'Phasor Bot',
-    agentId: 'antigravity',
-    model: null,
-    personaStyle: 'chief-of-staff',
-    customInstruction: '',
-    autonomyLevel: 'assist',
-    patrolIntervalSec: 60,
-    autoHealOnFailure: true,
-    autoBriefingEnabled: true,
-    im: {
-      telegramEnabled: false,
-      telegramBotToken: '',
-      telegramAllowedChatId: '',
-      feishuEnabled: false,
-      feishuWebhookUrl: '',
-      feishuAppId: '',
-      feishuAppSecret: '',
-      feishuVerificationToken: '',
-      syncDesktopAndIm: true
-    }
-  }
-};
+const DEFAULT_SETTINGS: PhasorSettings = createDefaultSettings();
 
 export function playPhasorChime(
   preset: ChimePreset = 'crystal',
