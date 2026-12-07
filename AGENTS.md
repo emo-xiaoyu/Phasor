@@ -55,9 +55,22 @@ See [docs/PROJECT_PLAN.md](docs/PROJECT_PLAN.md) for the product roadmap and mil
 ## Branching, Verification & Commit Discipline
 
 - **Branch-First Workflow (Strict Rule)**:
-  - For every new feature, feature modification, refactor, or bug fix, always create a new dedicated branch from `main` before making changes (e.g., `feat/<topic>`, `fix/<topic>`, `refactor/<topic>`, `chore/<topic>`). Do not develop directly on `main`.
+  - For every change, always create a new dedicated branch from `main` before editing. Do not develop directly on `main`.
+  - Standard branch naming prefixes:
+    - `feat/<topic>` — New features or capabilities
+    - `fix/<topic>` — Regular bug fixes
+    - `hotfix/<topic>` — Urgent production/release fixes
+    - `refactor/<topic>` — Code restructuring without changing external behavior
+    - `perf/<topic>` — Performance optimizations (rendering, memory, startup, bundle size)
+    - `docs/<topic>` — Documentation updates (`PROJECT_PLAN.md`, `README.md`, `AGENTS.md`, guides)
+    - `test/<topic>` — Unit, integration, or E2E test additions/updates
+    - `ci/<topic>` — CI/CD workflows, build scripts, packaging configs
+    - `chore/<topic>` — Dependency updates, tooling, maintenance tasks
+    - `style/<topic>` — Formatting, lint cleanup, or minor UI styling tweaks with no logic change
+    - `release/<version>` — Release preparation, version bumps, and installer packaging
+    - `spike/<topic>` — Exploratory prototypes or technical research (may remain unmerged)
   - After verification passes, commit with Conventional Commits, merge the branch into `main`, and push updates to `origin`.
-  - **Preserve Merged Branches**: Never delete local or remote feature/fix/refactor branches after merging into `main` (keep all historical branches intact for traceability unless the user explicitly requests deleting a specific branch).
+  - **Preserve Merged Branches**: Never delete local or remote branches after merging into `main` (keep all historical branches intact for traceability unless the user explicitly requests deleting a specific branch).
 - Before finishing any change, run `pnpm build`, `pnpm typecheck`, and `pnpm test` and ensure zero errors across all workspace packages.
 - For adapter changes, verify local CLI detection (`node -e "import('./packages/adapters/dist/index.js').then(m => console.table(m.detectAgents()))"`) and smoke-test with `Phasor Simulator` or the target CLI.
 - Use Conventional Commits (`feat:`, `fix:`, `refactor:`, `docs:`, `chore:`) with a concise scope, e.g. `feat(adapters): add approval gate callback to acp transport`. Do not commit `dist/`, `node_modules/`, or `.phasor-data/`.
