@@ -4,11 +4,16 @@ import type {
   ApprovalRequest,
   Artifact,
   BotActionKind,
+  BotChatInput,
+  BotGroup,
+  BotProfile,
   BotStateSnapshot,
   CanvasAccent,
   CanvasLayoutPreset,
   CanvasWindowLayout,
   ChimePreset,
+  CreateBotGroupInput,
+  CreateBotProfileInput,
   DanmakuMode,
   DanmakuSkin,
   DiffResponse,
@@ -18,6 +23,8 @@ import type {
   Run,
   SpecialistPreset,
   Task,
+  UpdateBotGroupInput,
+  UpdateBotProfileInput,
   UpsertBotMemoryInput,
   UpsertBotPlaybookInput,
   WsEvent
@@ -29,6 +36,7 @@ import type { Locale } from './i18n';
 export type MainViewMode = 'chat' | 'board' | 'canvas';
 export type SidebarTab = 'bot' | 'sessions' | 'tasks';
 export type BotSectionTab = 'chat' | 'alerts' | 'briefings' | 'playbooks' | 'memories';
+export type BotTargetSelection = { kind: 'bot'; id: string } | { kind: 'group'; id: string };
 export type InspectorTab = 'files' | 'diff' | 'tree' | 'preview' | 'terminal';
 export const INSPECTOR_PANEL_ORDER: InspectorTab[] = ['files', 'diff', 'tree', 'preview', 'terminal'];
 export type SettingsTab =
@@ -414,6 +422,7 @@ interface PhasorUiState {
   botState: BotStateSnapshot;
   showBotDock: boolean;
   botDockTab: BotSectionTab;
+  activeBotTarget: BotTargetSelection;
 
   canvasItems: CanvasWindowLayout[];
   canvasInitialized: boolean;
@@ -486,9 +495,19 @@ interface PhasorUiState {
   setBotDockTab: (tab: BotSectionTab) => void;
   toggleBot: (enabled: boolean) => Promise<void>;
   refreshBotState: () => Promise<void>;
+  selectBotTarget: (target: BotTargetSelection) => void;
   sendBotMessage: (message: string, repoPath?: string) => Promise<void>;
-  cancelBotChat: () => Promise<void>;
-  clearBotMessages: () => Promise<void>;
+  sendBotChannelMessage: (input: BotChatInput) => Promise<void>;
+  cancelBotChat: (botId?: string) => Promise<void>;
+  clearBotMessages: (channelKind?: 'direct' | 'group', channelId?: string) => Promise<void>;
+  createBotProfile: (input: CreateBotProfileInput) => Promise<BotProfile>;
+  updateBotProfile: (id: string, patch: UpdateBotProfileInput) => Promise<BotProfile>;
+  deleteBotProfile: (id: string) => Promise<void>;
+  retryBotBootstrap: (id: string) => Promise<void>;
+  runBotAutomation: (botId: string, automationId: string) => Promise<{ ok: boolean; summary: string }>;
+  createBotGroup: (input: CreateBotGroupInput) => Promise<BotGroup>;
+  updateBotGroup: (id: string, patch: UpdateBotGroupInput) => Promise<BotGroup>;
+  deleteBotGroup: (id: string) => Promise<void>;
   executeBotAction: (input: {
     messageId?: string;
     actionId?: string;
@@ -547,19 +566,26 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
     status: {
       enabled: false,
       busy: false,
+      busyBotIds: [],
       lastPatrolAt: null,
       activeAlertsCount: 0,
       telegramConnected: false,
       feishuReady: false,
       memoriesCount: 0,
-      playbooksCount: 0
+      playbooksCount: 0,
+      botsCount: 0,
+      groupsCount: 0
     },
+    profiles: [],
+    groups: [],
+    workItems: [],
     messages: [],
     memories: [],
     playbooks: []
   },
   showBotDock: false,
   botDockTab: 'chat',
+  activeBotTarget: { kind: 'bot', id: 'default-bot' },
 
   canvasItems: initialCanvas.items,
   canvasInitialized: initialCanvas.initialized,
@@ -1108,9 +1134,71 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
         }
       }));
     } else if (evt.event === 'bot.cleared') {
+      const { channelKind, channelId } = evt.payload;
       set((state) => ({
-        botState: { ...state.botState, messages: [] }
+        botState: {
+          ...state.botState,
+          messages:
+            channelKind && channelId
+              ? state.botState.messages.filter(
+                  (m) => !(m.channelKind === channelKind && m.channelId === channelId)
+                )
+              : []
+        }
       }));
+    } else if (evt.event === 'bot.profile.updated') {
+      const prof = evt.payload;
+      set((state) => {
+        const exists = state.botState.profiles.some((p) => p.id === prof.id);
+        const profiles = exists
+          ? state.botState.profiles.map((p) => (p.id === prof.id ? prof : p))
+          : [...state.botState.profiles, prof];
+        return { botState: { ...state.botState, profiles } };
+      });
+    } else if (evt.event === 'bot.profile.deleted') {
+      const { id } = evt.payload;
+      set((state) => {
+        const profiles = state.botState.profiles.filter((p) => p.id !== id);
+        const activeBotTarget =
+          state.activeBotTarget.kind === 'bot' && state.activeBotTarget.id === id
+            ? { kind: 'bot' as const, id: profiles[0]?.id || 'default-bot' }
+            : state.activeBotTarget;
+        return {
+          botState: { ...state.botState, profiles },
+          activeBotTarget
+        };
+      });
+    } else if (evt.event === 'bot.group.updated') {
+      const grp = evt.payload;
+      set((state) => {
+        const exists = state.botState.groups.some((g) => g.id === grp.id);
+        const groups = exists
+          ? state.botState.groups.map((g) => (g.id === grp.id ? grp : g))
+          : [grp, ...state.botState.groups];
+        return { botState: { ...state.botState, groups } };
+      });
+    } else if (evt.event === 'bot.group.deleted') {
+      const { id } = evt.payload;
+      set((state) => {
+        const groups = state.botState.groups.filter((g) => g.id !== id);
+        const activeBotTarget =
+          state.activeBotTarget.kind === 'group' && state.activeBotTarget.id === id
+            ? { kind: 'bot' as const, id: state.botState.profiles[0]?.id || 'default-bot' }
+            : state.activeBotTarget;
+        return {
+          botState: { ...state.botState, groups },
+          activeBotTarget
+        };
+      });
+    } else if (evt.event === 'bot.item.updated') {
+      const item = evt.payload;
+      set((state) => {
+        const exists = state.botState.workItems.some((w) => w.id === item.id);
+        const workItems = exists
+          ? state.botState.workItems.map((w) => (w.id === item.id ? item : w))
+          : [item, ...state.botState.workItems.slice(0, 199)];
+        return { botState: { ...state.botState, workItems } };
+      });
     }
   },
 
@@ -1124,14 +1212,89 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
     const botState = await api.getBotState();
     set({ botState });
   },
+  selectBotTarget(target) {
+    set({ activeBotTarget: target, sidebarTab: 'bot', viewMode: 'chat' });
+  },
   async sendBotMessage(message, repoPath) {
     await api.chatWithBot(message, 'desktop', repoPath);
   },
-  async cancelBotChat() {
-    await api.cancelBotChat();
+  async sendBotChannelMessage(input) {
+    await api.sendBotChannelMessage(input);
   },
-  async clearBotMessages() {
-    await api.clearBotMessages();
+  async cancelBotChat(botId) {
+    await api.cancelBotChat(botId);
+  },
+  async clearBotMessages(channelKind, channelId) {
+    await api.clearBotMessages(channelKind, channelId);
+  },
+  async createBotProfile(input) {
+    const created = await api.createBotProfile(input);
+    set((state) => {
+      const exists = state.botState.profiles.some((p) => p.id === created.id);
+      return {
+        botState: {
+          ...state.botState,
+          profiles: exists ? state.botState.profiles : [...state.botState.profiles, created]
+        },
+        activeBotTarget: { kind: 'bot', id: created.id },
+        sidebarTab: 'bot',
+        viewMode: 'chat'
+      };
+    });
+    return created;
+  },
+  async updateBotProfile(id, patch) {
+    const updated = await api.updateBotProfile(id, patch);
+    set((state) => ({
+      botState: {
+        ...state.botState,
+        profiles: state.botState.profiles.map((p) => (p.id === id ? updated : p))
+      }
+    }));
+    return updated;
+  },
+  async deleteBotProfile(id) {
+    await api.deleteBotProfile(id);
+    await get().refreshBotState();
+  },
+  async retryBotBootstrap(id) {
+    await api.retryBotBootstrap(id);
+    await get().refreshBotState();
+  },
+  async runBotAutomation(botId, automationId) {
+    const res = await api.runBotAutomation(botId, automationId);
+    await get().refreshBotState();
+    return res;
+  },
+  async createBotGroup(input) {
+    const created = await api.createBotGroup(input);
+    set((state) => {
+      const exists = state.botState.groups.some((g) => g.id === created.id);
+      return {
+        botState: {
+          ...state.botState,
+          groups: exists ? state.botState.groups : [created, ...state.botState.groups]
+        },
+        activeBotTarget: { kind: 'group', id: created.id },
+        sidebarTab: 'bot',
+        viewMode: 'chat'
+      };
+    });
+    return created;
+  },
+  async updateBotGroup(id, patch) {
+    const updated = await api.updateBotGroup(id, patch);
+    set((state) => ({
+      botState: {
+        ...state.botState,
+        groups: state.botState.groups.map((g) => (g.id === id ? updated : g))
+      }
+    }));
+    return updated;
+  },
+  async deleteBotGroup(id) {
+    await api.deleteBotGroup(id);
+    await get().refreshBotState();
   },
   async executeBotAction(input) {
     const res = await api.executeBotAction(input);

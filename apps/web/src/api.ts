@@ -4,12 +4,19 @@ import type {
   ApprovalRequest,
   Artifact,
   BotActionKind,
+  BotChatInput,
+  BotGroup,
   BotMemoryItem,
   BotMessage,
   BotMessageSource,
   BotPlaybook,
+  BotProfile,
+  BotSkill,
   BotStateSnapshot,
+  BotWorkspaceFile,
   ChannelWebhook,
+  CreateBotGroupInput,
+  CreateBotProfileInput,
   CreateQuotaProfileInput,
   CreateSkillInput,
   CreateTaskInput,
@@ -35,9 +42,12 @@ import type {
   Task,
   TestProviderInput,
   TestProviderResult,
+  UpdateBotGroupInput,
+  UpdateBotProfileInput,
   UpdateTaskInput,
   UpsertBotMemoryInput,
   UpsertBotPlaybookInput,
+  UpsertBotSkillInput,
   UpsertSpecialistInput,
   WorktreeInfo,
   WsEvent,
@@ -280,8 +290,95 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ message, source, repoPath })
     }),
-  cancelBotChat: () => request<{ ok: boolean }>('/api/bot/cancel', { method: 'POST' }),
-  clearBotMessages: () => request<{ ok: boolean }>('/api/bot/messages', { method: 'DELETE' }),
+  sendBotChannelMessage: (input: BotChatInput) =>
+    request<BotMessage | BotMessage[]>('/api/bot/chat', {
+      method: 'POST',
+      body: JSON.stringify(input)
+    }),
+  cancelBotChat: (botId?: string) =>
+    request<{ ok: boolean }>('/api/bot/cancel', {
+      method: 'POST',
+      body: JSON.stringify(botId ? { botId } : {})
+    }),
+  clearBotMessages: (channelKind?: 'direct' | 'group', channelId?: string) => {
+    const qs =
+      channelKind && channelId
+        ? `?channelKind=${encodeURIComponent(channelKind)}&channelId=${encodeURIComponent(channelId)}`
+        : '';
+    return request<{ ok: boolean }>(`/api/bot/messages${qs}`, { method: 'DELETE' });
+  },
+  listBotProfiles: () => request<BotProfile[]>('/api/bot/profiles'),
+  createBotProfile: (input: CreateBotProfileInput) =>
+    request<BotProfile>('/api/bot/profiles', { method: 'POST', body: JSON.stringify(input) }),
+  updateBotProfile: (id: string, patch: UpdateBotProfileInput) =>
+    request<BotProfile>(`/api/bot/profiles/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch)
+    }),
+  deleteBotProfile: (id: string) =>
+    request<{ ok: boolean }>(`/api/bot/profiles/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  retryBotBootstrap: (id: string) =>
+    request<BotProfile>(`/api/bot/profiles/${encodeURIComponent(id)}/retry-bootstrap`, { method: 'POST' }),
+  runBotAutomation: (botId: string, automationId: string) =>
+    request<{ ok: boolean; summary: string }>(
+      `/api/bot/profiles/${encodeURIComponent(botId)}/automations/${encodeURIComponent(automationId)}/run`,
+      { method: 'POST' }
+    ),
+  listBotFiles: (botId: string) =>
+    request<BotWorkspaceFile[]>(`/api/bot/profiles/${encodeURIComponent(botId)}/files`),
+  readBotFile: (botId: string, relPath: string) =>
+    request<BotWorkspaceFile>(
+      `/api/bot/profiles/${encodeURIComponent(botId)}/file?path=${encodeURIComponent(relPath)}`
+    ),
+  writeBotFile: (botId: string, relPath: string, content: string) =>
+    request<BotWorkspaceFile>(`/api/bot/profiles/${encodeURIComponent(botId)}/file`, {
+      method: 'PUT',
+      body: JSON.stringify({ path: relPath, content })
+    }),
+  listBotSkills: (botId: string) =>
+    request<BotSkill[]>(`/api/bot/profiles/${encodeURIComponent(botId)}/skills`),
+  upsertBotSkill: (botId: string, input: UpsertBotSkillInput) =>
+    request<BotSkill>(`/api/bot/profiles/${encodeURIComponent(botId)}/skills`, {
+      method: 'POST',
+      body: JSON.stringify(input)
+    }),
+  importLocalSkillToBot: (botId: string, skillId: string) =>
+    request<BotSkill>(`/api/bot/profiles/${encodeURIComponent(botId)}/skills/import-local`, {
+      method: 'POST',
+      body: JSON.stringify({ skillId })
+    }),
+  toggleBotSkill: (botId: string, slug: string, enabled: boolean) =>
+    request<BotSkill>(
+      `/api/bot/profiles/${encodeURIComponent(botId)}/skills/${encodeURIComponent(slug)}/toggle`,
+      { method: 'PATCH', body: JSON.stringify({ enabled }) }
+    ),
+  deleteBotSkill: (botId: string, slug: string) =>
+    request<{ ok: boolean }>(
+      `/api/bot/profiles/${encodeURIComponent(botId)}/skills/${encodeURIComponent(slug)}`,
+      { method: 'DELETE' }
+    ),
+  listBotGroups: () => request<BotGroup[]>('/api/bot/groups'),
+  createBotGroup: (input: CreateBotGroupInput) =>
+    request<BotGroup>('/api/bot/groups', { method: 'POST', body: JSON.stringify(input) }),
+  updateBotGroup: (id: string, patch: UpdateBotGroupInput) =>
+    request<BotGroup>(`/api/bot/groups/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch)
+    }),
+  deleteBotGroup: (id: string) =>
+    request<{ ok: boolean }>(`/api/bot/groups/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  uploadAttachment: (input: { name: string; mimeType: string; dataBase64: string }) =>
+    request<{
+      id: string;
+      name: string;
+      mimeType: string;
+      filePath: string;
+      sizeBytes: number;
+      isImage: boolean;
+    }>('/api/attachments/upload', {
+      method: 'POST',
+      body: JSON.stringify(input)
+    }),
   executeBotAction: (input: {
     messageId?: string;
     actionId?: string;
