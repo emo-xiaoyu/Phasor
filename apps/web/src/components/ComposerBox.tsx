@@ -15,6 +15,7 @@ import {
   ChevronDown,
   Cloud,
   CornerDownLeft,
+  Paperclip,
   RefreshCw,
   Shield,
   SlidersHorizontal,
@@ -27,6 +28,12 @@ import { api } from '../api';
 import { useI18n } from '../i18n';
 import { usePhasorStore } from '../store';
 import { AgentBrandIcon, ModelBrandIcon } from './AgentBrandIcon';
+import {
+  AttachmentStrip,
+  formatAttachmentsForPrompt,
+  uploadFilesToDaemon,
+  type UploadedAttachment
+} from './AttachmentStrip';
 import {
   buildMentionItems,
   MentionPopover,
@@ -88,7 +95,10 @@ export function ComposerBox({
   const { t, locale } = useI18n();
 
   const [prompt, setPrompt] = useState('');
+  const [attachments, setAttachments] = useState<UploadedAttachment[]>([]);
+  const [uploadingAtt, setUploadingAtt] = useState(false);
   const [sending, setSending] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [openMenu, setOpenMenu] = useState<OpenMenu>(null);
   const [customModel, setCustomModel] = useState('');
@@ -275,15 +285,27 @@ export function ComposerBox({
     });
   };
 
+  const handleAttachFiles = async (fileList: FileList | File[]) => {
+    if (!fileList || fileList.length === 0) return;
+    setUploadingAtt(true);
+    try {
+      const added = await uploadFilesToDaemon(fileList);
+      setAttachments((prev) => [...prev, ...added]);
+    } finally {
+      setUploadingAtt(false);
+    }
+  };
+
   const handleSend = async (e?: React.FormEvent) => {
     e?.preventDefault();
-    if (!prompt.trim() || sending) return;
+    if ((!prompt.trim() && attachments.length === 0) || sending) return;
     setSending(true);
     setOpenMenu(null);
     setMentionOpen(false);
+    const fullPrompt = `${formatAttachmentsForPrompt(attachments)}${prompt.trim() || (locale === 'zh' ? '请查看上述附件内容。' : 'Please inspect the attached files.')}`;
     try {
       await api.startRun(task.id, {
-        prompt: prompt.trim(),
+        prompt: fullPrompt,
         profileId: selectedProvider
           ? `provider:${selectedProvider.id}`
           : (task.activeProfileId ?? null),
@@ -292,6 +314,7 @@ export function ComposerBox({
         reasoningEffort: currentEffort
       });
       setPrompt('');
+      setAttachments([]);
     } finally {
       setSending(false);
     }
@@ -821,14 +844,46 @@ export function ComposerBox({
 
           <form
             onSubmit={handleSend}
+            onDragOver={(e) => e.preventDefault()}
+            onDrop={(e) => {
+              e.preventDefault();
+              if (e.dataTransfer.files?.length) void handleAttachFiles(e.dataTransfer.files);
+            }}
             className={`rounded-xl border border-slate-200/90 bg-white px-3 pt-2 pb-1.5 shadow-2xs transition focus-within:border-sky-400 focus-within:ring-2 focus-within:ring-sky-500/10 ${
               activeRun ? 'phasor-composer-running' : ''
             }`}
           >
+            <input
+              ref={fileInputRef}
+              type="file"
+              multiple
+              accept="image/*,.txt,.md,.json,.ts,.tsx,.js,.jsx,.py,.go,.rs,.java,.csv,.log,.pdf,.yaml,.yml,.html,.css"
+              className="hidden"
+              onChange={(e) => {
+                if (e.target.files?.length) {
+                  void handleAttachFiles(e.target.files);
+                  e.target.value = '';
+                }
+              }}
+            />
+            <AttachmentStrip
+              attachments={attachments}
+              onRemove={(id) => setAttachments((prev) => prev.filter((a) => a.id !== id))}
+            />
             <textarea
               ref={textareaRef}
               value={prompt}
               onChange={handleTextChange}
+              onPaste={(e) => {
+                const pasted = Array.from(e.clipboardData?.items ?? [])
+                  .filter((it) => it.kind === 'file')
+                  .map((it) => it.getAsFile())
+                  .filter((f): f is File => Boolean(f));
+                if (pasted.length > 0) {
+                  e.preventDefault();
+                  void handleAttachFiles(pasted);
+                }
+              }}
               onKeyDown={handleKeyDown}
               rows={2}
               placeholder={t.chat.inputPlaceholder}
@@ -837,6 +892,15 @@ export function ComposerBox({
 
             <div className="mt-1 flex items-center justify-between gap-2 text-xs">
               <div className="flex min-w-0 items-center gap-1">
+                <button
+                  type="button"
+                  disabled={uploadingAtt}
+                  onClick={() => fileInputRef.current?.click()}
+                  title={locale === 'zh' ? '添加文件或图片' : 'Attach files or images'}
+                  className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-slate-400 transition hover:bg-slate-100 hover:text-sky-600"
+                >
+                  <Paperclip className="h-3.5 w-3.5" />
+                </button>
                 <button
                   type="button"
                   onClick={triggerAtButton}
@@ -1002,14 +1066,45 @@ export function ComposerBox({
 
         <form
           onSubmit={handleSend}
+          onDragOver={(e) => e.preventDefault()}
+          onDrop={(e) => {
+            e.preventDefault();
+            if (e.dataTransfer.files?.length) void handleAttachFiles(e.dataTransfer.files);
+          }}
           className={`rounded-2xl border border-slate-200/95 bg-white shadow-[0_4px_20px_-6px_rgba(15,23,42,0.08)] transition focus-within:border-sky-400 focus-within:ring-4 focus-within:ring-sky-500/10 ${
             activeRun ? 'phasor-composer-running' : ''
           }`}
         >
+          <input
+            ref={fileInputRef}
+            type="file"
+            multiple
+            accept="image/*,.txt,.md,.json,.ts,.tsx,.js,.jsx,.py,.go,.rs,.java,.csv,.log,.pdf,.yaml,.yml,.html,.css"
+            className="hidden"
+            onChange={(e) => {
+              if (e.target.files?.length) {
+                void handleAttachFiles(e.target.files);
+                e.target.value = '';
+              }
+            }}
+          />
           {/* Top bar with @ trigger and textarea */}
           <div className="px-3.5 pt-2.5 pb-1">
+            <AttachmentStrip
+              attachments={attachments}
+              onRemove={(id) => setAttachments((prev) => prev.filter((a) => a.id !== id))}
+            />
             <div className="mb-1 flex items-center justify-between gap-2">
               <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={uploadingAtt}
+                  onClick={() => fileInputRef.current?.click()}
+                  title={locale === 'zh' ? '添加文件或图片（支持粘贴截图/拖拽）' : 'Attach files or images (paste/drop supported)'}
+                  className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-slate-200/80 bg-slate-50 text-slate-500 transition hover:border-sky-300 hover:bg-sky-50 hover:text-sky-600"
+                >
+                  <Paperclip className="h-3.5 w-3.5" />
+                </button>
                 <button
                   type="button"
                   onClick={triggerAtButton}
@@ -1041,6 +1136,16 @@ export function ComposerBox({
               ref={textareaRef}
               value={prompt}
               onChange={handleTextChange}
+              onPaste={(e) => {
+                const pasted = Array.from(e.clipboardData?.items ?? [])
+                  .filter((it) => it.kind === 'file')
+                  .map((it) => it.getAsFile())
+                  .filter((f): f is File => Boolean(f));
+                if (pasted.length > 0) {
+                  e.preventDefault();
+                  void handleAttachFiles(pasted);
+                }
+              }}
               onKeyDown={handleKeyDown}
               rows={2}
               placeholder={t.chat.inputPlaceholder}

@@ -23,6 +23,7 @@ import { api } from '../api';
 import { useI18n } from '../i18n';
 import { usePhasorStore } from '../store';
 import { AgentBrandIcon } from './AgentBrandIcon';
+import { UserMessageWithAttachments } from './AttachmentStrip';
 import { ComposerBox } from './ComposerBox';
 import { type ActiveSubagentBrief, ExecutionTraceView } from './ExecutionTraceView';
 import { MarkdownView } from './MarkdownView';
@@ -746,7 +747,9 @@ function EventCard({
               {t.chat.treeLink}
             </button>
           </div>
-          <p className="whitespace-pre-wrap text-[13px] leading-relaxed text-slate-800">{node.content}</p>
+          <div className="text-[13px] leading-relaxed text-slate-800">
+            <UserMessageWithAttachments content={node.content} />
+          </div>
         </div>
       </div>
     );
