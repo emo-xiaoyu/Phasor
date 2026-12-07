@@ -591,11 +591,81 @@ export const SshHostProfileSchema = z.object({
   user: z.string().min(1),
   identityFile: z.string().default(''),
   remoteWorkspacePath: z.string().default('~'),
+  remoteDaemonPort: z.number().int().min(1).max(65535).default(4318),
+  remoteDaemonCommand: z.string().default(''),
+  autoBootstrap: z.boolean().default(true),
   enabled: z.boolean().default(true)
 });
 export type SshHostProfile = z.infer<typeof SshHostProfileSchema>;
 
+export const RuntimeTargetKindSchema = z.enum(['local', 'wsl', 'ssh']);
+export type RuntimeTargetKind = z.infer<typeof RuntimeTargetKindSchema>;
+
+export const RuntimeTargetStatusSchema = z.enum([
+  'disconnected',
+  'connecting',
+  'connected',
+  'error'
+]);
+export type RuntimeTargetStatus = z.infer<typeof RuntimeTargetStatusSchema>;
+
+export const RuntimeTargetSchema = z.object({
+  id: z.string().min(1),
+  kind: RuntimeTargetKindSchema,
+  label: z.string().min(1),
+  wslDistro: z.string().optional(),
+  sshHostId: z.string().optional(),
+  host: z.string().optional(),
+  port: z.number().int().min(1).max(65535).optional(),
+  user: z.string().optional(),
+  identityFile: z.string().optional(),
+  remoteWorkspacePath: z.string().optional(),
+  remotePort: z.number().int().min(1).max(65535).default(4318),
+  remoteDaemonCommand: z.string().default(''),
+  autoBootstrap: z.boolean().default(true)
+});
+export type RuntimeTarget = z.infer<typeof RuntimeTargetSchema>;
+
+export const RuntimeTargetConnectionStateSchema = z.object({
+  targetId: z.string(),
+  kind: RuntimeTargetKindSchema,
+  label: z.string(),
+  status: RuntimeTargetStatusSchema,
+  localUrl: z.string().nullable().default(null),
+  remoteUrl: z.string().nullable().default(null),
+  localPort: z.number().int().nullable().default(null),
+  remotePort: z.number().int().nullable().default(null),
+  platform: z.string().nullable().default(null),
+  hostname: z.string().nullable().default(null),
+  pid: z.number().int().nullable().default(null),
+  latencyMs: z.number().nullable().default(null),
+  error: z.string().nullable().default(null),
+  connectedAt: z.string().nullable().default(null)
+});
+export type RuntimeTargetConnectionState = z.infer<typeof RuntimeTargetConnectionStateSchema>;
+
+export const RuntimeTargetEntrySchema = z.object({
+  target: RuntimeTargetSchema,
+  state: RuntimeTargetConnectionStateSchema
+});
+export type RuntimeTargetEntry = z.infer<typeof RuntimeTargetEntrySchema>;
+
+export const RuntimeTargetListResponseSchema = z.object({
+  activeTargetId: z.string().default('local'),
+  targets: z.array(RuntimeTargetEntrySchema)
+});
+export type RuntimeTargetListResponse = z.infer<typeof RuntimeTargetListResponseSchema>;
+
+export const ConnectRuntimeTargetInputSchema = z.object({
+  targetId: z.string().min(1),
+  autoBootstrap: z.boolean().optional(),
+  remotePort: z.number().int().min(1).max(65535).optional(),
+  remoteDaemonCommand: z.string().optional()
+});
+export type ConnectRuntimeTargetInput = z.infer<typeof ConnectRuntimeTargetInputSchema>;
+
 export const RemoteSettingsSchema = z.object({
+  activeTargetId: z.string().default('local'),
   preferredWslDistro: z.string().nullable().default(null),
   sshHosts: z.array(SshHostProfileSchema).default([])
 });

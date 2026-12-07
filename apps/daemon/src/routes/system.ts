@@ -1,5 +1,7 @@
+import os from 'node:os';
 import {
   ChannelWebhookSchema,
+  ConnectRuntimeTargetInputSchema,
   CreateQuotaProfileInputSchema,
   CreateSkillInputSchema,
   PhasorSettingsSchema,
@@ -9,6 +11,7 @@ import {
 } from '@phasor/protocol';
 import type { Hono } from 'hono';
 import type { PhasorRuntime } from '../runtime.js';
+import type { RemoteBridgeManager } from '../services/remote-bridge.js';
 import { getRequestRemoteAddress, isLoopbackRemoteAddress } from './middleware.js';
 
 export interface SystemRouteContext {
@@ -16,6 +19,7 @@ export interface SystemRouteContext {
   port: number;
   dataDir: string;
   bundleMtimeMs: number | null;
+  remoteBridge?: RemoteBridgeManager;
 }
 
 export function registerSystemRoutes(
@@ -30,6 +34,9 @@ export function registerSystemRoutes(
       pid: process.pid,
       port: ctx.port,
       host: ctx.host,
+      platform: process.platform,
+      arch: process.arch,
+      hostname: os.hostname(),
       dataDir: ctx.dataDir,
       bundleMtimeMs: ctx.bundleMtimeMs,
       activeRunsCount: runtime.getActiveRunCount(),
@@ -248,6 +255,99 @@ export function registerSystemRoutes(
         identityFile: parsed.data.identityFile
       })
     );
+  });
+
+  app.get('/api/remote/targets', async (c) => {
+    const bridge = ctx.remoteBridge;
+    if (!bridge) {
+      return c.json({ activeTargetId: 'local', targets: [] });
+    }
+    const settings = runtime.getSanitizedSettings();
+    const wslDistros = await runtime.getWslDistros();
+    const targets = bridge.buildAvailableTargets(wslDistros, settings.remote.sshHosts);
+    const savedActive = settings.remote.activeTargetId || 'local';
+    const activeEntry = targets.find((t) => t.target.id === savedActive);
+    const activeTargetId =
+      activeEntry && activeEntry.state.status === 'connected' ? savedActive : 'local';
+    return c.json({ activeTargetId, targets });
+  });
+
+  app.post('/api/remote/targets/connect', async (c) => {
+    const bridge = ctx.remoteBridge;
+    if (!bridge) {
+      return c.json({ error: 'Remote bridge unavailable' }, 503);
+    }
+    const body = await c.req.json();
+    const parsed = ConnectRuntimeTargetInputSchema.safeParse(body);
+    if (!parsed.success) {
+      return c.json({ error: parsed.error.flatten() }, 400);
+    }
+    const settings = runtime.getSanitizedSettings();
+    const wslDistros = await runtime.getWslDistros();
+    const available = bridge.buildAvailableTargets(wslDistros, settings.remote.sshHosts);
+    const entry = available.find((item) => item.target.id === parsed.data.targetId);
+    if (!entry) {
+      return c.json({ error: `Runtime target not found: ${parsed.data.targetId}` }, 404);
+    }
+
+    const target = {
+      ...entry.target,
+      ...(parsed.data.autoBootstrap !== undefined
+        ? { autoBootstrap: parsed.data.autoBootstrap }
+        : {}),
+      ...(parsed.data.remotePort !== undefined ? { remotePort: parsed.data.remotePort } : {}),
+      ...(parsed.data.remoteDaemonCommand !== undefined
+        ? { remoteDaemonCommand: parsed.data.remoteDaemonCommand }
+        : {})
+    };
+    const state = await bridge.connectTarget(target);
+    let activeTargetId = settings.remote.activeTargetId || 'local';
+    if (state.status === 'connected') {
+      activeTargetId = target.id;
+      runtime.updateSettings({
+        remote: { ...settings.remote, activeTargetId }
+      });
+    }
+    return c.json({ state, activeTargetId }, state.status === 'error' ? 502 : 200);
+  });
+
+  app.post('/api/remote/targets/disconnect', async (c) => {
+    const bridge = ctx.remoteBridge;
+    if (!bridge) {
+      return c.json({ error: 'Remote bridge unavailable' }, 503);
+    }
+    const body = (await c.req.json()) as { targetId?: string };
+    if (!body?.targetId) {
+      return c.json({ error: 'Missing targetId' }, 400);
+    }
+    const state = await bridge.disconnectTarget(body.targetId);
+    const settings = runtime.getSanitizedSettings();
+    let activeTargetId = settings.remote.activeTargetId || 'local';
+    if (activeTargetId === body.targetId) {
+      activeTargetId = 'local';
+      runtime.updateSettings({
+        remote: { ...settings.remote, activeTargetId: 'local' }
+      });
+    }
+    return c.json({ ok: true, state, activeTargetId });
+  });
+
+  app.post('/api/remote/targets/select', async (c) => {
+    const bridge = ctx.remoteBridge;
+    if (!bridge) {
+      return c.json({ error: 'Remote bridge unavailable' }, 503);
+    }
+    const body = (await c.req.json()) as { targetId?: string };
+    const targetId = body?.targetId || 'local';
+    const state = bridge.getConnectionState(targetId);
+    if (state?.status !== 'connected') {
+      return c.json({ error: `Target "${targetId}" is not connected` }, 400);
+    }
+    const settings = runtime.getSanitizedSettings();
+    runtime.updateSettings({
+      remote: { ...settings.remote, activeTargetId: targetId }
+    });
+    return c.json({ activeTargetId: targetId, state });
   });
 
   app.get('/api/system/diagnostics', (c) => {

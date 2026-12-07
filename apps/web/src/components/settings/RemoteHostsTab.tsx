@@ -1,17 +1,41 @@
 import type { SshHostProfile, WslDistroInfo } from '@phasor/protocol';
-import { Activity, Plus, RefreshCw, Server, Terminal, Trash2 } from 'lucide-react';
+import {
+  Activity,
+  CheckCircle2,
+  Cpu,
+  Link2,
+  Loader2,
+  Plus,
+  RefreshCw,
+  Server,
+  Terminal,
+  Trash2,
+  Unlink
+} from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { api } from '../../api';
 import { useI18n } from '../../i18n';
 import { usePhasorStore } from '../../store';
 
 export function RemoteHostsTab() {
-  const { settings, saveSettings } = usePhasorStore();
+  const {
+    settings,
+    saveSettings,
+    runtimeTargets,
+    activeTargetId,
+    switchingTargetId,
+    refreshRuntimeTargets,
+    connectRuntimeTarget,
+    selectRuntimeTarget,
+    disconnectRuntimeTarget
+  } = usePhasorStore();
   const { t } = useI18n();
   const remote = settings.remote;
 
   const [distros, setDistros] = useState<WslDistroInfo[]>([]);
   const [loadingWsl, setLoadingWsl] = useState(false);
+  const [loadingTargets, setLoadingTargets] = useState(false);
+  const [targetError, setTargetError] = useState<string | null>(null);
 
   const [name, setName] = useState('');
   const [host, setHost] = useState('');
@@ -19,6 +43,9 @@ export function RemoteHostsTab() {
   const [user, setUser] = useState('root');
   const [identityFile, setIdentityFile] = useState('');
   const [remotePath, setRemotePath] = useState('~');
+  const [remoteDaemonPort, setRemoteDaemonPort] = useState('4318');
+  const [remoteDaemonCommand, setRemoteDaemonCommand] = useState('');
+  const [autoBootstrap, setAutoBootstrap] = useState(true);
 
   const [testingId, setTestingId] = useState<string | null>(null);
   const [sshResults, setSshResults] = useState<
@@ -34,9 +61,49 @@ export function RemoteHostsTab() {
     }
   };
 
+  const loadTargets = async () => {
+    setLoadingTargets(true);
+    try {
+      await refreshRuntimeTargets();
+    } finally {
+      setLoadingTargets(false);
+    }
+  };
+
   useEffect(() => {
     void loadWsl();
+    void loadTargets();
   }, []);
+
+  const handleConnect = async (targetId: string) => {
+    setTargetError(null);
+    try {
+      const state = await connectRuntimeTarget(targetId);
+      if (state.status === 'error' && state.error) {
+        setTargetError(state.error);
+      }
+    } catch (err) {
+      setTargetError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleSelect = async (targetId: string) => {
+    setTargetError(null);
+    try {
+      await selectRuntimeTarget(targetId);
+    } catch (err) {
+      setTargetError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleDisconnect = async (targetId: string) => {
+    setTargetError(null);
+    try {
+      await disconnectRuntimeTarget(targetId);
+    } catch (err) {
+      setTargetError(err instanceof Error ? err.message : String(err));
+    }
+  };
 
   const handleAddSsh = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -49,15 +116,22 @@ export function RemoteHostsTab() {
       user: user.trim(),
       identityFile: identityFile.trim(),
       remoteWorkspacePath: remotePath.trim() || '~',
+      remoteDaemonPort: Number(remoteDaemonPort) || 4318,
+      remoteDaemonCommand: remoteDaemonCommand.trim(),
+      autoBootstrap,
       enabled: true
     };
     await saveSettings({
       remote: { ...remote, sshHosts: [...remote.sshHosts, item] }
     });
+    await refreshRuntimeTargets();
     setName('');
     setHost('');
     setPort('22');
     setIdentityFile('');
+    setRemoteDaemonPort('4318');
+    setRemoteDaemonCommand('');
+    setAutoBootstrap(true);
   };
 
   const handleTestSsh = async (h: SshHostProfile) => {
@@ -80,6 +154,134 @@ export function RemoteHostsTab() {
       <div>
         <h3 className="text-base font-bold text-slate-900">{t.settings.remoteTab.title}</h3>
         <p className="mt-0.5 text-[11px] text-slate-500">{t.settings.remoteTab.subtitle}</p>
+      </div>
+
+      {/* RuntimeTarget Bridge & Switcher */}
+      <div className="space-y-3 rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs">
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <div className="flex items-center gap-2 font-semibold text-slate-900">
+              <Cpu className="h-4 w-4 text-sky-600" />
+              <span>{t.settings.remoteTab.targetsTitle}</span>
+            </div>
+            <p className="mt-0.5 text-[11px] text-slate-500">
+              {t.settings.remoteTab.targetsSubtitle}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => void loadTargets()}
+            className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100"
+          >
+            <RefreshCw className={`h-3 w-3 ${loadingTargets ? 'animate-spin' : ''}`} />
+            {t.settings.remoteTab.refreshTargets}
+          </button>
+        </div>
+
+        {targetError && (
+          <div className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-[11px] text-rose-800">
+            {targetError}
+          </div>
+        )}
+
+        <div className="divide-y divide-slate-100 rounded-xl border border-slate-200/80">
+          {runtimeTargets.map(({ target, state }) => {
+            const isActive = activeTargetId === target.id;
+            const isBusy = switchingTargetId === target.id || state.status === 'connecting';
+            const isConnected = state.status === 'connected';
+            return (
+              <div
+                key={target.id}
+                className={`flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 ${
+                  isActive ? 'bg-sky-50/50' : ''
+                }`}
+              >
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="font-semibold text-slate-900">
+                      {target.kind === 'local' ? t.settings.remoteTab.localLabel : target.label}
+                    </span>
+                    <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] uppercase text-slate-600">
+                      {target.kind}
+                    </span>
+                    {isActive && (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-sky-100 px-2 py-0.5 text-[10px] font-semibold text-sky-800">
+                        <CheckCircle2 className="h-3 w-3" />
+                        {t.settings.remoteTab.activeBadge}
+                      </span>
+                    )}
+                    {!isActive && isConnected && (
+                      <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-medium text-emerald-700">
+                        {t.settings.remoteTab.connectedBadge}
+                      </span>
+                    )}
+                    {state.status === 'connecting' && (
+                      <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-medium text-amber-700">
+                        {t.settings.remoteTab.connectingBadge}
+                      </span>
+                    )}
+                    {state.status === 'error' && (
+                      <span className="rounded-full bg-rose-50 px-2 py-0.5 text-[10px] font-medium text-rose-700">
+                        {t.settings.remoteTab.errorBadge}
+                      </span>
+                    )}
+                  </div>
+                  <div className="mt-0.5 flex flex-wrap items-center gap-2 font-mono text-[10px] text-slate-400">
+                    {state.localUrl && <span>{state.localUrl}</span>}
+                    {state.platform && <span>{state.platform}</span>}
+                    {state.hostname && <span>{state.hostname}</span>}
+                    {typeof state.latencyMs === 'number' && isConnected && (
+                      <span>{state.latencyMs}ms</span>
+                    )}
+                  </div>
+                  {state.error && (
+                    <div className="mt-1 text-[10px] text-rose-600">{state.error}</div>
+                  )}
+                </div>
+
+                <div className="flex shrink-0 items-center gap-1.5">
+                  {isConnected && !isActive && (
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => void handleSelect(target.id)}
+                      className="inline-flex items-center gap-1 rounded-lg bg-sky-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-sky-700 disabled:opacity-50"
+                    >
+                      {isBusy && <Loader2 className="h-3 w-3 animate-spin" />}
+                      {t.settings.remoteTab.switchTo}
+                    </button>
+                  )}
+                  {!isConnected && target.kind !== 'local' && (
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => void handleConnect(target.id)}
+                      className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-slate-800 disabled:opacity-50"
+                    >
+                      {isBusy ? (
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                      ) : (
+                        <Link2 className="h-3 w-3" />
+                      )}
+                      {t.settings.remoteTab.connectAndSwitch}
+                    </button>
+                  )}
+                  {isConnected && target.kind !== 'local' && (
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => void handleDisconnect(target.id)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-600 hover:border-rose-200 hover:bg-rose-50 hover:text-rose-700 disabled:opacity-50"
+                    >
+                      <Unlink className="h-3 w-3" />
+                      {t.settings.remoteTab.disconnect}
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
       </div>
 
       {/* WSL2 Distributions */}
@@ -164,6 +366,9 @@ export function RemoteHostsTab() {
                       <span className="font-mono text-[11px] text-slate-600">
                         {h.user}@{h.host}:{h.port}
                       </span>
+                      <span className="rounded bg-violet-50 px-1.5 py-0.5 font-mono text-[10px] text-violet-700">
+                        daemon :{h.remoteDaemonPort ?? 4318}
+                      </span>
                     </div>
                     <div className="mt-0.5 font-mono text-[10px] text-slate-400">
                       {h.remoteWorkspacePath}
@@ -181,14 +386,15 @@ export function RemoteHostsTab() {
                     </button>
                     <button
                       type="button"
-                      onClick={() =>
-                        void saveSettings({
+                      onClick={async () => {
+                        await saveSettings({
                           remote: {
                             ...remote,
                             sshHosts: remote.sshHosts.filter((x) => x.id !== h.id)
                           }
-                        })
-                      }
+                        });
+                        await refreshRuntimeTargets();
+                      }}
                       className="rounded-lg p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
@@ -220,47 +426,71 @@ export function RemoteHostsTab() {
           })}
         </div>
 
-        <form onSubmit={handleAddSsh} className="grid grid-cols-1 gap-2.5 border-t border-slate-100 pt-3 sm:grid-cols-3">
-          <input
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            placeholder={t.settings.remoteTab.sshName}
-            className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-[11px] outline-none focus:border-sky-400 focus:bg-white"
-            required
-          />
-          <input
-            value={host}
-            onChange={(e) => setHost(e.target.value)}
-            placeholder={t.settings.remoteTab.sshHost}
-            className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 font-mono text-[11px] outline-none focus:border-sky-400 focus:bg-white"
-            required
-          />
-          <input
-            value={port}
-            onChange={(e) => setPort(e.target.value)}
-            placeholder={t.settings.remoteTab.sshPort}
-            className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 font-mono text-[11px] outline-none focus:border-sky-400 focus:bg-white"
-          />
-          <input
-            value={user}
-            onChange={(e) => setUser(e.target.value)}
-            placeholder={t.settings.remoteTab.sshUser}
-            className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 font-mono text-[11px] outline-none focus:border-sky-400 focus:bg-white"
-            required
-          />
-          <input
-            value={identityFile}
-            onChange={(e) => setIdentityFile(e.target.value)}
-            placeholder={t.settings.remoteTab.sshKey}
-            className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 font-mono text-[11px] outline-none focus:border-sky-400 focus:bg-white"
-          />
-          <div className="flex items-center gap-2">
+        <form onSubmit={handleAddSsh} className="space-y-2.5 border-t border-slate-100 pt-3">
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+            <input
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder={t.settings.remoteTab.sshName}
+              className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-[11px] outline-none focus:border-sky-400 focus:bg-white"
+              required
+            />
+            <input
+              value={host}
+              onChange={(e) => setHost(e.target.value)}
+              placeholder={t.settings.remoteTab.sshHost}
+              className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 font-mono text-[11px] outline-none focus:border-sky-400 focus:bg-white"
+              required
+            />
+            <input
+              value={port}
+              onChange={(e) => setPort(e.target.value)}
+              placeholder={t.settings.remoteTab.sshPort}
+              className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 font-mono text-[11px] outline-none focus:border-sky-400 focus:bg-white"
+            />
+            <input
+              value={user}
+              onChange={(e) => setUser(e.target.value)}
+              placeholder={t.settings.remoteTab.sshUser}
+              className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 font-mono text-[11px] outline-none focus:border-sky-400 focus:bg-white"
+              required
+            />
+            <input
+              value={identityFile}
+              onChange={(e) => setIdentityFile(e.target.value)}
+              placeholder={t.settings.remoteTab.sshKey}
+              className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 font-mono text-[11px] outline-none focus:border-sky-400 focus:bg-white"
+            />
             <input
               value={remotePath}
               onChange={(e) => setRemotePath(e.target.value)}
               placeholder={t.settings.remoteTab.sshPath}
-              className="min-w-0 flex-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 font-mono text-[11px] outline-none focus:border-sky-400 focus:bg-white"
+              className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 font-mono text-[11px] outline-none focus:border-sky-400 focus:bg-white"
             />
+            <input
+              value={remoteDaemonPort}
+              onChange={(e) => setRemoteDaemonPort(e.target.value)}
+              placeholder={t.settings.remoteTab.sshDaemonPort}
+              className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 font-mono text-[11px] outline-none focus:border-sky-400 focus:bg-white"
+            />
+            <input
+              value={remoteDaemonCommand}
+              onChange={(e) => setRemoteDaemonCommand(e.target.value)}
+              placeholder={t.settings.remoteTab.sshDaemonCmd}
+              className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 font-mono text-[11px] outline-none focus:border-sky-400 focus:bg-white sm:col-span-2"
+            />
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label className="inline-flex cursor-pointer items-center gap-2 text-[11px] text-slate-600">
+              <input
+                type="checkbox"
+                checked={autoBootstrap}
+                onChange={(e) => setAutoBootstrap(e.target.checked)}
+                className="h-3.5 w-3.5 rounded accent-sky-600"
+              />
+              <span>{t.settings.remoteTab.sshAutoBootstrap}</span>
+            </label>
             <button
               type="submit"
               className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-slate-900 px-3 py-1.5 font-medium text-white hover:bg-slate-800"

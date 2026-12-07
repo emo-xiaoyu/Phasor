@@ -1,6 +1,8 @@
 import type { AgentId } from '@phasor/protocol';
 import {
   Bot,
+  ChevronDown,
+  Cpu,
   FileCode2,
   Gauge,
   GitBranch,
@@ -8,12 +10,14 @@ import {
   Globe,
   Kanban,
   Languages,
+  Loader2,
   MessageSquare,
   Network,
   PanelRightClose,
   PanelRightOpen,
   Power,
   Radio,
+  Server,
   Settings,
   ShieldAlert,
   Terminal
@@ -96,7 +100,11 @@ export function App() {
     botActiveAlertsCount,
     botDockTab,
     sidebarTab,
-    selectedTaskId
+    selectedTaskId,
+    runtimeTargets,
+    activeTargetId,
+    switchingTargetId,
+    targetConnectionVersion
   } = usePhasorStore(
     useShallow((s) => ({
       connected: s.connected,
@@ -119,7 +127,11 @@ export function App() {
       botActiveAlertsCount: s.botState.status.activeAlertsCount,
       botDockTab: s.botDockTab,
       sidebarTab: s.sidebarTab,
-      selectedTaskId: s.selectedTaskId
+      selectedTaskId: s.selectedTaskId,
+      runtimeTargets: s.runtimeTargets,
+      activeTargetId: s.activeTargetId,
+      switchingTargetId: s.switchingTargetId,
+      targetConnectionVersion: s.targetConnectionVersion
     }))
   );
 
@@ -142,7 +154,9 @@ export function App() {
     openSettings,
     setShowCreateModal,
     bootstrap,
-    applyWsEvent
+    applyWsEvent,
+    connectRuntimeTarget,
+    selectRuntimeTarget
   } = usePhasorStore(
     useShallow((s) => ({
       setConnected: s.setConnected,
@@ -155,13 +169,21 @@ export function App() {
       openSettings: s.openSettings,
       setShowCreateModal: s.setShowCreateModal,
       bootstrap: s.bootstrap,
-      applyWsEvent: s.applyWsEvent
+      applyWsEvent: s.applyWsEvent,
+      connectRuntimeTarget: s.connectRuntimeTarget,
+      selectRuntimeTarget: s.selectRuntimeTarget
     }))
   );
 
   const { locale, t, toggleLocale } = useI18n();
   const isZh = locale === 'zh';
   const [openQuotaAgentId, setOpenQuotaAgentId] = useState<AgentId | null>(null);
+  const [showTargetMenu, setShowTargetMenu] = useState(false);
+
+  const activeTargetEntry = useMemo(
+    () => runtimeTargets.find((entry) => entry.target.id === activeTargetId) ?? null,
+    [runtimeTargets, activeTargetId]
+  );
 
   const viewTabs: Array<{ id: MainViewMode; label: string; icon: typeof MessageSquare }> = [
     { id: 'chat', label: t.app.tabs.chat, icon: MessageSquare },
@@ -171,9 +193,13 @@ export function App() {
 
   useEffect(() => {
     void bootstrap();
+  }, [bootstrap]);
+
+  useEffect(() => {
+    void targetConnectionVersion;
     const disconnect = connectWs(applyWsEvent, setConnected);
     return disconnect;
-  }, [bootstrap, applyWsEvent, setConnected]);
+  }, [applyWsEvent, setConnected, targetConnectionVersion]);
 
   useEffect(() => {
     document.documentElement.dataset.theme = settingsGeneral.surfaceTheme;
@@ -252,6 +278,120 @@ export function App() {
                 {t.app.subtitle}
               </div>
             </div>
+          </div>
+
+          {/* RuntimeTarget Switcher Pill */}
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setShowTargetMenu((v) => !v)}
+              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium transition ${
+                activeTargetId !== 'local'
+                  ? 'border-violet-200 bg-violet-50 text-violet-800 hover:bg-violet-100/80'
+                  : 'border-slate-200/90 bg-slate-50/80 text-slate-700 hover:bg-slate-100'
+              }`}
+              title={t.settings.remoteTab.targetsTitle}
+            >
+              {switchingTargetId ? (
+                <Loader2 className="h-3 w-3 animate-spin text-sky-600" />
+              ) : activeTargetId !== 'local' ? (
+                <Server className="h-3 w-3 text-violet-600" />
+              ) : (
+                <Cpu className="h-3 w-3 text-sky-600" />
+              )}
+              <span className="max-w-32 truncate">
+                {activeTargetEntry && activeTargetEntry.target.kind !== 'local'
+                  ? activeTargetEntry.target.label
+                  : t.settings.remoteTab.localLabel}
+              </span>
+              <ChevronDown className="h-3 w-3 opacity-60" />
+            </button>
+
+            {showTargetMenu && (
+              <>
+                <button
+                  type="button"
+                  aria-label="Close runtime target menu"
+                  onClick={() => setShowTargetMenu(false)}
+                  className="fixed inset-0 z-40 cursor-default"
+                />
+                <div className="absolute top-full left-0 z-50 mt-1.5 w-64 rounded-2xl border border-slate-200/90 bg-white p-1.5 shadow-xl">
+                  <div className="px-2.5 py-1.5 text-[10px] font-semibold tracking-wide text-slate-400 uppercase">
+                    {t.settings.remoteTab.targetsTitle}
+                  </div>
+                  <div className="max-h-64 space-y-0.5 overflow-y-auto">
+                    {runtimeTargets.map(({ target, state }) => {
+                      const isActive = activeTargetId === target.id;
+                      const isConnected = state.status === 'connected';
+                      const isBusy = switchingTargetId === target.id;
+                      return (
+                        <button
+                          key={target.id}
+                          type="button"
+                          disabled={isBusy}
+                          onClick={async () => {
+                            setShowTargetMenu(false);
+                            if (isActive) return;
+                            try {
+                              if (isConnected) {
+                                await selectRuntimeTarget(target.id);
+                              } else {
+                                await connectRuntimeTarget(target.id);
+                              }
+                            } catch {
+                              openSettings('remote');
+                            }
+                          }}
+                          className={`flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left text-xs transition ${
+                            isActive
+                              ? 'bg-sky-50 font-semibold text-sky-900'
+                              : 'text-slate-700 hover:bg-slate-50'
+                          }`}
+                        >
+                          <div className="min-w-0">
+                            <div className="truncate">
+                              {target.kind === 'local'
+                                ? t.settings.remoteTab.localLabel
+                                : target.label}
+                            </div>
+                            <div className="truncate font-mono text-[10px] text-slate-400">
+                              {state.hostname || target.kind}
+                              {typeof state.latencyMs === 'number' && isConnected
+                                ? ` · ${state.latencyMs}ms`
+                                : ''}
+                            </div>
+                          </div>
+                          <span
+                            className={`h-2 w-2 shrink-0 rounded-full ${
+                              isActive
+                                ? 'bg-sky-500'
+                                : isConnected
+                                  ? 'bg-emerald-500'
+                                  : state.status === 'error'
+                                    ? 'bg-rose-500'
+                                    : 'bg-slate-300'
+                            }`}
+                          />
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div className="mt-1 border-t border-slate-100 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowTargetMenu(false);
+                        openSettings('remote');
+                      }}
+                      className="flex w-full items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-[11px] font-medium text-sky-700 hover:bg-sky-50"
+                    >
+                      <Settings className="h-3.5 w-3.5" />
+                      <span>{t.settings.remoteTab.manageTargets}</span>
+                    </button>
+                  </div>
+                </div>
+              </>
+            )}
           </div>
         </div>
 

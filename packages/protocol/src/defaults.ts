@@ -93,6 +93,7 @@ export const DEFAULT_SETTINGS: PhasorSettings = {
     webhooks: []
   },
   remote: {
+    activeTargetId: 'local',
     preferredWslDistro: null,
     sshHosts: []
   },

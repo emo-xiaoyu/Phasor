@@ -15,6 +15,7 @@ import type {
   BotStateSnapshot,
   BotWorkspaceFile,
   ChannelWebhook,
+  ConnectRuntimeTargetInput,
   CreateBotGroupInput,
   CreateBotProfileInput,
   CreateQuotaProfileInput,
@@ -36,6 +37,8 @@ import type {
   QuotaProfile,
   ResolveApprovalInput,
   Run,
+  RuntimeTargetConnectionState,
+  RuntimeTargetListResponse,
   SpecialistPreset,
   StartRunInput,
   SystemDiagnostics,
@@ -74,6 +77,45 @@ declare global {
 }
 
 const ACCESS_TOKEN_STORAGE_KEY = 'phasor_access_token';
+const ACTIVE_TARGET_URL_STORAGE_KEY = 'phasor_active_target_url';
+
+let activeTargetUrl: string | null = null;
+try {
+  const saved = window.sessionStorage.getItem(ACTIVE_TARGET_URL_STORAGE_KEY)?.trim();
+  if (saved) activeTargetUrl = saved;
+} catch {
+  // Ignore sessionStorage errors
+}
+
+export function getControlApiBase(): string {
+  if (window.phasorDesktop?.daemonUrl) {
+    return window.phasorDesktop.daemonUrl;
+  }
+  return '';
+}
+
+export function getActiveTargetUrl(): string | null {
+  return activeTargetUrl;
+}
+
+export function setActiveTargetUrl(url: string | null): void {
+  const normalized = url?.trim() ? url.trim().replace(/\/+$/, '') : null;
+  const controlBase = getControlApiBase().replace(/\/+$/, '');
+  activeTargetUrl = normalized && normalized !== controlBase ? normalized : null;
+  try {
+    if (activeTargetUrl) {
+      window.sessionStorage.setItem(ACTIVE_TARGET_URL_STORAGE_KEY, activeTargetUrl);
+    } else {
+      window.sessionStorage.removeItem(ACTIVE_TARGET_URL_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore sessionStorage errors
+  }
+}
+
+export function isRemoteTargetActive(): boolean {
+  return activeTargetUrl !== null;
+}
 
 export function getStoredAccessToken(): string {
   try {
@@ -90,10 +132,10 @@ export function getStoredAccessToken(): string {
 }
 
 export function getApiBase(): string {
-  if (window.phasorDesktop?.daemonUrl) {
-    return window.phasorDesktop.daemonUrl;
+  if (activeTargetUrl) {
+    return activeTargetUrl;
   }
-  return '';
+  return getControlApiBase();
 }
 
 function appendTokenParam(url: string): string {
@@ -121,9 +163,9 @@ export function getTerminalWsUrl(taskId: string): string {
   return appendTokenParam(`${proto}//${window.location.host}/ws/terminal?taskId=${encodeURIComponent(taskId)}`);
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+async function requestFromBase<T>(base: string, path: string, init?: RequestInit): Promise<T> {
   const token = getStoredAccessToken();
-  const res = await fetch(`${getApiBase()}${path}`, {
+  const res = await fetch(`${base}${path}`, {
     ...init,
     headers: {
       'Content-Type': 'application/json',
@@ -136,6 +178,14 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     throw new Error(text || `HTTP ${res.status}`);
   }
   return res.json() as Promise<T>;
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  return requestFromBase<T>(getApiBase(), path, init);
+}
+
+async function controlRequest<T>(path: string, init?: RequestInit): Promise<T> {
+  return requestFromBase<T>(getControlApiBase(), path, init);
 }
 
 export const api = {
@@ -279,12 +329,41 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(webhook)
     }),
-  listWslDistros: () => request<WslDistroInfo[]>('/api/remote/wsl'),
+  listWslDistros: () => controlRequest<WslDistroInfo[]>('/api/remote/wsl'),
   testSshHost: (profile: { host: string; port: number; user: string; identityFile?: string }) =>
-    request<{ ok: boolean; latencyMs: number; banner: string; sshAuthOk: boolean }>('/api/remote/test-ssh', {
+    controlRequest<{ ok: boolean; latencyMs: number; banner: string; sshAuthOk: boolean }>(
+      '/api/remote/test-ssh',
+      {
+        method: 'POST',
+        body: JSON.stringify(profile)
+      }
+    ),
+  listRuntimeTargets: () => controlRequest<RuntimeTargetListResponse>('/api/remote/targets'),
+  connectRuntimeTarget: (input: ConnectRuntimeTargetInput) =>
+    controlRequest<{ state: RuntimeTargetConnectionState; activeTargetId: string }>(
+      '/api/remote/targets/connect',
+      {
+        method: 'POST',
+        body: JSON.stringify(input)
+      }
+    ),
+  disconnectRuntimeTarget: (targetId: string) =>
+    controlRequest<{
+      ok: boolean;
+      state: RuntimeTargetConnectionState | null;
+      activeTargetId: string;
+    }>('/api/remote/targets/disconnect', {
       method: 'POST',
-      body: JSON.stringify(profile)
+      body: JSON.stringify({ targetId })
     }),
+  selectRuntimeTarget: (targetId: string) =>
+    controlRequest<{ activeTargetId: string; state: RuntimeTargetConnectionState }>(
+      '/api/remote/targets/select',
+      {
+        method: 'POST',
+        body: JSON.stringify({ targetId })
+      }
+    ),
   getSystemDiagnostics: () => request<SystemDiagnostics>('/api/system/diagnostics'),
   clearSystemCache: () => request<{ ok: boolean }>('/api/system/clear-cache', { method: 'POST' }),
   exportSettings: () => request<PhasorSettings>('/api/system/export'),
@@ -439,6 +518,10 @@ export const api = {
 export async function pickLocalFolder(
   initialPath?: string
 ): Promise<{ path: string | null; fallbackToBrowserModal: boolean }> {
+  // When targeting a remote WSL/SSH daemon, browse the remote filesystem instead of local Electron dialog
+  if (isRemoteTargetActive()) {
+    return { path: null, fallbackToBrowserModal: true };
+  }
   if (window.phasorDesktop?.selectFolder) {
     const chosen = await window.phasorDesktop.selectFolder(initialPath);
     return { path: chosen, fallbackToBrowserModal: false };

@@ -17,6 +17,7 @@ import {
 import { registerSystemRoutes } from './routes/system.js';
 import { registerTaskRoutes } from './routes/tasks.js';
 import { PhasorRuntime } from './runtime.js';
+import { RemoteBridgeManager } from './services/remote-bridge.js';
 import { TerminalManager } from './terminal.js';
 
 export interface DaemonOptions {
@@ -73,15 +74,25 @@ export function createDaemonApp(params: {
   dataDir: string;
   bundleMtimeMs?: number | null;
   webDistDir?: string | null;
+  remoteBridge?: RemoteBridgeManager;
 }): Hono {
-  const { runtime, terminals, host, port, dataDir, bundleMtimeMs = null, webDistDir = null } = params;
+  const {
+    runtime,
+    terminals,
+    host,
+    port,
+    dataDir,
+    bundleMtimeMs = null,
+    webDistDir = null,
+    remoteBridge
+  } = params;
   const app = new Hono();
 
   app.onError(handleDaemonError);
   app.use('/api/*', createCorsMiddleware(() => runtime.getAccessControlConfig()));
   app.use('/api/*', createAuthMiddleware(() => runtime.getAccessControlConfig()));
 
-  registerSystemRoutes(app, runtime, { host, port, dataDir, bundleMtimeMs });
+  registerSystemRoutes(app, runtime, { host, port, dataDir, bundleMtimeMs, remoteBridge });
   registerTaskRoutes(app, runtime, terminals);
   registerBotRoutes(app, runtime);
 
@@ -126,6 +137,17 @@ export function startDaemon(options: DaemonOptions = {}) {
     bundleMtimeMs = null;
   }
 
+  const clientHost = host === '0.0.0.0' ? '127.0.0.1' : host;
+  const remoteBridge = new RemoteBridgeManager(
+    {
+      host: clientHost,
+      port,
+      url: `http://${clientHost}:${port}`,
+      pid: process.pid
+    },
+    (level, msg) => runtime.log(level, 'remote', msg)
+  );
+
   const app = createDaemonApp({
     runtime,
     terminals,
@@ -133,7 +155,8 @@ export function startDaemon(options: DaemonOptions = {}) {
     port,
     dataDir,
     bundleMtimeMs,
-    webDistDir
+    webDistDir,
+    remoteBridge
   });
 
   const server = serve({
@@ -184,7 +207,6 @@ export function startDaemon(options: DaemonOptions = {}) {
   });
 
   const lockFile = path.join(dataDir, 'daemon.json');
-  const clientHost = host === '0.0.0.0' ? '127.0.0.1' : host;
   fs.writeFileSync(
     lockFile,
     JSON.stringify(
@@ -203,6 +225,7 @@ export function startDaemon(options: DaemonOptions = {}) {
 
   const cleanup = () => {
     unsubscribe();
+    remoteBridge.disposeAll();
     terminals.closeAll();
     runtime.dispose();
     try {

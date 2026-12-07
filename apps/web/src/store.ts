@@ -22,6 +22,8 @@ import {
   type PhasorSettings,
   type QuotaProfile,
   type Run,
+  type RuntimeTargetConnectionState,
+  type RuntimeTargetEntry,
   type SpecialistPreset,
   type Task,
   type UpdateBotGroupInput,
@@ -31,7 +33,7 @@ import {
   type WsEvent
 } from '@phasor/protocol';
 import { create } from 'zustand';
-import { api } from './api';
+import { api, setActiveTargetUrl } from './api';
 import type { Locale } from './i18n';
 
 export type MainViewMode = 'chat' | 'board' | 'canvas';
@@ -292,6 +294,10 @@ interface PhasorUiState {
   systemProxy: string | null;
   approvals: ApprovalRequest[];
   streamingNodeIds: Record<string, boolean>;
+  runtimeTargets: RuntimeTargetEntry[];
+  activeTargetId: string;
+  switchingTargetId: string | null;
+  targetConnectionVersion: number;
 
   viewMode: MainViewMode;
   sidebarTab: SidebarTab;
@@ -356,6 +362,10 @@ interface PhasorUiState {
   openFileInInspector: (taskId: string, filePath: string) => Promise<void>;
 
   bootstrap: () => Promise<void>;
+  refreshRuntimeTargets: () => Promise<void>;
+  connectRuntimeTarget: (targetId: string) => Promise<RuntimeTargetConnectionState>;
+  disconnectRuntimeTarget: (targetId: string) => Promise<void>;
+  selectRuntimeTarget: (targetId: string) => Promise<void>;
   refreshAgents: () => Promise<void>;
   selectTask: (taskId: string | null) => Promise<void>;
   hydrateTasks: (taskIds: string[]) => Promise<void>;
@@ -435,6 +445,10 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
   systemProxy: null,
   approvals: [],
   streamingNodeIds: {},
+  runtimeTargets: [],
+  activeTargetId: 'local',
+  switchingTargetId: null,
+  targetConnectionVersion: 0,
 
   viewMode: 'chat',
   sidebarTab: 'tasks',
@@ -722,6 +736,92 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
     }
     if (validCanvasItems.length > 0) {
       void get().hydrateTasks(validCanvasItems.map((i) => i.taskId));
+    }
+    void get().refreshRuntimeTargets();
+  },
+  async refreshRuntimeTargets() {
+    try {
+      const res = await api.listRuntimeTargets();
+      set({
+        runtimeTargets: res.targets,
+        activeTargetId: res.activeTargetId
+      });
+    } catch {
+      // Ignore if control daemon is unreachable
+    }
+  },
+  async connectRuntimeTarget(targetId) {
+    set({ switchingTargetId: targetId });
+    try {
+      const res = await api.connectRuntimeTarget({ targetId });
+      await get().refreshRuntimeTargets();
+      if (res.state.status === 'connected') {
+        setActiveTargetUrl(targetId === 'local' ? null : res.state.localUrl);
+        set((s) => ({
+          activeTargetId: res.activeTargetId,
+          selectedTaskId: null,
+          runsByTask: {},
+          nodesByTask: {},
+          artifactsByTask: {},
+          diffByTask: {},
+          filesByTask: {},
+          hydratedTaskIds: {},
+          previewFile: null,
+          targetConnectionVersion: s.targetConnectionVersion + 1
+        }));
+        await get().bootstrap();
+      }
+      return res.state;
+    } finally {
+      set({ switchingTargetId: null });
+    }
+  },
+  async selectRuntimeTarget(targetId) {
+    set({ switchingTargetId: targetId });
+    try {
+      const res = await api.selectRuntimeTarget(targetId);
+      setActiveTargetUrl(targetId === 'local' ? null : res.state.localUrl);
+      set((s) => ({
+        activeTargetId: res.activeTargetId,
+        selectedTaskId: null,
+        runsByTask: {},
+        nodesByTask: {},
+        artifactsByTask: {},
+        diffByTask: {},
+        filesByTask: {},
+        hydratedTaskIds: {},
+        previewFile: null,
+        targetConnectionVersion: s.targetConnectionVersion + 1
+      }));
+      await get().bootstrap();
+    } finally {
+      set({ switchingTargetId: null });
+    }
+  },
+  async disconnectRuntimeTarget(targetId) {
+    set({ switchingTargetId: targetId });
+    try {
+      const wasActive = get().activeTargetId === targetId;
+      await api.disconnectRuntimeTarget(targetId);
+      await get().refreshRuntimeTargets();
+      if (wasActive) {
+        setActiveTargetUrl(null);
+        set((s) => ({
+          activeTargetId: 'local',
+          selectedTaskId: null,
+          runsByTask: {},
+          nodesByTask: {},
+          artifactsByTask: {},
+          diffByTask: {},
+          filesByTask: {},
+          hydratedTaskIds: {},
+          previewFile: null,
+          targetConnectionVersion: s.targetConnectionVersion + 1
+        }));
+        await get().bootstrap();
+      }
+    } finally {
+      set({ switchingTargetId: null });
     }
   },
 
