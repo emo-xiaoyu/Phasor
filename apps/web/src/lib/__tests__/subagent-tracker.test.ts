@@ -1,0 +1,87 @@
+import type { EventNode } from '@phasor/protocol';
+import { describe, expect, it } from 'vitest';
+import { extractSubagentWorkers, summarizeLatestAgentActivity } from '../subagent-tracker.js';
+
+function mkNode(partial: Partial<EventNode> & { id: string; type: EventNode['type'] }): EventNode {
+  return {
+    taskId: 't1',
+    runId: 'r1',
+    parentId: null,
+    agentId: 'antigravity',
+    title: '',
+    content: '',
+    meta: {},
+    createdAt: '2026-12-07T12:00:00.000Z',
+    ...partial
+  };
+}
+
+describe('subagent-tracker', () => {
+  it('tracks parallel subagents, avoids tool_result duplicates, and marks completed on wakeup', () => {
+    const nodes: EventNode[] = [
+      mkNode({
+        id: 'n1',
+        type: 'tool_call',
+        title: 'invoke_subagent',
+        meta: { toolName: 'invoke_subagent', toolCallId: 'c1' },
+        content: JSON.stringify({
+          parameters: {
+            Role: 'Core & Protocol Reviewer',
+            TypeName: 'research',
+            Prompt: 'Review packages/core and packages/protocol'
+          }
+        })
+      }),
+      // Duplicate tool_result acknowledgement without new subagentInfo should NOT add a second "Subagent"
+      mkNode({
+        id: 'n2',
+        type: 'tool_result',
+        title: 'invoke_subagent',
+        meta: { toolName: 'invoke_subagent', toolCallId: 'c1' },
+        content: JSON.stringify({ conversationId: 'conv-1' })
+      }),
+      mkNode({
+        id: 'n3',
+        type: 'tool_call',
+        title: 'invoke_subagent',
+        meta: { toolName: 'invoke_subagent', toolCallId: 'c2' },
+        content: JSON.stringify({
+          parameters: {
+            Role: 'Daemon & Security Reviewer',
+            TypeName: 'research',
+            Prompt: 'Audit apps/daemon routes'
+          }
+        })
+      }),
+      mkNode({
+        id: 'n4',
+        type: 'tool_result',
+        title: 'system_message',
+        meta: { toolName: 'system_message' },
+        content: 'Core & Protocol review completed with 0 critical issues.',
+        createdAt: '2026-12-07T12:01:30.000Z'
+      })
+    ];
+
+    const workers = extractSubagentWorkers(nodes, false);
+    expect(workers.length).toBe(2);
+    expect(workers[0].role).toBe('Core & Protocol Reviewer');
+    expect(workers[0].status).toBe('completed');
+    expect(workers[0].resultPreview).toContain('0 critical issues');
+    expect(workers[1].role).toBe('Daemon & Security Reviewer');
+    expect(workers[1].status).toBe('running');
+  });
+
+  it('summarizes the latest activity of a dispatched agent', () => {
+    const nodes: EventNode[] = [
+      mkNode({
+        id: 'n1',
+        type: 'tool_call',
+        title: 'run_command',
+        meta: { toolName: 'run_command' }
+      })
+    ];
+    expect(summarizeLatestAgentActivity(nodes, true)).toBe('正在调用 run_command');
+    expect(summarizeLatestAgentActivity(nodes, false)).toBe('Running run_command');
+  });
+});

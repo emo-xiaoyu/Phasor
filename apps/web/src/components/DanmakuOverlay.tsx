@@ -16,6 +16,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api';
 import { useI18n } from '../i18n';
 import { applePanelSpring, appleSpring, appleTap } from '../lib/motion';
+import { extractSubagentWorkers, type SubagentWorkerState } from '../lib/subagent-tracker';
 import { type DanmakuItem, type OpticalSkin, usePhasorStore } from '../store';
 import { AgentBrandIcon } from './AgentBrandIcon';
 
@@ -448,26 +449,43 @@ function DynamicIslandHub({
   onInspectDiff: (taskId: string) => void;
   onQuickApprove: (approvalId: string) => void;
 }) {
-  const { tasks, runsByTask, approvals } = usePhasorStore();
+  const { tasks, runsByTask, nodesByTask, approvals } = usePhasorStore();
   const { locale } = useI18n();
   const isZh = locale === 'zh';
   const [expanded, setExpanded] = useState(false);
   const [approvingId, setApprovingId] = useState<string | null>(null);
 
   const runningSessions = useMemo(() => {
-    const out: Array<{ taskId: string; title: string; agentId: string }> = [];
+    const out: Array<{
+      taskId: string;
+      title: string;
+      agentId: string;
+      isSubTopic: boolean;
+      activeSubagents: SubagentWorkerState[];
+    }> = [];
     for (const [taskId, runs] of Object.entries(runsByTask)) {
       const activeRun = runs.find((r) => r.status === 'running');
       if (!activeRun) continue;
       const task = tasks.find((t) => t.id === taskId);
+      const taskNodes = (nodesByTask[taskId] ?? []).filter((n) => n.runId === activeRun.id);
+      const activeSubagents = extractSubagentWorkers(taskNodes, false).filter(
+        (w) => w.status === 'running'
+      );
       out.push({
         taskId,
         title: task?.title ?? taskId,
-        agentId: activeRun.agentId
+        agentId: activeRun.agentId,
+        isSubTopic: Boolean(task?.parentTaskId),
+        activeSubagents
       });
     }
     return out;
-  }, [runsByTask, tasks]);
+  }, [runsByTask, nodesByTask, tasks]);
+
+  const totalActiveSubagents = useMemo(
+    () => runningSessions.reduce((acc, s) => acc + s.activeSubagents.length, 0),
+    [runningSessions]
+  );
 
   const urgentApproval = approvals[0] ?? null;
   const visible = runningSessions.length > 0 || Boolean(urgentApproval);
@@ -524,9 +542,13 @@ function DynamicIslandHub({
                   </span>
                 ) : (
                   <span className="truncate font-medium text-slate-100">
-                    {isZh
-                      ? `${runningSessions.length} 个 Agent 运行中`
-                      : `${runningSessions.length} Agent${runningSessions.length > 1 ? 's' : ''} running`}
+                    {totalActiveSubagents > 0
+                      ? isZh
+                        ? `${runningSessions.length} 个 Agent · ${totalActiveSubagents} 个子智能体运行中`
+                        : `${runningSessions.length} Agent · ${totalActiveSubagents} Subagent${totalActiveSubagents > 1 ? 's' : ''} running`
+                      : isZh
+                        ? `${runningSessions.length} 个 Agent 运行中`
+                        : `${runningSessions.length} Agent${runningSessions.length > 1 ? 's' : ''} running`}
                   </span>
                 )}
               </div>
@@ -602,23 +624,42 @@ function DynamicIslandHub({
                       </div>
                     </div>
                   ) : (
-                    <div className="max-h-44 space-y-1 overflow-y-auto px-2.5 py-2">
+                    <div className="max-h-56 space-y-1.5 overflow-y-auto px-2.5 py-2">
                       {runningSessions.map((item) => (
-                        <button
-                          key={item.taskId}
-                          type="button"
-                          onClick={() => {
-                            onJumpTask(item.taskId);
-                            setExpanded(false);
-                          }}
-                          className="flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 text-left text-[11.5px] text-slate-200 transition hover:bg-white/10"
-                        >
-                          <span className="flex min-w-0 items-center gap-2">
-                            <AgentBrandIcon agentId={item.agentId} size={13} />
-                            <span className="truncate font-medium">{item.title}</span>
-                          </span>
-                          <ArrowUpRight className="h-3 w-3 shrink-0 text-slate-400" />
-                        </button>
+                        <div key={item.taskId} className="space-y-1">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onJumpTask(item.taskId);
+                              setExpanded(false);
+                            }}
+                            className="flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 text-left text-[11.5px] text-slate-200 transition hover:bg-white/10"
+                          >
+                            <span className="flex min-w-0 items-center gap-2">
+                              <AgentBrandIcon agentId={item.agentId} size={13} />
+                              <span className="truncate font-medium">{item.title}</span>
+                              {item.isSubTopic && (
+                                <span className="shrink-0 rounded bg-violet-500/25 px-1.5 py-0 text-[9.5px] font-semibold text-violet-200">
+                                  {isZh ? '派发' : 'Dispatched'}
+                                </span>
+                              )}
+                            </span>
+                            <ArrowUpRight className="h-3 w-3 shrink-0 text-slate-400" />
+                          </button>
+                          {item.activeSubagents.length > 0 && (
+                            <div className="flex flex-wrap gap-1 pl-7 pr-2 pb-0.5">
+                              {item.activeSubagents.map((sa) => (
+                                <span
+                                  key={sa.id}
+                                  className="inline-flex items-center gap-1 rounded-full bg-sky-500/20 px-2 py-0.5 text-[10px] text-sky-200 ring-1 ring-sky-400/30"
+                                >
+                                  <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-sky-400" />
+                                  <span className="max-w-36 truncate">{sa.role}</span>
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                        </div>
                       ))}
                     </div>
                   )}

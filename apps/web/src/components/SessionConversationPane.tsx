@@ -26,7 +26,9 @@ import { AgentBrandIcon } from './AgentBrandIcon';
 import { UserMessageWithAttachments } from './AttachmentStrip';
 import { ComposerBox } from './ComposerBox';
 import { type ActiveSubagentBrief, ExecutionTraceView } from './ExecutionTraceView';
+import { DispatchedAgentsBanner, LiveSubagentDeck } from './LiveSubagentDeck';
 import { MarkdownView } from './MarkdownView';
+import { extractSubagentWorkers } from '../lib/subagent-tracker';
 
 type ChatDisplayItem =
   | { kind: 'single'; node: EventNode }
@@ -140,80 +142,6 @@ function extractActivePlanTitle(nodes: EventNode[]): string | null {
   return null;
 }
 
-function extractActiveSubagents(nodes: EventNode[]): ActiveSubagentBrief[] {
-  const pending: ActiveSubagentBrief[] = [];
-  const seenCallKeys = new Set<string>();
-
-  for (const node of nodes) {
-    if (node.type !== 'tool_call' && node.type !== 'tool_result') continue;
-    let parsed: Record<string, unknown> | null = null;
-    try {
-      const trimmed = node.content.trim();
-      if (trimmed.startsWith('{')) {
-        parsed = JSON.parse(trimmed) as Record<string, unknown>;
-      }
-    } catch {
-      parsed = null;
-    }
-
-    const toolName = String(
-      node.meta?.toolName ??
-        parsed?.tool_name ??
-        parsed?.name ??
-        node.title
-    ).toLowerCase();
-
-    const stepType = String(node.meta?.stepType ?? parsed?.step_type ?? '').toLowerCase();
-
-    if (
-      /invoke_subagent|delegate_task|\bsubagent\b/.test(toolName) ||
-      stepType === 'subagent'
-    ) {
-      const stepIdx = node.meta?.stepIndex ?? parsed?.step_index;
-      const dedupeKey = stepIdx !== undefined ? `step:${stepIdx}` : `node:${node.id}`;
-      if (seenCallKeys.has(dedupeKey)) continue;
-      seenCallKeys.add(dedupeKey);
-
-      const subInfo =
-        (node.meta?.subagentInfo as { subagents?: Array<Record<string, unknown>> } | undefined) ??
-        (parsed?.subagent_info as { subagents?: Array<Record<string, unknown>> } | undefined);
-
-      if (Array.isArray(subInfo?.subagents) && subInfo.subagents.length > 0) {
-        subInfo.subagents.forEach((sa, idx) => {
-          pending.push({
-            id: `${dedupeKey}-${idx}`,
-            role: String(sa.role ?? sa.type_name ?? 'Subagent').trim(),
-            typeName: String(sa.type_name ?? '').trim(),
-            prompt: String(sa.initial_prompt ?? '').trim()
-          });
-        });
-      } else {
-        const params =
-          (parsed?.parameters as Record<string, unknown> | undefined) ??
-          (parsed?.input as Record<string, unknown> | undefined) ??
-          parsed ??
-          {};
-        pending.push({
-          id: dedupeKey,
-          role: String(params.Role ?? params.TypeName ?? 'Subagent').trim(),
-          typeName: String(params.TypeName ?? '').trim(),
-          prompt: String(params.Prompt ?? params.initial_prompt ?? '').trim()
-        });
-      }
-      continue;
-    }
-
-    if (
-      (toolName.includes('system_message') || stepType === 'system_message') &&
-      pending.length > 0
-    ) {
-      pending.shift();
-    }
-  }
-
-  return pending;
-}
-
 function formatShortTime(iso?: string | null): string {
   if (!iso) return '';
   const d = new Date(iso);
@@ -260,7 +188,12 @@ function AssistantTurnCard({
   const messageNodes = turn.nodes.filter((n) => n.type === 'message');
   const activePlanTitle = extractActivePlanTitle(turn.nodes);
   const isTurnRunning = turn.run?.status === 'running';
-  const activeSubagents = isTurnRunning ? extractActiveSubagents(turn.nodes) : [];
+  const subagentWorkers = extractSubagentWorkers(turn.nodes, !isTurnRunning);
+  const activeSubagents: ActiveSubagentBrief[] = isTurnRunning
+    ? subagentWorkers
+        .filter((w) => w.status === 'running')
+        .map((w) => ({ id: w.id, role: w.role, typeName: w.typeName, prompt: w.prompt }))
+    : [];
 
   const agentObj = agents.find((a) => a.id === turn.agentId);
   const agentDisplayName = agentObj?.label ?? turn.agentId;
@@ -514,6 +447,12 @@ function AssistantTurnCard({
           </div>
         );
       })}
+
+      {subagentWorkers.length > 0 && (
+        <div className="pl-8">
+          <LiveSubagentDeck workers={subagentWorkers} isTurnActive={isTurnRunning} />
+        </div>
+      )}
 
       {showSubagentTail && (
         <ExecutionTraceView
@@ -911,9 +850,11 @@ export function SessionConversationPane({
   onForkToSubTopic?: (nodeId: string) => void;
 }) {
   const {
+    tasks,
     nodesByTask,
     runsByTask,
     streamingNodeIds,
+    hydrateTasks,
     approvals,
     agents,
     quotas,
@@ -1138,6 +1079,22 @@ export function SessionConversationPane({
           </div>
         </form>
       )}
+
+      {/* Dispatched / Sub-Topic Agents Live Panel */}
+      {(() => {
+        const childTasks = tasks.filter((ct) => ct.parentTaskId === task.id);
+        return (
+          <DispatchedAgentsBanner
+            childTasks={childTasks}
+            runsByTask={runsByTask}
+            nodesByTask={nodesByTask}
+            onSelectTask={(id) => {
+              void hydrateTasks([id]);
+              void selectTask(id);
+            }}
+          />
+        );
+      })()}
 
       {/* Scrollable Conversation Viewport */}
       <div className="relative flex min-h-0 flex-1 flex-col">
