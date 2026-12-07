@@ -34,7 +34,7 @@ export function ApprovalDock() {
   };
 
   return (
-    <div className="fixed right-6 bottom-6 z-50 w-full max-w-md phasor-animate-in">
+    <div className="fixed inset-x-3 bottom-11 z-50 mx-auto max-w-md phasor-animate-in sm:inset-x-auto sm:right-6 sm:bottom-6 sm:w-full">
       <div className="overflow-hidden rounded-2xl border border-amber-300/90 bg-white/95 shadow-[0_20px_50px_-12px_rgba(245,158,11,0.32)] backdrop-blur-xl">
         <div className="flex items-center justify-between border-b border-amber-100 bg-amber-50/90 px-4 py-2.5 text-xs">
           <div className="flex items-center gap-2 font-semibold text-amber-900">

@@ -82,7 +82,12 @@ export function createCorsMiddleware(
   });
 }
 
-const PUBLIC_API_PATHS = new Set(['/api/health', '/api/bot/im/feishu/webhook']);
+const PUBLIC_API_PATHS = new Set([
+  '/api/health',
+  '/api/auth/status',
+  '/api/auth/pair/exchange',
+  '/api/bot/im/feishu/webhook'
+]);
 
 export function createAuthMiddleware(
   getAccessControl: () => AccessControlConfig

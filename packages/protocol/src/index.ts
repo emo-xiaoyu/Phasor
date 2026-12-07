@@ -575,6 +575,31 @@ export const LanAccessInfoSchema = z.object({
 });
 export type LanAccessInfo = z.infer<typeof LanAccessInfoSchema>;
 
+export const PairingCodeInfoSchema = z.object({
+  code: z.string(),
+  expiresAt: z.string(),
+  ttlSec: z.number().int(),
+  pairUrls: z.array(z.string()),
+  requireAccessToken: z.boolean()
+});
+export type PairingCodeInfo = z.infer<typeof PairingCodeInfoSchema>;
+
+export const PairExchangeResponseSchema = z.object({
+  ok: z.boolean(),
+  accessToken: z.string(),
+  deviceName: z.string().optional(),
+  pairedAt: z.string()
+});
+export type PairExchangeResponse = z.infer<typeof PairExchangeResponseSchema>;
+
+export const AuthStatusResponseSchema = z.object({
+  authenticated: z.boolean(),
+  requireAccessToken: z.boolean(),
+  allowLanAccess: z.boolean(),
+  isLoopback: z.boolean()
+});
+export type AuthStatusResponse = z.infer<typeof AuthStatusResponseSchema>;
+
 export const WslDistroInfoSchema = z.object({
   name: z.string(),
   state: z.string(),

@@ -17,6 +17,7 @@ import {
 import { registerSystemRoutes } from './routes/system.js';
 import { registerTaskRoutes } from './routes/tasks.js';
 import { PhasorRuntime } from './runtime.js';
+import { PairingManager } from './services/pairing.js';
 import { RemoteBridgeManager } from './services/remote-bridge.js';
 import { TerminalManager } from './terminal.js';
 
@@ -75,6 +76,7 @@ export function createDaemonApp(params: {
   bundleMtimeMs?: number | null;
   webDistDir?: string | null;
   remoteBridge?: RemoteBridgeManager;
+  pairingManager?: PairingManager;
 }): Hono {
   const {
     runtime,
@@ -84,7 +86,8 @@ export function createDaemonApp(params: {
     dataDir,
     bundleMtimeMs = null,
     webDistDir = null,
-    remoteBridge
+    remoteBridge,
+    pairingManager = new PairingManager()
   } = params;
   const app = new Hono();
 
@@ -92,7 +95,14 @@ export function createDaemonApp(params: {
   app.use('/api/*', createCorsMiddleware(() => runtime.getAccessControlConfig()));
   app.use('/api/*', createAuthMiddleware(() => runtime.getAccessControlConfig()));
 
-  registerSystemRoutes(app, runtime, { host, port, dataDir, bundleMtimeMs, remoteBridge });
+  registerSystemRoutes(app, runtime, {
+    host,
+    port,
+    dataDir,
+    bundleMtimeMs,
+    remoteBridge,
+    pairingManager
+  });
   registerTaskRoutes(app, runtime, terminals);
   registerBotRoutes(app, runtime);
 
@@ -148,6 +158,8 @@ export function startDaemon(options: DaemonOptions = {}) {
     (level, msg) => runtime.log(level, 'remote', msg)
   );
 
+  const pairingManager = new PairingManager();
+
   const app = createDaemonApp({
     runtime,
     terminals,
@@ -156,7 +168,8 @@ export function startDaemon(options: DaemonOptions = {}) {
     dataDir,
     bundleMtimeMs,
     webDistDir,
-    remoteBridge
+    remoteBridge,
+    pairingManager
   });
 
   const server = serve({

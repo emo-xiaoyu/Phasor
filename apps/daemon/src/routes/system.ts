@@ -11,8 +11,13 @@ import {
 } from '@phasor/protocol';
 import type { Hono } from 'hono';
 import type { PhasorRuntime } from '../runtime.js';
+import { generateAccessToken, type PairingManager } from '../services/pairing.js';
 import type { RemoteBridgeManager } from '../services/remote-bridge.js';
-import { getRequestRemoteAddress, isLoopbackRemoteAddress } from './middleware.js';
+import {
+  getRequestRemoteAddress,
+  isLoopbackRemoteAddress,
+  timingSafeTokenEqual
+} from './middleware.js';
 
 export interface SystemRouteContext {
   host: string;
@@ -20,6 +25,7 @@ export interface SystemRouteContext {
   dataDir: string;
   bundleMtimeMs: number | null;
   remoteBridge?: RemoteBridgeManager;
+  pairingManager?: PairingManager;
 }
 
 export function registerSystemRoutes(
@@ -226,6 +232,161 @@ export function registerSystemRoutes(
 
   app.get('/api/channels/info', (c) => {
     return c.json(runtime.getLanAccessInfo(ctx.host, ctx.port));
+  });
+
+  app.get('/api/auth/status', (c) => {
+    const cfg = runtime.getAccessControlConfig();
+    const remoteAddress = getRequestRemoteAddress(c);
+    const isLoopback = !remoteAddress || isLoopbackRemoteAddress(remoteAddress);
+    if (isLoopback) {
+      return c.json({
+        authenticated: true,
+        requireAccessToken: cfg.requireAccessToken,
+        allowLanAccess: cfg.allowLanAccess,
+        isLoopback: true
+      });
+    }
+    if (!cfg.allowLanAccess) {
+      return c.json({
+        authenticated: false,
+        requireAccessToken: cfg.requireAccessToken,
+        allowLanAccess: false,
+        isLoopback: false
+      });
+    }
+    if (!cfg.requireAccessToken || !cfg.accessToken) {
+      return c.json({
+        authenticated: true,
+        requireAccessToken: cfg.requireAccessToken,
+        allowLanAccess: true,
+        isLoopback: false
+      });
+    }
+    const authHeader = c.req.header('authorization') ?? '';
+    const bearer = authHeader.toLowerCase().startsWith('bearer ') ? authHeader.slice(7).trim() : '';
+    const queryToken = c.req.query('token') ?? '';
+    const provided = bearer || queryToken;
+    return c.json({
+      authenticated: timingSafeTokenEqual(provided, cfg.accessToken),
+      requireAccessToken: cfg.requireAccessToken,
+      allowLanAccess: cfg.allowLanAccess,
+      isLoopback: false
+    });
+  });
+
+  app.post('/api/auth/pair/create', async (c) => {
+    const pairing = ctx.pairingManager;
+    if (!pairing) {
+      return c.json({ error: 'Pairing manager unavailable' }, 503);
+    }
+    let ttlSec = 300;
+    try {
+      const body = (await c.req.json()) as { ttlSec?: number };
+      if (typeof body?.ttlSec === 'number' && Number.isFinite(body.ttlSec)) {
+        ttlSec = body.ttlSec;
+      }
+    } catch {
+      // Optional JSON body
+    }
+
+    const cfg = runtime.getAccessControlConfig();
+    const settings = runtime.getSanitizedSettings();
+    let token = cfg.accessToken;
+    if (!token) {
+      token = generateAccessToken();
+      runtime.updateSettings({
+        channels: {
+          ...settings.channels,
+          allowLanAccess: true,
+          requireAccessToken: true,
+          accessToken: token
+        }
+      });
+    } else if (!cfg.requireAccessToken || !cfg.allowLanAccess) {
+      runtime.updateSettings({
+        channels: {
+          ...settings.channels,
+          allowLanAccess: true,
+          requireAccessToken: true
+        }
+      });
+    }
+
+    const created = pairing.createPairingCode(ttlSec);
+    const lanInfo = runtime.getLanAccessInfo(ctx.host, ctx.port);
+    const baseUrls =
+      lanInfo.lanUrls.length > 0 ? lanInfo.lanUrls : [`http://127.0.0.1:${ctx.port}`];
+    const pairUrls = baseUrls.map((u) => `${u.replace(/\/+$/, '')}/?pair=${created.rawCode}`);
+
+    runtime.log('info', 'auth', `Generated one-time mobile pairing code (ttl=${created.ttlSec}s)`);
+    return c.json({
+      code: created.code,
+      expiresAt: created.expiresAt,
+      ttlSec: created.ttlSec,
+      pairUrls,
+      requireAccessToken: true
+    });
+  });
+
+  app.post('/api/auth/pair/exchange', async (c) => {
+    const pairing = ctx.pairingManager;
+    if (!pairing) {
+      return c.json({ error: 'Pairing manager unavailable' }, 503);
+    }
+    const cfg = runtime.getAccessControlConfig();
+    const remoteAddress = getRequestRemoteAddress(c);
+    const isLoopback = !remoteAddress || isLoopbackRemoteAddress(remoteAddress);
+    if (!isLoopback && !cfg.allowLanAccess) {
+      return c.json({ error: 'LAN access is disabled' }, 403);
+    }
+
+    const body = (await c.req.json()) as { code?: string; deviceName?: string };
+    if (!body?.code || typeof body.code !== 'string') {
+      return c.json({ error: 'Missing pairing code' }, 400);
+    }
+
+    const redeemed = pairing.redeemPairingCode(body.code);
+    if (!redeemed.ok) {
+      runtime.log('warn', 'auth', `Pairing code exchange failed: ${redeemed.reason}`);
+      return c.json({ error: redeemed.reason }, 401);
+    }
+
+    let token = cfg.accessToken;
+    if (!token) {
+      token = generateAccessToken();
+      const settings = runtime.getSanitizedSettings();
+      runtime.updateSettings({
+        channels: {
+          ...settings.channels,
+          requireAccessToken: true,
+          accessToken: token
+        }
+      });
+    }
+
+    const deviceName = typeof body.deviceName === 'string' ? body.deviceName.slice(0, 80) : undefined;
+    runtime.log('info', 'auth', `Mobile device paired successfully${deviceName ? ` (${deviceName})` : ''}`);
+    return c.json({
+      ok: true,
+      accessToken: token,
+      ...(deviceName ? { deviceName } : {}),
+      pairedAt: new Date().toISOString()
+    });
+  });
+
+  app.post('/api/auth/token/rotate', (c) => {
+    const settings = runtime.getSanitizedSettings();
+    const nextToken = generateAccessToken();
+    runtime.updateSettings({
+      channels: {
+        ...settings.channels,
+        requireAccessToken: true,
+        accessToken: nextToken
+      }
+    });
+    ctx.pairingManager?.clearAll();
+    runtime.log('info', 'auth', 'Rotated LAN access token and cleared active pairing codes');
+    return c.json({ ok: true, requireAccessToken: true });
   });
 
   app.post('/api/channels/test-webhook', async (c) => {

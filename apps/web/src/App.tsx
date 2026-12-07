@@ -11,6 +11,7 @@ import {
   Kanban,
   Languages,
   Loader2,
+  Menu,
   MessageSquare,
   Network,
   PanelRightClose,
@@ -20,17 +21,19 @@ import {
   Server,
   Settings,
   ShieldAlert,
-  Terminal
+  Terminal,
+  X
 } from 'lucide-react';
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
-import { connectWs } from './api';
+import { api, connectWs, setStoredAccessToken } from './api';
 import { AgentBrandIcon } from './components/AgentBrandIcon';
 import { ApprovalDock } from './components/ApprovalDock';
 import { ChatView } from './components/ChatView';
 import { DanmakuOverlay } from './components/DanmakuOverlay';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { FluidPillBar } from './components/FluidPillBar';
+import { MobilePairGate } from './components/MobilePairGate';
 import { PhasorLogo } from './components/PhasorLogo';
 import { Sidebar } from './components/Sidebar';
 import { useI18n } from './i18n';
@@ -179,6 +182,10 @@ export function App() {
   const isZh = locale === 'zh';
   const [openQuotaAgentId, setOpenQuotaAgentId] = useState<AgentId | null>(null);
   const [showTargetMenu, setShowTargetMenu] = useState(false);
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+  const [authState, setAuthState] = useState<'checking' | 'authenticated' | 'required'>('checking');
+  const [authAllowLan, setAuthAllowLan] = useState(true);
+  const [authError, setAuthError] = useState<string | null>(null);
 
   const activeTargetEntry = useMemo(
     () => runtimeTargets.find((entry) => entry.target.id === activeTargetId) ?? null,
@@ -192,14 +199,65 @@ export function App() {
   ];
 
   useEffect(() => {
-    void bootstrap();
-  }, [bootstrap]);
+    let cancelled = false;
+    const initAuth = async () => {
+      try {
+        const params = new URLSearchParams(window.location.search);
+        const pairCode = params.get('pair')?.trim();
+        if (pairCode) {
+          try {
+            const res = await api.exchangePairingCode(pairCode, navigator.userAgent.slice(0, 60));
+            setStoredAccessToken(res.accessToken);
+            params.delete('pair');
+            const nextQuery = params.toString();
+            const cleanUrl = `${window.location.pathname}${nextQuery ? `?${nextQuery}` : ''}${window.location.hash}`;
+            window.history.replaceState({}, '', cleanUrl);
+            if (!cancelled) setAuthState('authenticated');
+            return;
+          } catch (err) {
+            if (!cancelled) {
+              setAuthError(
+                err instanceof Error
+                  ? err.message
+                  : 'Pairing code expired or already used.'
+              );
+              setAuthAllowLan(true);
+              setAuthState('required');
+            }
+            return;
+          }
+        }
+
+        const status = await api.getAuthStatus();
+        if (cancelled) return;
+        setAuthAllowLan(status.allowLanAccess);
+        setAuthState(status.authenticated ? 'authenticated' : 'required');
+      } catch {
+        if (!cancelled) setAuthState('authenticated');
+      }
+    };
+    void initAuth();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
+    if (authState !== 'authenticated') return;
+    void bootstrap();
+  }, [authState, bootstrap]);
+
+  useEffect(() => {
+    if (authState !== 'authenticated') return;
     void targetConnectionVersion;
     const disconnect = connectWs(applyWsEvent, setConnected);
     return disconnect;
-  }, [applyWsEvent, setConnected, targetConnectionVersion]);
+  }, [authState, applyWsEvent, setConnected, targetConnectionVersion]);
+
+  useEffect(() => {
+    void selectedTaskId;
+    setMobileSidebarOpen(false);
+  }, [selectedTaskId]);
 
   useEffect(() => {
     document.documentElement.dataset.theme = settingsGeneral.surfaceTheme;
@@ -265,13 +323,43 @@ export function App() {
 
   const mainPaneResetKey = `${viewMode}:${sidebarTab}:${botDockTab}:${selectedTaskId ?? ''}`;
 
+  if (authState === 'checking') {
+    return (
+      <div className="flex h-screen w-screen items-center justify-center bg-[#F5F6F8] text-xs text-slate-500">
+        <Loader2 className="mr-2 h-4 w-4 animate-spin text-sky-600" />
+        <span>{isZh ? '正在校验工作台连接...' : 'Connecting to Phasor...'}</span>
+      </div>
+    );
+  }
+
+  if (authState === 'required') {
+    return (
+      <MobilePairGate
+        allowLanAccess={authAllowLan}
+        initialError={authError}
+        onAuthenticated={() => {
+          setAuthError(null);
+          setAuthState('authenticated');
+        }}
+      />
+    );
+  }
+
   return (
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-[var(--surface-bg)] text-slate-900">
       {/* Frosted Light Top Bar */}
-      <header className="flex h-13 shrink-0 items-center justify-between gap-2 border-b border-slate-200/80 bg-white/85 px-3 backdrop-blur-xl xl:px-4">
-        <div className="flex shrink-0 items-center gap-3">
-          <div className="flex items-center gap-2.5">
-            <PhasorLogo size={32} />
+      <header className="flex h-13 shrink-0 items-center justify-between gap-2 border-b border-slate-200/80 bg-white/85 px-2.5 backdrop-blur-xl sm:px-3 xl:px-4">
+        <div className="flex shrink-0 items-center gap-2 sm:gap-3">
+          <button
+            type="button"
+            onClick={() => setMobileSidebarOpen((v) => !v)}
+            aria-label="Toggle navigation sidebar"
+            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 md:hidden"
+          >
+            {mobileSidebarOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
+          </button>
+          <div className="flex items-center gap-2">
+            <PhasorLogo size={30} />
             <div className="leading-tight">
               <div className="text-sm font-bold tracking-tight text-slate-900">Phasor</div>
               <div className="hidden text-[10px] font-medium text-slate-400 xl:block">
@@ -281,7 +369,7 @@ export function App() {
           </div>
 
           {/* RuntimeTarget Switcher Pill */}
-          <div className="relative">
+          <div className="relative hidden sm:block">
             <button
               type="button"
               onClick={() => setShowTargetMenu((v) => !v)}
@@ -547,9 +635,24 @@ export function App() {
       </header>
 
       {/* Main 3-Pane Workspace */}
-      <div className="flex flex-1 overflow-hidden">
-        <Sidebar />
-        <div className="flex flex-1 flex-col overflow-hidden">
+      <div className="relative flex flex-1 overflow-hidden">
+        <div className="hidden h-full md:flex">
+          <Sidebar />
+        </div>
+        {mobileSidebarOpen && (
+          <div className="fixed inset-0 z-50 flex md:hidden">
+            <button
+              type="button"
+              aria-label="Close sidebar"
+              onClick={() => setMobileSidebarOpen(false)}
+              className="fixed inset-0 bg-slate-900/35 backdrop-blur-[1px]"
+            />
+            <div className="relative z-10 flex h-full max-w-[85vw] shadow-2xl">
+              <Sidebar />
+            </div>
+          </div>
+        )}
+        <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
           <main className="flex flex-1 overflow-hidden">
             <ErrorBoundary scope="pane" resetKey={mainPaneResetKey}>
               <Suspense fallback={<ViewFallback label={t.app.loadingView} />}>
@@ -577,11 +680,13 @@ export function App() {
           )}
         </div>
         {showInspector && (
-          <ErrorBoundary scope="pane">
-            <Suspense fallback={<ViewFallback label={t.app.loadingView} />}>
-              <InspectorPanel />
-            </Suspense>
-          </ErrorBoundary>
+          <div className="fixed inset-0 z-40 flex bg-white md:static md:inset-auto md:z-auto md:bg-transparent">
+            <ErrorBoundary scope="pane">
+              <Suspense fallback={<ViewFallback label={t.app.loadingView} />}>
+                <InspectorPanel />
+              </Suspense>
+            </ErrorBoundary>
+          </div>
         )}
       </div>
 
@@ -618,8 +723,8 @@ export function App() {
       )}
 
       {/* Bottom Quota & 5-in-1 Right Workbench Dock Status Bar */}
-      <footer className="flex h-8 shrink-0 items-center justify-between border-t border-slate-200/80 bg-white/95 px-3 text-[11px] text-slate-500">
-        <div className="flex items-center gap-2.5 overflow-x-auto">
+      <footer className="flex h-9 shrink-0 items-center justify-between gap-2 border-t border-slate-200/80 bg-white/95 px-2.5 text-[11px] text-slate-500 sm:h-8 sm:px-3">
+        <div className="hidden items-center gap-2.5 overflow-x-auto md:flex">
           {botEnabled && (
             <button
               type="button"

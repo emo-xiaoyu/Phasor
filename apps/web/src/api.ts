@@ -3,6 +3,7 @@ import type {
   AllowedToolRule,
   ApprovalRequest,
   Artifact,
+  AuthStatusResponse,
   BotActionKind,
   BotChatInput,
   BotGroup,
@@ -31,6 +32,8 @@ import type {
   HandoverInput,
   LanAccessInfo,
   McpProbeResult,
+  PairExchangeResponse,
+  PairingCodeInfo,
   PhasorSettings,
   PickFolderResponse,
   ProviderModelSpec,
@@ -117,15 +120,34 @@ export function isRemoteTargetActive(): boolean {
   return activeTargetUrl !== null;
 }
 
+export function setStoredAccessToken(token: string): void {
+  const clean = token.trim();
+  try {
+    if (clean) {
+      window.localStorage.setItem(ACCESS_TOKEN_STORAGE_KEY, clean);
+      window.sessionStorage.setItem(ACCESS_TOKEN_STORAGE_KEY, clean);
+    } else {
+      window.localStorage.removeItem(ACCESS_TOKEN_STORAGE_KEY);
+      window.sessionStorage.removeItem(ACCESS_TOKEN_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 export function getStoredAccessToken(): string {
   try {
     const params = new URLSearchParams(window.location.search);
     const fromUrl = params.get('token')?.trim();
     if (fromUrl) {
-      window.sessionStorage.setItem(ACCESS_TOKEN_STORAGE_KEY, fromUrl);
+      setStoredAccessToken(fromUrl);
       return fromUrl;
     }
-    return window.sessionStorage.getItem(ACCESS_TOKEN_STORAGE_KEY) ?? '';
+    return (
+      window.localStorage.getItem(ACCESS_TOKEN_STORAGE_KEY) ??
+      window.sessionStorage.getItem(ACCESS_TOKEN_STORAGE_KEY) ??
+      ''
+    );
   } catch {
     return '';
   }
@@ -324,6 +346,21 @@ export const api = {
     request<McpProbeResult>('/api/mcp/probe', { method: 'POST', body: JSON.stringify(target) }),
   syncMcpToLocal: () => request<{ syncedPaths: string[] }>('/api/mcp/sync', { method: 'POST' }),
   getChannelsInfo: () => request<LanAccessInfo>('/api/channels/info'),
+  getAuthStatus: () => request<AuthStatusResponse>('/api/auth/status'),
+  createPairingCode: (ttlSec?: number) =>
+    request<PairingCodeInfo>('/api/auth/pair/create', {
+      method: 'POST',
+      body: JSON.stringify(ttlSec ? { ttlSec } : {})
+    }),
+  exchangePairingCode: (code: string, deviceName?: string) =>
+    request<PairExchangeResponse>('/api/auth/pair/exchange', {
+      method: 'POST',
+      body: JSON.stringify({ code, ...(deviceName ? { deviceName } : {}) })
+    }),
+  rotateAccessToken: () =>
+    request<{ ok: boolean; requireAccessToken: boolean }>('/api/auth/token/rotate', {
+      method: 'POST'
+    }),
   testWebhook: (webhook: ChannelWebhook) =>
     request<{ ok: boolean; status: number | null; detail: string }>('/api/channels/test-webhook', {
       method: 'POST',
