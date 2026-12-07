@@ -159,6 +159,9 @@ export const claudeAdapter: AgentAdapter = {
     if (ctx.resumeSessionId) {
       args.push('--resume', ctx.resumeSessionId);
     }
+    if (ctx.isolateSkills) {
+      args.push('--setting-sources', 'project');
+    }
 
     let tempSettingsPath: string | null = null;
     if (settingsOverridePayload) {

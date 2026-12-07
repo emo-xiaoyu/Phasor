@@ -35,7 +35,9 @@ import {
   buildForkPrompt,
   buildHandoverPrompt,
   captureGitDiff,
+  captureGitDiffAsync,
   commitWorktreeChanges,
+  commitWorktreeChangesAsync,
   EventTreeStore,
   PhasorStore,
   provisionWorktree,
@@ -53,11 +55,21 @@ import type {
   ApprovalRequest,
   Artifact,
   BotActionKind,
+  BotChatInput,
+  BotGroup,
   BotMemoryItem,
   BotMessage,
   BotMessageSource,
   BotPlaybook,
+  BotProfile,
+  BotSkill,
   BotStateSnapshot,
+  BotWorkspaceFile,
+  CreateBotGroupInput,
+  CreateBotProfileInput,
+  UpdateBotGroupInput,
+  UpdateBotProfileInput,
+  UpsertBotSkillInput,
   ChannelWebhook,
   CreateQuotaProfileInput,
   CreateSkillInput,
@@ -107,6 +119,7 @@ import type {
   WslDistroInfo
 } from '@phasor/protocol';
 import { PhasorBotController } from './bot.js';
+import { DaemonLogger } from './logger.js';
 import {
   createPhasorSkill,
   deletePhasorSkill,
@@ -120,6 +133,10 @@ import {
   syncCustomMcpToLocal,
   testSshHost
 } from './extensions.js';
+import {
+  listLocalDirectories as listLocalDirectoriesImpl,
+  pickLocalFolderDialog as pickLocalFolderDialogImpl
+} from './services/fs-service.js';
 import { matchSpecialistMention, SPECIALIST_PRESETS } from './specialists.js';
 
 type EventListener = (evt: WsEvent) => void;
@@ -151,7 +168,7 @@ export class PhasorRuntime {
     string,
     { session: AgentLoginSession; controller: AgentLoginController }
   >();
-  private readonly logs: DaemonLogEntry[] = [];
+  private readonly logger: DaemonLogger;
   private readonly startedAtMs = Date.now();
   private readonly bot: PhasorBotController;
   private refreshTimer: ReturnType<typeof setInterval> | null = null;
@@ -159,6 +176,7 @@ export class PhasorRuntime {
   private updateCheckTimer: ReturnType<typeof setInterval> | null = null;
 
   constructor(private readonly dataDir: string) {
+    this.logger = new DaemonLogger(dataDir);
     this.store = new PhasorStore(dataDir);
     this.trees = new EventTreeStore(dataDir);
     this.worktreesRoot = path.join(dataDir, 'worktrees');
@@ -210,16 +228,7 @@ export class PhasorRuntime {
   }
 
   log(level: DaemonLogEntry['level'], scope: string, message: string): void {
-    this.logs.push({
-      id: crypto.randomUUID(),
-      timestamp: new Date().toISOString(),
-      level,
-      scope,
-      message
-    });
-    if (this.logs.length > 150) {
-      this.logs.splice(0, this.logs.length - 150);
-    }
+    this.logger.log(level, scope, message);
   }
 
   dispose(): void {
@@ -475,6 +484,12 @@ export class PhasorRuntime {
           patch.windowWeeklyRemainingPercent = remainWk;
           patch.windowWeeklyResetsAt = agent.quotaWindowSecondary.resetsAt ?? null;
         }
+        if (activeAccount?.email && def.accountEmail !== activeAccount.email) {
+          patch.accountEmail = activeAccount.email;
+        }
+        if (activeAccount?.plan && def.planLabel !== activeAccount.plan) {
+          patch.planLabel = activeAccount.plan;
+        }
         if (agent.liveQuotaPercent !== null && def.quotaUsedPercent !== agent.liveQuotaPercent) {
           patch.quotaUsedPercent = agent.liveQuotaPercent;
           patch.status =
@@ -492,7 +507,7 @@ export class PhasorRuntime {
         }
       }
 
-      // Auto-register any additional discovered local accounts as QuotaProfiles
+      // Auto-register or enrich any additional discovered local accounts as QuotaProfiles
       for (const acct of agent.accounts) {
         if (acct.id === activeAccount?.id && def) continue;
         const existing = this.store.getQuotaProfile(acct.id);
@@ -514,6 +529,13 @@ export class PhasorRuntime {
           };
           this.store.upsertQuotaProfile(created);
           this.broadcast({ event: 'quota.updated', payload: this.sanitizeQuotaProfile(created, agent) });
+        } else {
+          const patch: Partial<QuotaProfile> = {};
+          if (!existing.accountEmail && acct.email) patch.accountEmail = acct.email;
+          if (!existing.planLabel && acct.plan) patch.planLabel = acct.plan;
+          if (Object.keys(patch).length > 0) {
+            this.updateQuotaProfile(existing.id, patch);
+          }
         }
       }
     }
@@ -542,6 +564,19 @@ export class PhasorRuntime {
 
   deleteSpecialist(id: string): boolean {
     return this.store.deleteSpecialist(id);
+  }
+
+  getAccessControlConfig(): {
+    allowLanAccess: boolean;
+    requireAccessToken: boolean;
+    accessToken: string;
+  } {
+    const channels = this.store.getSettings().channels;
+    return {
+      allowLanAccess: Boolean(channels.allowLanAccess),
+      requireAccessToken: Boolean(channels.requireAccessToken),
+      accessToken: channels.accessToken ?? ''
+    };
   }
 
   getSanitizedSettings(): PhasorSettings {
@@ -816,16 +851,149 @@ export class PhasorRuntime {
     return this.bot.getStateSnapshot();
   }
 
-  chatWithBot(message: string, source: BotMessageSource = 'desktop', repoPath?: string): Promise<BotMessage> {
-    return this.bot.handleChatMessage(message, source, repoPath);
+  chatWithBot(
+    messageOrInput: string | BotChatInput,
+    source: BotMessageSource = 'desktop',
+    repoPath?: string
+  ): Promise<BotMessage | BotMessage[]> {
+    if (typeof messageOrInput === 'string') {
+      return this.bot.handleChatMessage(messageOrInput, source, repoPath);
+    }
+    return this.bot.sendChannelMessage(messageOrInput);
   }
 
-  cancelBotChat(): boolean {
-    return this.bot.cancelActiveChat();
+  cancelBotChat(botId?: string): boolean {
+    return this.bot.cancelActiveChat(botId);
   }
 
-  clearBotMessages(): void {
-    this.bot.clearMessages();
+  clearBotMessages(channelKind?: 'direct' | 'group', channelId?: string): void {
+    this.bot.clearMessages(channelKind, channelId);
+  }
+
+  listBotProfiles(): BotProfile[] {
+    return this.bot.listProfiles();
+  }
+
+  createBotProfile(input: CreateBotProfileInput): BotProfile {
+    return this.bot.createProfile(input);
+  }
+
+  updateBotProfile(id: string, patch: UpdateBotProfileInput): BotProfile | null {
+    return this.bot.updateProfile(id, patch);
+  }
+
+  deleteBotProfile(id: string): boolean {
+    return this.bot.deleteProfile(id);
+  }
+
+  retryBotBootstrap(id: string): Promise<BotProfile | null> {
+    return this.bot.retryBootstrap(id);
+  }
+
+  listBotFiles(botId: string): BotWorkspaceFile[] {
+    return this.bot.listBotFiles(botId);
+  }
+
+  readBotFile(botId: string, relPath: string): BotWorkspaceFile {
+    return this.bot.readBotFile(botId, relPath);
+  }
+
+  writeBotFile(botId: string, relPath: string, content: string): BotWorkspaceFile {
+    return this.bot.writeBotFile(botId, relPath, content);
+  }
+
+  listBotSkills(botId: string): BotSkill[] {
+    return this.bot.listBotSkills(botId);
+  }
+
+  upsertBotSkill(botId: string, input: UpsertBotSkillInput): BotSkill {
+    return this.bot.upsertBotSkill(botId, input);
+  }
+
+  toggleBotSkill(botId: string, slug: string, enabled: boolean): BotSkill | null {
+    return this.bot.toggleBotSkill(botId, slug, enabled);
+  }
+
+  deleteBotSkill(botId: string, slug: string): boolean {
+    return this.bot.deleteBotSkill(botId, slug);
+  }
+
+  importLocalSkillToBot(botId: string, skillId: string): BotSkill {
+    const discovered = this.listSkills().find((s) => s.id === skillId);
+    if (!discovered) {
+      throw new Error('Local skill not found');
+    }
+    const raw = fs.readFileSync(discovered.skillFilePath, 'utf8');
+    const fmMatch = raw.match(/^---\r?\n[\s\S]*?\r?\n---\r?\n?([\s\S]*)$/);
+    const body = (fmMatch ? fmMatch[1] : raw).trim() || raw.trim();
+    const slug = path.basename(discovered.dirPath) || discovered.name;
+    return this.bot.upsertBotSkill(botId, {
+      slug,
+      name: discovered.name,
+      description: discovered.description || '',
+      triggers: [],
+      enabled: true,
+      content: body
+    });
+  }
+
+  runBotAutomation(botId: string, automationId: string): Promise<{ ok: boolean; summary: string }> {
+    return this.bot.runBotAutomation(botId, automationId);
+  }
+
+  listBotGroups(): BotGroup[] {
+    return this.bot.listGroups();
+  }
+
+  createBotGroup(input: CreateBotGroupInput): BotGroup {
+    return this.bot.createGroup(input);
+  }
+
+  updateBotGroup(id: string, patch: UpdateBotGroupInput): BotGroup | null {
+    return this.bot.updateGroup(id, patch);
+  }
+
+  deleteBotGroup(id: string): boolean {
+    return this.bot.deleteGroup(id);
+  }
+
+  saveAttachment(input: {
+    name: string;
+    mimeType: string;
+    dataBase64: string;
+  }): {
+    id: string;
+    name: string;
+    mimeType: string;
+    filePath: string;
+    sizeBytes: number;
+    isImage: boolean;
+  } {
+    const rawBase64 = input.dataBase64.replace(/^data:[^;]+;base64,/, '');
+    const buffer = Buffer.from(rawBase64, 'base64');
+    if (buffer.length > 15 * 1024 * 1024) {
+      throw new Error('Attachment exceeds 15MB limit');
+    }
+    const id = crypto.randomUUID().slice(0, 8);
+    const safeName = (input.name || 'attachment')
+      .replace(/[\\/:*?"<>|]/g, '_')
+      .replace(/\s+/g, '_')
+      .slice(-80);
+    const dir = path.join(this.dataDir, 'attachments');
+    fs.mkdirSync(dir, { recursive: true });
+    const filePath = path.join(dir, `${id}-${safeName}`);
+    fs.writeFileSync(filePath, buffer);
+    const isImage =
+      input.mimeType.startsWith('image/') ||
+      /\.(png|jpe?g|gif|webp|bmp|svg)$/i.test(safeName);
+    return {
+      id,
+      name: input.name || safeName,
+      mimeType: input.mimeType || 'application/octet-stream',
+      filePath,
+      sizeBytes: buffer.length,
+      isImage
+    };
   }
 
   executeBotAction(input: {
@@ -1677,6 +1845,35 @@ When running inside Phasor, these environment variables are injected automatical
     return result;
   }
 
+  async commitTaskChangesAsync(
+    taskId: string,
+    message: string
+  ): Promise<{ commitSha: string; summary: string }> {
+    const task = this.store.getTask(taskId);
+    if (!task) {
+      throw new Error(`Task not found: ${taskId}`);
+    }
+    const gitCfg = this.store.getSettings().git;
+    const result = await commitWorktreeChangesAsync({
+      worktreePath: task.worktreePath,
+      message,
+      authorName: gitCfg.gitAuthorName,
+      authorEmail: gitCfg.gitAuthorEmail
+    });
+    const latestNode = this.trees.getLatestNode(taskId);
+    this.appendNode({
+      taskId,
+      runId: 'git-commit',
+      parentId: latestNode?.id ?? null,
+      type: 'status',
+      agentId: task.activeAgentId,
+      title: `Git Commit (${result.commitSha})`,
+      content: `${message.trim()}\n\n${result.summary}`,
+      meta: { commitSha: result.commitSha }
+    });
+    return result;
+  }
+
   listAllowedTools(): AllowedToolRule[] {
     const tasksById = new Map(this.store.listTasks().map((t) => [t.id, t]));
     const rules: AllowedToolRule[] = [];
@@ -1818,7 +2015,7 @@ When running inside Phasor, these environment variables are injected automatical
       treesCount,
       worktreesCount,
       agentsCacheExists: fs.existsSync(path.join(this.dataDir, 'agents-cache.json')),
-      logs: [...this.logs].reverse()
+      logs: this.logger.listRecent()
     };
   }
 
@@ -1831,7 +2028,7 @@ When running inside Phasor, these environment variables are injected automatical
         // Ignore cache delete errors
       }
     }
-    this.logs.length = 0;
+    this.logger.clearMemory();
     this.log('info', 'system', 'Cleared discovery cache and runtime log buffer.');
     return { ok: true };
   }
@@ -2401,6 +2598,20 @@ When running inside Phasor, these environment variables are injected automatical
     const task = this.store.getTask(taskId);
     if (!task) return null;
     const snap = captureGitDiff(task.worktreePath);
+    return {
+      taskId: task.id,
+      branchName: task.branchName,
+      worktreePath: task.worktreePath,
+      stat: snap.stat,
+      diff: snap.diff,
+      changedFiles: snap.changedFiles
+    };
+  }
+
+  async getDiffAsync(taskId: string): Promise<DiffResponse | null> {
+    const task = this.store.getTask(taskId);
+    if (!task) return null;
+    const snap = await captureGitDiffAsync(task.worktreePath);
     return {
       taskId: task.id,
       branchName: task.branchName,
@@ -3959,310 +4170,10 @@ When running inside Phasor, these environment variables are injected automatical
   }
 
   listLocalDirectories(requestedPath?: string): DirectoryListingResponse {
-    const roots: DirectoryRootItem[] = [];
-    const seenRootPaths = new Set<string>();
-    const pushRoot = (item: DirectoryRootItem) => {
-      const normalized = path.resolve(item.path);
-      if (seenRootPaths.has(normalized.toLowerCase())) return;
-      if (!fs.existsSync(normalized)) return;
-      seenRootPaths.add(normalized.toLowerCase());
-      roots.push({ ...item, path: normalized });
-    };
-
-    if (process.platform === 'win32') {
-      for (let code = 67; code <= 90; code++) {
-        const letter = String.fromCharCode(code);
-        const drivePath = `${letter}:\\`;
-        try {
-          if (fs.existsSync(drivePath)) {
-            pushRoot({ label: drivePath, path: drivePath, kind: 'drive' });
-          }
-        } catch {
-          // Ignore inaccessible drives
-        }
-      }
-    } else {
-      pushRoot({ label: '/', path: '/', kind: 'drive' });
-    }
-
-    const homeDir = os.homedir();
-    pushRoot({ label: 'Home', path: homeDir, kind: 'home' });
-    pushRoot({ label: 'Desktop', path: path.join(homeDir, 'Desktop'), kind: 'desktop' });
-    pushRoot({ label: 'Documents', path: path.join(homeDir, 'Documents'), kind: 'documents' });
-
-    for (const proj of this.store.getSettings().projects) {
-      pushRoot({ label: proj.name, path: proj.repoPath, kind: 'project' });
-    }
-
-    let targetPath = '';
-    if (requestedPath && requestedPath.trim()) {
-      const candidate = path.resolve(requestedPath.trim());
-      try {
-        if (fs.existsSync(candidate) && fs.statSync(candidate).isDirectory()) {
-          targetPath = candidate;
-        }
-      } catch {
-        // Fall back to cwd / home
-      }
-    }
-
-    if (!targetPath) {
-      const cwd = process.cwd();
-      try {
-        targetPath = fs.existsSync(cwd) && fs.statSync(cwd).isDirectory() ? cwd : homeDir;
-      } catch {
-        targetPath = homeDir;
-      }
-    }
-
-    const parentCandidate = path.dirname(targetPath);
-    const parentPath = parentCandidate && parentCandidate !== targetPath ? parentCandidate : null;
-
-    let isGitRepo = false;
-    try {
-      isGitRepo = fs.existsSync(path.join(targetPath, '.git'));
-    } catch {
-      isGitRepo = false;
-    }
-
-    const excludedNames = new Set([
-      '$recycle.bin',
-      'system volume information',
-      'recovery',
-      'node_modules',
-      '.git'
-    ]);
-
-    const directories: DirectoryEntryItem[] = [];
-    try {
-      const entries = fs.readdirSync(targetPath, { withFileTypes: true });
-      for (const entry of entries) {
-        if (excludedNames.has(entry.name.toLowerCase())) continue;
-        const fullPath = path.join(targetPath, entry.name);
-        let isDir = entry.isDirectory();
-        if (!isDir && entry.isSymbolicLink()) {
-          try {
-            isDir = fs.statSync(fullPath).isDirectory();
-          } catch {
-            isDir = false;
-          }
-        }
-        if (!isDir) continue;
-        let entryIsGit = false;
-        try {
-          entryIsGit = fs.existsSync(path.join(fullPath, '.git'));
-        } catch {
-          entryIsGit = false;
-        }
-        directories.push({
-          name: entry.name,
-          path: fullPath,
-          isGitRepo: entryIsGit
-        });
-      }
-    } catch {
-      // Return empty directory list for restricted folders
-    }
-
-    directories.sort((a, b) => {
-      if (a.isGitRepo !== b.isGitRepo) return a.isGitRepo ? -1 : 1;
-      return a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
-    });
-
-    return {
-      currentPath: targetPath,
-      parentPath,
-      isGitRepo,
-      roots,
-      directories: directories.slice(0, 300)
-    };
+    return listLocalDirectoriesImpl(this.store.getSettings().projects, requestedPath);
   }
 
   async pickLocalFolderDialog(initialPath?: string): Promise<PickFolderResponse> {
-    let startDir = os.homedir();
-    if (initialPath && initialPath.trim()) {
-      const candidate = path.resolve(initialPath.trim());
-      try {
-        if (fs.existsSync(candidate) && fs.statSync(candidate).isDirectory()) {
-          startDir = candidate;
-        } else {
-          const parent = path.dirname(candidate);
-          if (fs.existsSync(parent) && fs.statSync(parent).isDirectory()) {
-            startDir = parent;
-          }
-        }
-      } catch {
-        // Keep homeDir fallback
-      }
-    }
-
-    if (process.platform === 'win32') {
-      const psScript = [
-        "$ProgressPreference = 'SilentlyContinue'",
-        '[Console]::OutputEncoding = [System.Text.Encoding]::UTF8',
-        '$initDir = $env:PHASOR_INIT_DIR',
-        'try {',
-        "  Add-Type -TypeDefinition @'",
-        'using System;',
-        'using System.Runtime.InteropServices;',
-        'namespace PhasorNative {',
-        '  [ComImport, Guid("DC1C5A9C-E88A-4dde-A5A1-60F82A20AEF7")] internal class FileOpenDialogRCW {}',
-        '  [ComImport, Guid("42f85136-db7e-439c-85f1-e4075d135fc8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]',
-        '  internal interface IFileOpenDialog {',
-        '    [PreserveSig] int Show(IntPtr parent);',
-        '    void SetFileTypes(uint cFileTypes, IntPtr rgFilterSpec);',
-        '    void SetFileTypeIndex(uint iFileType);',
-        '    void GetFileTypeIndex(out uint piFileType);',
-        '    void Advise(IntPtr pfde, out uint pdwCookie);',
-        '    void Unadvise(uint dwCookie);',
-        '    void SetOptions(uint fos);',
-        '    void GetOptions(out uint pfos);',
-        '    void SetDefaultFolder(IShellItem psi);',
-        '    void SetFolder(IShellItem psi);',
-        '    void GetFolder(out IShellItem ppsi);',
-        '    void GetCurrentSelection(out IShellItem ppsi);',
-        '    void SetFileName([MarshalAs(UnmanagedType.LPWStr)] string pszName);',
-        '    void GetFileName([MarshalAs(UnmanagedType.LPWStr)] out string pszName);',
-        '    void SetTitle([MarshalAs(UnmanagedType.LPWStr)] string pszTitle);',
-        '    void SetOkButtonLabel([MarshalAs(UnmanagedType.LPWStr)] string pszText);',
-        '    void SetFileNameLabel([MarshalAs(UnmanagedType.LPWStr)] string pszLabel);',
-        '    void GetResult(out IShellItem ppsi);',
-        '  }',
-        '  [ComImport, Guid("43826D1E-E718-42EE-BC55-A1E261C37BFE"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]',
-        '  internal interface IShellItem {',
-        '    void BindToHandler(IntPtr pbc, [MarshalAs(UnmanagedType.LPStruct)] Guid bhid, [MarshalAs(UnmanagedType.LPStruct)] Guid riid, out IntPtr ppv);',
-        '    void GetParent(out IShellItem ppsi);',
-        '    void GetDisplayName(uint sigdnName, [MarshalAs(UnmanagedType.LPWStr)] out string ppszName);',
-        '    void GetAttributes(uint sfgaoMask, out uint psfgaoAttribs);',
-        '    void Compare(IShellItem psi, uint hint, out int piOrder);',
-        '  }',
-        '  public static class FolderPicker {',
-        '    [DllImport("shell32.dll", CharSet = CharSet.Unicode, PreserveSig = false)]',
-        '    private static extern void SHCreateItemFromParsingName([MarshalAs(UnmanagedType.LPWStr)] string pszPath, IntPtr pbc, [MarshalAs(UnmanagedType.LPStruct)] Guid riid, out IShellItem ppv);',
-        '    [DllImport("user32.dll")]',
-        '    private static extern IntPtr GetForegroundWindow();',
-        '    public static string Pick(string initialPath) {',
-        '      var dlg = (IFileOpenDialog)(new FileOpenDialogRCW());',
-        '      uint opts;',
-        '      dlg.GetOptions(out opts);',
-        '      dlg.SetOptions(opts | 0x20u | 0x40u);',
-        '      if (!string.IsNullOrEmpty(initialPath)) {',
-        '        try {',
-        '          IShellItem item;',
-        '          SHCreateItemFromParsingName(initialPath, IntPtr.Zero, typeof(IShellItem).GUID, out item);',
-        '          dlg.SetFolder(item);',
-        '        } catch {}',
-        '      }',
-        '      int hr = dlg.Show(GetForegroundWindow());',
-        '      if (hr != 0) return null;',
-        '      IShellItem result;',
-        '      dlg.GetResult(out result);',
-        '      string path;',
-        '      result.GetDisplayName(0x80058000u, out path);',
-        '      return path;',
-        '    }',
-        '  }',
-        '}',
-        "'@",
-        '  $picked = [PhasorNative.FolderPicker]::Pick($initDir)',
-        "  if ($picked) { Write-Output ('PHASOR_PICKED:' + $picked) } else { Write-Output 'PHASOR_CANCELED' }",
-        '} catch {',
-        '  Add-Type -AssemblyName System.Windows.Forms',
-        '  $owner = New-Object System.Windows.Forms.Form',
-        '  $owner.TopMost = $true',
-        '  $dlg = New-Object System.Windows.Forms.FolderBrowserDialog',
-        '  if ($initDir) { $dlg.SelectedPath = $initDir }',
-        '  if ($dlg.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK) {',
-        "    Write-Output ('PHASOR_PICKED:' + $dlg.SelectedPath)",
-        '  } else {',
-        "    Write-Output 'PHASOR_CANCELED'",
-        '  }',
-        '  $owner.Dispose()',
-        '}'
-      ].join('\n');
-
-      const encoded = Buffer.from(psScript, 'utf16le').toString('base64');
-      return await new Promise<PickFolderResponse>((resolve) => {
-        execFile(
-          'powershell.exe',
-          ['-NoProfile', '-NonInteractive', '-STA', '-EncodedCommand', encoded],
-          {
-            windowsHide: true,
-            timeout: 120_000,
-            env: { ...process.env, PHASOR_INIT_DIR: startDir }
-          },
-          (err, stdout) => {
-            if (err) {
-              resolve({ path: null, canceled: false, supported: false });
-              return;
-            }
-            const match = stdout.match(/^PHASOR_PICKED:(.+)$/m);
-            if (match?.[1]) {
-              resolve({ path: match[1].trim(), canceled: false, supported: true });
-              return;
-            }
-            if (/^PHASOR_CANCELED$/m.test(stdout)) {
-              resolve({ path: null, canceled: true, supported: true });
-              return;
-            }
-            resolve({ path: null, canceled: false, supported: false });
-          }
-        );
-      });
-    }
-
-    if (process.platform === 'darwin') {
-      return await new Promise<PickFolderResponse>((resolve) => {
-        execFile(
-          'osascript',
-          [
-            '-e',
-            'POSIX path of (choose folder default location (POSIX file (system attribute "PHASOR_INIT_DIR")))'
-          ],
-          {
-            timeout: 120_000,
-            env: { ...process.env, PHASOR_INIT_DIR: startDir }
-          },
-          (err, stdout) => {
-            if (err) {
-              const canceled = /User canceled|-128/i.test(err.message);
-              resolve({ path: null, canceled, supported: true });
-              return;
-            }
-            const picked = stdout.trim().replace(/\/+$/, '') || '/';
-            resolve({ path: picked, canceled: false, supported: true });
-          }
-        );
-      });
-    }
-
-    return await new Promise<PickFolderResponse>((resolve) => {
-      execFile(
-        'zenity',
-        ['--file-selection', '--directory', `--filename=${startDir}/`],
-        { timeout: 120_000 },
-        (err, stdout) => {
-          if (!err && stdout.trim()) {
-            resolve({ path: stdout.trim(), canceled: false, supported: true });
-            return;
-          }
-          if (err && (err as NodeJS.ErrnoException).code !== 'ENOENT') {
-            resolve({ path: null, canceled: true, supported: true });
-            return;
-          }
-          execFile('kdialog', ['--getexistingdirectory', startDir], { timeout: 120_000 }, (kErr, kOut) => {
-            if (!kErr && kOut.trim()) {
-              resolve({ path: kOut.trim(), canceled: false, supported: true });
-              return;
-            }
-            if (kErr && (kErr as NodeJS.ErrnoException).code === 'ENOENT') {
-              resolve({ path: null, canceled: false, supported: false });
-              return;
-            }
-            resolve({ path: null, canceled: true, supported: true });
-          });
-        }
-      );
-    });
+    return pickLocalFolderDialogImpl(initialPath);
   }
 }

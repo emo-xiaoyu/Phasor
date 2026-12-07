@@ -77,6 +77,7 @@ export interface AdapterRunContext {
   reasoningEffort?: ReasoningEffort;
   preferredTransport?: TransportPreference;
   autoAcpFallback?: boolean;
+  isolateSkills?: boolean;
   resumeSessionId?: string | null;
   sessionPoolKey?: string;
   mcpServers?: AdapterMcpServerSpec[];

@@ -1179,12 +1179,39 @@ export const WsEventSchema = z.discriminatedUnion('event', [
     payload: z.object({
       messageId: z.string(),
       delta: z.string(),
-      done: z.boolean().optional()
+      done: z.boolean().optional(),
+      channelKind: z.enum(['direct', 'group']).optional(),
+      channelId: z.string().optional(),
+      senderBotId: z.string().nullable().optional()
     })
   }),
   z.object({
     event: z.literal('bot.cleared'),
-    payload: z.object({ ok: z.boolean() })
+    payload: z.object({
+      ok: z.boolean(),
+      channelKind: z.enum(['direct', 'group']).optional(),
+      channelId: z.string().optional()
+    })
+  }),
+  z.object({
+    event: z.literal('bot.profile.updated'),
+    payload: z.lazy(() => BotProfileSchema)
+  }),
+  z.object({
+    event: z.literal('bot.profile.deleted'),
+    payload: z.object({ id: z.string() })
+  }),
+  z.object({
+    event: z.literal('bot.group.updated'),
+    payload: z.lazy(() => BotGroupSchema)
+  }),
+  z.object({
+    event: z.literal('bot.group.deleted'),
+    payload: z.object({ id: z.string() })
+  }),
+  z.object({
+    event: z.literal('bot.item.updated'),
+    payload: z.lazy(() => BotWorkItemSchema)
   })
 ]);
 export type WsEvent = z.infer<typeof WsEventSchema>;
@@ -1292,7 +1319,14 @@ export type BotMessageSource = z.infer<typeof BotMessageSourceSchema>;
 
 export const BotMessageSchema = z.object({
   id: z.string(),
+  channelKind: z.enum(['direct', 'group']).default('direct'),
+  channelId: z.string().default('default-bot'),
   role: z.enum(['user', 'assistant', 'alert', 'briefing']),
+  senderKind: z.enum(['user', 'bot', 'system']).default('bot'),
+  senderBotId: z.string().nullable().default(null),
+  senderName: z.string().nullable().default(null),
+  mentionedBotIds: z.array(z.string()).default([]),
+  hopDepth: z.number().int().min(0).default(0),
   source: BotMessageSourceSchema.default('desktop'),
   content: z.string(),
   streaming: z.boolean().default(false),
@@ -1302,20 +1336,246 @@ export const BotMessageSchema = z.object({
 });
 export type BotMessage = z.infer<typeof BotMessageSchema>;
 
+export const BotAvatarSchema = z.object({
+  preset: z.string().default('prism-fox'),
+  accent: CanvasAccentSchema.default('sky'),
+  customUrl: z.string().nullable().default(null)
+});
+export type BotAvatar = z.infer<typeof BotAvatarSchema>;
+
+export const BotAutomationKindSchema = z.enum([
+  'patrol',
+  'memory_tidy',
+  'cron_prompt',
+  'event_trigger'
+]);
+export type BotAutomationKind = z.infer<typeof BotAutomationKindSchema>;
+
+export const BotAutomationRuleSchema = z.object({
+  id: z.string(),
+  kind: BotAutomationKindSchema,
+  name: z.string().min(1),
+  enabled: z.boolean().default(true),
+  intervalSec: z.number().int().min(60).nullable().default(null),
+  cronExpr: z.string().nullable().default(null),
+  prompt: z.string().default(''),
+  lastRunAt: z.string().nullable().default(null),
+  maxRunsPerDay: z.number().int().min(1).default(24)
+});
+export type BotAutomationRule = z.infer<typeof BotAutomationRuleSchema>;
+
+export const BotBootstrapStateSchema = z.enum([
+  'creating',
+  'starting',
+  'bootstrapping',
+  'ready',
+  'failed'
+]);
+export type BotBootstrapState = z.infer<typeof BotBootstrapStateSchema>;
+
+export const BotConnectorBindingSchema = z.object({
+  id: z.string(),
+  appId: z.string(),
+  name: z.string(),
+  category: z.string().default('dev'),
+  enabled: z.boolean().default(true),
+  endpointUrl: z.string().default(''),
+  notes: z.string().default(''),
+  addedAt: z.string()
+});
+export type BotConnectorBinding = z.infer<typeof BotConnectorBindingSchema>;
+
+export const BotNotificationPrefsSchema = z.object({
+  muted: z.boolean().default(false),
+  onApproval: z.boolean().default(true),
+  onComplete: z.boolean().default(true),
+  onFailure: z.boolean().default(true)
+});
+export type BotNotificationPrefs = z.infer<typeof BotNotificationPrefsSchema>;
+
+export const BotSkillScopeSchema = z.enum(['inherit', 'exclusive']);
+export type BotSkillScope = z.infer<typeof BotSkillScopeSchema>;
+
+export const BotProfileSchema = z.object({
+  id: z.string(),
+  handle: z.string().min(1),
+  name: z.string().min(1),
+  avatar: BotAvatarSchema.default({}),
+  agentId: AgentIdSchema.default('antigravity'),
+  profileId: z.string().nullable().default(null),
+  model: z.string().nullable().default(null),
+  reasoningEffort: ReasoningEffortSchema.default('medium'),
+  preferredTransport: TransportPreferenceSchema.optional(),
+  personaStyle: BotPersonaStyleSchema.default('chief-of-staff'),
+  roleSummary: z.string().default(''),
+  customInstruction: z.string().default(''),
+  autonomyLevel: BotAutonomyLevelSchema.default('assist'),
+  enabled: z.boolean().default(true),
+  skillScope: BotSkillScopeSchema.default('inherit'),
+  boundProjectPath: z.string().nullable().default(null),
+  connectors: z.array(BotConnectorBindingSchema).default([]),
+  notifications: BotNotificationPrefsSchema.default({}),
+  workspaceDir: z.string().default(''),
+  sessionIds: z.record(z.string(), z.string()).default({}),
+  automations: z.array(BotAutomationRuleSchema).default([]),
+  im: BotImBridgeConfigSchema.default({}),
+  bootstrapState: BotBootstrapStateSchema.default('ready'),
+  lastError: z.string().nullable().default(null),
+  archived: z.boolean().default(false),
+  createdAt: z.string(),
+  updatedAt: z.string()
+});
+export type BotProfile = z.infer<typeof BotProfileSchema>;
+
+export const CreateBotProfileInputSchema = z.object({
+  name: z.string().min(1),
+  handle: z.string().optional(),
+  avatar: BotAvatarSchema.partial().optional(),
+  agentId: AgentIdSchema.default('antigravity'),
+  profileId: z.string().nullable().optional(),
+  model: z.string().nullable().optional(),
+  reasoningEffort: ReasoningEffortSchema.optional(),
+  preferredTransport: TransportPreferenceSchema.optional(),
+  personaStyle: BotPersonaStyleSchema.optional(),
+  roleSummary: z.string().optional(),
+  customInstruction: z.string().optional(),
+  autonomyLevel: BotAutonomyLevelSchema.optional(),
+  skillScope: BotSkillScopeSchema.optional(),
+  boundProjectPath: z.string().nullable().optional(),
+  connectors: z.array(BotConnectorBindingSchema).optional(),
+  runBootstrap: z.boolean().default(true)
+});
+export type CreateBotProfileInput = z.infer<typeof CreateBotProfileInputSchema>;
+
+export const UpdateBotProfileInputSchema = z.object({
+  name: z.string().min(1).optional(),
+  handle: z.string().min(1).optional(),
+  avatar: BotAvatarSchema.partial().optional(),
+  agentId: AgentIdSchema.optional(),
+  profileId: z.string().nullable().optional(),
+  model: z.string().nullable().optional(),
+  reasoningEffort: ReasoningEffortSchema.optional(),
+  preferredTransport: TransportPreferenceSchema.optional(),
+  personaStyle: BotPersonaStyleSchema.optional(),
+  roleSummary: z.string().optional(),
+  customInstruction: z.string().optional(),
+  autonomyLevel: BotAutonomyLevelSchema.optional(),
+  enabled: z.boolean().optional(),
+  skillScope: BotSkillScopeSchema.optional(),
+  boundProjectPath: z.string().nullable().optional(),
+  connectors: z.array(BotConnectorBindingSchema).optional(),
+  notifications: BotNotificationPrefsSchema.partial().optional(),
+  automations: z.array(BotAutomationRuleSchema).optional(),
+  im: BotImBridgeConfigSchema.partial().optional(),
+  archived: z.boolean().optional()
+});
+export type UpdateBotProfileInput = z.infer<typeof UpdateBotProfileInputSchema>;
+
+export const BotGroupTurnPolicySchema = z.enum(['mention_or_default', 'ordered_pipeline']);
+export type BotGroupTurnPolicy = z.infer<typeof BotGroupTurnPolicySchema>;
+
+export const BotGroupSchema = z.object({
+  id: z.string(),
+  name: z.string().min(1),
+  description: z.string().default(''),
+  memberBotIds: z.array(z.string()).min(1),
+  defaultReplyBotId: z.string().nullable().default(null),
+  turnPolicy: BotGroupTurnPolicySchema.default('mention_or_default'),
+  maxBotHops: z.number().int().min(0).max(6).default(2),
+  readCursors: z.record(z.string(), z.string()).default({}),
+  archived: z.boolean().default(false),
+  createdAt: z.string(),
+  updatedAt: z.string()
+});
+export type BotGroup = z.infer<typeof BotGroupSchema>;
+
+export const CreateBotGroupInputSchema = z.object({
+  name: z.string().min(1),
+  description: z.string().default(''),
+  memberBotIds: z.array(z.string()).min(1),
+  defaultReplyBotId: z.string().nullable().optional(),
+  turnPolicy: BotGroupTurnPolicySchema.optional(),
+  maxBotHops: z.number().int().min(0).max(6).optional()
+});
+export type CreateBotGroupInput = z.infer<typeof CreateBotGroupInputSchema>;
+
+export const UpdateBotGroupInputSchema = z.object({
+  name: z.string().min(1).optional(),
+  description: z.string().optional(),
+  memberBotIds: z.array(z.string()).min(1).optional(),
+  defaultReplyBotId: z.string().nullable().optional(),
+  turnPolicy: BotGroupTurnPolicySchema.optional(),
+  maxBotHops: z.number().int().min(0).max(6).optional(),
+  archived: z.boolean().optional()
+});
+export type UpdateBotGroupInput = z.infer<typeof UpdateBotGroupInputSchema>;
+
+export const BotWorkItemSchema = z.object({
+  id: z.string(),
+  scopeKind: z.enum(['bot', 'group']),
+  scopeId: z.string(),
+  botId: z.string().nullable().default(null),
+  title: z.string(),
+  detail: z.string().default(''),
+  status: z.enum(['working', 'needs_user', 'done', 'failed']).default('working'),
+  linkedTaskId: z.string().nullable().default(null),
+  linkedApprovalId: z.string().nullable().default(null),
+  createdAt: z.string(),
+  updatedAt: z.string()
+});
+export type BotWorkItem = z.infer<typeof BotWorkItemSchema>;
+
+export const BotWorkspaceFileSchema = z.object({
+  path: z.string(),
+  name: z.string(),
+  sizeBytes: z.number().default(0),
+  updatedAt: z.string(),
+  content: z.string().optional()
+});
+export type BotWorkspaceFile = z.infer<typeof BotWorkspaceFileSchema>;
+
+export const BotSkillSchema = z.object({
+  slug: z.string().min(1),
+  name: z.string().min(1),
+  description: z.string().default(''),
+  triggers: z.array(z.string()).default([]),
+  enabled: z.boolean().default(true),
+  content: z.string().default(''),
+  filePath: z.string().default(''),
+  updatedAt: z.string()
+});
+export type BotSkill = z.infer<typeof BotSkillSchema>;
+
+export const UpsertBotSkillInputSchema = z.object({
+  slug: z.string().optional(),
+  name: z.string().min(1),
+  description: z.string().default(''),
+  triggers: z.array(z.string()).default([]),
+  enabled: z.boolean().default(true),
+  content: z.string().min(1)
+});
+export type UpsertBotSkillInput = z.infer<typeof UpsertBotSkillInputSchema>;
+
 export const BotRuntimeStatusSchema = z.object({
   enabled: z.boolean(),
   busy: z.boolean(),
+  busyBotIds: z.array(z.string()).default([]),
   lastPatrolAt: z.string().nullable().default(null),
   activeAlertsCount: z.number().default(0),
   telegramConnected: z.boolean().default(false),
   feishuReady: z.boolean().default(false),
   memoriesCount: z.number().default(0),
-  playbooksCount: z.number().default(0)
+  playbooksCount: z.number().default(0),
+  botsCount: z.number().default(0),
+  groupsCount: z.number().default(0)
 });
 export type BotRuntimeStatus = z.infer<typeof BotRuntimeStatusSchema>;
 
 export const BotStateSnapshotSchema = z.object({
   status: BotRuntimeStatusSchema,
+  profiles: z.array(BotProfileSchema).default([]),
+  groups: z.array(BotGroupSchema).default([]),
+  workItems: z.array(BotWorkItemSchema).default([]),
   messages: z.array(BotMessageSchema),
   memories: z.array(BotMemoryItemSchema),
   playbooks: z.array(BotPlaybookSchema)
@@ -1325,7 +1585,12 @@ export type BotStateSnapshot = z.infer<typeof BotStateSnapshotSchema>;
 export const BotChatInputSchema = z.object({
   message: z.string().min(1),
   source: BotMessageSourceSchema.optional(),
-  repoPath: z.string().optional()
+  repoPath: z.string().optional(),
+  channelKind: z.enum(['direct', 'group']).optional(),
+  channelId: z.string().optional(),
+  botId: z.string().optional(),
+  groupId: z.string().optional(),
+  defaultReplyBotId: z.string().nullable().optional()
 });
 export type BotChatInput = z.infer<typeof BotChatInputSchema>;
 
@@ -1355,3 +1620,5 @@ export const UpsertBotPlaybookInputSchema = z.object({
   steps: z.array(BotPlaybookStepSchema).min(1)
 });
 export type UpsertBotPlaybookInput = z.infer<typeof UpsertBotPlaybookInputSchema>;
+
+export * from './defaults.js';

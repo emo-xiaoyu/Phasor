@@ -1,18 +1,27 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import type {
-  Artifact,
-  BotMemoryItem,
-  BotMessage,
-  BotPlaybook,
-  PhasorSettings,
-  QuotaProfile,
-  Run,
-  SpecialistPreset,
-  Task
+import {
+  type Artifact,
+  type BotGroup,
+  type BotMemoryItem,
+  type BotMessage,
+  type BotPlaybook,
+  type BotProfile,
+  type BotWorkItem,
+  createDefaultSettings,
+  DEFAULT_SETTINGS,
+  type PhasorSettings,
+  type QuotaProfile,
+  type Run,
+  type SpecialistPreset,
+  type Task
 } from '@phasor/protocol';
+import { LocalSecretVault } from './secrets.js';
+
+export const CURRENT_SCHEMA_VERSION = 2;
 
 interface PersistedState {
+  schemaVersion: number;
   tasks: Task[];
   runs: Run[];
   artifacts: Artifact[];
@@ -20,278 +29,297 @@ interface PersistedState {
   settings: PhasorSettings;
   specialists: SpecialistPreset[];
   allowedTools: Record<string, string[]>;
+  botProfiles: BotProfile[];
+  botGroups: BotGroup[];
+  botWorkItems: BotWorkItem[];
   botMessages: BotMessage[];
   botMemories: BotMemoryItem[];
   botPlaybooks: BotPlaybook[];
 }
 
-const DEFAULT_SETTINGS: PhasorSettings = {
-  engines: {},
-  customAcpAgents: [],
-  proxy: {
-    mode: 'system',
-    proxyUrl: 'http://127.0.0.1:7897',
-    noProxy: '127.0.0.1,localhost'
-  },
-  quotaDisplay: {
-    showStatusBar: true,
-    percentMode: 'used',
-    warnThresholdPercent: 85,
-    smartRecommendation: true
-  },
-  accounts: {
-    autoSwitchOnExhausted: true,
-    waitOnAllExhausted: true
-  },
-  providers: [],
-  notifications: {
-    desktopEnabled: true,
-    soundEnabled: false,
-    chimePreset: 'crystal',
-    notifyOnComplete: true,
-    notifyOnApproval: true,
-    notifyOnRateLimit: true,
-    danmakuEnabled: false,
-    danmakuScope: 'all',
-    danmakuStyle: 'witty',
-    danmakuCustomPersona: '',
-    danmakuSkin: 'prism',
-    danmakuMode: 'island',
-    danmakuHeightPercent: 50,
-    interactiveActions: true
-  },
-  taskPlugins: [],
-  permissions: {
-    defaultExecutionMode: 'accept-edits',
-    requireApprovalOnDestructive: true,
-    blockedCommandPatterns: [
-      'rm\\s+-rf\\s+/',
-      'git\\s+reset\\s+--hard',
-      'git\\s+push\\s+--force',
-      'format\\s+[a-z]:',
-      'del\\s+/[fqs]'
-    ]
-  },
-  git: {
-    defaultUseWorktree: true,
-    branchPrefix: 'phasor/',
-    worktreesRoot: '',
-    autoCleanupOnDone: false,
-    gitAuthorName: '',
-    gitAuthorEmail: ''
-  },
-  projects: [
-    {
-      id: 'proj-phasor',
-      name: 'Phasor',
-      repoPath: 'D:\\Phasor',
-      defaultPreviewUrl: '',
-      defaultAgentId: null
-    }
-  ],
-  snippets: [
-    {
-      id: 'snip-review',
-      trigger: 'review',
-      title: '代码审查与边界检查',
-      content: '请审查当前工作区的代码改动，重点排查边界条件、类型安全、异常处理和潜在回归风险，并给出修复建议。'
-    },
-    {
-      id: 'snip-test',
-      trigger: 'test',
-      title: '构建与类型自检',
-      content: '请运行项目的构建和类型检查命令，验证所有模块零报错；如发现问题请直接定位并修复。'
-    },
-    {
-      id: 'snip-handover',
-      trigger: 'handover',
-      title: '整理阶段进展摘要',
-      content: '请总结当前已完成的核心改动、剩余待办事项与关键注意事项，形成清晰的交接纪要。'
-    }
-  ],
-  skills: {
-    disabledSkillIds: [],
-    extraSkillDirs: []
-  },
-  mcp: {
-    servers: []
-  },
-  channels: {
-    allowLanAccess: false,
-    requireAccessToken: false,
-    accessToken: '',
-    webhooks: []
-  },
-  remote: {
-    preferredWslDistro: null,
-    sshHosts: []
-  },
-  board: {
-    autoStartOnRunning: true,
-    autoReviewOnReview: false,
-    reviewAgentId: null,
-    reviewPrompt: '请审查当前工作区的代码变更与架构边界，总结改动亮点、潜在风险及验收结论。',
-    pinBlockedFirst: true,
-    columnAgents: {}
-  },
-  general: {
-    surfaceTheme: 'porcelain',
-    uiDensity: 'comfortable',
-    laserIntensity: 'standard',
-    desktopNotifications: true,
-    soundEffects: false,
-    autoCheckAgentUpdates: true
-  },
-  bot: {
-    enabled: false,
-    name: 'Phasor Bot',
-    agentId: 'antigravity',
-    model: null,
-    personaStyle: 'chief-of-staff',
-    customInstruction: '',
-    autonomyLevel: 'assist',
-    patrolIntervalSec: 60,
-    autoHealOnFailure: true,
-    autoBriefingEnabled: true,
-    im: {
-      telegramEnabled: false,
-      telegramBotToken: '',
-      telegramAllowedChatId: '',
-      feishuEnabled: false,
-      feishuWebhookUrl: '',
-      feishuAppId: '',
-      feishuAppSecret: '',
-      feishuVerificationToken: '',
-      syncDesktopAndIm: true
-    }
-  }
-};
+function createDefaultState(): PersistedState {
+  return {
+    schemaVersion: CURRENT_SCHEMA_VERSION,
+    tasks: [],
+    runs: [],
+    artifacts: [],
+    quotaProfiles: [],
+    settings: createDefaultSettings(),
+    specialists: [],
+    allowedTools: {},
+    botProfiles: [],
+    botGroups: [],
+    botWorkItems: [],
+    botMessages: [],
+    botMemories: [],
+    botPlaybooks: []
+  };
+}
 
-const DEFAULT_STATE: PersistedState = {
-  tasks: [],
-  runs: [],
-  artifacts: [],
-  quotaProfiles: [],
-  settings: DEFAULT_SETTINGS,
-  specialists: [],
-  allowedTools: {},
-  botMessages: [],
-  botMemories: [],
-  botPlaybooks: []
-};
+function encryptSecretsForDisk(state: PersistedState, vault: LocalSecretVault): PersistedState {
+  const cloned = structuredClone(state);
+  cloned.quotaProfiles = cloned.quotaProfiles.map((p) => ({
+    ...p,
+    envOverrides: vault.encryptRecord(p.envOverrides ?? {})
+  }));
+  cloned.settings.providers = cloned.settings.providers.map((prov) => ({
+    ...prov,
+    apiKey: vault.encrypt(prov.apiKey ?? '')
+  }));
+  cloned.settings.channels = {
+    ...cloned.settings.channels,
+    accessToken: vault.encrypt(cloned.settings.channels.accessToken ?? ''),
+    webhooks: cloned.settings.channels.webhooks.map((w) => ({
+      ...w,
+      secret: w.secret ? vault.encrypt(w.secret) : w.secret
+    }))
+  };
+  cloned.settings.bot = {
+    ...cloned.settings.bot,
+    im: {
+      ...cloned.settings.bot.im,
+      telegramBotToken: vault.encrypt(cloned.settings.bot.im.telegramBotToken ?? ''),
+      feishuAppSecret: vault.encrypt(cloned.settings.bot.im.feishuAppSecret ?? ''),
+      feishuVerificationToken: vault.encrypt(cloned.settings.bot.im.feishuVerificationToken ?? '')
+    }
+  };
+  return cloned;
+}
+
+function decryptSecretsFromDisk(state: PersistedState, vault: LocalSecretVault): PersistedState {
+  state.quotaProfiles = state.quotaProfiles.map((p) => ({
+    ...p,
+    envOverrides: vault.decryptRecord(p.envOverrides ?? {})
+  }));
+  state.settings.providers = state.settings.providers.map((prov) => ({
+    ...prov,
+    apiKey: vault.decrypt(prov.apiKey ?? '')
+  }));
+  state.settings.channels = {
+    ...state.settings.channels,
+    accessToken: vault.decrypt(state.settings.channels.accessToken ?? ''),
+    webhooks: state.settings.channels.webhooks.map((w) => ({
+      ...w,
+      secret: w.secret ? vault.decrypt(w.secret) : w.secret
+    }))
+  };
+  state.settings.bot = {
+    ...state.settings.bot,
+    im: {
+      ...state.settings.bot.im,
+      telegramBotToken: vault.decrypt(state.settings.bot.im.telegramBotToken ?? ''),
+      feishuAppSecret: vault.decrypt(state.settings.bot.im.feishuAppSecret ?? ''),
+      feishuVerificationToken: vault.decrypt(state.settings.bot.im.feishuVerificationToken ?? '')
+    }
+  };
+  return state;
+}
+
+function migratePersistedState(parsed: Partial<PersistedState>): {
+  state: PersistedState;
+  migrated: boolean;
+} {
+  const incomingVersion = typeof parsed.schemaVersion === 'number' ? parsed.schemaVersion : 1;
+  const migrated = incomingVersion < CURRENT_SCHEMA_VERSION;
+  const state: PersistedState = {
+    schemaVersion: CURRENT_SCHEMA_VERSION,
+    tasks: Array.isArray(parsed.tasks)
+      ? parsed.tasks.map((t) => ({
+          ...t,
+          sessionIds: t.sessionIds ?? {},
+          kind: t.kind === 'session' ? 'session' : 'task',
+          parentTaskId: t.parentTaskId ?? null,
+          subTopicKind: t.subTopicKind ?? null,
+          forkFromNodeId: t.forkFromNodeId ?? null,
+          worktreeMode: t.worktreeMode === 'shared_parent' ? 'shared_parent' : 'isolated',
+          activeModel: t.activeModel ?? null,
+          executionMode: t.executionMode ?? 'accept-edits',
+          reasoningEffort: t.reasoningEffort ?? 'medium',
+          priority: t.priority ?? 'normal',
+          tags: Array.isArray(t.tags) ? t.tags : [],
+          checklist: Array.isArray(t.checklist) ? t.checklist : [],
+          archived: Boolean(t.archived)
+        }))
+      : [],
+    runs: Array.isArray(parsed.runs)
+      ? parsed.runs.map((r) => ({
+          ...r,
+          sessionId: r.sessionId ?? null,
+          model: r.model ?? null,
+          executionMode: r.executionMode ?? 'accept-edits',
+          reasoningEffort: r.reasoningEffort ?? 'medium'
+        }))
+      : [],
+    artifacts: Array.isArray(parsed.artifacts) ? parsed.artifacts : [],
+    quotaProfiles: Array.isArray(parsed.quotaProfiles)
+      ? parsed.quotaProfiles.map((p) => {
+          const legacyMockPercents = new Set([15, 42, 25, 12, 8, 5, 18]);
+          const isLegacySeed =
+            incomingVersion < 2 &&
+            typeof p.id === 'string' &&
+            p.id.startsWith('profile-') &&
+            legacyMockPercents.has(p.quotaUsedPercent);
+          return {
+            ...p,
+            quotaUsedPercent: isLegacySeed ? 0 : p.quotaUsedPercent,
+            autoFallback: p.autoFallback ?? true,
+            fallbackAgentId: p.fallbackAgentId ?? null,
+            fallbackProfileId: p.fallbackProfileId ?? null
+          };
+        })
+      : [],
+    settings: {
+      engines: parsed.settings?.engines ?? {},
+      customAcpAgents: Array.isArray(parsed.settings?.customAcpAgents)
+        ? parsed.settings.customAcpAgents
+        : [],
+      proxy: { ...DEFAULT_SETTINGS.proxy, ...(parsed.settings?.proxy ?? {}) },
+      quotaDisplay: { ...DEFAULT_SETTINGS.quotaDisplay, ...(parsed.settings?.quotaDisplay ?? {}) },
+      accounts: { ...DEFAULT_SETTINGS.accounts, ...(parsed.settings?.accounts ?? {}) },
+      providers: Array.isArray(parsed.settings?.providers) ? parsed.settings.providers : [],
+      notifications: { ...DEFAULT_SETTINGS.notifications, ...(parsed.settings?.notifications ?? {}) },
+      taskPlugins: Array.isArray(parsed.settings?.taskPlugins) ? parsed.settings.taskPlugins : [],
+      permissions: { ...DEFAULT_SETTINGS.permissions, ...(parsed.settings?.permissions ?? {}) },
+      git: { ...DEFAULT_SETTINGS.git, ...(parsed.settings?.git ?? {}) },
+      projects: Array.isArray(parsed.settings?.projects)
+        ? parsed.settings.projects
+        : DEFAULT_SETTINGS.projects,
+      snippets: Array.isArray(parsed.settings?.snippets)
+        ? parsed.settings.snippets
+        : DEFAULT_SETTINGS.snippets,
+      skills: { ...DEFAULT_SETTINGS.skills, ...(parsed.settings?.skills ?? {}) },
+      mcp: { ...DEFAULT_SETTINGS.mcp, ...(parsed.settings?.mcp ?? {}) },
+      channels: { ...DEFAULT_SETTINGS.channels, ...(parsed.settings?.channels ?? {}) },
+      remote: { ...DEFAULT_SETTINGS.remote, ...(parsed.settings?.remote ?? {}) },
+      board: { ...DEFAULT_SETTINGS.board, ...(parsed.settings?.board ?? {}) },
+      general: { ...DEFAULT_SETTINGS.general, ...(parsed.settings?.general ?? {}) },
+      bot: {
+        ...DEFAULT_SETTINGS.bot,
+        ...(parsed.settings?.bot ?? {}),
+        im: {
+          ...DEFAULT_SETTINGS.bot.im,
+          ...(parsed.settings?.bot?.im ?? {})
+        }
+      }
+    },
+    specialists: Array.isArray(parsed.specialists) ? parsed.specialists : [],
+    allowedTools:
+      parsed.allowedTools && typeof parsed.allowedTools === 'object' ? parsed.allowedTools : {},
+    botProfiles: Array.isArray(parsed.botProfiles)
+      ? parsed.botProfiles.map((b) => ({
+          ...b,
+          enabled: b.enabled ?? true,
+          skillScope: b.skillScope === 'exclusive' ? 'exclusive' : 'inherit',
+          boundProjectPath: b.boundProjectPath ?? null,
+          connectors: Array.isArray(b.connectors) ? b.connectors : [],
+          notifications: {
+            muted: b.notifications?.muted ?? false,
+            onApproval: b.notifications?.onApproval ?? true,
+            onComplete: b.notifications?.onComplete ?? true,
+            onFailure: b.notifications?.onFailure ?? true
+          }
+        }))
+      : [],
+    botGroups: Array.isArray(parsed.botGroups) ? parsed.botGroups : [],
+    botWorkItems: Array.isArray(parsed.botWorkItems) ? parsed.botWorkItems : [],
+    botMessages: Array.isArray(parsed.botMessages)
+      ? parsed.botMessages.slice(-400).map((m) => ({
+          ...m,
+          channelKind: m.channelKind === 'group' ? 'group' : 'direct',
+          channelId: m.channelId || 'default-bot',
+          senderKind:
+            m.senderKind ??
+            (m.role === 'user' ? 'user' : m.role === 'assistant' ? 'bot' : 'system'),
+          senderBotId: m.senderBotId ?? (m.role === 'assistant' ? 'default-bot' : null),
+          senderName: m.senderName ?? null,
+          mentionedBotIds: Array.isArray(m.mentionedBotIds) ? m.mentionedBotIds : [],
+          hopDepth: typeof m.hopDepth === 'number' ? m.hopDepth : 0
+        }))
+      : [],
+    botMemories: Array.isArray(parsed.botMemories) ? parsed.botMemories : [],
+    botPlaybooks: Array.isArray(parsed.botPlaybooks) ? parsed.botPlaybooks : []
+  };
+  return { state, migrated };
+}
 
 export class PhasorStore {
   private readonly stateFile: string;
+  private readonly vault: LocalSecretVault;
   private state: PersistedState;
 
   constructor(dataDir: string) {
     fs.mkdirSync(dataDir, { recursive: true });
     this.stateFile = path.join(dataDir, 'state.json');
-    this.state = this.load();
+    this.vault = new LocalSecretVault(dataDir);
+    const { state, shouldPersist } = this.load();
+    this.state = state;
     this.seedDefaults();
+    if (shouldPersist) {
+      this.save();
+    }
   }
 
-  private load(): PersistedState {
+  private backupCorruptStateFile(): void {
+    try {
+      if (!fs.existsSync(this.stateFile)) return;
+      const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+      const backupPath = `${this.stateFile}.corrupt.${stamp}`;
+      fs.copyFileSync(this.stateFile, backupPath);
+    } catch {
+      // Best-effort backup; do not block startup
+    }
+  }
+
+  private load(): { state: PersistedState; shouldPersist: boolean } {
     if (!fs.existsSync(this.stateFile)) {
-      return structuredClone(DEFAULT_STATE);
+      return { state: createDefaultState(), shouldPersist: false };
     }
     try {
       const raw = fs.readFileSync(this.stateFile, 'utf8');
       const parsed = JSON.parse(raw) as Partial<PersistedState>;
+      const { state, migrated } = migratePersistedState(parsed);
       return {
-        tasks: Array.isArray(parsed.tasks)
-          ? parsed.tasks.map((t) => ({
-              ...t,
-              sessionIds: t.sessionIds ?? {},
-              kind: t.kind === 'session' ? 'session' : 'task',
-              parentTaskId: t.parentTaskId ?? null,
-              subTopicKind: t.subTopicKind ?? null,
-              forkFromNodeId: t.forkFromNodeId ?? null,
-              worktreeMode: t.worktreeMode === 'shared_parent' ? 'shared_parent' : 'isolated',
-              activeModel: t.activeModel ?? null,
-              executionMode: t.executionMode ?? 'accept-edits',
-              reasoningEffort: t.reasoningEffort ?? 'medium',
-              priority: t.priority ?? 'normal',
-              tags: Array.isArray(t.tags) ? t.tags : [],
-              checklist: Array.isArray(t.checklist) ? t.checklist : [],
-              archived: Boolean(t.archived)
-            }))
-          : [],
-        runs: Array.isArray(parsed.runs)
-          ? parsed.runs.map((r) => ({
-              ...r,
-              sessionId: r.sessionId ?? null,
-              model: r.model ?? null,
-              executionMode: r.executionMode ?? 'accept-edits',
-              reasoningEffort: r.reasoningEffort ?? 'medium'
-            }))
-          : [],
-        artifacts: Array.isArray(parsed.artifacts) ? parsed.artifacts : [],
-        quotaProfiles: Array.isArray(parsed.quotaProfiles)
-          ? parsed.quotaProfiles.map((p) => {
-              const legacyMockPercents = new Set([15, 42, 25, 12, 8, 5, 18]);
-              const isLegacySeed =
-                typeof p.id === 'string' &&
-                p.id.startsWith('profile-') &&
-                legacyMockPercents.has(p.quotaUsedPercent);
-              return {
-                ...p,
-                quotaUsedPercent: isLegacySeed ? 0 : p.quotaUsedPercent,
-                autoFallback: p.autoFallback ?? true,
-                fallbackAgentId: p.fallbackAgentId ?? null,
-                fallbackProfileId: p.fallbackProfileId ?? null
-              };
-            })
-          : [],
-        settings: {
-          engines: parsed.settings?.engines ?? {},
-          customAcpAgents: Array.isArray(parsed.settings?.customAcpAgents)
-            ? parsed.settings.customAcpAgents
-            : [],
-          proxy: { ...DEFAULT_SETTINGS.proxy, ...(parsed.settings?.proxy ?? {}) },
-          quotaDisplay: { ...DEFAULT_SETTINGS.quotaDisplay, ...(parsed.settings?.quotaDisplay ?? {}) },
-          accounts: { ...DEFAULT_SETTINGS.accounts, ...(parsed.settings?.accounts ?? {}) },
-          providers: Array.isArray(parsed.settings?.providers) ? parsed.settings.providers : [],
-          notifications: { ...DEFAULT_SETTINGS.notifications, ...(parsed.settings?.notifications ?? {}) },
-          taskPlugins: Array.isArray(parsed.settings?.taskPlugins) ? parsed.settings.taskPlugins : [],
-          permissions: { ...DEFAULT_SETTINGS.permissions, ...(parsed.settings?.permissions ?? {}) },
-          git: { ...DEFAULT_SETTINGS.git, ...(parsed.settings?.git ?? {}) },
-          projects: Array.isArray(parsed.settings?.projects)
-            ? parsed.settings.projects
-            : DEFAULT_SETTINGS.projects,
-          snippets: Array.isArray(parsed.settings?.snippets)
-            ? parsed.settings.snippets
-            : DEFAULT_SETTINGS.snippets,
-          skills: { ...DEFAULT_SETTINGS.skills, ...(parsed.settings?.skills ?? {}) },
-          mcp: { ...DEFAULT_SETTINGS.mcp, ...(parsed.settings?.mcp ?? {}) },
-          channels: { ...DEFAULT_SETTINGS.channels, ...(parsed.settings?.channels ?? {}) },
-          remote: { ...DEFAULT_SETTINGS.remote, ...(parsed.settings?.remote ?? {}) },
-          board: { ...DEFAULT_SETTINGS.board, ...(parsed.settings?.board ?? {}) },
-          general: { ...DEFAULT_SETTINGS.general, ...(parsed.settings?.general ?? {}) },
-          bot: {
-            ...DEFAULT_SETTINGS.bot,
-            ...(parsed.settings?.bot ?? {}),
-            im: {
-              ...DEFAULT_SETTINGS.bot.im,
-              ...(parsed.settings?.bot?.im ?? {})
-            }
-          }
-        },
-        specialists: Array.isArray(parsed.specialists) ? parsed.specialists : [],
-        allowedTools: parsed.allowedTools && typeof parsed.allowedTools === 'object' ? parsed.allowedTools : {},
-        botMessages: Array.isArray(parsed.botMessages) ? parsed.botMessages.slice(-200) : [],
-        botMemories: Array.isArray(parsed.botMemories) ? parsed.botMemories : [],
-        botPlaybooks: Array.isArray(parsed.botPlaybooks) ? parsed.botPlaybooks : []
+        state: decryptSecretsFromDisk(state, this.vault),
+        shouldPersist: migrated
       };
     } catch {
-      return structuredClone(DEFAULT_STATE);
+      this.backupCorruptStateFile();
+      return { state: createDefaultState(), shouldPersist: false };
     }
   }
 
   private save(): void {
-    const tmpFile = `${this.stateFile}.tmp`;
-    fs.writeFileSync(tmpFile, JSON.stringify(this.state, null, 2), 'utf8');
-    fs.renameSync(tmpFile, this.stateFile);
+    const tmpFile = `${this.stateFile}.${process.pid}.${Date.now()}.tmp`;
+    const payload = JSON.stringify(encryptSecretsForDisk(this.state, this.vault), null, 2);
+    fs.writeFileSync(tmpFile, payload, 'utf8');
+    let lastError: unknown = null;
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      try {
+        fs.renameSync(tmpFile, this.stateFile);
+        return;
+      } catch (err) {
+        lastError = err;
+        const code = (err as NodeJS.ErrnoException | undefined)?.code;
+        if (code !== 'EPERM' && code !== 'EBUSY' && code !== 'EACCES') {
+          break;
+        }
+      }
+    }
+    try {
+      // Fallback copy + unlink when atomic rename is temporarily locked on Windows
+      fs.copyFileSync(tmpFile, this.stateFile);
+    } finally {
+      try {
+        if (fs.existsSync(tmpFile)) {
+          fs.unlinkSync(tmpFile);
+        }
+      } catch {
+        // Ignore temp cleanup failure
+      }
+    }
+    if (lastError && !fs.existsSync(this.stateFile)) {
+      throw lastError;
+    }
   }
 
   private seedDefaults(): void {
@@ -642,8 +670,110 @@ export class PhasorStore {
     return true;
   }
 
-  listBotMessages(): BotMessage[] {
-    return [...this.state.botMessages];
+  listBotProfiles(): BotProfile[] {
+    return [...this.state.botProfiles];
+  }
+
+  getBotProfile(id: string): BotProfile | undefined {
+    return this.state.botProfiles.find((b) => b.id === id);
+  }
+
+  upsertBotProfile(profile: BotProfile): BotProfile {
+    const idx = this.state.botProfiles.findIndex((b) => b.id === profile.id);
+    if (idx >= 0) {
+      this.state.botProfiles[idx] = profile;
+    } else {
+      this.state.botProfiles.push(profile);
+    }
+    this.save();
+    return profile;
+  }
+
+  deleteBotProfile(id: string): boolean {
+    const before = this.state.botProfiles.length;
+    this.state.botProfiles = this.state.botProfiles.filter((b) => b.id !== id);
+    const changed = this.state.botProfiles.length !== before;
+    if (changed) {
+      this.state.botMessages = this.state.botMessages.filter(
+        (m) => !(m.channelKind === 'direct' && m.channelId === id)
+      );
+      this.state.botWorkItems = this.state.botWorkItems.filter(
+        (w) => !(w.scopeKind === 'bot' && w.scopeId === id)
+      );
+      this.state.botGroups = this.state.botGroups
+        .map((g) => {
+          const members = g.memberBotIds.filter((mid) => mid !== id);
+          return {
+            ...g,
+            memberBotIds: members,
+            defaultReplyBotId: g.defaultReplyBotId === id ? (members[0] ?? null) : g.defaultReplyBotId
+          };
+        })
+        .filter((g) => g.memberBotIds.length > 0);
+      this.save();
+    }
+    return changed;
+  }
+
+  listBotGroups(): BotGroup[] {
+    return [...this.state.botGroups];
+  }
+
+  getBotGroup(id: string): BotGroup | undefined {
+    return this.state.botGroups.find((g) => g.id === id);
+  }
+
+  upsertBotGroup(group: BotGroup): BotGroup {
+    const idx = this.state.botGroups.findIndex((g) => g.id === group.id);
+    if (idx >= 0) {
+      this.state.botGroups[idx] = group;
+    } else {
+      this.state.botGroups.unshift(group);
+    }
+    this.save();
+    return group;
+  }
+
+  deleteBotGroup(id: string): boolean {
+    const before = this.state.botGroups.length;
+    this.state.botGroups = this.state.botGroups.filter((g) => g.id !== id);
+    const changed = this.state.botGroups.length !== before;
+    if (changed) {
+      this.state.botMessages = this.state.botMessages.filter(
+        (m) => !(m.channelKind === 'group' && m.channelId === id)
+      );
+      this.state.botWorkItems = this.state.botWorkItems.filter(
+        (w) => !(w.scopeKind === 'group' && w.scopeId === id)
+      );
+      this.save();
+    }
+    return changed;
+  }
+
+  listBotWorkItems(scopeKind?: 'bot' | 'group', scopeId?: string): BotWorkItem[] {
+    if (!scopeKind || !scopeId) return [...this.state.botWorkItems];
+    return this.state.botWorkItems.filter((w) => w.scopeKind === scopeKind && w.scopeId === scopeId);
+  }
+
+  upsertBotWorkItem(item: BotWorkItem): BotWorkItem {
+    const idx = this.state.botWorkItems.findIndex((w) => w.id === item.id);
+    if (idx >= 0) {
+      this.state.botWorkItems[idx] = item;
+    } else {
+      this.state.botWorkItems.unshift(item);
+      if (this.state.botWorkItems.length > 200) {
+        this.state.botWorkItems = this.state.botWorkItems.slice(0, 200);
+      }
+    }
+    this.save();
+    return item;
+  }
+
+  listBotMessages(channelKind?: 'direct' | 'group', channelId?: string): BotMessage[] {
+    if (!channelKind || !channelId) return [...this.state.botMessages];
+    return this.state.botMessages.filter(
+      (m) => m.channelKind === channelKind && m.channelId === channelId
+    );
   }
 
   getBotMessage(id: string): BotMessage | undefined {
@@ -656,16 +786,22 @@ export class PhasorStore {
       this.state.botMessages[idx] = msg;
     } else {
       this.state.botMessages.push(msg);
-      if (this.state.botMessages.length > 200) {
-        this.state.botMessages = this.state.botMessages.slice(-200);
+      if (this.state.botMessages.length > 500) {
+        this.state.botMessages = this.state.botMessages.slice(-500);
       }
     }
     this.save();
     return msg;
   }
 
-  clearBotMessages(): void {
-    this.state.botMessages = [];
+  clearBotMessages(channelKind?: 'direct' | 'group', channelId?: string): void {
+    if (channelKind && channelId) {
+      this.state.botMessages = this.state.botMessages.filter(
+        (m) => !(m.channelKind === channelKind && m.channelId === channelId)
+      );
+    } else {
+      this.state.botMessages = [];
+    }
     this.save();
   }
 

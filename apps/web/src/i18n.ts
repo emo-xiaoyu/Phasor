@@ -24,7 +24,36 @@ export const MESSAGES = {
       bot: '个人助手',
       botOn: 'Bot 已开启',
       botOff: '开启 Bot',
-      openBotDock: '呼出 / 收起个人助手坞 (Ctrl + .)'
+      openBotDock: '呼出 / 收起个人助手坞 (Ctrl + .)',
+      loadingView: '正在加载模块...',
+      errorBoundary: {
+        title: '当前视图发生渲染异常',
+        subtitle: '错误已被隔离在当前模块，不影响后台任务与其它视图运行。',
+        retry: '重试渲染',
+        reload: '刷新工作台'
+      },
+      quotaPopover: {
+        titleSuffix: '额度详情',
+        refreshTip: '刷新实时额度',
+        refreshing: '刷新中...',
+        usedLabel: '已用',
+        remainingLabel: '剩余',
+        primaryWindow: '短周期窗口',
+        secondaryWindow: '周周期窗口',
+        overallQuota: '当前综合额度',
+        resetsAtPrefix: '重置时间：',
+        accountsSection: '本机账号档案',
+        defaultBadge: '当前',
+        switchAction: '切换',
+        switchingAction: '切换中...',
+        switchHint: '点击切换账号',
+        providersSection: '已分发服务商',
+        manageAccounts: '管理账号池',
+        statusHealthy: '充裕',
+        statusWarning: '偏高',
+        statusExhausted: '已耗尽',
+        noWindowDetail: '当前仅返回综合额度百分比'
+      }
     },
     sidebar: {
       workspaces: '任务列表',
@@ -1022,6 +1051,88 @@ export const MESSAGES = {
       },
       learnedBadge: '自动学习',
       manualBadge: '手动录入'
+    },
+    botFleet: {
+      sectionTitle: 'Bots',
+      newBot: '新建 Bot',
+      newGroup: '新建群聊',
+      mainChat: '主聊天',
+      working: '工作中',
+      workingCount: '个工作中',
+      replying: '正在回复...',
+      ready: '就绪',
+      failed: '异常',
+      noItems: '还没有事项',
+      noItemsHint: '当 Bot 为你接手任务或巡视发现异常时，会在这里显示进度与待确认项。',
+      noGroupItems: '此群组还没有事项',
+      automationsTitle: '自动化',
+      automationsHint: '定时巡视工作区与自动整理长期记忆，保持上下文精炼。',
+      runNow: '立即运行',
+      tabs: {
+        home: '主页',
+        connectors: '连接器',
+        chat: '聊天',
+        files: '文件'
+      },
+      bootstrap: {
+        subtitle: '你的新 Bot · 由',
+        poweredSuffix: '驱动',
+        stepCreate: '创建 bot',
+        stepStart: '启动引擎',
+        stepFirstMsg: '首条消息',
+        retry: '重试',
+        settingsTip: '无法完成设置'
+      },
+      group: {
+        emptyHint: '开始与此群组对话。使用 @名称 或 @everyone 提及 bots',
+        inputPlaceholder: '给群组发消息，@ 提及 bot 或 @everyone',
+        replyTarget: '回复',
+        members: '群成员',
+        turnPolicy: '轮次策略',
+        policyMention: '按 @ 提及或默认回复者',
+        policyPipeline: '按成员顺序接力',
+        maxHops: 'Bot 间最大连跳',
+        deleteGroup: '解散群聊'
+      },
+      direct: {
+        inputPlaceholder: '有问题尽管问，输入「记住：...」可直接沉淀到 MEMORY.md'
+      },
+      createBotModal: {
+        title: '创建专属 Bot',
+        nameLabel: 'Bot 名称',
+        namePlaceholder: '例如：小玉、架构师、测试官',
+        handleLabel: '@ 标识符（可选）',
+        handlePlaceholder: '例如：xiaoyu',
+        engineLabel: '驱动引擎',
+        modelLabel: '模型（可选）',
+        modelPlaceholder: '留空使用引擎默认模型',
+        personaLabel: '人格风格',
+        roleLabel: '职责定位',
+        rolePlaceholder: '例如：负责前端视觉与交互审查，偏爱简洁代码',
+        instructionLabel: '专属指令（写入 SOUL.md）',
+        instructionPlaceholder: '可选：补充行为边界、回复语言或工作流程...',
+        submit: '创建并启动'
+      },
+      createGroupModal: {
+        title: '创建多 Bot 群聊',
+        nameLabel: '群聊名称',
+        namePlaceholder: '例如：架构评审室、研发冲刺群',
+        descLabel: '群聊用途（可选）',
+        descPlaceholder: '例如：讨论技术方案与并行推进任务',
+        membersLabel: '选择群成员（至少 1 个 Bot）',
+        defaultReplyLabel: '默认回复 Bot（未 @ 时接单）',
+        submit: '创建群聊'
+      },
+      files: {
+        empty: '工作区暂无文件',
+        save: '保存',
+        saved: '已保存',
+        selectHint: '点击左侧 Markdown 文件直接查看或编辑人格与记忆'
+      },
+      connectors: {
+        hint: '在系统设置中可统一管理飞书 / Telegram / Webhook 连接器。',
+        openSettings: '打开连接器设置'
+      }
     }
   },
   en: {
@@ -1045,7 +1156,36 @@ export const MESSAGES = {
       bot: 'Bot',
       botOn: 'Bot Active',
       botOff: 'Enable Bot',
-      openBotDock: 'Toggle Personal Assistant Dock (Ctrl + .)'
+      openBotDock: 'Toggle Personal Assistant Dock (Ctrl + .)',
+      loadingView: 'Loading module...',
+      errorBoundary: {
+        title: 'View failed to render',
+        subtitle: 'The error is isolated to this panel; background runs and other views remain unaffected.',
+        retry: 'Retry View',
+        reload: 'Reload Workbench'
+      },
+      quotaPopover: {
+        titleSuffix: 'Quota Details',
+        refreshTip: 'Refresh live quota',
+        refreshing: 'Refreshing...',
+        usedLabel: 'Used',
+        remainingLabel: 'Left',
+        primaryWindow: 'Short Window',
+        secondaryWindow: 'Weekly Window',
+        overallQuota: 'Overall Quota',
+        resetsAtPrefix: 'Resets: ',
+        accountsSection: 'Local Account Profiles',
+        defaultBadge: 'Active',
+        switchAction: 'Switch',
+        switchingAction: 'Switching...',
+        switchHint: 'Click to switch',
+        providersSection: 'Distributed Providers',
+        manageAccounts: 'Manage Accounts',
+        statusHealthy: 'Healthy',
+        statusWarning: 'Warning',
+        statusExhausted: 'Exhausted',
+        noWindowDetail: 'Only aggregate quota percentage is reported'
+      }
     },
     sidebar: {
       workspaces: 'Workspaces',
@@ -2043,6 +2183,88 @@ export const MESSAGES = {
       },
       learnedBadge: 'Learned',
       manualBadge: 'Manual'
+    },
+    botFleet: {
+      sectionTitle: 'Bots',
+      newBot: 'New Bot',
+      newGroup: 'New Group',
+      mainChat: 'Main Chat',
+      working: 'Working',
+      workingCount: 'working',
+      replying: 'Replying...',
+      ready: 'Ready',
+      failed: 'Failed',
+      noItems: 'No items yet',
+      noItemsHint: 'Tasks and alerts handled by this bot will appear here.',
+      noGroupItems: 'No items in this group yet',
+      automationsTitle: 'Automations',
+      automationsHint: 'Periodic patrol and memory consolidation keep long-term context crisp.',
+      runNow: 'Run now',
+      tabs: {
+        home: 'Home',
+        connectors: 'Connectors',
+        chat: 'Chat',
+        files: 'Files'
+      },
+      bootstrap: {
+        subtitle: 'Your new bot · Powered by',
+        poweredSuffix: '',
+        stepCreate: 'Create bot',
+        stepStart: 'Start engine',
+        stepFirstMsg: 'First message',
+        retry: 'Retry',
+        settingsTip: 'Setup incomplete'
+      },
+      group: {
+        emptyHint: 'Start chatting with this group. Mention bots with @name or @everyone',
+        inputPlaceholder: 'Message group, @ mention a bot or @everyone',
+        replyTarget: 'Reply',
+        members: 'Members',
+        turnPolicy: 'Turn Policy',
+        policyMention: 'Mention or default replier',
+        policyPipeline: 'Ordered pipeline',
+        maxHops: 'Max bot-to-bot hops',
+        deleteGroup: 'Delete Group'
+      },
+      direct: {
+        inputPlaceholder: 'Ask anything, or start with "Remember: ..." to save into MEMORY.md'
+      },
+      createBotModal: {
+        title: 'Create Dedicated Bot',
+        nameLabel: 'Bot Name',
+        namePlaceholder: 'e.g. Jade, Architect, QA Lead',
+        handleLabel: '@ Handle (optional)',
+        handlePlaceholder: 'e.g. jade',
+        engineLabel: 'Engine',
+        modelLabel: 'Model (optional)',
+        modelPlaceholder: 'Leave empty for engine default',
+        personaLabel: 'Persona Style',
+        roleLabel: 'Role Summary',
+        rolePlaceholder: 'e.g. Frontend & UX reviewer focused on clean components',
+        instructionLabel: 'Custom Instructions (written to SOUL.md)',
+        instructionPlaceholder: 'Optional standing rules, boundaries, or workflow...',
+        submit: 'Create & Launch'
+      },
+      createGroupModal: {
+        title: 'Create Multi-Bot Group',
+        nameLabel: 'Group Name',
+        namePlaceholder: 'e.g. Architecture Review, Sprint War Room',
+        descLabel: 'Description (optional)',
+        descPlaceholder: 'e.g. Multi-bot technical design and execution',
+        membersLabel: 'Select Members (at least 1 bot)',
+        defaultReplyLabel: 'Default Replier (when unmentioned)',
+        submit: 'Create Group'
+      },
+      files: {
+        empty: 'No files in workspace',
+        save: 'Save',
+        saved: 'Saved',
+        selectHint: 'Select a Markdown file to view or edit persona and memory'
+      },
+      connectors: {
+        hint: 'Configure Feishu, Telegram, and Webhook bridges in Settings.',
+        openSettings: 'Open Connector Settings'
+      }
     }
   }
 } as const;
