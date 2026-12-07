@@ -1,0 +1,140 @@
+import type { PhasorSettings } from './index.js';
+
+export const DEFAULT_SNIPPETS: PhasorSettings['snippets'] = [
+  {
+    id: 'snip-review',
+    trigger: 'review',
+    title: '代码审查与边界检查',
+    content:
+      '请审查当前工作区的代码改动，重点排查边界条件、类型安全、异常处理和潜在回归风险，并给出修复建议。'
+  },
+  {
+    id: 'snip-test',
+    trigger: 'test',
+    title: '构建与类型自检',
+    content:
+      '请运行项目的构建和类型检查命令，验证所有模块零报错；如发现问题请直接定位并修复。'
+  },
+  {
+    id: 'snip-handover',
+    trigger: 'handover',
+    title: '整理阶段进展摘要',
+    content: '请总结当前已完成的核心改动、剩余待办事项与关键注意事项，形成清晰的交接纪要。'
+  }
+];
+
+export const DEFAULT_SETTINGS: PhasorSettings = {
+  engines: {},
+  proxy: {
+    mode: 'system',
+    proxyUrl: 'http://127.0.0.1:7897',
+    noProxy: '127.0.0.1,localhost'
+  },
+  quotaDisplay: {
+    showStatusBar: true,
+    percentMode: 'used',
+    warnThresholdPercent: 85,
+    smartRecommendation: true
+  },
+  accounts: {
+    autoSwitchOnExhausted: true,
+    waitOnAllExhausted: true
+  },
+  providers: [],
+  notifications: {
+    desktopEnabled: true,
+    soundEnabled: false,
+    chimePreset: 'crystal',
+    notifyOnComplete: true,
+    notifyOnApproval: true,
+    notifyOnRateLimit: true,
+    danmakuEnabled: false,
+    danmakuScope: 'all',
+    danmakuStyle: 'witty',
+    danmakuCustomPersona: '',
+    danmakuSkin: 'prism',
+    danmakuMode: 'island',
+    danmakuHeightPercent: 50,
+    interactiveActions: true
+  },
+  taskPlugins: [],
+  permissions: {
+    defaultExecutionMode: 'accept-edits',
+    requireApprovalOnDestructive: true,
+    blockedCommandPatterns: [
+      'rm\\s+-rf\\s+/',
+      'git\\s+reset\\s+--hard',
+      'git\\s+push\\s+--force',
+      'format\\s+[a-z]:',
+      'del\\s+/[fqs]'
+    ]
+  },
+  git: {
+    defaultUseWorktree: true,
+    branchPrefix: 'phasor/',
+    worktreesRoot: '',
+    autoCleanupOnDone: false,
+    gitAuthorName: '',
+    gitAuthorEmail: ''
+  },
+  projects: [],
+  snippets: DEFAULT_SNIPPETS,
+  skills: {
+    disabledSkillIds: [],
+    extraSkillDirs: []
+  },
+  mcp: {
+    servers: []
+  },
+  channels: {
+    allowLanAccess: false,
+    requireAccessToken: false,
+    accessToken: '',
+    webhooks: []
+  },
+  remote: {
+    preferredWslDistro: null,
+    sshHosts: []
+  },
+  board: {
+    autoStartOnRunning: true,
+    autoReviewOnReview: false,
+    reviewAgentId: null,
+    reviewPrompt: '请审查当前工作区的代码变更与架构边界，总结改动亮点、潜在风险及验收结论。',
+    pinBlockedFirst: true
+  },
+  general: {
+    surfaceTheme: 'porcelain',
+    uiDensity: 'comfortable',
+    laserIntensity: 'standard',
+    desktopNotifications: true,
+    soundEffects: false
+  },
+  bot: {
+    enabled: false,
+    name: 'Phasor Bot',
+    agentId: 'antigravity',
+    model: null,
+    personaStyle: 'chief-of-staff',
+    customInstruction: '',
+    autonomyLevel: 'assist',
+    patrolIntervalSec: 60,
+    autoHealOnFailure: true,
+    autoBriefingEnabled: true,
+    im: {
+      telegramEnabled: false,
+      telegramBotToken: '',
+      telegramAllowedChatId: '',
+      feishuEnabled: false,
+      feishuWebhookUrl: '',
+      feishuAppId: '',
+      feishuAppSecret: '',
+      feishuVerificationToken: '',
+      syncDesktopAndIm: true
+    }
+  }
+};
+
+export function createDefaultSettings(): PhasorSettings {
+  return structuredClone(DEFAULT_SETTINGS);
+}
