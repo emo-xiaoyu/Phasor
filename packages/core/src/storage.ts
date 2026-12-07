@@ -2,9 +2,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type {
   Artifact,
+  BotGroup,
   BotMemoryItem,
   BotMessage,
   BotPlaybook,
+  BotProfile,
+  BotWorkItem,
   PhasorSettings,
   QuotaProfile,
   Run,
@@ -20,6 +23,9 @@ interface PersistedState {
   settings: PhasorSettings;
   specialists: SpecialistPreset[];
   allowedTools: Record<string, string[]>;
+  botProfiles: BotProfile[];
+  botGroups: BotGroup[];
+  botWorkItems: BotWorkItem[];
   botMessages: BotMessage[];
   botMemories: BotMemoryItem[];
   botPlaybooks: BotPlaybook[];
@@ -172,6 +178,9 @@ const DEFAULT_STATE: PersistedState = {
   settings: DEFAULT_SETTINGS,
   specialists: [],
   allowedTools: {},
+  botProfiles: [],
+  botGroups: [],
+  botWorkItems: [],
   botMessages: [],
   botMemories: [],
   botPlaybooks: []
@@ -269,7 +278,35 @@ export class PhasorStore {
         },
         specialists: Array.isArray(parsed.specialists) ? parsed.specialists : [],
         allowedTools: parsed.allowedTools && typeof parsed.allowedTools === 'object' ? parsed.allowedTools : {},
-        botMessages: Array.isArray(parsed.botMessages) ? parsed.botMessages.slice(-200) : [],
+        botProfiles: Array.isArray(parsed.botProfiles)
+          ? parsed.botProfiles.map((b) => ({
+              ...b,
+              enabled: b.enabled ?? true,
+              skillScope: b.skillScope === 'exclusive' ? 'exclusive' : 'inherit',
+              boundProjectPath: b.boundProjectPath ?? null,
+              connectors: Array.isArray(b.connectors) ? b.connectors : [],
+              notifications: {
+                muted: b.notifications?.muted ?? false,
+                onApproval: b.notifications?.onApproval ?? true,
+                onComplete: b.notifications?.onComplete ?? true,
+                onFailure: b.notifications?.onFailure ?? true
+              }
+            }))
+          : [],
+        botGroups: Array.isArray(parsed.botGroups) ? parsed.botGroups : [],
+        botWorkItems: Array.isArray(parsed.botWorkItems) ? parsed.botWorkItems : [],
+        botMessages: Array.isArray(parsed.botMessages)
+          ? parsed.botMessages.slice(-400).map((m) => ({
+              ...m,
+              channelKind: m.channelKind === 'group' ? 'group' : 'direct',
+              channelId: m.channelId || 'default-bot',
+              senderKind: m.senderKind ?? (m.role === 'user' ? 'user' : m.role === 'assistant' ? 'bot' : 'system'),
+              senderBotId: m.senderBotId ?? (m.role === 'assistant' ? 'default-bot' : null),
+              senderName: m.senderName ?? null,
+              mentionedBotIds: Array.isArray(m.mentionedBotIds) ? m.mentionedBotIds : [],
+              hopDepth: typeof m.hopDepth === 'number' ? m.hopDepth : 0
+            }))
+          : [],
         botMemories: Array.isArray(parsed.botMemories) ? parsed.botMemories : [],
         botPlaybooks: Array.isArray(parsed.botPlaybooks) ? parsed.botPlaybooks : []
       };
@@ -632,8 +669,110 @@ export class PhasorStore {
     return true;
   }
 
-  listBotMessages(): BotMessage[] {
-    return [...this.state.botMessages];
+  listBotProfiles(): BotProfile[] {
+    return [...this.state.botProfiles];
+  }
+
+  getBotProfile(id: string): BotProfile | undefined {
+    return this.state.botProfiles.find((b) => b.id === id);
+  }
+
+  upsertBotProfile(profile: BotProfile): BotProfile {
+    const idx = this.state.botProfiles.findIndex((b) => b.id === profile.id);
+    if (idx >= 0) {
+      this.state.botProfiles[idx] = profile;
+    } else {
+      this.state.botProfiles.push(profile);
+    }
+    this.save();
+    return profile;
+  }
+
+  deleteBotProfile(id: string): boolean {
+    const before = this.state.botProfiles.length;
+    this.state.botProfiles = this.state.botProfiles.filter((b) => b.id !== id);
+    const changed = this.state.botProfiles.length !== before;
+    if (changed) {
+      this.state.botMessages = this.state.botMessages.filter(
+        (m) => !(m.channelKind === 'direct' && m.channelId === id)
+      );
+      this.state.botWorkItems = this.state.botWorkItems.filter(
+        (w) => !(w.scopeKind === 'bot' && w.scopeId === id)
+      );
+      this.state.botGroups = this.state.botGroups
+        .map((g) => {
+          const members = g.memberBotIds.filter((mid) => mid !== id);
+          return {
+            ...g,
+            memberBotIds: members,
+            defaultReplyBotId: g.defaultReplyBotId === id ? (members[0] ?? null) : g.defaultReplyBotId
+          };
+        })
+        .filter((g) => g.memberBotIds.length > 0);
+      this.save();
+    }
+    return changed;
+  }
+
+  listBotGroups(): BotGroup[] {
+    return [...this.state.botGroups];
+  }
+
+  getBotGroup(id: string): BotGroup | undefined {
+    return this.state.botGroups.find((g) => g.id === id);
+  }
+
+  upsertBotGroup(group: BotGroup): BotGroup {
+    const idx = this.state.botGroups.findIndex((g) => g.id === group.id);
+    if (idx >= 0) {
+      this.state.botGroups[idx] = group;
+    } else {
+      this.state.botGroups.unshift(group);
+    }
+    this.save();
+    return group;
+  }
+
+  deleteBotGroup(id: string): boolean {
+    const before = this.state.botGroups.length;
+    this.state.botGroups = this.state.botGroups.filter((g) => g.id !== id);
+    const changed = this.state.botGroups.length !== before;
+    if (changed) {
+      this.state.botMessages = this.state.botMessages.filter(
+        (m) => !(m.channelKind === 'group' && m.channelId === id)
+      );
+      this.state.botWorkItems = this.state.botWorkItems.filter(
+        (w) => !(w.scopeKind === 'group' && w.scopeId === id)
+      );
+      this.save();
+    }
+    return changed;
+  }
+
+  listBotWorkItems(scopeKind?: 'bot' | 'group', scopeId?: string): BotWorkItem[] {
+    if (!scopeKind || !scopeId) return [...this.state.botWorkItems];
+    return this.state.botWorkItems.filter((w) => w.scopeKind === scopeKind && w.scopeId === scopeId);
+  }
+
+  upsertBotWorkItem(item: BotWorkItem): BotWorkItem {
+    const idx = this.state.botWorkItems.findIndex((w) => w.id === item.id);
+    if (idx >= 0) {
+      this.state.botWorkItems[idx] = item;
+    } else {
+      this.state.botWorkItems.unshift(item);
+      if (this.state.botWorkItems.length > 200) {
+        this.state.botWorkItems = this.state.botWorkItems.slice(0, 200);
+      }
+    }
+    this.save();
+    return item;
+  }
+
+  listBotMessages(channelKind?: 'direct' | 'group', channelId?: string): BotMessage[] {
+    if (!channelKind || !channelId) return [...this.state.botMessages];
+    return this.state.botMessages.filter(
+      (m) => m.channelKind === channelKind && m.channelId === channelId
+    );
   }
 
   getBotMessage(id: string): BotMessage | undefined {
@@ -646,16 +785,22 @@ export class PhasorStore {
       this.state.botMessages[idx] = msg;
     } else {
       this.state.botMessages.push(msg);
-      if (this.state.botMessages.length > 200) {
-        this.state.botMessages = this.state.botMessages.slice(-200);
+      if (this.state.botMessages.length > 500) {
+        this.state.botMessages = this.state.botMessages.slice(-500);
       }
     }
     this.save();
     return msg;
   }
 
-  clearBotMessages(): void {
-    this.state.botMessages = [];
+  clearBotMessages(channelKind?: 'direct' | 'group', channelId?: string): void {
+    if (channelKind && channelId) {
+      this.state.botMessages = this.state.botMessages.filter(
+        (m) => !(m.channelKind === channelKind && m.channelId === channelId)
+      );
+    } else {
+      this.state.botMessages = [];
+    }
     this.save();
   }
 
