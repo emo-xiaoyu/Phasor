@@ -52,9 +52,13 @@ See [docs/PROJECT_PLAN.md](docs/PROJECT_PLAN.md) for the product roadmap and mil
 - `pnpm start:daemon` — Run the headless daemon + WebUI (set `PHASOR_HOST=0.0.0.0` for LAN / mobile browser access).
 - `pnpm dev:daemon` / `pnpm dev:web` — Run daemon watch mode and Vite dev server separately during frontend iteration.
 
-## Verification & Commit Discipline
+## Branching, Verification & Commit Discipline
 
-- Before finishing any change, run `pnpm build` followed by `pnpm typecheck` and ensure zero errors across all workspace packages.
+- **Branch-First Workflow (Strict Rule)**:
+  - For every new feature, feature modification, refactor, or bug fix, always create a new dedicated branch from `main` before making changes (e.g., `feat/<topic>`, `fix/<topic>`, `refactor/<topic>`, `chore/<topic>`). Do not develop directly on `main`.
+  - After verification passes, commit with Conventional Commits, merge the branch into `main`, and push updates to `origin`.
+  - **Preserve Merged Branches**: Never delete local or remote feature/fix/refactor branches after merging into `main` (keep all historical branches intact for traceability unless the user explicitly requests deleting a specific branch).
+- Before finishing any change, run `pnpm build`, `pnpm typecheck`, and `pnpm test` and ensure zero errors across all workspace packages.
 - For adapter changes, verify local CLI detection (`node -e "import('./packages/adapters/dist/index.js').then(m => console.table(m.detectAgents()))"`) and smoke-test with `Phasor Simulator` or the target CLI.
 - Use Conventional Commits (`feat:`, `fix:`, `refactor:`, `docs:`, `chore:`) with a concise scope, e.g. `feat(adapters): add approval gate callback to acp transport`. Do not commit `dist/`, `node_modules/`, or `.phasor-data/`.
 
