@@ -12,6 +12,7 @@ const ACP_POOL_IDLE_TTL_MS = 10 * 60 * 1000;
 interface ActiveTurnState {
   ctx: AdapterRunContext;
   agentLabel: string;
+  acceptingUpdates: boolean;
   messageBuffer: string;
   thoughtBuffer: string;
   streamedMessage: boolean;
@@ -340,6 +341,11 @@ function spawnPooledAcpProcess(
     if (msg.method === 'session/update' && msg.params && turn) {
       const update = (msg.params.update as Record<string, unknown> | undefined) ?? msg.params;
       const kind = String(update.sessionUpdate ?? update.type ?? '');
+      // Ignore historical conversation replay emitted by ACP servers during session/load
+      // before session/prompt is dispatched for the current turn.
+      if (!turn.acceptingUpdates && kind !== 'usage_update' && kind !== 'session_info_update') {
+        return;
+      }
       const contentObj = update.content as { text?: string } | undefined;
       const text = typeof contentObj?.text === 'string' ? contentObj.text : '';
 
@@ -515,7 +521,8 @@ export async function runAcpSession(options: AcpRunOptions): Promise<void> {
     !entry.activeTurn &&
     !entry.child.killed &&
     entry.child.exitCode === null &&
-    Boolean(entry.sessionId)
+    Boolean(entry.sessionId) &&
+    (!ctx.resumeSessionId || entry.sessionId === ctx.resumeSessionId)
   ) {
     reused = true;
     if (entry.idleTimer) {
@@ -534,6 +541,7 @@ export async function runAcpSession(options: AcpRunOptions): Promise<void> {
   const turn: ActiveTurnState = {
     ctx,
     agentLabel,
+    acceptingUpdates: false,
     messageBuffer: '',
     thoughtBuffer: '',
     streamedMessage: false,
@@ -667,6 +675,7 @@ export async function runAcpSession(options: AcpRunOptions): Promise<void> {
       entry.lastMode = mappedMode;
     }
 
+    turn.acceptingUpdates = true;
     const promptRes = await entry.sendRequest('session/prompt', {
       sessionId,
       prompt: [{ type: 'text', text: ctx.prompt }]
