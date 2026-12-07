@@ -9,13 +9,19 @@ import type {
   ApprovalRequest,
   BotActionCard,
   BotActionKind,
+  BotGroup,
   BotMemoryCategory,
   BotMemoryItem,
   BotMessage,
   BotMessageSource,
   BotPlaybook,
+  BotProfile,
   BotRuntimeStatus,
+  BotSkill,
   BotStateSnapshot,
+  BotWorkspaceFile,
+  CreateBotGroupInput,
+  CreateBotProfileInput,
   CreateTaskInput,
   DiffResponse,
   HandoverInput,
@@ -24,10 +30,14 @@ import type {
   Run,
   StartRunInput,
   Task,
+  UpdateBotGroupInput,
+  UpdateBotProfileInput,
   UpsertBotMemoryInput,
   UpsertBotPlaybookInput,
+  UpsertBotSkillInput,
   WsEvent
 } from '@phasor/protocol';
+import { BotFleetService } from './bot-fleet.js';
 
 export interface BotRuntimeHost {
   log(level: 'info' | 'warn' | 'error', scope: string, message: string): void;
@@ -67,6 +77,7 @@ export class PhasorBotController {
   private readonly seenApprovalAlerts = new Set<string>();
   private readonly autoHealedTasks = new Set<string>();
   private readonly seenFeishuEventIds = new Set<string>();
+  readonly fleet: BotFleetService;
 
   constructor(
     private readonly host: BotRuntimeHost,
@@ -75,10 +86,19 @@ export class PhasorBotController {
     private readonly broadcast: (evt: WsEvent) => void
   ) {
     this.botWorkspaceDir = path.join(dataDir, 'bot-workspace');
+    this.fleet = new BotFleetService(
+      host,
+      store,
+      dataDir,
+      broadcast,
+      () => this.emitStatus(),
+      (raw) => this.extractActionCards(raw)
+    );
     this.syncLifecycle();
   }
 
   dispose(): void {
+    this.fleet.dispose();
     this.stopBackgroundWorkers();
     if (this.activeChatController) {
       this.activeChatController.abort();
@@ -157,9 +177,11 @@ export class PhasorBotController {
       .filter((m) => m.role === 'alert')
       .reduce((acc, m) => acc + m.actions.filter((a) => a.status === 'pending').length, 0);
 
+    const busyBotIds = this.fleet.getBusyBotIds();
     return {
       enabled: botCfg.enabled,
-      busy: this.busy,
+      busy: this.busy || busyBotIds.length > 0,
+      busyBotIds,
       lastPatrolAt: this.lastPatrolAt,
       activeAlertsCount,
       telegramConnected: Boolean(botCfg.enabled && botCfg.im.telegramEnabled && botCfg.im.telegramBotToken.trim()),
@@ -169,17 +191,150 @@ export class PhasorBotController {
           (botCfg.im.feishuWebhookUrl.trim() || (botCfg.im.feishuAppId.trim() && botCfg.im.feishuAppSecret.trim()))
       ),
       memoriesCount: this.store.listBotMemories().length,
-      playbooksCount: this.store.listBotPlaybooks().length
+      playbooksCount: this.store.listBotPlaybooks().length,
+      botsCount: this.fleet.listProfiles().filter((b) => !b.archived).length,
+      groupsCount: this.fleet.listGroups().filter((g) => !g.archived).length
     };
   }
 
   getStateSnapshot(): BotStateSnapshot {
     return {
       status: this.getStatus(),
+      profiles: this.fleet.listProfiles(),
+      groups: this.fleet.listGroups(),
+      workItems: this.fleet.listWorkItems(),
       messages: this.store.listBotMessages(),
       memories: this.store.listBotMemories(),
       playbooks: this.store.listBotPlaybooks()
     };
+  }
+
+  private extractActionCards(raw: string): { cleanText: string; actions: BotActionCard[] } {
+    const directives: ParsedActionDirective[] = [];
+    const cleanText = raw
+      .replace(ACTION_TAG_REGEX, (_, jsonBody: string) => {
+        try {
+          const parsed = JSON.parse(jsonBody.trim()) as unknown;
+          if (Array.isArray(parsed)) {
+            for (const item of parsed) {
+              if (item && typeof item === 'object' && 'kind' in item) {
+                directives.push(item as ParsedActionDirective);
+              }
+            }
+          }
+        } catch {
+          // ignore malformed action blocks
+        }
+        return '';
+      })
+      .trim();
+
+    const actions: BotActionCard[] = directives.map((d) => ({
+      id: crypto.randomUUID(),
+      kind: d.kind,
+      label: d.label || d.kind,
+      description: d.description || '',
+      payload: d.payload ?? {},
+      status: 'pending',
+      resultText: null
+    }));
+
+    return { cleanText, actions };
+  }
+
+  // --- Multi-Bot & Group Chat Delegation ---
+  listProfiles(): BotProfile[] {
+    return this.fleet.listProfiles();
+  }
+
+  createProfile(input: CreateBotProfileInput): BotProfile {
+    return this.fleet.createProfile(input);
+  }
+
+  updateProfile(id: string, patch: UpdateBotProfileInput): BotProfile | null {
+    return this.fleet.updateProfile(id, patch);
+  }
+
+  deleteProfile(id: string): boolean {
+    return this.fleet.deleteProfile(id);
+  }
+
+  retryBootstrap(id: string): Promise<BotProfile | null> {
+    return this.fleet.retryBootstrap(id);
+  }
+
+  listBotFiles(botId: string): BotWorkspaceFile[] {
+    return this.fleet.listFiles(botId);
+  }
+
+  readBotFile(botId: string, relPath: string): BotWorkspaceFile {
+    return this.fleet.readFile(botId, relPath);
+  }
+
+  writeBotFile(botId: string, relPath: string, content: string): BotWorkspaceFile {
+    return this.fleet.writeFile(botId, relPath, content);
+  }
+
+  listBotSkills(botId: string): BotSkill[] {
+    return this.fleet.listSkills(botId);
+  }
+
+  upsertBotSkill(botId: string, input: UpsertBotSkillInput): BotSkill {
+    return this.fleet.upsertSkill(botId, input);
+  }
+
+  toggleBotSkill(botId: string, slug: string, enabled: boolean): BotSkill | null {
+    return this.fleet.toggleSkill(botId, slug, enabled);
+  }
+
+  deleteBotSkill(botId: string, slug: string): boolean {
+    return this.fleet.deleteSkill(botId, slug);
+  }
+
+  runBotAutomation(botId: string, automationId: string): Promise<{ ok: boolean; summary: string }> {
+    return this.fleet.runBotAutomation(botId, automationId);
+  }
+
+  listGroups(): BotGroup[] {
+    return this.fleet.listGroups();
+  }
+
+  createGroup(input: CreateBotGroupInput): BotGroup {
+    return this.fleet.createGroup(input);
+  }
+
+  updateGroup(id: string, patch: UpdateBotGroupInput): BotGroup | null {
+    return this.fleet.updateGroup(id, patch);
+  }
+
+  deleteGroup(id: string): boolean {
+    return this.fleet.deleteGroup(id);
+  }
+
+  async sendChannelMessage(input: {
+    message: string;
+    source?: BotMessageSource;
+    repoPath?: string;
+    channelKind?: 'direct' | 'group';
+    channelId?: string;
+    botId?: string;
+    groupId?: string;
+    defaultReplyBotId?: string | null;
+  }): Promise<BotMessage | BotMessage[]> {
+    const source = input.source ?? 'desktop';
+    if (input.channelKind === 'group' || input.groupId) {
+      const gid = input.groupId || input.channelId;
+      if (!gid) throw new Error('Missing groupId');
+      return this.fleet.sendGroupMessage(gid, input.message, source, input.defaultReplyBotId, input.repoPath);
+    }
+    const targetBotId = input.botId || (input.channelKind === 'direct' ? input.channelId : undefined);
+    if (targetBotId && targetBotId !== 'default-bot') {
+      return this.fleet.sendDirectMessage(targetBotId, input.message, source, input.repoPath);
+    }
+    if (targetBotId === 'default-bot' && this.fleet.getProfile('default-bot')) {
+      return this.handleChatMessage(input.message, source, input.repoPath);
+    }
+    return this.handleChatMessage(input.message, source, input.repoPath);
   }
 
   private emitStatus(): void {
@@ -193,10 +348,22 @@ export class PhasorBotController {
     streaming?: boolean;
     actions?: BotActionCard[];
     relatedTaskIds?: string[];
+    channelKind?: 'direct' | 'group';
+    channelId?: string;
+    senderBotId?: string | null;
+    senderName?: string | null;
   }): BotMessage {
+    const defaultName = this.store.getSettings().bot.name || 'Phasor Bot';
     const msg: BotMessage = {
       id: crypto.randomUUID(),
+      channelKind: input.channelKind ?? 'direct',
+      channelId: input.channelId ?? 'default-bot',
       role: input.role,
+      senderKind: input.role === 'user' ? 'user' : input.role === 'assistant' ? 'bot' : 'system',
+      senderBotId: input.senderBotId ?? (input.role === 'assistant' ? 'default-bot' : null),
+      senderName: input.senderName ?? (input.role === 'user' ? 'You' : input.role === 'assistant' ? defaultName : 'System'),
+      mentionedBotIds: [],
+      hopDepth: 0,
       source: input.source,
       content: input.content,
       streaming: Boolean(input.streaming),
@@ -217,13 +384,14 @@ export class PhasorBotController {
     return msg;
   }
 
-  clearMessages(): void {
-    this.store.clearBotMessages();
-    this.broadcast({ event: 'bot.cleared', payload: { ok: true } });
+  clearMessages(channelKind?: 'direct' | 'group', channelId?: string): void {
+    this.store.clearBotMessages(channelKind, channelId);
+    this.broadcast({ event: 'bot.cleared', payload: { ok: true, channelKind, channelId } });
     this.emitStatus();
   }
 
-  cancelActiveChat(): boolean {
+  cancelActiveChat(botId?: string): boolean {
+    if (botId && this.fleet.cancelBot(botId)) return true;
     if (!this.activeChatController) return false;
     this.activeChatController.abort();
     return true;
