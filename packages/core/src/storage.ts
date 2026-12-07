@@ -128,6 +128,10 @@ function migratePersistedState(parsed: Partial<PersistedState>): {
           ...t,
           sessionIds: t.sessionIds ?? {},
           kind: t.kind === 'session' ? 'session' : 'task',
+          parentTaskId: t.parentTaskId ?? null,
+          subTopicKind: t.subTopicKind ?? null,
+          forkFromNodeId: t.forkFromNodeId ?? null,
+          worktreeMode: t.worktreeMode === 'shared_parent' ? 'shared_parent' : 'isolated',
           activeModel: t.activeModel ?? null,
           executionMode: t.executionMode ?? 'accept-edits',
           reasoningEffort: t.reasoningEffort ?? 'medium',
@@ -166,6 +170,9 @@ function migratePersistedState(parsed: Partial<PersistedState>): {
       : [],
     settings: {
       engines: parsed.settings?.engines ?? {},
+      customAcpAgents: Array.isArray(parsed.settings?.customAcpAgents)
+        ? parsed.settings.customAcpAgents
+        : [],
       proxy: { ...DEFAULT_SETTINGS.proxy, ...(parsed.settings?.proxy ?? {}) },
       quotaDisplay: { ...DEFAULT_SETTINGS.quotaDisplay, ...(parsed.settings?.quotaDisplay ?? {}) },
       accounts: { ...DEFAULT_SETTINGS.accounts, ...(parsed.settings?.accounts ?? {}) },

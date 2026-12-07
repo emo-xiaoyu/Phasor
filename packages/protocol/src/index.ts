@@ -10,7 +10,7 @@ export const TaskStatusSchema = z.enum([
 ]);
 export type TaskStatus = z.infer<typeof TaskStatusSchema>;
 
-export const AgentIdSchema = z.enum([
+export const BuiltinAgentIdSchema = z.enum([
   'antigravity',
   'claude',
   'codex',
@@ -20,7 +20,35 @@ export const AgentIdSchema = z.enum([
   'opencode',
   'simulator'
 ]);
+export type BuiltinAgentId = z.infer<typeof BuiltinAgentIdSchema>;
+
+export const AgentIdSchema = z
+  .string()
+  .min(1)
+  .max(64)
+  .regex(/^[a-z0-9][a-z0-9._-]*$/i);
 export type AgentId = z.infer<typeof AgentIdSchema>;
+
+export const AcpToolKindSchema = z.enum([
+  'read',
+  'edit',
+  'delete',
+  'move',
+  'search',
+  'execute',
+  'think',
+  'fetch',
+  'other'
+]);
+export type AcpToolKind = z.infer<typeof AcpToolKindSchema>;
+
+export const AcpProtocolModeSchema = z.enum([
+  'native_acp',
+  'hybrid_bridge',
+  'custom_acp',
+  'builtin'
+]);
+export type AcpProtocolMode = z.infer<typeof AcpProtocolModeSchema>;
 
 export const TransportKindSchema = z.enum([
   'stream-json',
@@ -177,6 +205,10 @@ export const QuotaProfileSchema = z.object({
   window5hResetsAt: z.number().nullable().optional(),
   windowWeeklyRemainingPercent: z.number().min(0).max(100).nullable().optional(),
   windowWeeklyResetsAt: z.number().nullable().optional(),
+  authKind: z.enum(['local_default', 'oauth_isolated', 'api_key', 'provider']).optional(),
+  authenticated: z.boolean().optional(),
+  hasEnvSecret: z.boolean().optional(),
+  isolatedSlot: z.boolean().optional(),
   updatedAt: z.string()
 });
 export type QuotaProfile = z.infer<typeof QuotaProfileSchema>;
@@ -201,6 +233,12 @@ export type TaskPriority = z.infer<typeof TaskPrioritySchema>;
 
 export const TaskKindSchema = z.enum(['session', 'task']);
 export type TaskKind = z.infer<typeof TaskKindSchema>;
+
+export const SubTopicKindSchema = z.enum(['branch', 'fork', 'delegate']);
+export type SubTopicKind = z.infer<typeof SubTopicKindSchema>;
+
+export const WorktreeModeSchema = z.enum(['shared_parent', 'isolated']);
+export type WorktreeMode = z.infer<typeof WorktreeModeSchema>;
 
 export const TaskChecklistItemSchema = z.object({
   id: z.string(),
@@ -227,6 +265,10 @@ export const TaskSchema = z.object({
   previewUrl: z.string().nullable(),
   sessionIds: z.record(z.string(), z.string()).default({}),
   kind: TaskKindSchema.default('task'),
+  parentTaskId: z.string().nullable().default(null),
+  subTopicKind: SubTopicKindSchema.nullable().default(null),
+  forkFromNodeId: z.string().nullable().default(null),
+  worktreeMode: WorktreeModeSchema.default('isolated'),
   priority: TaskPrioritySchema.default('normal'),
   tags: z.array(z.string()).default([]),
   checklist: z.array(TaskChecklistItemSchema).default([]),
@@ -249,6 +291,10 @@ export const CreateTaskInputSchema = z.object({
   preferredTransport: TransportPreferenceSchema.optional(),
   previewUrl: z.string().nullable().default(null),
   kind: TaskKindSchema.optional(),
+  parentTaskId: z.string().nullable().optional(),
+  subTopicKind: SubTopicKindSchema.nullable().optional(),
+  forkFromNodeId: z.string().nullable().optional(),
+  worktreeMode: WorktreeModeSchema.optional(),
   priority: TaskPrioritySchema.optional(),
   tags: z.array(z.string()).optional(),
   checklist: z.array(TaskChecklistItemSchema).optional()
@@ -267,12 +313,36 @@ export const UpdateTaskInputSchema = z.object({
   preferredTransport: TransportPreferenceSchema.optional(),
   previewUrl: z.string().nullable().optional(),
   kind: TaskKindSchema.optional(),
+  parentTaskId: z.string().nullable().optional(),
+  subTopicKind: SubTopicKindSchema.nullable().optional(),
+  forkFromNodeId: z.string().nullable().optional(),
+  worktreeMode: WorktreeModeSchema.optional(),
   priority: TaskPrioritySchema.optional(),
   tags: z.array(z.string()).optional(),
   checklist: z.array(TaskChecklistItemSchema).optional(),
   archived: z.boolean().optional()
 });
 export type UpdateTaskInput = z.infer<typeof UpdateTaskInputSchema>;
+
+export const CreateSubTopicInputSchema = z.object({
+  title: z.string().min(1).max(160).optional(),
+  subTopicKind: SubTopicKindSchema.default('branch'),
+  worktreeMode: WorktreeModeSchema.default('shared_parent'),
+  activeAgentId: AgentIdSchema.optional(),
+  activeProfileId: z.string().nullable().optional(),
+  activeModel: z.string().nullable().optional(),
+  executionMode: ExecutionModeSchema.optional(),
+  reasoningEffort: ReasoningEffortSchema.optional(),
+  forkFromNodeId: z.string().nullable().optional(),
+  initialPrompt: z.string().optional()
+});
+export type CreateSubTopicInput = z.infer<typeof CreateSubTopicInputSchema>;
+
+export const MergeSubTopicBackInputSchema = z.object({
+  note: z.string().optional(),
+  autoContinueParent: z.boolean().default(false)
+});
+export type MergeSubTopicBackInput = z.infer<typeof MergeSubTopicBackInputSchema>;
 
 export const RunSchema = z.object({
   id: z.string(),
@@ -323,6 +393,9 @@ export const ArtifactSchema = z.object({
 });
 export type Artifact = z.infer<typeof ArtifactSchema>;
 
+export const ActiveTurnBehaviorSchema = z.enum(['steer', 'queue', 'replace']);
+export type ActiveTurnBehavior = z.infer<typeof ActiveTurnBehaviorSchema>;
+
 export const StartRunInputSchema = z.object({
   prompt: z.string().min(1),
   agentId: AgentIdSchema.optional(),
@@ -331,7 +404,8 @@ export const StartRunInputSchema = z.object({
   executionMode: ExecutionModeSchema.optional(),
   reasoningEffort: ReasoningEffortSchema.optional(),
   preferredTransport: TransportPreferenceSchema.optional(),
-  parentNodeId: z.string().nullable().optional()
+  parentNodeId: z.string().nullable().optional(),
+  activeTurnBehavior: ActiveTurnBehaviorSchema.optional()
 });
 export type StartRunInput = z.infer<typeof StartRunInputSchema>;
 
@@ -377,9 +451,117 @@ export const AgentDetectionSchema = z.object({
   quotaWindowPrimary: QuotaWindowSchema.nullable().default(null),
   quotaWindowSecondary: QuotaWindowSchema.nullable().default(null),
   models: z.array(AgentModelOptionSchema).default([]),
-  defaultModel: z.string().nullable().default(null)
+  defaultModel: z.string().nullable().default(null),
+  canInstall: z.boolean().default(false),
+  installCommand: z.string().nullable().default(null),
+  supportsMirrorInstall: z.boolean().default(false),
+  supportsOAuthLogin: z.boolean().default(false),
+  supportsDeviceAuth: z.boolean().default(false),
+  consoleKeyUrl: z.string().nullable().default(null),
+  latestVersion: z.string().nullable().default(null),
+  updateAvailable: z.boolean().default(false),
+  updateCheckedAt: z.string().nullable().default(null),
+  isCustomAcp: z.boolean().default(false),
+  acpProtocolMode: AcpProtocolModeSchema.default('native_acp'),
+  acpCommandArgs: z.array(z.string()).default([]),
+  description: z.string().nullable().default(null)
 });
 export type AgentDetection = z.infer<typeof AgentDetectionSchema>;
+
+export const CustomAcpAgentConfigSchema = z.object({
+  id: AgentIdSchema,
+  label: z.string().min(1).max(80),
+  command: z.string().min(1),
+  args: z.array(z.string()).default(['acp']),
+  env: z.record(z.string(), z.string()).default({}),
+  defaultModel: z.string().nullable().default(null),
+  models: z.array(AgentModelOptionSchema).default([]),
+  description: z.string().default(''),
+  installCommand: z.string().nullable().default(null),
+  presetId: z.string().nullable().default(null),
+  enabled: z.boolean().default(true),
+  showInStatusBar: z.boolean().default(false)
+});
+export type CustomAcpAgentConfig = z.infer<typeof CustomAcpAgentConfigSchema>;
+
+export const AcpProbeResultSchema = z.object({
+  ok: z.boolean(),
+  latencyMs: z.number(),
+  protocolVersion: z.number().nullable().default(null),
+  agentName: z.string().nullable().default(null),
+  agentVersion: z.string().nullable().default(null),
+  loadSession: z.boolean().default(false),
+  detail: z.string()
+});
+export type AcpProbeResult = z.infer<typeof AcpProbeResultSchema>;
+
+export const AgentInstallJobStatusSchema = z.enum(['running', 'completed', 'failed', 'cancelled']);
+export type AgentInstallJobStatus = z.infer<typeof AgentInstallJobStatusSchema>;
+
+export const AgentInstallJobSchema = z.object({
+  id: z.string(),
+  agentId: AgentIdSchema,
+  status: AgentInstallJobStatusSchema,
+  commandDisplay: z.string(),
+  useMirror: z.boolean().default(false),
+  logs: z.array(z.string()).default([]),
+  errorMessage: z.string().nullable().default(null),
+  startedAt: z.string(),
+  endedAt: z.string().nullable().default(null)
+});
+export type AgentInstallJob = z.infer<typeof AgentInstallJobSchema>;
+
+export const StartAgentInstallInputSchema = z.object({
+  useMirror: z.boolean().default(false)
+});
+export type StartAgentInstallInput = z.infer<typeof StartAgentInstallInputSchema>;
+
+export const AgentLoginModeSchema = z.enum(['browser_oauth', 'device_auth']);
+export type AgentLoginMode = z.infer<typeof AgentLoginModeSchema>;
+
+export const AgentLoginSessionStatusSchema = z.enum([
+  'starting',
+  'waiting_browser',
+  'waiting_code',
+  'completed',
+  'failed',
+  'cancelled'
+]);
+export type AgentLoginSessionStatus = z.infer<typeof AgentLoginSessionStatusSchema>;
+
+export const AgentLoginSessionSchema = z.object({
+  id: z.string(),
+  agentId: AgentIdSchema,
+  profileId: z.string().nullable().default(null),
+  createNewSlot: z.boolean().default(false),
+  setAsDefault: z.boolean().default(true),
+  loginMode: AgentLoginModeSchema.default('browser_oauth'),
+  status: AgentLoginSessionStatusSchema,
+  authUrl: z.string().nullable().default(null),
+  deviceCode: z.string().nullable().default(null),
+  needsCodeInput: z.boolean().default(false),
+  logs: z.array(z.string()).default([]),
+  detectedEmail: z.string().nullable().default(null),
+  detectedPlan: z.string().nullable().default(null),
+  errorMessage: z.string().nullable().default(null),
+  startedAt: z.string(),
+  endedAt: z.string().nullable().default(null)
+});
+export type AgentLoginSession = z.infer<typeof AgentLoginSessionSchema>;
+
+export const StartAgentLoginInputSchema = z.object({
+  profileId: z.string().nullable().optional(),
+  createNewSlot: z.boolean().default(false),
+  setAsDefault: z.boolean().default(true),
+  loginMode: AgentLoginModeSchema.default('browser_oauth'),
+  labelHint: z.string().optional()
+});
+export type StartAgentLoginInput = z.infer<typeof StartAgentLoginInputSchema>;
+
+export const SubmitAgentLoginCodeInputSchema = z.object({
+  code: z.string().min(1)
+});
+export type SubmitAgentLoginCodeInput = z.infer<typeof SubmitAgentLoginCodeInputSchema>;
 
 export const AgentAuthModeSchema = z.enum(['oauth', 'api_key', 'provider']);
 export type AgentAuthMode = z.infer<typeof AgentAuthModeSchema>;
@@ -701,7 +883,8 @@ export const GeneralSettingsSchema = z.object({
   uiDensity: z.enum(['comfortable', 'compact']).default('comfortable'),
   laserIntensity: z.enum(['standard', 'subtle', 'off']).default('standard'),
   desktopNotifications: z.boolean().default(true),
-  soundEffects: z.boolean().default(false)
+  soundEffects: z.boolean().default(false),
+  autoCheckAgentUpdates: z.boolean().default(true)
 });
 export type GeneralSettings = z.infer<typeof GeneralSettingsSchema>;
 
@@ -989,12 +1172,14 @@ export const BoardAutomationSettingsSchema = z.object({
     .default('请审查当前工作区的代码变更与架构边界，总结改动亮点、潜在风险及验收结论。'),
   pinBlockedFirst: z.boolean().default(true),
   heartbeatJobs: z.array(HeartbeatJobSchema).default([]),
-  workflowTemplates: z.array(WorkflowTemplateSchema).default([])
+  workflowTemplates: z.array(WorkflowTemplateSchema).default([]),
+  columnAgents: z.record(z.string(), AgentIdSchema.nullable()).default({})
 });
 export type BoardAutomationSettings = z.infer<typeof BoardAutomationSettingsSchema>;
 
 export const PhasorSettingsSchema = z.object({
   engines: z.record(z.string(), AgentEngineConfigSchema).default({}),
+  customAcpAgents: z.array(CustomAcpAgentConfigSchema).default([]),
   proxy: ProxySettingsSchema.default({}),
   quotaDisplay: QuotaDisplaySettingsSchema.default({}),
   accounts: AccountsSettingsSchema.default({}),
@@ -1159,6 +1344,14 @@ export const WsEventSchema = z.discriminatedUnion('event', [
   z.object({
     event: z.literal('agents.updated'),
     payload: z.array(AgentDetectionSchema)
+  }),
+  z.object({
+    event: z.literal('agent.install.updated'),
+    payload: AgentInstallJobSchema
+  }),
+  z.object({
+    event: z.literal('agent.login.updated'),
+    payload: AgentLoginSessionSchema
   }),
   z.object({
     event: z.literal('bot.status'),

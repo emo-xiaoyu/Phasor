@@ -1,7 +1,9 @@
 import { RotateCcw, Send, Terminal as TerminalIcon, Trash2, X } from 'lucide-react';
+import { AnimatePresence, motion } from 'motion/react';
 import { useEffect, useRef, useState } from 'react';
 import { getTerminalWsUrl } from '../api';
 import { useI18n } from '../i18n';
+import { applePanelSpring } from '../lib/motion';
 import { usePhasorStore } from '../store';
 
 function cleanTerminalOutput(raw: string): string {
@@ -51,8 +53,6 @@ export function TerminalDrawer() {
     }
   }, [output]);
 
-  if (!showTerminal) return null;
-
   const sendCommand = (line: string) => {
     if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) return;
     wsRef.current.send(JSON.stringify({ type: 'input', data: `${line}\r\n` }));
@@ -72,7 +72,16 @@ export function TerminalDrawer() {
   };
 
   return (
-    <div className="flex h-64 shrink-0 flex-col border-t border-slate-200/90 bg-white text-slate-800">
+    <AnimatePresence initial={false}>
+      {showTerminal && (
+        <motion.div
+          key="terminal-drawer"
+          initial={{ height: 0, opacity: 0 }}
+          animate={{ height: 256, opacity: 1 }}
+          exit={{ height: 0, opacity: 0 }}
+          transition={applePanelSpring}
+          className="flex shrink-0 flex-col overflow-hidden border-t border-slate-200/80 bg-white/90 text-slate-800 backdrop-blur-xl"
+        >
       <div className="flex items-center justify-between border-b border-slate-200/80 bg-slate-50/90 px-4 py-1.5 text-xs">
         <div className="flex items-center gap-2.5">
           <TerminalIcon className="h-3.5 w-3.5 text-sky-600" />
@@ -155,6 +164,8 @@ export function TerminalDrawer() {
           </form>
         </>
       )}
-    </div>
+        </motion.div>
+      )}
+    </AnimatePresence>
   );
 }

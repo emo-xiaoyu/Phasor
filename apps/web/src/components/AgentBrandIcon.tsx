@@ -23,7 +23,9 @@ const AGENT_SVG_MAP: Record<string, string> = {
   antigravity: antigravityIcon,
   gemini: geminiIcon,
   dsh: deepseekIcon,
-  opencode: opencodeIcon
+  opencode: opencodeIcon,
+  kimi: kimiIcon,
+  qwen: qwenIcon
 };
 
 export function AgentBrandIcon({ agentId, size = 16, className = '' }: AgentBrandIconProps) {

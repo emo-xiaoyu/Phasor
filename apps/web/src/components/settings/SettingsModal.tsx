@@ -1,5 +1,3 @@
-import { useGSAP } from '@gsap/react';
-import gsap from 'gsap';
 import {
   Bell,
   Bot,
@@ -20,10 +18,13 @@ import {
   UserCheck,
   X
 } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
+import { useState } from 'react';
 import { useI18n } from '../../i18n';
+import { appleSpring, modalBackdropVariants, modalPanelVariants } from '../../lib/motion';
 import { type SettingsTab, usePhasorStore } from '../../store';
 import { AccountsPoolTab } from './AccountsPoolTab';
+import { AgentAuthModal } from './AgentAuthModal';
 import { AgentEnginesTab } from './AgentEnginesTab';
 import { ChannelsMobileTab } from './ChannelsMobileTab';
 import { GeneralSystemTab } from './GeneralSystemTab';
@@ -48,41 +49,9 @@ interface NavItem {
 }
 
 export function SettingsModal() {
-  const { showSettingsModal, closeSettings, settingsTab, openSettings, settings } = usePhasorStore();
+  const { showSettingsModal, closeSettings, settingsTab, openSettings } = usePhasorStore();
   const { t } = useI18n();
   const [query, setQuery] = useState('');
-  const dialogRef = useRef<HTMLDivElement>(null);
-  const contentRef = useRef<HTMLDivElement>(null);
-  const reduceMotion =
-    settings.general.laserIntensity === 'off' ||
-    (typeof window !== 'undefined' &&
-      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
-
-  useGSAP(
-    () => {
-      if (!showSettingsModal || !dialogRef.current || reduceMotion) return;
-      gsap.fromTo(
-        dialogRef.current,
-        { scale: 0.96, y: 14, autoAlpha: 0 },
-        { scale: 1, y: 0, autoAlpha: 1, duration: 0.3, ease: 'expo.out', clearProps: 'transform' }
-      );
-    },
-    { dependencies: [showSettingsModal, reduceMotion], scope: dialogRef }
-  );
-
-  useGSAP(
-    () => {
-      if (!showSettingsModal || !contentRef.current || reduceMotion) return;
-      gsap.fromTo(
-        contentRef.current,
-        { y: 8, autoAlpha: 0 },
-        { y: 0, autoAlpha: 1, duration: 0.22, ease: 'power2.out', clearProps: 'transform' }
-      );
-    },
-    { dependencies: [settingsTab, showSettingsModal, reduceMotion], scope: contentRef }
-  );
-
-  if (!showSettingsModal) return null;
 
   const groups: Array<{ title: string; items: NavItem[] }> = [
     {
@@ -127,15 +96,26 @@ export function SettingsModal() {
   const q = query.trim().toLowerCase();
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/30 p-3 backdrop-blur-sm sm:p-6"
-      onClick={closeSettings}
-    >
-      <div
-        ref={dialogRef}
-        onClick={(e) => e.stopPropagation()}
-        className="flex h-[88vh] w-full max-w-6xl overflow-hidden rounded-2xl border border-slate-200/90 bg-[#F7F8FA] shadow-[0_28px_70px_-15px_rgba(15,23,42,0.28)]"
-      >
+    <AnimatePresence>
+      {showSettingsModal && (
+        <motion.div
+          key="settings-backdrop"
+          variants={modalBackdropVariants}
+          initial="hidden"
+          animate="visible"
+          exit="exit"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/24 p-3 backdrop-blur-md sm:p-6"
+          onClick={closeSettings}
+        >
+          <motion.div
+            key="settings-panel"
+            variants={modalPanelVariants}
+            initial="hidden"
+            animate="visible"
+            exit="exit"
+            onClick={(e) => e.stopPropagation()}
+            className="apple-glass-panel flex h-[88vh] w-full max-w-6xl overflow-hidden rounded-2xl !bg-[#F7F8FA]/92"
+          >
         {/* Left Navigation Sidebar */}
         <aside className="flex w-64 shrink-0 flex-col border-r border-slate-200/80 bg-white/95 p-3.5">
           <div className="mb-3 flex items-center justify-between px-1">
@@ -184,18 +164,25 @@ export function SettingsModal() {
                           key={item.id}
                           type="button"
                           onClick={() => openSettings(item.id)}
-                          className={`flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left font-medium transition ${
+                          className={`relative flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left font-medium transition-colors ${
                             active
-                              ? 'bg-sky-50 text-sky-900'
-                              : 'text-slate-600 hover:bg-slate-100/80 hover:text-slate-900'
+                              ? 'text-sky-900'
+                              : 'text-slate-600 hover:bg-slate-100/70 hover:text-slate-900'
                           }`}
                         >
-                          <span className="flex min-w-0 items-center gap-2">
+                          {active && (
+                            <motion.span
+                              layoutId="settings-nav-active-pill"
+                              transition={appleSpring}
+                              className="pointer-events-none absolute inset-0 rounded-xl bg-sky-50/95 ring-[0.5px] ring-sky-200/80"
+                            />
+                          )}
+                          <span className="relative z-10 flex min-w-0 items-center gap-2">
                             <Icon className={`h-3.5 w-3.5 shrink-0 ${active ? 'text-sky-600' : 'text-slate-400'}`} />
                             <span className="truncate">{t.settings.tabs[item.id]}</span>
                           </span>
                           {!item.ready && (
-                            <span className="shrink-0 rounded bg-slate-100 px-1.5 py-0.5 text-[9px] text-slate-400">
+                            <span className="relative z-10 shrink-0 rounded bg-slate-100 px-1.5 py-0.5 text-[9px] text-slate-400">
                               {t.settings.comingSoon}
                             </span>
                           )}
@@ -211,27 +198,39 @@ export function SettingsModal() {
 
         {/* Right Content Area */}
         <div className="flex-1 overflow-y-auto p-6">
-          <div ref={contentRef} className="mx-auto max-w-4xl">
-            {settingsTab === 'bot' && <PersonalBotTab />}
-            {settingsTab === 'agents' && <AgentEnginesTab />}
-            {settingsTab === 'accounts' && <AccountsPoolTab />}
-            {settingsTab === 'providers' && <ProvidersHubTab />}
-            {settingsTab === 'quotas' && <QuotasDisplayTab />}
-            {settingsTab === 'notifications' && <NotificationsDanmakuTab />}
-            {settingsTab === 'plugins' && <PluginsHubTab />}
-            {settingsTab === 'specialists' && <SpecialistsTab />}
-            {settingsTab === 'proxy' && <NetworkProxyTab />}
-            {settingsTab === 'permissions' && <PermissionsTab />}
-            {settingsTab === 'git' && <GitWorktreeTab />}
-            {settingsTab === 'projects' && <ProjectsSnippetsTab />}
-            {settingsTab === 'skills' && <SkillsRegistryTab />}
-            {settingsTab === 'mcp' && <McpServersTab />}
-            {settingsTab === 'channels' && <ChannelsMobileTab />}
-            {settingsTab === 'remote' && <RemoteHostsTab />}
-            {settingsTab === 'general' && <GeneralSystemTab />}
-          </div>
+          <AnimatePresence mode="wait" initial={false}>
+            <motion.div
+              key={settingsTab}
+              initial={{ opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -4 }}
+              transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+              className="mx-auto max-w-4xl"
+            >
+              {settingsTab === 'bot' && <PersonalBotTab />}
+              {settingsTab === 'agents' && <AgentEnginesTab />}
+              {settingsTab === 'accounts' && <AccountsPoolTab />}
+              {settingsTab === 'providers' && <ProvidersHubTab />}
+              {settingsTab === 'quotas' && <QuotasDisplayTab />}
+              {settingsTab === 'notifications' && <NotificationsDanmakuTab />}
+              {settingsTab === 'plugins' && <PluginsHubTab />}
+              {settingsTab === 'specialists' && <SpecialistsTab />}
+              {settingsTab === 'proxy' && <NetworkProxyTab />}
+              {settingsTab === 'permissions' && <PermissionsTab />}
+              {settingsTab === 'git' && <GitWorktreeTab />}
+              {settingsTab === 'projects' && <ProjectsSnippetsTab />}
+              {settingsTab === 'skills' && <SkillsRegistryTab />}
+              {settingsTab === 'mcp' && <McpServersTab />}
+              {settingsTab === 'channels' && <ChannelsMobileTab />}
+              {settingsTab === 'remote' && <RemoteHostsTab />}
+              {settingsTab === 'general' && <GeneralSystemTab />}
+            </motion.div>
+          </AnimatePresence>
         </div>
-      </div>
-    </div>
+          </motion.div>
+          <AgentAuthModal />
+        </motion.div>
+      )}
+    </AnimatePresence>
   );
 }

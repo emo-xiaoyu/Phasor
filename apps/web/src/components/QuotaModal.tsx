@@ -1,8 +1,10 @@
 import type { AgentId } from '@phasor/protocol';
 import { Gauge, Plus, Trash2, X } from 'lucide-react';
+import { AnimatePresence, motion } from 'motion/react';
 import { useState } from 'react';
 import { api } from '../api';
 import { useI18n } from '../i18n';
+import { modalBackdropVariants, modalPanelVariants } from '../lib/motion';
 import { usePhasorStore } from '../store';
 import { AgentBrandIcon } from './AgentBrandIcon';
 
@@ -15,8 +17,6 @@ export function QuotaModal() {
   const [envValue, setEnvValue] = useState('');
   const [autoFallback, setAutoFallback] = useState(true);
   const [fallbackAgentId, setFallbackAgentId] = useState<string>('');
-
-  if (!showQuotaModal) return null;
 
   const handleAdd = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -54,14 +54,26 @@ export function QuotaModal() {
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/25 p-4 backdrop-blur-sm"
-      onClick={() => setShowQuotaModal(false)}
-    >
-      <div
-        onClick={(e) => e.stopPropagation()}
-        className="phasor-animate-in flex max-h-[85vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-[0_24px_60px_-15px_rgba(15,23,42,0.22)]"
-      >
+    <AnimatePresence>
+      {showQuotaModal && (
+        <motion.div
+          key="quota-backdrop"
+          variants={modalBackdropVariants}
+          initial="hidden"
+          animate="visible"
+          exit="exit"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/22 p-4 backdrop-blur-md"
+          onClick={() => setShowQuotaModal(false)}
+        >
+          <motion.div
+            key="quota-panel"
+            variants={modalPanelVariants}
+            initial="hidden"
+            animate="visible"
+            exit="exit"
+            onClick={(e) => e.stopPropagation()}
+            className="apple-glass-panel flex max-h-[85vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl"
+          >
         <div className="flex items-center justify-between border-b border-slate-100 bg-slate-50/70 px-6 py-4">
           <div className="flex items-center gap-2.5">
             <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-sky-50 text-sky-600">
@@ -234,7 +246,9 @@ export function QuotaModal() {
             </div>
           </form>
         </div>
-      </div>
-    </div>
+          </motion.div>
+        </motion.div>
+      )}
+    </AnimatePresence>
   );
 }

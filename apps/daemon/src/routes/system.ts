@@ -2,13 +2,19 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  type AgentId,
+  AgentIdSchema,
   ChannelWebhookSchema,
   ConnectRuntimeTargetInputSchema,
   CreateQuotaProfileInputSchema,
   CreateSkillInputSchema,
+  CustomAcpAgentConfigSchema,
   HeartbeatJobSchema,
   PhasorSettingsSchema,
   SshHostProfileSchema,
+  StartAgentInstallInputSchema,
+  StartAgentLoginInputSchema,
+  SubmitAgentLoginCodeInputSchema,
   TestProviderInputSchema,
   UpsertSpecialistInputSchema,
   WorkflowTemplateSchema
@@ -41,6 +47,7 @@ export interface SystemRouteContext {
   pairingManager?: PairingManager;
   heartbeatScheduler?: HeartbeatScheduler;
   workflowEngine?: WorkflowEngine;
+  onShutdown?: () => void;
 }
 
 export function registerSystemRoutes(
@@ -65,9 +72,171 @@ export function registerSystemRoutes(
     });
   });
 
+  app.post('/api/daemon/shutdown', (c) => {
+    const remoteAddress = getRequestRemoteAddress(c);
+    if (remoteAddress && !isLoopbackRemoteAddress(remoteAddress)) {
+      return c.json({ error: 'Forbidden' }, 403);
+    }
+    if (ctx.onShutdown) {
+      setTimeout(() => {
+        ctx.onShutdown?.();
+      }, 50).unref?.();
+    }
+    return c.json({ ok: true });
+  });
+
   app.get('/api/agents', async (c) => {
     const refresh = c.req.query('refresh') === '1';
     return c.json(await runtime.detectAgents(refresh));
+  });
+
+  app.get('/api/agents/acp/presets', (c) => {
+    return c.json(runtime.listCustomAcpPresets());
+  });
+
+  app.post('/api/agents/acp/custom', async (c) => {
+    try {
+      const body = await c.req.json();
+      const parsed = CustomAcpAgentConfigSchema.safeParse(body);
+      if (!parsed.success) {
+        return c.json({ error: parsed.error.flatten() }, 400);
+      }
+      const agents = await runtime.upsertCustomAcpAgent(parsed.data);
+      return c.json(agents, 201);
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+    }
+  });
+
+  app.delete('/api/agents/acp/custom/:id', async (c) => {
+    const agents = await runtime.deleteCustomAcpAgent(c.req.param('id'));
+    return c.json(agents);
+  });
+
+  app.post('/api/agents/acp/probe', async (c) => {
+    try {
+      const body = (await c.req.json()) as {
+        command?: string;
+        args?: string[];
+        env?: Record<string, string>;
+      };
+      if (!body?.command?.trim()) {
+        return c.json({ error: 'command is required' }, 400);
+      }
+      const res = await runtime.probeCustomAcpAgent({
+        command: body.command,
+        args: Array.isArray(body.args) ? body.args : ['acp'],
+        env: body.env ?? {}
+      });
+      return c.json(res);
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+    }
+  });
+
+  app.get('/api/agents/install-jobs', (c) => {
+    return c.json(runtime.listAgentInstallJobs());
+  });
+
+  app.post('/api/agents/check-updates', async (c) => {
+    let agentId: AgentId | undefined;
+    try {
+      const body = (await c.req.json()) as { agentId?: string };
+      if (body?.agentId) {
+        const parsed = AgentIdSchema.safeParse(body.agentId);
+        if (!parsed.success) {
+          return c.json({ error: 'Invalid agentId' }, 400);
+        }
+        agentId = parsed.data;
+      }
+    } catch {
+      // Optional JSON body
+    }
+    return c.json(await runtime.checkAgentUpdates(agentId, true));
+  });
+
+  app.post('/api/agents/update-all', async (c) => {
+    let useMirror = true;
+    try {
+      const body = (await c.req.json()) as { useMirror?: boolean };
+      if (typeof body?.useMirror === 'boolean') {
+        useMirror = body.useMirror;
+      }
+    } catch {
+      // Optional JSON body
+    }
+    return c.json(await runtime.updateAllOutdatedAgents(useMirror), 201);
+  });
+
+  app.post('/api/agents/:id/install', async (c) => {
+    const agentParsed = AgentIdSchema.safeParse(c.req.param('id'));
+    if (!agentParsed.success) {
+      return c.json({ error: 'Invalid agent id' }, 400);
+    }
+    let body: unknown = {};
+    try {
+      body = await c.req.json();
+    } catch {
+      body = {};
+    }
+    const parsed = StartAgentInstallInputSchema.safeParse(body);
+    if (!parsed.success) {
+      return c.json({ error: parsed.error.flatten() }, 400);
+    }
+    try {
+      return c.json(runtime.startAgentInstall(agentParsed.data, parsed.data), 201);
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+    }
+  });
+
+  app.post('/api/agents/install-jobs/:jobId/cancel', (c) => {
+    const job = runtime.cancelAgentInstall(c.req.param('jobId'));
+    if (!job) return c.json({ error: 'Install job not found' }, 404);
+    return c.json(job);
+  });
+
+  app.get('/api/agents/login-sessions', (c) => {
+    return c.json(runtime.listAgentLoginSessions());
+  });
+
+  app.post('/api/agents/:id/login', async (c) => {
+    const agentParsed = AgentIdSchema.safeParse(c.req.param('id'));
+    if (!agentParsed.success) {
+      return c.json({ error: 'Invalid agent id' }, 400);
+    }
+    let body: unknown = {};
+    try {
+      body = await c.req.json();
+    } catch {
+      body = {};
+    }
+    const parsed = StartAgentLoginInputSchema.safeParse(body);
+    if (!parsed.success) {
+      return c.json({ error: parsed.error.flatten() }, 400);
+    }
+    try {
+      return c.json(await runtime.startAgentLogin(agentParsed.data, parsed.data), 201);
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+    }
+  });
+
+  app.post('/api/agents/login-sessions/:sessionId/code', async (c) => {
+    const body = await c.req.json();
+    const parsed = SubmitAgentLoginCodeInputSchema.safeParse(body);
+    if (!parsed.success) {
+      return c.json({ error: parsed.error.flatten() }, 400);
+    }
+    const session = runtime.submitAgentLoginCode(c.req.param('sessionId'), parsed.data.code);
+    if (!session) return c.json({ error: 'Login session not found' }, 404);
+    return c.json(session);
+  });
+
+  app.post('/api/agents/login-sessions/:sessionId/cancel', (c) => {
+    const session = runtime.cancelAgentLogin(c.req.param('sessionId'));
+    if (!session) return c.json({ error: 'Login session not found' }, 404);
+    return c.json(session);
   });
 
   app.get('/api/specialists', (c) => c.json(runtime.listSpecialists()));
@@ -118,6 +287,18 @@ export function registerSystemRoutes(
     if (!body.path) return c.json({ error: 'Missing path' }, 400);
     const ok = await runtime.openLocalPath(body.path);
     if (!ok) return c.json({ error: 'Path not allowed' }, 403);
+    return c.json({ ok: true });
+  });
+
+  app.post('/api/settings/open-url', async (c) => {
+    const remoteAddress = getRequestRemoteAddress(c);
+    if (remoteAddress && !isLoopbackRemoteAddress(remoteAddress)) {
+      return c.json({ error: 'Forbidden' }, 403);
+    }
+    const body = (await c.req.json()) as { url?: string };
+    if (!body.url) return c.json({ error: 'Missing url' }, 400);
+    const ok = await runtime.openExternalUrl(body.url);
+    if (!ok) return c.json({ error: 'Invalid URL' }, 400);
     return c.json({ ok: true });
   });
 

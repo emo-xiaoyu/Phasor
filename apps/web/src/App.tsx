@@ -24,9 +24,11 @@ import {
   Terminal,
   X
 } from 'lucide-react';
+import { AnimatePresence, motion, MotionConfig } from 'motion/react';
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { api, connectWs, setStoredAccessToken } from './api';
+import { applePanelSpring, viewTransitionVariants } from './lib/motion';
 import { AgentBrandIcon } from './components/AgentBrandIcon';
 import { ApprovalDock } from './components/ApprovalDock';
 import { ChatView } from './components/ChatView';
@@ -323,6 +325,11 @@ export function App() {
 
   const mainPaneResetKey = `${viewMode}:${sidebarTab}:${botDockTab}:${selectedTaskId ?? ''}`;
 
+  const isMacElectron =
+    typeof window !== 'undefined' &&
+    Boolean(window.phasorDesktop?.isElectron && window.phasorDesktop?.platform === 'darwin');
+  const reducedMotionMode = settingsGeneral.laserIntensity === 'off' ? 'always' : 'user';
+
   if (authState === 'checking') {
     return (
       <div className="flex h-screen w-screen items-center justify-center bg-[#F5F6F8] text-xs text-slate-500">
@@ -346,10 +353,19 @@ export function App() {
   }
 
   return (
-    <div className="flex h-screen w-screen flex-col overflow-hidden bg-[var(--surface-bg)] text-slate-900">
+    <MotionConfig reducedMotion={reducedMotionMode}>
+    <div
+      className={`flex h-screen w-screen flex-col overflow-hidden text-slate-900 ${
+        isMacElectron ? 'bg-transparent' : 'bg-[var(--surface-bg)]'
+      }`}
+    >
       {/* Frosted Light Top Bar */}
-      <header className="flex h-13 shrink-0 items-center justify-between gap-2 border-b border-slate-200/80 bg-white/85 px-2.5 backdrop-blur-xl sm:px-3 xl:px-4">
-        <div className="flex shrink-0 items-center gap-2 sm:gap-3">
+      <header
+        className={`apple-drag-region flex h-13 shrink-0 items-center justify-between gap-2 border-b border-slate-200/75 bg-white/78 pr-2.5 backdrop-blur-2xl backdrop-saturate-150 sm:pr-3 xl:pr-4 ${
+          isMacElectron ? 'pl-[82px]' : 'pl-2.5 sm:pl-3 xl:pl-4'
+        }`}
+      >
+        <div className="apple-no-drag flex shrink-0 items-center gap-2 sm:gap-3">
           <button
             type="button"
             onClick={() => setMobileSidebarOpen((v) => !v)}
@@ -358,8 +374,8 @@ export function App() {
           >
             {mobileSidebarOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
           </button>
-          <div className="flex items-center gap-2">
-            <PhasorLogo size={30} />
+          <div className="flex items-center gap-2.5">
+            <PhasorLogo size={32} />
             <div className="leading-tight">
               <div className="text-sm font-bold tracking-tight text-slate-900">Phasor</div>
               <div className="hidden text-[10px] font-medium text-slate-400 xl:block">
@@ -484,8 +500,9 @@ export function App() {
         </div>
 
         {/* Segmented View Switcher */}
-        <nav aria-label="Main Views" className="shrink-0">
+        <nav aria-label="Main Views" className="apple-no-drag shrink-0">
           <FluidPillBar
+            groupId="main-views"
             variant="header"
             value={viewMode}
             onChange={(id) => setViewMode(id)}
@@ -506,7 +523,7 @@ export function App() {
         </nav>
 
         {/* Right Controls */}
-        <div className="flex min-w-0 shrink-0 items-center gap-1.5 text-xs xl:gap-2">
+        <div className="apple-no-drag flex min-w-0 shrink-0 items-center gap-1.5 text-xs xl:gap-2">
           {approvalsCount > 0 && (
             <div className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-amber-300 bg-amber-50 px-2.5 py-1 text-[11px] font-semibold text-amber-800">
               <ShieldAlert className="h-3.5 w-3.5 shrink-0 animate-pulse text-amber-600" />
@@ -652,22 +669,66 @@ export function App() {
             </div>
           </div>
         )}
-        <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-          <main className="flex flex-1 overflow-hidden">
+        <div
+          className={`flex min-w-0 flex-1 flex-col overflow-hidden ${
+            isMacElectron ? 'bg-[var(--surface-bg)]' : ''
+          }`}
+        >
+          <main className="relative flex flex-1 overflow-hidden">
             <ErrorBoundary scope="pane" resetKey={mainPaneResetKey}>
               <Suspense fallback={<ViewFallback label={t.app.loadingView} />}>
-                {viewMode === 'chat' &&
-                  (sidebarTab === 'bot' ? (
-                    botDockTab === 'chat' ? (
-                      <BotFleetWorkspace />
-                    ) : (
-                      <BotWorkspaceView />
-                    )
-                  ) : (
-                    <ChatView />
-                  ))}
-                {viewMode === 'board' && <BoardView />}
-                {viewMode === 'canvas' && <CanvasView />}
+                <AnimatePresence mode="wait" initial={false}>
+                  {viewMode === 'chat' && (
+                    <motion.div
+                      key={
+                        sidebarTab === 'bot'
+                          ? botDockTab === 'chat'
+                            ? 'view-bot-fleet'
+                            : 'view-bot'
+                          : 'view-chat'
+                      }
+                      variants={viewTransitionVariants}
+                      initial="initial"
+                      animate="animate"
+                      exit="exit"
+                      className="flex flex-1 overflow-hidden"
+                    >
+                      {sidebarTab === 'bot' ? (
+                        botDockTab === 'chat' ? (
+                          <BotFleetWorkspace />
+                        ) : (
+                          <BotWorkspaceView />
+                        )
+                      ) : (
+                        <ChatView />
+                      )}
+                    </motion.div>
+                  )}
+                  {viewMode === 'board' && (
+                    <motion.div
+                      key="view-board"
+                      variants={viewTransitionVariants}
+                      initial="initial"
+                      animate="animate"
+                      exit="exit"
+                      className="flex flex-1 overflow-hidden"
+                    >
+                      <BoardView />
+                    </motion.div>
+                  )}
+                  {viewMode === 'canvas' && (
+                    <motion.div
+                      key="view-canvas"
+                      variants={viewTransitionVariants}
+                      initial="initial"
+                      animate="animate"
+                      exit="exit"
+                      className="flex flex-1 overflow-hidden"
+                    >
+                      <CanvasView />
+                    </motion.div>
+                  )}
+                </AnimatePresence>
               </Suspense>
             </ErrorBoundary>
           </main>
@@ -679,15 +740,24 @@ export function App() {
             </ErrorBoundary>
           )}
         </div>
-        {showInspector && (
-          <div className="fixed inset-0 z-40 flex bg-white md:static md:inset-auto md:z-auto md:bg-transparent">
-            <ErrorBoundary scope="pane">
-              <Suspense fallback={<ViewFallback label={t.app.loadingView} />}>
-                <InspectorPanel />
-              </Suspense>
-            </ErrorBoundary>
-          </div>
-        )}
+        <AnimatePresence initial={false}>
+          {showInspector && (
+            <motion.div
+              key="inspector-panel-wrap"
+              initial={{ opacity: 0, x: 24 }}
+              animate={{ opacity: 1, x: 0 }}
+              exit={{ opacity: 0, x: 20 }}
+              transition={applePanelSpring}
+              className="fixed inset-0 z-40 flex shrink-0 overflow-hidden bg-white md:static md:inset-auto md:z-auto md:bg-transparent"
+            >
+              <ErrorBoundary scope="pane">
+                <Suspense fallback={<ViewFallback label={t.app.loadingView} />}>
+                  <InspectorPanel />
+                </Suspense>
+              </ErrorBoundary>
+            </motion.div>
+          )}
+        </AnimatePresence>
       </div>
 
       <DanmakuOverlay />
@@ -854,5 +924,6 @@ export function App() {
         </div>
       </footer>
     </div>
+    </MotionConfig>
   );
 }

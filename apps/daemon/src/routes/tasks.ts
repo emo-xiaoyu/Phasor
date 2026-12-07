@@ -1,8 +1,10 @@
 import {
+  CreateSubTopicInputSchema,
   CreateTaskInputSchema,
   ForkNodeInputSchema,
   GitCommitInputSchema,
   HandoverInputSchema,
+  MergeSubTopicBackInputSchema,
   ResolveApprovalInputSchema,
   StartRunInputSchema,
   UpdateTaskInputSchema
@@ -51,6 +53,50 @@ export function registerTaskRoutes(
     const ok = runtime.deleteTask(id);
     if (!ok) return c.json({ error: 'Task not found' }, 404);
     return c.json({ ok: true });
+  });
+
+  app.post('/api/tasks/:id/subtopics', async (c) => {
+    try {
+      let body: unknown = {};
+      try {
+        body = await c.req.json();
+      } catch {
+        body = {};
+      }
+      const parsed = CreateSubTopicInputSchema.safeParse(body);
+      if (!parsed.success) {
+        return c.json({ error: parsed.error.flatten() }, 400);
+      }
+      const subTask = runtime.createSubTopic(c.req.param('id'), parsed.data);
+      return c.json(subTask, 201);
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+    }
+  });
+
+  app.post('/api/tasks/:id/merge-to-parent', async (c) => {
+    try {
+      let body: unknown = {};
+      try {
+        body = await c.req.json();
+      } catch {
+        body = {};
+      }
+      const parsed = MergeSubTopicBackInputSchema.safeParse(body);
+      if (!parsed.success) {
+        return c.json({ error: parsed.error.flatten() }, 400);
+      }
+      const res = runtime.mergeSubTopicToParent(c.req.param('id'), parsed.data);
+      return c.json(res, 201);
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+    }
+  });
+
+  app.post('/api/tasks/:id/promote', (c) => {
+    const promoted = runtime.promoteSubTopic(c.req.param('id'));
+    if (!promoted) return c.json({ error: 'Sub-topic not found' }, 404);
+    return c.json(promoted);
   });
 
   app.get('/api/tasks/:id/runs', (c) => {

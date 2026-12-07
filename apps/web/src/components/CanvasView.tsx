@@ -331,7 +331,11 @@ function SessionWindowNode({ data }: NodeProps<Node<SessionWindowData>>) {
 
       {/* Independent Live Conversation Body */}
       {!data.minimized && (
-        <div className="nodrag nowheel flex min-h-0 flex-1 flex-col rounded-b-2xl bg-[#F9FAFC]">
+        <div
+          className={`nodrag nowheel flex min-h-0 flex-1 flex-col rounded-b-2xl bg-[#F9FAFC] ${
+            !isSelected && !activeRun ? 'phasor-canvas-pane-inactive' : ''
+          }`}
+        >
           <SessionConversationPane task={task} variant="canvas" />
         </div>
       )}
@@ -628,8 +632,9 @@ function CanvasWorkspace() {
           }}
           minZoom={0.2}
           maxZoom={1.6}
-          panOnScroll={false}
-          zoomOnScroll
+          panOnScroll
+          zoomOnPinch
+          zoomOnScroll={false}
           zoomOnDoubleClick={false}
           proOptions={{ hideAttribution: true }}
         >
@@ -771,7 +776,7 @@ function CanvasWorkspace() {
       {/* Bottom-Center Floating Dual-Pill Control Dock */}
       <div className="pointer-events-none absolute right-0 bottom-5 left-0 z-20 flex items-center justify-center gap-2.5 px-4">
         {/* Undo / Redo Pill */}
-        <div className="pointer-events-auto flex items-center gap-0.5 rounded-full border border-slate-200/90 bg-white/95 p-1 shadow-[0_8px_24px_-6px_rgba(15,23,42,0.12)] backdrop-blur-md">
+        <div className="apple-glass-pill pointer-events-auto flex items-center gap-0.5 rounded-full p-1">
           <button
             type="button"
             disabled={canvasPast.length === 0}
@@ -793,7 +798,7 @@ function CanvasWorkspace() {
         </div>
 
         {/* Main Action Pill */}
-        <div className="pointer-events-auto relative flex items-center gap-1 rounded-full border border-slate-200/90 bg-white/95 p-1 shadow-[0_8px_24px_-6px_rgba(15,23,42,0.12)] backdrop-blur-md">
+        <div className="apple-glass-pill pointer-events-auto relative flex items-center gap-1 rounded-full p-1">
           <button
             type="button"
             disabled={creatingQuick}
@@ -984,7 +989,7 @@ function CanvasWorkspace() {
       </div>
 
       {/* Bottom-Right Viewport HUD (Layers + MiniMap Toggle + Zoom Controls) */}
-      <div className="pointer-events-auto absolute right-4.5 bottom-5 z-20 flex items-center gap-1 rounded-full border border-slate-200/90 bg-white/95 p-1 shadow-[0_8px_24px_-6px_rgba(15,23,42,0.12)] backdrop-blur-md">
+      <div className="apple-glass-pill pointer-events-auto absolute right-4.5 bottom-5 z-20 flex items-center gap-1 rounded-full p-1">
         <div className="relative">
           <button
             type="button"

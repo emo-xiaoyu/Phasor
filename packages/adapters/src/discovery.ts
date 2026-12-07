@@ -11,7 +11,13 @@ import type {
   QuotaWindow,
   ReasoningEffort
 } from '@phasor/protocol';
-import { buildSubprocessEnv, resolveCommand, resolveSpawnTarget } from './process-helper.js';
+import {
+  buildSubprocessEnv,
+  clearResolvedBinaryCache,
+  resolveCommand,
+  resolveSpawnTarget
+} from './process-helper.js';
+import { getAgentLifecycleMeta, getCachedVersionCheck, isNewerSemver } from './lifecycle.js';
 import type { AgentAdapter } from './types.js';
 
 interface DiscoveryCacheEntry {
@@ -91,12 +97,13 @@ function checkLocalTcp(urlStr: string, timeoutMs = 300): Promise<boolean> {
 function runQuickCommand(
   command: string,
   args: string[],
-  timeoutMs = 5000
+  timeoutMs = 5000,
+  envOverrides: Record<string, string> = {}
 ): Promise<{ code: number | null; stdout: string; stderr: string }> {
   return new Promise((resolve) => {
     const target = resolveSpawnTarget(command, args);
     const child = spawn(target.command, target.args, {
-      env: buildSubprocessEnv(),
+      env: buildSubprocessEnv(envOverrides),
       shell: target.shell,
       windowsHide: true,
       stdio: ['ignore', 'pipe', 'pipe']
@@ -169,8 +176,11 @@ async function probeCliVersion(command: string): Promise<string | null> {
   return line ? line.slice(0, 48) : null;
 }
 
-async function probeCodex(base: AgentDetection): Promise<AgentDetection> {
-  const home = os.homedir();
+async function probeCodex(
+  base: AgentDetection,
+  envOverrides: Record<string, string> = {}
+): Promise<AgentDetection> {
+  const codexHome = envOverrides.CODEX_HOME || path.join(os.homedir(), '.codex');
   const liveModels: AgentModelOption[] = [];
   let defaultModel: string | null = null;
   let liveQuotaPercent: number | null = null;
@@ -181,7 +191,7 @@ async function probeCodex(base: AgentDetection): Promise<AgentDetection> {
   await new Promise<void>((resolve) => {
     const target = resolveSpawnTarget('codex', ['-c', 'mcp_servers={}', 'app-server']);
     const child = spawn(target.command, target.args, {
-      env: buildSubprocessEnv(),
+      env: buildSubprocessEnv(envOverrides),
       shell: target.shell,
       windowsHide: true,
       stdio: ['pipe', 'pipe', 'pipe']
@@ -306,7 +316,7 @@ async function probeCodex(base: AgentDetection): Promise<AgentDetection> {
     const seen = new Set<string>();
     const cache = readJsonSafe<{
       models?: Array<{ slug?: string; display_name?: string; visibility?: string }>;
-    }>(path.join(home, '.codex', 'models_cache.json'));
+    }>(path.join(codexHome, 'models_cache.json'));
     for (const m of cache?.models ?? []) {
       if (
         !m.slug ||
@@ -331,7 +341,7 @@ async function probeCodex(base: AgentDetection): Promise<AgentDetection> {
   const accounts: DetectedAccount[] = [];
   const seenEmails = new Set<string>();
   const auth = readJsonSafe<{ auth_mode?: string; tokens?: { id_token?: string } }>(
-    path.join(home, '.codex', 'auth.json')
+    path.join(codexHome, 'auth.json')
   );
   const jwt = decodeJwtPayload(auth?.tokens?.id_token);
   const activeEmail = typeof jwt?.email === 'string' ? jwt.email : null;
@@ -358,7 +368,7 @@ async function probeCodex(base: AgentDetection): Promise<AgentDetection> {
 
   const vault = readJsonSafe<{
     accounts?: Array<{ email?: string; label?: string; planType?: string }>;
-  }>(path.join(home, '.codex', '.codexhost-native-accounts', 'vault.json'));
+  }>(path.join(codexHome, '.codexhost-native-accounts', 'vault.json'));
   for (const va of vault?.accounts ?? []) {
     const email = va.email || va.label;
     if (!email || seenEmails.has(email)) continue;
@@ -401,17 +411,20 @@ async function probeCodex(base: AgentDetection): Promise<AgentDetection> {
   };
 }
 
-async function probeOpenCode(base: AgentDetection): Promise<AgentDetection> {
+async function probeOpenCode(
+  base: AgentDetection,
+  envOverrides: Record<string, string> = {}
+): Promise<AgentDetection> {
   const models: AgentModelOption[] = [];
   let defaultModel: string | null = null;
   const accounts: DetectedAccount[] = [];
 
   const [authOut] = await Promise.all([
-    runQuickCommand('opencode', ['auth', 'list'], 3500),
+    runQuickCommand('opencode', ['auth', 'list'], 3500, envOverrides),
     new Promise<void>((resolve) => {
       const target = resolveSpawnTarget('opencode', ['acp']);
       const child = spawn(target.command, target.args, {
-        env: buildSubprocessEnv(),
+        env: buildSubprocessEnv(envOverrides),
         shell: target.shell,
         stdio: ['pipe', 'pipe', 'pipe']
       });
@@ -536,8 +549,11 @@ async function probeOpenCode(base: AgentDetection): Promise<AgentDetection> {
   };
 }
 
-async function probePi(base: AgentDetection): Promise<AgentDetection> {
-  const piDir = path.join(os.homedir(), '.pi', 'agent');
+async function probePi(
+  base: AgentDetection,
+  envOverrides: Record<string, string> = {}
+): Promise<AgentDetection> {
+  const piDir = envOverrides.PI_CODING_AGENT_DIR || path.join(os.homedir(), '.pi', 'agent');
   const settings = readJsonSafe<{ defaultProvider?: string; defaultModel?: string }>(
     path.join(piDir, 'settings.json')
   );
@@ -589,6 +605,7 @@ async function probePi(base: AgentDetection): Promise<AgentDetection> {
   }
 
   const accounts: DetectedAccount[] = [];
+  const preferredPiProvider = envOverrides.PHASOR_PI_PROVIDER;
   for (const prov of authProviders) {
     accounts.push({
       id: `acct-pi-${prov}`,
@@ -597,8 +614,8 @@ async function probePi(base: AgentDetection): Promise<AgentDetection> {
       email: null,
       plan: 'Pi Auth',
       source: 'pi-auth',
-      isActive: prov === settings?.defaultProvider,
-      envOverrides: {}
+      isActive: preferredPiProvider ? prov === preferredPiProvider : prov === settings?.defaultProvider,
+      envOverrides: { PHASOR_PI_PROVIDER: prov }
     });
   }
   for (const prov of Object.keys(customModels?.providers ?? {})) {
@@ -610,8 +627,8 @@ async function probePi(base: AgentDetection): Promise<AgentDetection> {
         email: null,
         plan: 'Custom Provider',
         source: 'pi-models',
-        isActive: false,
-        envOverrides: {}
+        isActive: preferredPiProvider ? prov === preferredPiProvider : false,
+        envOverrides: { PHASOR_PI_PROVIDER: prov }
       });
     }
   }
@@ -631,17 +648,21 @@ async function probePi(base: AgentDetection): Promise<AgentDetection> {
   };
 }
 
-async function probeClaude(base: AgentDetection): Promise<AgentDetection> {
+async function probeClaude(
+  base: AgentDetection,
+  envOverrides: Record<string, string> = {}
+): Promise<AgentDetection> {
   const home = os.homedir();
+  const claudeDir = envOverrides.CLAUDE_CONFIG_DIR || path.join(home, '.claude');
   const claudeSettings = readJsonSafe<{
     model?: string;
     env?: Record<string, string>;
-  }>(path.join(home, '.claude', 'settings.json'));
+  }>(path.join(claudeDir, 'settings.json'));
   const claudeRoot = readJsonSafe<{
     oauthAccount?: { emailAddress?: string; organizationName?: string; billingType?: string };
-  }>(path.join(home, '.claude.json'));
+  }>(envOverrides.CLAUDE_CONFIG_DIR ? path.join(claudeDir, '.claude.json') : path.join(home, '.claude.json'));
 
-  const authRes = await runQuickCommand('claude', ['auth', 'status'], 3000);
+  const authRes = await runQuickCommand('claude', ['auth', 'status'], 3000, envOverrides);
   let loggedIn = false;
   let authPlan: string | null = null;
   let authEmail: string | null = null;
@@ -835,15 +856,53 @@ function groupAntigravityModels(rawModels: Array<{ id: string; label: string }>)
   return grouped;
 }
 
-async function probeAntigravity(base: AgentDetection): Promise<AgentDetection> {
+let agyProbeCache: { result: AgentDetection; expiresAt: number } | null = null;
+const AGY_PROBE_TTL_MS = 3 * 60_000;
+
+async function probeAntigravity(
+  base: AgentDetection,
+  envOverrides: Record<string, string> = {}
+): Promise<AgentDetection> {
+  // Every agy invocation boots a language server and touches the shared OS keyring login;
+  // throttle background probes so they never fight the local Antigravity desktop app.
+  if (agyProbeCache && Date.now() < agyProbeCache.expiresAt) {
+    return { ...agyProbeCache.result, ...pickLifecycleFields(base) };
+  }
+  const probed = await probeAntigravityUncached(base, envOverrides);
+  agyProbeCache = { result: probed, expiresAt: Date.now() + AGY_PROBE_TTL_MS };
+  return probed;
+}
+
+function pickLifecycleFields(base: AgentDetection): Partial<AgentDetection> {
+  return {
+    available: base.available,
+    commandPath: base.commandPath,
+    version: base.version,
+    canInstall: base.canInstall,
+    installCommand: base.installCommand,
+    latestVersion: base.latestVersion,
+    updateAvailable: base.updateAvailable,
+    updateCheckedAt: base.updateCheckedAt
+  };
+}
+
+export function invalidateAntigravityProbeCache(): void {
+  agyProbeCache = null;
+}
+
+async function probeAntigravityUncached(
+  base: AgentDetection,
+  envOverrides: Record<string, string> = {}
+): Promise<AgentDetection> {
   const home = os.homedir();
   const [modelsRes, usageRes] = await Promise.all([
-    runQuickCommand('agy', ['models'], 9000),
-    runQuickCommand('agy', ['usage'], 9000)
+    runQuickCommand('agy', ['models'], 9000, envOverrides),
+    runQuickCommand('agy', ['usage'], 9000, envOverrides)
   ]);
 
   const combined = `${modelsRes.stdout}\n${modelsRes.stderr}`;
-  const needsLogin = /please sign in/i.test(combined);
+  const needsLogin = /please sign in|not logged into antigravity|interactive oauth/i.test(combined) &&
+    !/^[a-z0-9][a-z0-9._-]+\t/im.test(modelsRes.stdout);
 
   const rawModels: Array<{ id: string; label: string }> = [];
   if (!needsLogin && modelsRes.stdout.trim()) {
@@ -928,13 +987,16 @@ async function probeAntigravity(base: AgentDetection): Promise<AgentDetection> {
   };
 }
 
-async function probeGemini(base: AgentDetection): Promise<AgentDetection> {
-  const home = os.homedir();
+async function probeGemini(
+  base: AgentDetection,
+  envOverrides: Record<string, string> = {}
+): Promise<AgentDetection> {
+  const gemRoot = envOverrides.GEMINI_CLI_HOME || os.homedir();
   const settings = readJsonSafe<{ model?: { name?: string } }>(
-    path.join(home, '.gemini', 'settings.json')
+    path.join(gemRoot, '.gemini', 'settings.json')
   );
   const googleAccounts = readJsonSafe<{ active?: string; old?: string[] }>(
-    path.join(home, '.gemini', 'google_accounts.json')
+    path.join(gemRoot, '.gemini', 'google_accounts.json')
   );
   const configuredModel = settings?.model?.name;
 
@@ -969,7 +1031,7 @@ async function probeGemini(base: AgentDetection): Promise<AgentDetection> {
   await new Promise<void>((resolve) => {
     const target = resolveSpawnTarget('gemini', ['--acp']);
     const child = spawn(target.command, target.args, {
-      env: buildSubprocessEnv(),
+      env: buildSubprocessEnv(envOverrides),
       shell: target.shell,
       stdio: ['pipe', 'pipe', 'pipe']
     });
@@ -1058,11 +1120,14 @@ async function probeGemini(base: AgentDetection): Promise<AgentDetection> {
 
 export async function discoverAgentsAsync(
   adapters: AgentAdapter[],
-  opts?: { forceRefresh?: boolean }
+  opts?: { forceRefresh?: boolean; activeEnvByAgent?: Partial<Record<AgentId, Record<string, string>>> }
 ): Promise<AgentDetection[]> {
   const now = Date.now();
   if (!opts?.forceRefresh && discoveryCache && now < discoveryCache.expiresAt) {
     return discoveryCache.agents;
+  }
+  if (opts?.forceRefresh) {
+    clearResolvedBinaryCache();
   }
 
   const defaultCapabilities = {
@@ -1078,6 +1143,31 @@ export async function discoverAgentsAsync(
   const results = await Promise.all(
     adapters.map(async (adapter): Promise<AgentDetection> => {
       const capabilities = adapter.capabilities ?? defaultCapabilities;
+      const lifecycle = getAgentLifecycleMeta(adapter.id);
+      const cachedVer = getCachedVersionCheck(adapter.id);
+      const lifecycleFields = {
+        canInstall: lifecycle.canInstall,
+        installCommand: lifecycle.installCommand ?? adapter.installCommandHint ?? null,
+        supportsMirrorInstall: lifecycle.supportsMirrorInstall,
+        supportsOAuthLogin: lifecycle.supportsOAuthLogin,
+        supportsDeviceAuth: lifecycle.supportsDeviceAuth,
+        consoleKeyUrl: lifecycle.consoleKeyUrl,
+        latestVersion: cachedVer?.latestVersion ?? null,
+        updateAvailable: false,
+        updateCheckedAt: cachedVer?.checkedAt ?? null,
+        isCustomAcp: Boolean(adapter.isCustomAcp),
+        acpProtocolMode:
+          adapter.acpProtocolMode ??
+          (adapter.mode === 'builtin'
+            ? ('builtin' as const)
+            : adapter.isCustomAcp
+              ? ('custom_acp' as const)
+              : adapter.transport === 'acp'
+                ? ('native_acp' as const)
+                : ('hybrid_bridge' as const)),
+        acpCommandArgs: adapter.acpCommandArgs ?? [],
+        description: adapter.description ?? null
+      };
       if (adapter.mode === 'builtin') {
         return {
           id: adapter.id,
@@ -1099,7 +1189,8 @@ export async function discoverAgentsAsync(
           quotaWindowPrimary: null,
           quotaWindowSecondary: null,
           models: adapter.models ?? [],
-          defaultModel: adapter.defaultModel ?? null
+          defaultModel: adapter.defaultModel ?? null,
+          ...lifecycleFields
         };
       }
 
@@ -1125,24 +1216,27 @@ export async function discoverAgentsAsync(
         quotaWindowPrimary: null,
         quotaWindowSecondary: null,
         models: adapter.models ?? [],
-        defaultModel: adapter.defaultModel ?? null
+        defaultModel: adapter.defaultModel ?? null,
+        ...lifecycleFields,
+        updateAvailable: Boolean(found && isNewerSemver(version, cachedVer?.latestVersion ?? null))
       };
 
       if (!found) return base;
+      const activeEnv = opts?.activeEnvByAgent?.[adapter.id] ?? {};
 
       switch (adapter.id) {
         case 'codex':
-          return probeCodex(base);
+          return probeCodex(base, activeEnv);
         case 'opencode':
-          return probeOpenCode(base);
+          return probeOpenCode(base, activeEnv);
         case 'pi':
-          return probePi(base);
+          return probePi(base, activeEnv);
         case 'claude':
-          return probeClaude(base);
+          return probeClaude(base, activeEnv);
         case 'antigravity':
-          return probeAntigravity(base);
+          return probeAntigravity(base, activeEnv);
         case 'gemini':
-          return probeGemini(base);
+          return probeGemini(base, activeEnv);
         default:
           return base;
       }

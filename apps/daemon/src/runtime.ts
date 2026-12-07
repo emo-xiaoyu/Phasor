@@ -5,15 +5,31 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   type AdapterProviderConfig,
+  type AgentLoginController,
+  CUSTOM_ACP_AGENT_PRESETS,
+  checkAgentLatestVersion,
   detectAgents,
   detectAgentsLive,
+  disposeAcpSessionPool,
   getAdapter,
+  getAgentLifecycleMeta,
+  getCachedAgents,
   getDetectedSystemProxy,
+  getIsolatedSlotDirIfOwned,
+  hasSecretEnvKey,
   inferProviderModelSpec,
+  inspectQuotaProfileAuth,
+  invalidateAntigravityProbeCache,
   normalizeAnthropicSdkBaseUrl,
   normalizeOpenAiBaseUrl,
+  probeAcpAgent,
+  provisionIsolatedAccountSlot,
+  runAgentInstall,
+  setCustomCommandPaths,
   setDiscoveryCacheFile,
-  setRuntimeProxySettings
+  setRuntimeProxySettings,
+  startAgentLoginFlow,
+  syncCustomAcpAgents
 } from '@phasor/adapters';
 import {
   buildForkPrompt,
@@ -27,9 +43,13 @@ import {
   provisionWorktree,
   removeWorktree
 } from '@phasor/core';
+import { BuiltinAgentIdSchema } from '@phasor/protocol';
 import type {
+  AcpProbeResult,
   AgentDetection,
   AgentId,
+  AgentInstallJob,
+  AgentLoginSession,
   AllowedToolRule,
   ApprovalOption,
   ApprovalRequest,
@@ -53,7 +73,9 @@ import type {
   ChannelWebhook,
   CreateQuotaProfileInput,
   CreateSkillInput,
+  CreateSubTopicInput,
   CreateTaskInput,
+  CustomAcpAgentConfig,
   DaemonLogEntry,
   DiffResponse,
   DirectoryEntryItem,
@@ -70,6 +92,7 @@ import type {
   HandoverInput,
   LanAccessInfo,
   McpProbeResult,
+  MergeSubTopicBackInput,
   PhasorSettings,
   PickFolderResponse,
   ProviderModelSpec,
@@ -78,6 +101,8 @@ import type {
   ResolveApprovalInput,
   Run,
   SpecialistPreset,
+  StartAgentInstallInput,
+  StartAgentLoginInput,
   StartRunInput,
   SystemDiagnostics,
   Task,
@@ -133,11 +158,23 @@ export class PhasorRuntime {
   private readonly alwaysAllowedTools = new Map<string, Set<string>>();
   private readonly inFlightNodes = new Map<string, EventNode>();
   private readonly boardTriggerCooldown = new Map<string, number>();
+  private readonly queuedRuns = new Map<string, StartRunInput[]>();
+  private readonly pendingDeltas = new Map<
+    string,
+    { taskId: string; runId: string; nodeId: string; delta: string }
+  >();
+  private deltaFlushTimer: ReturnType<typeof setTimeout> | null = null;
+  private readonly installJobs = new Map<string, { job: AgentInstallJob; controller: AbortController }>();
+  private readonly loginSessions = new Map<
+    string,
+    { session: AgentLoginSession; controller: AgentLoginController }
+  >();
   private readonly logger: DaemonLogger;
   private readonly startedAtMs = Date.now();
   private readonly bot: PhasorBotController;
   private refreshTimer: ReturnType<typeof setInterval> | null = null;
   private startupTimer: ReturnType<typeof setTimeout> | null = null;
+  private updateCheckTimer: ReturnType<typeof setInterval> | null = null;
 
   constructor(private readonly dataDir: string) {
     this.logger = new DaemonLogger(dataDir);
@@ -151,6 +188,9 @@ export class PhasorRuntime {
     this.seedDetectedLocalProviders();
     this.healOrphanedRuns();
     this.healEmptyWorktrees();
+    this.healImplicitTransportDefaults();
+    syncCustomAcpAgents(this.store.getSettings().customAcpAgents ?? []);
+    this.ensureWorkbenchControlSkill();
     setRuntimeProxySettings(this.store.getSettings().proxy);
     this.log('info', 'daemon', `Phasor runtime initialized (dataDir=${dataDir})`);
 
@@ -160,6 +200,11 @@ export class PhasorRuntime {
         .then((list) => {
           this.log('info', 'discovery', `Probed ${list.filter((a) => a.available).length} available agents`);
           this.broadcast({ event: 'agents.updated', payload: list });
+          if (this.store.getSettings().general.autoCheckAgentUpdates !== false) {
+            setTimeout(() => {
+              void this.checkAgentUpdates(undefined, false).catch(() => {});
+            }, 2500).unref?.();
+          }
         })
         .catch(() => {});
     }, 150);
@@ -171,6 +216,14 @@ export class PhasorRuntime {
         .catch(() => {});
     }, 300_000);
     this.refreshTimer.unref?.();
+
+    // Periodically check CLI updates in background every 6 hours when enabled
+    this.updateCheckTimer = setInterval(() => {
+      if (this.store.getSettings().general.autoCheckAgentUpdates !== false) {
+        void this.checkAgentUpdates(undefined, true).catch(() => {});
+      }
+    }, 6 * 60 * 60 * 1000);
+    this.updateCheckTimer.unref?.();
 
     this.bot = new PhasorBotController(this, this.store, dataDir, (evt) => this.broadcast(evt));
   }
@@ -187,6 +240,10 @@ export class PhasorRuntime {
     if (this.refreshTimer) {
       clearInterval(this.refreshTimer);
       this.refreshTimer = null;
+    }
+    if (this.updateCheckTimer) {
+      clearInterval(this.updateCheckTimer);
+      this.updateCheckTimer = null;
     }
     this.bot.dispose();
   }
@@ -226,6 +283,17 @@ export class PhasorRuntime {
         'daemon',
         `Recovered ${healedRuns} orphaned run(s) and ${healedTasks} task(s) from previous daemon session`
       );
+    }
+  }
+
+  private healImplicitTransportDefaults(): void {
+    // Earlier builds stamped every new task with preferredTransport='native', which forced
+    // dual-mode engines off their richer ACP channel. Clear it so engine defaults apply again.
+    for (const task of this.store.listTasks()) {
+      if (task.preferredTransport === 'native') {
+        const { preferredTransport: _drop, ...rest } = task;
+        this.store.upsertTask(rest as Task);
+      }
     }
   }
 
@@ -322,7 +390,22 @@ export class PhasorRuntime {
   }
 
   async detectAgents(forceRefresh = false): Promise<AgentDetection[]> {
-    const live = await detectAgentsLive({ forceRefresh });
+    const customPaths: Partial<Record<string, string | null>> = {};
+    for (const [id, cfg] of Object.entries(this.store.getSettings().engines)) {
+      if (cfg.customCommandPath) {
+        customPaths[id] = cfg.customCommandPath;
+      }
+    }
+    setCustomCommandPaths(customPaths);
+
+    const activeEnvByAgent: Partial<Record<AgentId, Record<string, string>>> = {};
+    for (const prof of this.store.listQuotaProfiles()) {
+      if (prof.isDefault && Object.keys(prof.envOverrides ?? {}).length > 0) {
+        activeEnvByAgent[prof.agentId] = prof.envOverrides;
+      }
+    }
+
+    const live = await detectAgentsLive({ forceRefresh, activeEnvByAgent });
     const genericDefaults = new Set([
       'Antigravity Local Auth',
       'Claude Local Auth',
@@ -382,7 +465,25 @@ export class PhasorRuntime {
         const patch: Partial<QuotaProfile> = {};
         if (activeAccount && genericDefaults.has(def.name)) {
           patch.name = activeAccount.label;
-          patch.envOverrides = activeAccount.envOverrides;
+          if (Object.keys(def.envOverrides ?? {}).length === 0 && Object.keys(activeAccount.envOverrides ?? {}).length > 0) {
+            patch.envOverrides = activeAccount.envOverrides;
+          }
+        }
+        if (activeAccount?.email && !def.accountEmail) {
+          patch.accountEmail = activeAccount.email;
+        }
+        if (activeAccount?.plan && !def.planLabel) {
+          patch.planLabel = activeAccount.plan;
+        }
+        if (agent.quotaWindowPrimary) {
+          const remain5h = Math.max(0, Math.round(100 - agent.quotaWindowPrimary.usedPercent));
+          patch.window5hRemainingPercent = remain5h;
+          patch.window5hResetsAt = agent.quotaWindowPrimary.resetsAt ?? null;
+        }
+        if (agent.quotaWindowSecondary) {
+          const remainWk = Math.max(0, Math.round(100 - agent.quotaWindowSecondary.usedPercent));
+          patch.windowWeeklyRemainingPercent = remainWk;
+          patch.windowWeeklyResetsAt = agent.quotaWindowSecondary.resetsAt ?? null;
         }
         if (activeAccount?.email && def.accountEmail !== activeAccount.email) {
           patch.accountEmail = activeAccount.email;
@@ -428,7 +529,7 @@ export class PhasorRuntime {
             updatedAt: new Date().toISOString()
           };
           this.store.upsertQuotaProfile(created);
-          this.broadcast({ event: 'quota.updated', payload: created });
+          this.broadcast({ event: 'quota.updated', payload: this.sanitizeQuotaProfile(created, agent) });
         } else {
           const patch: Partial<QuotaProfile> = {};
           if (!existing.accountEmail && acct.email) patch.accountEmail = acct.email;
@@ -621,6 +722,7 @@ export class PhasorRuntime {
 
     const next: PhasorSettings = {
       engines: nextEngines,
+      customAcpAgents: patch.customAcpAgents ?? cur.customAcpAgents ?? [],
       proxy: patch.proxy ? { ...cur.proxy, ...patch.proxy } : cur.proxy,
       quotaDisplay: patch.quotaDisplay
         ? { ...cur.quotaDisplay, ...patch.quotaDisplay }
@@ -646,6 +748,9 @@ export class PhasorRuntime {
       bot: nextBot
     };
     this.store.saveSettings(next);
+    if (patch.customAcpAgents) {
+      syncCustomAcpAgents(next.customAcpAgents);
+    }
     setRuntimeProxySettings(next.proxy);
     if (patch.providers) {
       const providerById = new Map(nextProviders.map((p) => [p.id, p]));
@@ -677,6 +782,59 @@ export class PhasorRuntime {
     }
     this.log('info', 'settings', `Updated settings (${Object.keys(patch).join(', ')})`);
     return this.getSanitizedSettings();
+  }
+
+  listCustomAcpPresets() {
+    return CUSTOM_ACP_AGENT_PRESETS;
+  }
+
+  async upsertCustomAcpAgent(config: CustomAcpAgentConfig): Promise<AgentDetection[]> {
+    const id = config.id.trim().toLowerCase();
+    if (BuiltinAgentIdSchema.safeParse(id).success) {
+      throw new Error(`Agent ID "${id}" is reserved by a built-in engine.`);
+    }
+    const normalized: CustomAcpAgentConfig = {
+      ...config,
+      id,
+      label: config.label.trim(),
+      command: config.command.trim(),
+      args: (config.args ?? []).map((s) => s.trim()).filter(Boolean)
+    };
+    const cur = this.store.getSettings();
+    const list = [...(cur.customAcpAgents ?? [])];
+    const idx = list.findIndex((item) => item.id === id);
+    if (idx >= 0) {
+      list[idx] = normalized;
+    } else {
+      list.push(normalized);
+    }
+    this.updateSettings({ customAcpAgents: list });
+    const agents = await this.detectAgents(true);
+    this.broadcast({ event: 'agents.updated', payload: agents });
+    this.log('info', 'acp', `Registered custom ACP agent "${id}" (${normalized.command} ${normalized.args.join(' ')})`);
+    return agents;
+  }
+
+  async deleteCustomAcpAgent(id: string): Promise<AgentDetection[]> {
+    const cur = this.store.getSettings();
+    const nextList = (cur.customAcpAgents ?? []).filter((item) => item.id !== id);
+    this.updateSettings({ customAcpAgents: nextList });
+    const agents = await this.detectAgents(true);
+    this.broadcast({ event: 'agents.updated', payload: agents });
+    this.log('info', 'acp', `Removed custom ACP agent "${id}"`);
+    return agents;
+  }
+
+  async probeCustomAcpAgent(input: {
+    command: string;
+    args: string[];
+    env?: Record<string, string>;
+  }): Promise<AcpProbeResult> {
+    return probeAcpAgent({
+      command: input.command.trim(),
+      args: (input.args ?? []).map((s) => s.trim()).filter(Boolean),
+      envOverrides: input.env ?? {}
+    });
   }
 
   getBotState(): BotStateSnapshot {
@@ -1072,10 +1230,14 @@ export class PhasorRuntime {
       activeModel: input.activeModel ?? null,
       executionMode: input.executionMode ?? settings.permissions.defaultExecutionMode ?? 'accept-edits',
       reasoningEffort: input.reasoningEffort ?? engineCfg?.reasoningEffort ?? 'medium',
-      preferredTransport: input.preferredTransport ?? 'native',
+      preferredTransport: input.preferredTransport,
       previewUrl: input.previewUrl,
       sessionIds: {},
       kind: input.kind ?? 'task',
+      parentTaskId: input.parentTaskId ?? null,
+      subTopicKind: input.subTopicKind ?? null,
+      forkFromNodeId: input.forkFromNodeId ?? null,
+      worktreeMode: input.worktreeMode ?? (provisioned.isolated ? 'isolated' : 'shared_parent'),
       priority: input.priority ?? 'normal',
       tags: input.tags ?? [],
       checklist: input.checklist ?? [],
@@ -1087,6 +1249,234 @@ export class PhasorRuntime {
     this.store.upsertTask(task);
     this.broadcast({ event: 'task.updated', payload: task });
     return task;
+  }
+
+  createSubTopic(parentId: string, input: CreateSubTopicInput): Task {
+    const rawParent = this.store.getTask(parentId);
+    if (!rawParent) {
+      throw new Error('Parent topic not found');
+    }
+    // Keep a clean 2-level Topic -> Sub-topic tree
+    const parent = rawParent.parentTaskId
+      ? (this.store.getTask(rawParent.parentTaskId) ?? rawParent)
+      : rawParent;
+
+    const id = crypto.randomUUID();
+    const now = new Date().toISOString();
+    const settings = this.store.getSettings();
+    const worktreeMode = input.worktreeMode ?? 'shared_parent';
+    const subTopicKind = input.subTopicKind ?? 'branch';
+    const agentId = input.activeAgentId ?? rawParent.activeAgentId;
+    const defaultTitle =
+      subTopicKind === 'fork'
+        ? `${rawParent.title} · 分叉`
+        : subTopicKind === 'delegate'
+          ? `${rawParent.title} · @${agentId}`
+          : `${rawParent.title} · 子主题`;
+    const title = input.title?.trim() || defaultTitle;
+
+    let branchName = parent.branchName;
+    let worktreePath = parent.worktreePath;
+    let useWorktree = false;
+
+    if (worktreeMode === 'isolated') {
+      const effectiveRoot = settings.git.worktreesRoot.trim() || this.worktreesRoot;
+      const provisioned = provisionWorktree({
+        repoPath: parent.repoPath,
+        taskId: id,
+        title,
+        worktreesRoot: effectiveRoot,
+        useWorktree: true,
+        branchPrefix: `${settings.git.branchPrefix}sub-`
+      });
+      branchName = provisioned.branchName;
+      worktreePath = provisioned.worktreePath;
+      useWorktree = provisioned.isolated;
+    }
+
+    const defaultProfile =
+      input.activeProfileId !== undefined
+        ? input.activeProfileId
+        : agentId === rawParent.activeAgentId
+          ? rawParent.activeProfileId
+          : (this.store.listQuotaProfiles().find((p) => p.agentId === agentId && p.isDefault)?.id ?? null);
+
+    const engineCfg = settings.engines[agentId];
+    const subTask: Task = {
+      id,
+      title,
+      description:
+        subTopicKind === 'fork'
+          ? `Forked from "${rawParent.title}"`
+          : `Sub-topic of "${parent.title}"`,
+      repoPath: parent.repoPath,
+      branchName,
+      worktreePath,
+      useWorktree,
+      status: 'todo',
+      activeAgentId: agentId,
+      activeProfileId: defaultProfile,
+      activeModel:
+        input.activeModel !== undefined
+          ? input.activeModel
+          : agentId === rawParent.activeAgentId
+            ? rawParent.activeModel
+            : (engineCfg?.defaultModel ?? null),
+      executionMode: input.executionMode ?? rawParent.executionMode,
+      reasoningEffort: input.reasoningEffort ?? rawParent.reasoningEffort,
+      preferredTransport: rawParent.preferredTransport,
+      previewUrl: parent.previewUrl,
+      sessionIds: {},
+      kind: parent.kind,
+      parentTaskId: parent.id,
+      subTopicKind,
+      forkFromNodeId: input.forkFromNodeId ?? null,
+      worktreeMode,
+      priority: parent.priority,
+      tags: [...parent.tags],
+      checklist: [],
+      archived: false,
+      createdAt: now,
+      updatedAt: now
+    };
+
+    this.store.upsertTask(subTask);
+    this.broadcast({ event: 'task.updated', payload: subTask });
+
+    // Seed inherited context from parent when forked from a specific node or topic
+    const parentNodes = this.listTreeNodes(rawParent.id);
+    if (parentNodes.length > 0 && (input.forkFromNodeId || subTopicKind === 'fork')) {
+      let slice = parentNodes;
+      if (input.forkFromNodeId) {
+        const idx = parentNodes.findIndex((n) => n.id === input.forkFromNodeId);
+        if (idx >= 0) {
+          slice = parentNodes.slice(0, idx + 1);
+        }
+      }
+      const recentDigest = slice
+        .filter((n) => n.type === 'prompt' || n.type === 'message' || n.type === 'handover')
+        .slice(-6)
+        .map((n) => `**[${n.type}] ${n.title}**\n${n.content.slice(0, 600)}`)
+        .join('\n\n---\n\n');
+      if (recentDigest) {
+        const seedNode: EventNode = {
+          id: crypto.randomUUID(),
+          taskId: subTask.id,
+          runId: 'fork-seed',
+          parentId: null,
+          type: 'handover',
+          agentId: subTask.activeAgentId,
+          title: `Context inherited from "${rawParent.title}"`,
+          content: recentDigest,
+          meta: {
+            sourceTaskId: rawParent.id,
+            forkFromNodeId: input.forkFromNodeId ?? null
+          },
+          createdAt: now
+        };
+        this.trees.append(seedNode);
+        this.broadcast({ event: 'node.appended', payload: seedNode });
+      }
+    }
+
+    if (input.initialPrompt?.trim()) {
+      const promptText = input.initialPrompt.trim();
+      const seedNodes = this.listTreeNodes(subTask.id);
+      const effectivePrompt =
+        seedNodes.length > 0 && seedNodes[0].type === 'handover'
+          ? `Context inherited from parent topic "${rawParent.title}":\n\n${seedNodes[0].content}\n\n---\n\nTask:\n${promptText}`
+          : promptText;
+      this.startRun(subTask.id, {
+        prompt: effectivePrompt,
+        agentId: subTask.activeAgentId,
+        profileId: subTask.activeProfileId,
+        model: subTask.activeModel,
+        executionMode: subTask.executionMode,
+        reasoningEffort: subTask.reasoningEffort
+      });
+    }
+
+    this.log('info', 'subtopic', `Created sub-topic "${subTask.title}" under "${parent.title}" (${subTopicKind}, ${worktreeMode})`);
+    return this.store.getTask(subTask.id) ?? subTask;
+  }
+
+  mergeSubTopicToParent(
+    subTaskId: string,
+    input: MergeSubTopicBackInput
+  ): { parentTask: Task; handoverNode: EventNode } {
+    const sub = this.store.getTask(subTaskId);
+    if (!sub || !sub.parentTaskId) {
+      throw new Error('Sub-topic or parent topic not found');
+    }
+    const parent = this.store.getTask(sub.parentTaskId);
+    if (!parent) {
+      throw new Error('Parent topic not found');
+    }
+
+    const subNodes = this.listTreeNodes(sub.id);
+    const lastMessages = subNodes
+      .filter((n) => n.type === 'message')
+      .slice(-2)
+      .map((n) => n.content.trim())
+      .filter(Boolean);
+    const diff = fs.existsSync(sub.worktreePath) ? captureGitDiff(sub.worktreePath) : null;
+    const parts: string[] = [];
+    if (input.note?.trim()) {
+      parts.push(input.note.trim());
+    }
+    if (lastMessages.length > 0) {
+      parts.push(lastMessages.join('\n\n'));
+    } else {
+      parts.push(`Sub-topic "${sub.title}" (${sub.status}) summary merged back.`);
+    }
+    if (diff && diff.changedFiles.length > 0) {
+      parts.push(`**Changed files (${diff.changedFiles.length})**:\n${diff.changedFiles.map((f) => `- \`${f}\``).join('\n')}`);
+    }
+
+    const parentNodes = this.listTreeNodes(parent.id);
+    const handoverNode: EventNode = {
+      id: crypto.randomUUID(),
+      taskId: parent.id,
+      runId: 'subtopic-merge',
+      parentId: parentNodes[parentNodes.length - 1]?.id ?? null,
+      type: 'handover',
+      agentId: sub.activeAgentId,
+      title: `Sub-topic Summary: ${sub.title}`,
+      content: parts.join('\n\n'),
+      meta: {
+        fromSubTopicId: sub.id,
+        fromSubTopicTitle: sub.title,
+        fromAgentId: sub.activeAgentId
+      },
+      createdAt: new Date().toISOString()
+    };
+    this.trees.append(handoverNode);
+    this.broadcast({ event: 'node.appended', payload: handoverNode });
+
+    if (input.autoContinueParent) {
+      this.startRun(parent.id, {
+        prompt: `The sub-topic "${sub.title}" has reported back with the following findings:\n\n${handoverNode.content}\n\nPlease incorporate these findings and continue the parent topic.`,
+        parentNodeId: handoverNode.id
+      });
+    }
+
+    this.log('info', 'subtopic', `Merged sub-topic "${sub.title}" summary back to "${parent.title}"`);
+    return { parentTask: this.store.getTask(parent.id) ?? parent, handoverNode };
+  }
+
+  promoteSubTopic(subTaskId: string): Task | null {
+    const sub = this.store.getTask(subTaskId);
+    if (!sub) return null;
+    const updated: Task = {
+      ...sub,
+      parentTaskId: null,
+      subTopicKind: null,
+      forkFromNodeId: null,
+      updatedAt: new Date().toISOString()
+    };
+    this.store.upsertTask(updated);
+    this.broadcast({ event: 'task.updated', payload: updated });
+    return updated;
   }
 
   updateTask(id: string, patch: UpdateTaskInput): Task | null {
@@ -1112,15 +1502,19 @@ export class PhasorRuntime {
     this.store.upsertTask(updated);
     this.broadcast({ event: 'task.updated', payload: updated });
 
-    // Daemon-side Board Column Auto-Handover (works for UI drag, MCP, Bot, and REST)
+    // Daemon-side Board Column Auto-Handover (supports columnAgents, autoStartOnRunning, autoReviewOnReview)
     if (patch.status && patch.status !== existing.status) {
-      this.maybeTriggerBoardColumnAutomation(updated, patch.status);
+      this.maybeTriggerBoardColumnAutomation(updated, existing.status, patch.status);
     }
 
     return updated;
   }
 
-  private maybeTriggerBoardColumnAutomation(task: Task, newStatus: Task['status']): void {
+  private maybeTriggerBoardColumnAutomation(
+    task: Task,
+    previousStatus: Task['status'],
+    newStatus: Task['status']
+  ): void {
     const boardCfg = this.store.getSettings().board;
     const now = Date.now();
     const cooldownKey = `${task.id}:${newStatus}`;
@@ -1131,6 +1525,28 @@ export class PhasorRuntime {
       .listRuns(task.id)
       .some((r) => r.status === 'running' || r.status === 'queued');
     if (hasRunning) return;
+
+    const colAgent = boardCfg?.columnAgents?.[newStatus];
+    if (colAgent) {
+      this.boardTriggerCooldown.set(cooldownKey, now);
+      const promptForCol =
+        newStatus === 'review'
+          ? boardCfg?.reviewPrompt ||
+            '请审查当前工作区的代码变更与架构边界，总结改动亮点、潜在风险及验收结论。'
+          : `Task moved to "${newStatus}" column. Please continue and complete the work for "${task.title}".`;
+      this.appendNode({
+        taskId: task.id,
+        runId: 'board-column-handoff',
+        parentId: this.trees.getLatestNode(task.id)?.id ?? null,
+        type: 'status',
+        agentId: colAgent,
+        title: `Board Handoff → ${colAgent}`,
+        content: `Status changed (${previousStatus} → ${newStatus}); automatically assigned to ${colAgent}.`,
+        meta: { fromStatus: previousStatus, toStatus: newStatus, columnAgent: colAgent }
+      });
+      this.startRun(task.id, { prompt: promptForCol, agentId: colAgent });
+      return;
+    }
 
     if (newStatus === 'running' && boardCfg.autoStartOnRunning && task.description.trim()) {
       this.boardTriggerCooldown.set(cooldownKey, now);
@@ -1151,6 +1567,258 @@ export class PhasorRuntime {
         agentId: reviewAgent,
         prompt: boardCfg.reviewPrompt
       });
+    }
+  }
+
+  private getWorkbenchMcpScriptPath(): string {
+    return path.join(os.homedir(), '.phasor', 'bin', 'phasor-mcp.cjs');
+  }
+
+  private ensureWorkbenchControlSkill(): void {
+    try {
+      const mcpPath = this.getWorkbenchMcpScriptPath();
+      fs.mkdirSync(path.dirname(mcpPath), { recursive: true });
+      const mcpSource = `#!/usr/bin/env node
+'use strict';
+const readline = require('node:readline');
+
+const DAEMON_URL = (process.env.PHASOR_DAEMON_URL || 'http://127.0.0.1:4318').replace(/\\/+$/, '');
+const TASK_ID = process.env.PHASOR_TASK_ID || '';
+
+const TOOLS = [
+  {
+    name: 'phasor_get_task_context',
+    description: 'Read the current Phasor task metadata, checklist, parent topic, and child sub-topics.',
+    inputSchema: { type: 'object', properties: { taskId: { type: 'string' } } }
+  },
+  {
+    name: 'phasor_update_checklist',
+    description: 'Update or check off checklist items on the current Phasor task.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        taskId: { type: 'string' },
+        completeText: { type: 'string', description: 'Substring of a checklist item to mark as done' },
+        addItems: { type: 'array', items: { type: 'string' }, description: 'New checklist item titles to append' },
+        items: {
+          type: 'array',
+          items: { type: 'object', properties: { id: { type: 'string' }, text: { type: 'string' }, done: { type: 'boolean' } }, required: ['text', 'done'] }
+        }
+      }
+    }
+  },
+  {
+    name: 'phasor_spawn_subtopic',
+    description: 'Spawn a sub-topic under the current Phasor task for parallel investigation, code review, or delegation.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        title: { type: 'string' },
+        initialPrompt: { type: 'string' },
+        agentId: { type: 'string' },
+        worktreeMode: { type: 'string', enum: ['shared_parent', 'isolated'] }
+      },
+      required: ['title']
+    }
+  },
+  {
+    name: 'phasor_advance_status',
+    description: 'Advance the current Phasor task status on the Kanban board (e.g. to "review" or "done").',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        taskId: { type: 'string' },
+        status: { type: 'string', enum: ['todo', 'planning', 'running', 'review', 'done'] }
+      },
+      required: ['status']
+    }
+  }
+];
+
+function send(obj) {
+  process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...obj }) + '\\n');
+}
+
+async function callApi(urlPath, init) {
+  const res = await fetch(DAEMON_URL + urlPath, {
+    ...init,
+    headers: { 'Content-Type': 'application/json', ...(init && init.headers ? init.headers : {}) }
+  });
+  const text = await res.text();
+  if (!res.ok) throw new Error('HTTP ' + res.status + ': ' + text);
+  return text ? JSON.parse(text) : {};
+}
+
+async function handleToolCall(name, args) {
+  const targetId = (args && args.taskId) || TASK_ID;
+  if (!targetId) throw new Error('PHASOR_TASK_ID is not set and no taskId was provided.');
+
+  if (name === 'phasor_get_task_context') {
+    const tasks = await callApi('/api/tasks');
+    const task = tasks.find((t) => t.id === targetId);
+    if (!task) throw new Error('Task not found: ' + targetId);
+    const parent = task.parentTaskId ? tasks.find((t) => t.id === task.parentTaskId) : null;
+    const subTopics = tasks.filter((t) => t.parentTaskId === targetId).map((t) => ({ id: t.id, title: t.title, status: t.status, agentId: t.activeAgentId }));
+    return { id: task.id, title: task.title, description: task.description, status: task.status, branchName: task.branchName, checklist: task.checklist || [], parent: parent ? { id: parent.id, title: parent.title } : null, subTopics };
+  }
+
+  if (name === 'phasor_update_checklist') {
+    const tasks = await callApi('/api/tasks');
+    const task = tasks.find((t) => t.id === targetId);
+    if (!task) throw new Error('Task not found: ' + targetId);
+    let next = Array.isArray(task.checklist) ? task.checklist.map((c) => ({ ...c })) : [];
+    if (Array.isArray(args.items)) {
+      next = args.items.map((item, idx) => ({ id: item.id || ('chk-' + Date.now() + '-' + idx), text: String(item.text), done: Boolean(item.done) }));
+    }
+    if (Array.isArray(args.addItems)) {
+      for (const text of args.addItems) {
+        if (typeof text === 'string' && text.trim()) {
+          next.push({ id: 'chk-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6), text: text.trim(), done: false });
+        }
+      }
+    }
+    if (typeof args.completeText === 'string' && args.completeText.trim()) {
+      const needle = args.completeText.trim().toLowerCase();
+      next = next.map((c) => (c.text.toLowerCase().includes(needle) ? { ...c, done: true } : c));
+    }
+    const updated = await callApi('/api/tasks/' + encodeURIComponent(targetId), { method: 'PATCH', body: JSON.stringify({ checklist: next }) });
+    return { ok: true, checklist: updated.checklist };
+  }
+
+  if (name === 'phasor_spawn_subtopic') {
+    const sub = await callApi('/api/tasks/' + encodeURIComponent(targetId) + '/subtopics', {
+      method: 'POST',
+      body: JSON.stringify({
+        title: args.title,
+        subTopicKind: 'delegate',
+        worktreeMode: args.worktreeMode || 'shared_parent',
+        activeAgentId: args.agentId || undefined,
+        initialPrompt: args.initialPrompt || undefined
+      })
+    });
+    return { ok: true, subTopicId: sub.id, title: sub.title, status: sub.status };
+  }
+
+  if (name === 'phasor_advance_status') {
+    const updated = await callApi('/api/tasks/' + encodeURIComponent(targetId), {
+      method: 'PATCH',
+      body: JSON.stringify({ status: args.status })
+    });
+    return { ok: true, id: updated.id, status: updated.status };
+  }
+
+  throw new Error('Unknown tool: ' + name);
+}
+
+const rl = readline.createInterface({ input: process.stdin });
+rl.on('line', async (line) => {
+  const trimmed = line.trim();
+  if (!trimmed) return;
+  let msg;
+  try { msg = JSON.parse(trimmed); } catch { return; }
+  const { id, method, params } = msg;
+  if (method === 'initialize') {
+    send({
+      id,
+      result: {
+        protocolVersion: '2024-11-05',
+        serverInfo: { name: 'phasor-workbench', version: '1.0.0' },
+        capabilities: { tools: {} }
+      }
+    });
+    return;
+  }
+  if (method === 'notifications/initialized') return;
+  if (method === 'tools/list') {
+    send({ id, result: { tools: TOOLS } });
+    return;
+  }
+  if (method === 'tools/call') {
+    try {
+      const data = await handleToolCall(params && params.name, (params && params.arguments) || {});
+      send({ id, result: { content: [{ type: 'text', text: JSON.stringify(data, null, 2) }] } });
+    } catch (err) {
+      send({ id, result: { isError: true, content: [{ type: 'text', text: err && err.message ? err.message : String(err) }] } });
+    }
+    return;
+  }
+  if (id !== undefined) {
+    send({ id, error: { code: -32601, message: 'Method not found: ' + method } });
+  }
+});
+`;
+      fs.writeFileSync(mcpPath, mcpSource, 'utf8');
+
+      const skillContent = `---
+name: phasor-workbench
+description: Interact with the local Phasor multi-agent workbench to read current task context, check off checklist items, spawn sub-topics, or advance board status.
+---
+
+# Phasor Workbench Control Skill
+
+When running inside Phasor, these environment variables are injected automatically:
+- \`PHASOR_TASK_ID\`: Current task ID
+- \`PHASOR_RUN_ID\`: Current run ID
+- \`PHASOR_DAEMON_URL\`: Local control plane URL (default \`http://127.0.0.1:4318\`)
+
+## Preferred: Native MCP Tools (\`phasor-workbench\`)
+- \`phasor_get_task_context\` — Read current task title, description, checklist, parent/sub-topics.
+- \`phasor_update_checklist\` — Mark checklist items done (\`completeText\`) or add new items (\`addItems\`).
+- \`phasor_spawn_subtopic\` — Create a parallel sub-topic under the current task.
+- \`phasor_advance_status\` — Move the task on the Kanban board (e.g. \`review\` or \`done\`).
+
+## Fallback: Local HTTP Endpoints
+- \`GET $PHASOR_DAEMON_URL/api/tasks\`
+- \`PATCH $PHASOR_DAEMON_URL/api/tasks/$PHASOR_TASK_ID\`
+- \`POST $PHASOR_DAEMON_URL/api/tasks/$PHASOR_TASK_ID/subtopics\`
+`;
+      for (const dir of [
+        path.join(os.homedir(), '.phasor', 'skills', 'phasor-workbench'),
+        path.join(os.homedir(), '.agents', 'skills', 'phasor-workbench')
+      ]) {
+        fs.mkdirSync(dir, { recursive: true });
+        fs.writeFileSync(path.join(dir, 'SKILL.md'), skillContent, 'utf8');
+      }
+    } catch {
+      // Non-fatal
+    }
+  }
+
+  private enqueueDeltaBroadcast(taskId: string, runId: string, nodeId: string, delta: string): void {
+    const existing = this.pendingDeltas.get(nodeId);
+    if (existing) {
+      existing.delta += delta;
+    } else {
+      this.pendingDeltas.set(nodeId, { taskId, runId, nodeId, delta });
+    }
+    if (!this.deltaFlushTimer) {
+      this.deltaFlushTimer = setTimeout(() => {
+        this.deltaFlushTimer = null;
+        this.flushAllPendingDeltas();
+      }, 30);
+      this.deltaFlushTimer.unref?.();
+    }
+  }
+
+  private flushPendingDelta(nodeId: string): void {
+    const item = this.pendingDeltas.get(nodeId);
+    if (!item) return;
+    this.pendingDeltas.delete(nodeId);
+    this.broadcast({
+      event: 'node.delta',
+      payload: {
+        taskId: item.taskId,
+        runId: item.runId,
+        nodeId: item.nodeId,
+        delta: item.delta,
+        done: false
+      }
+    });
+  }
+
+  private flushAllPendingDeltas(): void {
+    for (const nodeId of [...this.pendingDeltas.keys()]) {
+      this.flushPendingDelta(nodeId);
     }
   }
 
@@ -1402,7 +2070,26 @@ export class PhasorRuntime {
     const existing = this.store.getTask(id);
     if (!existing) return false;
     this.cancelTaskRuns(id);
-    removeWorktree(existing.repoPath, existing.worktreePath);
+    disposeAcpSessionPool(`${id}:`);
+    this.queuedRuns.delete(id);
+    // Never remove the parent's shared worktree when deleting a shared_parent sub-topic
+    const isSharedChild =
+      Boolean(existing.parentTaskId) && existing.worktreeMode === 'shared_parent';
+    if (!isSharedChild) {
+      removeWorktree(existing.repoPath, existing.worktreePath);
+    }
+    // Promote any child sub-topics so they are not orphaned
+    for (const child of this.store.listTasks().filter((t) => t.parentTaskId === id)) {
+      const promoted: Task = {
+        ...child,
+        parentTaskId: null,
+        subTopicKind: null,
+        forkFromNodeId: null,
+        updatedAt: new Date().toISOString()
+      };
+      this.store.upsertTask(promoted);
+      this.broadcast({ event: 'task.updated', payload: promoted });
+    }
     this.trees.remove(id);
     const ok = this.store.deleteTask(id);
     if (ok) {
@@ -1968,8 +2655,29 @@ export class PhasorRuntime {
     };
   }
 
+  private sanitizeQuotaProfile(profile: QuotaProfile, detectedOverride?: AgentDetection): QuotaProfile {
+    const detected =
+      detectedOverride ?? (getCachedAgents() ?? detectAgents()).find((a) => a.id === profile.agentId);
+    const inspected = inspectQuotaProfileAuth(profile, detected);
+    const maskedEnv: Record<string, string> = {};
+    for (const [k, v] of Object.entries(profile.envOverrides ?? {})) {
+      maskedEnv[k] = hasSecretEnvKey(k) && v ? '••••••••' : v;
+    }
+    return {
+      ...profile,
+      envOverrides: maskedEnv,
+      accountEmail: profile.accountEmail ?? inspected.accountEmail,
+      planLabel: profile.planLabel ?? inspected.planLabel,
+      authKind: inspected.authKind,
+      authenticated: inspected.authenticated,
+      hasEnvSecret: inspected.hasEnvSecret,
+      isolatedSlot: inspected.isolatedSlot
+    };
+  }
+
   listQuotaProfiles(): QuotaProfile[] {
-    return this.store.listQuotaProfiles();
+    const detectedById = new Map((getCachedAgents() ?? detectAgents()).map((a) => [a.id, a]));
+    return this.store.listQuotaProfiles().map((p) => this.sanitizeQuotaProfile(p, detectedById.get(p.agentId)));
   }
 
   createQuotaProfile(input: CreateQuotaProfileInput): QuotaProfile {
@@ -1996,8 +2704,14 @@ export class PhasorRuntime {
       updatedAt: new Date().toISOString()
     };
     this.store.upsertQuotaProfile(profile);
-    this.broadcast({ event: 'quota.updated', payload: profile });
-    return profile;
+    const sanitized = this.sanitizeQuotaProfile(profile);
+    this.broadcast({ event: 'quota.updated', payload: sanitized });
+    if (input.isDefault) {
+      void this.detectAgents(true)
+        .then((list) => this.broadcast({ event: 'agents.updated', payload: list }))
+        .catch(() => {});
+    }
+    return sanitized;
   }
 
   setDefaultQuotaProfile(id: string): QuotaProfile | null {
@@ -2008,25 +2722,416 @@ export class PhasorRuntime {
         this.updateQuotaProfile(existing.id, { isDefault: false });
       }
     }
-    return this.updateQuotaProfile(target.id, { isDefault: true });
+    if (target.agentId === 'antigravity' && target.envOverrides?.PHASOR_AGY_SLOT_DIR) {
+      // Antigravity CLI shares one OS keyring login with the local Antigravity desktop app;
+      // slot switching never rewrites that shared credential.
+    }
+    const updated = this.updateQuotaProfile(target.id, { isDefault: true });
+    for (const task of this.store.listTasks()) {
+      if (
+        task.activeAgentId === target.agentId &&
+        task.status !== 'running' &&
+        !task.activeProfileId?.startsWith('provider:')
+      ) {
+        this.updateTask(task.id, { activeProfileId: target.id });
+      }
+    }
+    void this.detectAgents(true)
+      .then((list) => this.broadcast({ event: 'agents.updated', payload: list }))
+      .catch(() => {});
+    return updated;
   }
 
   updateQuotaProfile(id: string, patch: Partial<QuotaProfile>): QuotaProfile | null {
     const existing = this.store.getQuotaProfile(id);
     if (!existing) return null;
+    let nextEnv = existing.envOverrides ?? {};
+    if (patch.envOverrides) {
+      const mergedEnv: Record<string, string> = {};
+      for (const [k, v] of Object.entries(patch.envOverrides)) {
+        mergedEnv[k] = v === '••••••••' ? (existing.envOverrides?.[k] ?? '') : v;
+      }
+      nextEnv = mergedEnv;
+    }
     const updated: QuotaProfile = {
       ...existing,
       ...patch,
+      envOverrides: nextEnv,
       id: existing.id,
       updatedAt: new Date().toISOString()
     };
     this.store.upsertQuotaProfile(updated);
-    this.broadcast({ event: 'quota.updated', payload: updated });
-    return updated;
+    const sanitized = this.sanitizeQuotaProfile(updated);
+    this.broadcast({ event: 'quota.updated', payload: sanitized });
+    return sanitized;
   }
 
   deleteQuotaProfile(id: string): boolean {
-    return this.store.deleteQuotaProfile(id);
+    const existing = this.store.getQuotaProfile(id);
+    const ok = this.store.deleteQuotaProfile(id);
+    if (ok && existing) {
+      const slotDir = getIsolatedSlotDirIfOwned(this.dataDir, existing.envOverrides ?? {});
+      if (slotDir && fs.existsSync(slotDir)) {
+        try {
+          fs.rmSync(slotDir, { recursive: true, force: true });
+        } catch {
+          // Ignore slot cleanup error
+        }
+      }
+    }
+    return ok;
+  }
+
+  listAgentInstallJobs(): AgentInstallJob[] {
+    return [...this.installJobs.values()].map((entry) => entry.job);
+  }
+
+  async checkAgentUpdates(agentId?: AgentId, force = true): Promise<AgentDetection[]> {
+    const current = await this.detectAgents(false);
+    const targets = current.filter(
+      (a) =>
+        a.mode === 'cli' &&
+        a.canInstall &&
+        a.available &&
+        (!agentId || a.id === agentId)
+    );
+    await Promise.all(
+      targets.map((a) => checkAgentLatestVersion(a.id, a.version, { force }).catch(() => null))
+    );
+    const refreshed = await this.detectAgents(true);
+    const updatable = refreshed.filter((a) => a.available && a.updateAvailable);
+    if (updatable.length > 0) {
+      this.log(
+        'info',
+        'updates',
+        `Updates available for ${updatable.map((a) => `${a.id}(${a.latestVersion})`).join(', ')}`
+      );
+    }
+    this.broadcast({ event: 'agents.updated', payload: refreshed });
+    return refreshed;
+  }
+
+  async updateAllOutdatedAgents(useMirror = true): Promise<AgentInstallJob[]> {
+    const current = await this.detectAgents(false);
+    const targets = current.filter((a) => a.available && a.canInstall && a.updateAvailable);
+    const jobs: AgentInstallJob[] = [];
+    for (const agent of targets) {
+      jobs.push(this.startAgentInstall(agent.id, { useMirror }));
+    }
+    return jobs;
+  }
+
+  startAgentInstall(agentId: AgentId, input: StartAgentInstallInput): AgentInstallJob {
+    for (const entry of this.installJobs.values()) {
+      if (entry.job.agentId === agentId && entry.job.status === 'running') {
+        return entry.job;
+      }
+    }
+    const meta = getAgentLifecycleMeta(agentId);
+    if (!meta.canInstall) {
+      throw new Error(`Agent "${agentId}" does not support installation.`);
+    }
+
+    const job: AgentInstallJob = {
+      id: crypto.randomUUID(),
+      agentId,
+      status: 'running',
+      commandDisplay: meta.installCommand ?? agentId,
+      useMirror: Boolean(input.useMirror && meta.supportsMirrorInstall),
+      logs: [],
+      errorMessage: null,
+      startedAt: new Date().toISOString(),
+      endedAt: null
+    };
+    const controller = new AbortController();
+    this.installJobs.set(job.id, { job, controller });
+    this.broadcast({ event: 'agent.install.updated', payload: { ...job, logs: [...job.logs] } });
+    this.log('info', 'install', `Started installation for ${agentId} (mirror=${job.useMirror})`);
+
+    let lastBroadcastAt = 0;
+    let flushTimer: ReturnType<typeof setTimeout> | null = null;
+    const emitJob = (force = false) => {
+      const now = Date.now();
+      if (force || now - lastBroadcastAt >= 120) {
+        if (flushTimer) {
+          clearTimeout(flushTimer);
+          flushTimer = null;
+        }
+        lastBroadcastAt = now;
+        this.broadcast({ event: 'agent.install.updated', payload: { ...job, logs: [...job.logs] } });
+        return;
+      }
+      if (!flushTimer) {
+        flushTimer = setTimeout(() => {
+          flushTimer = null;
+          lastBroadcastAt = Date.now();
+          this.broadcast({ event: 'agent.install.updated', payload: { ...job, logs: [...job.logs] } });
+        }, 120);
+        flushTimer.unref?.();
+      }
+    };
+
+    void runAgentInstall({
+      agentId,
+      useMirror: job.useMirror,
+      signal: controller.signal,
+      onLog(line) {
+        job.logs.push(line);
+        if (job.logs.length > 250) {
+          job.logs.splice(0, job.logs.length - 250);
+        }
+        emitJob(false);
+      }
+    })
+      .then(async () => {
+        job.status = 'completed';
+        job.endedAt = new Date().toISOString();
+        emitJob(true);
+        this.log('info', 'install', `Installation completed for ${agentId}`);
+        const list = await this.detectAgents(true);
+        this.broadcast({ event: 'agents.updated', payload: list });
+      })
+      .catch((err) => {
+        if (controller.signal.aborted || job.status === 'cancelled') {
+          job.status = 'cancelled';
+          job.errorMessage = 'Cancelled by user.';
+        } else {
+          job.status = 'failed';
+          job.errorMessage = err instanceof Error ? err.message : String(err);
+        }
+        job.endedAt = new Date().toISOString();
+        emitJob(true);
+        this.log('error', 'install', `Installation failed for ${agentId}: ${job.errorMessage}`);
+      });
+
+    return { ...job, logs: [...job.logs] };
+  }
+
+  cancelAgentInstall(jobId: string): AgentInstallJob | null {
+    const entry = this.installJobs.get(jobId);
+    if (!entry) return null;
+    if (entry.job.status === 'running') {
+      entry.job.status = 'cancelled';
+      entry.job.errorMessage = 'Cancelled by user.';
+      entry.job.endedAt = new Date().toISOString();
+      entry.controller.abort();
+      this.broadcast({
+        event: 'agent.install.updated',
+        payload: { ...entry.job, logs: [...entry.job.logs] }
+      });
+    }
+    return { ...entry.job, logs: [...entry.job.logs] };
+  }
+
+  listAgentLoginSessions(): AgentLoginSession[] {
+    return [...this.loginSessions.values()].map((entry) => entry.session);
+  }
+
+  async openExternalUrl(url: string): Promise<boolean> {
+    if (!/^https?:\/\/[^\s"'<>]+$/i.test(url)) return false;
+    try {
+      if (process.platform === 'win32') {
+        spawn(
+          'powershell.exe',
+          ['-NoProfile', '-NonInteractive', '-Command', 'Start-Process $env:PHASOR_OPEN_URL'],
+          {
+            detached: true,
+            windowsHide: true,
+            stdio: 'ignore',
+            env: { ...process.env, PHASOR_OPEN_URL: url }
+          }
+        ).unref();
+      } else {
+        const cmd = process.platform === 'darwin' ? 'open' : 'xdg-open';
+        spawn(cmd, [url], { detached: true, stdio: 'ignore' }).unref();
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async startAgentLogin(agentId: AgentId, input: StartAgentLoginInput): Promise<AgentLoginSession> {
+    const meta = getAgentLifecycleMeta(agentId);
+    if (!meta.supportsOAuthLogin) {
+      throw new Error(`Agent "${agentId}" does not support browser OAuth sign-in.`);
+    }
+    const detected = (await this.detectAgents(false)).find((a) => a.id === agentId);
+    if (!detected?.available) {
+      throw new Error(`${detected?.label ?? agentId} CLI is not installed yet. Install it first.`);
+    }
+    if (agentId === 'antigravity') {
+      if (input.createNewSlot) {
+        throw new Error(
+          'Antigravity CLI 与本机 Antigravity 桌面应用共用同一个系统登录凭据，无法创建隔离账号；请直接使用当前已登录的账号。'
+        );
+      }
+      const fresh = (await (invalidateAntigravityProbeCache(), this.detectAgents(true))).find(
+        (a) => a.id === 'antigravity'
+      );
+      if (fresh?.authStatus === 'ready') {
+        throw new Error(
+          'Antigravity CLI 已经是登录状态（与本机 Antigravity 桌面应用共用登录），无需重复登录。重复授权会覆盖桌面应用的登录状态并导致其反复要求登录。'
+        );
+      }
+    }
+
+    for (const entry of this.loginSessions.values()) {
+      if (
+        entry.session.agentId === agentId &&
+        (entry.session.status === 'starting' ||
+          entry.session.status === 'waiting_browser' ||
+          entry.session.status === 'waiting_code')
+      ) {
+        entry.controller.cancel();
+      }
+    }
+
+    const existingProfiles = this.store.listQuotaProfiles().filter((p) => p.agentId === agentId);
+    let targetProfile: QuotaProfile | undefined = input.profileId
+      ? this.store.getQuotaProfile(input.profileId)
+      : undefined;
+
+    let envOverrides: Record<string, string> = {};
+    let resolvedProfileId = targetProfile?.id ?? null;
+
+    if (input.createNewSlot || !targetProfile) {
+      const hasAuthenticated = existingProfiles.some(
+        (p) => inspectQuotaProfileAuth(p, detected).authenticated
+      );
+      if (input.createNewSlot || hasAuthenticated || existingProfiles.length === 0) {
+        const slotId = `acct-${agentId}-${crypto.randomUUID().slice(0, 8)}`;
+        resolvedProfileId = slotId;
+        envOverrides = provisionIsolatedAccountSlot(this.dataDir, agentId, slotId);
+      } else {
+        targetProfile = existingProfiles.find((p) => p.isDefault) ?? existingProfiles[0];
+        resolvedProfileId = targetProfile?.id ?? null;
+        envOverrides = { ...(targetProfile?.envOverrides ?? {}) };
+      }
+    } else {
+      envOverrides = { ...(targetProfile.envOverrides ?? {}) };
+      if (Object.keys(envOverrides).length === 0) {
+        const otherAuthExists = existingProfiles.some(
+          (p) => p.id !== targetProfile!.id && inspectQuotaProfileAuth(p, detected).authenticated
+        );
+        if (otherAuthExists) {
+          envOverrides = provisionIsolatedAccountSlot(this.dataDir, agentId, targetProfile.id);
+        }
+      }
+    }
+
+    const session: AgentLoginSession = {
+      id: crypto.randomUUID(),
+      agentId,
+      profileId: resolvedProfileId,
+      createNewSlot: Boolean(input.createNewSlot),
+      setAsDefault: input.setAsDefault ?? true,
+      loginMode: input.loginMode ?? 'browser_oauth',
+      status: 'starting',
+      authUrl: null,
+      deviceCode: null,
+      needsCodeInput: false,
+      logs: [],
+      detectedEmail: null,
+      detectedPlan: null,
+      errorMessage: null,
+      startedAt: new Date().toISOString(),
+      endedAt: null
+    };
+
+    const controller = startAgentLoginFlow({
+      agentId,
+      dataDir: this.dataDir,
+      envOverrides,
+      loginMode: session.loginMode,
+      onUpdate: (patch) => {
+        if (patch.status) session.status = patch.status;
+        if (patch.authUrl !== undefined) session.authUrl = patch.authUrl;
+        if (patch.deviceCode !== undefined) session.deviceCode = patch.deviceCode;
+        if (patch.needsCodeInput !== undefined) session.needsCodeInput = patch.needsCodeInput;
+        if (patch.detectedEmail !== undefined) session.detectedEmail = patch.detectedEmail;
+        if (patch.detectedPlan !== undefined) session.detectedPlan = patch.detectedPlan;
+        if (patch.errorMessage !== undefined) session.errorMessage = patch.errorMessage;
+        if (patch.logLine) {
+          session.logs.push(patch.logLine);
+          if (session.logs.length > 150) {
+            session.logs.splice(0, session.logs.length - 150);
+          }
+        }
+        if (session.status === 'completed') {
+          session.endedAt = new Date().toISOString();
+          if (agentId === 'antigravity') invalidateAntigravityProbeCache();
+          const finalEmail = session.detectedEmail;
+          const finalPlan = session.detectedPlan;
+          const labelName =
+            input.labelHint?.trim() ||
+            (finalEmail ? `${finalEmail}${finalPlan ? ` (${finalPlan})` : ''}` : `${detected.label} Account`);
+          const existing = resolvedProfileId ? this.store.getQuotaProfile(resolvedProfileId) : undefined;
+          const savedProfile: QuotaProfile = existing
+            ? {
+                ...existing,
+                name: labelName,
+                envOverrides,
+                quotaUsedPercent: 0,
+                status: 'healthy',
+                accountEmail: finalEmail ?? existing.accountEmail ?? null,
+                planLabel: finalPlan ?? existing.planLabel ?? null,
+                updatedAt: new Date().toISOString()
+              }
+            : {
+                id: resolvedProfileId ?? crypto.randomUUID(),
+                name: labelName,
+                agentId,
+                envOverrides,
+                quotaUsedPercent: 0,
+                status: 'healthy',
+                isDefault: false,
+                autoFallback: true,
+                fallbackAgentId: null,
+                fallbackProfileId: null,
+                accountEmail: finalEmail,
+                planLabel: finalPlan,
+                updatedAt: new Date().toISOString()
+              };
+          this.store.upsertQuotaProfile(savedProfile);
+          session.profileId = savedProfile.id;
+          if (session.setAsDefault) {
+            this.setDefaultQuotaProfile(savedProfile.id);
+          } else {
+            this.broadcast({ event: 'quota.updated', payload: this.sanitizeQuotaProfile(savedProfile) });
+            void this.detectAgents(true)
+              .then((list) => this.broadcast({ event: 'agents.updated', payload: list }))
+              .catch(() => {});
+          }
+          this.log('info', 'login', `Completed OAuth login for ${agentId} (${finalEmail ?? savedProfile.name})`);
+        } else if (session.status === 'failed' || session.status === 'cancelled') {
+          session.endedAt = new Date().toISOString();
+        }
+
+        this.broadcast({
+          event: 'agent.login.updated',
+          payload: { ...session, logs: [...session.logs] }
+        });
+      }
+    });
+
+    this.loginSessions.set(session.id, { session, controller });
+    this.broadcast({ event: 'agent.login.updated', payload: { ...session, logs: [...session.logs] } });
+    return { ...session, logs: [...session.logs] };
+  }
+
+  submitAgentLoginCode(sessionId: string, code: string): AgentLoginSession | null {
+    const entry = this.loginSessions.get(sessionId);
+    if (!entry) return null;
+    entry.controller.submitCode(code);
+    return { ...entry.session, logs: [...entry.session.logs] };
+  }
+
+  cancelAgentLogin(sessionId: string): AgentLoginSession | null {
+    const entry = this.loginSessions.get(sessionId);
+    if (!entry) return null;
+    entry.controller.cancel();
+    return { ...entry.session, logs: [...entry.session.logs] };
   }
 
   private forceFinalizeCancelledRun(runId: string, reason = 'Stopped by user.'): Run | null {
@@ -2182,8 +3287,36 @@ export class PhasorRuntime {
       throw new Error(`Task not found: ${taskId}`);
     }
 
+    // Mid-turn Steering / Queue / Replace when a run is already active on this task
+    const existingActiveRun = this.store.listRuns(taskId).find((r) => r.status === 'running');
+    let steeredFromRun = false;
+    if (existingActiveRun && !internalOpts?.autoHopCount) {
+      const behavior = input.activeTurnBehavior ?? 'steer';
+      if (behavior === 'queue') {
+        const list = this.queuedRuns.get(taskId) ?? [];
+        list.push({ ...input, activeTurnBehavior: undefined });
+        this.queuedRuns.set(taskId, list);
+        this.appendNode({
+          taskId,
+          runId: existingActiveRun.id,
+          parentId: this.trees.getLatestNode(taskId)?.id ?? null,
+          type: 'status',
+          agentId: existingActiveRun.agentId,
+          title: `Queued Follow-up (#${list.length})`,
+          content: input.prompt.trim().slice(0, 240),
+          meta: { queued: true, queuePosition: list.length }
+        });
+        return existingActiveRun;
+      }
+      // 'steer' or 'replace': cancel the in-flight run cleanly and launch updated turn immediately
+      this.cancelRun(existingActiveRun.id);
+      steeredFromRun = behavior === 'steer';
+    }
+
     let displayPrompt = input.prompt.trim();
-    let adapterPrompt = displayPrompt;
+    let adapterPrompt = steeredFromRun
+      ? `[Mid-turn Steering Update]\nThe user sent a live course-correction while the previous turn was in progress. Continue from current workspace state and prioritize this new guidance:\n\n${displayPrompt}`
+      : displayPrompt;
     let agentId: AgentId = input.agentId ?? task.activeAgentId;
     let model: string | null =
       input.model !== undefined
@@ -2263,6 +3396,33 @@ export class PhasorRuntime {
 
     const latestNode = this.trees.getLatestNode(taskId);
     const baseParentId = input.parentNodeId !== undefined ? input.parentNodeId : (latestNode?.id ?? null);
+    // Pre-run quota-aware auto-switch when active account is already exhausted
+    const accountSettings = this.store.getSettings().accounts;
+    if (accountSettings?.autoSwitchOnExhausted && profileId) {
+      const selectedProfile = this.store.listQuotaProfiles().find((p) => p.id === profileId);
+      const isQuotaDepleted =
+        selectedProfile &&
+        (selectedProfile.status === 'exhausted' ||
+          (typeof selectedProfile.window5hRemainingPercent === 'number' &&
+            selectedProfile.window5hRemainingPercent <= 2));
+      if (isQuotaDepleted) {
+        const alt = this.selectAutoFallback(agentId, selectedProfile);
+        if (alt && (alt.profileId !== profileId || alt.agentId !== agentId)) {
+          this.appendNode({
+            taskId,
+            runId: 'quota-preswitch',
+            parentId: baseParentId,
+            type: 'handover',
+            agentId: alt.agentId,
+            title: `Quota Auto-Switch → ${alt.agentId}`,
+            content: `Active account "${selectedProfile.name}" is depleted; automatically routed to healthy backup profile before starting.`,
+            meta: { fromAgentId: agentId, fromProfileId: profileId, toAgentId: alt.agentId, toProfileId: alt.profileId }
+          });
+          agentId = alt.agentId;
+          profileId = alt.profileId;
+        }
+      }
+    }
     const sessionSlotKey = chosenProvider ? `${agentId}@provider:${chosenProvider.id}` : agentId;
     const resumeSessionId =
       internalOpts?.isFork || isDelegation ? null : (task.sessionIds?.[sessionSlotKey] ?? null);
@@ -2590,6 +3750,7 @@ export class PhasorRuntime {
       const key = `${run.id}:${channel}`;
       const existing = this.inFlightNodes.get(key);
       if (!existing) return;
+      this.flushPendingDelta(existing.id);
       this.inFlightNodes.delete(key);
       this.trees.append(existing);
       this.broadcast({
@@ -2610,10 +3771,34 @@ export class PhasorRuntime {
     };
 
     try {
+      const daemonUrl = `http://127.0.0.1:${process.env.PHASOR_PORT || '4318'}`;
+      const runEnvOverrides: Record<string, string> = {
+        ...envOverrides,
+        PHASOR_TASK_ID: task.id,
+        PHASOR_RUN_ID: run.id,
+        PHASOR_DAEMON_URL: daemonUrl
+      };
+      const mcpScriptPath = this.getWorkbenchMcpScriptPath();
+      const workbenchMcpServers = fs.existsSync(mcpScriptPath)
+        ? [
+            {
+              name: 'phasor-workbench',
+              command: process.execPath,
+              args: [mcpScriptPath],
+              env: [
+                { name: 'ELECTRON_RUN_AS_NODE', value: '1' },
+                { name: 'PHASOR_TASK_ID', value: task.id },
+                { name: 'PHASOR_RUN_ID', value: run.id },
+                { name: 'PHASOR_DAEMON_URL', value: daemonUrl }
+              ]
+            }
+          ]
+        : [];
+
       await adapter.run({
         cwd: task.worktreePath,
         prompt: run.prompt,
-        envOverrides,
+        envOverrides: runEnvOverrides,
         providerConfig,
         signal: controller.signal,
         model: effectiveModel,
@@ -2622,9 +3807,11 @@ export class PhasorRuntime {
         preferredTransport:
           task.preferredTransport ??
           engineCfg?.preferredTransport ??
-          (run.agentId === 'antigravity' ? 'acp' : 'native'),
+          (run.agentId === 'antigravity' || run.agentId === 'dsh' ? 'acp' : 'native'),
         autoAcpFallback: engineCfg?.autoAcpFallback ?? true,
         resumeSessionId,
+        sessionPoolKey: `${task.id}:${run.agentId}:${run.profileId ?? 'default'}`,
+        mcpServers: workbenchMcpServers,
         onTransportUsed: (transportUsed) => {
           run.transportUsed = transportUsed;
           this.store.upsertRun(run);
@@ -2705,19 +3892,13 @@ export class PhasorRuntime {
             this.broadcast({ event: 'node.appended', payload: node });
           } else if (evt.delta) {
             node.content += evt.delta;
-            this.broadcast({
-              event: 'node.delta',
-              payload: {
-                taskId: task.id,
-                runId: run.id,
-                nodeId: node.id,
-                delta: evt.delta,
-                done: Boolean(evt.done)
-              }
-            });
+            this.enqueueDeltaBroadcast(task.id, run.id, node.id, evt.delta);
           }
 
           if (evt.done) {
+            if (node) {
+              this.flushPendingDelta(node.id);
+            }
             flushInFlightChannel(evt.channel);
           }
         },
@@ -2958,6 +4139,23 @@ export class PhasorRuntime {
           );
           return;
         }
+      }
+
+      // Drain next queued follow-up prompt if any before moving to review
+      const queuedList = this.queuedRuns.get(task.id);
+      if (!sawRateLimit && queuedList && queuedList.length > 0 && !controller.signal.aborted) {
+        const nextInput = queuedList.shift()!;
+        if (queuedList.length === 0) {
+          this.queuedRuns.delete(task.id);
+        }
+        setTimeout(() => {
+          try {
+            this.startRun(task.id, nextInput);
+          } catch {
+            // Ignore if task removed
+          }
+        }, 40).unref?.();
+        return;
       }
 
       this.updateTask(task.id, {

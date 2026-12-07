@@ -1,0 +1,1310 @@
+import { execFileSync, spawn } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import type { AgentDetection, AgentId, AgentLoginMode, QuotaProfile } from '@phasor/protocol';
+import {
+  buildSubprocessEnv,
+  clearResolvedBinaryCache,
+  killChildProcessTree,
+  resolveCommand,
+  resolveSpawnTarget
+} from './process-helper.js';
+
+export interface AgentLifecycleMeta {
+  canInstall: boolean;
+  installCommand: string | null;
+  supportsMirrorInstall: boolean;
+  supportsOAuthLogin: boolean;
+  supportsDeviceAuth: boolean;
+  consoleKeyUrl: string | null;
+  npmPackage?: string;
+}
+
+const NPM_MIRROR_REGISTRY = 'https://registry.npmmirror.com';
+
+export function getAgentLifecycleMeta(agentId: AgentId): AgentLifecycleMeta {
+  const isWin = process.platform === 'win32';
+  switch (agentId) {
+    case 'antigravity':
+      return {
+        canInstall: true,
+        installCommand: isWin
+          ? 'irm https://antigravity.google/cli/install.ps1 | iex'
+          : 'curl -fsSL https://antigravity.google/cli/install.sh | bash',
+        supportsMirrorInstall: false,
+        supportsOAuthLogin: true,
+        supportsDeviceAuth: false,
+        consoleKeyUrl: 'https://aistudio.google.com/apikey'
+      };
+    case 'claude':
+      return {
+        canInstall: true,
+        installCommand: 'npm install -g @anthropic-ai/claude-code',
+        supportsMirrorInstall: true,
+        supportsOAuthLogin: true,
+        supportsDeviceAuth: false,
+        consoleKeyUrl: 'https://console.anthropic.com/settings/keys',
+        npmPackage: '@anthropic-ai/claude-code'
+      };
+    case 'codex':
+      return {
+        canInstall: true,
+        installCommand: 'npm install -g @openai/codex',
+        supportsMirrorInstall: true,
+        supportsOAuthLogin: true,
+        supportsDeviceAuth: true,
+        consoleKeyUrl: 'https://platform.openai.com/api-keys',
+        npmPackage: '@openai/codex'
+      };
+    case 'gemini':
+      return {
+        canInstall: true,
+        installCommand: 'npm install -g @google/gemini-cli',
+        supportsMirrorInstall: true,
+        supportsOAuthLogin: true,
+        supportsDeviceAuth: false,
+        consoleKeyUrl: 'https://aistudio.google.com/apikey',
+        npmPackage: '@google/gemini-cli'
+      };
+    case 'opencode':
+      return {
+        canInstall: true,
+        installCommand: 'npm install -g opencode-ai',
+        supportsMirrorInstall: true,
+        supportsOAuthLogin: false,
+        supportsDeviceAuth: false,
+        consoleKeyUrl: 'https://openrouter.ai/keys',
+        npmPackage: 'opencode-ai'
+      };
+    case 'pi':
+      return {
+        canInstall: true,
+        installCommand: 'npm install -g @earendil-works/pi-coding-agent',
+        supportsMirrorInstall: true,
+        supportsOAuthLogin: false,
+        supportsDeviceAuth: false,
+        consoleKeyUrl: 'https://platform.openai.com/api-keys',
+        npmPackage: '@earendil-works/pi-coding-agent'
+      };
+    case 'dsh':
+      return {
+        canInstall: true,
+        installCommand: 'Phasor Managed DeepSeek Harness (~/.phasor/bin/dsh)',
+        supportsMirrorInstall: false,
+        supportsOAuthLogin: false,
+        supportsDeviceAuth: false,
+        consoleKeyUrl: 'https://platform.deepseek.com/api_keys'
+      };
+    case 'qwen':
+      return {
+        canInstall: true,
+        installCommand: 'npm install -g @qwen-code/qwen-code',
+        supportsMirrorInstall: true,
+        supportsOAuthLogin: false,
+        supportsDeviceAuth: false,
+        consoleKeyUrl: 'https://bailian.console.aliyun.com/',
+        npmPackage: '@qwen-code/qwen-code'
+      };
+    case 'augment':
+      return {
+        canInstall: true,
+        installCommand: 'npm install -g @augmentcode/auggie',
+        supportsMirrorInstall: true,
+        supportsOAuthLogin: false,
+        supportsDeviceAuth: false,
+        consoleKeyUrl: 'https://app.augmentcode.com/',
+        npmPackage: '@augmentcode/auggie'
+      };
+    case 'cline':
+      return {
+        canInstall: true,
+        installCommand: 'npm install -g cline',
+        supportsMirrorInstall: true,
+        supportsOAuthLogin: false,
+        supportsDeviceAuth: false,
+        consoleKeyUrl: null,
+        npmPackage: 'cline'
+      };
+    case 'simulator':
+    default:
+      return {
+        canInstall: false,
+        installCommand: null,
+        supportsMirrorInstall: false,
+        supportsOAuthLogin: false,
+        supportsDeviceAuth: false,
+        consoleKeyUrl: null
+      };
+  }
+}
+
+function stripAnsi(input: string): string {
+  return input.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '').replace(/\x1b\][^\x07]*\x07/g, '');
+}
+
+function readJsonSafe<T>(filePath: string): T | null {
+  try {
+    if (!fs.existsSync(filePath)) return null;
+    const raw = fs.readFileSync(filePath, 'utf8').replace(/^\uFEFF/, '');
+    return JSON.parse(raw) as T;
+  } catch {
+    return null;
+  }
+}
+
+function decodeJwtPayload(jwt?: string): Record<string, unknown> | null {
+  if (!jwt || typeof jwt !== 'string' || !jwt.includes('.')) return null;
+  try {
+    const part = jwt.split('.')[1];
+    return JSON.parse(Buffer.from(part, 'base64url').toString('utf8')) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+}
+
+function provisionDshHarness(onLog: (line: string) => void): string {
+  const binDir = path.join(os.homedir(), '.phasor', 'bin');
+  fs.mkdirSync(binDir, { recursive: true });
+  const runnerPath = path.join(binDir, 'dsh-runner.cjs');
+  const cmdPath = path.join(binDir, 'dsh.cmd');
+  const shPath = path.join(binDir, 'dsh');
+
+  const runnerSource = `#!/usr/bin/env node
+'use strict';
+
+const readline = require('node:readline');
+const args = process.argv.slice(2);
+if (args.includes('--version') || args.includes('-v')) {
+  console.log('dsh 0.2.0');
+  process.exit(0);
+}
+
+const modelMap = {
+  'deepseek-v4-pro': 'deepseek-reasoner',
+  'deepseek-v4.1-flash': 'deepseek-chat'
+};
+
+async function streamDeepSeek(prompt, model, onThought, onMessage) {
+  const apiKey = process.env.DEEPSEEK_API_KEY || process.env.OPENAI_API_KEY || '';
+  if (!apiKey) {
+    throw new Error('DEEPSEEK_API_KEY is not configured. Configure an API Key in Phasor Settings -> Accounts.');
+  }
+  const resolvedModel = modelMap[model] || model || 'deepseek-reasoner';
+  const baseUrl = (process.env.DEEPSEEK_BASE_URL || process.env.OPENAI_BASE_URL || 'https://api.deepseek.com').replace(/\\/+$/, '');
+  const endpoint = baseUrl.endsWith('/v1') ? baseUrl + '/chat/completions' : baseUrl + '/v1/chat/completions';
+
+  const res = await fetch(endpoint, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: 'Bearer ' + apiKey
+    },
+    body: JSON.stringify({
+      model: resolvedModel,
+      messages: [{ role: 'user', content: prompt || 'Hello' }],
+      stream: true
+    })
+  });
+
+  if (!res.ok) {
+    const errText = await res.text();
+    throw new Error('HTTP ' + res.status + ': ' + errText);
+  }
+
+  let buffer = '';
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const lines = buffer.split(/\\r?\\n/);
+    buffer = lines.pop() || '';
+    for (const line of lines) {
+      const trimmed = line.trim();
+      if (!trimmed.startsWith('data:')) continue;
+      const payload = trimmed.slice(5).trim();
+      if (!payload || payload === '[DONE]') continue;
+      try {
+        const parsed = JSON.parse(payload);
+        const delta = parsed.choices && parsed.choices[0] && parsed.choices[0].delta;
+        if (!delta) continue;
+        if (delta.reasoning_content) onThought(delta.reasoning_content);
+        if (delta.content) onMessage(delta.content);
+      } catch {}
+    }
+  }
+}
+
+if (args.includes('--acp') || args.includes('acp')) {
+  let currentModel = 'deepseek-v4-pro';
+  const send = (obj) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...obj }) + '\\n');
+  const rl = readline.createInterface({ input: process.stdin });
+  rl.on('line', async (line) => {
+    const trimmed = line.trim();
+    if (!trimmed) return;
+    let msg;
+    try { msg = JSON.parse(trimmed); } catch { return; }
+    const { id, method, params } = msg;
+    if (method === 'initialize') {
+      send({
+        id,
+        result: {
+          protocolVersion: 1,
+          agentInfo: { name: 'dsh', version: '0.2.0' },
+          agentCapabilities: { loadSession: false }
+        }
+      });
+      return;
+    }
+    if (method === 'session/new') {
+      send({ id, result: { sessionId: 'dsh-' + Date.now() } });
+      return;
+    }
+    if (method === 'session/set_model' && params && params.modelId) {
+      currentModel = String(params.modelId);
+      send({ id, result: {} });
+      return;
+    }
+    if (method === 'session/set_config_option') {
+      if (params && params.configId === 'model' && params.value) {
+        currentModel = String(params.value);
+      }
+      send({ id, result: {} });
+      return;
+    }
+    if (method === 'session/set_mode') {
+      send({ id, result: {} });
+      return;
+    }
+    if (method === 'session/cancel') {
+      process.exit(0);
+    }
+    if (method === 'session/prompt') {
+      const blocks = Array.isArray(params && params.prompt) ? params.prompt : [];
+      const text = blocks.map((b) => (b && typeof b.text === 'string' ? b.text : '')).join('\\n').trim();
+      const sessionId = (params && params.sessionId) || 'dsh-session';
+      try {
+        await streamDeepSeek(
+          text,
+          currentModel,
+          (chunk) => send({
+            method: 'session/update',
+            params: { sessionId, update: { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: chunk } } }
+          }),
+          (chunk) => send({
+            method: 'session/update',
+            params: { sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: chunk } } }
+          })
+        );
+        send({ id, result: { stopReason: 'end_turn' } });
+      } catch (err) {
+        send({ id, error: { code: -32000, message: err && err.message ? err.message : String(err) } });
+      }
+      return;
+    }
+    if (id !== undefined) {
+      send({ id, error: { code: -32601, message: 'Method not found: ' + method } });
+    }
+  });
+} else {
+  let prompt = '';
+  let model = 'deepseek-chat';
+  for (let i = 0; i < args.length; i++) {
+    if ((args[i] === '-p' || args[i] === '--prompt') && args[i + 1] !== undefined) {
+      prompt = args[++i];
+    } else if ((args[i] === '-m' || args[i] === '--model') && args[i + 1] !== undefined) {
+      model = args[++i];
+    }
+  }
+  let thoughtOut = '';
+  let contentOut = '';
+  streamDeepSeek(prompt, model, (t) => { thoughtOut += t; }, (c) => { contentOut += c; })
+    .then(() => {
+      if (thoughtOut.trim()) console.log(JSON.stringify({ type: 'thought', content: thoughtOut.trim() }));
+      console.log(JSON.stringify({ type: 'result', result: contentOut.trim() }));
+    })
+    .catch((err) => {
+      console.error(err && err.message ? err.message : String(err));
+      process.exit(1);
+    });
+}
+`;
+
+  fs.writeFileSync(runnerPath, runnerSource, 'utf8');
+  fs.writeFileSync(cmdPath, `@echo off\r\nnode "%~dp0dsh-runner.cjs" %*\r\n`, 'utf8');
+  fs.writeFileSync(shPath, `#!/bin/sh\nexec node "$(dirname "$0")/dsh-runner.cjs" "$@"\n`, 'utf8');
+  if (process.platform !== 'win32') {
+    fs.chmodSync(shPath, 0o755);
+  }
+  onLog(`[dsh] Provisioned managed runner at ${runnerPath}`);
+  onLog(`[dsh] Created CLI launcher at ${process.platform === 'win32' ? cmdPath : shPath}`);
+  return process.platform === 'win32' ? cmdPath : shPath;
+}
+
+function runStreamingShellCommand(params: {
+  command: string;
+  args: string[];
+  shell: boolean;
+  envOverrides?: Record<string, string>;
+  signal: AbortSignal;
+  onLog: (line: string) => void;
+}): Promise<number> {
+  return new Promise((resolve, reject) => {
+    if (params.signal.aborted) {
+      reject(new Error('Cancelled by user'));
+      return;
+    }
+
+    const child = spawn(params.command, params.args, {
+      env: buildSubprocessEnv(params.envOverrides),
+      shell: params.shell,
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'pipe']
+    });
+
+    const handleChunk = (chunk: Buffer) => {
+      const clean = stripAnsi(chunk.toString('utf8'));
+      for (const line of clean.split(/\r?\n/)) {
+        const trimmed = line.trimEnd();
+        if (trimmed) {
+          params.onLog(trimmed);
+        }
+      }
+    };
+
+    child.stdout.on('data', handleChunk);
+    child.stderr.on('data', handleChunk);
+
+    let settled = false;
+    const onAbort = () => {
+      killChildProcessTree(child);
+    };
+    params.signal.addEventListener('abort', onAbort, { once: true });
+
+    child.on('error', (err) => {
+      if (settled) return;
+      settled = true;
+      params.signal.removeEventListener('abort', onAbort);
+      reject(err);
+    });
+
+    child.on('close', (code) => {
+      if (settled) return;
+      settled = true;
+      params.signal.removeEventListener('abort', onAbort);
+      resolve(code ?? 0);
+    });
+  });
+}
+
+export async function runAgentInstall(params: {
+  agentId: AgentId;
+  useMirror: boolean;
+  signal: AbortSignal;
+  onLog: (line: string) => void;
+}): Promise<{ commandPath: string | null }> {
+  const { agentId, useMirror, signal, onLog } = params;
+  const meta = getAgentLifecycleMeta(agentId);
+  if (!meta.canInstall) {
+    throw new Error(`Agent "${agentId}" does not support installation.`);
+  }
+
+  if (agentId === 'dsh') {
+    const installedPath = provisionDshHarness(onLog);
+    clearResolvedBinaryCache();
+    return { commandPath: resolveCommand('dsh') ?? installedPath };
+  }
+
+  if (agentId === 'antigravity') {
+    if (process.platform === 'win32') {
+      const existingAgy = process.env.LOCALAPPDATA
+        ? path.join(process.env.LOCALAPPDATA, 'agy', 'bin', 'agy.exe')
+        : '';
+      if (existingAgy && fs.existsSync(existingAgy)) {
+        onLog(`[antigravity] Found existing agy.exe at ${existingAgy}; refreshing latest release...`);
+        try {
+          fs.unlinkSync(existingAgy);
+        } catch {
+          // Ignore if binary is busy; installer will report
+        }
+      }
+      const psCmd =
+        "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; $OutputEncoding = [System.Text.Encoding]::UTF8; [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; irm 'https://antigravity.google/cli/install.ps1' | iex";
+      onLog('Downloading and installing Antigravity CLI...');
+      const code = await runStreamingShellCommand({
+        command: 'powershell.exe',
+        args: ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', psCmd],
+        shell: false,
+        signal,
+        onLog
+      });
+      if (code !== 0) {
+        throw new Error(`Antigravity installer exited with code ${code}`);
+      }
+    } else {
+      const bashCmd = 'curl -fsSL https://antigravity.google/cli/install.sh | bash';
+      onLog(`> bash -c "${bashCmd}"`);
+      const code = await runStreamingShellCommand({
+        command: 'bash',
+        args: ['-c', bashCmd],
+        shell: false,
+        signal,
+        onLog
+      });
+      if (code !== 0) {
+        throw new Error(`Antigravity installer exited with code ${code}`);
+      }
+    }
+
+    clearResolvedBinaryCache();
+    const resolved = resolveCommand('agy');
+    if (!resolved) {
+      throw new Error('Antigravity installer completed, but agy binary was not detected on disk.');
+    }
+    onLog(`[antigravity] Verified CLI binary at ${resolved}`);
+    return { commandPath: resolved };
+  }
+
+  if (!meta.npmPackage) {
+    throw new Error(`No installer configured for ${agentId}`);
+  }
+
+  const npmCmd = process.platform === 'win32' ? 'npm.cmd' : 'npm';
+  const args = ['install', '-g', `${meta.npmPackage}@latest`];
+  if (useMirror && meta.supportsMirrorInstall) {
+    args.push(`--registry=${NPM_MIRROR_REGISTRY}`);
+  }
+  onLog(`> ${npmCmd} ${args.join(' ')}`);
+
+  const code = await runStreamingShellCommand({
+    command: npmCmd,
+    args,
+    shell: process.platform === 'win32',
+    signal,
+    onLog
+  });
+
+  if (code !== 0) {
+    throw new Error(`npm install exited with code ${code}`);
+  }
+
+  clearResolvedBinaryCache();
+  const cmdName =
+    agentId === 'claude'
+      ? 'claude'
+      : agentId === 'codex'
+        ? 'codex'
+        : agentId === 'gemini'
+          ? 'gemini'
+          : agentId === 'opencode'
+            ? 'opencode'
+            : agentId === 'qwen'
+              ? 'qwen'
+              : agentId === 'augment'
+                ? 'auggie'
+                : agentId === 'cline'
+                  ? 'cline'
+                  : 'pi';
+  const resolved = resolveCommand(cmdName);
+  if (resolved) {
+    onLog(`[${agentId}] Verified CLI binary at ${resolved}`);
+  }
+  return { commandPath: resolved };
+}
+
+function getSlotDirFromEnv(envOverrides: Record<string, string>): string | null {
+  return (
+    envOverrides.CODEX_HOME ||
+    envOverrides.CLAUDE_CONFIG_DIR ||
+    envOverrides.GEMINI_CLI_HOME ||
+    envOverrides.PI_CODING_AGENT_DIR ||
+    envOverrides.PHASOR_AGY_SLOT_DIR ||
+    (envOverrides.XDG_DATA_HOME ? path.dirname(envOverrides.XDG_DATA_HOME) : null) ||
+    null
+  );
+}
+
+export function getIsolatedSlotDirIfOwned(
+  dataDir: string,
+  envOverrides: Record<string, string>
+): string | null {
+  const accountsRoot = path.resolve(dataDir, 'accounts');
+  const candidate = getSlotDirFromEnv(envOverrides);
+  if (!candidate) return null;
+  const resolved = path.resolve(candidate);
+  if (resolved.startsWith(accountsRoot + path.sep)) {
+    return resolved;
+  }
+  return null;
+}
+
+export function provisionIsolatedAccountSlot(
+  dataDir: string,
+  agentId: AgentId,
+  profileId: string
+): Record<string, string> {
+  const safeId = profileId.replace(/[^a-zA-Z0-9_-]/g, '_');
+  const slotDir = path.join(dataDir, 'accounts', agentId, safeId);
+  fs.mkdirSync(slotDir, { recursive: true });
+
+  switch (agentId) {
+    case 'codex': {
+      const baseCfg = path.join(os.homedir(), '.codex', 'config.toml');
+      const slotCfg = path.join(slotDir, 'config.toml');
+      if (fs.existsSync(baseCfg) && !fs.existsSync(slotCfg)) {
+        try {
+          fs.copyFileSync(baseCfg, slotCfg);
+        } catch {
+          // Ignore non-critical config copy
+        }
+      }
+      return { CODEX_HOME: slotDir };
+    }
+    case 'claude':
+      return { CLAUDE_CONFIG_DIR: slotDir };
+    case 'gemini': {
+      const gemDir = path.join(slotDir, '.gemini');
+      fs.mkdirSync(gemDir, { recursive: true });
+      const settingsFile = path.join(gemDir, 'settings.json');
+      if (!fs.existsSync(settingsFile)) {
+        fs.writeFileSync(
+          settingsFile,
+          JSON.stringify({ security: { auth: { selectedType: 'oauth-personal' } } }, null, 2),
+          'utf8'
+        );
+      }
+      return { GEMINI_CLI_HOME: slotDir };
+    }
+    case 'pi':
+      return { PI_CODING_AGENT_DIR: slotDir };
+    case 'opencode': {
+      const dataHome = path.join(slotDir, 'data');
+      const configHome = path.join(slotDir, 'config');
+      fs.mkdirSync(dataHome, { recursive: true });
+      fs.mkdirSync(configHome, { recursive: true });
+      return { XDG_DATA_HOME: dataHome, XDG_CONFIG_HOME: configHome };
+    }
+    case 'antigravity':
+      return { PHASOR_AGY_SLOT_DIR: slotDir };
+    default:
+      return {};
+  }
+}
+
+const AGY_CRED_FILES = ['antigravity-oauth-token', 'antigravity-acp-meta.json'];
+
+export function captureAntigravityCredentialsToSlot(slotDir: string): void {
+  const gemDir = path.join(os.homedir(), '.gemini');
+  fs.mkdirSync(slotDir, { recursive: true });
+  for (const name of AGY_CRED_FILES) {
+    const src = path.join(gemDir, name);
+    if (fs.existsSync(src)) {
+      fs.copyFileSync(src, path.join(slotDir, name));
+    }
+  }
+}
+
+export function activateAntigravityCredentialsFromSlot(dataDir: string, slotDir?: string | null): void {
+  const gemDir = path.join(os.homedir(), '.gemini');
+  fs.mkdirSync(gemDir, { recursive: true });
+  const defaultBackupDir = path.join(dataDir, 'accounts', 'antigravity', '_default_local');
+  const markerFile = path.join(gemDir, '.phasor-active-agy-slot');
+  const currentActive = fs.existsSync(markerFile) ? fs.readFileSync(markerFile, 'utf8').trim() : '';
+
+  if (!currentActive) {
+    captureAntigravityCredentialsToSlot(defaultBackupDir);
+  } else if (fs.existsSync(currentActive)) {
+    captureAntigravityCredentialsToSlot(currentActive);
+  }
+
+  const targetDir = slotDir && slotDir.trim() ? slotDir : defaultBackupDir;
+  if (fs.existsSync(targetDir)) {
+    for (const name of AGY_CRED_FILES) {
+      const src = path.join(targetDir, name);
+      const dst = path.join(gemDir, name);
+      if (fs.existsSync(src)) {
+        fs.copyFileSync(src, dst);
+      } else if (slotDir && fs.existsSync(dst)) {
+        fs.unlinkSync(dst);
+      }
+    }
+  }
+  fs.writeFileSync(markerFile, slotDir ? targetDir : '', 'utf8');
+}
+
+export interface InspectedProfileAuth {
+  authKind: 'local_default' | 'oauth_isolated' | 'api_key' | 'provider';
+  authenticated: boolean;
+  hasEnvSecret: boolean;
+  isolatedSlot: boolean;
+  accountEmail: string | null;
+  planLabel: string | null;
+}
+
+const SECRET_ENV_KEYS = new Set([
+  'ANTHROPIC_API_KEY',
+  'ANTHROPIC_AUTH_TOKEN',
+  'OPENAI_API_KEY',
+  'GEMINI_API_KEY',
+  'DEEPSEEK_API_KEY',
+  'OPENROUTER_API_KEY',
+  'API_KEY'
+]);
+
+export function hasSecretEnvKey(key: string): boolean {
+  return SECRET_ENV_KEYS.has(key) || /key|token|secret|password/i.test(key);
+}
+
+export function inspectQuotaProfileAuth(
+  profile: QuotaProfile,
+  detected?: AgentDetection
+): InspectedProfileAuth {
+  const env = profile.envOverrides ?? {};
+  const hasSecret = Object.entries(env).some(([k, v]) => hasSecretEnvKey(k) && Boolean(v?.trim()));
+  const slotDir = getSlotDirFromEnv(env);
+  const isolatedSlot = Boolean(slotDir);
+
+  if (hasSecret) {
+    return {
+      authKind: 'api_key',
+      authenticated: true,
+      hasEnvSecret: true,
+      isolatedSlot,
+      accountEmail: profile.accountEmail ?? null,
+      planLabel: profile.planLabel ?? 'API Key'
+    };
+  }
+
+  if (isolatedSlot && slotDir) {
+    switch (profile.agentId) {
+      case 'codex': {
+        const auth = readJsonSafe<{ tokens?: { id_token?: string } }>(path.join(slotDir, 'auth.json'));
+        const jwt = decodeJwtPayload(auth?.tokens?.id_token);
+        const email = typeof jwt?.email === 'string' ? jwt.email : profile.accountEmail ?? null;
+        const planRaw = (jwt?.['https://api.openai.com/auth'] as { chatgpt_plan_type?: string } | undefined)
+          ?.chatgpt_plan_type;
+        const plan = planRaw ? planRaw.charAt(0).toUpperCase() + planRaw.slice(1) : profile.planLabel ?? null;
+        return {
+          authKind: 'oauth_isolated',
+          authenticated: Boolean(auth?.tokens?.id_token || email),
+          hasEnvSecret: false,
+          isolatedSlot: true,
+          accountEmail: email,
+          planLabel: plan
+        };
+      }
+      case 'claude': {
+        const creds = readJsonSafe<Record<string, unknown>>(path.join(slotDir, '.credentials.json'));
+        const claudeJson = readJsonSafe<{
+          oauthAccount?: { emailAddress?: string; billingType?: string };
+        }>(path.join(slotDir, '.claude.json'));
+        const email = claudeJson?.oauthAccount?.emailAddress ?? profile.accountEmail ?? null;
+        const hasCreds = Boolean(creds && Object.keys(creds).length > 0) || Boolean(email);
+        return {
+          authKind: 'oauth_isolated',
+          authenticated: hasCreds,
+          hasEnvSecret: false,
+          isolatedSlot: true,
+          accountEmail: email,
+          planLabel: claudeJson?.oauthAccount?.billingType ?? profile.planLabel ?? 'OAuth'
+        };
+      }
+      case 'gemini': {
+        const gemDir = path.join(slotDir, '.gemini');
+        const oauthCreds = readJsonSafe<Record<string, unknown>>(path.join(gemDir, 'oauth_creds.json'));
+        const googleAccts = readJsonSafe<{ active?: string }>(path.join(gemDir, 'google_accounts.json'));
+        const email = googleAccts?.active ?? profile.accountEmail ?? null;
+        return {
+          authKind: 'oauth_isolated',
+          authenticated: Boolean((oauthCreds && Object.keys(oauthCreds).length > 0) || email),
+          hasEnvSecret: false,
+          isolatedSlot: true,
+          accountEmail: email,
+          planLabel: profile.planLabel ?? 'Google Account'
+        };
+      }
+      case 'pi': {
+        const auth = readJsonSafe<Record<string, unknown>>(path.join(slotDir, 'auth.json'));
+        const authenticated = Boolean(auth && Object.keys(auth).length > 0);
+        return {
+          authKind: 'oauth_isolated',
+          authenticated,
+          hasEnvSecret: false,
+          isolatedSlot: true,
+          accountEmail: profile.accountEmail ?? null,
+          planLabel: profile.planLabel ?? 'Pi Auth'
+        };
+      }
+      case 'opencode': {
+        const dataHome = env.XDG_DATA_HOME ?? path.join(slotDir, 'data');
+        const auth = readJsonSafe<Record<string, unknown>>(path.join(dataHome, 'opencode', 'auth.json'));
+        const authenticated = Boolean(auth && Object.keys(auth).length > 0);
+        return {
+          authKind: 'oauth_isolated',
+          authenticated,
+          hasEnvSecret: false,
+          isolatedSlot: true,
+          accountEmail: profile.accountEmail ?? null,
+          planLabel: profile.planLabel ?? 'OpenCode'
+        };
+      }
+      case 'antigravity': {
+        const tokenExists = fs.existsSync(path.join(slotDir, 'antigravity-oauth-token'));
+        const meta = readJsonSafe<{ verified?: { email?: string }; emailHint?: string }>(
+          path.join(slotDir, 'antigravity-acp-meta.json')
+        );
+        const email = meta?.verified?.email || meta?.emailHint || profile.accountEmail || null;
+        return {
+          authKind: 'oauth_isolated',
+          authenticated: tokenExists || Boolean(email),
+          hasEnvSecret: false,
+          isolatedSlot: true,
+          accountEmail: email,
+          planLabel: profile.planLabel ?? 'Google Account'
+        };
+      }
+      default:
+        break;
+    }
+  }
+
+  // Local default / non-isolated profiles
+  if (profile.agentId === 'dsh') {
+    const envHasKey = Boolean(process.env.DEEPSEEK_API_KEY || process.env.OPENAI_API_KEY);
+    return {
+      authKind: 'local_default',
+      authenticated: envHasKey,
+      hasEnvSecret: envHasKey,
+      isolatedSlot: false,
+      accountEmail: profile.accountEmail ?? null,
+      planLabel: profile.planLabel ?? null
+    };
+  }
+
+  if (profile.agentId === 'pi' && env.PHASOR_PI_PROVIDER) {
+    return {
+      authKind: 'local_default',
+      authenticated: detected?.available ? detected.authStatus === 'ready' : false,
+      hasEnvSecret: false,
+      isolatedSlot: false,
+      accountEmail: profile.accountEmail ?? null,
+      planLabel: profile.planLabel ?? 'Pi Provider'
+    };
+  }
+
+  const ready = Boolean(detected?.available && detected.authStatus === 'ready');
+  return {
+    authKind: 'local_default',
+    authenticated: ready,
+    hasEnvSecret: false,
+    isolatedSlot: false,
+    accountEmail: profile.accountEmail ?? (profile.isDefault ? detected?.accounts[0]?.email ?? null : null),
+    planLabel: profile.planLabel ?? (profile.isDefault ? detected?.accounts[0]?.plan ?? null : null)
+  };
+}
+
+function ensureBrowserCaptureShim(dataDir: string): string {
+  const binDir = path.join(dataDir, 'bin');
+  fs.mkdirSync(binDir, { recursive: true });
+  if (process.platform === 'win32') {
+    const cmdPath = path.join(binDir, 'capture-browser.cmd');
+    fs.writeFileSync(cmdPath, '@echo off\r\necho [PHASOR_AUTH_URL] %* 1>&2\r\n', 'utf8');
+    return cmdPath;
+  }
+  const shPath = path.join(binDir, 'capture-browser.sh');
+  fs.writeFileSync(shPath, '#!/bin/sh\necho "[PHASOR_AUTH_URL] $@" >&2\n', 'utf8');
+  fs.chmodSync(shPath, 0o755);
+  return shPath;
+}
+
+function extractUrls(text: string): string[] {
+  const matches = text.match(/https?:\/\/[^\s"'<>]+/g) ?? [];
+  return matches.map((u) => u.replace(/[),.;\]}]+$/, ''));
+}
+
+function extractDeviceCode(text: string): string | null {
+  const match = text.match(/\b([A-Z0-9]{4,5}-[A-Z0-9]{4,5})\b/);
+  return match?.[1] ?? null;
+}
+
+export interface AgentLoginController {
+  submitCode: (code: string) => boolean;
+  cancel: () => void;
+}
+
+export function startAgentLoginFlow(params: {
+  agentId: AgentId;
+  dataDir: string;
+  envOverrides: Record<string, string>;
+  loginMode: AgentLoginMode;
+  onUpdate: (patch: {
+    status?: 'starting' | 'waiting_browser' | 'waiting_code' | 'completed' | 'failed' | 'cancelled';
+    authUrl?: string | null;
+    deviceCode?: string | null;
+    needsCodeInput?: boolean;
+    logLine?: string;
+    detectedEmail?: string | null;
+    detectedPlan?: string | null;
+    errorMessage?: string | null;
+  }) => void;
+}): AgentLoginController {
+  const { agentId, dataDir, envOverrides, loginMode, onUpdate } = params;
+  const shimPath = ensureBrowserCaptureShim(dataDir);
+  const subEnv = buildSubprocessEnv({
+    ...envOverrides,
+    BROWSER: shimPath,
+    NO_COLOR: '1',
+    ...(agentId === 'gemini' ? { NO_BROWSER: 'true' } : {})
+  });
+
+  if (agentId === 'antigravity' && envOverrides.PHASOR_AGY_SLOT_DIR) {
+    const defaultBackupDir = path.join(dataDir, 'accounts', 'antigravity', '_default_local');
+    captureAntigravityCredentialsToSlot(defaultBackupDir);
+  }
+
+  let command = '';
+  let args: string[] = [];
+  let isAcpAuth = false;
+  let isGeminiOAuthCode = false;
+  let isAgyLogin = false;
+
+  switch (agentId) {
+    case 'codex':
+      command = 'codex';
+      args = loginMode === 'device_auth' ? ['login', '--device-auth'] : ['login'];
+      break;
+    case 'claude':
+      command = 'claude';
+      args = ['auth', 'login'];
+      break;
+    case 'gemini':
+      command = 'gemini';
+      args = ['--acp'];
+      isGeminiOAuthCode = true;
+      break;
+    case 'antigravity': {
+      command = 'agy';
+      isAgyLogin = true;
+      let agyHelp = '';
+      try {
+        const helpTarget = resolveSpawnTarget('agy', ['--help']);
+        agyHelp = execFileSync(helpTarget.command, helpTarget.args, {
+          encoding: 'utf8',
+          timeout: 2000,
+          windowsHide: true,
+          stdio: ['ignore', 'pipe', 'pipe']
+        });
+      } catch {
+        agyHelp = '';
+      }
+      if (/\bauth\b/i.test(agyHelp)) {
+        args = ['auth', 'login'];
+      } else if (/\blogin\b/i.test(agyHelp)) {
+        args = ['login'];
+      } else {
+        args = ['acp'];
+        isAcpAuth = true;
+      }
+      break;
+    }
+    default:
+      onUpdate({
+        status: 'failed',
+        errorMessage: `Agent "${agentId}" does not support browser OAuth login.`
+      });
+      return { submitCode: () => false, cancel: () => {} };
+  }
+
+  const target = resolveSpawnTarget(command, args);
+  onUpdate({ status: 'starting', logLine: `> ${command} ${args.join(' ')}` });
+
+  const child = spawn(target.command, target.args, {
+    env: subEnv,
+    shell: target.shell,
+    windowsHide: true,
+    stdio: ['pipe', 'pipe', 'pipe']
+  });
+
+  let settled = false;
+  let cancelled = false;
+  let detectedUrl: string | null = null;
+  let detectedCode: string | null = null;
+  let sawCodePrompt = false;
+  let acpBuf = '';
+  let verifyingAgy = false;
+
+  const inspectCapturedCredentials = (): { email: string | null; plan: string | null } => {
+    const home = os.homedir();
+    if (agentId === 'codex') {
+      const dir = envOverrides.CODEX_HOME || path.join(home, '.codex');
+      const auth = readJsonSafe<{ tokens?: { id_token?: string } }>(path.join(dir, 'auth.json'));
+      const jwt = decodeJwtPayload(auth?.tokens?.id_token);
+      const email = typeof jwt?.email === 'string' ? jwt.email : null;
+      const planRaw = (jwt?.['https://api.openai.com/auth'] as { chatgpt_plan_type?: string } | undefined)
+        ?.chatgpt_plan_type;
+      const plan = planRaw ? planRaw.charAt(0).toUpperCase() + planRaw.slice(1) : 'ChatGPT';
+      return { email, plan };
+    }
+    if (agentId === 'gemini') {
+      const gemRoot = envOverrides.GEMINI_CLI_HOME || home;
+      const accts = readJsonSafe<{ active?: string }>(path.join(gemRoot, '.gemini', 'google_accounts.json'));
+      return { email: accts?.active ?? null, plan: 'Google Account' };
+    }
+    if (agentId === 'claude') {
+      const dir = envOverrides.CLAUDE_CONFIG_DIR;
+      const claudeJson = readJsonSafe<{
+        oauthAccount?: { emailAddress?: string; billingType?: string };
+      }>(dir ? path.join(dir, '.claude.json') : path.join(home, '.claude.json'));
+      return {
+        email: claudeJson?.oauthAccount?.emailAddress ?? null,
+        plan: claudeJson?.oauthAccount?.billingType ?? 'Claude OAuth'
+      };
+    }
+    if (agentId === 'antigravity') {
+      if (envOverrides.PHASOR_AGY_SLOT_DIR) {
+        captureAntigravityCredentialsToSlot(envOverrides.PHASOR_AGY_SLOT_DIR);
+      }
+      const meta = readJsonSafe<{ verified?: { email?: string }; emailHint?: string }>(
+        path.join(home, '.gemini', 'antigravity-acp-meta.json')
+      );
+      return {
+        email: meta?.verified?.email || meta?.emailHint || null,
+        plan: 'Google Account'
+      };
+    }
+    return { email: null, plan: null };
+  };
+
+  const finishSuccess = () => {
+    if (settled) return;
+    settled = true;
+    const creds = inspectCapturedCredentials();
+    onUpdate({
+      status: 'completed',
+      needsCodeInput: false,
+      detectedEmail: creds.email,
+      detectedPlan: creds.plan,
+      logLine: creds.email ? `Signed in as ${creds.email}` : 'Authentication completed.'
+    });
+  };
+
+  const finishError = (msg: string) => {
+    if (settled) return;
+    settled = true;
+    onUpdate({
+      status: cancelled ? 'cancelled' : 'failed',
+      errorMessage: cancelled ? 'Cancelled by user.' : msg
+    });
+  };
+
+  const verifyAgySignedIn = async () => {
+    onUpdate({ logLine: 'Verifying Antigravity sign-in state...' });
+    const verify = await new Promise<{ code: number | null; text: string }>((resolve) => {
+      const vt = resolveSpawnTarget('agy', ['models']);
+      const vc = spawn(vt.command, vt.args, {
+        env: subEnv,
+        shell: vt.shell,
+        windowsHide: true,
+        stdio: ['ignore', 'pipe', 'pipe']
+      });
+      let text = '';
+      const timer = setTimeout(() => {
+        killChildProcessTree(vc);
+        resolve({ code: null, text });
+      }, 15000);
+      vc.stdout.on('data', (d: Buffer) => {
+        text += d.toString('utf8');
+      });
+      vc.stderr.on('data', (d: Buffer) => {
+        text += d.toString('utf8');
+      });
+      vc.on('error', () => {
+        clearTimeout(timer);
+        resolve({ code: -1, text });
+      });
+      vc.on('close', (code) => {
+        clearTimeout(timer);
+        resolve({ code, text });
+      });
+    });
+    const signedOut = /please sign in|not logged into antigravity|interactive oauth/i.test(verify.text);
+    const hasModels = /^[a-z0-9][a-z0-9._-]+\t/im.test(verify.text);
+    if (!signedOut && (hasModels || verify.code === 0)) {
+      finishSuccess();
+    } else {
+      finishError(
+        'Antigravity 尚未完成登录：请在弹出的浏览器页面完成 Google 账号授权后再点击重试。'
+      );
+    }
+  };
+
+  const processTextChunk = (raw: string, isStdout: boolean) => {
+    const clean = stripAnsi(raw);
+    if (isAcpAuth && isStdout) {
+      acpBuf += clean;
+      const lines = acpBuf.split(/\r?\n/);
+      acpBuf = lines.pop() ?? '';
+      for (const line of lines) {
+        if (!line.trim()) continue;
+        try {
+          const msg = JSON.parse(line) as {
+            id?: number;
+            result?: { authMethods?: Array<{ id?: string }> };
+            error?: { message?: string };
+          };
+          if (msg.id === 1) {
+            const firstMethodId = msg.result?.authMethods?.[0]?.id ?? 'oauth-personal';
+            child.stdin.write(
+              `${JSON.stringify({
+                jsonrpc: '2.0',
+                id: 2,
+                method: 'authenticate',
+                params: { methodId: firstMethodId }
+              })}\n`
+            );
+          } else if (msg.id === 2) {
+            if (msg.error?.message) {
+              finishError(msg.error.message);
+            } else if (agentId === 'antigravity') {
+              verifyingAgy = true;
+              void verifyAgySignedIn();
+            } else {
+              finishSuccess();
+            }
+            killChildProcessTree(child);
+          }
+        } catch {
+          // Ignore non-JSON lines
+        }
+      }
+    }
+
+    for (const line of clean.split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      if (isAcpAuth && isStdout && trimmed.startsWith('{')) continue;
+
+      onUpdate({ logLine: trimmed });
+
+      const urls = extractUrls(trimmed);
+      const oauthUrl =
+        urls.find((u) => !/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/i.test(u)) ?? null;
+      if (oauthUrl && oauthUrl !== detectedUrl) {
+        detectedUrl = oauthUrl;
+        onUpdate({
+          status: sawCodePrompt ? 'waiting_code' : 'waiting_browser',
+          authUrl: oauthUrl
+        });
+      }
+
+      if (loginMode === 'device_auth' || /enter code|device code|one-time code/i.test(trimmed)) {
+        const code = extractDeviceCode(trimmed);
+        if (code && code !== detectedCode) {
+          detectedCode = code;
+          onUpdate({ deviceCode: code });
+        }
+      }
+
+      if (/paste code|enter the authorization code|enter authorization code|verification code|code here/i.test(trimmed)) {
+        sawCodePrompt = true;
+        onUpdate({
+          status: 'waiting_code',
+          needsCodeInput: true
+        });
+      }
+    }
+  };
+
+  let geminiWatchTimer: ReturnType<typeof setInterval> | null = null;
+  if (isGeminiOAuthCode) {
+    const gemRoot = envOverrides.GEMINI_CLI_HOME || os.homedir();
+    const credsFile = path.join(gemRoot, '.gemini', 'oauth_creds.json');
+    const prevMtime = fs.existsSync(credsFile) ? fs.statSync(credsFile).mtimeMs : 0;
+    geminiWatchTimer = setInterval(() => {
+      if (settled) {
+        if (geminiWatchTimer) clearInterval(geminiWatchTimer);
+        return;
+      }
+      try {
+        if (fs.existsSync(credsFile)) {
+          const stat = fs.statSync(credsFile);
+          if (stat.size > 20 && stat.mtimeMs !== prevMtime) {
+            if (geminiWatchTimer) clearInterval(geminiWatchTimer);
+            finishSuccess();
+            killChildProcessTree(child);
+          }
+        }
+      } catch {
+        // Ignore transient fs errors
+      }
+    }, 800);
+    geminiWatchTimer.unref?.();
+  }
+
+  child.stdout.on('data', (chunk: Buffer) => processTextChunk(chunk.toString('utf8'), true));
+  child.stderr.on('data', (chunk: Buffer) => processTextChunk(chunk.toString('utf8'), false));
+
+  child.on('error', (err) => {
+    if (geminiWatchTimer) clearInterval(geminiWatchTimer);
+    finishError(err.message);
+  });
+
+  child.on('close', (code) => {
+    if (geminiWatchTimer) clearInterval(geminiWatchTimer);
+    if (settled || verifyingAgy) return;
+    if (cancelled) {
+      finishError('Cancelled by user.');
+      return;
+    }
+    if (code === 0) {
+      finishSuccess();
+    } else if (isAgyLogin) {
+      finishError(`agy login exited with code ${code ?? -1}.`);
+    } else {
+      finishError(`${command} exited with code ${code ?? -1}`);
+    }
+  });
+
+  if (isAcpAuth) {
+    child.stdin.write(
+      `${JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'initialize',
+        params: {
+          protocolVersion: 1,
+          clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
+          clientInfo: { name: 'phasor', version: '0.1.0' }
+        }
+      })}\n`
+    );
+  }
+
+  return {
+    submitCode(code: string) {
+      if (settled || child.stdin.destroyed) return false;
+      child.stdin.write(`${code.trim()}\n`);
+      onUpdate({ status: 'waiting_browser', needsCodeInput: false, logLine: '> Submitted authorization code' });
+      return true;
+    },
+    cancel() {
+      cancelled = true;
+      killChildProcessTree(child);
+      finishError('Cancelled by user.');
+    }
+  };
+}
+
+export interface AgentVersionCheckResult {
+  agentId: AgentId;
+  latestVersion: string | null;
+  updateAvailable: boolean;
+  checkedAt: string;
+}
+
+const versionCheckCache = new Map<AgentId, { result: AgentVersionCheckResult; expiresAt: number }>();
+const VERSION_CHECK_TTL_MS = 30 * 60 * 1000;
+
+export function extractSemverTuple(raw?: string | null): [number, number, number] | null {
+  if (!raw) return null;
+  const match = raw.match(/(\d+)\.(\d+)\.(\d+)/);
+  if (!match) return null;
+  return [Number(match[1]), Number(match[2]), Number(match[3])];
+}
+
+export function isNewerSemver(currentRaw: string | null | undefined, latestRaw: string | null | undefined): boolean {
+  const cur = extractSemverTuple(currentRaw);
+  const lat = extractSemverTuple(latestRaw);
+  if (!cur || !lat) return false;
+  for (let i = 0; i < 3; i += 1) {
+    if (lat[i] !== cur[i]) return lat[i] > cur[i];
+  }
+  return false;
+}
+
+export function getCachedVersionCheck(agentId: AgentId): AgentVersionCheckResult | null {
+  return versionCheckCache.get(agentId)?.result ?? null;
+}
+
+async function fetchJsonWithTimeout(url: string, timeoutMs = 5000): Promise<Record<string, unknown> | null> {
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    const res = await fetch(url, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+      signal: controller.signal
+    });
+    clearTimeout(timer);
+    if (!res.ok) return null;
+    return (await res.json()) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+}
+
+export async function checkAgentLatestVersion(
+  agentId: AgentId,
+  currentVersion: string | null,
+  opts?: { force?: boolean }
+): Promise<AgentVersionCheckResult> {
+  const now = Date.now();
+  const cached = versionCheckCache.get(agentId);
+  if (!opts?.force && cached && now < cached.expiresAt) {
+    return {
+      ...cached.result,
+      updateAvailable: isNewerSemver(currentVersion, cached.result.latestVersion)
+    };
+  }
+
+  const checkedAt = new Date().toISOString();
+  const meta = getAgentLifecycleMeta(agentId);
+  let latestVersion: string | null = null;
+
+  if (agentId === 'dsh') {
+    latestVersion = '0.1.0';
+  } else if (agentId === 'antigravity') {
+    const plat =
+      process.platform === 'win32'
+        ? process.arch === 'arm64'
+          ? 'windows_arm64'
+          : 'windows_amd64'
+        : process.platform === 'darwin'
+          ? process.arch === 'arm64'
+            ? 'darwin_arm64'
+            : 'darwin_amd64'
+          : process.arch === 'arm64'
+            ? 'linux_arm64'
+            : 'linux_amd64';
+    const manifest = await fetchJsonWithTimeout(
+      `https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/${plat}.json`,
+      6000
+    );
+    if (typeof manifest?.version === 'string' && manifest.version.trim()) {
+      latestVersion = manifest.version.trim();
+    }
+  } else if (meta.npmPackage) {
+    const encoded = encodeURIComponent(meta.npmPackage);
+    const mirrorData = await fetchJsonWithTimeout(`${NPM_MIRROR_REGISTRY}/${encoded}/latest`, 4500);
+    if (typeof mirrorData?.version === 'string' && mirrorData.version.trim()) {
+      latestVersion = mirrorData.version.trim();
+    } else {
+      const officialData = await fetchJsonWithTimeout(`https://registry.npmjs.org/${encoded}/latest`, 5000);
+      if (typeof officialData?.version === 'string' && officialData.version.trim()) {
+        latestVersion = officialData.version.trim();
+      }
+    }
+  }
+
+  const result: AgentVersionCheckResult = {
+    agentId,
+    latestVersion,
+    updateAvailable: isNewerSemver(currentVersion, latestVersion),
+    checkedAt
+  };
+  versionCheckCache.set(agentId, { result, expiresAt: now + VERSION_CHECK_TTL_MS });
+  return result;
+}

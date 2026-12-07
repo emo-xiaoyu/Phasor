@@ -90,15 +90,27 @@ function registerIpcHandlers(): void {
 
 async function createMainWindow(daemonUrl: string): Promise<BrowserWindow> {
   const iconPath = resolveAppIconPath();
+  const isMac = process.platform === 'darwin';
   const win = new BrowserWindow({
     width: 1500,
     height: 940,
     minWidth: 1100,
     minHeight: 720,
-    backgroundColor: '#F5F6F8',
+    show: false,
+    backgroundColor: isMac ? '#00000000' : '#F5F6F8',
     autoHideMenuBar: true,
     ...(iconPath ? { icon: iconPath } : {}),
-    titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
+    ...(isMac
+      ? {
+          transparent: true,
+          titleBarStyle: 'hiddenInset' as const,
+          trafficLightPosition: { x: 16, y: 16 },
+          vibrancy: 'sidebar' as const,
+          visualEffectState: 'followWindow' as const
+        }
+      : {
+          titleBarStyle: 'default' as const
+        }),
     title: 'Phasor — Multi-Agent Orchestration Workbench',
     webPreferences: {
       preload: path.join(__dirname, '../preload/index.js'),
@@ -133,8 +145,17 @@ async function createMainWindow(daemonUrl: string): Promise<BrowserWindow> {
     }
   });
 
+  win.once('ready-to-show', () => {
+    win.show();
+    win.focus();
+  });
+
   const devUrl = process.env.PHASOR_DEV_URL;
   await win.loadURL(devUrl || daemonUrl);
+  if (!win.isVisible()) {
+    win.show();
+    win.focus();
+  }
   return win;
 }
 
@@ -201,26 +222,30 @@ if (!gotSingleInstanceLock) {
     isQuitting = true;
   });
 
-  app.whenReady().then(async () => {
-    if (process.platform === 'darwin') {
-      const iconPath = resolveAppIconPath();
-      if (iconPath) {
-        app.dock?.setIcon(iconPath);
+  app.whenReady()
+    .then(async () => {
+      if (process.platform === 'darwin') {
+        const iconPath = resolveAppIconPath();
+        if (iconPath) {
+          app.dock?.setIcon(iconPath);
+        }
+      } else {
+        Menu.setApplicationMenu(null);
       }
-    } else {
-      Menu.setApplicationMenu(null);
-    }
-    registerIpcHandlers();
-    const daemonUrl = await ensureDaemonRunning();
-    activeDaemonUrl = daemonUrl;
-    process.env.PHASOR_DAEMON_URL = daemonUrl;
-    createSystemTray();
-    mainWindow = await createMainWindow(daemonUrl);
+      registerIpcHandlers();
+      const daemonUrl = await ensureDaemonRunning();
+      activeDaemonUrl = daemonUrl;
+      process.env.PHASOR_DAEMON_URL = daemonUrl;
+      createSystemTray();
+      mainWindow = await createMainWindow(daemonUrl);
 
-    app.on('activate', () => {
-      void showMainWindow();
+      app.on('activate', () => {
+        void showMainWindow();
+      });
+    })
+    .catch((err) => {
+      console.error('[Phasor Desktop] Failed to start:', err);
     });
-  });
 }
 
 // Keep app alive in system tray when closed; detached daemon stays running in background

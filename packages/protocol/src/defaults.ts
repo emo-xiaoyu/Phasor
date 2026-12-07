@@ -25,6 +25,7 @@ export const DEFAULT_SNIPPETS: PhasorSettings['snippets'] = [
 
 export const DEFAULT_SETTINGS: PhasorSettings = {
   engines: {},
+  customAcpAgents: [],
   proxy: {
     mode: 'system',
     proxyUrl: 'http://127.0.0.1:7897',
@@ -104,14 +105,16 @@ export const DEFAULT_SETTINGS: PhasorSettings = {
     reviewPrompt: '请审查当前工作区的代码变更与架构边界，总结改动亮点、潜在风险及验收结论。',
     pinBlockedFirst: true,
     heartbeatJobs: [],
-    workflowTemplates: []
+    workflowTemplates: [],
+    columnAgents: {}
   },
   general: {
     surfaceTheme: 'porcelain',
     uiDensity: 'comfortable',
     laserIntensity: 'standard',
     desktopNotifications: true,
-    soundEffects: false
+    soundEffects: false,
+    autoCheckAgentUpdates: true
   },
   bot: {
     enabled: false,

@@ -26,6 +26,7 @@ import {
   GripVertical,
   Layers,
   ListChecks,
+  Maximize2,
   Play,
   Plus,
   RotateCcw,
@@ -34,6 +35,7 @@ import {
   Sparkles,
   Square,
   Trash2,
+  X,
   Zap
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
@@ -42,6 +44,7 @@ import { useI18n } from '../i18n';
 import { usePhasorStore } from '../store';
 import { AgentBrandIcon } from './AgentBrandIcon';
 import { HeartbeatModal } from './HeartbeatModal';
+import { SessionConversationPane } from './SessionConversationPane';
 import { WorkflowStudioModal } from './WorkflowStudioModal';
 
 type SwimlaneMode = 'none' | 'project' | 'agent';
@@ -113,6 +116,10 @@ function BoardTaskCard({
 }: BoardTaskCardProps) {
   const { t } = useI18n();
   const stopRun = usePhasorStore((s) => s.stopRun);
+  const allTasks = usePhasorStore((s) => s.tasks);
+  const parentTopic = task.parentTaskId
+    ? allTasks.find((item) => item.id === task.parentTaskId)
+    : null;
   const [checklistOpen, setChecklistOpen] = useState(false);
   const [newCheckText, setNewCheckText] = useState('');
   const [busyAction, setBusyAction] = useState(false);
@@ -267,6 +274,11 @@ function BoardTaskCard({
                 <span className="inline-flex items-center gap-0.5 rounded bg-amber-100 px-1.5 py-0 text-[9px] font-semibold text-amber-800">
                   <ShieldAlert className="h-2.5 w-2.5 animate-pulse" />
                   {t.board.badges.pendingApproval}
+                </span>
+              )}
+              {parentTopic && (
+                <span className="inline-flex max-w-[140px] items-center gap-0.5 truncate rounded bg-violet-50 px-1.5 py-0 text-[9px] font-medium text-violet-700 ring-1 ring-violet-200/70">
+                  ↳ {parentTopic.title}
                 </span>
               )}
             </div>
@@ -531,6 +543,40 @@ export function BoardView() {
   const [showArchived, setShowArchived] = useState(false);
   const [swimlaneMode, setSwimlaneMode] = useState<SwimlaneMode>('none');
   const [selectedIds, setSelectedIds] = useState<Record<string, boolean>>({});
+  const [drawerTaskId, setDrawerTaskId] = useState<string | null>(null);
+  const [drawerWidth, setDrawerWidth] = useState<number>(500);
+  const drawerTask = drawerTaskId ? (tasks.find((item) => item.id === drawerTaskId) ?? null) : null;
+  const drawerRuns = drawerTask ? (runsByTask[drawerTask.id] ?? []) : [];
+  const drawerActiveRun = drawerRuns.find((r) => r.status === 'running');
+  const drawerDiff = drawerTask ? diffByTask[drawerTask.id] : undefined;
+  const availableAgents = agents.filter((a) => a.available);
+
+  useEffect(() => {
+    if (!drawerTaskId) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setDrawerTaskId(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [drawerTaskId]);
+
+  const startResizeDrawer = (e: React.MouseEvent) => {
+    e.preventDefault();
+    const startX = e.clientX;
+    const startW = drawerWidth;
+    const onMove = (ev: MouseEvent) => {
+      const next = Math.min(780, Math.max(360, startW + (startX - ev.clientX)));
+      setDrawerWidth(next);
+    };
+    const onUp = () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  };
   const [batchBusy, setBatchBusy] = useState(false);
 
   const boardCfg = settings.board ?? {
@@ -751,7 +797,8 @@ export function BoardView() {
   };
 
   return (
-    <div className="phasor-grid-bg flex flex-1 flex-col overflow-hidden p-4 xl:p-5">
+    <div className="phasor-grid-bg flex flex-1 overflow-hidden">
+      <div className="flex min-w-0 flex-1 flex-col overflow-hidden p-4 xl:p-5">
       {/* Header Row */}
       <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
         <div>
@@ -1013,7 +1060,13 @@ export function BoardView() {
               </div>
             )}
 
-            <div className="grid grid-cols-1 gap-3.5 md:grid-cols-4">
+            <div
+              className={
+                drawerTask
+                  ? 'flex gap-3.5 overflow-x-auto pb-2'
+                  : 'grid grid-cols-1 gap-3.5 md:grid-cols-4'
+              }
+            >
               {columns.map((col) => {
                 const colTasks = sortColumnTasks(
                   lane.items.filter((item) => {
@@ -1043,19 +1096,45 @@ export function BoardView() {
                       }
                     }}
                     className={`flex min-h-[220px] flex-col rounded-2xl border p-3 transition-all ${
+                      drawerTask ? 'w-[270px] shrink-0 xl:w-[290px]' : ''
+                    } ${
                       isOver
                         ? 'border-sky-400 bg-sky-50/60 ring-2 ring-sky-400/20'
                         : 'border-slate-200/80 bg-white/70 backdrop-blur-md'
                     }`}
                   >
-                    <div className="mb-2.5 flex items-center justify-between px-1">
-                      <div className="flex items-center gap-2 text-xs font-semibold text-slate-800">
-                        <span className={`h-2 w-2 rounded-full ${col.dot}`} />
-                        <span>{col.label}</span>
+                    <div className="mb-2.5 flex items-center justify-between gap-1.5 px-1">
+                      <div className="flex min-w-0 items-center gap-1.5 text-xs font-semibold text-slate-800">
+                        <span className={`h-2 w-2 shrink-0 rounded-full ${col.dot}`} />
+                        <span className="truncate">{col.label}</span>
+                        <span className={`rounded-full px-1.5 py-0 text-[10px] font-semibold ${col.countBg}`}>
+                          {colTasks.length}
+                        </span>
                       </div>
-                      <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${col.countBg}`}>
-                        {colTasks.length}
-                      </span>
+                      <select
+                        value={settings.board.columnAgents?.[col.id] ?? ''}
+                        onChange={(e) => {
+                          const nextAgent = e.target.value || null;
+                          void saveSettings({
+                            board: {
+                              ...settings.board,
+                              columnAgents: {
+                                ...(settings.board.columnAgents ?? {}),
+                                [col.id]: nextAgent
+                              }
+                            }
+                          });
+                        }}
+                        title="Column Auto-Handoff Agent"
+                        className="max-w-[96px] truncate rounded-md border border-slate-200/80 bg-white/90 px-1.5 py-0.5 text-[10px] font-medium text-slate-600 outline-none focus:border-sky-400"
+                      >
+                        <option value="">自动接棒…</option>
+                        {availableAgents.map((ag) => (
+                          <option key={ag.id} value={ag.id}>
+                            → {ag.label}
+                          </option>
+                        ))}
+                      </select>
                     </div>
 
                     <div className="flex-1 space-y-2.5">
@@ -1073,7 +1152,7 @@ export function BoardView() {
                             diff={diffByTask[task.id]}
                             pendingApproval={approvalByTask.get(task.id)}
                             agents={agents}
-                            selected={Boolean(selectedIds[task.id])}
+                            selected={Boolean(selectedIds[task.id]) || drawerTaskId === task.id}
                             isDragging={draggingId === task.id}
                             onToggleSelect={toggleSelect}
                             onDragStart={(e, id) => {
@@ -1087,7 +1166,7 @@ export function BoardView() {
                             }}
                             onOpenChat={async (id) => {
                               await selectTask(id);
-                              setViewMode('chat');
+                              setDrawerTaskId(id);
                             }}
                             onInspect={(id) => void openTaskReviewInInspector(id)}
                           />
@@ -1101,6 +1180,122 @@ export function BoardView() {
           </div>
         ))}
       </div>
+      </div>
+
+      {/* Right Resizable Slide-Out Task Detail Drawer */}
+      {drawerTask && (
+        <div
+          style={{ width: drawerWidth }}
+          className="phasor-animate-in relative flex shrink-0 flex-col border-l border-slate-200/90 bg-white shadow-[-10px_0_32px_-14px_rgba(15,23,42,0.14)]"
+        >
+          {/* Left Drag Resize Handle */}
+          <div
+            onMouseDown={startResizeDrawer}
+            title="Drag to resize"
+            className="absolute top-0 bottom-0 -left-1 z-20 w-2 cursor-col-resize transition hover:bg-sky-400/30"
+          />
+
+          {/* Clean Master-Detail Drawer Header */}
+          <div className="space-y-2 border-b border-slate-200/80 bg-white/95 px-4 py-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex min-w-0 items-center gap-2">
+                <span className="shrink-0 font-mono text-[10.5px] font-medium text-slate-400">
+                  #{drawerTask.id.slice(0, 6)}
+                </span>
+                <span className="truncate text-[13px] font-semibold text-slate-900">
+                  {drawerTask.title}
+                </span>
+                {drawerActiveRun && (
+                  <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-sky-50 px-2 py-0.5 text-[10px] font-semibold text-sky-700 ring-1 ring-sky-200/70">
+                    <span className="h-1.5 w-1.5 rounded-full bg-sky-500 animate-pulse" />
+                    {drawerTask.activeAgentId}
+                  </span>
+                )}
+              </div>
+              <div className="flex shrink-0 items-center gap-1">
+                {drawerDiff && drawerDiff.changedFiles.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => void openTaskReviewInInspector(drawerTask.id)}
+                    className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 hover:bg-emerald-100"
+                  >
+                    <FileDiff className="h-3 w-3" />
+                    {drawerDiff.changedFiles.length}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await selectTask(drawerTask.id);
+                    setViewMode('chat');
+                  }}
+                  title="Open Full Chat"
+                  className="rounded-lg p-1 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
+                >
+                  <Maximize2 className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDrawerTaskId(null)}
+                  className="rounded-lg p-1 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+              <select
+                value={drawerTask.status}
+                onChange={(e) =>
+                  void api.updateTask(drawerTask.id, { status: e.target.value as TaskStatus })
+                }
+                className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10.5px] font-medium text-slate-700 outline-none focus:border-sky-400"
+              >
+                <option value="todo">{t.board.cols.todo}</option>
+                <option value="running">{t.board.cols.running}</option>
+                <option value="review">{t.board.cols.review}</option>
+                <option value="done">{t.board.cols.done}</option>
+              </select>
+
+              <div className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5">
+                <AgentBrandIcon agentId={drawerTask.activeAgentId} size={12} />
+                <select
+                  value={drawerTask.activeAgentId}
+                  onChange={(e) => {
+                    const nextAgent = e.target.value as AgentId;
+                    if (nextAgent === drawerTask.activeAgentId) return;
+                    if (drawerRuns.length > 0 && !drawerActiveRun) {
+                      void api.handoverTask(drawerTask.id, {
+                        targetAgentId: nextAgent,
+                        note: 'Handover from Board task drawer.'
+                      });
+                    } else {
+                      void api.updateTask(drawerTask.id, { activeAgentId: nextAgent });
+                    }
+                  }}
+                  className="bg-transparent text-[10.5px] font-medium text-slate-700 outline-none"
+                >
+                  {availableAgents.map((ag) => (
+                    <option key={ag.id} value={ag.id}>
+                      {ag.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <span className="truncate font-mono text-[10px] text-slate-400">
+                {drawerTask.branchName}
+              </span>
+            </div>
+          </div>
+
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-[#F7F8FA]">
+            <SessionConversationPane task={drawerTask} variant="full" />
+          </div>
+        </div>
+      )}
+
       {showHeartbeatModal && (
         <HeartbeatModal onClose={() => setShowHeartbeatModal(false)} />
       )}

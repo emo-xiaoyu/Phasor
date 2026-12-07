@@ -9,9 +9,7 @@ import { registerBotRoutes } from './routes/bot.js';
 import {
   createAuthMiddleware,
   createCorsMiddleware,
-  getRequestRemoteAddress,
   handleDaemonError,
-  isLoopbackRemoteAddress,
   verifyWsUpgrade
 } from './routes/middleware.js';
 import { registerSystemRoutes } from './routes/system.js';
@@ -81,6 +79,7 @@ export function createDaemonApp(params: {
   pairingManager?: PairingManager;
   heartbeatScheduler?: HeartbeatScheduler;
   workflowEngine?: WorkflowEngine;
+  onShutdown?: () => void;
 }): Hono {
   const {
     runtime,
@@ -93,7 +92,8 @@ export function createDaemonApp(params: {
     remoteBridge,
     pairingManager = new PairingManager(),
     heartbeatScheduler = new HeartbeatScheduler(runtime),
-    workflowEngine = new WorkflowEngine(runtime)
+    workflowEngine = new WorkflowEngine(runtime),
+    onShutdown
   } = params;
   const app = new Hono();
 
@@ -109,7 +109,8 @@ export function createDaemonApp(params: {
     remoteBridge,
     pairingManager,
     heartbeatScheduler,
-    workflowEngine
+    workflowEngine,
+    onShutdown
   });
   registerTaskRoutes(app, runtime, terminals);
   registerBotRoutes(app, runtime);
@@ -171,6 +172,7 @@ export function startDaemon(options: DaemonOptions = {}) {
   heartbeatScheduler.start();
   const workflowEngine = new WorkflowEngine(runtime);
 
+  let triggerShutdown: (() => void) | undefined;
   const app = createDaemonApp({
     runtime,
     terminals,
@@ -182,7 +184,8 @@ export function startDaemon(options: DaemonOptions = {}) {
     remoteBridge,
     pairingManager,
     heartbeatScheduler,
-    workflowEngine
+    workflowEngine,
+    onShutdown: () => triggerShutdown?.()
   });
 
   const server = serve({
@@ -267,6 +270,12 @@ export function startDaemon(options: DaemonOptions = {}) {
     }
   };
 
+  triggerShutdown = () => {
+    cleanup();
+    server.close();
+    process.exit(0);
+  };
+
   process.on('unhandledRejection', (reason) => {
     const msg = reason instanceof Error ? reason.stack || reason.message : String(reason);
     runtime.log('error', 'process', `Unhandled rejection: ${msg}`);
@@ -284,19 +293,6 @@ export function startDaemon(options: DaemonOptions = {}) {
   process.on('SIGTERM', () => {
     cleanup();
     process.exit(0);
-  });
-
-  app.post('/api/daemon/shutdown', (c) => {
-    const remoteAddress = getRequestRemoteAddress(c);
-    if (remoteAddress && !isLoopbackRemoteAddress(remoteAddress)) {
-      return c.json({ error: 'Forbidden' }, 403);
-    }
-    setTimeout(() => {
-      cleanup();
-      server.close();
-      process.exit(0);
-    }, 50).unref?.();
-    return c.json({ ok: true });
   });
 
   console.log(`[phasor-daemon] listening on http://${host}:${port} (data: ${dataDir})`);

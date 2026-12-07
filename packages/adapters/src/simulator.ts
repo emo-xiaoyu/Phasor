@@ -26,6 +26,7 @@ export const simulatorAdapter: AgentAdapter = {
   mode: 'builtin',
   transport: 'builtin',
   tier: 'builtin',
+  acpProtocolMode: 'builtin',
   capabilities: {
     supportsEffort: false,
     supportsMode: true,

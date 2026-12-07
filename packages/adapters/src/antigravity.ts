@@ -29,12 +29,32 @@ function resolveAntigravityCliModel(
   return raw;
 }
 
+const AGY_AUTH_ERROR_RE =
+  /not logged into antigravity|please sign in|triggering interactive oauth|starting oauth authentication|unauthenticated|sign-in required|login required/i;
+
+export class AntigravityAuthRequiredError extends Error {
+  constructor() {
+    super(
+      'Antigravity CLI 尚未登录（或登录已失效）。为避免反复弹出浏览器，Phasor 已停止本次执行；请在「设置中心 → 外部智能体与引擎 → Antigravity」点击「浏览器登录账号」完成登录后重试。'
+    );
+    this.name = 'AntigravityAuthRequiredError';
+  }
+}
+
+function isAgyAuthError(err: unknown): boolean {
+  if (err instanceof AntigravityAuthRequiredError) return true;
+  const msg = err instanceof Error ? err.message : String(err);
+  return AGY_AUTH_ERROR_RE.test(msg);
+}
+
 export const antigravityAdapter: AgentAdapter = {
   id: 'antigravity',
   label: 'Antigravity (agy)',
   mode: 'cli',
-  transport: 'stream-json',
+  transport: 'acp',
   tier: 'primary',
+  acpProtocolMode: 'native_acp',
+  acpCommandArgs: ['acp'],
   capabilities: {
     supportsEffort: true,
     supportsMode: true,
@@ -42,7 +62,7 @@ export const antigravityAdapter: AgentAdapter = {
     supportsFork: true,
     supportsApproval: true,
     supportsAcpFallback: true,
-    supportedTransports: ['native', 'acp']
+    supportedTransports: ['acp', 'native']
   },
   commandName: 'agy',
   defaultModel: 'gemini-4-neon',
@@ -106,6 +126,12 @@ export const antigravityAdapter: AgentAdapter = {
     { id: 'gemini-pro-orchestrator', label: 'Orchestrator (Carbon)', isDefault: false, supportedEfforts: [] }
   ],
   async run(ctx) {
+    // Never spawn agy when discovery already knows it is signed out: native print mode
+    // would launch an interactive OAuth browser window on every attempt.
+    const cachedAgy = getCachedAgents()?.find((a) => a.id === 'antigravity');
+    if (cachedAgy?.authStatus === 'unauthenticated') {
+      throw new AntigravityAuthRequiredError();
+    }
     const effectiveModel = resolveAntigravityCliModel(ctx.model, ctx.reasoningEffort);
     const baseModel = ctx.model ? (LEGACY_MODEL_MAP[ctx.model] ?? ctx.model) : 'gemini-4-neon';
 
@@ -130,6 +156,9 @@ export const antigravityAdapter: AgentAdapter = {
         return;
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
+        if (isAgyAuthError(err)) {
+          throw new AntigravityAuthRequiredError();
+        }
         if (ctx.signal.aborted || isRateLimitText(msg) || ctx.autoAcpFallback === false) {
           throw err;
         }
@@ -171,16 +200,28 @@ export const antigravityAdapter: AgentAdapter = {
     }
 
     let autoDeniedReason: string | null = null;
+    let authRequired = false;
+    const nativeController = new AbortController();
+    const forwardAbort = () => nativeController.abort();
+    ctx.signal.addEventListener('abort', forwardAbort, { once: true });
+    const flagAuthRequired = (text: string) => {
+      if (!authRequired && AGY_AUTH_ERROR_RE.test(text)) {
+        authRequired = true;
+        nativeController.abort();
+      }
+    };
 
     const exitCode = await spawnLineStream({
       command: 'agy',
       args,
       cwd: ctx.cwd,
       envOverrides: ctx.envOverrides,
-      signal: ctx.signal,
+      signal: nativeController.signal,
       onStdoutLine(line) {
         const trimmed = line.trim();
         if (!trimmed) return;
+        flagAuthRequired(trimmed);
+        if (authRequired) return;
         sawOutput = true;
         try {
           const obj = JSON.parse(trimmed) as Record<string, unknown>;
@@ -389,6 +430,8 @@ export const antigravityAdapter: AgentAdapter = {
       onStderrLine(line) {
         const trimmed = line.trim();
         if (!trimmed) return;
+        flagAuthRequired(trimmed);
+        if (authRequired) return;
         if (isRateLimitText(trimmed)) {
           sawRateLimit = true;
           ctx.emit({ type: 'rate_limited', title: 'Antigravity Quota Limit', content: trimmed });
@@ -406,6 +449,11 @@ export const antigravityAdapter: AgentAdapter = {
         }
       }
     });
+
+    ctx.signal.removeEventListener('abort', forwardAbort);
+    if (authRequired) {
+      throw new AntigravityAuthRequiredError();
+    }
 
     if (autoDeniedReason && exitCode === 0 && !ctx.signal.aborted) {
       throw new Error(autoDeniedReason);

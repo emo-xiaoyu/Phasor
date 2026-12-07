@@ -1,20 +1,24 @@
+import { normalizeAcpToolKind } from './acp-registry.js';
 import { isRateLimitText, spawnLineStream } from './process-helper.js';
+import { runAcpSession } from './transports/acp.js';
 import type { AgentAdapter } from './types.js';
 
 export const dshAdapter: AgentAdapter = {
   id: 'dsh',
   label: 'DeepSeek Harness',
   mode: 'cli',
-  transport: 'stream-json',
+  transport: 'acp',
   tier: 'primary',
+  acpProtocolMode: 'native_acp',
+  acpCommandArgs: ['--acp'],
   capabilities: {
     supportsEffort: false,
     supportsMode: false,
     supportsResume: false,
     supportsFork: false,
     supportsApproval: false,
-    supportsAcpFallback: false,
-    supportedTransports: ['native']
+    supportsAcpFallback: true,
+    supportedTransports: ['acp', 'native']
   },
   commandName: 'dsh',
   defaultModel: 'deepseek-v4-pro',
@@ -29,10 +33,6 @@ export const dshAdapter: AgentAdapter = {
       ctx.providerConfig?.defaultModelId ||
       ctx.providerConfig?.models[0]?.id ||
       null;
-    const args = ['-p', ctx.prompt, '--output-format', 'stream-json'];
-    if (effectiveModel) {
-      args.push('--model', effectiveModel);
-    }
     const envOverrides = ctx.providerConfig
       ? {
           ...ctx.envOverrides,
@@ -40,6 +40,35 @@ export const dshAdapter: AgentAdapter = {
           ...(ctx.providerConfig.baseUrl ? { DEEPSEEK_BASE_URL: ctx.providerConfig.baseUrl } : {})
         }
       : ctx.envOverrides;
+    const wantNative = ctx.preferredTransport === 'native';
+
+    if (!wantNative) {
+      try {
+        await runAcpSession({
+          command: cmd,
+          args: ['--acp'],
+          agentLabel: 'DeepSeek Harness',
+          resolvedModel: effectiveModel ?? 'deepseek-v4-pro',
+          ctx: { ...ctx, envOverrides }
+        });
+        return;
+      } catch (err) {
+        if (ctx.signal.aborted || ctx.autoAcpFallback === false) {
+          throw err;
+        }
+        ctx.emit({
+          type: 'thought',
+          title: 'DSH Transport Fallback',
+          content: `ACP channel unavailable (${err instanceof Error ? err.message : String(err)}), falling back to stream-json.`
+        });
+      }
+    }
+
+    ctx.onTransportUsed?.('stream-json');
+    const args = ['-p', ctx.prompt, '--output-format', 'stream-json'];
+    if (effectiveModel) {
+      args.push('--model', effectiveModel);
+    }
     const exitCode = await spawnLineStream({
       command: cmd,
       args,
@@ -59,10 +88,15 @@ export const dshAdapter: AgentAdapter = {
               content: String(obj.content ?? obj.text ?? trimmed)
             });
           } else if (type === 'tool_call') {
+            const toolName = String(obj.name ?? 'tool');
             ctx.emit({
               type: 'tool_call',
-              title: `DSH Tool: ${String(obj.name ?? 'tool')}`,
-              content: JSON.stringify(obj.input ?? obj.args ?? {}, null, 2)
+              title: `DSH Tool: ${toolName}`,
+              content: JSON.stringify(obj.input ?? obj.args ?? {}, null, 2),
+              meta: {
+                toolName,
+                acpKind: normalizeAcpToolKind(null, toolName)
+              }
             });
           } else if (type === 'message' || type === 'result') {
             ctx.emit({

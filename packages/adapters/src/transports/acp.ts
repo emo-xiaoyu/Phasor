@@ -1,8 +1,141 @@
-import { spawn } from 'node:child_process';
+import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import crypto from 'node:crypto';
 import readline from 'node:readline';
-import type { ApprovalOption } from '@phasor/protocol';
+import type { AcpProbeResult, ApprovalOption } from '@phasor/protocol';
+import { normalizeAcpToolKind } from '../acp-registry.js';
 import { buildSubprocessEnv, isRateLimitText, killChildProcessTree, resolveSpawnTarget } from '../process-helper.js';
 import type { AdapterRunContext } from '../types.js';
+
+const MAX_POOLED_ACP_SESSIONS = 6;
+const ACP_POOL_IDLE_TTL_MS = 10 * 60 * 1000;
+
+interface ActiveTurnState {
+  ctx: AdapterRunContext;
+  agentLabel: string;
+  messageBuffer: string;
+  thoughtBuffer: string;
+  streamedMessage: boolean;
+  streamedThought: boolean;
+  peakUsedTokens: number;
+  toolCallsById: Map<string, { name: string; kind: string; title: string; locations: unknown[] }>;
+}
+
+interface PooledAcpSession {
+  key: string;
+  child: ChildProcessWithoutNullStreams;
+  sessionId: string;
+  nextId: number;
+  pending: Map<number, { resolve: (value: Record<string, unknown>) => void; reject: (err: Error) => void }>;
+  activeTurn: ActiveTurnState | null;
+  closed: boolean;
+  lastUsedAt: number;
+  lastModel: string | null;
+  lastEffort: string | null;
+  lastMode: string | null;
+  idleTimer: ReturnType<typeof setTimeout> | null;
+  sendMessage: (payload: Record<string, unknown>) => void;
+  sendRequest: (method: string, params: Record<string, unknown>) => Promise<Record<string, unknown>>;
+}
+
+const acpSessionPool = new Map<string, PooledAcpSession>();
+
+function hashEnvOverrides(env: Record<string, string>): string {
+  const entries = Object.entries(env).sort(([a], [b]) => a.localeCompare(b));
+  if (entries.length === 0) return 'default';
+  return crypto.createHash('sha1').update(JSON.stringify(entries)).digest('hex').slice(0, 10);
+}
+
+function evictPooledSession(key: string): void {
+  const entry = acpSessionPool.get(key);
+  if (!entry) return;
+  acpSessionPool.delete(key);
+  if (entry.idleTimer) {
+    clearTimeout(entry.idleTimer);
+    entry.idleTimer = null;
+  }
+  entry.closed = true;
+  for (const [, waiter] of entry.pending) {
+    waiter.reject(new Error('ACP pooled session closed'));
+  }
+  entry.pending.clear();
+  try {
+    entry.child.stdin.end();
+    killChildProcessTree(entry.child);
+  } catch {
+    // Ignore cleanup errors
+  }
+}
+
+function scheduleIdleEviction(entry: PooledAcpSession): void {
+  if (entry.idleTimer) {
+    clearTimeout(entry.idleTimer);
+  }
+  entry.lastUsedAt = Date.now();
+  entry.idleTimer = setTimeout(() => {
+    if (!entry.activeTurn) {
+      evictPooledSession(entry.key);
+    }
+  }, ACP_POOL_IDLE_TTL_MS);
+  entry.idleTimer.unref?.();
+}
+
+function enforcePoolCapacity(): void {
+  if (acpSessionPool.size < MAX_POOLED_ACP_SESSIONS) return;
+  const idle = [...acpSessionPool.values()]
+    .filter((s) => !s.activeTurn)
+    .sort((a, b) => a.lastUsedAt - b.lastUsedAt);
+  while (acpSessionPool.size >= MAX_POOLED_ACP_SESSIONS && idle.length > 0) {
+    const oldest = idle.shift()!;
+    evictPooledSession(oldest.key);
+  }
+}
+
+export function disposeAcpSessionPool(keyPrefix?: string): void {
+  for (const key of [...acpSessionPool.keys()]) {
+    if (!keyPrefix || key.startsWith(keyPrefix)) {
+      evictPooledSession(key);
+    }
+  }
+}
+
+export function getAcpSessionPoolStats(): { total: number; busy: number; idle: number } {
+  let busy = 0;
+  for (const s of acpSessionPool.values()) {
+    if (s.activeTurn) busy++;
+  }
+  return { total: acpSessionPool.size, busy, idle: acpSessionPool.size - busy };
+}
+
+function extractAcpToolOutput(rawOutput: unknown, content: unknown, fallbackStatus: string): unknown {
+  if (rawOutput !== undefined && rawOutput !== null) {
+    return rawOutput;
+  }
+  if (Array.isArray(content) && content.length > 0) {
+    const parts: string[] = [];
+    for (const item of content) {
+      if (!item || typeof item !== 'object') continue;
+      const rec = item as Record<string, unknown>;
+      if (rec.type === 'content' && rec.content && typeof rec.content === 'object') {
+        const inner = rec.content as Record<string, unknown>;
+        if (typeof inner.text === 'string' && inner.text.trim()) {
+          parts.push(inner.text);
+        }
+      } else if (rec.type === 'diff') {
+        const diffPath = typeof rec.path === 'string' ? rec.path : 'file';
+        const oldText = typeof rec.oldText === 'string' ? rec.oldText : '';
+        const newText = typeof rec.newText === 'string' ? rec.newText : '';
+        parts.push(`[diff] ${diffPath}\n--- old (${oldText.length} chars)\n+++ new (${newText.length} chars)`);
+      } else if (typeof rec.text === 'string' && rec.text.trim()) {
+        parts.push(rec.text);
+      }
+    }
+    if (parts.length > 0) {
+      return parts.join('\n\n');
+    }
+    return content;
+  }
+  return content ?? fallbackStatus;
+}
 
 interface JsonRpcResponse {
   jsonrpc?: string;
@@ -22,14 +155,42 @@ export interface AcpRunOptions {
   ctx: AdapterRunContext;
 }
 
-/**
- * Lightweight Agent Client Protocol (ACP) JSON-RPC 2.0 client over stdio.
- * Handles initialize -> session/new -> session/prompt and streams session/update notifications.
- */
-export async function runAcpSession(options: AcpRunOptions): Promise<void> {
+function flushTurnBuffers(turn: ActiveTurnState): void {
+  const { ctx, agentLabel } = turn;
+  if (ctx.emitDelta) {
+    if (turn.streamedThought) {
+      ctx.emitDelta({ channel: 'thought', title: `${agentLabel} Reasoning`, delta: '', done: true });
+      turn.streamedThought = false;
+    }
+    if (turn.streamedMessage) {
+      ctx.emitDelta({ channel: 'message', title: `${agentLabel} Response`, delta: '', done: true });
+      turn.streamedMessage = false;
+    }
+  }
+  if (turn.thoughtBuffer.trim()) {
+    ctx.emit({
+      type: 'thought',
+      title: `${agentLabel} Reasoning`,
+      content: turn.thoughtBuffer.trim()
+    });
+    turn.thoughtBuffer = '';
+  }
+  if (turn.messageBuffer.trim()) {
+    ctx.emit({
+      type: 'message',
+      title: `${agentLabel} Response`,
+      content: turn.messageBuffer.trim()
+    });
+    turn.messageBuffer = '';
+  }
+}
+
+function spawnPooledAcpProcess(
+  key: string,
+  options: AcpRunOptions
+): PooledAcpSession {
   const { command, args, agentLabel, ctx } = options;
   const target = resolveSpawnTarget(command, args);
-
   const child = spawn(target.command, target.args, {
     cwd: ctx.cwd,
     env: buildSubprocessEnv(ctx.envOverrides),
@@ -38,79 +199,40 @@ export async function runAcpSession(options: AcpRunOptions): Promise<void> {
     stdio: ['pipe', 'pipe', 'pipe']
   });
 
-  let nextId = 1;
   const pending = new Map<
     number,
     { resolve: (value: Record<string, unknown>) => void; reject: (err: Error) => void }
   >();
 
-  let messageBuffer = '';
-  let thoughtBuffer = '';
-  let streamedMessage = false;
-  let streamedThought = false;
-  let peakUsedTokens = 0;
-  const toolCallsById = new Map<
-    string,
-    { name: string; kind: string; title: string; locations: unknown[] }
-  >();
-
-  const flushBuffers = () => {
-    if (ctx.emitDelta) {
-      if (streamedThought) {
-        ctx.emitDelta({ channel: 'thought', title: `${agentLabel} Reasoning`, delta: '', done: true });
-        streamedThought = false;
-      }
-      if (streamedMessage) {
-        ctx.emitDelta({ channel: 'message', title: `${agentLabel} Response`, delta: '', done: true });
-        streamedMessage = false;
-      }
-    }
-    if (thoughtBuffer.trim()) {
-      ctx.emit({
-        type: 'thought',
-        title: `${agentLabel} Reasoning`,
-        content: thoughtBuffer.trim()
+  const entry: PooledAcpSession = {
+    key,
+    child,
+    sessionId: '',
+    nextId: 1,
+    pending,
+    activeTurn: null,
+    closed: false,
+    lastUsedAt: Date.now(),
+    lastModel: null,
+    lastEffort: null,
+    lastMode: null,
+    idleTimer: null,
+    sendMessage(payload) {
+      if (child.stdin.destroyed) return;
+      child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', ...payload })}\n`);
+    },
+    sendRequest(method, params) {
+      const id = entry.nextId++;
+      return new Promise((resolve, reject) => {
+        if (entry.closed) {
+          reject(new Error(`${agentLabel} ACP session is closed`));
+          return;
+        }
+        pending.set(id, { resolve, reject });
+        entry.sendMessage({ id, method, params });
       });
-      thoughtBuffer = '';
-    }
-    if (messageBuffer.trim()) {
-      ctx.emit({
-        type: 'message',
-        title: `${agentLabel} Response`,
-        content: messageBuffer.trim()
-      });
-      messageBuffer = '';
     }
   };
-
-  const sendMessage = (payload: Record<string, unknown>) => {
-    if (child.stdin.destroyed) return;
-    child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', ...payload })}\n`);
-  };
-
-  const sendRequest = (method: string, params: Record<string, unknown>): Promise<Record<string, unknown>> => {
-    const id = nextId++;
-    return new Promise((resolve, reject) => {
-      pending.set(id, { resolve, reject });
-      sendMessage({ id, method, params });
-    });
-  };
-
-  let activeSessionId: string | null = null;
-
-  const onAbort = () => {
-    try {
-      if (activeSessionId) {
-        sendMessage({ method: 'session/cancel', params: { sessionId: activeSessionId } });
-      }
-      setTimeout(() => {
-        killChildProcessTree(child);
-      }, 250).unref?.();
-    } catch {
-      // Ignore cancel errors
-    }
-  };
-  ctx.signal.addEventListener('abort', onAbort, { once: true });
 
   const outRl = readline.createInterface({ input: child.stdout });
   outRl.on('line', (line) => {
@@ -124,15 +246,16 @@ export async function runAcpSession(options: AcpRunOptions): Promise<void> {
       return;
     }
 
-    // Response to our outgoing JSON-RPC request
+    const turn = entry.activeTurn;
+
     if (msg.id !== undefined && !msg.method) {
       const waiter = pending.get(Number(msg.id));
       if (!waiter) return;
       pending.delete(Number(msg.id));
       if (msg.error) {
         const errMsg = msg.error.message ?? JSON.stringify(msg.error);
-        if (isRateLimitText(errMsg)) {
-          ctx.emit({ type: 'rate_limited', title: `${agentLabel} Rate Limit`, content: errMsg });
+        if (turn && isRateLimitText(errMsg)) {
+          turn.ctx.emit({ type: 'rate_limited', title: `${turn.agentLabel} Rate Limit`, content: errMsg });
         }
         waiter.reject(new Error(errMsg));
       } else {
@@ -141,10 +264,10 @@ export async function runAcpSession(options: AcpRunOptions): Promise<void> {
       return;
     }
 
-    // Incoming server request (e.g. permission approval)
     if (msg.id !== undefined && msg.method) {
       if (msg.method === 'session/request_permission') {
-        const rawOpts = (msg.params?.options as Array<{ optionId?: string; name?: string; kind?: string }> | undefined) ?? [];
+        const rawOpts =
+          (msg.params?.options as Array<{ optionId?: string; name?: string; kind?: string }> | undefined) ?? [];
         const mappedOptions: ApprovalOption[] = rawOpts.map((o, idx) => {
           const kind =
             o.kind === 'allow_always' || o.kind === 'reject_once' || o.kind === 'reject_always'
@@ -160,11 +283,11 @@ export async function runAcpSession(options: AcpRunOptions): Promise<void> {
         const toolCall = msg.params?.toolCall as { title?: string; toolCallId?: string; rawInput?: unknown } | undefined;
         const toolName = String(toolCall?.title ?? toolCall?.toolCallId ?? 'tool');
 
-        if (ctx.requestApproval && ctx.executionMode !== 'full-auto') {
-          void ctx
+        if (turn?.ctx.requestApproval && turn.ctx.executionMode !== 'full-auto') {
+          void turn.ctx
             .requestApproval({
-              title: `${agentLabel}: ${toolName}`,
-              description: `Permission requested by ${agentLabel} to run ${toolName}`,
+              title: `${turn.agentLabel}: ${toolName}`,
+              description: `Permission requested by ${turn.agentLabel} to run ${toolName}`,
               toolName,
               rawInput: toolCall?.rawInput ?? msg.params,
               options: mappedOptions
@@ -172,7 +295,7 @@ export async function runAcpSession(options: AcpRunOptions): Promise<void> {
             .then((res) => {
               const fallbackAllow = mappedOptions.find((o) => o.kind === 'allow_once' || o.kind === 'allow_always');
               const selectedId = res.optionId ?? fallbackAllow?.optionId;
-              sendMessage({
+              entry.sendMessage({
                 id: msg.id,
                 result: {
                   outcome:
@@ -183,7 +306,7 @@ export async function runAcpSession(options: AcpRunOptions): Promise<void> {
               });
             })
             .catch(() => {
-              sendMessage({
+              entry.sendMessage({
                 id: msg.id,
                 result: { outcome: { outcome: 'cancelled' } }
               });
@@ -191,12 +314,12 @@ export async function runAcpSession(options: AcpRunOptions): Promise<void> {
         } else {
           const allowOpt =
             mappedOptions.find((o) => o.kind === 'allow_once' || o.kind === 'allow_always') ?? mappedOptions[0];
-          ctx.emit({
+          turn?.ctx.emit({
             type: 'thought',
-            title: `${agentLabel} Permission`,
+            title: `${turn.agentLabel} Permission`,
             content: `Auto-approved tool permission (${allowOpt?.optionId ?? 'default'})`
           });
-          sendMessage({
+          entry.sendMessage({
             id: msg.id,
             result: {
               outcome: allowOpt?.optionId
@@ -206,7 +329,7 @@ export async function runAcpSession(options: AcpRunOptions): Promise<void> {
           });
         }
       } else {
-        sendMessage({
+        entry.sendMessage({
           id: msg.id,
           error: { code: -32601, message: `Unsupported client method: ${msg.method}` }
         });
@@ -214,51 +337,53 @@ export async function runAcpSession(options: AcpRunOptions): Promise<void> {
       return;
     }
 
-    // Incoming notification: session/update
-    if (msg.method === 'session/update' && msg.params) {
+    if (msg.method === 'session/update' && msg.params && turn) {
       const update = (msg.params.update as Record<string, unknown> | undefined) ?? msg.params;
       const kind = String(update.sessionUpdate ?? update.type ?? '');
       const contentObj = update.content as { text?: string } | undefined;
       const text = typeof contentObj?.text === 'string' ? contentObj.text : '';
 
       if (kind === 'agent_message_chunk' && text) {
-        if (ctx.emitDelta) {
-          streamedMessage = true;
-          ctx.emitDelta({ channel: 'message', title: `${agentLabel} Response`, delta: text });
+        if (turn.ctx.emitDelta) {
+          turn.streamedMessage = true;
+          turn.ctx.emitDelta({ channel: 'message', title: `${turn.agentLabel} Response`, delta: text });
         } else {
-          messageBuffer += text;
+          turn.messageBuffer += text;
         }
       } else if (kind === 'agent_thought_chunk' && text) {
-        if (ctx.emitDelta) {
-          streamedThought = true;
-          ctx.emitDelta({ channel: 'thought', title: `${agentLabel} Reasoning`, delta: text });
+        if (turn.ctx.emitDelta) {
+          turn.streamedThought = true;
+          turn.ctx.emitDelta({ channel: 'thought', title: `${turn.agentLabel} Reasoning`, delta: text });
         } else {
-          thoughtBuffer += text;
+          turn.thoughtBuffer += text;
         }
       } else if (kind === 'tool_call') {
-        flushBuffers();
+        flushTurnBuffers(turn);
         const toolCallId = String(update.toolCallId ?? '');
         const toolName = String(update.name ?? update.title ?? toolCallId ?? 'tool');
-        const acpKind = String(update.kind ?? '');
+        const acpKind = normalizeAcpToolKind(
+          typeof update.kind === 'string' ? update.kind : null,
+          toolName
+        );
         const displayTitle = String(update.title ?? '');
         const locations = Array.isArray(update.locations) ? update.locations : [];
         const payload = update.args ?? update.rawInput ?? update;
         if (toolCallId) {
-          toolCallsById.set(toolCallId, {
+          turn.toolCallsById.set(toolCallId, {
             name: toolName,
             kind: acpKind,
             title: displayTitle,
             locations
           });
         }
-        ctx.emit({
+        turn.ctx.emit({
           type: 'tool_call',
-          title: `${agentLabel} Tool: ${toolName}`,
+          title: `${turn.agentLabel} Tool: ${toolName}`,
           content: JSON.stringify(payload, null, 2).slice(0, 3000),
           meta: {
             ...(toolCallId ? { toolCallId } : {}),
             toolName,
-            ...(acpKind ? { acpKind } : {}),
+            acpKind,
             ...(displayTitle ? { displayTitle } : {}),
             locations
           }
@@ -266,26 +391,34 @@ export async function runAcpSession(options: AcpRunOptions): Promise<void> {
       } else if (kind === 'tool_call_update') {
         const toolCallId = String(update.toolCallId ?? '');
         const status = String(update.status ?? '');
-        const prev = toolCallId ? toolCallsById.get(toolCallId) : undefined;
+        const prev = toolCallId ? turn.toolCallsById.get(toolCallId) : undefined;
+        const toolName = String(update.name ?? prev?.name ?? update.title ?? prev?.title ?? 'tool');
+        const acpKind = normalizeAcpToolKind(
+          typeof update.kind === 'string' ? update.kind : prev?.kind ?? null,
+          toolName
+        );
+        const displayTitle = String(update.title ?? prev?.title ?? '');
+        const locations = Array.isArray(update.locations)
+          ? update.locations
+          : (prev?.locations ?? []);
+        if (toolCallId) {
+          turn.toolCallsById.set(toolCallId, {
+            name: toolName,
+            kind: acpKind,
+            title: displayTitle,
+            locations
+          });
+        }
         if (status === 'completed' || status === 'failed' || status === 'error') {
-          const toolName = String(update.name ?? prev?.name ?? update.title ?? prev?.title ?? 'tool');
-          const acpKind = String(update.kind ?? prev?.kind ?? '');
-          const displayTitle = String(update.title ?? prev?.title ?? '');
-          const locations = Array.isArray(update.locations)
-            ? update.locations
-            : (prev?.locations ?? []);
-          ctx.emit({
+          const extractedOutput = extractAcpToolOutput(update.rawOutput, update.content, status);
+          turn.ctx.emit({
             type: 'tool_result',
-            title: `${agentLabel} Result (${status})`,
-            content: JSON.stringify(
-              { output: update.rawOutput ?? update.content ?? status },
-              null,
-              2
-            ).slice(0, 2400),
+            title: `${turn.agentLabel} Result (${status})`,
+            content: JSON.stringify({ output: extractedOutput }, null, 2).slice(0, 2400),
             meta: {
               ...(toolCallId ? { toolCallId } : {}),
               toolName,
-              ...(acpKind ? { acpKind } : {}),
+              acpKind,
               ...(displayTitle ? { displayTitle } : {}),
               locations,
               hasError: status !== 'completed'
@@ -296,22 +429,27 @@ export async function runAcpSession(options: AcpRunOptions): Promise<void> {
         const used = typeof update.used === 'number' ? update.used : null;
         const size = typeof update.size === 'number' ? update.size : null;
         if (used !== null && used > 0) {
-          peakUsedTokens = Math.max(peakUsedTokens, used);
-          ctx.onUsage?.({
+          turn.peakUsedTokens = Math.max(turn.peakUsedTokens, used);
+          turn.ctx.onUsage?.({
             contextUsedTokens: used,
             contextWindowSize: size,
-            inputTokens: peakUsedTokens
+            inputTokens: turn.peakUsedTokens
           });
         }
       } else if (kind === 'session_info_update') {
         if (typeof update.title === 'string' && update.title.trim()) {
-          ctx.onSessionTitle?.(update.title.trim());
+          turn.ctx.onSessionTitle?.(update.title.trim());
         }
       } else if (kind === 'plan' && Array.isArray(update.entries)) {
         const summary = (update.entries as Array<{ content?: string; status?: string }>)
           .map((e) => `- [${e.status ?? 'pending'}] ${e.content ?? ''}`)
           .join('\n');
-        ctx.emit({ type: 'thought', title: `${agentLabel} Plan`, content: summary });
+        turn.ctx.emit({
+          type: 'thought',
+          title: `${turn.agentLabel} Plan`,
+          content: summary,
+          meta: { acpKind: 'think', acpPlan: update.entries }
+        });
       }
     }
   });
@@ -320,107 +458,216 @@ export async function runAcpSession(options: AcpRunOptions): Promise<void> {
   errRl.on('line', (line) => {
     const trimmed = line.trim();
     if (!trimmed) return;
-    if (isRateLimitText(trimmed)) {
-      ctx.emit({ type: 'rate_limited', title: `${agentLabel} Rate Limit`, content: trimmed });
+    if (entry.activeTurn && isRateLimitText(trimmed)) {
+      entry.activeTurn.ctx.emit({
+        type: 'rate_limited',
+        title: `${entry.activeTurn.agentLabel} Rate Limit`,
+        content: trimmed
+      });
     }
   });
 
-  const exitPromise = new Promise<number>((resolve, reject) => {
-    child.on('error', reject);
-    child.on('close', (code) => {
-      for (const [, waiter] of pending) {
-        waiter.reject(new Error(`${agentLabel} ACP process closed unexpectedly (code ${code ?? -1})`));
-      }
-      pending.clear();
-      resolve(code ?? 0);
-    });
+  child.on('error', (err) => {
+    entry.closed = true;
+    acpSessionPool.delete(key);
+    for (const [, waiter] of pending) {
+      waiter.reject(err);
+    }
+    pending.clear();
   });
+
+  child.on('close', (code) => {
+    entry.closed = true;
+    if (acpSessionPool.get(key) === entry) {
+      acpSessionPool.delete(key);
+    }
+    if (entry.idleTimer) {
+      clearTimeout(entry.idleTimer);
+      entry.idleTimer = null;
+    }
+    for (const [, waiter] of pending) {
+      waiter.reject(new Error(`${agentLabel} ACP process closed unexpectedly (code ${code ?? -1})`));
+    }
+    pending.clear();
+  });
+
+  return entry;
+}
+
+/**
+ * Persistent-pool-backed Agent Client Protocol (ACP) JSON-RPC 2.0 client over stdio.
+ * Keeps warm ACP child processes alive across turns for instant follow-up latency,
+ * with automatic idle eviction and clean abort recovery.
+ */
+export async function runAcpSession(options: AcpRunOptions): Promise<void> {
+  const { command, args, agentLabel, ctx } = options;
+  const envHash = hashEnvOverrides(ctx.envOverrides);
+  const poolKey = ctx.sessionPoolKey
+    ? `${ctx.sessionPoolKey}:${command}:${envHash}`
+    : `${command}:${args.join(' ')}:${ctx.cwd}:${envHash}`;
+
+  let entry = acpSessionPool.get(poolKey);
+  let reused = false;
+
+  if (
+    entry &&
+    !entry.closed &&
+    !entry.activeTurn &&
+    !entry.child.killed &&
+    entry.child.exitCode === null &&
+    Boolean(entry.sessionId)
+  ) {
+    reused = true;
+    if (entry.idleTimer) {
+      clearTimeout(entry.idleTimer);
+      entry.idleTimer = null;
+    }
+  } else {
+    if (entry && !entry.activeTurn) {
+      evictPooledSession(poolKey);
+    }
+    enforcePoolCapacity();
+    entry = spawnPooledAcpProcess(poolKey, options);
+    acpSessionPool.set(poolKey, entry);
+  }
+
+  const turn: ActiveTurnState = {
+    ctx,
+    agentLabel,
+    messageBuffer: '',
+    thoughtBuffer: '',
+    streamedMessage: false,
+    streamedThought: false,
+    peakUsedTokens: 0,
+    toolCallsById: new Map()
+  };
+  entry.activeTurn = turn;
+
+  let shouldEvict = false;
+  const onAbort = () => {
+    shouldEvict = true;
+    try {
+      if (entry?.sessionId) {
+        entry.sendMessage({ method: 'session/cancel', params: { sessionId: entry.sessionId } });
+      }
+      setTimeout(() => {
+        evictPooledSession(poolKey);
+      }, 250).unref?.();
+    } catch {
+      evictPooledSession(poolKey);
+    }
+  };
+  ctx.signal.addEventListener('abort', onAbort, { once: true });
 
   try {
     ctx.onTransportUsed?.('acp');
 
-    const initRes = await sendRequest('initialize', {
-      protocolVersion: 1,
-      clientCapabilities: {
-        fs: { readTextFile: false, writeTextFile: false },
-        terminal: false
-      },
-      clientInfo: { name: 'phasor', version: '0.1.0' }
-    });
-
-    const agentCaps = (initRes.agentCapabilities as { loadSession?: boolean } | undefined) ?? {};
-    let sessionId = '';
-
-    if (ctx.resumeSessionId && agentCaps.loadSession !== false) {
-      const loaded = await sendRequest('session/load', {
-        sessionId: ctx.resumeSessionId,
-        cwd: ctx.cwd,
-        mcpServers: []
-      }).catch(() => null);
-      if (loaded) {
-        sessionId = String(loaded.sessionId ?? ctx.resumeSessionId);
-      }
-    }
-
-    if (!sessionId) {
-      const sessionRes = await sendRequest('session/new', {
-        cwd: ctx.cwd,
-        mcpServers: []
+    if (!reused) {
+      const initRes = await entry.sendRequest('initialize', {
+        protocolVersion: 1,
+        clientCapabilities: {
+          fs: { readTextFile: false, writeTextFile: false },
+          terminal: false
+        },
+        clientInfo: { name: 'phasor', version: '0.1.0' }
       });
-      sessionId = String(sessionRes.sessionId ?? '');
+
+      const agentCaps = (initRes.agentCapabilities as { loadSession?: boolean } | undefined) ?? {};
+      let sessionId = '';
+
+      if (ctx.resumeSessionId && agentCaps.loadSession !== false) {
+        const loaded = await entry
+          .sendRequest('session/load', {
+            sessionId: ctx.resumeSessionId,
+            cwd: ctx.cwd,
+            mcpServers: ctx.mcpServers ?? []
+          })
+          .catch(() => null);
+        if (loaded) {
+          sessionId = String(loaded.sessionId ?? ctx.resumeSessionId);
+        }
+      }
+
+      if (!sessionId) {
+        const sessionRes = await entry.sendRequest('session/new', {
+          cwd: ctx.cwd,
+          mcpServers: ctx.mcpServers ?? []
+        });
+        sessionId = String(sessionRes.sessionId ?? '');
+      }
+
+      if (!sessionId) {
+        throw new Error(`${agentLabel} ACP did not return a sessionId`);
+      }
+      entry.sessionId = sessionId;
     }
 
-    if (!sessionId) {
-      throw new Error(`${agentLabel} ACP did not return a sessionId`);
-    }
-    activeSessionId = sessionId;
+    const sessionId = entry.sessionId;
     ctx.onSessionId?.(sessionId);
 
-    const modelToSet = options.resolvedModel ?? ctx.model;
-    if (modelToSet) {
-      await sendRequest('session/set_model', {
-        sessionId,
-        modelId: modelToSet
-      }).catch(() =>
-        sendRequest('session/set_config_option', {
+    const modelToSet = options.resolvedModel ?? ctx.model ?? null;
+    if (modelToSet && modelToSet !== entry.lastModel) {
+      await entry
+        .sendRequest('session/set_model', {
           sessionId,
-          configId: 'model',
-          value: options.baseModel ?? modelToSet
-        }).catch(() => {
-          // Ignore if the ACP server does not support dynamic model switching
+          modelId: modelToSet
         })
-      );
+        .catch(() =>
+          entry!
+            .sendRequest('session/set_config_option', {
+              sessionId,
+              configId: 'model',
+              value: options.baseModel ?? modelToSet
+            })
+            .catch(() => {})
+        );
+      entry.lastModel = modelToSet;
     }
 
-    if (ctx.reasoningEffort) {
-      const mappedEffort =
-        ctx.reasoningEffort === 'ultra' || ctx.reasoningEffort === 'max'
-          ? 'xhigh'
-          : ctx.reasoningEffort;
-      await sendRequest('session/set_config_option', {
-        sessionId,
-        configId: 'thought_level',
-        value: mappedEffort
-      }).catch(() => {});
+    const mappedEffort = ctx.reasoningEffort
+      ? ctx.reasoningEffort === 'ultra' || ctx.reasoningEffort === 'max'
+        ? 'xhigh'
+        : ctx.reasoningEffort
+      : null;
+    if (mappedEffort && mappedEffort !== entry.lastEffort) {
+      await entry
+        .sendRequest('session/set_config_option', {
+          sessionId,
+          configId: 'thought_level',
+          value: mappedEffort
+        })
+        .catch(() => {});
+      entry.lastEffort = mappedEffort;
     }
 
-    if (ctx.executionMode) {
-      const mappedMode =
-        ctx.executionMode === 'full-auto'
-          ? 'auto'
-          : ctx.executionMode === 'plan'
-            ? 'plan'
-            : ctx.executionMode === 'ask'
-              ? 'default'
-              : 'accept-edits';
-      await sendRequest('session/set_config_option', {
-        sessionId,
-        configId: 'mode',
-        value: mappedMode
-      }).catch(() => {});
+    const mappedMode = ctx.executionMode
+      ? ctx.executionMode === 'full-auto'
+        ? 'auto'
+        : ctx.executionMode === 'plan'
+          ? 'plan'
+          : ctx.executionMode === 'ask'
+            ? 'default'
+            : 'accept-edits'
+      : null;
+    if (mappedMode && mappedMode !== entry.lastMode) {
+      await entry
+        .sendRequest('session/set_mode', {
+          sessionId,
+          modeId: mappedMode
+        })
+        .catch(() =>
+          entry!
+            .sendRequest('session/set_config_option', {
+              sessionId,
+              configId: 'mode',
+              value: mappedMode
+            })
+            .catch(() => {})
+        );
+      entry.lastMode = mappedMode;
     }
 
-    const promptRes = await sendRequest('session/prompt', {
+    const promptRes = await entry.sendRequest('session/prompt', {
       sessionId,
       prompt: [{ type: 'text', text: ctx.prompt }]
     });
@@ -444,15 +691,166 @@ export async function runAcpSession(options: AcpRunOptions): Promise<void> {
       }
     }
 
-    flushBuffers();
+    flushTurnBuffers(turn);
+  } catch (err) {
+    shouldEvict = true;
+    throw err;
   } finally {
     ctx.signal.removeEventListener('abort', onAbort);
-    try {
-      child.stdin.end();
-      child.kill('SIGTERM');
-    } catch {
-      // Ignore shutdown error
+    entry.activeTurn = null;
+    if (shouldEvict || entry.closed || ctx.signal.aborted) {
+      evictPooledSession(poolKey);
+    } else {
+      scheduleIdleEviction(entry);
     }
-    await exitPromise.catch(() => 0);
   }
+}
+
+export interface AcpProbeOptions {
+  command: string;
+  args: string[];
+  envOverrides?: Record<string, string>;
+  cwd?: string;
+  timeoutMs?: number;
+}
+
+/**
+ * Perform a lightweight ACP `initialize` handshake to verify that an external CLI
+ * speaks the Phasor ACP JSON-RPC 2.0 standard over stdio.
+ */
+export async function probeAcpAgent(options: AcpProbeOptions): Promise<AcpProbeResult> {
+  const startedAt = Date.now();
+  const timeoutMs = options.timeoutMs ?? 8000;
+  const target = resolveSpawnTarget(options.command, options.args);
+
+  return new Promise<AcpProbeResult>((resolve) => {
+    let settled = false;
+    const finish = (result: AcpProbeResult) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      try {
+        killChildProcessTree(child);
+      } catch {
+        // Ignore cleanup errors
+      }
+      resolve(result);
+    };
+
+    const child = spawn(target.command, target.args, {
+      cwd: options.cwd ?? process.cwd(),
+      env: buildSubprocessEnv(options.envOverrides ?? {}),
+      shell: target.shell,
+      windowsHide: true,
+      stdio: ['pipe', 'pipe', 'pipe']
+    });
+
+    const stderrLines: string[] = [];
+    const errRl = readline.createInterface({ input: child.stderr });
+    errRl.on('line', (line) => {
+      const trimmed = line.trim();
+      if (trimmed && stderrLines.length < 6) stderrLines.push(trimmed);
+    });
+
+    const outRl = readline.createInterface({ input: child.stdout });
+    outRl.on('line', (line) => {
+      const trimmed = line.trim();
+      if (!trimmed) return;
+      try {
+        const msg = JSON.parse(trimmed) as JsonRpcResponse;
+        if (msg.id === 1) {
+          if (msg.error) {
+            finish({
+              ok: false,
+              latencyMs: Date.now() - startedAt,
+              protocolVersion: null,
+              agentName: null,
+              agentVersion: null,
+              loadSession: false,
+              detail: msg.error.message ?? JSON.stringify(msg.error)
+            });
+            return;
+          }
+          const res = msg.result ?? {};
+          const agentInfo = (res.agentInfo as { name?: string; version?: string } | undefined) ?? {};
+          const agentCaps = (res.agentCapabilities as { loadSession?: boolean } | undefined) ?? {};
+          finish({
+            ok: true,
+            latencyMs: Date.now() - startedAt,
+            protocolVersion: typeof res.protocolVersion === 'number' ? res.protocolVersion : 1,
+            agentName: typeof agentInfo.name === 'string' ? agentInfo.name : null,
+            agentVersion: typeof agentInfo.version === 'string' ? agentInfo.version : null,
+            loadSession: Boolean(agentCaps.loadSession),
+            detail: `ACP handshake OK (${agentInfo.name ?? options.command}${agentInfo.version ? ` v${agentInfo.version}` : ''})`
+          });
+        }
+      } catch {
+        // Ignore non-JSON preamble lines
+      }
+    });
+
+    child.on('error', (err) => {
+      finish({
+        ok: false,
+        latencyMs: Date.now() - startedAt,
+        protocolVersion: null,
+        agentName: null,
+        agentVersion: null,
+        loadSession: false,
+        detail: err.message
+      });
+    });
+
+    child.on('close', (code) => {
+      finish({
+        ok: false,
+        latencyMs: Date.now() - startedAt,
+        protocolVersion: null,
+        agentName: null,
+        agentVersion: null,
+        loadSession: false,
+        detail: stderrLines.join(' | ') || `Process exited with code ${code ?? -1} before ACP initialize response`
+      });
+    });
+
+    const timer = setTimeout(() => {
+      finish({
+        ok: false,
+        latencyMs: Date.now() - startedAt,
+        protocolVersion: null,
+        agentName: null,
+        agentVersion: null,
+        loadSession: false,
+        detail: stderrLines.join(' | ') || `ACP initialize timed out after ${timeoutMs}ms`
+      });
+    }, timeoutMs);
+
+    try {
+      child.stdin.write(
+        `${JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'initialize',
+          params: {
+            protocolVersion: 1,
+            clientCapabilities: {
+              fs: { readTextFile: false, writeTextFile: false },
+              terminal: false
+            },
+            clientInfo: { name: 'phasor', version: '0.1.0' }
+          }
+        })}\n`
+      );
+    } catch (err) {
+      finish({
+        ok: false,
+        latencyMs: Date.now() - startedAt,
+        protocolVersion: null,
+        agentName: null,
+        agentVersion: null,
+        loadSession: false,
+        detail: err instanceof Error ? err.message : String(err)
+      });
+    }
+  });
 }

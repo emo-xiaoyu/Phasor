@@ -1,15 +1,25 @@
 import { useGSAP } from '@gsap/react';
 import gsap from 'gsap';
-import { ArrowUpRight, Check, Flame, Sparkles, X, Zap } from 'lucide-react';
-import { useRef, useState } from 'react';
+import {
+  ArrowUpRight,
+  Check,
+  ChevronDown,
+  Flame,
+  GitCompareArrows,
+  ShieldAlert,
+  Sparkles,
+  X,
+  Zap
+} from 'lucide-react';
+import { AnimatePresence, motion } from 'motion/react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api';
 import { useI18n } from '../i18n';
+import { applePanelSpring, appleSpring, appleTap } from '../lib/motion';
 import { type DanmakuItem, type OpticalSkin, usePhasorStore } from '../store';
 import { AgentBrandIcon } from './AgentBrandIcon';
 
 gsap.registerPlugin(useGSAP);
-
-const SPARK_ANGLES = [0, 45, 90, 135, 180, 225, 270, 315];
 
 function getOpticalSkinTheme(skin: OpticalSkin): {
   shell: string;
@@ -20,16 +30,14 @@ function getOpticalSkinTheme(skin: OpticalSkin): {
   switch (skin) {
     case 'cyber':
       return {
-        shell:
-          'border-cyan-400/55 bg-slate-950/92 text-cyan-50 shadow-[0_10px_30px_-8px_rgba(34,211,238,0.45)] backdrop-blur-xl',
-        badge: 'bg-cyan-500/20 text-cyan-300 border border-cyan-400/40',
+        shell: 'apple-dynamic-island text-cyan-50',
+        badge: 'bg-cyan-500/20 text-cyan-300 border border-cyan-400/35',
         bar: 'bg-gradient-to-r from-cyan-400 via-sky-400 to-violet-400',
         text: 'text-cyan-50'
       };
     case 'aurora':
       return {
-        shell:
-          'border-violet-300/75 bg-gradient-to-r from-sky-50/95 via-white/95 to-violet-50/95 text-slate-900 shadow-[0_12px_32px_-8px_rgba(124,58,237,0.28)] backdrop-blur-xl',
+        shell: 'apple-glass-pill text-slate-900 ring-[0.5px] ring-violet-300/60',
         badge: 'bg-gradient-to-r from-sky-500 to-violet-600 text-white',
         bar: 'bg-gradient-to-r from-sky-500 via-violet-500 to-emerald-400',
         text: 'text-slate-900'
@@ -37,17 +45,16 @@ function getOpticalSkinTheme(skin: OpticalSkin): {
     case 'solar':
       return {
         shell:
-          'border-amber-300/90 bg-gradient-to-r from-amber-50/96 via-orange-50/96 to-rose-50/96 text-amber-950 shadow-[0_14px_34px_-8px_rgba(245,158,11,0.34)] backdrop-blur-xl',
-        badge: 'bg-gradient-to-r from-amber-500 to-orange-500 text-white',
+          'apple-glass-pill !bg-amber-50/88 text-amber-950 ring-[0.5px] ring-amber-300/80',
+        badge: 'bg-amber-500 text-white',
         bar: 'bg-gradient-to-r from-amber-400 via-orange-500 to-rose-500',
         text: 'text-amber-950'
       };
     case 'prism':
     default:
       return {
-        shell:
-          'border-sky-200/90 bg-white/94 text-slate-900 shadow-[0_12px_30px_-8px_rgba(14,165,233,0.24)] backdrop-blur-xl ring-1 ring-slate-900/5',
-        badge: 'bg-sky-50 text-sky-700 border border-sky-200/80',
+        shell: 'apple-glass-pill text-slate-900',
+        badge: 'bg-slate-900/[0.06] text-slate-700 ring-[0.5px] ring-slate-900/10',
         bar: 'bg-gradient-to-r from-sky-500 to-indigo-500',
         text: 'text-slate-800'
       };
@@ -58,7 +65,8 @@ export function OpticalPulseCapsule({
   item,
   interactiveActions = false,
   showProgressBar = false,
-  progressRef,
+  progressDurationSec,
+  paused = false,
   onJumpTask,
   onQuickApprove,
   onDismiss
@@ -66,7 +74,8 @@ export function OpticalPulseCapsule({
   item: DanmakuItem;
   interactiveActions?: boolean;
   showProgressBar?: boolean;
-  progressRef?: React.RefObject<HTMLDivElement | null>;
+  progressDurationSec?: number;
+  paused?: boolean;
   onJumpTask?: (taskId: string) => void;
   onQuickApprove?: (approvalId: string) => void;
   onDismiss?: (id: string) => void;
@@ -74,60 +83,18 @@ export function OpticalPulseCapsule({
   const { locale } = useI18n();
   const isZh = locale === 'zh';
   const theme = getOpticalSkinTheme(item.skin);
-  const sparkRef = useRef<SVGSVGElement>(null);
   const [approving, setApproving] = useState(false);
-
-  useGSAP(
-    () => {
-      if (!sparkRef.current) return;
-      if (item.skin !== 'solar' && item.kind !== 'milestone' && item.kind !== 'crit') return;
-      const dots = sparkRef.current.querySelectorAll('.phasor-spark-dot');
-      if (dots.length === 0) return;
-
-      gsap.fromTo(
-        dots,
-        { x: 0, y: 0, scale: 0.4, autoAlpha: 1 },
-        {
-          x: (i: number) => Math.cos((SPARK_ANGLES[i % SPARK_ANGLES.length] * Math.PI) / 180) * 18,
-          y: (i: number) => Math.sin((SPARK_ANGLES[i % SPARK_ANGLES.length] * Math.PI) / 180) * 18,
-          scale: 0,
-          autoAlpha: 0,
-          duration: 0.72,
-          ease: 'expo.out',
-          stagger: 0.02
-        }
-      );
-    },
-    { scope: sparkRef }
-  );
-
-  const showSpark = item.skin === 'solar' || item.kind === 'milestone' || item.kind === 'crit';
 
   return (
     <div
-      className={`group relative overflow-hidden rounded-2xl border px-3.5 py-2 text-xs transition-shadow ${theme.shell}`}
+      className={`group relative overflow-hidden rounded-full px-3.5 py-2 text-xs transition-shadow ${theme.shell}`}
     >
       <div className="flex items-center gap-2.5">
-        <div className="relative flex h-6 w-6 shrink-0 items-center justify-center rounded-xl bg-black/5">
-          {showSpark && (
-            <svg
-              ref={sparkRef}
-              viewBox="-24 -24 48 48"
-              className="pointer-events-none absolute inset-0 h-full w-full overflow-visible"
-            >
-              {SPARK_ANGLES.map((deg) => (
-                <circle
-                  key={deg}
-                  r="2.2"
-                  className="phasor-spark-dot fill-amber-400"
-                />
-              ))}
-            </svg>
-          )}
+        <div className="relative flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-black/[0.05]">
           {item.agentId ? (
             <AgentBrandIcon agentId={item.agentId} size={14} />
           ) : item.kind === 'crit' ? (
-            <Flame className="h-3.5 w-3.5 text-amber-500" />
+            <Flame className="h-3.5 w-3.5 text-rose-500" />
           ) : item.kind === 'milestone' ? (
             <Sparkles className="h-3.5 w-3.5 text-sky-500" />
           ) : (
@@ -135,34 +102,23 @@ export function OpticalPulseCapsule({
           )}
         </div>
 
-        <span className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${theme.badge}`}>
+        <span className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold ${theme.badge}`}>
           {item.badge}
         </span>
 
-        {item.skin === 'cyber' && (
-          <svg
-            viewBox="0 0 28 12"
-            className="h-3 w-6 shrink-0 text-cyan-400/80"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.6"
-          >
-            <path d="M1 6 Q 5 1, 9 6 T 17 6 T 25 6" strokeLinecap="round" />
-          </svg>
-        )}
-
-        <span className={`max-w-[340px] truncate font-medium ${theme.text}`}>{item.text}</span>
+        <span className={`max-w-[320px] truncate font-medium ${theme.text}`}>{item.text}</span>
 
         {item.metrics && (
-          <span className="shrink-0 rounded-md bg-black/5 px-1.5 py-0.5 font-mono text-[10px] opacity-75">
+          <span className="shrink-0 rounded-full bg-black/[0.05] px-1.5 py-0.5 font-mono text-[10px] opacity-75">
             {item.metrics}
           </span>
         )}
 
         {interactiveActions && (
-          <div className="flex shrink-0 items-center gap-1 pl-1">
+          <div className="flex shrink-0 items-center gap-1 pl-0.5">
             {item.approvalId && onQuickApprove && (
-              <button
+              <motion.button
+                whileTap={appleTap}
                 type="button"
                 disabled={approving}
                 onClick={(e) => {
@@ -170,24 +126,25 @@ export function OpticalPulseCapsule({
                   setApproving(true);
                   onQuickApprove(item.approvalId!);
                 }}
-                className="inline-flex items-center gap-0.5 rounded-lg bg-emerald-600 px-2 py-0.5 text-[10px] font-semibold text-white shadow-2xs transition hover:bg-emerald-500 disabled:opacity-50"
+                className="inline-flex items-center gap-0.5 rounded-full bg-emerald-600 px-2.5 py-0.5 text-[10px] font-semibold text-white shadow-2xs transition hover:bg-emerald-500 disabled:opacity-50"
               >
                 <Check className="h-2.5 w-2.5" />
-                <span>{isZh ? '允许' : 'Allow'}</span>
-              </button>
+                <span>{isZh ? '批准' : 'Allow'}</span>
+              </motion.button>
             )}
             {item.taskId && onJumpTask && (
-              <button
+              <motion.button
+                whileTap={appleTap}
                 type="button"
                 onClick={(e) => {
                   e.stopPropagation();
                   onJumpTask(item.taskId!);
                 }}
-                className="inline-flex items-center gap-0.5 rounded-lg border border-current/15 bg-white/60 px-2 py-0.5 text-[10px] font-semibold text-slate-700 transition hover:bg-white"
+                className="inline-flex items-center gap-0.5 rounded-full border border-current/12 bg-white/75 px-2.5 py-0.5 text-[10px] font-semibold text-slate-700 transition hover:bg-white"
               >
-                <span>{isZh ? '直达' : 'Open'}</span>
+                <span>{isZh ? '查看' : 'Open'}</span>
                 <ArrowUpRight className="h-2.5 w-2.5" />
-              </button>
+              </motion.button>
             )}
             {onDismiss && (
               <button
@@ -196,7 +153,7 @@ export function OpticalPulseCapsule({
                   e.stopPropagation();
                   onDismiss(item.id);
                 }}
-                className="rounded-md p-0.5 opacity-55 transition hover:bg-black/10 hover:opacity-100"
+                className="rounded-full p-1 opacity-55 transition hover:bg-black/10 hover:opacity-100"
               >
                 <X className="h-3 w-3" />
               </button>
@@ -205,10 +162,12 @@ export function OpticalPulseCapsule({
         )}
       </div>
 
-      {showProgressBar && (
-        <div className="pointer-events-none absolute right-0 bottom-0 left-0 h-[2px] bg-black/5">
-          <div
-            ref={progressRef}
+      {showProgressBar && progressDurationSec && (
+        <div className="pointer-events-none absolute right-4 bottom-0 left-4 h-[2px] overflow-hidden rounded-full bg-black/[0.06]">
+          <motion.div
+            initial={{ scaleX: 1 }}
+            animate={{ scaleX: paused ? undefined : 0 }}
+            transition={{ duration: progressDurationSec, ease: 'linear' }}
             className={`h-full w-full origin-left ${theme.bar}`}
           />
         </div>
@@ -230,74 +189,36 @@ function IslandItemNode({
   onQuickApprove?: (approvalId: string) => void;
   onDismiss: (id: string) => void;
 }) {
-  const elRef = useRef<HTMLDivElement>(null);
-  const progressRef = useRef<HTMLDivElement>(null);
-  const tlRef = useRef<gsap.core.Timeline | null>(null);
+  const [hovered, setHovered] = useState(false);
 
-  const { contextSafe } = useGSAP(
-    () => {
-      if (!elRef.current) return;
-      const tl = gsap.timeline({
-        onComplete: () => onDismiss(item.id)
-      });
-      tl.fromTo(
-        elRef.current,
-        { y: -22, scale: 0.88, autoAlpha: 0 },
-        { y: 0, scale: 1, autoAlpha: 1, duration: 0.4, ease: 'back.out(1.45)' }
-      );
-      if (progressRef.current) {
-        tl.fromTo(
-          progressRef.current,
-          { scaleX: 1 },
-          { scaleX: 0, duration: 4.5, ease: 'none' },
-          '-=0.1'
-        );
-      } else {
-        tl.to({}, { duration: 4.5 });
-      }
-      tl.to(elRef.current, {
-        y: -14,
-        scale: 0.94,
-        autoAlpha: 0,
-        duration: 0.24,
-        ease: 'power2.in'
-      });
-      tlRef.current = tl;
-    },
-    { dependencies: [item.id], scope: elRef }
-  );
-
-  const handleEnter = contextSafe(() => {
-    tlRef.current?.pause();
-    if (elRef.current) {
-      gsap.to(elRef.current, { scale: 1.02, duration: 0.2, ease: 'power2.out' });
-    }
-  });
-
-  const handleLeave = contextSafe(() => {
-    if (elRef.current) {
-      gsap.to(elRef.current, { scale: 1, duration: 0.2, ease: 'power2.out' });
-    }
-    tlRef.current?.resume();
-  });
+  useEffect(() => {
+    if (hovered) return;
+    const timer = window.setTimeout(() => onDismiss(item.id), 4800);
+    return () => window.clearTimeout(timer);
+  }, [hovered, item.id, onDismiss]);
 
   return (
-    <div
-      ref={elRef}
-      onMouseEnter={handleEnter}
-      onMouseLeave={handleLeave}
+    <motion.div
+      layout
+      initial={{ opacity: 0, y: -16, scale: 0.88, filter: 'blur(4px)' }}
+      animate={{ opacity: 1, y: 0, scale: hovered ? 1.015 : 1, filter: 'blur(0px)' }}
+      exit={{ opacity: 0, y: -12, scale: 0.92, filter: 'blur(3px)' }}
+      transition={applePanelSpring}
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
       className="pointer-events-auto"
     >
       <OpticalPulseCapsule
         item={item}
         interactiveActions={interactiveActions}
         showProgressBar
-        progressRef={progressRef}
+        progressDurationSec={4.8}
+        paused={hovered}
         onJumpTask={onJumpTask}
         onQuickApprove={onQuickApprove}
         onDismiss={onDismiss}
       />
-    </div>
+    </motion.div>
   );
 }
 
@@ -344,7 +265,7 @@ function StreamItemNode({
   const handleEnter = contextSafe(() => {
     tlRef.current?.pause();
     if (elRef.current) {
-      gsap.to(elRef.current, { scale: 1.03, duration: 0.2, ease: 'power2.out' });
+      gsap.to(elRef.current, { scale: 1.02, duration: 0.2, ease: 'power2.out' });
     }
   });
 
@@ -389,65 +310,36 @@ function StackItemNode({
   onQuickApprove?: (approvalId: string) => void;
   onDismiss: (id: string) => void;
 }) {
-  const elRef = useRef<HTMLDivElement>(null);
-  const progressRef = useRef<HTMLDivElement>(null);
-  const tlRef = useRef<gsap.core.Timeline | null>(null);
+  const [hovered, setHovered] = useState(false);
 
-  const { contextSafe } = useGSAP(
-    () => {
-      if (!elRef.current) return;
-      const tl = gsap.timeline({
-        onComplete: () => onDismiss(item.id)
-      });
-      tl.fromTo(
-        elRef.current,
-        { x: 36, scale: 0.94, autoAlpha: 0 },
-        { x: 0, scale: 1, autoAlpha: 1, duration: 0.36, ease: 'expo.out' }
-      );
-      if (progressRef.current) {
-        tl.fromTo(
-          progressRef.current,
-          { scaleX: 1 },
-          { scaleX: 0, duration: 5.0, ease: 'none' },
-          '-=0.1'
-        );
-      }
-      tl.to(elRef.current, {
-        x: 28,
-        autoAlpha: 0,
-        duration: 0.24,
-        ease: 'power2.in'
-      });
-      tlRef.current = tl;
-    },
-    { dependencies: [item.id], scope: elRef }
-  );
-
-  const handleEnter = contextSafe(() => {
-    tlRef.current?.pause();
-  });
-
-  const handleLeave = contextSafe(() => {
-    tlRef.current?.resume();
-  });
+  useEffect(() => {
+    if (hovered) return;
+    const timer = window.setTimeout(() => onDismiss(item.id), 5200);
+    return () => window.clearTimeout(timer);
+  }, [hovered, item.id, onDismiss]);
 
   return (
-    <div
-      ref={elRef}
-      onMouseEnter={handleEnter}
-      onMouseLeave={handleLeave}
+    <motion.div
+      layout
+      initial={{ opacity: 0, x: 28, scale: 0.94, filter: 'blur(4px)' }}
+      animate={{ opacity: 1, x: 0, scale: 1, filter: 'blur(0px)' }}
+      exit={{ opacity: 0, x: 24, scale: 0.94, filter: 'blur(2px)' }}
+      transition={applePanelSpring}
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
       className="pointer-events-auto"
     >
       <OpticalPulseCapsule
         item={item}
         interactiveActions={interactiveActions}
         showProgressBar
-        progressRef={progressRef}
+        progressDurationSec={5.2}
+        paused={hovered}
         onJumpTask={onJumpTask}
         onQuickApprove={onQuickApprove}
         onDismiss={onDismiss}
       />
-    </div>
+    </motion.div>
   );
 }
 
@@ -486,12 +378,12 @@ export function OpticalPulseStage({
       }
     >
       {/* 1. Dynamic Optical Island (Top-Center) */}
-      {islandItems.length > 0 && (
-        <div
-          className={`pointer-events-none absolute left-1/2 z-30 flex -translate-x-1/2 flex-col items-center gap-2 ${
-            isPreview ? 'top-2.5' : 'top-3'
-          }`}
-        >
+      <div
+        className={`pointer-events-none absolute left-1/2 z-30 flex -translate-x-1/2 flex-col items-center gap-2 ${
+          isPreview ? 'top-2.5' : 'top-3'
+        }`}
+      >
+        <AnimatePresence mode="popLayout">
           {islandItems.slice(-2).map((item) => (
             <IslandItemNode
               key={item.id}
@@ -502,10 +394,10 @@ export function OpticalPulseStage({
               onDismiss={onDismiss}
             />
           ))}
-        </div>
-      )}
+        </AnimatePresence>
+      </div>
 
-      {/* 2. Parallax Optical Stream (Horizontal Lanes) */}
+      {/* 2. Optional Parallax Optical Stream (Horizontal Lanes) */}
       {streamItems.map((item) => (
         <StreamItemNode
           key={item.id}
@@ -520,12 +412,12 @@ export function OpticalPulseStage({
       ))}
 
       {/* 3. Tactile Prism Stack (Top-Right) */}
-      {stackItems.length > 0 && (
-        <div
-          className={`pointer-events-none absolute z-20 flex flex-col items-end gap-2 ${
-            isPreview ? 'top-2.5 right-3' : 'top-3 right-5'
-          }`}
-        >
+      <div
+        className={`pointer-events-none absolute z-20 flex flex-col items-end gap-2 ${
+          isPreview ? 'top-2.5 right-3' : 'top-3 right-5'
+        }`}
+      >
+        <AnimatePresence mode="popLayout">
           {stackItems.slice(-4).map((item) => (
             <StackItemNode
               key={item.id}
@@ -536,9 +428,207 @@ export function OpticalPulseStage({
               onDismiss={onDismiss}
             />
           ))}
-        </div>
-      )}
+        </AnimatePresence>
+      </div>
     </div>
+  );
+}
+
+/**
+ * Top-center Apple Dynamic Island live telemetry hub.
+ * Rests as a compact breathing capsule when agents are running, and morphs open
+ * via spring physics when approvals are pending or the user clicks to inspect.
+ */
+function DynamicIslandHub({
+  onJumpTask,
+  onInspectDiff,
+  onQuickApprove
+}: {
+  onJumpTask: (taskId: string) => void;
+  onInspectDiff: (taskId: string) => void;
+  onQuickApprove: (approvalId: string) => void;
+}) {
+  const { tasks, runsByTask, approvals } = usePhasorStore();
+  const { locale } = useI18n();
+  const isZh = locale === 'zh';
+  const [expanded, setExpanded] = useState(false);
+  const [approvingId, setApprovingId] = useState<string | null>(null);
+
+  const runningSessions = useMemo(() => {
+    const out: Array<{ taskId: string; title: string; agentId: string }> = [];
+    for (const [taskId, runs] of Object.entries(runsByTask)) {
+      const activeRun = runs.find((r) => r.status === 'running');
+      if (!activeRun) continue;
+      const task = tasks.find((t) => t.id === taskId);
+      out.push({
+        taskId,
+        title: task?.title ?? taskId,
+        agentId: activeRun.agentId
+      });
+    }
+    return out;
+  }, [runsByTask, tasks]);
+
+  const urgentApproval = approvals[0] ?? null;
+  const visible = runningSessions.length > 0 || Boolean(urgentApproval);
+
+  useEffect(() => {
+    if (!visible) setExpanded(false);
+  }, [visible]);
+
+  const showExpandedCard = expanded || Boolean(urgentApproval);
+
+  return (
+    <AnimatePresence>
+      {visible && (
+        <motion.div
+          key="phasor-dynamic-island"
+          layout
+          initial={{ opacity: 0, y: -14, scale: 0.86 }}
+          animate={{ opacity: 1, y: 0, scale: 1 }}
+          exit={{ opacity: 0, y: -12, scale: 0.88 }}
+          transition={applePanelSpring}
+          className="pointer-events-auto fixed top-[58px] left-1/2 z-40 -translate-x-1/2"
+        >
+          <motion.div
+            layout
+            transition={applePanelSpring}
+            className={`apple-dynamic-island overflow-hidden text-white ${
+              showExpandedCard ? 'w-[360px] max-w-[92vw] rounded-[22px]' : 'rounded-full'
+            }`}
+          >
+            {/* Compact Header Row */}
+            <motion.button
+              layout="position"
+              type="button"
+              onClick={() => setExpanded((v) => !v)}
+              className="flex w-full items-center justify-between gap-2.5 px-3.5 py-1.5 text-left text-[11.5px]"
+            >
+              <div className="flex min-w-0 items-center gap-2">
+                {urgentApproval ? (
+                  <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-amber-400/20 text-amber-300">
+                    <ShieldAlert className="h-3 w-3 animate-pulse" />
+                  </span>
+                ) : (
+                  <span className="relative flex h-2 w-2 shrink-0">
+                    <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-sky-400 opacity-70" />
+                    <span className="relative inline-flex h-2 w-2 rounded-full bg-sky-400" />
+                  </span>
+                )}
+
+                {urgentApproval ? (
+                  <span className="truncate font-medium text-amber-100">
+                    {isZh
+                      ? `${urgentApproval.agentId} 等待审批`
+                      : `${urgentApproval.agentId} awaiting approval`}
+                  </span>
+                ) : (
+                  <span className="truncate font-medium text-slate-100">
+                    {isZh
+                      ? `${runningSessions.length} 个 Agent 运行中`
+                      : `${runningSessions.length} Agent${runningSessions.length > 1 ? 's' : ''} running`}
+                  </span>
+                )}
+              </div>
+
+              <div className="flex shrink-0 items-center gap-1.5">
+                {!urgentApproval && runningSessions.slice(0, 3).map((s) => (
+                  <span
+                    key={s.taskId}
+                    className="flex h-4 w-4 items-center justify-center rounded-full bg-white/12"
+                  >
+                    <AgentBrandIcon agentId={s.agentId} size={10} />
+                  </span>
+                ))}
+                {approvals.length > 1 && (
+                  <span className="rounded-full bg-amber-400/25 px-1.5 py-0 text-[10px] font-semibold text-amber-200">
+                    +{approvals.length - 1}
+                  </span>
+                )}
+                <ChevronDown
+                  className={`h-3 w-3 text-slate-400 transition-transform duration-200 ${
+                    showExpandedCard ? 'rotate-180' : ''
+                  }`}
+                />
+              </div>
+            </motion.button>
+
+            {/* Expanded Action Body */}
+            <AnimatePresence initial={false}>
+              {showExpandedCard && (
+                <motion.div
+                  key="island-body"
+                  initial={{ opacity: 0, height: 0 }}
+                  animate={{ opacity: 1, height: 'auto' }}
+                  exit={{ opacity: 0, height: 0 }}
+                  transition={appleSpring}
+                  className="overflow-hidden border-t border-white/10"
+                >
+                  {urgentApproval ? (
+                    <div className="space-y-2.5 px-3.5 py-3 text-xs">
+                      <div className="min-w-0">
+                        <div className="truncate font-semibold text-white">
+                          {urgentApproval.title}
+                        </div>
+                        {urgentApproval.description && (
+                          <p className="mt-0.5 line-clamp-2 text-[11px] leading-relaxed text-slate-300">
+                            {urgentApproval.description}
+                          </p>
+                        )}
+                      </div>
+                      <div className="flex items-center justify-end gap-1.5">
+                        <motion.button
+                          whileTap={appleTap}
+                          type="button"
+                          onClick={() => onInspectDiff(urgentApproval.taskId)}
+                          className="inline-flex items-center gap-1 rounded-full bg-white/10 px-2.5 py-1 text-[11px] font-medium text-slate-200 transition hover:bg-white/18"
+                        >
+                          <GitCompareArrows className="h-3 w-3" />
+                          <span>{isZh ? '查看 Diff' : 'Diff'}</span>
+                        </motion.button>
+                        <motion.button
+                          whileTap={appleTap}
+                          type="button"
+                          disabled={approvingId === urgentApproval.id}
+                          onClick={() => {
+                            setApprovingId(urgentApproval.id);
+                            onQuickApprove(urgentApproval.id);
+                          }}
+                          className="inline-flex items-center gap-1 rounded-full bg-emerald-500 px-3 py-1 text-[11px] font-semibold text-white transition hover:bg-emerald-400 disabled:opacity-50"
+                        >
+                          <Check className="h-3 w-3" />
+                          <span>{isZh ? '批准放行' : 'Approve'}</span>
+                        </motion.button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="max-h-44 space-y-1 overflow-y-auto px-2.5 py-2">
+                      {runningSessions.map((item) => (
+                        <button
+                          key={item.taskId}
+                          type="button"
+                          onClick={() => {
+                            onJumpTask(item.taskId);
+                            setExpanded(false);
+                          }}
+                          className="flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 text-left text-[11.5px] text-slate-200 transition hover:bg-white/10"
+                        >
+                          <span className="flex min-w-0 items-center gap-2">
+                            <AgentBrandIcon agentId={item.agentId} size={13} />
+                            <span className="truncate font-medium">{item.title}</span>
+                          </span>
+                          <ArrowUpRight className="h-3 w-3 shrink-0 text-slate-400" />
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </motion.div>
+        </motion.div>
+      )}
+    </AnimatePresence>
   );
 }
 
@@ -550,10 +640,9 @@ export function DanmakuOverlay() {
     selectTask,
     setViewMode,
     viewMode,
-    addTaskToCanvas
+    addTaskToCanvas,
+    openTaskReviewInInspector
   } = usePhasorStore();
-
-  if (danmakuItems.length === 0) return null;
 
   const heightPct = settings.notifications.danmakuHeightPercent ?? 50;
   const interactive = settings.notifications.interactiveActions !== false;
@@ -567,18 +656,31 @@ export function DanmakuOverlay() {
     }
   };
 
+  const handleInspectDiff = (taskId: string) => {
+    void openTaskReviewInInspector(taskId);
+  };
+
   const handleQuickApprove = (approvalId: string) => {
     void api.resolveApproval(approvalId, { decision: 'allow_once' });
   };
 
   return (
-    <OpticalPulseStage
-      items={danmakuItems}
-      heightPercent={heightPct}
-      interactiveActions={interactive}
-      onJumpTask={handleJumpTask}
-      onQuickApprove={handleQuickApprove}
-      onDismiss={dismissDanmaku}
-    />
+    <>
+      <DynamicIslandHub
+        onJumpTask={handleJumpTask}
+        onInspectDiff={handleInspectDiff}
+        onQuickApprove={handleQuickApprove}
+      />
+      {danmakuItems.length > 0 && (
+        <OpticalPulseStage
+          items={danmakuItems}
+          heightPercent={heightPct}
+          interactiveActions={interactive}
+          onJumpTask={handleJumpTask}
+          onQuickApprove={handleQuickApprove}
+          onDismiss={dismissDanmaku}
+        />
+      )}
+    </>
   );
 }

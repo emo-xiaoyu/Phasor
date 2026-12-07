@@ -13,6 +13,8 @@ export const opencodeAdapter: AgentAdapter = {
   mode: 'cli',
   transport: 'acp',
   tier: 'extended',
+  acpProtocolMode: 'native_acp',
+  acpCommandArgs: ['acp'],
   capabilities: {
     supportsEffort: false,
     supportsMode: false,

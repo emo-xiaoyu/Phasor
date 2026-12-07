@@ -53,6 +53,7 @@ export const piAdapter: AgentAdapter = {
   mode: 'cli',
   transport: 'stream-json',
   tier: 'primary',
+  acpProtocolMode: 'hybrid_bridge',
   capabilities: {
     supportsEffort: true,
     supportsMode: false,
@@ -137,8 +138,13 @@ export const piAdapter: AgentAdapter = {
         models: specModels
       });
       piEnvOverrides.PHASOR_PROVIDER_API_KEY = ctx.providerConfig.apiKey;
-    } else if (ctx.model) {
-      args.push('--model', ctx.model);
+    } else {
+      if (ctx.envOverrides.PHASOR_PI_PROVIDER && (!ctx.model || !ctx.model.includes('/'))) {
+        args.push('--provider', ctx.envOverrides.PHASOR_PI_PROVIDER);
+      }
+      if (ctx.model) {
+        args.push('--model', ctx.model);
+      }
     }
 
     if (ctx.reasoningEffort && allowThinkingFlag) {
