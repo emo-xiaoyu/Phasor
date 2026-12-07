@@ -1,4 +1,6 @@
 import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   ChannelWebhookSchema,
   ConnectRuntimeTargetInputSchema,
@@ -11,6 +13,12 @@ import {
 } from '@phasor/protocol';
 import type { Hono } from 'hono';
 import type { PhasorRuntime } from '../runtime.js';
+import {
+  handleMcpJsonRpc,
+  type McpJsonRpcRequest,
+  PHASOR_MCP_PROTOCOL_VERSION,
+  PHASOR_MCP_TOOLS
+} from '../services/mcp-server.js';
 import { generateAccessToken, type PairingManager } from '../services/pairing.js';
 import type { RemoteBridgeManager } from '../services/remote-bridge.js';
 import {
@@ -228,6 +236,44 @@ export function registerSystemRoutes(
 
   app.post('/api/mcp/sync', (c) => {
     return c.json(runtime.syncMcpToLocal());
+  });
+
+  app.get('/api/mcp/server-info', (c) => {
+    const clientHost = ctx.host === '0.0.0.0' ? '127.0.0.1' : ctx.host;
+    const httpUrl = `http://${clientHost}:${ctx.port}/api/mcp/rpc`;
+    const currentDir =
+      typeof __dirname === 'string'
+        ? __dirname
+        : import.meta.url
+          ? path.dirname(fileURLToPath(import.meta.url))
+          : process.cwd();
+    const stdioScript = path.resolve(currentDir, '../mcp-stdio.js');
+    return c.json({
+      name: 'phasor-mcp',
+      version: '0.1.0',
+      protocolVersion: PHASOR_MCP_PROTOCOL_VERSION,
+      httpUrl,
+      stdioCommand: 'node',
+      stdioArgs: [stdioScript],
+      tools: PHASOR_MCP_TOOLS.map((tool) => ({
+        name: tool.name,
+        description: tool.description
+      }))
+    });
+  });
+
+  app.post('/api/mcp/rpc', async (c) => {
+    const body = (await c.req.json()) as McpJsonRpcRequest | McpJsonRpcRequest[];
+    if (Array.isArray(body)) {
+      const results = (
+        await Promise.all(body.map((item) => handleMcpJsonRpc(runtime, item)))
+      ).filter((item) => item !== null);
+      if (results.length === 0) return c.body(null, 204);
+      return c.json(results);
+    }
+    const res = await handleMcpJsonRpc(runtime, body);
+    if (res === null) return c.body(null, 204);
+    return c.json(res);
   });
 
   app.get('/api/channels/info', (c) => {

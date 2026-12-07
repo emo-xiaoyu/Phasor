@@ -345,6 +345,16 @@ export const api = {
   }) =>
     request<McpProbeResult>('/api/mcp/probe', { method: 'POST', body: JSON.stringify(target) }),
   syncMcpToLocal: () => request<{ syncedPaths: string[] }>('/api/mcp/sync', { method: 'POST' }),
+  getMcpServerInfo: () =>
+    request<{
+      name: string;
+      version: string;
+      protocolVersion: string;
+      httpUrl: string;
+      stdioCommand: string;
+      stdioArgs: string[];
+      tools: Array<{ name: string; description: string }>;
+    }>('/api/mcp/server-info'),
   getChannelsInfo: () => request<LanAccessInfo>('/api/channels/info'),
   getAuthStatus: () => request<AuthStatusResponse>('/api/auth/status'),
   createPairingCode: (ttlSec?: number) =>

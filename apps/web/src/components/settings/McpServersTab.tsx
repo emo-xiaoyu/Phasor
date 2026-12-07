@@ -1,5 +1,5 @@
 import type { CustomMcpServer, DiscoveredMcpServer, McpProbeResult } from '@phasor/protocol';
-import { Activity, FolderOpen, KeyRound, Plug, Plus, RefreshCw, Share2, Trash2 } from 'lucide-react';
+import { Activity, Check, Copy, FolderOpen, KeyRound, Plug, Plus, RefreshCw, Server, Share2, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { api } from '../../api';
 import { useI18n } from '../../i18n';
@@ -7,8 +7,16 @@ import { usePhasorStore } from '../../store';
 
 export function McpServersTab() {
   const { settings, saveSettings } = usePhasorStore();
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
+  const isZh = locale === 'zh';
   const [servers, setServers] = useState<DiscoveredMcpServer[]>([]);
+  const [builtinMcp, setBuiltinMcp] = useState<{
+    httpUrl: string;
+    stdioCommand: string;
+    stdioArgs: string[];
+    tools: Array<{ name: string; description: string }>;
+  } | null>(null);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [probingId, setProbingId] = useState<string | null>(null);
   const [probeResults, setProbeResults] = useState<Record<string, McpProbeResult>>({});
@@ -31,7 +39,14 @@ export function McpServersTab() {
 
   useEffect(() => {
     void loadServers();
+    void api.getMcpServerInfo().then(setBuiltinMcp).catch(() => {});
   }, [settings.mcp.servers]);
+
+  const copySnippet = async (key: string, value: string) => {
+    await navigator.clipboard.writeText(value);
+    setCopiedKey(key);
+    setTimeout(() => setCopiedKey(null), 1500);
+  };
 
   const handleProbe = async (srv: DiscoveredMcpServer) => {
     setProbingId(srv.id);
@@ -113,6 +128,90 @@ export function McpServersTab() {
           </button>
         </div>
       </div>
+
+      {/* Built-in Phasor Local MCP Server */}
+      {builtinMcp && (
+        <div className="space-y-3 rounded-2xl border border-sky-200/80 bg-sky-50/40 p-4 shadow-2xs">
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div className="flex items-start gap-2">
+              <Server className="mt-0.5 h-4 w-4 shrink-0 text-sky-600" />
+              <div>
+                <div className="font-semibold text-slate-900">
+                  {isZh ? 'Phasor 内置本地 MCP Server' : 'Phasor Built-in Local MCP Server'}
+                </div>
+                <p className="mt-0.5 text-[11px] text-slate-500">
+                  {isZh
+                    ? '将 Phasor 看板任务、状态流转、交棒与交付物读取暴露为标准 MCP 工具，支持外部 Agent 自主协作。'
+                    : 'Exposes Phasor board tasks, status transitions, handover, and worktree artifacts as standard MCP tools.'}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() =>
+                void copySnippet(
+                  'stdio-json',
+                  JSON.stringify(
+                    {
+                      mcpServers: {
+                        phasor: {
+                          command: builtinMcp.stdioCommand,
+                          args: builtinMcp.stdioArgs
+                        }
+                      }
+                    },
+                    null,
+                    2
+                  )
+                )
+              }
+              className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-slate-900 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-slate-800"
+            >
+              {copiedKey === 'stdio-json' ? (
+                <Check className="h-3 w-3" />
+              ) : (
+                <Copy className="h-3 w-3" />
+              )}
+              <span>
+                {copiedKey === 'stdio-json'
+                  ? isZh
+                    ? '已复制 JSON'
+                    : 'Copied JSON'
+                  : isZh
+                    ? '复制 Stdio 配置'
+                    : 'Copy Stdio Config'}
+              </span>
+            </button>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-200/80 bg-white px-3 py-2 font-mono text-[10px] text-slate-700">
+            <span className="rounded bg-sky-50 px-1.5 py-0.5 font-semibold text-sky-700">
+              HTTP JSON-RPC
+            </span>
+            <span className="min-w-0 flex-1 truncate">{builtinMcp.httpUrl}</span>
+            <button
+              type="button"
+              onClick={() => void copySnippet('http', builtinMcp.httpUrl)}
+              className="inline-flex items-center gap-1 rounded bg-slate-100 px-1.5 py-0.5 font-sans text-[10px] font-medium text-slate-700 hover:bg-slate-200"
+            >
+              {copiedKey === 'http' ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+              {copiedKey === 'http' ? (isZh ? '已复制' : 'Copied') : isZh ? '复制' : 'Copy'}
+            </button>
+          </div>
+
+          <div className="flex flex-wrap gap-1.5">
+            {builtinMcp.tools.map((tool) => (
+              <span
+                key={tool.name}
+                title={tool.description}
+                className="rounded-md border border-sky-200/70 bg-white px-2 py-0.5 font-mono text-[10px] text-slate-700"
+              >
+                {tool.name}
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
 
       {syncMsg && (
         <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-[11px] font-medium text-emerald-800">

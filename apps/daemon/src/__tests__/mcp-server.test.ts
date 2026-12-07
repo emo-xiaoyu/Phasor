@@ -1,0 +1,143 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { PhasorRuntime } from '../runtime.js';
+import { createDaemonApp } from '../server.js';
+import { PHASOR_MCP_PROTOCOL_VERSION, PHASOR_MCP_TOOLS } from '../services/mcp-server.js';
+import { TerminalManager } from '../terminal.js';
+
+const cleanups: Array<() => void> = [];
+
+afterEach(() => {
+  while (cleanups.length > 0) {
+    cleanups.pop()?.();
+  }
+});
+
+function createTestEnv() {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'phasor-mcp-test-'));
+  const repoDir = fs.mkdtempSync(path.join(os.tmpdir(), 'phasor-mcp-repo-'));
+  fs.writeFileSync(path.join(repoDir, 'README.md'), '# Phasor MCP Test\n', 'utf8');
+  const runtime = new PhasorRuntime(dataDir);
+  const terminals = new TerminalManager();
+  const app = createDaemonApp({
+    runtime,
+    terminals,
+    host: '127.0.0.1',
+    port: 4318,
+    dataDir
+  });
+  cleanups.push(() => {
+    terminals.closeAll();
+    runtime.dispose();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+    fs.rmSync(repoDir, { recursive: true, force: true });
+  });
+  return { app, runtime, repoDir };
+}
+
+async function rpc(app: ReturnType<typeof createDaemonApp>, body: Record<string, unknown>) {
+  const res = await app.request('/api/mcp/rpc', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body)
+  });
+  expect(res.status).toBe(200);
+  return (await res.json()) as {
+    jsonrpc: string;
+    id: string | number | null;
+    result?: Record<string, unknown>;
+    error?: { code: number; message: string };
+  };
+}
+
+describe('Phasor built-in MCP Server', () => {
+  it('handles initialize, ping, tools/list, and /api/mcp/server-info', async () => {
+    const { app } = createTestEnv();
+
+    const init = await rpc(app, { jsonrpc: '2.0', id: 1, method: 'initialize' });
+    expect(init.result?.protocolVersion).toBe(PHASOR_MCP_PROTOCOL_VERSION);
+
+    const ping = await rpc(app, { jsonrpc: '2.0', id: 2, method: 'ping' });
+    expect(ping.result).toEqual({});
+
+    const list = await rpc(app, { jsonrpc: '2.0', id: 3, method: 'tools/list' });
+    const tools = (list.result?.tools as Array<{ name: string }>) ?? [];
+    expect(tools.length).toBe(PHASOR_MCP_TOOLS.length);
+    expect(tools.some((t) => t.name === 'phasor_create_task')).toBe(true);
+
+    const infoRes = await app.request('/api/mcp/server-info');
+    expect(infoRes.status).toBe(200);
+    const info = (await infoRes.json()) as { httpUrl: string; tools: unknown[] };
+    expect(info.httpUrl).toBe('http://127.0.0.1:4318/api/mcp/rpc');
+    expect(info.tools.length).toBe(PHASOR_MCP_TOOLS.length);
+  });
+
+  it('executes board task CRUD and enforces artifact worktree sandbox', async () => {
+    const { app, repoDir } = createTestEnv();
+
+    const created = await rpc(app, {
+      jsonrpc: '2.0',
+      id: 10,
+      method: 'tools/call',
+      params: {
+        name: 'phasor_create_task',
+        arguments: {
+          title: 'MCP Created Task',
+          prompt: 'Verify MCP task workflow',
+          repoPath: repoDir,
+          agentId: 'simulator',
+          useWorktree: false
+        }
+      }
+    });
+    const createdText = (created.result?.content as Array<{ text: string }>)[0].text;
+    const createdObj = JSON.parse(createdText) as { task: { id: string; status: string } };
+    expect(createdObj.task.id).toBeTruthy();
+
+    // Update status to review
+    const moved = await rpc(app, {
+      jsonrpc: '2.0',
+      id: 11,
+      method: 'tools/call',
+      params: {
+        name: 'phasor_update_task_status',
+        arguments: { taskId: createdObj.task.id, status: 'review', priority: 'high' }
+      }
+    });
+    const movedObj = JSON.parse((moved.result?.content as Array<{ text: string }>)[0].text) as {
+      status: string;
+      priority: string;
+    };
+    expect(movedObj.status).toBe('review');
+    expect(movedObj.priority).toBe('high');
+
+    // Read valid file inside worktree
+    const readOk = await rpc(app, {
+      jsonrpc: '2.0',
+      id: 12,
+      method: 'tools/call',
+      params: {
+        name: 'phasor_read_artifact',
+        arguments: { taskId: createdObj.task.id, filePath: 'README.md' }
+      }
+    });
+    expect(readOk.result?.isError).toBeUndefined();
+    expect((readOk.result?.content as Array<{ text: string }>)[0].text).toContain(
+      'Phasor MCP Test'
+    );
+
+    // Reject path traversal outside worktree
+    const readTraversal = await rpc(app, {
+      jsonrpc: '2.0',
+      id: 13,
+      method: 'tools/call',
+      params: {
+        name: 'phasor_read_artifact',
+        arguments: { taskId: createdObj.task.id, filePath: '../../etc/passwd' }
+      }
+    });
+    expect(readTraversal.result?.isError).toBe(true);
+  });
+});
