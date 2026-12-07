@@ -6,12 +6,17 @@ import {
   dialog,
   ipcMain,
   Menu,
+  nativeImage,
   Notification,
-  shell
+  shell,
+  Tray
 } from 'electron';
 import { ensureDaemonRunning } from './daemon-manager';
 
 let mainWindow: BrowserWindow | null = null;
+let tray: Tray | null = null;
+let activeDaemonUrl: string | null = null;
+let isQuitting = false;
 
 if (process.platform === 'win32') {
   app.setAppUserModelId('dev.phasor.workbench');
@@ -69,10 +74,7 @@ function registerIpcHandlers(): void {
       ...(iconPath ? { icon: iconPath } : {})
     });
     n.on('click', () => {
-      if (mainWindow) {
-        if (mainWindow.isMinimized()) mainWindow.restore();
-        mainWindow.focus();
-      }
+      void showMainWindow();
     });
     n.show();
     return true;
@@ -118,6 +120,13 @@ async function createMainWindow(daemonUrl: string): Promise<BrowserWindow> {
     return { action: 'deny' };
   });
 
+  win.on('close', (event) => {
+    if (!isQuitting && tray) {
+      event.preventDefault();
+      win.hide();
+    }
+  });
+
   win.on('closed', () => {
     if (mainWindow === win) {
       mainWindow = null;
@@ -129,15 +138,67 @@ async function createMainWindow(daemonUrl: string): Promise<BrowserWindow> {
   return win;
 }
 
+async function showMainWindow(): Promise<void> {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    if (!mainWindow.isVisible()) {
+      mainWindow.show();
+    }
+    if (mainWindow.isMinimized()) {
+      mainWindow.restore();
+    }
+    mainWindow.focus();
+    return;
+  }
+  if (activeDaemonUrl) {
+    mainWindow = await createMainWindow(activeDaemonUrl);
+  }
+}
+
+function createSystemTray(): void {
+  if (tray) return;
+  const iconPath = resolveAppIconPath();
+  if (!iconPath) return;
+
+  const icon = nativeImage.createFromPath(iconPath);
+  tray = new Tray(process.platform === 'darwin' ? icon.resize({ width: 18, height: 18 }) : icon);
+  tray.setToolTip('Phasor — Multi-Agent Orchestration Workbench');
+
+  const contextMenu = Menu.buildFromTemplate([
+    {
+      label: '打开 Phasor',
+      click: () => {
+        void showMainWindow();
+      }
+    },
+    { type: 'separator' },
+    {
+      label: '退出 Phasor',
+      click: () => {
+        isQuitting = true;
+        app.quit();
+      }
+    }
+  ]);
+  tray.setContextMenu(contextMenu);
+
+  tray.on('click', () => {
+    void showMainWindow();
+  });
+  tray.on('double-click', () => {
+    void showMainWindow();
+  });
+}
+
 const gotSingleInstanceLock = app.requestSingleInstanceLock();
 if (!gotSingleInstanceLock) {
   app.quit();
 } else {
   app.on('second-instance', () => {
-    if (mainWindow) {
-      if (mainWindow.isMinimized()) mainWindow.restore();
-      mainWindow.focus();
-    }
+    void showMainWindow();
+  });
+
+  app.on('before-quit', () => {
+    isQuitting = true;
   });
 
   app.whenReady().then(async () => {
@@ -151,20 +212,20 @@ if (!gotSingleInstanceLock) {
     }
     registerIpcHandlers();
     const daemonUrl = await ensureDaemonRunning();
+    activeDaemonUrl = daemonUrl;
     process.env.PHASOR_DAEMON_URL = daemonUrl;
+    createSystemTray();
     mainWindow = await createMainWindow(daemonUrl);
 
-    app.on('activate', async () => {
-      if (BrowserWindow.getAllWindows().length === 0) {
-        mainWindow = await createMainWindow(daemonUrl);
-      }
+    app.on('activate', () => {
+      void showMainWindow();
     });
   });
 }
 
-// Closing the desktop window leaves the detached daemon running in the background
+// Keep app alive in system tray when closed; detached daemon stays running in background
 app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') {
+  if (isQuitting || (!tray && process.platform !== 'darwin')) {
     app.quit();
   }
 });

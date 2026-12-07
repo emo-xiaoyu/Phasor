@@ -115,6 +115,7 @@ export const piAdapter: AgentAdapter = {
         name: m.label?.trim() || m.id,
         reasoning: (m.reasoningEfforts?.length ?? 0) > 0,
         input: m.supportsVision ? ['text', 'image'] : ['text'],
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
         contextWindow: parseTokenSpecCount(m.contextWindow, 128000),
         maxTokens: parseTokenSpecCount(m.maxOutput, 16384)
       }));
@@ -190,10 +191,34 @@ export const piAdapter: AgentAdapter = {
             flushStreams();
 
             const msg = obj.message as {
+              role?: string;
               stopReason?: string;
               errorMessage?: string;
+              usage?: { input?: number; output?: number; input_tokens?: number; output_tokens?: number };
               content?: Array<{ type?: string; text?: string; thinking?: string }>;
             } | undefined;
+
+            if (msg?.role && msg.role !== 'assistant') {
+              return;
+            }
+
+            if (msg?.usage) {
+              const inTok =
+                typeof msg.usage.input === 'number'
+                  ? msg.usage.input
+                  : typeof msg.usage.input_tokens === 'number'
+                    ? msg.usage.input_tokens
+                    : null;
+              const outTok =
+                typeof msg.usage.output === 'number'
+                  ? msg.usage.output
+                  : typeof msg.usage.output_tokens === 'number'
+                    ? msg.usage.output_tokens
+                    : null;
+              if (inTok !== null || outTok !== null) {
+                ctx.onUsage?.({ inputTokens: inTok, outputTokens: outTok });
+              }
+            }
 
             if (msg?.stopReason === 'error' && msg.errorMessage) {
               if (isRateLimitText(msg.errorMessage)) {
