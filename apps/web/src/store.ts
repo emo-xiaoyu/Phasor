@@ -40,6 +40,7 @@ import {
 import { create } from 'zustand';
 import { api, openExternalBrowserUrl, setActiveTargetUrl } from './api';
 import type { Locale } from './i18n';
+import { resolveAgentSelectionDefaults } from './lib/agent-defaults';
 
 export type MainViewMode = 'chat' | 'board' | 'canvas';
 export type SidebarTab = 'bot' | 'sessions' | 'tasks';
@@ -661,16 +662,22 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
       state.agents.find((a) => a.available) ??
       state.agents[0];
     const agentId = preferredAgent?.id ?? 'simulator';
+    const resolved = resolveAgentSelectionDefaults(
+      agentId,
+      state.settings,
+      state.agents,
+      state.quotas
+    );
     const created = await api.createTask({
       title: state.locale === 'zh' ? '新会话' : 'New Session',
       description: '',
       repoPath,
       useWorktree: false,
       activeAgentId: agentId,
-      activeProfileId: null,
-      activeModel: preferredAgent?.defaultModel ?? null,
+      activeProfileId: resolved.profileId,
+      activeModel: resolved.model,
       executionMode: state.settings.permissions.defaultExecutionMode ?? 'accept-edits',
-      reasoningEffort: state.settings.engines[agentId]?.reasoningEffort ?? 'medium',
+      reasoningEffort: resolved.reasoningEffort,
       previewUrl: null,
       kind: 'session'
     });
@@ -1132,6 +1139,10 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
   },
 
   applyWsEvent(evt) {
+    if (evt.event === 'settings.updated') {
+      set({ settings: evt.payload });
+      return;
+    }
     if (evt.event === 'task.updated') {
       const task = evt.payload;
       set((state) => {

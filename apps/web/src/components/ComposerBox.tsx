@@ -26,6 +26,7 @@ import {
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api';
 import { useI18n } from '../i18n';
+import { resolveAgentSelectionDefaults } from '../lib/agent-defaults';
 import { usePhasorStore } from '../store';
 import { AgentBrandIcon, ModelBrandIcon } from './AgentBrandIcon';
 import {
@@ -369,48 +370,12 @@ export function ComposerBox({
 
   const handleSelectAgent = async (nextAgentId: AgentId) => {
     setOpenMenu(null);
-    const targetAgent = agents.find((a) => a.id === nextAgentId);
-    const nextProviders = (settings.providers ?? []).filter(
-      (p) =>
-        p.enabled &&
-        (p.hasApiKey || Boolean(p.apiKey)) &&
-        p.targetAgents.includes(nextAgentId) &&
-        (nextAgentId !== 'codex' || p.protocol === 'openai')
-    );
-    if (
-      selectedProvider &&
-      selectedProvider.targetAgents.includes(nextAgentId) &&
-      (nextAgentId !== 'codex' || selectedProvider.protocol === 'openai')
-    ) {
-      await api.updateTask(task.id, {
-        activeAgentId: nextAgentId,
-        activeProfileId: `provider:${selectedProvider.id}`,
-        activeModel:
-          currentModelId ??
-          (selectedProvider.defaultModelId || selectedProvider.models[0]?.id || null)
-      });
-      return;
-    }
-    if (
-      targetAgent &&
-      (targetAgent.authStatus === 'unauthenticated' || targetAgent.authStatus === 'proxy_offline') &&
-      nextProviders.length > 0
-    ) {
-      const prov = nextProviders[0];
-      await api.updateTask(task.id, {
-        activeAgentId: nextAgentId,
-        activeProfileId: `provider:${prov.id}`,
-        activeModel: prov.defaultModelId || prov.models[0]?.id || null
-      });
-      return;
-    }
-    const defaultProfile =
-      quotas.find((q) => q.agentId === nextAgentId && q.isDefault) ??
-      quotas.find((q) => q.agentId === nextAgentId);
+    const resolved = resolveAgentSelectionDefaults(nextAgentId, settings, agents, quotas);
     await api.updateTask(task.id, {
       activeAgentId: nextAgentId,
-      activeProfileId: defaultProfile?.id ?? null,
-      activeModel: targetAgent?.defaultModel ?? null
+      activeProfileId: resolved.profileId,
+      activeModel: resolved.model,
+      reasoningEffort: resolved.reasoningEffort
     });
   };
 

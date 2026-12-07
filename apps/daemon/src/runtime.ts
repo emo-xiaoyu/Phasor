@@ -106,6 +106,7 @@ import type {
   StartRunInput,
   SystemDiagnostics,
   Task,
+  TaskSubagentTracesResponse,
   TestProviderInput,
   TestProviderResult,
   UnifiedProvider,
@@ -120,6 +121,7 @@ import type {
 } from '@phasor/protocol';
 import { PhasorBotController } from './bot.js';
 import { DaemonLogger } from './logger.js';
+import { collectTaskSubagentTraces } from './services/subagent-trace.js';
 import {
   createPhasorSkill,
   deletePhasorSkill,
@@ -1196,6 +1198,18 @@ export class PhasorRuntime {
     return this.store.getTask(id);
   }
 
+  getTaskSubagentTraces(taskId: string): TaskSubagentTracesResponse {
+    const task = this.store.getTask(taskId);
+    if (!task) {
+      return { taskId, traces: [] };
+    }
+    const nodes = this.trees.list(taskId);
+    return {
+      taskId,
+      traces: collectTaskSubagentTraces(task, nodes)
+    };
+  }
+
   createTask(input: CreateTaskInput): Task {
     const id = crypto.randomUUID();
     const now = new Date().toISOString();
@@ -1210,12 +1224,10 @@ export class PhasorRuntime {
       branchPrefix: settings.git.branchPrefix
     });
 
-    const defaultProfile =
-      input.activeProfileId ??
-      this.store.listQuotaProfiles().find((p) => p.agentId === input.activeAgentId && p.isDefault)?.id ??
-      null;
+    const defaults = this.resolveAgentDefaults(input.activeAgentId);
+    const defaultProfile = input.activeProfileId ?? defaults.profileId;
+    const defaultModel = input.activeModel ?? defaults.model;
 
-    const engineCfg = settings.engines[input.activeAgentId];
     const task: Task = {
       id,
       title: input.title,
@@ -1227,9 +1239,9 @@ export class PhasorRuntime {
       status: 'todo',
       activeAgentId: input.activeAgentId,
       activeProfileId: defaultProfile,
-      activeModel: input.activeModel ?? null,
+      activeModel: defaultModel,
       executionMode: input.executionMode ?? settings.permissions.defaultExecutionMode ?? 'accept-edits',
-      reasoningEffort: input.reasoningEffort ?? engineCfg?.reasoningEffort ?? 'medium',
+      reasoningEffort: input.reasoningEffort ?? defaults.reasoningEffort,
       preferredTransport: input.preferredTransport,
       previewUrl: input.previewUrl,
       sessionIds: {},
@@ -1294,14 +1306,14 @@ export class PhasorRuntime {
       useWorktree = provisioned.isolated;
     }
 
+    const agentDefaults = this.resolveAgentDefaults(agentId);
     const defaultProfile =
-      input.activeProfileId !== undefined
+      input.activeProfileId !== undefined && input.activeProfileId !== null
         ? input.activeProfileId
         : agentId === rawParent.activeAgentId
-          ? rawParent.activeProfileId
-          : (this.store.listQuotaProfiles().find((p) => p.agentId === agentId && p.isDefault)?.id ?? null);
+          ? (rawParent.activeProfileId ?? agentDefaults.profileId)
+          : agentDefaults.profileId;
 
-    const engineCfg = settings.engines[agentId];
     const subTask: Task = {
       id,
       title,
@@ -1317,13 +1329,15 @@ export class PhasorRuntime {
       activeAgentId: agentId,
       activeProfileId: defaultProfile,
       activeModel:
-        input.activeModel !== undefined
+        input.activeModel !== undefined && input.activeModel !== null
           ? input.activeModel
           : agentId === rawParent.activeAgentId
-            ? rawParent.activeModel
-            : (engineCfg?.defaultModel ?? null),
+            ? (rawParent.activeModel ?? agentDefaults.model)
+            : agentDefaults.model,
       executionMode: input.executionMode ?? rawParent.executionMode,
-      reasoningEffort: input.reasoningEffort ?? rawParent.reasoningEffort,
+      reasoningEffort:
+        input.reasoningEffort ??
+        (agentId === rawParent.activeAgentId ? rawParent.reasoningEffort : agentDefaults.reasoningEffort),
       preferredTransport: rawParent.preferredTransport,
       previewUrl: parent.previewUrl,
       sessionIds: {},
@@ -1501,6 +1515,19 @@ export class PhasorRuntime {
 
     this.store.upsertTask(updated);
     this.broadcast({ event: 'task.updated', payload: updated });
+
+    // Persist the user's latest provider/profile, model, and effort choice per agent
+    if (
+      patch.activeProfileId !== undefined ||
+      patch.activeModel !== undefined ||
+      patch.reasoningEffort !== undefined
+    ) {
+      this.rememberAgentSelection(updated.activeAgentId, {
+        ...(patch.activeProfileId !== undefined ? { profileId: updated.activeProfileId } : {}),
+        ...(patch.activeModel !== undefined ? { model: updated.activeModel } : {}),
+        ...(patch.reasoningEffort !== undefined ? { reasoningEffort: updated.reasoningEffort } : {})
+      });
+    }
 
     // Daemon-side Board Column Auto-Handover (supports columnAgents, autoStartOnRunning, autoReviewOnReview)
     if (patch.status && patch.status !== existing.status) {
@@ -3423,12 +3450,24 @@ When running inside Phasor, these environment variables are injected automatical
       }
     }
 
-    let profileId =
-      input.profileId !== undefined
+    const targetDefaults = this.resolveAgentDefaults(agentId);
+    const sameAgentAsTask = agentId === task.activeAgentId;
+
+    let profileId: string | null =
+      input.profileId !== undefined && input.profileId !== null
         ? input.profileId
-        : agentId === task.activeAgentId
-          ? task.activeProfileId
-          : (this.store.listQuotaProfiles().find((p) => p.agentId === agentId && p.isDefault)?.id ?? null);
+        : sameAgentAsTask
+          ? (task.activeProfileId ?? targetDefaults.profileId)
+          : targetDefaults.profileId;
+
+    if (model === null) {
+      model = sameAgentAsTask ? (task.activeModel ?? targetDefaults.model) : targetDefaults.model;
+    }
+
+    const effectiveEffort: ReasoningEffort =
+      input.reasoningEffort ??
+      (sameAgentAsTask ? task.reasoningEffort : targetDefaults.reasoningEffort) ??
+      reasoningEffort;
 
     const chosenProvider = this.resolveUnifiedProvider(agentId, profileId);
     if (chosenProvider) {
@@ -3481,7 +3520,7 @@ When running inside Phasor, these environment variables are injected automatical
       profileId,
       model,
       executionMode,
-      reasoningEffort,
+      reasoningEffort: effectiveEffort,
       transportUsed: null,
       prompt: adapterPrompt,
       parentNodeId: baseParentId,
@@ -3507,7 +3546,7 @@ When running inside Phasor, these environment variables are injected automatical
         activeProfileId: profileId,
         activeModel: model,
         executionMode,
-        reasoningEffort,
+        reasoningEffort: effectiveEffort,
         ...(input.preferredTransport ? { preferredTransport: input.preferredTransport } : {})
       });
     }
@@ -3626,7 +3665,7 @@ When running inside Phasor, these environment variables are injected automatical
       {
         prompt: handoverPrompt,
         agentId: input.targetAgentId,
-        profileId: input.targetProfileId ?? null,
+        profileId: input.targetProfileId ?? undefined,
         model: input.model,
         executionMode: input.executionMode,
         parentNodeId: handoverNode.id
@@ -3693,6 +3732,120 @@ When running inside Phasor, these environment variables are injected automatical
     }
 
     return null;
+  }
+
+  resolveAgentDefaults(agentId: AgentId): {
+    profileId: string | null;
+    model: string | null;
+    reasoningEffort: ReasoningEffort;
+  } {
+    const settings = this.store.getSettings();
+    const engineCfg = settings.engines[agentId];
+    const providers = (settings.providers ?? []).filter(
+      (p) =>
+        p.enabled &&
+        Boolean(p.apiKey) &&
+        p.targetAgents.includes(agentId) &&
+        (agentId !== 'codex' || p.protocol === 'openai')
+    );
+    const agentProfiles = this.store.listQuotaProfiles().filter((p) => p.agentId === agentId);
+
+    let profileId: string | null = null;
+    let chosenProvider: UnifiedProvider | undefined;
+
+    const savedProfileId = engineCfg?.defaultProfileId;
+    if (savedProfileId?.startsWith('provider:')) {
+      const provId = savedProfileId.slice('provider:'.length);
+      chosenProvider = providers.find((p) => p.id === provId);
+      if (chosenProvider) {
+        profileId = `provider:${chosenProvider.id}`;
+      }
+    } else if (savedProfileId) {
+      const matched = agentProfiles.find((p) => p.id === savedProfileId);
+      if (matched) {
+        profileId = matched.id;
+      }
+    }
+
+    if (!profileId && !chosenProvider) {
+      const cached = detectAgents().find((a) => a.id === agentId);
+      if (cached && cached.authStatus !== 'ready' && providers.length > 0) {
+        chosenProvider = providers[0];
+        profileId = `provider:${chosenProvider.id}`;
+      } else {
+        profileId = (agentProfiles.find((p) => p.isDefault) ?? agentProfiles[0])?.id ?? null;
+      }
+    }
+
+    const savedModel = engineCfg?.defaultModel?.trim() || null;
+    let model: string | null = savedModel;
+    if (chosenProvider) {
+      const provModelIds = new Set(chosenProvider.models.map((m) => m.id));
+      if (!model || (provModelIds.size > 0 && !provModelIds.has(model))) {
+        model = chosenProvider.defaultModelId || chosenProvider.models[0]?.id || model;
+      }
+    }
+
+    return {
+      profileId,
+      model,
+      reasoningEffort: engineCfg?.reasoningEffort ?? 'medium'
+    };
+  }
+
+  private rememberAgentSelection(
+    agentId: AgentId,
+    selection: {
+      profileId?: string | null;
+      model?: string | null;
+      reasoningEffort?: ReasoningEffort;
+    }
+  ): void {
+    const settings = this.store.getSettings();
+    const existing = settings.engines[agentId];
+    const nextProfileId =
+      selection.profileId !== undefined ? selection.profileId : (existing?.defaultProfileId ?? null);
+    const nextModel =
+      selection.model !== undefined ? selection.model : (existing?.defaultModel ?? null);
+    const nextEffort =
+      selection.reasoningEffort !== undefined
+        ? selection.reasoningEffort
+        : (existing?.reasoningEffort ?? 'medium');
+
+    if (
+      existing &&
+      (existing.defaultProfileId ?? null) === nextProfileId &&
+      (existing.defaultModel ?? null) === nextModel &&
+      existing.reasoningEffort === nextEffort
+    ) {
+      return;
+    }
+
+    const nextEngine = {
+      agentId,
+      enabled: existing?.enabled ?? true,
+      showInStatusBar: existing?.showInStatusBar ?? true,
+      customCommandPath: existing?.customCommandPath ?? null,
+      authMode: existing?.authMode ?? 'oauth',
+      apiKey: existing?.apiKey ?? '',
+      providers: existing?.providers ?? [],
+      activeProviderId: existing?.activeProviderId ?? null,
+      defaultProfileId: nextProfileId,
+      defaultModel: nextModel,
+      reasoningEffort: nextEffort,
+      defaultExecutionMode: existing?.defaultExecutionMode ?? 'accept-edits',
+      ...(existing?.preferredTransport ? { preferredTransport: existing.preferredTransport } : {}),
+      ...(existing?.autoAcpFallback !== undefined ? { autoAcpFallback: existing.autoAcpFallback } : {})
+    };
+
+    this.store.saveSettings({
+      ...settings,
+      engines: {
+        ...settings.engines,
+        [agentId]: nextEngine
+      }
+    });
+    this.broadcast({ event: 'settings.updated', payload: this.getSanitizedSettings() });
   }
 
   private resolveUnifiedProvider(agentId: AgentId, profileId: string | null): UnifiedProvider | undefined {

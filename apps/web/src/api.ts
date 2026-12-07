@@ -55,6 +55,7 @@ import type {
   StartRunInput,
   SystemDiagnostics,
   Task,
+  TaskSubagentTracesResponse,
   TestProviderInput,
   TestProviderResult,
   UpdateBotGroupInput,
@@ -374,6 +375,8 @@ export const api = {
       body: JSON.stringify(input)
     }),
   listArtifacts: (taskId: string) => request<Artifact[]>(`/api/tasks/${taskId}/artifacts`),
+  getSubagentTraces: (taskId: string) =>
+    request<TaskSubagentTracesResponse>(`/api/tasks/${taskId}/subagent-traces`),
   readArtifact: (taskId: string, filePath: string) =>
     request<{ path: string; content: string }>(
       `/api/tasks/${taskId}/artifact-content?path=${encodeURIComponent(filePath)}`

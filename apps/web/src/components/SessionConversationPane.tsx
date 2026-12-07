@@ -450,7 +450,11 @@ function AssistantTurnCard({
 
       {subagentWorkers.length > 0 && (
         <div className="pl-8">
-          <LiveSubagentDeck workers={subagentWorkers} isTurnActive={isTurnRunning} />
+          <LiveSubagentDeck
+            taskId={turn.nodes[0]?.taskId ?? ''}
+            workers={subagentWorkers}
+            isTurnActive={isTurnRunning}
+          />
         </div>
       )}
 

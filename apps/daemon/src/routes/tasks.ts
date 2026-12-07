@@ -36,6 +36,13 @@ export function registerTaskRoutes(
     return c.json(task);
   });
 
+  app.get('/api/tasks/:id/subagent-traces', (c) => {
+    const id = c.req.param('id');
+    const task = runtime.getTask(id);
+    if (!task) return c.json({ error: 'Task not found' }, 404);
+    return c.json(runtime.getTaskSubagentTraces(id));
+  });
+
   app.patch('/api/tasks/:id', async (c) => {
     const body = await c.req.json();
     const parsed = UpdateTaskInputSchema.safeParse(body);

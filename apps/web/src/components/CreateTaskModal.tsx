@@ -4,6 +4,7 @@ import { AnimatePresence, motion } from 'motion/react';
 import { useEffect, useState } from 'react';
 import { api, pickLocalFolder } from '../api';
 import { useI18n } from '../i18n';
+import { resolveAgentSelectionDefaults } from '../lib/agent-defaults';
 import { modalBackdropVariants, modalPanelVariants } from '../lib/motion';
 import { usePhasorStore } from '../store';
 import { AgentBrandIcon } from './AgentBrandIcon';
@@ -15,6 +16,7 @@ export function CreateTaskModal() {
     showCreateModal,
     setShowCreateModal,
     agents,
+    quotas,
     settings,
     viewMode,
     selectTask,
@@ -52,7 +54,7 @@ export function CreateTaskModal() {
     if (!title.trim() || !repoPath.trim()) return;
     setSubmitting(true);
     try {
-      const selectedAgent = agents.find((a) => a.id === agentId);
+      const resolved = resolveAgentSelectionDefaults(agentId, settings, agents, quotas);
       const checklist = checklistText
         .split('\n')
         .map((line) => line.trim())
@@ -68,10 +70,10 @@ export function CreateTaskModal() {
         repoPath: repoPath.trim(),
         useWorktree,
         activeAgentId: agentId,
-        activeProfileId: null,
-        activeModel: selectedAgent?.defaultModel ?? null,
+        activeProfileId: resolved.profileId,
+        activeModel: resolved.model,
         executionMode: settings.permissions.defaultExecutionMode ?? 'accept-edits',
-        reasoningEffort: settings.engines[agentId]?.reasoningEffort ?? 'medium',
+        reasoningEffort: resolved.reasoningEffort,
         previewUrl: previewUrl.trim() || null,
         priority,
         checklist

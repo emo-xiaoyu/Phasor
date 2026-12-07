@@ -3,6 +3,7 @@ import { GitBranch, GitFork, Layers, Loader2, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useI18n } from '../i18n';
+import { resolveAgentSelectionDefaults } from '../lib/agent-defaults';
 import { usePhasorStore } from '../store';
 import { AgentBrandIcon } from './AgentBrandIcon';
 
@@ -21,11 +22,12 @@ export function SubTopicCreateModal({
   forkFromNodeId = null,
   onClose
 }: SubTopicCreateModalProps) {
-  const { agents, createSubTopic } = usePhasorStore();
+  const { agents, quotas, settings, createSubTopic } = usePhasorStore();
   const { t, locale } = useI18n();
   const isZh = locale === 'zh';
   const [title, setTitle] = useState('');
   const [agentId, setAgentId] = useState<AgentId>('antigravity');
+  const [profileId, setProfileId] = useState<string | null>(null);
   const [modelId, setModelId] = useState<string>('');
   const [worktreeMode, setWorktreeMode] = useState<WorktreeMode>('shared_parent');
   const [initialPrompt, setInitialPrompt] = useState('');
@@ -35,21 +37,53 @@ export function SubTopicCreateModal({
     if (!open || !parentTask) return;
     setTitle('');
     setAgentId(parentTask.activeAgentId);
-    setModelId(parentTask.activeModel ?? '');
+    const resolved = resolveAgentSelectionDefaults(parentTask.activeAgentId, settings, agents, quotas);
+    setProfileId(parentTask.activeProfileId ?? resolved.profileId);
+    setModelId(parentTask.activeModel ?? resolved.model ?? '');
     setWorktreeMode('shared_parent');
     setInitialPrompt('');
-  }, [open, parentTask]);
+  }, [open, parentTask, settings, agents, quotas]);
 
   if (!open || !parentTask) return null;
 
   const availableAgents = agents.filter((a) => a.available);
   const selectedAgentObj = availableAgents.find((a) => a.id === agentId) ?? availableAgents[0];
+  const providerModels = (settings.providers ?? [])
+    .filter(
+      (p) =>
+        p.enabled &&
+        (p.hasApiKey || Boolean(p.apiKey)) &&
+        p.targetAgents.includes(agentId) &&
+        (agentId !== 'codex' || p.protocol === 'openai')
+    )
+    .flatMap((p) =>
+      p.models.map((m) => ({
+        id: m.id,
+        label: `${m.label || m.id} (${p.name})`,
+        providerId: p.id
+      }))
+    );
   const agentModels = selectedAgentObj?.models ?? [];
 
   const handleAgentChange = (nextId: AgentId) => {
     setAgentId(nextId);
-    const nextAgent = availableAgents.find((a) => a.id === nextId);
-    setModelId(nextAgent?.defaultModel ?? nextAgent?.models?.[0]?.id ?? '');
+    const resolved = resolveAgentSelectionDefaults(nextId, settings, agents, quotas);
+    setProfileId(resolved.profileId);
+    setModelId(resolved.model ?? '');
+  };
+
+  const handleModelChange = (nextModel: string) => {
+    setModelId(nextModel);
+    const matchedProv = providerModels.find((pm) => pm.id === nextModel);
+    if (matchedProv) {
+      setProfileId(`provider:${matchedProv.providerId}`);
+    } else if (profileId?.startsWith('provider:')) {
+      const nativeDefault =
+        quotas.find((q) => q.agentId === agentId && q.isDefault)?.id ??
+        quotas.find((q) => q.agentId === agentId)?.id ??
+        null;
+      setProfileId(nativeDefault);
+    }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -61,6 +95,7 @@ export function SubTopicCreateModal({
         subTopicKind: forkFromNodeId ? 'fork' : defaultKind,
         worktreeMode,
         activeAgentId: agentId,
+        activeProfileId: profileId,
         activeModel: modelId || null,
         forkFromNodeId: forkFromNodeId ?? null,
         initialPrompt: initialPrompt.trim() || undefined
@@ -171,10 +206,15 @@ export function SubTopicCreateModal({
               <div className="relative flex items-center rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 focus-within:border-sky-400">
                 <select
                   value={modelId}
-                  onChange={(e) => setModelId(e.target.value)}
+                  onChange={(e) => handleModelChange(e.target.value)}
                   className="w-full min-w-0 bg-transparent text-xs text-slate-700 outline-none"
                 >
                   <option value="">{isZh ? '默认模型' : 'Default Model'}</option>
+                  {providerModels.map((m) => (
+                    <option key={`prov:${m.providerId}:${m.id}`} value={m.id}>
+                      {m.label}
+                    </option>
+                  ))}
                   {agentModels.map((m) => (
                     <option key={m.id} value={m.id}>
                       {m.label}

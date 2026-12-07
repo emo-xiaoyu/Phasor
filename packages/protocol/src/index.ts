@@ -585,6 +585,7 @@ export const AgentEngineConfigSchema = z.object({
   hasApiKey: z.boolean().optional(),
   providers: z.array(AgentProviderEndpointSchema).default([]),
   activeProviderId: z.string().nullable().default(null),
+  defaultProfileId: z.string().nullable().optional(),
   defaultModel: z.string().nullable().default(null),
   reasoningEffort: ReasoningEffortSchema.default('medium'),
   defaultExecutionMode: ExecutionModeSchema.default('accept-edits'),
@@ -1407,6 +1408,10 @@ export const WsEventSchema = z.discriminatedUnion('event', [
   z.object({
     event: z.literal('bot.item.updated'),
     payload: z.lazy(() => BotWorkItemSchema)
+  }),
+  z.object({
+    event: z.literal('settings.updated'),
+    payload: PhasorSettingsSchema
   })
 ]);
 export type WsEvent = z.infer<typeof WsEventSchema>;
@@ -1818,5 +1823,46 @@ export const UpsertBotPlaybookInputSchema = z.object({
   steps: z.array(BotPlaybookStepSchema).min(1)
 });
 export type UpsertBotPlaybookInput = z.infer<typeof UpsertBotPlaybookInputSchema>;
+
+export const SubagentTraceStepKindSchema = z.enum([
+  'thought',
+  'read',
+  'edit',
+  'command',
+  'search',
+  'tool',
+  'message'
+]);
+export type SubagentTraceStepKind = z.infer<typeof SubagentTraceStepKindSchema>;
+
+export const SubagentTraceStepSchema = z.object({
+  id: z.string(),
+  kind: SubagentTraceStepKindSchema,
+  title: z.string(),
+  detail: z.string().default(''),
+  filePath: z.string().nullable().default(null),
+  toolName: z.string().nullable().default(null),
+  status: z.enum(['running', 'done', 'error']).default('done'),
+  createdAt: z.string().nullable().default(null)
+});
+export type SubagentTraceStep = z.infer<typeof SubagentTraceStepSchema>;
+
+export const SubagentTraceEntrySchema = z.object({
+  conversationId: z.string(),
+  role: z.string(),
+  typeName: z.string().default(''),
+  state: z.enum(['running', 'completed']).default('completed'),
+  model: z.string().nullable().default(null),
+  inputTokens: z.number().nullable().default(null),
+  outputTokens: z.number().nullable().default(null),
+  steps: z.array(SubagentTraceStepSchema).default([])
+});
+export type SubagentTraceEntry = z.infer<typeof SubagentTraceEntrySchema>;
+
+export const TaskSubagentTracesResponseSchema = z.object({
+  taskId: z.string(),
+  traces: z.array(SubagentTraceEntrySchema).default([])
+});
+export type TaskSubagentTracesResponse = z.infer<typeof TaskSubagentTracesResponseSchema>;
 
 export * from './defaults.js';
