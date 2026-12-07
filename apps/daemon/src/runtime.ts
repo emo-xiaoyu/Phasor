@@ -33,11 +33,21 @@ import type {
   ApprovalRequest,
   Artifact,
   BotActionKind,
+  BotChatInput,
+  BotGroup,
   BotMemoryItem,
   BotMessage,
   BotMessageSource,
   BotPlaybook,
+  BotProfile,
+  BotSkill,
   BotStateSnapshot,
+  BotWorkspaceFile,
+  CreateBotGroupInput,
+  CreateBotProfileInput,
+  UpdateBotGroupInput,
+  UpdateBotProfileInput,
+  UpsertBotSkillInput,
   ChannelWebhook,
   CreateQuotaProfileInput,
   CreateSkillInput,
@@ -374,6 +384,12 @@ export class PhasorRuntime {
           patch.name = activeAccount.label;
           patch.envOverrides = activeAccount.envOverrides;
         }
+        if (activeAccount?.email && def.accountEmail !== activeAccount.email) {
+          patch.accountEmail = activeAccount.email;
+        }
+        if (activeAccount?.plan && def.planLabel !== activeAccount.plan) {
+          patch.planLabel = activeAccount.plan;
+        }
         if (agent.liveQuotaPercent !== null && def.quotaUsedPercent !== agent.liveQuotaPercent) {
           patch.quotaUsedPercent = agent.liveQuotaPercent;
           patch.status =
@@ -391,7 +407,7 @@ export class PhasorRuntime {
         }
       }
 
-      // Auto-register any additional discovered local accounts as QuotaProfiles
+      // Auto-register or enrich any additional discovered local accounts as QuotaProfiles
       for (const acct of agent.accounts) {
         if (acct.id === activeAccount?.id && def) continue;
         const existing = this.store.getQuotaProfile(acct.id);
@@ -407,10 +423,19 @@ export class PhasorRuntime {
             autoFallback: true,
             fallbackAgentId: null,
             fallbackProfileId: null,
+            accountEmail: acct.email ?? null,
+            planLabel: acct.plan ?? null,
             updatedAt: new Date().toISOString()
           };
           this.store.upsertQuotaProfile(created);
           this.broadcast({ event: 'quota.updated', payload: created });
+        } else {
+          const patch: Partial<QuotaProfile> = {};
+          if (!existing.accountEmail && acct.email) patch.accountEmail = acct.email;
+          if (!existing.planLabel && acct.plan) patch.planLabel = acct.plan;
+          if (Object.keys(patch).length > 0) {
+            this.updateQuotaProfile(existing.id, patch);
+          }
         }
       }
     }
@@ -656,16 +681,149 @@ export class PhasorRuntime {
     return this.bot.getStateSnapshot();
   }
 
-  chatWithBot(message: string, source: BotMessageSource = 'desktop', repoPath?: string): Promise<BotMessage> {
-    return this.bot.handleChatMessage(message, source, repoPath);
+  chatWithBot(
+    messageOrInput: string | BotChatInput,
+    source: BotMessageSource = 'desktop',
+    repoPath?: string
+  ): Promise<BotMessage | BotMessage[]> {
+    if (typeof messageOrInput === 'string') {
+      return this.bot.handleChatMessage(messageOrInput, source, repoPath);
+    }
+    return this.bot.sendChannelMessage(messageOrInput);
   }
 
-  cancelBotChat(): boolean {
-    return this.bot.cancelActiveChat();
+  cancelBotChat(botId?: string): boolean {
+    return this.bot.cancelActiveChat(botId);
   }
 
-  clearBotMessages(): void {
-    this.bot.clearMessages();
+  clearBotMessages(channelKind?: 'direct' | 'group', channelId?: string): void {
+    this.bot.clearMessages(channelKind, channelId);
+  }
+
+  listBotProfiles(): BotProfile[] {
+    return this.bot.listProfiles();
+  }
+
+  createBotProfile(input: CreateBotProfileInput): BotProfile {
+    return this.bot.createProfile(input);
+  }
+
+  updateBotProfile(id: string, patch: UpdateBotProfileInput): BotProfile | null {
+    return this.bot.updateProfile(id, patch);
+  }
+
+  deleteBotProfile(id: string): boolean {
+    return this.bot.deleteProfile(id);
+  }
+
+  retryBotBootstrap(id: string): Promise<BotProfile | null> {
+    return this.bot.retryBootstrap(id);
+  }
+
+  listBotFiles(botId: string): BotWorkspaceFile[] {
+    return this.bot.listBotFiles(botId);
+  }
+
+  readBotFile(botId: string, relPath: string): BotWorkspaceFile {
+    return this.bot.readBotFile(botId, relPath);
+  }
+
+  writeBotFile(botId: string, relPath: string, content: string): BotWorkspaceFile {
+    return this.bot.writeBotFile(botId, relPath, content);
+  }
+
+  listBotSkills(botId: string): BotSkill[] {
+    return this.bot.listBotSkills(botId);
+  }
+
+  upsertBotSkill(botId: string, input: UpsertBotSkillInput): BotSkill {
+    return this.bot.upsertBotSkill(botId, input);
+  }
+
+  toggleBotSkill(botId: string, slug: string, enabled: boolean): BotSkill | null {
+    return this.bot.toggleBotSkill(botId, slug, enabled);
+  }
+
+  deleteBotSkill(botId: string, slug: string): boolean {
+    return this.bot.deleteBotSkill(botId, slug);
+  }
+
+  importLocalSkillToBot(botId: string, skillId: string): BotSkill {
+    const discovered = this.listSkills().find((s) => s.id === skillId);
+    if (!discovered) {
+      throw new Error('Local skill not found');
+    }
+    const raw = fs.readFileSync(discovered.skillFilePath, 'utf8');
+    const fmMatch = raw.match(/^---\r?\n[\s\S]*?\r?\n---\r?\n?([\s\S]*)$/);
+    const body = (fmMatch ? fmMatch[1] : raw).trim() || raw.trim();
+    const slug = path.basename(discovered.dirPath) || discovered.name;
+    return this.bot.upsertBotSkill(botId, {
+      slug,
+      name: discovered.name,
+      description: discovered.description || '',
+      triggers: [],
+      enabled: true,
+      content: body
+    });
+  }
+
+  runBotAutomation(botId: string, automationId: string): Promise<{ ok: boolean; summary: string }> {
+    return this.bot.runBotAutomation(botId, automationId);
+  }
+
+  listBotGroups(): BotGroup[] {
+    return this.bot.listGroups();
+  }
+
+  createBotGroup(input: CreateBotGroupInput): BotGroup {
+    return this.bot.createGroup(input);
+  }
+
+  updateBotGroup(id: string, patch: UpdateBotGroupInput): BotGroup | null {
+    return this.bot.updateGroup(id, patch);
+  }
+
+  deleteBotGroup(id: string): boolean {
+    return this.bot.deleteGroup(id);
+  }
+
+  saveAttachment(input: {
+    name: string;
+    mimeType: string;
+    dataBase64: string;
+  }): {
+    id: string;
+    name: string;
+    mimeType: string;
+    filePath: string;
+    sizeBytes: number;
+    isImage: boolean;
+  } {
+    const rawBase64 = input.dataBase64.replace(/^data:[^;]+;base64,/, '');
+    const buffer = Buffer.from(rawBase64, 'base64');
+    if (buffer.length > 15 * 1024 * 1024) {
+      throw new Error('Attachment exceeds 15MB limit');
+    }
+    const id = crypto.randomUUID().slice(0, 8);
+    const safeName = (input.name || 'attachment')
+      .replace(/[\\/:*?"<>|]/g, '_')
+      .replace(/\s+/g, '_')
+      .slice(-80);
+    const dir = path.join(this.dataDir, 'attachments');
+    fs.mkdirSync(dir, { recursive: true });
+    const filePath = path.join(dir, `${id}-${safeName}`);
+    fs.writeFileSync(filePath, buffer);
+    const isImage =
+      input.mimeType.startsWith('image/') ||
+      /\.(png|jpe?g|gif|webp|bmp|svg)$/i.test(safeName);
+    return {
+      id,
+      name: input.name || safeName,
+      mimeType: input.mimeType || 'application/octet-stream',
+      filePath,
+      sizeBytes: buffer.length,
+      isImage
+    };
   }
 
   executeBotAction(input: {

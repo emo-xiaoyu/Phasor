@@ -7,6 +7,8 @@ import {
   BotChatInputSchema,
   BotExecuteActionInputSchema,
   ChannelWebhookSchema,
+  CreateBotGroupInputSchema,
+  CreateBotProfileInputSchema,
   CreateQuotaProfileInputSchema,
   CreateSkillInputSchema,
   CreateTaskInputSchema,
@@ -18,9 +20,12 @@ import {
   SshHostProfileSchema,
   StartRunInputSchema,
   TestProviderInputSchema,
+  UpdateBotGroupInputSchema,
+  UpdateBotProfileInputSchema,
   UpdateTaskInputSchema,
   UpsertBotMemoryInputSchema,
   UpsertBotPlaybookInputSchema,
+  UpsertBotSkillInputSchema,
   UpsertSpecialistInputSchema
 } from '@phasor/protocol';
 import { Hono } from 'hono';
@@ -614,21 +619,229 @@ export function startDaemon(options: DaemonOptions = {}) {
     if (!parsed.success) {
       return c.json({ error: parsed.error.flatten() }, 400);
     }
-    const msg = await runtime.chatWithBot(
-      parsed.data.message,
-      parsed.data.source ?? 'desktop',
-      parsed.data.repoPath
-    );
+    const msg = await runtime.chatWithBot(parsed.data);
     return c.json(msg, 201);
   });
 
-  app.post('/api/bot/cancel', (c) => {
-    return c.json({ ok: runtime.cancelBotChat() });
+  app.post('/api/bot/cancel', async (c) => {
+    let botId: string | undefined;
+    try {
+      const body = (await c.req.json()) as { botId?: string };
+      botId = body?.botId;
+    } catch {
+      // Optional JSON body
+    }
+    return c.json({ ok: runtime.cancelBotChat(botId) });
   });
 
   app.delete('/api/bot/messages', (c) => {
-    runtime.clearBotMessages();
+    const kindParam = c.req.query('channelKind');
+    const channelKind = kindParam === 'direct' || kindParam === 'group' ? kindParam : undefined;
+    const channelId = c.req.query('channelId') || undefined;
+    runtime.clearBotMessages(channelKind, channelId);
     return c.json({ ok: true });
+  });
+
+  // Multi-Bot Profiles & Workspace Files
+  app.get('/api/bot/profiles', (c) => c.json(runtime.listBotProfiles()));
+
+  app.post('/api/bot/profiles', async (c) => {
+    const body = await c.req.json();
+    const parsed = CreateBotProfileInputSchema.safeParse(body);
+    if (!parsed.success) {
+      return c.json({ error: parsed.error.flatten() }, 400);
+    }
+    return c.json(runtime.createBotProfile(parsed.data), 201);
+  });
+
+  app.patch('/api/bot/profiles/:id', async (c) => {
+    const body = await c.req.json();
+    const parsed = UpdateBotProfileInputSchema.safeParse(body);
+    if (!parsed.success) {
+      return c.json({ error: parsed.error.flatten() }, 400);
+    }
+    const updated = runtime.updateBotProfile(c.req.param('id'), parsed.data);
+    if (!updated) return c.json({ error: 'Bot not found' }, 404);
+    return c.json(updated);
+  });
+
+  app.delete('/api/bot/profiles/:id', (c) => {
+    const ok = runtime.deleteBotProfile(c.req.param('id'));
+    if (!ok) return c.json({ error: 'Bot not found' }, 404);
+    return c.json({ ok: true });
+  });
+
+  app.post('/api/bot/profiles/:id/retry-bootstrap', async (c) => {
+    const updated = await runtime.retryBotBootstrap(c.req.param('id'));
+    if (!updated) return c.json({ error: 'Bot not found' }, 404);
+    return c.json(updated);
+  });
+
+  app.post('/api/bot/profiles/:id/automations/:automationId/run', async (c) => {
+    try {
+      return c.json(await runtime.runBotAutomation(c.req.param('id'), c.req.param('automationId')));
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 404);
+    }
+  });
+
+  app.get('/api/bot/profiles/:id/files', (c) => {
+    try {
+      return c.json(runtime.listBotFiles(c.req.param('id')));
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 404);
+    }
+  });
+
+  app.get('/api/bot/profiles/:id/file', (c) => {
+    const relPath = c.req.query('path') || '';
+    if (!relPath) return c.json({ error: 'Missing path query' }, 400);
+    try {
+      return c.json(runtime.readBotFile(c.req.param('id'), relPath));
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+    }
+  });
+
+  app.put('/api/bot/profiles/:id/file', async (c) => {
+    const body = (await c.req.json()) as { path?: string; content?: string };
+    if (!body?.path || typeof body.content !== 'string') {
+      return c.json({ error: 'Missing path or content' }, 400);
+    }
+    try {
+      return c.json(runtime.writeBotFile(c.req.param('id'), body.path, body.content));
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+    }
+  });
+
+  // Per-Bot Exclusive Skills
+  app.get('/api/bot/profiles/:id/skills', (c) => {
+    try {
+      return c.json(runtime.listBotSkills(c.req.param('id')));
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 404);
+    }
+  });
+
+  app.post('/api/bot/profiles/:id/skills', async (c) => {
+    const body = await c.req.json();
+    const parsed = UpsertBotSkillInputSchema.safeParse(body);
+    if (!parsed.success) {
+      return c.json({ error: parsed.error.flatten() }, 400);
+    }
+    try {
+      return c.json(runtime.upsertBotSkill(c.req.param('id'), parsed.data), 201);
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 404);
+    }
+  });
+
+  app.post('/api/bot/profiles/:id/skills/import-local', async (c) => {
+    const body = (await c.req.json()) as { skillId?: string };
+    if (!body?.skillId) {
+      return c.json({ error: 'Missing skillId' }, 400);
+    }
+    try {
+      return c.json(runtime.importLocalSkillToBot(c.req.param('id'), body.skillId), 201);
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 404);
+    }
+  });
+
+  app.patch('/api/bot/profiles/:id/skills/:slug/toggle', async (c) => {
+    const body = (await c.req.json()) as { enabled?: boolean };
+    try {
+      const updated = runtime.toggleBotSkill(c.req.param('id'), c.req.param('slug'), Boolean(body?.enabled));
+      if (!updated) return c.json({ error: 'Skill not found' }, 404);
+      return c.json(updated);
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 404);
+    }
+  });
+
+  app.delete('/api/bot/profiles/:id/skills/:slug', (c) => {
+    try {
+      const ok = runtime.deleteBotSkill(c.req.param('id'), c.req.param('slug'));
+      if (!ok) return c.json({ error: 'Skill not found' }, 404);
+      return c.json({ ok: true });
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 404);
+    }
+  });
+
+  // Multi-Bot Groups
+  app.get('/api/bot/groups', (c) => c.json(runtime.listBotGroups()));
+
+  app.post('/api/bot/groups', async (c) => {
+    const body = await c.req.json();
+    const parsed = CreateBotGroupInputSchema.safeParse(body);
+    if (!parsed.success) {
+      return c.json({ error: parsed.error.flatten() }, 400);
+    }
+    try {
+      return c.json(runtime.createBotGroup(parsed.data), 201);
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+    }
+  });
+
+  app.patch('/api/bot/groups/:id', async (c) => {
+    const body = await c.req.json();
+    const parsed = UpdateBotGroupInputSchema.safeParse(body);
+    if (!parsed.success) {
+      return c.json({ error: parsed.error.flatten() }, 400);
+    }
+    const updated = runtime.updateBotGroup(c.req.param('id'), parsed.data);
+    if (!updated) return c.json({ error: 'Bot group not found' }, 404);
+    return c.json(updated);
+  });
+
+  app.delete('/api/bot/groups/:id', (c) => {
+    const ok = runtime.deleteBotGroup(c.req.param('id'));
+    if (!ok) return c.json({ error: 'Bot group not found' }, 404);
+    return c.json({ ok: true });
+  });
+
+  app.get('/api/attachments/:filename', (c) => {
+    const rawName = path.basename(c.req.param('filename') || '');
+    if (!rawName || rawName === '.' || rawName === '..') {
+      return c.json({ error: 'Invalid filename' }, 400);
+    }
+    const attachDir = path.resolve(runtime.getSystemDiagnostics().dataDir, 'attachments');
+    const full = path.resolve(attachDir, rawName);
+    if (!full.startsWith(attachDir + path.sep) || !fs.existsSync(full) || !fs.statSync(full).isFile()) {
+      return c.json({ error: 'Attachment not found' }, 404);
+    }
+    const ext = path.extname(full).toLowerCase();
+    const contentType = MIME_TYPES[ext] ?? (ext === '.jpg' || ext === '.jpeg' ? 'image/jpeg' : ext === '.webp' ? 'image/webp' : ext === '.gif' ? 'image/gif' : 'application/octet-stream');
+    return new Response(fs.readFileSync(full), {
+      headers: { 'Content-Type': contentType, 'Cache-Control': 'private, max-age=86400' }
+    });
+  });
+
+  // File & Image Attachments for Sessions and Bots
+  app.post('/api/attachments/upload', async (c) => {
+    const body = (await c.req.json()) as {
+      name?: string;
+      mimeType?: string;
+      dataBase64?: string;
+    };
+    if (!body?.dataBase64 || typeof body.dataBase64 !== 'string') {
+      return c.json({ error: 'Missing dataBase64' }, 400);
+    }
+    try {
+      return c.json(
+        runtime.saveAttachment({
+          name: body.name || 'file',
+          mimeType: body.mimeType || 'application/octet-stream',
+          dataBase64: body.dataBase64
+        }),
+        201
+      );
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+    }
   });
 
   app.post('/api/bot/actions/execute', async (c) => {
