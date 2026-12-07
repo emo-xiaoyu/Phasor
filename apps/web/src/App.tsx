@@ -1,3 +1,4 @@
+import type { AgentId } from '@phasor/protocol';
 import {
   Bot,
   FileCode2,
@@ -17,13 +18,14 @@ import {
   ShieldAlert,
   Terminal
 } from 'lucide-react';
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { connectWs } from './api';
 import { AgentBrandIcon } from './components/AgentBrandIcon';
 import { PhasorLogo } from './components/PhasorLogo';
 import { ApprovalDock } from './components/ApprovalDock';
 import { BoardView } from './components/BoardView';
 import { BotAssistantDock, BotWorkspaceView } from './components/BotAssistantDock';
+import { BotFleetWorkspace } from './components/BotFleetWorkspace';
 import { CanvasView } from './components/CanvasView';
 import { ChatView } from './components/ChatView';
 import { CreateTaskModal } from './components/CreateTaskModal';
@@ -33,6 +35,7 @@ import { InspectorPanel } from './components/InspectorPanel';
 import { QuotaModal } from './components/QuotaModal';
 import { SettingsModal } from './components/settings/SettingsModal';
 import { Sidebar } from './components/Sidebar';
+import { StatusBarQuotaPopover } from './components/StatusBarQuotaPopover';
 import { TerminalDrawer } from './components/TerminalDrawer';
 import { useI18n } from './i18n';
 import { type MainViewMode, usePhasorStore } from './store';
@@ -53,6 +56,7 @@ export function App() {
     showInspector,
     showTerminal,
     botState,
+    botDockTab,
     showBotDock,
     sidebarTab,
     setConnected,
@@ -69,6 +73,7 @@ export function App() {
   } = usePhasorStore();
   const { locale, t, toggleLocale } = useI18n();
   const isZh = locale === 'zh';
+  const [openQuotaAgentId, setOpenQuotaAgentId] = useState<AgentId | null>(null);
 
   const viewTabs: Array<{ id: MainViewMode; label: string; icon: typeof MessageSquare }> = [
     { id: 'chat', label: t.app.tabs.chat, icon: MessageSquare },
@@ -125,7 +130,17 @@ export function App() {
       const prof = quotas.find((q) => q.agentId === a.id && q.isDefault) ?? quotas.find((q) => q.agentId === a.id);
       return { agent: a, profile: prof };
     })
-    .filter(({ agent, profile }) => agent.hasQuotaData || profile?.status === 'exhausted');
+    .filter(
+      ({ agent, profile }) =>
+        agent.hasQuotaData ||
+        agent.authStatus === 'ready' ||
+        Boolean(profile) ||
+        profile?.status === 'exhausted'
+    );
+
+  const openQuotaAgent = openQuotaAgentId
+    ? agents.find((a) => a.id === openQuotaAgentId) ?? null
+    : null;
 
   return (
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-[var(--surface-bg)] text-slate-900">
@@ -292,7 +307,16 @@ export function App() {
         <Sidebar />
         <div className="flex flex-1 flex-col overflow-hidden">
           <main className="flex flex-1 overflow-hidden">
-            {viewMode === 'chat' && (sidebarTab === 'bot' ? <BotWorkspaceView /> : <ChatView />)}
+            {viewMode === 'chat' &&
+              (sidebarTab === 'bot' ? (
+                botDockTab === 'chat' ? (
+                  <BotFleetWorkspace />
+                ) : (
+                  <BotWorkspaceView />
+                )
+              ) : (
+                <ChatView />
+              ))}
             {viewMode === 'board' && <BoardView />}
             {viewMode === 'canvas' && <CanvasView />}
           </main>
@@ -307,6 +331,13 @@ export function App() {
       <CreateTaskModal />
       <QuotaModal />
       <SettingsModal />
+      {openQuotaAgent && (
+        <StatusBarQuotaPopover
+          agent={openQuotaAgent}
+          profiles={quotas.filter((q) => q.agentId === openQuotaAgent.id)}
+          onClose={() => setOpenQuotaAgentId(null)}
+        />
+      )}
 
       {/* Bottom Quota & 4-in-1 Right Workbench Dock Status Bar */}
       <footer className="flex h-8 shrink-0 items-center justify-between border-t border-slate-200/80 bg-white/95 px-3 text-[11px] text-slate-500">
@@ -334,12 +365,20 @@ export function App() {
                   : usedPct >= settings.quotaDisplay.warnThresholdPercent
                     ? 'bg-amber-500'
                     : 'bg-sky-500';
+              const isSelected = openQuotaAgentId === agent.id;
               return (
                 <button
                   key={agent.id}
                   type="button"
-                  onClick={() => openSettings('accounts')}
-                  className="inline-flex shrink-0 items-center gap-1.5 rounded px-1.5 py-0.5 transition hover:bg-slate-100 hover:text-slate-900"
+                  data-quota-chip-trigger="true"
+                  onClick={() =>
+                    setOpenQuotaAgentId((cur) => (cur === agent.id ? null : agent.id))
+                  }
+                  className={`inline-flex shrink-0 items-center gap-1.5 rounded px-1.5 py-0.5 transition ${
+                    isSelected
+                      ? 'bg-sky-50 text-sky-900 ring-1 ring-sky-200/90'
+                      : 'hover:bg-slate-100 hover:text-slate-900'
+                  }`}
                 >
                   <AgentBrandIcon agentId={agent.id} size={12} />
                   <span className="font-medium text-slate-600">{agent.label}</span>

@@ -19,6 +19,7 @@ import {
   ShieldAlert,
   Sparkles,
   Trash2,
+  Users,
   Workflow
 } from 'lucide-react';
 import { useState } from 'react';
@@ -26,6 +27,9 @@ import { api } from '../api';
 import { useI18n } from '../i18n';
 import { type BotSectionTab, type SidebarTab, usePhasorStore } from '../store';
 import { AgentBrandIcon } from './AgentBrandIcon';
+import { BotAvatarBadge, BotGroupAvatar } from './BotAvatarBadge';
+import { BotTemplateGalleryModal, CreateBotGroupModal, CreateBotModal } from './BotModals';
+import type { BotTemplateSpec } from './bot-catalog';
 import { FluidPillBar } from './FluidPillBar';
 
 const STATUS_DOT: Record<string, string> = {
@@ -59,12 +63,14 @@ export function Sidebar() {
     sidebarTab,
     botState,
     botDockTab,
+    activeBotTarget,
     settings,
     nodesByTask,
     approvals,
     canvasItems,
     setSidebarTab,
     setBotDockTab,
+    selectBotTarget,
     setViewMode,
     selectTask,
     createQuickSession,
@@ -84,6 +90,10 @@ export function Sidebar() {
   const [sessionScope, setSessionScope] = useState<'sessions' | 'all'>('sessions');
   const [sessionRepo, setSessionRepo] = useState('');
   const [creatingSession, setCreatingSession] = useState(false);
+  const [showCreateBotModal, setShowCreateBotModal] = useState(false);
+  const [showTemplateGallery, setShowTemplateGallery] = useState(false);
+  const [selectedTemplate, setSelectedTemplate] = useState<BotTemplateSpec | null>(null);
+  const [showCreateGroupModal, setShowCreateGroupModal] = useState(false);
 
   const onCanvasIds = new Set(canvasItems.map((item) => item.taskId));
   const standaloneSessions = tasks.filter((item) => !item.archived && item.kind === 'session');
@@ -315,19 +325,151 @@ export function Sidebar() {
             </div>
           </div>
 
-          <div className="flex-1 space-y-1.5 overflow-y-auto p-2.5">
-            {botChannels.map((ch) => {
-              const Icon = ch.icon;
-              const active = botDockTab === ch.id && viewMode === 'chat';
-              return (
-                <button
-                  key={ch.id}
-                  type="button"
-                  onClick={() => {
-                    setBotDockTab(ch.id);
-                    setViewMode('chat');
-                  }}
-                  className={`flex w-full items-start justify-between gap-2 rounded-xl border p-2.5 text-left transition ${
+          <div className="flex-1 space-y-3 overflow-y-auto p-2.5">
+            {/* Multi-Bot & Group Chat List */}
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between px-1">
+                <span className="text-[10px] font-bold tracking-wider text-slate-400 uppercase">
+                  {t.botFleet.sectionTitle}
+                </span>
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setShowTemplateGallery(true)}
+                    title="Bot 模板"
+                    className="inline-flex items-center gap-0.5 rounded-md border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-semibold text-slate-600 hover:border-sky-300 hover:text-sky-700"
+                  >
+                    <Sparkles className="h-3 w-3 text-amber-500" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowCreateGroupModal(true)}
+                    title={t.botFleet.newGroup}
+                    className="inline-flex items-center gap-0.5 rounded-md border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-semibold text-slate-600 hover:border-sky-300 hover:text-sky-700"
+                  >
+                    <Users className="h-3 w-3" />
+                    <span>+</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedTemplate(null);
+                      setShowCreateBotModal(true);
+                    }}
+                    title={t.botFleet.newBot}
+                    className="inline-flex items-center gap-0.5 rounded-md bg-slate-900 px-1.5 py-0.5 text-[10px] font-semibold text-white hover:bg-slate-800"
+                  >
+                    <Plus className="h-3 w-3" />
+                    <span>Bot</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Group Rooms */}
+              {botState.groups
+                .filter((g) => !g.archived)
+                .map((group) => {
+                  const members = group.memberBotIds
+                    .map((id) => botState.profiles.find((p) => p.id === id))
+                    .filter((p): p is NonNullable<typeof p> => Boolean(p));
+                  const working = members.filter((m) =>
+                    (botState.status.busyBotIds ?? []).includes(m.id)
+                  ).length;
+                  const active =
+                    botDockTab === 'chat' &&
+                    viewMode === 'chat' &&
+                    activeBotTarget.kind === 'group' &&
+                    activeBotTarget.id === group.id;
+                  return (
+                    <button
+                      key={group.id}
+                      type="button"
+                      onClick={() => {
+                        setBotDockTab('chat');
+                        selectBotTarget({ kind: 'group', id: group.id });
+                      }}
+                      className={`flex w-full items-center gap-2.5 rounded-xl border p-2 text-left transition ${
+                        active
+                          ? 'border-sky-300 bg-sky-50/80 shadow-xs'
+                          : 'border-transparent bg-white hover:border-slate-200 hover:bg-slate-50/70'
+                      }`}
+                    >
+                      <BotGroupAvatar members={members} size="sm" />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="truncate text-xs font-bold text-slate-900">{group.name}</span>
+                          {working > 0 && (
+                            <span className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-amber-400" />
+                          )}
+                        </div>
+                        <div className="truncate text-[10px] text-slate-400">
+                          {members.map((m) => m.name).join(', ')}
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
+
+              {/* Individual Bots */}
+              {botState.profiles
+                .filter((b) => !b.archived)
+                .map((bot) => {
+                  const isBusy = (botState.status.busyBotIds ?? []).includes(bot.id);
+                  const active =
+                    botDockTab === 'chat' &&
+                    viewMode === 'chat' &&
+                    activeBotTarget.kind === 'bot' &&
+                    activeBotTarget.id === bot.id;
+                  return (
+                    <button
+                      key={bot.id}
+                      type="button"
+                      onClick={() => {
+                        setBotDockTab('chat');
+                        selectBotTarget({ kind: 'bot', id: bot.id });
+                      }}
+                      className={`flex w-full items-center gap-2.5 rounded-xl border p-2 text-left transition ${
+                        active
+                          ? 'border-sky-300 bg-sky-50/80 shadow-xs'
+                          : 'border-transparent bg-white hover:border-slate-200 hover:bg-slate-50/70'
+                      }`}
+                    >
+                      <BotAvatarBadge bot={bot} size="sm" />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="truncate text-xs font-bold text-slate-900">{bot.name}</span>
+                          {isBusy ? (
+                            <span className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-sky-500" />
+                          ) : bot.bootstrapState === 'failed' ? (
+                            <span className="text-[9px] font-semibold text-rose-500">{t.botFleet.failed}</span>
+                          ) : null}
+                        </div>
+                        <div className="truncate text-[10px] text-slate-400">
+                          {isBusy
+                            ? t.botFleet.replying
+                            : `${t.botFleet.mainChat} · ${bot.agentId}`}
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
+            </div>
+
+            <div className="border-t border-slate-200/70 pt-2">
+              {botChannels
+                .filter((ch) => ch.id !== 'chat')
+                .map((ch) => {
+                  const Icon = ch.icon;
+                  const active = botDockTab === ch.id && viewMode === 'chat';
+                  return (
+                    <button
+                      key={ch.id}
+                      type="button"
+                      onClick={() => {
+                        setBotDockTab(ch.id);
+                        setViewMode('chat');
+                      }}
+                      className={`mb-1 flex w-full items-start justify-between gap-2 rounded-xl border p-2.5 text-left transition ${
                     active
                       ? 'border-sky-300 bg-white shadow-[0_2px_12px_-3px_rgba(14,165,233,0.18)] ring-1 ring-sky-500/15'
                       : 'border-transparent hover:border-slate-200/80 hover:bg-white/90'
@@ -354,6 +496,7 @@ export function Sidebar() {
                 </button>
               );
             })}
+            </div>
           </div>
 
           <div className="border-t border-slate-200/70 p-2.5">
@@ -722,6 +865,32 @@ export function Sidebar() {
           )}
         </div>
       )}
+
+      {showTemplateGallery && (
+        <BotTemplateGalleryModal
+          onClose={() => setShowTemplateGallery(false)}
+          onSelectTemplate={(tpl) => {
+            setSelectedTemplate(tpl);
+            setShowTemplateGallery(false);
+            setShowCreateBotModal(true);
+          }}
+          onBlankBot={() => {
+            setSelectedTemplate(null);
+            setShowTemplateGallery(false);
+            setShowCreateBotModal(true);
+          }}
+        />
+      )}
+      {showCreateBotModal && (
+        <CreateBotModal
+          initialTemplate={selectedTemplate}
+          onClose={() => {
+            setShowCreateBotModal(false);
+            setSelectedTemplate(null);
+          }}
+        />
+      )}
+      {showCreateGroupModal && <CreateBotGroupModal onClose={() => setShowCreateGroupModal(false)} />}
     </aside>
   );
 }
