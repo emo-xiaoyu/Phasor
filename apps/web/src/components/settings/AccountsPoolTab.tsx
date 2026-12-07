@@ -36,7 +36,8 @@ const LOGIN_COMMANDS: Partial<Record<AgentId, string>> = {
 
 function formatResetCountdown(resetsAt: number | null | undefined, isZh: boolean): string {
   if (!resetsAt) return isZh ? '按周期自动重置' : 'Auto resets by window';
-  const diffMs = resetsAt - Date.now();
+  const ms = resetsAt < 1e12 ? resetsAt * 1000 : resetsAt;
+  const diffMs = ms - Date.now();
   if (diffMs <= 0) return isZh ? '即将重置' : 'Resetting soon';
   const totalMins = Math.floor(diffMs / 60000);
   const days = Math.floor(totalMins / (60 * 24));
