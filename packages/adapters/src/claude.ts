@@ -317,23 +317,37 @@ export const claudeAdapter: AgentAdapter = {
         }
 
         if (eventType === 'assistant') {
+          const parentToolUseId =
+            typeof obj.parent_tool_use_id === 'string' && obj.parent_tool_use_id
+              ? obj.parent_tool_use_id
+              : undefined;
           const msg = obj.message as {
             content?: Array<{ id?: string; type?: string; text?: string; thinking?: string; name?: string; input?: unknown }>;
           } | undefined;
           for (const block of msg?.content ?? []) {
             if (block.type === 'thinking' && block.thinking) {
-              if (streamedThought) {
+              if (!parentToolUseId && streamedThought) {
                 ctx.emitDelta?.({ channel: 'thought', title: 'Claude Thinking', delta: '', done: true });
                 streamedThought = false;
               } else {
-                ctx.emit({ type: 'thought', title: 'Claude Thinking', content: block.thinking });
+                ctx.emit({
+                  type: 'thought',
+                  title: 'Claude Thinking',
+                  content: block.thinking,
+                  ...(parentToolUseId ? { meta: { parentToolUseId } } : {})
+                });
               }
             } else if (block.type === 'text' && block.text) {
-              if (streamedMessage) {
+              if (!parentToolUseId && streamedMessage) {
                 ctx.emitDelta?.({ channel: 'message', title: 'Claude Response', delta: '', done: true });
                 streamedMessage = false;
               } else if (!obj.error) {
-                ctx.emit({ type: 'message', title: 'Claude Response', content: block.text });
+                ctx.emit({
+                  type: 'message',
+                  title: 'Claude Response',
+                  content: block.text,
+                  ...(parentToolUseId ? { meta: { parentToolUseId } } : {})
+                });
               }
             } else if (block.type === 'tool_use') {
               flushStreams();
@@ -343,6 +357,7 @@ export const claudeAdapter: AgentAdapter = {
                 content: JSON.stringify(block.input ?? {}, null, 2).slice(0, 900),
                 meta: {
                   ...(block.id ? { toolCallId: block.id } : {}),
+                  ...(parentToolUseId ? { parentToolUseId } : {}),
                   toolName: block.name ?? 'unknown'
                 }
               });
@@ -352,6 +367,10 @@ export const claudeAdapter: AgentAdapter = {
         }
 
         if (eventType === 'user') {
+          const parentToolUseId =
+            typeof obj.parent_tool_use_id === 'string' && obj.parent_tool_use_id
+              ? obj.parent_tool_use_id
+              : undefined;
           const msg = obj.message as { content?: Array<{ tool_use_id?: string; type?: string; content?: unknown; is_error?: boolean }> } | undefined;
           for (const block of msg?.content ?? []) {
             if (block.type === 'tool_result') {
@@ -365,6 +384,7 @@ export const claudeAdapter: AgentAdapter = {
                 content: out.slice(0, 900),
                 meta: {
                   ...(block.tool_use_id ? { toolCallId: block.tool_use_id } : {}),
+                  ...(parentToolUseId ? { parentToolUseId } : {}),
                   hasError: Boolean(block.is_error)
                 }
               });

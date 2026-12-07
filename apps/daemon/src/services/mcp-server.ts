@@ -222,7 +222,7 @@ async function executeToolCall(
         title: args.title,
         description: promptText,
         repoPath: args.repoPath,
-        ...(args.agentId ? { agentId: args.agentId } : {}),
+        ...(args.agentId ? { activeAgentId: args.agentId } : {}),
         ...(args.priority ? { priority: args.priority } : {}),
         ...(typeof args.useWorktree === 'boolean' ? { useWorktree: args.useWorktree } : {})
       });
