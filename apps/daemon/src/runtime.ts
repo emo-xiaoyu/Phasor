@@ -2209,7 +2209,7 @@ When running inside Phasor, these environment variables are injected automatical
   getGitOverview(taskId: string): GitOverview | null {
     const task = this.store.getTask(taskId);
     if (!task) return null;
-    const cwd = task.worktreePath;
+    const cwd = fs.existsSync(task.worktreePath) ? task.worktreePath : task.repoPath;
     const runGit = (args: string[]): string | null => {
       try {
         return execFileSync('git', args, {
@@ -2234,7 +2234,8 @@ When running inside Phasor, these environment variables are injected automatical
         changedCount: 0,
         branches: [],
         commits: [],
-        changedFiles: []
+        changedFiles: [],
+        changedEntries: []
       };
     }
 
@@ -2252,11 +2253,15 @@ When running inside Phasor, these environment variables are injected automatical
     }
 
     const porcelain = runGit(['status', '--porcelain']) ?? '';
-    const changedFiles = porcelain
+    const changedEntries = porcelain
       .split(/\r?\n/)
-      .map((l) => l.trim())
-      .filter(Boolean)
-      .map((l) => l.slice(3).trim());
+      .filter((l) => l.trim().length > 0)
+      .map((l) => ({
+        status: l.slice(0, 2).trim() || 'M',
+        path: l.slice(3).trim()
+      }))
+      .filter((entry) => Boolean(entry.path));
+    const changedFiles = changedEntries.map((e) => e.path);
 
     const branchRaw = runGit(['branch', '-a', '--format=%(HEAD)|%(refname:short)|%(refname)|%(upstream:short)']) ?? '';
     const branches: GitBranchInfo[] = branchRaw
@@ -2274,12 +2279,24 @@ When running inside Phasor, these environment variables are injected automatical
       .filter((b) => b.name && !b.name.includes('HEAD ->'));
 
     const logRaw =
-      runGit(['log', '-n', '40', '--pretty=format:%H%x1f%h%x1f%s%x1f%an%x1f%ad%x1f%D', '--date=short']) ?? '';
+      runGit([
+        'log',
+        '--all',
+        '--topo-order',
+        '-n',
+        '60',
+        '--pretty=format:%H%x1f%h%x1f%P%x1f%s%x1f%an%x1f%ad%x1f%D',
+        '--date=short'
+      ]) ?? '';
     const commits: GitCommitInfo[] = logRaw
       .split(/\r?\n/)
       .filter(Boolean)
       .map((line) => {
-        const [sha, shortSha, message, author, date, refsRaw] = line.split('\x1f');
+        const [sha, shortSha, parentsRaw, message, author, date, refsRaw] = line.split('\x1f');
+        const parents = (parentsRaw ?? '')
+          .split(/\s+/)
+          .map((p) => p.trim())
+          .filter(Boolean);
         const refs = (refsRaw ?? '')
           .split(',')
           .map((r) => r.trim())
@@ -2287,6 +2304,7 @@ When running inside Phasor, these environment variables are injected automatical
         return {
           sha: sha ?? '',
           shortSha: shortSha ?? '',
+          parents,
           message: message ?? '',
           author: author ?? '',
           date: date ?? '',
@@ -2304,7 +2322,8 @@ When running inside Phasor, these environment variables are injected automatical
       changedCount: changedFiles.length,
       branches,
       commits,
-      changedFiles
+      changedFiles,
+      changedEntries
     };
   }
 
@@ -2312,15 +2331,16 @@ When running inside Phasor, these environment variables are injected automatical
     const task = this.store.getTask(taskId);
     if (!task) return null;
     if (!/^[0-9a-f]{6,40}$/i.test(sha.trim())) return null;
+    const cwd = fs.existsSync(task.worktreePath) ? task.worktreePath : task.repoPath;
     try {
       const stat = execFileSync('git', ['show', '--stat', '--oneline', sha.trim()], {
-        cwd: task.worktreePath,
+        cwd,
         encoding: 'utf8',
         stdio: ['ignore', 'pipe', 'pipe'],
         timeout: 8000
       });
       const diff = execFileSync('git', ['show', '--patch', '--no-color', sha.trim()], {
-        cwd: task.worktreePath,
+        cwd,
         encoding: 'utf8',
         stdio: ['ignore', 'pipe', 'pipe'],
         timeout: 8000
@@ -2333,34 +2353,59 @@ When running inside Phasor, these environment variables are injected automatical
 
   runGitAction(
     taskId: string,
-    action: 'checkout' | 'create-branch' | 'fetch' | 'pull' | 'push',
+    action: 'checkout' | 'create-branch' | 'fetch' | 'pull' | 'push' | 'merge',
     branchName?: string
   ): { ok: boolean; output: string } {
     const task = this.store.getTask(taskId);
     if (!task) throw new Error('Task not found');
-    const cwd = task.worktreePath;
+    const cwd = fs.existsSync(task.worktreePath) ? task.worktreePath : task.repoPath;
     const args: string[] = [];
     if (action === 'fetch') {
       args.push('fetch', '--all', '--prune');
     } else if (action === 'pull') {
-      args.push('pull', '--ff-only');
+      args.push('pull');
     } else if (action === 'push') {
-      args.push('push');
+      const hasUpstream = (() => {
+        try {
+          execFileSync('git', ['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}'], {
+            cwd,
+            stdio: ['ignore', 'pipe', 'pipe'],
+            timeout: 4000
+          });
+          return true;
+        } catch {
+          return false;
+        }
+      })();
+      if (hasUpstream) {
+        args.push('push');
+      } else {
+        const curBranch = execFileSync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], {
+          cwd,
+          encoding: 'utf8',
+          stdio: ['ignore', 'pipe', 'pipe'],
+          timeout: 4000
+        }).trim();
+        args.push('push', '-u', 'origin', curBranch || 'HEAD');
+      }
     } else if (action === 'checkout') {
       if (!branchName?.trim()) throw new Error('Missing branch name');
       args.push('checkout', branchName.trim());
     } else if (action === 'create-branch') {
       if (!branchName?.trim()) throw new Error('Missing branch name');
       args.push('checkout', '-b', branchName.trim());
+    } else if (action === 'merge') {
+      if (!branchName?.trim()) throw new Error('Missing branch name to merge');
+      args.push('merge', '--no-edit', branchName.trim());
     }
 
     const out = execFileSync('git', args, {
       cwd,
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
-      timeout: 20_000
+      timeout: 25_000
     });
-    if (action === 'checkout' || action === 'create-branch') {
+    if (action === 'checkout' || action === 'create-branch' || action === 'merge') {
       this.updateTask(taskId, { status: task.status });
     }
     return { ok: true, output: out.trim() || `git ${args.join(' ')} succeeded` };

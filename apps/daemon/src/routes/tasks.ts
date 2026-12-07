@@ -216,7 +216,7 @@ export function registerTaskRoutes(
 
   app.post('/api/tasks/:id/git/action', async (c) => {
     const body = (await c.req.json()) as {
-      action?: 'checkout' | 'create-branch' | 'fetch' | 'pull' | 'push';
+      action?: 'checkout' | 'create-branch' | 'fetch' | 'pull' | 'push' | 'merge';
       branchName?: string;
     };
     if (!body.action) return c.json({ error: 'Missing action' }, 400);

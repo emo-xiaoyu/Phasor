@@ -1,0 +1,970 @@
+import type { DiffResponse, GitCommitInfo, GitOverview } from '@phasor/protocol';
+import {
+  ArrowDownToLine,
+  ArrowUpFromLine,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  FileCode2,
+  GitBranch,
+  GitCommitHorizontal,
+  GitMerge,
+  Loader2,
+  Plus,
+  RefreshCw,
+  Search,
+  Send,
+  Star,
+  X
+} from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { api } from '../api';
+import { useI18n } from '../i18n';
+
+const GRAPH_COLORS = ['#0284c7', '#10b981', '#8b5cf6', '#f59e0b', '#ec4899', '#06b6d4'];
+const ROW_HEIGHT = 30;
+const LANE_WIDTH = 14;
+const GRAPH_PAD_X = 10;
+
+interface GraphRowLayout {
+  commit: GitCommitInfo;
+  lane: number;
+  color: string;
+  activeLanes: Array<{ lane: number; color: string }>;
+  edges: Array<{
+    fromLane: number;
+    toLane: number;
+    color: string;
+    isMerge: boolean;
+  }>;
+}
+
+function computeCommitGraphLayout(commits: GitCommitInfo[]): {
+  rows: GraphRowLayout[];
+  maxLanes: number;
+} {
+  const lanes: Array<string | null> = [];
+  const laneColors = new Map<number, string>();
+  let nextColorIdx = 0;
+  let maxLanes = 1;
+
+  const getColor = (lane: number): string => {
+    const existing = laneColors.get(lane);
+    if (existing) return existing;
+    const c = GRAPH_COLORS[nextColorIdx++ % GRAPH_COLORS.length];
+    laneColors.set(lane, c);
+    return c;
+  };
+
+  const rows: GraphRowLayout[] = [];
+
+  for (const commit of commits) {
+    let myLane = lanes.indexOf(commit.sha);
+    if (myLane === -1) {
+      myLane = lanes.indexOf(null);
+      if (myLane === -1) {
+        myLane = lanes.length;
+        lanes.push(commit.sha);
+      } else {
+        lanes[myLane] = commit.sha;
+      }
+    }
+
+    const myColor = getColor(myLane);
+    const activeLanes: Array<{ lane: number; color: string }> = [];
+    for (let i = 0; i < lanes.length; i += 1) {
+      if (lanes[i] !== null) {
+        activeLanes.push({ lane: i, color: getColor(i) });
+      }
+    }
+
+    // Clear duplicate lane pointers to this commit (convergence)
+    const edges: GraphRowLayout['edges'] = [];
+    for (let i = 0; i < lanes.length; i += 1) {
+      if (i !== myLane && lanes[i] === commit.sha) {
+        edges.push({ fromLane: i, toLane: myLane, color: getColor(i), isMerge: true });
+        lanes[i] = null;
+      }
+    }
+
+    const parents = commit.parents ?? [];
+    if (parents.length === 0) {
+      lanes[myLane] = null;
+    } else {
+      // First parent stays on myLane
+      lanes[myLane] = parents[0];
+      edges.push({ fromLane: myLane, toLane: myLane, color: myColor, isMerge: false });
+
+      // Additional merge parents branch into existing or new lanes
+      for (let p = 1; p < parents.length; p += 1) {
+        const parentSha = parents[p];
+        let pLane = lanes.indexOf(parentSha);
+        if (pLane === -1) {
+          pLane = lanes.indexOf(null);
+          if (pLane === -1) {
+            pLane = lanes.length;
+            lanes.push(parentSha);
+          } else {
+            lanes[pLane] = parentSha;
+          }
+        }
+        edges.push({
+          fromLane: myLane,
+          toLane: pLane,
+          color: getColor(pLane),
+          isMerge: true
+        });
+      }
+    }
+
+    // Trim trailing empty lanes
+    while (lanes.length > 1 && lanes[lanes.length - 1] === null) {
+      lanes.pop();
+    }
+    maxLanes = Math.max(maxLanes, lanes.length);
+
+    rows.push({
+      commit,
+      lane: myLane,
+      color: myColor,
+      activeLanes,
+      edges
+    });
+  }
+
+  return { rows, maxLanes: Math.min(maxLanes, 7) };
+}
+
+function renderColoredDiff(patch: string) {
+  if (!patch.trim()) return null;
+  return (
+    <pre className="overflow-x-auto font-mono text-[10.5px] leading-[1.55]">
+      {patch.split('\n').map((line, idx) => {
+        let cls = 'text-slate-600';
+        if (line.startsWith('+++') || line.startsWith('---') || line.startsWith('diff --git')) {
+          cls = 'bg-slate-100/90 font-semibold text-slate-800';
+        } else if (line.startsWith('@@')) {
+          cls = 'bg-sky-50/90 text-sky-700';
+        } else if (line.startsWith('+')) {
+          cls = 'bg-emerald-50/90 text-emerald-800';
+        } else if (line.startsWith('-')) {
+          cls = 'bg-rose-50/90 text-rose-800';
+        }
+        return (
+          <div key={idx} className={`px-2.5 ${cls}`}>
+            {line || ' '}
+          </div>
+        );
+      })}
+    </pre>
+  );
+}
+
+function statusBadgeStyle(status: string): { label: string; cls: string } {
+  const s = status.trim().toUpperCase();
+  if (s === '??' || s.includes('A')) {
+    return { label: s === '??' ? 'U' : 'A', cls: 'bg-emerald-50 text-emerald-700 ring-emerald-200' };
+  }
+  if (s.includes('D')) {
+    return { label: 'D', cls: 'bg-rose-50 text-rose-700 ring-rose-200' };
+  }
+  if (s.includes('R')) {
+    return { label: 'R', cls: 'bg-violet-50 text-violet-700 ring-violet-200' };
+  }
+  return { label: 'M', cls: 'bg-sky-50 text-sky-700 ring-sky-200' };
+}
+
+export function GitWorkbenchPane({
+  taskId,
+  diff,
+  onRefreshDiff
+}: {
+  taskId: string;
+  diff?: DiffResponse;
+  onRefreshDiff: () => Promise<void>;
+}) {
+  const { locale } = useI18n();
+  const isZh = locale === 'zh';
+
+  const [subTab, setSubTab] = useState<'log' | 'commit'>('log');
+  const [overview, setOverview] = useState<GitOverview | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [busyAction, setBusyAction] = useState<string | null>(null);
+  const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
+
+  const [branchesExpanded, setBranchesExpanded] = useState(true);
+  const [localExpanded, setLocalExpanded] = useState(true);
+  const [remoteExpanded, setRemoteExpanded] = useState(false);
+  const [branchFilter, setBranchFilter] = useState('');
+  const [commitFilter, setCommitFilter] = useState('');
+
+  const [showNewBranch, setShowNewBranch] = useState(false);
+  const [newBranchName, setNewBranchName] = useState('');
+  const [showMergePicker, setShowMergePicker] = useState(false);
+
+  const [commitMessage, setCommitMessage] = useState('');
+  const [selectedCommitSha, setSelectedCommitSha] = useState<string | null>(null);
+  const [commitDetail, setCommitDetail] = useState<{
+    sha: string;
+    stat: string;
+    diff: string;
+  } | null>(null);
+  const [loadingCommitDetail, setLoadingCommitDetail] = useState(false);
+
+  const loadOverview = useCallback(async () => {
+    setLoading(true);
+    try {
+      const [ov] = await Promise.all([api.getGitOverview(taskId), onRefreshDiff()]);
+      setOverview(ov);
+    } catch (err) {
+      setNotice({ ok: false, text: err instanceof Error ? err.message : String(err) });
+    } finally {
+      setLoading(false);
+    }
+  }, [taskId, onRefreshDiff]);
+
+  useEffect(() => {
+    setSelectedCommitSha(null);
+    setCommitDetail(null);
+    setNotice(null);
+    void loadOverview();
+  }, [loadOverview]);
+
+  const runAction = async (
+    action: 'checkout' | 'create-branch' | 'fetch' | 'pull' | 'push' | 'merge',
+    branchName?: string
+  ) => {
+    setBusyAction(action);
+    setNotice(null);
+    try {
+      const res = await api.runGitAction(taskId, action, branchName);
+      setNotice({ ok: true, text: res.output });
+      setShowNewBranch(false);
+      setNewBranchName('');
+      setShowMergePicker(false);
+      await loadOverview();
+    } catch (err) {
+      setNotice({ ok: false, text: err instanceof Error ? err.message : String(err) });
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleCommit = async (andPush: boolean) => {
+    const msg = commitMessage.trim();
+    if (!msg) return;
+    setBusyAction(andPush ? 'commit-push' : 'commit');
+    setNotice(null);
+    try {
+      const res = await api.commitTaskGit(taskId, msg);
+      if (andPush) {
+        const pushRes = await api.runGitAction(taskId, 'push');
+        setNotice({
+          ok: true,
+          text: `${isZh ? '已提交并推送' : 'Committed & pushed'} (${res.commitSha.slice(0, 7)}) · ${pushRes.output}`
+        });
+      } else {
+        setNotice({
+          ok: true,
+          text: `${isZh ? '提交成功' : 'Committed'} (${res.commitSha.slice(0, 7)})`
+        });
+      }
+      setCommitMessage('');
+      await loadOverview();
+    } catch (err) {
+      setNotice({ ok: false, text: err instanceof Error ? err.message : String(err) });
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleSelectCommit = async (sha: string) => {
+    if (selectedCommitSha === sha) {
+      setSelectedCommitSha(null);
+      setCommitDetail(null);
+      return;
+    }
+    setSelectedCommitSha(sha);
+    setLoadingCommitDetail(true);
+    try {
+      const detail = await api.getGitCommitDiff(taskId, sha);
+      setCommitDetail(detail);
+    } finally {
+      setLoadingCommitDetail(false);
+    }
+  };
+
+  const localBranches = useMemo(() => {
+    const q = branchFilter.trim().toLowerCase();
+    return (overview?.branches ?? []).filter(
+      (b) => !b.isRemote && (!q || b.name.toLowerCase().includes(q))
+    );
+  }, [overview, branchFilter]);
+
+  const remoteBranches = useMemo(() => {
+    const q = branchFilter.trim().toLowerCase();
+    return (overview?.branches ?? []).filter(
+      (b) => b.isRemote && (!q || b.name.toLowerCase().includes(q))
+    );
+  }, [overview, branchFilter]);
+
+  const filteredCommits = useMemo(() => {
+    const q = commitFilter.trim().toLowerCase();
+    const list = overview?.commits ?? [];
+    if (!q) return list;
+    return list.filter(
+      (c) =>
+        c.message.toLowerCase().includes(q) ||
+        c.author.toLowerCase().includes(q) ||
+        c.shortSha.toLowerCase().includes(q) ||
+        c.refs.some((r) => r.toLowerCase().includes(q))
+    );
+  }, [overview, commitFilter]);
+
+  const graphLayout = useMemo(
+    () => computeCommitGraphLayout(filteredCommits),
+    [filteredCommits]
+  );
+
+  const changedEntries = useMemo(() => {
+    if (overview?.changedEntries && overview.changedEntries.length > 0) {
+      return overview.changedEntries;
+    }
+    return (overview?.changedFiles ?? []).map((p) => ({ path: p, status: 'M' }));
+  }, [overview]);
+
+  if (overview && !overview.isGitRepo) {
+    return (
+      <div className="flex flex-1 flex-col items-center justify-center p-6 text-center text-xs text-slate-400">
+        <GitBranch className="mb-2 h-6 w-6 text-slate-300" />
+        <div className="font-medium text-slate-600">
+          {isZh ? '当前目录未初始化 Git 仓库' : 'Not a Git repository'}
+        </div>
+      </div>
+    );
+  }
+
+  const graphSvgWidth = GRAPH_PAD_X * 2 + Math.max(1, graphLayout.maxLanes) * LANE_WIDTH;
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col bg-white text-xs">
+      {/* Top IDEA-Style Branch & Action Bar */}
+      <div className="shrink-0 space-y-2 border-b border-slate-200/80 bg-slate-50/70 px-3 py-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <span className="inline-flex items-center gap-1 rounded-lg bg-sky-50 px-2 py-0.5 font-mono text-[11px] font-semibold text-sky-800 ring-1 ring-sky-200/80">
+              <GitBranch className="h-3 w-3 shrink-0 text-sky-600" />
+              <span className="max-w-36 truncate">{overview?.currentBranch ?? '...'}</span>
+            </span>
+            {(overview?.ahead ?? 0) > 0 && (
+              <span className="rounded bg-emerald-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-700">
+                ↑{overview?.ahead}
+              </span>
+            )}
+            {(overview?.behind ?? 0) > 0 && (
+              <span className="rounded bg-amber-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-amber-700">
+                ↓{overview?.behind}
+              </span>
+            )}
+          </div>
+
+          <button
+            type="button"
+            disabled={loading}
+            onClick={() => void loadOverview()}
+            title={isZh ? '刷新 Git 状态' : 'Refresh Git'}
+            className="rounded-lg p-1 text-slate-500 transition hover:bg-slate-200/70 hover:text-slate-900 disabled:opacity-50"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+          </button>
+        </div>
+
+        {/* Action Toolbar: New Branch / Fetch / Pull / Push / Merge */}
+        <div className="flex flex-wrap items-center gap-1">
+          <button
+            type="button"
+            disabled={Boolean(busyAction)}
+            onClick={() => {
+              setShowNewBranch((v) => !v);
+              setShowMergePicker(false);
+            }}
+            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+          >
+            <Plus className="h-3 w-3 text-sky-600" />
+            <span>{isZh ? '新建' : 'New'}</span>
+          </button>
+          <button
+            type="button"
+            disabled={Boolean(busyAction)}
+            onClick={() => void runAction('fetch')}
+            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+          >
+            <RefreshCw className={`h-3 w-3 text-slate-500 ${busyAction === 'fetch' ? 'animate-spin' : ''}`} />
+            <span>Fetch</span>
+          </button>
+          <button
+            type="button"
+            disabled={Boolean(busyAction)}
+            onClick={() => void runAction('pull')}
+            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+          >
+            <ArrowDownToLine className="h-3 w-3 text-emerald-600" />
+            <span>{isZh ? '拉取' : 'Pull'}</span>
+          </button>
+          <button
+            type="button"
+            disabled={Boolean(busyAction)}
+            onClick={() => void runAction('push')}
+            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+          >
+            <ArrowUpFromLine className="h-3 w-3 text-sky-600" />
+            <span>{isZh ? '推送' : 'Push'}</span>
+          </button>
+          <button
+            type="button"
+            disabled={Boolean(busyAction)}
+            onClick={() => {
+              setShowMergePicker((v) => !v);
+              setShowNewBranch(false);
+            }}
+            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-violet-50 hover:text-violet-700 disabled:opacity-50"
+          >
+            <GitMerge className="h-3 w-3 text-violet-600" />
+            <span>{isZh ? '合并' : 'Merge'}</span>
+          </button>
+        </div>
+
+        {/* Inline New Branch Form */}
+        {showNewBranch && (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (newBranchName.trim()) void runAction('create-branch', newBranchName.trim());
+            }}
+            className="flex items-center gap-1.5 pt-0.5"
+          >
+            <input
+              value={newBranchName}
+              onChange={(e) => setNewBranchName(e.target.value)}
+              placeholder={isZh ? '输入新分支名，如 feat/login' : 'New branch name (e.g. feat/login)'}
+              className="min-w-0 flex-1 rounded-lg border border-sky-300 bg-white px-2.5 py-1 font-mono text-[11px] outline-none"
+              autoFocus
+            />
+            <button
+              type="submit"
+              disabled={!newBranchName.trim() || Boolean(busyAction)}
+              className="rounded-lg bg-slate-900 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-slate-800 disabled:opacity-50"
+            >
+              {isZh ? '创建' : 'Create'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowNewBranch(false)}
+              className="rounded-lg p-1 text-slate-400 hover:bg-slate-200/70"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </form>
+        )}
+
+        {/* Inline Merge Picker */}
+        {showMergePicker && (
+          <div className="space-y-1 rounded-xl border border-violet-200 bg-white p-2">
+            <div className="flex items-center justify-between text-[10.5px] font-semibold text-violet-800">
+              <span>
+                {isZh
+                  ? `选择要合并到 ${overview?.currentBranch ?? ''} 的分支：`
+                  : `Merge branch into ${overview?.currentBranch ?? ''}:`}
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowMergePicker(false)}
+                className="text-slate-400 hover:text-slate-700"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            </div>
+            <div className="max-h-32 space-y-0.5 overflow-y-auto">
+              {(overview?.branches ?? [])
+                .filter((b) => !b.isCurrent)
+                .map((b) => (
+                  <button
+                    key={b.name}
+                    type="button"
+                    disabled={Boolean(busyAction)}
+                    onClick={() => void runAction('merge', b.name)}
+                    className="flex w-full items-center justify-between rounded-lg px-2 py-1 text-left font-mono text-[10.5px] text-slate-700 hover:bg-violet-50 hover:text-violet-800"
+                  >
+                    <span className="truncate">{b.name}</span>
+                    <span className="text-[9.5px] text-violet-600">
+                      {isZh ? '合并' : 'Merge'}
+                    </span>
+                  </button>
+                ))}
+            </div>
+          </div>
+        )}
+
+        {/* Segmented Mode Switcher: Log vs Commit */}
+        <div className="grid grid-cols-2 gap-1 rounded-xl bg-slate-200/65 p-0.5 text-[11px] font-medium">
+          <button
+            type="button"
+            onClick={() => setSubTab('log')}
+            className={`inline-flex items-center justify-center gap-1.5 rounded-lg py-1 transition ${
+              subTab === 'log'
+                ? 'bg-white text-slate-900 shadow-2xs'
+                : 'text-slate-500 hover:text-slate-800'
+            }`}
+          >
+            <GitCommitHorizontal className="h-3.5 w-3.5 text-sky-600" />
+            <span>{isZh ? '分支与图谱 (Log)' : 'Git Log'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setSubTab('commit')}
+            className={`inline-flex items-center justify-center gap-1.5 rounded-lg py-1 transition ${
+              subTab === 'commit'
+                ? 'bg-white text-slate-900 shadow-2xs'
+                : 'text-slate-500 hover:text-slate-800'
+            }`}
+          >
+            <Send className="h-3 w-3 text-emerald-600" />
+            <span>{isZh ? '变更提交 (Commit)' : 'Commit'}</span>
+            {changedEntries.length > 0 && (
+              <span className="rounded-full bg-sky-100 px-1.5 py-0 font-mono text-[9.5px] font-bold text-sky-700">
+                {changedEntries.length}
+              </span>
+            )}
+          </button>
+        </div>
+
+        {notice && (
+          <div
+            className={`flex items-start justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-[10.5px] ${
+              notice.ok
+                ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                : 'border-rose-200 bg-rose-50 text-rose-800'
+            }`}
+          >
+            <span className="break-all">{notice.text}</span>
+            <button
+              type="button"
+              onClick={() => setNotice(null)}
+              className="shrink-0 opacity-60 hover:opacity-100"
+            >
+              <X className="h-3 w-3" />
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* TAB 1: IDEA GIT LOG (Branch Tree + Multi-Lane Subway Graph + Commit Diff) */}
+      {subTab === 'log' ? (
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+          {/* Collapsible Branch Tree */}
+          <div className="shrink-0 border-b border-slate-200/80">
+            <button
+              type="button"
+              onClick={() => setBranchesExpanded((v) => !v)}
+              className="flex w-full items-center justify-between px-3 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              <span className="inline-flex items-center gap-1">
+                {branchesExpanded ? (
+                  <ChevronDown className="h-3.5 w-3.5 text-slate-400" />
+                ) : (
+                  <ChevronRight className="h-3.5 w-3.5 text-slate-400" />
+                )}
+                <span>
+                  {isZh ? '分支树' : 'Branches'} ({overview?.branches.length ?? 0})
+                </span>
+              </span>
+            </button>
+
+            {branchesExpanded && (
+              <div className="space-y-1.5 px-3 pb-2.5">
+                <div className="relative">
+                  <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3 w-3 -translate-y-1/2 text-slate-400" />
+                  <input
+                    value={branchFilter}
+                    onChange={(e) => setBranchFilter(e.target.value)}
+                    placeholder={isZh ? '筛选本地或远程分支...' : 'Filter branches...'}
+                    className="w-full rounded-lg border border-slate-200 bg-slate-50 py-1 pr-2.5 pl-7 text-[11px] outline-none focus:border-sky-400 focus:bg-white"
+                  />
+                </div>
+
+                <div className="max-h-36 space-y-1 overflow-y-auto pr-0.5">
+                  {/* Local Group */}
+                  <div>
+                    <button
+                      type="button"
+                      onClick={() => setLocalExpanded((v) => !v)}
+                      className="flex w-full items-center gap-1 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-slate-400 hover:text-slate-700"
+                    >
+                      {localExpanded ? (
+                        <ChevronDown className="h-3 w-3" />
+                      ) : (
+                        <ChevronRight className="h-3 w-3" />
+                      )}
+                      <span>Local ({localBranches.length})</span>
+                    </button>
+                    {localExpanded && (
+                      <div className="space-y-0.5 pl-2">
+                        {localBranches.map((b) => (
+                          <div
+                            key={b.name}
+                            className={`group flex items-center justify-between gap-1 rounded-lg px-2 py-1 font-mono text-[11px] ${
+                              b.isCurrent
+                                ? 'bg-sky-50 font-semibold text-sky-900'
+                                : 'text-slate-700 hover:bg-slate-100/80'
+                            }`}
+                          >
+                            <span className="flex min-w-0 items-center gap-1.5">
+                              {b.isCurrent ? (
+                                <Star className="h-3 w-3 shrink-0 fill-amber-400 text-amber-500" />
+                              ) : (
+                                <GitBranch className="h-3 w-3 shrink-0 text-slate-400" />
+                              )}
+                              <span className="truncate">{b.name}</span>
+                            </span>
+                            {!b.isCurrent && (
+                              <span className="hidden shrink-0 items-center gap-1 group-hover:inline-flex">
+                                <button
+                                  type="button"
+                                  onClick={() => void runAction('checkout', b.name)}
+                                  className="rounded bg-white px-1.5 py-0.5 font-sans text-[10px] font-medium text-sky-700 ring-1 ring-slate-200 hover:bg-sky-50"
+                                >
+                                  {isZh ? '检出' : 'Checkout'}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => void runAction('merge', b.name)}
+                                  className="rounded bg-white px-1.5 py-0.5 font-sans text-[10px] font-medium text-violet-700 ring-1 ring-slate-200 hover:bg-violet-50"
+                                >
+                                  {isZh ? '合并' : 'Merge'}
+                                </button>
+                              </span>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Remote Group */}
+                  {remoteBranches.length > 0 && (
+                    <div>
+                      <button
+                        type="button"
+                        onClick={() => setRemoteExpanded((v) => !v)}
+                        className="flex w-full items-center gap-1 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-slate-400 hover:text-slate-700"
+                      >
+                        {remoteExpanded ? (
+                          <ChevronDown className="h-3 w-3" />
+                        ) : (
+                          <ChevronRight className="h-3 w-3" />
+                        )}
+                        <span>Remote ({remoteBranches.length})</span>
+                      </button>
+                      {remoteExpanded && (
+                        <div className="space-y-0.5 pl-2">
+                          {remoteBranches.map((b) => (
+                            <div
+                              key={b.name}
+                              className="group flex items-center justify-between gap-1 rounded-lg px-2 py-1 font-mono text-[10.5px] text-slate-600 hover:bg-slate-100/80"
+                            >
+                              <span className="truncate">{b.name}</span>
+                              <span className="hidden shrink-0 items-center gap-1 group-hover:inline-flex">
+                                <button
+                                  type="button"
+                                  onClick={() => void runAction('merge', b.name)}
+                                  className="rounded bg-white px-1.5 py-0.5 font-sans text-[10px] font-medium text-violet-700 ring-1 ring-slate-200 hover:bg-violet-50"
+                                >
+                                  {isZh ? '合并' : 'Merge'}
+                                </button>
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Commit Search Bar */}
+          <div className="shrink-0 border-b border-slate-100 bg-slate-50/50 px-3 py-1.5">
+            <div className="relative">
+              <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3 w-3 -translate-y-1/2 text-slate-400" />
+              <input
+                value={commitFilter}
+                onChange={(e) => setCommitFilter(e.target.value)}
+                placeholder={isZh ? '搜索提交信息、作者、分支或 SHA...' : 'Text, author, branch, or hash...'}
+                className="w-full rounded-lg border border-slate-200 bg-white py-1 pr-2.5 pl-7 text-[11px] outline-none focus:border-sky-400"
+              />
+            </div>
+          </div>
+
+          {/* Multi-Lane Colored Subway Commit Graph */}
+          <div className="min-h-0 flex-1 overflow-y-auto">
+            {graphLayout.rows.length === 0 ? (
+              <div className="p-6 text-center text-slate-400">
+                {isZh ? '暂无匹配的提交记录' : 'No matching commits'}
+              </div>
+            ) : (
+              <div className="divide-y divide-slate-100/80">
+                {graphLayout.rows.map((row) => {
+                  const { commit, lane, color, activeLanes, edges } = row;
+                  const isSelected = selectedCommitSha === commit.sha;
+                  const cx = GRAPH_PAD_X + lane * LANE_WIDTH;
+                  const cy = ROW_HEIGHT / 2;
+                  const isMergeCommit = (commit.parents?.length ?? 0) > 1;
+
+                  return (
+                    <button
+                      key={commit.sha}
+                      type="button"
+                      onClick={() => void handleSelectCommit(commit.sha)}
+                      className={`flex w-full items-center gap-1.5 pr-2.5 text-left transition ${
+                        isSelected ? 'bg-sky-50/90' : 'hover:bg-slate-50'
+                      }`}
+                      style={{ height: ROW_HEIGHT }}
+                    >
+                      {/* Subway Rail SVG Cell */}
+                      <svg
+                        width={graphSvgWidth}
+                        height={ROW_HEIGHT}
+                        className="shrink-0 overflow-visible"
+                      >
+                        {/* Vertical pass-through rails */}
+                        {activeLanes.map((al) => {
+                          const x = GRAPH_PAD_X + al.lane * LANE_WIDTH;
+                          return (
+                            <line
+                              key={`rail-${al.lane}`}
+                              x1={x}
+                              y1={0}
+                              x2={x}
+                              y2={ROW_HEIGHT}
+                              stroke={al.color}
+                              strokeWidth={1.75}
+                              strokeOpacity={0.65}
+                            />
+                          );
+                        })}
+
+                        {/* Branch / merge curves to parents */}
+                        {edges.map((edge, idx) => {
+                          const x1 = GRAPH_PAD_X + edge.fromLane * LANE_WIDTH;
+                          const x2 = GRAPH_PAD_X + edge.toLane * LANE_WIDTH;
+                          if (x1 === x2) {
+                            return (
+                              <line
+                                key={`e-${idx}`}
+                                x1={x1}
+                                y1={cy}
+                                x2={x2}
+                                y2={ROW_HEIGHT}
+                                stroke={edge.color}
+                                strokeWidth={1.75}
+                              />
+                            );
+                          }
+                          return (
+                            <path
+                              key={`e-${idx}`}
+                              d={`M ${x1} ${cy} C ${x1} ${ROW_HEIGHT - 3}, ${x2} ${cy + 3}, ${x2} ${ROW_HEIGHT}`}
+                              fill="none"
+                              stroke={edge.color}
+                              strokeWidth={1.75}
+                            />
+                          );
+                        })}
+
+                        {/* Commit Node Dot */}
+                        <circle
+                          cx={cx}
+                          cy={cy}
+                          r={isMergeCommit ? 4.2 : 3.5}
+                          fill={isMergeCommit ? '#ffffff' : color}
+                          stroke={color}
+                          strokeWidth={isMergeCommit ? 2 : 1.5}
+                        />
+                      </svg>
+
+                      {/* Ref Badges + Commit Message */}
+                      <div className="flex min-w-0 flex-1 items-center gap-1">
+                        {commit.refs.slice(0, 2).map((ref) => {
+                          const isHead = ref.includes('HEAD');
+                          const isRemote = ref.startsWith('origin/');
+                          return (
+                            <span
+                              key={ref}
+                              className={`shrink-0 rounded px-1.5 py-0 font-mono text-[9.5px] font-semibold ${
+                                isHead
+                                  ? 'bg-emerald-100 text-emerald-800 ring-1 ring-emerald-300/80'
+                                  : isRemote
+                                    ? 'bg-violet-50 text-violet-700 ring-1 ring-violet-200/80'
+                                    : 'bg-sky-50 text-sky-700 ring-1 ring-sky-200/80'
+                              }`}
+                            >
+                              {ref.replace(/^HEAD -> /, '')}
+                            </span>
+                          );
+                        })}
+                        <span className="truncate text-[11px] font-medium text-slate-800">
+                          {commit.message}
+                        </span>
+                      </div>
+
+                      {/* Author & Date */}
+                      <div className="flex shrink-0 items-center gap-1.5 text-[10px] text-slate-400">
+                        <span className="hidden max-w-16 truncate sm:inline">{commit.author}</span>
+                        <span className="font-mono">{commit.date.slice(5)}</span>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* Selected Commit Diff Drawer */}
+          {selectedCommitSha && (
+            <div className="flex max-h-[42%] min-h-[140px] shrink-0 flex-col border-t border-slate-200 bg-slate-50/70">
+              <div className="flex items-center justify-between border-b border-slate-200/80 bg-white px-3 py-1.5 text-[11px]">
+                <span className="font-mono font-semibold text-slate-700">
+                  {selectedCommitSha.slice(0, 7)}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedCommitSha(null);
+                    setCommitDetail(null);
+                  }}
+                  className="rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+              <div className="min-h-0 flex-1 overflow-y-auto bg-white py-1">
+                {loadingCommitDetail ? (
+                  <div className="flex items-center justify-center py-6 text-slate-400">
+                    <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                    {isZh ? '加载 Diff...' : 'Loading diff...'}
+                  </div>
+                ) : commitDetail ? (
+                  <>
+                    <pre className="border-b border-slate-100 bg-slate-50 px-3 py-2 font-mono text-[10px] text-slate-600">
+                      {commitDetail.stat}
+                    </pre>
+                    {renderColoredDiff(commitDetail.diff)}
+                  </>
+                ) : null}
+              </div>
+            </div>
+          )}
+        </div>
+      ) : (
+        /* TAB 2: IDEA COMMIT TOOL WINDOW (Changes Tree + Diff + Commit / Commit & Push) */
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+          <div className="min-h-0 flex-1 overflow-y-auto">
+            {/* Changed Files List */}
+            <div className="border-b border-slate-200/80 px-3 py-2">
+              <div className="mb-1.5 flex items-center justify-between text-[11px] font-semibold text-slate-700">
+                <span>
+                  {isZh ? '待提交变更 (Changes)' : 'Changes'} ({changedEntries.length})
+                </span>
+                {changedEntries.length === 0 && (
+                  <span className="inline-flex items-center gap-1 font-normal text-emerald-600">
+                    <Check className="h-3 w-3" />
+                    {isZh ? '工作区干净' : 'Clean'}
+                  </span>
+                )}
+              </div>
+
+              {changedEntries.length > 0 && (
+                <div className="max-h-40 space-y-0.5 overflow-y-auto">
+                  {changedEntries.map((entry) => {
+                    const badge = statusBadgeStyle(entry.status);
+                    const slashIdx = entry.path.lastIndexOf('/');
+                    const fileName = slashIdx >= 0 ? entry.path.slice(slashIdx + 1) : entry.path;
+                    const dirName = slashIdx >= 0 ? entry.path.slice(0, slashIdx) : '';
+                    return (
+                      <div
+                        key={entry.path}
+                        className="flex items-center justify-between gap-2 rounded-lg px-2 py-1 hover:bg-slate-50"
+                      >
+                        <div className="flex min-w-0 items-center gap-1.5">
+                          <span
+                            className={`inline-flex h-4 w-4 shrink-0 items-center justify-center rounded font-mono text-[9.5px] font-bold ring-1 ${badge.cls}`}
+                          >
+                            {badge.label}
+                          </span>
+                          <FileCode2 className="h-3 w-3 shrink-0 text-slate-400" />
+                          <span className="truncate font-medium text-slate-800">{fileName}</span>
+                          {dirName && (
+                            <span className="truncate font-mono text-[10px] text-slate-400">
+                              {dirName}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* Live Working Tree Diff */}
+            <div className="py-1">
+              {diff?.diff ? (
+                renderColoredDiff(diff.diff)
+              ) : (
+                <div className="p-6 text-center text-[11px] text-slate-400">
+                  {isZh ? '当前工作区暂无未提交的代码变更' : 'No uncommitted changes in working tree'}
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* IDEA-Style Docked Commit Message Box + Commit / Commit & Push */}
+          <div className="shrink-0 space-y-2 border-t border-slate-200 bg-slate-50/80 p-3">
+            <textarea
+              value={commitMessage}
+              onChange={(e) => setCommitMessage(e.target.value)}
+              rows={3}
+              placeholder={
+                isZh
+                  ? '输入提交信息（如 feat(web): 优化侧边 Git 面板）...'
+                  : 'Commit message (e.g. feat(web): polish Git workbench)...'
+              }
+              className="w-full resize-none rounded-xl border border-slate-200 bg-white px-3 py-2 text-[11.5px] text-slate-800 outline-none focus:border-sky-400"
+            />
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={!commitMessage.trim() || changedEntries.length === 0 || Boolean(busyAction)}
+                onClick={() => void handleCommit(false)}
+                className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-sky-600 px-3 py-1.5 text-[11.5px] font-semibold text-white transition hover:bg-sky-700 disabled:opacity-45"
+              >
+                {busyAction === 'commit' && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                <span>{isZh ? '提交 (Commit)' : 'Commit'}</span>
+              </button>
+              <button
+                type="button"
+                disabled={!commitMessage.trim() || changedEntries.length === 0 || Boolean(busyAction)}
+                onClick={() => void handleCommit(true)}
+                className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-slate-900 px-3 py-1.5 text-[11.5px] font-semibold text-white transition hover:bg-slate-800 disabled:opacity-45"
+              >
+                {busyAction === 'commit-push' && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                <span>{isZh ? '提交并推送' : 'Commit & Push'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

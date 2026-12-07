@@ -28,6 +28,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, getTerminalWsUrl } from '../api';
 import { useI18n } from '../i18n';
 import { type InspectorTab, usePhasorStore } from '../store';
+import { GitWorkbenchPane } from './GitWorkbenchPane';
 import { ProcessTreeView } from './ProcessTreeView';
 import { WorkspaceFilesPane } from './WorkspaceFilesPane';
 
@@ -1047,7 +1048,37 @@ export function InspectorPanel() {
                     onTraceNode={(nodeId) => openProcessTreeInInspector(nodeId)}
                   />
                 )}
-                {panelId === 'diff' && renderGitPanel()}
+                {panelId === 'diff' && (
+                  <div className="flex h-full min-h-0 flex-col overflow-hidden bg-white text-xs">
+                    {renderSectionHeader(
+                      'diff',
+                      <GitBranch className="h-3.5 w-3.5 text-sky-600" />,
+                      'Git',
+                      task ? (
+                        <button
+                          type="button"
+                          onClick={() => void api.openLocalPath(task.worktreePath)}
+                          className="rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-medium text-slate-600 hover:bg-slate-100"
+                        >
+                          {isZh ? '打开项目' : 'Open'}
+                        </button>
+                      ) : undefined
+                    )}
+                    {selectedTaskId ? (
+                      <GitWorkbenchPane
+                        taskId={selectedTaskId}
+                        diff={diff}
+                        onRefreshDiff={async () => {
+                          await refreshDiff(selectedTaskId);
+                        }}
+                      />
+                    ) : (
+                      <div className="flex flex-1 items-center justify-center p-6 text-slate-400">
+                        {isZh ? '请先选择一个任务会话' : 'Select a task first'}
+                      </div>
+                    )}
+                  </div>
+                )}
                 {panelId === 'tree' && (
                   <ProcessTreeView
                     embedded

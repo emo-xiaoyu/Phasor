@@ -1027,12 +1027,19 @@ export type GitBranchInfo = z.infer<typeof GitBranchInfoSchema>;
 export const GitCommitInfoSchema = z.object({
   sha: z.string(),
   shortSha: z.string(),
+  parents: z.array(z.string()).default([]),
   message: z.string(),
   author: z.string(),
   date: z.string(),
   refs: z.array(z.string()).default([])
 });
 export type GitCommitInfo = z.infer<typeof GitCommitInfoSchema>;
+
+export const GitChangedFileSchema = z.object({
+  path: z.string(),
+  status: z.string()
+});
+export type GitChangedFile = z.infer<typeof GitChangedFileSchema>;
 
 export const GitOverviewSchema = z.object({
   isGitRepo: z.boolean(),
@@ -1043,7 +1050,8 @@ export const GitOverviewSchema = z.object({
   changedCount: z.number().default(0),
   branches: z.array(GitBranchInfoSchema).default([]),
   commits: z.array(GitCommitInfoSchema).default([]),
-  changedFiles: z.array(z.string()).default([])
+  changedFiles: z.array(z.string()).default([]),
+  changedEntries: z.array(GitChangedFileSchema).default([])
 });
 export type GitOverview = z.infer<typeof GitOverviewSchema>;
 

@@ -392,7 +392,7 @@ export const api = {
     ),
   runGitAction: (
     taskId: string,
-    action: 'checkout' | 'create-branch' | 'fetch' | 'pull' | 'push',
+    action: 'checkout' | 'create-branch' | 'fetch' | 'pull' | 'push' | 'merge',
     branchName?: string
   ) =>
     request<{ ok: boolean; output: string }>(`/api/tasks/${taskId}/git/action`, {
