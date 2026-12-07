@@ -905,6 +905,81 @@ export const HeartbeatJobSchema = z.object({
 });
 export type HeartbeatJob = z.infer<typeof HeartbeatJobSchema>;
 
+export const WorkflowNodeKindSchema = z.enum([
+  'agent_step',
+  'condition',
+  'approval_gate',
+  'handover'
+]);
+export type WorkflowNodeKind = z.infer<typeof WorkflowNodeKindSchema>;
+
+export const WorkflowNodeSchema = z.object({
+  id: z.string().min(1),
+  kind: WorkflowNodeKindSchema.default('agent_step'),
+  label: z.string().min(1),
+  agentId: AgentIdSchema.default('simulator'),
+  prompt: z.string().default(''),
+  conditionExpr: z.string().default(''),
+  x: z.number().default(0),
+  y: z.number().default(0)
+});
+export type WorkflowNode = z.infer<typeof WorkflowNodeSchema>;
+
+export const WorkflowEdgeSchema = z.object({
+  id: z.string().min(1),
+  source: z.string().min(1),
+  target: z.string().min(1),
+  condition: z.enum(['always', 'on_success', 'on_failure']).default('on_success')
+});
+export type WorkflowEdge = z.infer<typeof WorkflowEdgeSchema>;
+
+export const WorkflowBudgetLimitSchema = z.object({
+  maxRuns: z.number().int().min(1).max(100).default(6),
+  maxDurationSec: z.number().int().min(10).max(86400).default(1800),
+  maxEstimatedCostUsd: z.number().min(0.01).max(1000).default(5)
+});
+export type WorkflowBudgetLimit = z.infer<typeof WorkflowBudgetLimitSchema>;
+
+export const WorkflowTemplateSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  description: z.string().default(''),
+  nodes: z.array(WorkflowNodeSchema).min(1),
+  edges: z.array(WorkflowEdgeSchema).default([]),
+  budgetLimit: WorkflowBudgetLimitSchema.default({}),
+  builtIn: z.boolean().default(false),
+  createdAt: z.string().default(''),
+  updatedAt: z.string().default('')
+});
+export type WorkflowTemplate = z.infer<typeof WorkflowTemplateSchema>;
+
+export const WorkflowNodeExecutionSchema = z.object({
+  nodeId: z.string(),
+  status: z.enum(['pending', 'running', 'completed', 'failed', 'skipped', 'budget_exceeded']),
+  taskId: z.string().nullable().default(null),
+  runId: z.string().nullable().default(null),
+  outputSummary: z.string().nullable().default(null),
+  startedAt: z.string().nullable().default(null),
+  finishedAt: z.string().nullable().default(null)
+});
+export type WorkflowNodeExecution = z.infer<typeof WorkflowNodeExecutionSchema>;
+
+export const WorkflowRunSchema = z.object({
+  id: z.string(),
+  templateId: z.string(),
+  templateName: z.string(),
+  repoPath: z.string(),
+  topic: z.string().default(''),
+  status: z.enum(['running', 'completed', 'failed', 'budget_exceeded', 'canceled']),
+  runsUsed: z.number().int().default(0),
+  estimatedCostUsd: z.number().default(0),
+  budgetReason: z.string().nullable().default(null),
+  nodeStates: z.record(z.string(), WorkflowNodeExecutionSchema).default({}),
+  startedAt: z.string(),
+  finishedAt: z.string().nullable().default(null)
+});
+export type WorkflowRun = z.infer<typeof WorkflowRunSchema>;
+
 export const BoardAutomationSettingsSchema = z.object({
   autoStartOnRunning: z.boolean().default(true),
   autoReviewOnReview: z.boolean().default(false),
@@ -913,7 +988,8 @@ export const BoardAutomationSettingsSchema = z.object({
     .string()
     .default('请审查当前工作区的代码变更与架构边界，总结改动亮点、潜在风险及验收结论。'),
   pinBlockedFirst: z.boolean().default(true),
-  heartbeatJobs: z.array(HeartbeatJobSchema).default([])
+  heartbeatJobs: z.array(HeartbeatJobSchema).default([]),
+  workflowTemplates: z.array(WorkflowTemplateSchema).default([])
 });
 export type BoardAutomationSettings = z.infer<typeof BoardAutomationSettingsSchema>;
 

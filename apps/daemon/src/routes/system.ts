@@ -10,7 +10,8 @@ import {
   PhasorSettingsSchema,
   SshHostProfileSchema,
   TestProviderInputSchema,
-  UpsertSpecialistInputSchema
+  UpsertSpecialistInputSchema,
+  WorkflowTemplateSchema
 } from '@phasor/protocol';
 import type { Hono } from 'hono';
 import type { PhasorRuntime } from '../runtime.js';
@@ -23,6 +24,7 @@ import {
 } from '../services/mcp-server.js';
 import { generateAccessToken, type PairingManager } from '../services/pairing.js';
 import type { RemoteBridgeManager } from '../services/remote-bridge.js';
+import type { WorkflowEngine } from '../services/workflow-engine.js';
 import {
   getRequestRemoteAddress,
   isLoopbackRemoteAddress,
@@ -37,6 +39,7 @@ export interface SystemRouteContext {
   remoteBridge?: RemoteBridgeManager;
   pairingManager?: PairingManager;
   heartbeatScheduler?: HeartbeatScheduler;
+  workflowEngine?: WorkflowEngine;
 }
 
 export function registerSystemRoutes(
@@ -315,6 +318,65 @@ export function registerSystemRoutes(
     } catch (err) {
       return c.json({ error: err instanceof Error ? err.message : String(err) }, 404);
     }
+  });
+
+  app.get('/api/workflows/templates', (c) => {
+    return c.json(ctx.workflowEngine ? ctx.workflowEngine.listTemplates() : []);
+  });
+
+  app.post('/api/workflows/templates', async (c) => {
+    const engine = ctx.workflowEngine;
+    if (!engine) return c.json({ error: 'Workflow engine unavailable' }, 503);
+    const body = await c.req.json();
+    const parsed = WorkflowTemplateSchema.safeParse(body);
+    if (!parsed.success) {
+      return c.json({ error: parsed.error.flatten() }, 400);
+    }
+    try {
+      return c.json(engine.upsertTemplate(parsed.data), 201);
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+    }
+  });
+
+  app.delete('/api/workflows/templates/:id', (c) => {
+    const engine = ctx.workflowEngine;
+    if (!engine) return c.json({ error: 'Workflow engine unavailable' }, 503);
+    const ok = engine.deleteTemplate(c.req.param('id'));
+    if (!ok) return c.json({ error: 'Workflow template not found' }, 404);
+    return c.json({ ok: true });
+  });
+
+  app.get('/api/workflows/runs', (c) => {
+    return c.json(ctx.workflowEngine ? ctx.workflowEngine.listRuns() : []);
+  });
+
+  app.post('/api/workflows/templates/:id/run', async (c) => {
+    const engine = ctx.workflowEngine;
+    if (!engine) return c.json({ error: 'Workflow engine unavailable' }, 503);
+    const body = (await c.req.json()) as { repoPath?: string; topic?: string };
+    if (!body?.repoPath?.trim()) {
+      return c.json({ error: 'Missing repoPath' }, 400);
+    }
+    try {
+      return c.json(
+        engine.startWorkflow(c.req.param('id'), {
+          repoPath: body.repoPath.trim(),
+          topic: body.topic
+        }),
+        201
+      );
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+    }
+  });
+
+  app.post('/api/workflows/runs/:id/cancel', (c) => {
+    const engine = ctx.workflowEngine;
+    if (!engine) return c.json({ error: 'Workflow engine unavailable' }, 503);
+    const run = engine.cancelRun(c.req.param('id'));
+    if (!run) return c.json({ error: 'Workflow run not found' }, 404);
+    return c.json(run);
   });
 
   app.get('/api/channels/info', (c) => {

@@ -56,6 +56,8 @@ import type {
   UpsertBotPlaybookInput,
   UpsertBotSkillInput,
   UpsertSpecialistInput,
+  WorkflowRun,
+  WorkflowTemplate,
   WorktreeInfo,
   WsEvent,
   WslDistroInfo
@@ -371,6 +373,26 @@ export const api = {
       `/api/automation/heartbeats/${encodeURIComponent(id)}/trigger`,
       { method: 'POST' }
     ),
+  listWorkflowTemplates: () => request<WorkflowTemplate[]>('/api/workflows/templates'),
+  upsertWorkflowTemplate: (tpl: WorkflowTemplate) =>
+    request<WorkflowTemplate>('/api/workflows/templates', {
+      method: 'POST',
+      body: JSON.stringify(tpl)
+    }),
+  deleteWorkflowTemplate: (id: string) =>
+    request<{ ok: boolean }>(`/api/workflows/templates/${encodeURIComponent(id)}`, {
+      method: 'DELETE'
+    }),
+  listWorkflowRuns: () => request<WorkflowRun[]>('/api/workflows/runs'),
+  startWorkflowTemplate: (id: string, input: { repoPath: string; topic?: string }) =>
+    request<WorkflowRun>(`/api/workflows/templates/${encodeURIComponent(id)}/run`, {
+      method: 'POST',
+      body: JSON.stringify(input)
+    }),
+  cancelWorkflowRun: (id: string) =>
+    request<WorkflowRun>(`/api/workflows/runs/${encodeURIComponent(id)}/cancel`, {
+      method: 'POST'
+    }),
   getChannelsInfo: () => request<LanAccessInfo>('/api/channels/info'),
   getAuthStatus: () => request<AuthStatusResponse>('/api/auth/status'),
   createPairingCode: (ttlSec?: number) =>

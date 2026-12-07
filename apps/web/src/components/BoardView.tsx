@@ -42,6 +42,7 @@ import { useI18n } from '../i18n';
 import { usePhasorStore } from '../store';
 import { AgentBrandIcon } from './AgentBrandIcon';
 import { HeartbeatModal } from './HeartbeatModal';
+import { WorkflowStudioModal } from './WorkflowStudioModal';
 
 type SwimlaneMode = 'none' | 'project' | 'agent';
 
@@ -521,6 +522,7 @@ export function BoardView() {
 
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [showHeartbeatModal, setShowHeartbeatModal] = useState(false);
+  const [showWorkflowModal, setShowWorkflowModal] = useState(false);
   const [dragOverKey, setDragOverKey] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [projectFilter, setProjectFilter] = useState('all');
@@ -823,6 +825,13 @@ export function BoardView() {
                 ? `心跳巡检 (${boardCfg.heartbeatJobs?.length ?? 0})`
                 : `Heartbeat (${boardCfg.heartbeatJobs?.length ?? 0})`}
             </button>
+            <button
+              type="button"
+              onClick={() => setShowWorkflowModal(true)}
+              className="rounded-lg bg-sky-600 px-2 py-0.5 font-medium text-white transition hover:bg-sky-700"
+            >
+              {locale === 'zh' ? 'DAG 工作流' : 'DAG Workflows'}
+            </button>
           </div>
 
           <button
@@ -1094,6 +1103,9 @@ export function BoardView() {
       </div>
       {showHeartbeatModal && (
         <HeartbeatModal onClose={() => setShowHeartbeatModal(false)} />
+      )}
+      {showWorkflowModal && (
+        <WorkflowStudioModal onClose={() => setShowWorkflowModal(false)} />
       )}
     </div>
   );
