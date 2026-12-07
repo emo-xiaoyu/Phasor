@@ -24,6 +24,7 @@ import {
 } from '../services/mcp-server.js';
 import { generateAccessToken, type PairingManager } from '../services/pairing.js';
 import type { RemoteBridgeManager } from '../services/remote-bridge.js';
+import { checkForUpdates } from '../services/updater.js';
 import type { WorkflowEngine } from '../services/workflow-engine.js';
 import {
   getRequestRemoteAddress,
@@ -662,6 +663,11 @@ export function registerSystemRoutes(
 
   app.get('/api/system/diagnostics', (c) => {
     return c.json(runtime.getSystemDiagnostics());
+  });
+
+  app.get('/api/system/update-check', async (c) => {
+    const currentVersion = c.req.query('currentVersion') || undefined;
+    return c.json(await checkForUpdates(currentVersion));
   });
 
   app.post('/api/system/clear-cache', (c) => {

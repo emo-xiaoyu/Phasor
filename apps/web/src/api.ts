@@ -450,6 +450,18 @@ export const api = {
       }
     ),
   getSystemDiagnostics: () => request<SystemDiagnostics>('/api/system/diagnostics'),
+  checkForUpdates: (currentVersion?: string) =>
+    request<{
+      currentVersion: string;
+      latestVersion: string | null;
+      updateAvailable: boolean;
+      releaseUrl: string;
+      releaseNotes: string | null;
+      checkedAt: string;
+      error: string | null;
+    }>(
+      `/api/system/update-check${currentVersion ? `?currentVersion=${encodeURIComponent(currentVersion)}` : ''}`
+    ),
   clearSystemCache: () => request<{ ok: boolean }>('/api/system/clear-cache', { method: 'POST' }),
   exportSettings: () => request<PhasorSettings>('/api/system/export'),
   importSettings: (patch: Partial<PhasorSettings>) =>

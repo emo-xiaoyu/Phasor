@@ -4,11 +4,13 @@
   "main": "./dist/main/index.js",
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "bundle:daemon": "esbuild ../daemon/src/index.ts --bundle --platform=node --target=node22 --format=cjs --outfile=../daemon/dist/bundle/index.js",
+    "bundle:daemon": "esbuild ../daemon/src/index.ts --bundle --platform=node --target=node22 --format=cjs --outfile=../daemon/dist/bundle/index.js && esbuild ../daemon/src/mcp-stdio.ts --bundle --platform=node --target=node22 --format=cjs --outfile=../daemon/dist/bundle/mcp-stdio.js",
     "start": "electron .",
     "dev": "tsc -p tsconfig.json && electron .",
     "dist": "pnpm run build && pnpm run bundle:daemon && electron-builder",
     "dist:win": "pnpm run build && pnpm run bundle:daemon && electron-builder --win",
+    "dist:mac": "pnpm run build && pnpm run bundle:daemon && electron-builder --mac",
+    "dist:linux": "pnpm run build && pnpm run bundle:daemon && electron-builder --linux",
     "dist:dir": "pnpm run build && pnpm run bundle:daemon && electron-builder --dir",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
@@ -21,6 +23,13 @@
   "build": {
     "appId": "dev.phasor.workbench",
     "productName": "Phasor",
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "emo-xiaoyu",
+        "repo": "Phasor"
+      }
+    ],
     "directories": {
       "output": "../../release"
     },

@@ -22,6 +22,14 @@ export function GeneralSystemTab() {
 
   const [diag, setDiag] = useState<SystemDiagnostics | null>(null);
   const [loadingDiag, setLoadingDiag] = useState(false);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [updateInfo, setUpdateInfo] = useState<{
+    currentVersion: string;
+    latestVersion: string | null;
+    updateAvailable: boolean;
+    releaseUrl: string;
+    error: string | null;
+  } | null>(null);
   const [importMsg, setImportMsg] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -31,6 +39,16 @@ export function GeneralSystemTab() {
       setDiag(await api.getSystemDiagnostics());
     } finally {
       setLoadingDiag(false);
+    }
+  };
+
+  const handleCheckUpdate = async () => {
+    setCheckingUpdate(true);
+    try {
+      const info = await api.checkForUpdates();
+      setUpdateInfo(info);
+    } finally {
+      setCheckingUpdate(false);
     }
   };
 
@@ -348,6 +366,55 @@ export function GeneralSystemTab() {
               </div>
             </div>
           </>
+        )}
+      </div>
+
+      {/* Version & Auto-Update Check */}
+      <div className="space-y-2.5 rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <div className="font-semibold text-slate-900">
+              {locale === 'zh' ? '版本检测与三端安装包更新' : 'Version & Release Updates'}
+            </div>
+            <div className="mt-0.5 text-[11px] text-slate-500">
+              {locale === 'zh'
+                ? '检查 GitHub Releases 最新稳定版（Windows .exe / macOS .dmg / Linux .AppImage）。'
+                : 'Check GitHub Releases for the latest Windows, macOS, and Linux installers.'}
+            </div>
+          </div>
+          <button
+            type="button"
+            disabled={checkingUpdate}
+            onClick={() => void handleCheckUpdate()}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-[11px] font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+          >
+            <RefreshCw className={`h-3 w-3 ${checkingUpdate ? 'animate-spin' : ''}`} />
+            <span>{locale === 'zh' ? '检查更新' : 'Check for Updates'}</span>
+          </button>
+        </div>
+
+        {updateInfo && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200/80 bg-slate-50/70 px-3 py-2 text-[11px]">
+            <div className="text-slate-700">
+              {updateInfo.error
+                ? `${locale === 'zh' ? '当前版本' : 'Current'} v${updateInfo.currentVersion} · ${updateInfo.error}`
+                : updateInfo.updateAvailable
+                  ? locale === 'zh'
+                    ? `发现新版本 v${updateInfo.latestVersion}（当前 v${updateInfo.currentVersion}）`
+                    : `New version v${updateInfo.latestVersion} available (current v${updateInfo.currentVersion})`
+                  : locale === 'zh'
+                    ? `当前已是最新版本 v${updateInfo.currentVersion}`
+                    : `Up to date (v${updateInfo.currentVersion})`}
+            </div>
+            <a
+              href={updateInfo.releaseUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="font-medium text-sky-700 hover:underline"
+            >
+              {locale === 'zh' ? '查看发布页 →' : 'Open Releases →'}
+            </a>
+          </div>
         )}
       </div>
     </div>
