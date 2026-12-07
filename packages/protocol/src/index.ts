@@ -890,6 +890,21 @@ export const SystemDiagnosticsSchema = z.object({
 });
 export type SystemDiagnostics = z.infer<typeof SystemDiagnosticsSchema>;
 
+export const HeartbeatJobSchema = z.object({
+  id: z.string(),
+  name: z.string().min(1),
+  cron: z.string().min(1),
+  enabled: z.boolean().default(true),
+  repoPath: z.string().min(1),
+  agentId: AgentIdSchema.default('antigravity'),
+  prompt: z.string().min(1),
+  taskId: z.string().nullable().default(null),
+  lastRunAt: z.string().nullable().default(null),
+  lastStatus: z.enum(['idle', 'running', 'succeeded', 'failed']).default('idle'),
+  lastSummary: z.string().nullable().default(null)
+});
+export type HeartbeatJob = z.infer<typeof HeartbeatJobSchema>;
+
 export const BoardAutomationSettingsSchema = z.object({
   autoStartOnRunning: z.boolean().default(true),
   autoReviewOnReview: z.boolean().default(false),
@@ -897,7 +912,8 @@ export const BoardAutomationSettingsSchema = z.object({
   reviewPrompt: z
     .string()
     .default('请审查当前工作区的代码变更与架构边界，总结改动亮点、潜在风险及验收结论。'),
-  pinBlockedFirst: z.boolean().default(true)
+  pinBlockedFirst: z.boolean().default(true),
+  heartbeatJobs: z.array(HeartbeatJobSchema).default([])
 });
 export type BoardAutomationSettings = z.infer<typeof BoardAutomationSettingsSchema>;
 

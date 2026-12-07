@@ -41,6 +41,7 @@ import { api } from '../api';
 import { useI18n } from '../i18n';
 import { usePhasorStore } from '../store';
 import { AgentBrandIcon } from './AgentBrandIcon';
+import { HeartbeatModal } from './HeartbeatModal';
 
 type SwimlaneMode = 'none' | 'project' | 'agent';
 
@@ -515,10 +516,11 @@ export function BoardView() {
     saveSettings,
     openTaskReviewInInspector
   } = usePhasorStore();
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
   const stopRun = usePhasorStore((s) => s.stopRun);
 
   const [draggingId, setDraggingId] = useState<string | null>(null);
+  const [showHeartbeatModal, setShowHeartbeatModal] = useState(false);
   const [dragOverKey, setDragOverKey] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [projectFilter, setProjectFilter] = useState('all');
@@ -812,6 +814,15 @@ export function BoardView() {
             >
               {t.board.automation.pinBlocked}
             </button>
+            <button
+              type="button"
+              onClick={() => setShowHeartbeatModal(true)}
+              className="rounded-lg bg-slate-900 px-2 py-0.5 font-medium text-white transition hover:bg-slate-800"
+            >
+              {locale === 'zh'
+                ? `心跳巡检 (${boardCfg.heartbeatJobs?.length ?? 0})`
+                : `Heartbeat (${boardCfg.heartbeatJobs?.length ?? 0})`}
+            </button>
           </div>
 
           <button
@@ -1081,6 +1092,9 @@ export function BoardView() {
           </div>
         ))}
       </div>
+      {showHeartbeatModal && (
+        <HeartbeatModal onClose={() => setShowHeartbeatModal(false)} />
+      )}
     </div>
   );
 }

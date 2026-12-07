@@ -102,7 +102,8 @@ export const DEFAULT_SETTINGS: PhasorSettings = {
     autoReviewOnReview: false,
     reviewAgentId: null,
     reviewPrompt: '请审查当前工作区的代码变更与架构边界，总结改动亮点、潜在风险及验收结论。',
-    pinBlockedFirst: true
+    pinBlockedFirst: true,
+    heartbeatJobs: []
   },
   general: {
     surfaceTheme: 'porcelain',

@@ -30,6 +30,7 @@ import type {
   ForkNodeInput,
   GitOverview,
   HandoverInput,
+  HeartbeatJob,
   LanAccessInfo,
   McpProbeResult,
   PairExchangeResponse,
@@ -355,6 +356,21 @@ export const api = {
       stdioArgs: string[];
       tools: Array<{ name: string; description: string }>;
     }>('/api/mcp/server-info'),
+  listHeartbeats: () => request<HeartbeatJob[]>('/api/automation/heartbeats'),
+  upsertHeartbeat: (job: Omit<HeartbeatJob, 'id'> & { id?: string }) =>
+    request<HeartbeatJob>('/api/automation/heartbeats', {
+      method: 'POST',
+      body: JSON.stringify(job)
+    }),
+  deleteHeartbeat: (id: string) =>
+    request<{ ok: boolean }>(`/api/automation/heartbeats/${encodeURIComponent(id)}`, {
+      method: 'DELETE'
+    }),
+  triggerHeartbeat: (id: string) =>
+    request<{ job: HeartbeatJob; taskId: string; runId: string }>(
+      `/api/automation/heartbeats/${encodeURIComponent(id)}/trigger`,
+      { method: 'POST' }
+    ),
   getChannelsInfo: () => request<LanAccessInfo>('/api/channels/info'),
   getAuthStatus: () => request<AuthStatusResponse>('/api/auth/status'),
   createPairingCode: (ttlSec?: number) =>

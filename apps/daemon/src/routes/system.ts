@@ -6,6 +6,7 @@ import {
   ConnectRuntimeTargetInputSchema,
   CreateQuotaProfileInputSchema,
   CreateSkillInputSchema,
+  HeartbeatJobSchema,
   PhasorSettingsSchema,
   SshHostProfileSchema,
   TestProviderInputSchema,
@@ -13,6 +14,7 @@ import {
 } from '@phasor/protocol';
 import type { Hono } from 'hono';
 import type { PhasorRuntime } from '../runtime.js';
+import type { HeartbeatScheduler } from '../services/heartbeat.js';
 import {
   handleMcpJsonRpc,
   type McpJsonRpcRequest,
@@ -34,6 +36,7 @@ export interface SystemRouteContext {
   bundleMtimeMs: number | null;
   remoteBridge?: RemoteBridgeManager;
   pairingManager?: PairingManager;
+  heartbeatScheduler?: HeartbeatScheduler;
 }
 
 export function registerSystemRoutes(
@@ -274,6 +277,44 @@ export function registerSystemRoutes(
     const res = await handleMcpJsonRpc(runtime, body);
     if (res === null) return c.body(null, 204);
     return c.json(res);
+  });
+
+  app.get('/api/automation/heartbeats', (c) => {
+    const scheduler = ctx.heartbeatScheduler;
+    return c.json(scheduler ? scheduler.listJobs() : []);
+  });
+
+  app.post('/api/automation/heartbeats', async (c) => {
+    const scheduler = ctx.heartbeatScheduler;
+    if (!scheduler) return c.json({ error: 'Heartbeat scheduler unavailable' }, 503);
+    const body = await c.req.json();
+    const parsed = HeartbeatJobSchema.partial({ id: true }).safeParse(body);
+    if (!parsed.success) {
+      return c.json({ error: parsed.error.flatten() }, 400);
+    }
+    try {
+      return c.json(scheduler.upsertJob(parsed.data), 201);
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+    }
+  });
+
+  app.delete('/api/automation/heartbeats/:id', (c) => {
+    const scheduler = ctx.heartbeatScheduler;
+    if (!scheduler) return c.json({ error: 'Heartbeat scheduler unavailable' }, 503);
+    const ok = scheduler.deleteJob(c.req.param('id'));
+    if (!ok) return c.json({ error: 'Heartbeat job not found' }, 404);
+    return c.json({ ok: true });
+  });
+
+  app.post('/api/automation/heartbeats/:id/trigger', async (c) => {
+    const scheduler = ctx.heartbeatScheduler;
+    if (!scheduler) return c.json({ error: 'Heartbeat scheduler unavailable' }, 503);
+    try {
+      return c.json(await scheduler.triggerJob(c.req.param('id')));
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 404);
+    }
   });
 
   app.get('/api/channels/info', (c) => {

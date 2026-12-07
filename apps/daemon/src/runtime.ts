@@ -132,6 +132,7 @@ export class PhasorRuntime {
   private readonly pendingApprovals = new Map<string, PendingApprovalEntry>();
   private readonly alwaysAllowedTools = new Map<string, Set<string>>();
   private readonly inFlightNodes = new Map<string, EventNode>();
+  private readonly boardTriggerCooldown = new Map<string, number>();
   private readonly logger: DaemonLogger;
   private readonly startedAtMs = Date.now();
   private readonly bot: PhasorBotController;
@@ -1110,7 +1111,47 @@ export class PhasorRuntime {
 
     this.store.upsertTask(updated);
     this.broadcast({ event: 'task.updated', payload: updated });
+
+    // Daemon-side Board Column Auto-Handover (works for UI drag, MCP, Bot, and REST)
+    if (patch.status && patch.status !== existing.status) {
+      this.maybeTriggerBoardColumnAutomation(updated, patch.status);
+    }
+
     return updated;
+  }
+
+  private maybeTriggerBoardColumnAutomation(task: Task, newStatus: Task['status']): void {
+    const boardCfg = this.store.getSettings().board;
+    const now = Date.now();
+    const cooldownKey = `${task.id}:${newStatus}`;
+    const lastTriggered = this.boardTriggerCooldown.get(cooldownKey) ?? 0;
+    if (now - lastTriggered < 10_000) return;
+
+    const hasRunning = this.store
+      .listRuns(task.id)
+      .some((r) => r.status === 'running' || r.status === 'queued');
+    if (hasRunning) return;
+
+    if (newStatus === 'running' && boardCfg.autoStartOnRunning && task.description.trim()) {
+      this.boardTriggerCooldown.set(cooldownKey, now);
+      this.log('info', 'board', `Auto-starting run for task "${task.title}" moved to running`);
+      this.startRun(task.id, {
+        agentId: task.activeAgentId,
+        prompt: task.description
+      });
+    } else if (newStatus === 'review' && boardCfg.autoReviewOnReview) {
+      this.boardTriggerCooldown.set(cooldownKey, now);
+      const reviewAgent = boardCfg.reviewAgentId ?? task.activeAgentId;
+      this.log(
+        'info',
+        'board',
+        `Auto-handover review for task "${task.title}" -> ${reviewAgent}`
+      );
+      this.startRun(task.id, {
+        agentId: reviewAgent,
+        prompt: boardCfg.reviewPrompt
+      });
+    }
   }
 
   listWorktrees(): WorktreeInfo[] {

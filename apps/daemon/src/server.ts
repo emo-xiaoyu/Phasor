@@ -17,6 +17,7 @@ import {
 import { registerSystemRoutes } from './routes/system.js';
 import { registerTaskRoutes } from './routes/tasks.js';
 import { PhasorRuntime } from './runtime.js';
+import { HeartbeatScheduler } from './services/heartbeat.js';
 import { PairingManager } from './services/pairing.js';
 import { RemoteBridgeManager } from './services/remote-bridge.js';
 import { TerminalManager } from './terminal.js';
@@ -77,6 +78,7 @@ export function createDaemonApp(params: {
   webDistDir?: string | null;
   remoteBridge?: RemoteBridgeManager;
   pairingManager?: PairingManager;
+  heartbeatScheduler?: HeartbeatScheduler;
 }): Hono {
   const {
     runtime,
@@ -87,7 +89,8 @@ export function createDaemonApp(params: {
     bundleMtimeMs = null,
     webDistDir = null,
     remoteBridge,
-    pairingManager = new PairingManager()
+    pairingManager = new PairingManager(),
+    heartbeatScheduler = new HeartbeatScheduler(runtime)
   } = params;
   const app = new Hono();
 
@@ -101,7 +104,8 @@ export function createDaemonApp(params: {
     dataDir,
     bundleMtimeMs,
     remoteBridge,
-    pairingManager
+    pairingManager,
+    heartbeatScheduler
   });
   registerTaskRoutes(app, runtime, terminals);
   registerBotRoutes(app, runtime);
@@ -159,6 +163,8 @@ export function startDaemon(options: DaemonOptions = {}) {
   );
 
   const pairingManager = new PairingManager();
+  const heartbeatScheduler = new HeartbeatScheduler(runtime);
+  heartbeatScheduler.start();
 
   const app = createDaemonApp({
     runtime,
@@ -169,7 +175,8 @@ export function startDaemon(options: DaemonOptions = {}) {
     bundleMtimeMs,
     webDistDir,
     remoteBridge,
-    pairingManager
+    pairingManager,
+    heartbeatScheduler
   });
 
   const server = serve({
@@ -238,6 +245,7 @@ export function startDaemon(options: DaemonOptions = {}) {
 
   const cleanup = () => {
     unsubscribe();
+    heartbeatScheduler.stop();
     remoteBridge.disposeAll();
     terminals.closeAll();
     runtime.dispose();
