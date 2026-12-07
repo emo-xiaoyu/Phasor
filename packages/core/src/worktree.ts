@@ -1,6 +1,9 @@
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { promisify } from 'node:util';
+
+const execFileAsync = promisify(execFile);
 
 export interface WorktreeProvisionResult {
   branchName: string;
@@ -21,6 +24,26 @@ function runGit(args: string[], cwd: string): string {
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'pipe']
   }).trim();
+}
+
+async function runGitAsync(args: string[], cwd: string): Promise<string> {
+  const { stdout } = await execFileAsync('git', args, {
+    cwd,
+    encoding: 'utf8',
+    windowsHide: true,
+    maxBuffer: 10 * 1024 * 1024
+  });
+  return stdout.trim();
+}
+
+export async function isGitRepositoryAsync(dirPath: string): Promise<boolean> {
+  if (!fs.existsSync(dirPath)) return false;
+  try {
+    const out = await runGitAsync(['rev-parse', '--is-inside-work-tree'], dirPath);
+    return out === 'true';
+  } catch {
+    return false;
+  }
 }
 
 export function isGitRepository(dirPath: string): boolean {
@@ -195,5 +218,72 @@ export function commitWorktreeChanges(params: {
 
   const summary = runGit(commitArgs, params.worktreePath);
   const commitSha = runGit(['rev-parse', '--short', 'HEAD'], params.worktreePath);
+  return { commitSha, summary };
+}
+
+export async function captureGitDiffAsync(worktreePath: string): Promise<GitDiffSnapshot> {
+  if (!(await isGitRepositoryAsync(worktreePath))) {
+    return {
+      stat: 'Not a Git repository',
+      diff: '',
+      changedFiles: []
+    };
+  }
+
+  const [statRes, diffRes, statusRes] = await Promise.allSettled([
+    runGitAsync(['diff', '--stat'], worktreePath),
+    runGitAsync(['diff'], worktreePath),
+    runGitAsync(['status', '--porcelain'], worktreePath)
+  ]);
+
+  const stat = statRes.status === 'fulfilled' ? statRes.value : '';
+  const diff = diffRes.status === 'fulfilled' ? diffRes.value : '';
+  const changedFiles = new Set<string>();
+  if (statusRes.status === 'fulfilled') {
+    for (const line of statusRes.value.split(/\r?\n/)) {
+      if (!line.trim()) continue;
+      const filePart = line.slice(3).trim();
+      if (filePart) changedFiles.add(filePart);
+    }
+  }
+
+  return {
+    stat: stat || (changedFiles.size > 0 ? `${changedFiles.size} file(s) changed` : 'Working tree clean'),
+    diff,
+    changedFiles: Array.from(changedFiles)
+  };
+}
+
+export async function commitWorktreeChangesAsync(params: {
+  worktreePath: string;
+  message: string;
+  authorName?: string;
+  authorEmail?: string;
+}): Promise<{ commitSha: string; summary: string }> {
+  if (!(await isGitRepositoryAsync(params.worktreePath))) {
+    throw new Error('Target directory is not a Git repository.');
+  }
+  const msg = params.message.trim();
+  if (!msg) {
+    throw new Error('Commit message cannot be empty.');
+  }
+
+  await runGitAsync(['add', '-A'], params.worktreePath);
+  const statusOut = await runGitAsync(['status', '--porcelain'], params.worktreePath);
+  if (!statusOut) {
+    throw new Error('No changes to commit.');
+  }
+
+  const commitArgs: string[] = [];
+  if (params.authorName?.trim()) {
+    commitArgs.push('-c', `user.name=${params.authorName.trim()}`);
+  }
+  if (params.authorEmail?.trim()) {
+    commitArgs.push('-c', `user.email=${params.authorEmail.trim()}`);
+  }
+  commitArgs.push('commit', '-m', msg);
+
+  const summary = await runGitAsync(commitArgs, params.worktreePath);
+  const commitSha = await runGitAsync(['rev-parse', '--short', 'HEAD'], params.worktreePath);
   return { commitSha, summary };
 }
