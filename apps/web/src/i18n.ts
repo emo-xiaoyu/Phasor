@@ -506,7 +506,10 @@ export const MESSAGES = {
       approvalsUnit: '条审批',
       messagesUnit: '条回复',
       errorsUnit: '条异常',
-      scrollHint: '可滚动查看完整执行过程'
+      scrollHint: '可滚动查看完整执行过程',
+      agentsCountSuffix: '个智能体',
+      parallelMode: '并行',
+      pipelineMode: '流水线'
     },
     trace: {
       stepsUnit: '步',
@@ -1684,7 +1687,10 @@ export const MESSAGES = {
       approvalsUnit: 'approvals',
       messagesUnit: 'replies',
       errorsUnit: 'errors',
-      scrollHint: 'Scroll to inspect full execution'
+      scrollHint: 'Scroll to inspect full execution',
+      agentsCountSuffix: 'agents',
+      parallelMode: 'Parallel',
+      pipelineMode: 'Pipeline'
     },
     trace: {
       stepsUnit: 'steps',
