@@ -488,6 +488,9 @@ export const MESSAGES = {
     delegationCard: {
       badge: '委派智能体',
       mainSession: '主会话',
+      dispatchedAt: '派发',
+      details: '详情',
+      collapse: '收起',
       running: '执行中',
       queued: '排队中',
       completed: '已完成',
@@ -1661,6 +1664,9 @@ export const MESSAGES = {
     delegationCard: {
       badge: 'Delegated Agent',
       mainSession: 'Main Session',
+      dispatchedAt: 'dispatched',
+      details: 'Details',
+      collapse: 'Collapse',
       running: 'Running',
       queued: 'Queued',
       completed: 'Done',

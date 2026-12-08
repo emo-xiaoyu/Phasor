@@ -1,12 +1,11 @@
 import type { AgentId, EventNode, ReasoningEffort, Run } from '@phasor/protocol';
 import {
   AlertTriangle,
-  ArrowRight,
   Ban,
+  Bot,
   Check,
-  CheckCircle2,
   ChevronDown,
-  ChevronRight,
+  ChevronUp,
   Copy,
   FileOutput,
   GitFork,
@@ -130,6 +129,73 @@ function stripMarkdownPreview(md: string): string {
     .trim();
 }
 
+function MainSessionOrb({ isRunning }: { isRunning: boolean }) {
+  return (
+    <div className="relative flex h-16 w-16 items-center justify-center">
+      {/* Delicate segmented orbital halo around the 3D jade sphere */}
+      <svg
+        viewBox="0 0 64 64"
+        className={`pointer-events-none absolute inset-0 h-full w-full ${
+          isRunning ? 'phasor-orb-orbit-fast' : 'phasor-orb-orbit'
+        }`}
+        aria-hidden="true"
+      >
+        <circle
+          cx="32"
+          cy="32"
+          r="27.5"
+          fill="none"
+          stroke={isRunning ? 'rgba(14, 165, 233, 0.34)' : 'rgba(52, 168, 108, 0.28)'}
+          strokeWidth="1"
+          strokeDasharray="16 7 3 6 24 8 2 6"
+          strokeLinecap="round"
+        />
+        <circle
+          cx="32"
+          cy="32"
+          r="23.5"
+          fill="none"
+          stroke={isRunning ? 'rgba(16, 185, 129, 0.32)' : 'rgba(52, 168, 108, 0.2)'}
+          strokeWidth="0.9"
+          strokeDasharray="2 5"
+          strokeLinecap="round"
+        />
+        <circle
+          cx="32"
+          cy="4.5"
+          r="1.7"
+          fill={isRunning ? '#0ea5e9' : '#4fa874'}
+          opacity="0.85"
+        />
+        <circle
+          cx="55.5"
+          cy="44"
+          r="1.3"
+          fill={isRunning ? '#10b981' : '#68b989'}
+          opacity="0.7"
+        />
+        <circle
+          cx="11"
+          cy="46"
+          r="1.1"
+          fill={isRunning ? '#8b5cf6' : '#85c9a0'}
+          opacity="0.65"
+        />
+      </svg>
+
+      {/* Soft ambient jade glow */}
+      <span
+        className={`pointer-events-none absolute h-11 w-11 rounded-full blur-md transition-opacity ${
+          isRunning ? 'bg-emerald-400/35 opacity-100' : 'bg-emerald-400/20 opacity-85'
+        }`}
+      />
+
+      {/* Luminous 3D radial-shaded jade pearl sphere */}
+      <span className="phasor-main-orb relative z-10 block h-10 w-10 rounded-full" />
+    </div>
+  );
+}
+
 export interface DelegationRunCardProps {
   delegationNode: EventNode;
   executionNodes: EventNode[];
@@ -146,7 +212,6 @@ export function DelegationRunCard({
   delegationNode,
   executionNodes,
   run,
-  mainAgentId,
   worktreePath,
   streamingNodeIds,
   focusedNodeId,
@@ -173,17 +238,14 @@ export function DelegationRunCard({
     | null
     | undefined;
 
-  const fromAgentId =
-    (typeof delegationNode.meta?.fromAgentId === 'string'
-      ? (delegationNode.meta.fromAgentId as AgentId)
-      : null) ?? mainAgentId;
-
   const targetAgentObj = agents.find((a) => a.id === delegationNode.agentId);
   const roleLabel = specialist
     ? locale === 'zh'
       ? specialist.nameZh ?? `@${delegationNode.agentId}`
       : specialist.nameEn ?? `@${delegationNode.agentId}`
     : targetAgentObj?.label ?? `@${delegationNode.agentId}`;
+
+  const handleLabel = specialist?.handle ?? delegationNode.agentId;
 
   const rawModel =
     run?.model ??
@@ -196,7 +258,7 @@ export function DelegationRunCard({
 
   const effort = (run?.reasoningEffort ?? null) as ReasoningEffort | null;
   const effortLabel = effort ? t.composer.shortEfforts[effort] : null;
-  const timestamp = formatShortTime(delegationNode.createdAt ?? run?.startedAt);
+  const dispatchTime = formatShortTime(delegationNode.createdAt ?? run?.startedAt);
 
   const segments = useMemo(() => buildDelegatedSegments(executionNodes), [executionNodes]);
   const activePlanTitle = useMemo(() => extractActivePlanTitle(executionNodes), [executionNodes]);
@@ -268,12 +330,19 @@ export function DelegationRunCard({
     innerNearBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60;
   };
 
-  // Summary metrics for the collapsed/header footer strip
   const toolCallCount = executionNodes.filter((n) => n.type === 'tool_call').length;
   const thoughtCount = executionNodes.filter((n) => n.type === 'thought').length;
   const approvalCount = executionNodes.filter((n) => n.type === 'approval').length;
   const errorNodes = executionNodes.filter((n) => n.type === 'error');
   const stepCount = toolCallCount > 0 ? toolCallCount : thoughtCount;
+
+  const summaryParts: string[] = [];
+  if (stepCount > 0) {
+    summaryParts.push(`${stepCount} ${t.trace.stepsUnit}`);
+  }
+  if (approvalCount > 0) {
+    summaryParts.push(`${approvalCount} ${t.delegationCard.approvalsUnit}`);
+  }
 
   const latestPreview = useMemo(() => {
     if (isRunning) {
@@ -293,65 +362,46 @@ export function DelegationRunCard({
       const lastErr = errorNodes[errorNodes.length - 1];
       return `${lastErr.title}: ${formatReadableError(lastErr.content)}`;
     }
-    return null;
-  }, [isRunning, activePlanTitle, executionNodes, messageNodes, errorNodes, t]);
+    if (summaryParts.length > 0) {
+      return summaryParts.join(' · ');
+    }
+    return t.delegationCard.noEventsYet;
+  }, [isRunning, activePlanTitle, executionNodes, messageNodes, errorNodes, summaryParts, t]);
 
-  const summaryParts: string[] = [];
-  if (stepCount > 0) {
-    summaryParts.push(
-      locale === 'zh' ? `${stepCount} ${t.trace.stepsUnit}` : `${stepCount} ${t.trace.stepsUnit}`
-    );
-  }
-  if (approvalCount > 0) {
-    summaryParts.push(`${approvalCount} ${t.delegationCard.approvalsUnit}`);
-  }
-  if (messageNodes.length > 0) {
-    summaryParts.push(`${messageNodes.length} ${t.delegationCard.messagesUnit}`);
-  }
-  if (errorNodes.length > 0) {
-    summaryParts.push(`${errorNodes.length} ${t.delegationCard.errorsUnit}`);
-  }
-
-  const statusConfig = isRunning
+  const statusMeta = isRunning
     ? {
         label: t.delegationCard.running,
-        pillClass: 'border-sky-200 bg-sky-50 text-sky-700',
-        cardBorder: 'border-sky-200/90 shadow-[0_4px_20px_-6px_rgba(14,165,233,0.18)]',
-        icon: <Loader2 className="h-3 w-3 animate-spin text-sky-600" />
+        textClass: 'text-sky-600',
+        icon: <Loader2 className="h-3.5 w-3.5 animate-spin text-sky-500" />
       }
     : isQueued
       ? {
           label: t.delegationCard.queued,
-          pillClass: 'border-slate-200 bg-slate-50 text-slate-600',
-          cardBorder: 'border-slate-200/90 shadow-[0_2px_12px_-4px_rgba(15,23,42,0.07)]',
-          icon: <Loader2 className="h-3 w-3 animate-spin text-slate-500" />
+          textClass: 'text-slate-500',
+          icon: <Loader2 className="h-3.5 w-3.5 animate-spin text-slate-400" />
         }
       : isFailed
         ? {
             label: t.delegationCard.failed,
-            pillClass: 'border-rose-200 bg-rose-50 text-rose-700',
-            cardBorder: 'border-rose-200/80 shadow-[0_2px_12px_-4px_rgba(244,63,94,0.1)]',
-            icon: <AlertTriangle className="h-3 w-3 text-rose-600" />
+            textClass: 'text-rose-600',
+            icon: <AlertTriangle className="h-3.5 w-3.5 text-rose-500" />
           }
         : isCancelled
           ? {
               label: t.delegationCard.cancelled,
-              pillClass: 'border-slate-200 bg-slate-100/90 text-slate-600',
-              cardBorder: 'border-slate-200/90 shadow-[0_2px_12px_-4px_rgba(15,23,42,0.06)]',
-              icon: <Ban className="h-3 w-3 text-slate-500" />
+              textClass: 'text-slate-500',
+              icon: <Ban className="h-3.5 w-3.5 text-slate-400" />
             }
           : isRateLimited
             ? {
                 label: t.delegationCard.rateLimited,
-                pillClass: 'border-amber-200 bg-amber-50 text-amber-700',
-                cardBorder: 'border-amber-200/90 shadow-[0_2px_12px_-4px_rgba(245,158,11,0.12)]',
-                icon: <AlertTriangle className="h-3 w-3 text-amber-600" />
+                textClass: 'text-amber-600',
+                icon: <AlertTriangle className="h-3.5 w-3.5 text-amber-500" />
               }
             : {
                 label: t.delegationCard.completed,
-                pillClass: 'border-emerald-200 bg-emerald-50 text-emerald-700',
-                cardBorder: 'border-slate-200/90 shadow-[0_2px_14px_-4px_rgba(15,23,42,0.08)]',
-                icon: <CheckCircle2 className="h-3 w-3 text-emerald-600" />
+                textClass: 'text-emerald-600',
+                icon: <Check className="h-3.5 w-3.5 text-emerald-600" />
               };
 
   const hasTokenTelemetry = Boolean(
@@ -374,11 +424,12 @@ export function DelegationRunCard({
     }
   };
 
-  return (
-    <div
-      className={`phasor-animate-in overflow-hidden rounded-2xl border bg-white transition-all ${statusConfig.cardBorder}`}
-    >
-      {/* Clickable Header + Delegation Flow */}
+  const cardInner = (
+    <div className="relative overflow-hidden rounded-[15px] bg-white">
+      {/* Subtle diagonal flowing light sweep while executing */}
+      {isRunning && <div className="phasor-delegation-sheen" aria-hidden="true" />}
+
+      {/* Clickable Card Body */}
       <div
         role="button"
         tabIndex={0}
@@ -389,57 +440,86 @@ export function DelegationRunCard({
             setExpanded((v) => !v);
           }
         }}
-        className="group cursor-pointer select-none transition hover:bg-slate-50/50"
+        className="group relative z-10 cursor-pointer select-none px-4 py-3 transition hover:bg-slate-50/40"
       >
-        {/* Top Routing Bar: Main Session -> Delegated Agent */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100/90 bg-gradient-to-r from-slate-50/85 via-white to-violet-50/35 px-3.5 py-2.5">
-          <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-xs">
-            {/* Refined Main Session Pill */}
-            <span className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200/85 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-600 shadow-2xs">
-              <AgentBrandIcon agentId={fromAgentId} size={12} />
-              <span>{t.delegationCard.mainSession}</span>
-            </span>
+        {/* Top Row: Delegation Label + Status */}
+        <div className="flex items-center justify-between gap-2 text-[11.5px]">
+          <span className="inline-flex items-center gap-1.5 font-medium text-slate-400">
+            <GitFork className="h-3.5 w-3.5 text-slate-400" />
+            <span>{t.delegationCard.badge}</span>
+          </span>
+          <span className={`inline-flex items-center gap-1 font-medium ${statusMeta.textClass}`}>
+            {statusMeta.icon}
+            <span>{statusMeta.label}</span>
+          </span>
+        </div>
 
-            {/* Directional Delegation Connector */}
-            <span className="inline-flex items-center gap-0.5 px-0.5 text-violet-400">
-              <span className="h-px w-2.5 bg-gradient-to-r from-slate-300 to-violet-400" />
-              <ArrowRight className={`h-3 w-3 ${isRunning ? 'animate-pulse text-sky-500' : ''}`} />
+        {/* Agent Identity Row */}
+        <div className="mt-2.5 flex flex-wrap items-center gap-2">
+          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-slate-200/80 bg-slate-50/80 shadow-2xs">
+            <AgentBrandIcon agentId={delegationNode.agentId} size={16} />
+          </span>
+          <span className="text-[14px] font-semibold text-slate-900">{roleLabel}</span>
+          {friendlyModel && (
+            <span className="font-mono text-[11.5px] text-slate-400">{friendlyModel}</span>
+          )}
+          {effortLabel && (
+            <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-500">
+              {effortLabel}
             </span>
+          )}
+        </div>
 
-            {/* Target Delegated Agent Pill */}
-            <span className="inline-flex items-center gap-1.5 rounded-lg border border-violet-200/80 bg-violet-50/55 px-2 py-0.5 text-[11.5px] font-semibold text-slate-900">
-              <AgentBrandIcon agentId={delegationNode.agentId} size={13} />
-              <span className="truncate">{roleLabel}</span>
+        {/* Delegated Prompt */}
+        <p
+          className={`mt-2.5 whitespace-pre-wrap text-[13.5px] leading-[1.6] text-slate-800 ${
+            expanded ? '' : 'line-clamp-2'
+          }`}
+        >
+          {delegationNode.content}
+        </p>
+
+        {/* Divider + Live Progress / Result Preview */}
+        <div className="mt-3 border-t border-slate-100 pt-2.5">
+          <div className="flex items-start gap-1.5 text-[12px] leading-relaxed">
+            <span className="mt-0.5 shrink-0">
+              {isRunning ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-sky-500" />
+              ) : isFailed ? (
+                <AlertTriangle className="h-3.5 w-3.5 text-rose-500" />
+              ) : isCancelled ? (
+                <Ban className="h-3.5 w-3.5 text-slate-400" />
+              ) : (
+                <Check className="h-3.5 w-3.5 text-emerald-600" />
+              )}
             </span>
+            <p
+              className={`min-w-0 flex-1 line-clamp-2 ${
+                isRunning
+                  ? 'phasor-shimmer-text font-medium text-sky-700'
+                  : isFailed || (errorNodes.length > 0 && messageNodes.length === 0)
+                    ? 'text-rose-600'
+                    : 'text-slate-600'
+              }`}
+            >
+              {latestPreview}
+            </p>
+          </div>
+        </div>
 
-            {friendlyModel && (
-              <span className="rounded-md border border-sky-200/70 bg-sky-50/80 px-1.5 py-0.5 font-mono text-[10px] text-sky-700">
-                {friendlyModel}
-              </span>
-            )}
-            {effortLabel && (
-              <span className="rounded-md bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-500">
-                {effortLabel}
-              </span>
-            )}
-            {timestamp && (
-              <span className="font-mono text-[10.5px] text-slate-400">{timestamp}</span>
+        {/* Footer Row: Duration & Steps | Process Tree + Details Toggle */}
+        <div className="mt-3 flex items-center justify-between gap-2 text-[11.5px]">
+          <div className="flex min-w-0 items-center gap-2 text-slate-400">
+            {totalMs > 0 && <span className="font-mono">{formatDuration(totalMs, locale)}</span>}
+            {summaryParts.length > 0 && (
+              <>
+                {totalMs > 0 && <span className="text-slate-300">·</span>}
+                <span className="truncate">{summaryParts.join(' · ')}</span>
+              </>
             )}
           </div>
 
-          <div className="flex shrink-0 items-center gap-1.5">
-            <span
-              className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10.5px] font-semibold ${statusConfig.pillClass}`}
-            >
-              {statusConfig.icon}
-              <span>{statusConfig.label}</span>
-              {totalMs > 0 && (
-                <span className="font-mono text-[10px] opacity-80">
-                  · {formatDuration(totalMs, locale)}
-                </span>
-              )}
-            </span>
-
+          <div className="flex shrink-0 items-center gap-2">
             <button
               type="button"
               onClick={(e) => {
@@ -447,73 +527,18 @@ export function DelegationRunCard({
                 onTrace(delegationNode.id);
               }}
               title={t.chat.treeLink}
-              className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-medium text-slate-400 transition hover:bg-sky-50 hover:text-sky-600"
+              className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10.5px] font-medium text-slate-400 opacity-0 transition hover:bg-slate-100 hover:text-sky-600 group-hover:opacity-100"
             >
               <GitFork className="h-3 w-3" />
-              <span className="hidden sm:inline">{t.chat.treeLink}</span>
+              <span>{t.chat.treeLink}</span>
             </button>
 
-            <span className="flex h-5 w-5 items-center justify-center rounded-md text-slate-400 transition group-hover:bg-slate-200/60 group-hover:text-slate-700">
+            <span className="inline-flex items-center gap-0.5 font-medium text-amber-600 transition group-hover:text-amber-700">
+              <span>{expanded ? t.delegationCard.collapse : t.delegationCard.details}</span>
               {expanded ? (
+                <ChevronUp className="h-3.5 w-3.5" />
+              ) : (
                 <ChevronDown className="h-3.5 w-3.5" />
-              ) : (
-                <ChevronRight className="h-3.5 w-3.5" />
-              )}
-            </span>
-          </div>
-        </div>
-
-        {/* Delegated Task Prompt + Compact Summary Row */}
-        <div className="px-3.5 py-2.5">
-          <p
-            className={`whitespace-pre-wrap text-[13px] leading-relaxed text-slate-800 ${
-              expanded ? '' : 'line-clamp-2'
-            }`}
-          >
-            {delegationNode.content}
-          </p>
-
-          <div className="mt-2 flex items-center justify-between gap-3 border-t border-slate-100/80 pt-2 text-[11px]">
-            <div className="flex min-w-0 items-center gap-2 text-slate-500">
-              {isRunning && (
-                <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-sky-500 phasor-orb-pulse" />
-              )}
-              {summaryParts.length > 0 && (
-                <span className="shrink-0 font-medium text-slate-600">
-                  {summaryParts.join(' · ')}
-                </span>
-              )}
-              {latestPreview && !expanded && (
-                <>
-                  {summaryParts.length > 0 && <span className="text-slate-300">·</span>}
-                  <span
-                    className={`truncate ${
-                      isRunning
-                        ? 'phasor-shimmer-text font-medium text-sky-700'
-                        : errorNodes.length > 0 && messageNodes.length === 0
-                          ? 'text-rose-600'
-                          : 'text-slate-500'
-                    }`}
-                  >
-                    {latestPreview}
-                  </span>
-                </>
-              )}
-              {!latestPreview && summaryParts.length === 0 && (
-                <span className="text-slate-400">
-                  {isRunning ? t.delegationCard.waitingOutput : t.delegationCard.noEventsYet}
-                </span>
-              )}
-            </div>
-
-            <span className="inline-flex shrink-0 items-center gap-1 font-medium text-sky-600 transition group-hover:text-sky-700">
-              <span>
-                {expanded ? t.delegationCard.collapseProcess : t.delegationCard.expandProcess}
-              </span>
-              {expanded ? (
-                <ChevronDown className="h-3 w-3" />
-              ) : (
-                <ChevronRight className="h-3 w-3" />
               )}
             </span>
           </div>
@@ -522,7 +547,7 @@ export function DelegationRunCard({
 
       {/* Expandable Scrollable Execution Process Viewport */}
       {expanded && (
-        <div className="border-t border-slate-200/80 bg-[#FAFBFD]">
+        <div className="relative z-10 border-t border-slate-200/80 bg-[#FAFBFD]">
           <div
             ref={innerScrollRef}
             onScroll={handleInnerScroll}
@@ -724,7 +749,7 @@ export function DelegationRunCard({
           </div>
 
           {/* Expanded Footer Bar */}
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200/70 bg-white/80 px-3.5 py-1.5 text-[10.5px] text-slate-400">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200/70 bg-white/85 px-3.5 py-1.5 text-[10.5px] text-slate-400">
             <div className="flex flex-wrap items-center gap-1.5 font-mono">
               {isRunning ? (
                 <span className="inline-flex items-center gap-1.5 font-sans text-sky-600">
@@ -739,7 +764,7 @@ export function DelegationRunCard({
                       <span className="text-slate-300">·</span>
                     </>
                   )}
-                  <span className="font-sans text-slate-500">{statusConfig.label}</span>
+                  <span className="font-sans text-slate-500">{statusMeta.label}</span>
                   {totalMs > 0 && (
                     <>
                       <span className="text-slate-300">·</span>
@@ -787,7 +812,15 @@ export function DelegationRunCard({
                   ) : (
                     <Copy className="h-3 w-3" />
                   )}
-                  <span>{copied ? (locale === 'zh' ? '已复制' : 'Copied') : locale === 'zh' ? '复制结果' : 'Copy'}</span>
+                  <span>
+                    {copied
+                      ? locale === 'zh'
+                        ? '已复制'
+                        : 'Copied'
+                      : locale === 'zh'
+                        ? '复制结果'
+                        : 'Copy'}
+                  </span>
                 </button>
               )}
               <button
@@ -795,12 +828,67 @@ export function DelegationRunCard({
                 onClick={() => setExpanded(false)}
                 className="rounded-md px-1.5 py-0.5 text-[10px] font-medium text-slate-500 transition hover:bg-slate-100 hover:text-slate-800"
               >
-                {t.delegationCard.collapseProcess}
+                {t.delegationCard.collapse}
               </button>
             </div>
           </div>
         </div>
       )}
+    </div>
+  );
+
+  return (
+    <div className="phasor-animate-in space-y-2.5 py-1">
+      {/* Top Section Label */}
+      <div className="flex items-center gap-2 text-xs text-slate-500">
+        <span className="inline-flex h-5 w-5 items-center justify-center rounded-md bg-slate-100 text-slate-600">
+          <Bot className="h-3.5 w-3.5" />
+        </span>
+        <span className="font-semibold text-slate-800">{t.delegationCard.badge}</span>
+        <span className="font-mono text-[11px] text-slate-400">{handleLabel}</span>
+      </div>
+
+      {/* Main Session 3D Jade Orb + Flowing Connector + Delegated Agent Card */}
+      <div className="flex items-start">
+        {/* Left Orb Node */}
+        <div className="hidden w-[78px] shrink-0 flex-col items-center pt-2.5 sm:flex">
+          <MainSessionOrb isRunning={isRunning} />
+          <span className="mt-1.5 text-[12px] font-medium text-slate-700">
+            {t.delegationCard.mainSession}
+          </span>
+          {dispatchTime && (
+            <span className="mt-0.5 font-mono text-[10.5px] text-slate-400">
+              {dispatchTime} {t.delegationCard.dispatchedAt}
+            </span>
+          )}
+        </div>
+
+        {/* Horizontal Connector Line (aligned with Orb center) */}
+        <div className="relative mt-[42px] hidden h-[1.5px] w-10 shrink-0 overflow-hidden bg-slate-200/90 sm:block md:w-14">
+          {isRunning && (
+            <span className="phasor-delegation-wire-pulse absolute inset-y-0 left-0 w-1/2 rounded-full" />
+          )}
+        </div>
+
+        {/* Right Delegated Card (with optical flowing-light border when running) */}
+        <div className="min-w-0 flex-1">
+          {isRunning ? (
+            <div className="phasor-delegation-running">{cardInner}</div>
+          ) : (
+            <div
+              className={`rounded-2xl border transition-all ${
+                isFailed
+                  ? 'border-rose-200/90 shadow-[0_2px_12px_-4px_rgba(244,63,94,0.1)]'
+                  : isRateLimited
+                    ? 'border-amber-200/90 shadow-[0_2px_12px_-4px_rgba(245,158,11,0.12)]'
+                    : 'border-slate-200/90 shadow-[0_2px_14px_-4px_rgba(15,23,42,0.07)] hover:border-slate-300/90'
+              }`}
+            >
+              {cardInner}
+            </div>
+          )}
+        </div>
+      </div>
     </div>
   );
 }
