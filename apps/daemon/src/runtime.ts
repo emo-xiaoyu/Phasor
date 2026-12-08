@@ -203,6 +203,8 @@ export class PhasorRuntime {
       taskId: string;
       masterAgentId: AgentId;
       originalPrompt: string;
+      mode: 'parallel' | 'pipeline';
+      remainingPipelineSteps: Array<{ rawMention: string; body: string }>;
       pendingRunIds: Set<string>;
       results: Array<{
         agentId: AgentId;
@@ -3968,6 +3970,35 @@ When running inside Phasor, these environment variables are injected automatical
     return artifact;
   }
 
+  private buildMainSessionContextDigest(taskId: string): string | null {
+    const nodes = this.listTreeNodes(taskId);
+    const relevant = nodes
+      .filter(
+        (n) =>
+          (n.type === 'prompt' || n.type === 'message' || n.type === 'handover') &&
+          n.content.trim().length > 0
+      )
+      .slice(-6);
+    if (relevant.length === 0) return null;
+
+    const lines: string[] = [];
+    let total = 0;
+    for (const n of relevant) {
+      const role =
+        n.type === 'prompt'
+          ? 'User'
+          : n.type === 'handover'
+            ? `Handover(${n.agentId})`
+            : `Assistant(${n.agentId})`;
+      const snippet = n.content.replace(/\s+/g, ' ').trim().slice(0, 360);
+      const entry = `- [${role}] ${snippet}`;
+      if (total + entry.length > 1800) break;
+      lines.push(entry);
+      total += entry.length;
+    }
+    return lines.length > 0 ? lines.join('\n') : null;
+  }
+
   startRun(
     taskId: string,
     input: StartRunInput,
@@ -3979,6 +4010,7 @@ When running inside Phasor, these environment variables are injected automatical
       skipActiveRunConflict?: boolean;
       delegationBatchId?: string;
       isDelegationSynthesis?: boolean;
+      delegationPriorContext?: string;
     }
   ): Run {
     const task = this.store.getTask(taskId);
@@ -3986,7 +4018,9 @@ When running inside Phasor, these environment variables are injected automatical
       throw new Error(`Task not found: ${taskId}`);
     }
 
-    // Multi-agent delegation parser: supports both "@a @b shared task" and "@a task1 @b task2"
+    // Multi-agent delegation parser:
+    // - Parallel: "@a @b shared" or "@a task1 @b task2" (independent)
+    // - Sequential Pipeline: "@a review -> @b fix" or "@a 帮我审查 @b 帮我修改" (chained output)
     if (
       !internalOpts?.skipActiveRunConflict &&
       !internalOpts?.isFork &&
@@ -4010,13 +4044,13 @@ When running inside Phasor, these environment variables are injected automatical
       ]);
 
       const mentionMatches: Array<{ rawMention: string; index: number; end: number }> = [];
-      const tokenRegex = /(?:^|\s)@([a-zA-Z0-9_-]+)(?=\s|$)/g;
+      const tokenRegex = /(?:^|\s|->|→|=>)@([a-zA-Z0-9_-]+)(?=\s|$)/g;
       let m: RegExpExecArray | null;
       while ((m = tokenRegex.exec(rawTrimmed)) !== null) {
         const rawMention = m[1];
         const lower = rawMention.toLowerCase();
         if (!specialistHandles.has(lower) && !knownAgentIds.has(lower)) continue;
-        const atIdx = m.index + (m[0].startsWith('@') ? 0 : 1);
+        const atIdx = m.index + m[0].indexOf('@');
         mentionMatches.push({
           rawMention,
           index: atIdx,
@@ -4025,12 +4059,21 @@ When running inside Phasor, these environment variables are injected automatical
       }
 
       if (mentionMatches.length >= 1 && mentionMatches[0].index === 0) {
+        const connectorTailRegex =
+          /(?:\s*(?:->|→|=>|然后让|然后再|然后|再交给|再让|再|接着让|接着|之后让|之后|并交给|交给)\s*)+$/;
+        let hasExplicitConnector = false;
         const segments = mentionMatches.map((entry, idx) => {
           const nextStart =
             idx + 1 < mentionMatches.length ? mentionMatches[idx + 1].index : rawTrimmed.length;
+          const rawBody = rawTrimmed.slice(entry.end, nextStart).trim();
+          if (idx + 1 < mentionMatches.length && connectorTailRegex.test(rawBody)) {
+            hasExplicitConnector = true;
+          }
+          const cleanBody =
+            idx + 1 < mentionMatches.length ? rawBody.replace(connectorTailRegex, '').trim() : rawBody;
           return {
             rawMention: entry.rawMention,
-            body: rawTrimmed.slice(entry.end, nextStart).trim()
+            body: cleanBody
           };
         });
 
@@ -4048,7 +4091,6 @@ When running inside Phasor, these environment variables are injected automatical
           );
         }
 
-        // Deduplicate identical target + instruction pairs while allowing distinct tasks
         const deduped: Array<{ rawMention: string; body: string }> = [];
         const seenKeys = new Set<string>();
         for (const seg of validSegments) {
@@ -4060,13 +4102,38 @@ When running inside Phasor, these environment variables are injected automatical
           deduped.push(seg);
         }
 
+        // Detect natural sequential pipeline dependencies (e.g. review -> fix, plan -> implement, implement -> test)
+        const reviewPlanRe = /(审查|检查|review|audit|分析|排查|定位|规划|设计|诊断)/i;
+        const fixImplRe = /(修改|修复|fix|改代码|改动|实现|重构|编写|落地)/i;
+        const verifyTestRe = /(测试|验证|回归|跑一下|test|verify)/i;
+        let hasSequentialDependency = false;
+        if (deduped.length >= 2) {
+          for (let i = 0; i < deduped.length - 1; i++) {
+            const cur = deduped[i].body;
+            const nxt = deduped[i + 1].body;
+            if (cur === nxt) continue; // Identical shared prompt runs in parallel
+            if (
+              (reviewPlanRe.test(cur) && fixImplRe.test(nxt)) ||
+              (fixImplRe.test(cur) && verifyTestRe.test(nxt)) ||
+              (reviewPlanRe.test(cur) && verifyTestRe.test(nxt))
+            ) {
+              hasSequentialDependency = true;
+              break;
+            }
+          }
+        }
+
+        const delegationMode: 'parallel' | 'pipeline' =
+          deduped.length >= 2 && (hasExplicitConnector || hasSequentialDependency)
+            ? 'pipeline'
+            : 'parallel';
+
         const hasCrossAgentTarget = deduped.some((seg) => {
           const norm =
             seg.rawMention.toLowerCase() === 'agy' ? 'antigravity' : seg.rawMention.toLowerCase();
           return norm !== task.activeAgentId.toLowerCase();
         });
 
-        // Register a coordinator synthesis batch whenever 2+ targets or cross-agent delegation occurs
         let batchId: string | undefined;
         if (deduped.length >= 2 || hasCrossAgentTarget) {
           batchId = crypto.randomUUID();
@@ -4075,6 +4142,8 @@ When running inside Phasor, these environment variables are injected automatical
             taskId,
             masterAgentId: task.activeAgentId,
             originalPrompt: rawTrimmed,
+            mode: delegationMode,
+            remainingPipelineSteps: delegationMode === 'pipeline' ? deduped.slice(1) : [],
             pendingRunIds: new Set<string>(),
             results: []
           });
@@ -4085,12 +4154,14 @@ When running inside Phasor, these environment variables are injected automatical
           { ...input, prompt: `@${deduped[0].rawMention} ${deduped[0].body}` },
           { ...internalOpts, skipActiveRunConflict: true, delegationBatchId: batchId }
         );
-        for (let i = 1; i < deduped.length; i++) {
-          this.startRun(
-            taskId,
-            { prompt: `@${deduped[i].rawMention} ${deduped[i].body}` },
-            { skipActiveRunConflict: true, delegationBatchId: batchId }
-          );
+        if (delegationMode === 'parallel') {
+          for (let i = 1; i < deduped.length; i++) {
+            this.startRun(
+              taskId,
+              { prompt: `@${deduped[i].rawMention} ${deduped[i].body}` },
+              { skipActiveRunConflict: true, delegationBatchId: batchId }
+            );
+          }
         }
         return firstRun;
       }
@@ -4187,9 +4258,20 @@ When running inside Phasor, these environment variables are injected automatical
     const sameAgentAsTask = agentId === task.activeAgentId;
     const isCrossAgentDelegation = isDelegation && !sameAgentAsTask && !input.agentId;
 
-    // Delegated runs always execute in full-auto mode to avoid blocking on interactive approvals
+    // Delegated runs always execute in full-auto mode and inherit concise main-session context
     if (isDelegation) {
       executionMode = 'full-auto';
+      const contextBlocks: string[] = [];
+      const mainDigest = this.buildMainSessionContextDigest(taskId);
+      if (mainDigest) {
+        contextBlocks.push(`[主会话最近上下文摘要]\n${mainDigest}`);
+      }
+      if (internalOpts?.delegationPriorContext) {
+        contextBlocks.push(internalOpts.delegationPriorContext);
+      }
+      if (contextBlocks.length > 0) {
+        adapterPrompt = `${contextBlocks.join('\n\n')}\n\n[当前分配给你的任务]\n${adapterPrompt}`;
+      }
     }
 
     let profileId: string | null = isCrossAgentDelegation
@@ -5360,6 +5442,45 @@ When running inside Phasor, these environment variables are injected automatical
     });
 
     if (batch.pendingRunIds.size > 0) return;
+
+    // Sequential pipeline: advance to the next chained agent with all prior step outputs
+    if (
+      batch.mode === 'pipeline' &&
+      batch.remainingPipelineSteps.length > 0 &&
+      finalStatus !== 'cancelled'
+    ) {
+      const nextStep = batch.remainingPipelineSteps.shift()!;
+      const priorSummary = batch.results
+        .map(
+          (r, idx) =>
+            `### 前序步骤 ${idx + 1}（@${r.agentId}，状态：${r.status}）\n- 任务：${r.prompt}\n- 产出结果：\n${r.summary}`
+        )
+        .join('\n\n');
+      const priorContextBlock = `[流水线前序智能体产出，请基于此结果继续完成你的步骤]\n${priorSummary}`;
+
+      setTimeout(() => {
+        try {
+          this.startRun(
+            batch.taskId,
+            { prompt: `@${nextStep.rawMention} ${nextStep.body}` },
+            {
+              skipActiveRunConflict: true,
+              delegationBatchId: batch.batchId,
+              delegationPriorContext: priorContextBlock
+            }
+          );
+        } catch (err) {
+          this.log(
+            'warn',
+            'delegation',
+            `Pipeline step @${nextStep.rawMention} failed to start: ${err instanceof Error ? err.message : String(err)}`
+          );
+          this.delegationBatches.delete(batchId);
+        }
+      }, 100).unref?.();
+      return;
+    }
+
     this.delegationBatches.delete(batchId);
 
     // Skip synthesis if every delegated run was cancelled by the user
