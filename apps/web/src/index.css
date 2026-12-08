@@ -33,7 +33,12 @@
   html[data-laser="off"] .phasor-header-laser,
   html[data-laser="off"] .phasor-composer-running,
   html[data-laser="off"] .phasor-spine-laser,
-  html[data-laser="off"] .phasor-orb-pulse {
+  html[data-laser="off"] .phasor-orb-pulse,
+  html[data-laser="off"] .phasor-orb-orbit,
+  html[data-laser="off"] .phasor-delegation-wire-pulse,
+  html[data-laser="off"] .phasor-delegation-running,
+  html[data-laser="off"] .phasor-delegation-running::before,
+  html[data-laser="off"] .phasor-delegation-sheen {
     animation: none !important;
     filter: none !important;
   }
@@ -479,4 +484,114 @@
 }
 .phasor-no-scrollbar::-webkit-scrollbar {
   display: none;
+}
+
+/* Main session luminous jade orb & delegation flowing-light animations */
+@property --phasor-beam-angle {
+  syntax: '<angle>';
+  initial-value: 0deg;
+  inherits: false;
+}
+
+@keyframes phasor-beam-rotate {
+  from {
+    --phasor-beam-angle: 0deg;
+  }
+  to {
+    --phasor-beam-angle: 360deg;
+  }
+}
+
+@keyframes phasor-orb-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes phasor-wire-travel {
+  0% {
+    transform: translateX(-100%);
+    opacity: 0;
+  }
+  20% {
+    opacity: 1;
+  }
+  80% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateX(260%);
+    opacity: 0;
+  }
+}
+
+@keyframes phasor-card-sheen {
+  0% {
+    transform: translateX(-120%) skewX(-18deg);
+  }
+  100% {
+    transform: translateX(240%) skewX(-18deg);
+  }
+}
+
+.phasor-main-orb {
+  background:
+    radial-gradient(circle at 34% 28%, rgba(255, 255, 255, 0.92) 0%, rgba(212, 245, 224, 0.78) 18%, rgba(99, 179, 130, 0.92) 48%, rgba(47, 128, 82, 0.96) 78%, rgba(28, 92, 57, 0.98) 100%);
+  box-shadow:
+    inset 0 2px 5px rgba(255, 255, 255, 0.72),
+    inset 0 -4px 8px rgba(16, 68, 40, 0.45),
+    0 0 0 3px rgba(134, 212, 166, 0.24),
+    0 6px 18px -2px rgba(46, 148, 92, 0.34);
+}
+
+.phasor-orb-orbit {
+  animation: phasor-orb-spin 22s linear infinite;
+}
+
+.phasor-orb-orbit-fast {
+  animation: phasor-orb-spin 6.5s linear infinite;
+}
+
+.phasor-delegation-wire-pulse {
+  background: linear-gradient(90deg, transparent, rgba(16, 185, 129, 0.9), rgba(14, 165, 233, 0.95), transparent);
+  animation: phasor-wire-travel 1.5s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+/* Flowing optical border wrapper for actively executing delegated agent cards */
+.phasor-delegation-running {
+  position: relative;
+  border-radius: 1rem;
+  padding: 1.5px;
+  background: conic-gradient(
+    from var(--phasor-beam-angle),
+    rgba(226, 232, 240, 0.85) 0deg,
+    rgba(226, 232, 240, 0.85) 215deg,
+    rgba(16, 185, 129, 0.78) 265deg,
+    rgba(14, 165, 233, 0.95) 310deg,
+    rgba(139, 92, 246, 0.82) 340deg,
+    rgba(226, 232, 240, 0.85) 360deg
+  );
+  animation: phasor-beam-rotate 2.4s linear infinite;
+  box-shadow:
+    0 6px 24px -6px rgba(14, 165, 233, 0.22),
+    0 2px 10px -3px rgba(16, 185, 129, 0.14);
+}
+
+.phasor-delegation-sheen {
+  position: absolute;
+  inset: 0;
+  width: 42%;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(16, 185, 129, 0.05) 25%,
+    rgba(14, 165, 233, 0.12) 50%,
+    rgba(255, 255, 255, 0.55) 62%,
+    transparent 100%
+  );
+  animation: phasor-card-sheen 2.6s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  pointer-events: none;
 }
