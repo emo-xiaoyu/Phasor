@@ -1392,7 +1392,9 @@ export class PhasorRuntime {
           : agentId === rawParent.activeAgentId
             ? (rawParent.activeModel ?? agentDefaults.model)
             : agentDefaults.model,
-      executionMode: input.executionMode ?? rawParent.executionMode,
+      executionMode:
+        input.executionMode ??
+        (subTopicKind === 'delegate' ? 'full-auto' : rawParent.executionMode),
       reasoningEffort:
         input.reasoningEffort ??
         (agentId === rawParent.activeAgentId ? rawParent.reasoningEffort : agentDefaults.reasoningEffort),
@@ -1771,6 +1773,7 @@ export class PhasorRuntime {
       worktreeMode: input.worktreeMode ?? 'shared_parent',
       activeAgentId: input.agentId,
       ...(input.model ? { activeModel: input.model } : {}),
+      executionMode: 'full-auto',
       initialPrompt: input.prompt
     });
 
@@ -3982,7 +3985,7 @@ When running inside Phasor, these environment variables are injected automatical
         : agentId === task.activeAgentId
           ? (task.activeModel ?? null)
           : null;
-    const executionMode: ExecutionMode = input.executionMode ?? task.executionMode ?? 'accept-edits';
+    let executionMode: ExecutionMode = input.executionMode ?? task.executionMode ?? 'accept-edits';
     const reasoningEffort: ReasoningEffort =
       input.reasoningEffort ??
       task.reasoningEffort ??
@@ -3990,6 +3993,7 @@ When running inside Phasor, these environment variables are injected automatical
       'medium';
     let isDelegation = false;
     let specialistMeta: { id: string; handle: string; nameZh: string; nameEn: string } | null = null;
+    let specialistPreferredModel: string | null = null;
 
     const specialistMatch = matchSpecialistMention(displayPrompt, this.listSpecialists());
     if (specialistMatch) {
@@ -4006,9 +4010,7 @@ When running inside Phasor, these environment variables are injected automatical
             ? task.activeAgentId
             : 'simulator';
       }
-      if (input.model === undefined) {
-        model = agentId === preset.preferredAgentId ? preset.preferredModel : null;
-      }
+      specialistPreferredModel = agentId === preset.preferredAgentId ? preset.preferredModel : null;
       displayPrompt = body;
       adapterPrompt = `[Role: ${preset.nameEn} (${preset.nameZh})]\n${preset.systemInstruction}\n\n[User Request]\n${body}`;
       isDelegation = true;
@@ -4029,37 +4031,53 @@ When running inside Phasor, these environment variables are injected automatical
         }
         displayPrompt = remainder;
         adapterPrompt = remainder;
-        if (input.model === undefined && agentId !== task.activeAgentId) {
-          model = null;
-        }
         isDelegation = true;
       }
     }
 
     const targetDefaults = this.resolveAgentDefaults(agentId);
     const sameAgentAsTask = agentId === task.activeAgentId;
+    const isCrossAgentDelegation = isDelegation && !sameAgentAsTask && !input.agentId;
 
-    let profileId: string | null =
-      input.profileId !== undefined && input.profileId !== null
+    // Delegated runs always execute in full-auto mode to avoid blocking on interactive approvals
+    if (isDelegation) {
+      executionMode = 'full-auto';
+    }
+
+    let profileId: string | null = isCrossAgentDelegation
+      ? targetDefaults.profileId
+      : input.profileId !== undefined && input.profileId !== null
         ? input.profileId
         : sameAgentAsTask
           ? (task.activeProfileId ?? targetDefaults.profileId)
           : targetDefaults.profileId;
 
+    if (isCrossAgentDelegation) {
+      model = targetDefaults.model ?? specialistPreferredModel ?? null;
+    } else if (isDelegation && specialistPreferredModel && input.model === undefined) {
+      model = targetDefaults.model ?? specialistPreferredModel;
+    }
+
     if (model === null) {
       model = sameAgentAsTask ? (task.activeModel ?? targetDefaults.model) : targetDefaults.model;
     }
 
-    const effectiveEffort: ReasoningEffort =
-      input.reasoningEffort ??
-      (sameAgentAsTask ? task.reasoningEffort : targetDefaults.reasoningEffort) ??
-      reasoningEffort;
+    const effectiveEffort: ReasoningEffort = isCrossAgentDelegation
+      ? targetDefaults.reasoningEffort
+      : (input.reasoningEffort ??
+        (sameAgentAsTask ? task.reasoningEffort : targetDefaults.reasoningEffort) ??
+        reasoningEffort);
 
     const chosenProvider = this.resolveUnifiedProvider(agentId, profileId);
     if (chosenProvider) {
       profileId = `provider:${chosenProvider.id}`;
       const provModelIds = new Set(chosenProvider.models.map((m) => m.id));
-      if (!model || (input.model === undefined && provModelIds.size > 0 && !provModelIds.has(model))) {
+      if (
+        !model ||
+        ((input.model === undefined || isCrossAgentDelegation) &&
+          provModelIds.size > 0 &&
+          !provModelIds.has(model))
+      ) {
         model = chosenProvider.defaultModelId || chosenProvider.models[0]?.id || model;
       }
     }
@@ -4378,7 +4396,89 @@ When running inside Phasor, these environment variables are injected automatical
     }
 
     const savedModel = engineCfg?.defaultModel?.trim() || null;
-    let model: string | null = savedModel;
+    const cachedAgent = detectAgents().find((a) => a.id === agentId);
+    const nativeModelIds = new Set((cachedAgent?.models ?? []).map((m) => m.id));
+    const validProfileIds = new Set(agentProfiles.map((p) => p.id));
+    const validProviderIds = new Set(providers.map((p) => `provider:${p.id}`));
+    const foreignProviderModels = new Set(
+      (settings.providers ?? [])
+        .filter((p) => !p.targetAgents.includes(agentId))
+        .flatMap((p) => [p.defaultModelId, ...p.models.map((m) => m.id)])
+        .filter((id): id is string => Boolean(id) && !nativeModelIds.has(id))
+    );
+
+    const isProfileCompatible = (pid: string | null | undefined): boolean => {
+      if (!pid) return true;
+      if (pid.startsWith('provider:')) return validProviderIds.has(pid);
+      return validProfileIds.has(pid);
+    };
+
+    const isModelCompatible = (
+      m: string | null | undefined,
+      pid: string | null | undefined
+    ): m is string => {
+      if (!m || !m.trim()) return false;
+      if (pid?.startsWith('provider:')) return validProviderIds.has(pid);
+      if (nativeModelIds.size > 0 && nativeModelIds.has(m)) return true;
+      return !foreignProviderModels.has(m);
+    };
+
+    let model: string | null = isModelCompatible(savedModel, profileId) ? savedModel : null;
+    let reasoningEffort: ReasoningEffort = engineCfg?.reasoningEffort ?? 'medium';
+
+    // Fall back to the most recently used valid model/profile from this agent's past tasks & runs
+    if (!model) {
+      const historyCandidates: Array<{
+        ts: string;
+        profileId: string | null;
+        model: string | null;
+        reasoningEffort?: ReasoningEffort;
+      }> = [];
+
+      for (const t of this.store.listTasks()) {
+        if (t.activeAgentId === agentId && t.activeModel) {
+          historyCandidates.push({
+            ts: t.updatedAt,
+            profileId: t.activeProfileId ?? null,
+            model: t.activeModel,
+            reasoningEffort: t.reasoningEffort
+          });
+        }
+      }
+      for (const r of this.store.listRuns()) {
+        if (r.agentId === agentId && r.model) {
+          historyCandidates.push({
+            ts: r.startedAt,
+            profileId: r.profileId ?? null,
+            model: r.model,
+            reasoningEffort: r.reasoningEffort
+          });
+        }
+      }
+
+      historyCandidates.sort((a, b) => b.ts.localeCompare(a.ts));
+      const matchedHistory = historyCandidates.find(
+        (c) => isProfileCompatible(c.profileId) && isModelCompatible(c.model, c.profileId)
+      );
+      if (matchedHistory) {
+        model = matchedHistory.model;
+        if (matchedHistory.profileId) {
+          profileId = matchedHistory.profileId;
+          if (profileId.startsWith('provider:')) {
+            const provId = profileId.slice('provider:'.length);
+            chosenProvider = providers.find((p) => p.id === provId);
+          }
+        }
+        if (matchedHistory.reasoningEffort) {
+          reasoningEffort = matchedHistory.reasoningEffort;
+        }
+      }
+    }
+
+    if (!model && cachedAgent?.defaultModel) {
+      model = cachedAgent.defaultModel;
+    }
+
     if (chosenProvider) {
       const provModelIds = new Set(chosenProvider.models.map((m) => m.id));
       if (!model || (provModelIds.size > 0 && !provModelIds.has(model))) {
@@ -4389,7 +4489,7 @@ When running inside Phasor, these environment variables are injected automatical
     return {
       profileId,
       model,
-      reasoningEffort: engineCfg?.reasoningEffort ?? 'medium'
+      reasoningEffort
     };
   }
 

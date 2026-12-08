@@ -668,7 +668,11 @@ export function Sidebar() {
                     key={item.id}
                     onClick={() => {
                       void selectTask(item.id);
-                      setViewMode('chat');
+                      if (viewMode === 'canvas') {
+                        addTaskToCanvas(item.id, undefined, true);
+                      } else {
+                        setViewMode('chat');
+                      }
                     }}
                     className={`group relative cursor-pointer rounded-lg px-2.5 py-2 transition-colors ${
                       selected
