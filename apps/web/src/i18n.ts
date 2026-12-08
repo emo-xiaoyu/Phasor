@@ -293,7 +293,7 @@ export const MESSAGES = {
         batchArchive: '批量归档',
         batchDelete: '批量删除',
         clearSelection: '取消选择',
-        addChecklist: '添加子任务...'
+        addChecklist: '添加检查项...'
       },
       badges: {
         failed: '运行异常',
@@ -1454,7 +1454,7 @@ export const MESSAGES = {
         batchArchive: 'Batch Archive',
         batchDelete: 'Batch Delete',
         clearSelection: 'Clear',
-        addChecklist: 'Add sub-task...'
+        addChecklist: 'Add checklist item...'
       },
       badges: {
         failed: 'Failed',
