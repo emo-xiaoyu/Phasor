@@ -1,0 +1,246 @@
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { ensureManagedDshRunner } from '../lifecycle.js';
+import {
+  startOpenAiResponsesBridge,
+  translateResponsesRequestToChat
+} from '../transports/openai-responses-bridge.js';
+
+function startMockServer(
+  handler: (req: http.IncomingMessage, res: http.ServerResponse, body: string) => void
+): Promise<{ url: string; close: () => Promise<void> }> {
+  return new Promise((resolve, reject) => {
+    const server = http.createServer(async (req, res) => {
+      const chunks: Buffer[] = [];
+      for await (const c of req) {
+        chunks.push(Buffer.isBuffer(c) ? c : Buffer.from(c));
+      }
+      handler(req, res, Buffer.concat(chunks).toString('utf8'));
+    });
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const addr = server.address() as AddressInfo;
+      resolve({
+        url: `http://127.0.0.1:${addr.port}`,
+        close: () =>
+          new Promise<void>((resClose) => {
+            server.close(() => resClose());
+            server.closeAllConnections?.();
+          })
+      });
+    });
+  });
+}
+
+describe('OpenAI Responses-to-Chat bridge (Codex provider compat)', () => {
+  it('translates Responses API payload into Chat Completions format and filters unsupported tool types', () => {
+    const chat = translateResponsesRequestToChat({
+      model: 'glm-5.4',
+      instructions: 'Be concise.',
+      input: [
+        { type: 'message', role: 'developer', content: [{ type: 'input_text', text: 'System rule' }] },
+        { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'Hello' }] },
+        { type: 'function_call', call_id: 'call_1', name: 'exec_command', arguments: '{"cmd":"ls"}' },
+        { type: 'function_call_output', call_id: 'call_1', output: 'README.md' }
+      ],
+      tools: [
+        {
+          type: 'function',
+          name: 'exec_command',
+          description: 'Run shell command',
+          parameters: { type: 'object', properties: { cmd: { type: 'string' } } }
+        },
+        { type: 'namespace', name: 'multi_agent_v1' },
+        { type: 'web_search' }
+      ],
+      tool_choice: 'auto',
+      parallel_tool_calls: true
+    });
+
+    expect(chat.model).toBe('glm-5.4');
+    expect(chat.stream).toBe(true);
+    expect(chat.messages).toEqual([
+      { role: 'system', content: 'Be concise.' },
+      { role: 'system', content: 'System rule' },
+      { role: 'user', content: 'Hello' },
+      {
+        role: 'assistant',
+        content: null,
+        tool_calls: [{ id: 'call_1', type: 'function', function: { name: 'exec_command', arguments: '{"cmd":"ls"}' } }]
+      },
+      { role: 'tool', tool_call_id: 'call_1', content: 'README.md' }
+    ]);
+    expect(chat.tools).toEqual([
+      {
+        type: 'function',
+        function: {
+          name: 'exec_command',
+          description: 'Run shell command',
+          parameters: { type: 'object', properties: { cmd: { type: 'string' } } }
+        }
+      }
+    ]);
+  });
+
+  it('falls back to /chat/completions when upstream returns 404 on /responses and translates SSE events', async () => {
+    const seenUrls: string[] = [];
+    const upstream = await startMockServer((req, res) => {
+      seenUrls.push(req.url ?? '');
+      if (req.url === '/api/coding/paas/v4/responses') {
+        res.writeHead(404, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ status: 404, error: 'Not Found' }));
+        return;
+      }
+      if (req.url === '/api/coding/paas/v4/chat/completions') {
+        res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+        res.write(
+          `data: ${JSON.stringify({ choices: [{ delta: { reasoning_content: 'Think...' } }] })}\n\n`
+        );
+        res.write(
+          `data: ${JSON.stringify({ choices: [{ delta: { content: 'Hello ' } }] })}\n\n`
+        );
+        res.write(
+          `data: ${JSON.stringify({ choices: [{ delta: { content: 'world!' } }], usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 } })}\n\n`
+        );
+        res.write('data: [DONE]\n\n');
+        res.end();
+        return;
+      }
+      res.writeHead(500);
+      res.end();
+    });
+
+    const bridge = await startOpenAiResponsesBridge({
+      upstreamBaseUrl: `${upstream.url}/api/coding/paas/v4`,
+      apiKey: 'test-key',
+      preferResponses: true
+    });
+
+    try {
+      const res1 = await fetch(`${bridge.baseUrl}/responses`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: 'glm-5.4',
+          stream: true,
+          input: [{ type: 'message', role: 'user', content: [{ type: 'input_text', text: 'hi' }] }]
+        })
+      });
+      expect(res1.status).toBe(200);
+      const sseText = await res1.text();
+      expect(sseText).toContain('event: response.created');
+      expect(sseText).toContain('event: response.reasoning_summary_text.delta');
+      expect(sseText).toContain('Think...');
+      expect(sseText).toContain('event: response.output_text.delta');
+      expect(sseText).toContain('Hello ');
+      expect(sseText).toContain('world!');
+      expect(sseText).toContain('event: response.completed');
+      expect(seenUrls).toEqual(['/api/coding/paas/v4/responses', '/api/coding/paas/v4/chat/completions']);
+
+      // Second request should skip /responses since fallback is cached
+      const res2 = await fetch(`${bridge.baseUrl}/responses`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: 'glm-5.4',
+          stream: true,
+          input: [{ type: 'message', role: 'user', content: [{ type: 'input_text', text: 'again' }] }]
+        })
+      });
+      expect(res2.status).toBe(200);
+      await res2.text();
+      expect(seenUrls).toEqual([
+        '/api/coding/paas/v4/responses',
+        '/api/coding/paas/v4/chat/completions',
+        '/api/coding/paas/v4/chat/completions'
+      ]);
+    } finally {
+      await bridge.close();
+      await upstream.close();
+    }
+  });
+});
+
+describe('Managed DSH runner provider compatibility', () => {
+  it('calls /v4/chat/completions without duplicating /v1 and exits cleanly on HTTP errors', async () => {
+    const runnerPath = path.join(os.homedir(), '.phasor', 'bin', 'dsh-runner.cjs');
+    if (fs.existsSync(runnerPath)) {
+      ensureManagedDshRunner();
+    } else {
+      return;
+    }
+
+    const seenPaths: string[] = [];
+    const upstream = await startMockServer((req, res) => {
+      seenPaths.push(req.url ?? '');
+      if (req.url === '/api/coding/paas/v4/chat/completions') {
+        res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+        res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: 'GLM_OK' } }] })}\n\n`);
+        res.write('data: [DONE]\n\n');
+        res.end();
+        return;
+      }
+      if (req.url === '/api/anthropic/v1/messages') {
+        res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+        res.write(
+          `data: ${JSON.stringify({ type: 'content_block_delta', delta: { type: 'text_delta', text: 'ANTHROPIC_OK' } })}\n\n`
+        );
+        res.end();
+        return;
+      }
+      res.writeHead(404, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'Not Found' }));
+    });
+
+    const runRunner = (envExtra: Record<string, string>) =>
+      new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve) => {
+        const child = spawn(process.execPath, [runnerPath, '-p', 'hi', '--model', 'glm-5.4'], {
+          env: { ...process.env, ...envExtra }
+        });
+        let stdout = '';
+        let stderr = '';
+        child.stdout.on('data', (d) => {
+          stdout += d.toString();
+        });
+        child.stderr.on('data', (d) => {
+          stderr += d.toString();
+        });
+        child.on('close', (code) => resolve({ code, stdout, stderr }));
+      });
+
+    try {
+      const okOpenAi = await runRunner({
+        DEEPSEEK_API_KEY: 'dummy',
+        DEEPSEEK_BASE_URL: `${upstream.url}/api/coding/paas/v4`,
+        DEEPSEEK_API_PROTOCOL: 'openai'
+      });
+      expect(okOpenAi.code).toBe(0);
+      expect(okOpenAi.stdout).toContain('GLM_OK');
+      expect(seenPaths).toContain('/api/coding/paas/v4/chat/completions');
+
+      const okAnthropic = await runRunner({
+        DEEPSEEK_API_KEY: 'dummy',
+        DEEPSEEK_BASE_URL: `${upstream.url}/api/anthropic`,
+        DEEPSEEK_API_PROTOCOL: 'anthropic'
+      });
+      expect(okAnthropic.code).toBe(0);
+      expect(okAnthropic.stdout).toContain('ANTHROPIC_OK');
+      expect(seenPaths).toContain('/api/anthropic/v1/messages');
+
+      const failRes = await runRunner({
+        DEEPSEEK_API_KEY: 'dummy',
+        DEEPSEEK_BASE_URL: `${upstream.url}/bad/v4`,
+        DEEPSEEK_API_PROTOCOL: 'openai'
+      });
+      expect(failRes.code).toBe(1);
+      expect(failRes.stderr).toContain('HTTP 404');
+    } finally {
+      await upstream.close();
+    }
+  });
+});

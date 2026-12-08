@@ -2,25 +2,48 @@ import type { ApprovalOption } from '@phasor/protocol';
 import { normalizeAcpToolKind } from './acp-registry.js';
 import { getCachedDefaultModel } from './discovery.js';
 import { isRateLimitText, resolveCommand, spawnLineStream } from './process-helper.js';
-import { normalizeOpenAiBaseUrl } from './provider-helper.js';
 import { runAcpSession } from './transports/acp.js';
+import { startOpenAiResponsesBridge } from './transports/openai-responses-bridge.js';
 import { JsonRpcStdioClient } from './transports/transport-jsonrpc.js';
 import type { AdapterRunContext, AgentAdapter } from './types.js';
 
-function buildCodexProviderArgsAndEnv(ctx: AdapterRunContext): {
+function appendLocalNoProxy(existing?: string): string {
+  const parts = (existing ?? '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  for (const host of ['127.0.0.1', 'localhost']) {
+    if (!parts.includes(host)) parts.push(host);
+  }
+  return parts.join(',');
+}
+
+async function prepareCodexProvider(ctx: AdapterRunContext): Promise<{
   configArgs: string[];
   envOverrides: Record<string, string>;
-} {
+  close: () => Promise<void>;
+}> {
   if (!ctx.providerConfig) {
-    return { configArgs: [], envOverrides: ctx.envOverrides };
+    return {
+      configArgs: [],
+      envOverrides: ctx.envOverrides,
+      close: async () => {}
+    };
   }
   if (ctx.providerConfig.protocol === 'anthropic') {
     throw new Error(
       `Codex CLI 仅支持 OpenAI (Responses / Chat Completions) 协议接口，不支持 Anthropic Messages 协议服务商（${ctx.providerConfig.name}）。请为该服务商补充 OpenAI 协议接口地址，或切换为 Claude Code / OpenCode / Pi CLI。`
     );
   }
-  const baseUrl = normalizeOpenAiBaseUrl(ctx.providerConfig.baseUrl);
-  const wireApi = ctx.providerConfig.protocol === 'openai' ? 'chat' : 'responses';
+  const bridge = await startOpenAiResponsesBridge({
+    upstreamBaseUrl: ctx.providerConfig.baseUrl,
+    apiKey: ctx.providerConfig.apiKey,
+    preferResponses: ctx.providerConfig.protocol === 'openai-responses',
+    signal: ctx.signal
+  });
+  const noProxy = appendLocalNoProxy(
+    ctx.envOverrides.NO_PROXY ?? ctx.envOverrides.no_proxy ?? process.env.NO_PROXY ?? process.env.no_proxy
+  );
   return {
     configArgs: [
       '-c',
@@ -28,16 +51,19 @@ function buildCodexProviderArgsAndEnv(ctx: AdapterRunContext): {
       '-c',
       `model_providers.phasor.name=${JSON.stringify(ctx.providerConfig.name)}`,
       '-c',
-      `model_providers.phasor.base_url=${JSON.stringify(baseUrl)}`,
+      `model_providers.phasor.base_url=${JSON.stringify(bridge.baseUrl)}`,
       '-c',
       'model_providers.phasor.env_key="PHASOR_PROVIDER_API_KEY"',
       '-c',
-      `model_providers.phasor.wire_api="${wireApi}"`
+      'model_providers.phasor.wire_api="responses"'
     ],
     envOverrides: {
       ...ctx.envOverrides,
-      PHASOR_PROVIDER_API_KEY: ctx.providerConfig.apiKey
-    }
+      PHASOR_PROVIDER_API_KEY: ctx.providerConfig.apiKey,
+      NO_PROXY: noProxy,
+      no_proxy: noProxy
+    },
+    close: bridge.close
   };
 }
 
@@ -96,7 +122,7 @@ async function runCodexAppServer(ctx: AdapterRunContext, effectiveModel: string 
     }
   };
 
-  const providerSetup = buildCodexProviderArgsAndEnv(ctx);
+  const providerSetup = await prepareCodexProvider(ctx);
 
   const client = new JsonRpcStdioClient({
     command: 'codex',
@@ -392,6 +418,7 @@ async function runCodexAppServer(ctx: AdapterRunContext, effectiveModel: string 
     ctx.signal.removeEventListener('abort', onAbort);
     flushStreams();
     await client.close();
+    await providerSetup.close();
   }
 }
 
@@ -411,7 +438,7 @@ async function runCodexExecFallback(ctx: AdapterRunContext, effectiveModel: stri
   const resumePermArgs =
     ctx.executionMode === 'full-auto' ? ['--dangerously-bypass-approvals-and-sandbox'] : [];
 
-  const providerSetup = buildCodexProviderArgsAndEnv(ctx);
+  const providerSetup = await prepareCodexProvider(ctx);
   const sharedFlags = [
     '--json',
     '--skip-git-repo-check',
@@ -427,7 +454,9 @@ async function runCodexExecFallback(ctx: AdapterRunContext, effectiveModel: stri
 
   let turnFailedMsg: string | null = null;
 
-  const exitCode = await spawnLineStream({
+  let exitCode: number;
+  try {
+    exitCode = await spawnLineStream({
     command: 'codex',
     args,
     cwd: ctx.cwd,
@@ -494,6 +523,10 @@ async function runCodexExecFallback(ctx: AdapterRunContext, effectiveModel: stri
     }
   });
 
+  } finally {
+    await providerSetup.close();
+  }
+
   if (exitCode !== 0 && !ctx.signal.aborted) {
     throw new Error(turnFailedMsg ?? `Codex CLI exited with code ${exitCode}`);
   }
@@ -528,7 +561,11 @@ export const codexAdapter: AgentAdapter = {
     { id: 'gpt-5.6-luna', label: 'GPT-5.6-Luna', isDefault: false, supportedEfforts: ['low', 'medium', 'high', 'xhigh', 'max'] }
   ],
   async run(ctx) {
-    const effectiveModel = ctx.model || getCachedDefaultModel('codex');
+    const effectiveModel =
+      ctx.model ||
+      ctx.providerConfig?.defaultModelId ||
+      ctx.providerConfig?.models[0]?.id ||
+      getCachedDefaultModel('codex');
     if (ctx.providerConfig?.protocol === 'anthropic') {
       throw new Error(
         `Codex CLI 仅支持 OpenAI Responses 协议接口，不支持 Anthropic Messages 协议服务商（${ctx.providerConfig.name}）。请切换为 Claude Code / Pi CLI / OpenCode 使用该服务商，或将该服务商改为 OpenAI 兼容协议地址。`

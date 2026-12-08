@@ -1,4 +1,5 @@
 import { normalizeAcpToolKind } from './acp-registry.js';
+import { ensureManagedDshRunner } from './lifecycle.js';
 import { isRateLimitText, spawnLineStream } from './process-helper.js';
 import { runAcpSession } from './transports/acp.js';
 import type { AgentAdapter } from './types.js';
@@ -27,6 +28,9 @@ export const dshAdapter: AgentAdapter = {
     { id: 'deepseek-v4.1-flash', label: 'DeepSeek V4.1 Flash', isDefault: false, supportedEfforts: [] }
   ],
   async run(ctx) {
+    if (!process.env.PHASOR_DSH_CMD) {
+      ensureManagedDshRunner();
+    }
     const cmd = process.env.PHASOR_DSH_CMD || 'dsh';
     const effectiveModel =
       ctx.model ||

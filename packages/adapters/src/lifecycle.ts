@@ -163,6 +163,20 @@ function decodeJwtPayload(jwt?: string): Record<string, unknown> | null {
   }
 }
 
+const DSH_RUNNER_VERSION = '0.3.0';
+
+export function ensureManagedDshRunner(): void {
+  const runnerPath = path.join(os.homedir(), '.phasor', 'bin', 'dsh-runner.cjs');
+  if (!fs.existsSync(runnerPath)) return;
+  try {
+    const existing = fs.readFileSync(runnerPath, 'utf8');
+    if (existing.includes(`dsh ${DSH_RUNNER_VERSION}`)) return;
+    provisionDshHarness(() => {});
+  } catch {
+    // Best-effort upgrade; ignore filesystem errors
+  }
+}
+
 function provisionDshHarness(onLog: (line: string) => void): string {
   const binDir = path.join(os.homedir(), '.phasor', 'bin');
   fs.mkdirSync(binDir, { recursive: true });
@@ -176,7 +190,7 @@ function provisionDshHarness(onLog: (line: string) => void): string {
 const readline = require('node:readline');
 const args = process.argv.slice(2);
 if (args.includes('--version') || args.includes('-v')) {
-  console.log('dsh 0.2.0');
+  console.log('dsh ${DSH_RUNNER_VERSION}');
   process.exit(0);
 }
 
@@ -185,14 +199,85 @@ const modelMap = {
   'deepseek-v4.1-flash': 'deepseek-chat'
 };
 
+function resolveChatCompletionsEndpoint(rawBaseUrl) {
+  const baseUrl = String(rawBaseUrl || 'https://api.deepseek.com').trim().replace(/\\/+$/, '');
+  if (/\\/chat\\/completions$/i.test(baseUrl)) return baseUrl;
+  if (/\\/v\\d+$/i.test(baseUrl)) return baseUrl + '/chat/completions';
+  return baseUrl + '/v1/chat/completions';
+}
+
+function resolveAnthropicMessagesEndpoint(rawBaseUrl) {
+  const baseUrl = String(rawBaseUrl || 'https://api.anthropic.com').trim().replace(/\\/+$/, '');
+  if (/\\/messages$/i.test(baseUrl)) return baseUrl;
+  if (/\\/v\\d+$/i.test(baseUrl)) return baseUrl + '/messages';
+  return baseUrl + '/v1/messages';
+}
+
+async function streamAnthropic(prompt, resolvedModel, apiKey, rawBaseUrl, onThought, onMessage) {
+  const endpoint = resolveAnthropicMessagesEndpoint(rawBaseUrl);
+  const res = await fetch(endpoint, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-api-key': apiKey,
+      'anthropic-version': '2023-06-01'
+    },
+    body: JSON.stringify({
+      model: resolvedModel,
+      max_tokens: 8192,
+      messages: [{ role: 'user', content: prompt || 'Hello' }],
+      stream: true
+    })
+  });
+
+  if (!res.ok) {
+    const errText = await res.text();
+    throw new Error('HTTP ' + res.status + ': ' + errText);
+  }
+
+  let buffer = '';
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const lines = buffer.split(/\\r?\\n/);
+    buffer = lines.pop() || '';
+    for (const line of lines) {
+      const trimmed = line.trim();
+      if (!trimmed.startsWith('data:')) continue;
+      const payload = trimmed.slice(5).trim();
+      if (!payload || payload === '[DONE]') continue;
+      try {
+        const parsed = JSON.parse(payload);
+        if (parsed.type === 'content_block_delta' && parsed.delta) {
+          if (parsed.delta.type === 'thinking_delta' && parsed.delta.thinking) {
+            onThought(parsed.delta.thinking);
+          } else if (parsed.delta.type === 'text_delta' && parsed.delta.text) {
+            onMessage(parsed.delta.text);
+          }
+        }
+      } catch {}
+    }
+  }
+}
+
 async function streamDeepSeek(prompt, model, onThought, onMessage) {
   const apiKey = process.env.DEEPSEEK_API_KEY || process.env.OPENAI_API_KEY || '';
   if (!apiKey) {
     throw new Error('DEEPSEEK_API_KEY is not configured. Configure an API Key in Phasor Settings -> Accounts.');
   }
   const resolvedModel = modelMap[model] || model || 'deepseek-reasoner';
-  const baseUrl = (process.env.DEEPSEEK_BASE_URL || process.env.OPENAI_BASE_URL || 'https://api.deepseek.com').replace(/\\/+$/, '');
-  const endpoint = baseUrl.endsWith('/v1') ? baseUrl + '/chat/completions' : baseUrl + '/v1/chat/completions';
+  const rawBaseUrl = process.env.DEEPSEEK_BASE_URL || process.env.OPENAI_BASE_URL || 'https://api.deepseek.com';
+  const protocol = (process.env.DEEPSEEK_API_PROTOCOL || 'openai').toLowerCase();
+
+  if (protocol === 'anthropic') {
+    return streamAnthropic(prompt, resolvedModel, apiKey, rawBaseUrl, onThought, onMessage);
+  }
+
+  const endpoint = resolveChatCompletionsEndpoint(rawBaseUrl);
 
   const res = await fetch(endpoint, {
     method: 'POST',
@@ -253,7 +338,7 @@ if (args.includes('--acp') || args.includes('acp')) {
         id,
         result: {
           protocolVersion: 1,
-          agentInfo: { name: 'dsh', version: '0.2.0' },
+          agentInfo: { name: 'dsh', version: '${DSH_RUNNER_VERSION}' },
           agentCapabilities: { loadSession: false }
         }
       });
@@ -280,7 +365,9 @@ if (args.includes('--acp') || args.includes('acp')) {
       return;
     }
     if (method === 'session/cancel') {
-      process.exit(0);
+      rl.close();
+      process.exitCode = 0;
+      return;
     }
     if (method === 'session/prompt') {
       const blocks = Array.isArray(params && params.prompt) ? params.prompt : [];
@@ -328,7 +415,7 @@ if (args.includes('--acp') || args.includes('acp')) {
     })
     .catch((err) => {
       console.error(err && err.message ? err.message : String(err));
-      process.exit(1);
+      process.exitCode = 1;
     });
 }
 `;
