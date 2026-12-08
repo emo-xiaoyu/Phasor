@@ -36,6 +36,7 @@ import { useI18n } from '../i18n';
 import { applePanelSpring } from '../lib/motion';
 import { type BotSectionTab, type SidebarTab, usePhasorStore } from '../store';
 import { AgentBrandIcon } from './AgentBrandIcon';
+import { computeTaskContextUsage, ContextUsageRing } from './ContextUsageRing';
 import { BotAvatarBadge, BotGroupAvatar } from './BotAvatarBadge';
 import { BotTemplateGalleryModal, CreateBotGroupModal, CreateBotModal } from './BotModals';
 import type { BotTemplateSpec } from './bot-catalog';
@@ -77,6 +78,7 @@ export function Sidebar() {
     activeBotTarget,
     settings,
     nodesByTask,
+    runsByTask,
     approvals,
     canvasItems,
     setSidebarTab,
@@ -660,6 +662,11 @@ export function Sidebar() {
                   item.description?.trim() ||
                   item.repoPath;
                 const isRunning = item.status === 'running';
+                const contextUsage = computeTaskContextUsage(
+                  item,
+                  runsByTask[item.id] ?? [],
+                  settings.providers
+                );
 
                 return (
                   <motion.div
@@ -706,10 +713,13 @@ export function Sidebar() {
                         </span>
                       </div>
 
-                      <div className="flex shrink-0 items-center gap-0.5">
-                        <span className="text-[10px] text-slate-400 group-hover:hidden">
-                          {formatShortTime(item.updatedAt)}
-                        </span>
+                      <div className="flex shrink-0 items-center gap-1">
+                        <div className="flex items-center gap-1 group-hover:hidden">
+                          <ContextUsageRing usage={contextUsage} variant="sidebar" />
+                          <span className="text-[10px] text-slate-400">
+                            {formatShortTime(item.updatedAt)}
+                          </span>
+                        </div>
                         <div className="hidden items-center gap-0.5 group-hover:flex">
                           {item.kind === 'session' && (
                             <button
@@ -864,6 +874,11 @@ export function Sidebar() {
                 const doneChecks = checks.filter((c) => c.done).length;
                 const children = !isChild ? (childrenByParent.get(task.id) ?? []) : [];
                 const topicCollapsed = Boolean(collapsedTopics[task.id]);
+                const contextUsage = computeTaskContextUsage(
+                  task,
+                  runsByTask[task.id] ?? [],
+                  settings.providers
+                );
 
                 return (
                   <div key={task.id} className="space-y-0.5">
@@ -980,13 +995,16 @@ export function Sidebar() {
                           )}
                         </div>
 
-                        <div className="flex shrink-0 items-center gap-0.5">
+                        <div className="flex shrink-0 items-center gap-1">
                           {hasApproval && (
                             <ShieldAlert strokeWidth={1.75} className="h-3.5 w-3.5 animate-pulse text-amber-500" />
                           )}
-                          <span className="text-[10px] text-slate-400 group-hover:hidden">
-                            {formatShortTime(task.updatedAt)}
-                          </span>
+                          <div className="flex items-center gap-0.5 group-hover:hidden">
+                            <ContextUsageRing usage={contextUsage} variant="sidebar" />
+                            <span className="text-[10px] text-slate-400">
+                              {formatShortTime(task.updatedAt)}
+                            </span>
+                          </div>
                           <div className="hidden items-center gap-0.5 group-hover:flex">
                             {!isChild && (
                               <button

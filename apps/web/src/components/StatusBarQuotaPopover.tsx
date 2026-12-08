@@ -1,4 +1,10 @@
-import type { AgentDetection, QuotaProfile, QuotaWindow, UnifiedProvider } from '@phasor/protocol';
+import {
+  type AgentDetection,
+  type QuotaProfile,
+  type QuotaWindow,
+  resolveProviderEndpointForAgent,
+  type UnifiedProvider
+} from '@phasor/protocol';
 import { Check, Clock, Cloud, Loader2, RefreshCw, SlidersHorizontal, UserCheck, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../api';
@@ -77,7 +83,7 @@ export function StatusBarQuotaPopover({
       p.enabled &&
       (p.hasApiKey || Boolean(p.apiKey)) &&
       p.targetAgents.includes(agent.id) &&
-      (agent.id !== 'codex' || p.protocol === 'openai')
+      Boolean(resolveProviderEndpointForAgent(p, agent.id))
   );
 
   const handleSwitchProfile = async (profile: QuotaProfile) => {

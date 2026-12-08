@@ -328,7 +328,7 @@ export function registerSystemRoutes(
       providerId?: string;
       baseUrl?: string;
       apiKey?: string;
-      protocol?: 'anthropic' | 'openai';
+      protocol?: 'anthropic' | 'openai' | 'openai-responses';
     };
     if (!body.baseUrl) return c.json({ error: 'Missing baseUrl' }, 400);
     return c.json(

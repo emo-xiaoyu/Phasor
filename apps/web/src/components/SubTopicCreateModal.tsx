@@ -1,4 +1,10 @@
-import type { AgentId, SubTopicKind, Task, WorktreeMode } from '@phasor/protocol';
+import {
+  type AgentId,
+  resolveProviderEndpointForAgent,
+  type SubTopicKind,
+  type Task,
+  type WorktreeMode
+} from '@phasor/protocol';
 import { GitBranch, GitFork, Layers, Loader2, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -54,7 +60,7 @@ export function SubTopicCreateModal({
         p.enabled &&
         (p.hasApiKey || Boolean(p.apiKey)) &&
         p.targetAgents.includes(agentId) &&
-        (agentId !== 'codex' || p.protocol === 'openai')
+        Boolean(resolveProviderEndpointForAgent(p, agentId))
     )
     .flatMap((p) =>
       p.models.map((m) => ({

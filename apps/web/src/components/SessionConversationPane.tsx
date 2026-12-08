@@ -1,4 +1,11 @@
-import type { AgentId, EventNode, ReasoningEffort, Run, Task } from '@phasor/protocol';
+import {
+  type AgentId,
+  type EventNode,
+  type ReasoningEffort,
+  resolveProviderEndpointForAgent,
+  type Run,
+  type Task
+} from '@phasor/protocol';
 import {
   AlertTriangle,
   ArrowRightLeft,
@@ -1269,7 +1276,7 @@ export function SessionConversationPane({
       p.enabled &&
       (p.hasApiKey || Boolean(p.apiKey)) &&
       p.targetAgents.includes(handoverAgent) &&
-      (handoverAgent !== 'codex' || p.protocol === 'openai')
+      Boolean(resolveProviderEndpointForAgent(p, handoverAgent))
   );
   const runsById = new Map(runs.map((r) => [r.id, r]));
   const isCanvas = variant === 'canvas';

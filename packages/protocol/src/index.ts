@@ -976,6 +976,22 @@ export const ProviderModelSpecSchema = z.object({
 });
 export type ProviderModelSpec = z.infer<typeof ProviderModelSpecSchema>;
 
+export const ProviderProtocolSchema = z.enum([
+  'anthropic',
+  'openai',
+  'openai-responses'
+]);
+export type ProviderProtocol = z.infer<typeof ProviderProtocolSchema>;
+
+export const ProtocolBaseUrlsSchema = z
+  .object({
+    anthropic: z.string().optional(),
+    openai: z.string().optional(),
+    'openai-responses': z.string().optional()
+  })
+  .default({});
+export type ProtocolBaseUrls = z.infer<typeof ProtocolBaseUrlsSchema>;
+
 export const UnifiedProviderSchema = z.object({
   id: z.string(),
   presetId: z.string().default('custom'),
@@ -983,7 +999,8 @@ export const UnifiedProviderSchema = z.object({
   baseUrl: z.string().default(''),
   apiKey: z.string().default(''),
   hasApiKey: z.boolean().optional(),
-  protocol: z.enum(['anthropic', 'openai']).default('anthropic'),
+  protocol: ProviderProtocolSchema.default('anthropic'),
+  protocolBaseUrls: ProtocolBaseUrlsSchema.optional(),
   enabled: z.boolean().default(true),
   targetAgents: z.array(AgentIdSchema).default([]),
   models: z.array(ProviderModelSpecSchema).default([]),
@@ -994,11 +1011,52 @@ export const UnifiedProviderSchema = z.object({
 });
 export type UnifiedProvider = z.infer<typeof UnifiedProviderSchema>;
 
+export function getProviderProtocolUrls(
+  provider: Pick<UnifiedProvider, 'protocol' | 'baseUrl' | 'protocolBaseUrls'>
+): Partial<Record<ProviderProtocol, string>> {
+  const map: Partial<Record<ProviderProtocol, string>> = {};
+  const extra = provider.protocolBaseUrls ?? {};
+  if (extra.anthropic?.trim()) map.anthropic = extra.anthropic.trim();
+  if (extra.openai?.trim()) map.openai = extra.openai.trim();
+  if (extra['openai-responses']?.trim()) map['openai-responses'] = extra['openai-responses'].trim();
+  if (provider.baseUrl?.trim()) {
+    map[provider.protocol] = provider.baseUrl.trim();
+  }
+  return map;
+}
+
+export function resolveProviderEndpointForAgent(
+  provider: Pick<UnifiedProvider, 'protocol' | 'baseUrl' | 'protocolBaseUrls'>,
+  agentId: AgentId
+): { protocol: ProviderProtocol; baseUrl: string } | null {
+  if (agentId === 'gemini' || agentId === 'antigravity') {
+    return null;
+  }
+  const urls = getProviderProtocolUrls(provider);
+  const pick = (order: ProviderProtocol[]) => {
+    for (const proto of order) {
+      const url = urls[proto];
+      if (url) return { protocol: proto, baseUrl: url };
+    }
+    return null;
+  };
+  if (agentId === 'claude') {
+    return pick(['anthropic']);
+  }
+  if (agentId === 'codex') {
+    return pick(['openai-responses', 'openai']);
+  }
+  if (agentId === 'dsh') {
+    return pick(['openai', 'anthropic', 'openai-responses']);
+  }
+  return pick([provider.protocol, 'anthropic', 'openai', 'openai-responses']);
+}
+
 export const TestProviderInputSchema = z.object({
   providerId: z.string().optional(),
   baseUrl: z.string().min(1),
   apiKey: z.string().default(''),
-  protocol: z.enum(['anthropic', 'openai']).default('anthropic'),
+  protocol: ProviderProtocolSchema.default('anthropic'),
   modelId: z.string().optional()
 });
 export type TestProviderInput = z.infer<typeof TestProviderInputSchema>;

@@ -37,7 +37,14 @@ export const dshAdapter: AgentAdapter = {
       ? {
           ...ctx.envOverrides,
           DEEPSEEK_API_KEY: ctx.providerConfig.apiKey,
-          ...(ctx.providerConfig.baseUrl ? { DEEPSEEK_BASE_URL: ctx.providerConfig.baseUrl } : {})
+          OPENAI_API_KEY: ctx.providerConfig.apiKey,
+          DEEPSEEK_API_PROTOCOL: ctx.providerConfig.protocol,
+          ...(ctx.providerConfig.baseUrl
+            ? {
+                DEEPSEEK_BASE_URL: ctx.providerConfig.baseUrl,
+                OPENAI_BASE_URL: ctx.providerConfig.baseUrl
+              }
+            : {})
         }
       : ctx.envOverrides;
     const wantNative = ctx.preferredTransport === 'native';

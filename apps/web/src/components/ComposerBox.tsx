@@ -1,11 +1,12 @@
-import type {
-  AgentId,
-  AgentModelOption,
-  ExecutionMode,
-  ReasoningEffort,
-  Run,
-  Task,
-  UnifiedProvider
+import {
+  type AgentId,
+  type AgentModelOption,
+  type ExecutionMode,
+  type ReasoningEffort,
+  resolveProviderEndpointForAgent,
+  type Run,
+  type Task,
+  type UnifiedProvider
 } from '@phasor/protocol';
 import {
   AtSign,
@@ -30,6 +31,7 @@ import { useI18n } from '../i18n';
 import { resolveAgentSelectionDefaults } from '../lib/agent-defaults';
 import { usePhasorStore } from '../store';
 import { AgentBrandIcon, ModelBrandIcon } from './AgentBrandIcon';
+import { computeTaskContextUsage, ContextUsageRing } from './ContextUsageRing';
 import {
   AttachmentStrip,
   formatAttachmentsForPrompt,
@@ -110,6 +112,7 @@ export function ComposerBox({
   const [switchingBranch, setSwitchingBranch] = useState(false);
 
   const taskRuns = runsByTask[task.id] ?? [];
+  const contextUsage = computeTaskContextUsage(task, taskRuns, settings.providers);
   const canSwitchBranch = taskRuns.length === 0 && !activeRun;
 
   useEffect(() => {
@@ -175,7 +178,7 @@ export function ComposerBox({
       p.enabled &&
       (p.hasApiKey || Boolean(p.apiKey)) &&
       p.targetAgents.includes(task.activeAgentId) &&
-      (task.activeAgentId !== 'codex' || p.protocol === 'openai')
+      Boolean(resolveProviderEndpointForAgent(p, task.activeAgentId))
   );
   const isProviderProfile = Boolean(task.activeProfileId?.startsWith('provider:'));
   const selectedProvider = isProviderProfile
@@ -1291,8 +1294,9 @@ export function ComposerBox({
               )}
             </div>
 
-            {/* Right Selectors: Model + Effort + Send/Stop */}
+            {/* Right Selectors: Context Usage + Model + Effort + Send/Stop */}
             <div className="ml-auto flex min-w-0 max-w-full shrink-0 items-center gap-1.5">
+              <ContextUsageRing usage={contextUsage} variant="composer" />
               <div className="relative min-w-0">
                 <button
                   type="button"

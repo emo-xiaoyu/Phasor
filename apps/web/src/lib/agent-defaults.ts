@@ -1,10 +1,11 @@
-import type {
-  AgentDetection,
-  AgentId,
-  PhasorSettings,
-  QuotaProfile,
-  ReasoningEffort,
-  UnifiedProvider
+import {
+  type AgentDetection,
+  type AgentId,
+  type PhasorSettings,
+  type QuotaProfile,
+  type ReasoningEffort,
+  resolveProviderEndpointForAgent,
+  type UnifiedProvider
 } from '@phasor/protocol';
 
 export interface ResolvedAgentSelection {
@@ -32,7 +33,7 @@ export function resolveAgentSelectionDefaults(
       p.enabled &&
       (p.hasApiKey || Boolean(p.apiKey)) &&
       p.targetAgents.includes(agentId) &&
-      (agentId !== 'codex' || p.protocol === 'openai')
+      Boolean(resolveProviderEndpointForAgent(p, agentId))
   );
   const agentProfiles = quotas.filter((q) => q.agentId === agentId);
 

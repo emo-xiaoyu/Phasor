@@ -103,6 +103,7 @@ import type {
   PhasorSettings,
   PickFolderResponse,
   ProviderModelSpec,
+  ProviderProtocol,
   QuotaProfile,
   ReasoningEffort,
   ResolveApprovalInput,
@@ -126,6 +127,7 @@ import type {
   WsEvent,
   WslDistroInfo
 } from '@phasor/protocol';
+import { resolveProviderEndpointForAgent } from '@phasor/protocol';
 import { PhasorBotController } from './bot.js';
 import { DaemonLogger } from './logger.js';
 import {
@@ -806,7 +808,7 @@ export class PhasorRuntime {
             prov.enabled &&
             prov.apiKey &&
             prov.targetAgents.includes(task.activeAgentId) &&
-            (task.activeAgentId !== 'codex' || prov.protocol === 'openai')
+            resolveProviderEndpointForAgent(prov, task.activeAgentId)
         );
         if (!stillValid) {
           const fallbackProfile =
@@ -3026,7 +3028,7 @@ When running inside Phasor, these environment variables are injected automatical
     providerId?: string;
     baseUrl: string;
     apiKey?: string;
-    protocol?: 'anthropic' | 'openai';
+    protocol?: ProviderProtocol;
   }): Promise<{ ok: boolean; models: ProviderModelSpec[]; detail: string }> {
     const savedProvider = input.providerId
       ? (this.store.getSettings().providers ?? []).find((p) => p.id === input.providerId)
@@ -3132,6 +3134,18 @@ When running inside Phasor, these environment variables are injected automatical
           model: modelToTest,
           max_tokens: 8,
           messages: [{ role: 'user', content: 'ping' }]
+        };
+      } else if (input.protocol === 'openai-responses') {
+        const openAiBase = normalizeOpenAiBaseUrl(cleanBase);
+        url = `${openAiBase}/responses`;
+        headers = {
+          'content-type': 'application/json',
+          ...(resolvedKey ? { Authorization: `Bearer ${resolvedKey}` } : {})
+        };
+        payload = {
+          model: modelToTest,
+          input: 'ping',
+          max_output_tokens: 16
         };
       } else {
         const openAiBase = normalizeOpenAiBaseUrl(cleanBase);
@@ -4366,7 +4380,7 @@ When running inside Phasor, these environment variables are injected automatical
         p.enabled &&
         Boolean(p.apiKey) &&
         p.targetAgents.includes(agentId) &&
-        (agentId !== 'codex' || p.protocol === 'openai')
+        Boolean(resolveProviderEndpointForAgent(p, agentId))
     );
     const agentProfiles = this.store.listQuotaProfiles().filter((p) => p.agentId === agentId);
 
@@ -4559,7 +4573,8 @@ When running inside Phasor, these environment variables are injected automatical
           p.id === provId &&
           p.enabled &&
           Boolean(p.apiKey) &&
-          p.targetAgents.includes(agentId)
+          p.targetAgents.includes(agentId) &&
+          Boolean(resolveProviderEndpointForAgent(p, agentId))
       );
     }
     if (!profileId) {
@@ -4570,7 +4585,7 @@ When running inside Phasor, these environment variables are injected automatical
             p.enabled &&
             Boolean(p.apiKey) &&
             p.targetAgents.includes(agentId) &&
-            (agentId !== 'codex' || p.protocol === 'openai')
+            Boolean(resolveProviderEndpointForAgent(p, agentId))
         );
       }
     }
@@ -4600,13 +4615,14 @@ When running inside Phasor, these environment variables are injected automatical
       : run.agentId;
 
     if (chosenProvider) {
+      const resolvedEndpoint = resolveProviderEndpointForAgent(chosenProvider, run.agentId);
       effectiveModel =
         run.model || chosenProvider.defaultModelId || chosenProvider.models[0]?.id || null;
       providerConfig = {
         id: chosenProvider.id,
         name: chosenProvider.name,
-        protocol: chosenProvider.protocol,
-        baseUrl: chosenProvider.baseUrl,
+        protocol: resolvedEndpoint?.protocol ?? chosenProvider.protocol,
+        baseUrl: resolvedEndpoint?.baseUrl ?? chosenProvider.baseUrl,
         apiKey: chosenProvider.apiKey,
         models: chosenProvider.models,
         defaultModelId: chosenProvider.defaultModelId,
