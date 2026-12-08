@@ -2,6 +2,7 @@ import {
   ArrowRightLeft,
   ArrowUpRight,
   ChevronRight,
+  Columns2,
   GitMerge,
   LayoutGrid,
   Merge,
@@ -11,7 +12,7 @@ import {
   Sparkles,
   Square
 } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { api } from '../api';
 import { useI18n } from '../i18n';
 import { usePhasorStore } from '../store';
@@ -28,6 +29,7 @@ export function ChatView() {
     runsByTask,
     agents,
     selectTask,
+    hydrateTasks,
     openProcessTreeInInspector,
     setShowCreateModal,
     stopRun,
@@ -39,10 +41,25 @@ export function ChatView() {
   const [editingTitle, setEditingTitle] = useState(false);
   const [titleDraft, setTitleDraft] = useState('');
   const [mergeWorktreeOpen, setMergeWorktreeOpen] = useState(false);
+  const [splitMode, setSplitMode] = useState(false);
 
   const task = tasks.find((item) => item.id === selectedTaskId);
   const parentTask = task?.parentTaskId ? tasks.find((item) => item.id === task.parentTaskId) : null;
-  const childSubTopics = task ? tasks.filter((item) => item.parentTaskId === task.id && !item.archived) : [];
+  const rootTopic = parentTask ?? task ?? null;
+  const childSubTopics = rootTopic
+    ? tasks.filter((item) => item.parentTaskId === rootTopic.id && !item.archived)
+    : [];
+
+  useEffect(() => {
+    if (childSubTopics.length === 0 && splitMode) {
+      setSplitMode(false);
+    }
+  }, [childSubTopics.length, splitMode]);
+
+  useEffect(() => {
+    if (!splitMode || !rootTopic || childSubTopics.length === 0) return;
+    void hydrateTasks([rootTopic.id, ...childSubTopics.slice(0, 2).map((c) => c.id)]);
+  }, [splitMode, rootTopic?.id, childSubTopics.length, hydrateTasks]);
   const runs = selectedTaskId ? (runsByTask[selectedTaskId] ?? []) : [];
   const activeRun = runs.find((r) => r.status === 'running');
 
@@ -286,15 +303,30 @@ export function ChatView() {
                 {t.sidebar.newSubTopic}
               </button>
               {childSubTopics.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => openTopicTreeOnCanvas(task.id)}
-                  title={t.sidebar.openTreeOnCanvas}
-                  className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1.5 font-medium text-indigo-700 transition hover:bg-indigo-100"
-                >
-                  <LayoutGrid className="h-3.5 w-3.5" />
-                  {t.sidebar.openTreeOnCanvas}
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setSplitMode((v) => !v)}
+                    title={locale === 'zh' ? '同工作区分屏并排查看主控与协作 Agent' : 'Split view coordinator & workers'}
+                    className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border px-2.5 py-1.5 font-medium transition ${
+                      splitMode
+                        ? 'border-sky-400 bg-sky-600 text-white shadow-2xs'
+                        : 'border-sky-200 bg-sky-50 text-sky-700 hover:bg-sky-100'
+                    }`}
+                  >
+                    <Columns2 className="h-3.5 w-3.5" />
+                    <span>{locale === 'zh' ? `分屏协作 (${childSubTopics.length + 1})` : `Split (${childSubTopics.length + 1})`}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openTopicTreeOnCanvas(rootTopic!.id)}
+                    title={t.sidebar.openTreeOnCanvas}
+                    className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1.5 font-medium text-indigo-700 transition hover:bg-indigo-100"
+                  >
+                    <LayoutGrid className="h-3.5 w-3.5" />
+                    {t.sidebar.openTreeOnCanvas}
+                  </button>
+                </>
               )}
             </>
           )}
@@ -340,16 +372,125 @@ export function ChatView() {
         )}
       </div>
 
-      <SessionConversationPane
-        task={task}
-        variant="full"
-        showHandoverExternal={showHandover}
-        onCloseHandoverExternal={() => setShowHandover(false)}
-        onForkToSubTopic={(nodeId) => {
-          setForkFromNodeId(nodeId);
-          setSubTopicModalOpen(true);
-        }}
-      />
+      {/* Workspace Multi-Agent Tab Bar (when coordinator + workers share this topic) */}
+      {rootTopic && childSubTopics.length > 0 && (
+        <div className="flex items-center gap-1.5 overflow-x-auto border-b border-slate-200/75 bg-slate-50/80 px-3.5 py-1.5 text-[11px]">
+          {[rootTopic, ...childSubTopics].map((member, idx) => {
+            const isCoordinator = idx === 0;
+            const isActive = member.id === task.id;
+            const isMemberRunning = (runsByTask[member.id] ?? []).some((r) => r.status === 'running');
+            return (
+              <button
+                key={member.id}
+                type="button"
+                onClick={() => void selectTask(member.id)}
+                className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1 font-medium transition ${
+                  isActive
+                    ? 'border-sky-300 bg-white text-slate-900 shadow-2xs'
+                    : 'border-transparent bg-transparent text-slate-600 hover:border-slate-200 hover:bg-white/80 hover:text-slate-900'
+                }`}
+              >
+                <span
+                  className={`h-1.5 w-1.5 rounded-full ${
+                    isMemberRunning
+                      ? 'bg-sky-500 animate-pulse'
+                      : member.status === 'failed'
+                        ? 'bg-rose-500'
+                        : 'bg-emerald-500'
+                  }`}
+                />
+                <AgentBrandIcon agentId={member.activeAgentId} size={12} />
+                <span className="max-w-[130px] truncate">{member.title}</span>
+                {isCoordinator && (
+                  <span className="rounded bg-slate-100 px-1 py-0 text-[9.5px] font-semibold text-slate-500">
+                    {locale === 'zh' ? '主控' : 'Lead'}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+          <button
+            type="button"
+            onClick={() => {
+              setForkFromNodeId(null);
+              setSubTopicModalOpen(true);
+            }}
+            title={locale === 'zh' ? '在当前工作区添加协作 Agent' : 'Add collaborating worker agent'}
+            className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-dashed border-slate-300 px-2 py-1 text-[10.5px] font-medium text-slate-500 transition hover:border-sky-300 hover:bg-white hover:text-sky-700"
+          >
+            <Plus className="h-3 w-3" />
+            <span>{locale === 'zh' ? '协作 Agent' : 'Worker'}</span>
+          </button>
+        </div>
+      )}
+
+      {splitMode && rootTopic && childSubTopics.length > 0 ? (
+        <div className="flex min-h-0 flex-1 overflow-hidden">
+          {/* Left: Coordinator */}
+          <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+            <SessionConversationPane
+              task={rootTopic}
+              variant="full"
+              showHandoverExternal={showHandover}
+              onCloseHandoverExternal={() => setShowHandover(false)}
+              onForkToSubTopic={(nodeId) => {
+                setForkFromNodeId(nodeId);
+                setSubTopicModalOpen(true);
+              }}
+            />
+          </div>
+          {/* Right: Parallel Worker Panes */}
+          <div className="flex w-[46%] min-w-[340px] max-w-[640px] shrink-0 flex-col divide-y divide-slate-200/80 overflow-hidden border-l border-slate-200/90 bg-white">
+            {childSubTopics.slice(0, 2).map((worker) => {
+              const workerRunning = (runsByTask[worker.id] ?? []).some((r) => r.status === 'running');
+              return (
+                <div key={worker.id} className="flex min-h-0 flex-1 flex-col overflow-hidden">
+                  <div className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-200/75 bg-slate-50/90 px-3 py-1.5 text-[11px]">
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      <AgentBrandIcon agentId={worker.activeAgentId} size={13} />
+                      <span className="truncate font-semibold text-slate-800">{worker.title}</span>
+                      <span className="rounded bg-white px-1.5 py-0 font-mono text-[9.5px] text-slate-500 ring-1 ring-slate-200/70">
+                        {worker.activeAgentId}
+                      </span>
+                      {workerRunning && (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-sky-100 px-1.5 py-0 text-[9.5px] font-semibold text-sky-700">
+                          <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-sky-500" />
+                          {locale === 'zh' ? '工作中' : 'Working'}
+                        </span>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSplitMode(false);
+                        void selectTask(worker.id);
+                      }}
+                      title={locale === 'zh' ? '全屏查看此协作 Agent' : 'Focus this worker'}
+                      className="rounded p-1 text-slate-400 transition hover:bg-slate-200/70 hover:text-slate-700"
+                    >
+                      <ArrowUpRight className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                  <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-[#F7F8FA]">
+                    <SessionConversationPane task={worker} variant="full" />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      ) : (
+        <SessionConversationPane
+          task={task}
+          variant="full"
+          showHandoverExternal={showHandover}
+          onCloseHandoverExternal={() => setShowHandover(false)}
+          onForkToSubTopic={(nodeId) => {
+            setForkFromNodeId(nodeId);
+            setSubTopicModalOpen(true);
+          }}
+        />
+      )}
 
       <SubTopicCreateModal
         open={subTopicModalOpen}

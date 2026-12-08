@@ -128,6 +128,46 @@ describe('Phasor built-in MCP Server', () => {
       'Phasor MCP Test'
     );
 
+    // Spawn a same-workspace collaborating worker via MCP
+    const spawned = await rpc(app, {
+      jsonrpc: '2.0',
+      id: 14,
+      method: 'tools/call',
+      params: {
+        name: 'phasor_spawn_worker',
+        arguments: {
+          parentTaskId: createdObj.task.id,
+          title: 'tax-rules',
+          agentId: 'simulator',
+          prompt: 'Check tax calculations',
+          autoWakeParent: false
+        }
+      }
+    });
+    expect(spawned.result?.isError).toBeUndefined();
+    const spawnedObj = JSON.parse((spawned.result?.content as Array<{ text: string }>)[0].text) as {
+      workerTaskId: string;
+      worktreeMode: string;
+    };
+    expect(spawnedObj.workerTaskId).toBeTruthy();
+    expect(spawnedObj.worktreeMode).toBe('shared_parent');
+
+    const listed = await rpc(app, {
+      jsonrpc: '2.0',
+      id: 15,
+      method: 'tools/call',
+      params: {
+        name: 'phasor_list_workers',
+        arguments: { parentTaskId: createdObj.task.id }
+      }
+    });
+    const listedObj = JSON.parse((listed.result?.content as Array<{ text: string }>)[0].text) as {
+      count: number;
+      workers: Array<{ workerTaskId: string; title: string }>;
+    };
+    expect(listedObj.count).toBe(1);
+    expect(listedObj.workers[0].title).toBe('tax-rules');
+
     // Reject path traversal outside worktree
     const readTraversal = await rpc(app, {
       jsonrpc: '2.0',
