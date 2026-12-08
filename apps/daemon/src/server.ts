@@ -115,6 +115,10 @@ export function createDaemonApp(params: {
   registerTaskRoutes(app, runtime, terminals);
   registerBotRoutes(app, runtime);
 
+  app.all('/api/*', (c) => {
+    return c.json({ error: `API endpoint not found: ${c.req.method} ${c.req.path}` }, 404);
+  });
+
   if (webDistDir) {
     app.get('*', (c) => {
       const reqPath = c.req.path === '/' ? '/index.html' : c.req.path;
