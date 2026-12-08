@@ -84,4 +84,42 @@ describe('subagent-tracker', () => {
     expect(summarizeLatestAgentActivity(nodes, true)).toBe('正在调用 run_command');
     expect(summarizeLatestAgentActivity(nodes, false)).toBe('Running run_command');
   });
+
+  it('tracks Claude Code Task/Agent and Phasor spawn_worker subagents', () => {
+    const nodes: EventNode[] = [
+      mkNode({
+        id: 't1',
+        type: 'tool_call',
+        title: 'Task',
+        meta: { toolName: 'Task', toolCallId: 'tc-1' },
+        content: JSON.stringify({
+          input: {
+            description: 'Explore auth module',
+            subagent_type: 'Explore',
+            prompt: 'Inspect authentication flows'
+          }
+        })
+      }),
+      mkNode({
+        id: 't2',
+        type: 'tool_call',
+        title: 'phasor_spawn_worker',
+        meta: { toolName: 'phasor_spawn_worker', toolCallId: 'tc-2' },
+        content: JSON.stringify({
+          input: {
+            title: 'Backend API Reviewer',
+            agentId: 'codex',
+            prompt: 'Review daemon REST routes'
+          }
+        })
+      })
+    ];
+
+    const workers = extractSubagentWorkers(nodes, false);
+    expect(workers.length).toBe(2);
+    expect(workers[0].role).toBe('Explore auth module');
+    expect(workers[0].typeName).toBe('Explore');
+    expect(workers[1].role).toBe('Backend API Reviewer');
+    expect(workers[1].typeName).toBe('codex');
+  });
 });

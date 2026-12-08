@@ -159,6 +159,60 @@ async function runCodexAppServer(ctx: AdapterRunContext, effectiveModel: string 
       if (method === 'item/started') {
         const item = params.item as Record<string, unknown> | undefined;
         const itemType = String(item?.type ?? '');
+        if (itemType === 'collabAgentToolCall' || itemType === 'collab_agent_tool_call') {
+          flushStreams();
+          const toolCallId = item?.id ? String(item.id) : undefined;
+          const collabTool = String(item?.tool ?? 'spawn_agent');
+          const toolName =
+            collabTool === 'spawnAgent' || collabTool === 'spawn_agent'
+              ? 'spawn_agent'
+              : collabTool === 'sendInput' || collabTool === 'send_input'
+                ? 'send_message'
+                : collabTool === 'closeAgent' || collabTool === 'close_agent'
+                  ? 'manage_subagents'
+                  : 'subagent';
+          const promptStr = typeof item?.prompt === 'string' ? item.prompt : '';
+          const agentRole = String(
+            item?.agentName ?? item?.agent_name ?? item?.nickname ?? item?.role ?? collabTool
+          ).trim();
+          ctx.emit({
+            type: 'tool_call',
+            title: `Codex Subagent: ${agentRole}`,
+            content: JSON.stringify(
+              {
+                tool: collabTool,
+                role: agentRole,
+                prompt: promptStr,
+                receiverThreadIds: item?.receiverThreadIds ?? item?.receiver_thread_ids ?? []
+              },
+              null,
+              2
+            ).slice(0, 1200),
+            meta: {
+              ...(toolCallId ? { toolCallId } : {}),
+              toolName,
+              stepType: 'subagent',
+              acpKind: 'other'
+            }
+          });
+          return;
+        }
+        if (itemType === 'webSearch' || itemType === 'web_search') {
+          flushStreams();
+          const toolCallId = item?.id ? String(item.id) : undefined;
+          const query = String(item?.query ?? '').trim();
+          ctx.emit({
+            type: 'tool_call',
+            title: `Codex Web Search: ${query || 'web'}`,
+            content: JSON.stringify({ query }, null, 2),
+            meta: {
+              ...(toolCallId ? { toolCallId } : {}),
+              toolName: 'web_search',
+              acpKind: 'fetch'
+            }
+          });
+          return;
+        }
         if (itemType === 'commandExecution' || itemType === 'mcpToolCall' || itemType === 'fileChange') {
           flushStreams();
           const toolCallId = item?.id ? String(item.id) : undefined;
@@ -223,6 +277,49 @@ async function runCodexAppServer(ctx: AdapterRunContext, effectiveModel: string 
               ctx.emit({ type: 'thought', title: 'Codex Reasoning', content: text });
             }
           }
+        } else if (itemType === 'collabAgentToolCall' || itemType === 'collab_agent_tool_call') {
+          const toolCallId = item?.id ? String(item.id) : undefined;
+          const collabTool = String(item?.tool ?? 'spawn_agent');
+          const toolName =
+            collabTool === 'spawnAgent' || collabTool === 'spawn_agent'
+              ? 'spawn_agent'
+              : collabTool === 'sendInput' || collabTool === 'send_input'
+                ? 'send_message'
+                : collabTool === 'closeAgent' || collabTool === 'close_agent'
+                  ? 'manage_subagents'
+                  : 'subagent';
+          const agentsStates = item?.agentsStates ?? item?.agents_states ?? item?.receiverThreadIds ?? {};
+          ctx.emit({
+            type: 'tool_result',
+            title: `Codex Subagent Result (${String(item?.status ?? 'done')})`,
+            content: JSON.stringify(
+              {
+                status: item?.status ?? 'completed',
+                tool: collabTool,
+                agentsStates
+              },
+              null,
+              2
+            ).slice(0, 1200),
+            meta: {
+              ...(toolCallId ? { toolCallId } : {}),
+              toolName,
+              stepType: 'subagent',
+              acpKind: 'other'
+            }
+          });
+        } else if (itemType === 'webSearch' || itemType === 'web_search') {
+          const toolCallId = item?.id ? String(item.id) : undefined;
+          ctx.emit({
+            type: 'tool_result',
+            title: 'Web Search Result',
+            content: JSON.stringify(item?.action ?? item?.results ?? item, null, 2).slice(0, 900),
+            meta: {
+              ...(toolCallId ? { toolCallId } : {}),
+              toolName: 'web_search',
+              acpKind: 'fetch'
+            }
+          });
         } else if (itemType === 'commandExecution') {
           const toolCallId = item?.id ? String(item.id) : undefined;
           ctx.emit({
@@ -480,6 +577,18 @@ async function runCodexExecFallback(ctx: AdapterRunContext, effectiveModel: stri
             ctx.emit({ type: 'message', title: 'Codex Response', content: item.text });
           } else if (itemType === 'reasoning' && typeof item.text === 'string') {
             ctx.emit({ type: 'thought', title: 'Codex Reasoning', content: item.text });
+          } else if (itemType === 'collab_agent_tool_call' || itemType === 'collabAgentToolCall') {
+            const collabTool = String(item.tool ?? 'spawn_agent');
+            ctx.emit({
+              type: 'tool_call',
+              title: `Codex Subagent: ${collabTool}`,
+              content: JSON.stringify(item, null, 2).slice(0, 1200),
+              meta: {
+                toolName: 'spawn_agent',
+                stepType: 'subagent',
+                acpKind: 'other'
+              }
+            });
           } else if (itemType === 'command_execution') {
             ctx.emit({
               type: 'tool_call',

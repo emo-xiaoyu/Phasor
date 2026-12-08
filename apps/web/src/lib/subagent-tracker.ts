@@ -45,8 +45,10 @@ export function extractSubagentWorkers(
     const tsMs = new Date(node.createdAt).getTime() || Date.now();
 
     const isSubagentLaunch =
-      /^(invoke_subagent|delegate_task|browser_subagent|subagent)$/i.test(toolName.trim()) ||
-      /invoke_subagent|delegate_task/.test(toolName) ||
+      /^(invoke_subagent|delegate_task|browser_subagent|subagent|agent|task|spawn_agent|dispatch_agent|phasor_spawn_worker)$/i.test(
+        toolName.trim()
+      ) ||
+      /invoke_subagent|delegate_task|spawn_agent|dispatch_agent|phasor_spawn_worker/.test(toolName) ||
       stepType === 'subagent';
 
     if (isSubagentLaunch) {
@@ -90,10 +92,22 @@ export function extractSubagentWorkers(
           (parsed?.input as Record<string, unknown> | undefined) ??
           parsed ??
           {};
-        const role = String(params.Role ?? params.role ?? params.TypeName ?? params.type_name ?? '').trim();
-        const typeName = String(params.TypeName ?? params.type_name ?? '').trim();
+        const role = String(
+          params.Role ??
+            params.role ??
+            params.description ??
+            params.title ??
+            params.name ??
+            params.TypeName ??
+            params.type_name ??
+            params.subagent_type ??
+            ''
+        ).trim();
+        const typeName = String(
+          params.TypeName ?? params.type_name ?? params.subagent_type ?? params.agentId ?? ''
+        ).trim();
         const prompt = String(
-          params.Prompt ?? params.prompt ?? params.initial_prompt ?? ''
+          params.Prompt ?? params.prompt ?? params.initial_prompt ?? params.brief ?? ''
         ).trim();
         // Skip empty acknowledgement tool_calls that have no role or prompt
         if (!role && !prompt) continue;

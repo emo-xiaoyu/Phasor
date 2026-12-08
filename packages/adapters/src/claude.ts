@@ -101,6 +101,7 @@ export const claudeAdapter: AgentAdapter = {
         providerEnv.ANTHROPIC_MODEL = effectiveModel;
         providerEnv.ANTHROPIC_DEFAULT_SONNET_MODEL = effectiveModel;
         providerEnv.ANTHROPIC_DEFAULT_OPUS_MODEL = effectiveModel;
+        providerEnv.CLAUDE_CODE_SUBAGENT_MODEL = effectiveModel;
       }
       if (fastModel) {
         providerEnv.ANTHROPIC_SMALL_FAST_MODEL = fastModel;
@@ -125,7 +126,8 @@ export const claudeAdapter: AgentAdapter = {
         'ANTHROPIC_DEFAULT_SONNET_MODEL',
         'ANTHROPIC_DEFAULT_OPUS_MODEL',
         'ANTHROPIC_DEFAULT_HAIKU_MODEL',
-        'ANTHROPIC_SMALL_FAST_MODEL'
+        'ANTHROPIC_SMALL_FAST_MODEL',
+        'CLAUDE_CODE_SUBAGENT_MODEL'
       ]) {
         if (ctx.envOverrides[key] !== undefined) {
           settingsEnv[key] = ctx.envOverrides[key];
