@@ -48,6 +48,10 @@ function mapApprovalPolicy(mode: AdapterRunContext['executionMode']): string {
 
 function mapSandboxPolicy(mode: AdapterRunContext['executionMode']): string {
   if (mode === 'plan') return 'read-only';
+  // On Windows, Codex's workspace-write mode triggers repeated Windows sandbox
+  // setup prompts and command approval loops; use danger-full-access while
+  // relying on Phasor's approvalPolicy gate for interactive command approval.
+  if (process.platform === 'win32') return 'danger-full-access';
   return 'workspace-write';
 }
 
@@ -268,17 +272,27 @@ async function runCodexAppServer(ctx: AdapterRunContext, effectiveModel: string 
       }
     },
     async onServerRequest(_id, method, params) {
-      if (method === 'item/commandExecution/requestApproval' || method === 'item/fileChange/requestApproval') {
+      const isCommandApproval =
+        method === 'item/commandExecution/requestApproval' ||
+        method === 'execCommandApproval';
+      const isFileApproval =
+        method === 'item/fileChange/requestApproval' ||
+        method === 'applyPatchApproval';
+      if (isCommandApproval || isFileApproval) {
         flushStreams();
-        const isCmd = method.includes('commandExecution');
+        const isCmd = isCommandApproval;
         const toolName = isCmd ? 'codex:command' : 'codex:file_edit';
+        const rawCmd = Array.isArray(params.command)
+          ? params.command.join(' ')
+          : String(params.command ?? params.callId ?? 'shell');
         const title = isCmd
-          ? `Codex Command: ${String(params.command ?? 'shell')}`
+          ? `Codex Command: ${rawCmd}`
           : 'Codex File Modification';
         const description = isCmd
           ? `Codex requests permission to execute command in ${String(params.cwd ?? ctx.cwd)}`
           : 'Codex requests permission to apply file changes in the workspace';
 
+        const legacyFormat = method === 'execCommandApproval' || method === 'applyPatchApproval';
         if (ctx.requestApproval && ctx.executionMode !== 'full-auto') {
           const options: ApprovalOption[] = [
             { optionId: 'accept', label: 'Allow Once', kind: 'allow_once' },
@@ -292,10 +306,15 @@ async function runCodexAppServer(ctx: AdapterRunContext, effectiveModel: string 
             rawInput: params,
             options
           });
-          if (!decision.approved) return { decision: 'decline' };
+          if (!decision.approved) {
+            return { decision: legacyFormat ? 'denied' : 'decline' };
+          }
+          if (legacyFormat) {
+            return { decision: decision.rememberAlways ? 'approved_for_session' : 'approved' };
+          }
           return { decision: decision.rememberAlways ? 'acceptForSession' : 'accept' };
         }
-        return { decision: 'accept' };
+        return { decision: legacyFormat ? 'approved' : 'accept' };
       }
 
       return {};
@@ -334,6 +353,8 @@ async function runCodexAppServer(ctx: AdapterRunContext, effectiveModel: string 
         .request('thread/resume', {
           threadId: ctx.resumeSessionId,
           cwd: ctx.cwd,
+          approvalPolicy: mapApprovalPolicy(ctx.executionMode),
+          sandbox: mapSandboxPolicy(ctx.executionMode),
           ...(effectiveModel ? { model: effectiveModel } : {})
         })
         .catch(() => null);
@@ -383,7 +404,9 @@ async function runCodexExecFallback(ctx: AdapterRunContext, effectiveModel: stri
       ? ['--dangerously-bypass-approvals-and-sandbox']
       : ctx.executionMode === 'plan'
         ? ['-s', 'read-only']
-        : ['-s', 'workspace-write'];
+        : process.platform === 'win32'
+          ? ['-s', 'danger-full-access']
+          : ['-s', 'workspace-write'];
   const resumePermArgs =
     ctx.executionMode === 'full-auto' ? ['--dangerously-bypass-approvals-and-sandbox'] : [];
 

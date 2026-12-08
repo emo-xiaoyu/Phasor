@@ -72,7 +72,7 @@ export const DEFAULT_SETTINGS: PhasorSettings = {
   },
   git: {
     defaultUseWorktree: true,
-    branchPrefix: 'phasor/',
+    branchPrefix: 'task/',
     worktreesRoot: '',
     autoCleanupOnDone: false,
     gitAuthorName: '',

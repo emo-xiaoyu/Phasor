@@ -624,7 +624,7 @@ export type PermissionsSettings = z.infer<typeof PermissionsSettingsSchema>;
 
 export const GitWorktreeSettingsSchema = z.object({
   defaultUseWorktree: z.boolean().default(true),
-  branchPrefix: z.string().default('phasor/'),
+  branchPrefix: z.string().default('task/'),
   worktreesRoot: z.string().default(''),
   autoCleanupOnDone: z.boolean().default(false),
   gitAuthorName: z.string().default(''),

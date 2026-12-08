@@ -443,11 +443,13 @@ export function OpticalPulseStage({
 function DynamicIslandHub({
   onJumpTask,
   onInspectDiff,
-  onQuickApprove
+  onQuickApprove,
+  onQuickReject
 }: {
   onJumpTask: (taskId: string) => void;
   onInspectDiff: (taskId: string) => void;
-  onQuickApprove: (approvalId: string) => void;
+  onQuickApprove: (approvalId: string) => Promise<void>;
+  onQuickReject: (approvalId: string) => Promise<void>;
 }) {
   const { tasks, runsByTask, nodesByTask, approvals } = usePhasorStore();
   const { locale } = useI18n();
@@ -614,7 +616,24 @@ function DynamicIslandHub({
                           disabled={approvingId === urgentApproval.id}
                           onClick={() => {
                             setApprovingId(urgentApproval.id);
-                            onQuickApprove(urgentApproval.id);
+                            void onQuickReject(urgentApproval.id).finally(() =>
+                              setApprovingId((cur) => (cur === urgentApproval.id ? null : cur))
+                            );
+                          }}
+                          className="inline-flex items-center gap-1 rounded-full bg-rose-500/85 px-2.5 py-1 text-[11px] font-semibold text-white transition hover:bg-rose-500 disabled:opacity-50"
+                        >
+                          <X className="h-3 w-3" />
+                          <span>{isZh ? '拒绝' : 'Reject'}</span>
+                        </motion.button>
+                        <motion.button
+                          whileTap={appleTap}
+                          type="button"
+                          disabled={approvingId === urgentApproval.id}
+                          onClick={() => {
+                            setApprovingId(urgentApproval.id);
+                            void onQuickApprove(urgentApproval.id).finally(() =>
+                              setApprovingId((cur) => (cur === urgentApproval.id ? null : cur))
+                            );
                           }}
                           className="inline-flex items-center gap-1 rounded-full bg-emerald-500 px-3 py-1 text-[11px] font-semibold text-white transition hover:bg-emerald-400 disabled:opacity-50"
                         >
@@ -701,9 +720,24 @@ export function DanmakuOverlay() {
     void openTaskReviewInInspector(taskId);
   };
 
-  const handleQuickApprove = (approvalId: string) => {
-    void api.resolveApproval(approvalId, { decision: 'allow_once' });
+  const handleQuickApprove = async (approvalId: string) => {
+    try {
+      await api.resolveApproval(approvalId, { decision: 'allow_once' });
+    } catch {
+      // Ignore already-resolved approval errors
+    }
   };
+
+  const handleQuickReject = async (approvalId: string) => {
+    try {
+      await api.resolveApproval(approvalId, { decision: 'reject' });
+    } catch {
+      // Ignore already-resolved approval errors
+    }
+  };
+
+  // Deduplicate approval banners: DynamicIslandHub already renders pending approvals at top-center
+  const nonApprovalDanmaku = danmakuItems.filter((item) => !item.approvalId);
 
   return (
     <>
@@ -711,14 +745,15 @@ export function DanmakuOverlay() {
         onJumpTask={handleJumpTask}
         onInspectDiff={handleInspectDiff}
         onQuickApprove={handleQuickApprove}
+        onQuickReject={handleQuickReject}
       />
-      {danmakuItems.length > 0 && (
+      {nonApprovalDanmaku.length > 0 && (
         <OpticalPulseStage
-          items={danmakuItems}
+          items={nonApprovalDanmaku}
           heightPercent={heightPct}
           interactiveActions={interactive}
           onJumpTask={handleJumpTask}
-          onQuickApprove={handleQuickApprove}
+          onQuickApprove={(id) => void handleQuickApprove(id)}
           onDismiss={dismissDanmaku}
         />
       )}
