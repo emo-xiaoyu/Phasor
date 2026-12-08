@@ -444,6 +444,8 @@ export const MESSAGES = {
       defaultAccount: '默认账号',
       refreshAgents: '刷新本机智能体',
       refreshingAgents: '探测中...',
+      agentSwitchAutoContextHint: '切换后下次发送自动附带前序上下文与改动文件',
+      agentSwitchContextBadge: '下次发送将自动附带前序上下文与文件变更',
       loginInTerminal: '去终端登录',
       effortTip: '推理强度',
       efforts: {
@@ -1620,6 +1622,8 @@ export const MESSAGES = {
       defaultAccount: 'Default Account',
       refreshAgents: 'Refresh Local Agents',
       refreshingAgents: 'Probing...',
+      agentSwitchAutoContextHint: 'Switching automatically carries prior context & changed files on next send',
+      agentSwitchContextBadge: 'Next send will auto-include prior context & changed files',
       loginInTerminal: 'Sign in via Terminal',
       effortTip: 'Reasoning Effort',
       efforts: {

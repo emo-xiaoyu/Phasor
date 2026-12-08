@@ -9,6 +9,7 @@ import {
   type UnifiedProvider
 } from '@phasor/protocol';
 import {
+  ArrowRightLeft,
   AtSign,
   Bot,
   Brain,
@@ -90,6 +91,7 @@ export function ComposerBox({
     specialists,
     quotas,
     settings,
+    nodesByTask,
     runsByTask,
     filesByTask,
     diffByTask,
@@ -242,6 +244,35 @@ export function ComposerBox({
     : undefined;
 
   const activeModels = activeAgent?.models ?? [];
+  const willAutoSyncContext = useMemo(() => {
+    const taskNodes = nodesByTask[task.id] ?? [];
+    const relevant = taskNodes.filter(
+      (n) =>
+        (n.type === 'prompt' ||
+          n.type === 'message' ||
+          n.type === 'delegation' ||
+          n.type === 'artifact' ||
+          n.type === 'handover') &&
+        n.content.trim().length > 0
+    );
+    if (relevant.length === 0) return false;
+    let lastDialogueAgent: string | null = null;
+    for (let i = relevant.length - 1; i >= 0; i--) {
+      const n = relevant[i];
+      if ((n.type === 'message' || n.type === 'prompt') && n.agentId !== 'system') {
+        lastDialogueAgent = n.agentId;
+        break;
+      }
+    }
+    const switchedFromOtherAgent =
+      lastDialogueAgent !== null && lastDialogueAgent !== task.activeAgentId;
+    const sessionSlotKey = selectedProvider
+      ? `${task.activeAgentId}@provider:${selectedProvider.id}`
+      : task.activeAgentId;
+    const hasResumeSession = Boolean(task.sessionIds?.[sessionSlotKey]);
+    return switchedFromOtherAgent || !hasResumeSession;
+  }, [nodesByTask, task.id, task.activeAgentId, task.sessionIds, selectedProvider]);
+
   const orderedProviders = selectedProvider
     ? [selectedProvider, ...distributedProviders.filter((p) => p.id !== selectedProvider.id)]
     : distributedProviders;
@@ -562,6 +593,10 @@ export function ComposerBox({
           align === 'right' ? 'right-0' : 'left-0'
         }`}
       >
+        <div className="mb-1 flex items-center gap-1.5 rounded-lg bg-sky-50/70 px-2.5 py-1.5 text-[10.5px] text-sky-700">
+          <ArrowRightLeft className="h-3 w-3 shrink-0 text-sky-500" />
+          <span className="leading-snug">{t.composer.agentSwitchAutoContextHint}</span>
+        </div>
         <div className="max-h-72 overflow-y-auto">
           {agents
             .filter(
@@ -1225,6 +1260,12 @@ export function ComposerBox({
                     </button>
                   </span>
                 ))}
+              </div>
+            )}
+            {mentionedTargets.length === 0 && willAutoSyncContext && !activeRun && (
+              <div className="mb-1.5 inline-flex max-w-full items-center gap-1.5 rounded-full border border-sky-200/80 bg-sky-50/70 px-2.5 py-0.5 text-[10.5px] font-medium text-sky-800">
+                <ArrowRightLeft className="h-2.5 w-2.5 shrink-0 text-sky-600" />
+                <span className="truncate">{t.composer.agentSwitchContextBadge}</span>
               </div>
             )}
             <div className="mb-1 flex items-center justify-between gap-2">
