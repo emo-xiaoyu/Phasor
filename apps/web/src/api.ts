@@ -458,7 +458,7 @@ export const api = {
     providerId?: string;
     baseUrl: string;
     apiKey?: string;
-    protocol?: 'anthropic' | 'openai';
+    protocol?: 'anthropic' | 'openai' | 'openai-responses';
   }) =>
     request<{ ok: boolean; models: ProviderModelSpec[]; detail: string }>(
       '/api/providers/fetch-models',

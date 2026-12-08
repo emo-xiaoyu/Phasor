@@ -6,6 +6,7 @@ import type {
   ApprovalOption,
   ExecutionMode,
   ProviderModelSpec,
+  ProviderProtocol,
   ReasoningEffort,
   TransportKind,
   TransportPreference
@@ -14,7 +15,7 @@ import type {
 export interface AdapterProviderConfig {
   id: string;
   name: string;
-  protocol: 'anthropic' | 'openai';
+  protocol: ProviderProtocol;
   baseUrl: string;
   apiKey: string;
   models: ProviderModelSpec[];

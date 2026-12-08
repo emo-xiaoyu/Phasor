@@ -1,4 +1,11 @@
-import type { AgentId, ProviderModelSpec, UnifiedProvider } from '@phasor/protocol';
+import {
+  type AgentId,
+  type ProtocolBaseUrls,
+  type ProviderModelSpec,
+  type ProviderProtocol,
+  resolveProviderEndpointForAgent,
+  type UnifiedProvider
+} from '@phasor/protocol';
 import {
   Activity,
   Check,
@@ -19,7 +26,8 @@ interface ProviderPreset {
   presetId: string;
   name: string;
   baseUrl: string;
-  protocol: 'anthropic' | 'openai';
+  protocol: ProviderProtocol;
+  protocolBaseUrls?: ProtocolBaseUrls;
   badge: string;
   defaultModels: ProviderModelSpec[];
   defaultTargets: AgentId[];
@@ -31,97 +39,139 @@ const PROVIDER_PRESETS: ProviderPreset[] = [
     name: '火山方舟 Agent Plan',
     baseUrl: 'https://ark.cn-beijing.volces.com/api/plan',
     protocol: 'anthropic',
+    protocolBaseUrls: {
+      anthropic: 'https://ark.cn-beijing.volces.com/api/plan',
+      openai: 'https://ark.cn-beijing.volces.com/api/v3',
+      'openai-responses': 'https://ark.cn-beijing.volces.com/api/v3'
+    },
     badge: '火山',
     defaultModels: [
       { id: 'doubao-seed-code', label: 'Doubao Seed Code', contextWindow: '256k', maxOutput: '16k', reasoningEfforts: ['low', 'high'], supportsVision: true }
     ],
-    defaultTargets: ['claude', 'opencode', 'pi']
+    defaultTargets: ['claude', 'codex', 'opencode', 'pi', 'dsh']
   },
   {
     presetId: 'volcengine-coding',
     name: '火山方舟 Coding Plan',
     baseUrl: 'https://ark.cn-beijing.volces.com/api/coding',
     protocol: 'anthropic',
+    protocolBaseUrls: {
+      anthropic: 'https://ark.cn-beijing.volces.com/api/coding',
+      openai: 'https://ark.cn-beijing.volces.com/api/coding/v3',
+      'openai-responses': 'https://ark.cn-beijing.volces.com/api/coding/v3'
+    },
     badge: '火山',
     defaultModels: [
       { id: 'ark-code-latest', label: 'Ark Code Latest', contextWindow: '256k', maxOutput: '16k', reasoningEfforts: ['low', 'high'], supportsVision: false }
     ],
-    defaultTargets: ['claude', 'opencode', 'pi']
+    defaultTargets: ['claude', 'codex', 'opencode', 'pi', 'dsh']
   },
   {
     presetId: 'zhipu-glm',
     name: '智谱 GLM Coding Plan',
     baseUrl: 'https://open.bigmodel.cn/api/anthropic',
     protocol: 'anthropic',
+    protocolBaseUrls: {
+      anthropic: 'https://open.bigmodel.cn/api/anthropic',
+      openai: 'https://open.bigmodel.cn/api/coding/paas/v4',
+      'openai-responses': 'https://open.bigmodel.cn/api/coding/paas/v4'
+    },
     badge: 'GLM',
     defaultModels: [
       { id: 'glm-5', label: 'GLM-5', contextWindow: '200k', maxOutput: '16k', reasoningEfforts: ['low', 'high'], supportsVision: true },
       { id: 'glm-4.5-air', label: 'GLM-4.5 Air', contextWindow: '128k', maxOutput: '8k', reasoningEfforts: [], supportsVision: false }
     ],
-    defaultTargets: ['claude', 'opencode', 'pi']
+    defaultTargets: ['claude', 'codex', 'opencode', 'pi', 'dsh']
   },
   {
     presetId: 'zai-glm',
     name: 'Z.ai GLM Coding Plan',
     baseUrl: 'https://api.z.ai/api/anthropic',
     protocol: 'anthropic',
+    protocolBaseUrls: {
+      anthropic: 'https://api.z.ai/api/anthropic',
+      openai: 'https://api.z.ai/api/coding/paas/v4',
+      'openai-responses': 'https://api.z.ai/api/coding/paas/v4'
+    },
     badge: 'Z',
     defaultModels: [
       { id: 'glm-5.4', label: 'GLM-5.4', contextWindow: '1M', maxOutput: '16k', reasoningEfforts: ['low', 'medium', 'high'], supportsVision: true },
       { id: 'glm-5.3', label: 'GLM-5.3', contextWindow: '1M', maxOutput: '16k', reasoningEfforts: ['low', 'medium', 'high'], supportsVision: true },
       { id: 'glm-5.3-flash', label: 'GLM-5.3 Flash', contextWindow: '1M', maxOutput: '16k', reasoningEfforts: ['low', 'medium', 'high'], supportsVision: false }
     ],
-    defaultTargets: ['claude', 'opencode', 'pi']
+    defaultTargets: ['claude', 'codex', 'opencode', 'pi', 'dsh']
   },
   {
     presetId: 'kimi-code',
     name: 'Kimi Code',
     baseUrl: 'https://api.kimi.com/coding',
     protocol: 'anthropic',
+    protocolBaseUrls: {
+      anthropic: 'https://api.kimi.com/coding',
+      openai: 'https://api.kimi.com/coding/v1',
+      'openai-responses': 'https://api.kimi.com/coding/v1'
+    },
     badge: 'K',
     defaultModels: [
       { id: 'kimi-for-coding', label: 'Kimi For Coding', contextWindow: '256k', maxOutput: '16k', reasoningEfforts: ['medium', 'high'], supportsVision: true }
     ],
-    defaultTargets: ['claude', 'opencode', 'pi']
+    defaultTargets: ['claude', 'codex', 'opencode', 'pi', 'dsh']
   },
   {
     presetId: 'minimax-cn',
     name: 'MiniMax（国内）',
     baseUrl: 'https://api.minimaxi.com/anthropic',
     protocol: 'anthropic',
+    protocolBaseUrls: {
+      anthropic: 'https://api.minimaxi.com/anthropic',
+      openai: 'https://api.minimaxi.com/v1'
+    },
     badge: 'MM',
     defaultModels: [
       { id: 'MiniMax-M2.5', label: 'MiniMax M2.5', contextWindow: '200k', maxOutput: '16k', reasoningEfforts: ['low', 'high'], supportsVision: false }
     ],
-    defaultTargets: ['claude', 'opencode', 'pi']
+    defaultTargets: ['claude', 'opencode', 'pi', 'dsh']
   },
   {
     presetId: 'minimax-global',
     name: 'MiniMax（海外）',
     baseUrl: 'https://api.minimax.io/anthropic',
     protocol: 'anthropic',
+    protocolBaseUrls: {
+      anthropic: 'https://api.minimax.io/anthropic',
+      openai: 'https://api.minimax.io/v1'
+    },
     badge: 'MM',
     defaultModels: [
       { id: 'MiniMax-M2.5', label: 'MiniMax M2.5', contextWindow: '200k', maxOutput: '16k', reasoningEfforts: ['low', 'high'], supportsVision: false }
     ],
-    defaultTargets: ['claude', 'opencode', 'pi']
+    defaultTargets: ['claude', 'opencode', 'pi', 'dsh']
   },
   {
     presetId: 'bailian',
     name: '阿里云百炼 Token Plan',
     baseUrl: 'https://coding.dashscope.aliyuncs.com/apps/anthropic',
     protocol: 'anthropic',
+    protocolBaseUrls: {
+      anthropic: 'https://coding.dashscope.aliyuncs.com/apps/anthropic',
+      openai: 'https://coding.dashscope.aliyuncs.com/v1',
+      'openai-responses': 'https://coding.dashscope.aliyuncs.com/v1'
+    },
     badge: '百炼',
     defaultModels: [
       { id: 'qwen3-coder-plus', label: 'Qwen3 Coder Plus', contextWindow: '256k', maxOutput: '16k', reasoningEfforts: ['medium', 'high'], supportsVision: false }
     ],
-    defaultTargets: ['claude', 'opencode', 'pi']
+    defaultTargets: ['claude', 'codex', 'opencode', 'pi', 'dsh']
   },
   {
     presetId: 'deepseek',
     name: 'DeepSeek（按量计费）',
     baseUrl: 'https://api.deepseek.com/anthropic',
     protocol: 'anthropic',
+    protocolBaseUrls: {
+      anthropic: 'https://api.deepseek.com/anthropic',
+      openai: 'https://api.deepseek.com/v1'
+    },
     badge: 'DS',
     defaultModels: [
       { id: 'deepseek-chat', label: 'DeepSeek V3', contextWindow: '128k', maxOutput: '8k', reasoningEfforts: [], supportsVision: false },
@@ -133,16 +183,22 @@ const PROVIDER_PRESETS: ProviderPreset[] = [
     presetId: 'cliproxy',
     name: 'CLIProxyAPI',
     baseUrl: 'http://127.0.0.1:8317/v1',
-    protocol: 'openai',
+    protocol: 'openai-responses',
+    protocolBaseUrls: {
+      anthropic: 'http://127.0.0.1:8317',
+      openai: 'http://127.0.0.1:8317/v1',
+      'openai-responses': 'http://127.0.0.1:8317/v1'
+    },
     badge: 'CLI',
     defaultModels: [],
-    defaultTargets: ['claude', 'codex', 'opencode', 'pi']
+    defaultTargets: ['claude', 'codex', 'opencode', 'pi', 'dsh']
   },
   {
     presetId: 'custom',
     name: '自定义服务商',
     baseUrl: '',
     protocol: 'openai',
+    protocolBaseUrls: {},
     badge: '+',
     defaultModels: [],
     defaultTargets: ['claude', 'codex']
@@ -170,8 +226,17 @@ export function ProvidersHubTab() {
   );
   const [draft, setDraft] = useState<UnifiedProvider>(() => {
     const existing = providers.find((p) => p.presetId === (providers[0]?.presetId ?? 'zai-glm'));
-    if (existing) return existing;
-    const preset = PROVIDER_PRESETS.find((p) => p.presetId === 'zai-glm')!;
+    const preset = PROVIDER_PRESETS.find((p) => p.presetId === (existing?.presetId ?? 'zai-glm'))!;
+    if (existing) {
+      return {
+        ...existing,
+        protocolBaseUrls: {
+          ...(preset?.protocolBaseUrls ?? {}),
+          ...(existing.protocolBaseUrls ?? {}),
+          [existing.protocol]: existing.baseUrl
+        }
+      };
+    }
     return {
       id: `prov-${preset.presetId}`,
       presetId: preset.presetId,
@@ -179,6 +244,7 @@ export function ProvidersHubTab() {
       baseUrl: preset.baseUrl,
       apiKey: '',
       protocol: preset.protocol,
+      protocolBaseUrls: preset.protocolBaseUrls ?? {},
       enabled: true,
       targetAgents: preset.defaultTargets,
       models: preset.defaultModels,
@@ -198,7 +264,14 @@ export function ProvidersHubTab() {
     setStatusMsg(null);
     const existing = providers.find((p) => p.presetId === preset.presetId);
     if (existing) {
-      setDraft(existing);
+      setDraft({
+        ...existing,
+        protocolBaseUrls: {
+          ...(preset.protocolBaseUrls ?? {}),
+          ...(existing.protocolBaseUrls ?? {}),
+          [existing.protocol]: existing.baseUrl
+        }
+      });
     } else {
       setDraft({
         id: `prov-${preset.presetId}`,
@@ -207,6 +280,7 @@ export function ProvidersHubTab() {
         baseUrl: preset.baseUrl,
         apiKey: '',
         protocol: preset.protocol,
+        protocolBaseUrls: preset.protocolBaseUrls ?? {},
         enabled: true,
         targetAgents: preset.defaultTargets,
         models: preset.defaultModels,
@@ -417,32 +491,123 @@ export function ProvidersHubTab() {
           </div>
           <div>
             <label className="mb-1 block text-[11px] font-medium text-slate-700">
-              {isZh ? '协议类型' : 'Protocol'}
+              {isZh ? '主接口协议' : 'Primary Protocol'}
             </label>
             <select
               value={draft.protocol}
-              onChange={(e) =>
-                setDraft((prev) => ({
-                  ...prev,
-                  protocol: e.target.value as 'anthropic' | 'openai'
-                }))
-              }
+              onChange={(e) => {
+                const nextProto = e.target.value as ProviderProtocol;
+                setDraft((prev) => {
+                  const nextUrls: ProtocolBaseUrls = {
+                    ...(prev.protocolBaseUrls ?? {}),
+                    [prev.protocol]: prev.baseUrl
+                  };
+                  const preset = PROVIDER_PRESETS.find((p) => p.presetId === prev.presetId);
+                  const nextBaseUrl =
+                    nextUrls[nextProto] ?? preset?.protocolBaseUrls?.[nextProto] ?? prev.baseUrl;
+                  return {
+                    ...prev,
+                    protocol: nextProto,
+                    baseUrl: nextBaseUrl,
+                    protocolBaseUrls: nextUrls
+                  };
+                });
+              }}
               className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-slate-900 outline-none focus:border-sky-400 focus:bg-white"
             >
-              <option value="anthropic">Anthropic Messages API</option>
-              <option value="openai">OpenAI Compatible API</option>
+              <option value="openai">
+                {isZh ? 'OpenAI 协议（Chat Completions）' : 'OpenAI (Chat Completions)'}
+              </option>
+              <option value="openai-responses">
+                {isZh ? 'OpenAI 协议（Responses）' : 'OpenAI (Responses)'}
+              </option>
+              <option value="anthropic">
+                {isZh ? 'Anthropic 协议（Messages）' : 'Anthropic (Messages)'}
+              </option>
             </select>
           </div>
           <div className="sm:col-span-2">
             <label className="mb-1 block text-[11px] font-medium text-slate-700">
-              {isZh ? '接口地址（Base URL）' : 'Base URL'}
+              {isZh ? '主接口地址（Base URL）' : 'Primary Base URL'}
             </label>
             <input
               value={draft.baseUrl}
-              onChange={(e) => setDraft((prev) => ({ ...prev, baseUrl: e.target.value }))}
+              onChange={(e) => {
+                const val = e.target.value;
+                setDraft((prev) => ({
+                  ...prev,
+                  baseUrl: val,
+                  protocolBaseUrls: {
+                    ...(prev.protocolBaseUrls ?? {}),
+                    [prev.protocol]: val
+                  }
+                }));
+              }}
               placeholder="https://api.example.com/anthropic"
               className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 font-mono text-[11px] text-slate-900 outline-none focus:border-sky-400 focus:bg-white"
             />
+          </div>
+
+          {/* Multi-Protocol Endpoint Mapping */}
+          <div className="sm:col-span-2 rounded-xl border border-slate-200/80 bg-slate-50/70 p-3">
+            <div className="mb-2 flex items-center justify-between">
+              <span className="text-[11px] font-semibold text-slate-700">
+                {isZh ? '多协议接口地址（按 Agent 协议自动路由）' : 'Multi-Protocol Endpoints (Auto-Routed per Agent)'}
+              </span>
+              <span className="text-[10px] text-slate-400">
+                {isZh ? '可同时填写三种协议，自动匹配 Claude / Codex / DSH 等' : 'Configure up to 3 protocols for simultaneous agent distribution'}
+              </span>
+            </div>
+            <div className="grid grid-cols-1 gap-2">
+              {(
+                [
+                  {
+                    key: 'anthropic' as const,
+                    label: isZh ? 'Anthropic Messages' : 'Anthropic Messages',
+                    hint: 'Claude / OpenCode / Pi'
+                  },
+                  {
+                    key: 'openai' as const,
+                    label: isZh ? 'OpenAI Chat Completions' : 'OpenAI Chat Completions',
+                    hint: 'DSH / Codex / OpenCode / Pi'
+                  },
+                  {
+                    key: 'openai-responses' as const,
+                    label: isZh ? 'OpenAI Responses' : 'OpenAI Responses',
+                    hint: 'Codex'
+                  }
+                ] as const
+              ).map((entry) => {
+                const val =
+                  draft.protocol === entry.key
+                    ? draft.baseUrl
+                    : (draft.protocolBaseUrls?.[entry.key] ?? '');
+                return (
+                  <div key={entry.key} className="flex flex-col gap-1 sm:flex-row sm:items-center sm:gap-2">
+                    <div className="w-44 shrink-0 text-[10.5px]">
+                      <span className="font-medium text-slate-700">{entry.label}</span>
+                      <span className="ml-1 text-[9.5px] text-slate-400">({entry.hint})</span>
+                    </div>
+                    <input
+                      value={val}
+                      onChange={(e) => {
+                        const nextVal = e.target.value;
+                        setDraft((prev) => ({
+                          ...prev,
+                          ...(prev.protocol === entry.key ? { baseUrl: nextVal } : {}),
+                          protocolBaseUrls: {
+                            ...(prev.protocolBaseUrls ?? {}),
+                            [entry.key]: nextVal
+                          }
+                        }));
+                      }}
+                      placeholder={isZh ? '留空表示不启用该协议' : 'Leave blank if unsupported'}
+                      className="flex-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-[10.5px] text-slate-800 outline-none focus:border-sky-400"
+                    />
+                  </div>
+                );
+              })}
+            </div>
           </div>
           <div className="sm:col-span-2">
             <label className="mb-1 block text-[11px] font-medium text-slate-700">API Key</label>
@@ -469,35 +634,65 @@ export function ProvidersHubTab() {
           <div className="flex flex-wrap gap-2">
             {DISTRIBUTABLE_AGENTS.map((a) => {
               const checked = draft.targetAgents.includes(a.id);
-              const codexIncompatible = a.id === 'codex' && draft.protocol === 'anthropic';
+              const resolvedEp = resolveProviderEndpointForAgent(draft, a.id);
+              const isNativeOnly = a.id === 'gemini' || a.id === 'antigravity';
+              const incompatible = !resolvedEp;
+              const badgeText = isNativeOnly
+                ? isZh
+                  ? '仅原生 API'
+                  : 'Native only'
+                : a.id === 'codex'
+                  ? '需 OpenAI'
+                  : a.id === 'claude'
+                    ? '需 Anthropic'
+                    : null;
               return (
                 <button
                   key={a.id}
                   type="button"
-                  title={codexIncompatible ? t.composer.codexProtocolHint : undefined}
-                  onClick={() => toggleTargetAgent(a.id)}
+                  disabled={isNativeOnly}
+                  title={
+                    isNativeOnly
+                      ? isZh
+                        ? `${a.label} 仅支持其官方原生接口，无法通过第三方 OpenAI/Anthropic 服务商分发`
+                        : `${a.label} only supports its native Google API and cannot use third-party OpenAI/Anthropic providers`
+                      : incompatible
+                        ? isZh
+                          ? `请在上方「多协议接口地址」中为 ${a.label} 填写对应协议地址`
+                          : `Add a compatible protocol URL above for ${a.label}`
+                        : undefined
+                  }
+                  onClick={() => !isNativeOnly && toggleTargetAgent(a.id)}
                   className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-[11px] font-medium transition ${
-                    checked
-                      ? codexIncompatible
-                        ? 'border-amber-300 bg-amber-50 text-amber-900'
-                        : 'border-sky-300 bg-sky-50 text-sky-900'
-                      : 'border-slate-200 bg-slate-50 text-slate-500 hover:bg-slate-100'
+                    isNativeOnly
+                      ? 'cursor-not-allowed border-slate-200/70 bg-slate-50/70 text-slate-400 opacity-70'
+                      : checked
+                        ? incompatible
+                          ? 'border-amber-300 bg-amber-50 text-amber-900'
+                          : 'border-sky-300 bg-sky-50 text-sky-900'
+                        : 'border-slate-200 bg-slate-50 text-slate-500 hover:bg-slate-100'
                   }`}
                 >
                   <AgentBrandIcon agentId={a.id} size={13} />
                   <span>{a.label}</span>
-                  {codexIncompatible && (
+                  {incompatible && badgeText && (
                     <span className="rounded bg-amber-100 px-1 py-0.2 text-[9px] text-amber-800">
-                      OpenAI
+                      {badgeText}
                     </span>
                   )}
-                  {checked && <Check className="h-3 w-3 text-sky-600" />}
+                  {!isNativeOnly && checked && !incompatible && (
+                    <Check className="h-3 w-3 text-sky-600" />
+                  )}
                 </button>
               );
             })}
           </div>
-          {draft.protocol === 'anthropic' && draft.targetAgents.includes('codex') && (
-            <p className="text-[10px] text-amber-700">{t.composer.codexProtocolHint}</p>
+          {draft.targetAgents.some((id) => !resolveProviderEndpointForAgent(draft, id)) && (
+            <p className="text-[10px] text-amber-700">
+              {isZh
+                ? '提示：带有黄色协议提示的 Agent 需要先在上方填写对应的协议接口地址才会生效；Gemini CLI / Antigravity 仅支持官方原生 API。'
+                : 'Tip: Agents with an amber badge need a matching protocol endpoint above; Gemini CLI and Antigravity only support their native APIs.'}
+            </p>
           )}
         </div>
 

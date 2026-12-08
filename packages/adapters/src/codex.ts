@@ -16,10 +16,11 @@ function buildCodexProviderArgsAndEnv(ctx: AdapterRunContext): {
   }
   if (ctx.providerConfig.protocol === 'anthropic') {
     throw new Error(
-      `Codex CLI 仅支持 OpenAI Responses 协议接口，不支持 Anthropic Messages 协议服务商（${ctx.providerConfig.name}）。请切换为 Claude Code / Pi CLI / OpenCode 使用该服务商，或将该服务商改为 OpenAI 兼容协议地址。`
+      `Codex CLI 仅支持 OpenAI (Responses / Chat Completions) 协议接口，不支持 Anthropic Messages 协议服务商（${ctx.providerConfig.name}）。请为该服务商补充 OpenAI 协议接口地址，或切换为 Claude Code / OpenCode / Pi CLI。`
     );
   }
   const baseUrl = normalizeOpenAiBaseUrl(ctx.providerConfig.baseUrl);
+  const wireApi = ctx.providerConfig.protocol === 'openai' ? 'chat' : 'responses';
   return {
     configArgs: [
       '-c',
@@ -31,7 +32,7 @@ function buildCodexProviderArgsAndEnv(ctx: AdapterRunContext): {
       '-c',
       'model_providers.phasor.env_key="PHASOR_PROVIDER_API_KEY"',
       '-c',
-      'model_providers.phasor.wire_api="responses"'
+      `model_providers.phasor.wire_api="${wireApi}"`
     ],
     envOverrides: {
       ...ctx.envOverrides,

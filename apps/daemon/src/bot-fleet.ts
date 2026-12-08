@@ -985,7 +985,11 @@ export class BotFleetService {
                   p.enabled &&
                   Boolean(p.apiKey) &&
                   p.targetAgents.includes(bot.agentId) &&
-                  (bot.agentId !== 'codex' || p.protocol === 'openai')
+                  (bot.agentId !== 'codex' ||
+                    p.protocol === 'openai' ||
+                    p.protocol === 'openai-responses' ||
+                    Boolean(p.protocolBaseUrls?.openai) ||
+                    Boolean(p.protocolBaseUrls?.['openai-responses']))
               )
             : undefined;
 

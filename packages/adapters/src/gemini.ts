@@ -27,33 +27,21 @@ export const geminiAdapter: AgentAdapter = {
     { id: 'gemini-4-argon', label: 'Gemini 4 Argon', isDefault: false, supportedEfforts: [] }
   ],
   async run(ctx) {
-    const effectiveModel =
-      ctx.model ||
-      ctx.providerConfig?.defaultModelId ||
-      ctx.providerConfig?.models[0]?.id ||
-      null;
+    if (ctx.providerConfig) {
+      throw new Error(
+        `Gemini CLI 仅支持 Google Gemini 原生接口，不支持第三方 ${ctx.providerConfig.protocol} 协议服务商（${ctx.providerConfig.name}）。请切换为 Gemini CLI 原生账号，或在设置 → 服务商中取消勾选 Gemini CLI。`
+      );
+    }
+    const effectiveModel = ctx.model || null;
     const args = ['--acp'];
     if (effectiveModel) {
       args.push('-m', effectiveModel);
     }
-    const effectiveCtx = ctx.providerConfig
-      ? {
-          ...ctx,
-          model: effectiveModel,
-          envOverrides: {
-            ...ctx.envOverrides,
-            GEMINI_API_KEY: ctx.providerConfig.apiKey,
-            ...(ctx.providerConfig.baseUrl
-              ? { GOOGLE_GEMINI_BASE_URL: ctx.providerConfig.baseUrl }
-              : {})
-          }
-        }
-      : ctx;
     await runAcpSession({
       command: 'gemini',
       args,
       agentLabel: 'Gemini CLI',
-      ctx: effectiveCtx
+      ctx
     });
   }
 };

@@ -1,4 +1,9 @@
-import type { AgentDetection, AgentId, UnifiedProvider } from '@phasor/protocol';
+import {
+  type AgentDetection,
+  type AgentId,
+  resolveProviderEndpointForAgent,
+  type UnifiedProvider
+} from '@phasor/protocol';
 import { Check, ChevronDown, Cloud, Cpu } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { AgentBrandIcon } from './AgentBrandIcon';
@@ -43,7 +48,7 @@ export function BotModelDropdown({
       p.enabled &&
       (p.hasApiKey || Boolean(p.apiKey)) &&
       p.targetAgents.includes(agentId) &&
-      (agentId !== 'codex' || p.protocol === 'openai')
+      Boolean(resolveProviderEndpointForAgent(p, agentId))
   );
 
   const selectedProvider = profileId?.startsWith('provider:')
