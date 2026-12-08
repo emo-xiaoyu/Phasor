@@ -274,7 +274,7 @@ export function Sidebar() {
           value={sidebarTab}
           onChange={(tab) => setSidebarTab(tab)}
           className="grid w-full grid-cols-3 bg-slate-100/75 p-0.5"
-          buttonClassName="justify-center gap-1.5 rounded-lg px-2 py-1.5 text-[11.5px] font-medium"
+          buttonClassName="justify-center gap-1.5 rounded-lg px-2 py-2 text-[13px] font-medium"
           options={[
             {
               id: 'bot',
@@ -282,8 +282,8 @@ export function Sidebar() {
                 <span className="inline-flex items-center gap-1.5">
                   <span className="relative flex items-center">
                     <Sparkles
-                      strokeWidth={1.65}
-                      className={`h-3.5 w-3.5 ${botState.status.enabled ? 'text-emerald-600' : 'text-slate-500'}`}
+                      strokeWidth={1.75}
+                      className={`h-4 w-4 ${botState.status.enabled ? 'text-emerald-600' : 'text-slate-500'}`}
                     />
                     {botState.status.enabled && (
                       <span className="absolute -top-0.5 -right-0.5 h-1.5 w-1.5 rounded-full bg-emerald-500" />
@@ -301,13 +301,13 @@ export function Sidebar() {
               id: 'sessions',
               label: (
                 <span className="inline-flex items-center gap-1.5">
-                  <MessageCircle strokeWidth={1.65} className="h-3.5 w-3.5" />
+                  <MessageCircle strokeWidth={1.75} className="h-4 w-4" />
                   <span>{t.sidebar.tabs.sessions}</span>
                 </span>
               ),
               badge:
                 standaloneSessions.length > 0 ? (
-                  <span className="text-[10px] font-normal text-slate-400">
+                  <span className="text-[11px] font-normal text-slate-400">
                     {standaloneSessions.length}
                   </span>
                 ) : undefined
@@ -316,13 +316,13 @@ export function Sidebar() {
               id: 'tasks',
               label: (
                 <span className="inline-flex items-center gap-1.5">
-                  <Layers strokeWidth={1.65} className="h-3.5 w-3.5" />
+                  <Layers strokeWidth={1.75} className="h-4 w-4" />
                   <span>{t.sidebar.tabs.tasks}</span>
                 </span>
               ),
               badge:
                 activeTaskCount > 0 ? (
-                  <span className="text-[10px] font-normal text-slate-400">
+                  <span className="text-[11px] font-normal text-slate-400">
                     {activeTaskCount}
                   </span>
                 ) : undefined
@@ -735,13 +735,13 @@ export function Sidebar() {
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex min-w-0 items-center gap-2">
                         <span
-                          className={`relative flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-slate-100/80 ${
+                          className={`relative flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-slate-100/80 ${
                             isRunning ? 'ring-1 ring-sky-400/60' : ''
                           }`}
                         >
-                          <AgentBrandIcon agentId={item.activeAgentId} size={13} />
+                          <AgentBrandIcon agentId={item.activeAgentId} size={16} />
                           <span
-                            className={`absolute -right-0.5 -bottom-0.5 h-1.5 w-1.5 rounded-full ring-1 ring-white ${
+                            className={`absolute -right-0.5 -bottom-0.5 h-2 w-2 rounded-full ring-1 ring-white ${
                               STATUS_DOT[item.status] ?? STATUS_DOT.todo
                             }`}
                           />
@@ -769,7 +769,7 @@ export function Sidebar() {
                               <Pin className="h-2.5 w-2.5 shrink-0 text-amber-500" />
                             )}
                             <span
-                              className={`truncate text-[12.5px] ${
+                              className={`truncate text-[14px] ${
                                 selected ? 'font-semibold text-slate-950' : 'font-medium text-slate-700'
                               }`}
                             >
@@ -811,7 +811,7 @@ export function Sidebar() {
                         </div>
                       </div>
                     </div>
-                    <p className="mt-1 truncate pl-7 text-[11px] text-slate-400">{previewText}</p>
+                    <p className="mt-1 truncate pl-8 text-[12px] text-slate-400">{previewText}</p>
                   </motion.div>
                 );
               })
@@ -828,44 +828,44 @@ export function Sidebar() {
             <div className="flex items-center gap-1.5">
               <div className="relative min-w-0 flex-1">
                 <Search
-                  strokeWidth={1.65}
-                  className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-400"
+                  strokeWidth={1.75}
+                  className="pointer-events-none absolute top-1/2 left-2.5 h-4 w-4 -translate-y-1/2 text-slate-400"
                 />
                 <input
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
                   placeholder={t.sidebar.searchPlaceholder}
-                  className="w-full rounded-lg bg-slate-100/75 py-1.5 pr-2.5 pl-8 text-xs text-slate-800 outline-none transition placeholder:text-slate-400 focus:bg-white focus:ring-1 focus:ring-sky-400/60"
+                  className="w-full rounded-lg bg-slate-100/75 py-2 pr-2.5 pl-8 text-[13px] text-slate-800 outline-none transition placeholder:text-slate-400 focus:bg-white focus:ring-1 focus:ring-sky-400/60"
                 />
               </div>
               <button
                 type="button"
                 onClick={() => setGroupByProject((v) => !v)}
                 title={groupByProject ? t.sidebar.flatList : t.sidebar.groupByProject}
-                className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition ${
+                className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition ${
                   groupByProject
                     ? 'bg-slate-200/70 text-slate-800'
                     : 'text-slate-400 hover:bg-slate-100 hover:text-slate-700'
                 }`}
               >
                 {groupByProject ? (
-                  <FolderTree strokeWidth={1.65} className="h-3.5 w-3.5" />
+                  <FolderTree strokeWidth={1.75} className="h-4 w-4" />
                 ) : (
-                  <List strokeWidth={1.65} className="h-3.5 w-3.5" />
+                  <List strokeWidth={1.75} className="h-4 w-4" />
                 )}
               </button>
               <button
                 type="button"
                 onClick={() => setShowCreateModal(true)}
                 title={t.sidebar.newTask}
-                className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-slate-900 text-white shadow-2xs transition hover:bg-slate-800 active:scale-95"
+                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-slate-900 text-white shadow-2xs transition hover:bg-slate-800 active:scale-95"
               >
-                <Plus strokeWidth={2} className="h-3.5 w-3.5" />
+                <Plus strokeWidth={2} className="h-4 w-4" />
               </button>
             </div>
 
             {/* Row 2: Borderless Minimal Status Filter Tabs */}
-            <div className="flex items-center gap-0.5 overflow-x-auto text-[11px]">
+            <div className="flex items-center gap-0.5 overflow-x-auto text-[12.5px]">
               {TASK_FILTERS.map((st) => {
                 const active = taskStatusFilter === st;
                 return (
@@ -969,7 +969,7 @@ export function Sidebar() {
                       }}
                       title={`${task.title}${task.branchName ? ` · ${task.branchName}` : ''}`}
                       className={`group relative cursor-pointer rounded-lg transition-all ${
-                        isChild ? 'px-2 py-1' : 'px-2 py-1.5'
+                        isChild ? 'px-2.5 py-1.5' : 'px-2.5 py-2'
                       } ${
                         isTaskRunning
                           ? 'phasor-sidebar-running text-slate-950'
@@ -1015,13 +1015,13 @@ export function Sidebar() {
                           <span
                             className={`relative flex shrink-0 items-center justify-center rounded-md ${
                               isChild
-                                ? 'h-4 w-4 bg-violet-50/70'
-                                : 'h-5 w-5 bg-slate-100/80'
+                                ? 'h-5 w-5 bg-violet-50/70'
+                                : 'h-6 w-6 bg-slate-100/80'
                             }`}
                           >
-                            <AgentBrandIcon agentId={task.activeAgentId} size={isChild ? 11 : 13} />
+                            <AgentBrandIcon agentId={task.activeAgentId} size={isChild ? 13 : 16} />
                             <span
-                              className={`absolute -right-0.5 -bottom-0.5 h-1.5 w-1.5 rounded-full ring-1 ring-white ${
+                              className={`absolute -right-0.5 -bottom-0.5 h-2 w-2 rounded-full ring-1 ring-white ${
                                 STATUS_DOT[task.status] ?? STATUS_DOT.todo
                               }`}
                             />
@@ -1051,7 +1051,7 @@ export function Sidebar() {
                               )}
                               <span
                                 className={`truncate ${
-                                  isChild ? 'text-[11.5px]' : 'text-[12.5px]'
+                                  isChild ? 'text-[13px]' : 'text-[14px]'
                                 } ${
                                   selected
                                     ? 'font-semibold text-slate-950'
@@ -1222,29 +1222,29 @@ export function Sidebar() {
                 );
                 return (
                   <div key={key} className="mb-1.5 space-y-0.5">
-                    <div className="group/proj flex items-center justify-between gap-1 rounded-lg px-1.5 py-1 text-[11.5px] font-medium text-slate-600 transition hover:bg-slate-100/80 hover:text-slate-900">
+                    <div className="group/proj flex items-center justify-between gap-1 rounded-lg px-2 py-1.5 text-[13.5px] font-medium text-slate-600 transition hover:bg-slate-100/80 hover:text-slate-900">
                       <button
                         type="button"
                         onClick={() =>
                           setCollapsedProjects((prev) => ({ ...prev, [key]: !isProjCollapsed }))
                         }
-                        className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+                        className="flex min-w-0 flex-1 items-center gap-2 text-left"
                       >
                         <ChevronRight
                           strokeWidth={1.75}
-                          className={`h-3 w-3 shrink-0 text-slate-400 transition-transform duration-200 ${
+                          className={`h-3.5 w-3.5 shrink-0 text-slate-400 transition-transform duration-200 ${
                             isProjCollapsed ? '' : 'rotate-90'
                           }`}
                         />
                         {isProjCollapsed ? (
-                          <Folder strokeWidth={1.75} className="h-3.5 w-3.5 shrink-0 text-amber-500/90" />
+                          <Folder strokeWidth={1.75} className="h-4 w-4 shrink-0 text-amber-500/90" />
                         ) : (
-                          <FolderOpen strokeWidth={1.75} className="h-3.5 w-3.5 shrink-0 text-amber-500" />
+                          <FolderOpen strokeWidth={1.75} className="h-4 w-4 shrink-0 text-amber-500" />
                         )}
                         <span className="truncate font-semibold tracking-tight text-slate-800">
                           {group.label}
                         </span>
-                        <span className="shrink-0 rounded-full bg-slate-200/70 px-1.5 py-0 text-[9.5px] font-medium text-slate-500">
+                        <span className="shrink-0 rounded-full bg-slate-200/70 px-1.5 py-0 text-[11px] font-medium text-slate-500">
                           {group.items.length}
                         </span>
                         {hasRunningInGroup && (
