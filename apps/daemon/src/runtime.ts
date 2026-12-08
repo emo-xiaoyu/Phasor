@@ -97,6 +97,8 @@ import type {
   MergeSubTopicBackInput,
   MergeWorktreeInput,
   MergeWorktreeResult,
+  BuiltinSkillId,
+  BuiltinSkillsStatusResponse,
   OrchestrationStatusResponse,
   PhasorSettings,
   PickFolderResponse,
@@ -126,6 +128,17 @@ import type {
 } from '@phasor/protocol';
 import { PhasorBotController } from './bot.js';
 import { DaemonLogger } from './logger.js';
+import {
+  type BrowserCommandAction,
+  type BrowserConsoleEntry,
+  BrowserBridgeManager,
+  validateBrowserUrl
+} from './services/browser-bridge.js';
+import {
+  buildBuiltinSkillGuide,
+  inspectAllBuiltinSkills,
+  installBuiltinSkills
+} from './services/builtin-skills.js';
 import {
   buildOrchestrationGuide,
   inspectOrchestrationStatus,
@@ -189,11 +202,13 @@ export class PhasorRuntime {
   private refreshTimer: ReturnType<typeof setInterval> | null = null;
   private startupTimer: ReturnType<typeof setTimeout> | null = null;
   private updateCheckTimer: ReturnType<typeof setInterval> | null = null;
+  readonly browserBridge: BrowserBridgeManager;
 
   constructor(private readonly dataDir: string) {
     this.logger = new DaemonLogger(dataDir);
     this.store = new PhasorStore(dataDir);
     this.trees = new EventTreeStore(dataDir);
+    this.browserBridge = new BrowserBridgeManager(dataDir);
     this.worktreesRoot = path.join(dataDir, 'worktrees');
     setDiscoveryCacheFile(path.join(dataDir, 'agents-cache.json'));
     for (const [scopeKey, tools] of Object.entries(this.store.getAllowedToolsMap())) {
@@ -259,6 +274,7 @@ export class PhasorRuntime {
       clearInterval(this.updateCheckTimer);
       this.updateCheckTimer = null;
     }
+    this.browserBridge.dispose();
     this.bot.dispose();
   }
 
@@ -761,6 +777,12 @@ export class PhasorRuntime {
       orchestration: patch.orchestration
         ? { ...cur.orchestration, ...patch.orchestration }
         : cur.orchestration,
+      browserSkill: patch.browserSkill
+        ? { ...cur.browserSkill, ...patch.browserSkill }
+        : cur.browserSkill,
+      computerUse: patch.computerUse
+        ? { ...cur.computerUse, ...patch.computerUse }
+        : cur.computerUse,
       general: patch.general ? { ...cur.general, ...patch.general } : cur.general,
       bot: nextBot
     };
@@ -1456,6 +1478,117 @@ export class PhasorRuntime {
       detectedAgents: detectAgents(),
       settings: settings.orchestration
     });
+  }
+
+  getBuiltinSkillsStatus(): BuiltinSkillsStatusResponse {
+    const settings = this.store.getSettings();
+    return inspectAllBuiltinSkills({
+      detectedAgents: detectAgents(),
+      orchestration: settings.orchestration,
+      browserSkill: settings.browserSkill,
+      computerUse: settings.computerUse,
+      browserBridgeConnected: this.browserBridge.isConnected(),
+      computerEmergencyStopped: false
+    });
+  }
+
+  installBuiltinSkills(opts?: {
+    skillIds?: BuiltinSkillId[];
+    targetIds?: string[];
+  }): BuiltinSkillsStatusResponse {
+    const settings = this.store.getSettings();
+    const res = installBuiltinSkills({
+      detectedAgents: detectAgents(),
+      orchestration: settings.orchestration,
+      browserSkill: settings.browserSkill,
+      computerUse: settings.computerUse,
+      browserBridgeConnected: this.browserBridge.isConnected(),
+      computerEmergencyStopped: false,
+      skillIds: opts?.skillIds,
+      targetIds: opts?.targetIds
+    });
+    this.log(
+      'info',
+      'skills',
+      `Installed/synced builtin skills (${(opts?.skillIds ?? ['phasor-orchestration', 'phasor-browser']).join(', ')})`
+    );
+    return res;
+  }
+
+  getBuiltinSkillGuide(skillId: BuiltinSkillId, daemonUrl = 'http://127.0.0.1:4318'): string {
+    const settings = this.store.getSettings();
+    return buildBuiltinSkillGuide({
+      skillId,
+      daemonUrl,
+      availableAgents: detectAgents(),
+      orchestration: settings.orchestration,
+      browserSkill: settings.browserSkill,
+      computerUse: settings.computerUse,
+      browserBridgeConnected: this.browserBridge.isConnected(),
+      computerEmergencyStopped: false
+    });
+  }
+
+  async executeBrowserAction(
+    action: BrowserCommandAction,
+    params: Record<string, unknown> = {}
+  ): Promise<Record<string, unknown>> {
+    const settings = this.store.getSettings().browserSkill;
+    if (!settings.enabled) {
+      throw new Error(
+        'BROWSER_SKILL_DISABLED: Built-in browser control is disabled in Phasor Settings.'
+      );
+    }
+    if (action === 'eval' && !settings.allowEval) {
+      throw new Error(
+        'BROWSER_EVAL_DISABLED: Executing JavaScript via browser_eval is disabled in Phasor Settings.'
+      );
+    }
+
+    const payload: Record<string, unknown> = {
+      ...params,
+      autoOpenInspector: settings.autoOpenInspector
+    };
+
+    if (action === 'navigate') {
+      const normalizedUrl = validateBrowserUrl(String(params.url ?? ''));
+      payload.url = normalizedUrl;
+      if (typeof params.taskId === 'string' && params.taskId.trim()) {
+        const task = this.store.getTask(params.taskId.trim());
+        if (task) {
+          this.store.upsertTask({
+            ...task,
+            previewUrl: normalizedUrl,
+            updatedAt: new Date().toISOString()
+          });
+        }
+      }
+    }
+
+    const result = await this.browserBridge.sendCommand(action, payload);
+    if (action === 'screenshot' && typeof result.base64 === 'string' && result.base64.length > 0) {
+      const saved = this.browserBridge.saveScreenshot({
+        taskId: typeof params.taskId === 'string' ? params.taskId : undefined,
+        base64: result.base64,
+        retentionHours: settings.screenshotRetentionHours
+      });
+      return {
+        filePath: saved.filePath,
+        bytes: saved.bytes,
+        width: result.width ?? null,
+        height: result.height ?? null,
+        url: result.url ?? null
+      };
+    }
+    return result;
+  }
+
+  getBrowserConsoleLogs(filter?: {
+    taskId?: string;
+    level?: string;
+    limit?: number;
+  }): BrowserConsoleEntry[] {
+    return this.browserBridge.getConsoleLogs(filter);
   }
 
   installOrchestrationSkill(targetIds?: string[]): OrchestrationStatusResponse {

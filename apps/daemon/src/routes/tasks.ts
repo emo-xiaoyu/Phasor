@@ -1,4 +1,6 @@
 import {
+  BuiltinSkillIdSchema,
+  type BuiltinSkillId,
   CreateSubTopicInputSchema,
   CreateTaskInputSchema,
   ForkNodeInputSchema,
@@ -10,7 +12,7 @@ import {
   StartRunInputSchema,
   UpdateTaskInputSchema
 } from '@phasor/protocol';
-import type { Hono } from 'hono';
+import type { Context, Hono } from 'hono';
 import type { PhasorRuntime } from '../runtime.js';
 import type { TerminalManager } from '../terminal.js';
 
@@ -35,6 +37,67 @@ export function registerTaskRoutes(
 
   app.get('/api/orchestration/guide', (c) => {
     return c.text(runtime.getOrchestrationGuide());
+  });
+
+  // Unified Built-in Skills Hub routes
+  app.get('/api/skills/builtin/status', (c) => {
+    return c.json(runtime.getBuiltinSkillsStatus());
+  });
+
+  app.post('/api/skills/builtin/install', async (c) => {
+    let body: { skillIds?: BuiltinSkillId[]; targetIds?: string[] } = {};
+    try {
+      body = (await c.req.json()) as { skillIds?: BuiltinSkillId[]; targetIds?: string[] };
+    } catch {
+      body = {};
+    }
+    return c.json(runtime.installBuiltinSkills(body));
+  });
+
+  app.get('/api/skills/builtin/:skillId/guide', (c) => {
+    const parsed = BuiltinSkillIdSchema.safeParse(c.req.param('skillId'));
+    if (!parsed.success) {
+      return c.json({ error: 'Unknown builtin skillId' }, 404);
+    }
+    return c.text(runtime.getBuiltinSkillGuide(parsed.data));
+  });
+
+  // Built-in Browser Control routes
+  const handleBrowserPost = (
+    action: 'navigate' | 'snapshot' | 'screenshot' | 'click' | 'type' | 'scroll' | 'eval' | 'reload'
+  ) => async (c: Context) => {
+    let body: Record<string, unknown> = {};
+    try {
+      body = (await c.req.json()) as Record<string, unknown>;
+    } catch {
+      body = {};
+    }
+    try {
+      const result = await runtime.executeBrowserAction(action, body);
+      return c.json(result);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      const status = message.startsWith('BROWSER_BRIDGE_OFFLINE') ? 503 : 400;
+      return c.json({ error: message }, status);
+    }
+  };
+
+  app.post('/api/browser/navigate', handleBrowserPost('navigate'));
+  app.post('/api/browser/snapshot', handleBrowserPost('snapshot'));
+  app.post('/api/browser/screenshot', handleBrowserPost('screenshot'));
+  app.post('/api/browser/click', handleBrowserPost('click'));
+  app.post('/api/browser/type', handleBrowserPost('type'));
+  app.post('/api/browser/scroll', handleBrowserPost('scroll'));
+  app.post('/api/browser/eval', handleBrowserPost('eval'));
+  app.post('/api/browser/reload', handleBrowserPost('reload'));
+
+  app.get('/api/browser/console', (c) => {
+    const taskId = c.req.query('taskId') || undefined;
+    const level = c.req.query('level') || undefined;
+    const limitRaw = Number(c.req.query('limit') ?? 50);
+    const limit = Number.isFinite(limitRaw) ? limitRaw : 50;
+    const logs = runtime.getBrowserConsoleLogs({ taskId, level, limit });
+    return c.json({ count: logs.length, logs });
   });
 
   app.get('/api/tasks/:id/workers', (c) => {

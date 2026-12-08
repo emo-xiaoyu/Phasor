@@ -146,6 +146,128 @@ export const PHASOR_MCP_TOOLS: McpToolDefinition[] = [
     }
   },
   {
+    name: 'phasor_get_skill_guide',
+    description:
+      'Retrieve the live version-matched guide for any Phasor built-in skill: "phasor-orchestration", "phasor-browser", or "phasor-computer".',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        skillId: {
+          type: 'string',
+          enum: ['phasor-orchestration', 'phasor-browser', 'phasor-computer'],
+          description: 'Built-in skill identifier'
+        }
+      },
+      required: ['skillId']
+    }
+  },
+  {
+    name: 'phasor_browser_navigate',
+    description:
+      'Navigate the Phasor built-in preview browser to an http:// or https:// URL and optionally auto-open the Inspector Browser tab.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        url: { type: 'string', description: 'Target URL (http:// or https://)' },
+        taskId: { type: 'string', description: 'Optional task ID to bind the preview URL' }
+      },
+      required: ['url']
+    }
+  },
+  {
+    name: 'phasor_browser_snapshot',
+    description:
+      'Capture a compact numbered interactive DOM/ARIA tree ([e1], [e2], ...) from the Phasor built-in browser for reliable element targeting.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        taskId: { type: 'string', description: 'Optional task ID' },
+        maxElements: { type: 'number', description: 'Maximum interactive elements to return (default 120)' }
+      }
+    }
+  },
+  {
+    name: 'phasor_browser_screenshot',
+    description:
+      'Capture a PNG screenshot of the Phasor built-in preview browser and return the saved local file path.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        taskId: { type: 'string', description: 'Optional task ID' }
+      }
+    }
+  },
+  {
+    name: 'phasor_browser_click',
+    description:
+      'Click an element in the Phasor built-in preview browser by snapshot ref (e.g. "e3"), CSS selector, or viewport coordinates (x, y).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        ref: { type: 'string', description: 'Element ref from phasor_browser_snapshot (e.g. "e3")' },
+        selector: { type: 'string', description: 'CSS selector fallback' },
+        x: { type: 'number', description: 'Optional viewport X coordinate' },
+        y: { type: 'number', description: 'Optional viewport Y coordinate' },
+        taskId: { type: 'string', description: 'Optional task ID' }
+      }
+    }
+  },
+  {
+    name: 'phasor_browser_type',
+    description:
+      'Type or fill text into an input/textarea/contenteditable element in the Phasor built-in browser.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        ref: { type: 'string', description: 'Element ref from phasor_browser_snapshot' },
+        selector: { type: 'string', description: 'CSS selector fallback' },
+        text: { type: 'string', description: 'Text to type' },
+        clear: { type: 'boolean', description: 'Clear existing value before typing (default true)' },
+        pressEnter: { type: 'boolean', description: 'Dispatch Enter key after typing' },
+        taskId: { type: 'string', description: 'Optional task ID' }
+      },
+      required: ['text']
+    }
+  },
+  {
+    name: 'phasor_browser_scroll',
+    description: 'Scroll the Phasor built-in browser page or a target element.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        deltaY: { type: 'number', description: 'Vertical scroll pixels (positive scrolls down)' },
+        deltaX: { type: 'number', description: 'Horizontal scroll pixels' },
+        ref: { type: 'string', description: 'Optional element ref to scroll into view' },
+        taskId: { type: 'string', description: 'Optional task ID' }
+      }
+    }
+  },
+  {
+    name: 'phasor_browser_eval',
+    description:
+      'Evaluate a JavaScript expression inside the Phasor built-in browser page context (requires allowEval setting).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        expression: { type: 'string', description: 'JavaScript expression to evaluate' },
+        taskId: { type: 'string', description: 'Optional task ID' }
+      },
+      required: ['expression']
+    }
+  },
+  {
+    name: 'phasor_browser_console_logs',
+    description: 'Read recent console messages and runtime errors captured from the Phasor built-in browser.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        taskId: { type: 'string', description: 'Optional task ID filter' },
+        level: { type: 'string', enum: ['log', 'info', 'warn', 'error'], description: 'Optional log level filter' },
+        limit: { type: 'number', description: 'Maximum entries (default 50)' }
+      }
+    }
+  },
+  {
     name: 'phasor_spawn_worker',
     description:
       'Spawn a collaborating worker agent (e.g. codex, claude, gemini, opencode) inside the same workspace/worktree as a parent task. The worker runs in parallel and automatically reports its result back to the coordinator parent task when finished.',
@@ -338,6 +460,51 @@ async function executeToolCall(
 
     case 'phasor_get_orchestration_guide': {
       return toolSuccess(runtime.getOrchestrationGuide());
+    }
+
+    case 'phasor_get_skill_guide': {
+      const skillId = typeof args.skillId === 'string' ? args.skillId.trim() : '';
+      if (
+        skillId !== 'phasor-orchestration' &&
+        skillId !== 'phasor-browser' &&
+        skillId !== 'phasor-computer'
+      ) {
+        return toolError('Invalid skillId. Expected phasor-orchestration, phasor-browser, or phasor-computer.');
+      }
+      return toolSuccess(runtime.getBuiltinSkillGuide(skillId));
+    }
+
+    case 'phasor_browser_navigate':
+    case 'phasor_browser_snapshot':
+    case 'phasor_browser_screenshot':
+    case 'phasor_browser_click':
+    case 'phasor_browser_type':
+    case 'phasor_browser_scroll':
+    case 'phasor_browser_eval': {
+      const actionMap = {
+        phasor_browser_navigate: 'navigate',
+        phasor_browser_snapshot: 'snapshot',
+        phasor_browser_screenshot: 'screenshot',
+        phasor_browser_click: 'click',
+        phasor_browser_type: 'type',
+        phasor_browser_scroll: 'scroll',
+        phasor_browser_eval: 'eval'
+      } as const;
+      try {
+        const result = await runtime.executeBrowserAction(actionMap[name], args);
+        return toolSuccess(result);
+      } catch (err) {
+        return toolError(err instanceof Error ? err.message : String(err));
+      }
+    }
+
+    case 'phasor_browser_console_logs': {
+      const logs = runtime.getBrowserConsoleLogs({
+        taskId: typeof args.taskId === 'string' ? args.taskId : undefined,
+        level: typeof args.level === 'string' ? args.level : undefined,
+        limit: typeof args.limit === 'number' ? args.limit : 50
+      });
+      return toolSuccess({ count: logs.length, logs });
     }
 
     case 'phasor_spawn_worker': {

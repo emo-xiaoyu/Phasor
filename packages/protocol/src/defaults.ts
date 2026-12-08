@@ -115,6 +115,20 @@ export const DEFAULT_SETTINGS: PhasorSettings = {
     autoArchiveCompletedMinutes: 0,
     allowCoordinatorApproveWorker: false
   },
+  browserSkill: {
+    enabled: true,
+    allowEval: true,
+    autoOpenInspector: true,
+    screenshotRetentionHours: 24
+  },
+  computerUse: {
+    enabled: false,
+    accessMode: 'denylist',
+    allowedProcesses: [],
+    deniedProcesses: ['1password', 'bitwarden', 'keepass', 'keepassxc', 'credentialuibroker'],
+    requireApprovalForInput: false,
+    maxUiTreeNodes: 250
+  },
   general: {
     surfaceTheme: 'porcelain',
     uiDensity: 'comfortable',

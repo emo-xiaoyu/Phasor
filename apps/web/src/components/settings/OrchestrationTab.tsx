@@ -1,4 +1,4 @@
-import type { OrchestrationStatusResponse } from '@phasor/protocol';
+import type { BuiltinSkillId, BuiltinSkillsStatusResponse } from '@phasor/protocol';
 import {
   ArrowRightLeft,
   Check,
@@ -7,12 +7,14 @@ import {
   Download,
   GitBranch,
   GitFork,
+  Globe,
   Layers,
   Loader2,
+  Monitor,
   RefreshCw,
   Workflow
 } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from '../../api';
 import { useI18n } from '../../i18n';
 import { usePhasorStore } from '../../store';
@@ -23,7 +25,11 @@ export function OrchestrationTab() {
   const isZh = locale === 'zh';
   const { settings, saveSettings } = usePhasorStore();
 
-  const [status, setStatus] = useState<OrchestrationStatusResponse | null>(null);
+  const [hub, setHub] = useState<BuiltinSkillsStatusResponse | null>(null);
+  const [selectedSkills, setSelectedSkills] = useState<BuiltinSkillId[]>([
+    'phasor-orchestration',
+    'phasor-browser'
+  ]);
   const [loading, setLoading] = useState(false);
   const [installingId, setInstallingId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -36,11 +42,18 @@ export function OrchestrationTab() {
     allowCoordinatorApproveWorker: false
   };
 
+  const browserCfg = settings.browserSkill ?? {
+    enabled: true,
+    allowEval: true,
+    autoOpenInspector: true,
+    screenshotRetentionHours: 24
+  };
+
   const loadStatus = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await api.getOrchestrationStatus();
-      setStatus(res);
+      const res = await api.getBuiltinSkillsStatus();
+      setHub(res);
     } finally {
       setLoading(false);
     }
@@ -50,12 +63,25 @@ export function OrchestrationTab() {
     void loadStatus();
   }, [loadStatus]);
 
+  const toggleSkillSelection = (skillId: BuiltinSkillId) => {
+    setSelectedSkills((prev) =>
+      prev.includes(skillId)
+        ? prev.length > 1
+          ? prev.filter((id) => id !== skillId)
+          : prev
+        : [...prev, skillId]
+    );
+  };
+
   const handleInstall = async (targetIds?: string[]) => {
     const key = targetIds?.length === 1 ? targetIds[0] : '__all__';
     setInstallingId(key);
     try {
-      const res = await api.installOrchestrationSkill(targetIds);
-      setStatus(res);
+      const res = await api.installBuiltinSkills({
+        skillIds: selectedSkills,
+        ...(targetIds ? { targetIds } : {})
+      });
+      setHub(res);
     } finally {
       setInstallingId(null);
     }
@@ -64,6 +90,12 @@ export function OrchestrationTab() {
   const updateOrch = (patch: Partial<typeof orch>) => {
     void saveSettings({
       orchestration: { ...orch, ...patch }
+    });
+  };
+
+  const updateBrowserCfg = (patch: Partial<typeof browserCfg>) => {
+    void saveSettings({
+      browserSkill: { ...browserCfg, ...patch }
     });
   };
 
@@ -77,20 +109,78 @@ export function OrchestrationTab() {
     }
   };
 
-  const allUpToDate =
-    status !== null && status.detectedCount > 0 && status.upToDateCount === status.detectedCount;
+  const skillMetaList = useMemo(
+    () => [
+      {
+        id: 'phasor-orchestration' as BuiltinSkillId,
+        icon: Workflow,
+        title: isZh ? '多智能体编排' : 'Agent Orchestration',
+        desc: isZh
+          ? '让 Agent 通过 Phasor 协调多个引擎并行/隔离执行任务并自动汇总汇报'
+          : 'Coordinate multiple coding agents in shared or isolated worktrees with auto-reporting',
+        phaseBadge: null as string | null
+      },
+      {
+        id: 'phasor-browser' as BuiltinSkillId,
+        icon: Globe,
+        title: isZh ? '内置浏览器控制' : 'Built-in Browser Control',
+        desc: isZh
+          ? '让 Agent 直接操作 Phasor 内置预览浏览器：DOM 快照、点击输入、截屏与查错'
+          : 'Let agents navigate, snapshot DOM/ARIA refs, click, type, screenshot, and read console errors in Phasor preview',
+        phaseBadge: null as string | null
+      },
+      {
+        id: 'phasor-computer' as BuiltinSkillId,
+        icon: Monitor,
+        title: isZh ? '计算机控制' : 'Computer Control',
+        desc: isZh
+          ? '通过原生控件树与安全护栏操控本机桌面窗口、截屏与键鼠输入（默认关闭）'
+          : 'Control local desktop windows via native UI Automation and guarded input (disabled by default)',
+        phaseBadge: isZh ? 'Phase 2 驱动即将接入' : 'Driver in Phase 2'
+      }
+    ],
+    [isZh]
+  );
+
+  // Aggregate per-target coverage for the currently selected skills
+  const mergedTargets = useMemo(() => {
+    if (!hub || hub.skills.length === 0) return [];
+    const activeSummaries = hub.skills.filter((s) => selectedSkills.includes(s.id));
+    if (activeSummaries.length === 0) return [];
+    const baseTargets = activeSummaries[0].targets;
+    return baseTargets.map((base) => {
+      const upToDateAll = activeSummaries.every((s) => {
+        const match = s.targets.find((t) => t.id === base.id);
+        return Boolean(match?.upToDate);
+      });
+      const installedCount = activeSummaries.filter((s) => {
+        const match = s.targets.find((t) => t.id === base.id);
+        return Boolean(match?.upToDate);
+      }).length;
+      return {
+        ...base,
+        upToDateAll,
+        installedCount,
+        totalSelected: activeSummaries.length
+      };
+    });
+  }, [hub, selectedSkills]);
+
+  const detectedTargets = mergedTargets.filter((t) => t.detected);
+  const allSelectedUpToDate =
+    detectedTargets.length > 0 && detectedTargets.every((t) => t.upToDateAll);
 
   const scenarios = [
     {
-      id: 'handover',
-      icon: ArrowRightLeft,
-      title: isZh ? '移交当前任务' : 'Hand off active task',
+      id: 'browser-verify',
+      icon: Globe,
+      title: isZh ? '内置浏览器自动验收页面' : 'Verify UI in built-in browser',
       desc: isZh
-        ? '将当前任务完整上下文与变更移交给另一个引擎继续执行'
-        : 'Transfer ownership with full context and worktree diff to another agent',
+        ? '让 Agent 打开本地开发页、抓取控件快照、点击交互并截屏自查控制台报错'
+        : 'Open local dev URL, snapshot controls, click through flows, capture PNG, and check console errors',
       prompt: isZh
-        ? '请把当前任务交接给 Codex 继续完成剩余实现并验证单测。'
-        : 'Hand off this task to Codex with full context to finish and verify tests.'
+        ? '请使用 Phasor 内置浏览器打开 http://localhost:5173，检查页面交互与控制台是否有报错，并截一张图汇报结果。'
+        : 'Open http://localhost:5173 in Phasor built-in browser, verify key interactions and console errors, and capture a screenshot.'
     },
     {
       id: 'parallel',
@@ -104,292 +194,510 @@ export function OrchestrationTab() {
         : 'Act as coordinator: spawn Codex for core implementation, spawn Claude for edge-case tests, update docs yourself, and summarize once all workers finish.'
     },
     {
-      id: 'staged',
-      icon: Layers,
-      title: isZh ? '分阶段流水线' : 'Staged multi-agent pipeline',
+      id: 'handover',
+      icon: ArrowRightLeft,
+      title: isZh ? '移交当前任务' : 'Hand off active task',
       desc: isZh
-        ? '按「实现 → 代码审查 → 测试验收」依次调度不同专长 Agent'
-        : 'Run implementation, code review, and verification sequentially across specialized agents',
+        ? '将当前任务完整上下文与变更移交给另一个引擎继续执行'
+        : 'Transfer ownership with full context and worktree diff to another agent',
       prompt: isZh
-        ? '先由你完成实现，完成后自动派发 Codex 进行安全与边界审查并把结论回报给你修复。'
-        : 'Implement first, then dispatch Codex for a security and edge-case review and apply its findings.'
+        ? '请把当前任务交接给 Codex 继续完成剩余实现并验证单测。'
+        : 'Hand off this task to Codex with full context to finish and verify tests.'
     },
     {
-      id: 'worktree',
+      id: 'isolated-pr',
       icon: GitBranch,
-      title: isZh ? '拆分独立 Worktree 方案' : 'Split into isolated worktrees',
+      title: isZh ? '大变更拆分独立工作树' : 'Split large change into isolated worktrees',
       desc: isZh
-        ? '为每个子 Agent 分配独立 Worktree 分支并行改造，验收后一键合回'
-        : 'Assign isolated worktrees to parallel workers for safe reviewable merges',
+        ? '为每个子 Agent 分配独立 Git worktree 分支并行开发，验收后再合并回父分支'
+        : 'Assign separate Git worktrees to workers so parallel changes stay conflict-free and reviewable',
       prompt: isZh
-        ? '请为后端改造和前端重构分别创建独立 Worktree 的协作 Agent 并行推进。'
-        : 'Spawn isolated worktree workers for backend and frontend changes in parallel.'
+        ? '请把这项重构拆成 2 个独立 worktree 子任务分别交给 Codex 和 Claude 并行实现，完成后我再逐个合并回主分支。'
+        : 'Split this refactor into 2 isolated worktree workers on Codex and Claude so I can review and merge each cleanly.'
     }
   ];
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-6">
       <div>
-        <h3 className="text-base font-bold text-slate-900">
-          {isZh ? '多 Agent 编排' : 'Multi-Agent Orchestration'}
+        <h3 className="text-base font-semibold text-slate-900">
+          {isZh ? '编排与内置技能' : 'Orchestration & Built-in Skills'}
         </h3>
         <p className="mt-0.5 text-xs text-slate-500">
           {isZh
-            ? '向本地所有已检测到的 Coding Agent 分发编排技能，让主控 Agent 自主调度其他引擎并行协作并自动回报结果。'
-            : 'Distribute the orchestration skill across local coding agents so a coordinator can spawn and aggregate multi-engine workers.'}
+            ? '为本机所有已接入的编码 Agent 一键分发 Phasor 编排、内置浏览器控制与计算机控制技能'
+            : 'Distribute Phasor orchestration, built-in browser control, and computer control skills to all local coding agents'}
         </p>
       </div>
 
-      {/* Skill Distribution & Coverage Card */}
-      <div className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="flex items-start gap-2.5">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-sky-50 text-sky-600 ring-1 ring-sky-200/70">
-              <Workflow className="h-4.5 w-4.5" />
-            </div>
-            <div>
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="text-sm font-semibold text-slate-900">
-                  {isZh ? '编排技能（phasor-orchestration）' : 'Orchestration Skill (phasor-orchestration)'}
-                </span>
-                {status && (
-                  <span
-                    className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                      allUpToDate
-                        ? 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200/80'
-                        : 'bg-amber-50 text-amber-800 ring-1 ring-amber-200/80'
-                    }`}
-                  >
-                    <span
-                      className={`h-1.5 w-1.5 rounded-full ${
-                        allUpToDate ? 'bg-emerald-500' : 'bg-amber-500'
-                      }`}
-                    />
-                    {allUpToDate
-                      ? isZh
-                        ? '已最新'
-                        : 'Up to date'
-                      : isZh
-                        ? `待同步 (${status.upToDateCount}/${status.detectedCount})`
-                        : `Sync needed (${status.upToDateCount}/${status.detectedCount})`}
-                  </span>
-                )}
-              </div>
-              <p className="mt-0.5 text-[11.5px] text-slate-500">
-                {isZh
-                  ? '各 Agent 目录仅安装轻量发现桩，运行时从当前 Daemon 动态拉取版本匹配的完整编排指南。'
-                  : 'Installs a lightweight discovery stub per agent; live version-matched instructions are served dynamically by the running daemon.'}
-              </p>
-            </div>
+      {/* Three Built-in Skill Cards */}
+      <div className="rounded-xl border border-slate-200/80 bg-white p-5 shadow-xs space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <span className="text-sm font-semibold text-slate-900">
+              {isZh ? '为智能体提供 Phasor 技能' : 'Phasor Built-in Skills'}
+            </span>
+            {hub && (
+              <span
+                className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                  hub.browserBridgeConnected
+                    ? 'bg-emerald-50 text-emerald-700'
+                    : 'bg-slate-100 text-slate-500'
+                }`}
+              >
+                <span
+                  className={`h-1.5 w-1.5 rounded-full ${
+                    hub.browserBridgeConnected ? 'bg-emerald-500' : 'bg-slate-400'
+                  }`}
+                />
+                {hub.browserBridgeConnected
+                  ? isZh
+                    ? '浏览器桥接已连接'
+                    : 'Browser Bridge Online'
+                  : isZh
+                    ? '浏览器桥接未连接'
+                    : 'Browser Bridge Offline'}
+              </span>
+            )}
           </div>
-
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-2">
             <button
               type="button"
-              disabled={loading}
               onClick={() => void loadStatus()}
-              className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-medium text-slate-600 transition hover:bg-slate-50 disabled:opacity-50"
+              disabled={loading}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
             >
-              <RefreshCw className={`h-3 w-3 ${loading ? 'animate-spin' : ''}`} />
-              <span>{isZh ? '重新检查' : 'Recheck'}</span>
+              <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+              {isZh ? '重新检查' : 'Recheck'}
             </button>
             <button
               type="button"
-              disabled={installingId !== null}
               onClick={() => void handleInstall()}
-              className="inline-flex items-center gap-1 rounded-xl bg-slate-900 px-3 py-1.5 text-[11px] font-semibold text-white shadow-2xs transition hover:bg-slate-800 disabled:opacity-50"
+              disabled={installingId !== null}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-50"
             >
               {installingId === '__all__' ? (
-                <Loader2 className="h-3 w-3 animate-spin" />
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
               ) : (
-                <Download className="h-3 w-3" />
+                <Download className="h-3.5 w-3.5" />
               )}
-              <span>{isZh ? '一键安装 / 同步全部' : 'Install / Sync All'}</span>
+              {allSelectedUpToDate
+                ? isZh
+                  ? `重新同步所选 (${selectedSkills.length})`
+                  : `Resync Selected (${selectedSkills.length})`
+                : isZh
+                  ? `一键安装所选 (${selectedSkills.length})`
+                  : `Install Selected (${selectedSkills.length})`}
             </button>
           </div>
         </div>
 
-        {/* Agent Coverage List */}
-        {status && (
-          <div className="mt-3.5 border-t border-slate-100 pt-3">
-            <div className="mb-2 flex items-center justify-between text-[11px]">
-              <span className="font-semibold text-slate-700">
-                {isZh ? '代理覆盖范围' : 'Agent Coverage'}
-              </span>
-              <span className="text-slate-500">
-                {isZh
-                  ? `检测到的 ${status.detectedCount} 个目标中，${status.upToDateCount} 个已就绪`
-                  : `${status.upToDateCount} of ${status.detectedCount} detected targets ready`}
-              </span>
-            </div>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          {skillMetaList.map((item) => {
+            const Icon = item.icon;
+            const summary = hub?.skills.find((s) => s.id === item.id);
+            const checked = selectedSkills.includes(item.id);
+            const isUpToDate =
+              summary !== undefined &&
+              summary.detectedCount > 0 &&
+              summary.upToDateCount === summary.detectedCount;
 
-            <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
-              {status.targets.map((target) => (
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => toggleSkillSelection(item.id)}
+                className={`flex flex-col items-start gap-2 rounded-xl border p-3.5 text-left transition ${
+                  checked
+                    ? 'border-slate-900 bg-slate-50/70 ring-1 ring-slate-900/10'
+                    : 'border-slate-200/80 bg-white hover:border-slate-300'
+                }`}
+              >
+                <div className="flex w-full items-center justify-between gap-2">
+                  <div className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700">
+                    <Icon className="h-4 w-4" />
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    {isUpToDate ? (
+                      <span className="inline-flex items-center gap-0.5 text-[11px] font-medium text-emerald-700">
+                        <Check className="h-3 w-3" />
+                        {isZh ? '已安装' : 'Installed'}
+                      </span>
+                    ) : (
+                      <span className="text-[11px] text-slate-400">
+                        {summary
+                          ? `${summary.upToDateCount}/${summary.detectedCount}`
+                          : isZh
+                            ? '检测中'
+                            : '...'}
+                      </span>
+                    )}
+                    <span
+                      className={`flex h-4 w-4 items-center justify-center rounded-full border ${
+                        checked
+                          ? 'border-slate-900 bg-slate-900 text-white'
+                          : 'border-slate-300 bg-white'
+                      }`}
+                    >
+                      {checked && <Check className="h-2.5 w-2.5" />}
+                    </span>
+                  </div>
+                </div>
+                <div>
+                  <div className="text-xs font-semibold text-slate-900">{item.title}</div>
+                  <p className="mt-1 text-[11px] leading-relaxed text-slate-500">{item.desc}</p>
+                </div>
+                {item.phaseBadge && (
+                  <span className="rounded-md bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-amber-700">
+                    {item.phaseBadge}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Agent Coverage */}
+        <div className="border-t border-slate-100 pt-4">
+          <div className="flex items-center justify-between">
+            <div>
+              <div className="text-xs font-semibold text-slate-800">
+                {isZh ? '代理覆盖范围' : 'Agent Coverage'}
+              </div>
+              <div className="mt-0.5 text-xs text-slate-500">
+                {detectedTargets.length > 0
+                  ? isZh
+                    ? `检测到的 ${detectedTargets.length} 个本地技能目录中，${detectedTargets.filter((t) => t.upToDateAll).length} 个已同步全部所选技能`
+                    : `${detectedTargets.filter((t) => t.upToDateAll).length} of ${detectedTargets.length} detected targets have all selected skills up-to-date`
+                  : isZh
+                    ? '正在扫描本机已安装的编码 Agent...'
+                    : 'Scanning locally installed coding agents...'}
+              </div>
+            </div>
+          </div>
+
+          {mergedTargets.length > 0 && (
+            <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
+              {mergedTargets.map((target) => (
                 <div
                   key={target.id}
-                  className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-[11px] ${
-                    target.upToDate
-                      ? 'border-slate-200/80 bg-slate-50/60'
-                      : target.detected
-                        ? 'border-amber-200/80 bg-amber-50/40'
-                        : 'border-slate-100 bg-slate-50/30 opacity-65'
+                  className={`flex items-center justify-between rounded-lg border px-3 py-2 text-xs ${
+                    target.detected
+                      ? 'border-slate-200/80 bg-slate-50/50'
+                      : 'border-slate-100 bg-slate-50/20 opacity-60'
                   }`}
                 >
                   <div className="flex min-w-0 items-center gap-2">
-                    <AgentBrandIcon agentId={target.agentId} size={14} />
+                    <AgentBrandIcon agentId={target.agentId} size={16} />
                     <div className="min-w-0">
                       <div className="truncate font-medium text-slate-800">{target.label}</div>
-                      <div className="truncate font-mono text-[9.5px] text-slate-400">
-                        {target.skillFilePath}
+                      <div className="truncate text-[10px] text-slate-400">
+                        {target.upToDateAll
+                          ? isZh
+                            ? `已最新 (${target.installedCount}/${target.totalSelected})`
+                            : `Up to date (${target.installedCount}/${target.totalSelected})`
+                          : target.installedCount > 0
+                            ? isZh
+                              ? `部分已装 (${target.installedCount}/${target.totalSelected})`
+                              : `Partial (${target.installedCount}/${target.totalSelected})`
+                            : target.detected
+                              ? isZh
+                                ? '未安装'
+                                : 'Not installed'
+                              : isZh
+                                ? '未检测到目录'
+                                : 'Not detected'}
                       </div>
                     </div>
                   </div>
-                  <div className="shrink-0">
-                    {target.upToDate ? (
-                      <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">
-                        <CheckCircle2 className="h-3 w-3" />
-                        {isZh ? '已最新' : 'Ready'}
-                      </span>
+                  <button
+                    type="button"
+                    onClick={() => void handleInstall([target.id])}
+                    disabled={installingId !== null}
+                    className={`shrink-0 rounded-md px-2 py-1 text-[11px] font-medium transition ${
+                      target.upToDateAll
+                        ? 'text-emerald-700 hover:bg-emerald-50'
+                        : 'bg-white text-slate-700 ring-1 ring-slate-200 hover:bg-slate-100'
+                    }`}
+                  >
+                    {installingId === target.id ? (
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                    ) : target.upToDateAll ? (
+                      <CheckCircle2 className="h-3.5 w-3.5" />
+                    ) : isZh ? (
+                      '安装'
                     ) : (
-                      <button
-                        type="button"
-                        disabled={installingId !== null}
-                        onClick={() => void handleInstall([target.id])}
-                        className="inline-flex items-center gap-1 rounded-lg border border-sky-200 bg-white px-2 py-0.5 text-[10px] font-semibold text-sky-700 transition hover:bg-sky-50 disabled:opacity-50"
-                      >
-                        {installingId === target.id ? (
-                          <Loader2 className="h-2.5 w-2.5 animate-spin" />
-                        ) : (
-                          <Download className="h-2.5 w-2.5" />
-                        )}
-                        <span>{target.installed ? (isZh ? '更新' : 'Update') : isZh ? '安装' : 'Install'}</span>
-                      </button>
+                      'Install'
                     )}
-                  </div>
+                  </button>
                 </div>
               ))}
             </div>
-          </div>
-        )}
-      </div>
-
-      {/* Policy Controls Card */}
-      <div className="divide-y divide-slate-100 rounded-2xl border border-slate-200/90 bg-white px-4 shadow-2xs">
-        <div className="flex items-center justify-between gap-4 py-3.5">
-          <div>
-            <div className="text-xs font-semibold text-slate-900">
-              {isZh ? '嵌套工作进程深度' : 'Max Worker Nesting Depth'}
-            </div>
-            <div className="mt-0.5 text-[11px] text-slate-500">
-              {isZh
-                ? '限制协作 Worker 的最大派生代数；设为 1 时仅允许主控单层派发，Worker 不可继续套娃。'
-                : 'Maximum generations of spawned workers. Set to 1 for flat coordinator-only delegation.'}
-            </div>
-          </div>
-          <input
-            type="number"
-            min={1}
-            max={6}
-            value={orch.maxWorkerDepth}
-            onChange={(e) => {
-              const parsed = Math.min(6, Math.max(1, Number(e.target.value) || 1));
-              updateOrch({ maxWorkerDepth: parsed });
-            }}
-            className="w-16 rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-center font-mono text-xs font-semibold text-slate-900 outline-none focus:border-sky-400 focus:bg-white"
-          />
-        </div>
-
-        <label className="flex cursor-pointer items-center justify-between gap-4 py-3.5">
-          <div>
-            <div className="text-xs font-semibold text-slate-900">
-              {isZh ? 'Worker 完成后自动回报主控' : 'Auto-report Worker Results to Coordinator'}
-            </div>
-            <div className="mt-0.5 text-[11px] text-slate-500">
-              {isZh
-                ? '协作 Agent 完成或异常退出时，自动在主控对话流插入「协作回报」卡片。'
-                : 'Posts a structured worker update card back to the coordinator stream when a worker finishes.'}
-            </div>
-          </div>
-          <input
-            type="checkbox"
-            checked={orch.autoReportToParent}
-            onChange={(e) => updateOrch({ autoReportToParent: e.target.checked })}
-            className="h-4 w-4 accent-sky-600"
-          />
-        </label>
-
-        <label className="flex cursor-pointer items-center justify-between gap-4 py-3.5">
-          <div>
-            <div className="text-xs font-semibold text-slate-900">
-              {isZh ? '全部并行 Worker 结束后自动唤醒主控汇总' : 'Auto-wake Coordinator Once All Workers Finish'}
-            </div>
-            <div className="mt-0.5 text-[11px] text-slate-500">
-              {isZh
-                ? '同一工作区下所有并行 Worker 全部结束时，单次唤醒主控 Agent 汇总结果与下一步建议。'
-                : 'Wakes the coordinator once when all active sibling workers finish so it can review and summarize.'}
-            </div>
-          </div>
-          <input
-            type="checkbox"
-            checked={orch.autoWakeCoordinator}
-            onChange={(e) => updateOrch({ autoWakeCoordinator: e.target.checked })}
-            className="h-4 w-4 accent-sky-600"
-          />
-        </label>
-
-        <div className="flex items-center justify-between gap-4 py-3.5">
-          <div>
-            <div className="text-xs font-semibold text-slate-900">
-              {isZh ? '自动归档已完成 Worker（分钟）' : 'Auto-archive Completed Workers (minutes)'}
-            </div>
-            <div className="mt-0.5 text-[11px] text-slate-500">
-              {isZh
-                ? '设为 0 表示永久保留不自动归档；设为大于 0 则在 Worker 完成后静置对应分钟数自动归档。'
-                : 'Set to 0 to keep completed workers open indefinitely, or specify idle minutes before auto-archiving.'}
-            </div>
-          </div>
-          <input
-            type="number"
-            min={0}
-            max={120}
-            value={orch.autoArchiveCompletedMinutes}
-            onChange={(e) => {
-              const parsed = Math.min(120, Math.max(0, Number(e.target.value) || 0));
-              updateOrch({ autoArchiveCompletedMinutes: parsed });
-            }}
-            className="w-16 rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-center font-mono text-xs font-semibold text-slate-900 outline-none focus:border-sky-400 focus:bg-white"
-          />
+          )}
         </div>
       </div>
 
-      {/* Usage Scenarios Quick Cards */}
-      <div>
-        <div className="mb-2 text-xs font-semibold text-slate-800">
-          {isZh ? '如何使用（点击复制示例指令）' : 'How to Use (Click to Copy Prompt)'}
+      {/* Browser Control Policy */}
+      <div className="rounded-xl border border-slate-200/80 bg-white p-5 shadow-xs space-y-4">
+        <div className="flex items-center gap-2">
+          <Globe className="h-4 w-4 text-sky-600" />
+          <div className="text-sm font-semibold text-slate-900">
+            {isZh ? '内置浏览器控制策略' : 'Built-in Browser Control Policy'}
+          </div>
         </div>
-        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-          {scenarios.map((sc) => {
-            const Icon = sc.icon;
-            const copied = copiedId === sc.id;
+
+        <div className="space-y-3 border-t border-slate-100 pt-3">
+          <div className="flex items-center justify-between gap-4">
+            <div>
+              <div className="text-xs font-semibold text-slate-800">
+                {isZh ? '启用内置浏览器控制' : 'Enable built-in browser control'}
+              </div>
+              <div className="mt-0.5 text-xs text-slate-500">
+                {isZh
+                  ? '允许 Agent 通过 MCP / HTTP 操作 Phasor 右下角内置预览浏览器'
+                  : 'Allow agents to navigate, inspect, click, and capture screenshots in Phasor preview'}
+              </div>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={browserCfg.enabled}
+              onClick={() => updateBrowserCfg({ enabled: !browserCfg.enabled })}
+              className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${
+                browserCfg.enabled ? 'bg-slate-900' : 'bg-slate-200'
+              }`}
+            >
+              <span
+                className={`block h-4 w-4 translate-y-0.5 rounded-full bg-white shadow transition-transform ${
+                  browserCfg.enabled ? 'translate-x-4.5' : 'translate-x-0.5'
+                }`}
+              />
+            </button>
+          </div>
+
+          <div className="flex items-center justify-between gap-4">
+            <div>
+              <div className="text-xs font-semibold text-slate-800">
+                {isZh ? '导航时自动展开预览面板' : 'Auto-open Browser Inspector on navigate'}
+              </div>
+              <div className="mt-0.5 text-xs text-slate-500">
+                {isZh
+                  ? '当 Agent 打开网页时自动切到右侧「浏览器」标签，实时查看操作过程'
+                  : 'Automatically open the Inspector Browser tab so you can watch agent actions live'}
+              </div>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={browserCfg.autoOpenInspector}
+              onClick={() => updateBrowserCfg({ autoOpenInspector: !browserCfg.autoOpenInspector })}
+              className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${
+                browserCfg.autoOpenInspector ? 'bg-slate-900' : 'bg-slate-200'
+              }`}
+            >
+              <span
+                className={`block h-4 w-4 translate-y-0.5 rounded-full bg-white shadow transition-transform ${
+                  browserCfg.autoOpenInspector ? 'translate-x-4.5' : 'translate-x-0.5'
+                }`}
+              />
+            </button>
+          </div>
+
+          <div className="flex items-center justify-between gap-4">
+            <div>
+              <div className="text-xs font-semibold text-slate-800">
+                {isZh ? '允许页面 JS 调试求值 (browser_eval)' : 'Allow JavaScript evaluation (browser_eval)'}
+              </div>
+              <div className="mt-0.5 text-xs text-slate-500">
+                {isZh
+                  ? '允许 Agent 在预览页面上下文执行调试表达式以检查前端状态'
+                  : 'Allow agents to run debug JS expressions inside the preview webview'}
+              </div>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={browserCfg.allowEval}
+              onClick={() => updateBrowserCfg({ allowEval: !browserCfg.allowEval })}
+              className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${
+                browserCfg.allowEval ? 'bg-slate-900' : 'bg-slate-200'
+              }`}
+            >
+              <span
+                className={`block h-4 w-4 translate-y-0.5 rounded-full bg-white shadow transition-transform ${
+                  browserCfg.allowEval ? 'translate-x-4.5' : 'translate-x-0.5'
+                }`}
+              />
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Orchestration Policies */}
+      <div className="rounded-xl border border-slate-200/80 bg-white p-5 shadow-xs space-y-4">
+        <div className="flex items-center gap-2">
+          <Workflow className="h-4 w-4 text-indigo-600" />
+          <div className="text-sm font-semibold text-slate-900">
+            {isZh ? '多智能体编排策略' : 'Multi-Agent Orchestration Policy'}
+          </div>
+        </div>
+
+        <div className="space-y-4 border-t border-slate-100 pt-3">
+          <div className="flex items-center justify-between gap-4">
+            <div>
+              <div className="text-xs font-semibold text-slate-800">
+                {isZh ? '嵌套工作进程深度' : 'Max Nested Worker Depth'}
+              </div>
+              <div className="mt-0.5 text-xs text-slate-500">
+                {isZh
+                  ? '工作进程的最大派生代数。设为 1 时代理树扁平，子 Worker 不再派生下级 Worker。'
+                  : 'Maximum worker spawn generations. Set to 1 for a flat tree where workers cannot spawn sub-workers.'}
+              </div>
+            </div>
+            <input
+              type="number"
+              min={1}
+              max={6}
+              value={orch.maxWorkerDepth}
+              onChange={(e) => {
+                const v = Math.max(1, Math.min(6, Number(e.target.value) || 1));
+                updateOrch({ maxWorkerDepth: v });
+              }}
+              className="w-20 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-center text-xs font-medium text-slate-900 focus:border-slate-400 focus:outline-none"
+            />
+          </div>
+
+          <div className="flex items-center justify-between gap-4">
+            <div>
+              <div className="text-xs font-semibold text-slate-800">
+                {isZh ? '自动汇报结果给主控' : 'Auto-report worker results to coordinator'}
+              </div>
+              <div className="mt-0.5 text-xs text-slate-500">
+                {isZh
+                  ? '子 Worker 完成后自动在主控会话中生成结果汇报卡片。'
+                  : 'Automatically post a concise Update from worker card into the coordinator chat upon completion.'}
+              </div>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={orch.autoReportToParent}
+              onClick={() => updateOrch({ autoReportToParent: !orch.autoReportToParent })}
+              className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${
+                orch.autoReportToParent ? 'bg-slate-900' : 'bg-slate-200'
+              }`}
+            >
+              <span
+                className={`block h-4 w-4 translate-y-0.5 rounded-full bg-white shadow transition-transform ${
+                  orch.autoReportToParent ? 'translate-x-4.5' : 'translate-x-0.5'
+                }`}
+              />
+            </button>
+          </div>
+
+          <div className="flex items-center justify-between gap-4">
+            <div>
+              <div className="text-xs font-semibold text-slate-800">
+                {isZh ? '全部 Worker 完成后自动唤醒主控' : 'Auto-wake coordinator when all workers finish'}
+              </div>
+              <div className="mt-0.5 text-xs text-slate-500">
+                {isZh
+                  ? '所有并行 Worker 完成后自动触发主控汇总结果，无需人工催促。'
+                  : 'Automatically trigger a synthesis turn on the coordinator once all parallel workers finish.'}
+              </div>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={orch.autoWakeCoordinator}
+              onClick={() => updateOrch({ autoWakeCoordinator: !orch.autoWakeCoordinator })}
+              className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${
+                orch.autoWakeCoordinator ? 'bg-slate-900' : 'bg-slate-200'
+              }`}
+            >
+              <span
+                className={`block h-4 w-4 translate-y-0.5 rounded-full bg-white shadow transition-transform ${
+                  orch.autoWakeCoordinator ? 'translate-x-4.5' : 'translate-x-0.5'
+                }`}
+              />
+            </button>
+          </div>
+
+          <div className="flex items-center justify-between gap-4">
+            <div>
+              <div className="text-xs font-semibold text-slate-800">
+                {isZh ? '自动归档已完成的 Worker' : 'Auto-archive completed workers'}
+              </div>
+              <div className="mt-0.5 text-xs text-slate-500">
+                {isZh
+                  ? '开启后，已完成且无新消息的协作 Worker 将在指定分钟后自动归档（0 表示关闭）。'
+                  : 'Automatically archive completed worker sub-topics after N minutes of inactivity (0 disables).'}
+              </div>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <input
+                type="number"
+                min={0}
+                max={120}
+                value={orch.autoArchiveCompletedMinutes}
+                onChange={(e) => {
+                  const v = Math.max(0, Math.min(120, Number(e.target.value) || 0));
+                  updateOrch({ autoArchiveCompletedMinutes: v });
+                }}
+                className="w-20 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-center text-xs font-medium text-slate-900 focus:border-slate-400 focus:outline-none"
+              />
+              <span className="text-xs text-slate-500">{isZh ? '分钟' : 'min'}</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Prompt Templates */}
+      <div className="space-y-3">
+        <div>
+          <h4 className="text-sm font-semibold text-slate-900">
+            {isZh ? '如何使用' : 'How to use'}
+          </h4>
+          <p className="mt-0.5 text-xs text-slate-500">
+            {isZh
+              ? '点击卡片复制提示词，直接发送给任意已安装 Phasor 技能的 Agent 即可触发'
+              : 'Click any card to copy a ready-to-use prompt for your coding agent'}
+          </p>
+        </div>
+
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          {scenarios.map((item) => {
+            const Icon = item.icon;
+            const isCopied = copiedId === item.id;
             return (
               <button
-                key={sc.id}
+                key={item.id}
                 type="button"
-                onClick={() => void copyPrompt(sc.id, sc.prompt)}
-                className="group flex items-start justify-between gap-2 rounded-2xl border border-slate-200/85 bg-white p-3 text-left transition hover:border-sky-300 hover:bg-sky-50/30"
+                onClick={() => void copyPrompt(item.id, item.prompt)}
+                className="group flex items-start gap-3 rounded-xl border border-slate-200/80 bg-white p-3.5 text-left transition hover:border-slate-300 hover:bg-slate-50/70"
               >
-                <div className="flex min-w-0 items-start gap-2.5">
-                  <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-600 transition group-hover:bg-sky-100 group-hover:text-sky-700">
-                    <Icon className="h-3.5 w-3.5" />
-                  </span>
-                  <div className="min-w-0">
-                    <div className="text-xs font-semibold text-slate-900">{sc.title}</div>
-                    <div className="mt-0.5 text-[11px] leading-relaxed text-slate-500">{sc.desc}</div>
-                  </div>
+                <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-slate-600 group-hover:bg-white">
+                  <Icon className="h-4 w-4" />
                 </div>
-                <span className="shrink-0 rounded-md p-1 text-slate-400 group-hover:text-sky-600">
-                  {copied ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
-                </span>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-slate-900">{item.title}</span>
+                    <span className="inline-flex items-center gap-1 text-[10px] font-medium text-slate-400 group-hover:text-slate-700">
+                      {isCopied ? (
+                        <>
+                          <Check className="h-3 w-3 text-emerald-600" />
+                          <span className="text-emerald-600">{isZh ? '已复制' : 'Copied'}</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="h-3 w-3" />
+                          <span>{isZh ? '复制' : 'Copy'}</span>
+                        </>
+                      )}
+                    </span>
+                  </div>
+                  <p className="mt-1 text-[11px] leading-relaxed text-slate-500">{item.desc}</p>
+                </div>
               </button>
             );
           })}

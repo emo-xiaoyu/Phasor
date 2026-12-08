@@ -43,6 +43,8 @@ import type {
   MergeSubTopicBackInput,
   MergeWorktreeInput,
   MergeWorktreeResult,
+  BuiltinSkillId,
+  BuiltinSkillsStatusResponse,
   OrchestrationStatusResponse,
   PairExchangeResponse,
   PairingCodeInfo,
@@ -90,6 +92,13 @@ declare global {
         arch: string;
         electronVersion: string;
       }>;
+      captureWebview?: (
+        webContentsId: number
+      ) => Promise<{ base64: string; width: number; height: number } | null>;
+      sendWebviewInput?: (
+        webContentsId: number,
+        inputEvent: Record<string, unknown>
+      ) => Promise<boolean>;
     };
   }
 }
@@ -198,6 +207,15 @@ export function getTerminalWsUrl(taskId: string): string {
   }
   const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
   return appendTokenParam(`${proto}//${window.location.host}/ws/terminal?taskId=${encodeURIComponent(taskId)}`);
+}
+
+export function getBrowserBridgeWsUrl(): string {
+  const base = getApiBase();
+  if (base) {
+    return appendTokenParam(`${base.replace(/^http/, 'ws')}/ws/browser-bridge`);
+  }
+  const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+  return appendTokenParam(`${proto}//${window.location.host}/ws/browser-bridge`);
 }
 
 async function requestFromBase<T>(base: string, path: string, init?: RequestInit): Promise<T> {
@@ -401,6 +419,13 @@ export const api = {
     request<OrchestrationStatusResponse>('/api/orchestration/install', {
       method: 'POST',
       body: JSON.stringify(targetIds ? { targetIds } : {})
+    }),
+  getBuiltinSkillsStatus: () =>
+    request<BuiltinSkillsStatusResponse>('/api/skills/builtin/status'),
+  installBuiltinSkills: (opts?: { skillIds?: BuiltinSkillId[]; targetIds?: string[] }) =>
+    request<BuiltinSkillsStatusResponse>('/api/skills/builtin/install', {
+      method: 'POST',
+      body: JSON.stringify(opts ?? {})
     }),
   getGitOverview: (taskId: string) => request<GitOverview>(`/api/tasks/${taskId}/git/overview`),
   getGitCommitDiff: (taskId: string, sha: string) =>
