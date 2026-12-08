@@ -1389,7 +1389,7 @@ export function ExecutionTraceView({
     }
   };
 
-  const renderCategoryBadge = (step: ParsedToolStep) => {
+  const renderCategoryBadge = (step: ParsedToolStep, hideIcon = false) => {
     const labelColor =
       step.category === 'file_delete'
         ? 'text-rose-600'
@@ -1397,10 +1397,10 @@ export function ExecutionTraceView({
           ? 'text-amber-700'
           : step.category === 'subagent_wakeup'
             ? 'text-emerald-700'
-            : 'text-slate-600';
+            : 'text-slate-700';
     return (
-      <span className={`inline-flex shrink-0 items-center gap-1.5 text-[11.5px] font-medium ${labelColor}`}>
-        {getStepCategoryIcon(step, 'h-3.5 w-3.5 shrink-0')}
+      <span className={`inline-flex shrink-0 items-center gap-1.5 text-[12px] font-medium ${labelColor}`}>
+        {!hideIcon && getStepCategoryIcon(step, 'h-3.5 w-3.5 shrink-0')}
         <span>{getStepCategoryText(step)}</span>
       </span>
     );
@@ -1416,7 +1416,8 @@ export function ExecutionTraceView({
     );
   };
 
-  const renderToolStepRow = (step: ParsedToolStep) => {
+  const renderToolStepRow = (step: ParsedToolStep, options?: { isSpineRoot?: boolean }) => {
+    const isSpineRoot = Boolean(options?.isSpineRoot);
     const isStepOpen = Boolean(openStepIds[step.id]);
     const isRunningStep = step.status === 'running';
     const slashIdx = step.filePathToOpen ? step.target.lastIndexOf('/') : -1;
@@ -1532,19 +1533,14 @@ export function ExecutionTraceView({
             setOpenStepIds((prev) => ({ ...prev, [step.id]: !prev[step.id] }))
           }
           title={t.trace.inspectStepTip}
-          className={`group/row flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-1 text-left text-[11.5px] transition-all duration-150 ${
+          className={`group/row flex min-h-[26px] w-full cursor-pointer items-center justify-between gap-2 rounded-md px-1.5 py-0.5 text-left text-[12px] transition-colors duration-150 ${
             isStepOpen
-              ? 'bg-slate-100/90 text-slate-900 shadow-2xs ring-1 ring-slate-200/70'
-              : 'text-slate-600 hover:bg-slate-100/70 hover:text-slate-900'
+              ? 'bg-slate-100/80 text-slate-900'
+              : 'text-slate-600 hover:bg-slate-100/60 hover:text-slate-900'
           }`}
         >
           <span className="flex min-w-0 items-center gap-1.5">
-            <ChevronRight
-              className={`h-3 w-3 shrink-0 text-slate-400 transition-transform duration-200 ease-out ${
-                isStepOpen ? 'rotate-90 text-slate-600' : 'opacity-65 group-hover/row:opacity-100'
-              }`}
-            />
-            {renderCategoryBadge(step)}
+            {renderCategoryBadge(step, isSpineRoot)}
             {step.filePathToOpen ? (
               <button
                 type="button"
@@ -1552,15 +1548,20 @@ export function ExecutionTraceView({
                   e.stopPropagation();
                   onOpenFile(step.filePathToOpen!);
                 }}
-                className="min-w-0 truncate text-left font-mono text-[11px] hover:underline"
+                className="min-w-0 truncate text-left font-mono text-[11.5px] hover:underline"
               >
                 {dirPrefix && <span className="text-slate-400">{dirPrefix}</span>}
                 <span className="font-medium text-slate-800">{fileLeaf}</span>
               </button>
             ) : (
-              <span className="truncate font-mono text-[11px] text-slate-500">{step.target}</span>
+              <span className="truncate font-mono text-[11.5px] text-slate-500">{step.target}</span>
             )}
             {step.diffSummary && renderDiffCounters(step.diffSummary.added, step.diffSummary.removed)}
+            <ChevronRight
+              className={`h-3 w-3 shrink-0 text-slate-400 transition-transform duration-200 ease-out ${
+                isStepOpen ? 'rotate-90 text-slate-600' : 'opacity-45 group-hover/row:opacity-100'
+              }`}
+            />
           </span>
           <span className="flex shrink-0 items-center gap-1.5 text-[10px] text-slate-400">
             {isSubagentStep && matchedChildTask && (
@@ -1913,10 +1914,10 @@ export function ExecutionTraceView({
 
       {/* Expandable Frameless Vertical Spine */}
       {entries.length > 0 && (
-        <div className="relative mt-1.5 ml-2 space-y-1.5 pl-6">
-          {/* Optical Spine Rail */}
+        <div className="relative mt-1.5 ml-1.5 space-y-1 pl-7">
+          {/* Optical Spine Rail (center X = 10px, matching 20px icons at left=0px) */}
           <div
-            className={`absolute top-2 bottom-2 left-[5px] w-px ${
+            className={`absolute top-2.5 bottom-2.5 left-[9.5px] w-px ${
               isActive ? 'phasor-spine-laser' : 'bg-slate-200/90'
             }`}
           />
@@ -1938,30 +1939,25 @@ export function ExecutionTraceView({
               return (
                 <div key={entry.id} className="phasor-step-in relative">
                   <span
-                    className={`absolute top-1 -left-[27px] flex h-[18px] w-[18px] items-center justify-center rounded-full border bg-white transition-all duration-200 ${
+                    className={`absolute top-[3px] -left-[28px] flex h-5 w-5 items-center justify-center rounded-full border bg-white transition-all duration-200 ${
                       isActiveThinking
                         ? 'border-sky-400 text-sky-600 phasor-orb-pulse'
                         : 'border-slate-200/90 text-slate-400'
                     }`}
                   >
-                    <Sparkles className="h-2.5 w-2.5" />
+                    <Sparkles className="h-3 w-3" />
                   </span>
                   <button
                     type="button"
                     onClick={() =>
                       setOpenStepIds((prev) => ({ ...prev, [entry.id]: !isOpen }))
                     }
-                    className={`group/think inline-flex max-w-full items-center gap-1.5 rounded-md px-1.5 py-0.5 text-left text-[12px] transition-colors duration-150 ${
+                    className={`group/think inline-flex min-h-[26px] max-w-full items-center gap-1.5 rounded-md px-1.5 py-0.5 text-left text-[12px] transition-colors duration-150 ${
                       isOpen
                         ? 'bg-slate-100/70 text-slate-800'
                         : 'text-slate-500 hover:bg-slate-100/60 hover:text-slate-800'
                     }`}
                   >
-                    <ChevronRight
-                      className={`h-3 w-3 shrink-0 text-slate-400 transition-transform duration-200 ease-out ${
-                        isOpen ? 'rotate-90 text-slate-600' : 'opacity-70 group-hover/think:opacity-100'
-                      }`}
-                    />
                     <span className={isActiveThinking ? 'font-medium phasor-shimmer-text' : 'font-normal'}>
                       {entry.implicit
                         ? isActiveThinking
@@ -1978,6 +1974,11 @@ export function ExecutionTraceView({
                         {formatDuration(entry.durationMs, locale)}
                       </span>
                     )}
+                    <ChevronRight
+                      className={`h-3 w-3 shrink-0 text-slate-400 transition-transform duration-200 ease-out ${
+                        isOpen ? 'rotate-90 text-slate-600' : 'opacity-50 group-hover/think:opacity-100'
+                      }`}
+                    />
                   </button>
 
                   <AnimatePresence initial={false}>
@@ -2066,7 +2067,7 @@ export function ExecutionTraceView({
               return (
                 <div key={entry.id} className="relative">
                   <span
-                    className={`absolute top-1.5 -left-[27px] flex h-[18px] w-[18px] items-center justify-center rounded-full border bg-white transition-all duration-200 ${
+                    className={`absolute top-[3px] -left-[28px] flex h-5 w-5 items-center justify-center rounded-full border bg-white transition-all duration-200 ${
                       singleStep.status === 'running'
                         ? 'border-sky-400 text-sky-600 phasor-orb-pulse'
                         : singleStep.status === 'error'
@@ -2074,9 +2075,9 @@ export function ExecutionTraceView({
                           : 'border-slate-200/90 text-slate-500'
                     }`}
                   >
-                    {getStepCategoryIcon(singleStep, 'h-2.5 w-2.5')}
+                    {getStepCategoryIcon(singleStep, 'h-3 w-3')}
                   </span>
-                  {renderToolStepRow(singleStep)}
+                  {renderToolStepRow(singleStep, { isSpineRoot: true })}
                 </div>
               );
             }
@@ -2090,13 +2091,13 @@ export function ExecutionTraceView({
             return (
               <div key={entry.id} className="phasor-step-in relative">
                 <span
-                  className={`absolute top-1 -left-[27px] flex h-[18px] w-[18px] items-center justify-center rounded-full border bg-white transition-all duration-200 ${
+                  className={`absolute top-[3px] -left-[28px] flex h-5 w-5 items-center justify-center rounded-full border bg-white transition-all duration-200 ${
                     entry.hasRunning
                       ? 'border-sky-400 text-sky-600 phasor-orb-pulse'
                       : 'border-slate-200/90 text-slate-500'
                   }`}
                 >
-                  {batchPrimaryStep ? getStepCategoryIcon(batchPrimaryStep, 'h-2.5 w-2.5') : <Layers className="h-2.5 w-2.5" />}
+                  {batchPrimaryStep ? getStepCategoryIcon(batchPrimaryStep, 'h-3 w-3') : <Layers className="h-3 w-3" />}
                 </span>
 
                 <button
@@ -2107,7 +2108,7 @@ export function ExecutionTraceView({
                       [entry.id]: !(prev[entry.id] ?? batchExpanded)
                     }))
                   }
-                  className={`group/batch flex w-full items-center justify-between gap-2 rounded-md px-1.5 py-0.5 text-left text-[12px] transition-colors duration-150 ${
+                  className={`group/batch flex min-h-[26px] w-full items-center justify-between gap-2 rounded-md px-1.5 py-0.5 text-left text-[12px] transition-colors duration-150 ${
                     batchExpanded
                       ? 'bg-slate-100/70 text-slate-800'
                       : 'text-slate-600 hover:bg-slate-100/60 hover:text-slate-900'
@@ -2123,9 +2124,9 @@ export function ExecutionTraceView({
                         {batchRunningStep.target}
                       </span>
                     )}
-                    <ChevronDown
+                    <ChevronRight
                       className={`h-3 w-3 shrink-0 text-slate-400 transition-transform duration-200 ease-out ${
-                        batchExpanded ? 'rotate-180 text-slate-600' : 'opacity-60 group-hover/batch:opacity-100'
+                        batchExpanded ? 'rotate-90 text-slate-600' : 'opacity-50 group-hover/batch:opacity-100'
                       }`}
                     />
                   </span>
@@ -2163,12 +2164,12 @@ export function ExecutionTraceView({
           })}
           {isActive && liveStatusText && (
             <div className="relative pt-0.5">
-              <span className="absolute top-1.5 -left-[27px] flex h-[18px] w-[18px] items-center justify-center rounded-full border border-sky-400 bg-white text-sky-600 phasor-orb-pulse">
-                <Loader2 className="h-2.5 w-2.5 animate-spin" />
+              <span className="absolute top-[5px] -left-[28px] flex h-5 w-5 items-center justify-center rounded-full border border-sky-400 bg-white text-sky-600 phasor-orb-pulse">
+                <Loader2 className="h-3 w-3 animate-spin" />
               </span>
               <div
                 key={liveStatusText}
-                className="inline-flex max-w-full items-center gap-2 px-1.5 py-0.5 text-[11.5px] text-slate-500"
+                className="inline-flex min-h-[26px] max-w-full items-center gap-2 px-1.5 py-0.5 text-[12px] text-slate-500"
               >
                 <span className="shrink-0 font-mono text-[11px] text-slate-400">
                   {formatDuration(totalDurationMs, locale)}

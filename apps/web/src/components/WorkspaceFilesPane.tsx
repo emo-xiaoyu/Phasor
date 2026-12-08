@@ -112,27 +112,27 @@ function getFolderTint(name: string): string {
 function renderFileBadge(fileName: string) {
   const lower = fileName.toLowerCase();
   if (lower.endsWith('.ts') || lower.endsWith('.tsx')) {
-    return <FileCode2 className="h-3.5 w-3.5 shrink-0 text-sky-600" />;
+    return <FileCode2 className="h-4 w-4 shrink-0 text-sky-600" />;
   }
   if (lower.endsWith('.js') || lower.endsWith('.cjs') || lower.endsWith('.mjs') || lower.endsWith('.jsx')) {
-    return <FileCode2 className="h-3.5 w-3.5 shrink-0 text-amber-500" />;
+    return <FileCode2 className="h-4 w-4 shrink-0 text-amber-500" />;
   }
   if (lower.endsWith('.json')) {
-    return <FileJson className="h-3.5 w-3.5 shrink-0 text-amber-600" />;
+    return <FileJson className="h-4 w-4 shrink-0 text-amber-600" />;
   }
   if (lower.endsWith('.md') || lower.endsWith('.mdx')) {
-    return <FileText className="h-3.5 w-3.5 shrink-0 text-sky-500" />;
+    return <FileText className="h-4 w-4 shrink-0 text-sky-500" />;
   }
   if (lower.endsWith('.css') || lower.endsWith('.scss')) {
-    return <FileCode2 className="h-3.5 w-3.5 shrink-0 text-fuchsia-500" />;
+    return <FileCode2 className="h-4 w-4 shrink-0 text-fuchsia-500" />;
   }
   if (lower.endsWith('.svg') || lower.endsWith('.png') || lower.endsWith('.ico') || lower.endsWith('.jpg')) {
-    return <Image className="h-3.5 w-3.5 shrink-0 text-violet-500" />;
+    return <Image className="h-4 w-4 shrink-0 text-violet-500" />;
   }
   if (lower.startsWith('.git')) {
-    return <GitBranch className="h-3.5 w-3.5 shrink-0 text-orange-500" />;
+    return <GitBranch className="h-4 w-4 shrink-0 text-orange-500" />;
   }
-  return <File className="h-3.5 w-3.5 shrink-0 text-slate-400" />;
+  return <File className="h-4 w-4 shrink-0 text-slate-400" />;
 }
 
 const TOKEN_REGEX =
@@ -385,18 +385,18 @@ export function WorkspaceFilesPane({
           onClick={() =>
             setExpandedDirs((prev) => ({ ...prev, [folder.path]: !prev[folder.path] }))
           }
-          style={{ paddingLeft: `${depth * 12 + 6}px` }}
-          className="flex w-full items-center gap-1.5 rounded-md py-1 pr-2 text-left text-[11px] text-slate-700 transition hover:bg-slate-100/90"
+          style={{ paddingLeft: `${depth * 14 + 6}px` }}
+          className="flex w-full items-center gap-2 rounded-md py-1.5 pr-2 text-left text-[13px] text-slate-700 transition hover:bg-slate-100/90"
         >
           {isExpanded ? (
-            <ChevronDown className="h-3 w-3 shrink-0 text-slate-400" />
+            <ChevronDown className="h-3.5 w-3.5 shrink-0 text-slate-400" />
           ) : (
-            <ChevronRight className="h-3 w-3 shrink-0 text-slate-400" />
+            <ChevronRight className="h-3.5 w-3.5 shrink-0 text-slate-400" />
           )}
           {isExpanded ? (
-            <FolderOpen className={`h-3.5 w-3.5 shrink-0 ${getFolderTint(folder.name)}`} />
+            <FolderOpen className={`h-4 w-4 shrink-0 ${getFolderTint(folder.name)}`} />
           ) : (
-            <Folder className={`h-3.5 w-3.5 shrink-0 ${getFolderTint(folder.name)}`} />
+            <Folder className={`h-4 w-4 shrink-0 ${getFolderTint(folder.name)}`} />
           )}
           <span className="truncate font-medium">{folder.name}</span>
         </button>
@@ -418,19 +418,19 @@ export function WorkspaceFilesPane({
         key={file.path}
         type="button"
         onClick={() => void openFile(file.path)}
-        style={{ paddingLeft: `${depth * 12 + 20}px` }}
-        className={`flex w-full items-center justify-between gap-1.5 rounded-md py-1 pr-2 text-left text-[11px] transition ${
+        style={{ paddingLeft: `${depth * 14 + 22}px` }}
+        className={`flex w-full items-center justify-between gap-2 rounded-md py-1.5 pr-2 text-left text-[13px] transition ${
           selected
             ? 'bg-sky-100/80 font-medium text-sky-950'
             : 'text-slate-700 hover:bg-slate-100/80'
         }`}
       >
-        <span className="flex min-w-0 items-center gap-1.5">
+        <span className="flex min-w-0 items-center gap-2">
           {renderFileBadge(file.name)}
           <span className="truncate">{file.name}</span>
         </span>
         {isChanged && (
-          <span className="shrink-0 rounded bg-amber-100 px-1 py-0 text-[9px] font-semibold text-amber-700">
+          <span className="shrink-0 rounded bg-amber-100 px-1.5 py-0 text-[10.5px] font-semibold text-amber-700">
             M
           </span>
         )}
@@ -472,7 +472,7 @@ export function WorkspaceFilesPane({
                       setDraft(contentCache[tabPath]);
                     }
                   }}
-                  className={`group inline-flex max-w-[160px] shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border px-2 py-1 text-[11px] transition ${
+                  className={`group inline-flex max-w-[180px] shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[12.5px] transition ${
                     active
                       ? 'border-slate-200 bg-white font-medium text-slate-900 shadow-2xs'
                       : 'border-transparent bg-transparent text-slate-500 hover:bg-white/70 hover:text-slate-800'
@@ -583,23 +583,23 @@ export function WorkspaceFilesPane({
       ) : (
         <div className="flex min-h-0 flex-1 overflow-hidden">
           {/* Left File Tree Pane */}
-          <div className="flex w-52 shrink-0 flex-col border-r border-slate-200/80 bg-[#F9FAFC]">
+          <div className="flex w-60 shrink-0 flex-col border-r border-slate-200/80 bg-[#F9FAFC]">
             <div className="border-b border-slate-200/70 p-2">
               <div className="relative">
-                <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3 w-3 -translate-y-1/2 text-slate-400" />
+                <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
                 <input
                   value={treeFilter}
                   onChange={(e) => setTreeFilter(e.target.value)}
                   placeholder={t.inspector.filterProjectPlaceholder}
-                  className="w-full rounded-lg border border-slate-200 bg-white py-1 pr-2 pl-7 text-[11px] text-slate-800 outline-none placeholder:text-slate-400 focus:border-sky-400"
+                  className="w-full rounded-lg border border-slate-200 bg-white py-1.5 pr-2 pl-8 text-[12.5px] text-slate-800 outline-none placeholder:text-slate-400 focus:border-sky-400"
                 />
               </div>
             </div>
 
             <div className="flex-1 overflow-y-auto px-1.5 py-1.5">
-              <div className="mb-1 flex items-center gap-1.5 px-1.5 py-1 text-[11px] font-semibold text-slate-800">
-                <ChevronDown className="h-3 w-3 shrink-0 text-slate-400" />
-                <span className="h-2 w-2 shrink-0 rounded-full bg-sky-500" />
+              <div className="mb-1 flex items-center gap-2 px-1.5 py-1.5 text-[13px] font-semibold text-slate-800">
+                <ChevronDown className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-sky-500" />
                 <span className="truncate">{repoName}</span>
               </div>
               {treeRoot.folders.map((folder) => renderFolder(folder, 1))}
@@ -617,7 +617,7 @@ export function WorkspaceFilesPane({
             {activePath ? (
               <>
                 {/* Breadcrumb & Actions */}
-                <div className="flex items-center justify-between gap-2 border-b border-slate-100 bg-white px-3 py-1.5 text-[11px]">
+                <div className="flex items-center justify-between gap-2 border-b border-slate-100 bg-white px-3 py-1.5 text-[12.5px]">
                   <div className="flex min-w-0 items-center gap-1 overflow-hidden text-slate-500">
                     <span className="shrink-0 font-medium text-slate-700">{repoName}</span>
                     {breadcrumbs.map((seg, i) => (
