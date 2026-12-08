@@ -163,7 +163,7 @@ function decodeJwtPayload(jwt?: string): Record<string, unknown> | null {
   }
 }
 
-const DSH_RUNNER_VERSION = '0.3.0';
+const DSH_RUNNER_VERSION = '0.4.0';
 
 export function ensureManagedDshRunner(): void {
   const runnerPath = path.join(os.homedir(), '.phasor', 'bin', 'dsh-runner.cjs');
@@ -187,6 +187,8 @@ function provisionDshHarness(onLog: (line: string) => void): string {
   const runnerSource = `#!/usr/bin/env node
 'use strict';
 
+const fs = require('node:fs');
+const path = require('node:path');
 const readline = require('node:readline');
 const args = process.argv.slice(2);
 if (args.includes('--version') || args.includes('-v')) {
@@ -198,6 +200,91 @@ const modelMap = {
   'deepseek-v4-pro': 'deepseek-reasoner',
   'deepseek-v4.1-flash': 'deepseek-chat'
 };
+
+const MAX_TOOL_ROUNDS = 8;
+const MAX_SUBAGENT_DEPTH = 2;
+
+function resolveWorkspacePath(relPath) {
+  const root = path.resolve(process.cwd());
+  const target = path.resolve(root, String(relPath || '.'));
+  const rel = path.relative(root, target);
+  if (rel.startsWith('..') || path.isAbsolute(rel)) {
+    throw new Error('Access denied outside workspace: ' + relPath);
+  }
+  return target;
+}
+
+function buildDshTools(allowSubagent) {
+  const tools = [
+    {
+      type: 'function',
+      function: {
+        name: 'list_dir',
+        description: 'List files and subdirectories in a workspace directory.',
+        parameters: {
+          type: 'object',
+          properties: {
+            path: { type: 'string', description: 'Relative directory path (default ".")' }
+          }
+        }
+      }
+    },
+    {
+      type: 'function',
+      function: {
+        name: 'read_file',
+        description: 'Read text lines from a file inside the workspace.',
+        parameters: {
+          type: 'object',
+          properties: {
+            path: { type: 'string', description: 'Relative file path' },
+            startLine: { type: 'number', description: '1-based start line (optional)' },
+            endLine: { type: 'number', description: '1-based end line (optional)' }
+          },
+          required: ['path']
+        }
+      }
+    }
+  ];
+  if (allowSubagent) {
+    tools.push({
+      type: 'function',
+      function: {
+        name: 'invoke_subagent',
+        description: 'Launch an isolated subagent to research or analyze a focused subtask in parallel and return its report.',
+        parameters: {
+          type: 'object',
+          properties: {
+            role: { type: 'string', description: 'Short 2-5 word role title for the subagent' },
+            prompt: { type: 'string', description: 'Detailed task instructions and expected report' }
+          },
+          required: ['role', 'prompt']
+        }
+      }
+    });
+  }
+  return tools;
+}
+
+function runLocalWorkspaceTool(name, argsObj) {
+  if (name === 'list_dir') {
+    const dir = resolveWorkspacePath(argsObj && argsObj.path ? argsObj.path : '.');
+    const entries = fs.readdirSync(dir, { withFileTypes: true })
+      .filter((e) => e.name !== 'node_modules' && e.name !== '.git')
+      .slice(0, 120)
+      .map((e) => (e.isDirectory() ? e.name + '/' : e.name));
+    return entries.join('\\n') || '(empty directory)';
+  }
+  if (name === 'read_file') {
+    const file = resolveWorkspacePath(argsObj && argsObj.path ? argsObj.path : '');
+    const raw = fs.readFileSync(file, 'utf8');
+    const lines = raw.split(/\\r?\\n/);
+    const start = Math.max(1, Number(argsObj && argsObj.startLine) || 1);
+    const end = Math.min(lines.length, Number(argsObj && argsObj.endLine) || Math.min(lines.length, start + 199));
+    return lines.slice(start - 1, end).map((l, idx) => (start + idx) + ': ' + l).join('\\n').slice(0, 16000);
+  }
+  return 'Unknown tool: ' + name;
+}
 
 function resolveChatCompletionsEndpoint(rawBaseUrl) {
   const baseUrl = String(rawBaseUrl || 'https://api.deepseek.com').trim().replace(/\\/+$/, '');
@@ -264,33 +351,39 @@ async function streamAnthropic(prompt, resolvedModel, apiKey, rawBaseUrl, onThou
   }
 }
 
-async function streamDeepSeek(prompt, model, onThought, onMessage) {
-  const apiKey = process.env.DEEPSEEK_API_KEY || process.env.OPENAI_API_KEY || '';
-  if (!apiKey) {
-    throw new Error('DEEPSEEK_API_KEY is not configured. Configure an API Key in Phasor Settings -> Accounts.');
-  }
-  const resolvedModel = modelMap[model] || model || 'deepseek-reasoner';
-  const rawBaseUrl = process.env.DEEPSEEK_BASE_URL || process.env.OPENAI_BASE_URL || 'https://api.deepseek.com';
-  const protocol = (process.env.DEEPSEEK_API_PROTOCOL || 'openai').toLowerCase();
-
-  if (protocol === 'anthropic') {
-    return streamAnthropic(prompt, resolvedModel, apiKey, rawBaseUrl, onThought, onMessage);
+async function streamOpenAiRound(endpoint, apiKey, resolvedModel, messages, tools, onThought, onMessage) {
+  const body = {
+    model: resolvedModel,
+    messages,
+    stream: true
+  };
+  if (tools && tools.length > 0) {
+    body.tools = tools;
+    body.tool_choice = 'auto';
   }
 
-  const endpoint = resolveChatCompletionsEndpoint(rawBaseUrl);
-
-  const res = await fetch(endpoint, {
+  let res = await fetch(endpoint, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
       Authorization: 'Bearer ' + apiKey
     },
-    body: JSON.stringify({
-      model: resolvedModel,
-      messages: [{ role: 'user', content: prompt || 'Hello' }],
-      stream: true
-    })
+    body: JSON.stringify(body)
   });
+
+  // Fallback gracefully if an upstream endpoint/model does not support function calling tools
+  if (!res.ok && res.status === 400 && body.tools) {
+    delete body.tools;
+    delete body.tool_choice;
+    res = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: 'Bearer ' + apiKey
+      },
+      body: JSON.stringify(body)
+    });
+  }
 
   if (!res.ok) {
     const errText = await res.text();
@@ -298,6 +391,9 @@ async function streamDeepSeek(prompt, model, onThought, onMessage) {
   }
 
   let buffer = '';
+  let assistantContent = '';
+  let assistantReasoning = '';
+  const toolCallMap = new Map();
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
 
@@ -316,11 +412,115 @@ async function streamDeepSeek(prompt, model, onThought, onMessage) {
         const parsed = JSON.parse(payload);
         const delta = parsed.choices && parsed.choices[0] && parsed.choices[0].delta;
         if (!delta) continue;
-        if (delta.reasoning_content) onThought(delta.reasoning_content);
-        if (delta.content) onMessage(delta.content);
+        if (delta.reasoning_content) {
+          assistantReasoning += delta.reasoning_content;
+          onThought(delta.reasoning_content);
+        }
+        if (delta.content) {
+          assistantContent += delta.content;
+          onMessage(delta.content);
+        }
+        if (Array.isArray(delta.tool_calls)) {
+          for (const tc of delta.tool_calls) {
+            const idx = typeof tc.index === 'number' ? tc.index : 0;
+            const prev = toolCallMap.get(idx) || { id: '', name: '', arguments: '' };
+            if (tc.id) prev.id = tc.id;
+            if (tc.function && tc.function.name) prev.name += tc.function.name;
+            if (tc.function && tc.function.arguments) prev.arguments += tc.function.arguments;
+            toolCallMap.set(idx, prev);
+          }
+        }
       } catch {}
     }
   }
+
+  const toolCalls = Array.from(toolCallMap.entries())
+    .sort((a, b) => a[0] - b[0])
+    .map(([, tc], idx) => ({
+      id: tc.id || ('dsh-tc-' + Date.now() + '-' + idx),
+      type: 'function',
+      function: { name: tc.name, arguments: tc.arguments || '{}' }
+    }))
+    .filter((tc) => tc.function.name);
+
+  return { assistantContent, assistantReasoning, toolCalls };
+}
+
+async function streamDeepSeek(prompt, model, onThought, onMessage, onToolEvent, depth = 0) {
+  const apiKey = process.env.DEEPSEEK_API_KEY || process.env.OPENAI_API_KEY || '';
+  if (!apiKey) {
+    throw new Error('DEEPSEEK_API_KEY is not configured. Configure an API Key in Phasor Settings -> Accounts.');
+  }
+  const resolvedModel = modelMap[model] || model || 'deepseek-reasoner';
+  const rawBaseUrl = process.env.DEEPSEEK_BASE_URL || process.env.OPENAI_BASE_URL || 'https://api.deepseek.com';
+  const protocol = (process.env.DEEPSEEK_API_PROTOCOL || 'openai').toLowerCase();
+
+  if (protocol === 'anthropic') {
+    return streamAnthropic(prompt, resolvedModel, apiKey, rawBaseUrl, onThought, onMessage);
+  }
+
+  const endpoint = resolveChatCompletionsEndpoint(rawBaseUrl);
+  const tools = buildDshTools(depth < MAX_SUBAGENT_DEPTH);
+  const messages = [{ role: 'user', content: prompt || 'Hello' }];
+
+  for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
+    const res = await streamOpenAiRound(endpoint, apiKey, resolvedModel, messages, tools, onThought, onMessage);
+    if (!res.toolCalls || res.toolCalls.length === 0) {
+      return res.assistantContent;
+    }
+
+    const assistantMsg = {
+      role: 'assistant',
+      content: res.assistantContent || null,
+      tool_calls: res.toolCalls
+    };
+    if (res.assistantReasoning) {
+      assistantMsg.reasoning_content = res.assistantReasoning;
+    }
+    messages.push(assistantMsg);
+
+    const results = await Promise.all(
+      res.toolCalls.map(async (tc) => {
+        const toolName = tc.function.name;
+        let argsObj = {};
+        try { argsObj = JSON.parse(tc.function.arguments || '{}'); } catch {}
+        const kind = toolName === 'read_file' || toolName === 'list_dir' ? 'read' : 'other';
+        if (onToolEvent) {
+          onToolEvent('start', { toolCallId: tc.id, name: toolName, kind, args: argsObj });
+        }
+        let output = '';
+        let hasError = false;
+        try {
+          if (toolName === 'invoke_subagent') {
+            const subRole = String(argsObj.role || 'Subagent').trim();
+            const subPrompt = String(argsObj.prompt || '').trim();
+            const subSystemPrompt = 'You are a focused subagent with role: ' + subRole + '.\\nComplete the task and return a concise structured report.\\n\\n' + subPrompt;
+            let subReply = '';
+            await streamDeepSeek(
+              subSystemPrompt,
+              model,
+              () => {},
+              (chunk) => { subReply += chunk; },
+              null,
+              depth + 1
+            );
+            output = subReply.trim() || ('Subagent [' + subRole + '] completed.');
+          } else {
+            output = runLocalWorkspaceTool(toolName, argsObj);
+          }
+        } catch (err) {
+          hasError = true;
+          output = 'Error: ' + (err && err.message ? err.message : String(err));
+        }
+        if (onToolEvent) {
+          onToolEvent('end', { toolCallId: tc.id, name: toolName, kind, output, hasError });
+        }
+        return { role: 'tool', tool_call_id: tc.id, content: output };
+      })
+    );
+    messages.push(...results);
+  }
+  return '';
 }
 
 if (args.includes('--acp') || args.includes('acp')) {
@@ -384,7 +584,40 @@ if (args.includes('--acp') || args.includes('acp')) {
           (chunk) => send({
             method: 'session/update',
             params: { sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: chunk } } }
-          })
+          }),
+          (phase, info) => {
+            if (phase === 'start') {
+              send({
+                method: 'session/update',
+                params: {
+                  sessionId,
+                  update: {
+                    sessionUpdate: 'tool_call',
+                    toolCallId: info.toolCallId,
+                    name: info.name,
+                    title: info.name,
+                    kind: info.kind,
+                    rawInput: info.args
+                  }
+                }
+              });
+            } else {
+              send({
+                method: 'session/update',
+                params: {
+                  sessionId,
+                  update: {
+                    sessionUpdate: 'tool_call_update',
+                    toolCallId: info.toolCallId,
+                    name: info.name,
+                    kind: info.kind,
+                    status: info.hasError ? 'failed' : 'completed',
+                    content: [{ type: 'text', text: String(info.output || '').slice(0, 3000) }]
+                  }
+                }
+              });
+            }
+          }
         );
         send({ id, result: { stopReason: 'end_turn' } });
       } catch (err) {

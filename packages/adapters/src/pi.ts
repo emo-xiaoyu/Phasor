@@ -39,6 +39,192 @@ function ensurePhasorPiExtensionFile(): string {
   return extFile;
 }
 
+const PHASOR_PI_SUBAGENT_EXTENSION_SOURCE = `import { spawn } from 'node:child_process';
+
+const MAX_SUBAGENT_DEPTH = 2;
+
+function extractAssistantText(msg) {
+  if (!msg || typeof msg !== 'object') return '';
+  if (typeof msg.content === 'string') return msg.content;
+  if (Array.isArray(msg.content)) {
+    return msg.content
+      .filter((b) => b && b.type === 'text' && typeof b.text === 'string')
+      .map((b) => b.text)
+      .join('');
+  }
+  return '';
+}
+
+export default function (pi) {
+  const depth = Number(process.env.PHASOR_PI_SUBAGENT_DEPTH || '0');
+  if (depth >= MAX_SUBAGENT_DEPTH) return;
+
+  pi.registerTool({
+    name: 'invoke_subagent',
+    label: 'Subagent',
+    description:
+      'Launch an isolated Pi subagent in the current workspace to research, audit, or implement a focused subtask and return its final report. Can be invoked multiple times in parallel.',
+    promptSnippet:
+      'invoke_subagent: Launch an isolated subagent for parallel research, code review, or focused subtasks.',
+    promptGuidelines: [
+      'When the user asks to spawn subagents or split work across multiple parallel agents, call invoke_subagent in parallel with a clear role and prompt for each subagent.'
+    ],
+    executionMode: 'parallel',
+    parameters: {
+      type: 'object',
+      properties: {
+        role: {
+          type: 'string',
+          description: 'Concise 2-5 word role title for this subagent (e.g., "Core Architecture Reviewer").'
+        },
+        prompt: {
+          type: 'string',
+          description: 'Self-contained task instructions and what findings/results to return.'
+        },
+        readOnly: {
+          type: 'boolean',
+          description: 'If true, instruct the subagent to only inspect files without modifying anything.'
+        }
+      },
+      required: ['role', 'prompt']
+    },
+    async execute(_toolCallId, params, signal, onUpdate, ctx) {
+      const role = String(params?.role || 'Subagent').trim();
+      const taskPrompt = String(params?.prompt || '').trim();
+      if (!taskPrompt) {
+        return {
+          content: [{ type: 'text', text: 'Error: prompt is required for invoke_subagent.' }],
+          details: { role, error: 'missing_prompt' }
+        };
+      }
+
+      const fullPrompt = [
+        \`You are a focused subagent with role: \${role}.\`,
+        params?.readOnly ? 'Mode: READ-ONLY. Do not modify or delete any files.' : '',
+        'Complete the delegated task thoroughly and return a clear, concise report.',
+        '',
+        taskPrompt
+      ]
+        .filter(Boolean)
+        .join('\\n');
+
+      let inheritedArgs = [];
+      try {
+        if (process.env.PHASOR_PI_SUBAGENT_ARGS) {
+          const parsed = JSON.parse(process.env.PHASOR_PI_SUBAGENT_ARGS);
+          if (Array.isArray(parsed)) inheritedArgs = parsed.map(String);
+        }
+      } catch {
+        // Ignore malformed inherited args
+      }
+
+      const childArgs = [
+        process.argv[1],
+        '-p',
+        fullPrompt,
+        '--mode',
+        'json',
+        '--no-session',
+        ...inheritedArgs
+      ];
+
+      const childEnv = {
+        ...process.env,
+        PHASOR_PI_SUBAGENT_DEPTH: String(depth + 1)
+      };
+
+      return await new Promise((resolve) => {
+        const child = spawn(process.execPath, childArgs, {
+          cwd: ctx?.cwd || process.cwd(),
+          env: childEnv,
+          stdio: ['ignore', 'pipe', 'pipe'],
+          windowsHide: true
+        });
+
+        let stdoutBuf = '';
+        let stderrText = '';
+        let finalText = '';
+        let steps = 0;
+
+        const onAbort = () => {
+          try {
+            child.kill('SIGTERM');
+          } catch {
+            // ignore
+          }
+        };
+        if (signal) {
+          if (signal.aborted) onAbort();
+          else signal.addEventListener('abort', onAbort, { once: true });
+        }
+
+        child.stdout.on('data', (chunk) => {
+          stdoutBuf += chunk.toString('utf8');
+          const lines = stdoutBuf.split(/\\r?\\n/);
+          stdoutBuf = lines.pop() || '';
+          for (const line of lines) {
+            const trimmed = line.trim();
+            if (!trimmed) continue;
+            try {
+              const obj = JSON.parse(trimmed);
+              if (obj.type === 'tool_execution_start') {
+                steps += 1;
+                onUpdate?.({
+                  content: [{ type: 'text', text: \`[\${role}] running \${String(obj.toolName || 'tool')}...\` }],
+                  details: { role, steps }
+                });
+              } else if (obj.type === 'message_end' || obj.type === 'assistant_message') {
+                if (obj.message && (!obj.message.role || obj.message.role === 'assistant')) {
+                  const text = extractAssistantText(obj.message).trim();
+                  if (text) finalText = text;
+                }
+              }
+            } catch {
+              // Ignore non-JSON stdout lines
+            }
+          }
+        });
+
+        child.stderr.on('data', (chunk) => {
+          stderrText += chunk.toString('utf8');
+        });
+
+        child.on('error', (err) => {
+          if (signal) signal.removeEventListener('abort', onAbort);
+          resolve({
+            content: [{ type: 'text', text: \`Subagent [\${role}] failed to spawn: \${err.message}\` }],
+            details: { role, error: err.message }
+          });
+        });
+
+        child.on('close', (code) => {
+          if (signal) signal.removeEventListener('abort', onAbort);
+          const output =
+            finalText ||
+            (code === 0
+              ? \`Subagent [\${role}] completed without text output.\`
+              : \`Subagent [\${role}] exited with code \${code}: \${stderrText.trim().slice(0, 600)}\`);
+          resolve({
+            content: [{ type: 'text', text: output }],
+            details: { role, exitCode: code ?? 0, steps }
+          });
+        });
+      });
+    }
+  });
+}
+`;
+
+export function ensurePhasorPiSubagentExtensionFile(): string {
+  const extDir = path.join(os.homedir(), '.phasor', 'pi-extensions');
+  fs.mkdirSync(extDir, { recursive: true });
+  const extFile = path.join(extDir, 'phasor-subagent.mjs');
+  if (!fs.existsSync(extFile) || fs.readFileSync(extFile, 'utf8') !== PHASOR_PI_SUBAGENT_EXTENSION_SOURCE) {
+    fs.writeFileSync(extFile, PHASOR_PI_SUBAGENT_EXTENSION_SOURCE, 'utf8');
+  }
+  return extFile;
+}
+
 function resolvePiSessionFile(resumeSessionId?: string | null): string {
   if (resumeSessionId && resumeSessionId.trim()) {
     return resumeSessionId;
@@ -79,6 +265,9 @@ export const piAdapter: AgentAdapter = {
     ctx.onSessionId?.(sessionFile);
 
     const args = ['-p', ctx.prompt, '--mode', 'json', '--session', sessionFile];
+    const subagentExtPath = ensurePhasorPiSubagentExtensionFile();
+    args.push('-e', subagentExtPath);
+    const subagentInheritedArgs: string[] = [];
     const piEnvOverrides: Record<string, string> = { ...ctx.envOverrides };
     let allowThinkingFlag = true;
 
@@ -127,8 +316,10 @@ export const piAdapter: AgentAdapter = {
 
       const extPath = ensurePhasorPiExtensionFile();
       args.push('-e', extPath, '--provider', providerSlug);
+      subagentInheritedArgs.push('-e', extPath, '--provider', providerSlug);
       if (rawModelId) {
         args.push('--model', rawModelId);
+        subagentInheritedArgs.push('--model', rawModelId);
       }
 
       piEnvOverrides.PHASOR_PI_PROVIDER_SPEC = JSON.stringify({
@@ -142,11 +333,16 @@ export const piAdapter: AgentAdapter = {
     } else {
       if (ctx.envOverrides.PHASOR_PI_PROVIDER && (!ctx.model || !ctx.model.includes('/'))) {
         args.push('--provider', ctx.envOverrides.PHASOR_PI_PROVIDER);
+        subagentInheritedArgs.push('--provider', ctx.envOverrides.PHASOR_PI_PROVIDER);
       }
       if (ctx.model) {
         args.push('--model', ctx.model);
+        subagentInheritedArgs.push('--model', ctx.model);
       }
     }
+
+    piEnvOverrides.PHASOR_PI_SUBAGENT_ARGS = JSON.stringify(subagentInheritedArgs);
+    piEnvOverrides.PHASOR_PI_SUBAGENT_DEPTH = '0';
 
     if (ctx.reasoningEffort && allowThinkingFlag) {
       args.push(

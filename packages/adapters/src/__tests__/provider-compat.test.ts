@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { ensureManagedDshRunner } from '../lifecycle.js';
+import { ensurePhasorPiSubagentExtensionFile } from '../pi.js';
 import {
   startOpenAiResponsesBridge,
   translateResponsesRequestToChat
@@ -239,6 +240,105 @@ describe('Managed DSH runner provider compatibility', () => {
       });
       expect(failRes.code).toBe(1);
       expect(failRes.stderr).toContain('HTTP 404');
+    } finally {
+      await upstream.close();
+    }
+  });
+
+  it('provisions Pi built-in subagent extension and runs invoke_subagent in DSH ACP mode', async () => {
+    const extPath = ensurePhasorPiSubagentExtensionFile();
+    expect(fs.existsSync(extPath)).toBe(true);
+    const extCode = fs.readFileSync(extPath, 'utf8');
+    expect(extCode).toContain("name: 'invoke_subagent'");
+    expect(extCode).toContain("executionMode: 'parallel'");
+
+    const runnerPath = path.join(os.homedir(), '.phasor', 'bin', 'dsh-runner.cjs');
+    if (!fs.existsSync(runnerPath)) return;
+    ensureManagedDshRunner();
+
+    let callCount = 0;
+    const upstream = await startMockServer((_req, res, body) => {
+      callCount += 1;
+      const parsed = JSON.parse(body || '{}') as { messages?: Array<{ role: string; content?: string }> };
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+      const hasToolResult = (parsed.messages ?? []).some((m) => m.role === 'tool');
+      const isSubagentCall = (parsed.messages ?? []).some(
+        (m) => m.role === 'user' && String(m.content ?? '').includes('focused subagent with role')
+      );
+      if (isSubagentCall) {
+        res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: 'SUBAGENT_REPORT_OK' } }] })}\n\n`);
+      } else if (!hasToolResult) {
+        res.write(
+          `data: ${JSON.stringify({
+            choices: [
+              {
+                delta: {
+                  tool_calls: [
+                    {
+                      index: 0,
+                      id: 'tc-sub-1',
+                      type: 'function',
+                      function: {
+                        name: 'invoke_subagent',
+                        arguments: JSON.stringify({ role: 'Code Auditor', prompt: 'Inspect repo' })
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          })}\n\n`
+        );
+      } else {
+        res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: 'FINAL_SYNTHESIS_OK' } }] })}\n\n`);
+      }
+      res.write('data: [DONE]\n\n');
+      res.end();
+    });
+
+    try {
+      const output = await new Promise<string>((resolve, reject) => {
+        const child = spawn(process.execPath, [runnerPath, '--acp'], {
+          env: {
+            ...process.env,
+            DEEPSEEK_API_KEY: 'dummy',
+            DEEPSEEK_BASE_URL: `${upstream.url}/v1`,
+            DEEPSEEK_API_PROTOCOL: 'openai'
+          }
+        });
+        let stdout = '';
+        let stderr = '';
+        child.stdout.on('data', (d) => {
+          stdout += d.toString();
+          if (stdout.includes('"stopReason":"end_turn"') || stdout.includes('"error":{')) {
+            child.kill();
+            resolve(stdout + (stderr ? `\nSTDERR:\n${stderr}` : ''));
+          }
+        });
+        child.stderr.on('data', (d) => {
+          stderr += d.toString();
+        });
+        child.on('close', () => {
+          resolve(stdout + (stderr ? `\nSTDERR:\n${stderr}` : ''));
+        });
+        child.on('error', reject);
+        child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} })}\n`);
+        child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'session/new', params: {} })}\n`);
+        child.stdin.write(
+          `${JSON.stringify({
+            jsonrpc: '2.0',
+            id: 3,
+            method: 'session/prompt',
+            params: { sessionId: 's1', prompt: [{ type: 'text', text: 'spawn a subagent' }] }
+          })}\n`
+        );
+      });
+
+      expect(callCount).toBe(3);
+      expect(output).toContain('"sessionUpdate":"tool_call"');
+      expect(output).toContain('"name":"invoke_subagent"');
+      expect(output).toContain('SUBAGENT_REPORT_OK');
+      expect(output).toContain('FINAL_SYNTHESIS_OK');
     } finally {
       await upstream.close();
     }
