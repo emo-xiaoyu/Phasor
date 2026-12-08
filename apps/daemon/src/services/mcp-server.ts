@@ -137,6 +137,15 @@ export const PHASOR_MCP_TOOLS: McpToolDefinition[] = [
     }
   },
   {
+    name: 'phasor_get_orchestration_guide',
+    description:
+      'Retrieve the live version-matched Phasor multi-agent orchestration guide, including current nesting depth limits, available agents, and coordinator/worker workflows.',
+    inputSchema: {
+      type: 'object',
+      properties: {}
+    }
+  },
+  {
     name: 'phasor_spawn_worker',
     description:
       'Spawn a collaborating worker agent (e.g. codex, claude, gemini, opencode) inside the same workspace/worktree as a parent task. The worker runs in parallel and automatically reports its result back to the coordinator parent task when finished.',
@@ -325,6 +334,10 @@ async function executeToolCall(
       }
       const run = runtime.handoverTask(taskId, parsed.data);
       return toolSuccess(run);
+    }
+
+    case 'phasor_get_orchestration_guide': {
+      return toolSuccess(runtime.getOrchestrationGuide());
     }
 
     case 'phasor_spawn_worker': {

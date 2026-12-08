@@ -43,6 +43,7 @@ import type {
   MergeSubTopicBackInput,
   MergeWorktreeInput,
   MergeWorktreeResult,
+  OrchestrationStatusResponse,
   PairExchangeResponse,
   PairingCodeInfo,
   PhasorSettings,
@@ -394,6 +395,13 @@ export const api = {
     request<{ isGitRepo: boolean; currentBranch: string; branches: string[] }>(
       `/api/git/branches?repoPath=${encodeURIComponent(repoPath)}`
     ),
+  getOrchestrationStatus: () =>
+    request<OrchestrationStatusResponse>('/api/orchestration/status'),
+  installOrchestrationSkill: (targetIds?: string[]) =>
+    request<OrchestrationStatusResponse>('/api/orchestration/install', {
+      method: 'POST',
+      body: JSON.stringify(targetIds ? { targetIds } : {})
+    }),
   getGitOverview: (taskId: string) => request<GitOverview>(`/api/tasks/${taskId}/git/overview`),
   getGitCommitDiff: (taskId: string, sha: string) =>
     request<{ sha: string; stat: string; diff: string }>(

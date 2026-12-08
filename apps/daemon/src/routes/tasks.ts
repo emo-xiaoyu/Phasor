@@ -19,6 +19,71 @@ export function registerTaskRoutes(
   runtime: PhasorRuntime,
   terminals: TerminalManager
 ): void {
+  app.get('/api/orchestration/status', (c) => {
+    return c.json(runtime.getOrchestrationStatus());
+  });
+
+  app.post('/api/orchestration/install', async (c) => {
+    let body: { targetIds?: string[] } = {};
+    try {
+      body = (await c.req.json()) as { targetIds?: string[] };
+    } catch {
+      body = {};
+    }
+    return c.json(runtime.installOrchestrationSkill(body.targetIds));
+  });
+
+  app.get('/api/orchestration/guide', (c) => {
+    return c.text(runtime.getOrchestrationGuide());
+  });
+
+  app.get('/api/tasks/:id/workers', (c) => {
+    const id = c.req.param('id');
+    const task = runtime.getTask(id);
+    if (!task) return c.json({ error: 'Task not found' }, 404);
+    const workers = runtime.listWorkerSubTopics(id);
+    return c.json({ parentTaskId: id, count: workers.length, workers });
+  });
+
+  app.post('/api/tasks/:id/workers', async (c) => {
+    const id = c.req.param('id');
+    let body: {
+      title?: string;
+      agentId?: string;
+      prompt?: string;
+      worktreeMode?: 'shared_parent' | 'isolated';
+      model?: string;
+      autoReportToParent?: boolean;
+      autoWakeParent?: boolean;
+    };
+    try {
+      body = await c.req.json();
+    } catch {
+      return c.json({ error: 'Invalid JSON body' }, 400);
+    }
+    if (!body.title?.trim() || !body.agentId?.trim() || !body.prompt?.trim()) {
+      return c.json({ error: 'title, agentId, and prompt are required' }, 400);
+    }
+    try {
+      const { worker, run } = runtime.spawnWorkerSubTopic(id, {
+        title: body.title.trim(),
+        agentId: body.agentId.trim(),
+        prompt: body.prompt.trim(),
+        worktreeMode: body.worktreeMode === 'isolated' ? 'isolated' : 'shared_parent',
+        ...(body.model?.trim() ? { model: body.model.trim() } : {}),
+        ...(typeof body.autoReportToParent === 'boolean'
+          ? { autoReportToParent: body.autoReportToParent }
+          : {}),
+        ...(typeof body.autoWakeParent === 'boolean'
+          ? { autoWakeParent: body.autoWakeParent }
+          : {})
+      });
+      return c.json({ worker, run }, 201);
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+    }
+  });
+
   app.get('/api/tasks', (c) => c.json(runtime.listTasks()));
 
   app.post('/api/tasks', async (c) => {

@@ -108,6 +108,13 @@ export const DEFAULT_SETTINGS: PhasorSettings = {
     workflowTemplates: [],
     columnAgents: {}
   },
+  orchestration: {
+    maxWorkerDepth: 3,
+    autoReportToParent: true,
+    autoWakeCoordinator: true,
+    autoArchiveCompletedMinutes: 0,
+    allowCoordinatorApproveWorker: false
+  },
   general: {
     surfaceTheme: 'porcelain',
     uiDensity: 'comfortable',

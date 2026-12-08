@@ -16,6 +16,7 @@ import {
   ShieldCheck,
   Sparkles,
   UserCheck,
+  Workflow,
   X
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
@@ -32,6 +33,7 @@ import { GitWorktreeTab } from './GitWorktreeTab';
 import { McpServersTab } from './McpServersTab';
 import { NetworkProxyTab } from './NetworkProxyTab';
 import { NotificationsDanmakuTab } from './NotificationsDanmakuTab';
+import { OrchestrationTab } from './OrchestrationTab';
 import { PermissionsTab } from './PermissionsTab';
 import { PersonalBotTab } from './PersonalBotTab';
 import { PluginsHubTab } from './PluginsHubTab';
@@ -78,6 +80,7 @@ export function SettingsModal() {
       title: t.settings.groups.extensions,
       items: [
         { id: 'plugins', icon: Package, ready: true },
+        { id: 'orchestration', icon: Workflow, ready: true },
         { id: 'skills', icon: Sparkles, ready: true },
         { id: 'mcp', icon: Plug, ready: true },
         { id: 'channels', icon: Radio, ready: true },
@@ -220,6 +223,7 @@ export function SettingsModal() {
               {settingsTab === 'git' && <GitWorktreeTab />}
               {settingsTab === 'projects' && <ProjectsSnippetsTab />}
               {settingsTab === 'skills' && <SkillsRegistryTab />}
+              {settingsTab === 'orchestration' && <OrchestrationTab />}
               {settingsTab === 'mcp' && <McpServersTab />}
               {settingsTab === 'channels' && <ChannelsMobileTab />}
               {settingsTab === 'remote' && <RemoteHostsTab />}
