@@ -23,7 +23,8 @@ import {
   SlidersHorizontal,
   Square,
   Terminal,
-  UserCheck
+  UserCheck,
+  X
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api';
@@ -113,6 +114,55 @@ export function ComposerBox({
 
   const taskRuns = runsByTask[task.id] ?? [];
   const contextUsage = computeTaskContextUsage(task, taskRuns, settings.providers);
+
+  // Extract all leading @agent / @specialist mentions for visual icon chips in composer
+  const mentionedTargets = useMemo(() => {
+    const out: Array<{ rawToken: string; agentId: AgentId; label: string }> = [];
+    const seen = new Set<string>();
+    const specialistMap = new Map(specialists.map((s) => [s.handle.toLowerCase(), s]));
+    const agentMap = new Map(agents.map((a) => [a.id.toLowerCase(), a]));
+    let cursor = prompt.trimStart();
+    while (true) {
+      const m = cursor.match(/^@([a-zA-Z0-9_-]+)(?:\s+|$)/);
+      if (!m) break;
+      const rawToken = m[1];
+      const key = rawToken.toLowerCase();
+      const spec = specialistMap.get(key);
+      if (spec) {
+        if (!seen.has(spec.handle.toLowerCase())) {
+          seen.add(spec.handle.toLowerCase());
+          out.push({
+            rawToken,
+            agentId: spec.preferredAgentId,
+            label: locale === 'zh' ? spec.nameZh : spec.nameEn
+          });
+        }
+        cursor = cursor.slice(m[0].length).trimStart();
+        continue;
+      }
+      const normId = key === 'agy' ? 'antigravity' : key;
+      const ag = agentMap.get(normId);
+      if (ag) {
+        if (!seen.has(ag.id)) {
+          seen.add(ag.id);
+          out.push({
+            rawToken,
+            agentId: ag.id,
+            label: ag.label
+          });
+        }
+        cursor = cursor.slice(m[0].length).trimStart();
+        continue;
+      }
+      break;
+    }
+    return out;
+  }, [prompt, agents, specialists, locale]);
+
+  const removeMentionToken = (rawToken: string) => {
+    const escaped = rawToken.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    setPrompt((prev) => prev.replace(new RegExp(`@${escaped}\\s*`, 'i'), '').trimStart());
+  };
   const canSwitchBranch = taskRuns.length === 0 && !activeRun;
 
   useEffect(() => {
@@ -897,6 +947,35 @@ export function ComposerBox({
               attachments={attachments}
               onRemove={(id) => setAttachments((prev) => prev.filter((a) => a.id !== id))}
             />
+            {mentionedTargets.length > 0 && (
+              <div className="mb-1.5 flex flex-wrap items-center gap-1.5">
+                <span className="text-[10.5px] font-medium text-slate-400">
+                  {mentionedTargets.length > 1
+                    ? locale === 'zh'
+                      ? '并行委派：'
+                      : 'Parallel delegate:'
+                    : locale === 'zh'
+                      ? '委派给：'
+                      : 'Delegate to:'}
+                </span>
+                {mentionedTargets.map((item) => (
+                  <span
+                    key={item.rawToken}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-violet-200/80 bg-violet-50/70 py-0.5 pr-1.5 pl-2 text-[11px] font-medium text-violet-900 shadow-2xs"
+                  >
+                    <AgentBrandIcon agentId={item.agentId} size={13} />
+                    <span>{item.label}</span>
+                    <button
+                      type="button"
+                      onClick={() => removeMentionToken(item.rawToken)}
+                      className="rounded-full p-0.5 text-violet-400 transition hover:bg-violet-200/60 hover:text-violet-700"
+                    >
+                      <X className="h-2.5 w-2.5" />
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
             <textarea
               ref={textareaRef}
               value={prompt}
@@ -952,6 +1031,7 @@ export function ComposerBox({
               </div>
 
               <div className="flex min-w-0 shrink-0 items-center gap-1">
+                <ContextUsageRing usage={contextUsage} variant="composer" compact />
                 <div className="relative min-w-0">
                   <button
                     type="button"
@@ -1121,6 +1201,35 @@ export function ComposerBox({
               attachments={attachments}
               onRemove={(id) => setAttachments((prev) => prev.filter((a) => a.id !== id))}
             />
+            {mentionedTargets.length > 0 && (
+              <div className="mb-1.5 flex flex-wrap items-center gap-1.5">
+                <span className="text-[10.5px] font-medium text-slate-400">
+                  {mentionedTargets.length > 1
+                    ? locale === 'zh'
+                      ? '并行委派：'
+                      : 'Parallel delegate:'
+                    : locale === 'zh'
+                      ? '委派给：'
+                      : 'Delegate to:'}
+                </span>
+                {mentionedTargets.map((item) => (
+                  <span
+                    key={item.rawToken}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-violet-200/80 bg-violet-50/70 py-0.5 pr-1.5 pl-2 text-[11px] font-medium text-violet-900 shadow-2xs"
+                  >
+                    <AgentBrandIcon agentId={item.agentId} size={13} />
+                    <span>{item.label}</span>
+                    <button
+                      type="button"
+                      onClick={() => removeMentionToken(item.rawToken)}
+                      className="rounded-full p-0.5 text-violet-400 transition hover:bg-violet-200/60 hover:text-violet-700"
+                    >
+                      <X className="h-2.5 w-2.5" />
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
             <div className="mb-1 flex items-center justify-between gap-2">
               <div className="flex min-w-0 flex-1 items-center gap-1.5">
                 <button

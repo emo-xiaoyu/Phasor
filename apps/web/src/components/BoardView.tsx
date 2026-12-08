@@ -55,6 +55,7 @@ import { useI18n } from '../i18n';
 import { resolveAgentSelectionDefaults } from '../lib/agent-defaults';
 import { usePhasorStore } from '../store';
 import { AgentBrandIcon } from './AgentBrandIcon';
+import { computeTaskContextUsage, ContextUsageRing } from './ContextUsageRing';
 import { HeartbeatModal } from './HeartbeatModal';
 import { SessionConversationPane } from './SessionConversationPane';
 import { WorkflowStudioModal } from './WorkflowStudioModal';
@@ -497,7 +498,7 @@ function BoardTaskCard({
   const priority: TaskPriority = task.priority ?? 'normal';
   const checklist = task.checklist ?? [];
   const doneChecks = checklist.filter((c) => c.done).length;
-  const totalTokens = runs.reduce((acc, r) => acc + (r.inputTokens ?? 0) + (r.outputTokens ?? 0), 0);
+  const contextUsage = computeTaskContextUsage(task, runs, settings.providers);
 
   const cyclePriority = async (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -775,10 +776,7 @@ function BoardTaskCard({
 
       {/* Linked Child Sub-topics Strip for Parent Topics */}
       {childTopics.length > 0 && (
-        <div
-          onClick={(e) => e.stopPropagation()}
-          className="mt-2 space-y-1 rounded-lg border border-violet-100 bg-violet-50/40 px-2 py-1.5 text-[10px]"
-        >
+        <div className="mt-2 space-y-1 rounded-lg border border-violet-100 bg-violet-50/40 px-2 py-1.5 text-[10px]">
           <div className="flex items-center gap-1 font-semibold text-violet-700">
             <GitFork className="h-2.5 w-2.5" />
             <span>
@@ -790,7 +788,10 @@ function BoardTaskCard({
               <button
                 key={child.id}
                 type="button"
-                onClick={() => onOpenChat(child.id)}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onOpenChat(child.id);
+                }}
                 className="flex w-full items-center justify-between gap-1.5 rounded-md px-1.5 py-0.5 text-left text-slate-700 transition hover:bg-white"
               >
                 <span className="flex min-w-0 items-center gap-1">
@@ -829,15 +830,15 @@ function BoardTaskCard({
       )}
 
       {!activeRun && isFailed && !pendingApproval && (
-        <div
-          onClick={(e) => e.stopPropagation()}
-          className="mt-2 flex items-center justify-between gap-2 rounded-lg border border-rose-200/90 bg-rose-50/80 px-2 py-1 text-[10px] text-rose-800"
-        >
+        <div className="mt-2 flex items-center justify-between gap-2 rounded-lg border border-rose-200/90 bg-rose-50/80 px-2 py-1 text-[10px] text-rose-800">
           <span className="truncate">{lastRun?.errorMessage ?? t.board.badges.failed}</span>
           <button
             type="button"
             disabled={busyAction}
-            onClick={handleQuickStart}
+            onClick={(e) => {
+              e.stopPropagation();
+              void handleQuickStart(e);
+            }}
             className="inline-flex shrink-0 items-center gap-0.5 rounded bg-rose-600 px-1.5 py-0.5 text-[9px] font-semibold text-white hover:bg-rose-500"
           >
             <RotateCcw className="h-2.5 w-2.5" />
@@ -847,11 +848,14 @@ function BoardTaskCard({
       )}
 
       {/* Checklist Progress & Inline Editor */}
-      <div className="mt-2" onClick={(e) => e.stopPropagation()}>
+      <div className="mt-2">
         <div className="flex items-center justify-between text-[10px]">
           <button
             type="button"
-            onClick={() => setChecklistOpen((v) => !v)}
+            onClick={(e) => {
+              e.stopPropagation();
+              setChecklistOpen((v) => !v);
+            }}
             className={`inline-flex items-center gap-1 rounded px-1 py-0.5 font-medium transition ${
               checklist.length > 0
                 ? 'text-slate-600 hover:bg-slate-100'
@@ -876,7 +880,10 @@ function BoardTaskCard({
         </div>
 
         {checklistOpen && (
-          <div className="mt-1.5 space-y-1 rounded-lg border border-slate-200/80 bg-slate-50/70 p-2 text-[11px]">
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="mt-1.5 space-y-1 rounded-lg border border-slate-200/80 bg-slate-50/70 p-2 text-[11px]"
+          >
             {checklist.map((item) => (
               <div
                 key={item.id}
@@ -973,11 +980,7 @@ function BoardTaskCard({
               ±{changedCount}
             </button>
           )}
-          {totalTokens > 0 && (
-            <span className="rounded bg-slate-100 px-1 py-0.5 font-mono text-[9px] text-slate-500">
-              {(totalTokens / 1000).toFixed(1)}k
-            </span>
-          )}
+          <ContextUsageRing usage={contextUsage} variant="sidebar" />
         </div>
 
         <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
