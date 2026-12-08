@@ -105,7 +105,7 @@ export function provisionWorktree(params: {
   fs.mkdirSync(params.worktreesRoot, { recursive: true });
   const shortId = params.taskId.slice(0, 8);
   const slug = slugify(params.title);
-  const rawPrefix = (params.branchPrefix ?? 'phasor/').trim() || 'phasor/';
+  const rawPrefix = (params.branchPrefix ?? 'task/').trim() || 'task/';
   const normalizedPrefix =
     rawPrefix.endsWith('/') || rawPrefix.endsWith('-') ? rawPrefix : `${rawPrefix}/`;
   const branchName = `${normalizedPrefix}${slug}-${shortId}`;

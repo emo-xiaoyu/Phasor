@@ -38,6 +38,7 @@ import {
   Plus,
   RotateCcw,
   Search,
+  Send,
   ShieldAlert,
   Sparkles,
   Square,
@@ -93,6 +94,47 @@ function repoBasename(repoPath: string): string {
   return parts[parts.length - 1] || repoPath;
 }
 
+const PROJECT_COLOR_PALETTE: Array<{ badge: string; icon: string }> = [
+  { badge: 'border-sky-200/80 bg-sky-50/80 text-sky-800', icon: 'text-sky-500' },
+  { badge: 'border-emerald-200/80 bg-emerald-50/80 text-emerald-800', icon: 'text-emerald-500' },
+  { badge: 'border-amber-200/80 bg-amber-50/80 text-amber-800', icon: 'text-amber-500' },
+  { badge: 'border-violet-200/80 bg-violet-50/80 text-violet-800', icon: 'text-violet-500' },
+  { badge: 'border-rose-200/80 bg-rose-50/80 text-rose-800', icon: 'text-rose-500' },
+  { badge: 'border-teal-200/80 bg-teal-50/80 text-teal-800', icon: 'text-teal-500' },
+  { badge: 'border-indigo-200/80 bg-indigo-50/80 text-indigo-800', icon: 'text-indigo-500' }
+];
+
+function getProjectBadgeStyle(name: string): { badge: string; icon: string } {
+  let hash = 0;
+  for (let i = 0; i < name.length; i += 1) {
+    hash = (hash * 31 + name.charCodeAt(i)) >>> 0;
+  }
+  return PROJECT_COLOR_PALETTE[hash % PROJECT_COLOR_PALETTE.length];
+}
+
+function getBranchBadgeStyle(branchName: string): string {
+  const lower = (branchName || '').toLowerCase();
+  if (lower === 'main' || lower === 'master' || lower === 'head') {
+    return 'bg-emerald-50 text-emerald-700 border-emerald-200/80';
+  }
+  if (lower.startsWith('feat/') || lower.startsWith('feature/')) {
+    return 'bg-sky-50 text-sky-700 border-sky-200/80';
+  }
+  if (lower.startsWith('fix/') || lower.startsWith('hotfix/')) {
+    return 'bg-rose-50 text-rose-700 border-rose-200/80';
+  }
+  if (lower.startsWith('task/')) {
+    return 'bg-violet-50 text-violet-700 border-violet-200/80';
+  }
+  if (lower.startsWith('phasor/')) {
+    return 'bg-indigo-50 text-indigo-700 border-indigo-200/80';
+  }
+  if (lower.startsWith('docs/') || lower.startsWith('chore/') || lower.startsWith('refactor/')) {
+    return 'bg-amber-50 text-amber-800 border-amber-200/80';
+  }
+  return 'bg-teal-50 text-teal-700 border-teal-200/80';
+}
+
 interface BoardTaskCardProps {
   task: Task;
   runs: Run[];
@@ -101,6 +143,7 @@ interface BoardTaskCardProps {
   pendingApproval?: ApprovalRequest;
   agents: AgentDetection[];
   selected: boolean;
+  isDrawerActive?: boolean;
   isDragging: boolean;
   onToggleSelect: (taskId: string) => void;
   onDragStart: (e: React.DragEvent, taskId: string) => void;
@@ -413,6 +456,7 @@ function BoardTaskCard({
   pendingApproval,
   agents,
   selected,
+  isDrawerActive,
   isDragging,
   onToggleSelect,
   onDragStart,
@@ -477,6 +521,49 @@ function BoardTaskCard({
     await api.updateTask(task.id, { checklist: next });
   };
 
+  const removeChecklistItem = async (itemId: string) => {
+    const next = checklist.filter((item) => item.id !== itemId);
+    await api.updateTask(task.id, { checklist: next });
+  };
+
+  const dispatchSubtaskItem = async (item: TaskChecklistItem) => {
+    if (busyAction || !item.text.trim()) return;
+    setBusyAction(true);
+    try {
+      onOpenChat(task.id);
+      await api.startRun(task.id, {
+        prompt: item.text.trim(),
+        ...(activeRun ? { activeTurnBehavior: 'queue' } : {})
+      });
+      if (!item.done) {
+        const next = checklist.map((c) => (c.id === item.id ? { ...c, done: true } : c));
+        await api.updateTask(task.id, { checklist: next });
+      }
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const dispatchAllPendingSubtasks = async () => {
+    const pending = checklist.filter((c) => !c.done && c.text.trim());
+    if (busyAction || pending.length === 0) return;
+    setBusyAction(true);
+    try {
+      onOpenChat(task.id);
+      for (let i = 0; i < pending.length; i += 1) {
+        const item = pending[i];
+        await api.startRun(task.id, {
+          prompt: item.text.trim(),
+          ...(activeRun || i > 0 ? { activeTurnBehavior: 'queue' } : {})
+        });
+      }
+      const next = checklist.map((c) => (!c.done ? { ...c, done: true } : c));
+      await api.updateTask(task.id, { checklist: next });
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
   const handleQuickStart = async (e: React.MouseEvent) => {
     e.stopPropagation();
     if (busyAction || activeRun) return;
@@ -501,20 +588,13 @@ function BoardTaskCard({
 
   const handleAgentChange = async (nextAgent: AgentId) => {
     if (nextAgent === task.activeAgentId) return;
-    if (runs.length > 0 && !activeRun) {
-      await api.handoverTask(task.id, {
-        targetAgentId: nextAgent,
-        note: 'Handover triggered from Task Board.'
-      });
-    } else {
-      const resolved = resolveAgentSelectionDefaults(nextAgent, settings, agents, quotas);
-      await api.updateTask(task.id, {
-        activeAgentId: nextAgent,
-        activeProfileId: resolved.profileId,
-        activeModel: resolved.model,
-        reasoningEffort: resolved.reasoningEffort
-      });
-    }
+    const resolved = resolveAgentSelectionDefaults(nextAgent, settings, agents, quotas);
+    await api.updateTask(task.id, {
+      activeAgentId: nextAgent,
+      activeProfileId: resolved.profileId,
+      activeModel: resolved.model,
+      reasoningEffort: resolved.reasoningEffort
+    });
   };
 
   const handleQuickCommit = async (e: React.MouseEvent) => {
@@ -545,16 +625,18 @@ function BoardTaskCard({
       onDragStart={(e) => onDragStart(e, task.id)}
       onDragEnd={onDragEnd}
       onClick={() => onOpenChat(task.id)}
-      className={`group phasor-card phasor-card-hover cursor-grab rounded-xl p-3 text-left active:cursor-grabbing ${
+      className={`group phasor-card phasor-card-hover cursor-pointer rounded-xl p-3 text-left transition-all duration-150 ${
         activeRun
           ? 'phasor-node-running border-sky-300'
-          : pendingApproval
-            ? 'border-amber-300 bg-amber-50/30'
-            : isFailed
-              ? 'border-rose-300 bg-rose-50/30'
-              : 'border-slate-200/90'
+          : isDrawerActive
+            ? 'border-sky-400 bg-sky-50/25 shadow-[0_4px_16px_-6px_rgba(14,165,233,0.28)] ring-2 ring-sky-400/50'
+            : pendingApproval
+              ? 'border-amber-300 bg-amber-50/30'
+              : isFailed
+                ? 'border-rose-300 bg-rose-50/30'
+                : 'border-slate-200/90'
       } ${parentTopic ? 'border-l-[3px] border-l-violet-400' : ''} ${
-        selected ? 'ring-2 ring-sky-400/70' : ''
+        selected && !isDrawerActive ? 'ring-2 ring-sky-400/70' : ''
       } ${isDragging ? 'opacity-50' : ''} ${
         task.archived ? 'opacity-70' : ''
       }`}
@@ -578,13 +660,18 @@ function BoardTaskCard({
           </button>
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-1">
-              <span
-                title={task.repoPath}
-                className="inline-flex max-w-[120px] items-center gap-1 truncate rounded-md border border-amber-200/80 bg-amber-50/75 px-1.5 py-0 text-[9.5px] font-semibold text-amber-800"
-              >
-                <Folder className="h-2.5 w-2.5 shrink-0 text-amber-500" />
-                <span className="truncate">{projectName}</span>
-              </span>
+              {(() => {
+                const projStyle = getProjectBadgeStyle(projectName);
+                return (
+                  <span
+                    title={task.repoPath}
+                    className={`inline-flex max-w-[120px] items-center gap-1 truncate rounded-md border px-1.5 py-0 text-[9.5px] font-semibold ${projStyle.badge}`}
+                  >
+                    <Folder className={`h-2.5 w-2.5 shrink-0 ${projStyle.icon}`} />
+                    <span className="truncate">{projectName}</span>
+                  </span>
+                );
+              })()}
               <button
                 type="button"
                 onClick={cyclePriority}
@@ -622,7 +709,7 @@ function BoardTaskCard({
                 className="mt-1 inline-flex max-w-full items-center gap-1 truncate rounded-md bg-violet-50/90 px-1.5 py-0.5 text-[9.5px] font-medium text-violet-700 ring-1 ring-violet-200/80 transition hover:bg-violet-100"
               >
                 <CornerDownRight className="h-2.5 w-2.5 shrink-0 text-violet-500" />
-                <span className="shrink-0 text-violet-500">{isZh ? '子主题 · 属于' : 'Sub-topic of'}</span>
+                <span className="shrink-0 text-violet-500">{isZh ? '属于' : 'In'}</span>
                 <span className="truncate font-semibold">{parentTopic.title}</span>
               </button>
             )}
@@ -790,15 +877,42 @@ function BoardTaskCard({
         {checklistOpen && (
           <div className="mt-1.5 space-y-1 rounded-lg border border-slate-200/80 bg-slate-50/70 p-2 text-[11px]">
             {checklist.map((item) => (
-              <label key={item.id} className="flex cursor-pointer items-center gap-1.5 text-slate-700">
-                <input
-                  type="checkbox"
-                  checked={item.done}
-                  onChange={() => void toggleChecklistItem(item.id)}
-                  className="h-3 w-3 accent-emerald-600"
-                />
-                <span className={item.done ? 'line-through text-slate-400' : ''}>{item.text}</span>
-              </label>
+              <div
+                key={item.id}
+                className="group/sub flex items-center justify-between gap-1.5 rounded-md px-1 py-0.5 transition hover:bg-white"
+              >
+                <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-slate-700">
+                  <input
+                    type="checkbox"
+                    checked={item.done}
+                    onChange={() => void toggleChecklistItem(item.id)}
+                    className="h-3 w-3 shrink-0 accent-emerald-600"
+                  />
+                  <span className={`truncate ${item.done ? 'line-through text-slate-400' : ''}`}>
+                    {item.text}
+                  </span>
+                </label>
+                <div className="flex shrink-0 items-center gap-0.5">
+                  <button
+                    type="button"
+                    disabled={busyAction}
+                    onClick={() => void dispatchSubtaskItem(item)}
+                    title={isZh ? '发送此子任务执行' : 'Send subtask to execute'}
+                    className="inline-flex items-center gap-0.5 rounded bg-sky-50 px-1.5 py-0.5 text-[9.5px] font-semibold text-sky-700 transition hover:bg-sky-600 hover:text-white disabled:opacity-40"
+                  >
+                    <Send className="h-2.5 w-2.5" />
+                    <span>{isZh ? '发送' : 'Run'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void removeChecklistItem(item.id)}
+                    title={isZh ? '删除' : 'Remove'}
+                    className="rounded p-0.5 text-slate-300 opacity-0 transition hover:bg-rose-50 hover:text-rose-500 group-hover/sub:opacity-100"
+                  >
+                    <X className="h-2.5 w-2.5" />
+                  </button>
+                </div>
+              </div>
             ))}
             <form onSubmit={addChecklistItem} className="flex items-center gap-1 pt-1">
               <input
@@ -815,6 +929,21 @@ function BoardTaskCard({
                 <Plus className="h-3 w-3" />
               </button>
             </form>
+            {checklist.some((c) => !c.done) && (
+              <button
+                type="button"
+                disabled={busyAction}
+                onClick={() => void dispatchAllPendingSubtasks()}
+                className="mt-1 flex w-full items-center justify-center gap-1 rounded-md bg-slate-900 py-1 text-[10px] font-semibold text-white transition hover:bg-slate-800 disabled:opacity-40"
+              >
+                <Send className="h-2.5 w-2.5" />
+                <span>
+                  {isZh
+                    ? `发送全部待执行子任务 (${checklist.filter((c) => !c.done).length})`
+                    : `Send all pending subtasks (${checklist.filter((c) => !c.done).length})`}
+                </span>
+              </button>
+            )}
           </div>
         )}
       </div>
@@ -822,8 +951,11 @@ function BoardTaskCard({
       {/* Footer Telemetry & Inline Actions */}
       <div className="mt-2.5 flex flex-wrap items-center justify-between gap-1.5 border-t border-slate-100 pt-2 text-[10px]">
         <div className="flex min-w-0 items-center gap-1.5">
-          <span className="inline-flex max-w-[115px] items-center gap-1 truncate font-mono text-violet-600">
-            <GitBranch className="h-3 w-3 shrink-0" />
+          <span
+            title={task.branchName}
+            className={`inline-flex max-w-[122px] items-center gap-1 truncate rounded-md border px-1.5 py-0 font-mono text-[9.5px] font-medium ${getBranchBadgeStyle(task.branchName)}`}
+          >
+            <GitBranch className="h-2.5 w-2.5 shrink-0" />
             <span className="truncate">{task.branchName}</span>
           </span>
           {changedCount > 0 && (
@@ -898,6 +1030,7 @@ function BoardTaskCard({
 export function BoardView() {
   const {
     tasks,
+    selectedTaskId,
     runsByTask,
     nodesByTask,
     diffByTask,
@@ -932,6 +1065,12 @@ export function BoardView() {
   const drawerActiveRun = drawerRuns.find((r) => r.status === 'running');
   const drawerDiff = drawerTask ? diffByTask[drawerTask.id] : undefined;
   const availableAgents = agents.filter((a) => a.available);
+
+  useEffect(() => {
+    if (selectedTaskId && tasks.some((item) => item.id === selectedTaskId)) {
+      setDrawerTaskId(selectedTaskId);
+    }
+  }, [selectedTaskId, tasks]);
 
   useEffect(() => {
     if (!drawerTaskId) return;
@@ -1544,7 +1683,8 @@ export function BoardView() {
                             diff={diffByTask[task.id]}
                             pendingApproval={approvalByTask.get(task.id)}
                             agents={agents}
-                            selected={Boolean(selectedIds[task.id]) || drawerTaskId === task.id}
+                            selected={Boolean(selectedIds[task.id])}
+                            isDrawerActive={drawerTaskId === task.id}
                             isDragging={draggingId === task.id}
                             onToggleSelect={toggleSelect}
                             onDragStart={(e, id) => {
@@ -1556,9 +1696,9 @@ export function BoardView() {
                               setDraggingId(null);
                               setDragOverKey(null);
                             }}
-                            onOpenChat={async (id) => {
-                              await selectTask(id);
+                            onOpenChat={(id) => {
                               setDrawerTaskId(id);
+                              void selectTask(id);
                             }}
                             onInspect={(id) => void openTaskReviewInInspector(id)}
                           />
@@ -1650,33 +1790,29 @@ export function BoardView() {
                 <option value="done">{t.board.cols.done}</option>
               </select>
 
-              <div className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5">
-                <AgentBrandIcon agentId={drawerTask.activeAgentId} size={12} />
-                <select
-                  value={drawerTask.activeAgentId}
-                  onChange={(e) => {
-                    const nextAgent = e.target.value as AgentId;
-                    if (nextAgent === drawerTask.activeAgentId) return;
-                    if (drawerRuns.length > 0 && !drawerActiveRun) {
-                      void api.handoverTask(drawerTask.id, {
-                        targetAgentId: nextAgent,
-                        note: 'Handover from Board task drawer.'
-                      });
-                    } else {
-                      void api.updateTask(drawerTask.id, { activeAgentId: nextAgent });
-                    }
-                  }}
-                  className="bg-transparent text-[10.5px] font-medium text-slate-700 outline-none"
-                >
-                  {availableAgents.map((ag) => (
-                    <option key={ag.id} value={ag.id}>
-                      {ag.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
+              <BoardAgentPicker
+                value={drawerTask.activeAgentId}
+                agents={availableAgents}
+                onChange={(nextAgent) => {
+                  if (nextAgent === drawerTask.activeAgentId) return;
+                  const resolved = resolveAgentSelectionDefaults(
+                    nextAgent,
+                    settings,
+                    agents,
+                    usePhasorStore.getState().quotas
+                  );
+                  void api.updateTask(drawerTask.id, {
+                    activeAgentId: nextAgent,
+                    activeProfileId: resolved.profileId,
+                    activeModel: resolved.model,
+                    reasoningEffort: resolved.reasoningEffort
+                  });
+                }}
+              />
 
-              <span className="truncate font-mono text-[10px] text-slate-400">
+              <span
+                className={`truncate rounded-md border px-1.5 py-0 font-mono text-[10px] ${getBranchBadgeStyle(drawerTask.branchName)}`}
+              >
                 {drawerTask.branchName}
               </span>
             </div>

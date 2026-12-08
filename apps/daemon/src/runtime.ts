@@ -1215,13 +1215,17 @@ export class PhasorRuntime {
     const now = new Date().toISOString();
     const settings = this.store.getSettings();
     const effectiveRoot = settings.git.worktreesRoot.trim() || this.worktreesRoot;
+    const effectivePrefix =
+      !settings.git.branchPrefix || settings.git.branchPrefix.trim() === 'phasor/'
+        ? 'task/'
+        : settings.git.branchPrefix.trim();
     const provisioned = provisionWorktree({
       repoPath: input.repoPath,
       taskId: id,
       title: input.title,
       worktreesRoot: effectiveRoot,
       useWorktree: input.useWorktree,
-      branchPrefix: settings.git.branchPrefix
+      branchPrefix: effectivePrefix
     });
 
     const defaults = this.resolveAgentDefaults(input.activeAgentId);
@@ -1293,13 +1297,17 @@ export class PhasorRuntime {
 
     if (worktreeMode === 'isolated') {
       const effectiveRoot = settings.git.worktreesRoot.trim() || this.worktreesRoot;
+      const effectiveSubPrefix =
+        !settings.git.branchPrefix || settings.git.branchPrefix.trim() === 'phasor/'
+          ? 'task/sub-'
+          : `${settings.git.branchPrefix.trim()}sub-`;
       const provisioned = provisionWorktree({
         repoPath: parent.repoPath,
         taskId: id,
         title,
         worktreesRoot: effectiveRoot,
         useWorktree: true,
-        branchPrefix: `${settings.git.branchPrefix}sub-`
+        branchPrefix: effectiveSubPrefix
       });
       branchName = provisioned.branchName;
       worktreePath = provisioned.worktreePath;
