@@ -40,6 +40,7 @@ import {
   commitWorktreeChangesAsync,
   EventTreeStore,
   listRepoGitBranches,
+  mergeWorktreeIntoBranch,
   PhasorStore,
   provisionWorktree,
   removeWorktree
@@ -94,6 +95,8 @@ import type {
   LanAccessInfo,
   McpProbeResult,
   MergeSubTopicBackInput,
+  MergeWorktreeInput,
+  MergeWorktreeResult,
   PhasorSettings,
   PickFolderResponse,
   ProviderModelSpec,
@@ -1436,6 +1439,64 @@ export class PhasorRuntime {
     return this.store.getTask(subTask.id) ?? subTask;
   }
 
+  mergeWorktreeToBranch(taskId: string, input: MergeWorktreeInput): MergeWorktreeResult {
+    const task = this.store.getTask(taskId);
+    if (!task) {
+      throw new Error('Task not found');
+    }
+    const result = mergeWorktreeIntoBranch({
+      repoPath: task.repoPath,
+      worktreePath: task.worktreePath,
+      sourceBranch: task.branchName,
+      targetRepoPath: task.repoPath,
+      targetBranch: input.targetBranch,
+      autoCommitDirty: input.autoCommitDirty,
+      commitMessage: input.commitMessage || `chore: complete ${task.title}`,
+      cleanupWorktree: input.cleanupWorktree
+    });
+
+    if (result.cleanedWorktree) {
+      this.updateTask(task.id, {
+        worktreePath: task.repoPath,
+        useWorktree: false,
+        branchName: result.targetBranch,
+        status: 'done'
+      } as UpdateTaskInput);
+      // Direct store update for non-UpdateTaskInput fields worktreePath/useWorktree/branchName
+      const fresh = this.store.getTask(task.id);
+      if (fresh) {
+        const updated: Task = {
+          ...fresh,
+          worktreePath: task.repoPath,
+          useWorktree: false,
+          branchName: result.targetBranch,
+          status: 'done',
+          updatedAt: new Date().toISOString()
+        };
+        this.store.upsertTask(updated);
+        this.broadcast({ event: 'task.updated', payload: updated });
+      }
+    }
+
+    this.appendNode({
+      taskId: task.id,
+      runId: 'git-merge',
+      parentId: this.trees.getLatestNode(task.id)?.id ?? null,
+      type: 'status',
+      agentId: task.activeAgentId,
+      title: `Merged ${result.sourceBranch} → ${result.targetBranch}`,
+      content: result.message,
+      meta: {
+        sourceBranch: result.sourceBranch,
+        targetBranch: result.targetBranch,
+        mergedCommit: result.mergedCommit,
+        cleanedWorktree: result.cleanedWorktree
+      }
+    });
+    this.log('info', 'git', result.message);
+    return result;
+  }
+
   mergeSubTopicToParent(
     subTaskId: string,
     input: MergeSubTopicBackInput
@@ -1449,6 +1510,42 @@ export class PhasorRuntime {
       throw new Error('Parent topic not found');
     }
 
+    let gitMergeSummary: string | null = null;
+    if (
+      sub.useWorktree &&
+      input.mergeGitBranch !== false &&
+      path.resolve(sub.worktreePath) !== path.resolve(parent.worktreePath) &&
+      sub.branchName &&
+      parent.branchName &&
+      sub.branchName !== parent.branchName &&
+      fs.existsSync(sub.worktreePath) &&
+      fs.existsSync(parent.worktreePath)
+    ) {
+      const mergeRes = mergeWorktreeIntoBranch({
+        repoPath: sub.repoPath,
+        worktreePath: sub.worktreePath,
+        sourceBranch: sub.branchName,
+        targetRepoPath: parent.worktreePath,
+        targetBranch: parent.branchName,
+        autoCommitDirty: true,
+        commitMessage: `chore: merge sub-topic "${sub.title}"`,
+        cleanupWorktree: Boolean(input.cleanupWorktree)
+      });
+      gitMergeSummary = mergeRes.message;
+      if (mergeRes.cleanedWorktree) {
+        const updatedSub: Task = {
+          ...sub,
+          worktreePath: parent.worktreePath,
+          useWorktree: false,
+          branchName: parent.branchName,
+          status: 'done',
+          updatedAt: new Date().toISOString()
+        };
+        this.store.upsertTask(updatedSub);
+        this.broadcast({ event: 'task.updated', payload: updatedSub });
+      }
+    }
+
     const subNodes = this.listTreeNodes(sub.id);
     const lastMessages = subNodes
       .filter((n) => n.type === 'message')
@@ -1457,6 +1554,9 @@ export class PhasorRuntime {
       .filter(Boolean);
     const diff = fs.existsSync(sub.worktreePath) ? captureGitDiff(sub.worktreePath) : null;
     const parts: string[] = [];
+    if (gitMergeSummary) {
+      parts.push(`**Git Merge**: ${gitMergeSummary}`);
+    }
     if (input.note?.trim()) {
       parts.push(input.note.trim());
     }

@@ -5,6 +5,7 @@ import {
   GitCommitInputSchema,
   HandoverInputSchema,
   MergeSubTopicBackInputSchema,
+  MergeWorktreeInputSchema,
   ResolveApprovalInputSchema,
   StartRunInputSchema,
   UpdateTaskInputSchema
@@ -249,6 +250,25 @@ export function registerTaskRoutes(
     const updated = runtime.cleanupTaskWorktree(c.req.param('id'));
     if (!updated) return c.json({ error: 'Task not found' }, 404);
     return c.json(updated);
+  });
+
+  app.post('/api/tasks/:id/git/merge-to-target', async (c) => {
+    let body: unknown = {};
+    try {
+      body = await c.req.json();
+    } catch {
+      body = {};
+    }
+    const parsed = MergeWorktreeInputSchema.safeParse(body);
+    if (!parsed.success) {
+      return c.json({ error: parsed.error.flatten() }, 400);
+    }
+    try {
+      const result = runtime.mergeWorktreeToBranch(c.req.param('id'), parsed.data);
+      return c.json(result);
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+    }
   });
 
   app.post('/api/tasks/:id/git/commit', async (c) => {
