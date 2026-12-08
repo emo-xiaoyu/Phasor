@@ -273,6 +273,7 @@ export const TaskSchema = z.object({
   tags: z.array(z.string()).default([]),
   checklist: z.array(TaskChecklistItemSchema).default([]),
   archived: z.boolean().default(false),
+  pinned: z.boolean().default(false),
   createdAt: z.string(),
   updatedAt: z.string()
 });
@@ -321,7 +322,8 @@ export const UpdateTaskInputSchema = z.object({
   priority: TaskPrioritySchema.optional(),
   tags: z.array(z.string()).optional(),
   checklist: z.array(TaskChecklistItemSchema).optional(),
-  archived: z.boolean().optional()
+  archived: z.boolean().optional(),
+  pinned: z.boolean().optional()
 });
 export type UpdateTaskInput = z.infer<typeof UpdateTaskInputSchema>;
 

@@ -18,6 +18,9 @@ import {
   List,
   Merge,
   MessageCircle,
+  Pencil,
+  Pin,
+  PinOff,
   Plus,
   Power,
   Radar,
@@ -30,7 +33,7 @@ import {
   Workflow
 } from 'lucide-react';
 import { motion } from 'motion/react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { api } from '../api';
 import { useI18n } from '../i18n';
 import { applePanelSpring } from '../lib/motion';
@@ -98,7 +101,8 @@ export function Sidebar() {
     runBotPatrol,
     openSettings
   } = usePhasorStore();
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const isZh = locale === 'zh';
 
   const [query, setQuery] = useState('');
   const [taskStatusFilter, setTaskStatusFilter] = useState<TaskFilterStatus>('all');
@@ -115,6 +119,32 @@ export function Sidebar() {
   const [showTemplateGallery, setShowTemplateGallery] = useState(false);
   const [selectedTemplate, setSelectedTemplate] = useState<BotTemplateSpec | null>(null);
   const [showCreateGroupModal, setShowCreateGroupModal] = useState(false);
+  const [contextMenu, setContextMenu] = useState<{ task: Task; x: number; y: number } | null>(null);
+  const [renamingTaskId, setRenamingTaskId] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState('');
+
+  useEffect(() => {
+    if (!contextMenu) return;
+    const close = () => setContextMenu(null);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') close();
+    };
+    window.addEventListener('mousedown', close);
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('scroll', close, true);
+    return () => {
+      window.removeEventListener('mousedown', close);
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('scroll', close, true);
+    };
+  }, [contextMenu]);
+
+  const commitInlineRename = async (task: Task) => {
+    setRenamingTaskId(null);
+    const trimmed = renameDraft.trim();
+    if (!trimmed || trimmed === task.title) return;
+    await api.updateTask(task.id, { title: trimmed });
+  };
 
   const onCanvasIds = new Set(canvasItems.map((item) => item.taskId));
   const standaloneSessions = tasks.filter((item) => !item.archived && item.kind === 'session');
@@ -131,33 +161,37 @@ export function Sidebar() {
       ? standaloneSessions
       : tasks.filter((item) => !item.archived);
 
-  const filteredSessions = sessionSourceList.filter((item) => {
-    const q = query.trim().toLowerCase();
-    if (!q) return true;
-    return (
-      item.title.toLowerCase().includes(q) ||
-      item.activeAgentId.toLowerCase().includes(q) ||
-      item.description.toLowerCase().includes(q)
-    );
-  });
+  const filteredSessions = sessionSourceList
+    .filter((item) => {
+      const q = query.trim().toLowerCase();
+      if (!q) return true;
+      return (
+        item.title.toLowerCase().includes(q) ||
+        item.activeAgentId.toLowerCase().includes(q) ||
+        item.description.toLowerCase().includes(q)
+      );
+    })
+    .sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)));
 
-  const filteredTasks = taskItems.filter((task) => {
-    if (!showArchived && task.archived) return false;
-    if (taskStatusFilter !== 'all') {
-      if (taskStatusFilter === 'todo') {
-        if (task.status !== 'todo' && task.status !== 'planning') return false;
-      } else if (task.status !== (taskStatusFilter as TaskStatus)) {
-        return false;
+  const filteredTasks = taskItems
+    .filter((task) => {
+      if (!showArchived && task.archived) return false;
+      if (taskStatusFilter !== 'all') {
+        if (taskStatusFilter === 'todo') {
+          if (task.status !== 'todo' && task.status !== 'planning') return false;
+        } else if (task.status !== (taskStatusFilter as TaskStatus)) {
+          return false;
+        }
       }
-    }
-    const q = query.trim().toLowerCase();
-    if (!q) return true;
-    return (
-      task.title.toLowerCase().includes(q) ||
-      task.branchName.toLowerCase().includes(q) ||
-      task.activeAgentId.toLowerCase().includes(q)
-    );
-  });
+      const q = query.trim().toLowerCase();
+      if (!q) return true;
+      return (
+        task.title.toLowerCase().includes(q) ||
+        task.branchName.toLowerCase().includes(q) ||
+        task.activeAgentId.toLowerCase().includes(q)
+      );
+    })
+    .sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)));
 
   const handleDelete = async (e: React.MouseEvent, id: string) => {
     e.stopPropagation();
@@ -229,8 +263,8 @@ export function Sidebar() {
 
   return (
     <aside
-      className={`flex w-64 shrink-0 flex-col border-r border-slate-200/75 backdrop-blur-2xl backdrop-saturate-150 xl:w-72 ${
-        isMacElectron ? 'bg-white/55' : 'bg-white/78'
+      className={`flex w-64 shrink-0 flex-col border-r border-slate-200/90 backdrop-blur-2xl backdrop-saturate-150 xl:w-72 ${
+        isMacElectron ? 'bg-[#ECEFF4]/85' : 'bg-[#ECEFF4]'
       }`}
     >
       {/* 3-Mode Top Switcher: Minimal Thin-Stroke Navigation */}
@@ -681,6 +715,10 @@ export function Sidebar() {
                         setViewMode('chat');
                       }
                     }}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      setContextMenu({ task: item, x: e.clientX, y: e.clientY });
+                    }}
                     className={`group relative cursor-pointer rounded-lg px-2.5 py-2 transition-colors ${
                       selected
                         ? 'bg-white text-slate-950 shadow-[0_1px_3px_rgba(15,23,42,0.06),0_6px_18px_-6px_rgba(15,23,42,0.1)] ring-[0.5px] ring-slate-900/10'
@@ -704,13 +742,37 @@ export function Sidebar() {
                             }`}
                           />
                         </span>
-                        <span
-                          className={`truncate text-[12.5px] ${
-                            selected ? 'font-semibold text-slate-950' : 'font-medium text-slate-700'
-                          }`}
-                        >
-                          {item.title}
-                        </span>
+                        {renamingTaskId === item.id ? (
+                          <input
+                            autoFocus
+                            value={renameDraft}
+                            onClick={(e) => e.stopPropagation()}
+                            onChange={(e) => setRenameDraft(e.target.value)}
+                            onBlur={() => void commitInlineRename(item)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                void commitInlineRename(item);
+                              } else if (e.key === 'Escape') {
+                                setRenamingTaskId(null);
+                              }
+                            }}
+                            className="min-w-0 flex-1 rounded border border-sky-400 bg-white px-1.5 py-0 text-[12px] font-medium text-slate-900 outline-none"
+                          />
+                        ) : (
+                          <>
+                            {item.pinned && (
+                              <Pin className="h-2.5 w-2.5 shrink-0 text-amber-500" />
+                            )}
+                            <span
+                              className={`truncate text-[12.5px] ${
+                                selected ? 'font-semibold text-slate-950' : 'font-medium text-slate-700'
+                              }`}
+                            >
+                              {item.title}
+                            </span>
+                          </>
+                        )}
                       </div>
 
                       <div className="flex shrink-0 items-center gap-1">
@@ -894,6 +956,10 @@ export function Sidebar() {
                           addTaskToCanvas(task.id, undefined, true);
                         }
                       }}
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        setContextMenu({ task, x: e.clientX, y: e.clientY });
+                      }}
                       title={`${task.title}${task.branchName ? ` · ${task.branchName}` : ''}`}
                       className={`group relative cursor-pointer rounded-lg transition-all ${
                         isChild ? 'px-2 py-1' : 'px-2 py-1.5'
@@ -952,19 +1018,43 @@ export function Sidebar() {
                             />
                           </span>
 
-                          <span
-                            className={`truncate ${
-                              isChild ? 'text-[11.5px]' : 'text-[12.5px]'
-                            } ${
-                              selected
-                                ? 'font-semibold text-slate-950'
-                                : isChild
-                                  ? 'font-normal text-slate-600'
-                                  : 'font-medium text-slate-800'
-                            }`}
-                          >
-                            {task.title}
-                          </span>
+                          {renamingTaskId === task.id ? (
+                            <input
+                              autoFocus
+                              value={renameDraft}
+                              onClick={(e) => e.stopPropagation()}
+                              onChange={(e) => setRenameDraft(e.target.value)}
+                              onBlur={() => void commitInlineRename(task)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  e.preventDefault();
+                                  void commitInlineRename(task);
+                                } else if (e.key === 'Escape') {
+                                  setRenamingTaskId(null);
+                                }
+                              }}
+                              className="min-w-0 flex-1 rounded border border-sky-400 bg-white px-1.5 py-0 text-[12px] font-medium text-slate-900 outline-none"
+                            />
+                          ) : (
+                            <>
+                              {task.pinned && (
+                                <Pin className="h-2.5 w-2.5 shrink-0 text-amber-500" />
+                              )}
+                              <span
+                                className={`truncate ${
+                                  isChild ? 'text-[11.5px]' : 'text-[12.5px]'
+                                } ${
+                                  selected
+                                    ? 'font-semibold text-slate-950'
+                                    : isChild
+                                      ? 'font-normal text-slate-600'
+                                      : 'font-medium text-slate-800'
+                                }`}
+                              >
+                                {task.title}
+                              </span>
+                            </>
+                          )}
 
                           {isChild && renderSubTopicTag(task.subTopicKind)}
                           {!isChild && children.length > 0 && (
@@ -1233,6 +1323,97 @@ export function Sidebar() {
         />
       )}
       {showCreateGroupModal && <CreateBotGroupModal onClose={() => setShowCreateGroupModal(false)} />}
+
+      {/* Right-Click Context Menu for Sessions & Tasks */}
+      {contextMenu && (
+        <div
+          onMouseDown={(e) => e.stopPropagation()}
+          style={{
+            left: Math.min(contextMenu.x, window.innerWidth - 176),
+            top: Math.min(contextMenu.y, window.innerHeight - 172)
+          }}
+          className="fixed z-50 w-40 rounded-xl border border-slate-200/90 bg-white/98 p-1 text-xs shadow-xl backdrop-blur-md"
+        >
+          <button
+            type="button"
+            onClick={() => {
+              const target = contextMenu.task;
+              setContextMenu(null);
+              void api.updateTask(target.id, { pinned: !target.pinned });
+            }}
+            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-slate-700 transition hover:bg-slate-100"
+          >
+            {contextMenu.task.pinned ? (
+              <PinOff className="h-3.5 w-3.5 text-amber-500" />
+            ) : (
+              <Pin className="h-3.5 w-3.5 text-amber-500" />
+            )}
+            <span>
+              {contextMenu.task.pinned
+                ? isZh
+                  ? '取消置顶'
+                  : 'Unpin'
+                : isZh
+                  ? '置顶'
+                  : 'Pin'}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              const target = contextMenu.task;
+              setContextMenu(null);
+              setRenameDraft(target.title);
+              setRenamingTaskId(target.id);
+            }}
+            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-slate-700 transition hover:bg-slate-100"
+          >
+            <Pencil className="h-3.5 w-3.5 text-slate-500" />
+            <span>{isZh ? '重命名' : 'Rename'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              const target = contextMenu.task;
+              setContextMenu(null);
+              void api.updateTask(target.id, { archived: !target.archived });
+            }}
+            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-slate-700 transition hover:bg-slate-100"
+          >
+            {contextMenu.task.archived ? (
+              <ArchiveRestore className="h-3.5 w-3.5 text-sky-600" />
+            ) : (
+              <Archive className="h-3.5 w-3.5 text-slate-500" />
+            )}
+            <span>
+              {contextMenu.task.archived
+                ? isZh
+                  ? '取消归档'
+                  : 'Unarchive'
+                : isZh
+                  ? '归档'
+                  : 'Archive'}
+            </span>
+          </button>
+
+          <div className="my-1 border-t border-slate-100" />
+
+          <button
+            type="button"
+            onClick={() => {
+              const target = contextMenu.task;
+              setContextMenu(null);
+              void api.deleteTask(target.id);
+            }}
+            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-rose-600 transition hover:bg-rose-50"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+            <span>{isZh ? '删除' : 'Delete'}</span>
+          </button>
+        </div>
+      )}
     </aside>
   );
 }

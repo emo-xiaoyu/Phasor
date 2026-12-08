@@ -1310,6 +1310,7 @@ export class PhasorRuntime {
       tags: input.tags ?? [],
       checklist: input.checklist ?? [],
       archived: false,
+      pinned: false,
       createdAt: now,
       updatedAt: now
     };
@@ -1412,6 +1413,7 @@ export class PhasorRuntime {
       tags: [...parent.tags],
       checklist: [],
       archived: false,
+      pinned: false,
       createdAt: now,
       updatedAt: now
     };
@@ -2408,7 +2410,7 @@ When running inside Phasor, these environment variables are injected automatical
       this.deltaFlushTimer = setTimeout(() => {
         this.deltaFlushTimer = null;
         this.flushAllPendingDeltas();
-      }, 30);
+      }, 16);
       this.deltaFlushTimer.unref?.();
     }
   }
@@ -3955,6 +3957,7 @@ When running inside Phasor, these environment variables are injected automatical
       isHandover?: boolean;
       displayPromptOverride?: string;
       autoHopCount?: number;
+      skipActiveRunConflict?: boolean;
     }
   ): Run {
     const task = this.store.getTask(taskId);
@@ -3962,10 +3965,67 @@ When running inside Phasor, these environment variables are injected automatical
       throw new Error(`Task not found: ${taskId}`);
     }
 
+    // Multi-agent parallel delegation: e.g. "@antigravity @claude 审查和修复bug"
+    if (!internalOpts?.skipActiveRunConflict && !internalOpts?.isFork && !internalOpts?.isHandover) {
+      const rawTrimmed = input.prompt.trim();
+      const specialists = this.listSpecialists();
+      const specialistHandles = new Set(specialists.map((s) => s.handle.toLowerCase()));
+      const knownAgentIds = new Set<string>([
+        'agy',
+        'antigravity',
+        'claude',
+        'codex',
+        'pi',
+        'dsh',
+        'gemini',
+        'opencode',
+        'simulator',
+        ...detectAgents().map((a) => a.id.toLowerCase())
+      ]);
+
+      const leadingMentions: string[] = [];
+      let cursor = rawTrimmed;
+      while (true) {
+        const m = cursor.match(/^@([a-zA-Z0-9_-]+)(?:\s+|$)/);
+        if (!m) break;
+        const token = m[1].toLowerCase();
+        if (!specialistHandles.has(token) && !knownAgentIds.has(token)) break;
+        leadingMentions.push(m[1]);
+        cursor = cursor.slice(m[0].length).trimStart();
+      }
+
+      if (leadingMentions.length >= 2) {
+        if (!cursor) {
+          throw new Error(`Please provide an instruction after @${leadingMentions.join(' @')}.`);
+        }
+        const uniqueMentions: string[] = [];
+        const seenNorm = new Set<string>();
+        for (const m of leadingMentions) {
+          const norm = m.toLowerCase() === 'agy' ? 'antigravity' : m.toLowerCase();
+          if (seenNorm.has(norm)) continue;
+          seenNorm.add(norm);
+          uniqueMentions.push(m);
+        }
+        const firstRun = this.startRun(
+          taskId,
+          { ...input, prompt: `@${uniqueMentions[0]} ${cursor}` },
+          { ...internalOpts, skipActiveRunConflict: true }
+        );
+        for (let i = 1; i < uniqueMentions.length; i++) {
+          this.startRun(
+            taskId,
+            { prompt: `@${uniqueMentions[i]} ${cursor}` },
+            { skipActiveRunConflict: true }
+          );
+        }
+        return firstRun;
+      }
+    }
+
     // Mid-turn Steering / Queue / Replace when a run is already active on this task
     const existingActiveRun = this.store.listRuns(taskId).find((r) => r.status === 'running');
     let steeredFromRun = false;
-    if (existingActiveRun && !internalOpts?.autoHopCount) {
+    if (existingActiveRun && !internalOpts?.autoHopCount && !internalOpts?.skipActiveRunConflict) {
       const behavior = input.activeTurnBehavior ?? 'steer';
       if (behavior === 'queue') {
         const list = this.queuedRuns.get(taskId) ?? [];

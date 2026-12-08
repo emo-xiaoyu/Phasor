@@ -1,5 +1,5 @@
 import { Check, Copy, ExternalLink, FileCode2 } from 'lucide-react';
-import { Fragment, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 
 function CodeBlock({ lang, code }: { lang: string; code: string }) {
   const [copied, setCopied] = useState(false);
@@ -335,22 +335,61 @@ export function MarkdownView({
   isStreaming?: boolean;
   onOpenFile?: (filePath: string) => void;
 }) {
-  const segments: Array<{ kind: 'prose' | 'code'; lang?: string; body: string }> = [];
-  const fencePattern = /```([^\n`]*)\n([\s\S]*?)```/g;
-  let lastIndex = 0;
-  let match: RegExpExecArray | null;
+  // Smooth 60fps adaptive typewriter reveal while streaming so chunked CLI bursts glide naturally
+  const [visibleLen, setVisibleLen] = useState<number>(() => (isStreaming ? Math.min(content.length, 24) : content.length));
+  const targetLenRef = useRef<number>(content.length);
+  targetLenRef.current = content.length;
 
-  while ((match = fencePattern.exec(content)) !== null) {
-    if (match.index > lastIndex) {
-      segments.push({ kind: 'prose', body: content.slice(lastIndex, match.index) });
+  useEffect(() => {
+    if (!isStreaming) {
+      setVisibleLen(content.length);
+      return;
     }
-    segments.push({ kind: 'code', lang: match[1].trim(), body: match[2].replace(/\n$/, '') });
-    lastIndex = fencePattern.lastIndex;
-  }
+    if (content.length < visibleLen) {
+      setVisibleLen(content.length);
+      return;
+    }
+    if (visibleLen >= content.length) return;
 
-  if (lastIndex < content.length) {
-    segments.push({ kind: 'prose', body: content.slice(lastIndex) });
-  }
+    let rafId = 0;
+    const step = () => {
+      setVisibleLen((prev) => {
+        const target = targetLenRef.current;
+        if (prev >= target) return target;
+        const backlog = target - prev;
+        const chunk = backlog > 240 ? Math.ceil(backlog / 4) : backlog > 60 ? Math.ceil(backlog / 6) : Math.max(2, Math.ceil(backlog / 8));
+        const next = Math.min(target, prev + chunk);
+        if (next < target) {
+          rafId = requestAnimationFrame(step);
+        }
+        return next;
+      });
+    };
+    rafId = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(rafId);
+  }, [content.length, isStreaming, visibleLen]);
+
+  const renderedContent = isStreaming ? content.slice(0, visibleLen) : content;
+
+  const segments = useMemo(() => {
+    const out: Array<{ kind: 'prose' | 'code'; lang?: string; body: string }> = [];
+    const fencePattern = /```([^\n`]*)\n([\s\S]*?)```/g;
+    let lastIndex = 0;
+    let match: RegExpExecArray | null;
+
+    while ((match = fencePattern.exec(renderedContent)) !== null) {
+      if (match.index > lastIndex) {
+        out.push({ kind: 'prose', body: renderedContent.slice(lastIndex, match.index) });
+      }
+      out.push({ kind: 'code', lang: match[1].trim(), body: match[2].replace(/\n$/, '') });
+      lastIndex = fencePattern.lastIndex;
+    }
+
+    if (lastIndex < renderedContent.length) {
+      out.push({ kind: 'prose', body: renderedContent.slice(lastIndex) });
+    }
+    return out;
+  }, [renderedContent]);
 
   return (
     <div className="min-w-0 break-words">
