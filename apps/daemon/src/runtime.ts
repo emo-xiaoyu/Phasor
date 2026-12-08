@@ -97,6 +97,7 @@ import type {
   MergeSubTopicBackInput,
   MergeWorktreeInput,
   MergeWorktreeResult,
+  OrchestrationStatusResponse,
   PhasorSettings,
   PickFolderResponse,
   ProviderModelSpec,
@@ -125,6 +126,11 @@ import type {
 } from '@phasor/protocol';
 import { PhasorBotController } from './bot.js';
 import { DaemonLogger } from './logger.js';
+import {
+  buildOrchestrationGuide,
+  inspectOrchestrationStatus,
+  installOrchestrationSkills
+} from './services/orchestration.js';
 import { collectTaskSubagentTraces } from './services/subagent-trace.js';
 import {
   createPhasorSkill,
@@ -166,6 +172,7 @@ export class PhasorRuntime {
   private readonly boardTriggerCooldown = new Map<string, number>();
   private readonly queuedRuns = new Map<string, StartRunInput[]>();
   private readonly autoReportWorkers = new Map<string, { wakeParent: boolean }>();
+  private readonly autoArchiveTimers = new Map<string, NodeJS.Timeout>();
   private readonly pendingDeltas = new Map<
     string,
     { taskId: string; runId: string; nodeId: string; delta: string }
@@ -751,6 +758,9 @@ export class PhasorRuntime {
       channels: nextChannels,
       remote: patch.remote ? { ...cur.remote, ...patch.remote } : cur.remote,
       board: patch.board ? { ...cur.board, ...patch.board } : cur.board,
+      orchestration: patch.orchestration
+        ? { ...cur.orchestration, ...patch.orchestration }
+        : cur.orchestration,
       general: patch.general ? { ...cur.general, ...patch.general } : cur.general,
       bot: nextBot
     };
@@ -1440,6 +1450,80 @@ export class PhasorRuntime {
     return this.store.getTask(subTask.id) ?? subTask;
   }
 
+  getOrchestrationStatus(): OrchestrationStatusResponse {
+    const settings = this.store.getSettings();
+    return inspectOrchestrationStatus({
+      detectedAgents: detectAgents(),
+      settings: settings.orchestration
+    });
+  }
+
+  installOrchestrationSkill(targetIds?: string[]): OrchestrationStatusResponse {
+    const settings = this.store.getSettings();
+    const res = installOrchestrationSkills({
+      detectedAgents: detectAgents(),
+      settings: settings.orchestration,
+      targetIds
+    });
+    this.log(
+      'info',
+      'orchestration',
+      `Installed/synced orchestration skill (${res.upToDateCount}/${res.detectedCount} detected targets up-to-date)`
+    );
+    return res;
+  }
+
+  getOrchestrationGuide(): string {
+    const daemonUrl = `http://127.0.0.1:${process.env.PHASOR_PORT || '4318'}`;
+    const settings = this.store.getSettings();
+    return buildOrchestrationGuide({
+      daemonUrl,
+      settings: settings.orchestration,
+      availableAgents: detectAgents()
+    });
+  }
+
+  getTaskNestingDepth(taskId: string): number {
+    let depth = 0;
+    let cur = this.store.getTask(taskId);
+    const seen = new Set<string>();
+    while (cur?.parentTaskId && !seen.has(cur.id) && depth < 12) {
+      seen.add(cur.id);
+      depth += 1;
+      cur = this.store.getTask(cur.parentTaskId);
+    }
+    return depth;
+  }
+
+  listWorkerSubTopics(parentTaskId: string): Array<{
+    workerTaskId: string;
+    title: string;
+    agentId: AgentId;
+    model: string | null;
+    status: string;
+    worktreeMode: string;
+    lastMessagePreview: string | null;
+  }> {
+    return this.store
+      .listTasks()
+      .filter((t) => t.parentTaskId === parentTaskId && !t.archived)
+      .map((w) => {
+        const runs = this.store.listRuns(w.id);
+        const latestRun = runs[runs.length - 1] ?? null;
+        const nodes = this.listTreeNodes(w.id);
+        const lastMsg = [...nodes].reverse().find((n) => n.type === 'message' && n.content.trim());
+        return {
+          workerTaskId: w.id,
+          title: w.title,
+          agentId: w.activeAgentId,
+          model: w.activeModel,
+          status: latestRun?.status ?? w.status,
+          worktreeMode: w.worktreeMode,
+          lastMessagePreview: lastMsg?.content.trim().slice(0, 400) ?? null
+        };
+      });
+  }
+
   spawnWorkerSubTopic(
     parentTaskId: string,
     input: {
@@ -1456,6 +1540,14 @@ export class PhasorRuntime {
     if (!parent) {
       throw new Error(`Parent task not found: ${parentTaskId}`);
     }
+    const orchSettings = this.store.getSettings().orchestration;
+    const currentDepth = this.getTaskNestingDepth(parent.id);
+    if (currentDepth >= orchSettings.maxWorkerDepth) {
+      throw new Error(
+        `Worker nesting depth limit reached (${currentDepth}/${orchSettings.maxWorkerDepth}). Increase maxWorkerDepth in Settings -> Orchestration to allow deeper delegation.`
+      );
+    }
+
     const rootParent = parent.parentTaskId
       ? (this.store.getTask(parent.parentTaskId) ?? parent)
       : parent;
@@ -1469,9 +1561,18 @@ export class PhasorRuntime {
       initialPrompt: input.prompt
     });
 
-    if (input.autoReportToParent !== false) {
+    const shouldReport =
+      input.autoReportToParent !== undefined
+        ? input.autoReportToParent
+        : orchSettings.autoReportToParent;
+    const shouldWake =
+      input.autoWakeParent !== undefined
+        ? input.autoWakeParent
+        : orchSettings.autoWakeCoordinator;
+
+    if (shouldReport) {
       this.autoReportWorkers.set(worker.id, {
-        wakeParent: input.autoWakeParent !== false
+        wakeParent: shouldWake
       });
     }
 
@@ -1536,6 +1637,25 @@ export class PhasorRuntime {
         workerStatus: finalStatus
       }
     });
+
+    const existingTimer = this.autoArchiveTimers.get(workerTaskId);
+    if (existingTimer) {
+      clearTimeout(existingTimer);
+      this.autoArchiveTimers.delete(workerTaskId);
+    }
+    const autoArchiveMin = this.store.getSettings().orchestration?.autoArchiveCompletedMinutes ?? 0;
+    if (autoArchiveMin > 0 && finalStatus === 'completed') {
+      const timer = setTimeout(() => {
+        this.autoArchiveTimers.delete(workerTaskId);
+        const curWorker = this.store.getTask(workerTaskId);
+        const stillRunning = this.store.listRuns(workerTaskId).some((r) => r.status === 'running');
+        if (curWorker && !curWorker.archived && !stillRunning) {
+          this.updateTask(workerTaskId, { archived: true });
+        }
+      }, autoArchiveMin * 60_000);
+      timer.unref?.();
+      this.autoArchiveTimers.set(workerTaskId, timer);
+    }
 
     if (!reportCfg.wakeParent) return;
 
@@ -4236,11 +4356,14 @@ When running inside Phasor, these environment variables are injected automatical
 
     try {
       const daemonUrl = `http://127.0.0.1:${process.env.PHASOR_PORT || '4318'}`;
+      const workerDepth = this.getTaskNestingDepth(task.id);
       const runEnvOverrides: Record<string, string> = {
         ...envOverrides,
         PHASOR_TASK_ID: task.id,
         PHASOR_RUN_ID: run.id,
-        PHASOR_DAEMON_URL: daemonUrl
+        PHASOR_DAEMON_URL: daemonUrl,
+        PHASOR_WORKER_DEPTH: String(workerDepth),
+        ...(task.parentTaskId ? { PHASOR_PARENT_TASK_ID: task.parentTaskId } : {})
       };
       const mcpScriptPath = this.getWorkbenchMcpScriptPath();
       const workbenchMcpServers = fs.existsSync(mcpScriptPath)
@@ -4253,7 +4376,11 @@ When running inside Phasor, these environment variables are injected automatical
                 { name: 'ELECTRON_RUN_AS_NODE', value: '1' },
                 { name: 'PHASOR_TASK_ID', value: task.id },
                 { name: 'PHASOR_RUN_ID', value: run.id },
-                { name: 'PHASOR_DAEMON_URL', value: daemonUrl }
+                { name: 'PHASOR_DAEMON_URL', value: daemonUrl },
+                { name: 'PHASOR_WORKER_DEPTH', value: String(workerDepth) },
+                ...(task.parentTaskId
+                  ? [{ name: 'PHASOR_PARENT_TASK_ID', value: task.parentTaskId }]
+                  : [])
               ]
             }
           ]

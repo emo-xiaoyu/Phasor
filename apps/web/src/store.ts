@@ -62,6 +62,7 @@ export type SettingsTab =
   | 'git'
   | 'projects'
   | 'skills'
+  | 'orchestration'
   | 'mcp'
   | 'channels'
   | 'remote'

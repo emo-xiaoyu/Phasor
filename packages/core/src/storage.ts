@@ -192,6 +192,10 @@ function migratePersistedState(parsed: Partial<PersistedState>): {
       channels: { ...DEFAULT_SETTINGS.channels, ...(parsed.settings?.channels ?? {}) },
       remote: { ...DEFAULT_SETTINGS.remote, ...(parsed.settings?.remote ?? {}) },
       board: { ...DEFAULT_SETTINGS.board, ...(parsed.settings?.board ?? {}) },
+      orchestration: {
+        ...DEFAULT_SETTINGS.orchestration,
+        ...(parsed.settings?.orchestration ?? {})
+      },
       general: { ...DEFAULT_SETTINGS.general, ...(parsed.settings?.general ?? {}) },
       bot: {
         ...DEFAULT_SETTINGS.bot,

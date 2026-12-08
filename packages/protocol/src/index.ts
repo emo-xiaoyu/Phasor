@@ -1207,6 +1207,36 @@ export const BoardAutomationSettingsSchema = z.object({
 });
 export type BoardAutomationSettings = z.infer<typeof BoardAutomationSettingsSchema>;
 
+export const OrchestrationSettingsSchema = z.object({
+  maxWorkerDepth: z.number().int().min(1).max(6).default(3),
+  autoReportToParent: z.boolean().default(true),
+  autoWakeCoordinator: z.boolean().default(true),
+  autoArchiveCompletedMinutes: z.number().int().min(0).max(120).default(0),
+  allowCoordinatorApproveWorker: z.boolean().default(false)
+});
+export type OrchestrationSettings = z.infer<typeof OrchestrationSettingsSchema>;
+
+export const AgentSkillTargetStatusSchema = z.object({
+  id: z.string(),
+  agentId: z.string(),
+  label: z.string(),
+  skillFilePath: z.string(),
+  installed: z.boolean(),
+  upToDate: z.boolean(),
+  detected: z.boolean()
+});
+export type AgentSkillTargetStatus = z.infer<typeof AgentSkillTargetStatusSchema>;
+
+export const OrchestrationStatusResponseSchema = z.object({
+  skillVersion: z.string(),
+  targets: z.array(AgentSkillTargetStatusSchema).default([]),
+  detectedCount: z.number().int().default(0),
+  installedCount: z.number().int().default(0),
+  upToDateCount: z.number().int().default(0),
+  settings: OrchestrationSettingsSchema
+});
+export type OrchestrationStatusResponse = z.infer<typeof OrchestrationStatusResponseSchema>;
+
 export const PhasorSettingsSchema = z.object({
   engines: z.record(z.string(), AgentEngineConfigSchema).default({}),
   customAcpAgents: z.array(CustomAcpAgentConfigSchema).default([]),
@@ -1225,6 +1255,7 @@ export const PhasorSettingsSchema = z.object({
   channels: ChannelsSettingsSchema.default({}),
   remote: RemoteSettingsSchema.default({}),
   board: BoardAutomationSettingsSchema.default({}),
+  orchestration: OrchestrationSettingsSchema.default({}),
   general: GeneralSettingsSchema.default({}),
   bot: z.lazy(() => BotSettingsSchema).default({})
 });
