@@ -344,3 +344,172 @@ export async function commitWorktreeChangesAsync(params: {
   const commitSha = await runGitAsync(['rev-parse', '--short', 'HEAD'], params.worktreePath);
   return { commitSha, summary };
 }
+
+export interface MergeWorktreeIntoBranchParams {
+  repoPath: string;
+  worktreePath: string;
+  sourceBranch: string;
+  targetRepoPath: string;
+  targetBranch?: string;
+  autoCommitDirty?: boolean;
+  commitMessage?: string;
+  cleanupWorktree?: boolean;
+}
+
+export interface MergeWorktreeIntoBranchResult {
+  ok: boolean;
+  sourceBranch: string;
+  targetBranch: string;
+  mergedCommit: string | null;
+  cleanedWorktree: boolean;
+  message: string;
+}
+
+function isSafeBranchName(name: string): boolean {
+  const trimmed = name.trim();
+  return Boolean(trimmed) && !trimmed.startsWith('-') && !/[\r\n\0]/.test(trimmed);
+}
+
+/**
+ * Safely merges a worktree's branch into a target branch inside `targetRepoPath`
+ * (e.g. main repository or parent worktree), auto-committing dirty worktree edits
+ * if requested, aborting cleanly on conflict, and preserving the merged branch.
+ */
+export function mergeWorktreeIntoBranch(
+  params: MergeWorktreeIntoBranchParams
+): MergeWorktreeIntoBranchResult {
+  const resolvedWorktree = path.resolve(params.worktreePath);
+  const resolvedTargetRepo = path.resolve(params.targetRepoPath);
+  const resolvedMainRepo = path.resolve(params.repoPath);
+
+  if (!isGitRepository(resolvedWorktree) || !isGitRepository(resolvedTargetRepo)) {
+    throw new Error('Worktree or target repository is not a valid Git repository.');
+  }
+
+  let sourceBranch = params.sourceBranch.trim();
+  try {
+    const liveBranch = runGit(['rev-parse', '--abbrev-ref', 'HEAD'], resolvedWorktree);
+    if (liveBranch && liveBranch !== 'HEAD') {
+      sourceBranch = liveBranch;
+    }
+  } catch {
+    // Keep provided sourceBranch
+  }
+  if (!isSafeBranchName(sourceBranch)) {
+    throw new Error(`Invalid source branch: ${sourceBranch}`);
+  }
+
+  // Determine target branch (explicit, or current branch of target repo, preferring main/master)
+  let targetBranch = params.targetBranch?.trim() || '';
+  if (!targetBranch) {
+    try {
+      const targetHead = runGit(['rev-parse', '--abbrev-ref', 'HEAD'], resolvedTargetRepo);
+      if (targetHead && targetHead !== 'HEAD') {
+        targetBranch = targetHead;
+      }
+    } catch {
+      // Fallback below
+    }
+  }
+  if (!targetBranch) {
+    const repoInfo = listRepoGitBranches(resolvedTargetRepo);
+    targetBranch = repoInfo.branches.includes('main')
+      ? 'main'
+      : repoInfo.branches.includes('master')
+        ? 'master'
+        : repoInfo.currentBranch || 'main';
+  }
+  if (!isSafeBranchName(targetBranch)) {
+    throw new Error(`Invalid target branch: ${targetBranch}`);
+  }
+  if (sourceBranch === targetBranch) {
+    throw new Error(`Source and target branch are the same (${sourceBranch}).`);
+  }
+
+  // Step 1: Handle uncommitted changes in the source worktree
+  const sourceStatus = runGit(['status', '--porcelain'], resolvedWorktree);
+  if (sourceStatus) {
+    if (params.autoCommitDirty !== false) {
+      const msg =
+        params.commitMessage?.trim() || `chore: commit worktree changes (${sourceBranch})`;
+      runGit(['add', '-A'], resolvedWorktree);
+      runGit(['commit', '-m', msg], resolvedWorktree);
+    } else {
+      throw new Error(
+        `Worktree (${sourceBranch}) has uncommitted changes. Please commit them before merging.`
+      );
+    }
+  }
+
+  // Step 2: Ensure target repository working tree is clean so we never clobber user work
+  const targetStatus = runGit(['status', '--porcelain'], resolvedTargetRepo);
+  if (targetStatus) {
+    throw new Error(
+      `Target workspace (${resolvedTargetRepo}) has uncommitted changes. Please commit or stash them before merging.`
+    );
+  }
+
+  // Step 3: Checkout targetBranch in targetRepoPath if needed
+  const currentTargetBranch = runGit(['rev-parse', '--abbrev-ref', 'HEAD'], resolvedTargetRepo);
+  if (currentTargetBranch !== targetBranch) {
+    try {
+      runGit(['checkout', targetBranch], resolvedTargetRepo);
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : String(err);
+      throw new Error(`Failed to checkout target branch "${targetBranch}": ${detail}`);
+    }
+  }
+
+  // Step 4: Merge sourceBranch into targetBranch with --no-ff (abort cleanly on conflict)
+  let mergedCommit: string | null = null;
+  try {
+    runGit(
+      ['merge', '--no-ff', sourceBranch, '-m', `merge: ${sourceBranch} into ${targetBranch}`],
+      resolvedTargetRepo
+    );
+    mergedCommit = runGit(['rev-parse', '--short', 'HEAD'], resolvedTargetRepo);
+  } catch (err) {
+    let conflictFiles: string[] = [];
+    try {
+      const unmerged = runGit(['diff', '--name-only', '--diff-filter=U'], resolvedTargetRepo);
+      conflictFiles = unmerged
+        .split(/\r?\n/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+    } catch {
+      // Ignore
+    }
+    try {
+      runGit(['merge', '--abort'], resolvedTargetRepo);
+    } catch {
+      // Ignore if not in merge state
+    }
+    const conflictSummary =
+      conflictFiles.length > 0
+        ? `Merge conflicts in: ${conflictFiles.slice(0, 6).join(', ')}`
+        : err instanceof Error
+          ? err.message
+          : String(err);
+    throw new Error(`Merge aborted to keep target branch clean. ${conflictSummary}`);
+  }
+
+  // Step 5: Optionally clean up the temporary worktree directory (preserving the Git branch)
+  let cleanedWorktree = false;
+  if (params.cleanupWorktree && resolvedWorktree !== resolvedTargetRepo) {
+    try {
+      removeWorktree(resolvedMainRepo, resolvedWorktree);
+      cleanedWorktree = true;
+    } catch {
+      cleanedWorktree = false;
+    }
+  }
+
+  return {
+    ok: true,
+    sourceBranch,
+    targetBranch,
+    mergedCommit,
+    cleanedWorktree,
+    message: `Merged ${sourceBranch} into ${targetBranch}${mergedCommit ? ` (${mergedCommit})` : ''}${cleanedWorktree ? ' and cleaned up worktree' : ''}.`
+  };
+}

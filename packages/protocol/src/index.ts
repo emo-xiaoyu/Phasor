@@ -341,9 +341,29 @@ export type CreateSubTopicInput = z.infer<typeof CreateSubTopicInputSchema>;
 
 export const MergeSubTopicBackInputSchema = z.object({
   note: z.string().optional(),
-  autoContinueParent: z.boolean().default(false)
+  autoContinueParent: z.boolean().default(false),
+  mergeGitBranch: z.boolean().default(true),
+  cleanupWorktree: z.boolean().default(false)
 });
 export type MergeSubTopicBackInput = z.infer<typeof MergeSubTopicBackInputSchema>;
+
+export const MergeWorktreeInputSchema = z.object({
+  targetBranch: z.string().min(1).optional(),
+  commitMessage: z.string().optional(),
+  autoCommitDirty: z.boolean().default(true),
+  cleanupWorktree: z.boolean().default(false)
+});
+export type MergeWorktreeInput = z.infer<typeof MergeWorktreeInputSchema>;
+
+export const MergeWorktreeResultSchema = z.object({
+  ok: z.boolean(),
+  sourceBranch: z.string(),
+  targetBranch: z.string(),
+  mergedCommit: z.string().nullable().default(null),
+  cleanedWorktree: z.boolean().default(false),
+  message: z.string()
+});
+export type MergeWorktreeResult = z.infer<typeof MergeWorktreeResultSchema>;
 
 export const RunSchema = z.object({
   id: z.string(),

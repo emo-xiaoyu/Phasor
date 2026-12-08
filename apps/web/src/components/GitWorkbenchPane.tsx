@@ -20,6 +20,8 @@ import {
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from '../api';
 import { useI18n } from '../i18n';
+import { usePhasorStore } from '../store';
+import { MergeWorktreeModal } from './MergeWorktreeModal';
 
 const GRAPH_COLORS = ['#0284c7', '#10b981', '#8b5cf6', '#f59e0b', '#ec4899', '#06b6d4'];
 const ROW_HEIGHT = 30;
@@ -185,6 +187,8 @@ export function GitWorkbenchPane({
 }) {
   const { locale } = useI18n();
   const isZh = locale === 'zh';
+  const task = usePhasorStore((s) => s.tasks.find((item) => item.id === taskId) ?? null);
+  const [mergeWorktreeOpen, setMergeWorktreeOpen] = useState(false);
 
   const [subTab, setSubTab] = useState<'log' | 'commit'>('log');
   const [overview, setOverview] = useState<GitOverview | null>(null);
@@ -432,6 +436,16 @@ export function GitWorkbenchPane({
             <GitMerge className="h-3 w-3 text-violet-600" />
             <span>{isZh ? '合并' : 'Merge'}</span>
           </button>
+          {task?.useWorktree && (
+            <button
+              type="button"
+              onClick={() => setMergeWorktreeOpen(true)}
+              className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2 py-1 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-100"
+            >
+              <GitMerge className="h-3 w-3 text-emerald-600" />
+              <span>{isZh ? '合回主分支' : 'Merge to Main'}</span>
+            </button>
+          )}
         </div>
 
         {/* Inline New Branch Form */}
@@ -964,6 +978,17 @@ export function GitWorkbenchPane({
             </div>
           </div>
         </div>
+      )}
+      {task && (
+        <MergeWorktreeModal
+          open={mergeWorktreeOpen}
+          task={task}
+          onClose={() => setMergeWorktreeOpen(false)}
+          onMerged={(res) => {
+            setNotice({ ok: true, text: res.message });
+            void loadOverview();
+          }}
+        />
       )}
     </div>
   );

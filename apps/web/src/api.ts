@@ -41,6 +41,8 @@ import type {
   LanAccessInfo,
   McpProbeResult,
   MergeSubTopicBackInput,
+  MergeWorktreeInput,
+  MergeWorktreeResult,
   PairExchangeResponse,
   PairingCodeInfo,
   PhasorSettings,
@@ -435,6 +437,11 @@ export const api = {
   listWorktrees: () => request<WorktreeInfo[]>('/api/worktrees'),
   cleanupWorktree: (taskId: string) =>
     request<Task>(`/api/tasks/${taskId}/worktree/cleanup`, { method: 'POST' }),
+  mergeWorktreeToTarget: (taskId: string, input: Partial<MergeWorktreeInput> = {}) =>
+    request<MergeWorktreeResult>(`/api/tasks/${taskId}/git/merge-to-target`, {
+      method: 'POST',
+      body: JSON.stringify(input)
+    }),
   commitTaskGit: (taskId: string, message: string) =>
     request<{ ok: boolean; commitSha: string; summary: string }>(`/api/tasks/${taskId}/git/commit`, {
       method: 'POST',

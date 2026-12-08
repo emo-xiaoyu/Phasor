@@ -2,6 +2,7 @@ import {
   ArrowRightLeft,
   ArrowUpRight,
   ChevronRight,
+  GitMerge,
   LayoutGrid,
   Merge,
   Pencil,
@@ -15,6 +16,7 @@ import { api } from '../api';
 import { useI18n } from '../i18n';
 import { usePhasorStore } from '../store';
 import { AgentBrandIcon } from './AgentBrandIcon';
+import { MergeWorktreeModal } from './MergeWorktreeModal';
 import { PhasorLogo } from './PhasorLogo';
 import { SessionConversationPane } from './SessionConversationPane';
 import { SubTopicCreateModal } from './SubTopicCreateModal';
@@ -36,6 +38,7 @@ export function ChatView() {
   const { t, locale } = useI18n();
   const [editingTitle, setEditingTitle] = useState(false);
   const [titleDraft, setTitleDraft] = useState('');
+  const [mergeWorktreeOpen, setMergeWorktreeOpen] = useState(false);
 
   const task = tasks.find((item) => item.id === selectedTaskId);
   const parentTask = task?.parentTaskId ? tasks.find((item) => item.id === task.parentTaskId) : null;
@@ -259,7 +262,7 @@ export function ChatView() {
               onClick={async () => {
                 setMergingBack(true);
                 try {
-                  await mergeSubTopicToParent(task.id);
+                  await mergeSubTopicToParent(task.id, { mergeGitBranch: true });
                 } finally {
                   setMergingBack(false);
                 }
@@ -305,6 +308,16 @@ export function ChatView() {
               {t.sidebar.promoteToTask}
             </button>
           )}
+          {task.useWorktree && (
+            <button
+              type="button"
+              onClick={() => setMergeWorktreeOpen(true)}
+              className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 font-medium text-emerald-700 transition hover:bg-emerald-100"
+            >
+              <GitMerge className="h-3.5 w-3.5" />
+              <span>{locale === 'zh' ? '合并回主分支' : 'Merge to Main'}</span>
+            </button>
+          )}
           <button
             onClick={() => setShowHandover((v) => !v)}
             className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 font-medium text-amber-800 transition hover:bg-amber-100"
@@ -347,6 +360,11 @@ export function ChatView() {
           setSubTopicModalOpen(false);
           setForkFromNodeId(null);
         }}
+      />
+      <MergeWorktreeModal
+        open={mergeWorktreeOpen}
+        task={task}
+        onClose={() => setMergeWorktreeOpen(false)}
       />
     </div>
   );
