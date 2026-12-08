@@ -521,10 +521,41 @@ export function DelegationRunCard({
           )}
         </div>
 
-        <div className="relative mt-[42px] hidden h-[1.5px] w-10 shrink-0 overflow-hidden bg-slate-200/90 sm:block md:w-14">
-          {isRunning && (
-            <span className="phasor-delegation-wire-pulse absolute inset-y-0 left-0 w-1/2 rounded-full" />
-          )}
+        {/* Wide Optical Pulse Laser Bridge (aligned with Orb center) */}
+        <div className="relative mt-[32px] hidden h-5 w-20 shrink-0 items-center sm:flex md:w-28">
+          {/* Base optical fiber rail */}
+          <div
+            className={`relative h-[2px] w-full overflow-hidden rounded-full ${
+              isRunning
+                ? 'bg-gradient-to-r from-emerald-200/90 via-sky-200/90 to-violet-200/90'
+                : 'bg-gradient-to-r from-emerald-200/70 via-slate-200/90 to-slate-200/90'
+            }`}
+          >
+            {isRunning && (
+              <>
+                <span className="phasor-delegation-wire-pulse absolute inset-y-0 left-0 w-[46%] rounded-full" />
+                <span className="phasor-delegation-wire-pulse phasor-delegation-wire-pulse-delayed absolute inset-y-0 left-0 w-[34%] rounded-full opacity-80" />
+              </>
+            )}
+          </div>
+
+          {/* Left emitter terminal dot (orb side) */}
+          <span
+            className={`pointer-events-none absolute left-0 h-2 w-2 -translate-x-1/2 rounded-full transition-all ${
+              isRunning
+                ? 'bg-emerald-400 shadow-[0_0_8px_rgba(16,185,129,0.9)] phasor-orb-pulse'
+                : 'bg-emerald-300/80'
+            }`}
+          />
+
+          {/* Right receiver terminal dot (card edge) */}
+          <span
+            className={`pointer-events-none absolute right-0 h-2 w-2 translate-x-1/2 rounded-full transition-all ${
+              isRunning
+                ? 'bg-sky-400 shadow-[0_0_9px_rgba(14,165,233,0.95)] phasor-orb-pulse'
+                : 'bg-slate-300/90'
+            }`}
+          />
         </div>
 
         <div className="min-w-0 flex-1">
