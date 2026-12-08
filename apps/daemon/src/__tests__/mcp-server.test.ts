@@ -52,6 +52,11 @@ async function rpc(app: ReturnType<typeof createDaemonApp>, body: Record<string,
   };
 }
 
+function getToolText(res: { result?: Record<string, unknown> }): string {
+  const content = res.result?.content as Array<{ text?: string }> | undefined;
+  return content?.[0]?.text ?? '';
+}
+
 describe('Phasor built-in MCP Server', () => {
   it('handles initialize, ping, tools/list, and /api/mcp/server-info', async () => {
     const { app } = createTestEnv();
@@ -92,7 +97,7 @@ describe('Phasor built-in MCP Server', () => {
         }
       }
     });
-    const createdText = (created.result?.content as Array<{ text: string }>)[0].text;
+    const createdText = getToolText(created);
     const createdObj = JSON.parse(createdText) as { task: { id: string; status: string } };
     expect(createdObj.task.id).toBeTruthy();
 
@@ -106,7 +111,7 @@ describe('Phasor built-in MCP Server', () => {
         arguments: { taskId: createdObj.task.id, status: 'review', priority: 'high' }
       }
     });
-    const movedObj = JSON.parse((moved.result?.content as Array<{ text: string }>)[0].text) as {
+    const movedObj = JSON.parse(getToolText(moved)) as {
       status: string;
       priority: string;
     };
@@ -124,9 +129,7 @@ describe('Phasor built-in MCP Server', () => {
       }
     });
     expect(readOk.result?.isError).toBeUndefined();
-    expect((readOk.result?.content as Array<{ text: string }>)[0].text).toContain(
-      'Phasor MCP Test'
-    );
+    expect(getToolText(readOk)).toContain('Phasor MCP Test');
 
     // Spawn a same-workspace collaborating worker via MCP
     const spawned = await rpc(app, {
@@ -145,7 +148,7 @@ describe('Phasor built-in MCP Server', () => {
       }
     });
     expect(spawned.result?.isError).toBeUndefined();
-    const spawnedObj = JSON.parse((spawned.result?.content as Array<{ text: string }>)[0].text) as {
+    const spawnedObj = JSON.parse(getToolText(spawned)) as {
       workerTaskId: string;
       worktreeMode: string;
     };
@@ -161,7 +164,7 @@ describe('Phasor built-in MCP Server', () => {
         arguments: { parentTaskId: createdObj.task.id }
       }
     });
-    const listedObj = JSON.parse((listed.result?.content as Array<{ text: string }>)[0].text) as {
+    const listedObj = JSON.parse(getToolText(listed)) as {
       count: number;
       workers: Array<{ workerTaskId: string; title: string }>;
     };
