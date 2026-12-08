@@ -117,46 +117,92 @@ export function ComposerBox({
   const taskRuns = runsByTask[task.id] ?? [];
   const contextUsage = computeTaskContextUsage(task, taskRuns, settings.providers);
 
-  // Extract all inline @agent / @specialist mentions (when prompt starts with a mention)
-  const mentionedTargets = useMemo(() => {
-    const out: Array<{ rawToken: string; agentId: AgentId; label: string }> = [];
+  // Extract all inline @agent / @specialist mentions & detect pipeline vs parallel mode
+  const delegationPreview = useMemo(() => {
+    const targets: Array<{ rawToken: string; agentId: AgentId; label: string; body: string }> = [];
     const trimmed = prompt.trimStart();
-    if (!trimmed.startsWith('@')) return out;
-    const seen = new Set<string>();
+    if (!trimmed.startsWith('@')) return { targets, isPipeline: false };
     const specialistMap = new Map(specialists.map((s) => [s.handle.toLowerCase(), s]));
     const agentMap = new Map(agents.map((a) => [a.id.toLowerCase(), a]));
-    const tokenRegex = /(?:^|\s)@([a-zA-Z0-9_-]+)(?=\s|$)/g;
+    const matches: Array<{ rawToken: string; agentId: AgentId; label: string; index: number; end: number }> = [];
+    const tokenRegex = /(?:^|\s|->|→|=>)@([a-zA-Z0-9_-]+)(?=\s|$)/g;
     let m: RegExpExecArray | null;
     while ((m = tokenRegex.exec(trimmed)) !== null) {
       const rawToken = m[1];
       const key = rawToken.toLowerCase();
       const spec = specialistMap.get(key);
       if (spec) {
-        if (!seen.has(spec.handle.toLowerCase())) {
-          seen.add(spec.handle.toLowerCase());
-          out.push({
-            rawToken,
-            agentId: spec.preferredAgentId,
-            label: locale === 'zh' ? spec.nameZh : spec.nameEn
-          });
-        }
+        matches.push({
+          rawToken,
+          agentId: spec.preferredAgentId,
+          label: locale === 'zh' ? spec.nameZh : spec.nameEn,
+          index: m.index + m[0].indexOf('@'),
+          end: m.index + m[0].length
+        });
         continue;
       }
       const normId = key === 'agy' ? 'antigravity' : key;
       const ag = agentMap.get(normId);
       if (ag) {
-        if (!seen.has(ag.id)) {
-          seen.add(ag.id);
-          out.push({
-            rawToken,
-            agentId: ag.id,
-            label: ag.label
-          });
-        }
+        matches.push({
+          rawToken,
+          agentId: ag.id,
+          label: ag.label,
+          index: m.index + m[0].indexOf('@'),
+          end: m.index + m[0].length
+        });
       }
     }
-    return out;
+
+    const connectorTailRe =
+      /(?:\s*(?:->|→|=>|然后让|然后再|然后|再交给|再让|再|接着让|接着|之后让|之后|并交给|交给)\s*)+$/;
+    let hasExplicitConnector = false;
+    const seen = new Set<string>();
+    matches.forEach((entry, idx) => {
+      const nextStart = idx + 1 < matches.length ? matches[idx + 1].index : trimmed.length;
+      const rawBody = trimmed.slice(entry.end, nextStart).trim();
+      if (idx + 1 < matches.length && connectorTailRe.test(rawBody)) {
+        hasExplicitConnector = true;
+      }
+      const cleanBody =
+        idx + 1 < matches.length ? rawBody.replace(connectorTailRe, '').trim() : rawBody;
+      const dedupKey = `${entry.agentId}::${cleanBody}`;
+      if (!seen.has(dedupKey)) {
+        seen.add(dedupKey);
+        targets.push({
+          rawToken: entry.rawToken,
+          agentId: entry.agentId,
+          label: entry.label,
+          body: cleanBody
+        });
+      }
+    });
+
+    const reviewPlanRe = /(审查|检查|review|audit|分析|排查|定位|规划|设计|诊断)/i;
+    const fixImplRe = /(修改|修复|fix|改代码|改动|实现|重构|编写|落地)/i;
+    const verifyTestRe = /(测试|验证|回归|跑一下|test|verify)/i;
+    let hasSeqDep = false;
+    for (let i = 0; i < targets.length - 1; i++) {
+      const cur = targets[i].body;
+      const nxt = targets[i + 1].body;
+      if (!cur || !nxt || cur === nxt) continue;
+      if (
+        (reviewPlanRe.test(cur) && fixImplRe.test(nxt)) ||
+        (fixImplRe.test(cur) && verifyTestRe.test(nxt)) ||
+        (reviewPlanRe.test(cur) && verifyTestRe.test(nxt))
+      ) {
+        hasSeqDep = true;
+        break;
+      }
+    }
+
+    return {
+      targets,
+      isPipeline: targets.length >= 2 && (hasExplicitConnector || hasSeqDep)
+    };
   }, [prompt, agents, specialists, locale]);
+
+  const mentionedTargets = delegationPreview.targets;
 
   const removeMentionToken = (rawToken: string) => {
     const escaped = rawToken.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -983,27 +1029,33 @@ export function ComposerBox({
               <div className="mb-1.5 flex flex-wrap items-center gap-1.5">
                 <span className="text-[10.5px] font-medium text-slate-400">
                   {mentionedTargets.length > 1
-                    ? locale === 'zh'
-                      ? '并行委派：'
-                      : 'Parallel delegate:'
+                    ? delegationPreview.isPipeline
+                      ? locale === 'zh'
+                        ? '串行流水线：'
+                        : 'Pipeline:'
+                      : locale === 'zh'
+                        ? '并行委派：'
+                        : 'Parallel delegate:'
                     : locale === 'zh'
                       ? '委派给：'
                       : 'Delegate to:'}
                 </span>
-                {mentionedTargets.map((item) => (
-                  <span
-                    key={item.rawToken}
-                    className="inline-flex items-center gap-1.5 rounded-full border border-violet-200/80 bg-violet-50/70 py-0.5 pr-1.5 pl-2 text-[11px] font-medium text-violet-900 shadow-2xs"
-                  >
-                    <AgentBrandIcon agentId={item.agentId} size={13} />
-                    <span>{item.label}</span>
-                    <button
-                      type="button"
-                      onClick={() => removeMentionToken(item.rawToken)}
-                      className="rounded-full p-0.5 text-violet-400 transition hover:bg-violet-200/60 hover:text-violet-700"
-                    >
-                      <X className="h-2.5 w-2.5" />
-                    </button>
+                {mentionedTargets.map((item, idx) => (
+                  <span key={`${item.rawToken}-${idx}`} className="inline-flex items-center gap-1.5">
+                    {idx > 0 && delegationPreview.isPipeline && (
+                      <span className="text-[11px] font-semibold text-sky-500">→</span>
+                    )}
+                    <span className="inline-flex items-center gap-1.5 rounded-full border border-violet-200/80 bg-violet-50/70 py-0.5 pr-1.5 pl-2 text-[11px] font-medium text-violet-900 shadow-2xs">
+                      <AgentBrandIcon agentId={item.agentId} size={13} />
+                      <span>{item.label}</span>
+                      <button
+                        type="button"
+                        onClick={() => removeMentionToken(item.rawToken)}
+                        className="rounded-full p-0.5 text-violet-400 transition hover:bg-violet-200/60 hover:text-violet-700"
+                      >
+                        <X className="h-2.5 w-2.5" />
+                      </button>
+                    </span>
                   </span>
                 ))}
               </div>
@@ -1237,27 +1289,33 @@ export function ComposerBox({
               <div className="mb-1.5 flex flex-wrap items-center gap-1.5">
                 <span className="text-[10.5px] font-medium text-slate-400">
                   {mentionedTargets.length > 1
-                    ? locale === 'zh'
-                      ? '并行委派：'
-                      : 'Parallel delegate:'
+                    ? delegationPreview.isPipeline
+                      ? locale === 'zh'
+                        ? '串行流水线：'
+                        : 'Pipeline:'
+                      : locale === 'zh'
+                        ? '并行委派：'
+                        : 'Parallel delegate:'
                     : locale === 'zh'
                       ? '委派给：'
                       : 'Delegate to:'}
                 </span>
-                {mentionedTargets.map((item) => (
-                  <span
-                    key={item.rawToken}
-                    className="inline-flex items-center gap-1.5 rounded-full border border-violet-200/80 bg-violet-50/70 py-0.5 pr-1.5 pl-2 text-[11px] font-medium text-violet-900 shadow-2xs"
-                  >
-                    <AgentBrandIcon agentId={item.agentId} size={13} />
-                    <span>{item.label}</span>
-                    <button
-                      type="button"
-                      onClick={() => removeMentionToken(item.rawToken)}
-                      className="rounded-full p-0.5 text-violet-400 transition hover:bg-violet-200/60 hover:text-violet-700"
-                    >
-                      <X className="h-2.5 w-2.5" />
-                    </button>
+                {mentionedTargets.map((item, idx) => (
+                  <span key={`${item.rawToken}-${idx}`} className="inline-flex items-center gap-1.5">
+                    {idx > 0 && delegationPreview.isPipeline && (
+                      <span className="text-[11px] font-semibold text-sky-500">→</span>
+                    )}
+                    <span className="inline-flex items-center gap-1.5 rounded-full border border-violet-200/80 bg-violet-50/70 py-0.5 pr-1.5 pl-2 text-[11px] font-medium text-violet-900 shadow-2xs">
+                      <AgentBrandIcon agentId={item.agentId} size={13} />
+                      <span>{item.label}</span>
+                      <button
+                        type="button"
+                        onClick={() => removeMentionToken(item.rawToken)}
+                        className="rounded-full p-0.5 text-violet-400 transition hover:bg-violet-200/60 hover:text-violet-700"
+                      >
+                        <X className="h-2.5 w-2.5" />
+                      </button>
+                    </span>
                   </span>
                 ))}
               </div>
