@@ -2,8 +2,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import type { EventNode, Task } from '@phasor/protocol';
 import {
+  buildAgentSwitchContextPrompt,
   captureGitDiffAsync,
+  collectAgentSwitchContextNodes,
   EventTreeStore,
   LocalSecretVault,
   PhasorStore,
@@ -123,5 +126,112 @@ describe('worktree helpers', () => {
     const snap = await captureGitDiffAsync(dir);
     expect(snap.stat).toBe('Not a Git repository');
     expect(snap.changedFiles).toEqual([]);
+  });
+});
+
+describe('cross-agent switch context sync', () => {
+  const makeNode = (
+    id: string,
+    agentId: string,
+    type: EventNode['type'],
+    content: string
+  ): EventNode => ({
+    id,
+    taskId: 'task-1',
+    runId: 'run-1',
+    parentId: null,
+    type,
+    agentId,
+    title: `${type}-${id}`,
+    content,
+    meta: {},
+    createdAt: new Date().toISOString()
+  });
+
+  it('skips injection for empty history or continuous same-agent turns with an active session', () => {
+    expect(
+      collectAgentSwitchContextNodes({
+        nodes: [],
+        targetAgentId: 'codex',
+        hasResumeSession: false
+      }).shouldInject
+    ).toBe(false);
+
+    const sameAgentNodes = [
+      makeNode('n1', 'codex', 'prompt', 'Implement feature A'),
+      makeNode('n2', 'codex', 'message', 'Done implementing feature A')
+    ];
+    expect(
+      collectAgentSwitchContextNodes({
+        nodes: sameAgentNodes,
+        targetAgentId: 'codex',
+        hasResumeSession: true
+      }).shouldInject
+    ).toBe(false);
+  });
+
+  it('injects full recent trajectory when switching to a fresh agent and incremental delta when switching back', () => {
+    const nodes = [
+      makeNode('n1', 'opencode', 'prompt', 'Create API route'),
+      makeNode('n2', 'opencode', 'message', 'Created /api/health'),
+      makeNode('n3', 'codex', 'prompt', 'Add validation'),
+      makeNode('n4', 'codex', 'message', 'Added Zod validation')
+    ];
+
+    // First time switching to claude (no resume session): gets full trajectory
+    const toClaude = collectAgentSwitchContextNodes({
+      nodes,
+      targetAgentId: 'claude',
+      hasResumeSession: false
+    });
+    expect(toClaude.shouldInject).toBe(true);
+    expect(toClaude.previousAgentId).toBe('codex');
+    expect(toClaude.isIncremental).toBe(false);
+    expect(toClaude.contextNodes.map((n) => n.id)).toEqual(['n1', 'n2', 'n3', 'n4']);
+
+    // Switching back to opencode (has resume session): gets only delta after n2
+    const backToOpencode = collectAgentSwitchContextNodes({
+      nodes,
+      targetAgentId: 'opencode',
+      hasResumeSession: true
+    });
+    expect(backToOpencode.shouldInject).toBe(true);
+    expect(backToOpencode.previousAgentId).toBe('codex');
+    expect(backToOpencode.isIncremental).toBe(true);
+    expect(backToOpencode.contextNodes.map((n) => n.id)).toEqual(['n3', 'n4']);
+
+    const prompt = buildAgentSwitchContextPrompt({
+      task: {
+        id: 'task-1',
+        title: 'API Refactor',
+        description: 'Refactor endpoints',
+        branchName: 'feat/api',
+        worktreePath: '/repo/wt'
+      } as Task,
+      contextNodes: backToOpencode.contextNodes,
+      changedFiles: ['src/routes.ts'],
+      previousAgentId: backToOpencode.previousAgentId,
+      isIncremental: backToOpencode.isIncremental,
+      userPrompt: 'Now write unit tests'
+    });
+    expect(prompt).toContain('[Cross-Agent Context Sync]');
+    expect(prompt).toContain('src/routes.ts');
+    expect(prompt).toContain('Added Zod validation');
+    expect(prompt).toContain('Now write unit tests');
+  });
+
+  it('injects prior context when switching to a fresh session slot on the same agent', () => {
+    const nodes = [
+      makeNode('n1', 'claude', 'prompt', 'Draft architecture'),
+      makeNode('n2', 'claude', 'message', 'Here is the architecture')
+    ];
+    const check = collectAgentSwitchContextNodes({
+      nodes,
+      targetAgentId: 'claude',
+      hasResumeSession: false
+    });
+    expect(check.shouldInject).toBe(true);
+    expect(check.isIncremental).toBe(false);
+    expect(check.contextNodes).toHaveLength(2);
   });
 });

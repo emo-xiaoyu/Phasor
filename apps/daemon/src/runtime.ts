@@ -32,10 +32,12 @@ import {
   syncCustomAcpAgents
 } from '@phasor/adapters';
 import {
+  buildAgentSwitchContextPrompt,
   buildForkPrompt,
   buildHandoverPrompt,
   captureGitDiff,
   captureGitDiffAsync,
+  collectAgentSwitchContextNodes,
   commitWorktreeChanges,
   commitWorktreeChangesAsync,
   EventTreeStore,
@@ -4261,6 +4263,39 @@ When running inside Phasor, these environment variables are injected automatical
     const resumeSessionId =
       internalOpts?.isFork || isDelegation ? null : (task.sessionIds?.[sessionSlotKey] ?? null);
 
+    let autoContextSynced = false;
+    let contextSyncedFromAgent: string | null = null;
+    if (
+      !isDelegation &&
+      !internalOpts?.isHandover &&
+      !internalOpts?.isFork &&
+      !internalOpts?.isDelegationSynthesis
+    ) {
+      const switchContext = collectAgentSwitchContextNodes({
+        nodes: this.trees.list(taskId),
+        targetAgentId: agentId,
+        hasResumeSession: Boolean(resumeSessionId)
+      });
+      if (switchContext.shouldInject) {
+        let changedFiles: string[] = [];
+        try {
+          changedFiles = captureGitDiff(task.worktreePath).changedFiles;
+        } catch {
+          // Worktree may not be a git repository; continue with trajectory summary only
+        }
+        adapterPrompt = buildAgentSwitchContextPrompt({
+          task,
+          contextNodes: switchContext.contextNodes,
+          changedFiles,
+          previousAgentId: switchContext.previousAgentId,
+          isIncremental: switchContext.isIncremental,
+          userPrompt: adapterPrompt
+        });
+        autoContextSynced = true;
+        contextSyncedFromAgent = switchContext.previousAgentId;
+      }
+    }
+
     const runId = crypto.randomUUID();
     const now = new Date().toISOString();
     const run: Run = {
@@ -4346,6 +4381,9 @@ When running inside Phasor, these environment variables are injected automatical
             : {}),
           isFork: Boolean(internalOpts?.isFork),
           isHandover: Boolean(internalOpts?.isHandover),
+          ...(autoContextSynced
+            ? { autoContextSynced: true, contextSyncedFromAgent }
+            : {}),
           resumeSessionId
         }
       });
