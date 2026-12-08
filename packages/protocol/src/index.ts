@@ -1237,6 +1237,55 @@ export const OrchestrationStatusResponseSchema = z.object({
 });
 export type OrchestrationStatusResponse = z.infer<typeof OrchestrationStatusResponseSchema>;
 
+export const BrowserSkillSettingsSchema = z.object({
+  enabled: z.boolean().default(true),
+  allowEval: z.boolean().default(true),
+  autoOpenInspector: z.boolean().default(true),
+  screenshotRetentionHours: z.number().int().min(1).max(168).default(24)
+});
+export type BrowserSkillSettings = z.infer<typeof BrowserSkillSettingsSchema>;
+
+export const ComputerUseSettingsSchema = z.object({
+  enabled: z.boolean().default(false),
+  accessMode: z.enum(['denylist', 'allowlist']).default('denylist'),
+  allowedProcesses: z.array(z.string()).default([]),
+  deniedProcesses: z
+    .array(z.string())
+    .default(['1password', 'bitwarden', 'keepass', 'keepassxc', 'credentialuibroker']),
+  requireApprovalForInput: z.boolean().default(false),
+  maxUiTreeNodes: z.number().int().min(50).max(1000).default(250)
+});
+export type ComputerUseSettings = z.infer<typeof ComputerUseSettingsSchema>;
+
+export const BuiltinSkillIdSchema = z.enum([
+  'phasor-orchestration',
+  'phasor-browser',
+  'phasor-computer'
+]);
+export type BuiltinSkillId = z.infer<typeof BuiltinSkillIdSchema>;
+
+export const BuiltinSkillSummarySchema = z.object({
+  id: BuiltinSkillIdSchema,
+  version: z.string(),
+  enabled: z.boolean(),
+  availableOnPlatform: z.boolean().default(true),
+  detectedCount: z.number().int().default(0),
+  installedCount: z.number().int().default(0),
+  upToDateCount: z.number().int().default(0),
+  targets: z.array(AgentSkillTargetStatusSchema).default([])
+});
+export type BuiltinSkillSummary = z.infer<typeof BuiltinSkillSummarySchema>;
+
+export const BuiltinSkillsStatusResponseSchema = z.object({
+  skills: z.array(BuiltinSkillSummarySchema).default([]),
+  browserBridgeConnected: z.boolean().default(false),
+  computerEmergencyStopped: z.boolean().default(false),
+  orchestration: OrchestrationSettingsSchema,
+  browserSkill: BrowserSkillSettingsSchema,
+  computerUse: ComputerUseSettingsSchema
+});
+export type BuiltinSkillsStatusResponse = z.infer<typeof BuiltinSkillsStatusResponseSchema>;
+
 export const PhasorSettingsSchema = z.object({
   engines: z.record(z.string(), AgentEngineConfigSchema).default({}),
   customAcpAgents: z.array(CustomAcpAgentConfigSchema).default([]),
@@ -1256,6 +1305,8 @@ export const PhasorSettingsSchema = z.object({
   remote: RemoteSettingsSchema.default({}),
   board: BoardAutomationSettingsSchema.default({}),
   orchestration: OrchestrationSettingsSchema.default({}),
+  browserSkill: BrowserSkillSettingsSchema.default({}),
+  computerUse: ComputerUseSettingsSchema.default({}),
   general: GeneralSettingsSchema.default({}),
   bot: z.lazy(() => BotSettingsSchema).default({})
 });

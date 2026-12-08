@@ -1,0 +1,218 @@
+import { EventEmitter } from 'node:events';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { DEFAULT_SETTINGS, type AgentDetection } from '@phasor/protocol';
+import type { WebSocket } from 'ws';
+import { PhasorRuntime } from '../runtime.js';
+import { createDaemonApp } from '../server.js';
+import { BrowserBridgeManager, validateBrowserUrl } from '../services/browser-bridge.js';
+import {
+  BROWSER_SKILL_VERSION,
+  inspectAllBuiltinSkills,
+  installBuiltinSkills
+} from '../services/builtin-skills.js';
+import { TerminalManager } from '../terminal.js';
+
+const cleanups: Array<() => void> = [];
+
+afterEach(() => {
+  while (cleanups.length > 0) {
+    try {
+      cleanups.pop()?.();
+    } catch {
+      // Ignore Windows cleanup race
+    }
+  }
+});
+
+function createTempDir(prefix: string): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  cleanups.push(() => {
+    try {
+      fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    } catch {
+      // Ignore cleanup race
+    }
+  });
+  return dir;
+}
+
+class MockBridgeSocket extends EventEmitter {
+  readyState = 1;
+  sent: string[] = [];
+  onSend?: (payload: Record<string, unknown>) => void;
+
+  send(data: string) {
+    this.sent.push(data);
+    const parsed = JSON.parse(data) as Record<string, unknown>;
+    this.onSend?.(parsed);
+  }
+
+  close() {
+    this.readyState = 3;
+    this.emit('close');
+  }
+}
+
+describe('Phasor Built-in Browser Skill & Unified Skills Hub', () => {
+  it('validates allowed HTTP/HTTPS URLs and blocks unsafe protocols', () => {
+    expect(validateBrowserUrl('http://localhost:5173/test')).toBe('http://localhost:5173/test');
+    expect(validateBrowserUrl('localhost:3000')).toBe('http://localhost:3000/');
+    expect(validateBrowserUrl('https://example.com')).toBe('https://example.com/');
+    expect(() => validateBrowserUrl('file:///C:/Windows/win.ini')).toThrow(/Blocked browser protocol/i);
+    expect(() => validateBrowserUrl('chrome://settings')).toThrow(/Blocked browser protocol/i);
+    expect(() => validateBrowserUrl('javascript:alert(1)')).toThrow(/Blocked browser protocol/i);
+  });
+
+  it('installs and tracks multiple builtin skills across isolated home targets', () => {
+    const fakeHome = createTempDir('phasor-hub-home-');
+    const mockAgents = [
+      { id: 'claude', label: 'Claude Code', available: true, authStatus: 'ready' }
+    ] as AgentDetection[];
+
+    const before = inspectAllBuiltinSkills({
+      homeDir: fakeHome,
+      detectedAgents: mockAgents,
+      orchestration: DEFAULT_SETTINGS.orchestration,
+      browserSkill: DEFAULT_SETTINGS.browserSkill,
+      computerUse: DEFAULT_SETTINGS.computerUse,
+      browserBridgeConnected: false,
+      computerEmergencyStopped: false
+    });
+    expect(before.skills.map((s) => s.id)).toEqual([
+      'phasor-orchestration',
+      'phasor-browser',
+      'phasor-computer'
+    ]);
+
+    const after = installBuiltinSkills({
+      homeDir: fakeHome,
+      detectedAgents: mockAgents,
+      orchestration: DEFAULT_SETTINGS.orchestration,
+      browserSkill: DEFAULT_SETTINGS.browserSkill,
+      computerUse: DEFAULT_SETTINGS.computerUse,
+      browserBridgeConnected: true,
+      computerEmergencyStopped: false,
+      skillIds: ['phasor-browser'],
+      targetIds: ['claude']
+    });
+
+    const browserSummary = after.skills.find((s) => s.id === 'phasor-browser');
+    expect(browserSummary?.upToDateCount).toBe(1);
+    const claudeTarget = browserSummary?.targets.find((t) => t.id === 'claude');
+    expect(fs.readFileSync(claudeTarget!.skillFilePath, 'utf8')).toContain(BROWSER_SKILL_VERSION);
+  });
+
+  it('executes browser commands over mock bridge, persists screenshots, and enforces policy guards', async () => {
+    const dataDir = createTempDir('phasor-browser-data-');
+    const runtime = new PhasorRuntime(dataDir);
+    const terminals = new TerminalManager();
+    const app = createDaemonApp({
+      runtime,
+      terminals,
+      host: '127.0.0.1',
+      port: 4318,
+      dataDir
+    });
+    cleanups.push(() => {
+      terminals.closeAll();
+      runtime.dispose();
+    });
+
+    // Offline bridge returns 503
+    const offlineRes = await app.request('/api/browser/snapshot', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({})
+    });
+    expect(offlineRes.status).toBe(503);
+
+    // Attach mock bridge client
+    const mockWs = new MockBridgeSocket();
+    const tinyPngBase64 =
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+
+    mockWs.onSend = (cmd) => {
+      if (cmd.action === 'screenshot') {
+        mockWs.emit(
+          'message',
+          JSON.stringify({
+            type: 'browser.response',
+            requestId: cmd.requestId,
+            ok: true,
+            result: { base64: tinyPngBase64, width: 1280, height: 720, url: 'http://localhost:5173' }
+          })
+        );
+      } else {
+        mockWs.emit(
+          'message',
+          JSON.stringify({
+            type: 'browser.response',
+            requestId: cmd.requestId,
+            ok: true,
+            result: { url: 'http://localhost:5173', title: 'Test App', elementCount: 2 }
+          })
+        );
+      }
+    };
+
+    runtime.browserBridge.attachClient(mockWs as unknown as WebSocket);
+    expect(runtime.browserBridge.isConnected()).toBe(true);
+
+    // Console log streaming
+    mockWs.emit(
+      'message',
+      JSON.stringify({
+        type: 'browser.console',
+        entry: { taskId: 't1', level: 'error', message: 'Uncaught ReferenceError: foo' }
+      })
+    );
+    const consoleRes = await app.request('/api/browser/console?taskId=t1&level=error');
+    expect(consoleRes.status).toBe(200);
+    const consoleJson = (await consoleRes.json()) as { count: number; logs: Array<{ message: string }> };
+    expect(consoleJson.count).toBe(1);
+    expect(consoleJson.logs[0].message).toContain('ReferenceError');
+
+    // Screenshot saves PNG on disk
+    const shotRes = await app.request('/api/browser/screenshot', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ taskId: 't1' })
+    });
+    expect(shotRes.status).toBe(200);
+    const shotJson = (await shotRes.json()) as { filePath: string; bytes: number };
+    expect(fs.existsSync(shotJson.filePath)).toBe(true);
+    expect(shotJson.bytes).toBeGreaterThan(20);
+
+    // Policy: disable allowEval and confirm eval is rejected
+    runtime.updateSettings({
+      browserSkill: { ...DEFAULT_SETTINGS.browserSkill, allowEval: false }
+    });
+    const evalRes = await app.request('/api/browser/eval', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ expression: 'document.title' })
+    });
+    expect(evalRes.status).toBe(400);
+    expect(await evalRes.text()).toContain('BROWSER_EVAL_DISABLED');
+
+    // Live skill guide via HTTP & MCP
+    const guideRes = await app.request('/api/skills/builtin/phasor-browser/guide');
+    expect(guideRes.status).toBe(200);
+    expect(await guideRes.text()).toContain('Desktop browser bridge connected: `true`');
+  });
+
+  it('prunes old screenshots cleanly via BrowserBridgeManager', () => {
+    const dir = createTempDir('phasor-prune-');
+    const mgr = new BrowserBridgeManager(dir);
+    const saved = mgr.saveScreenshot({
+      taskId: 'prune_test',
+      base64: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+      retentionHours: 24
+    });
+    expect(fs.existsSync(saved.filePath)).toBe(true);
+    mgr.dispose();
+  });
+});

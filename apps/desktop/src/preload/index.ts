@@ -14,5 +14,14 @@ contextBridge.exposeInMainWorld('phasorDesktop', {
     platform: string;
     arch: string;
     electronVersion: string;
-  }> => ipcRenderer.invoke('phasor:app-info')
+  }> => ipcRenderer.invoke('phasor:app-info'),
+  captureWebview: (
+    webContentsId: number
+  ): Promise<{ base64: string; width: number; height: number } | null> =>
+    ipcRenderer.invoke('phasor:webview-capture', webContentsId),
+  sendWebviewInput: (
+    webContentsId: number,
+    inputEvent: Record<string, unknown>
+  ): Promise<boolean> =>
+    ipcRenderer.invoke('phasor:webview-input', { webContentsId, inputEvent })
 });

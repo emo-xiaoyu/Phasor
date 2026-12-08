@@ -28,6 +28,7 @@ import { AnimatePresence, motion, MotionConfig } from 'motion/react';
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { api, connectWs, setStoredAccessToken } from './api';
+import { registerBrowserPanelOpener, startBrowserBridgeClient } from './lib/browserBridge';
 import { applePanelSpring, viewTransitionVariants } from './lib/motion';
 import { AgentBrandIcon } from './components/AgentBrandIcon';
 import { ApprovalDock } from './components/ApprovalDock';
@@ -253,7 +254,24 @@ export function App() {
     if (authState !== 'authenticated') return;
     void targetConnectionVersion;
     const disconnect = connectWs(applyWsEvent, setConnected);
-    return disconnect;
+    const stopBridge = startBrowserBridgeClient();
+    registerBrowserPanelOpener((url, autoOpenInspector) => {
+      if (autoOpenInspector) {
+        const state = usePhasorStore.getState();
+        if (!state.showInspector || !state.inspectorPanels.includes('preview')) {
+          state.toggleInspectorDockTab('preview');
+        }
+      }
+      const taskId = usePhasorStore.getState().selectedTaskId;
+      if (taskId && url) {
+        void api.updateTask(taskId, { previewUrl: url }).catch(() => {});
+      }
+    });
+    return () => {
+      disconnect();
+      stopBridge();
+      registerBrowserPanelOpener(null);
+    };
   }, [authState, applyWsEvent, setConnected, targetConnectionVersion]);
 
   useEffect(() => {

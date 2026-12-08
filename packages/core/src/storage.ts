@@ -196,6 +196,14 @@ function migratePersistedState(parsed: Partial<PersistedState>): {
         ...DEFAULT_SETTINGS.orchestration,
         ...(parsed.settings?.orchestration ?? {})
       },
+      browserSkill: {
+        ...DEFAULT_SETTINGS.browserSkill,
+        ...(parsed.settings?.browserSkill ?? {})
+      },
+      computerUse: {
+        ...DEFAULT_SETTINGS.computerUse,
+        ...(parsed.settings?.computerUse ?? {})
+      },
       general: { ...DEFAULT_SETTINGS.general, ...(parsed.settings?.general ?? {}) },
       bot: {
         ...DEFAULT_SETTINGS.bot,

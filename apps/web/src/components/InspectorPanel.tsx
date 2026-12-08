@@ -26,6 +26,11 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, getTerminalWsUrl } from '../api';
+import {
+  type ElectronWebviewElement,
+  emitBrowserConsoleEntry,
+  registerBrowserBridgeHandlers
+} from '../lib/browserBridge';
 import { useI18n } from '../i18n';
 import { type InspectorTab, usePhasorStore } from '../store';
 import { GitWorkbenchPane } from './GitWorkbenchPane';
@@ -154,6 +159,55 @@ export function InspectorPanel() {
   const webviewRef = useRef<HTMLElement | null>(null);
   const isElectron = Boolean(window.phasorDesktop?.isElectron);
   const effectivePreviewUrl = activeUrl || task?.previewUrl || '';
+
+  useEffect(() => {
+    registerBrowserBridgeHandlers({
+      getWebview: () => webviewRef.current as unknown as ElectronWebviewElement | null,
+      getTaskId: () => selectedTaskId,
+      onNavigate: (url, autoOpenInspector) => {
+        setActiveUrl(url);
+        setUrlDraft(url);
+        if (autoOpenInspector) {
+          const state = usePhasorStore.getState();
+          if (!state.showInspector || !state.inspectorPanels.includes('preview')) {
+            state.toggleInspectorDockTab('preview');
+          }
+        }
+      }
+    });
+    return () => {
+      registerBrowserBridgeHandlers(null);
+    };
+  }, [selectedTaskId]);
+
+  useEffect(() => {
+    const wv = webviewRef.current;
+    if (!wv || !isElectron) return;
+    const onConsoleMessage = (evt: Event) => {
+      const e = evt as unknown as {
+        level?: number;
+        message?: string;
+        sourceId?: string;
+        line?: number;
+      };
+      const levelMap: Record<number, 'log' | 'info' | 'warn' | 'error'> = {
+        0: 'info',
+        1: 'warn',
+        2: 'error'
+      };
+      emitBrowserConsoleEntry({
+        taskId: selectedTaskId || 'global',
+        level: levelMap[e.level ?? 0] ?? 'log',
+        message: e.message || '',
+        source: e.sourceId,
+        line: e.line
+      });
+    };
+    wv.addEventListener('console-message', onConsoleMessage);
+    return () => {
+      wv.removeEventListener('console-message', onConsoleMessage);
+    };
+  }, [effectivePreviewUrl, isElectron, selectedTaskId]);
 
   // Terminal tab state
   const [termTabs, setTermTabs] = useState<TermTab[]>([

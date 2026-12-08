@@ -196,6 +196,7 @@ export function startDaemon(options: DaemonOptions = {}) {
 
   const wss = new WebSocketServer({ noServer: true });
   const termWss = new WebSocketServer({ noServer: true });
+  const browserWss = new WebSocketServer({ noServer: true });
 
   server.on('upgrade', (request, socket, head) => {
     const url = new URL(request.url ?? '/', `http://${host}:${port}`);
@@ -210,6 +211,10 @@ export function startDaemon(options: DaemonOptions = {}) {
     if (url.pathname === '/ws') {
       wss.handleUpgrade(request, socket, head, (ws) => {
         wss.emit('connection', ws, request);
+      });
+    } else if (url.pathname === '/ws/browser-bridge') {
+      browserWss.handleUpgrade(request, socket, head, (ws) => {
+        runtime.browserBridge.attachClient(ws);
       });
     } else if (url.pathname === '/ws/terminal') {
       const taskId = url.searchParams.get('taskId');

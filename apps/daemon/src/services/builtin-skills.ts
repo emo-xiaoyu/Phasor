@@ -1,0 +1,416 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import type {
+  AgentDetection,
+  AgentSkillTargetStatus,
+  BrowserSkillSettings,
+  BuiltinSkillId,
+  BuiltinSkillSummary,
+  BuiltinSkillsStatusResponse,
+  ComputerUseSettings,
+  OrchestrationSettings
+} from '@phasor/protocol';
+import {
+  ORCHESTRATION_SKILL_NAME,
+  ORCHESTRATION_SKILL_VERSION,
+  buildOrchestrationGuide,
+  buildOrchestrationSkillStub
+} from './orchestration.js';
+
+export const BROWSER_SKILL_NAME = 'phasor-browser';
+export const BROWSER_SKILL_VERSION = 'phasor-browser-v1';
+
+export const COMPUTER_SKILL_NAME = 'phasor-computer';
+export const COMPUTER_SKILL_VERSION = 'phasor-computer-v1';
+
+interface SkillTargetDirSpec {
+  id: string;
+  agentId: string;
+  label: string;
+  relRoot: string[];
+  alwaysDetected?: boolean;
+}
+
+const TARGET_DIR_SPECS: SkillTargetDirSpec[] = [
+  {
+    id: 'agents-shared',
+    agentId: 'antigravity',
+    label: 'Shared Agents (~/.agents/skills)',
+    relRoot: ['.agents', 'skills'],
+    alwaysDetected: true
+  },
+  {
+    id: 'phasor-builtin',
+    agentId: 'simulator',
+    label: 'Phasor Built-in (~/.phasor/skills)',
+    relRoot: ['.phasor', 'skills'],
+    alwaysDetected: true
+  },
+  {
+    id: 'claude',
+    agentId: 'claude',
+    label: 'Claude Code (~/.claude/skills)',
+    relRoot: ['.claude', 'skills']
+  },
+  {
+    id: 'codex',
+    agentId: 'codex',
+    label: 'Codex CLI (~/.codex/skills)',
+    relRoot: ['.codex', 'skills']
+  },
+  {
+    id: 'antigravity',
+    agentId: 'antigravity',
+    label: 'Antigravity (~/.gemini/antigravity/skills)',
+    relRoot: ['.gemini', 'antigravity', 'skills']
+  },
+  {
+    id: 'gemini',
+    agentId: 'gemini',
+    label: 'Gemini CLI (~/.gemini/skills)',
+    relRoot: ['.gemini', 'skills']
+  },
+  {
+    id: 'opencode',
+    agentId: 'opencode',
+    label: 'OpenCode (~/.config/opencode/skills)',
+    relRoot: ['.config', 'opencode', 'skills']
+  }
+];
+
+export function buildBrowserSkillStub(): string {
+  return `---
+name: ${BROWSER_SKILL_NAME}
+description: >-
+  Control the built-in preview browser inside Phasor to inspect local dev servers,
+  verify UI changes, capture screenshots, read DOM/ARIA element snapshots, click/type
+  in live web pages, and check browser console errors. Use whenever the user asks to
+  open, test, verify, screenshot, or debug a web page in Phasor's embedded browser.
+---
+<!-- ${BROWSER_SKILL_VERSION} -->
+
+# Phasor Built-in Browser Control
+
+When running inside Phasor, these environment variables are injected automatically:
+- \`PHASOR_TASK_ID\`: Current task ID (routes browser actions to this task's Inspector Browser tab)
+- \`PHASOR_DAEMON_URL\`: Local Phasor daemon base URL (default \`http://127.0.0.1:4318\`)
+
+## Load the Live Version-Matched Guide First
+1. **Preferred (MCP)**: Call \`phasor_get_skill_guide({ skillId: "phasor-browser" })\`.
+2. **Fallback (HTTP)**: \`GET $PHASOR_DAEMON_URL/api/skills/builtin/phasor-browser/guide\`.
+
+## Quick Tool Summary
+- \`phasor_browser_navigate({ url })\`: Open URL in Phasor's built-in browser.
+- \`phasor_browser_snapshot()\`: Get compact numbered interactive DOM/ARIA tree (\`e1\`, \`e2\`, ...).
+- \`phasor_browser_click({ ref })\` / \`phasor_browser_type({ ref, text })\` / \`phasor_browser_scroll({ deltaY })\`.
+- \`phasor_browser_screenshot()\`: Save PNG screenshot and return its file path for visual inspection.
+- \`phasor_browser_console_logs()\`: Inspect browser console errors and warnings.
+`;
+}
+
+export function buildComputerSkillStub(): string {
+  return `---
+name: ${COMPUTER_SKILL_NAME}
+description: >-
+  Control local desktop application windows through Phasor: enumerate windows, inspect
+  native UI Automation trees, capture window/screen screenshots, and send mouse/keyboard
+  actions. Only use when the task requires interacting with a native desktop GUI that
+  cannot be completed via CLI, filesystem, git, or HTTP APIs.
+---
+<!-- ${COMPUTER_SKILL_VERSION} -->
+
+# Phasor Computer Control
+
+When running inside Phasor:
+- \`PHASOR_DAEMON_URL\`: Local Phasor daemon base URL (default \`http://127.0.0.1:4318\`)
+
+## Load the Live Version-Matched Guide First
+1. **Preferred (MCP)**: Call \`phasor_get_skill_guide({ skillId: "phasor-computer" })\`.
+2. **Fallback (HTTP)**: \`GET $PHASOR_DAEMON_URL/api/skills/builtin/phasor-computer/guide\`.
+
+## Policy Reminder
+- Computer control is disabled by default and requires explicit user opt-in in Phasor Settings.
+- Prefer UI Automation tree inspection (\`phasor_computer_ui_tree\`) before raw coordinate clicks.
+- Respect user process denylist/allowlist and stop immediately if Emergency Stop is triggered.
+`;
+}
+
+export function buildBrowserGuide(params: {
+  daemonUrl: string;
+  settings: BrowserSkillSettings;
+  bridgeConnected: boolean;
+}): string {
+  return `# Phasor Built-in Browser Control Guide (${BROWSER_SKILL_VERSION})
+
+## Runtime Status & Policy
+- Daemon URL: \`${params.daemonUrl}\`
+- Browser skill enabled: \`${params.settings.enabled}\`
+- Desktop browser bridge connected: \`${params.bridgeConnected}\`
+- JS eval allowed: \`${params.settings.allowEval}\`
+- Auto-open Inspector Browser tab on navigate: \`${params.settings.autoOpenInspector}\`
+
+## Recommended Verification Loop
+1. **Open target page**:
+   - MCP: \`phasor_browser_navigate({ url: "http://localhost:5173" })\`
+   - HTTP: \`POST ${params.daemonUrl}/api/browser/navigate\`
+2. **Inspect interactive elements (Ref-based)**:
+   - MCP: \`phasor_browser_snapshot()\` -> returns compact numbered elements like \`[e1] button "Save"\`.
+3. **Interact**:
+   - Click by ref or selector: \`phasor_browser_click({ ref: "e1" })\`
+   - Fill input: \`phasor_browser_type({ ref: "e2", text: "hello", clear: true })\`
+   - Scroll: \`phasor_browser_scroll({ deltaY: 400 })\`
+4. **Verify visually & check console**:
+   - Screenshot: \`phasor_browser_screenshot()\` -> returns local PNG \`filePath\` you can inspect.
+   - Console logs: \`phasor_browser_console_logs()\` -> check for runtime errors or failed renders.
+`;
+}
+
+export function buildComputerGuide(params: {
+  daemonUrl: string;
+  settings: ComputerUseSettings;
+  emergencyStopped: boolean;
+  availableOnPlatform: boolean;
+}): string {
+  return `# Phasor Computer Control Guide (${COMPUTER_SKILL_VERSION})
+
+## Runtime Status & Safety Guardrails
+- Daemon URL: \`${params.daemonUrl}\`
+- Platform supported: \`${params.availableOnPlatform}\` (${process.platform})
+- Computer control enabled: \`${params.settings.enabled}\`
+- Emergency stop active: \`${params.emergencyStopped}\`
+- Access mode: \`${params.settings.accessMode}\`
+- Denied processes: ${params.settings.deniedProcesses.map((p) => `\`${p}\``).join(', ') || 'none'}
+- Allowed processes: ${params.settings.allowedProcesses.map((p) => `\`${p}\``).join(', ') || 'all (denylist mode)'}
+
+## Recommended Desktop Control Workflow
+1. List visible windows with \`phasor_computer_list_windows\`.
+2. Inspect target window controls via \`phasor_computer_ui_tree({ hwnd })\` before clicking raw coordinates.
+3. Capture visual confirmation with \`phasor_computer_screenshot({ hwnd })\`.
+4. Execute targeted actions via \`phasor_computer_click\`, \`phasor_computer_type\`, \`phasor_computer_hotkey\`, or \`phasor_computer_scroll\`.
+`;
+}
+
+export function getBuiltinSkillMeta(skillId: BuiltinSkillId): {
+  id: BuiltinSkillId;
+  dirName: string;
+  version: string;
+  stub: () => string;
+} {
+  switch (skillId) {
+    case 'phasor-orchestration':
+      return {
+        id: 'phasor-orchestration',
+        dirName: ORCHESTRATION_SKILL_NAME,
+        version: ORCHESTRATION_SKILL_VERSION,
+        stub: buildOrchestrationSkillStub
+      };
+    case 'phasor-browser':
+      return {
+        id: 'phasor-browser',
+        dirName: BROWSER_SKILL_NAME,
+        version: BROWSER_SKILL_VERSION,
+        stub: buildBrowserSkillStub
+      };
+    case 'phasor-computer':
+      return {
+        id: 'phasor-computer',
+        dirName: COMPUTER_SKILL_NAME,
+        version: COMPUTER_SKILL_VERSION,
+        stub: buildComputerSkillStub
+      };
+  }
+}
+
+export const ALL_BUILTIN_SKILL_IDS: BuiltinSkillId[] = [
+  'phasor-orchestration',
+  'phasor-browser',
+  'phasor-computer'
+];
+
+export function inspectSingleBuiltinSkill(params: {
+  skillId: BuiltinSkillId;
+  homeDir?: string;
+  detectedAgents: AgentDetection[];
+  enabled: boolean;
+  availableOnPlatform?: boolean;
+}): BuiltinSkillSummary {
+  const home = params.homeDir ?? os.homedir();
+  const meta = getBuiltinSkillMeta(params.skillId);
+  const marker = `<!-- ${meta.version} -->`;
+  const availableAgentIds = new Set(
+    params.detectedAgents.filter((a) => a.available).map((a) => a.id)
+  );
+
+  const targets: AgentSkillTargetStatus[] = TARGET_DIR_SPECS.map((spec) => {
+    const skillFilePath = path.join(home, ...spec.relRoot, meta.dirName, 'SKILL.md');
+    const parentRoot = path.join(home, spec.relRoot[0]);
+    const detected = Boolean(
+      spec.alwaysDetected || availableAgentIds.has(spec.agentId) || fs.existsSync(parentRoot)
+    );
+    let installed = false;
+    let upToDate = false;
+    try {
+      if (fs.existsSync(skillFilePath)) {
+        installed = true;
+        const content = fs.readFileSync(skillFilePath, 'utf8');
+        upToDate = content.includes(marker);
+      }
+    } catch {
+      installed = false;
+      upToDate = false;
+    }
+    return {
+      id: spec.id,
+      agentId: spec.agentId,
+      label: spec.label,
+      skillFilePath,
+      installed,
+      upToDate,
+      detected
+    };
+  });
+
+  const detectedTargets = targets.filter((t) => t.detected);
+  return {
+    id: params.skillId,
+    version: meta.version,
+    enabled: params.enabled,
+    availableOnPlatform: params.availableOnPlatform ?? true,
+    detectedCount: detectedTargets.length,
+    installedCount: detectedTargets.filter((t) => t.installed).length,
+    upToDateCount: detectedTargets.filter((t) => t.upToDate).length,
+    targets
+  };
+}
+
+export function inspectAllBuiltinSkills(params: {
+  homeDir?: string;
+  detectedAgents: AgentDetection[];
+  orchestration: OrchestrationSettings;
+  browserSkill: BrowserSkillSettings;
+  computerUse: ComputerUseSettings;
+  browserBridgeConnected: boolean;
+  computerEmergencyStopped: boolean;
+}): BuiltinSkillsStatusResponse {
+  const isWin = process.platform === 'win32';
+  const skills: BuiltinSkillSummary[] = [
+    inspectSingleBuiltinSkill({
+      skillId: 'phasor-orchestration',
+      homeDir: params.homeDir,
+      detectedAgents: params.detectedAgents,
+      enabled: true,
+      availableOnPlatform: true
+    }),
+    inspectSingleBuiltinSkill({
+      skillId: 'phasor-browser',
+      homeDir: params.homeDir,
+      detectedAgents: params.detectedAgents,
+      enabled: params.browserSkill.enabled,
+      availableOnPlatform: true
+    }),
+    inspectSingleBuiltinSkill({
+      skillId: 'phasor-computer',
+      homeDir: params.homeDir,
+      detectedAgents: params.detectedAgents,
+      enabled: params.computerUse.enabled,
+      availableOnPlatform: isWin
+    })
+  ];
+
+  return {
+    skills,
+    browserBridgeConnected: params.browserBridgeConnected,
+    computerEmergencyStopped: params.computerEmergencyStopped,
+    orchestration: params.orchestration,
+    browserSkill: params.browserSkill,
+    computerUse: params.computerUse
+  };
+}
+
+export function installBuiltinSkills(params: {
+  homeDir?: string;
+  detectedAgents: AgentDetection[];
+  orchestration: OrchestrationSettings;
+  browserSkill: BrowserSkillSettings;
+  computerUse: ComputerUseSettings;
+  browserBridgeConnected: boolean;
+  computerEmergencyStopped: boolean;
+  skillIds?: BuiltinSkillId[];
+  targetIds?: string[];
+}): BuiltinSkillsStatusResponse {
+  const home = params.homeDir ?? os.homedir();
+  const targetSkillIds: BuiltinSkillId[] =
+    Array.isArray(params.skillIds) && params.skillIds.length > 0
+      ? params.skillIds.filter((id): id is BuiltinSkillId => ALL_BUILTIN_SKILL_IDS.includes(id))
+      : ['phasor-orchestration', 'phasor-browser'];
+
+  const explicitTargets =
+    Array.isArray(params.targetIds) && params.targetIds.length > 0
+      ? new Set(params.targetIds)
+      : null;
+
+  for (const skillId of targetSkillIds) {
+    const meta = getBuiltinSkillMeta(skillId);
+    const summary = inspectSingleBuiltinSkill({
+      skillId,
+      homeDir: home,
+      detectedAgents: params.detectedAgents,
+      enabled: true
+    });
+    const content = meta.stub();
+    for (const target of summary.targets) {
+      const shouldWrite = explicitTargets ? explicitTargets.has(target.id) : target.detected;
+      if (!shouldWrite) continue;
+      try {
+        fs.mkdirSync(path.dirname(target.skillFilePath), { recursive: true });
+        fs.writeFileSync(target.skillFilePath, content, 'utf8');
+      } catch {
+        // Ignore unwritable target directories without aborting other agents
+      }
+    }
+  }
+
+  return inspectAllBuiltinSkills({
+    homeDir: home,
+    detectedAgents: params.detectedAgents,
+    orchestration: params.orchestration,
+    browserSkill: params.browserSkill,
+    computerUse: params.computerUse,
+    browserBridgeConnected: params.browserBridgeConnected,
+    computerEmergencyStopped: params.computerEmergencyStopped
+  });
+}
+
+export function buildBuiltinSkillGuide(params: {
+  skillId: BuiltinSkillId;
+  daemonUrl: string;
+  availableAgents: AgentDetection[];
+  orchestration: OrchestrationSettings;
+  browserSkill: BrowserSkillSettings;
+  computerUse: ComputerUseSettings;
+  browserBridgeConnected: boolean;
+  computerEmergencyStopped: boolean;
+}): string {
+  switch (params.skillId) {
+    case 'phasor-orchestration':
+      return buildOrchestrationGuide({
+        daemonUrl: params.daemonUrl,
+        settings: params.orchestration,
+        availableAgents: params.availableAgents
+      });
+    case 'phasor-browser':
+      return buildBrowserGuide({
+        daemonUrl: params.daemonUrl,
+        settings: params.browserSkill,
+        bridgeConnected: params.browserBridgeConnected
+      });
+    case 'phasor-computer':
+      return buildComputerGuide({
+        daemonUrl: params.daemonUrl,
+        settings: params.computerUse,
+        emergencyStopped: params.computerEmergencyStopped,
+        availableOnPlatform: process.platform === 'win32'
+      });
+  }
+}

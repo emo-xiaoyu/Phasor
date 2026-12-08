@@ -9,7 +9,8 @@ import {
   nativeImage,
   Notification,
   shell,
-  Tray
+  Tray,
+  webContents
 } from 'electron';
 import { ensureDaemonRunning } from './daemon-manager';
 
@@ -86,6 +87,45 @@ function registerIpcHandlers(): void {
     arch: process.arch,
     electronVersion: process.versions.electron
   }));
+
+  ipcMain.handle('phasor:webview-capture', async (_event, webContentsId: unknown) => {
+    if (typeof webContentsId !== 'number' || !Number.isInteger(webContentsId)) return null;
+    const wc = webContents.fromId(webContentsId);
+    if (!wc || wc.isDestroyed()) return null;
+    try {
+      const img = await wc.capturePage();
+      const size = img.getSize();
+      return {
+        base64: img.toPNG().toString('base64'),
+        width: size.width,
+        height: size.height
+      };
+    } catch {
+      return null;
+    }
+  });
+
+  ipcMain.handle(
+    'phasor:webview-input',
+    (_event, payload: unknown) => {
+      if (!payload || typeof payload !== 'object') return false;
+      const { webContentsId, inputEvent } = payload as {
+        webContentsId?: number;
+        inputEvent?: Electron.MouseInputEvent | Electron.MouseWheelInputEvent | Electron.KeyboardInputEvent;
+      };
+      if (typeof webContentsId !== 'number' || !Number.isInteger(webContentsId) || !inputEvent) {
+        return false;
+      }
+      const wc = webContents.fromId(webContentsId);
+      if (!wc || wc.isDestroyed()) return false;
+      try {
+        wc.sendInputEvent(inputEvent);
+        return true;
+      } catch {
+        return false;
+      }
+    }
+  );
 }
 
 async function createMainWindow(daemonUrl: string): Promise<BrowserWindow> {
