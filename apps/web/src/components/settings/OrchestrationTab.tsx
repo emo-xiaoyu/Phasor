@@ -35,6 +35,8 @@ export function OrchestrationTab() {
   const [loading, setLoading] = useState(false);
   const [installingId, setInstallingId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [noticeMsg, setNoticeMsg] = useState<string | null>(null);
 
   const orch = settings.orchestration ?? {
     maxWorkerDepth: 3,
@@ -64,13 +66,22 @@ export function OrchestrationTab() {
 
   const loadStatus = useCallback(async () => {
     setLoading(true);
+    setErrorMsg(null);
     try {
       const res = await api.getBuiltinSkillsStatus();
       setHub(res);
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : isZh
+            ? '无法获取内置技能状态，请确认后台 Daemon 已更新并重启。'
+            : 'Failed to load built-in skills status. Please restart the Phasor daemon.'
+      );
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [isZh]);
 
   useEffect(() => {
     void loadStatus();
@@ -89,12 +100,28 @@ export function OrchestrationTab() {
   const handleInstall = async (targetIds?: string[]) => {
     const key = targetIds?.length === 1 ? targetIds[0] : '__all__';
     setInstallingId(key);
+    setErrorMsg(null);
+    setNoticeMsg(null);
     try {
       const res = await api.installBuiltinSkills({
         skillIds: selectedSkills,
         ...(targetIds ? { targetIds } : {})
       });
       setHub(res);
+      setNoticeMsg(
+        isZh
+          ? `已同步安装 ${selectedSkills.length} 项技能到目标 Agent 目录`
+          : `Synced ${selectedSkills.length} skill(s) to target agent directories`
+      );
+      setTimeout(() => setNoticeMsg(null), 3000);
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : isZh
+            ? '安装技能失败，请确认后台 Daemon 已重启到最新版本。'
+            : 'Failed to install skills. Please ensure the Phasor daemon is up to date.'
+      );
     } finally {
       setInstallingId(null);
     }
@@ -324,6 +351,17 @@ export function OrchestrationTab() {
             </button>
           </div>
         </div>
+
+        {errorMsg && (
+          <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
+            {errorMsg}
+          </div>
+        )}
+        {noticeMsg && (
+          <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-700">
+            {noticeMsg}
+          </div>
+        )}
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
           {skillMetaList.map((item) => {
