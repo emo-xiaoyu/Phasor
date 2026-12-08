@@ -5,7 +5,6 @@ import {
   ArrowUpRight,
   Bot,
   Check,
-  CheckCircle2,
   ChevronDown,
   ChevronRight,
   Copy,
@@ -14,7 +13,6 @@ import {
   Loader2,
   RotateCcw,
   ShieldAlert,
-  ShieldCheck,
   Terminal,
   User,
   X
@@ -26,6 +24,7 @@ import { usePhasorStore } from '../store';
 import { AgentBrandIcon } from './AgentBrandIcon';
 import { UserMessageWithAttachments } from './AttachmentStrip';
 import { ComposerBox } from './ComposerBox';
+import { DelegationRunCard } from './DelegationRunCard';
 import { type ActiveSubagentBrief, ExecutionTraceView } from './ExecutionTraceView';
 import { DispatchedAgentsBanner, LiveSubagentDeck } from './LiveSubagentDeck';
 import { MarkdownView } from './MarkdownView';
@@ -33,6 +32,14 @@ import { extractSubagentWorkers } from '../lib/subagent-tracker';
 
 type ChatDisplayItem =
   | { kind: 'single'; node: EventNode }
+  | {
+      kind: 'delegation_run';
+      id: string;
+      runId: string;
+      run?: Run;
+      delegationNode: EventNode;
+      executionNodes: EventNode[];
+    }
   | {
       kind: 'assistant_turn';
       id: string;
@@ -58,9 +65,39 @@ function buildChatDisplayItems(
   activeRun?: Run
 ): ChatDisplayItem[] {
   const items: ChatDisplayItem[] = [];
+  const delegationByRunId = new Map<
+    string,
+    Extract<ChatDisplayItem, { kind: 'delegation_run' }>
+  >();
   let activeRunSeenInAssistant = false;
 
   for (const node of nodes) {
+    if (node.type === 'delegation') {
+      const delegationItem: Extract<ChatDisplayItem, { kind: 'delegation_run' }> = {
+        kind: 'delegation_run',
+        id: `delegation-${node.runId}-${node.id}`,
+        runId: node.runId,
+        run: runsById.get(node.runId),
+        delegationNode: node,
+        executionNodes: []
+      };
+      items.push(delegationItem);
+      delegationByRunId.set(node.runId, delegationItem);
+      if (activeRun && node.runId === activeRun.id) {
+        activeRunSeenInAssistant = true;
+      }
+      continue;
+    }
+
+    const parentDelegation = delegationByRunId.get(node.runId);
+    if (parentDelegation) {
+      parentDelegation.executionNodes.push(node);
+      if (activeRun && node.runId === activeRun.id) {
+        activeRunSeenInAssistant = true;
+      }
+      continue;
+    }
+
     if (STANDALONE_TYPES.has(node.type)) {
       items.push({ kind: 'single', node });
       continue;
@@ -635,13 +672,11 @@ function formatReadableError(raw: string): string {
 
 function EventCard({
   node,
-  run,
   isStreaming,
   onTrace,
   onOpenFile
 }: {
   node: EventNode;
-  run?: Run;
   isStreaming: boolean;
   onTrace: (id: string) => void;
   onOpenFile: (filePath: string) => void;
@@ -656,10 +691,6 @@ function EventCard({
   const agentDisplayName =
     agents.find((a) => a.id === node.agentId)?.label ??
     node.title.replace(/\s+(Response|Output)$/i, '');
-  const specialist = node.meta?.specialist as
-    | { id?: string; handle?: string; nameZh?: string; nameEn?: string }
-    | null
-    | undefined;
 
   const handleCopy = async () => {
     try {
@@ -670,96 +701,6 @@ function EventCard({
       // Ignore clipboard errors
     }
   };
-
-  if (node.type === 'delegation') {
-    const roleLabel = specialist
-      ? locale === 'zh'
-        ? specialist.nameZh ?? node.agentId
-        : specialist.nameEn ?? node.agentId
-      : `@${node.agentId}`;
-    const statusText =
-      run?.status === 'running'
-        ? t.delegationCard.running
-        : run?.status === 'failed'
-          ? t.delegationCard.failed
-          : t.delegationCard.completed;
-
-    return (
-      <div className="phasor-animate-in space-y-2 py-1">
-        <div className="flex items-center gap-2 text-xs text-slate-500">
-          <span className="inline-flex h-5 w-5 items-center justify-center rounded-md bg-violet-50 text-violet-600">
-            <ShieldCheck className="h-3.5 w-3.5" />
-          </span>
-          <span className="font-semibold text-slate-700">{t.delegationCard.badge}</span>
-          <span className="font-mono text-[11px] text-slate-400">
-            {specialist?.handle ?? node.agentId}
-          </span>
-        </div>
-
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-          <div className="hidden shrink-0 flex-col items-center sm:flex">
-            <div className="flex h-12 w-12 items-center justify-center rounded-full border-2 border-emerald-400/70 bg-gradient-to-br from-emerald-50 to-teal-100 shadow-[0_0_16px_rgba(16,185,129,0.25)]">
-              <span className="h-4 w-4 rounded-full bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.8)]" />
-            </div>
-            <span className="mt-1 text-[10px] font-medium text-slate-500">
-              {t.delegationCard.mainSession}
-            </span>
-          </div>
-
-          <div className="hidden h-px w-6 shrink-0 bg-gradient-to-r from-emerald-300 to-sky-300 sm:block" />
-
-          <div className="flex-1 rounded-2xl border border-slate-200/90 bg-white p-3.5 text-xs shadow-[0_4px_16px_-6px_rgba(15,23,42,0.08)]">
-            <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-2">
-              <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-400">
-                <GitFork className="h-3 w-3 text-violet-500" />
-                {t.delegationCard.badge}
-              </span>
-              <span
-                className={`inline-flex items-center gap-1 text-[11px] font-semibold ${
-                  run?.status === 'running'
-                    ? 'text-sky-600'
-                    : run?.status === 'failed'
-                      ? 'text-rose-600'
-                      : 'text-emerald-600'
-                }`}
-              >
-                <CheckCircle2 className="h-3.5 w-3.5" />
-                {statusText}
-              </span>
-            </div>
-
-            <div className="mt-2.5 flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <span className="flex h-6 w-6 items-center justify-center rounded-lg border border-slate-200/80 bg-slate-50">
-                  <AgentBrandIcon agentId={node.agentId} size={15} />
-                </span>
-                <span className="text-sm font-semibold text-slate-900">{roleLabel}</span>
-                <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-500">
-                  {node.agentId}
-                </span>
-                {modelLabel && (
-                  <span className="rounded bg-sky-50 px-1.5 py-0.5 font-mono text-[10px] text-sky-700">
-                    {modelLabel}
-                  </span>
-                )}
-              </div>
-              <button
-                onClick={() => onTrace(node.id)}
-                className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-medium text-sky-600 hover:bg-sky-50"
-              >
-                <GitFork className="h-3 w-3" />
-                {t.chat.treeLink}
-              </button>
-            </div>
-
-            <p className="mt-2 whitespace-pre-wrap text-[13px] leading-relaxed text-slate-700">
-              {node.content}
-            </p>
-          </div>
-        </div>
-      </div>
-    );
-  }
 
   if (node.type === 'prompt') {
     const isZh = locale === 'zh';
@@ -1457,7 +1398,31 @@ export function SessionConversationPane({
           ) : (
             <div className={isCanvas ? 'space-y-3.5' : 'mx-auto max-w-3xl space-y-4'}>
               {buildChatDisplayItems(nodes, runsById, activeRun).map((item) =>
-                item.kind === 'assistant_turn' ? (
+                item.kind === 'delegation_run' ? (
+                  <div
+                    key={item.id}
+                    data-node-id={item.delegationNode.id}
+                    data-run-id={item.runId}
+                    data-focus-key={item.id}
+                    className={`transition-all duration-300 ${
+                      focusedKey === item.id ? 'rounded-2xl ring-2 ring-sky-400/80 ring-offset-2' : ''
+                    }`}
+                  >
+                    <DelegationRunCard
+                      delegationNode={item.delegationNode}
+                      executionNodes={item.executionNodes}
+                      run={item.run}
+                      mainAgentId={task.activeAgentId}
+                      worktreePath={task.worktreePath}
+                      streamingNodeIds={streamingNodeIds}
+                      focusedNodeId={
+                        chatFocusTarget?.taskId === task.id ? (chatFocusTarget.nodeId ?? null) : null
+                      }
+                      onTrace={handleTrace}
+                      onOpenFile={(filePath) => void openFileInInspector(task.id, filePath)}
+                    />
+                  </div>
+                ) : item.kind === 'assistant_turn' ? (
                   <div
                     key={item.id}
                     data-run-id={item.runId}
@@ -1487,7 +1452,6 @@ export function SessionConversationPane({
                   >
                     <EventCard
                       node={item.node}
-                      run={runsById.get(item.node.runId)}
                       isStreaming={Boolean(streamingNodeIds[item.node.id])}
                       onTrace={handleTrace}
                       onOpenFile={(filePath) => void openFileInInspector(task.id, filePath)}

@@ -4163,6 +4163,7 @@ When running inside Phasor, these environment variables are injected automatical
         model,
         executionMode,
         specialist: specialistMeta,
+        ...(isDelegation ? { fromAgentId: task.activeAgentId } : {}),
         isFork: Boolean(internalOpts?.isFork),
         isHandover: Boolean(internalOpts?.isHandover),
         resumeSessionId
