@@ -2,6 +2,7 @@ import type { AgentId, EventNode, ReasoningEffort, Run, Task } from '@phasor/pro
 import {
   AlertTriangle,
   ArrowRightLeft,
+  ArrowUpRight,
   Bot,
   Check,
   CheckCircle2,
@@ -895,6 +896,54 @@ function EventCard({
 
   if (node.type === 'handover') {
     const noteText = node.content.trim();
+    const isWorkerUpdate = Boolean(node.meta?.workerUpdate);
+    const workerTaskId = typeof node.meta?.workerTaskId === 'string' ? node.meta.workerTaskId : null;
+    const workerTitle = typeof node.meta?.workerTitle === 'string' ? node.meta.workerTitle : node.title;
+    const workerStatus = typeof node.meta?.workerStatus === 'string' ? node.meta.workerStatus : 'completed';
+
+    if (isWorkerUpdate) {
+      const isZh = locale === 'zh';
+      return (
+        <div className="phasor-animate-in rounded-2xl border border-emerald-200/85 bg-gradient-to-br from-emerald-50/60 via-white to-sky-50/40 px-3.5 py-2.5 text-xs shadow-2xs">
+          <div className="flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                if (workerTaskId) void usePhasorStore.getState().selectTask(workerTaskId);
+              }}
+              className="inline-flex min-w-0 items-center gap-1.5 text-left font-semibold text-slate-900 transition hover:text-sky-700"
+            >
+              <AgentBrandIcon agentId={node.agentId} size={14} />
+              <span className="truncate">
+                {isZh ? `协作回报 · ${workerTitle}` : `Update from worker ${workerTitle}`}
+              </span>
+              {workerTaskId && <ArrowUpRight className="h-3 w-3 shrink-0 text-slate-400" />}
+            </button>
+            <span
+              className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                workerStatus === 'completed'
+                  ? 'bg-emerald-100 text-emerald-700'
+                  : 'bg-rose-100 text-rose-700'
+              }`}
+            >
+              {workerStatus === 'completed'
+                ? isZh
+                  ? '已完成'
+                  : 'Done'
+                : isZh
+                  ? '异常'
+                  : workerStatus}
+            </span>
+          </div>
+          {noteText && (
+            <p className="mt-1.5 line-clamp-5 whitespace-pre-wrap text-[12.5px] leading-relaxed text-slate-700">
+              {noteText}
+            </p>
+          )}
+        </div>
+      );
+    }
+
     return (
       <div className="phasor-animate-in group flex items-center gap-3 py-1">
         <div className="h-px flex-1 bg-slate-200/80" />
@@ -919,6 +968,29 @@ function EventCard({
           </button>
         </div>
         <div className="h-px flex-1 bg-slate-200/80" />
+      </div>
+    );
+  }
+
+  if (node.type === 'status' && Boolean(node.meta?.workerStarted)) {
+    const workerTaskId = typeof node.meta?.workerTaskId === 'string' ? node.meta.workerTaskId : null;
+    const workerTitle = typeof node.meta?.workerTitle === 'string' ? node.meta.workerTitle : node.title;
+    const isZh = locale === 'zh';
+    return (
+      <div className="phasor-animate-in">
+        <button
+          type="button"
+          onClick={() => {
+            if (workerTaskId) void usePhasorStore.getState().selectTask(workerTaskId);
+          }}
+          className="inline-flex max-w-full items-center gap-2 rounded-xl border border-slate-200/90 bg-white px-3 py-1.5 text-[11.5px] font-medium text-slate-700 shadow-2xs transition hover:border-sky-300 hover:bg-sky-50/40 hover:text-sky-800"
+        >
+          <AgentBrandIcon agentId={node.agentId} size={13} />
+          <span className="truncate">
+            {isZh ? `已拉起协作 Agent：${workerTitle}` : `Started worker ${workerTitle}`}
+          </span>
+          <ArrowUpRight className="h-3 w-3 shrink-0 text-slate-400" />
+        </button>
       </div>
     );
   }

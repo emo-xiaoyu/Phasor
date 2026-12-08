@@ -165,6 +165,7 @@ export class PhasorRuntime {
   private readonly inFlightNodes = new Map<string, EventNode>();
   private readonly boardTriggerCooldown = new Map<string, number>();
   private readonly queuedRuns = new Map<string, StartRunInput[]>();
+  private readonly autoReportWorkers = new Map<string, { wakeParent: boolean }>();
   private readonly pendingDeltas = new Map<
     string,
     { taskId: string; runId: string; nodeId: string; delta: string }
@@ -1437,6 +1438,131 @@ export class PhasorRuntime {
 
     this.log('info', 'subtopic', `Created sub-topic "${subTask.title}" under "${parent.title}" (${subTopicKind}, ${worktreeMode})`);
     return this.store.getTask(subTask.id) ?? subTask;
+  }
+
+  spawnWorkerSubTopic(
+    parentTaskId: string,
+    input: {
+      title: string;
+      agentId: AgentId;
+      prompt: string;
+      worktreeMode?: 'shared_parent' | 'isolated';
+      model?: string;
+      autoReportToParent?: boolean;
+      autoWakeParent?: boolean;
+    }
+  ): { worker: Task; run: Run | null } {
+    const parent = this.store.getTask(parentTaskId);
+    if (!parent) {
+      throw new Error(`Parent task not found: ${parentTaskId}`);
+    }
+    const rootParent = parent.parentTaskId
+      ? (this.store.getTask(parent.parentTaskId) ?? parent)
+      : parent;
+
+    const worker = this.createSubTopic(rootParent.id, {
+      title: input.title.trim(),
+      subTopicKind: 'delegate',
+      worktreeMode: input.worktreeMode ?? 'shared_parent',
+      activeAgentId: input.agentId,
+      ...(input.model ? { activeModel: input.model } : {}),
+      initialPrompt: input.prompt
+    });
+
+    if (input.autoReportToParent !== false) {
+      this.autoReportWorkers.set(worker.id, {
+        wakeParent: input.autoWakeParent !== false
+      });
+    }
+
+    this.appendNode({
+      taskId: rootParent.id,
+      runId: 'worker-spawn',
+      parentId: this.trees.getLatestNode(rootParent.id)?.id ?? null,
+      type: 'status',
+      agentId: worker.activeAgentId,
+      title: `Started worker ${worker.title}`,
+      content: input.prompt.trim().slice(0, 260),
+      meta: {
+        workerStarted: true,
+        workerTaskId: worker.id,
+        workerTitle: worker.title,
+        workerAgentId: worker.activeAgentId,
+        worktreeMode: worker.worktreeMode
+      }
+    });
+
+    const runs = this.store.listRuns(worker.id);
+    return { worker, run: runs[runs.length - 1] ?? null };
+  }
+
+  private notifyParentOnWorkerFinished(
+    workerTaskId: string,
+    finalStatus: 'completed' | 'failed' | 'rate_limited' | 'cancelled',
+    errorMessage?: string | null
+  ): void {
+    const reportCfg = this.autoReportWorkers.get(workerTaskId);
+    if (!reportCfg) return;
+    // One-shot guard so a worker finish event can never trigger a loop
+    this.autoReportWorkers.delete(workerTaskId);
+
+    const worker = this.store.getTask(workerTaskId);
+    if (!worker?.parentTaskId) return;
+    const parent = this.store.getTask(worker.parentTaskId);
+    if (!parent) return;
+
+    const workerNodes = this.listTreeNodes(worker.id);
+    const lastMsg = [...workerNodes]
+      .reverse()
+      .find((n) => n.type === 'message' && n.content.trim());
+    const summaryBody =
+      finalStatus === 'completed'
+        ? (lastMsg?.content.trim().slice(0, 1200) || `Worker "${worker.title}" completed.`)
+        : `Worker "${worker.title}" ${finalStatus}${errorMessage ? `: ${errorMessage}` : ''}.`;
+
+    this.appendNode({
+      taskId: parent.id,
+      runId: 'worker-report',
+      parentId: this.trees.getLatestNode(parent.id)?.id ?? null,
+      type: 'handover',
+      agentId: worker.activeAgentId,
+      title: `Update from worker ${worker.title}`,
+      content: summaryBody,
+      meta: {
+        workerUpdate: true,
+        workerTaskId: worker.id,
+        workerTitle: worker.title,
+        workerAgentId: worker.activeAgentId,
+        workerStatus: finalStatus
+      }
+    });
+
+    if (!reportCfg.wakeParent) return;
+
+    // Only auto-wake the coordinator once all pending sibling workers have finished
+    const stillRunningSibling = this.store.listTasks().some((t) => {
+      if (t.parentTaskId !== parent.id || t.id === worker.id || t.archived) return false;
+      return this.autoReportWorkers.has(t.id) || this.store.listRuns(t.id).some((r) => r.status === 'running');
+    });
+    if (stillRunningSibling) return;
+
+    const wakePrompt = `[Worker Report — ${worker.title} (${worker.activeAgentId})]\nStatus: ${finalStatus}\n\n${summaryBody}\n\nAll delegated workers in this workspace have finished. Review their results and summarize next steps for the user.`;
+    setTimeout(() => {
+      try {
+        this.startRun(
+          parent.id,
+          {
+            prompt: wakePrompt,
+            activeTurnBehavior: 'queue'
+          },
+          {
+            displayPromptOverride: `Worker "${worker.title}" 已回报，主控正在汇总结果`
+          }
+        );
+      } catch {
+        // Ignore if parent task was deleted
+      }
+    }, 80).unref?.();
   }
 
   mergeWorktreeToBranch(taskId: string, input: MergeWorktreeInput): MergeWorktreeResult {
@@ -4499,6 +4625,11 @@ When running inside Phasor, these environment variables are injected automatical
       this.updateTask(task.id, {
         status: 'review'
       });
+      this.notifyParentOnWorkerFinished(
+        task.id,
+        sawRateLimit ? 'rate_limited' : 'completed',
+        finalRun.errorMessage
+      );
     } catch (err) {
       flushAllInFlight();
       if (this.store.getRun(run.id)?.status === 'cancelled') {
@@ -4535,6 +4666,7 @@ When running inside Phasor, these environment variables are injected automatical
       this.updateTask(task.id, {
         status: aborted ? 'review' : 'failed'
       });
+      this.notifyParentOnWorkerFinished(task.id, aborted ? 'cancelled' : 'failed', message);
     } finally {
       this.activeControllers.delete(run.id);
     }

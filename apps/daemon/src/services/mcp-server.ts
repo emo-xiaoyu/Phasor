@@ -137,6 +137,43 @@ export const PHASOR_MCP_TOOLS: McpToolDefinition[] = [
     }
   },
   {
+    name: 'phasor_spawn_worker',
+    description:
+      'Spawn a collaborating worker agent (e.g. codex, claude, gemini, opencode) inside the same workspace/worktree as a parent task. The worker runs in parallel and automatically reports its result back to the coordinator parent task when finished.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        parentTaskId: { type: 'string', description: 'Parent coordinator task ID' },
+        title: { type: 'string', description: 'Short worker role name (e.g. tax-rules, promo-tests)' },
+        agentId: {
+          type: 'string',
+          enum: ['antigravity', 'claude', 'codex', 'pi', 'dsh', 'gemini', 'opencode', 'simulator']
+        },
+        prompt: { type: 'string', description: 'Focused instruction for the worker agent' },
+        worktreeMode: {
+          type: 'string',
+          enum: ['shared_parent', 'isolated'],
+          description: 'Defaults to shared_parent so workers collaborate in the same worktree'
+        },
+        model: { type: 'string', description: 'Optional model override; omit to use the agent saved default' },
+        autoReportToParent: { type: 'boolean', description: 'Report result back to parent when done (default true)' },
+        autoWakeParent: { type: 'boolean', description: 'Wake coordinator parent once all workers finish (default true)' }
+      },
+      required: ['parentTaskId', 'title', 'agentId', 'prompt']
+    }
+  },
+  {
+    name: 'phasor_list_workers',
+    description: 'List all collaborating worker sub-topics spawned under a parent task with their live status and latest reply.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        parentTaskId: { type: 'string' }
+      },
+      required: ['parentTaskId']
+    }
+  },
+  {
     name: 'phasor_list_artifacts',
     description: 'List deliverable artifacts recorded for a Phasor task.',
     inputSchema: {
@@ -288,6 +325,62 @@ async function executeToolCall(
       }
       const run = runtime.handoverTask(taskId, parsed.data);
       return toolSuccess(run);
+    }
+
+    case 'phasor_spawn_worker': {
+      const parentTaskId = typeof args.parentTaskId === 'string' ? args.parentTaskId.trim() : '';
+      const title = typeof args.title === 'string' ? args.title.trim() : '';
+      const agentId = typeof args.agentId === 'string' ? args.agentId.trim() : '';
+      const prompt = typeof args.prompt === 'string' ? args.prompt.trim() : '';
+      if (!parentTaskId || !title || !agentId || !prompt) {
+        return toolError('Missing required arguments: parentTaskId, title, agentId, prompt');
+      }
+      try {
+        const { worker, run } = runtime.spawnWorkerSubTopic(parentTaskId, {
+          title,
+          agentId,
+          prompt,
+          worktreeMode: args.worktreeMode === 'isolated' ? 'isolated' : 'shared_parent',
+          ...(typeof args.model === 'string' && args.model.trim() ? { model: args.model.trim() } : {}),
+          autoReportToParent: args.autoReportToParent !== false,
+          autoWakeParent: args.autoWakeParent !== false
+        });
+        return toolSuccess({
+          workerTaskId: worker.id,
+          runId: run?.id ?? null,
+          title: worker.title,
+          agentId: worker.activeAgentId,
+          model: worker.activeModel,
+          worktreeMode: worker.worktreeMode,
+          worktreePath: worker.worktreePath
+        });
+      } catch (err) {
+        return toolError(err instanceof Error ? err.message : String(err));
+      }
+    }
+
+    case 'phasor_list_workers': {
+      const parentTaskId = typeof args.parentTaskId === 'string' ? args.parentTaskId.trim() : '';
+      if (!parentTaskId) return toolError('Missing required argument: parentTaskId');
+      const workers = runtime
+        .listTasks()
+        .filter((t) => t.parentTaskId === parentTaskId && !t.archived)
+        .map((w) => {
+          const runs = runtime.listRuns(w.id);
+          const latestRun = runs[runs.length - 1] ?? null;
+          const nodes = runtime.listTreeNodes(w.id);
+          const lastMsg = [...nodes].reverse().find((n) => n.type === 'message' && n.content.trim());
+          return {
+            workerTaskId: w.id,
+            title: w.title,
+            agentId: w.activeAgentId,
+            model: w.activeModel,
+            status: latestRun?.status ?? w.status,
+            worktreeMode: w.worktreeMode,
+            lastMessagePreview: lastMsg?.content.trim().slice(0, 400) ?? null
+          };
+        });
+      return toolSuccess({ parentTaskId, count: workers.length, workers });
     }
 
     case 'phasor_list_artifacts': {
