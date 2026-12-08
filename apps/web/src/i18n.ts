@@ -489,8 +489,19 @@ export const MESSAGES = {
       badge: '委派智能体',
       mainSession: '主会话',
       running: '执行中',
+      queued: '排队中',
       completed: '已完成',
-      failed: '失败'
+      failed: '执行失败',
+      cancelled: '已取消',
+      rateLimited: '已限流',
+      expandProcess: '查看执行过程',
+      collapseProcess: '收起执行过程',
+      waitingOutput: '等待智能体响应...',
+      noEventsYet: '暂无执行过程记录',
+      approvalsUnit: '条审批',
+      messagesUnit: '条回复',
+      errorsUnit: '条异常',
+      scrollHint: '可滚动查看完整执行过程'
     },
     trace: {
       stepsUnit: '步',
@@ -1651,8 +1662,19 @@ export const MESSAGES = {
       badge: 'Delegated Agent',
       mainSession: 'Main Session',
       running: 'Running',
+      queued: 'Queued',
       completed: 'Done',
-      failed: 'Failed'
+      failed: 'Failed',
+      cancelled: 'Cancelled',
+      rateLimited: 'Rate Limited',
+      expandProcess: 'View execution',
+      collapseProcess: 'Hide execution',
+      waitingOutput: 'Waiting for agent response...',
+      noEventsYet: 'No execution events recorded',
+      approvalsUnit: 'approvals',
+      messagesUnit: 'replies',
+      errorsUnit: 'errors',
+      scrollHint: 'Scroll to inspect full execution'
     },
     trace: {
       stepsUnit: 'steps',
