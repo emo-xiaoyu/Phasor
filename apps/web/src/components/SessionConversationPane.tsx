@@ -565,6 +565,73 @@ function AssistantTurnCard({
   );
 }
 
+function parseHandoverOrContextPrompt(node: EventNode): {
+  isHandover: boolean;
+  isInherited: boolean;
+  conciseNote: string;
+  fullContext: string | null;
+} {
+  const raw = node.content.trim();
+  const isMetaHandover = Boolean(node.meta?.isHandover);
+  const isLegacyHandover = raw.startsWith(
+    'You are taking over an active Phasor task via continuous handover.'
+  );
+  const isInheritedContext = raw.startsWith('Context inherited from parent topic');
+
+  if (!isMetaHandover && !isLegacyHandover && !isInheritedContext) {
+    return { isHandover: false, isInherited: false, conciseNote: raw, fullContext: null };
+  }
+
+  if (isLegacyHandover) {
+    const noteMatch = raw.match(/##\s*Handover Note\s*\r?\n+([\s\S]*?)(?=\r?\n+##\s|$)/i);
+    const extractedNote = noteMatch?.[1]?.trim() ?? '';
+    return {
+      isHandover: true,
+      isInherited: false,
+      conciseNote: extractedNote,
+      fullContext: raw
+    };
+  }
+
+  if (isInheritedContext) {
+    const taskMatch = raw.match(/\r?\n---\r?\n+Task:\s*\r?\n+([\s\S]*)$/i);
+    const extractedTask = taskMatch?.[1]?.trim() ?? '';
+    return {
+      isHandover: false,
+      isInherited: true,
+      conciseNote: extractedTask,
+      fullContext: raw
+    };
+  }
+
+  return {
+    isHandover: true,
+    isInherited: false,
+    conciseNote: raw,
+    fullContext: null
+  };
+}
+
+function formatReadableError(raw: string): string {
+  const trimmed = raw.trim();
+  const jsonStart = trimmed.indexOf('{');
+  if (jsonStart >= 0) {
+    try {
+      const parsed = JSON.parse(trimmed.slice(jsonStart)) as {
+        message?: string;
+        error?: { message?: string };
+      };
+      const msg = parsed.error?.message ?? parsed.message;
+      if (typeof msg === 'string' && msg.trim()) {
+        return msg.trim();
+      }
+    } catch {
+      // Keep raw text when not valid JSON
+    }
+  }
+  return trimmed;
+}
+
 function EventCard({
   node,
   run,
@@ -582,6 +649,7 @@ function EventCard({
   const agents = usePhasorStore((s) => s.agents);
   const isCollapsible = node.type === 'thought' || node.type === 'tool_call' || node.type === 'tool_result';
   const [expanded, setExpanded] = useState(!isCollapsible);
+  const [showDetails, setShowDetails] = useState(false);
   const [copied, setCopied] = useState(false);
   const modelLabel = typeof node.meta?.model === 'string' && node.meta.model ? node.meta.model : null;
   const agentDisplayName =
@@ -693,30 +761,211 @@ function EventCard({
   }
 
   if (node.type === 'prompt') {
-    return (
-      <div className="phasor-animate-in flex justify-end">
-        <div className="max-w-2xl rounded-2xl rounded-tr-sm border border-sky-200/80 bg-gradient-to-br from-sky-50 to-indigo-50/70 px-4 py-3 text-xs shadow-xs">
-          <div className="mb-1 flex items-center justify-between gap-4">
-            <span className="inline-flex items-center gap-1.5 font-semibold text-sky-900">
-              <User className="h-3.5 w-3.5 text-sky-600" />
-              {t.chat.youPrefix} {node.agentId}
-              {modelLabel && (
-                <span className="rounded bg-white/80 px-1.5 py-0.5 font-mono text-[10px] font-normal text-sky-700">
-                  {modelLabel}
+    const isZh = locale === 'zh';
+    const parsedPrompt = parseHandoverOrContextPrompt(node);
+    const timeLabel = formatShortTime(node.createdAt);
+
+    // Compact handover / inherited-context card instead of dumping raw trace walls
+    if (parsedPrompt.isHandover || parsedPrompt.isInherited) {
+      const summaryText =
+        parsedPrompt.conciseNote ||
+        (parsedPrompt.isHandover
+          ? isZh
+            ? '已自动附带当前任务上下文、变更文件与最近执行摘要'
+            : 'Task context, changed files, and recent trace attached automatically'
+          : isZh
+            ? '已继承父主题上下文并开始执行'
+            : 'Inherited parent topic context');
+
+      return (
+        <div className="phasor-animate-in group flex flex-col items-end gap-1 py-0.5">
+          <div className="w-full max-w-xl rounded-2xl rounded-br-md border border-slate-200/85 bg-gradient-to-br from-slate-50/90 via-white to-sky-50/40 px-3.5 py-2.5 shadow-[0_1px_6px_-2px_rgba(15,23,42,0.06)]">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex min-w-0 items-center gap-1.5 text-[11.5px]">
+                <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-amber-50 text-amber-600 ring-1 ring-amber-200/70">
+                  <ArrowRightLeft className="h-3 w-3" />
                 </span>
-              )}
+                <span className="font-semibold text-slate-800">
+                  {parsedPrompt.isHandover
+                    ? isZh
+                      ? '任务交接'
+                      : 'Handover'
+                    : isZh
+                      ? '继承上下文'
+                      : 'Inherited Context'}
+                </span>
+                <span className="text-slate-300">→</span>
+                <span className="inline-flex items-center gap-1 rounded-full bg-white px-2 py-0.5 text-[11px] font-medium text-slate-700 ring-1 ring-slate-200/80">
+                  <AgentBrandIcon agentId={node.agentId} size={12} />
+                  <span>{agentDisplayName}</span>
+                </span>
+                {modelLabel && (
+                  <span className="truncate rounded-full bg-sky-50 px-2 py-0.5 font-mono text-[10px] text-sky-700">
+                    {modelLabel}
+                  </span>
+                )}
+              </div>
+
+              <div className="flex shrink-0 items-center gap-1">
+                {parsedPrompt.fullContext && (
+                  <button
+                    type="button"
+                    onClick={() => setShowDetails((v) => !v)}
+                    className="inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[10px] font-medium text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
+                  >
+                    {showDetails ? (
+                      <ChevronDown className="h-3 w-3" />
+                    ) : (
+                      <ChevronRight className="h-3 w-3" />
+                    )}
+                    <span>{showDetails ? (isZh ? '收起' : 'Hide') : isZh ? '上下文' : 'Context'}</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => onTrace(node.id)}
+                  title={t.chat.treeLink}
+                  className="rounded-md p-1 text-slate-400 opacity-0 transition hover:bg-slate-100 hover:text-sky-600 group-hover:opacity-100"
+                >
+                  <GitFork className="h-3 w-3" />
+                </button>
+              </div>
+            </div>
+
+            <p className="mt-1.5 whitespace-pre-wrap text-[12.5px] leading-relaxed text-slate-600">
+              {summaryText}
+            </p>
+
+            {showDetails && parsedPrompt.fullContext && (
+              <div className="mt-2 max-h-56 overflow-y-auto whitespace-pre-wrap rounded-xl border border-slate-200/70 bg-slate-50/80 p-2.5 font-mono text-[10.5px] leading-relaxed text-slate-600">
+                {parsedPrompt.fullContext}
+              </div>
+            )}
+          </div>
+          {timeLabel && (
+            <span className="pr-1 font-mono text-[10px] text-slate-400">{timeLabel}</span>
+          )}
+        </div>
+      );
+    }
+
+    return (
+      <div className="phasor-animate-in group flex flex-col items-end gap-1 py-0.5">
+        <div className="max-w-[82%] rounded-[20px] rounded-br-[6px] border border-slate-200/90 bg-gradient-to-br from-[#F4F8FF] via-[#F8FAFD] to-white px-4 py-2.5 text-[13.5px] leading-[1.6] text-slate-800 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.08)]">
+          <UserMessageWithAttachments content={node.content} />
+        </div>
+        <div className="flex items-center gap-2 pr-1 text-[10.5px] text-slate-400">
+          <span className="inline-flex items-center gap-1 text-slate-500">
+            <AgentBrandIcon agentId={node.agentId} size={11} />
+            <span>{agentDisplayName}</span>
+          </span>
+          {modelLabel && (
+            <span className="rounded-full bg-slate-100/90 px-1.5 py-0 font-mono text-[9.5px] text-slate-500">
+              {modelLabel}
             </span>
+          )}
+          {timeLabel && <span className="font-mono text-[10px] text-slate-400">{timeLabel}</span>}
+          <div className="flex items-center gap-0.5 opacity-0 transition group-hover:opacity-100">
             <button
+              type="button"
+              onClick={() => void handleCopy()}
+              title={t.chat.copyTip}
+              className="rounded p-0.5 text-slate-400 hover:bg-slate-200/60 hover:text-slate-700"
+            >
+              {copied ? (
+                <Check className="h-3 w-3 text-emerald-600" />
+              ) : (
+                <Copy className="h-3 w-3" />
+              )}
+            </button>
+            <button
+              type="button"
               onClick={() => onTrace(node.id)}
-              className="inline-flex items-center gap-1 text-[10px] font-medium text-sky-600 hover:text-sky-800"
+              title={t.chat.treeLink}
+              className="inline-flex items-center gap-0.5 rounded px-1 py-0.5 text-[10px] font-medium text-slate-500 hover:bg-sky-50 hover:text-sky-600"
             >
               <GitFork className="h-3 w-3" />
-              {t.chat.treeLink}
+              <span>{t.chat.treeLink}</span>
             </button>
           </div>
-          <div className="text-[13px] leading-relaxed text-slate-800">
-            <UserMessageWithAttachments content={node.content} />
+        </div>
+      </div>
+    );
+  }
+
+  if (node.type === 'handover') {
+    const noteText = node.content.trim();
+    return (
+      <div className="phasor-animate-in group flex items-center gap-3 py-1">
+        <div className="h-px flex-1 bg-slate-200/80" />
+        <div className="inline-flex max-w-[80%] items-center gap-1.5 rounded-full border border-amber-200/80 bg-amber-50/75 px-3 py-1 text-[11px] text-amber-900 shadow-2xs">
+          <ArrowRightLeft className="h-3 w-3 shrink-0 text-amber-600" />
+          <span className="shrink-0 font-semibold">{node.title}</span>
+          {noteText && (
+            <>
+              <span className="text-amber-300">·</span>
+              <span className="truncate text-amber-800/90" title={noteText}>
+                {noteText}
+              </span>
+            </>
+          )}
+          <button
+            type="button"
+            onClick={() => onTrace(node.id)}
+            title={t.chat.treeLink}
+            className="ml-0.5 shrink-0 rounded p-0.5 text-amber-600/70 opacity-0 transition hover:bg-amber-100 hover:text-amber-900 group-hover:opacity-100"
+          >
+            <GitFork className="h-3 w-3" />
+          </button>
+        </div>
+        <div className="h-px flex-1 bg-slate-200/80" />
+      </div>
+    );
+  }
+
+  if (node.type === 'error') {
+    const readable = formatReadableError(node.content);
+    const hasRawDiff = readable !== node.content.trim();
+    return (
+      <div className="phasor-animate-in group rounded-2xl border border-rose-200/85 bg-gradient-to-br from-rose-50/80 via-white to-rose-50/40 px-3.5 py-2.5 text-xs shadow-2xs">
+        <div className="flex items-start justify-between gap-2">
+          <div className="flex min-w-0 items-start gap-2">
+            <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-rose-500" />
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5">
+                <span className="font-semibold text-rose-900">{node.title}</span>
+                <span className="rounded-full bg-white px-1.5 py-0 text-[10px] text-rose-600 ring-1 ring-rose-200/70">
+                  {agentDisplayName}
+                </span>
+              </div>
+              <p className="mt-1 whitespace-pre-wrap break-words text-[12.5px] leading-relaxed text-rose-800">
+                {readable}
+              </p>
+              {hasRawDiff && (
+                <button
+                  type="button"
+                  onClick={() => setShowDetails((v) => !v)}
+                  className="mt-1 inline-flex items-center gap-0.5 text-[10px] font-medium text-rose-500 hover:text-rose-700"
+                >
+                  {showDetails ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
+                  <span>{locale === 'zh' ? '原始错误详情' : 'Raw error details'}</span>
+                </button>
+              )}
+              {hasRawDiff && showDetails && (
+                <pre className="mt-1.5 max-h-40 overflow-auto rounded-lg bg-rose-950/[0.04] p-2 font-mono text-[10px] text-rose-900">
+                  {node.content}
+                </pre>
+              )}
+            </div>
           </div>
+          <button
+            type="button"
+            onClick={() => void handleCopy()}
+            title={t.chat.copyTip}
+            className="rounded-md p-1 text-rose-400 opacity-0 transition hover:bg-rose-100 hover:text-rose-700 group-hover:opacity-100"
+          >
+            {copied ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
+          </button>
         </div>
       </div>
     );
@@ -762,15 +1011,13 @@ function EventCard({
   }
 
   const cardTheme =
-    node.type === 'handover' || node.type === 'approval'
+    node.type === 'approval'
       ? 'border-amber-200 bg-amber-50/70'
       : node.type === 'artifact'
         ? 'border-emerald-200 bg-emerald-50/60'
-        : node.type === 'error'
-          ? 'border-rose-200 bg-rose-50/70'
-          : isCollapsible
-            ? 'border-slate-200/80 bg-slate-50/80'
-            : 'border-slate-200/90 bg-white shadow-[0_2px_10px_-4px_rgba(15,23,42,0.06)]';
+        : isCollapsible
+          ? 'border-slate-200/80 bg-slate-50/80'
+          : 'border-slate-200/90 bg-white shadow-[0_2px_10px_-4px_rgba(15,23,42,0.06)]';
 
   return (
     <div className={`phasor-animate-in group rounded-2xl border p-3.5 text-xs transition ${cardTheme}`}>
@@ -792,8 +1039,6 @@ function EventCard({
             <Terminal className="h-3.5 w-3.5 shrink-0 text-indigo-500" />
           ) : node.type === 'artifact' ? (
             <FileOutput className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
-          ) : node.type === 'handover' ? (
-            <ArrowRightLeft className="h-3.5 w-3.5 shrink-0 text-amber-600" />
           ) : node.type === 'approval' ? (
             <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-amber-600" />
           ) : (
