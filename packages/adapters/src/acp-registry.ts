@@ -45,7 +45,7 @@ export function normalizeAcpToolKind(rawKind?: string | null, toolName?: string 
   if (/(^|[\s._/-])(fetch|web|http|url|browse|curl)/.test(combined)) {
     return 'fetch';
   }
-  if (/(^|[\s._/-])(think|plan|reason|todo|task)/.test(combined)) {
+  if (/(^|[\s._/-])(think|plan|reason|todo|todowrite)/.test(combined)) {
     return 'think';
   }
   return 'other';

@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { normalizeAcpToolKind } from './acp-registry.js';
 import { isRateLimitText, spawnLineStream } from './process-helper.js';
 import {
   inferProviderModelSpec,
@@ -274,16 +275,38 @@ export const piAdapter: AgentAdapter = {
             fatalPiError = null;
             sawRateLimit = false;
             flushStreams();
+            const toolName = String(obj.toolName ?? 'tool');
+            const toolCallId = obj.toolCallId ? String(obj.toolCallId) : undefined;
             ctx.emit({
               type: 'tool_call',
-              title: `Pi Tool: ${String(obj.toolName ?? 'tool')}`,
-              content: JSON.stringify(obj.args ?? {}, null, 2).slice(0, 900)
+              title: `Pi Tool: ${toolName}`,
+              content: JSON.stringify(obj.args ?? {}, null, 2).slice(0, 1800),
+              meta: {
+                ...(toolCallId ? { toolCallId } : {}),
+                toolName,
+                acpKind: normalizeAcpToolKind(null, toolName)
+              }
             });
           } else if (type === 'tool_execution_end') {
+            const toolName = String(obj.toolName ?? 'tool');
+            const toolCallId = obj.toolCallId ? String(obj.toolCallId) : undefined;
+            const rawResult = obj.result;
+            const formattedResult =
+              typeof rawResult === 'string'
+                ? rawResult
+                : rawResult && typeof rawResult === 'object'
+                  ? JSON.stringify(rawResult, null, 2)
+                  : '';
             ctx.emit({
               type: 'tool_result',
-              title: `Pi Result: ${String(obj.toolName ?? 'tool')}`,
-              content: String(obj.result ?? '').slice(0, 900)
+              title: `Pi Result: ${toolName}`,
+              content: formattedResult.slice(0, 1800),
+              meta: {
+                ...(toolCallId ? { toolCallId } : {}),
+                toolName,
+                acpKind: normalizeAcpToolKind(null, toolName),
+                hasError: Boolean(obj.isError)
+              }
             });
           }
         } catch {

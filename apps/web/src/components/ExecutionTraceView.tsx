@@ -1,38 +1,73 @@
-import type { EventNode, Run } from '@phasor/protocol';
+import type { EventNode, Run, SubagentTraceEntry, SubagentTraceStep } from '@phasor/protocol';
 import {
+  ArrowRightLeft,
+  ArrowUpRight,
   BookOpen,
   Bot,
+  Brain,
   Check,
   ChevronDown,
   ChevronRight,
-  Cpu,
   FileCode2,
   FileEdit,
+  FilePenLine,
+  FileText,
   GitFork,
+  Globe,
+  HelpCircle,
+  Image,
   Layers,
+  Link2,
   ListChecks,
   Loader2,
+  MessageSquare,
+  Minimize2,
+  Monitor,
   Plug,
+  RefreshCw,
   Search,
+  ShieldAlert,
   Sparkles,
   Terminal,
+  Trash2,
+  Wand2,
   Wrench
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { api } from '../api';
 import { useI18n } from '../i18n';
+import {
+  extractEditStepDiff,
+  lookupFileGitDiff,
+  parseUnifiedGitDiffByFile,
+  type FileDiffSummary
+} from '../lib/diff-utils';
 import { applePanelSpring } from '../lib/motion';
+import { usePhasorStore } from '../store';
 import { MarkdownView } from './MarkdownView';
 
 type ToolCategory =
   | 'plan'
   | 'subagent'
   | 'subagent_wakeup'
-  | 'skill'
-  | 'mcp'
+  | 'skill_read'
+  | 'skill_call'
+  | 'mcp_read'
+  | 'mcp_call'
   | 'file_read'
   | 'file_write'
+  | 'file_delete'
+  | 'file_move'
   | 'command'
+  | 'web_search'
+  | 'web_fetch'
+  | 'browser'
+  | 'media'
+  | 'approval'
+  | 'ask_user'
+  | 'compact'
+  | 'retry'
   | 'tool';
 
 export interface ActiveSubagentBrief {
@@ -57,6 +92,7 @@ interface ParsedToolStep {
   toolName: string;
   target: string;
   planSteps?: PlanStepItem[];
+  diffSummary?: FileDiffSummary | null;
   filePathToOpen: string | null;
   inputPreview: string;
   outputPreview: string;
@@ -158,6 +194,7 @@ function classifyToolCall(
   toolName: string;
   target: string;
   planSteps?: PlanStepItem[];
+  diffSummary?: FileDiffSummary | null;
   filePathToOpen: string | null;
   inputPreview: string;
 } {
@@ -187,42 +224,7 @@ function classifyToolCall(
     parsed ??
     {};
 
-  // 0. Plan / step checklist updates
-  if (
-    /^(update_steps|update_focus|todowrite|todo_write)$/i.test(lowerName) ||
-    acpKind === 'think'
-  ) {
-    const rawSteps = Array.isArray(params.steps) ? params.steps : [];
-    const planSteps: PlanStepItem[] = rawSteps
-      .map((s) => {
-        const obj = s as { title?: unknown; status?: unknown };
-        return {
-          title: String(obj.title ?? '').trim(),
-          status: String(obj.status ?? 'pending')
-        };
-      })
-      .filter((s) => s.title);
-
-    const activeStep = planSteps.find((s) => s.status === 'in_progress');
-    const doneCount = planSteps.filter((s) => s.status === 'done').length;
-    const focusStr = typeof params.focus === 'string' ? params.focus.trim() : '';
-    const target = activeStep
-      ? `${activeStep.title}${planSteps.length > 0 ? ` (${doneCount}/${planSteps.length})` : ''}`
-      : focusStr ||
-        (planSteps.length > 0 ? `${planSteps[planSteps.length - 1].title} (${doneCount}/${planSteps.length})` : rawName);
-
-    return {
-      category: 'plan',
-      isSearch: false,
-      toolName: rawName,
-      target,
-      planSteps: planSteps.length > 0 ? planSteps : undefined,
-      filePathToOpen: null,
-      inputPreview: JSON.stringify(params, null, 2)
-    };
-  }
-
-  // 0b. Subagent wakeup notification
+  // 0. Subagent wakeup notification
   const stepType = String(node.meta?.stepType ?? parsed?.step_type ?? '').toLowerCase();
   if (lowerName.includes('system_message') || stepType === 'system_message') {
     return {
@@ -235,11 +237,12 @@ function classifyToolCall(
     };
   }
 
-  // 0c. Subagent delegation / management
+  // 0b. Subagent delegation / management (Antigravity, Claude Code Task/Agent, OpenCode Task, Phasor MCP)
   if (
-    /^(invoke_subagent|subagent|delegate_task|manage_subagents|browser_subagent|send_message)$/i.test(
+    /^(invoke_subagent|subagent|delegate_task|manage_subagents|browser_subagent|send_message|agent|task|spawn_agent|dispatch_agent|phasor_spawn_worker|swarm)$/i.test(
       lowerName
     ) ||
+    /invoke_subagent|delegate_task|spawn_agent|dispatch_agent|phasor_spawn_worker/.test(lowerName) ||
     stepType === 'subagent'
   ) {
     const subInfo =
@@ -273,12 +276,128 @@ function classifyToolCall(
       };
     }
 
-    const role = String(params.Role ?? params.TypeName ?? params.Recipient ?? params.Action ?? '').trim();
+    const role = String(
+      params.Role ??
+        params.role ??
+        params.description ??
+        params.title ??
+        params.name ??
+        params.TypeName ??
+        params.subagent_type ??
+        params.agentId ??
+        params.Recipient ??
+        params.Action ??
+        ''
+    ).trim();
+    const typeHint = String(
+      params.TypeName ?? params.type_name ?? params.subagent_type ?? params.agentId ?? ''
+    ).trim();
+    const targetLabel =
+      role && typeHint && role.toLowerCase() !== typeHint.toLowerCase()
+        ? `${role} (${typeHint})`
+        : role || rawName;
     return {
       category: 'subagent',
       isSearch: false,
       toolName: rawName,
-      target: role || rawName,
+      target: targetLabel,
+      filePathToOpen: null,
+      inputPreview: JSON.stringify(params, null, 2)
+    };
+  }
+
+  // 0c. Plan / step checklist updates
+  if (
+    /^(update_steps|update_focus|todowrite|todo_write|enterplanmode|exitplanmode)$/i.test(lowerName) ||
+    acpKind === 'think'
+  ) {
+    const rawSteps = Array.isArray(params.steps) ? params.steps : [];
+    const planSteps: PlanStepItem[] = rawSteps
+      .map((s) => {
+        const obj = s as { title?: unknown; status?: unknown };
+        return {
+          title: String(obj.title ?? '').trim(),
+          status: String(obj.status ?? 'pending')
+        };
+      })
+      .filter((s) => s.title);
+
+    const activeStep = planSteps.find((s) => s.status === 'in_progress');
+    const doneCount = planSteps.filter((s) => s.status === 'done').length;
+    const focusStr = typeof params.focus === 'string' ? params.focus.trim() : '';
+    const target = activeStep
+      ? `${activeStep.title}${planSteps.length > 0 ? ` (${doneCount}/${planSteps.length})` : ''}`
+      : focusStr ||
+        (planSteps.length > 0 ? `${planSteps[planSteps.length - 1].title} (${doneCount}/${planSteps.length})` : rawName);
+
+    return {
+      category: 'plan',
+      isSearch: false,
+      toolName: rawName,
+      target,
+      planSteps: planSteps.length > 0 ? planSteps : undefined,
+      filePathToOpen: null,
+      inputPreview: JSON.stringify(params, null, 2)
+    };
+  }
+
+  // 0d. Approval gate / ask user question
+  if (
+    /^(ask_question|ask_user|askuserquestion|ask_user_question|request_user_input|confirm_with_user)$/i.test(
+      lowerName
+    )
+  ) {
+    const questions = Array.isArray(params.questions)
+      ? (params.questions as Array<{ question?: string }>)
+      : [];
+    const qText = String(
+      questions[0]?.question ?? params.question ?? params.prompt ?? params.message ?? rawName
+    ).trim();
+    return {
+      category: 'ask_user',
+      isSearch: false,
+      toolName: rawName,
+      target: qText.length > 80 ? `${qText.slice(0, 77)}...` : qText,
+      filePathToOpen: null,
+      inputPreview: JSON.stringify(params, null, 2)
+    };
+  }
+  if (
+    /^(request_approval|approval|permission|request_permission|approve_action)$/i.test(lowerName) ||
+    stepType === 'approval'
+  ) {
+    const target = String(
+      params.title ?? params.command ?? params.reason ?? params.description ?? rawName
+    ).trim();
+    return {
+      category: 'approval',
+      isSearch: false,
+      toolName: rawName,
+      target: target.length > 80 ? `${target.slice(0, 77)}...` : target,
+      filePathToOpen: null,
+      inputPreview: JSON.stringify(params, null, 2)
+    };
+  }
+
+  // 0e. Context compaction / automatic retry
+  if (/compact|summarize_context|compress_context|prune_context/i.test(lowerName) || stepType === 'compact') {
+    const target = String(params.reason ?? params.summary ?? rawName).trim();
+    return {
+      category: 'compact',
+      isSearch: false,
+      toolName: rawName,
+      target,
+      filePathToOpen: null,
+      inputPreview: JSON.stringify(params, null, 2)
+    };
+  }
+  if (/^(retry|auto_retry|backoff_retry)$/i.test(lowerName) || stepType === 'retry') {
+    const target = String(params.reason ?? params.error ?? rawName).trim();
+    return {
+      category: 'retry',
+      isSearch: false,
+      toolName: rawName,
+      target,
       filePathToOpen: null,
       inputPreview: JSON.stringify(params, null, 2)
     };
@@ -307,7 +426,7 @@ function classifyToolCall(
       ? ` L${startLine}-${endLine}`
       : '';
 
-  // 1. Skill activation / SKILL.md read
+  // 1. Skill read vs skill execution
   if (
     /skill/i.test(lowerName) ||
     relPath.toLowerCase().includes('/skills/') ||
@@ -317,8 +436,12 @@ function classifyToolCall(
     const skillName = String(
       params.skill ?? params.skillName ?? params.name ?? skillMatch?.[1] ?? (relPath || rawName)
     );
+    const isSkillRead =
+      relPath.toLowerCase().includes('/skills/') ||
+      /\/skill\.md$/i.test(relPath) ||
+      /read|view|list|get|load|inspect/i.test(lowerName);
     return {
-      category: 'skill',
+      category: isSkillRead ? 'skill_read' : 'skill_call',
       isSearch: false,
       toolName: rawName || 'skill',
       target: skillName,
@@ -327,24 +450,131 @@ function classifyToolCall(
     };
   }
 
-  // 2. MCP server tool call
+  // 2. MCP resource read vs MCP tool call
   if (
     lowerName.startsWith('mcp_') ||
     lowerName.startsWith('mcp__') ||
     lowerName === 'call_mcp_tool' ||
     lowerName === 'list_resources' ||
     lowerName === 'read_resource' ||
+    lowerName === 'list_mcp_resources' ||
+    lowerName === 'read_mcp_resource' ||
     lowerName.includes('mcp')
   ) {
     const server = String(params.ServerName ?? params.server ?? '').trim();
-    const mcpTool = String(params.ToolName ?? params.tool ?? rawName).trim();
+    const mcpTool = String(params.ToolName ?? params.tool ?? params.uri ?? rawName).trim();
     const target = server ? `${server} · ${mcpTool}` : mcpTool;
+    const isMcpRead =
+      /^(list_resources|read_resource|list_mcp_resources|read_mcp_resource|list_resource_templates)$/i.test(
+        lowerName
+      ) || /resource|list_|read_|get_/i.test(lowerName);
     return {
-      category: 'mcp',
+      category: isMcpRead ? 'mcp_read' : 'mcp_call',
       isSearch: false,
       toolName: rawName || 'mcp',
       target,
       filePathToOpen: null,
+      inputPreview: JSON.stringify(params, null, 2)
+    };
+  }
+
+  // 2b. Browser automation
+  if (
+    /^browser$/i.test(lowerName) ||
+    /browser_|playwright|puppeteer|devtools|click_element|fill_form|navigate_page|take_screenshot|page_snapshot|open_url_in_browser/i.test(
+      lowerName
+    )
+  ) {
+    const target = String(params.url ?? params.Url ?? params.selector ?? params.action ?? rawName).trim();
+    return {
+      category: 'browser',
+      isSearch: false,
+      toolName: rawName || 'browser',
+      target: target.length > 80 ? `${target.slice(0, 77)}...` : target,
+      filePathToOpen: null,
+      inputPreview: JSON.stringify(params, null, 2)
+    };
+  }
+
+  // 2c. Media / image / diagram generation
+  if (
+    /generate_image|image_gen|text_to_image|edit_image|generate_video|generate_audio|create_chart|render_diagram/i.test(
+      lowerName
+    )
+  ) {
+    const target = String(params.ImageName ?? params.prompt ?? params.Prompt ?? rawName).trim();
+    return {
+      category: 'media',
+      isSearch: false,
+      toolName: rawName || 'media',
+      target: target.length > 80 ? `${target.slice(0, 77)}...` : target,
+      filePathToOpen: relPath || null,
+      inputPreview: JSON.stringify(params, null, 2)
+    };
+  }
+
+  // 2d. Web search & URL fetch
+  if (
+    /^(search_web|web_search|websearch|google_search|bing_search|tavily_search|perplexity_search)$/i.test(
+      lowerName
+    ) ||
+    /web_search|search_web/i.test(lowerName)
+  ) {
+    const queryStr = String(params.query ?? params.Query ?? params.q ?? rawName).trim();
+    return {
+      category: 'web_search',
+      isSearch: false,
+      toolName: rawName || 'search_web',
+      target: queryStr.length > 80 ? `${queryStr.slice(0, 77)}...` : queryStr,
+      filePathToOpen: null,
+      inputPreview: JSON.stringify(params, null, 2)
+    };
+  }
+  if (
+    acpKind === 'fetch' ||
+    /^(web_fetch|webfetch|fetch_url|read_url|read_url_content|http_get|http_request|get_webpage)$/i.test(
+      lowerName
+    ) ||
+    /web_fetch|fetch_url|read_url/i.test(lowerName)
+  ) {
+    const urlStr = String(params.url ?? params.Url ?? params.uri ?? rawName).trim();
+    return {
+      category: 'web_fetch',
+      isSearch: false,
+      toolName: rawName || 'web_fetch',
+      target: urlStr.length > 80 ? `${urlStr.slice(0, 77)}...` : urlStr,
+      filePathToOpen: null,
+      inputPreview: JSON.stringify(params, null, 2)
+    };
+  }
+
+  // 2e. File delete & move/rename
+  if (
+    acpKind === 'delete' ||
+    /^(delete_file|remove_file|rm_file|unlink|delete_path)$/i.test(lowerName)
+  ) {
+    return {
+      category: 'file_delete',
+      isSearch: false,
+      toolName: rawName || 'delete_file',
+      target: relPath || rawName,
+      filePathToOpen: null,
+      inputPreview: JSON.stringify(params, null, 2)
+    };
+  }
+  if (
+    acpKind === 'move' ||
+    /^(move_file|rename_file|mv_file|move_path)$/i.test(lowerName)
+  ) {
+    const dest = String(params.destination ?? params.to ?? params.newPath ?? params.targetPath ?? '').trim();
+    const destRel = dest ? stripWorkspacePrefix(dest, worktreePath) : '';
+    const moveTarget = relPath && destRel ? `${relPath} → ${destRel}` : relPath || destRel || rawName;
+    return {
+      category: 'file_move',
+      isSearch: false,
+      toolName: rawName || 'move_file',
+      target: moveTarget,
+      filePathToOpen: destRel || relPath || null,
       inputPreview: JSON.stringify(params, null, 2)
     };
   }
@@ -372,29 +602,34 @@ function classifyToolCall(
   // 4. File edit / write
   if (
     acpKind === 'edit' ||
-    /write|edit|replace_file_content|multi_replace_file_content|filechange|file_edit/i.test(
+    /write|edit|replace_file_content|multi_replace_file_content|filechange|file_edit|apply_patch/i.test(
       lowerName
     ) ||
     node.title.toLowerCase().includes('file edit')
   ) {
+    const diffSummary = extractEditStepDiff(params, node.content, rawName || 'edit_file');
     return {
       category: 'file_write',
       isSearch: false,
       toolName: rawName || 'edit_file',
       target: relPath || rawName,
+      diffSummary,
       filePathToOpen: relPath || null,
       inputPreview: JSON.stringify(params, null, 2)
     };
   }
 
-  // 5. Terminal command execution
+  // 5. Terminal command execution (including background task management)
   if (
     acpKind === 'execute' ||
-    /run_command|command|bash|powershell|exec|shell/i.test(lowerName) ||
+    /run_command|command|bash|powershell|exec|shell|manage_task|schedule/i.test(lowerName) ||
     node.title.toLowerCase().includes('command')
   ) {
     const cmdText = String(
-      params.CommandLine ?? params.command ?? params.cmd ?? rawName
+      params.CommandLine ??
+        params.command ??
+        params.cmd ??
+        (params.Action ? `${rawName} · ${String(params.Action)}` : rawName)
     ).trim();
     return {
       category: 'command',
@@ -442,6 +677,74 @@ function extractResultSummary(resultNode: EventNode): { text: string; hasError: 
   return { text: resultNode.content, hasError };
 }
 
+function SubagentStepIcon({ kind }: { kind: SubagentTraceStep['kind'] }) {
+  switch (kind) {
+    case 'thought':
+      return <Brain className="mt-0.5 h-3 w-3 shrink-0 text-violet-500" />;
+    case 'read':
+      return <FileText className="mt-0.5 h-3 w-3 shrink-0 text-sky-600" />;
+    case 'edit':
+      return <FilePenLine className="mt-0.5 h-3 w-3 shrink-0 text-emerald-600" />;
+    case 'search':
+      return <Search className="mt-0.5 h-3 w-3 shrink-0 text-indigo-500" />;
+    case 'command':
+      return <Terminal className="mt-0.5 h-3 w-3 shrink-0 text-amber-600" />;
+    case 'message':
+      return <MessageSquare className="mt-0.5 h-3 w-3 shrink-0 text-emerald-600" />;
+    default:
+      return <Wrench className="mt-0.5 h-3 w-3 shrink-0 text-slate-500" />;
+  }
+}
+
+function subagentStepKindLabel(kind: SubagentTraceStep['kind'], isZh: boolean): string {
+  switch (kind) {
+    case 'thought':
+      return isZh ? '思考' : 'Thought';
+    case 'read':
+      return isZh ? '读取' : 'Read';
+    case 'edit':
+      return isZh ? '编辑' : 'Edit';
+    case 'search':
+      return isZh ? '搜索' : 'Search';
+    case 'command':
+      return isZh ? '命令' : 'Run';
+    case 'message':
+      return isZh ? '汇报' : 'Report';
+    default:
+      return isZh ? '工具' : 'Tool';
+  }
+}
+
+function extractSubagentConvId(step: ParsedToolStep): string | null {
+  const fromMeta = String(step.callNode.meta?.toolCallId ?? '').trim();
+  const parsedOut = tryParseJson(step.outputPreview);
+  const parsedIn = tryParseJson(step.callNode.content);
+  const convId = String(
+    parsedOut?.conversationId ??
+      parsedOut?.conversation_id ??
+      parsedOut?.sessionId ??
+      parsedIn?.conversationId ??
+      parsedIn?.Recipient ??
+      ''
+  ).trim();
+  return convId || fromMeta || null;
+}
+
+function extractSubagentTaskId(step: ParsedToolStep): string | null {
+  const parsedOut = tryParseJson(step.outputPreview);
+  const parsedIn = tryParseJson(step.callNode.content);
+  const workerObj = (parsedOut?.worker ?? parsedOut?.task) as Record<string, unknown> | undefined;
+  const tid = String(
+    workerObj?.id ??
+      parsedOut?.workerTaskId ??
+      parsedOut?.taskId ??
+      parsedIn?.workerTaskId ??
+      parsedIn?.taskId ??
+      ''
+  ).trim();
+  return tid || null;
+}
+
 export function ExecutionTraceView({
   run,
   traceNodes,
@@ -457,12 +760,28 @@ export function ExecutionTraceView({
   onOpenFile
 }: ExecutionTraceViewProps) {
   const { locale, t } = useI18n();
+  const isZh = locale === 'zh';
   const effectiveTurnRunning = isTurnRunning ?? isActive;
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [expanded, setExpanded] = useState(() => Boolean(effectiveTurnRunning || isActive));
   const prevRunningRef = useRef(effectiveTurnRunning);
   const [openBatchIds, setOpenBatchIds] = useState<Record<string, boolean>>({});
   const [openStepIds, setOpenStepIds] = useState<Record<string, boolean>>({});
+  const [subagentTraces, setSubagentTraces] = useState<SubagentTraceEntry[]>([]);
+  const [subagentTracesLoading, setSubagentTracesLoading] = useState(false);
+
+  const allTasks = usePhasorStore((s) => s.tasks);
+  const nodesByTask = usePhasorStore((s) => s.nodesByTask);
+  const diffByTask = usePhasorStore((s) => s.diffByTask);
+  const selectTask = usePhasorStore((s) => s.selectTask);
+  const childTasks = useMemo(
+    () => (run?.taskId ? allTasks.filter((tk) => tk.parentTaskId === run.taskId) : []),
+    [allTasks, run?.taskId]
+  );
+  const gitDiffByFile = useMemo(
+    () => parseUnifiedGitDiffByFile(run?.taskId ? (diffByTask[run.taskId]?.diff ?? '') : ''),
+    [diffByTask, run?.taskId]
+  );
 
   // Live 200ms stopwatch only while THIS segment is active
   useEffect(() => {
@@ -482,7 +801,16 @@ export function ExecutionTraceView({
     prevRunningRef.current = effectiveTurnRunning;
   }, [effectiveTurnRunning]);
 
-  const { entries, totalStepCount, totalDurationMs, liveStatusText, categorySummaryText } = useMemo(() => {
+  const {
+    entries,
+    subagentStepIds,
+    totalStepCount,
+    totalDurationMs,
+    totalDiffAdded,
+    totalDiffRemoved,
+    liveStatusText,
+    categorySummaryText
+  } = useMemo(() => {
     const runStartMs = run?.startedAt ? Date.parse(run.startedAt) : Date.now();
     const startMs = segmentStartMs ?? runStartMs;
     const isContinuationSegment = Boolean(segmentStartMs && segmentStartMs > runStartMs + 500);
@@ -527,6 +855,11 @@ export function ExecutionTraceView({
           toolName: info.toolName,
           target: info.target,
           planSteps: info.planSteps,
+          diffSummary:
+            info.diffSummary ??
+            (info.category === 'file_write' || info.category === 'file_delete'
+              ? lookupFileGitDiff(gitDiffByFile, info.filePathToOpen || info.target)
+              : null),
           filePathToOpen: info.filePathToOpen,
           inputPreview: info.inputPreview,
           outputPreview: parsedErr ? JSON.stringify(parsedErr, null, 2) : '',
@@ -591,6 +924,12 @@ export function ExecutionTraceView({
                   targetStep.filePathToOpen = rel;
                 }
               }
+              if (
+                (targetStep.category === 'file_write' || targetStep.category === 'file_delete') &&
+                !targetStep.diffSummary
+              ) {
+                targetStep.diffSummary = lookupFileGitDiff(gitDiffByFile, rel);
+              }
             }
           }
         } else {
@@ -612,6 +951,45 @@ export function ExecutionTraceView({
             inputPreview: info.inputPreview,
             outputPreview: info.category === 'subagent_wakeup' ? '' : summary.text,
             status: summary.hasError ? 'error' : 'done',
+            startMs: nodeMs,
+            endMs: nodeMs,
+            durationMs: 0
+          });
+        }
+      } else if (node.type === 'approval') {
+        rawItems.push({
+          kind: 'tool',
+          id: node.id,
+          callNode: node,
+          category: 'approval',
+          isSearch: false,
+          toolName: 'approval',
+          target: node.title || t.trace.approvalGate,
+          filePathToOpen: null,
+          inputPreview: node.content || node.title,
+          outputPreview: '',
+          status: isActive ? 'running' : 'done',
+          startMs: nodeMs,
+          endMs: nodeMs,
+          durationMs: 0
+        });
+      } else if (node.type === 'status') {
+        const statusText = `${node.title} ${node.content}`.toLowerCase();
+        const isCompact = /compact|压缩上下文|compress_context|summarize_context/.test(statusText);
+        const isRetry = /retry|重试|rate.?limit|429|backoff/.test(statusText);
+        if (isCompact || isRetry) {
+          rawItems.push({
+            kind: 'tool',
+            id: node.id,
+            callNode: node,
+            category: isCompact ? 'compact' : 'retry',
+            isSearch: false,
+            toolName: isCompact ? 'compact' : 'retry',
+            target: (node.title || node.content || (isCompact ? t.trace.contextCompact : t.trace.retryStep)).slice(0, 80),
+            filePathToOpen: null,
+            inputPreview: node.content || node.title,
+            outputPreview: '',
+            status: 'done',
             startMs: nodeMs,
             endMs: nodeMs,
             durationMs: 0
@@ -716,34 +1094,100 @@ export function ExecutionTraceView({
 
     // 4. Compute summary stats & live status phrase
     const allTools = rawItems.filter((i): i is ParsedToolStep => i.kind === 'tool');
-    const counts = {
-      plan: allTools.filter((s) => s.category === 'plan').length,
-      subagent: allTools.filter((s) => s.category === 'subagent').length,
-      read: allTools.filter((s) => s.category === 'file_read' && !s.isSearch).length,
-      search: allTools.filter((s) => s.category === 'file_read' && s.isSearch).length,
-      edit: allTools.filter((s) => s.category === 'file_write').length,
-      cmd: allTools.filter((s) => s.category === 'command').length,
-      skill: allTools.filter((s) => s.category === 'skill').length,
-      mcp: allTools.filter((s) => s.category === 'mcp').length,
-      tool: allTools.filter((s) => s.category === 'tool').length
+    const getCategoryLabel = (s: ParsedToolStep): string => {
+      switch (s.category) {
+        case 'plan':
+          return t.trace.updatePlan;
+        case 'subagent':
+          return t.trace.callSubagent;
+        case 'subagent_wakeup':
+          return t.trace.subagentWakeupBadge;
+        case 'skill_read':
+          return t.trace.readSkill;
+        case 'skill_call':
+          return t.trace.callSkill;
+        case 'mcp_read':
+          return t.trace.readMcp;
+        case 'mcp_call':
+          return t.trace.callMcp;
+        case 'file_read':
+          return s.isSearch ? t.trace.searchWorkspace : t.trace.readFile;
+        case 'file_write':
+          return t.trace.editFile;
+        case 'file_delete':
+          return t.trace.deleteFile;
+        case 'file_move':
+          return t.trace.moveFile;
+        case 'command':
+          return t.trace.runCommand;
+        case 'web_search':
+          return t.trace.webSearch;
+        case 'web_fetch':
+          return t.trace.webFetch;
+        case 'browser':
+          return t.trace.browserAction;
+        case 'media':
+          return t.trace.generateMedia;
+        case 'approval':
+          return t.trace.approvalGate;
+        case 'ask_user':
+          return t.trace.askUser;
+        case 'compact':
+          return t.trace.contextCompact;
+        case 'retry':
+          return t.trace.retryStep;
+        default:
+          return t.trace.callTool;
+      }
     };
-    const parts: string[] = [];
-    if (counts.plan > 0) parts.push(t.trace.batchPlan.replace('{n}', String(counts.plan)));
-    if (counts.subagent > 0) parts.push(t.trace.batchSubagent.replace('{n}', String(counts.subagent)));
-    if (counts.cmd > 0) parts.push(t.trace.batchCmd.replace('{n}', String(counts.cmd)));
-    if (counts.read > 0) parts.push(t.trace.batchRead.replace('{n}', String(counts.read)));
-    if (counts.search > 0) parts.push(t.trace.batchSearch.replace('{n}', String(counts.search)));
-    if (counts.edit > 0) parts.push(t.trace.batchEdit.replace('{n}', String(counts.edit)));
-    if (counts.skill > 0) parts.push(t.trace.batchSkill.replace('{n}', String(counts.skill)));
-    if (counts.mcp > 0) parts.push(t.trace.batchMcp.replace('{n}', String(counts.mcp)));
-    if (counts.tool > 0) parts.push(t.trace.batchTool.replace('{n}', String(counts.tool)));
+
+    const summarizeSteps = (steps: ParsedToolStep[]) => {
+      const c = {
+        plan: steps.filter((s) => s.category === 'plan').length,
+        subagent: steps.filter((s) => s.category === 'subagent').length,
+        cmd: steps.filter((s) => s.category === 'command').length,
+        read: steps.filter((s) => s.category === 'file_read' && !s.isSearch).length,
+        search: steps.filter((s) => s.category === 'file_read' && s.isSearch).length,
+        edit: steps.filter((s) => s.category === 'file_write').length,
+        del: steps.filter((s) => s.category === 'file_delete').length,
+        move: steps.filter((s) => s.category === 'file_move').length,
+        skill: steps.filter((s) => s.category === 'skill_read' || s.category === 'skill_call').length,
+        mcp: steps.filter((s) => s.category === 'mcp_read' || s.category === 'mcp_call').length,
+        web: steps.filter((s) => s.category === 'web_search' || s.category === 'web_fetch').length,
+        browser: steps.filter((s) => s.category === 'browser').length,
+        media: steps.filter((s) => s.category === 'media').length,
+        approval: steps.filter((s) => s.category === 'approval' || s.category === 'ask_user').length,
+        compact: steps.filter((s) => s.category === 'compact').length,
+        retry: steps.filter((s) => s.category === 'retry').length,
+        tool: steps.filter((s) => s.category === 'tool').length
+      };
+      const segs: string[] = [];
+      if (c.plan > 0) segs.push(t.trace.batchPlan.replace('{n}', String(c.plan)));
+      if (c.subagent > 0) segs.push(t.trace.batchSubagent.replace('{n}', String(c.subagent)));
+      if (c.cmd > 0) segs.push(t.trace.batchCmd.replace('{n}', String(c.cmd)));
+      if (c.read > 0) segs.push(t.trace.batchRead.replace('{n}', String(c.read)));
+      if (c.search > 0) segs.push(t.trace.batchSearch.replace('{n}', String(c.search)));
+      if (c.edit > 0) segs.push(t.trace.batchEdit.replace('{n}', String(c.edit)));
+      if (c.del > 0) segs.push(t.trace.batchDelete.replace('{n}', String(c.del)));
+      if (c.move > 0) segs.push(t.trace.batchMove.replace('{n}', String(c.move)));
+      if (c.web > 0) segs.push(t.trace.batchWeb.replace('{n}', String(c.web)));
+      if (c.browser > 0) segs.push(t.trace.batchBrowser.replace('{n}', String(c.browser)));
+      if (c.media > 0) segs.push(t.trace.batchMedia.replace('{n}', String(c.media)));
+      if (c.skill > 0) segs.push(t.trace.batchSkill.replace('{n}', String(c.skill)));
+      if (c.mcp > 0) segs.push(t.trace.batchMcp.replace('{n}', String(c.mcp)));
+      if (c.approval > 0) segs.push(t.trace.batchApproval.replace('{n}', String(c.approval)));
+      if (c.compact > 0) segs.push(t.trace.batchCompact.replace('{n}', String(c.compact)));
+      if (c.retry > 0) segs.push(t.trace.batchRetry.replace('{n}', String(c.retry)));
+      if (c.tool > 0) segs.push(t.trace.batchTool.replace('{n}', String(c.tool)));
+      return segs.join(locale === 'zh' ? '，' : ', ');
+    };
 
     const activeTool = [...allTools].reverse().find((s) => s.status === 'running');
     const liveStatus =
       traceNodes.length === 0
         ? emptyActiveTitle
         : activeTool
-          ? `${activeTool.category === 'plan' ? t.trace.updatePlan : activeTool.category === 'subagent' ? t.trace.callSubagent : activeTool.category === 'subagent_wakeup' ? t.trace.subagentWakeupBadge : activeTool.isSearch ? t.trace.searchWorkspace : activeTool.category === 'file_read' ? t.trace.readFile : activeTool.category === 'file_write' ? t.trace.editFile : activeTool.category === 'command' ? t.trace.runCommand : activeTool.category === 'skill' ? t.trace.loadSkill : activeTool.category === 'mcp' ? t.trace.callMcp : t.trace.callTool} ${activeTool.target}...`
+          ? `${getCategoryLabel(activeTool)} ${activeTool.target}...`
           : subagentHeadline
             ? subagentHeadline
             : activePlanTitle
@@ -751,110 +1195,223 @@ export function ExecutionTraceView({
               : t.trace.thinkingNow;
 
     const totalMs = Math.max(0, endMs - startMs);
+    const subagentSteps = allTools.filter((s) => s.category === 'subagent');
+    const totalAdded = allTools.reduce((acc, s) => acc + (s.diffSummary?.added ?? 0), 0);
+    const totalRemoved = allTools.reduce((acc, s) => acc + (s.diffSummary?.removed ?? 0), 0);
 
     return {
       entries: spine,
+      subagentStepIds: subagentSteps.map((s) => s.id),
       totalStepCount: spine.length,
       totalDurationMs: totalMs,
+      totalDiffAdded: totalAdded,
+      totalDiffRemoved: totalRemoved,
       liveStatusText: liveStatus,
-      categorySummaryText: parts.join(locale === 'zh' ? '，' : ', ')
+      categorySummaryText: summarizeSteps(allTools)
     };
-  }, [run, traceNodes, isActive, segmentStartMs, segmentEndMs, activePlanTitle, activeSubagents, streamingNodeIds, worktreePath, nowMs, locale, t.trace]);
+  }, [run, traceNodes, isActive, segmentStartMs, segmentEndMs, activePlanTitle, activeSubagents, streamingNodeIds, worktreePath, gitDiffByFile, nowMs, locale, t.trace]);
+
+  const hasOpenSubagentStep = useMemo(
+    () => subagentStepIds.some((id) => Boolean(openStepIds[id])),
+    [subagentStepIds, openStepIds]
+  );
+
+  // Lazily fetch (and poll while active) internal subagent traces when the user opens a subagent step
+  useEffect(() => {
+    const taskId = run?.taskId;
+    if (!taskId || !hasOpenSubagentStep) return;
+    let cancelled = false;
+    setSubagentTracesLoading(true);
+
+    const load = async () => {
+      try {
+        const res = await api.getSubagentTraces(taskId);
+        if (!cancelled && Array.isArray(res.traces)) {
+          setSubagentTraces(res.traces);
+        }
+      } catch {
+        // Ignore transient daemon fetch errors
+      } finally {
+        if (!cancelled) setSubagentTracesLoading(false);
+      }
+    };
+
+    void load();
+    if (!isActive) {
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    const timer = setInterval(() => {
+      void load();
+    }, 2500);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [run?.taskId, hasOpenSubagentStep, isActive]);
 
   const formatBatchSummary = (steps: ParsedToolStep[]) => {
-    const counts = {
+    const c = {
       plan: steps.filter((s) => s.category === 'plan').length,
       subagent: steps.filter((s) => s.category === 'subagent').length,
       cmd: steps.filter((s) => s.category === 'command').length,
       read: steps.filter((s) => s.category === 'file_read' && !s.isSearch).length,
       search: steps.filter((s) => s.category === 'file_read' && s.isSearch).length,
       edit: steps.filter((s) => s.category === 'file_write').length,
-      skill: steps.filter((s) => s.category === 'skill').length,
-      mcp: steps.filter((s) => s.category === 'mcp').length,
+      del: steps.filter((s) => s.category === 'file_delete').length,
+      move: steps.filter((s) => s.category === 'file_move').length,
+      skill: steps.filter((s) => s.category === 'skill_read' || s.category === 'skill_call').length,
+      mcp: steps.filter((s) => s.category === 'mcp_read' || s.category === 'mcp_call').length,
+      web: steps.filter((s) => s.category === 'web_search' || s.category === 'web_fetch').length,
+      browser: steps.filter((s) => s.category === 'browser').length,
+      media: steps.filter((s) => s.category === 'media').length,
+      approval: steps.filter((s) => s.category === 'approval' || s.category === 'ask_user').length,
+      compact: steps.filter((s) => s.category === 'compact').length,
+      retry: steps.filter((s) => s.category === 'retry').length,
       tool: steps.filter((s) => s.category === 'tool').length
     };
     const segs: string[] = [];
-    if (counts.plan > 0) segs.push(t.trace.batchPlan.replace('{n}', String(counts.plan)));
-    if (counts.subagent > 0) segs.push(t.trace.batchSubagent.replace('{n}', String(counts.subagent)));
-    if (counts.cmd > 0) segs.push(t.trace.batchCmd.replace('{n}', String(counts.cmd)));
-    if (counts.read > 0) segs.push(t.trace.batchRead.replace('{n}', String(counts.read)));
-    if (counts.search > 0) segs.push(t.trace.batchSearch.replace('{n}', String(counts.search)));
-    if (counts.edit > 0) segs.push(t.trace.batchEdit.replace('{n}', String(counts.edit)));
-    if (counts.skill > 0) segs.push(t.trace.batchSkill.replace('{n}', String(counts.skill)));
-    if (counts.mcp > 0) segs.push(t.trace.batchMcp.replace('{n}', String(counts.mcp)));
-    if (counts.tool > 0) segs.push(t.trace.batchTool.replace('{n}', String(counts.tool)));
+    if (c.plan > 0) segs.push(t.trace.batchPlan.replace('{n}', String(c.plan)));
+    if (c.subagent > 0) segs.push(t.trace.batchSubagent.replace('{n}', String(c.subagent)));
+    if (c.cmd > 0) segs.push(t.trace.batchCmd.replace('{n}', String(c.cmd)));
+    if (c.read > 0) segs.push(t.trace.batchRead.replace('{n}', String(c.read)));
+    if (c.search > 0) segs.push(t.trace.batchSearch.replace('{n}', String(c.search)));
+    if (c.edit > 0) segs.push(t.trace.batchEdit.replace('{n}', String(c.edit)));
+    if (c.del > 0) segs.push(t.trace.batchDelete.replace('{n}', String(c.del)));
+    if (c.move > 0) segs.push(t.trace.batchMove.replace('{n}', String(c.move)));
+    if (c.web > 0) segs.push(t.trace.batchWeb.replace('{n}', String(c.web)));
+    if (c.browser > 0) segs.push(t.trace.batchBrowser.replace('{n}', String(c.browser)));
+    if (c.media > 0) segs.push(t.trace.batchMedia.replace('{n}', String(c.media)));
+    if (c.skill > 0) segs.push(t.trace.batchSkill.replace('{n}', String(c.skill)));
+    if (c.mcp > 0) segs.push(t.trace.batchMcp.replace('{n}', String(c.mcp)));
+    if (c.approval > 0) segs.push(t.trace.batchApproval.replace('{n}', String(c.approval)));
+    if (c.compact > 0) segs.push(t.trace.batchCompact.replace('{n}', String(c.compact)));
+    if (c.retry > 0) segs.push(t.trace.batchRetry.replace('{n}', String(c.retry)));
+    if (c.tool > 0) segs.push(t.trace.batchTool.replace('{n}', String(c.tool)));
     return segs.join(locale === 'zh' ? '，' : ', ');
   };
 
+  const getStepCategoryIcon = (step: ParsedToolStep, className = 'h-3.5 w-3.5 shrink-0') => {
+    switch (step.category) {
+      case 'plan':
+        return <ListChecks className={`${className} text-slate-500`} />;
+      case 'subagent':
+      case 'subagent_wakeup':
+        return <Bot className={`${className} text-slate-500`} />;
+      case 'skill_read':
+        return <BookOpen className={`${className} text-slate-500`} />;
+      case 'skill_call':
+        return <Wand2 className={`${className} text-slate-500`} />;
+      case 'mcp_read':
+      case 'mcp_call':
+        return <Plug className={`${className} text-slate-500`} />;
+      case 'file_read':
+        return step.isSearch ? (
+          <Search className={`${className} text-slate-500`} />
+        ) : (
+          <BookOpen className={`${className} text-slate-500`} />
+        );
+      case 'file_write':
+        return <FileEdit className={`${className} text-slate-500`} />;
+      case 'file_delete':
+        return <Trash2 className={`${className} text-rose-500`} />;
+      case 'file_move':
+        return <ArrowRightLeft className={`${className} text-slate-500`} />;
+      case 'command':
+        return <Terminal className={`${className} text-slate-500`} />;
+      case 'web_search':
+        return <Globe className={`${className} text-slate-500`} />;
+      case 'web_fetch':
+        return <Link2 className={`${className} text-slate-500`} />;
+      case 'browser':
+        return <Monitor className={`${className} text-slate-500`} />;
+      case 'media':
+        return <Image className={`${className} text-slate-500`} />;
+      case 'approval':
+        return <ShieldAlert className={`${className} text-amber-600`} />;
+      case 'ask_user':
+        return <HelpCircle className={`${className} text-amber-600`} />;
+      case 'compact':
+        return <Minimize2 className={`${className} text-slate-500`} />;
+      case 'retry':
+        return <RefreshCw className={`${className} text-amber-600`} />;
+      default:
+        return <Wrench className={`${className} text-slate-400`} />;
+    }
+  };
+
+  const getStepCategoryText = (step: ParsedToolStep): string => {
+    switch (step.category) {
+      case 'plan':
+        return t.trace.updatePlan;
+      case 'subagent':
+        return t.trace.callSubagent;
+      case 'subagent_wakeup':
+        return t.trace.subagentWakeupBadge;
+      case 'skill_read':
+        return t.trace.readSkill;
+      case 'skill_call':
+        return t.trace.callSkill;
+      case 'mcp_read':
+        return t.trace.readMcp;
+      case 'mcp_call':
+        return t.trace.callMcp;
+      case 'file_read':
+        return step.isSearch ? t.trace.searchWorkspace : t.trace.readFile;
+      case 'file_write':
+        return t.trace.editFile;
+      case 'file_delete':
+        return t.trace.deleteFile;
+      case 'file_move':
+        return t.trace.moveFile;
+      case 'command':
+        return t.trace.runCommand;
+      case 'web_search':
+        return t.trace.webSearch;
+      case 'web_fetch':
+        return t.trace.webFetch;
+      case 'browser':
+        return t.trace.browserAction;
+      case 'media':
+        return t.trace.generateMedia;
+      case 'approval':
+        return t.trace.approvalGate;
+      case 'ask_user':
+        return t.trace.askUser;
+      case 'compact':
+        return t.trace.contextCompact;
+      case 'retry':
+        return t.trace.retryStep;
+      default:
+        return t.trace.callTool;
+    }
+  };
+
   const renderCategoryBadge = (step: ParsedToolStep) => {
-    if (step.category === 'plan') {
-      return (
-        <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-teal-50/90 px-1.5 py-0.5 text-[10.5px] font-medium text-teal-700 ring-1 ring-teal-200/60">
-          <ListChecks className="h-3 w-3" />
-          {t.trace.updatePlan}
-        </span>
-      );
-    }
-    if (step.category === 'subagent') {
-      return (
-        <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-indigo-50/90 px-1.5 py-0.5 text-[10.5px] font-medium text-indigo-700 ring-1 ring-indigo-200/60">
-          <Bot className="h-3 w-3" />
-          {t.trace.callSubagent}
-        </span>
-      );
-    }
-    if (step.category === 'subagent_wakeup') {
-      return (
-        <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-emerald-50/90 px-1.5 py-0.5 text-[10.5px] font-medium text-emerald-700 ring-1 ring-emerald-200/60">
-          <Bot className="h-3 w-3" />
-          {t.trace.subagentWakeupBadge}
-        </span>
-      );
-    }
-    if (step.category === 'skill') {
-      return (
-        <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-violet-50/90 px-1.5 py-0.5 text-[10.5px] font-medium text-violet-700 ring-1 ring-violet-200/60">
-          <BookOpen className="h-3 w-3" />
-          {t.trace.loadSkill}
-        </span>
-      );
-    }
-    if (step.category === 'mcp') {
-      return (
-        <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-cyan-50/90 px-1.5 py-0.5 text-[10.5px] font-medium text-cyan-700 ring-1 ring-cyan-200/60">
-          <Plug className="h-3 w-3" />
-          {t.trace.callMcp}
-        </span>
-      );
-    }
-    if (step.category === 'file_read') {
-      return (
-        <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-sky-50/90 px-1.5 py-0.5 text-[10.5px] font-medium text-sky-700 ring-1 ring-sky-200/60">
-          {step.isSearch ? <Search className="h-3 w-3" /> : <FileCode2 className="h-3 w-3" />}
-          {step.isSearch ? t.trace.searchWorkspace : t.trace.readFile}
-        </span>
-      );
-    }
-    if (step.category === 'file_write') {
-      return (
-        <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-emerald-50/90 px-1.5 py-0.5 text-[10.5px] font-medium text-emerald-700 ring-1 ring-emerald-200/60">
-          <FileEdit className="h-3 w-3" />
-          {t.trace.editFile}
-        </span>
-      );
-    }
-    if (step.category === 'command') {
-      return (
-        <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-amber-50/90 px-1.5 py-0.5 text-[10.5px] font-medium text-amber-800 ring-1 ring-amber-200/60">
-          <Terminal className="h-3 w-3" />
-          {t.trace.runCommand}
-        </span>
-      );
-    }
+    const labelColor =
+      step.category === 'file_delete'
+        ? 'text-rose-600'
+        : step.category === 'approval' || step.category === 'ask_user' || step.category === 'retry'
+          ? 'text-amber-700'
+          : step.category === 'subagent_wakeup'
+            ? 'text-emerald-700'
+            : 'text-slate-600';
     return (
-      <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-slate-100/90 px-1.5 py-0.5 text-[10.5px] font-medium text-slate-700 ring-1 ring-slate-200/70">
-        <Wrench className="h-3 w-3" />
-        {t.trace.callTool}
+      <span className={`inline-flex shrink-0 items-center gap-1.5 text-[11.5px] font-medium ${labelColor}`}>
+        {getStepCategoryIcon(step, 'h-3.5 w-3.5 shrink-0')}
+        <span>{getStepCategoryText(step)}</span>
+      </span>
+    );
+  };
+
+  const renderDiffCounters = (added: number, removed: number) => {
+    if (added <= 0 && removed <= 0) return null;
+    return (
+      <span className="inline-flex shrink-0 items-center gap-1 font-mono text-[10.5px] font-medium">
+        {added > 0 && <span className="text-emerald-600">+{added}</span>}
+        {removed > 0 && <span className="text-rose-600">-{removed}</span>}
       </span>
     );
   };
@@ -865,6 +1422,108 @@ export function ExecutionTraceView({
     const slashIdx = step.filePathToOpen ? step.target.lastIndexOf('/') : -1;
     const dirPrefix = slashIdx > 0 ? step.target.slice(0, slashIdx + 1) : '';
     const fileLeaf = slashIdx > 0 ? step.target.slice(slashIdx + 1) : step.target;
+
+    const isSubagentStep = step.category === 'subagent';
+    const subagentOrdIdx = isSubagentStep ? subagentStepIds.indexOf(step.id) : -1;
+    const matchedChildTask = isSubagentStep
+      ? (() => {
+          const explicitTaskId = extractSubagentTaskId(step);
+          if (explicitTaskId) {
+            const byId = childTasks.find((tk) => tk.id === explicitTaskId);
+            if (byId) return byId;
+          }
+          const normTarget = step.target.toLowerCase();
+          return (
+            childTasks.find(
+              (tk) =>
+                tk.title.toLowerCase() === normTarget ||
+                normTarget.includes(tk.title.toLowerCase()) ||
+                tk.title.toLowerCase().includes(normTarget)
+            ) ?? null
+          );
+        })()
+      : null;
+
+    const matchedSubagentTrace: SubagentTraceEntry | null = isSubagentStep
+      ? (() => {
+          if (subagentTraces.length === 0) return null;
+          const convId = extractSubagentConvId(step);
+          if (convId) {
+            const byId = subagentTraces.find(
+              (tr) => tr.conversationId === convId || convId.includes(tr.conversationId)
+            );
+            if (byId) return byId;
+          }
+          const normTarget = step.target.toLowerCase();
+          const byRole = subagentTraces.find((tr) => {
+            const r = tr.role.trim().toLowerCase();
+            return r && (normTarget === r || normTarget.startsWith(`${r} (`) || normTarget.includes(r));
+          });
+          if (byRole) return byRole;
+          if (subagentOrdIdx >= 0 && subagentTraces[subagentOrdIdx]) {
+            return subagentTraces[subagentOrdIdx];
+          }
+          return null;
+        })()
+      : null;
+
+    const childTaskSteps: SubagentTraceStep[] = matchedChildTask
+      ? (nodesByTask[matchedChildTask.id] ?? [])
+          .filter((n) => n.type === 'thought' || n.type === 'tool_call' || n.type === 'message')
+          .slice(-40)
+          .map((n) => {
+            if (n.type === 'thought') {
+              return {
+                id: n.id,
+                kind: 'thought' as const,
+                title: n.title || (isZh ? '思考' : 'Thought'),
+                detail: n.content.slice(0, 220),
+                filePath: null,
+                toolName: null,
+                status: 'done' as const,
+                createdAt: n.createdAt
+              };
+            }
+            if (n.type === 'message') {
+              return {
+                id: n.id,
+                kind: 'message' as const,
+                title: n.content.trim().split(/\r?\n/)[0]?.slice(0, 80) || n.title,
+                detail: n.content.slice(0, 260),
+                filePath: null,
+                toolName: null,
+                status: 'done' as const,
+                createdAt: n.createdAt
+              };
+            }
+            const info = classifyToolCall(n, worktreePath);
+            const kind: SubagentTraceStep['kind'] =
+              info.category === 'file_read'
+                ? info.isSearch
+                  ? 'search'
+                  : 'read'
+                : info.category === 'file_write'
+                  ? 'edit'
+                  : info.category === 'command'
+                    ? 'command'
+                    : 'tool';
+            return {
+              id: n.id,
+              kind,
+              title: info.target || info.toolName,
+              detail: info.category === 'command' ? info.target : '',
+              filePath: info.filePathToOpen,
+              toolName: info.toolName,
+              status: 'done' as const,
+              createdAt: n.createdAt
+            };
+          })
+      : [];
+
+    const drilldownSteps =
+      matchedSubagentTrace && matchedSubagentTrace.steps.length > 0
+        ? matchedSubagentTrace.steps
+        : childTaskSteps;
 
     return (
       <div key={step.id} className="phasor-step-in space-y-1">
@@ -899,10 +1558,24 @@ export function ExecutionTraceView({
                 <span className="font-medium text-slate-800">{fileLeaf}</span>
               </button>
             ) : (
-              <span className="truncate font-mono text-[11px] text-slate-700">{step.target}</span>
+              <span className="truncate font-mono text-[11px] text-slate-500">{step.target}</span>
             )}
+            {step.diffSummary && renderDiffCounters(step.diffSummary.added, step.diffSummary.removed)}
           </span>
           <span className="flex shrink-0 items-center gap-1.5 text-[10px] text-slate-400">
+            {isSubagentStep && matchedChildTask && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  void selectTask(matchedChildTask.id);
+                }}
+                className="inline-flex items-center gap-0.5 rounded-md border border-indigo-200 bg-indigo-50/90 px-1.5 py-0.5 text-[9.5px] font-medium text-indigo-700 hover:bg-indigo-100"
+              >
+                {t.trace.subagentOpenSession}
+                <ArrowUpRight className="h-2.5 w-2.5" />
+              </button>
+            )}
             {isRunningStep ? (
               <Loader2 className="h-3 w-3 animate-spin text-sky-500" />
             ) : step.status === 'error' ? (
@@ -949,6 +1622,17 @@ export function ExecutionTraceView({
                 </span>
               </div>
               <div className="flex items-center gap-1.5">
+                {isSubagentStep && matchedChildTask && (
+                  <button
+                    type="button"
+                    onClick={() => void selectTask(matchedChildTask.id)}
+                    className="inline-flex items-center gap-1 rounded-md border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[10px] font-medium text-indigo-700 hover:bg-indigo-100"
+                  >
+                    <Bot className="h-3 w-3" />
+                    {t.trace.subagentOpenSession}
+                    <ArrowUpRight className="h-3 w-3" />
+                  </button>
+                )}
                 {step.filePathToOpen && (
                   <button
                     type="button"
@@ -969,6 +1653,122 @@ export function ExecutionTraceView({
                 </button>
               </div>
             </div>
+
+            {isSubagentStep && (
+              <div className="rounded-xl border border-indigo-200/75 bg-indigo-50/35 p-2.5 space-y-2">
+                <div className="flex items-center justify-between gap-2 text-[10.5px]">
+                  <span className="inline-flex items-center gap-1.5 font-semibold text-indigo-900">
+                    <Bot className="h-3.5 w-3.5 text-indigo-600" />
+                    {t.trace.subagentStepsTitle}
+                    {drilldownSteps.length > 0 && (
+                      <span className="rounded-full bg-white px-1.5 py-0 font-mono text-[9.5px] font-medium text-indigo-700 ring-1 ring-indigo-200/70">
+                        {drilldownSteps.length} {t.trace.stepsUnit}
+                      </span>
+                    )}
+                  </span>
+                  {matchedSubagentTrace?.outputTokens != null && (
+                    <span className="font-mono text-[9.5px] text-slate-400">
+                      {matchedSubagentTrace.outputTokens.toLocaleString()} tok
+                    </span>
+                  )}
+                </div>
+
+                {subagentTracesLoading && drilldownSteps.length === 0 ? (
+                  <div className="flex items-center gap-1.5 py-1 text-[10.5px] text-slate-500">
+                    <Loader2 className="h-3 w-3 animate-spin text-indigo-500" />
+                    <span>{t.trace.subagentLoadingTrace}</span>
+                  </div>
+                ) : drilldownSteps.length > 0 ? (
+                  <div className="max-h-64 space-y-1 overflow-y-auto rounded-lg border border-indigo-100/90 bg-white/95 p-2">
+                    {drilldownSteps.map((s) => (
+                      <div
+                        key={s.id}
+                        className="flex items-start gap-1.5 rounded-md px-1.5 py-1 hover:bg-slate-50/90"
+                      >
+                        <SubagentStepIcon kind={s.kind} />
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5">
+                            <span className="shrink-0 text-[9.5px] font-semibold text-slate-500">
+                              {subagentStepKindLabel(s.kind, isZh)}
+                            </span>
+                            {s.filePath ? (
+                              <button
+                                type="button"
+                                onClick={() => onOpenFile(s.filePath!)}
+                                title={s.filePath}
+                                className="truncate font-mono text-[10px] font-medium text-sky-700 underline-offset-2 hover:underline"
+                              >
+                                {stripWorkspacePrefix(s.filePath, worktreePath)}
+                              </button>
+                            ) : (
+                              <span className="truncate text-[10px] text-slate-700">{s.title}</span>
+                            )}
+                          </div>
+                          {s.kind === 'thought' && s.detail && (
+                            <div className="mt-0.5 line-clamp-3 whitespace-pre-wrap text-[10px] leading-relaxed text-slate-500">
+                              {s.detail}
+                            </div>
+                          )}
+                          {s.kind === 'command' && s.detail && (
+                            <div className="mt-0.5 truncate rounded bg-slate-100/90 px-1.5 py-0.5 font-mono text-[9.5px] text-slate-700">
+                              {s.detail}
+                            </div>
+                          )}
+                          {s.kind === 'message' && s.detail && (
+                            <div className="mt-0.5 line-clamp-4 whitespace-pre-wrap rounded bg-emerald-50/70 px-1.5 py-1 text-[10px] text-emerald-900">
+                              {s.detail}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="rounded-lg bg-white/80 px-2.5 py-2 text-[10px] text-slate-500">
+                    {t.trace.subagentNoTraceYet}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {step.diffSummary && step.diffSummary.lines.length > 0 && (
+              <div className="overflow-hidden rounded-lg border border-slate-200/80 bg-white">
+                <div className="flex items-center justify-between gap-2 border-b border-slate-100 bg-slate-50/80 px-2.5 py-1 text-[10.5px]">
+                  <span className="truncate font-mono font-medium text-slate-700">
+                    {step.filePathToOpen || step.target}
+                  </span>
+                  {renderDiffCounters(step.diffSummary.added, step.diffSummary.removed)}
+                </div>
+                <div className="max-h-64 overflow-auto font-mono text-[10.5px] leading-[1.55]">
+                  {step.diffSummary.lines.slice(0, 160).map((line, i) => (
+                    <div
+                      key={i}
+                      className={`whitespace-pre-wrap break-all px-2.5 py-0 ${
+                        line.kind === 'add'
+                          ? 'bg-emerald-50/80 text-emerald-900'
+                          : line.kind === 'del'
+                            ? 'bg-rose-50/80 text-rose-900'
+                            : line.kind === 'hunk'
+                              ? 'bg-slate-100/80 text-slate-500'
+                              : 'text-slate-600'
+                      }`}
+                    >
+                      <span className="mr-2 inline-block w-2.5 select-none opacity-65">
+                        {line.kind === 'add' ? '+' : line.kind === 'del' ? '-' : line.kind === 'hunk' ? '' : ' '}
+                      </span>
+                      {line.text}
+                    </div>
+                  ))}
+                  {step.diffSummary.lines.length > 160 && (
+                    <div className="border-t border-slate-100 bg-slate-50 px-2.5 py-1 text-[10px] text-slate-400">
+                      {isZh
+                        ? `... 还有 ${step.diffSummary.lines.length - 160} 行变更，点击右上角「在文件树打开」查看完整内容`
+                        : `... ${step.diffSummary.lines.length - 160} more lines`}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
 
             {step.planSteps && step.planSteps.length > 0 ? (
               <div className="space-y-1.5">
@@ -999,6 +1799,38 @@ export function ExecutionTraceView({
                   </div>
                 ))}
               </div>
+            ) : isSubagentStep || (step.diffSummary && step.diffSummary.lines.length > 0) ? (
+              <details className="group/raw">
+                <summary className="cursor-pointer select-none text-[10px] font-medium text-slate-400 hover:text-slate-600">
+                  {t.trace.subagentRawPayload}
+                </summary>
+                <div className="mt-1.5 space-y-2">
+                  <div>
+                    <div className="mb-1 text-[10px] font-semibold text-slate-400 uppercase">
+                      {t.trace.inputParams}
+                    </div>
+                    <pre className="max-h-36 overflow-auto rounded-lg border border-slate-200/70 bg-slate-50/80 p-2 font-mono text-[10.5px] leading-relaxed whitespace-pre-wrap break-words text-slate-700">
+                      {step.inputPreview}
+                    </pre>
+                  </div>
+                  {step.outputPreview && (
+                    <div>
+                      <div className="mb-1 text-[10px] font-semibold text-slate-400 uppercase">
+                        {t.trace.outputResult}
+                      </div>
+                      <pre
+                        className={`max-h-48 overflow-auto rounded-lg border p-2 font-mono text-[10.5px] leading-relaxed whitespace-pre-wrap break-words ${
+                          step.status === 'error'
+                            ? 'border-rose-200/70 bg-rose-50 text-rose-800'
+                            : 'border-slate-200/70 bg-slate-50/80 text-slate-700'
+                        }`}
+                      >
+                        {step.outputPreview}
+                      </pre>
+                    </div>
+                  )}
+                </div>
+              </details>
             ) : (
               <div>
                 <div className="mb-1 text-[10px] font-semibold text-slate-400 uppercase">
@@ -1010,7 +1842,10 @@ export function ExecutionTraceView({
               </div>
             )}
 
-            {step.outputPreview && !step.planSteps && (
+            {step.outputPreview &&
+              !step.planSteps &&
+              !isSubagentStep &&
+              !(step.diffSummary && step.diffSummary.lines.length > 0) && (
               <div>
                 <div className="mb-1 text-[10px] font-semibold text-slate-400 uppercase">
                   {t.trace.outputResult}
@@ -1047,6 +1882,7 @@ export function ExecutionTraceView({
             {totalStepCount} {t.trace.stepsUnit}
             {categorySummaryText ? ` · ${categorySummaryText}` : ''}
           </span>
+          {renderDiffCounters(totalDiffAdded, totalDiffRemoved)}
           <span className="shrink-0 font-mono text-[11px] text-slate-400">
             · {formatDuration(totalDurationMs, locale)}
           </span>
@@ -1068,6 +1904,7 @@ export function ExecutionTraceView({
           <span className="truncate font-medium text-slate-700">
             {totalStepCount} {t.trace.stepsUnit}
           </span>
+          {renderDiffCounters(totalDiffAdded, totalDiffRemoved)}
           <span className="shrink-0 font-mono text-[11px] text-slate-400">
             · {formatDuration(totalDurationMs, locale)}
           </span>
@@ -1076,27 +1913,24 @@ export function ExecutionTraceView({
 
       {/* Expandable Frameless Vertical Spine */}
       {entries.length > 0 && (
-        <div className="relative mt-1 ml-1.5 space-y-2 pl-5">
+        <div className="relative mt-1.5 ml-2 space-y-1.5 pl-6">
           {/* Optical Spine Rail */}
           <div
-            className={`absolute top-1.5 bottom-1.5 left-[3px] w-[1.5px] rounded-full ${
-              isActive ? 'phasor-spine-laser' : 'bg-slate-200'
+            className={`absolute top-2 bottom-2 left-[5px] w-px ${
+              isActive ? 'phasor-spine-laser' : 'bg-slate-200/90'
             }`}
           />
 
-          {entries.map((entry, idx) => {
-            const isLastEntry = idx === entries.length - 1;
+          {entries.map((entry) => {
             if (entry.kind === 'thinking') {
               const isActiveThinking = entry.isStreaming && isActive;
               const hasActiveSubagents = Boolean(
                 entry.implicit && isActiveThinking && activeSubagents && activeSubagents.length > 0
               );
               const hasPlaintextThought = !entry.implicit && entry.content.trim().length > 0;
+              // Auto-collapse finished thinking steps; only auto-expand while actively streaming or waiting on subagents
               const isOpen =
-                openStepIds[entry.id] ?? (hasPlaintextThought || hasActiveSubagents);
-              const previewSnippet = hasPlaintextThought
-                ? entry.content.replace(/\s+/g, ' ').trim().slice(0, 72)
-                : '';
+                openStepIds[entry.id] ?? (isActiveThinking && (hasPlaintextThought || hasActiveSubagents));
               const timeRange =
                 entry.startMs && entry.endMs && entry.endMs > entry.startMs
                   ? `${formatClock(entry.startMs)} → ${formatClock(entry.endMs)}`
@@ -1104,25 +1938,23 @@ export function ExecutionTraceView({
               return (
                 <div key={entry.id} className="phasor-step-in relative">
                   <span
-                    className={`absolute top-1.5 -left-[22px] flex h-3.5 w-3.5 items-center justify-center rounded-full border bg-white transition-all duration-200 ${
+                    className={`absolute top-1 -left-[27px] flex h-[18px] w-[18px] items-center justify-center rounded-full border bg-white transition-all duration-200 ${
                       isActiveThinking
                         ? 'border-sky-400 text-sky-600 phasor-orb-pulse'
-                        : hasPlaintextThought
-                          ? 'border-violet-300 text-violet-500'
-                          : 'border-slate-300 text-slate-400'
+                        : 'border-slate-200/90 text-slate-400'
                     }`}
                   >
-                    <Sparkles className="h-2 w-2" />
+                    <Sparkles className="h-2.5 w-2.5" />
                   </span>
                   <button
                     type="button"
                     onClick={() =>
                       setOpenStepIds((prev) => ({ ...prev, [entry.id]: !isOpen }))
                     }
-                    className={`group/think inline-flex max-w-full items-center gap-1.5 rounded-lg px-2 py-0.5 text-left text-[11.5px] transition-all duration-150 ${
+                    className={`group/think inline-flex max-w-full items-center gap-1.5 rounded-md px-1.5 py-0.5 text-left text-[12px] transition-colors duration-150 ${
                       isOpen
-                        ? 'bg-slate-100/80 text-slate-800'
-                        : 'text-slate-600 hover:bg-slate-100/75 hover:text-slate-900'
+                        ? 'bg-slate-100/70 text-slate-800'
+                        : 'text-slate-500 hover:bg-slate-100/60 hover:text-slate-800'
                     }`}
                   >
                     <ChevronRight
@@ -1130,7 +1962,7 @@ export function ExecutionTraceView({
                         isOpen ? 'rotate-90 text-slate-600' : 'opacity-70 group-hover/think:opacity-100'
                       }`}
                     />
-                    <span className={isActiveThinking ? 'font-medium phasor-shimmer-text' : 'font-medium'}>
+                    <span className={isActiveThinking ? 'font-medium phasor-shimmer-text' : 'font-normal'}>
                       {entry.implicit
                         ? isActiveThinking
                           ? entry.title
@@ -1141,13 +1973,8 @@ export function ExecutionTraceView({
                             ? `${t.trace.thoughtFor} ${formatDuration(entry.durationMs, locale)}`
                             : entry.title}
                     </span>
-                    {!isOpen && previewSnippet && (
-                      <span className="min-w-0 truncate text-[11px] font-normal text-slate-400">
-                        · {previewSnippet}
-                      </span>
-                    )}
                     {entry.implicit && isActiveThinking && (
-                      <span className="font-mono text-[10px] text-slate-400">
+                      <span className="font-mono text-[10.5px] text-slate-400">
                         {formatDuration(entry.durationMs, locale)}
                       </span>
                     )}
@@ -1231,40 +2058,45 @@ export function ExecutionTraceView({
               );
             }
 
-            // Tool Batch (single or multiple tools grouped cleanly)
+            // Tool Batch (single or multiple tools grouped cleanly; auto-collapsed once finished)
             const singleStep = entry.steps.length === 1 ? entry.steps[0] : null;
-            const batchExpanded =
-              openBatchIds[entry.id] ?? (entry.hasRunning || (isLastEntry && isActive));
+            const batchExpanded = openBatchIds[entry.id] ?? false;
 
             if (singleStep) {
               return (
                 <div key={entry.id} className="relative">
                   <span
-                    className={`absolute top-2 -left-[22px] flex h-3.5 w-3.5 items-center justify-center rounded-full border bg-white transition-all duration-200 ${
+                    className={`absolute top-1.5 -left-[27px] flex h-[18px] w-[18px] items-center justify-center rounded-full border bg-white transition-all duration-200 ${
                       singleStep.status === 'running'
                         ? 'border-sky-400 text-sky-600 phasor-orb-pulse'
                         : singleStep.status === 'error'
                           ? 'border-rose-300 text-rose-600'
-                          : 'border-indigo-300 text-indigo-600'
+                          : 'border-slate-200/90 text-slate-500'
                     }`}
                   >
-                    <Layers className="h-2 w-2" />
+                    {getStepCategoryIcon(singleStep, 'h-2.5 w-2.5')}
                   </span>
                   {renderToolStepRow(singleStep)}
                 </div>
               );
             }
 
+            const batchPrimaryStep =
+              [...entry.steps].reverse().find((s) => s.status === 'running') ?? entry.steps[0];
+            const batchRunningStep = [...entry.steps].reverse().find((s) => s.status === 'running');
+            const batchDiffAdded = entry.steps.reduce((acc, s) => acc + (s.diffSummary?.added ?? 0), 0);
+            const batchDiffRemoved = entry.steps.reduce((acc, s) => acc + (s.diffSummary?.removed ?? 0), 0);
+
             return (
               <div key={entry.id} className="phasor-step-in relative">
                 <span
-                  className={`absolute top-1.5 -left-[22px] flex h-3.5 w-3.5 items-center justify-center rounded-full border bg-white transition-all duration-200 ${
+                  className={`absolute top-1 -left-[27px] flex h-[18px] w-[18px] items-center justify-center rounded-full border bg-white transition-all duration-200 ${
                     entry.hasRunning
                       ? 'border-sky-400 text-sky-600 phasor-orb-pulse'
-                      : 'border-indigo-300 text-indigo-600'
+                      : 'border-slate-200/90 text-slate-500'
                   }`}
                 >
-                  <Layers className="h-2 w-2" />
+                  {batchPrimaryStep ? getStepCategoryIcon(batchPrimaryStep, 'h-2.5 w-2.5') : <Layers className="h-2.5 w-2.5" />}
                 </span>
 
                 <button
@@ -1275,20 +2107,34 @@ export function ExecutionTraceView({
                       [entry.id]: !(prev[entry.id] ?? batchExpanded)
                     }))
                   }
-                  className={`group/batch inline-flex max-w-full items-center gap-1.5 rounded-lg px-2 py-0.5 text-left text-[11.5px] transition-all duration-150 ${
+                  className={`group/batch flex w-full items-center justify-between gap-2 rounded-md px-1.5 py-0.5 text-left text-[12px] transition-colors duration-150 ${
                     batchExpanded
-                      ? 'bg-slate-100/80 text-slate-900'
-                      : 'text-slate-700 hover:bg-slate-100/75 hover:text-slate-900'
+                      ? 'bg-slate-100/70 text-slate-800'
+                      : 'text-slate-600 hover:bg-slate-100/60 hover:text-slate-900'
                   }`}
                 >
-                  <ChevronRight
-                    className={`h-3 w-3 shrink-0 text-slate-400 transition-transform duration-200 ease-out ${
-                      batchExpanded ? 'rotate-90 text-slate-600' : 'opacity-70 group-hover/batch:opacity-100'
-                    }`}
-                  />
-                  <span className={entry.hasRunning ? 'font-medium phasor-shimmer-text' : 'font-medium'}>
-                    {formatBatchSummary(entry.steps)}
+                  <span className="flex min-w-0 items-center gap-1.5">
+                    <span className={entry.hasRunning ? 'font-medium text-slate-800' : 'font-normal text-slate-600'}>
+                      {formatBatchSummary(entry.steps)}
+                    </span>
+                    {renderDiffCounters(batchDiffAdded, batchDiffRemoved)}
+                    {!batchExpanded && batchRunningStep && (
+                      <span className="min-w-0 truncate font-mono text-[11px] text-slate-400">
+                        {batchRunningStep.target}
+                      </span>
+                    )}
+                    <ChevronDown
+                      className={`h-3 w-3 shrink-0 text-slate-400 transition-transform duration-200 ease-out ${
+                        batchExpanded ? 'rotate-180 text-slate-600' : 'opacity-60 group-hover/batch:opacity-100'
+                      }`}
+                    />
                   </span>
+                  {batchRunningStep && (
+                    <span className="flex shrink-0 items-center gap-1.5 font-mono text-[10.5px] text-slate-400">
+                      <Loader2 className="h-3 w-3 animate-spin text-sky-500" />
+                      {formatDuration(batchRunningStep.durationMs, locale)}
+                    </span>
+                  )}
                 </button>
 
                 <AnimatePresence initial={false}>
@@ -1303,7 +2149,7 @@ export function ExecutionTraceView({
                       className="overflow-hidden"
                     >
                       <div
-                        className={`mt-1 ml-2 space-y-1 border-l border-slate-200/80 pl-2 ${
+                        className={`mt-1 ml-1.5 space-y-0.5 border-l border-slate-200/80 pl-2.5 ${
                           entry.steps.length > 8 ? 'max-h-72 overflow-y-auto pr-1' : ''
                         }`}
                       >
@@ -1317,17 +2163,18 @@ export function ExecutionTraceView({
           })}
           {isActive && liveStatusText && (
             <div className="relative pt-0.5">
-              <span className="absolute top-2.5 -left-[22px] flex h-3.5 w-3.5 items-center justify-center rounded-full border border-sky-400 bg-white text-sky-600 phasor-orb-pulse">
-                <Loader2 className="h-2 w-2 animate-spin" />
+              <span className="absolute top-1.5 -left-[27px] flex h-[18px] w-[18px] items-center justify-center rounded-full border border-sky-400 bg-white text-sky-600 phasor-orb-pulse">
+                <Loader2 className="h-2.5 w-2.5 animate-spin" />
               </span>
               <div
                 key={liveStatusText}
-                className="phasor-live-banner phasor-ticker-in inline-flex max-w-full items-center gap-2 rounded-full px-3 py-1 text-[11.5px]"
+                className="inline-flex max-w-full items-center gap-2 px-1.5 py-0.5 text-[11.5px] text-slate-500"
               >
-                <span className="truncate font-medium phasor-shimmer-text">{liveStatusText}</span>
-                <span className="shrink-0 font-mono text-[10px] text-sky-600/80">
+                <span className="shrink-0 font-mono text-[11px] text-slate-400">
                   {formatDuration(totalDurationMs, locale)}
                 </span>
+                <span className="text-slate-300">·</span>
+                <span className="truncate font-medium phasor-shimmer-text">{liveStatusText}</span>
               </div>
             </div>
           )}

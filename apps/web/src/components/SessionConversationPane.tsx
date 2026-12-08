@@ -198,7 +198,18 @@ function buildChatDisplayItems(
 function buildTurnSegments(nodes: EventNode[]): TurnSegment[] {
   const segments: TurnSegment[] = [];
   for (const node of nodes) {
-    if (node.type === 'thought' || node.type === 'tool_call' || node.type === 'tool_result') {
+    const isTraceStatus =
+      node.type === 'status' &&
+      /compact|压缩上下文|compress_context|summarize_context|retry|重试|rate.?limit|429|backoff/i.test(
+        `${node.title} ${node.content}`
+      );
+    if (
+      node.type === 'thought' ||
+      node.type === 'tool_call' ||
+      node.type === 'tool_result' ||
+      node.type === 'approval' ||
+      isTraceStatus
+    ) {
       const prev = segments[segments.length - 1];
       if (prev && prev.kind === 'trace') {
         prev.nodes.push(node);
