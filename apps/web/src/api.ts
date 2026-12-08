@@ -427,6 +427,19 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(opts ?? {})
     }),
+  getComputerUseStatus: () =>
+    request<{
+      supported: boolean;
+      enabled: boolean;
+      emergencyStopped: boolean;
+      recentlyActive: boolean;
+      lastActionAt: string | null;
+      accessMode: 'denylist' | 'allowlist';
+    }>('/api/computer/status'),
+  triggerComputerEmergencyStop: () =>
+    request<{ emergencyStopped: boolean }>('/api/computer/emergency-stop', { method: 'POST' }),
+  resumeComputerUse: () =>
+    request<{ emergencyStopped: boolean }>('/api/computer/resume', { method: 'POST' }),
   getGitOverview: (taskId: string) => request<GitOverview>(`/api/tasks/${taskId}/git/overview`),
   getGitCommitDiff: (taskId: string, sha: string) =>
     request<{ sha: string; stat: string; diff: string }>(

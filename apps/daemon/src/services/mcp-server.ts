@@ -268,6 +268,113 @@ export const PHASOR_MCP_TOOLS: McpToolDefinition[] = [
     }
   },
   {
+    name: 'phasor_computer_list_windows',
+    description:
+      'List visible local desktop application windows (filtered by Phasor computer-use process policy). Requires Computer Control to be enabled in Settings.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        includeMinimized: { type: 'boolean', description: 'Include minimized windows (default false)' }
+      }
+    }
+  },
+  {
+    name: 'phasor_computer_focus_window',
+    description: 'Bring a desktop window to the foreground by its numeric HWND.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        hwnd: { type: 'number', description: 'Window handle (HWND) from phasor_computer_list_windows' }
+      },
+      required: ['hwnd']
+    }
+  },
+  {
+    name: 'phasor_computer_ui_tree',
+    description:
+      'Inspect the native UI Automation control tree for a desktop window (buttons, inputs, menus with coordinates).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        hwnd: { type: 'number', description: 'Window handle (HWND)' },
+        maxDepth: { type: 'number', description: 'Maximum tree depth (default 5)' },
+        maxNodes: { type: 'number', description: 'Maximum nodes (capped by settings)' }
+      },
+      required: ['hwnd']
+    }
+  },
+  {
+    name: 'phasor_computer_screenshot',
+    description:
+      'Capture a PNG screenshot of a specific desktop window (by hwnd), screen region, or primary display and return the saved file path.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        hwnd: { type: 'number', description: 'Optional window handle (HWND)' },
+        region: {
+          type: 'object',
+          properties: {
+            x: { type: 'number' },
+            y: { type: 'number' },
+            width: { type: 'number' },
+            height: { type: 'number' }
+          }
+        }
+      }
+    }
+  },
+  {
+    name: 'phasor_computer_click',
+    description: 'Send a mouse click at desktop screen coordinates (x, y).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        x: { type: 'number' },
+        y: { type: 'number' },
+        button: { type: 'string', enum: ['left', 'right', 'middle'] },
+        clickCount: { type: 'number', description: '1 for single click, 2 for double click' },
+        hwnd: { type: 'number', description: 'Optional window handle to focus and policy-check first' }
+      },
+      required: ['x', 'y']
+    }
+  },
+  {
+    name: 'phasor_computer_type',
+    description: 'Type Unicode text into the currently focused desktop control (supports English & CJK).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        text: { type: 'string' },
+        hwnd: { type: 'number', description: 'Optional window handle to focus first' }
+      },
+      required: ['text']
+    }
+  },
+  {
+    name: 'phasor_computer_hotkey',
+    description: 'Send a keyboard shortcut chord such as ["Ctrl", "S"] or ["Alt", "F4"].',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        keys: { type: 'array', items: { type: 'string' } }
+      },
+      required: ['keys']
+    }
+  },
+  {
+    name: 'phasor_computer_scroll',
+    description: 'Scroll the mouse wheel at screen coordinates (x, y).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        x: { type: 'number' },
+        y: { type: 'number' },
+        deltaY: { type: 'number', description: 'Positive scrolls down, negative scrolls up' }
+      },
+      required: ['x', 'y', 'deltaY']
+    }
+  },
+  {
     name: 'phasor_spawn_worker',
     description:
       'Spawn a collaborating worker agent (e.g. codex, claude, gemini, opencode) inside the same workspace/worktree as a parent task. The worker runs in parallel and automatically reports its result back to the coordinator parent task when finished.',
@@ -505,6 +612,32 @@ async function executeToolCall(
         limit: typeof args.limit === 'number' ? args.limit : 50
       });
       return toolSuccess({ count: logs.length, logs });
+    }
+
+    case 'phasor_computer_list_windows':
+    case 'phasor_computer_focus_window':
+    case 'phasor_computer_ui_tree':
+    case 'phasor_computer_screenshot':
+    case 'phasor_computer_click':
+    case 'phasor_computer_type':
+    case 'phasor_computer_hotkey':
+    case 'phasor_computer_scroll': {
+      const opMap = {
+        phasor_computer_list_windows: 'listWindows',
+        phasor_computer_focus_window: 'focusWindow',
+        phasor_computer_ui_tree: 'getUiTree',
+        phasor_computer_screenshot: 'screenshot',
+        phasor_computer_click: 'click',
+        phasor_computer_type: 'type',
+        phasor_computer_hotkey: 'hotkey',
+        phasor_computer_scroll: 'scroll'
+      } as const;
+      try {
+        const result = await runtime.executeComputerAction(opMap[name], args);
+        return toolSuccess(result);
+      } catch (err) {
+        return toolError(err instanceof Error ? err.message : String(err));
+      }
     }
 
     case 'phasor_spawn_worker': {

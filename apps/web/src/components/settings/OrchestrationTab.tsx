@@ -11,7 +11,9 @@ import {
   Layers,
   Loader2,
   Monitor,
+  OctagonX,
   RefreshCw,
+  ShieldAlert,
   Workflow
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -48,6 +50,17 @@ export function OrchestrationTab() {
     autoOpenInspector: true,
     screenshotRetentionHours: 24
   };
+
+  const computerCfg = settings.computerUse ?? {
+    enabled: false,
+    accessMode: 'denylist' as const,
+    allowedProcesses: [] as string[],
+    deniedProcesses: ['1password', 'bitwarden', 'keepass', 'keepassxc', 'credentialuibroker'],
+    requireApprovalForInput: false,
+    maxUiTreeNodes: 250
+  };
+
+  const [emergencyBusy, setEmergencyBusy] = useState(false);
 
   const loadStatus = useCallback(async () => {
     setLoading(true);
@@ -99,6 +112,26 @@ export function OrchestrationTab() {
     });
   };
 
+  const updateComputerCfg = (patch: Partial<typeof computerCfg>) => {
+    void saveSettings({
+      computerUse: { ...computerCfg, ...patch }
+    });
+  };
+
+  const handleToggleEmergencyStop = async () => {
+    setEmergencyBusy(true);
+    try {
+      if (hub?.computerEmergencyStopped) {
+        await api.resumeComputerUse();
+      } else {
+        await api.triggerComputerEmergencyStop();
+      }
+      await loadStatus();
+    } finally {
+      setEmergencyBusy(false);
+    }
+  };
+
   const copyPrompt = async (id: string, text: string) => {
     try {
       await navigator.clipboard.writeText(text);
@@ -134,9 +167,9 @@ export function OrchestrationTab() {
         icon: Monitor,
         title: isZh ? '计算机控制' : 'Computer Control',
         desc: isZh
-          ? '通过原生控件树与安全护栏操控本机桌面窗口、截屏与键鼠输入（默认关闭）'
-          : 'Control local desktop windows via native UI Automation and guarded input (disabled by default)',
-        phaseBadge: isZh ? 'Phase 2 驱动即将接入' : 'Driver in Phase 2'
+          ? '通过原生 UI Automation 控件树与安全护栏操控本机桌面窗口、截屏与键鼠输入'
+          : 'Control local desktop windows via native UI Automation, screenshots, and guarded input',
+        phaseBadge: null as string | null
       }
     ],
     [isZh]
@@ -529,6 +562,129 @@ export function OrchestrationTab() {
                 }`}
               />
             </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Computer Control Security & Guardrails */}
+      <div className="rounded-xl border border-slate-200/80 bg-white p-5 shadow-xs space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <ShieldAlert className="h-4 w-4 text-amber-600" />
+            <div className="text-sm font-semibold text-slate-900">
+              {isZh ? '计算机控制与安全护栏' : 'Computer Control & Safety Guardrails'}
+            </div>
+            {hub?.computerEmergencyStopped && (
+              <span className="rounded-full bg-rose-50 px-2 py-0.5 text-[11px] font-medium text-rose-700">
+                {isZh ? '已触发急停锁定' : 'Emergency Stopped'}
+              </span>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={() => void handleToggleEmergencyStop()}
+            disabled={emergencyBusy}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition disabled:opacity-50 ${
+              hub?.computerEmergencyStopped
+                ? 'bg-emerald-600 text-white hover:bg-emerald-700'
+                : 'bg-rose-50 text-rose-700 ring-1 ring-rose-200 hover:bg-rose-100'
+            }`}
+          >
+            <OctagonX className="h-3.5 w-3.5" />
+            {hub?.computerEmergencyStopped
+              ? isZh
+                ? '解除急停锁定'
+                : 'Resume Control'
+              : isZh
+                ? '一键急停'
+                : 'Emergency Stop'}
+          </button>
+        </div>
+
+        <div className="space-y-3 border-t border-slate-100 pt-3">
+          <div className="flex items-center justify-between gap-4">
+            <div>
+              <div className="text-xs font-semibold text-slate-800">
+                {isZh ? '启用计算机控制（默认关闭）' : 'Enable Computer Control (disabled by default)'}
+              </div>
+              <div className="mt-0.5 text-xs text-slate-500">
+                {isZh
+                  ? '开启后允许 Agent 枚举本机窗口、读取 UI Automation 控件树、截屏并发送键鼠操作'
+                  : 'Allow agents to list windows, inspect native UI Automation trees, screenshot, and send input'}
+              </div>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={computerCfg.enabled}
+              onClick={() => updateComputerCfg({ enabled: !computerCfg.enabled })}
+              className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${
+                computerCfg.enabled ? 'bg-slate-900' : 'bg-slate-200'
+              }`}
+            >
+              <span
+                className={`block h-4 w-4 translate-y-0.5 rounded-full bg-white shadow transition-transform ${
+                  computerCfg.enabled ? 'translate-x-4.5' : 'translate-x-0.5'
+                }`}
+              />
+            </button>
+          </div>
+
+          <div className="flex items-center justify-between gap-4">
+            <div>
+              <div className="text-xs font-semibold text-slate-800">
+                {isZh ? '进程访问控制模式' : 'Process Access Policy'}
+              </div>
+              <div className="mt-0.5 text-xs text-slate-500">
+                {isZh
+                  ? '黑名单模式默认屏蔽密码管理器；白名单模式仅允许操作指定进程'
+                  : 'Denylist blocks sensitive apps by default; allowlist restricts control to explicit processes'}
+              </div>
+            </div>
+            <select
+              value={computerCfg.accessMode}
+              onChange={(e) =>
+                updateComputerCfg({
+                  accessMode: e.target.value === 'allowlist' ? 'allowlist' : 'denylist'
+                })
+              }
+              className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800 focus:border-slate-400 focus:outline-none"
+            >
+              <option value="denylist">{isZh ? '黑名单模式' : 'Denylist Mode'}</option>
+              <option value="allowlist">{isZh ? '白名单模式' : 'Allowlist Mode'}</option>
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-slate-800">
+              {computerCfg.accessMode === 'allowlist'
+                ? isZh
+                  ? '允许控制的进程名（逗号分隔，如 chrome, code, figma）'
+                  : 'Allowed process names (comma-separated, e.g. chrome, code, figma)'
+                : isZh
+                  ? '禁止控制的进程名（逗号分隔，密码管理器始终受保护）'
+                  : 'Denied process names (comma-separated; password managers are always blocked)'}
+            </label>
+            <input
+              type="text"
+              value={
+                computerCfg.accessMode === 'allowlist'
+                  ? computerCfg.allowedProcesses.join(', ')
+                  : computerCfg.deniedProcesses.join(', ')
+              }
+              onChange={(e) => {
+                const list = e.target.value
+                  .split(',')
+                  .map((s) => s.trim())
+                  .filter(Boolean);
+                if (computerCfg.accessMode === 'allowlist') {
+                  updateComputerCfg({ allowedProcesses: list });
+                } else {
+                  updateComputerCfg({ deniedProcesses: list });
+                }
+              }}
+              className="mt-1.5 w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-800 focus:border-slate-400 focus:outline-none"
+            />
           </div>
         </div>
       </div>

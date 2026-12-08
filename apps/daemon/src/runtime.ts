@@ -139,6 +139,7 @@ import {
   inspectAllBuiltinSkills,
   installBuiltinSkills
 } from './services/builtin-skills.js';
+import { ComputerUseManager } from './services/computer-use/index.js';
 import {
   buildOrchestrationGuide,
   inspectOrchestrationStatus,
@@ -203,12 +204,14 @@ export class PhasorRuntime {
   private startupTimer: ReturnType<typeof setTimeout> | null = null;
   private updateCheckTimer: ReturnType<typeof setInterval> | null = null;
   readonly browserBridge: BrowserBridgeManager;
+  readonly computerUse: ComputerUseManager;
 
   constructor(private readonly dataDir: string) {
     this.logger = new DaemonLogger(dataDir);
     this.store = new PhasorStore(dataDir);
     this.trees = new EventTreeStore(dataDir);
     this.browserBridge = new BrowserBridgeManager(dataDir);
+    this.computerUse = new ComputerUseManager(dataDir);
     this.worktreesRoot = path.join(dataDir, 'worktrees');
     setDiscoveryCacheFile(path.join(dataDir, 'agents-cache.json'));
     for (const [scopeKey, tools] of Object.entries(this.store.getAllowedToolsMap())) {
@@ -275,6 +278,7 @@ export class PhasorRuntime {
       this.updateCheckTimer = null;
     }
     this.browserBridge.dispose();
+    this.computerUse.dispose();
     this.bot.dispose();
   }
 
@@ -1488,7 +1492,7 @@ export class PhasorRuntime {
       browserSkill: settings.browserSkill,
       computerUse: settings.computerUse,
       browserBridgeConnected: this.browserBridge.isConnected(),
-      computerEmergencyStopped: false
+      computerEmergencyStopped: this.computerUse.isEmergencyStopped()
     });
   }
 
@@ -1503,7 +1507,7 @@ export class PhasorRuntime {
       browserSkill: settings.browserSkill,
       computerUse: settings.computerUse,
       browserBridgeConnected: this.browserBridge.isConnected(),
-      computerEmergencyStopped: false,
+      computerEmergencyStopped: this.computerUse.isEmergencyStopped(),
       skillIds: opts?.skillIds,
       targetIds: opts?.targetIds
     });
@@ -1525,8 +1529,84 @@ export class PhasorRuntime {
       browserSkill: settings.browserSkill,
       computerUse: settings.computerUse,
       browserBridgeConnected: this.browserBridge.isConnected(),
-      computerEmergencyStopped: false
+      computerEmergencyStopped: this.computerUse.isEmergencyStopped()
     });
+  }
+
+  getComputerUseStatus() {
+    const settings = this.store.getSettings().computerUse;
+    return {
+      ...this.computerUse.getStatus(),
+      enabled: settings.enabled,
+      accessMode: settings.accessMode
+    };
+  }
+
+  triggerComputerEmergencyStop() {
+    this.computerUse.triggerEmergencyStop();
+    this.log('warn', 'computer-use', 'Emergency Stop triggered by user; computer control locked.');
+    return this.getComputerUseStatus();
+  }
+
+  clearComputerEmergencyStop() {
+    this.computerUse.clearEmergencyStop();
+    this.log('info', 'computer-use', 'Emergency Stop cleared by user.');
+    return this.getComputerUseStatus();
+  }
+
+  async executeComputerAction(
+    op: 'listWindows' | 'focusWindow' | 'getUiTree' | 'screenshot' | 'click' | 'type' | 'hotkey' | 'scroll',
+    params: Record<string, unknown> = {}
+  ): Promise<unknown> {
+    const settings = this.store.getSettings().computerUse;
+    this.log('info', 'computer-use', `Action=${op}`);
+    switch (op) {
+      case 'listWindows':
+        return {
+          windows: await this.computerUse.listWindows(settings, Boolean(params.includeMinimized))
+        };
+      case 'focusWindow':
+        return await this.computerUse.focusWindow(settings, Number(params.hwnd));
+      case 'getUiTree':
+        return await this.computerUse.getUiTree(
+          settings,
+          Number(params.hwnd),
+          typeof params.maxDepth === 'number' ? params.maxDepth : 5,
+          typeof params.maxNodes === 'number' ? params.maxNodes : undefined
+        );
+      case 'screenshot':
+        return await this.computerUse.screenshot(settings, {
+          ...(typeof params.hwnd === 'number' ? { hwnd: params.hwnd } : {}),
+          ...(params.region && typeof params.region === 'object'
+            ? { region: params.region as { x: number; y: number; width: number; height: number } }
+            : {})
+        });
+      case 'click':
+        return await this.computerUse.click(settings, {
+          x: Number(params.x),
+          y: Number(params.y),
+          button:
+            params.button === 'right' || params.button === 'middle' ? params.button : 'left',
+          clickCount: typeof params.clickCount === 'number' ? params.clickCount : 1,
+          ...(typeof params.hwnd === 'number' ? { hwnd: params.hwnd } : {})
+        });
+      case 'type':
+        return await this.computerUse.type(settings, {
+          text: String(params.text ?? ''),
+          ...(typeof params.hwnd === 'number' ? { hwnd: params.hwnd } : {})
+        });
+      case 'hotkey':
+        return await this.computerUse.hotkey(
+          settings,
+          Array.isArray(params.keys) ? params.keys.map((k) => String(k)) : []
+        );
+      case 'scroll':
+        return await this.computerUse.scroll(settings, {
+          x: Number(params.x),
+          y: Number(params.y),
+          deltaY: Number(params.deltaY ?? 120)
+        });
+    }
   }
 
   async executeBrowserAction(
