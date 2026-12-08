@@ -209,6 +209,12 @@ export function registerTaskRoutes(
     return c.json({ ok: true, path: body.path });
   });
 
+  app.get('/api/git/branches', (c) => {
+    const repoPath = c.req.query('repoPath')?.trim() ?? '';
+    if (!repoPath) return c.json({ isGitRepo: false, currentBranch: '', branches: [] });
+    return c.json(runtime.listRepoBranches(repoPath));
+  });
+
   app.get('/api/tasks/:id/git/overview', (c) => {
     const overview = runtime.getGitOverview(c.req.param('id'));
     if (!overview) return c.json({ error: 'Task not found' }, 404);

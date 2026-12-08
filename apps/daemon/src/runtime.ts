@@ -39,6 +39,7 @@ import {
   commitWorktreeChanges,
   commitWorktreeChangesAsync,
   EventTreeStore,
+  listRepoGitBranches,
   PhasorStore,
   provisionWorktree,
   removeWorktree
@@ -1198,6 +1199,14 @@ export class PhasorRuntime {
     return this.store.getTask(id);
   }
 
+  listRepoBranches(repoPath: string): {
+    isGitRepo: boolean;
+    currentBranch: string;
+    branches: string[];
+  } {
+    return listRepoGitBranches(repoPath);
+  }
+
   getTaskSubagentTraces(taskId: string): TaskSubagentTracesResponse {
     const task = this.store.getTask(taskId);
     if (!task) {
@@ -1225,7 +1234,8 @@ export class PhasorRuntime {
       title: input.title,
       worktreesRoot: effectiveRoot,
       useWorktree: input.useWorktree,
-      branchPrefix: effectivePrefix
+      branchPrefix: effectivePrefix,
+      baseBranch: input.baseBranch
     });
 
     const defaults = this.resolveAgentDefaults(input.activeAgentId);

@@ -283,6 +283,7 @@ export const CreateTaskInputSchema = z.object({
   description: z.string().default(''),
   repoPath: z.string().min(1),
   useWorktree: z.boolean().default(true),
+  baseBranch: z.string().nullable().optional(),
   activeAgentId: AgentIdSchema.default('simulator'),
   activeProfileId: z.string().nullable().default(null),
   activeModel: z.string().nullable().default(null),

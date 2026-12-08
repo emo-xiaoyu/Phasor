@@ -15,6 +15,7 @@ import {
   ChevronDown,
   Cloud,
   CornerDownLeft,
+  GitBranch,
   Paperclip,
   RefreshCw,
   Shield,
@@ -42,7 +43,7 @@ import {
   type MentionTab
 } from './MentionPopover';
 
-type OpenMenu = 'agent' | 'mode' | 'profile' | 'model' | 'effort' | null;
+type OpenMenu = 'agent' | 'mode' | 'profile' | 'branch' | 'model' | 'effort' | null;
 
 const EXECUTION_MODES: ExecutionMode[] = ['accept-edits', 'full-auto', 'plan', 'ask'];
 const VALID_EFFORTS: ReasoningEffort[] = ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
@@ -86,6 +87,7 @@ export function ComposerBox({
     specialists,
     quotas,
     settings,
+    runsByTask,
     filesByTask,
     diffByTask,
     openSettings,
@@ -103,6 +105,57 @@ export function ComposerBox({
   const [refreshing, setRefreshing] = useState(false);
   const [openMenu, setOpenMenu] = useState<OpenMenu>(null);
   const [customModel, setCustomModel] = useState('');
+  const [localBranches, setLocalBranches] = useState<string[]>([]);
+  const [currentGitBranch, setCurrentGitBranch] = useState<string | null>(null);
+  const [switchingBranch, setSwitchingBranch] = useState(false);
+
+  const taskRuns = runsByTask[task.id] ?? [];
+  const canSwitchBranch = taskRuns.length === 0 && !activeRun;
+
+  useEffect(() => {
+    if (!canSwitchBranch) return;
+    let cancelled = false;
+    void api
+      .getGitOverview(task.id)
+      .then((overview) => {
+        if (cancelled) return;
+        if (overview.isGitRepo) {
+          const locals = overview.branches
+            .filter((b) => !b.isRemote)
+            .map((b) => b.name);
+          setLocalBranches(locals);
+          setCurrentGitBranch(overview.currentBranch || task.branchName);
+        } else {
+          setLocalBranches([]);
+          setCurrentGitBranch(null);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setLocalBranches([]);
+          setCurrentGitBranch(null);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [task.id, task.branchName, canSwitchBranch]);
+
+  const handleCheckoutBranch = async (branchName: string) => {
+    setOpenMenu(null);
+    if (!branchName || branchName === (currentGitBranch ?? task.branchName) || switchingBranch) {
+      return;
+    }
+    setSwitchingBranch(true);
+    try {
+      const res = await api.runGitAction(task.id, 'checkout', branchName);
+      if (res.ok) {
+        setCurrentGitBranch(branchName);
+      }
+    } finally {
+      setSwitchingBranch(false);
+    }
+  };
 
   // @ Mention Popover State
   const [mentionOpen, setMentionOpen] = useState(false);
@@ -1179,6 +1232,58 @@ export function ComposerBox({
                 </button>
                 {renderProfileMenu('auto')}
               </div>
+
+              {/* 4. Git Branch Switcher (available before first message is sent) */}
+              {canSwitchBranch && localBranches.length > 0 && (
+                <>
+                  <span className="shrink-0 text-slate-300">·</span>
+                  <div className="relative min-w-0 max-w-full">
+                    <button
+                      type="button"
+                      disabled={switchingBranch}
+                      onClick={() => setOpenMenu((m) => (m === 'branch' ? null : 'branch'))}
+                      title={locale === 'zh' ? '切换 Git 分支' : 'Switch Git branch'}
+                      className="inline-flex max-w-full items-center gap-1 overflow-hidden whitespace-nowrap rounded-lg px-1.5 py-1 font-mono text-[11px] font-medium text-violet-700 transition hover:bg-white hover:text-violet-900 hover:shadow-2xs disabled:opacity-50"
+                    >
+                      <GitBranch className="h-3 w-3 shrink-0 text-violet-500" />
+                      <span className="max-w-[110px] truncate">
+                        {currentGitBranch ?? task.branchName}
+                      </span>
+                      <ChevronDown className="h-3 w-3 shrink-0 text-slate-400" />
+                    </button>
+                    {openMenu === 'branch' && (
+                      <div className="nodrag nowheel phasor-animate-in absolute bottom-full left-0 z-50 mb-1.5 w-56 max-w-[calc(100vw-2rem)] rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl">
+                        <div className="px-2 py-1 text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
+                          {locale === 'zh' ? '切换 Git 分支' : 'Switch Git Branch'}
+                        </div>
+                        <div className="max-h-56 overflow-y-auto">
+                          {localBranches.map((br) => {
+                            const selected = br === (currentGitBranch ?? task.branchName);
+                            return (
+                              <button
+                                key={br}
+                                type="button"
+                                onClick={() => void handleCheckoutBranch(br)}
+                                className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left font-mono text-[11px] transition ${
+                                  selected
+                                    ? 'bg-violet-50 font-semibold text-violet-900'
+                                    : 'text-slate-700 hover:bg-slate-50'
+                                }`}
+                              >
+                                <span className="flex min-w-0 items-center gap-1.5">
+                                  <GitBranch className="h-3 w-3 shrink-0 text-violet-400" />
+                                  <span className="truncate">{br}</span>
+                                </span>
+                                {selected && <Check className="h-3.5 w-3.5 shrink-0 text-violet-600" />}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </>
+              )}
             </div>
 
             {/* Right Selectors: Model + Effort + Send/Stop */}

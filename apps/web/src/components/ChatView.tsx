@@ -4,6 +4,7 @@ import {
   ChevronRight,
   LayoutGrid,
   Merge,
+  Pencil,
   Play,
   Plus,
   Sparkles,
@@ -32,7 +33,9 @@ export function ChatView() {
     mergeSubTopicToParent,
     openTopicTreeOnCanvas
   } = usePhasorStore();
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const [editingTitle, setEditingTitle] = useState(false);
+  const [titleDraft, setTitleDraft] = useState('');
 
   const task = tasks.find((item) => item.id === selectedTaskId);
   const parentTask = task?.parentTaskId ? tasks.find((item) => item.id === task.parentTaskId) : null;
@@ -178,7 +181,47 @@ export function ChatView() {
               <ChevronRight className="h-3 w-3 shrink-0 text-slate-400" />
             </button>
           )}
-          <span className="truncate text-sm font-semibold text-slate-900">{task.title}</span>
+          {editingTitle ? (
+            <input
+              autoFocus
+              value={titleDraft}
+              onChange={(e) => setTitleDraft(e.target.value)}
+              onBlur={async () => {
+                setEditingTitle(false);
+                const trimmed = titleDraft.trim();
+                if (trimmed && trimmed !== task.title) {
+                  await api.updateTask(task.id, { title: trimmed });
+                }
+              }}
+              onKeyDown={async (e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  setEditingTitle(false);
+                  const trimmed = titleDraft.trim();
+                  if (trimmed && trimmed !== task.title) {
+                    await api.updateTask(task.id, { title: trimmed });
+                  }
+                } else if (e.key === 'Escape') {
+                  setEditingTitle(false);
+                  setTitleDraft(task.title);
+                }
+              }}
+              className="w-56 rounded-lg border border-sky-400 bg-white px-2 py-0.5 text-sm font-semibold text-slate-900 outline-none ring-2 ring-sky-500/15"
+            />
+          ) : (
+            <button
+              type="button"
+              onClick={() => {
+                setTitleDraft(task.title);
+                setEditingTitle(true);
+              }}
+              title={locale === 'zh' ? '点击修改标题' : 'Click to rename'}
+              className="group/title inline-flex max-w-[260px] items-center gap-1 rounded-lg px-1.5 py-0.5 text-left transition hover:bg-slate-100"
+            >
+              <span className="truncate text-sm font-semibold text-slate-900">{task.title}</span>
+              <Pencil className="h-3 w-3 shrink-0 text-slate-400 opacity-0 transition group-hover/title:opacity-100" />
+            </button>
+          )}
           {task.parentTaskId && (
             <span className="inline-flex shrink-0 items-center rounded-md border border-violet-200/80 bg-violet-50 px-1.5 py-0.5 text-[10px] font-semibold text-violet-700">
               {task.subTopicKind === 'fork'

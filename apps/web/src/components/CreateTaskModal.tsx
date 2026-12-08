@@ -23,12 +23,15 @@ export function CreateTaskModal() {
     addTaskToCanvas,
     setViewMode
   } = usePhasorStore();
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const isZh = locale === 'zh';
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [priority, setPriority] = useState<TaskPriority>('normal');
   const [checklistText, setChecklistText] = useState('');
   const [repoPath, setRepoPath] = useState('D:\\Phasor');
+  const [repoBranches, setRepoBranches] = useState<string[]>([]);
+  const [baseBranch, setBaseBranch] = useState('');
   const [useWorktree, setUseWorktree] = useState(true);
   const [agentId, setAgentId] = useState<AgentId>('codex');
   const [previewUrl, setPreviewUrl] = useState('');
@@ -48,6 +51,37 @@ export function CreateTaskModal() {
       setAgentId(preferred.id);
     }
   }, [showCreateModal, agents, settings.git.defaultUseWorktree]);
+
+  useEffect(() => {
+    if (!showCreateModal || !repoPath.trim()) return;
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      void api
+        .listRepoBranches(repoPath.trim())
+        .then((res) => {
+          if (cancelled) return;
+          if (res.isGitRepo && res.branches.length > 0) {
+            setRepoBranches(res.branches);
+            setBaseBranch((prev) =>
+              prev && res.branches.includes(prev) ? prev : res.currentBranch || res.branches[0]
+            );
+          } else {
+            setRepoBranches([]);
+            setBaseBranch('');
+          }
+        })
+        .catch(() => {
+          if (!cancelled) {
+            setRepoBranches([]);
+            setBaseBranch('');
+          }
+        });
+    }, 180);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [showCreateModal, repoPath]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -69,6 +103,7 @@ export function CreateTaskModal() {
         description: description.trim(),
         repoPath: repoPath.trim(),
         useWorktree,
+        ...(baseBranch ? { baseBranch } : {}),
         activeAgentId: agentId,
         activeProfileId: resolved.profileId,
         activeModel: resolved.model,
@@ -262,6 +297,33 @@ export function CreateTaskModal() {
                 </button>
               </div>
             </div>
+            {repoBranches.length > 0 && (
+              <div>
+                <label className="mb-1.5 flex items-center gap-1.5 font-medium text-slate-700">
+                  <GitBranch className="h-3.5 w-3.5 text-violet-500" />
+                  <span>
+                    {isZh
+                      ? useWorktree
+                        ? '基于 Git 分支创建 Worktree'
+                        : '目标 Git 分支'
+                      : useWorktree
+                        ? 'Base Git Branch'
+                        : 'Target Git Branch'}
+                  </span>
+                </label>
+                <select
+                  value={baseBranch}
+                  onChange={(e) => setBaseBranch(e.target.value)}
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50/50 px-3 py-2 font-mono text-[11px] text-slate-800 outline-none transition focus:border-sky-500 focus:bg-white focus:ring-4 focus:ring-sky-500/10"
+                >
+                  {repoBranches.map((br) => (
+                    <option key={br} value={br}>
+                      {br}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
             <div>
               <label className="mb-1.5 flex items-center gap-1.5 font-medium text-slate-700">
                 <Globe className="h-3.5 w-3.5 text-slate-400" />
