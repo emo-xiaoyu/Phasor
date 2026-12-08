@@ -4,14 +4,14 @@ import {
   Ban,
   Bot,
   Check,
-  ChevronDown,
-  ChevronUp,
+  ChevronRight,
   Copy,
   FileOutput,
   GitFork,
   Loader2,
   ShieldAlert,
-  ShieldCheck
+  ShieldCheck,
+  X
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useI18n } from '../i18n';
@@ -132,7 +132,6 @@ function stripMarkdownPreview(md: string): string {
 function MainSessionOrb({ isRunning }: { isRunning: boolean }) {
   return (
     <div className="relative flex h-16 w-16 items-center justify-center">
-      {/* Delicate segmented orbital halo around the 3D jade sphere */}
       <svg
         viewBox="0 0 64 64"
         className={`pointer-events-none absolute inset-0 h-full w-full ${
@@ -183,14 +182,12 @@ function MainSessionOrb({ isRunning }: { isRunning: boolean }) {
         />
       </svg>
 
-      {/* Soft ambient jade glow */}
       <span
         className={`pointer-events-none absolute h-11 w-11 rounded-full blur-md transition-opacity ${
           isRunning ? 'bg-emerald-400/35 opacity-100' : 'bg-emerald-400/20 opacity-85'
         }`}
       />
 
-      {/* Luminous 3D radial-shaded jade pearl sphere */}
       <span className="phasor-main-orb relative z-10 block h-10 w-10 rounded-full" />
     </div>
   );
@@ -202,11 +199,9 @@ export interface DelegationRunCardProps {
   run?: Run;
   mainAgentId: AgentId;
   mainModel?: string | null;
-  worktreePath?: string;
-  streamingNodeIds: Record<string, boolean>;
-  focusedNodeId?: string | null;
+  isSelected?: boolean;
+  onOpenDetail: (runId: string) => void;
   onTrace: (id: string) => void;
-  onOpenFile: (filePath: string) => void;
 }
 
 export function DelegationRunCard({
@@ -215,26 +210,18 @@ export function DelegationRunCard({
   run,
   mainAgentId,
   mainModel,
-  worktreePath,
-  streamingNodeIds,
-  focusedNodeId,
-  onTrace,
-  onOpenFile
+  isSelected = false,
+  onOpenDetail,
+  onTrace
 }: DelegationRunCardProps) {
   const { t, locale } = useI18n();
   const agents = usePhasorStore((s) => s.agents);
-  const [expanded, setExpanded] = useState(false);
-  const [copied, setCopied] = useState(false);
-
-  const innerScrollRef = useRef<HTMLDivElement>(null);
-  const innerNearBottomRef = useRef(true);
 
   const isRunning = run?.status === 'running';
   const isQueued = run?.status === 'queued';
   const isCancelled = run?.status === 'cancelled';
   const isFailed = run?.status === 'failed';
   const isRateLimited = run?.status === 'rate_limited';
-  const isCompleted = !isRunning && !isQueued && !isCancelled && !isFailed && !isRateLimited;
 
   const specialist = delegationNode.meta?.specialist as
     | { id?: string; handle?: string; nameZh?: string; nameEn?: string }
@@ -279,36 +266,12 @@ export function DelegationRunCard({
   const effortLabel = effort ? t.composer.shortEfforts[effort] : null;
   const dispatchTime = formatShortTime(delegationNode.createdAt ?? run?.startedAt);
 
-  const segments = useMemo(() => buildDelegatedSegments(executionNodes), [executionNodes]);
   const activePlanTitle = useMemo(() => extractActivePlanTitle(executionNodes), [executionNodes]);
-  const subagentWorkers = useMemo(
-    () => extractSubagentWorkers(executionNodes, !isRunning),
-    [executionNodes, isRunning]
-  );
-  const activeSubagents: ActiveSubagentBrief[] = isRunning
-    ? subagentWorkers
-        .filter((w) => w.status === 'running')
-        .map((w) => ({ id: w.id, role: w.role, typeName: w.typeName, prompt: w.prompt }))
-    : [];
-
   const messageNodes = useMemo(
     () => executionNodes.filter((n) => n.type === 'message'),
     [executionNodes]
   );
-  const combinedCopyText = useMemo(
-    () => messageNodes.map((m) => m.content).join('\n\n').trim(),
-    [messageNodes]
-  );
 
-  // Auto-expand when Process Tree focuses a node inside this delegated run
-  useEffect(() => {
-    if (!focusedNodeId) return;
-    if (executionNodes.some((n) => n.id === focusedNodeId)) {
-      setExpanded(true);
-    }
-  }, [focusedNodeId, executionNodes]);
-
-  // Live timer while delegated run is active
   const runStartMs = run?.startedAt
     ? Date.parse(run.startedAt)
     : Date.parse(delegationNode.createdAt);
@@ -332,22 +295,6 @@ export function DelegationRunCard({
             Date.parse(executionNodes[executionNodes.length - 1].createdAt) - runStartMs
           )
         : 0;
-
-  // Keep inner scroll pinned to bottom while streaming if user hasn't scrolled up
-  const lastExecLen =
-    executionNodes.length > 0 ? executionNodes[executionNodes.length - 1].content.length : 0;
-  useEffect(() => {
-    if (!expanded || !isRunning) return;
-    const el = innerScrollRef.current;
-    if (!el || !innerNearBottomRef.current) return;
-    el.scrollTop = el.scrollHeight;
-  }, [expanded, isRunning, executionNodes.length, lastExecLen]);
-
-  const handleInnerScroll = () => {
-    const el = innerScrollRef.current;
-    if (!el) return;
-    innerNearBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60;
-  };
 
   const toolCallCount = executionNodes.filter((n) => n.type === 'tool_call').length;
   const thoughtCount = executionNodes.filter((n) => n.type === 'thought').length;
@@ -423,45 +370,23 @@ export function DelegationRunCard({
                 icon: <Check className="h-3.5 w-3.5 text-emerald-600" />
               };
 
-  const hasTokenTelemetry = Boolean(
-    run && (run.inputTokens || run.outputTokens || run.contextUsedTokens)
-  );
-  const contextPct =
-    run?.contextUsedTokens && run?.contextWindowSize
-      ? Math.max(1, Math.round((run.contextUsedTokens / run.contextWindowSize) * 100))
-      : null;
-
-  const handleCopyOutput = async (e: React.MouseEvent) => {
-    e.stopPropagation();
-    if (!combinedCopyText) return;
-    try {
-      await navigator.clipboard.writeText(combinedCopyText);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
-    } catch {
-      // Ignore clipboard errors
-    }
-  };
-
   const cardInner = (
     <div className="relative overflow-hidden rounded-[15px] bg-white">
-      {/* Subtle diagonal flowing light sweep while executing */}
       {isRunning && <div className="phasor-delegation-sheen" aria-hidden="true" />}
 
-      {/* Clickable Card Body */}
+      {/* Compact, Wide-Flat Clickable Card (Opens Side Drawer on Click) */}
       <div
         role="button"
         tabIndex={0}
-        onClick={() => setExpanded((v) => !v)}
+        onClick={() => onOpenDetail(delegationNode.runId)}
         onKeyDown={(e) => {
           if (e.key === 'Enter' || e.key === ' ') {
             e.preventDefault();
-            setExpanded((v) => !v);
+            onOpenDetail(delegationNode.runId);
           }
         }}
-        className="group relative z-10 cursor-pointer select-none px-4 py-3 transition hover:bg-slate-50/40"
+        className="group relative z-10 cursor-pointer select-none bg-white px-4 py-3 transition hover:bg-slate-50/40"
       >
-        {/* Top Row: Delegation Label + Status */}
         <div className="flex items-center justify-between gap-2 text-[11.5px]">
           <span className="inline-flex items-center gap-1.5 font-medium text-slate-400">
             <GitFork className="h-3.5 w-3.5 text-slate-400" />
@@ -473,14 +398,13 @@ export function DelegationRunCard({
           </span>
         </div>
 
-        {/* Agent Identity Row */}
-        <div className="mt-2.5 flex flex-wrap items-center gap-2">
-          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-slate-200/80 bg-slate-50/80 shadow-2xs">
-            <AgentBrandIcon agentId={delegationNode.agentId} size={16} />
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border border-slate-200/80 bg-white shadow-2xs">
+            <AgentBrandIcon agentId={delegationNode.agentId} size={14} />
           </span>
-          <span className="text-[14px] font-semibold text-slate-900">{roleLabel}</span>
+          <span className="text-[13.5px] font-semibold text-slate-900">{roleLabel}</span>
           {friendlyModel && (
-            <span className="font-mono text-[11.5px] text-slate-400">{friendlyModel}</span>
+            <span className="font-mono text-[11px] text-slate-400">{friendlyModel}</span>
           )}
           {effortLabel && (
             <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-500">
@@ -489,17 +413,11 @@ export function DelegationRunCard({
           )}
         </div>
 
-        {/* Delegated Prompt */}
-        <p
-          className={`mt-2.5 whitespace-pre-wrap text-[13.5px] leading-[1.6] text-slate-800 ${
-            expanded ? '' : 'line-clamp-2'
-          }`}
-        >
+        <p className="mt-2 line-clamp-2 whitespace-pre-wrap text-[13px] leading-[1.55] text-slate-800">
           {delegationNode.content}
         </p>
 
-        {/* Divider + Live Progress / Result Preview */}
-        <div className="mt-3 border-t border-slate-100 pt-2.5">
+        <div className="mt-2.5 border-t border-slate-100 pt-2">
           <div className="flex items-start gap-1.5 text-[12px] leading-relaxed">
             <span className="mt-0.5 shrink-0">
               {isRunning ? (
@@ -526,8 +444,7 @@ export function DelegationRunCard({
           </div>
         </div>
 
-        {/* Footer Row: Duration & Steps | Process Tree + Details Toggle */}
-        <div className="mt-3 flex items-center justify-between gap-2 text-[11.5px]">
+        <div className="mt-2.5 flex items-center justify-between gap-2 text-[11.5px]">
           <div className="flex min-w-0 items-center gap-2 text-slate-400">
             {totalMs > 0 && <span className="font-mono">{formatDuration(totalMs, locale)}</span>}
             {summaryParts.length > 0 && (
@@ -553,312 +470,18 @@ export function DelegationRunCard({
             </button>
 
             <span className="inline-flex items-center gap-0.5 font-medium text-amber-600 transition group-hover:text-amber-700">
-              <span>{expanded ? t.delegationCard.collapse : t.delegationCard.details}</span>
-              {expanded ? (
-                <ChevronUp className="h-3.5 w-3.5" />
-              ) : (
-                <ChevronDown className="h-3.5 w-3.5" />
-              )}
+              <span>{t.delegationCard.details}</span>
+              <ChevronRight className="h-3.5 w-3.5" />
             </span>
           </div>
         </div>
       </div>
-
-      {/* Expandable Scrollable Execution Process Viewport */}
-      {expanded && (
-        <div className="relative z-10 border-t border-slate-200/80 bg-[#FAFBFD]">
-          <div
-            ref={innerScrollRef}
-            onScroll={handleInnerScroll}
-            className="nowheel nodrag max-h-[420px] space-y-2.5 overflow-y-auto overscroll-contain px-3.5 py-3"
-          >
-            {segments.length === 0 ? (
-              <div className="flex items-center gap-2 py-2 text-xs text-slate-400">
-                {isRunning && <Loader2 className="h-3.5 w-3.5 animate-spin text-sky-500" />}
-                <span>
-                  {isRunning ? t.delegationCard.waitingOutput : t.delegationCard.noEventsYet}
-                </span>
-              </div>
-            ) : (
-              segments.map((seg, segIdx) => {
-                if (seg.kind === 'trace') {
-                  const prevSeg = segIdx > 0 ? segments[segIdx - 1] : null;
-                  const nextSeg = segIdx < segments.length - 1 ? segments[segIdx + 1] : null;
-                  const segStartMs =
-                    prevSeg && prevSeg.kind !== 'trace'
-                      ? Date.parse(prevSeg.node.createdAt)
-                      : runStartMs;
-                  const segEndMs = nextSeg
-                    ? Date.parse(
-                        nextSeg.kind === 'trace'
-                          ? nextSeg.nodes[0].createdAt
-                          : nextSeg.node.createdAt
-                      )
-                    : runEndMs;
-                  const isSegActive = isRunning && segIdx === segments.length - 1;
-
-                  return (
-                    <div key={seg.id} className="-ml-6">
-                      <ExecutionTraceView
-                        run={run}
-                        traceNodes={seg.nodes}
-                        isActive={isSegActive}
-                        isTurnRunning={isRunning}
-                        segmentStartMs={segStartMs}
-                        segmentEndMs={segEndMs}
-                        activePlanTitle={isSegActive ? activePlanTitle : null}
-                        activeSubagents={isSegActive ? activeSubagents : undefined}
-                        streamingNodeIds={streamingNodeIds}
-                        worktreePath={worktreePath}
-                        onTraceNode={onTrace}
-                        onOpenFile={onOpenFile}
-                      />
-                    </div>
-                  );
-                }
-
-                if (seg.kind === 'approval') {
-                  const titleLower = seg.node.title.toLowerCase();
-                  const isApproved = titleLower.startsWith('approved');
-                  const isRejected = titleLower.startsWith('rejected');
-                  const tone = isApproved
-                    ? {
-                        box: 'border-emerald-200/85 bg-emerald-50/60 text-emerald-900',
-                        icon: <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
-                      }
-                    : isRejected
-                      ? {
-                          box: 'border-rose-200/85 bg-rose-50/60 text-rose-900',
-                          icon: <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-rose-600" />
-                        }
-                      : {
-                          box: 'border-amber-200/85 bg-amber-50/70 text-amber-950',
-                          icon: <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-amber-600" />
-                        };
-
-                  return (
-                    <div
-                      key={seg.node.id}
-                      data-node-id={seg.node.id}
-                      className={`group/item rounded-xl border px-3 py-2 text-[11.5px] ${tone.box}`}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex min-w-0 items-center gap-1.5 font-semibold">
-                          {tone.icon}
-                          <span className="truncate">{seg.node.title}</span>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => onTrace(seg.node.id)}
-                          className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium opacity-0 transition hover:bg-black/5 group-hover/item:opacity-100"
-                        >
-                          <GitFork className="h-3 w-3" />
-                          {t.chat.traceLink}
-                        </button>
-                      </div>
-                      {seg.node.content && (
-                        <p className="mt-1 whitespace-pre-wrap break-words text-[11px] opacity-85">
-                          {seg.node.content}
-                        </p>
-                      )}
-                    </div>
-                  );
-                }
-
-                if (seg.kind === 'message') {
-                  return (
-                    <div
-                      key={seg.node.id}
-                      data-node-id={seg.node.id}
-                      className="rounded-xl border border-slate-200/80 bg-white px-3.5 py-2.5 shadow-2xs"
-                    >
-                      <MarkdownView
-                        content={seg.node.content}
-                        isStreaming={Boolean(streamingNodeIds[seg.node.id])}
-                        onOpenFile={onOpenFile}
-                      />
-                    </div>
-                  );
-                }
-
-                if (seg.kind === 'artifact') {
-                  const filePath =
-                    typeof seg.node.meta?.filePath === 'string' ? seg.node.meta.filePath : null;
-                  return (
-                    <div
-                      key={seg.node.id}
-                      data-node-id={seg.node.id}
-                      className="flex items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50/70 px-3 py-2 text-xs"
-                    >
-                      <div className="flex min-w-0 items-center gap-2">
-                        <FileOutput className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
-                        <span className="truncate font-medium text-emerald-900">
-                          {seg.node.title}
-                        </span>
-                        {filePath && (
-                          <button
-                            type="button"
-                            onClick={() => onOpenFile(filePath)}
-                            className="truncate font-mono text-[11px] text-emerald-700 underline decoration-emerald-300 hover:text-emerald-900"
-                          >
-                            {filePath}
-                          </button>
-                        )}
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => onTrace(seg.node.id)}
-                        className="inline-flex shrink-0 items-center gap-1 rounded px-2 py-0.5 text-[10px] font-medium text-emerald-700 hover:bg-emerald-100"
-                      >
-                        <GitFork className="h-3 w-3" />
-                        {t.chat.traceLink}
-                      </button>
-                    </div>
-                  );
-                }
-
-                if (seg.kind === 'error') {
-                  return (
-                    <div
-                      key={seg.node.id}
-                      data-node-id={seg.node.id}
-                      className="rounded-xl border border-rose-200 bg-rose-50/80 px-3 py-2 text-xs text-rose-900"
-                    >
-                      <div className="mb-1 flex items-center justify-between gap-2 font-semibold">
-                        <span className="inline-flex items-center gap-1.5">
-                          <AlertTriangle className="h-3.5 w-3.5 text-rose-600" />
-                          {seg.node.title}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => onTrace(seg.node.id)}
-                          className="inline-flex items-center gap-1 text-[10px] font-medium text-rose-700 hover:underline"
-                        >
-                          <GitFork className="h-3 w-3" />
-                          {t.chat.traceLink}
-                        </button>
-                      </div>
-                      <pre className="whitespace-pre-wrap break-words font-mono text-[11px] leading-relaxed text-rose-800">
-                        {formatReadableError(seg.node.content)}
-                      </pre>
-                    </div>
-                  );
-                }
-
-                return (
-                  <div
-                    key={seg.node.id}
-                    data-node-id={seg.node.id}
-                    className="rounded-lg border border-slate-200/70 bg-white/80 px-2.5 py-1.5 text-[11px] text-slate-600"
-                  >
-                    <span className="font-medium text-slate-700">{seg.node.title}</span>
-                    {seg.node.content && <span className="ml-1.5">{seg.node.content}</span>}
-                  </div>
-                );
-              })
-            )}
-
-            {subagentWorkers.length > 0 && (
-              <LiveSubagentDeck
-                taskId={delegationNode.taskId}
-                workers={subagentWorkers}
-                isTurnActive={isRunning}
-              />
-            )}
-          </div>
-
-          {/* Expanded Footer Bar */}
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200/70 bg-white/85 px-3.5 py-1.5 text-[10.5px] text-slate-400">
-            <div className="flex flex-wrap items-center gap-1.5 font-mono">
-              {isRunning ? (
-                <span className="inline-flex items-center gap-1.5 font-sans text-sky-600">
-                  <Loader2 className="h-3 w-3 animate-spin" />
-                  <span>{formatDuration(totalMs, locale)}</span>
-                </span>
-              ) : (
-                <>
-                  {run?.endedAt && (
-                    <>
-                      <span>{formatShortTime(run.endedAt)}</span>
-                      <span className="text-slate-300">·</span>
-                    </>
-                  )}
-                  <span className="font-sans text-slate-500">{statusMeta.label}</span>
-                  {totalMs > 0 && (
-                    <>
-                      <span className="text-slate-300">·</span>
-                      <span>{formatDuration(totalMs, locale)}</span>
-                    </>
-                  )}
-                  {isCompleted && hasTokenTelemetry && run && (
-                    <>
-                      {typeof run.inputTokens === 'number' && run.inputTokens > 0 && (
-                        <>
-                          <span className="text-slate-300">·</span>
-                          <span>↑ {formatCompactTokens(run.inputTokens)}</span>
-                        </>
-                      )}
-                      {typeof run.outputTokens === 'number' && run.outputTokens > 0 && (
-                        <>
-                          <span className="text-slate-300">·</span>
-                          <span>↓ {formatCompactTokens(run.outputTokens)}</span>
-                        </>
-                      )}
-                      {contextPct !== null && (
-                        <>
-                          <span className="text-slate-300">·</span>
-                          <span className="font-sans">
-                            {t.trace.contextUsed} {contextPct}%
-                          </span>
-                        </>
-                      )}
-                    </>
-                  )}
-                </>
-              )}
-            </div>
-
-            <div className="flex items-center gap-1.5">
-              {combinedCopyText && (
-                <button
-                  type="button"
-                  onClick={(e) => void handleCopyOutput(e)}
-                  title={t.chat.copyTip}
-                  className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-medium text-slate-500 transition hover:bg-slate-100 hover:text-slate-800"
-                >
-                  {copied ? (
-                    <Check className="h-3 w-3 text-emerald-600" />
-                  ) : (
-                    <Copy className="h-3 w-3" />
-                  )}
-                  <span>
-                    {copied
-                      ? locale === 'zh'
-                        ? '已复制'
-                        : 'Copied'
-                      : locale === 'zh'
-                        ? '复制结果'
-                        : 'Copy'}
-                  </span>
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => setExpanded(false)}
-                className="rounded-md px-1.5 py-0.5 text-[10px] font-medium text-slate-500 transition hover:bg-slate-100 hover:text-slate-800"
-              >
-                {t.delegationCard.collapse}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 
   return (
     <div className="phasor-animate-in space-y-2 py-1">
-      {/* Primary Agent Attribution Row (shows which main agent dispatched this delegation) */}
+      {/* Primary Agent Attribution Row */}
       <div className="flex items-center gap-2 text-xs">
         <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md border border-slate-200/80 bg-white shadow-2xs">
           <AgentBrandIcon agentId={fromAgentId} size={13} />
@@ -884,9 +507,8 @@ export function DelegationRunCard({
         <span className="font-mono text-[11px] text-slate-400">{handleLabel}</span>
       </div>
 
-      {/* Main Session 3D Jade Orb + Flowing Connector + Delegated Agent Card */}
+      {/* Main Session 3D Jade Orb + Flowing Connector + Compact Delegated Card */}
       <div className="flex items-start">
-        {/* Left Orb Node */}
         <div className="hidden w-[78px] shrink-0 flex-col items-center pt-2.5 sm:flex">
           <MainSessionOrb isRunning={isRunning} />
           <span className="mt-1.5 text-[12px] font-medium text-slate-700">
@@ -899,25 +521,25 @@ export function DelegationRunCard({
           )}
         </div>
 
-        {/* Horizontal Connector Line (aligned with Orb center) */}
         <div className="relative mt-[42px] hidden h-[1.5px] w-10 shrink-0 overflow-hidden bg-slate-200/90 sm:block md:w-14">
           {isRunning && (
             <span className="phasor-delegation-wire-pulse absolute inset-y-0 left-0 w-1/2 rounded-full" />
           )}
         </div>
 
-        {/* Right Delegated Card (with optical flowing-light border when running) */}
         <div className="min-w-0 flex-1">
           {isRunning ? (
             <div className="phasor-delegation-running">{cardInner}</div>
           ) : (
             <div
-              className={`rounded-2xl border transition-all ${
-                isFailed
-                  ? 'border-rose-200/90 shadow-[0_2px_12px_-4px_rgba(244,63,94,0.1)]'
-                  : isRateLimited
-                    ? 'border-amber-200/90 shadow-[0_2px_12px_-4px_rgba(245,158,11,0.12)]'
-                    : 'border-slate-200/90 shadow-[0_2px_14px_-4px_rgba(15,23,42,0.07)] hover:border-slate-300/90'
+              className={`rounded-2xl border bg-white transition-all ${
+                isSelected
+                  ? 'border-sky-400/90 ring-2 ring-sky-400/25 shadow-[0_4px_18px_-6px_rgba(14,165,233,0.22)]'
+                  : isFailed
+                    ? 'border-rose-200/90 shadow-[0_2px_12px_-4px_rgba(244,63,94,0.1)]'
+                    : isRateLimited
+                      ? 'border-amber-200/90 shadow-[0_2px_12px_-4px_rgba(245,158,11,0.12)]'
+                      : 'border-slate-200/90 shadow-[0_2px_14px_-4px_rgba(15,23,42,0.07)] hover:border-slate-300/90'
               }`}
             >
               {cardInner}
@@ -926,5 +548,440 @@ export function DelegationRunCard({
         </div>
       </div>
     </div>
+  );
+}
+
+/**
+ * Pure-white right-side drawer that displays the complete live/historical execution
+ * (thinking steps, tool calls, approvals, markdown responses, artifacts, errors)
+ * for a clicked delegation card without stretching the main chat stream.
+ */
+export function DelegationDetailDrawer({
+  delegationNode,
+  executionNodes,
+  run,
+  worktreePath,
+  streamingNodeIds,
+  onClose,
+  onTrace,
+  onOpenFile
+}: {
+  delegationNode: EventNode;
+  executionNodes: EventNode[];
+  run?: Run;
+  worktreePath?: string;
+  streamingNodeIds: Record<string, boolean>;
+  onClose: () => void;
+  onTrace: (id: string) => void;
+  onOpenFile: (filePath: string) => void;
+}) {
+  const { t, locale } = useI18n();
+  const agents = usePhasorStore((s) => s.agents);
+  const [copied, setCopied] = useState(false);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const nearBottomRef = useRef(true);
+
+  const isRunning = run?.status === 'running';
+  const isFailed = run?.status === 'failed';
+  const isCancelled = run?.status === 'cancelled';
+  const isCompleted = !isRunning && !isFailed && !isCancelled && run?.status !== 'rate_limited';
+
+  const targetAgentObj = agents.find((a) => a.id === delegationNode.agentId);
+  const specialist = delegationNode.meta?.specialist as
+    | { id?: string; handle?: string; nameZh?: string; nameEn?: string }
+    | null
+    | undefined;
+  const roleLabel = specialist
+    ? locale === 'zh'
+      ? specialist.nameZh ?? `@${delegationNode.agentId}`
+      : specialist.nameEn ?? `@${delegationNode.agentId}`
+    : targetAgentObj?.label ?? `@${delegationNode.agentId}`;
+
+  const rawModel =
+    run?.model ??
+    (typeof delegationNode.meta?.model === 'string' && delegationNode.meta.model
+      ? delegationNode.meta.model
+      : null);
+  const friendlyModel = rawModel
+    ? targetAgentObj?.models?.find((m) => m.id === rawModel)?.label ?? rawModel
+    : null;
+
+  const segments = useMemo(() => buildDelegatedSegments(executionNodes), [executionNodes]);
+  const activePlanTitle = useMemo(() => extractActivePlanTitle(executionNodes), [executionNodes]);
+  const subagentWorkers = useMemo(
+    () => extractSubagentWorkers(executionNodes, !isRunning),
+    [executionNodes, isRunning]
+  );
+  const activeSubagents: ActiveSubagentBrief[] = isRunning
+    ? subagentWorkers
+        .filter((w) => w.status === 'running')
+        .map((w) => ({ id: w.id, role: w.role, typeName: w.typeName, prompt: w.prompt }))
+    : [];
+
+  const messageNodes = useMemo(
+    () => executionNodes.filter((n) => n.type === 'message'),
+    [executionNodes]
+  );
+  const combinedCopyText = useMemo(
+    () => messageNodes.map((m) => m.content).join('\n\n').trim(),
+    [messageNodes]
+  );
+
+  const runStartMs = run?.startedAt
+    ? Date.parse(run.startedAt)
+    : Date.parse(delegationNode.createdAt);
+  const runEndMs = run?.endedAt ? Date.parse(run.endedAt) : undefined;
+  const [liveNowMs, setLiveNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    if (!isRunning) return;
+    setLiveNowMs(Date.now());
+    const timer = setInterval(() => setLiveNowMs(Date.now()), 500);
+    return () => clearInterval(timer);
+  }, [isRunning]);
+
+  const totalMs = runEndMs
+    ? Math.max(0, runEndMs - runStartMs)
+    : isRunning
+      ? Math.max(0, liveNowMs - runStartMs)
+      : executionNodes.length > 0
+        ? Math.max(
+            0,
+            Date.parse(executionNodes[executionNodes.length - 1].createdAt) - runStartMs
+          )
+        : 0;
+
+  const lastExecLen =
+    executionNodes.length > 0 ? executionNodes[executionNodes.length - 1].content.length : 0;
+  useEffect(() => {
+    if (!isRunning) return;
+    const el = scrollRef.current;
+    if (!el || !nearBottomRef.current) return;
+    el.scrollTop = el.scrollHeight;
+  }, [isRunning, executionNodes.length, lastExecLen]);
+
+  const handleCopyOutput = async () => {
+    if (!combinedCopyText) return;
+    try {
+      await navigator.clipboard.writeText(combinedCopyText);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch {
+      // Ignore clipboard errors
+    }
+  };
+
+  const hasTokenTelemetry = Boolean(
+    run && (run.inputTokens || run.outputTokens || run.contextUsedTokens)
+  );
+  const contextPct =
+    run?.contextUsedTokens && run?.contextWindowSize
+      ? Math.max(1, Math.round((run.contextUsedTokens / run.contextWindowSize) * 100))
+      : null;
+
+  return (
+    <aside className="phasor-animate-in flex h-full w-[420px] shrink-0 flex-col border-l border-slate-200/90 bg-white xl:w-[460px]">
+      {/* Pure White Sticky Header */}
+      <div className="flex items-center justify-between gap-2 border-b border-slate-100 bg-white px-4 py-3">
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-slate-200/80 bg-white shadow-2xs">
+            <AgentBrandIcon agentId={delegationNode.agentId} size={15} />
+          </span>
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5">
+              <span className="truncate text-[13px] font-semibold text-slate-900">{roleLabel}</span>
+              {friendlyModel && (
+                <span className="truncate font-mono text-[10.5px] text-slate-400">
+                  {friendlyModel}
+                </span>
+              )}
+            </div>
+            <div className="flex items-center gap-1.5 text-[10.5px] text-slate-400">
+              <span>{t.delegationCard.badge}</span>
+              {totalMs > 0 && (
+                <>
+                  <span>·</span>
+                  <span className="font-mono">{formatDuration(totalMs, locale)}</span>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+
+        <div className="flex shrink-0 items-center gap-1">
+          <button
+            type="button"
+            onClick={() => onTrace(delegationNode.id)}
+            title={t.chat.treeLink}
+            className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium text-slate-500 transition hover:bg-slate-100 hover:text-sky-600"
+          >
+            <GitFork className="h-3.5 w-3.5" />
+            <span>{t.chat.treeLink}</span>
+          </button>
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-lg p-1 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      </div>
+
+      {/* Delegated Prompt Strip */}
+      <div className="border-b border-slate-100 bg-white px-4 py-2.5">
+        <div className="text-[10.5px] font-medium text-slate-400">
+          {locale === 'zh' ? '委派指令' : 'Delegated Instruction'}
+        </div>
+        <p className="mt-1 whitespace-pre-wrap text-[12.5px] leading-relaxed text-slate-800">
+          {delegationNode.content}
+        </p>
+      </div>
+
+      {/* Full-Height Pure White Scrollable Execution Process */}
+      <div
+        ref={scrollRef}
+        onScroll={() => {
+          const el = scrollRef.current;
+          if (!el) return;
+          nearBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60;
+        }}
+        className="flex-1 space-y-3 overflow-y-auto bg-white px-4 py-3"
+      >
+        {segments.length === 0 ? (
+          <div className="flex items-center gap-2 py-4 text-xs text-slate-400">
+            {isRunning && <Loader2 className="h-3.5 w-3.5 animate-spin text-sky-500" />}
+            <span>
+              {isRunning ? t.delegationCard.waitingOutput : t.delegationCard.noEventsYet}
+            </span>
+          </div>
+        ) : (
+          segments.map((seg, segIdx) => {
+            if (seg.kind === 'trace') {
+              const prevSeg = segIdx > 0 ? segments[segIdx - 1] : null;
+              const nextSeg = segIdx < segments.length - 1 ? segments[segIdx + 1] : null;
+              const segStartMs =
+                prevSeg && prevSeg.kind !== 'trace'
+                  ? Date.parse(prevSeg.node.createdAt)
+                  : runStartMs;
+              const segEndMs = nextSeg
+                ? Date.parse(
+                    nextSeg.kind === 'trace'
+                      ? nextSeg.nodes[0].createdAt
+                      : nextSeg.node.createdAt
+                  )
+                : runEndMs;
+              const isSegActive = isRunning && segIdx === segments.length - 1;
+
+              return (
+                <div key={seg.id} className="-ml-6">
+                  <ExecutionTraceView
+                    run={run}
+                    traceNodes={seg.nodes}
+                    isActive={isSegActive}
+                    isTurnRunning={isRunning}
+                    segmentStartMs={segStartMs}
+                    segmentEndMs={segEndMs}
+                    activePlanTitle={isSegActive ? activePlanTitle : null}
+                    activeSubagents={isSegActive ? activeSubagents : undefined}
+                    streamingNodeIds={streamingNodeIds}
+                    worktreePath={worktreePath}
+                    onTraceNode={onTrace}
+                    onOpenFile={onOpenFile}
+                  />
+                </div>
+              );
+            }
+
+            if (seg.kind === 'approval') {
+              const titleLower = seg.node.title.toLowerCase();
+              const isApproved = titleLower.startsWith('approved');
+              const isRejected = titleLower.startsWith('rejected');
+              const tone = isApproved
+                ? {
+                    box: 'border-emerald-200/85 bg-emerald-50/50 text-emerald-900',
+                    icon: <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                  }
+                : isRejected
+                  ? {
+                      box: 'border-rose-200/85 bg-rose-50/50 text-rose-900',
+                      icon: <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-rose-600" />
+                    }
+                  : {
+                      box: 'border-amber-200/85 bg-amber-50/60 text-amber-950',
+                      icon: <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-amber-600" />
+                    };
+              return (
+                <div
+                  key={seg.node.id}
+                  data-node-id={seg.node.id}
+                  className={`rounded-xl border px-3 py-2 text-[11.5px] ${tone.box}`}
+                >
+                  <div className="flex items-center gap-1.5 font-semibold">
+                    {tone.icon}
+                    <span className="truncate">{seg.node.title}</span>
+                  </div>
+                  {seg.node.content && (
+                    <p className="mt-1 whitespace-pre-wrap break-words text-[11px] opacity-85">
+                      {seg.node.content}
+                    </p>
+                  )}
+                </div>
+              );
+            }
+
+            if (seg.kind === 'message') {
+              return (
+                <div
+                  key={seg.node.id}
+                  data-node-id={seg.node.id}
+                  className="rounded-xl border border-slate-100 bg-white px-3 py-2"
+                >
+                  <MarkdownView
+                    content={seg.node.content}
+                    isStreaming={Boolean(streamingNodeIds[seg.node.id])}
+                    onOpenFile={onOpenFile}
+                  />
+                </div>
+              );
+            }
+
+            if (seg.kind === 'artifact') {
+              const filePath =
+                typeof seg.node.meta?.filePath === 'string' ? seg.node.meta.filePath : null;
+              return (
+                <div
+                  key={seg.node.id}
+                  data-node-id={seg.node.id}
+                  className="flex items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50/60 px-3 py-2 text-xs"
+                >
+                  <div className="flex min-w-0 items-center gap-2">
+                    <FileOutput className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                    <span className="truncate font-medium text-emerald-900">{seg.node.title}</span>
+                    {filePath && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenFile(filePath)}
+                        className="truncate font-mono text-[11px] text-emerald-700 underline"
+                      >
+                        {filePath}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            }
+
+            if (seg.kind === 'error') {
+              return (
+                <div
+                  key={seg.node.id}
+                  data-node-id={seg.node.id}
+                  className="rounded-xl border border-rose-200 bg-rose-50/70 px-3 py-2 text-xs text-rose-900"
+                >
+                  <div className="mb-1 flex items-center gap-1.5 font-semibold">
+                    <AlertTriangle className="h-3.5 w-3.5 text-rose-600" />
+                    <span>{seg.node.title}</span>
+                  </div>
+                  <pre className="whitespace-pre-wrap break-words font-mono text-[11px] leading-relaxed text-rose-800">
+                    {formatReadableError(seg.node.content)}
+                  </pre>
+                </div>
+              );
+            }
+
+            return (
+              <div
+                key={seg.node.id}
+                data-node-id={seg.node.id}
+                className="rounded-lg border border-slate-100 bg-white px-2.5 py-1.5 text-[11px] text-slate-600"
+              >
+                <span className="font-medium text-slate-700">{seg.node.title}</span>
+                {seg.node.content && <span className="ml-1.5">{seg.node.content}</span>}
+              </div>
+            );
+          })
+        )}
+
+        {subagentWorkers.length > 0 && (
+          <LiveSubagentDeck
+            taskId={delegationNode.taskId}
+            workers={subagentWorkers}
+            isTurnActive={isRunning}
+          />
+        )}
+      </div>
+
+      {/* Pure White Footer */}
+      <div className="flex items-center justify-between gap-2 border-t border-slate-100 bg-white px-4 py-2 text-[11px] text-slate-400">
+        <div className="flex flex-wrap items-center gap-1.5 font-mono">
+          {isRunning ? (
+            <span className="inline-flex items-center gap-1.5 font-sans text-sky-600">
+              <Loader2 className="h-3 w-3 animate-spin" />
+              <span>{t.delegationCard.running}</span>
+            </span>
+          ) : (
+            <>
+              <span className="font-sans text-slate-500">
+                {isFailed
+                  ? t.delegationCard.failed
+                  : isCancelled
+                    ? t.delegationCard.cancelled
+                    : t.delegationCard.completed}
+              </span>
+              {totalMs > 0 && (
+                <>
+                  <span>·</span>
+                  <span>{formatDuration(totalMs, locale)}</span>
+                </>
+              )}
+              {isCompleted && hasTokenTelemetry && run && (
+                <>
+                  {typeof run.inputTokens === 'number' && run.inputTokens > 0 && (
+                    <>
+                      <span>·</span>
+                      <span>↑ {formatCompactTokens(run.inputTokens)}</span>
+                    </>
+                  )}
+                  {typeof run.outputTokens === 'number' && run.outputTokens > 0 && (
+                    <>
+                      <span>·</span>
+                      <span>↓ {formatCompactTokens(run.outputTokens)}</span>
+                    </>
+                  )}
+                  {contextPct !== null && (
+                    <>
+                      <span>·</span>
+                      <span className="font-sans">
+                        {t.trace.contextUsed} {contextPct}%
+                      </span>
+                    </>
+                  )}
+                </>
+              )}
+            </>
+          )}
+        </div>
+
+        {combinedCopyText && (
+          <button
+            type="button"
+            onClick={() => void handleCopyOutput()}
+            className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[10.5px] font-medium text-slate-500 transition hover:bg-slate-100 hover:text-slate-800"
+          >
+            {copied ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
+            <span>
+              {copied
+                ? locale === 'zh'
+                  ? '已复制'
+                  : 'Copied'
+                : locale === 'zh'
+                  ? '复制结果'
+                  : 'Copy'}
+            </span>
+          </button>
+        )}
+      </div>
+    </aside>
   );
 }

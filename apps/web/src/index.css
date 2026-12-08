@@ -595,3 +595,23 @@
   animation: phasor-card-sheen 2.6s cubic-bezier(0.4, 0, 0.2, 1) infinite;
   pointer-events: none;
 }
+
+/* Luminous breathing highlight wrap for actively running items in the Sidebar */
+@keyframes phasor-sidebar-pulse {
+  0%, 100% {
+    background-color: rgba(224, 242, 254, 0.86);
+    box-shadow:
+      inset 0 0 0 1px rgba(14, 165, 233, 0.5),
+      0 2px 12px -4px rgba(14, 165, 233, 0.26);
+  }
+  50% {
+    background-color: rgba(238, 242, 255, 0.96);
+    box-shadow:
+      inset 0 0 0 1.5px rgba(99, 102, 241, 0.58),
+      0 4px 16px -4px rgba(99, 102, 241, 0.34);
+  }
+}
+
+.phasor-sidebar-running {
+  animation: phasor-sidebar-pulse 2s ease-in-out infinite;
+}
