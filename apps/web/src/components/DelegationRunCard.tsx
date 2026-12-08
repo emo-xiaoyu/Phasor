@@ -193,6 +193,13 @@ function MainSessionOrb({ isRunning }: { isRunning: boolean }) {
   );
 }
 
+export interface DelegationRunEntry {
+  runId: string;
+  run?: Run;
+  delegationNode: EventNode;
+  executionNodes: EventNode[];
+}
+
 export interface DelegationRunCardProps {
   delegationNode: EventNode;
   executionNodes: EventNode[];
@@ -204,16 +211,31 @@ export interface DelegationRunCardProps {
   onTrace: (id: string) => void;
 }
 
-export function DelegationRunCard({
+export interface DelegationGroupCardProps {
+  entries: DelegationRunEntry[];
+  delegationMode?: 'parallel' | 'pipeline' | null;
+  mainAgentId: AgentId;
+  mainModel?: string | null;
+  selectedRunId?: string | null;
+  onOpenDetail: (runId: string) => void;
+  onTrace: (id: string) => void;
+}
+
+function DelegatedAgentCard({
   delegationNode,
   executionNodes,
   run,
-  mainAgentId,
-  mainModel,
   isSelected = false,
   onOpenDetail,
   onTrace
-}: DelegationRunCardProps) {
+}: {
+  delegationNode: EventNode;
+  executionNodes: EventNode[];
+  run?: Run;
+  isSelected?: boolean;
+  onOpenDetail: (runId: string) => void;
+  onTrace: (id: string) => void;
+}) {
   const { t, locale } = useI18n();
   const agents = usePhasorStore((s) => s.agents);
 
@@ -228,30 +250,12 @@ export function DelegationRunCard({
     | null
     | undefined;
 
-  const fromAgentId =
-    (typeof delegationNode.meta?.fromAgentId === 'string' && delegationNode.meta.fromAgentId
-      ? (delegationNode.meta.fromAgentId as AgentId)
-      : null) ?? mainAgentId;
-  const fromAgentObj = agents.find((a) => a.id === fromAgentId);
-  const fromAgentDisplayName = fromAgentObj?.label ?? fromAgentId;
-  const rawFromModel =
-    typeof delegationNode.meta?.fromModel === 'string' && delegationNode.meta.fromModel
-      ? delegationNode.meta.fromModel
-      : fromAgentId === mainAgentId
-        ? (mainModel ?? null)
-        : null;
-  const fromModelLabel = rawFromModel
-    ? fromAgentObj?.models?.find((m) => m.id === rawFromModel)?.label ?? rawFromModel
-    : null;
-
   const targetAgentObj = agents.find((a) => a.id === delegationNode.agentId);
   const roleLabel = specialist
     ? locale === 'zh'
       ? specialist.nameZh ?? `@${delegationNode.agentId}`
       : specialist.nameEn ?? `@${delegationNode.agentId}`
     : targetAgentObj?.label ?? `@${delegationNode.agentId}`;
-
-  const handleLabel = specialist?.handle ?? delegationNode.agentId;
 
   const rawModel =
     run?.model ??
@@ -264,7 +268,6 @@ export function DelegationRunCard({
 
   const effort = (run?.reasoningEffort ?? null) as ReasoningEffort | null;
   const effortLabel = effort ? t.composer.shortEfforts[effort] : null;
-  const dispatchTime = formatShortTime(delegationNode.createdAt ?? run?.startedAt);
 
   const activePlanTitle = useMemo(() => extractActivePlanTitle(executionNodes), [executionNodes]);
   const messageNodes = useMemo(
@@ -479,9 +482,78 @@ export function DelegationRunCard({
     </div>
   );
 
+  if (isRunning) {
+    return <div className="phasor-delegation-running">{cardInner}</div>;
+  }
+
+  return (
+    <div
+      className={`rounded-2xl border bg-white transition-all ${
+        isSelected
+          ? 'border-sky-400/90 ring-2 ring-sky-400/25 shadow-[0_4px_18px_-6px_rgba(14,165,233,0.22)]'
+          : isFailed
+            ? 'border-rose-200/90 shadow-[0_2px_12px_-4px_rgba(244,63,94,0.1)]'
+            : isRateLimited
+              ? 'border-amber-200/90 shadow-[0_2px_12px_-4px_rgba(245,158,11,0.12)]'
+              : 'border-slate-200/90 shadow-[0_2px_14px_-4px_rgba(15,23,42,0.07)] hover:border-slate-300/90'
+      }`}
+    >
+      {cardInner}
+    </div>
+  );
+}
+
+export function DelegationGroupCard({
+  entries,
+  delegationMode = null,
+  mainAgentId,
+  mainModel,
+  selectedRunId = null,
+  onOpenDetail,
+  onTrace
+}: DelegationGroupCardProps) {
+  const { t } = useI18n();
+  const agents = usePhasorStore((s) => s.agents);
+
+  if (entries.length === 0) return null;
+
+  const firstEntry = entries[0];
+  const firstNode = firstEntry.delegationNode;
+  const anyRunning = entries.some((e) => e.run?.status === 'running');
+
+  const fromAgentId =
+    (typeof firstNode.meta?.fromAgentId === 'string' && firstNode.meta.fromAgentId
+      ? (firstNode.meta.fromAgentId as AgentId)
+      : null) ?? mainAgentId;
+  const fromAgentObj = agents.find((a) => a.id === fromAgentId);
+  const fromAgentDisplayName = fromAgentObj?.label ?? fromAgentId;
+  const rawFromModel =
+    typeof firstNode.meta?.fromModel === 'string' && firstNode.meta.fromModel
+      ? firstNode.meta.fromModel
+      : fromAgentId === mainAgentId
+        ? (mainModel ?? null)
+        : null;
+  const fromModelLabel = rawFromModel
+    ? fromAgentObj?.models?.find((m) => m.id === rawFromModel)?.label ?? rawFromModel
+    : null;
+
+  const dispatchTime = formatShortTime(firstNode.createdAt ?? firstEntry.run?.startedAt);
+  const handleLabels = entries.map((e) => {
+    const spec = e.delegationNode.meta?.specialist as { handle?: string } | null | undefined;
+    return spec?.handle ?? e.delegationNode.agentId;
+  });
+
+  const isMulti = entries.length > 1;
+  const modeLabel =
+    isMulti && delegationMode === 'pipeline'
+      ? t.delegationCard.pipelineMode
+      : isMulti
+        ? t.delegationCard.parallelMode
+        : null;
+
   return (
     <div className="phasor-animate-in space-y-2 py-1">
-      {/* Primary Agent Attribution Row */}
+      {/* Primary Agent Attribution Row (rendered once for the whole delegation fan-out) */}
       <div className="flex items-center gap-2 text-xs">
         <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md border border-slate-200/80 bg-white shadow-2xs">
           <AgentBrandIcon agentId={fromAgentId} size={13} />
@@ -499,86 +571,228 @@ export function DelegationRunCard({
       </div>
 
       {/* Top Section Label */}
-      <div className="flex items-center gap-2 text-xs text-slate-500">
+      <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
         <span className="inline-flex h-5 w-5 items-center justify-center rounded-md bg-slate-100 text-slate-600">
           <Bot className="h-3.5 w-3.5" />
         </span>
         <span className="font-semibold text-slate-800">{t.delegationCard.badge}</span>
-        <span className="font-mono text-[11px] text-slate-400">{handleLabel}</span>
+        <span className="font-mono text-[11px] text-slate-400">{handleLabels.join(' · ')}</span>
+        {isMulti && (
+          <span className="inline-flex items-center gap-1 rounded-full border border-slate-200/80 bg-slate-50 px-2 py-0.5 text-[10.5px] font-medium text-slate-600">
+            <span>
+              {entries.length} {t.delegationCard.agentsCountSuffix}
+            </span>
+            {modeLabel && (
+              <>
+                <span className="text-slate-300">·</span>
+                <span className="text-sky-600">{modeLabel}</span>
+              </>
+            )}
+          </span>
+        )}
       </div>
 
-      {/* Main Session 3D Jade Orb + Flowing Connector + Compact Delegated Card */}
-      <div className="flex items-start">
-        <div className="hidden w-[78px] shrink-0 flex-col items-center pt-2.5 sm:flex">
-          <MainSessionOrb isRunning={isRunning} />
-          <span className="mt-1.5 text-[12px] font-medium text-slate-700">
-            {t.delegationCard.mainSession}
-          </span>
-          {dispatchTime && (
-            <span className="mt-0.5 font-mono text-[10.5px] text-slate-400">
-              {dispatchTime} {t.delegationCard.dispatchedAt}
+      {/* Single Main Session Jade Orb + Direct or Branching Optical Connector + Delegated Card(s) */}
+      {!isMulti ? (
+        <div
+          className="flex items-start"
+          data-node-id={firstNode.id}
+          data-run-id={firstEntry.runId}
+        >
+          <div className="hidden w-[78px] shrink-0 flex-col items-center pt-2.5 sm:flex">
+            <MainSessionOrb isRunning={anyRunning} />
+            <span className="mt-1.5 text-[12px] font-medium text-slate-700">
+              {t.delegationCard.mainSession}
             </span>
-          )}
-        </div>
-
-        {/* Wide Optical Pulse Laser Bridge (aligned with Orb center) */}
-        <div className="relative mt-[32px] hidden h-5 w-20 shrink-0 items-center sm:flex md:w-28">
-          {/* Base optical fiber rail */}
-          <div
-            className={`relative h-[2px] w-full overflow-hidden rounded-full ${
-              isRunning
-                ? 'bg-gradient-to-r from-emerald-200/90 via-sky-200/90 to-violet-200/90'
-                : 'bg-gradient-to-r from-emerald-200/70 via-slate-200/90 to-slate-200/90'
-            }`}
-          >
-            {isRunning && (
-              <>
-                <span className="phasor-delegation-wire-pulse absolute inset-y-0 left-0 w-[46%] rounded-full" />
-                <span className="phasor-delegation-wire-pulse phasor-delegation-wire-pulse-delayed absolute inset-y-0 left-0 w-[34%] rounded-full opacity-80" />
-              </>
+            {dispatchTime && (
+              <span className="mt-0.5 font-mono text-[10.5px] text-slate-400">
+                {dispatchTime} {t.delegationCard.dispatchedAt}
+              </span>
             )}
           </div>
 
-          {/* Left emitter terminal dot (orb side) */}
-          <span
-            className={`pointer-events-none absolute left-0 h-2 w-2 -translate-x-1/2 rounded-full transition-all ${
-              isRunning
-                ? 'bg-emerald-400 shadow-[0_0_8px_rgba(16,185,129,0.9)] phasor-orb-pulse'
-                : 'bg-emerald-300/80'
-            }`}
-          />
-
-          {/* Right receiver terminal dot (card edge) */}
-          <span
-            className={`pointer-events-none absolute right-0 h-2 w-2 translate-x-1/2 rounded-full transition-all ${
-              isRunning
-                ? 'bg-sky-400 shadow-[0_0_9px_rgba(14,165,233,0.95)] phasor-orb-pulse'
-                : 'bg-slate-300/90'
-            }`}
-          />
-        </div>
-
-        <div className="min-w-0 flex-1">
-          {isRunning ? (
-            <div className="phasor-delegation-running">{cardInner}</div>
-          ) : (
+          {/* Wide Optical Pulse Laser Bridge (aligned with Orb center) */}
+          <div className="relative mt-[32px] hidden h-5 w-20 shrink-0 items-center sm:flex md:w-28">
             <div
-              className={`rounded-2xl border bg-white transition-all ${
-                isSelected
-                  ? 'border-sky-400/90 ring-2 ring-sky-400/25 shadow-[0_4px_18px_-6px_rgba(14,165,233,0.22)]'
-                  : isFailed
-                    ? 'border-rose-200/90 shadow-[0_2px_12px_-4px_rgba(244,63,94,0.1)]'
-                    : isRateLimited
-                      ? 'border-amber-200/90 shadow-[0_2px_12px_-4px_rgba(245,158,11,0.12)]'
-                      : 'border-slate-200/90 shadow-[0_2px_14px_-4px_rgba(15,23,42,0.07)] hover:border-slate-300/90'
+              className={`relative h-[2px] w-full overflow-hidden rounded-full ${
+                anyRunning
+                  ? 'bg-gradient-to-r from-emerald-200/90 via-sky-200/90 to-violet-200/90'
+                  : 'bg-gradient-to-r from-emerald-200/70 via-slate-200/90 to-slate-200/90'
               }`}
             >
-              {cardInner}
+              {anyRunning && (
+                <>
+                  <span className="phasor-delegation-wire-pulse absolute inset-y-0 left-0 w-[46%] rounded-full" />
+                  <span className="phasor-delegation-wire-pulse phasor-delegation-wire-pulse-delayed absolute inset-y-0 left-0 w-[34%] rounded-full opacity-80" />
+                </>
+              )}
             </div>
-          )}
+
+            <span
+              className={`pointer-events-none absolute left-0 h-2 w-2 -translate-x-1/2 rounded-full transition-all ${
+                anyRunning
+                  ? 'bg-emerald-400 shadow-[0_0_8px_rgba(16,185,129,0.9)] phasor-orb-pulse'
+                  : 'bg-emerald-300/80'
+              }`}
+            />
+
+            <span
+              className={`pointer-events-none absolute right-0 h-2 w-2 translate-x-1/2 rounded-full transition-all ${
+                anyRunning
+                  ? 'bg-sky-400 shadow-[0_0_9px_rgba(14,165,233,0.95)] phasor-orb-pulse'
+                  : 'bg-slate-300/90'
+              }`}
+            />
+          </div>
+
+          <div className="min-w-0 flex-1">
+            <DelegatedAgentCard
+              delegationNode={firstNode}
+              executionNodes={firstEntry.executionNodes}
+              run={firstEntry.run}
+              isSelected={selectedRunId === firstEntry.runId}
+              onOpenDetail={onOpenDetail}
+              onTrace={onTrace}
+            />
+          </div>
         </div>
-      </div>
+      ) : (
+        <div className="flex items-stretch">
+          {/* Single Main Session Jade Orb vertically centered across all delegated cards */}
+          <div className="hidden shrink-0 items-center sm:flex">
+            <div className="flex w-[78px] shrink-0 flex-col items-center">
+              <MainSessionOrb isRunning={anyRunning} />
+              <span className="mt-1.5 text-[12px] font-medium text-slate-700">
+                {t.delegationCard.mainSession}
+              </span>
+              {dispatchTime && (
+                <span className="mt-0.5 whitespace-nowrap font-mono text-[10.5px] text-slate-400">
+                  {dispatchTime} {t.delegationCard.dispatchedAt}
+                </span>
+              )}
+            </div>
+
+            {/* Horizontal trunk rail from Orb equator to vertical fan-out spine */}
+            <div className="relative mb-[38px] flex h-5 w-8 shrink-0 items-center md:w-12">
+              <div
+                className={`relative h-[2px] w-full overflow-hidden rounded-full ${
+                  anyRunning
+                    ? 'bg-gradient-to-r from-emerald-200/90 via-sky-200/90 to-sky-300/90'
+                    : 'bg-gradient-to-r from-emerald-200/70 to-slate-200/90'
+                }`}
+              >
+                {anyRunning && (
+                  <span className="phasor-delegation-wire-pulse absolute inset-y-0 left-0 w-[55%] rounded-full" />
+                )}
+              </div>
+
+              <span
+                className={`pointer-events-none absolute left-0 h-2 w-2 -translate-x-1/2 rounded-full transition-all ${
+                  anyRunning
+                    ? 'bg-emerald-400 shadow-[0_0_8px_rgba(16,185,129,0.9)] phasor-orb-pulse'
+                    : 'bg-emerald-300/80'
+                }`}
+              />
+
+              <span
+                className={`pointer-events-none absolute right-0 z-10 h-2 w-2 translate-x-1/2 rounded-full transition-all ${
+                  anyRunning
+                    ? 'bg-sky-400 shadow-[0_0_8px_rgba(14,165,233,0.9)]'
+                    : 'bg-slate-300/90'
+                }`}
+              />
+            </div>
+          </div>
+
+          {/* Fan-out stack of delegated sub-agent cards */}
+          <div className="flex min-w-0 flex-1 flex-col">
+            {entries.map((entry, idx) => {
+              const isFirst = idx === 0;
+              const isLast = idx === entries.length - 1;
+              const entryRunning = entry.run?.status === 'running';
+              return (
+                <div
+                  key={entry.runId}
+                  data-node-id={entry.delegationNode.id}
+                  data-run-id={entry.runId}
+                  className="relative flex items-stretch py-1.5"
+                >
+                  {/* Vertical spine segment + horizontal branch rail */}
+                  <div className="relative hidden w-12 shrink-0 items-center sm:flex md:w-16">
+                    <span
+                      aria-hidden="true"
+                      className={`pointer-events-none absolute left-0 w-[2px] -translate-x-1/2 ${
+                        anyRunning ? 'bg-sky-200/90' : 'bg-slate-200/90'
+                      } ${
+                        isFirst
+                          ? 'top-1/2 bottom-0'
+                          : isLast
+                            ? 'top-0 bottom-1/2'
+                            : 'top-0 bottom-0'
+                      }`}
+                    />
+                    <div
+                      className={`relative h-[2px] w-full overflow-hidden rounded-r-full ${
+                        entryRunning
+                          ? 'bg-gradient-to-r from-sky-200/90 via-sky-300/90 to-violet-200/90'
+                          : 'bg-slate-200/90'
+                      }`}
+                    >
+                      {entryRunning && (
+                        <>
+                          <span className="phasor-delegation-wire-pulse absolute inset-y-0 left-0 w-[46%] rounded-full" />
+                          <span className="phasor-delegation-wire-pulse phasor-delegation-wire-pulse-delayed absolute inset-y-0 left-0 w-[34%] rounded-full opacity-80" />
+                        </>
+                      )}
+                    </div>
+                    <span
+                      className={`pointer-events-none absolute right-0 h-2 w-2 translate-x-1/2 rounded-full transition-all ${
+                        entryRunning
+                          ? 'bg-sky-400 shadow-[0_0_9px_rgba(14,165,233,0.95)] phasor-orb-pulse'
+                          : 'bg-slate-300/90'
+                      }`}
+                    />
+                  </div>
+
+                  <div className="min-w-0 flex-1">
+                    <DelegatedAgentCard
+                      delegationNode={entry.delegationNode}
+                      executionNodes={entry.executionNodes}
+                      run={entry.run}
+                      isSelected={selectedRunId === entry.runId}
+                      onOpenDetail={onOpenDetail}
+                      onTrace={onTrace}
+                    />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
     </div>
+  );
+}
+
+export function DelegationRunCard({
+  delegationNode,
+  executionNodes,
+  run,
+  mainAgentId,
+  mainModel,
+  isSelected = false,
+  onOpenDetail,
+  onTrace
+}: DelegationRunCardProps) {
+  return (
+    <DelegationGroupCard
+      entries={[{ runId: delegationNode.runId, run, delegationNode, executionNodes }]}
+      mainAgentId={mainAgentId}
+      mainModel={mainModel}
+      selectedRunId={isSelected ? delegationNode.runId : null}
+      onOpenDetail={onOpenDetail}
+      onTrace={onTrace}
+    />
   );
 }
 

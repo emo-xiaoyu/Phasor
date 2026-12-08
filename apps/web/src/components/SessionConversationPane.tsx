@@ -31,7 +31,11 @@ import { usePhasorStore } from '../store';
 import { AgentBrandIcon } from './AgentBrandIcon';
 import { UserMessageWithAttachments } from './AttachmentStrip';
 import { ComposerBox } from './ComposerBox';
-import { DelegationDetailDrawer, DelegationRunCard } from './DelegationRunCard';
+import {
+  DelegationDetailDrawer,
+  DelegationGroupCard,
+  type DelegationRunEntry
+} from './DelegationRunCard';
 import { type ActiveSubagentBrief, ExecutionTraceView } from './ExecutionTraceView';
 import { DispatchedAgentsBanner, LiveSubagentDeck } from './LiveSubagentDeck';
 import { MarkdownView } from './MarkdownView';
@@ -40,12 +44,11 @@ import { extractSubagentWorkers } from '../lib/subagent-tracker';
 type ChatDisplayItem =
   | { kind: 'single'; node: EventNode }
   | {
-      kind: 'delegation_run';
+      kind: 'delegation_group';
       id: string;
-      runId: string;
-      run?: Run;
-      delegationNode: EventNode;
-      executionNodes: EventNode[];
+      batchId: string | null;
+      delegationMode: 'parallel' | 'pipeline' | null;
+      entries: DelegationRunEntry[];
     }
   | {
       kind: 'assistant_turn';
@@ -65,6 +68,7 @@ type TurnSegment =
 const STANDALONE_TYPES = new Set<EventNode['type']>(['prompt', 'delegation', 'handover', 'approval']);
 const EMPTY_NODES: EventNode[] = [];
 const EMPTY_RUNS: Run[] = [];
+const LEGACY_DELEGATION_GROUP_WINDOW_MS = 5000;
 
 function buildChatDisplayItems(
   nodes: EventNode[],
@@ -72,26 +76,73 @@ function buildChatDisplayItems(
   activeRun?: Run
 ): ChatDisplayItem[] {
   const items: ChatDisplayItem[] = [];
-  const delegationByRunId = new Map<
-    string,
-    Extract<ChatDisplayItem, { kind: 'delegation_run' }>
-  >();
+  const delegationByRunId = new Map<string, DelegationRunEntry>();
+  const groupByBatchId = new Map<string, Extract<ChatDisplayItem, { kind: 'delegation_group' }>>();
   let activeRunSeenInAssistant = false;
 
   for (const node of nodes) {
     if (node.type === 'delegation') {
-      const delegationItem: Extract<ChatDisplayItem, { kind: 'delegation_run' }> = {
-        kind: 'delegation_run',
-        id: `delegation-${node.runId}-${node.id}`,
+      const entry: DelegationRunEntry = {
         runId: node.runId,
         run: runsById.get(node.runId),
         delegationNode: node,
         executionNodes: []
       };
-      items.push(delegationItem);
-      delegationByRunId.set(node.runId, delegationItem);
+      delegationByRunId.set(node.runId, entry);
       if (activeRun && node.runId === activeRun.id) {
         activeRunSeenInAssistant = true;
+      }
+
+      const batchId =
+        typeof node.meta?.delegationBatchId === 'string' && node.meta.delegationBatchId
+          ? node.meta.delegationBatchId
+          : null;
+      const delegationMode: 'parallel' | 'pipeline' | null =
+        node.meta?.delegationMode === 'pipeline'
+          ? 'pipeline'
+          : node.meta?.delegationMode === 'parallel'
+            ? 'parallel'
+            : null;
+
+      if (batchId && groupByBatchId.has(batchId)) {
+        const existingGroup = groupByBatchId.get(batchId)!;
+        existingGroup.entries.push(entry);
+        if (!existingGroup.delegationMode && delegationMode) {
+          existingGroup.delegationMode = delegationMode;
+        }
+        continue;
+      }
+
+      const prev = items[items.length - 1];
+      if (!batchId && prev && prev.kind === 'delegation_group' && !prev.batchId) {
+        const firstPrevNode = prev.entries[0]?.delegationNode;
+        const lastPrevNode = prev.entries[prev.entries.length - 1]?.delegationNode;
+        const sameFromAgent =
+          (firstPrevNode?.meta?.fromAgentId ?? null) === (node.meta?.fromAgentId ?? null);
+        const sameFromModel =
+          (firstPrevNode?.meta?.fromModel ?? null) === (node.meta?.fromModel ?? null);
+        const prevMs = lastPrevNode ? Date.parse(lastPrevNode.createdAt) : Number.NaN;
+        const curMs = Date.parse(node.createdAt);
+        const withinWindow =
+          !Number.isNaN(prevMs) &&
+          !Number.isNaN(curMs) &&
+          Math.abs(curMs - prevMs) <= LEGACY_DELEGATION_GROUP_WINDOW_MS;
+        if (sameFromAgent && sameFromModel && withinWindow) {
+          prev.entries.push(entry);
+          continue;
+        }
+      }
+
+      const group: Extract<ChatDisplayItem, { kind: 'delegation_group' }> = {
+        kind: 'delegation_group',
+        id: `delegation-group-${batchId ?? node.runId}-${node.id}`,
+        batchId,
+        delegationMode,
+        entries: [entry]
+      };
+      items.push(group);
+      if (batchId) {
+        groupByBatchId.set(batchId, group);
       }
       continue;
     }
@@ -1285,11 +1336,14 @@ export function SessionConversationPane({
   );
   const runsById = new Map(runs.map((r) => [r.id, r]));
   const displayItems = buildChatDisplayItems(nodes, runsById, activeRun);
-  const selectedDelegationItem = selectedDelegationRunId
-    ? displayItems.find(
-        (item): item is Extract<ChatDisplayItem, { kind: 'delegation_run' }> =>
-          item.kind === 'delegation_run' && item.runId === selectedDelegationRunId
-      ) ?? null
+  const selectedDelegationItem: DelegationRunEntry | null = selectedDelegationRunId
+    ? displayItems
+        .filter(
+          (item): item is Extract<ChatDisplayItem, { kind: 'delegation_group' }> =>
+            item.kind === 'delegation_group'
+        )
+        .flatMap((group) => group.entries)
+        .find((entry) => entry.runId === selectedDelegationRunId) ?? null
     : null;
   const isCanvas = variant === 'canvas';
 
@@ -1418,23 +1472,20 @@ export function SessionConversationPane({
           ) : (
             <div className={isCanvas ? 'space-y-3.5' : 'mx-auto max-w-3xl space-y-4'}>
               {displayItems.map((item) =>
-                item.kind === 'delegation_run' ? (
+                item.kind === 'delegation_group' ? (
                   <div
                     key={item.id}
-                    data-node-id={item.delegationNode.id}
-                    data-run-id={item.runId}
                     data-focus-key={item.id}
                     className={`transition-all duration-300 ${
                       focusedKey === item.id ? 'rounded-2xl ring-2 ring-sky-400/80 ring-offset-2' : ''
                     }`}
                   >
-                    <DelegationRunCard
-                      delegationNode={item.delegationNode}
-                      executionNodes={item.executionNodes}
-                      run={item.run}
+                    <DelegationGroupCard
+                      entries={item.entries}
+                      delegationMode={item.delegationMode}
                       mainAgentId={task.activeAgentId}
                       mainModel={task.activeModel ?? null}
-                      isSelected={selectedDelegationRunId === item.runId}
+                      selectedRunId={selectedDelegationRunId}
                       onOpenDetail={(runId) =>
                         setSelectedDelegationRunId((prev) => (prev === runId ? null : runId))
                       }

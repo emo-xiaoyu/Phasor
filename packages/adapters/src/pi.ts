@@ -186,11 +186,20 @@ export const piAdapter: AgentAdapter = {
           if (type === 'message_update') {
             const ev = obj.assistantMessageEvent as { type?: string; delta?: string } | undefined;
             if (ev?.type === 'text_delta' && ev.delta && ctx.emitDelta) {
+              fatalPiError = null;
+              sawRateLimit = false;
               streamedMessage = true;
               ctx.emitDelta({ channel: 'message', title: 'Pi Response', delta: ev.delta });
             } else if (ev?.type === 'thinking_delta' && ev.delta && ctx.emitDelta) {
+              fatalPiError = null;
+              sawRateLimit = false;
               streamedThought = true;
               ctx.emitDelta({ channel: 'thought', title: 'Pi Thinking', delta: ev.delta });
+            }
+          } else if (type === 'auto_retry_end') {
+            if (obj.success === true) {
+              fatalPiError = null;
+              sawRateLimit = false;
             }
           } else if (type === 'message_end' || type === 'turn_end' || type === 'assistant_message') {
             const hadStreamed = streamedMessage;
@@ -239,6 +248,13 @@ export const piAdapter: AgentAdapter = {
               }
               return;
             }
+
+            // A subsequent non-error assistant completion means any earlier transient
+            // error was recovered by Pi's internal auto-retry.
+            if (msg && msg.stopReason !== 'error') {
+              fatalPiError = null;
+              sawRateLimit = false;
+            }
             if (type === 'turn_end') return;
 
             const textFromBlocks = Array.isArray(msg?.content)
@@ -255,6 +271,8 @@ export const piAdapter: AgentAdapter = {
               ctx.emit({ type: 'message', title: 'Pi Response', content: text });
             }
           } else if (type === 'tool_execution_start') {
+            fatalPiError = null;
+            sawRateLimit = false;
             flushStreams();
             ctx.emit({
               type: 'tool_call',
