@@ -9,6 +9,8 @@ import {
   CheckSquare,
   ChevronRight,
   ClipboardList,
+  CornerDownRight,
+  Folder,
   FolderOpen,
   FolderTree,
   Layers,
@@ -873,28 +875,38 @@ export function Sidebar() {
                           addTaskToCanvas(task.id, undefined, true);
                         }
                       }}
+                      title={`${task.title}${task.branchName ? ` · ${task.branchName}` : ''}`}
                       className={`group relative cursor-pointer rounded-lg transition-all ${
-                        isChild ? 'px-2 py-1.5' : 'px-2.5 py-2'
+                        isChild ? 'px-2 py-1' : 'px-2 py-1.5'
                       } ${
                         selected
-                          ? 'bg-white text-slate-950 shadow-[0_1px_6px_-2px_rgba(15,23,42,0.12)] ring-1 ring-slate-200/90'
+                          ? 'bg-white text-slate-950 shadow-[0_1px_5px_-2px_rgba(15,23,42,0.12)] ring-1 ring-slate-200/90'
                           : 'text-slate-700 hover:bg-slate-100/75'
                       }`}
                     >
                       {selected && (
-                        <span className="absolute top-2 bottom-2 left-0 w-[2.5px] rounded-full bg-sky-500" />
+                        <span
+                          className={`absolute top-1.5 bottom-1.5 left-0 w-[2.5px] rounded-full ${
+                            isChild ? 'bg-violet-500' : 'bg-sky-500'
+                          }`}
+                        />
                       )}
 
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex min-w-0 items-center gap-2">
-                          {!isChild && children.length > 0 && (
+                      <div className="flex items-center justify-between gap-1.5">
+                        <div className="flex min-w-0 items-center gap-1.5">
+                          {isChild ? (
+                            <CornerDownRight
+                              strokeWidth={1.75}
+                              className="h-3 w-3 shrink-0 text-violet-400/90"
+                            />
+                          ) : children.length > 0 ? (
                             <button
                               type="button"
                               onClick={(e) => {
                                 e.stopPropagation();
                                 setCollapsedTopics((prev) => ({ ...prev, [task.id]: !topicCollapsed }));
                               }}
-                              className="-ml-1 rounded p-0.5 text-slate-400 hover:bg-slate-200/60 hover:text-slate-700"
+                              className="-ml-0.5 rounded p-0.5 text-slate-400 hover:bg-slate-200/60 hover:text-slate-700"
                             >
                               <ChevronRight
                                 strokeWidth={1.75}
@@ -903,11 +915,17 @@ export function Sidebar() {
                                 }`}
                               />
                             </button>
-                          )}
+                          ) : null}
 
                           {/* Agent Icon with Corner Status Micro-Dot */}
-                          <span className="relative flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-slate-100/80">
-                            <AgentBrandIcon agentId={task.activeAgentId} size={isChild ? 12 : 13} />
+                          <span
+                            className={`relative flex shrink-0 items-center justify-center rounded-md ${
+                              isChild
+                                ? 'h-4 w-4 bg-violet-50/70'
+                                : 'h-5 w-5 bg-slate-100/80'
+                            }`}
+                          >
+                            <AgentBrandIcon agentId={task.activeAgentId} size={isChild ? 11 : 13} />
                             <span
                               className={`absolute -right-0.5 -bottom-0.5 h-1.5 w-1.5 rounded-full ring-1 ring-white ${
                                 STATUS_DOT[task.status] ?? STATUS_DOT.todo
@@ -917,16 +935,37 @@ export function Sidebar() {
 
                           <span
                             className={`truncate ${
-                              isChild ? 'text-[12px]' : 'text-[12.5px]'
-                            } ${selected ? 'font-semibold text-slate-950' : 'font-medium text-slate-700'}`}
+                              isChild ? 'text-[11.5px]' : 'text-[12.5px]'
+                            } ${
+                              selected
+                                ? 'font-semibold text-slate-950'
+                                : isChild
+                                  ? 'font-normal text-slate-600'
+                                  : 'font-medium text-slate-800'
+                            }`}
                           >
                             {task.title}
                           </span>
 
                           {isChild && renderSubTopicTag(task.subTopicKind)}
                           {!isChild && children.length > 0 && (
-                            <span className="shrink-0 text-[10px] font-medium text-slate-400">
+                            <span className="shrink-0 rounded-full bg-violet-50 px-1.5 py-0 text-[9.5px] font-semibold text-violet-600">
                               {children.length}
+                            </span>
+                          )}
+                          {!isChild && checks.length > 0 && (
+                            <span className="inline-flex shrink-0 items-center gap-0.5 text-[9.5px] text-slate-400">
+                              <CheckSquare strokeWidth={1.6} className="h-2.5 w-2.5" />
+                              {doneChecks}/{checks.length}
+                            </span>
+                          )}
+                          {!isChild && (task.priority === 'urgent' || task.priority === 'high') && (
+                            <span
+                              className={`shrink-0 text-[9px] font-semibold ${
+                                task.priority === 'urgent' ? 'text-rose-600' : 'text-amber-600'
+                              }`}
+                            >
+                              {t.board.priorities[task.priority]}
                             </span>
                           )}
                           {onCanvas && (
@@ -1020,33 +1059,10 @@ export function Sidebar() {
                           </div>
                         </div>
                       </div>
-
-                      {!isChild && (
-                        <div className="mt-1 flex items-center justify-between gap-2 pl-7 text-[10.5px] text-slate-400">
-                          <span className="truncate font-mono">{task.branchName}</span>
-                          <div className="flex shrink-0 items-center gap-1.5">
-                            {checks.length > 0 && (
-                              <span className="inline-flex items-center gap-0.5 text-[10px] text-slate-400">
-                                <CheckSquare strokeWidth={1.6} className="h-2.5 w-2.5" />
-                                {doneChecks}/{checks.length}
-                              </span>
-                            )}
-                            {(task.priority === 'urgent' || task.priority === 'high') && (
-                              <span
-                                className={`text-[9.5px] font-semibold ${
-                                  task.priority === 'urgent' ? 'text-rose-600' : 'text-amber-600'
-                                }`}
-                              >
-                                {t.board.priorities[task.priority]}
-                              </span>
-                            )}
-                          </div>
-                        </div>
-                      )}
                     </div>
 
                     {!isChild && children.length > 0 && !topicCollapsed && (
-                      <div className="ml-4 space-y-0.5 border-l border-slate-200/80 pl-2">
+                      <div className="ml-4 space-y-0.5 border-l border-violet-200/80 pl-2">
                         {children.map((child) => renderTaskRow(child, true))}
                       </div>
                     )}
@@ -1084,8 +1100,8 @@ export function Sidebar() {
                     (childrenByParent.get(item.id) ?? []).some((c) => c.status === 'running')
                 );
                 return (
-                  <div key={key} className="space-y-0.5">
-                    <div className="group/proj flex items-center justify-between gap-1 rounded-md px-1.5 py-1 text-[11px] font-medium text-slate-500 transition hover:text-slate-800">
+                  <div key={key} className="mb-1.5 space-y-0.5">
+                    <div className="group/proj flex items-center justify-between gap-1 rounded-lg px-1.5 py-1 text-[11.5px] font-medium text-slate-600 transition hover:bg-slate-100/80 hover:text-slate-900">
                       <button
                         type="button"
                         onClick={() =>
@@ -1099,10 +1115,15 @@ export function Sidebar() {
                             isProjCollapsed ? '' : 'rotate-90'
                           }`}
                         />
-                        <span className="truncate font-semibold tracking-tight text-slate-600">
+                        {isProjCollapsed ? (
+                          <Folder strokeWidth={1.75} className="h-3.5 w-3.5 shrink-0 text-amber-500/90" />
+                        ) : (
+                          <FolderOpen strokeWidth={1.75} className="h-3.5 w-3.5 shrink-0 text-amber-500" />
+                        )}
+                        <span className="truncate font-semibold tracking-tight text-slate-800">
                           {group.label}
                         </span>
-                        <span className="shrink-0 text-[10px] font-normal text-slate-400">
+                        <span className="shrink-0 rounded-full bg-slate-200/70 px-1.5 py-0 text-[9.5px] font-medium text-slate-500">
                           {group.items.length}
                         </span>
                         {hasRunningInGroup && (
@@ -1119,7 +1140,7 @@ export function Sidebar() {
                       </button>
                     </div>
                     {!isProjCollapsed && (
-                      <div className="space-y-0.5">
+                      <div className="ml-2.5 space-y-0.5 border-l border-slate-200/85 pl-2">
                         {group.items.map((task) => renderTaskRow(task, false))}
                       </div>
                     )}

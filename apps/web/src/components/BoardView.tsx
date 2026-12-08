@@ -14,19 +14,26 @@ import {
   AlertTriangle,
   Archive,
   ArchiveRestore,
+  Brain,
   Check,
   CheckSquare,
   ChevronDown,
   ChevronRight,
   CopyCheck,
+  CornerDownRight,
   FileDiff,
+  FilePenLine,
+  FileText,
   Filter,
+  Folder,
   GitBranch,
   GitCommit,
+  GitFork,
   GripVertical,
   Layers,
   ListChecks,
   Maximize2,
+  MessageSquare,
   Play,
   Plus,
   RotateCcw,
@@ -34,13 +41,16 @@ import {
   ShieldAlert,
   Sparkles,
   Square,
+  Terminal,
   Trash2,
+  Wrench,
   X,
   Zap
 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api';
 import { useI18n } from '../i18n';
+import { resolveAgentSelectionDefaults } from '../lib/agent-defaults';
 import { usePhasorStore } from '../store';
 import { AgentBrandIcon } from './AgentBrandIcon';
 import { HeartbeatModal } from './HeartbeatModal';
@@ -99,6 +109,302 @@ interface BoardTaskCardProps {
   onInspect: (taskId: string) => void;
 }
 
+type BoardLiveStepKind = 'thought' | 'read' | 'edit' | 'search' | 'command' | 'tool' | 'message';
+
+interface BoardLiveStep {
+  id: string;
+  kind: BoardLiveStepKind;
+  label: string;
+  text: string;
+}
+
+function classifyBoardNodeStep(node: EventNode, isZh: boolean): BoardLiveStep | null {
+  if (node.type === 'thought') {
+    const firstLine = node.content.trim().split(/\r?\n/)[0] || node.title;
+    return {
+      id: node.id,
+      kind: 'thought',
+      label: isZh ? '思考' : 'Think',
+      text: firstLine.slice(0, 96)
+    };
+  }
+  if (node.type === 'tool_call') {
+    const toolName = String(node.meta?.toolName ?? node.title ?? 'tool').trim();
+    const acpKind = String(node.meta?.acpKind ?? '').toLowerCase();
+    const lower = toolName.toLowerCase();
+    const locations = Array.isArray(node.meta?.locations)
+      ? (node.meta.locations as Array<{ path?: string }>)
+      : [];
+    let filePath = locations[0]?.path ? String(locations[0].path) : '';
+    let cmdPreview = '';
+    let searchPreview = '';
+    if (!filePath || lower.includes('command') || lower.includes('bash') || lower.includes('grep') || lower.includes('search')) {
+      try {
+        const parsed = JSON.parse(node.content) as Record<string, unknown>;
+        if (!filePath) {
+          const cand =
+            parsed.Path ?? parsed.path ?? parsed.file_path ?? parsed.AbsolutePath ?? parsed.TargetFile;
+          if (typeof cand === 'string') filePath = cand;
+        }
+        const cmd = parsed.CommandLine ?? parsed.command ?? parsed.cmd;
+        if (typeof cmd === 'string') cmdPreview = cmd.trim();
+        const q = parsed.Query ?? parsed.query ?? parsed.Pattern ?? parsed.pattern;
+        if (typeof q === 'string') searchPreview = q.trim();
+      } catch {
+        // Ignore non-JSON payload
+      }
+    }
+    const shortPath = filePath
+      ? filePath.replace(/\\/g, '/').split('/').filter(Boolean).slice(-2).join('/')
+      : '';
+
+    if (
+      acpKind === 'read' ||
+      /read_file|view_file|list_dir|^read$/i.test(lower)
+    ) {
+      return {
+        id: node.id,
+        kind: 'read',
+        label: isZh ? '读文件' : 'Read',
+        text: shortPath || toolName
+      };
+    }
+    if (
+      acpKind === 'edit' ||
+      /edit_file|write_file|replace_file|write_to_file|^edit$|^write$/i.test(lower)
+    ) {
+      return {
+        id: node.id,
+        kind: 'edit',
+        label: isZh ? '改文件' : 'Edit',
+        text: shortPath || toolName
+      };
+    }
+    if (acpKind === 'search' || /grep|search|find_by_name|glob/i.test(lower)) {
+      return {
+        id: node.id,
+        kind: 'search',
+        label: isZh ? '搜索' : 'Search',
+        text: searchPreview || shortPath || toolName
+      };
+    }
+    if (acpKind === 'execute' || /run_command|bash|shell|exec/i.test(lower)) {
+      return {
+        id: node.id,
+        kind: 'command',
+        label: isZh ? '命令' : 'Run',
+        text: (cmdPreview || toolName).slice(0, 96)
+      };
+    }
+    return {
+      id: node.id,
+      kind: 'tool',
+      label: isZh ? '工具' : 'Tool',
+      text: shortPath ? `${toolName} · ${shortPath}` : toolName
+    };
+  }
+  if (node.type === 'message' && node.content.trim()) {
+    return {
+      id: node.id,
+      kind: 'message',
+      label: isZh ? '输出' : 'Reply',
+      text: node.content.trim().split(/\r?\n/)[0].slice(0, 96)
+    };
+  }
+  return null;
+}
+
+function LiveStepIcon({ kind }: { kind: BoardLiveStepKind }) {
+  switch (kind) {
+    case 'thought':
+      return <Brain className="mt-0.5 h-2.5 w-2.5 shrink-0 text-violet-500" />;
+    case 'read':
+      return <FileText className="mt-0.5 h-2.5 w-2.5 shrink-0 text-sky-600" />;
+    case 'edit':
+      return <FilePenLine className="mt-0.5 h-2.5 w-2.5 shrink-0 text-amber-600" />;
+    case 'search':
+      return <Search className="mt-0.5 h-2.5 w-2.5 shrink-0 text-indigo-500" />;
+    case 'command':
+      return <Terminal className="mt-0.5 h-2.5 w-2.5 shrink-0 text-slate-600" />;
+    case 'message':
+      return <MessageSquare className="mt-0.5 h-2.5 w-2.5 shrink-0 text-emerald-600" />;
+    default:
+      return <Wrench className="mt-0.5 h-2.5 w-2.5 shrink-0 text-slate-500" />;
+  }
+}
+
+function LiveCardTraceFeed({
+  nodes,
+  activeRunId,
+  busyAction,
+  onStop
+}: {
+  nodes: EventNode[];
+  activeRunId: string;
+  busyAction: boolean;
+  onStop: (e: React.MouseEvent) => void;
+}) {
+  const { t, locale } = useI18n();
+  const isZh = locale === 'zh';
+  const scrollRef = useRef<HTMLDivElement>(null);
+
+  const steps = useMemo(() => {
+    const runNodes = nodes.filter((n) => n.runId === activeRunId);
+    const source = runNodes.length > 0 ? runNodes : nodes.slice(-24);
+    const out: BoardLiveStep[] = [];
+    for (const n of source) {
+      const step = classifyBoardNodeStep(n, isZh);
+      if (step) out.push(step);
+    }
+    return out.slice(-30);
+  }, [nodes, activeRunId, isZh]);
+
+  useEffect(() => {
+    if (scrollRef.current) {
+      scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+    }
+  }, [steps.length, steps[steps.length - 1]?.text]);
+
+  const readCount = steps.filter((s) => s.kind === 'read').length;
+  const editCount = steps.filter((s) => s.kind === 'edit').length;
+  const toolCount = steps.filter(
+    (s) => s.kind === 'command' || s.kind === 'search' || s.kind === 'tool'
+  ).length;
+
+  return (
+    <div
+      onClick={(e) => e.stopPropagation()}
+      className="mt-2 overflow-hidden rounded-xl border border-sky-200/85 bg-gradient-to-b from-sky-50/80 to-white shadow-2xs"
+    >
+      <div className="flex items-center justify-between gap-1.5 border-b border-sky-100/90 px-2 py-1 text-[10px]">
+        <div className="flex min-w-0 items-center gap-1.5">
+          <span className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-sky-500" />
+          <span className="font-semibold text-sky-800">
+            {isZh ? '实时执行过程' : 'Live Trace'}
+          </span>
+          {readCount > 0 && (
+            <span className="rounded bg-white/90 px-1 text-[9px] text-sky-700">
+              {isZh ? `读 ${readCount}` : `R ${readCount}`}
+            </span>
+          )}
+          {editCount > 0 && (
+            <span className="rounded bg-amber-50 px-1 text-[9px] text-amber-700">
+              {isZh ? `改 ${editCount}` : `E ${editCount}`}
+            </span>
+          )}
+          {toolCount > 0 && (
+            <span className="rounded bg-slate-100 px-1 text-[9px] text-slate-600">
+              {isZh ? `工具 ${toolCount}` : `T ${toolCount}`}
+            </span>
+          )}
+        </div>
+        <button
+          type="button"
+          disabled={busyAction}
+          onClick={onStop}
+          className="inline-flex shrink-0 items-center gap-0.5 rounded bg-rose-600 px-1.5 py-0.5 text-[9px] font-semibold text-white hover:bg-rose-500"
+        >
+          <Square className="h-2.5 w-2.5 fill-current" />
+          {t.board.actions.stop}
+        </button>
+      </div>
+
+      <div
+        ref={scrollRef}
+        className="max-h-32 space-y-1 overflow-y-auto px-2 py-1.5 text-[10px]"
+      >
+        {steps.length === 0 ? (
+          <div className="flex items-center gap-1.5 text-sky-700/80">
+            <Brain className="h-3 w-3 animate-pulse text-sky-500" />
+            <span>{isZh ? '正在启动并思考...' : 'Starting & thinking...'}</span>
+          </div>
+        ) : (
+          steps.map((step) => (
+            <div key={step.id} className="flex items-start gap-1.5 leading-snug">
+              <LiveStepIcon kind={step.kind} />
+              <span className="shrink-0 font-semibold text-slate-500">{step.label}</span>
+              <span className="min-w-0 flex-1 truncate font-mono text-[9.5px] text-slate-700">
+                {step.text}
+              </span>
+            </div>
+          ))
+        )}
+      </div>
+    </div>
+  );
+}
+
+function BoardAgentPicker({
+  value,
+  agents,
+  onChange
+}: {
+  value: AgentId;
+  agents: AgentDetection[];
+  onChange: (nextAgent: AgentId) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    };
+    window.addEventListener('mousedown', onPointerDown);
+    return () => window.removeEventListener('mousedown', onPointerDown);
+  }, [open]);
+
+  const active = agents.find((a) => a.id === value);
+
+  return (
+    <div ref={ref} className="relative" onClick={(e) => e.stopPropagation()}>
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        className="inline-flex items-center gap-1 rounded-md border border-slate-200/80 bg-slate-100/90 px-1.5 py-0.5 text-[10px] font-medium text-slate-700 transition hover:border-sky-300 hover:bg-white"
+      >
+        <AgentBrandIcon agentId={value} size={12} />
+        <span className="max-w-[78px] truncate">{active?.label ?? value}</span>
+        <ChevronDown className="h-2.5 w-2.5 text-slate-400" />
+      </button>
+
+      {open && (
+        <div className="phasor-animate-in absolute right-0 bottom-full z-50 mb-1 w-44 rounded-xl border border-slate-200 bg-white p-1 shadow-xl">
+          <div className="max-h-56 overflow-y-auto">
+            {agents.map((a) => {
+              const selected = a.id === value;
+              return (
+                <button
+                  key={a.id}
+                  type="button"
+                  onClick={() => {
+                    setOpen(false);
+                    onChange(a.id);
+                  }}
+                  className={`flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-[11px] transition ${
+                    selected
+                      ? 'bg-sky-50 font-semibold text-sky-900'
+                      : 'text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  <span className="flex min-w-0 items-center gap-1.5">
+                    <AgentBrandIcon agentId={a.id} size={13} />
+                    <span className="truncate">{a.label}</span>
+                  </span>
+                  {selected && <Check className="h-3 w-3 shrink-0 text-sky-600" />}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function BoardTaskCard({
   task,
   runs,
@@ -114,19 +420,32 @@ function BoardTaskCard({
   onOpenChat,
   onInspect
 }: BoardTaskCardProps) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const isZh = locale === 'zh';
   const stopRun = usePhasorStore((s) => s.stopRun);
   const allTasks = usePhasorStore((s) => s.tasks);
+  const quotas = usePhasorStore((s) => s.quotas);
+  const settings = usePhasorStore((s) => s.settings);
   const parentTopic = task.parentTaskId
     ? allTasks.find((item) => item.id === task.parentTaskId)
     : null;
+  const childTopics = useMemo(
+    () => allTasks.filter((item) => item.parentTaskId === task.id && !item.archived),
+    [allTasks, task.id]
+  );
+  const projectName = useMemo(() => {
+    const norm = (task.repoPath || '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+    const matched = (settings.projects ?? []).find(
+      (p) => p.repoPath.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase() === norm
+    );
+    return matched?.name || repoBasename(task.repoPath);
+  }, [task.repoPath, settings.projects]);
   const [checklistOpen, setChecklistOpen] = useState(false);
   const [newCheckText, setNewCheckText] = useState('');
   const [busyAction, setBusyAction] = useState(false);
 
   const activeRun = runs.find((r) => r.status === 'running');
   const lastRun = runs.length > 0 ? runs[runs.length - 1] : null;
-  const lastNode = nodes.length > 0 ? nodes[nodes.length - 1] : null;
   const isFailed = task.status === 'failed' || (!activeRun && lastRun?.status === 'failed');
   const isRateLimited = !activeRun && lastRun?.status === 'rate_limited';
   const changedCount = diff?.changedFiles.length ?? 0;
@@ -188,7 +507,13 @@ function BoardTaskCard({
         note: 'Handover triggered from Task Board.'
       });
     } else {
-      await api.updateTask(task.id, { activeAgentId: nextAgent });
+      const resolved = resolveAgentSelectionDefaults(nextAgent, settings, agents, quotas);
+      await api.updateTask(task.id, {
+        activeAgentId: nextAgent,
+        activeProfileId: resolved.profileId,
+        activeModel: resolved.model,
+        reasoningEffort: resolved.reasoningEffort
+      });
     }
   };
 
@@ -228,11 +553,13 @@ function BoardTaskCard({
             : isFailed
               ? 'border-rose-300 bg-rose-50/30'
               : 'border-slate-200/90'
-      } ${selected ? 'ring-2 ring-sky-400/70' : ''} ${isDragging ? 'opacity-50' : ''} ${
+      } ${parentTopic ? 'border-l-[3px] border-l-violet-400' : ''} ${
+        selected ? 'ring-2 ring-sky-400/70' : ''
+      } ${isDragging ? 'opacity-50' : ''} ${
         task.archived ? 'opacity-70' : ''
       }`}
     >
-      {/* Top Row: Checkbox + Priority + Title + Grip/Archive */}
+      {/* Top Row: Checkbox + Project Badge + Priority + Title + Grip/Archive */}
       <div className="flex items-start justify-between gap-1.5">
         <div className="flex min-w-0 flex-1 items-start gap-1.5">
           <button
@@ -251,6 +578,13 @@ function BoardTaskCard({
           </button>
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-1">
+              <span
+                title={task.repoPath}
+                className="inline-flex max-w-[120px] items-center gap-1 truncate rounded-md border border-amber-200/80 bg-amber-50/75 px-1.5 py-0 text-[9.5px] font-semibold text-amber-800"
+              >
+                <Folder className="h-2.5 w-2.5 shrink-0 text-amber-500" />
+                <span className="truncate">{projectName}</span>
+              </span>
               <button
                 type="button"
                 onClick={cyclePriority}
@@ -276,12 +610,22 @@ function BoardTaskCard({
                   {t.board.badges.pendingApproval}
                 </span>
               )}
-              {parentTopic && (
-                <span className="inline-flex max-w-[140px] items-center gap-0.5 truncate rounded bg-violet-50 px-1.5 py-0 text-[9px] font-medium text-violet-700 ring-1 ring-violet-200/70">
-                  ↳ {parentTopic.title}
-                </span>
-              )}
             </div>
+            {parentTopic && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onOpenChat(parentTopic.id);
+                }}
+                title={isZh ? `打开父主题：${parentTopic.title}` : `Open parent: ${parentTopic.title}`}
+                className="mt-1 inline-flex max-w-full items-center gap-1 truncate rounded-md bg-violet-50/90 px-1.5 py-0.5 text-[9.5px] font-medium text-violet-700 ring-1 ring-violet-200/80 transition hover:bg-violet-100"
+              >
+                <CornerDownRight className="h-2.5 w-2.5 shrink-0 text-violet-500" />
+                <span className="shrink-0 text-violet-500">{isZh ? '子主题 · 属于' : 'Sub-topic of'}</span>
+                <span className="truncate font-semibold">{parentTopic.title}</span>
+              </button>
+            )}
             <div className="mt-1 line-clamp-2 text-xs font-semibold text-slate-900">{task.title}</div>
           </div>
         </div>
@@ -333,19 +677,66 @@ function BoardTaskCard({
       )}
 
       {activeRun && !pendingApproval && (
-        <div className="mt-2 flex items-center justify-between gap-2 rounded-lg border border-sky-200/80 bg-sky-50/70 px-2 py-1 text-[10px] text-sky-800">
-          <span className="truncate font-medium">
-            ⚡ {lastNode?.title ?? t.board.badges.running}
-          </span>
-          <button
-            type="button"
-            disabled={busyAction}
-            onClick={handleStop}
-            className="inline-flex shrink-0 items-center gap-0.5 rounded bg-rose-600 px-1.5 py-0.5 text-[9px] font-semibold text-white hover:bg-rose-500"
-          >
-            <Square className="h-2.5 w-2.5 fill-current" />
-            {t.board.actions.stop}
-          </button>
+        <LiveCardTraceFeed
+          nodes={nodes}
+          activeRunId={activeRun.id}
+          busyAction={busyAction}
+          onStop={handleStop}
+        />
+      )}
+
+      {/* Linked Child Sub-topics Strip for Parent Topics */}
+      {childTopics.length > 0 && (
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className="mt-2 space-y-1 rounded-lg border border-violet-100 bg-violet-50/40 px-2 py-1.5 text-[10px]"
+        >
+          <div className="flex items-center gap-1 font-semibold text-violet-700">
+            <GitFork className="h-2.5 w-2.5" />
+            <span>
+              {isZh ? `关联子主题 (${childTopics.length})` : `Sub-topics (${childTopics.length})`}
+            </span>
+          </div>
+          <div className="space-y-0.5">
+            {childTopics.slice(0, 3).map((child) => (
+              <button
+                key={child.id}
+                type="button"
+                onClick={() => onOpenChat(child.id)}
+                className="flex w-full items-center justify-between gap-1.5 rounded-md px-1.5 py-0.5 text-left text-slate-700 transition hover:bg-white"
+              >
+                <span className="flex min-w-0 items-center gap-1">
+                  <CornerDownRight className="h-2.5 w-2.5 shrink-0 text-violet-400" />
+                  <AgentBrandIcon agentId={child.activeAgentId} size={11} />
+                  <span className="truncate font-medium">{child.title}</span>
+                </span>
+                <span
+                  className={`shrink-0 rounded-full px-1.5 py-0 text-[9px] font-medium ${
+                    child.status === 'running'
+                      ? 'bg-sky-100 text-sky-700'
+                      : child.status === 'done'
+                        ? 'bg-emerald-100 text-emerald-700'
+                        : child.status === 'failed'
+                          ? 'bg-rose-100 text-rose-700'
+                          : 'bg-slate-100 text-slate-500'
+                  }`}
+                >
+                  {t.board.cols[
+                    child.status === 'planning'
+                      ? 'todo'
+                      : child.status === 'failed'
+                        ? 'review'
+                        : child.status
+                  ] ?? child.status}
+                </span>
+              </button>
+            ))}
+            {childTopics.length > 3 && (
+              <div className="pl-4 text-[9.5px] text-violet-500">
+                +{childTopics.length - 3} {isZh ? '更多子主题' : 'more'}
+              </div>
+            )}
+          </div>
         </div>
       )}
 
@@ -493,20 +884,11 @@ function BoardTaskCard({
             </button>
           )}
 
-          <div className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-1.5 py-0.5 font-medium text-slate-700">
-            <AgentBrandIcon agentId={task.activeAgentId} size={11} />
-            <select
-              value={task.activeAgentId}
-              onChange={(e) => void handleAgentChange(e.target.value as AgentId)}
-              className="bg-transparent text-[10px] font-medium text-slate-700 outline-none"
-            >
-              {agents.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.id}
-                </option>
-              ))}
-            </select>
-          </div>
+          <BoardAgentPicker
+            value={task.activeAgentId}
+            agents={agents}
+            onChange={(nextAgent) => void handleAgentChange(nextAgent)}
+          />
         </div>
       </div>
     </div>
@@ -905,33 +1287,43 @@ export function BoardView() {
           </div>
 
           {distinctProjects.length > 1 && (
-            <select
-              value={projectFilter}
-              onChange={(e) => setProjectFilter(e.target.value)}
-              className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] text-slate-700 outline-none focus:border-sky-400"
-            >
-              <option value="all">{t.board.allProjects}</option>
-              {distinctProjects.map((repo) => (
-                <option key={repo} value={repo}>
-                  {repoBasename(repo)}
-                </option>
-              ))}
-            </select>
+            <div className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] text-slate-700 focus-within:border-sky-400">
+              <Folder className="h-3.5 w-3.5 shrink-0 text-amber-500" />
+              <select
+                value={projectFilter}
+                onChange={(e) => setProjectFilter(e.target.value)}
+                className="bg-transparent text-[11px] font-medium text-slate-700 outline-none"
+              >
+                <option value="all">{t.board.allProjects}</option>
+                {distinctProjects.map((repo) => (
+                  <option key={repo} value={repo}>
+                    {repoBasename(repo)}
+                  </option>
+                ))}
+              </select>
+            </div>
           )}
 
           {distinctAgents.length > 1 && (
-            <select
-              value={agentFilter}
-              onChange={(e) => setAgentFilter(e.target.value)}
-              className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] text-slate-700 outline-none focus:border-sky-400"
-            >
-              <option value="all">{t.board.allAgents}</option>
-              {distinctAgents.map((aid) => (
-                <option key={aid} value={aid}>
-                  {aid}
-                </option>
-              ))}
-            </select>
+            <div className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] text-slate-700 focus-within:border-sky-400">
+              {agentFilter !== 'all' ? (
+                <AgentBrandIcon agentId={agentFilter} size={13} />
+              ) : (
+                <Sparkles className="h-3 w-3 shrink-0 text-sky-500" />
+              )}
+              <select
+                value={agentFilter}
+                onChange={(e) => setAgentFilter(e.target.value)}
+                className="bg-transparent text-[11px] font-medium text-slate-700 outline-none"
+              >
+                <option value="all">{t.board.allAgents}</option>
+                {distinctAgents.map((aid) => (
+                  <option key={aid} value={aid}>
+                    {agents.find((a) => a.id === aid)?.label ?? aid}
+                  </option>
+                ))}
+              </select>
+            </div>
           )}
 
           <button
