@@ -64,6 +64,36 @@ export function slugify(input: string): string {
     .slice(0, 28) || 'task';
 }
 
+export function listRepoGitBranches(repoPath: string): {
+  isGitRepo: boolean;
+  currentBranch: string;
+  branches: string[];
+} {
+  const resolvedRepo = path.resolve(repoPath);
+  if (!isGitRepository(resolvedRepo)) {
+    return { isGitRepo: false, currentBranch: '', branches: [] };
+  }
+  let currentBranch = '';
+  try {
+    currentBranch = runGit(['rev-parse', '--abbrev-ref', 'HEAD'], resolvedRepo);
+  } catch {
+    currentBranch = 'HEAD';
+  }
+  const branches: string[] = [];
+  try {
+    const raw = runGit(['for-each-ref', '--format=%(refname:short)', 'refs/heads/'], resolvedRepo);
+    for (const line of raw.split(/\r?\n/)) {
+      const name = line.trim();
+      if (name) branches.push(name);
+    }
+  } catch {
+    if (currentBranch && currentBranch !== 'HEAD') {
+      branches.push(currentBranch);
+    }
+  }
+  return { isGitRepo: true, currentBranch, branches };
+}
+
 export function provisionWorktree(params: {
   repoPath: string;
   taskId: string;
@@ -71,6 +101,7 @@ export function provisionWorktree(params: {
   worktreesRoot: string;
   useWorktree: boolean;
   branchPrefix?: string;
+  baseBranch?: string | null;
 }): WorktreeProvisionResult {
   const resolvedRepo = path.resolve(params.repoPath);
   fs.mkdirSync(resolvedRepo, { recursive: true });
@@ -85,9 +116,27 @@ export function provisionWorktree(params: {
     }
   }
 
+  const cleanBaseBranch =
+    typeof params.baseBranch === 'string' &&
+    params.baseBranch.trim() &&
+    !/[\r\n]/.test(params.baseBranch) &&
+    !params.baseBranch.trim().startsWith('-')
+      ? params.baseBranch.trim()
+      : null;
+
   if (!gitRepo || !params.useWorktree || !hasTrackedFiles) {
     let branchName = 'workspace';
     if (gitRepo) {
+      if (cleanBaseBranch) {
+        try {
+          const cur = runGit(['rev-parse', '--abbrev-ref', 'HEAD'], resolvedRepo);
+          if (cur !== cleanBaseBranch) {
+            runGit(['checkout', cleanBaseBranch], resolvedRepo);
+          }
+        } catch {
+          // Keep current branch if checkout fails (e.g., dirty working tree)
+        }
+      }
       try {
         branchName = runGit(['rev-parse', '--abbrev-ref', 'HEAD'], resolvedRepo);
       } catch {
@@ -108,11 +157,19 @@ export function provisionWorktree(params: {
   const rawPrefix = (params.branchPrefix ?? 'task/').trim() || 'task/';
   const normalizedPrefix =
     rawPrefix.endsWith('/') || rawPrefix.endsWith('-') ? rawPrefix : `${rawPrefix}/`;
-  const branchName = `${normalizedPrefix}${slug}-${shortId}`;
+  const leafName =
+    slug === 'task' && normalizedPrefix.toLowerCase() === 'task/'
+      ? shortId
+      : `${slug}-${shortId}`;
+  const branchName = `${normalizedPrefix}${leafName}`;
   const worktreePath = path.join(params.worktreesRoot, `${slug}-${shortId}`);
 
   try {
-    runGit(['worktree', 'add', '-b', branchName, worktreePath], resolvedRepo);
+    const addArgs = ['worktree', 'add', '-b', branchName, worktreePath];
+    if (cleanBaseBranch) {
+      addArgs.push(cleanBaseBranch);
+    }
+    runGit(addArgs, resolvedRepo);
     return {
       branchName,
       worktreePath,

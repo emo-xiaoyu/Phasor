@@ -388,6 +388,10 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify({ path, content })
     }),
+  listRepoBranches: (repoPath: string) =>
+    request<{ isGitRepo: boolean; currentBranch: string; branches: string[] }>(
+      `/api/git/branches?repoPath=${encodeURIComponent(repoPath)}`
+    ),
   getGitOverview: (taskId: string) => request<GitOverview>(`/api/tasks/${taskId}/git/overview`),
   getGitCommitDiff: (taskId: string, sha: string) =>
     request<{ sha: string; stat: string; diff: string }>(

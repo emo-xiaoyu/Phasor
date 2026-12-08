@@ -34,6 +34,7 @@ import {
   ListChecks,
   Maximize2,
   MessageSquare,
+  Pencil,
   Play,
   Plus,
   RotateCcw,
@@ -1060,6 +1061,9 @@ export function BoardView() {
   const [selectedIds, setSelectedIds] = useState<Record<string, boolean>>({});
   const [drawerTaskId, setDrawerTaskId] = useState<string | null>(null);
   const [drawerWidth, setDrawerWidth] = useState<number>(500);
+  const [editingDrawerTitle, setEditingDrawerTitle] = useState(false);
+  const [drawerTitleDraft, setDrawerTitleDraft] = useState('');
+  const prevSelectedTaskIdRef = useRef<string | null>(selectedTaskId);
   const drawerTask = drawerTaskId ? (tasks.find((item) => item.id === drawerTaskId) ?? null) : null;
   const drawerRuns = drawerTask ? (runsByTask[drawerTask.id] ?? []) : [];
   const drawerActiveRun = drawerRuns.find((r) => r.status === 'running');
@@ -1067,10 +1071,24 @@ export function BoardView() {
   const availableAgents = agents.filter((a) => a.available);
 
   useEffect(() => {
+    if (selectedTaskId === prevSelectedTaskIdRef.current) return;
+    prevSelectedTaskIdRef.current = selectedTaskId;
     if (selectedTaskId && tasks.some((item) => item.id === selectedTaskId)) {
       setDrawerTaskId(selectedTaskId);
     }
   }, [selectedTaskId, tasks]);
+
+  useEffect(() => {
+    setEditingDrawerTitle(false);
+    setDrawerTitleDraft(drawerTask?.title ?? '');
+  }, [drawerTask?.id]);
+
+  const commitDrawerTitle = async () => {
+    setEditingDrawerTitle(false);
+    const trimmed = drawerTitleDraft.trim();
+    if (!drawerTask || !trimmed || trimmed === drawerTask.title) return;
+    await api.updateTask(drawerTask.id, { title: trimmed });
+  };
 
   useEffect(() => {
     if (!drawerTaskId) return;
@@ -1215,7 +1233,7 @@ export function BoardView() {
       const pa = PRIORITY_ORDER[a.priority ?? 'normal'] ?? 2;
       const pb = PRIORITY_ORDER[b.priority ?? 'normal'] ?? 2;
       if (pa !== pb) return pa - pb;
-      return Date.parse(b.updatedAt) - Date.parse(a.updatedAt);
+      return Date.parse(b.createdAt) - Date.parse(a.createdAt);
     });
   };
 
@@ -1697,6 +1715,7 @@ export function BoardView() {
                               setDragOverKey(null);
                             }}
                             onOpenChat={(id) => {
+                              prevSelectedTaskIdRef.current = id;
                               setDrawerTaskId(id);
                               void selectTask(id);
                             }}
@@ -1734,9 +1753,39 @@ export function BoardView() {
                 <span className="shrink-0 font-mono text-[10.5px] font-medium text-slate-400">
                   #{drawerTask.id.slice(0, 6)}
                 </span>
-                <span className="truncate text-[13px] font-semibold text-slate-900">
-                  {drawerTask.title}
-                </span>
+                {editingDrawerTitle ? (
+                  <input
+                    autoFocus
+                    value={drawerTitleDraft}
+                    onChange={(e) => setDrawerTitleDraft(e.target.value)}
+                    onBlur={() => void commitDrawerTitle()}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        void commitDrawerTitle();
+                      } else if (e.key === 'Escape') {
+                        setEditingDrawerTitle(false);
+                        setDrawerTitleDraft(drawerTask.title);
+                      }
+                    }}
+                    className="min-w-0 flex-1 rounded-md border border-sky-400 bg-white px-2 py-0.5 text-[13px] font-semibold text-slate-900 outline-none ring-2 ring-sky-500/15"
+                  />
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDrawerTitleDraft(drawerTask.title);
+                      setEditingDrawerTitle(true);
+                    }}
+                    title={locale === 'zh' ? '点击修改任务标题' : 'Click to rename task'}
+                    className="group/title flex min-w-0 items-center gap-1 rounded-md px-1 py-0.5 text-left transition hover:bg-slate-100"
+                  >
+                    <span className="truncate text-[13px] font-semibold text-slate-900">
+                      {drawerTask.title}
+                    </span>
+                    <Pencil className="h-3 w-3 shrink-0 text-slate-400 opacity-0 transition group-hover/title:opacity-100" />
+                  </button>
+                )}
                 {drawerActiveRun && (
                   <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-sky-50 px-2 py-0.5 text-[10px] font-semibold text-sky-700 ring-1 ring-sky-200/70">
                     <span className="h-1.5 w-1.5 rounded-full bg-sky-500 animate-pulse" />
