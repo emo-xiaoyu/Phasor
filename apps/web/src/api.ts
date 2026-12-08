@@ -99,6 +99,8 @@ declare global {
         webContentsId: number,
         inputEvent: Record<string, unknown>
       ) => Promise<boolean>;
+      onCloseRequested?: (callback: () => void) => () => void;
+      confirmClose?: (action: 'minimize' | 'quit') => Promise<boolean>;
     };
   }
 }

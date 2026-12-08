@@ -34,6 +34,7 @@ import {
 } from 'lucide-react';
 import { motion } from 'motion/react';
 import { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { api } from '../api';
 import { useI18n } from '../i18n';
 import { applePanelSpring } from '../lib/motion';
@@ -1333,96 +1334,128 @@ export function Sidebar() {
       )}
       {showCreateGroupModal && <CreateBotGroupModal onClose={() => setShowCreateGroupModal(false)} />}
 
-      {/* Right-Click Context Menu for Sessions & Tasks */}
-      {contextMenu && (
-        <div
-          onMouseDown={(e) => e.stopPropagation()}
-          style={{
-            left: Math.min(contextMenu.x, window.innerWidth - 176),
-            top: Math.min(contextMenu.y, window.innerHeight - 172)
-          }}
-          className="fixed z-50 w-40 rounded-xl border border-slate-200/90 bg-white/98 p-1 text-xs shadow-xl backdrop-blur-md"
-        >
-          <button
-            type="button"
-            onClick={() => {
-              const target = contextMenu.task;
-              setContextMenu(null);
-              void api.updateTask(target.id, { pinned: !target.pinned });
+      {/* Right-Click Context Menu for Sessions & Tasks (portaled to body so sidebar backdrop-blur never clips it) */}
+      {contextMenu &&
+        createPortal(
+          <div
+            onMouseDown={(e) => e.stopPropagation()}
+            style={{
+              left: Math.max(8, Math.min(contextMenu.x, window.innerWidth - 196)),
+              top: Math.max(8, Math.min(contextMenu.y, window.innerHeight - 240))
             }}
-            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-slate-700 transition hover:bg-slate-100"
+            className="fixed z-[90] w-44 rounded-xl border border-slate-200/90 bg-white p-1.5 text-[12.5px] shadow-xl ring-1 ring-slate-900/5"
           >
-            {contextMenu.task.pinned ? (
-              <PinOff className="h-3.5 w-3.5 text-amber-500" />
+            {!contextMenu.task.parentTaskId ? (
+              <button
+                type="button"
+                onClick={() => {
+                  const target = contextMenu.task;
+                  setContextMenu(null);
+                  setSubTopicParent(target);
+                }}
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left font-medium text-violet-700 transition hover:bg-violet-50"
+              >
+                <CornerDownRight className="h-3.5 w-3.5 text-violet-600" />
+                <span>{isZh ? '新建子主题' : 'New Sub-Topic'}</span>
+              </button>
             ) : (
-              <Pin className="h-3.5 w-3.5 text-amber-500" />
+              <button
+                type="button"
+                onClick={() => {
+                  const target = contextMenu.task;
+                  setContextMenu(null);
+                  void mergeSubTopicToParent(target.id);
+                }}
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left font-medium text-emerald-700 transition hover:bg-emerald-50"
+              >
+                <Merge className="h-3.5 w-3.5 text-emerald-600" />
+                <span>{isZh ? '合并回父主题' : 'Merge to Parent'}</span>
+              </button>
             )}
-            <span>
-              {contextMenu.task.pinned
-                ? isZh
-                  ? '取消置顶'
-                  : 'Unpin'
-                : isZh
-                  ? '置顶'
-                  : 'Pin'}
-            </span>
-          </button>
 
-          <button
-            type="button"
-            onClick={() => {
-              const target = contextMenu.task;
-              setContextMenu(null);
-              setRenameDraft(target.title);
-              setRenamingTaskId(target.id);
-            }}
-            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-slate-700 transition hover:bg-slate-100"
-          >
-            <Pencil className="h-3.5 w-3.5 text-slate-500" />
-            <span>{isZh ? '重命名' : 'Rename'}</span>
-          </button>
+            <div className="my-1 border-t border-slate-100" />
 
-          <button
-            type="button"
-            onClick={() => {
-              const target = contextMenu.task;
-              setContextMenu(null);
-              void api.updateTask(target.id, { archived: !target.archived });
-            }}
-            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-slate-700 transition hover:bg-slate-100"
-          >
-            {contextMenu.task.archived ? (
-              <ArchiveRestore className="h-3.5 w-3.5 text-sky-600" />
-            ) : (
-              <Archive className="h-3.5 w-3.5 text-slate-500" />
-            )}
-            <span>
-              {contextMenu.task.archived
-                ? isZh
-                  ? '取消归档'
-                  : 'Unarchive'
-                : isZh
-                  ? '归档'
-                  : 'Archive'}
-            </span>
-          </button>
+            <button
+              type="button"
+              onClick={() => {
+                const target = contextMenu.task;
+                setContextMenu(null);
+                void api.updateTask(target.id, { pinned: !target.pinned });
+              }}
+              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-slate-700 transition hover:bg-slate-100"
+            >
+              {contextMenu.task.pinned ? (
+                <PinOff className="h-3.5 w-3.5 text-amber-500" />
+              ) : (
+                <Pin className="h-3.5 w-3.5 text-amber-500" />
+              )}
+              <span>
+                {contextMenu.task.pinned
+                  ? isZh
+                    ? '取消置顶'
+                    : 'Unpin'
+                  : isZh
+                    ? '置顶'
+                    : 'Pin'}
+              </span>
+            </button>
 
-          <div className="my-1 border-t border-slate-100" />
+            <button
+              type="button"
+              onClick={() => {
+                const target = contextMenu.task;
+                setContextMenu(null);
+                setRenameDraft(target.title);
+                setRenamingTaskId(target.id);
+              }}
+              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-slate-700 transition hover:bg-slate-100"
+            >
+              <Pencil className="h-3.5 w-3.5 text-slate-500" />
+              <span>{isZh ? '重命名' : 'Rename'}</span>
+            </button>
 
-          <button
-            type="button"
-            onClick={() => {
-              const target = contextMenu.task;
-              setContextMenu(null);
-              void api.deleteTask(target.id);
-            }}
-            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-rose-600 transition hover:bg-rose-50"
-          >
-            <Trash2 className="h-3.5 w-3.5" />
-            <span>{isZh ? '删除' : 'Delete'}</span>
-          </button>
-        </div>
-      )}
+            <button
+              type="button"
+              onClick={() => {
+                const target = contextMenu.task;
+                setContextMenu(null);
+                void api.updateTask(target.id, { archived: !target.archived });
+              }}
+              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-slate-700 transition hover:bg-slate-100"
+            >
+              {contextMenu.task.archived ? (
+                <ArchiveRestore className="h-3.5 w-3.5 text-sky-600" />
+              ) : (
+                <Archive className="h-3.5 w-3.5 text-slate-500" />
+              )}
+              <span>
+                {contextMenu.task.archived
+                  ? isZh
+                    ? '取消归档'
+                    : 'Unarchive'
+                  : isZh
+                    ? '归档'
+                    : 'Archive'}
+              </span>
+            </button>
+
+            <div className="my-1 border-t border-slate-100" />
+
+            <button
+              type="button"
+              onClick={() => {
+                const target = contextMenu.task;
+                setContextMenu(null);
+                void api.deleteTask(target.id);
+              }}
+              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-rose-600 transition hover:bg-rose-50"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              <span>{isZh ? '删除' : 'Delete'}</span>
+            </button>
+          </div>,
+          document.body
+        )}
     </aside>
   );
 }

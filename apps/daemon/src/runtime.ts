@@ -1177,25 +1177,33 @@ export class PhasorRuntime {
 
   listWorkspaceFiles(taskId: string): string[] {
     const task = this.store.getTask(taskId);
-    if (!task || !fs.existsSync(task.worktreePath)) return [];
+    const rootDir =
+      task && fs.existsSync(task.worktreePath)
+        ? task.worktreePath
+        : task && task.repoPath && fs.existsSync(task.repoPath)
+          ? task.repoPath
+          : '';
+    if (!task || !rootDir) return [];
 
-    const maxFiles = 1500;
-    const changed = captureGitDiff(task.worktreePath).changedFiles;
+    const maxFiles = 4000;
+    const isGitRoot = fs.existsSync(path.join(rootDir, '.git'));
+    const changed = isGitRoot ? captureGitDiff(rootDir).changedFiles : [];
     const files: string[] = [];
     const seen = new Set<string>();
+    const IGNORED_DIRS = new Set([
+      '.git',
+      'node_modules',
+      'dist',
+      '__pycache__',
+      '.venv',
+      'venv',
+      '.next',
+      '.nuxt',
+      'target'
+    ]);
     const isIgnoredPath = (rel: string) => {
-      const normalized = rel.replace(/\\/g, '/');
-      return (
-        normalized === '.git' ||
-        normalized.startsWith('.git/') ||
-        normalized.includes('/.git/') ||
-        normalized === 'node_modules' ||
-        normalized.startsWith('node_modules/') ||
-        normalized.includes('/node_modules/') ||
-        normalized === 'dist' ||
-        normalized.startsWith('dist/') ||
-        normalized.includes('/dist/')
-      );
+      const segments = rel.replace(/\\/g, '/').split('/');
+      return segments.some((seg) => IGNORED_DIRS.has(seg));
     };
 
     for (const f of changed) {
@@ -1205,52 +1213,70 @@ export class PhasorRuntime {
       files.push(normalized);
     }
 
-    try {
-      const out = execFileSync(
-        'git',
-        ['ls-files', '-z', '--cached', '--others', '--exclude-standard'],
-        {
-          cwd: task.worktreePath,
-          encoding: 'utf8',
-          maxBuffer: 8 * 1024 * 1024,
-          stdio: ['ignore', 'pipe', 'ignore']
+    if (isGitRoot) {
+      try {
+        const out = execFileSync(
+          'git',
+          ['ls-files', '-z', '--cached', '--others', '--exclude-standard'],
+          {
+            cwd: rootDir,
+            encoding: 'utf8',
+            maxBuffer: 12 * 1024 * 1024,
+            stdio: ['ignore', 'pipe', 'ignore']
+          }
+        );
+        for (const entry of out.split('\0')) {
+          const trimmed = entry.trim().replace(/\\/g, '/');
+          if (!trimmed || isIgnoredPath(trimmed) || seen.has(trimmed)) continue;
+          seen.add(trimmed);
+          files.push(trimmed);
+          if (files.length >= maxFiles) break;
         }
-      );
-      for (const entry of out.split('\0')) {
-        const trimmed = entry.trim().replace(/\\/g, '/');
-        if (!trimmed || isIgnoredPath(trimmed) || seen.has(trimmed)) continue;
-        seen.add(trimmed);
-        files.push(trimmed);
-        if (files.length >= maxFiles) break;
+        if (files.length > 0) {
+          return files;
+        }
+      } catch {
+        // Fall back to directory walk when git ls-files is unavailable
       }
-      if (files.length > 0) {
-        return files;
-      }
-    } catch {
-      // Fall back to directory walk when git ls-files is unavailable
     }
 
     const walk = (dir: string, relBase: string, depth: number) => {
-      if (depth > 6 || files.length >= maxFiles) return;
+      if (depth > 10 || files.length >= maxFiles) return;
       let entries: fs.Dirent[];
       try {
         entries = fs.readdirSync(dir, { withFileTypes: true });
       } catch {
         return;
       }
+      entries.sort((a, b) => a.name.localeCompare(b.name));
       for (const entry of entries) {
         if (files.length >= maxFiles) break;
-        if (entry.name === '.git' || entry.name === 'node_modules' || entry.name === 'dist') continue;
+        if (IGNORED_DIRS.has(entry.name)) continue;
         const rel = relBase ? `${relBase}/${entry.name}` : entry.name;
+        const fullPath = path.join(dir, entry.name);
         if (entry.isDirectory()) {
-          walk(path.join(dir, entry.name), rel, depth + 1);
-        } else if (entry.isFile() && !seen.has(rel)) {
-          seen.add(rel);
-          files.push(rel);
+          walk(fullPath, rel, depth + 1);
+        } else if (entry.isFile()) {
+          if (!seen.has(rel)) {
+            seen.add(rel);
+            files.push(rel);
+          }
+        } else if (entry.isSymbolicLink()) {
+          try {
+            const st = fs.statSync(fullPath);
+            if (st.isDirectory()) {
+              walk(fullPath, rel, depth + 1);
+            } else if (st.isFile() && !seen.has(rel)) {
+              seen.add(rel);
+              files.push(rel);
+            }
+          } catch {
+            // Skip broken symlinks
+          }
         }
       }
     };
-    walk(task.worktreePath, '', 0);
+    walk(rootDir, '', 0);
     return files;
   }
 
@@ -2969,13 +2995,13 @@ When running inside Phasor, these environment variables are injected automatical
     if (!/^[0-9a-f]{6,40}$/i.test(sha.trim())) return null;
     const cwd = fs.existsSync(task.worktreePath) ? task.worktreePath : task.repoPath;
     try {
-      const stat = execFileSync('git', ['show', '--stat', '--oneline', sha.trim()], {
+      const stat = execFileSync('git', ['show', '-m', '--first-parent', '--stat', '--oneline', sha.trim()], {
         cwd,
         encoding: 'utf8',
         stdio: ['ignore', 'pipe', 'pipe'],
         timeout: 8000
       });
-      const diff = execFileSync('git', ['show', '--patch', '--no-color', sha.trim()], {
+      const diff = execFileSync('git', ['show', '-m', '--first-parent', '--patch', '--no-color', sha.trim()], {
         cwd,
         encoding: 'utf8',
         stdio: ['ignore', 'pipe', 'pipe'],
