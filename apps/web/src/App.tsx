@@ -274,6 +274,39 @@ export function App() {
     };
   }, [authState, applyWsEvent, setConnected, targetConnectionVersion]);
 
+  const [computerBanner, setComputerBanner] = useState<{
+    recentlyActive: boolean;
+    emergencyStopped: boolean;
+  }>({ recentlyActive: false, emergencyStopped: false });
+  const computerUseEnabled = Boolean(usePhasorStore((s) => s.settings.computerUse?.enabled));
+
+  useEffect(() => {
+    if (authState !== 'authenticated' || !computerUseEnabled) {
+      setComputerBanner({ recentlyActive: false, emergencyStopped: false });
+      return;
+    }
+    let cancelled = false;
+    const poll = async () => {
+      try {
+        const st = await api.getComputerUseStatus();
+        if (!cancelled) {
+          setComputerBanner({
+            recentlyActive: st.recentlyActive,
+            emergencyStopped: st.emergencyStopped
+          });
+        }
+      } catch {
+        // Ignore polling errors
+      }
+    };
+    void poll();
+    const timer = setInterval(() => void poll(), 3000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [authState, computerUseEnabled]);
+
   useEffect(() => {
     void selectedTaskId;
     setMobileSidebarOpen(false);
@@ -779,6 +812,51 @@ export function App() {
       </div>
 
       <DanmakuOverlay />
+      {(computerBanner.recentlyActive || computerBanner.emergencyStopped) && (
+        <div className="fixed top-3 left-1/2 z-50 -translate-x-1/2">
+          <div className="flex items-center gap-2.5 rounded-full border border-rose-200 bg-white/95 px-3.5 py-1.5 text-xs shadow-md backdrop-blur">
+            <span
+              className={`h-2 w-2 rounded-full ${
+                computerBanner.emergencyStopped ? 'bg-rose-600' : 'animate-pulse bg-amber-500'
+              }`}
+            />
+            <span className="font-medium text-slate-800">
+              {computerBanner.emergencyStopped
+                ? locale === 'zh'
+                  ? '计算机控制已急停锁定'
+                  : 'Computer control locked'
+                : locale === 'zh'
+                  ? 'Agent 正在控制桌面'
+                  : 'Agent controlling desktop'}
+            </span>
+            <button
+              type="button"
+              onClick={async () => {
+                if (computerBanner.emergencyStopped) {
+                  await api.resumeComputerUse();
+                  setComputerBanner((prev) => ({ ...prev, emergencyStopped: false }));
+                } else {
+                  await api.triggerComputerEmergencyStop();
+                  setComputerBanner({ recentlyActive: false, emergencyStopped: true });
+                }
+              }}
+              className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold transition ${
+                computerBanner.emergencyStopped
+                  ? 'bg-emerald-600 text-white hover:bg-emerald-700'
+                  : 'bg-rose-600 text-white hover:bg-rose-700'
+              }`}
+            >
+              {computerBanner.emergencyStopped
+                ? locale === 'zh'
+                  ? '解除'
+                  : 'Resume'
+                : locale === 'zh'
+                  ? '一键急停'
+                  : 'Emergency Stop'}
+            </button>
+          </div>
+        </div>
+      )}
       <ApprovalDock />
       {showBotDock && (
         <Suspense fallback={null}>

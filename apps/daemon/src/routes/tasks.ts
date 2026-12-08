@@ -100,6 +100,76 @@ export function registerTaskRoutes(
     return c.json({ count: logs.length, logs });
   });
 
+  // Computer Control routes
+  app.get('/api/computer/status', (c) => {
+    return c.json(runtime.getComputerUseStatus());
+  });
+
+  app.post('/api/computer/emergency-stop', (c) => {
+    return c.json(runtime.triggerComputerEmergencyStop());
+  });
+
+  app.post('/api/computer/resume', (c) => {
+    return c.json(runtime.clearComputerEmergencyStop());
+  });
+
+  const handleComputerPost =
+    (
+      op:
+        | 'focusWindow'
+        | 'getUiTree'
+        | 'screenshot'
+        | 'click'
+        | 'type'
+        | 'hotkey'
+        | 'scroll'
+    ) =>
+    async (c: Context) => {
+      let body: Record<string, unknown> = {};
+      try {
+        body = (await c.req.json()) as Record<string, unknown>;
+      } catch {
+        body = {};
+      }
+      try {
+        const result = await runtime.executeComputerAction(op, body);
+        return c.json(result);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        const status =
+          message.startsWith('COMPUTER_USE_DISABLED') ||
+          message.startsWith('COMPUTER_USE_EMERGENCY_STOPPED') ||
+          message.startsWith('COMPUTER_USE_BLOCKED_PROCESS')
+            ? 403
+            : 400;
+        return c.json({ error: message }, status);
+      }
+    };
+
+  app.get('/api/computer/windows', async (c) => {
+    try {
+      const includeMinimized = c.req.query('includeMinimized') === 'true';
+      const result = await runtime.executeComputerAction('listWindows', { includeMinimized });
+      return c.json(result);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      const status =
+        message.startsWith('COMPUTER_USE_DISABLED') ||
+        message.startsWith('COMPUTER_USE_EMERGENCY_STOPPED')
+          ? 403
+          : 400;
+      return c.json({ error: message }, status);
+    }
+  });
+
+  app.post('/api/computer/focus', handleComputerPost('focusWindow'));
+  app.post('/api/computer/ui-tree', handleComputerPost('getUiTree'));
+  app.post('/api/computer/screenshot', handleComputerPost('screenshot'));
+  app.post('/api/computer/click', handleComputerPost('click'));
+  app.post('/api/computer/type', handleComputerPost('type'));
+  app.post('/api/computer/hotkey', handleComputerPost('hotkey'));
+  app.post('/api/computer/scroll', handleComputerPost('scroll'));
+
   app.get('/api/tasks/:id/workers', (c) => {
     const id = c.req.param('id');
     const task = runtime.getTask(id);
