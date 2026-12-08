@@ -1400,14 +1400,18 @@ export class PhasorRuntime {
         seedNodes.length > 0 && seedNodes[0].type === 'handover'
           ? `Context inherited from parent topic "${rawParent.title}":\n\n${seedNodes[0].content}\n\n---\n\nTask:\n${promptText}`
           : promptText;
-      this.startRun(subTask.id, {
-        prompt: effectivePrompt,
-        agentId: subTask.activeAgentId,
-        profileId: subTask.activeProfileId,
-        model: subTask.activeModel,
-        executionMode: subTask.executionMode,
-        reasoningEffort: subTask.reasoningEffort
-      });
+      this.startRun(
+        subTask.id,
+        {
+          prompt: effectivePrompt,
+          agentId: subTask.activeAgentId,
+          profileId: subTask.activeProfileId,
+          model: subTask.activeModel,
+          executionMode: subTask.executionMode,
+          reasoningEffort: subTask.reasoningEffort
+        },
+        { displayPromptOverride: promptText }
+      );
     }
 
     this.log('info', 'subtopic', `Created sub-topic "${subTask.title}" under "${parent.title}" (${subTopicKind}, ${worktreeMode})`);
@@ -3352,7 +3356,12 @@ When running inside Phasor, these environment variables are injected automatical
   startRun(
     taskId: string,
     input: StartRunInput,
-    internalOpts?: { isFork?: boolean; autoHopCount?: number }
+    internalOpts?: {
+      isFork?: boolean;
+      isHandover?: boolean;
+      displayPromptOverride?: string;
+      autoHopCount?: number;
+    }
   ): Run {
     const task = this.store.getTask(taskId);
     if (!task) {
@@ -3551,26 +3560,34 @@ When running inside Phasor, these environment variables are injected automatical
       });
     }
 
+    const nodeDisplayContent =
+      internalOpts?.displayPromptOverride !== undefined
+        ? internalOpts.displayPromptOverride
+        : displayPrompt;
+
     const entryNode = this.appendNode({
       taskId,
       runId,
       parentId: baseParentId,
       type: isDelegation ? 'delegation' : 'prompt',
       agentId,
-      title: internalOpts?.isFork
-        ? `Forked Branch (${agentId})`
-        : specialistMeta
-          ? `${specialistMeta.nameZh} (@${specialistMeta.handle})`
-          : isDelegation
-            ? `Delegated to @${agentId}`
-            : `Prompt (${agentId})`,
-      content: displayPrompt,
+      title: internalOpts?.isHandover
+        ? `Handover Prompt (${agentId})`
+        : internalOpts?.isFork
+          ? `Forked Branch (${agentId})`
+          : specialistMeta
+            ? `${specialistMeta.nameZh} (@${specialistMeta.handle})`
+            : isDelegation
+              ? `Delegated to @${agentId}`
+              : `Prompt (${agentId})`,
+      content: nodeDisplayContent,
       meta: {
         profileId,
         model,
         executionMode,
         specialist: specialistMeta,
         isFork: Boolean(internalOpts?.isFork),
+        isHandover: Boolean(internalOpts?.isHandover),
         resumeSessionId
       }
     });
@@ -3617,7 +3634,7 @@ When running inside Phasor, these environment variables are injected automatical
         executionMode: input.executionMode,
         parentNodeId: nodeId
       },
-      { isFork: true }
+      { isFork: true, displayPromptOverride: input.prompt.trim() }
     );
   }
 
@@ -3670,7 +3687,12 @@ When running inside Phasor, these environment variables are injected automatical
         executionMode: input.executionMode,
         parentNodeId: handoverNode.id
       },
-      { isFork: true, autoHopCount: internalOpts?.autoHopCount ?? 0 }
+      {
+        isFork: true,
+        isHandover: true,
+        displayPromptOverride: input.note?.trim() || '',
+        autoHopCount: internalOpts?.autoHopCount ?? 0
+      }
     );
   }
 
