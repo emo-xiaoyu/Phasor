@@ -1,11 +1,15 @@
 import type { DiffResponse, GitCommitInfo, GitOverview } from '@phasor/protocol';
 import {
   ArrowDownToLine,
+  ArrowLeft,
   ArrowUpFromLine,
   Check,
   ChevronDown,
   ChevronRight,
+  Copy,
   FileCode2,
+  Folder,
+  FolderOpen,
   GitBranch,
   GitCommitHorizontal,
   GitMerge,
@@ -20,6 +24,7 @@ import {
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from '../api';
 import { useI18n } from '../i18n';
+import { parseUnifiedGitDiffByFile } from '../lib/diff-utils';
 import { usePhasorStore } from '../store';
 import { MergeWorktreeModal } from './MergeWorktreeModal';
 
@@ -282,19 +287,77 @@ export function GitWorkbenchPane({
     }
   };
 
+  const tasks = usePhasorStore((s) => s.tasks);
+  const selectTask = usePhasorStore((s) => s.selectTask);
+  const openFileInInspector = usePhasorStore((s) => s.openFileInInspector);
+  const [selectedCommitFile, setSelectedCommitFile] = useState<string | null>(null);
+  const [copiedSha, setCopiedSha] = useState(false);
+
+  const projectOptions = useMemo(() => {
+    const map = new Map<string, { repoPath: string; label: string; taskId: string }>();
+    for (const tk of tasks) {
+      if (tk.archived) continue;
+      const norm = (tk.repoPath || tk.worktreePath || '').replace(/\\/g, '/').replace(/\/+$/, '');
+      if (!norm) continue;
+      const key = norm.toLowerCase();
+      if (!map.has(key) || tk.id === taskId) {
+        const label = norm.split('/').filter(Boolean).pop() || norm;
+        map.set(key, { repoPath: norm, label, taskId: tk.id });
+      }
+    }
+    return [...map.values()];
+  }, [tasks, taskId]);
+
+  const activeProject = useMemo(() => {
+    const norm = (task?.repoPath || task?.worktreePath || '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+    return projectOptions.find((p) => p.repoPath.toLowerCase() === norm) ?? projectOptions[0] ?? null;
+  }, [projectOptions, task]);
+
+  const selectedCommitObj = useMemo(
+    () => (selectedCommitSha ? (overview?.commits ?? []).find((c) => c.sha === selectedCommitSha) ?? null : null),
+    [overview, selectedCommitSha]
+  );
+
+  const commitFilesGrouped = useMemo(() => {
+    if (!commitDetail?.diff) return [];
+    const parsed = parseUnifiedGitDiffByFile(commitDetail.diff);
+    const byDir = new Map<string, Array<{ path: string; name: string; added: number; removed: number; lines: typeof parsed[string]['lines'] }>>();
+    for (const [filePath, info] of Object.entries(parsed)) {
+      const idx = filePath.lastIndexOf('/');
+      const dir = idx >= 0 ? filePath.slice(0, idx) : '.';
+      const name = idx >= 0 ? filePath.slice(idx + 1) : filePath;
+      const arr = byDir.get(dir) ?? [];
+      arr.push({ path: filePath, name, added: info.added, removed: info.removed, lines: info.lines });
+      byDir.set(dir, arr);
+    }
+    return [...byDir.entries()].map(([dir, files]) => ({ dir, files }));
+  }, [commitDetail]);
+
   const handleSelectCommit = async (sha: string) => {
     if (selectedCommitSha === sha) {
       setSelectedCommitSha(null);
       setCommitDetail(null);
+      setSelectedCommitFile(null);
       return;
     }
     setSelectedCommitSha(sha);
+    setSelectedCommitFile(null);
     setLoadingCommitDetail(true);
     try {
       const detail = await api.getGitCommitDiff(taskId, sha);
       setCommitDetail(detail);
     } finally {
       setLoadingCommitDetail(false);
+    }
+  };
+
+  const handleSelectBranch = (branchName: string) => {
+    setCommitFilter(branchName);
+    const matchingCommit = (overview?.commits ?? []).find((c) =>
+      c.refs.some((r) => r.replace(/^HEAD -> /, '') === branchName)
+    );
+    if (matchingCommit) {
+      void handleSelectCommit(matchingCommit.sha);
     }
   };
 
@@ -352,35 +415,94 @@ export function GitWorkbenchPane({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-white text-xs">
-      {/* Top IDEA-Style Branch & Action Bar */}
+      {/* Top Project & Branch Selector Bar */}
       <div className="shrink-0 space-y-2 border-b border-slate-200/80 bg-slate-50/70 px-3 py-2.5">
         <div className="flex items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-1.5">
-            <span className="inline-flex items-center gap-1 rounded-lg bg-sky-50 px-2 py-0.5 font-mono text-[11px] font-semibold text-sky-800 ring-1 ring-sky-200/80">
+            {projectOptions.length > 0 && (
+              <label className="inline-flex min-w-0 items-center gap-1 rounded-lg border border-slate-200/90 bg-white px-2 py-1 text-[12px] font-medium text-slate-800 shadow-2xs">
+                <Folder className="h-3.5 w-3.5 shrink-0 text-fuchsia-500" />
+                <select
+                  value={activeProject?.taskId ?? taskId}
+                  onChange={(e) => {
+                    const nextId = e.target.value;
+                    if (nextId && nextId !== taskId) {
+                      setSelectedCommitSha(null);
+                      setCommitDetail(null);
+                      void selectTask(nextId);
+                    }
+                  }}
+                  className="max-w-28 cursor-pointer truncate bg-transparent text-[12px] font-medium text-slate-800 outline-none"
+                >
+                  {projectOptions.map((p) => (
+                    <option key={p.repoPath} value={p.taskId}>
+                      {p.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            <span className="text-slate-300">/</span>
+            <label className="inline-flex min-w-0 items-center gap-1 rounded-lg border border-slate-200/90 bg-white px-2 py-1 font-mono text-[11.5px] font-medium text-slate-700 shadow-2xs">
               <GitBranch className="h-3 w-3 shrink-0 text-sky-600" />
-              <span className="max-w-36 truncate">{overview?.currentBranch ?? '...'}</span>
-            </span>
-            {(overview?.ahead ?? 0) > 0 && (
-              <span className="rounded bg-emerald-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-700">
-                ↑{overview?.ahead}
-              </span>
-            )}
-            {(overview?.behind ?? 0) > 0 && (
-              <span className="rounded bg-amber-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-amber-700">
-                ↓{overview?.behind}
-              </span>
-            )}
+              <select
+                value={overview?.currentBranch ?? ''}
+                disabled={Boolean(busyAction) || localBranches.length === 0}
+                onChange={(e) => {
+                  const nextBranch = e.target.value;
+                  if (nextBranch && nextBranch !== overview?.currentBranch) {
+                    void runAction('checkout', nextBranch);
+                  }
+                }}
+                className="max-w-32 cursor-pointer truncate bg-transparent font-mono text-[11.5px] font-semibold text-slate-800 outline-none"
+              >
+                {localBranches.map((b) => (
+                  <option key={b.name} value={b.name}>
+                    {b.name}
+                  </option>
+                ))}
+              </select>
+            </label>
           </div>
 
-          <button
-            type="button"
-            disabled={loading}
-            onClick={() => void loadOverview()}
-            title={isZh ? '刷新 Git 状态' : 'Refresh Git'}
-            className="rounded-lg p-1 text-slate-500 transition hover:bg-slate-200/70 hover:text-slate-900 disabled:opacity-50"
-          >
-            <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
-          </button>
+          <div className="flex shrink-0 items-center gap-1">
+            {task && (
+              <button
+                type="button"
+                onClick={() => void api.openLocalPath(task.worktreePath || task.repoPath)}
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 transition hover:bg-slate-50"
+              >
+                <FolderOpen className="h-3 w-3 text-slate-500" />
+                <span>{isZh ? '打开项目' : 'Open'}</span>
+              </button>
+            )}
+            <button
+              type="button"
+              disabled={loading}
+              onClick={() => void loadOverview()}
+              title={isZh ? '刷新 Git 状态' : 'Refresh Git'}
+              className="rounded-lg p-1 text-slate-500 transition hover:bg-slate-200/70 hover:text-slate-900 disabled:opacity-50"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+            </button>
+          </div>
+        </div>
+
+        {/* Status Summary Line */}
+        <div className="flex items-center gap-2 text-[11.5px] text-slate-500">
+          <span className="font-mono font-semibold text-slate-800">{overview?.currentBranch ?? '...'}</span>
+          <span className={changedEntries.length === 0 ? 'text-emerald-600' : 'text-amber-600 font-medium'}>
+            {changedEntries.length === 0
+              ? isZh
+                ? '干净'
+                : 'Clean'
+              : isZh
+                ? `${changedEntries.length} 个未提交改动`
+                : `${changedEntries.length} changes`}
+          </span>
+          <span className="font-mono text-[10.5px] text-slate-400">
+            · ↑{overview?.ahead ?? 0} ↓{overview?.behind ?? 0}
+          </span>
         </div>
 
         {/* Action Toolbar: New Branch / Fetch / Pull / Push / Merge */}
@@ -575,6 +697,8 @@ export function GitWorkbenchPane({
       {/* TAB 1: IDEA GIT LOG (Branch Tree + Multi-Lane Subway Graph + Commit Diff) */}
       {subTab === 'log' ? (
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+          {!selectedCommitSha && (
+            <>
           {/* Collapsible Branch Tree */}
           <div className="shrink-0 border-b border-slate-200/80">
             <button
@@ -626,7 +750,8 @@ export function GitWorkbenchPane({
                         {localBranches.map((b) => (
                           <div
                             key={b.name}
-                            className={`group flex items-center justify-between gap-1 rounded-lg px-2 py-1 font-mono text-[11px] ${
+                            onClick={() => handleSelectBranch(b.name)}
+                            className={`group flex cursor-pointer items-center justify-between gap-1 rounded-lg px-2 py-1 font-mono text-[11.5px] ${
                               b.isCurrent
                                 ? 'bg-sky-50 font-semibold text-sky-900'
                                 : 'text-slate-700 hover:bg-slate-100/80'
@@ -644,14 +769,20 @@ export function GitWorkbenchPane({
                               <span className="hidden shrink-0 items-center gap-1 group-hover:inline-flex">
                                 <button
                                   type="button"
-                                  onClick={() => void runAction('checkout', b.name)}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    void runAction('checkout', b.name);
+                                  }}
                                   className="rounded bg-white px-1.5 py-0.5 font-sans text-[10px] font-medium text-sky-700 ring-1 ring-slate-200 hover:bg-sky-50"
                                 >
                                   {isZh ? '检出' : 'Checkout'}
                                 </button>
                                 <button
                                   type="button"
-                                  onClick={() => void runAction('merge', b.name)}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    void runAction('merge', b.name);
+                                  }}
                                   className="rounded bg-white px-1.5 py-0.5 font-sans text-[10px] font-medium text-violet-700 ring-1 ring-slate-200 hover:bg-violet-50"
                                 >
                                   {isZh ? '合并' : 'Merge'}
@@ -843,34 +974,158 @@ export function GitWorkbenchPane({
               </div>
             )}
           </div>
+            </>
+          )}
 
-          {/* Selected Commit Diff Drawer */}
+          {/* Selected Commit Full Detail View (Grouped Changed Files + Line Stats + File Diff) */}
           {selectedCommitSha && (
-            <div className="flex max-h-[42%] min-h-[140px] shrink-0 flex-col border-t border-slate-200 bg-slate-50/70">
-              <div className="flex items-center justify-between border-b border-slate-200/80 bg-white px-3 py-1.5 text-[11px]">
-                <span className="font-mono font-semibold text-slate-700">
-                  {selectedCommitSha.slice(0, 7)}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSelectedCommitSha(null);
-                    setCommitDetail(null);
-                  }}
-                  className="rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
+            <div className="flex min-h-0 flex-1 flex-col border-t border-slate-200 bg-white">
+              <div className="shrink-0 space-y-2 border-b border-slate-200/80 bg-slate-50/50 px-3 py-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedCommitSha(null);
+                      setCommitDetail(null);
+                      setSelectedCommitFile(null);
+                    }}
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11.5px] font-medium text-slate-700 hover:bg-slate-50"
+                  >
+                    <ArrowLeft className="h-3.5 w-3.5" />
+                    <span>{isZh ? '返回历史' : 'Back to History'}</span>
+                  </button>
+                  <div className="flex items-center gap-2 text-[11px] text-slate-500">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void navigator.clipboard.writeText(selectedCommitSha);
+                        setCopiedSha(true);
+                        setTimeout(() => setCopiedSha(false), 1200);
+                      }}
+                      className="inline-flex items-center gap-1 rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-slate-700 hover:bg-slate-200"
+                    >
+                      <span>{selectedCommitSha.slice(0, 8)}</span>
+                      {copiedSha ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3 text-slate-400" />}
+                    </button>
+                    {selectedCommitObj && (
+                      <>
+                        <span>{selectedCommitObj.author}</span>
+                        <span className="font-mono text-slate-400">{selectedCommitObj.date}</span>
+                      </>
+                    )}
+                  </div>
+                </div>
+
+                {selectedCommitObj && (
+                  <>
+                    <div className="text-[13px] font-semibold text-slate-900">
+                      {selectedCommitObj.message}
+                    </div>
+                    {selectedCommitObj.refs.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-1.5 text-[10.5px]">
+                        <span className="text-slate-400">
+                          {isZh ? `在 ${selectedCommitObj.refs.length} 个分支上：` : 'On branches:'}
+                        </span>
+                        {selectedCommitObj.refs.map((ref) => (
+                          <span
+                            key={ref}
+                            className="inline-flex items-center gap-1 rounded-md bg-emerald-50 px-1.5 py-0.5 font-mono text-[10px] font-medium text-emerald-700 ring-1 ring-emerald-200/70"
+                          >
+                            <GitBranch className="h-2.5 w-2.5" />
+                            {ref.replace(/^HEAD -> /, '')}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </>
+                )}
               </div>
-              <div className="min-h-0 flex-1 overflow-y-auto bg-white py-1">
+
+              <div className="min-h-0 flex-1 overflow-y-auto">
                 {loadingCommitDetail ? (
-                  <div className="flex items-center justify-center py-6 text-slate-400">
-                    <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
-                    {isZh ? '加载 Diff...' : 'Loading diff...'}
+                  <div className="flex items-center justify-center py-8 text-slate-400">
+                    <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
+                    {isZh ? '加载提交变动...' : 'Loading commit diff...'}
+                  </div>
+                ) : commitFilesGrouped.length > 0 ? (
+                  <div className="divide-y divide-slate-100">
+                    {commitFilesGrouped.map((group) => (
+                      <div key={group.dir} className="px-3 py-2">
+                        <div className="mb-1 flex items-center gap-1.5 text-[11px] font-medium text-slate-500">
+                          <ChevronDown className="h-3 w-3 text-slate-400" />
+                          <span className="font-mono">{group.dir}</span>
+                          <span className="text-slate-400">· {group.files.length}</span>
+                        </div>
+                        <div className="space-y-1 pl-2">
+                          {group.files.map((f) => {
+                            const isFileOpen = selectedCommitFile === f.path;
+                            return (
+                              <div key={f.path} className="rounded-lg border border-transparent">
+                                <div
+                                  onClick={() => setSelectedCommitFile(isFileOpen ? null : f.path)}
+                                  className={`flex cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-[12px] transition ${
+                                    isFileOpen ? 'bg-sky-50/90 text-sky-950' : 'hover:bg-slate-50'
+                                  }`}
+                                >
+                                  <div className="flex min-w-0 items-center gap-2">
+                                    <span className="font-mono text-[10.5px] font-bold text-sky-600">M</span>
+                                    <span className="truncate font-medium text-sky-700 hover:underline">
+                                      {f.name}
+                                    </span>
+                                    <span className="hidden truncate font-mono text-[10.5px] text-slate-400 sm:inline">
+                                      {group.dir}
+                                    </span>
+                                  </div>
+                                  <div className="flex shrink-0 items-center gap-2 font-mono text-[11px]">
+                                    <span className="text-emerald-600">+{f.added}</span>
+                                    <span className="text-rose-600">-{f.removed}</span>
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        void openFileInInspector(taskId, f.path);
+                                      }}
+                                      title={isZh ? '在文件树打开' : 'Open file'}
+                                      className="rounded p-0.5 text-slate-400 hover:bg-slate-200/70 hover:text-slate-700"
+                                    >
+                                      <FileCode2 className="h-3.5 w-3.5" />
+                                    </button>
+                                  </div>
+                                </div>
+
+                                {isFileOpen && f.lines.length > 0 && (
+                                  <div className="mt-1 mb-1.5 max-h-72 overflow-auto rounded-lg border border-slate-200/80 bg-white font-mono text-[10.5px] leading-[1.55]">
+                                    {f.lines.slice(0, 200).map((line, i) => (
+                                      <div
+                                        key={i}
+                                        className={`whitespace-pre-wrap break-all px-2.5 py-0 ${
+                                          line.kind === 'add'
+                                            ? 'bg-emerald-50/85 text-emerald-900'
+                                            : line.kind === 'del'
+                                              ? 'bg-rose-50/85 text-rose-900'
+                                              : line.kind === 'hunk'
+                                                ? 'bg-slate-100/80 text-slate-500'
+                                                : 'text-slate-600'
+                                        }`}
+                                      >
+                                        <span className="mr-2 inline-block w-2.5 select-none opacity-65">
+                                          {line.kind === 'add' ? '+' : line.kind === 'del' ? '-' : line.kind === 'hunk' ? '' : ' '}
+                                        </span>
+                                        {line.text}
+                                      </div>
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    ))}
                   </div>
                 ) : commitDetail ? (
                   <>
-                    <pre className="border-b border-slate-100 bg-slate-50 px-3 py-2 font-mono text-[10px] text-slate-600">
+                    <pre className="border-b border-slate-100 bg-slate-50 px-3 py-2 font-mono text-[10.5px] text-slate-600">
                       {commitDetail.stat}
                     </pre>
                     {renderColoredDiff(commitDetail.diff)}

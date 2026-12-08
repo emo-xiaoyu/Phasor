@@ -126,6 +126,20 @@ function registerIpcHandlers(): void {
       }
     }
   );
+  ipcMain.handle('phasor:confirm-close', (_event, action: unknown) => {
+    if (action === 'quit') {
+      isQuitting = true;
+      app.quit();
+      return true;
+    }
+    if (action === 'minimize') {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.hide();
+      }
+      return true;
+    }
+    return false;
+  });
 }
 
 async function createMainWindow(daemonUrl: string): Promise<BrowserWindow> {
@@ -175,7 +189,11 @@ async function createMainWindow(daemonUrl: string): Promise<BrowserWindow> {
   win.on('close', (event) => {
     if (!isQuitting && tray) {
       event.preventDefault();
-      win.hide();
+      if (!win.webContents.isDestroyed()) {
+        win.webContents.send('phasor:close-requested');
+      } else {
+        win.hide();
+      }
     }
   });
 

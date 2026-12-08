@@ -381,6 +381,39 @@ export function App() {
     Boolean(window.phasorDesktop?.isElectron && window.phasorDesktop?.platform === 'darwin');
   const reducedMotionMode = settingsGeneral.laserIntensity === 'off' ? 'always' : 'user';
 
+  const [closePromptOpen, setClosePromptOpen] = useState(false);
+  const [rememberCloseChoice, setRememberCloseChoice] = useState(false);
+
+  useEffect(() => {
+    const desktop = window.phasorDesktop;
+    if (!desktop?.onCloseRequested) return;
+    return desktop.onCloseRequested(() => {
+      try {
+        const saved = window.localStorage.getItem('phasor:closeBehavior');
+        if (saved === 'minimize' || saved === 'quit') {
+          void desktop.confirmClose?.(saved);
+          return;
+        }
+      } catch {
+        // Ignore storage errors
+      }
+      setRememberCloseChoice(false);
+      setClosePromptOpen(true);
+    });
+  }, []);
+
+  const handleConfirmClose = (action: 'minimize' | 'quit') => {
+    if (rememberCloseChoice) {
+      try {
+        window.localStorage.setItem('phasor:closeBehavior', action);
+      } catch {
+        // Ignore storage errors
+      }
+    }
+    setClosePromptOpen(false);
+    void window.phasorDesktop?.confirmClose?.(action);
+  };
+
   if (authState === 'checking') {
     return (
       <div className="flex h-screen w-screen items-center justify-center bg-[#F5F6F8] text-xs text-slate-500">
@@ -1019,6 +1052,59 @@ export function App() {
           </button>
         </div>
       </footer>
+
+      {closePromptOpen && (
+        <div
+          className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-900/35 p-4 backdrop-blur-[2px]"
+          onMouseDown={() => setClosePromptOpen(false)}
+        >
+          <div
+            onMouseDown={(e) => e.stopPropagation()}
+            className="w-full max-w-[420px] rounded-2xl border border-slate-200/90 bg-white p-5 shadow-2xl"
+          >
+            <h3 className="text-[15px] font-semibold text-slate-900">
+              {isZh ? '关闭 Phasor' : 'Close Phasor'}
+            </h3>
+            <p className="mt-2 text-[12.5px] leading-relaxed text-slate-600">
+              {isZh
+                ? '最小化到系统托盘会保持应用在后台继续运行，随时可从托盘重新打开；直接退出将关闭主窗口，后台运行中的 Agent 不受影响。'
+                : 'Minimizing to the system tray keeps Phasor ready in the background; quitting closes the desktop window while background daemon runs remain preserved.'}
+            </p>
+            <label className="mt-3.5 flex cursor-pointer items-center gap-2 text-[12px] text-slate-600 select-none">
+              <input
+                type="checkbox"
+                checked={rememberCloseChoice}
+                onChange={(e) => setRememberCloseChoice(e.target.checked)}
+                className="h-3.5 w-3.5 rounded border-slate-300 text-sky-600 focus:ring-sky-500"
+              />
+              <span>{isZh ? '记住我的选择' : 'Remember my choice'}</span>
+            </label>
+            <div className="mt-4 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setClosePromptOpen(false)}
+                className="rounded-xl border border-slate-200 bg-white px-3.5 py-1.5 text-[12.5px] font-medium text-slate-700 transition hover:bg-slate-50"
+              >
+                {isZh ? '取消' : 'Cancel'}
+              </button>
+              <button
+                type="button"
+                onClick={() => handleConfirmClose('quit')}
+                className="rounded-xl border border-slate-200 bg-white px-3.5 py-1.5 text-[12.5px] font-medium text-slate-800 transition hover:border-rose-200 hover:bg-rose-50 hover:text-rose-700"
+              >
+                {isZh ? '直接退出' : 'Quit'}
+              </button>
+              <button
+                type="button"
+                onClick={() => handleConfirmClose('minimize')}
+                className="rounded-xl bg-sky-600 px-3.5 py-1.5 text-[12.5px] font-semibold text-white shadow-xs transition hover:bg-sky-700"
+              >
+                {isZh ? '最小化到托盘' : 'Minimize to Tray'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
     </MotionConfig>
   );

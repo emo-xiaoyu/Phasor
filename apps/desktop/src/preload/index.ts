@@ -23,5 +23,14 @@ contextBridge.exposeInMainWorld('phasorDesktop', {
     webContentsId: number,
     inputEvent: Record<string, unknown>
   ): Promise<boolean> =>
-    ipcRenderer.invoke('phasor:webview-input', { webContentsId, inputEvent })
+    ipcRenderer.invoke('phasor:webview-input', { webContentsId, inputEvent }),
+  onCloseRequested: (callback: () => void): (() => void) => {
+    const listener = () => callback();
+    ipcRenderer.on('phasor:close-requested', listener);
+    return () => {
+      ipcRenderer.removeListener('phasor:close-requested', listener);
+    };
+  },
+  confirmClose: (action: 'minimize' | 'quit'): Promise<boolean> =>
+    ipcRenderer.invoke('phasor:confirm-close', action)
 });
