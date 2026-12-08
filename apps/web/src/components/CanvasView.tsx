@@ -391,6 +391,7 @@ function CanvasWorkspace() {
 
   const hudRef = useRef<HTMLDivElement>(null);
   const didInitialFitRef = useRef(false);
+  const lastHandledFocusSeqRef = useRef<number>(canvasFocusSeq?.seq ?? 0);
 
   // Initialize canvas with up to 4 active sessions on first visit
   useEffect(() => {
@@ -471,10 +472,13 @@ function CanvasWorkspace() {
     }
   }, [canvasLayoutVersion, canvasTaskSignature, tasks, fitView, canvasItems]);
 
-  // Smooth camera focus when user clicks a task in sidebar or layer jumper
+  // Smooth camera focus strictly once per explicit focus request (sidebar or layer jumper)
   useEffect(() => {
-    if (!canvasFocusSeq) return;
-    const item = canvasItems.find((i) => i.taskId === canvasFocusSeq.taskId);
+    if (!canvasFocusSeq || canvasFocusSeq.seq === lastHandledFocusSeqRef.current) return;
+    lastHandledFocusSeqRef.current = canvasFocusSeq.seq;
+    const item = usePhasorStore
+      .getState()
+      .canvasItems.find((i) => i.taskId === canvasFocusSeq.taskId);
     if (!item) return;
     void fitBounds(
       {
@@ -485,7 +489,7 @@ function CanvasWorkspace() {
       },
       { padding: 0.18, duration: 320 }
     );
-  }, [canvasFocusSeq, canvasItems, fitBounds]);
+  }, [canvasFocusSeq, fitBounds]);
 
   // Optional delegation / shared-workspace relation beams
   const edges = useMemo<Edge[]>(() => {

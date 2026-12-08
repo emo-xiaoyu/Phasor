@@ -357,15 +357,20 @@ export function ComposerBox({
     setOpenMenu(null);
     setMentionOpen(false);
     const fullPrompt = `${formatAttachmentsForPrompt(attachments)}${prompt.trim() || (locale === 'zh' ? '请查看上述附件内容。' : 'Please inspect the attached files.')}`;
+    const isDelegationPrompt = /^@[a-z0-9_-]+\s+/i.test(prompt.trim());
     try {
       await api.startRun(task.id, {
         prompt: fullPrompt,
-        profileId: selectedProvider
-          ? `provider:${selectedProvider.id}`
-          : (task.activeProfileId ?? null),
-        model: currentModelId ?? null,
-        executionMode: task.executionMode ?? 'accept-edits',
-        reasoningEffort: currentEffort,
+        ...(isDelegationPrompt
+          ? {}
+          : {
+              profileId: selectedProvider
+                ? `provider:${selectedProvider.id}`
+                : (task.activeProfileId ?? null),
+              model: currentModelId ?? null,
+              executionMode: task.executionMode ?? 'accept-edits',
+              reasoningEffort: currentEffort
+            }),
         ...(activeRun ? { activeTurnBehavior: behaviorOverride ?? 'steer' } : {})
       });
       setPrompt('');
