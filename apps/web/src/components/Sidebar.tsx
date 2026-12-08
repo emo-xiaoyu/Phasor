@@ -695,7 +695,9 @@ export function Sidebar() {
                   lastNode?.content?.replace(/\s+/g, ' ').trim() ||
                   item.description?.trim() ||
                   item.repoPath;
-                const isRunning = item.status === 'running';
+                const isRunning =
+                  item.status === 'running' ||
+                  (runsByTask[item.id] ?? []).some((r) => r.status === 'running');
                 const contextUsage = computeTaskContextUsage(
                   item,
                   runsByTask[item.id] ?? [],
@@ -720,9 +722,11 @@ export function Sidebar() {
                       setContextMenu({ task: item, x: e.clientX, y: e.clientY });
                     }}
                     className={`group relative cursor-pointer rounded-lg px-2.5 py-2 transition-colors ${
-                      selected
-                        ? 'bg-white text-slate-950 shadow-[0_1px_3px_rgba(15,23,42,0.06),0_6px_18px_-6px_rgba(15,23,42,0.1)] ring-[0.5px] ring-slate-900/10'
-                        : 'text-slate-700 hover:bg-black/[0.035]'
+                      isRunning
+                        ? 'phasor-sidebar-running text-slate-950'
+                        : selected
+                          ? 'bg-white text-slate-950 shadow-[0_1px_3px_rgba(15,23,42,0.06),0_6px_18px_-6px_rgba(15,23,42,0.1)] ring-[0.5px] ring-slate-900/10'
+                          : 'text-slate-700 hover:bg-black/[0.035]'
                     }`}
                   >
                     {selected && (
@@ -936,6 +940,9 @@ export function Sidebar() {
                 const doneChecks = checks.filter((c) => c.done).length;
                 const children = !isChild ? (childrenByParent.get(task.id) ?? []) : [];
                 const topicCollapsed = Boolean(collapsedTopics[task.id]);
+                const isTaskRunning =
+                  task.status === 'running' ||
+                  (runsByTask[task.id] ?? []).some((r) => r.status === 'running');
                 const contextUsage = computeTaskContextUsage(
                   task,
                   runsByTask[task.id] ?? [],
@@ -964,9 +971,11 @@ export function Sidebar() {
                       className={`group relative cursor-pointer rounded-lg transition-all ${
                         isChild ? 'px-2 py-1' : 'px-2 py-1.5'
                       } ${
-                        selected
-                          ? 'bg-white text-slate-950 shadow-[0_1px_5px_-2px_rgba(15,23,42,0.12)] ring-1 ring-slate-200/90'
-                          : 'text-slate-700 hover:bg-slate-100/75'
+                        isTaskRunning
+                          ? 'phasor-sidebar-running text-slate-950'
+                          : selected
+                            ? 'bg-white text-slate-950 shadow-[0_1px_5px_-2px_rgba(15,23,42,0.12)] ring-1 ring-slate-200/90'
+                            : 'text-slate-700 hover:bg-slate-100/75'
                       }`}
                     >
                       {selected && (

@@ -31,7 +31,7 @@ import { usePhasorStore } from '../store';
 import { AgentBrandIcon } from './AgentBrandIcon';
 import { UserMessageWithAttachments } from './AttachmentStrip';
 import { ComposerBox } from './ComposerBox';
-import { DelegationRunCard } from './DelegationRunCard';
+import { DelegationDetailDrawer, DelegationRunCard } from './DelegationRunCard';
 import { type ActiveSubagentBrief, ExecutionTraceView } from './ExecutionTraceView';
 import { DispatchedAgentsBanner, LiveSubagentDeck } from './LiveSubagentDeck';
 import { MarkdownView } from './MarkdownView';
@@ -1158,6 +1158,11 @@ export function SessionConversationPane({
   const [showErrorDetail, setShowErrorDetail] = useState(false);
   const [approvalBusy, setApprovalBusy] = useState(false);
   const [retrying, setRetrying] = useState(false);
+  const [selectedDelegationRunId, setSelectedDelegationRunId] = useState<string | null>(null);
+
+  useEffect(() => {
+    setSelectedDelegationRunId(null);
+  }, [task.id]);
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const isNearBottomRef = useRef(true);
@@ -1279,10 +1284,18 @@ export function SessionConversationPane({
       Boolean(resolveProviderEndpointForAgent(p, handoverAgent))
   );
   const runsById = new Map(runs.map((r) => [r.id, r]));
+  const displayItems = buildChatDisplayItems(nodes, runsById, activeRun);
+  const selectedDelegationItem = selectedDelegationRunId
+    ? displayItems.find(
+        (item): item is Extract<ChatDisplayItem, { kind: 'delegation_run' }> =>
+          item.kind === 'delegation_run' && item.runId === selectedDelegationRunId
+      ) ?? null
+    : null;
   const isCanvas = variant === 'canvas';
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div className="flex min-h-0 flex-1 overflow-hidden">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       {/* Collapsible Handover Panel */}
       {showHandover && (
         <form
@@ -1404,7 +1417,7 @@ export function SessionConversationPane({
             )
           ) : (
             <div className={isCanvas ? 'space-y-3.5' : 'mx-auto max-w-3xl space-y-4'}>
-              {buildChatDisplayItems(nodes, runsById, activeRun).map((item) =>
+              {displayItems.map((item) =>
                 item.kind === 'delegation_run' ? (
                   <div
                     key={item.id}
@@ -1421,13 +1434,11 @@ export function SessionConversationPane({
                       run={item.run}
                       mainAgentId={task.activeAgentId}
                       mainModel={task.activeModel ?? null}
-                      worktreePath={task.worktreePath}
-                      streamingNodeIds={streamingNodeIds}
-                      focusedNodeId={
-                        chatFocusTarget?.taskId === task.id ? (chatFocusTarget.nodeId ?? null) : null
+                      isSelected={selectedDelegationRunId === item.runId}
+                      onOpenDetail={(runId) =>
+                        setSelectedDelegationRunId((prev) => (prev === runId ? null : runId))
                       }
                       onTrace={handleTrace}
-                      onOpenFile={(filePath) => void openFileInInspector(task.id, filePath)}
                     />
                   </div>
                 ) : item.kind === 'assistant_turn' ? (
@@ -1615,6 +1626,20 @@ export function SessionConversationPane({
       )}
 
       <ComposerBox task={task} activeRun={activeRun} variant={variant} />
+    </div>
+
+    {!isCanvas && selectedDelegationItem && (
+      <DelegationDetailDrawer
+        delegationNode={selectedDelegationItem.delegationNode}
+        executionNodes={selectedDelegationItem.executionNodes}
+        run={selectedDelegationItem.run}
+        worktreePath={task.worktreePath}
+        streamingNodeIds={streamingNodeIds}
+        onClose={() => setSelectedDelegationRunId(null)}
+        onTrace={handleTrace}
+        onOpenFile={(filePath) => void openFileInInspector(task.id, filePath)}
+      />
+    )}
     </div>
   );
 }

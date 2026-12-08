@@ -115,16 +115,17 @@ export function ComposerBox({
   const taskRuns = runsByTask[task.id] ?? [];
   const contextUsage = computeTaskContextUsage(task, taskRuns, settings.providers);
 
-  // Extract all leading @agent / @specialist mentions for visual icon chips in composer
+  // Extract all inline @agent / @specialist mentions (when prompt starts with a mention)
   const mentionedTargets = useMemo(() => {
     const out: Array<{ rawToken: string; agentId: AgentId; label: string }> = [];
+    const trimmed = prompt.trimStart();
+    if (!trimmed.startsWith('@')) return out;
     const seen = new Set<string>();
     const specialistMap = new Map(specialists.map((s) => [s.handle.toLowerCase(), s]));
     const agentMap = new Map(agents.map((a) => [a.id.toLowerCase(), a]));
-    let cursor = prompt.trimStart();
-    while (true) {
-      const m = cursor.match(/^@([a-zA-Z0-9_-]+)(?:\s+|$)/);
-      if (!m) break;
+    const tokenRegex = /(?:^|\s)@([a-zA-Z0-9_-]+)(?=\s|$)/g;
+    let m: RegExpExecArray | null;
+    while ((m = tokenRegex.exec(trimmed)) !== null) {
       const rawToken = m[1];
       const key = rawToken.toLowerCase();
       const spec = specialistMap.get(key);
@@ -137,7 +138,6 @@ export function ComposerBox({
             label: locale === 'zh' ? spec.nameZh : spec.nameEn
           });
         }
-        cursor = cursor.slice(m[0].length).trimStart();
         continue;
       }
       const normId = key === 'agy' ? 'antigravity' : key;
@@ -151,10 +151,7 @@ export function ComposerBox({
             label: ag.label
           });
         }
-        cursor = cursor.slice(m[0].length).trimStart();
-        continue;
       }
-      break;
     }
     return out;
   }, [prompt, agents, specialists, locale]);
