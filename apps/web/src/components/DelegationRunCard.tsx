@@ -201,6 +201,7 @@ export interface DelegationRunCardProps {
   executionNodes: EventNode[];
   run?: Run;
   mainAgentId: AgentId;
+  mainModel?: string | null;
   worktreePath?: string;
   streamingNodeIds: Record<string, boolean>;
   focusedNodeId?: string | null;
@@ -212,6 +213,8 @@ export function DelegationRunCard({
   delegationNode,
   executionNodes,
   run,
+  mainAgentId,
+  mainModel,
   worktreePath,
   streamingNodeIds,
   focusedNodeId,
@@ -237,6 +240,22 @@ export function DelegationRunCard({
     | { id?: string; handle?: string; nameZh?: string; nameEn?: string }
     | null
     | undefined;
+
+  const fromAgentId =
+    (typeof delegationNode.meta?.fromAgentId === 'string' && delegationNode.meta.fromAgentId
+      ? (delegationNode.meta.fromAgentId as AgentId)
+      : null) ?? mainAgentId;
+  const fromAgentObj = agents.find((a) => a.id === fromAgentId);
+  const fromAgentDisplayName = fromAgentObj?.label ?? fromAgentId;
+  const rawFromModel =
+    typeof delegationNode.meta?.fromModel === 'string' && delegationNode.meta.fromModel
+      ? delegationNode.meta.fromModel
+      : fromAgentId === mainAgentId
+        ? (mainModel ?? null)
+        : null;
+  const fromModelLabel = rawFromModel
+    ? fromAgentObj?.models?.find((m) => m.id === rawFromModel)?.label ?? rawFromModel
+    : null;
 
   const targetAgentObj = agents.find((a) => a.id === delegationNode.agentId);
   const roleLabel = specialist
@@ -838,7 +857,24 @@ export function DelegationRunCard({
   );
 
   return (
-    <div className="phasor-animate-in space-y-2.5 py-1">
+    <div className="phasor-animate-in space-y-2 py-1">
+      {/* Primary Agent Attribution Row (shows which main agent dispatched this delegation) */}
+      <div className="flex items-center gap-2 text-xs">
+        <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md border border-slate-200/80 bg-white shadow-2xs">
+          <AgentBrandIcon agentId={fromAgentId} size={13} />
+        </span>
+        <span className="font-semibold text-slate-800">{fromAgentDisplayName}</span>
+        {fromModelLabel && (
+          <>
+            <span className="text-slate-300">·</span>
+            <span className="font-medium text-slate-500">{fromModelLabel}</span>
+          </>
+        )}
+        {dispatchTime && (
+          <span className="font-mono text-[11px] text-slate-400">{dispatchTime}</span>
+        )}
+      </div>
+
       {/* Top Section Label */}
       <div className="flex items-center gap-2 text-xs text-slate-500">
         <span className="inline-flex h-5 w-5 items-center justify-center rounded-md bg-slate-100 text-slate-600">

@@ -1413,6 +1413,7 @@ export function SessionConversationPane({
                       executionNodes={item.executionNodes}
                       run={item.run}
                       mainAgentId={task.activeAgentId}
+                      mainModel={task.activeModel ?? null}
                       worktreePath={task.worktreePath}
                       streamingNodeIds={streamingNodeIds}
                       focusedNodeId={
