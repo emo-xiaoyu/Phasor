@@ -77,9 +77,6 @@ export class ComputerUseManager {
   }
 
   private assertReady(settings: ComputerUseSettings): void {
-    if (!this.driver.supported) {
-      throw new Error(`COMPUTER_USE_UNSUPPORTED: Computer control is not supported on ${process.platform}.`);
-    }
     if (!settings.enabled) {
       throw new Error(
         'COMPUTER_USE_DISABLED: Computer control is disabled by default. Enable it in Phasor Settings first.'
@@ -89,6 +86,9 @@ export class ComputerUseManager {
       throw new Error(
         'COMPUTER_USE_EMERGENCY_STOPPED: Computer control is locked by Emergency Stop. Resume it in Phasor Settings.'
       );
+    }
+    if (!this.driver.supported) {
+      throw new Error(`COMPUTER_USE_UNSUPPORTED: Computer control is not supported on ${process.platform}.`);
     }
   }
 
