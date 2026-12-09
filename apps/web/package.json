@@ -10,6 +10,7 @@
   "dependencies": {
     "@gsap/react": "^2.1.2",
     "@lobehub/icons-static-svg": "^1.107.0",
+    "@phasor/client-sdk": "workspace:*",
     "@phasor/protocol": "workspace:*",
     "@xyflow/react": "^12.4.4",
     "gsap": "^3.15.1",

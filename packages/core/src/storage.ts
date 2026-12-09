@@ -190,7 +190,14 @@ function migratePersistedState(parsed: Partial<PersistedState>): {
       skills: { ...DEFAULT_SETTINGS.skills, ...(parsed.settings?.skills ?? {}) },
       mcp: { ...DEFAULT_SETTINGS.mcp, ...(parsed.settings?.mcp ?? {}) },
       channels: { ...DEFAULT_SETTINGS.channels, ...(parsed.settings?.channels ?? {}) },
-      remote: { ...DEFAULT_SETTINGS.remote, ...(parsed.settings?.remote ?? {}) },
+      remote: {
+        ...DEFAULT_SETTINGS.remote,
+        ...(parsed.settings?.remote ?? {}),
+        relay: {
+          ...DEFAULT_SETTINGS.remote.relay,
+          ...(parsed.settings?.remote?.relay ?? {})
+        }
+      },
       board: { ...DEFAULT_SETTINGS.board, ...(parsed.settings?.board ?? {}) },
       orchestration: {
         ...DEFAULT_SETTINGS.orchestration,
@@ -203,6 +210,14 @@ function migratePersistedState(parsed: Partial<PersistedState>): {
       computerUse: {
         ...DEFAULT_SETTINGS.computerUse,
         ...(parsed.settings?.computerUse ?? {})
+      },
+      resources: {
+        ...DEFAULT_SETTINGS.resources,
+        ...(parsed.settings?.resources ?? {})
+      },
+      voice: {
+        ...DEFAULT_SETTINGS.voice,
+        ...(parsed.settings?.voice ?? {})
       },
       general: { ...DEFAULT_SETTINGS.general, ...(parsed.settings?.general ?? {}) },
       bot: {

@@ -18,6 +18,8 @@ import {
   TestProviderInputSchema,
   UpsertSpecialistInputSchema,
   UsageTimeRangeSchema,
+  VoiceCorrectInputSchema,
+  VoiceTranscribeInputSchema,
   WorkflowTemplateSchema
 } from '@phasor/protocol';
 import type { Hono } from 'hono';
@@ -31,7 +33,15 @@ import {
 } from '../services/mcp-server.js';
 import { generateAccessToken, type PairingManager } from '../services/pairing.js';
 import type { RemoteBridgeManager } from '../services/remote-bridge.js';
+import type { ResourceMonitorService } from '../services/resource-monitor.js';
+import { generateRelayCredentials, inspectRemoteAccessOverview } from '../services/tunnel.js';
 import { checkForUpdates } from '../services/updater.js';
+import {
+  applyVoiceHotwords,
+  collectProjectHotwords,
+  getVoiceStatus,
+  transcribeVoiceAudio
+} from '../services/voice.js';
 import type { WorkflowEngine } from '../services/workflow-engine.js';
 import {
   getRequestRemoteAddress,
@@ -48,6 +58,7 @@ export interface SystemRouteContext {
   pairingManager?: PairingManager;
   heartbeatScheduler?: HeartbeatScheduler;
   workflowEngine?: WorkflowEngine;
+  resourceMonitor?: ResourceMonitorService;
   onShutdown?: () => void;
 }
 
@@ -845,6 +856,80 @@ export function registerSystemRoutes(
 
   app.get('/api/system/diagnostics', (c) => {
     return c.json(runtime.getSystemDiagnostics());
+  });
+
+  app.get('/api/system/resources', (c) => {
+    if (!ctx.resourceMonitor) {
+      return c.json({ error: 'Resource monitor unavailable' }, 503);
+    }
+    return c.json(ctx.resourceMonitor.getLatestSnapshot());
+  });
+
+  app.post('/api/system/resources/kill', async (c) => {
+    if (!ctx.resourceMonitor) {
+      return c.json({ error: 'Resource monitor unavailable' }, 503);
+    }
+    try {
+      const body = (await c.req.json()) as { pid?: number };
+      const pid = Number(body?.pid);
+      if (!Number.isInteger(pid) || pid <= 1) {
+        return c.json({ error: 'Valid pid is required' }, 400);
+      }
+      return c.json(ctx.resourceMonitor.killProcess(pid));
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+    }
+  });
+
+  app.get('/api/remote/tunnels', async (c) => {
+    const rawSettings = runtime.getRawSettings();
+    const overview = await inspectRemoteAccessOverview(ctx.port, rawSettings.remote?.relay);
+    return c.json(overview);
+  });
+
+  app.post('/api/remote/relay/generate-secret', (c) => {
+    return c.json(generateRelayCredentials());
+  });
+
+  app.get('/api/voice/status', (c) => {
+    const taskId = c.req.query('taskId');
+    const task = taskId ? runtime.getTask(taskId) : undefined;
+    return c.json(getVoiceStatus(runtime.getRawSettings(), task));
+  });
+
+  app.post('/api/voice/correct', async (c) => {
+    try {
+      const body = await c.req.json();
+      const parsed = VoiceCorrectInputSchema.safeParse(body);
+      if (!parsed.success) {
+        return c.json({ error: parsed.error.flatten() }, 400);
+      }
+      const settings = runtime.getRawSettings();
+      const task = parsed.data.taskId ? runtime.getTask(parsed.data.taskId) : undefined;
+      const hotwords = [
+        ...collectProjectHotwords(settings, task),
+        ...parsed.data.extraHotwords
+      ];
+      return c.json(applyVoiceHotwords(parsed.data.text, hotwords));
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+    }
+  });
+
+  app.post('/api/voice/transcribe', async (c) => {
+    try {
+      const body = await c.req.json();
+      const parsed = VoiceTranscribeInputSchema.safeParse(body);
+      if (!parsed.success) {
+        return c.json({ error: parsed.error.flatten() }, 400);
+      }
+      const settings = runtime.getRawSettings();
+      const task = parsed.data.taskId ? runtime.getTask(parsed.data.taskId) : undefined;
+      const result = await transcribeVoiceAudio(parsed.data, settings, task);
+      return c.json(result);
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+    }
   });
 
   app.get('/api/analytics/usage', (c) => {

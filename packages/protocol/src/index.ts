@@ -895,10 +895,47 @@ export const ConnectRuntimeTargetInputSchema = z.object({
 });
 export type ConnectRuntimeTargetInput = z.infer<typeof ConnectRuntimeTargetInputSchema>;
 
+export const RelaySettingsSchema = z.object({
+  enabled: z.boolean().default(false),
+  relayUrl: z.string().default(''),
+  deviceId: z.string().default(''),
+  sharedSecret: z.string().default(''),
+  hasSharedSecret: z.boolean().optional(),
+  e2eeEnabled: z.boolean().default(true)
+});
+export type RelaySettings = z.infer<typeof RelaySettingsSchema>;
+
+export const RemoteTunnelToolStatusSchema = z.object({
+  installed: z.boolean().default(false),
+  running: z.boolean().default(false),
+  version: z.string().nullable().default(null),
+  hostname: z.string().nullable().default(null),
+  addresses: z.array(z.string()).default([]),
+  accessUrls: z.array(z.string()).default([]),
+  detail: z.string().default('')
+});
+export type RemoteTunnelToolStatus = z.infer<typeof RemoteTunnelToolStatusSchema>;
+
+export const RemoteAccessOverviewSchema = z.object({
+  tailscale: RemoteTunnelToolStatusSchema,
+  cloudflared: RemoteTunnelToolStatusSchema,
+  relay: z.object({
+    enabled: z.boolean().default(false),
+    configured: z.boolean().default(false),
+    relayUrl: z.string().default(''),
+    deviceId: z.string().default(''),
+    e2eeEnabled: z.boolean().default(true),
+    status: z.enum(['disabled', 'ready', 'connected', 'error']).default('disabled'),
+    detail: z.string().default('')
+  })
+});
+export type RemoteAccessOverview = z.infer<typeof RemoteAccessOverviewSchema>;
+
 export const RemoteSettingsSchema = z.object({
   activeTargetId: z.string().default('local'),
   preferredWslDistro: z.string().nullable().default(null),
-  sshHosts: z.array(SshHostProfileSchema).default([])
+  sshHosts: z.array(SshHostProfileSchema).default([]),
+  relay: RelaySettingsSchema.default({})
 });
 export type RemoteSettings = z.infer<typeof RemoteSettingsSchema>;
 
@@ -1346,6 +1383,163 @@ export const BuiltinSkillsStatusResponseSchema = z.object({
 });
 export type BuiltinSkillsStatusResponse = z.infer<typeof BuiltinSkillsStatusResponseSchema>;
 
+export const ResourceMonitorSettingsSchema = z.object({
+  enabled: z.boolean().default(true),
+  showStatusBar: z.boolean().default(true),
+  sampleIntervalMs: z.number().int().min(1000).max(15000).default(2500),
+  cpuWarnPercent: z.number().min(50).max(99).default(85),
+  memoryWarnPercent: z.number().min(50).max(99).default(85),
+  diskWarnPercent: z.number().min(60).max(99).default(90),
+  enableNativeCollector: z.boolean().default(true)
+});
+export type ResourceMonitorSettings = z.infer<typeof ResourceMonitorSettingsSchema>;
+
+export const ProcessResourceSampleSchema = z.object({
+  pid: z.number().int(),
+  parentPid: z.number().int().nullable().default(null),
+  name: z.string(),
+  cpuPercent: z.number().default(0),
+  memoryBytes: z.number().default(0),
+  command: z.string().default(''),
+  taskId: z.string().nullable().default(null),
+  runId: z.string().nullable().default(null),
+  agentId: z.string().nullable().default(null),
+  killable: z.boolean().default(false)
+});
+export type ProcessResourceSample = z.infer<typeof ProcessResourceSampleSchema>;
+
+export const TaskResourceUsageSchema = z.object({
+  taskId: z.string(),
+  taskTitle: z.string(),
+  agentId: z.string().nullable().default(null),
+  rootPids: z.array(z.number().int()).default([]),
+  processCount: z.number().int().default(0),
+  cpuPercent: z.number().default(0),
+  memoryBytes: z.number().default(0)
+});
+export type TaskResourceUsage = z.infer<typeof TaskResourceUsageSchema>;
+
+export const ResourceHistoryPointSchema = z.object({
+  timestamp: z.string(),
+  cpuPercent: z.number().default(0),
+  memoryPercent: z.number().default(0),
+  memoryUsedBytes: z.number().default(0),
+  activeProcessCount: z.number().int().default(0)
+});
+export type ResourceHistoryPoint = z.infer<typeof ResourceHistoryPointSchema>;
+
+export const ResourceAlertSchema = z.object({
+  level: z.enum(['warning', 'critical']),
+  kind: z.enum(['cpu', 'memory', 'disk', 'task']),
+  message: z.string(),
+  taskId: z.string().optional()
+});
+export type ResourceAlert = z.infer<typeof ResourceAlertSchema>;
+
+export const ResourceSnapshotSchema = z.object({
+  timestamp: z.string(),
+  collector: z.enum(['rust-native', 'node-fallback']).default('node-fallback'),
+  platform: z.string(),
+  cpuCores: z.number().int().default(1),
+  cpuPercent: z.number().default(0),
+  loadAvg: z.array(z.number()).default([]),
+  memoryTotalBytes: z.number().default(0),
+  memoryUsedBytes: z.number().default(0),
+  memoryPercent: z.number().default(0),
+  diskPath: z.string().default(''),
+  diskTotalBytes: z.number().default(0),
+  diskFreeBytes: z.number().default(0),
+  diskUsedPercent: z.number().default(0),
+  daemonPid: z.number().int().default(0),
+  daemonCpuPercent: z.number().default(0),
+  daemonMemoryBytes: z.number().default(0),
+  tasks: z.array(TaskResourceUsageSchema).default([]),
+  topProcesses: z.array(ProcessResourceSampleSchema).default([]),
+  alerts: z.array(ResourceAlertSchema).default([]),
+  history: z.array(ResourceHistoryPointSchema).default([])
+});
+export type ResourceSnapshot = z.infer<typeof ResourceSnapshotSchema>;
+
+export const VoiceSttEngineSchema = z.enum(['browser-speech', 'provider-api', 'custom-openai']);
+export type VoiceSttEngine = z.infer<typeof VoiceSttEngineSchema>;
+
+export const VoiceTtsEngineSchema = z.enum(['off', 'browser-tts']);
+export type VoiceTtsEngine = z.infer<typeof VoiceTtsEngineSchema>;
+
+export const VoiceSettingsSchema = z.object({
+  enabled: z.boolean().default(true),
+  sttEngine: VoiceSttEngineSchema.default('browser-speech'),
+  sttProviderId: z.string().nullable().default(null),
+  sttModel: z.string().default('whisper-1'),
+  sttLanguage: z.string().default('zh-CN'),
+  customSttUrl: z.string().default(''),
+  customSttApiKey: z.string().default(''),
+  hasCustomSttApiKey: z.boolean().optional(),
+  pushToTalkKey: z.string().default('Alt+Space'),
+  autoSubmitAfterVoice: z.boolean().default(false),
+  hotwords: z
+    .array(z.string())
+    .default([
+      'Phasor',
+      'Worktree',
+      'ACP',
+      'Claude Code',
+      'Codex',
+      'Antigravity',
+      'TypeScript',
+      'Vitest'
+    ]),
+  autoProjectHotwords: z.boolean().default(true),
+  ttsEngine: VoiceTtsEngineSchema.default('off'),
+  ttsVoice: z.string().default(''),
+  ttsRate: z.number().min(0.6).max(1.8).default(1.05),
+  announceOnComplete: z.boolean().default(false),
+  announceOnApproval: z.boolean().default(false),
+  announceOnFailure: z.boolean().default(false)
+});
+export type VoiceSettings = z.infer<typeof VoiceSettingsSchema>;
+
+export const VoiceTranscribeInputSchema = z.object({
+  audioBase64: z.string().min(1),
+  mimeType: z.string().default('audio/webm'),
+  language: z.string().optional(),
+  taskId: z.string().optional(),
+  extraHotwords: z.array(z.string()).default([])
+});
+export type VoiceTranscribeInput = z.infer<typeof VoiceTranscribeInputSchema>;
+
+export const VoiceTranscribeResultSchema = z.object({
+  text: z.string(),
+  rawText: z.string(),
+  engine: z.string(),
+  durationMs: z.number().default(0),
+  appliedHotwords: z.array(z.string()).default([])
+});
+export type VoiceTranscribeResult = z.infer<typeof VoiceTranscribeResultSchema>;
+
+export const VoiceCorrectInputSchema = z.object({
+  text: z.string(),
+  taskId: z.string().optional(),
+  extraHotwords: z.array(z.string()).default([])
+});
+export type VoiceCorrectInput = z.infer<typeof VoiceCorrectInputSchema>;
+
+export const VoiceCorrectResultSchema = z.object({
+  text: z.string(),
+  rawText: z.string(),
+  appliedHotwords: z.array(z.string()).default([])
+});
+export type VoiceCorrectResult = z.infer<typeof VoiceCorrectResultSchema>;
+
+export const VoiceStatusResponseSchema = z.object({
+  enabled: z.boolean(),
+  sttEngine: VoiceSttEngineSchema,
+  providerConfigured: z.boolean(),
+  activeHotwordCount: z.number().int().default(0),
+  sampleHotwords: z.array(z.string()).default([])
+});
+export type VoiceStatusResponse = z.infer<typeof VoiceStatusResponseSchema>;
+
 export const PhasorSettingsSchema = z.object({
   engines: z.record(z.string(), AgentEngineConfigSchema).default({}),
   customAcpAgents: z.array(CustomAcpAgentConfigSchema).default([]),
@@ -1367,6 +1561,8 @@ export const PhasorSettingsSchema = z.object({
   orchestration: OrchestrationSettingsSchema.default({}),
   browserSkill: BrowserSkillSettingsSchema.default({}),
   computerUse: ComputerUseSettingsSchema.default({}),
+  resources: ResourceMonitorSettingsSchema.default({}),
+  voice: VoiceSettingsSchema.default({}),
   general: GeneralSettingsSchema.default({}),
   bot: z.lazy(() => BotSettingsSchema).default({})
 });
@@ -1575,6 +1771,10 @@ export const WsEventSchema = z.discriminatedUnion('event', [
   z.object({
     event: z.literal('settings.updated'),
     payload: PhasorSettingsSchema
+  }),
+  z.object({
+    event: z.literal('resource.updated'),
+    payload: ResourceSnapshotSchema
   })
 ]);
 export type WsEvent = z.infer<typeof WsEventSchema>;

@@ -659,6 +659,10 @@ export class PhasorRuntime {
     };
   }
 
+  getRawSettings(): PhasorSettings {
+    return this.store.getSettings();
+  }
+
   getSanitizedSettings(): PhasorSettings {
     const raw = this.store.getSettings();
     const engines: PhasorSettings['engines'] = {};
@@ -710,7 +714,26 @@ export class PhasorRuntime {
         feishuVerificationToken: raw.bot.im.feishuVerificationToken ? '••••••••' : ''
       }
     };
-    return { ...raw, engines, channels, providers, taskPlugins, bot };
+    const remote = {
+      ...raw.remote,
+      relay: {
+        ...(raw.remote.relay ?? {
+          enabled: false,
+          relayUrl: '',
+          deviceId: '',
+          sharedSecret: '',
+          e2eeEnabled: true
+        }),
+        hasSharedSecret: Boolean(raw.remote.relay?.sharedSecret),
+        sharedSecret: raw.remote.relay?.sharedSecret ? '••••••••' : ''
+      }
+    };
+    const voice = {
+      ...raw.voice,
+      hasCustomSttApiKey: Boolean(raw.voice?.customSttApiKey),
+      customSttApiKey: raw.voice?.customSttApiKey ? '••••••••' : ''
+    };
+    return { ...raw, engines, channels, providers, taskPlugins, remote, voice, bot };
   }
 
   updateSettings(patch: Partial<PhasorSettings>): PhasorSettings {
@@ -799,6 +822,44 @@ export class PhasorRuntime {
       };
     }
 
+    let nextRemote = cur.remote;
+    if (patch.remote) {
+      const prevRelay = cur.remote.relay ?? {
+        enabled: false,
+        relayUrl: '',
+        deviceId: '',
+        sharedSecret: '',
+        e2eeEnabled: true
+      };
+      const incomingRelay = patch.remote.relay;
+      nextRemote = {
+        ...cur.remote,
+        ...patch.remote,
+        relay: incomingRelay
+          ? {
+              ...prevRelay,
+              ...incomingRelay,
+              sharedSecret:
+                incomingRelay.sharedSecret === '••••••••'
+                  ? prevRelay.sharedSecret
+                  : (incomingRelay.sharedSecret ?? prevRelay.sharedSecret)
+            }
+          : prevRelay
+      };
+    }
+
+    let nextVoice = cur.voice;
+    if (patch.voice) {
+      nextVoice = {
+        ...cur.voice,
+        ...patch.voice,
+        customSttApiKey:
+          patch.voice.customSttApiKey === '••••••••'
+            ? cur.voice.customSttApiKey
+            : (patch.voice.customSttApiKey ?? cur.voice.customSttApiKey)
+      };
+    }
+
     const next: PhasorSettings = {
       engines: nextEngines,
       customAcpAgents: patch.customAcpAgents ?? cur.customAcpAgents ?? [],
@@ -821,7 +882,7 @@ export class PhasorRuntime {
       skills: patch.skills ? { ...cur.skills, ...patch.skills } : cur.skills,
       mcp: patch.mcp ? { ...cur.mcp, ...patch.mcp } : cur.mcp,
       channels: nextChannels,
-      remote: patch.remote ? { ...cur.remote, ...patch.remote } : cur.remote,
+      remote: nextRemote,
       board: patch.board ? { ...cur.board, ...patch.board } : cur.board,
       orchestration: patch.orchestration
         ? { ...cur.orchestration, ...patch.orchestration }
@@ -832,6 +893,8 @@ export class PhasorRuntime {
       computerUse: patch.computerUse
         ? { ...cur.computerUse, ...patch.computerUse }
         : cur.computerUse,
+      resources: patch.resources ? { ...cur.resources, ...patch.resources } : cur.resources,
+      voice: nextVoice,
       general: patch.general ? { ...cur.general, ...patch.general } : cur.general,
       bot: nextBot
     };

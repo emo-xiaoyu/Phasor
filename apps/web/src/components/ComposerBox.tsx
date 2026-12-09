@@ -18,6 +18,9 @@ import {
   Cloud,
   CornerDownLeft,
   GitBranch,
+  Loader2,
+  Mic,
+  MicOff,
   Paperclip,
   RefreshCw,
   Shield,
@@ -31,6 +34,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api';
 import { useI18n } from '../i18n';
 import { resolveAgentSelectionDefaults } from '../lib/agent-defaults';
+import { useVoiceInput } from '../lib/voice';
 import { usePhasorStore } from '../store';
 import { AgentBrandIcon, ModelBrandIcon } from './AgentBrandIcon';
 import { computeTaskContextUsage, ContextUsageRing } from './ContextUsageRing';
@@ -113,6 +117,36 @@ export function ComposerBox({
   const [localBranches, setLocalBranches] = useState<string[]>([]);
   const [currentGitBranch, setCurrentGitBranch] = useState<string | null>(null);
   const [switchingBranch, setSwitchingBranch] = useState(false);
+  const [voiceToast, setVoiceToast] = useState<string | null>(null);
+
+  const voice = useVoiceInput({
+    settings: settings.voice,
+    taskId: task.id,
+    onTranscript: (text, meta) => {
+      setPrompt((prev) => (prev.trim() ? `${prev.trim()} ${text}` : text));
+      if (meta?.appliedHotwords && meta.appliedHotwords.length > 0) {
+        setVoiceToast(
+          locale === 'zh'
+            ? `已自动纠偏术语：${meta.appliedHotwords.join('、')}`
+            : `Corrected terms: ${meta.appliedHotwords.join(', ')}`
+        );
+        setTimeout(() => setVoiceToast(null), 3200);
+      }
+    }
+  });
+
+  useEffect(() => {
+    if (!settings.voice?.enabled || variant !== 'full') return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const keySpec = (settings.voice?.pushToTalkKey || 'Alt+Space').toLowerCase();
+      if (keySpec === 'alt+space' && e.altKey && e.code === 'Space' && !e.repeat) {
+        e.preventDefault();
+        voice.toggle();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [settings.voice?.enabled, settings.voice?.pushToTalkKey, variant, voice]);
 
   const taskRuns = runsByTask[task.id] ?? [];
   const contextUsage = computeTaskContextUsage(task, taskRuns, settings.providers);
@@ -1499,8 +1533,76 @@ export function ComposerBox({
               )}
             </div>
 
-            {/* Right Selectors: Context Usage + Model + Effort + Send/Stop */}
+            {/* Right Selectors: Context Usage + Voice + Model + Effort + Send/Stop */}
             <div className="ml-auto flex min-w-0 max-w-full shrink-0 items-center gap-1.5">
+              {(voice.listening || voice.transcribing || voiceToast || voice.error) && (
+                <span
+                  className={`hidden max-w-[200px] items-center gap-1.5 truncate rounded-full border px-2 py-0.5 text-[10.5px] sm:inline-flex ${
+                    voice.error
+                      ? 'border-rose-200 bg-rose-50 text-rose-700'
+                      : voice.listening
+                        ? 'border-sky-200 bg-sky-50 text-sky-700'
+                        : 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                  }`}
+                >
+                  {voice.listening && (
+                    <span className="inline-flex h-2.5 items-end gap-0.5">
+                      <span
+                        className="w-0.5 rounded-full bg-sky-500 transition-all"
+                        style={{ height: `${Math.max(25, Math.round(voice.audioLevel * 100))}%` }}
+                      />
+                      <span
+                        className="w-0.5 rounded-full bg-sky-600 transition-all"
+                        style={{ height: `${Math.max(40, Math.round(voice.audioLevel * 90 + 15))}%` }}
+                      />
+                      <span
+                        className="w-0.5 rounded-full bg-sky-400 transition-all"
+                        style={{ height: `${Math.max(25, Math.round(voice.audioLevel * 80))}%` }}
+                      />
+                    </span>
+                  )}
+                  <span className="truncate">
+                    {voice.error
+                      ? voice.error
+                      : voice.transcribing
+                        ? locale === 'zh'
+                          ? '转写与纠偏中...'
+                          : 'Transcribing...'
+                        : voice.listening
+                          ? voice.interimText || (locale === 'zh' ? '正在聆听...' : 'Listening...')
+                          : voiceToast}
+                  </span>
+                </span>
+              )}
+              {settings.voice?.enabled !== false && (
+                <button
+                  type="button"
+                  disabled={voice.transcribing}
+                  onClick={() => voice.toggle()}
+                  title={
+                    voice.listening
+                      ? locale === 'zh'
+                        ? '停止语音听写'
+                        : 'Stop voice dictation'
+                      : locale === 'zh'
+                        ? `语音输入 (${settings.voice?.pushToTalkKey || 'Alt+Space'})`
+                        : `Voice input (${settings.voice?.pushToTalkKey || 'Alt+Space'})`
+                  }
+                  className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-xl border transition ${
+                    voice.listening
+                      ? 'border-rose-300 bg-rose-50 text-rose-600 shadow-2xs ring-2 ring-rose-200/70'
+                      : 'border-slate-200/80 bg-white text-slate-600 hover:border-sky-300 hover:bg-sky-50/50 hover:text-sky-700'
+                  }`}
+                >
+                  {voice.transcribing ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin text-sky-600" />
+                  ) : voice.listening ? (
+                    <MicOff className="h-3.5 w-3.5" />
+                  ) : (
+                    <Mic className="h-3.5 w-3.5" />
+                  )}
+                </button>
+              )}
               <ContextUsageRing usage={contextUsage} variant="composer" />
               <div className="relative min-w-0">
                 <button
