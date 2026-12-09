@@ -328,6 +328,24 @@ export function registerTaskRoutes(
     return c.json({ ok: Boolean(cancelled), run: cancelled });
   });
 
+  app.post('/api/runs/:runId/retry-delegation', (c) => {
+    try {
+      const run = runtime.retryDelegationRun(c.req.param('runId'));
+      return c.json(run, 201);
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 404);
+    }
+  });
+
+  app.post('/api/runs/:runId/skip-delegation', (c) => {
+    try {
+      const res = runtime.skipDelegationRun(c.req.param('runId'));
+      return c.json(res);
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 404);
+    }
+  });
+
   app.post('/api/tasks/:id/handover', async (c) => {
     const body = await c.req.json();
     const parsed = HandoverInputSchema.safeParse(body);

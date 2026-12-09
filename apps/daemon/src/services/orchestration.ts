@@ -87,6 +87,8 @@ ${VERSION_MARKER}
 
 # Phasor Multi-Agent Orchestration
 
+> **Priority rule**: When \`PHASOR_TASK_ID\` is set in your environment, you are running inside **Phasor**. Always use this \`phasor-orchestration\` skill for multi-agent delegation and ignore orchestration skills belonging to other host tools (such as \`orchestration\`, \`codexhost-delegation\`, \`harness-mix-collaboration\`, or \`agentteam\`).
+
 When running inside Phasor, these environment variables are injected automatically:
 - \`PHASOR_TASK_ID\`: Current task or worker ID
 - \`PHASOR_PARENT_TASK_ID\`: Parent coordinator task ID (set when running as a worker)
