@@ -25,6 +25,7 @@ import {
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from '../api';
 import { useI18n } from '../i18n';
+import { useHighlightedCode } from '../lib/syntaxHighlight';
 import { usePhasorStore } from '../store';
 
 interface WorkspaceFilesPaneProps {
@@ -329,6 +330,7 @@ export function WorkspaceFilesPane({
 
   const activeContent = activePath ? (contentCache[activePath] ?? '') : '';
   const activeLines = useMemo(() => activeContent.split(/\r?\n/), [activeContent]);
+  const highlightedLines = useHighlightedCode(editing ? '' : activeContent, activePath);
 
   const handleSave = async () => {
     if (!task || !activePath || saving) return;
@@ -706,16 +708,34 @@ export function WorkspaceFilesPane({
                   <div className="flex-1 overflow-auto bg-white py-2 font-mono text-[12px] leading-[1.6]">
                     <table className="w-full border-collapse">
                       <tbody>
-                        {activeLines.map((line, idx) => (
-                          <tr key={idx} className="hover:bg-slate-50/90">
-                            <td className="w-11 select-none pr-3 pl-2 text-right align-top text-[11px] text-slate-400">
-                              {idx + 1}
-                            </td>
-                            <td className="pr-4 whitespace-pre text-slate-800">
-                              {renderHighlightedLine(line, activePath)}
-                            </td>
-                          </tr>
-                        ))}
+                        {activeLines.map((line, idx) => {
+                          const shikiTokens = highlightedLines?.[idx];
+                          return (
+                            <tr key={idx} className="hover:bg-slate-50/90">
+                              <td className="w-11 select-none pr-3 pl-2 text-right align-top text-[11px] text-slate-400">
+                                {idx + 1}
+                              </td>
+                              <td className="pr-4 whitespace-pre text-slate-800">
+                                {shikiTokens && shikiTokens.length > 0
+                                  ? shikiTokens.map((tok, ti) => (
+                                      <span
+                                        key={ti}
+                                        style={{
+                                          color: tok.color,
+                                          fontStyle:
+                                            tok.fontStyle && tok.fontStyle & 1 ? 'italic' : undefined,
+                                          fontWeight:
+                                            tok.fontStyle && tok.fontStyle & 2 ? 600 : undefined
+                                        }}
+                                      >
+                                        {tok.content}
+                                      </span>
+                                    ))
+                                  : renderHighlightedLine(line, activePath)}
+                              </td>
+                            </tr>
+                          );
+                        })}
                       </tbody>
                     </table>
                   </div>

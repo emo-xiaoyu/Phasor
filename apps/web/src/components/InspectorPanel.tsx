@@ -12,32 +12,18 @@ import {
   Maximize2,
   Plus,
   RefreshCw,
-  RotateCcw,
-  Send,
   Terminal as TerminalIcon,
-  Trash2,
   X
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { api, getTerminalWsUrl } from '../api';
+import { api } from '../api';
 import { useI18n } from '../i18n';
 import { type InspectorTab, usePhasorStore } from '../store';
 import { BrowserWorkbenchPane } from './BrowserWorkbenchPane';
 import { GitWorkbenchPane } from './GitWorkbenchPane';
 import { ProcessTreeView } from './ProcessTreeView';
+import { TerminalWorkbenchPane } from './TerminalWorkbenchPane';
 import { WorkspaceFilesPane } from './WorkspaceFilesPane';
-
-interface TermTab {
-  id: string;
-  label: string;
-  output: string;
-}
-
-function cleanTerminalOutput(raw: string): string {
-  return raw
-    .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, '')
-    .replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, '');
-}
 
 export function InspectorPanel() {
   const {
@@ -139,15 +125,6 @@ export function InspectorPanel() {
     diff: string;
   } | null>(null);
 
-  // Terminal tab state
-  const [termTabs, setTermTabs] = useState<TermTab[]>([
-    { id: 'term-1', label: 'Shell 1', output: '' }
-  ]);
-  const [activeTermId, setActiveTermId] = useState('term-1');
-  const [termCmd, setTermCmd] = useState('');
-  const termWsRef = useRef<WebSocket | null>(null);
-  const termPreRef = useRef<HTMLPreElement>(null);
-
   const loadGitOverview = useCallback(async () => {
     if (!selectedTaskId) return;
     setGitLoading(true);
@@ -174,42 +151,6 @@ export function InspectorPanel() {
     setSelectedCommitDiff(null);
     setGitNotice(null);
   }, [selectedTaskId]);
-
-  useEffect(() => {
-    if (!inspectorPanels.includes('terminal') || !selectedTaskId) return;
-    const ws = new WebSocket(getTerminalWsUrl(selectedTaskId));
-    termWsRef.current = ws;
-
-    ws.onmessage = (evt) => {
-      try {
-        const msg = JSON.parse(String(evt.data)) as { type?: string; data?: string };
-        if (msg.type === 'output' && typeof msg.data === 'string') {
-          setTermTabs((prev) =>
-            prev.map((tab) =>
-              tab.id === activeTermId
-                ? { ...tab, output: (tab.output + msg.data).slice(-40000) }
-                : tab
-            )
-          );
-        }
-      } catch {
-        // Ignore malformed terminal message
-      }
-    };
-
-    return () => {
-      ws.close();
-      if (termWsRef.current === ws) {
-        termWsRef.current = null;
-      }
-    };
-  }, [inspectorPanels, selectedTaskId, activeTermId]);
-
-  useEffect(() => {
-    if (termPreRef.current) {
-      termPreRef.current.scrollTop = termPreRef.current.scrollHeight;
-    }
-  }, [termTabs, activeTermId]);
 
   const handleGitAction = async (
     action: 'checkout' | 'create-branch' | 'fetch' | 'pull' | 'push',
@@ -247,11 +188,6 @@ export function InspectorPanel() {
     }
   };
 
-  const sendTermCommand = (line: string) => {
-    if (!termWsRef.current || termWsRef.current.readyState !== WebSocket.OPEN) return;
-    termWsRef.current.send(JSON.stringify({ type: 'input', data: `${line}\r\n` }));
-  };
-
   const filteredBranches = useMemo(() => {
     const list = gitOverview?.branches ?? [];
     const q = branchSearch.trim().toLowerCase();
@@ -270,8 +206,6 @@ export function InspectorPanel() {
         c.shortSha.toLowerCase().includes(q)
     );
   }, [gitOverview, commitSearch]);
-
-  const activeTerm = termTabs.find((item) => item.id === activeTermId) ?? termTabs[0];
 
   const diffLines = selectedCommitDiff ? selectedCommitDiff.diff : (diff?.diff ?? '');
 
@@ -629,152 +563,32 @@ export function InspectorPanel() {
     <BrowserWorkbenchPane
       task={task}
       selectedTaskId={selectedTaskId}
-      header={renderSectionHeader(
-        'preview',
-        <Globe className="h-3.5 w-3.5 text-violet-600" />,
-        isZh ? '浏览器' : 'Browser'
-      )}
+      header={
+        isStacked
+          ? renderSectionHeader(
+              'preview',
+              <Globe className="h-3.5 w-3.5 text-violet-600" />,
+              isZh ? '浏览器' : 'Browser'
+            )
+          : null
+      }
     />
   );
 
   const renderTerminalPanel = () => (
-    <div className="flex h-full min-h-0 flex-col overflow-hidden bg-white text-slate-800">
-      {renderSectionHeader(
-        'terminal',
-        <TerminalIcon className="h-3.5 w-3.5 text-indigo-600" />,
-        isZh ? '终端' : 'Terminal',
-        <div className="flex items-center gap-1">
-          <button
-            type="button"
-            onClick={() => sendTermCommand('git status')}
-            className="rounded border border-slate-200 bg-white px-1.5 py-0.5 font-mono text-[10px] text-slate-600 hover:border-sky-300 hover:text-sky-700"
-          >
-            git status
-          </button>
-          <button
-            type="button"
-            onClick={() =>
-              setTermTabs((prev) =>
-                prev.map((tab) => (tab.id === activeTermId ? { ...tab, output: '' } : tab))
-              )
-            }
-            className="rounded border border-slate-200 bg-white p-1 text-slate-500 hover:border-sky-300 hover:text-sky-700"
-            title={t.terminal.clear}
-          >
-            <Trash2 className="h-3 w-3" />
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              if (termWsRef.current?.readyState === WebSocket.OPEN) {
-                termWsRef.current.send(JSON.stringify({ type: 'restart' }));
-              }
-            }}
-            className="rounded border border-slate-200 bg-white p-1 text-slate-500 hover:border-sky-300 hover:text-sky-700"
-            title={t.terminal.restart}
-          >
-            <RotateCcw className="h-3 w-3" />
-          </button>
-        </div>
-      )}
-
-      {/* Light Shell Tabs Bar */}
-      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-200/80 bg-slate-50/70 px-2.5 py-1 text-[11px]">
-        <div className="flex items-center gap-1 overflow-x-auto">
-          {termTabs.map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => setActiveTermId(tab.id)}
-              className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-medium transition ${
-                tab.id === activeTermId
-                  ? 'border border-slate-200 bg-white text-slate-900 shadow-2xs'
-                  : 'text-slate-500 hover:text-slate-800'
-              }`}
-            >
-              <TerminalIcon className="h-3 w-3 text-indigo-500" />
-              <span>{tab.label}</span>
-              {termTabs.length > 1 && (
-                <span
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setTermTabs((prev) => {
-                      const next = prev.filter((item) => item.id !== tab.id);
-                      if (activeTermId === tab.id && next[0]) {
-                        setActiveTermId(next[0].id);
-                      }
-                      return next;
-                    });
-                  }}
-                  className="ml-0.5 rounded p-0.5 text-slate-400 hover:bg-slate-200/70 hover:text-slate-700"
-                >
-                  <X className="h-2.5 w-2.5" />
-                </span>
-              )}
-            </button>
-          ))}
-          <button
-            type="button"
-            onClick={() => {
-              const id = `term-${Date.now()}`;
-              setTermTabs((prev) => [
-                ...prev,
-                { id, label: `Shell ${prev.length + 1}`, output: '' }
-              ]);
-              setActiveTermId(id);
-            }}
-            title={isZh ? '新建终端标签' : 'New terminal tab'}
-            className="rounded p-1 text-slate-400 hover:bg-slate-200/60 hover:text-slate-700"
-          >
-            <Plus className="h-3 w-3" />
-          </button>
-        </div>
-        {task && (
-          <span className="max-w-[180px] truncate font-mono text-[10px] text-slate-400">
-            {task.worktreePath}
-          </span>
-        )}
-      </div>
-
-      {!task ? (
-        <div className="flex flex-1 items-center justify-center bg-[#FAFBFD] text-xs text-slate-400">
-          {t.terminal.emptyTask}
-        </div>
-      ) : (
-        <>
-          <pre
-            ref={termPreRef}
-            className="flex-1 overflow-y-auto bg-[#FAFBFD] px-3 py-2.5 font-mono text-[11px] leading-relaxed whitespace-pre-wrap break-words text-slate-800"
-          >
-            {cleanTerminalOutput(activeTerm?.output ?? '') || '> Ready...'}
-          </pre>
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (!termCmd.trim()) return;
-              sendTermCommand(termCmd);
-              setTermCmd('');
-            }}
-            className="flex shrink-0 items-center gap-2 border-t border-slate-200/80 bg-white px-3 py-1.5"
-          >
-            <span className="font-mono text-xs font-semibold text-sky-600">PS&gt;</span>
-            <input
-              value={termCmd}
-              onChange={(e) => setTermCmd(e.target.value)}
-              placeholder={t.terminal.placeholder}
-              className="flex-1 bg-transparent font-mono text-xs text-slate-800 outline-none placeholder:text-slate-400"
-            />
-            <button
-              type="submit"
-              disabled={!termCmd.trim()}
-              className="inline-flex items-center gap-1 rounded-lg bg-sky-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-sky-500 disabled:opacity-40"
-            >
-              <Send className="h-3 w-3" />
-            </button>
-          </form>
-        </>
-      )}
-    </div>
+    <TerminalWorkbenchPane
+      task={task}
+      selectedTaskId={selectedTaskId}
+      header={
+        isStacked
+          ? renderSectionHeader(
+              'terminal',
+              <TerminalIcon className="h-3.5 w-3.5 text-indigo-600" />,
+              isZh ? '终端' : 'Terminal'
+            )
+          : null
+      }
+    />
   );
 
   return (

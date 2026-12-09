@@ -97,5 +97,34 @@ describe('Git Workbench branch-scoped overview & branch diff API', () => {
     expect(branchDiff.baseBranch).toBe('main');
     expect(branchDiff.aheadCount).toBe(1);
     expect(branchDiff.diff).toContain('+export const extra = true;');
+
+    // Modify working tree and verify hunk-level stage and discard endpoint
+    fs.writeFileSync(path.join(repoDir, 'app.ts'), 'export const v = 99;\n', 'utf8');
+    const rawWorkingDiff = git(['diff', '--', 'app.ts']);
+    expect(rawWorkingDiff).toContain('+export const v = 99;');
+
+    const stageRes = await app.request(`/api/tasks/${task.id}/git/hunk`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ patch: rawWorkingDiff, action: 'stage' })
+    });
+    expect(stageRes.status).toBe(200);
+    expect(git(['diff', '--cached', '--', 'app.ts'])).toContain('+export const v = 99;');
+
+    const unstageRes = await app.request(`/api/tasks/${task.id}/git/hunk`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ patch: rawWorkingDiff, action: 'unstage' })
+    });
+    expect(unstageRes.status).toBe(200);
+    expect(git(['diff', '--cached', '--', 'app.ts'])).toBe('');
+
+    const discardRes = await app.request(`/api/tasks/${task.id}/git/hunk`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ patch: rawWorkingDiff, action: 'discard' })
+    });
+    expect(discardRes.status).toBe(200);
+    expect(fs.readFileSync(path.join(repoDir, 'app.ts'), 'utf8').trim()).toBe('export const v = 1;');
   });
 });

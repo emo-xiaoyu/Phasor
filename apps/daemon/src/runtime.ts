@@ -35,6 +35,8 @@ import {
   buildAgentSwitchContextPrompt,
   buildForkPrompt,
   buildHandoverPrompt,
+  applyGitHunk,
+  type GitHunkAction,
   captureGitDiff,
   captureGitDiffAsync,
   collectAgentSwitchContextNodes,
@@ -3566,6 +3568,17 @@ When running inside Phasor, these environment variables are injected automatical
     } catch {
       return null;
     }
+  }
+
+  applyTaskGitHunk(
+    taskId: string,
+    patch: string,
+    action: GitHunkAction
+  ): { ok: true; action: GitHunkAction } {
+    const task = this.store.getTask(taskId);
+    if (!task) throw new Error('Task not found');
+    const cwd = fs.existsSync(task.worktreePath) ? task.worktreePath : task.repoPath;
+    return applyGitHunk(cwd, { patch, action });
   }
 
   runGitAction(

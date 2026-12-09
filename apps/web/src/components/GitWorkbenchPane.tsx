@@ -26,6 +26,7 @@ import { api } from '../api';
 import { useI18n } from '../i18n';
 import { parseUnifiedGitDiffByFile } from '../lib/diff-utils';
 import { usePhasorStore } from '../store';
+import { CodeDiffViewer } from './CodeDiffViewer';
 import { MergeWorktreeModal } from './MergeWorktreeModal';
 
 const GRAPH_COLORS = ['#0284c7', '#10b981', '#8b5cf6', '#f59e0b', '#ec4899', '#06b6d4'];
@@ -140,31 +141,6 @@ function computeCommitGraphLayout(commits: GitCommitInfo[]): {
   }
 
   return { rows, maxLanes: Math.min(maxLanes, 7) };
-}
-
-function renderColoredDiff(patch: string) {
-  if (!patch.trim()) return null;
-  return (
-    <pre className="overflow-x-auto font-mono text-[10.5px] leading-[1.55]">
-      {patch.split('\n').map((line, idx) => {
-        let cls = 'text-slate-600';
-        if (line.startsWith('+++') || line.startsWith('---') || line.startsWith('diff --git')) {
-          cls = 'bg-slate-100/90 font-semibold text-slate-800';
-        } else if (line.startsWith('@@')) {
-          cls = 'bg-sky-50/90 text-sky-700';
-        } else if (line.startsWith('+')) {
-          cls = 'bg-emerald-50/90 text-emerald-800';
-        } else if (line.startsWith('-')) {
-          cls = 'bg-rose-50/90 text-rose-800';
-        }
-        return (
-          <div key={idx} className={`px-2.5 ${cls}`}>
-            {line || ' '}
-          </div>
-        );
-      })}
-    </pre>
-  );
 }
 
 function statusBadgeStyle(status: string): { label: string; cls: string } {
@@ -1286,7 +1262,7 @@ export function GitWorkbenchPane({
                     <pre className="border-b border-slate-100 bg-slate-50 px-3 py-2 font-mono text-[10.5px] text-slate-600">
                       {branchDiff.stat}
                     </pre>
-                    {renderColoredDiff(branchDiff.diff)}
+                    <CodeDiffViewer patch={branchDiff.diff} />
                   </>
                 ) : (
                   <div className="p-6 text-center text-[11px] text-slate-400">
@@ -1448,7 +1424,7 @@ export function GitWorkbenchPane({
                     <pre className="border-b border-slate-100 bg-slate-50 px-3 py-2 font-mono text-[10.5px] text-slate-600">
                       {commitDetail.stat}
                     </pre>
-                    {renderColoredDiff(commitDetail.diff)}
+                    <CodeDiffViewer patch={commitDetail.diff} />
                   </>
                 ) : null}
               </div>
@@ -1509,7 +1485,33 @@ export function GitWorkbenchPane({
             {/* Live Working Tree Diff */}
             <div className="py-1">
               {diff?.diff ? (
-                renderColoredDiff(diff.diff)
+                <CodeDiffViewer
+                  patch={diff.diff}
+                  onHunkAction={async (hunkPatch, action) => {
+                    try {
+                      await api.applyGitHunk(taskId, { patch: hunkPatch, action });
+                      await onRefreshDiffRef.current();
+                      const fresh = await api.getGitOverview(taskId, selectedBranch ?? undefined);
+                      setOverview(fresh);
+                      setNotice({
+                        ok: true,
+                        text:
+                          action === 'stage'
+                            ? isZh
+                              ? '已暂存改动块'
+                              : 'Hunk staged'
+                            : isZh
+                              ? '已撤回改动块'
+                              : 'Hunk discarded'
+                      });
+                    } catch (err) {
+                      setNotice({
+                        ok: false,
+                        text: err instanceof Error ? err.message : String(err)
+                      });
+                    }
+                  }}
+                />
               ) : (
                 <div className="p-6 text-center text-[11px] text-slate-400">
                   {isZh ? '当前工作区暂无未提交的代码变更' : 'No uncommitted changes in working tree'}

@@ -226,6 +226,346 @@ export function extractEditStepDiff(
   return null;
 }
 
+export interface ParsedDiffLine {
+  kind: 'add' | 'del' | 'ctx';
+  text: string;
+  oldLine: number | null;
+  newLine: number | null;
+}
+
+export interface ParsedDiffHunk {
+  id: string;
+  header: string;
+  oldStart: number;
+  oldCount: number;
+  newStart: number;
+  newCount: number;
+  lines: ParsedDiffLine[];
+  /** Self-contained unified patch for this hunk (compatible with `git apply`) */
+  rawPatch: string;
+}
+
+export interface ParsedFileDiff {
+  filePath: string;
+  oldPath: string;
+  newPath: string;
+  added: number;
+  removed: number;
+  isNew: boolean;
+  isDeleted: boolean;
+  hunks: ParsedDiffHunk[];
+}
+
+export interface InlineDiffSegment {
+  text: string;
+  changed: boolean;
+}
+
+export interface SplitDiffRow {
+  left: ParsedDiffLine | null;
+  right: ParsedDiffLine | null;
+  leftSegments?: InlineDiffSegment[];
+  rightSegments?: InlineDiffSegment[];
+}
+
+/**
+ * Parses a unified `git diff` string into structured file diffs with true old/new line numbers
+ * and per-hunk runnable patches for hunk-level staging or reverting.
+ */
+export function parseUnifiedDiffFiles(rawDiff: string): ParsedFileDiff[] {
+  if (!rawDiff || !rawDiff.trim()) return [];
+
+  const chunks = rawDiff
+    .replace(/\r\n/g, '\n')
+    .split(/^diff --git /m)
+    .filter((c) => c.trim().length > 0);
+
+  const files: ParsedFileDiff[] = [];
+
+  chunks.forEach((chunk, chunkIdx) => {
+    const rawLines = chunk.split('\n');
+    const firstLine = rawLines[0] ?? '';
+    let oldPath = '';
+    let newPath = '';
+    let oldHeaderLine = '';
+    let newHeaderLine = '';
+    let isNew = false;
+    let isDeleted = false;
+
+    const abMatch = firstLine.match(/^a\/(.+?)\s+b\/(.+)$/);
+    if (abMatch) {
+      oldPath = abMatch[1].replace(/^"|"$/g, '');
+      newPath = abMatch[2].replace(/^"|"$/g, '');
+    }
+
+    const hunks: ParsedDiffHunk[] = [];
+    let currentHunk: {
+      header: string;
+      oldStart: number;
+      oldCount: number;
+      newStart: number;
+      newCount: number;
+      oldCur: number;
+      newCur: number;
+      lines: ParsedDiffLine[];
+      rawBody: string[];
+    } | null = null;
+
+    let totalAdded = 0;
+    let totalRemoved = 0;
+
+    const flushHunk = () => {
+      if (!currentHunk) return;
+      const fromLine = oldHeaderLine || `--- ${isNew ? '/dev/null' : `a/${oldPath || newPath}`}`;
+      const toLine = newHeaderLine || `+++ ${isDeleted ? '/dev/null' : `b/${newPath || oldPath}`}`;
+      const rawPatch = [fromLine, toLine, currentHunk.header, ...currentHunk.rawBody].join('\n') + '\n';
+      hunks.push({
+        id: `f${chunkIdx}-h${hunks.length}`,
+        header: currentHunk.header,
+        oldStart: currentHunk.oldStart,
+        oldCount: currentHunk.oldCount,
+        newStart: currentHunk.newStart,
+        newCount: currentHunk.newCount,
+        lines: currentHunk.lines,
+        rawPatch
+      });
+      currentHunk = null;
+    };
+
+    for (let i = 1; i < rawLines.length; i++) {
+      const line = rawLines[i];
+      if (!currentHunk) {
+        if (line.startsWith('new file mode')) {
+          isNew = true;
+          continue;
+        }
+        if (line.startsWith('deleted file mode')) {
+          isDeleted = true;
+          continue;
+        }
+        if (line.startsWith('--- ')) {
+          oldHeaderLine = line;
+          const p = line.slice(4).trim();
+          if (p === '/dev/null') isNew = true;
+          else oldPath = p.replace(/^a\//, '').replace(/^"|"$/g, '');
+          continue;
+        }
+        if (line.startsWith('+++ ')) {
+          newHeaderLine = line;
+          const p = line.slice(4).trim();
+          if (p === '/dev/null') isDeleted = true;
+          else newPath = p.replace(/^b\//, '').replace(/^"|"$/g, '');
+          continue;
+        }
+      }
+
+      if (line.startsWith('@@')) {
+        flushHunk();
+        const m = line.match(/^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/);
+        const oldStart = m ? Number(m[1]) : 1;
+        const oldCount = m && m[2] !== undefined ? Number(m[2]) : 1;
+        const newStart = m ? Number(m[3]) : 1;
+        const newCount = m && m[4] !== undefined ? Number(m[4]) : 1;
+        currentHunk = {
+          header: line,
+          oldStart,
+          oldCount,
+          newStart,
+          newCount,
+          oldCur: oldStart,
+          newCur: newStart,
+          lines: [],
+          rawBody: []
+        };
+        continue;
+      }
+
+      if (!currentHunk) continue;
+
+      if (line.startsWith('+')) {
+        totalAdded += 1;
+        currentHunk.lines.push({
+          kind: 'add',
+          text: line.slice(1),
+          oldLine: null,
+          newLine: currentHunk.newCur++
+        });
+        currentHunk.rawBody.push(line);
+      } else if (line.startsWith('-')) {
+        totalRemoved += 1;
+        currentHunk.lines.push({
+          kind: 'del',
+          text: line.slice(1),
+          oldLine: currentHunk.oldCur++,
+          newLine: null
+        });
+        currentHunk.rawBody.push(line);
+      } else if (line.startsWith(' ')) {
+        currentHunk.lines.push({
+          kind: 'ctx',
+          text: line.slice(1),
+          oldLine: currentHunk.oldCur++,
+          newLine: currentHunk.newCur++
+        });
+        currentHunk.rawBody.push(line);
+      } else if (line.startsWith('\\ No newline at end of file')) {
+        currentHunk.rawBody.push(line);
+      }
+    }
+
+    flushHunk();
+
+    const filePath = (newPath || oldPath).replace(/\\/g, '/').replace(/^\.\//, '');
+    if (filePath && (hunks.length > 0 || isNew || isDeleted)) {
+      files.push({
+        filePath,
+        oldPath: oldPath || filePath,
+        newPath: newPath || filePath,
+        added: totalAdded,
+        removed: totalRemoved,
+        isNew,
+        isDeleted,
+        hunks
+      });
+    }
+  });
+
+  return files;
+}
+
+function tokenizeForInlineDiff(text: string): string[] {
+  return text.match(/[\w\u4e00-\u9fff]+|\s+|[^\w\s\u4e00-\u9fff]/g) ?? [];
+}
+
+function mergeSegments(segments: InlineDiffSegment[]): InlineDiffSegment[] {
+  const out: InlineDiffSegment[] = [];
+  for (const seg of segments) {
+    if (!seg.text) continue;
+    const prev = out[out.length - 1];
+    if (prev && prev.changed === seg.changed) {
+      prev.text += seg.text;
+    } else {
+      out.push({ ...seg });
+    }
+  }
+  return out;
+}
+
+/**
+ * Computes word/token-level inline diff segments between a removed line and an added line.
+ */
+export function computeInlineDiff(
+  oldText: string,
+  newText: string
+): { oldSegments: InlineDiffSegment[]; newSegments: InlineDiffSegment[] } {
+  if (oldText === newText) {
+    return {
+      oldSegments: [{ text: oldText, changed: false }],
+      newSegments: [{ text: newText, changed: false }]
+    };
+  }
+  const a = tokenizeForInlineDiff(oldText);
+  const b = tokenizeForInlineDiff(newText);
+
+  // Guard against pathological very long minified lines
+  if (a.length * b.length > 40_000) {
+    return {
+      oldSegments: [{ text: oldText, changed: true }],
+      newSegments: [{ text: newText, changed: true }]
+    };
+  }
+
+  const m = a.length;
+  const n = b.length;
+  const dp: Uint16Array[] = Array.from({ length: m + 1 }, () => new Uint16Array(n + 1));
+
+  for (let i = m - 1; i >= 0; i--) {
+    for (let j = n - 1; j >= 0; j--) {
+      if (a[i] === b[j]) {
+        dp[i][j] = dp[i + 1][j + 1] + 1;
+      } else {
+        dp[i][j] = dp[i + 1][j] >= dp[i][j + 1] ? dp[i + 1][j] : dp[i][j + 1];
+      }
+    }
+  }
+
+  const oldSegs: InlineDiffSegment[] = [];
+  const newSegs: InlineDiffSegment[] = [];
+  let i = 0;
+  let j = 0;
+  while (i < m && j < n) {
+    if (a[i] === b[j]) {
+      oldSegs.push({ text: a[i], changed: false });
+      newSegs.push({ text: b[j], changed: false });
+      i += 1;
+      j += 1;
+    } else if (dp[i + 1][j] >= dp[i][j + 1]) {
+      oldSegs.push({ text: a[i], changed: true });
+      i += 1;
+    } else {
+      newSegs.push({ text: b[j], changed: true });
+      j += 1;
+    }
+  }
+  while (i < m) {
+    oldSegs.push({ text: a[i++], changed: true });
+  }
+  while (j < n) {
+    newSegs.push({ text: b[j++], changed: true });
+  }
+
+  return {
+    oldSegments: mergeSegments(oldSegs),
+    newSegments: mergeSegments(newSegs)
+  };
+}
+
+/**
+ * Aligns hunk lines into side-by-side Split Diff rows with paired word-level inline segments.
+ */
+export function buildSplitDiffRows(hunk: ParsedDiffHunk): SplitDiffRow[] {
+  const rows: SplitDiffRow[] = [];
+  let i = 0;
+  const lines = hunk.lines;
+
+  while (i < lines.length) {
+    const cur = lines[i];
+    if (cur.kind === 'ctx') {
+      rows.push({ left: cur, right: cur });
+      i += 1;
+      continue;
+    }
+
+    const dels: ParsedDiffLine[] = [];
+    const adds: ParsedDiffLine[] = [];
+    while (i < lines.length && lines[i].kind === 'del') {
+      dels.push(lines[i++]);
+    }
+    while (i < lines.length && lines[i].kind === 'add') {
+      adds.push(lines[i++]);
+    }
+
+    const count = Math.max(dels.length, adds.length);
+    for (let k = 0; k < count; k++) {
+      const left = dels[k] ?? null;
+      const right = adds[k] ?? null;
+      if (left && right) {
+        const inline = computeInlineDiff(left.text, right.text);
+        rows.push({
+          left,
+          right,
+          leftSegments: inline.oldSegments,
+          rightSegments: inline.newSegments
+        });
+      } else {
+        rows.push({ left, right });
+      }
+    }
+  }
+
+  return rows;
+}
+
 export function lookupFileGitDiff(
   diffMap: Record<string, FileDiffSummary>,
   filePath: string | null | undefined

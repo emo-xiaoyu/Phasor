@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildPairDiff,
+  buildSplitDiffRows,
+  computeInlineDiff,
   extractEditStepDiff,
   lookupFileGitDiff,
+  parseUnifiedDiffFiles,
   parseUnifiedGitDiffByFile
 } from '../diff-utils.js';
 
@@ -51,5 +54,41 @@ describe('diff-utils', () => {
     const write = extractEditStepDiff({ Content: 'line1\nline2\nline3\n' }, '', 'write_file');
     expect(write?.added).toBe(3);
     expect(write?.removed).toBe(0);
+  });
+
+  it('parses dual line numbers, runnable hunk patches, inline word diffs, and split rows', () => {
+    const raw = [
+      'diff --git a/src/demo.ts b/src/demo.ts',
+      'index 111..222 100644',
+      '--- a/src/demo.ts',
+      '+++ b/src/demo.ts',
+      '@@ -10,3 +10,3 @@ export function demo() {',
+      ' const keep = true;',
+      '-const label = "oldName";',
+      '+const label = "newName";',
+      ' return label;'
+    ].join('\n');
+
+    const files = parseUnifiedDiffFiles(raw);
+    expect(files).toHaveLength(1);
+    expect(files[0].filePath).toBe('src/demo.ts');
+    expect(files[0].hunks).toHaveLength(1);
+    const hunk = files[0].hunks[0];
+    expect(hunk.lines[0]).toMatchObject({ kind: 'ctx', oldLine: 10, newLine: 10 });
+    expect(hunk.lines[1]).toMatchObject({ kind: 'del', oldLine: 11, newLine: null });
+    expect(hunk.lines[2]).toMatchObject({ kind: 'add', oldLine: null, newLine: 11 });
+    expect(hunk.rawPatch).toContain('--- a/src/demo.ts');
+    expect(hunk.rawPatch).toContain('+++ b/src/demo.ts');
+
+    const inline = computeInlineDiff('const label = "oldName";', 'const label = "newName";');
+    expect(inline.oldSegments.some((s) => s.changed && s.text.includes('oldName'))).toBe(true);
+    expect(inline.newSegments.some((s) => s.changed && s.text.includes('newName'))).toBe(true);
+    expect(inline.oldSegments.some((s) => !s.changed && s.text.includes('const label'))).toBe(true);
+
+    const rows = buildSplitDiffRows(hunk);
+    expect(rows).toHaveLength(3);
+    expect(rows[1].left?.kind).toBe('del');
+    expect(rows[1].right?.kind).toBe('add');
+    expect(rows[1].leftSegments?.some((s) => s.changed)).toBe(true);
   });
 });

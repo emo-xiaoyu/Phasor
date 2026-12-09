@@ -1,8 +1,10 @@
 import { Check, Copy, ExternalLink, FileCode2 } from 'lucide-react';
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
+import { useHighlightedCode } from '../lib/syntaxHighlight';
 
 function CodeBlock({ lang, code }: { lang: string; code: string }) {
   const [copied, setCopied] = useState(false);
+  const highlightedLines = useHighlightedCode(code, lang);
 
   const handleCopy = async () => {
     try {
@@ -28,7 +30,28 @@ function CodeBlock({ lang, code }: { lang: string; code: string }) {
         </button>
       </div>
       <pre className="overflow-x-auto p-3 font-mono text-[12px] leading-relaxed text-slate-800">
-        <code>{code}</code>
+        <code>
+          {highlightedLines
+            ? highlightedLines.map((lineTokens, li) => (
+                <span key={li} className="block">
+                  {lineTokens.length > 0
+                    ? lineTokens.map((tok, ti) => (
+                        <span
+                          key={ti}
+                          style={{
+                            color: tok.color,
+                            fontStyle: tok.fontStyle && tok.fontStyle & 1 ? 'italic' : undefined,
+                            fontWeight: tok.fontStyle && tok.fontStyle & 2 ? 600 : undefined
+                          }}
+                        >
+                          {tok.content}
+                        </span>
+                      ))
+                    : ' '}
+                </span>
+              ))
+            : code}
+        </code>
       </pre>
     </div>
   );

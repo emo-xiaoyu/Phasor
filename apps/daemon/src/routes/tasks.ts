@@ -499,6 +499,25 @@ export function registerTaskRoutes(
     return c.json(detail);
   });
 
+  app.post('/api/tasks/:id/git/hunk', async (c) => {
+    const body = (await c.req.json()) as {
+      patch?: string;
+      action?: 'stage' | 'unstage' | 'discard';
+    };
+    if (!body.patch || !body.action) {
+      return c.json({ error: 'Missing patch or action' }, 400);
+    }
+    if (body.action !== 'stage' && body.action !== 'unstage' && body.action !== 'discard') {
+      return c.json({ error: 'Invalid hunk action' }, 400);
+    }
+    try {
+      const res = runtime.applyTaskGitHunk(c.req.param('id'), body.patch, body.action);
+      return c.json(res);
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+    }
+  });
+
   app.post('/api/tasks/:id/git/action', async (c) => {
     const body = (await c.req.json()) as {
       action?: 'checkout' | 'create-branch' | 'fetch' | 'pull' | 'push' | 'merge';

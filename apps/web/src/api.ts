@@ -214,10 +214,11 @@ export function getWsUrl(): string {
   return phasorClient.getWsUrl('/ws');
 }
 
-export function getTerminalWsUrl(taskId: string): string {
+export function getTerminalWsUrl(taskId: string, tabId?: string): string {
+  const tabQuery = tabId ? `&tabId=${encodeURIComponent(tabId)}` : '';
   return buildPhasorWsUrl({
     baseUrl: getApiBase(),
-    path: `/ws/terminal?taskId=${encodeURIComponent(taskId)}`,
+    path: `/ws/terminal?taskId=${encodeURIComponent(taskId)}${tabQuery}`,
     token: getStoredAccessToken(),
     fallbackOrigin: { protocol: window.location.protocol, host: window.location.host }
   });
@@ -477,6 +478,17 @@ export const api = {
   getGitCommitDiff: (taskId: string, sha: string) =>
     request<{ sha: string; stat: string; diff: string }>(
       `/api/tasks/${taskId}/git/commit/${encodeURIComponent(sha)}`
+    ),
+  applyGitHunk: (
+    taskId: string,
+    payload: { patch: string; action: 'stage' | 'unstage' | 'discard' }
+  ) =>
+    request<{ ok: boolean; action: 'stage' | 'unstage' | 'discard' }>(
+      `/api/tasks/${taskId}/git/hunk`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload)
+      }
     ),
   runGitAction: (
     taskId: string,
