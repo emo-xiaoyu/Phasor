@@ -48,6 +48,7 @@ import { RemoteHostsTab } from './RemoteHostsTab';
 import { SkillsRegistryTab } from './SkillsRegistryTab';
 import { SpecialistsTab } from './SpecialistsTab';
 import { UsageAnalyticsTab } from './UsageAnalyticsTab';
+import { WebSearchTab } from './WebSearchTab';
 import { VoiceTab } from './VoiceTab';
 
 interface NavItem {
@@ -89,6 +90,7 @@ export function SettingsModal() {
         { id: 'plugins', icon: Package, ready: true },
         { id: 'orchestration', icon: Workflow, ready: true },
         { id: 'deviceControl', icon: Monitor, ready: true },
+        { id: 'webSearch', icon: Search, ready: true },
         { id: 'skills', icon: Sparkles, ready: true },
         { id: 'mcp', icon: Plug, ready: true },
         { id: 'channels', icon: Radio, ready: true },
@@ -236,6 +238,7 @@ export function SettingsModal() {
               {settingsTab === 'skills' && <SkillsRegistryTab />}
               {settingsTab === 'orchestration' && <OrchestrationTab />}
               {settingsTab === 'deviceControl' && <DeviceControlTab />}
+              {settingsTab === 'webSearch' && <WebSearchTab />}
               {settingsTab === 'mcp' && <McpServersTab />}
               {settingsTab === 'channels' && <ChannelsMobileTab />}
               {settingsTab === 'remote' && <RemoteHostsTab />}
