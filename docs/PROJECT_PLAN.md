@@ -157,6 +157,34 @@
 | **P4-3** | **可视化 DAG 工作流模板** | ✅ 已完成：基于 React Flow 编排多步骤 DAG 模板，支持条件分支与 Run/耗时/成本预算硬熔断 | 可保存并一键复用常见研发流程模板，超预算自动终止 |
 | **P4-4** | **三端安装包与自动更新** | ✅ 已完成：`electron-builder` 三端打包（Windows `.exe` / macOS `.dmg` / Linux `.AppImage`）、Release CI 与 GitHub Releases 版本检测 | 干净系统双击安装即用，支持版本检测与自动更新 |
 
+### Phase 5：跨端基座、远程穿透、系统资源监控与语音 v1（🚧 进行中）
+**目标**：抽离零 DOM 依赖的跨端客户端内核，补齐公网免配置穿透连接、低开销宿主机与进程树级资源监控，以及开发者友好的中英混输语音输入与播报闭环。
+
+| 编号 | 交付项 | 核心功能与技术要点 | 验收标准 |
+| :--- | :--- | :--- | :--- |
+| **P5-1** | **跨端客户端内核（`packages/client-sdk`）** | • 抽离零 DOM 依赖的 `PhasorClient`（统一 REST 请求、Token 鉴权、WebSocket 指数退避重连、连接状态机与事件序列号断点续传）。<br>• 支持在 `local` / `lan` / `remote` / `relay` 目标之间平滑切换，供 Web、Desktop、Mobile 与 CLI 共享同一套协议通信层。 | `apps/web` 与后续移动端均通过 `@phasor/client-sdk` 连接 Daemon；断网重连后事件状态不丢失 |
+| **P5-2** | **外网穿透与远程中继接入（Remote Tunnel & Relay）** | • 自动探测本机 **Tailscale** 与 **Cloudflare Tunnel** 状态并一键生成公网/虚拟局域网访问入口。<br>• 定义端到端加密（E2EE）WebSocket Relay 接入配置与配对协议，离开局域网后手机仍可安全访问本地 Daemon。 | 远程连接页可实时查看 Tailscale / 穿透 / Relay 连通状态并复制/扫码外网访问地址 |
+| **P5-3** | **系统资源监控与进程树归因（Resource Monitor）** | • 新增 `native/resource-monitor`（Rust 跨平台轻量常驻采集器，stdio JSON-Lines 上报，低开销零弹窗），无原生二进制时 TS 层自动优雅降级。<br>• 实时采集宿主机 CPU、内存、Worktree 磁盘剩余空间，并按 Daemon 托管的根 PID 归因到每个活跃任务与子进程树；支持一键结束失控子进程与超阈值告警。<br>• 前端左下角状态栏新增瓷白资源胶囊与实时进程树/历史曲线悬浮面板。 | 状态栏实时显示宿主机 CPU/内存/磁盘占用；点击可查看各任务资源归因与历史趋势并终止异常子进程 |
+| **P5-4** | **语音输入、热词纠偏与通知播报 v1（Voice）** | • 在 `@phasor/protocol` 与 Daemon 中落地统一 `Voice` 服务：支持复用 Providers Hub 已有云端 STT/TTS 接口（OpenAI / 火山 / 阿里百炼 / 自定义 Whisper 兼容端点），同时支持浏览器原生 Web Speech 离线/免 Key 快速输入与系统 TTS 播报。<br>• 内置「项目上下文热词纠偏」引擎（结合仓库名、分支名、自定义术语修正中英混输技术词）。<br>• 聊天输入坞与 Phasor Bot 增加麦克风按钮、实时音频波形、全局按住说话（Push-to-Talk）快捷键、通知事件语音播报及设置中心「语音」独立页。 | 点击麦克风或按快捷键即可语音输入指令并自动纠偏技术术语；任务完成或等待审批时可选触发语音播报 |
+
+### Phase 6：移动端 App v1 与 Computer Use 深度闭环
+**目标**：交付开箱即用的 iOS/Android 移动客户端，并将已有的桌面端浏览器/Windows Computer Use 能力升级为带审批门、过程树截图回放与全局急停的跨 Agent 安全执行闭环。
+
+| 编号 | 交付项 | 核心功能与技术要点 | 验收标准 |
+| :--- | :--- | :--- | :--- |
+| **P6-1** | **移动端 App v1（`apps/mobile`）** | • 采用轻量原生壳（Capacitor / Expo）承载精简 Mobile WebUI（聚焦对话流、审批卡片、看板状态、Diff 速览、Phasor Bot）。<br>• 以薄 Swift / Kotlin 模块补齐原生推送（APNs / FCM 审批直达）、原生语音输入与双向低延迟音频（AEC 回声消除）、安全区/生物识别锁与后台保活重连。 | iOS / Android 真机可外网直连本地 Daemon，收到锁屏审批推送并支持语音派发任务 |
+| **P6-2** | **Computer Use 分层路由与安全审计闭环** | • 基于现有 `services/computer-use` 与 `DeviceControlTab` 深化 L0（CLI）→ L1（内置浏览器/CDP）→ L2（系统无障碍树 ref）→ L3（视觉截屏坐标）分层路由。<br>• 全链路接入 Approval Gate 审批门、全局急停热键、敏感进程硬黑名单，并将每步 GUI 操作与操作前后缩略截图写入激光过程树供逐帧回放。 | 所有接入 Agent 均可通过统一 MCP/Skill 安全操控桌面软件，每步操作可在过程树中回放并可一键急停 |
+| **P6-3** | **Windows 原生 Computer Use 常驻加速** | • 将 Windows 端 UIA 驱动演进为低延迟常驻原生二进制（C# NativeAOT 或 Rust `windows-rs` + `Windows.Graphics.Capture`），支持后台单窗口静默捕获并尽量不抢占前台焦点。 | Windows 下无障碍树读取与单窗口截屏延迟低于 100ms，后台运行稳定不闪窗 |
+
+### Phase 7：全平台 Computer Use 补齐、沙盒隔离与底层原生深化
+**目标**：补齐 macOS / Linux 原生 GUI 控窗、提供无打扰沙盒虚拟桌面执行，并将终端宿主与移动端高频组件按需原生化。
+
+| 编号 | 交付项 | 核心功能与技术要点 | 验收标准 |
+| :--- | :--- | :--- | :--- |
+| **P7-1** | **macOS / Linux Computer Use 驱动** | • `native/computer-use-mac`（Swift：`AXUIElement` + `ScreenCaptureKit` + `CGEvent`）与桌面端权限引导页。<br>• `native/computer-use-linux`（AT-SPI2 无障碍总线 + X11 / Wayland 双后端）。 | 三大桌面平台统一支持 `phasor-computer` 窗口列举、无障碍树读取、截屏与交互 |
+| **P7-2** | **沙盒虚拟桌面无打扰执行** | • 支持在独立虚拟桌面或轻量无头容器（Xvfb / VNC）中运行无人值守 Computer Use，用户在右侧内置面板实时围观或随时接管。 | 长时间 GUI 自动化任务不干扰宿主机正常键鼠操作 |
+| **P7-3** | **持久化终端宿主与移动端局部原生化** | • 新增 Rust `native/terminal-host` 将 PTY 会话生命周期与 Electron 进程彻底解耦。<br>• 按需升级移动端高频局部能力（桌面小组件 Widget、大 Diff 原生滚动视图）。 | 桌面客户端升级或重启期间后台运行中的终端与 Agent 会话不中断 |
+
 ---
 
 ## 六、关键风险与应对策略
