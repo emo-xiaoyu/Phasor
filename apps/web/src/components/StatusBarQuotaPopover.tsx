@@ -420,6 +420,11 @@ export function StatusBarQuotaPopover({
                       )}
                     </div>
                     <div className="flex shrink-0 items-center gap-1.5">
+                      {providerBalances[prov.id]?.tierLabel && (
+                        <span className="rounded bg-indigo-50 px-1.5 py-0.2 text-[9px] font-semibold text-indigo-700">
+                          {providerBalances[prov.id].tierLabel}
+                        </span>
+                      )}
                       {providerBalances[prov.id]?.summaryText && (
                         <span className="rounded bg-emerald-50 px-1.5 py-0.2 font-mono text-[9px] font-semibold text-emerald-700">
                           {providerBalances[prov.id].summaryText}

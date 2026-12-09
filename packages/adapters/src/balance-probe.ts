@@ -1,5 +1,10 @@
 import crypto from 'node:crypto';
-import type { AccountBalanceInfo, QuotaWindow } from '@phasor/protocol';
+import {
+  getTokenPlanTiersForPreset,
+  type AccountBalanceInfo,
+  type QuotaWindow,
+  type QuotaWindowUnit
+} from '@phasor/protocol';
 
 export interface BalanceProbeInput {
   apiKey: string;
@@ -171,6 +176,8 @@ async function probeDeepSeekBalance(
     if (res.status === 401 || res.status === 403) {
       return {
         kind: 'credit',
+        source: 'live_api',
+        tierLabel: '按量计费',
         currency: null,
         totalBalance: null,
         grantedBalance: null,
@@ -181,6 +188,7 @@ async function probeDeepSeekBalance(
         summaryText: null,
         quotaWindowPrimary: null,
         quotaWindowSecondary: null,
+        quotaWindowMonthly: null,
         checkedAt,
         error: `HTTP ${res.status}`
       };
@@ -205,6 +213,8 @@ async function probeDeepSeekBalance(
 
   return {
     kind: 'credit',
+    source: 'live_api',
+    tierLabel: '按量计费',
     currency,
     totalBalance,
     grantedBalance,
@@ -212,18 +222,27 @@ async function probeDeepSeekBalance(
     usedAmount: null,
     isAvailable,
     planName: 'DeepSeek 按量计费',
-    summaryText: totalBalance !== null ? formatMoney(totalBalance, currency) : null,
+    summaryText: totalBalance !== null ? `余 ${formatMoney(totalBalance, currency)}` : null,
     quotaWindowPrimary: null,
     quotaWindowSecondary: null,
+    quotaWindowMonthly: null,
     checkedAt,
     error: null
   };
 }
 
+function formatCompactCount(val: number): string {
+  if (!Number.isFinite(val)) return '0';
+  if (val >= 1_000_000) return `${(val / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`;
+  if (val >= 10_000) return `${(val / 1_000).toFixed(1).replace(/\.0$/, '')}K`;
+  return String(Math.round(val));
+}
+
 function parseZaiQuotaPayload(
   payload: Record<string, unknown>,
   defaultPlanName: string,
-  checkedAt: string
+  checkedAt: string,
+  detectedTierHint?: string | null
 ): AccountBalanceInfo | null {
   const root = (payload.data && typeof payload.data === 'object'
     ? (payload.data as Record<string, unknown>)
@@ -238,6 +257,7 @@ function parseZaiQuotaPayload(
 
   let primary: QuotaWindow | null = null;
   let secondary: QuotaWindow | null = null;
+  let monthly: QuotaWindow | null = null;
 
   for (const item of limitsRaw) {
     const type = String(item.type ?? '').toUpperCase();
@@ -263,21 +283,50 @@ function parseZaiQuotaPayload(
     const resetMs = toNumber(item.nextResetTime ?? item.next_reset_time ?? item.resetTime ?? item.resetsAt);
     const resetsAt = resetMs !== null && resetMs > 0 ? Math.floor(resetMs > 1e12 ? resetMs / 1000 : resetMs) : null;
 
-    // Z.ai / BigModel unit convention: unit 3 = hours (usually number=5 -> 5h window), unit 5 = days/monthly/weekly
     let windowMins = 300;
+    let label = '5h 窗口';
     if (unit === 3) {
       windowMins = Math.max(60, num * 60);
+      label = `${num}h 窗口`;
     } else if (unit === 5) {
       windowMins = Math.max(1440, num * 1440);
+      label = num >= 28 ? '月度额度' : num === 7 ? '本周额度' : `${num}天额度`;
     } else if (unit === 6 || type === 'TIME_LIMIT') {
-      windowMins = 10080;
+      windowMins = 43200;
+      label = '周期额度';
     }
 
-    const win: QuotaWindow = { usedPercent, windowMins, resetsAt };
+    const computedUsed =
+      currentValue !== null
+        ? currentValue
+        : usage !== null && remaining !== null
+          ? Math.max(0, usage - remaining)
+          : null;
+    const computedRemaining =
+      remaining !== null
+        ? remaining
+        : usage !== null && computedUsed !== null
+          ? Math.max(0, usage - computedUsed)
+          : null;
+    const winUnit: QuotaWindowUnit =
+      usage !== null ? (type === 'TOKENS_LIMIT' ? 'prompts' : 'requests') : 'percent';
+
+    const win: QuotaWindow = {
+      usedPercent,
+      windowMins,
+      resetsAt,
+      label,
+      usedValue: computedUsed,
+      remainingValue: computedRemaining,
+      limitValue: usage,
+      unit: winUnit
+    };
     if (type === 'TOKENS_LIMIT' && !primary) {
       primary = win;
     } else if (!secondary) {
       secondary = win;
+    } else if (!monthly) {
+      monthly = win;
     } else if (!primary) {
       primary = win;
     }
@@ -289,20 +338,31 @@ function parseZaiQuotaPayload(
   }
   if (!primary) return null;
 
+  const rawTier =
+    (typeof root.level === 'string' && root.level.trim() ? root.level.trim() : null) ??
+    (typeof detectedTierHint === 'string' && detectedTierHint.trim() ? detectedTierHint.trim() : null);
+  const tierLabel = rawTier ? (/(档|tier|plan)/i.test(rawTier) ? rawTier : `${rawTier} 档位`) : null;
   const planRaw =
-    typeof root.level === 'string' && root.level.trim()
-      ? `${defaultPlanName} (${root.level.trim()})`
+    rawTier
+      ? `${defaultPlanName} (${rawTier})`
       : typeof root.planName === 'string' && root.planName.trim()
         ? root.planName.trim()
         : defaultPlanName;
 
   const pRemain = Math.max(0, 100 - primary.usedPercent);
+  const pUsed = primary.usedPercent;
   const sRemain = secondary ? Math.max(0, 100 - secondary.usedPercent) : null;
   const summaryText =
-    sRemain !== null ? `5h 剩 ${pRemain}% · 周期剩 ${sRemain}%` : `5h 剩 ${pRemain}%`;
+    primary.limitValue && primary.usedValue !== null && primary.usedValue !== undefined && primary.remainingValue !== null && primary.remainingValue !== undefined
+      ? `5h 已用 ${formatCompactCount(primary.usedValue)}/${formatCompactCount(primary.limitValue)} · 剩 ${formatCompactCount(primary.remainingValue)}`
+      : sRemain !== null
+        ? `5h 已用 ${pUsed}% · 剩 ${pRemain}% · 周期剩 ${sRemain}%`
+        : `5h 已用 ${pUsed}% · 剩 ${pRemain}%`;
 
   return {
     kind: 'token_plan',
+    source: 'live_api',
+    tierLabel,
     currency: null,
     totalBalance: null,
     grantedBalance: null,
@@ -313,9 +373,36 @@ function parseZaiQuotaPayload(
     summaryText,
     quotaWindowPrimary: primary,
     quotaWindowSecondary: secondary,
+    quotaWindowMonthly: monthly,
     checkedAt,
     error: null
   };
+}
+
+async function fetchZaiTierName(
+  fetchImpl: typeof fetch,
+  origin: string,
+  apiKey: string,
+  timeoutMs: number
+): Promise<string | null> {
+  const res = await fetchJson(
+    fetchImpl,
+    `${origin}/api/biz/subscription/list`,
+    { Authorization: `Bearer ${apiKey}` },
+    Math.min(timeoutMs, 2500)
+  );
+  if (!res.ok || !res.data) return null;
+  const list = Array.isArray(res.data.data)
+    ? (res.data.data as Array<Record<string, unknown>>)
+    : Array.isArray(res.data.rows)
+      ? (res.data.rows as Array<Record<string, unknown>>)
+      : [];
+  const active = list.find((s) => /active|valid|normal/i.test(String(s.status ?? ''))) ?? list[0];
+  if (!active) return null;
+  const raw = String(active.productName ?? active.planName ?? active.level ?? active.name ?? '').trim();
+  if (!raw) return null;
+  const match = raw.match(/\b(Lite|Pro|Max|Ultra|Enterprise|Team)\b/i);
+  return match ? match[1].charAt(0).toUpperCase() + match[1].slice(1).toLowerCase() : raw;
 }
 
 async function probeZaiCodingPlan(
@@ -345,10 +432,16 @@ async function probeZaiCodingPlan(
     );
     lastStatus = res.status;
     if (res.ok && res.data) {
-      const parsed = parseZaiQuotaPayload(res.data, host.label, checkedAt);
+      const root = (res.data.data && typeof res.data.data === 'object'
+        ? (res.data.data as Record<string, unknown>)
+        : res.data) as Record<string, unknown>;
+      const tierHint =
+        typeof root.level === 'string' && root.level.trim()
+          ? root.level.trim()
+          : await fetchZaiTierName(fetchImpl, host.origin, apiKey, timeoutMs);
+      const parsed = parseZaiQuotaPayload(res.data, host.label, checkedAt, tierHint);
       if (parsed) return parsed;
     }
-    // Retry without Bearer prefix in case the gateway expects raw key token
     if (res.status === 401 || res.status === 403) {
       const alt = await fetchJson(
         fetchImpl,
@@ -366,6 +459,8 @@ async function probeZaiCodingPlan(
   if (lastStatus === 401 || lastStatus === 403) {
     return {
       kind: 'token_plan',
+      source: 'live_api',
+      tierLabel: null,
       currency: null,
       totalBalance: null,
       grantedBalance: null,
@@ -376,6 +471,7 @@ async function probeZaiCodingPlan(
       summaryText: null,
       quotaWindowPrimary: null,
       quotaWindowSecondary: null,
+      quotaWindowMonthly: null,
       checkedAt,
       error: `HTTP ${lastStatus}`
     };
@@ -417,15 +513,19 @@ async function probeMiniMaxCodingPlan(
     const remainingCount = toNumber(first.current_interval_usage_count);
     const remainsTimeMs = toNumber(first.remains_time);
     if (total === null || total <= 0 || remainingCount === null) continue;
-    // MiniMax API field `current_interval_usage_count` represents remaining prompts in the 5h window
+    const usedCount = Math.max(0, total - remainingCount);
     const remainPercent = clampPercent((remainingCount / total) * 100);
     const usedPercent = clampPercent(100 - remainPercent);
     const resetsAt =
       remainsTimeMs !== null && remainsTimeMs > 0
         ? Math.floor((Date.now() + remainsTimeMs) / 1000)
         : null;
+    const inferredTier =
+      total <= 50 ? 'Starter 档位' : total <= 150 ? 'Plus 档位' : total <= 500 ? 'Max 档位' : 'Ultra 档位';
     return {
       kind: 'token_plan',
+      source: 'live_api',
+      tierLabel: inferredTier,
       currency: null,
       totalBalance: null,
       grantedBalance: null,
@@ -433,9 +533,19 @@ async function probeMiniMaxCodingPlan(
       usedAmount: null,
       isAvailable: remainingCount > 0,
       planName: preferChina ? 'MiniMax Coding Plan (国内)' : 'MiniMax Coding Plan',
-      summaryText: `5h 剩 ${remainPercent}% (${remainingCount}/${total})`,
-      quotaWindowPrimary: { usedPercent, windowMins: 300, resetsAt },
+      summaryText: `5h 已用 ${usedCount}/${total} · 剩 ${remainingCount} (${remainPercent}%)`,
+      quotaWindowPrimary: {
+        usedPercent,
+        windowMins: 300,
+        resetsAt,
+        label: '5h 窗口',
+        usedValue: usedCount,
+        remainingValue: remainingCount,
+        limitValue: total,
+        unit: 'prompts'
+      },
       quotaWindowSecondary: null,
+      quotaWindowMonthly: null,
       checkedAt,
       error: null
     };
@@ -468,6 +578,8 @@ async function probeMoonshotBalance(
   const currency = preferGlobal ? 'USD' : 'CNY';
   return {
     kind: 'credit',
+    source: 'live_api',
+    tierLabel: '按量计费',
     currency,
     totalBalance: available,
     grantedBalance: voucher,
@@ -475,9 +587,10 @@ async function probeMoonshotBalance(
     usedAmount: null,
     isAvailable: available > 0,
     planName: 'Moonshot AI',
-    summaryText: formatMoney(available, currency),
+    summaryText: `余 ${formatMoney(available, currency)}`,
     quotaWindowPrimary: null,
     quotaWindowSecondary: null,
+    quotaWindowMonthly: null,
     checkedAt,
     error: null
   };
@@ -505,6 +618,8 @@ async function probeOpenRouterCredits(
   const remaining = Math.max(0, totalCredits - totalUsage);
   return {
     kind: 'credit',
+    source: 'live_api',
+    tierLabel: 'Credits',
     currency: 'USD',
     totalBalance: remaining,
     grantedBalance: null,
@@ -512,9 +627,10 @@ async function probeOpenRouterCredits(
     usedAmount: totalUsage,
     isAvailable: remaining > 0,
     planName: 'OpenRouter Credits',
-    summaryText: formatMoney(remaining, 'USD'),
+    summaryText: `已用 ${formatMoney(totalUsage, 'USD')} · 余 ${formatMoney(remaining, 'USD')}`,
     quotaWindowPrimary: null,
     quotaWindowSecondary: null,
+    quotaWindowMonthly: null,
     checkedAt,
     error: null
   };
@@ -542,6 +658,8 @@ async function probeSiliconFlowBalance(
   if (totalBalance === null) return null;
   return {
     kind: 'credit',
+    source: 'live_api',
+    tierLabel: '按量计费',
     currency: 'CNY',
     totalBalance,
     grantedBalance: giftBalance,
@@ -549,9 +667,10 @@ async function probeSiliconFlowBalance(
     usedAmount: null,
     isAvailable: totalBalance > 0,
     planName: 'SiliconFlow',
-    summaryText: formatMoney(totalBalance, 'CNY'),
+    summaryText: `余 ${formatMoney(totalBalance, 'CNY')}`,
     quotaWindowPrimary: null,
     quotaWindowSecondary: null,
+    quotaWindowMonthly: null,
     checkedAt,
     error: null
   };
@@ -592,6 +711,8 @@ async function probeNewApiQuota(
   const remaining = Math.max(0, hardLimit - usedUsd);
   return {
     kind: 'credit',
+    source: 'live_api',
+    tierLabel: 'API 额度',
     currency: 'USD',
     totalBalance: remaining,
     grantedBalance: null,
@@ -599,11 +720,158 @@ async function probeNewApiQuota(
     usedAmount: usedUsd,
     isAvailable: remaining > 0,
     planName: 'API 额度',
-    summaryText: formatMoney(remaining, 'USD'),
+    summaryText: `已用 ${formatMoney(usedUsd, 'USD')} · 余 ${formatMoney(remaining, 'USD')}`,
     quotaWindowPrimary: null,
     quotaWindowSecondary: null,
+    quotaWindowMonthly: null,
     checkedAt,
     error: null
+  };
+}
+
+export interface LocalTokenPlanUsageInput {
+  presetId: string;
+  planName: string;
+  tierId?: string | null;
+  unit?: 'requests' | 'prompts' | 'tokens';
+  limit5h?: number | null;
+  limitWeekly?: number | null;
+  limitMonthly?: number | null;
+  used5h: number;
+  usedWeekly: number;
+  usedMonthly: number;
+}
+
+export function buildLocalTokenPlanBalance(
+  input: LocalTokenPlanUsageInput
+): AccountBalanceInfo | null {
+  const tiers = getTokenPlanTiersForPreset(input.presetId);
+  const selectedTier = input.tierId
+    ? tiers.find((t) => t.id === input.tierId)
+    : tiers.find((t) => t.id !== 'custom' && t.id !== 'payg');
+
+  const unit = input.unit ?? selectedTier?.unit ?? 'requests';
+  const limit5h = input.limit5h ?? selectedTier?.limit5h ?? null;
+  const limitWeekly = input.limitWeekly ?? selectedTier?.limitWeekly ?? null;
+  const limitMonthly = input.limitMonthly ?? selectedTier?.limitMonthly ?? null;
+
+  if (!limit5h && !limitWeekly && !limitMonthly) return null;
+
+  const makeWindow = (
+    used: number,
+    limit: number | null,
+    windowMins: number,
+    label: string
+  ): QuotaWindow | null => {
+    if (!limit || limit <= 0) return null;
+    const clampedUsed = Math.max(0, Math.round(used));
+    const remaining = Math.max(0, limit - clampedUsed);
+    const usedPercent = clampPercent((clampedUsed / limit) * 100);
+    return {
+      usedPercent,
+      windowMins,
+      resetsAt: null,
+      label,
+      usedValue: clampedUsed,
+      remainingValue: remaining,
+      limitValue: limit,
+      unit
+    };
+  };
+
+  const primary = makeWindow(input.used5h, limit5h, 300, '5h 窗口');
+  const secondary = makeWindow(input.usedWeekly, limitWeekly, 10080, '本周额度');
+  const monthly = makeWindow(input.usedMonthly, limitMonthly, 43200, '本月额度');
+  const head = primary ?? secondary ?? monthly;
+  if (!head) return null;
+
+  const tierLabel = selectedTier?.labelZh ?? (input.tierId ? `${input.tierId} 档位` : null);
+  const unitSuffix = unit === 'tokens' ? 'tok' : '次';
+  const summaryText = `${head.label ?? '5h'} 已用 ${formatCompactCount(head.usedValue ?? 0)}/${formatCompactCount(head.limitValue ?? 0)} ${unitSuffix} · 剩 ${formatCompactCount(head.remainingValue ?? 0)}`;
+
+  return {
+    kind: 'token_plan',
+    source: 'local_estimate',
+    tierLabel,
+    currency: null,
+    totalBalance: null,
+    grantedBalance: null,
+    toppedUpBalance: null,
+    usedAmount: null,
+    isAvailable: (head.remainingValue ?? 1) > 0,
+    planName: input.planName,
+    summaryText,
+    quotaWindowPrimary: primary,
+    quotaWindowSecondary: secondary,
+    quotaWindowMonthly: monthly,
+    checkedAt: new Date().toISOString(),
+    error: null
+  };
+}
+
+export function enrichBalanceWithConfiguredTier(
+  live: AccountBalanceInfo,
+  opts: {
+    presetId: string;
+    tierId?: string | null;
+    unit?: 'requests' | 'prompts' | 'tokens';
+    limit5h?: number | null;
+    limitWeekly?: number | null;
+    limitMonthly?: number | null;
+  }
+): AccountBalanceInfo {
+  const tiers = getTokenPlanTiersForPreset(opts.presetId);
+  const selectedTier = opts.tierId ? tiers.find((t) => t.id === opts.tierId) : undefined;
+  const tierLabel = live.tierLabel ?? selectedTier?.labelZh ?? null;
+  const unit = opts.unit ?? selectedTier?.unit ?? 'prompts';
+
+  const applyLimitToWindow = (
+    win: QuotaWindow | null | undefined,
+    limit: number | null | undefined
+  ): QuotaWindow | null => {
+    if (!win) return null;
+    if (win.limitValue && win.limitValue > 0) return win;
+    if (!limit || limit <= 0) return win;
+    const usedValue = Math.round((limit * win.usedPercent) / 100);
+    const remainingValue = Math.max(0, limit - usedValue);
+    return {
+      ...win,
+      usedValue,
+      remainingValue,
+      limitValue: limit,
+      unit
+    };
+  };
+
+  const limit5h = opts.limit5h ?? selectedTier?.limit5h ?? null;
+  const limitWeekly = opts.limitWeekly ?? selectedTier?.limitWeekly ?? null;
+  const limitMonthly = opts.limitMonthly ?? selectedTier?.limitMonthly ?? null;
+
+  const primary = applyLimitToWindow(live.quotaWindowPrimary, limit5h);
+  const secondary = applyLimitToWindow(live.quotaWindowSecondary, limitWeekly);
+  const monthly = applyLimitToWindow(live.quotaWindowMonthly, limitMonthly);
+
+  let summaryText = live.summaryText;
+  if (
+    live.kind === 'token_plan' &&
+    primary &&
+    primary.limitValue &&
+    primary.usedValue !== null &&
+    primary.usedValue !== undefined &&
+    primary.remainingValue !== null &&
+    primary.remainingValue !== undefined
+  ) {
+    const unitSuffix = primary.unit === 'tokens' ? 'tok' : '次';
+    summaryText = `5h 已用 ${formatCompactCount(primary.usedValue)}/${formatCompactCount(primary.limitValue)} ${unitSuffix} · 剩 ${formatCompactCount(primary.remainingValue)}`;
+  }
+
+  return {
+    ...live,
+    tierLabel,
+    quotaWindowPrimary: primary,
+    quotaWindowSecondary: secondary,
+    quotaWindowMonthly: monthly,
+    summaryText
   };
 }
 

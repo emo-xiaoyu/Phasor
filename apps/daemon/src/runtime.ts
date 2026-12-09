@@ -7,10 +7,12 @@ import {
   type AdapterProviderConfig,
   type AgentLoginController,
   CUSTOM_ACP_AGENT_PRESETS,
+  buildLocalTokenPlanBalance,
   checkAgentLatestVersion,
   detectAgents,
   detectAgentsLive,
   disposeAcpSessionPool,
+  enrichBalanceWithConfiguredTier,
   extractPiEnvProviders,
   getAdapter,
   getAgentLifecycleMeta,
@@ -720,17 +722,73 @@ export class PhasorRuntime {
     const providers = (this.store.getSettings().providers ?? []).filter(
       (p) => p.enabled && Boolean(p.apiKey?.trim())
     );
+    const nowMs = Date.now();
+    const cutoff5h = nowMs - 5 * 3600 * 1000;
+    const cutoffWeekly = nowMs - 7 * 24 * 3600 * 1000;
+    const cutoffMonthly = nowMs - 30 * 24 * 3600 * 1000;
+    const allRuns = this.store.listRuns();
+
+    const computeLocalUsage = (provId: string, unit: 'requests' | 'prompts' | 'tokens') => {
+      const targetProfileId = `provider:${provId}`;
+      let used5h = 0;
+      let usedWeekly = 0;
+      let usedMonthly = 0;
+      for (const r of allRuns) {
+        if (r.profileId !== targetProfileId) continue;
+        const ts = Date.parse(r.startedAt);
+        if (!Number.isFinite(ts) || ts < cutoffMonthly) continue;
+        const weight =
+          unit === 'tokens'
+            ? Math.max(0, (r.inputTokens ?? 0) + (r.outputTokens ?? 0))
+            : 1;
+        usedMonthly += weight;
+        if (ts >= cutoffWeekly) usedWeekly += weight;
+        if (ts >= cutoff5h) used5h += weight;
+      }
+      return { used5h, usedWeekly, usedMonthly };
+    };
+
     const settled = await Promise.all(
       providers.map(async (prov): Promise<ProviderBalanceSnapshot | null> => {
-        const balance = await probeApiBalance({
+        const live = await probeApiBalance({
           apiKey: prov.apiKey,
           baseUrl: prov.baseUrl,
           providerHint: prov.presetId || prov.name,
           newApiQuotaCheck: prov.newApiQuotaCheck,
           forceRefresh
         });
-        if (!balance) return null;
-        return { providerId: prov.id, balance };
+        if (live && !live.error) {
+          const enriched = enrichBalanceWithConfiguredTier(live, {
+            presetId: prov.presetId,
+            tierId: prov.tokenPlanTier || null,
+            unit: prov.tokenPlanUnit,
+            limit5h: prov.tokenPlanLimit5h,
+            limitWeekly: prov.tokenPlanLimitWeekly,
+            limitMonthly: prov.tokenPlanLimitMonthly
+          });
+          return { providerId: prov.id, balance: enriched };
+        }
+
+        // Fall back to local rolling-window usage against the provider's Token Plan tier limits
+        const unit = prov.tokenPlanUnit ?? 'requests';
+        const local = computeLocalUsage(prov.id, unit);
+        const estimated = buildLocalTokenPlanBalance({
+          presetId: prov.presetId,
+          planName: prov.name,
+          tierId: prov.tokenPlanTier || null,
+          unit,
+          limit5h: prov.tokenPlanLimit5h,
+          limitWeekly: prov.tokenPlanLimitWeekly,
+          limitMonthly: prov.tokenPlanLimitMonthly,
+          ...local
+        });
+        if (estimated) {
+          return { providerId: prov.id, balance: estimated };
+        }
+        if (live) {
+          return { providerId: prov.id, balance: live };
+        }
+        return null;
       })
     );
     return settled.filter((x): x is ProviderBalanceSnapshot => x !== null);

@@ -84,15 +84,33 @@ export type ExecutionMode = z.infer<typeof ExecutionModeSchema>;
 export const ReasoningEffortSchema = z.enum(['low', 'medium', 'high', 'xhigh', 'max', 'ultra']);
 export type ReasoningEffort = z.infer<typeof ReasoningEffortSchema>;
 
+export const QuotaWindowUnitSchema = z.enum([
+  'percent',
+  'requests',
+  'prompts',
+  'tokens',
+  'credits',
+  'usd',
+  'cny'
+]);
+export type QuotaWindowUnit = z.infer<typeof QuotaWindowUnitSchema>;
+
 export const QuotaWindowSchema = z.object({
   usedPercent: z.number().min(0).max(100),
   windowMins: z.number(),
-  resetsAt: z.number().nullable().default(null)
+  resetsAt: z.number().nullable().default(null),
+  label: z.string().nullable().optional(),
+  usedValue: z.number().nullable().optional(),
+  remainingValue: z.number().nullable().optional(),
+  limitValue: z.number().nullable().optional(),
+  unit: QuotaWindowUnitSchema.optional()
 });
 export type QuotaWindow = z.infer<typeof QuotaWindowSchema>;
 
 export const AccountBalanceInfoSchema = z.object({
   kind: z.enum(['credit', 'token_plan', 'hybrid']).default('credit'),
+  source: z.enum(['live_api', 'local_estimate', 'hybrid']).default('live_api'),
+  tierLabel: z.string().nullable().default(null),
   currency: z.string().nullable().default(null),
   totalBalance: z.number().nullable().default(null),
   grantedBalance: z.number().nullable().default(null),
@@ -103,10 +121,92 @@ export const AccountBalanceInfoSchema = z.object({
   summaryText: z.string().nullable().default(null),
   quotaWindowPrimary: QuotaWindowSchema.nullable().default(null),
   quotaWindowSecondary: QuotaWindowSchema.nullable().default(null),
+  quotaWindowMonthly: QuotaWindowSchema.nullable().default(null),
   checkedAt: z.string(),
   error: z.string().nullable().default(null)
 });
 export type AccountBalanceInfo = z.infer<typeof AccountBalanceInfoSchema>;
+
+export const TokenPlanTierSpecSchema = z.object({
+  id: z.string(),
+  labelZh: z.string(),
+  labelEn: z.string(),
+  unit: z.enum(['requests', 'prompts', 'tokens']).default('requests'),
+  limit5h: z.number().nullable().default(null),
+  limitWeekly: z.number().nullable().default(null),
+  limitMonthly: z.number().nullable().default(null),
+  descZh: z.string().optional(),
+  descEn: z.string().optional()
+});
+export type TokenPlanTierSpec = z.infer<typeof TokenPlanTierSpecSchema>;
+
+export const PROVIDER_TOKEN_PLAN_TIERS: Record<string, TokenPlanTierSpec[]> = {
+  'zai-glm': [
+    { id: 'lite', labelZh: 'Lite 档位', labelEn: 'Lite', unit: 'prompts', limit5h: 120, limitWeekly: 600, limitMonthly: null, descZh: '轻度编程套餐（支持官方实时查询）', descEn: 'Light coding tier (live API supported)' },
+    { id: 'pro', labelZh: 'Pro 档位', labelEn: 'Pro', unit: 'prompts', limit5h: 600, limitWeekly: 3000, limitMonthly: null, descZh: '主力编程套餐（支持官方实时查询）', descEn: 'Standard coding tier (live API supported)' },
+    { id: 'max', labelZh: 'Max 档位', labelEn: 'Max', unit: 'prompts', limit5h: 2400, limitWeekly: 12000, limitMonthly: null, descZh: '高强度编程套餐（支持官方实时查询）', descEn: 'Heavy coding tier (live API supported)' },
+    { id: 'custom', labelZh: '自定义档位', labelEn: 'Custom', unit: 'prompts', limit5h: null, limitWeekly: null, limitMonthly: null }
+  ],
+  'zhipu-glm': [
+    { id: 'lite', labelZh: 'Lite 档位', labelEn: 'Lite', unit: 'prompts', limit5h: 120, limitWeekly: 600, limitMonthly: null, descZh: '智谱 Coding Lite（支持官方实时查询）', descEn: 'Zhipu Coding Lite (live API supported)' },
+    { id: 'pro', labelZh: 'Pro 档位', labelEn: 'Pro', unit: 'prompts', limit5h: 600, limitWeekly: 3000, limitMonthly: null, descZh: '智谱 Coding Pro（支持官方实时查询）', descEn: 'Zhipu Coding Pro (live API supported)' },
+    { id: 'max', labelZh: 'Max 档位', labelEn: 'Max', unit: 'prompts', limit5h: 2400, limitWeekly: 12000, limitMonthly: null, descZh: '智谱 Coding Max（支持官方实时查询）', descEn: 'Zhipu Coding Max (live API supported)' },
+    { id: 'custom', labelZh: '自定义档位', labelEn: 'Custom', unit: 'prompts', limit5h: null, limitWeekly: null, limitMonthly: null }
+  ],
+  'minimax-cn': [
+    { id: 'starter', labelZh: 'Starter 档位', labelEn: 'Starter', unit: 'prompts', limit5h: 40, limitWeekly: null, limitMonthly: null, descZh: 'MiniMax 5h 窗口实时查询', descEn: 'MiniMax 5h window live query' },
+    { id: 'plus', labelZh: 'Plus 档位', labelEn: 'Plus', unit: 'prompts', limit5h: 100, limitWeekly: null, limitMonthly: null, descZh: 'MiniMax 5h 窗口实时查询', descEn: 'MiniMax 5h window live query' },
+    { id: 'max', labelZh: 'Max 档位', labelEn: 'Max', unit: 'prompts', limit5h: 300, limitWeekly: null, limitMonthly: null, descZh: 'MiniMax 5h 窗口实时查询', descEn: 'MiniMax 5h window live query' },
+    { id: 'ultra', labelZh: 'Ultra 档位', labelEn: 'Ultra', unit: 'prompts', limit5h: 2000, limitWeekly: null, limitMonthly: null, descZh: 'MiniMax 5h 窗口实时查询', descEn: 'MiniMax 5h window live query' },
+    { id: 'custom', labelZh: '自定义档位', labelEn: 'Custom', unit: 'prompts', limit5h: null, limitWeekly: null, limitMonthly: null }
+  ],
+  'minimax-global': [
+    { id: 'starter', labelZh: 'Starter 档位', labelEn: 'Starter', unit: 'prompts', limit5h: 40, limitWeekly: null, limitMonthly: null },
+    { id: 'plus', labelZh: 'Plus 档位', labelEn: 'Plus', unit: 'prompts', limit5h: 100, limitWeekly: null, limitMonthly: null },
+    { id: 'max', labelZh: 'Max 档位', labelEn: 'Max', unit: 'prompts', limit5h: 300, limitWeekly: null, limitMonthly: null },
+    { id: 'ultra', labelZh: 'Ultra 档位', labelEn: 'Ultra', unit: 'prompts', limit5h: 2000, limitWeekly: null, limitMonthly: null },
+    { id: 'custom', labelZh: '自定义档位', labelEn: 'Custom', unit: 'prompts', limit5h: null, limitWeekly: null, limitMonthly: null }
+  ],
+  'volcengine-coding': [
+    { id: 'lite', labelZh: 'Lite 档位', labelEn: 'Lite', unit: 'requests', limit5h: 1200, limitWeekly: 9000, limitMonthly: 18000, descZh: '5h / 周 / 月调用额度', descEn: '5h / weekly / monthly request quota' },
+    { id: 'pro', labelZh: 'Pro 档位', labelEn: 'Pro', unit: 'requests', limit5h: 6000, limitWeekly: 45000, limitMonthly: 90000, descZh: '5h / 周 / 月高配额度', descEn: '5h / weekly / monthly Pro quota' },
+    { id: 'max', labelZh: 'Max 档位', labelEn: 'Max', unit: 'requests', limit5h: 12000, limitWeekly: 90000, limitMonthly: 180000, descZh: '5h / 周 / 月旗舰额度', descEn: '5h / weekly / monthly Max quota' },
+    { id: 'custom', labelZh: '自定义档位', labelEn: 'Custom', unit: 'requests', limit5h: null, limitWeekly: null, limitMonthly: null }
+  ],
+  'volcengine-agent': [
+    { id: 'lite', labelZh: 'Lite 档位', labelEn: 'Lite', unit: 'requests', limit5h: 1200, limitWeekly: 9000, limitMonthly: 18000 },
+    { id: 'pro', labelZh: 'Pro 档位', labelEn: 'Pro', unit: 'requests', limit5h: 6000, limitWeekly: 45000, limitMonthly: 90000 },
+    { id: 'max', labelZh: 'Max 档位', labelEn: 'Max', unit: 'requests', limit5h: 12000, limitWeekly: 90000, limitMonthly: 180000 },
+    { id: 'custom', labelZh: '自定义档位', labelEn: 'Custom', unit: 'requests', limit5h: null, limitWeekly: null, limitMonthly: null }
+  ],
+  bailian: [
+    { id: 'lite', labelZh: 'Lite 档位', labelEn: 'Lite', unit: 'requests', limit5h: 1200, limitWeekly: 9000, limitMonthly: 18000, descZh: '百炼 Coding Plan Lite', descEn: 'Bailian Coding Plan Lite' },
+    { id: 'pro', labelZh: 'Pro 档位', labelEn: 'Pro', unit: 'requests', limit5h: 6000, limitWeekly: 45000, limitMonthly: 90000, descZh: '百炼 Coding Plan Pro', descEn: 'Bailian Coding Plan Pro' },
+    { id: 'custom', labelZh: '自定义档位', labelEn: 'Custom', unit: 'requests', limit5h: null, limitWeekly: null, limitMonthly: null }
+  ],
+  'kimi-code': [
+    { id: 'andante', labelZh: 'Andante 档位', labelEn: 'Andante', unit: 'requests', limit5h: 300, limitWeekly: 2000, limitMonthly: null },
+    { id: 'moderato', labelZh: 'Moderato 档位', labelEn: 'Moderato', unit: 'requests', limit5h: 800, limitWeekly: 5000, limitMonthly: null },
+    { id: 'allegretto', labelZh: 'Allegretto 档位', labelEn: 'Allegretto', unit: 'requests', limit5h: 2000, limitWeekly: 12000, limitMonthly: null },
+    { id: 'vivace', labelZh: 'Vivace 档位', labelEn: 'Vivace', unit: 'requests', limit5h: 5000, limitWeekly: 30000, limitMonthly: null },
+    { id: 'custom', labelZh: '自定义档位', labelEn: 'Custom', unit: 'requests', limit5h: null, limitWeekly: null, limitMonthly: null }
+  ],
+  deepseek: [
+    { id: 'payg', labelZh: '按量计费（官方实时余额）', labelEn: 'Pay-as-you-go (Live Balance)', unit: 'tokens', limit5h: null, limitWeekly: null, limitMonthly: null }
+  ],
+  cliproxy: [
+    { id: 'payg', labelZh: '按量 / 中转余额', labelEn: 'Relay Balance', unit: 'requests', limit5h: null, limitWeekly: null, limitMonthly: null },
+    { id: 'custom', labelZh: '自定义 Token Plan 档位', labelEn: 'Custom Token Plan', unit: 'requests', limit5h: null, limitWeekly: null, limitMonthly: null }
+  ],
+  custom: [
+    { id: 'payg', labelZh: '按量计费 / 余额查询', labelEn: 'Pay-as-you-go', unit: 'requests', limit5h: null, limitWeekly: null, limitMonthly: null },
+    { id: 'custom', labelZh: '自定义 Token Plan 档位', labelEn: 'Custom Token Plan', unit: 'requests', limit5h: null, limitWeekly: null, limitMonthly: null }
+  ]
+};
+
+export function getTokenPlanTiersForPreset(presetId: string): TokenPlanTierSpec[] {
+  return PROVIDER_TOKEN_PLAN_TIERS[presetId] ?? PROVIDER_TOKEN_PLAN_TIERS.custom;
+}
 
 export const ProviderBalanceSnapshotSchema = z.object({
   providerId: z.string(),
@@ -1218,6 +1318,11 @@ export const UnifiedProviderSchema = z.object({
   models: z.array(ProviderModelSpecSchema).default([]),
   defaultModelId: z.string().default(''),
   smallModelId: z.string().default(''),
+  tokenPlanTier: z.string().optional(),
+  tokenPlanUnit: z.enum(['requests', 'prompts', 'tokens']).optional(),
+  tokenPlanLimit5h: z.number().nullable().optional(),
+  tokenPlanLimitWeekly: z.number().nullable().optional(),
+  tokenPlanLimitMonthly: z.number().nullable().optional(),
   newApiQuotaCheck: z.boolean().default(false),
   verified: z.boolean().default(false)
 });
