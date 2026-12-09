@@ -1,7 +1,9 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
+  buildLocalTokenPlanBalance,
   clearBalanceProbeCache,
   detectBalanceProviderKind,
+  enrichBalanceWithConfiguredTier,
   extractPiEnvProviders,
   getAgentLifecycleMeta,
   parsePiListModelsOutput,
@@ -64,10 +66,10 @@ describe('live balance and token-plan prober', () => {
     expect(res?.totalBalance).toBe(24.5);
     expect(res?.toppedUpBalance).toBe(20);
     expect(res?.grantedBalance).toBe(4.5);
-    expect(res?.summaryText).toBe('¥24.50');
+    expect(res?.summaryText).toBe('余 ¥24.50');
   });
 
-  it('parses Z.ai GLM Coding Plan 5h and weekly quota windows', async () => {
+  it('parses Z.ai GLM Coding Plan 5h and weekly quota windows with exact used & remaining', async () => {
     const resetMs = Date.now() + 3 * 3600 * 1000;
     const res = await probeApiBalance({
       apiKey: 'zai-key-1',
@@ -83,8 +85,26 @@ describe('live balance and token-plan prober', () => {
             data: {
               level: 'Pro',
               limits: [
-                { type: 'TOKENS_LIMIT', unit: 3, number: 5, percentage: 18, nextResetTime: resetMs },
-                { type: 'TIME_LIMIT', unit: 5, number: 7, percentage: 9, nextResetTime: resetMs + 86400_000 }
+                {
+                  type: 'TOKENS_LIMIT',
+                  unit: 3,
+                  number: 5,
+                  percentage: 18,
+                  usage: 600,
+                  currentValue: 108,
+                  remaining: 492,
+                  nextResetTime: resetMs
+                },
+                {
+                  type: 'TIME_LIMIT',
+                  unit: 5,
+                  number: 7,
+                  percentage: 9,
+                  usage: 3000,
+                  currentValue: 270,
+                  remaining: 2730,
+                  nextResetTime: resetMs + 86400_000
+                }
               ]
             }
           }
@@ -93,14 +113,19 @@ describe('live balance and token-plan prober', () => {
     });
     expect(res).not.toBeNull();
     expect(res?.kind).toBe('token_plan');
+    expect(res?.source).toBe('live_api');
+    expect(res?.tierLabel).toBe('Pro 档位');
     expect(res?.quotaWindowPrimary?.usedPercent).toBe(18);
-    expect(res?.quotaWindowPrimary?.windowMins).toBe(300);
-    expect(res?.quotaWindowSecondary?.usedPercent).toBe(9);
-    expect(res?.summaryText).toContain('5h 剩 82%');
-    expect(res?.summaryText).toContain('91%');
+    expect(res?.quotaWindowPrimary?.usedValue).toBe(108);
+    expect(res?.quotaWindowPrimary?.remainingValue).toBe(492);
+    expect(res?.quotaWindowPrimary?.limitValue).toBe(600);
+    expect(res?.quotaWindowSecondary?.usedValue).toBe(270);
+    expect(res?.quotaWindowSecondary?.remainingValue).toBe(2730);
+    expect(res?.summaryText).toContain('108/600');
+    expect(res?.summaryText).toContain('492');
   });
 
-  it('parses MiniMax Coding Plan remains endpoint', async () => {
+  it('parses MiniMax Coding Plan remains endpoint with used & remaining counts and tier', async () => {
     const res = await probeApiBalance({
       apiKey: 'mm-key-1',
       baseUrl: 'https://api.minimaxi.com/anthropic',
@@ -123,11 +148,15 @@ describe('live balance and token-plan prober', () => {
       })
     });
     expect(res).not.toBeNull();
+    expect(res?.tierLabel).toBe('Plus 档位');
     expect(res?.quotaWindowPrimary?.usedPercent).toBe(25);
-    expect(res?.summaryText).toBe('5h 剩 75% (75/100)');
+    expect(res?.quotaWindowPrimary?.usedValue).toBe(25);
+    expect(res?.quotaWindowPrimary?.remainingValue).toBe(75);
+    expect(res?.quotaWindowPrimary?.limitValue).toBe(100);
+    expect(res?.summaryText).toBe('5h 已用 25/100 · 剩 75 (75%)');
   });
 
-  it('parses OpenRouter credits accurately', async () => {
+  it('parses OpenRouter credits accurately with used & remaining', async () => {
     const res = await probeApiBalance({
       apiKey: 'or-key-1',
       providerHint: 'openrouter',
@@ -138,7 +167,55 @@ describe('live balance and token-plan prober', () => {
       }))
     });
     expect(res?.totalBalance).toBe(37.75);
-    expect(res?.summaryText).toBe('$37.75');
+    expect(res?.usedAmount).toBe(12.25);
+    expect(res?.summaryText).toBe('已用 $12.25 · 余 $37.75');
+  });
+
+  it('computes local rolling Token Plan usage & remaining for tiered providers without live quota API', () => {
+    const bal = buildLocalTokenPlanBalance({
+      presetId: 'volcengine-coding',
+      planName: '火山方舟 Coding Plan',
+      tierId: 'pro',
+      used5h: 120,
+      usedWeekly: 450,
+      usedMonthly: 1800
+    });
+    expect(bal).not.toBeNull();
+    expect(bal?.source).toBe('local_estimate');
+    expect(bal?.tierLabel).toBe('Pro 档位');
+    expect(bal?.quotaWindowPrimary?.usedValue).toBe(120);
+    expect(bal?.quotaWindowPrimary?.limitValue).toBe(6000);
+    expect(bal?.quotaWindowPrimary?.remainingValue).toBe(5880);
+    expect(bal?.quotaWindowSecondary?.limitValue).toBe(45000);
+    expect(bal?.quotaWindowMonthly?.limitValue).toBe(90000);
+  });
+
+  it('enriches percentage-only live Token Plan response with configured tier limits', () => {
+    const enriched = enrichBalanceWithConfiguredTier(
+      {
+        kind: 'token_plan',
+        source: 'live_api',
+        tierLabel: null,
+        currency: null,
+        totalBalance: null,
+        grantedBalance: null,
+        toppedUpBalance: null,
+        usedAmount: null,
+        isAvailable: true,
+        planName: 'Z.ai GLM Coding Plan',
+        summaryText: '5h 已用 20% · 剩 80%',
+        quotaWindowPrimary: { usedPercent: 20, windowMins: 300, resetsAt: null },
+        quotaWindowSecondary: null,
+        quotaWindowMonthly: null,
+        checkedAt: new Date().toISOString(),
+        error: null
+      },
+      { presetId: 'zai-glm', tierId: 'max' }
+    );
+    expect(enriched.tierLabel).toBe('Max 档位');
+    expect(enriched.quotaWindowPrimary?.limitValue).toBe(2400);
+    expect(enriched.quotaWindowPrimary?.usedValue).toBe(480);
+    expect(enriched.quotaWindowPrimary?.remainingValue).toBe(1920);
   });
 });
 

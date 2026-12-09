@@ -17,6 +17,7 @@ import { api } from '../../api';
 import { useI18n } from '../../i18n';
 import { usePhasorStore } from '../../store';
 import { AgentBrandIcon } from '../AgentBrandIcon';
+import { TokenPlanUsageStrip } from './TokenPlanUsageStrip';
 
 function formatMoneyText(amount: number, currency: string | null | undefined): string {
   const c = (currency ?? '').trim().toUpperCase();
@@ -300,12 +301,6 @@ export function AccountsPoolTab() {
               <div className="space-y-2">
                 {distributed.map((prov) => {
                   const provBal = providerBalances[prov.id];
-                  const prov5h = provBal?.quotaWindowPrimary
-                    ? Math.max(0, Math.round(100 - provBal.quotaWindowPrimary.usedPercent))
-                    : null;
-                  const provSec = provBal?.quotaWindowSecondary
-                    ? Math.max(0, Math.round(100 - provBal.quotaWindowSecondary.usedPercent))
-                    : null;
                   return (
                     <div
                       key={prov.id}
@@ -319,10 +314,14 @@ export function AccountsPoolTab() {
                             <span className="rounded bg-sky-100 px-1.5 py-0.5 text-[10px] font-semibold text-sky-800">
                               {isZh ? '服务商分发套餐' : 'Distributed Provider'}
                             </span>
+                            {provBal?.tierLabel && (
+                              <span className="rounded bg-indigo-100 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-800">
+                                {provBal.tierLabel}
+                              </span>
+                            )}
                             <span className="rounded bg-white px-1.5 py-0.5 font-mono text-[10px] text-slate-500">
                               {prov.models.length} {isZh ? '个模型' : 'models'}
                             </span>
-                            {provBal && <BalanceBadge balance={provBal} isZh={isZh} />}
                           </div>
                           <div className="mt-0.5 truncate font-mono text-[10px] text-slate-400">
                             {prov.baseUrl}
@@ -333,64 +332,11 @@ export function AccountsPoolTab() {
                           onClick={() => openSettings('providers')}
                           className="shrink-0 rounded-lg border border-sky-200 bg-white px-2.5 py-1 text-[10px] font-semibold text-sky-700 hover:bg-sky-50"
                         >
-                          {isZh ? '管理套餐' : 'Configure'}
+                          {isZh ? '管理套餐 / 档位' : 'Configure Tier'}
                         </button>
                       </div>
 
-                      {(prov5h !== null || provSec !== null) && (
-                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                          {prov5h !== null && (
-                            <div>
-                              <div className="flex items-center gap-2 text-[11px]">
-                                <span className="w-8 font-mono text-slate-500">5h</span>
-                                <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-white/90">
-                                  <div
-                                    className={`h-full rounded-full ${
-                                      prov5h <= 15
-                                        ? 'bg-rose-500'
-                                        : prov5h <= 40
-                                          ? 'bg-amber-500'
-                                          : 'bg-sky-600'
-                                    }`}
-                                    style={{ width: `${prov5h}%` }}
-                                  />
-                                </div>
-                                <span className="shrink-0 font-mono text-[11px] font-semibold text-slate-700">
-                                  {isZh ? `剩 ${prov5h}%` : `${prov5h}% left`}
-                                </span>
-                              </div>
-                              <div className="mt-1 text-[10px] text-slate-400">
-                                {formatResetCountdown(provBal?.quotaWindowPrimary?.resetsAt, isZh)}
-                              </div>
-                            </div>
-                          )}
-                          {provSec !== null && (
-                            <div>
-                              <div className="flex items-center gap-2 text-[11px]">
-                                <span className="w-8 text-slate-500">{isZh ? '周期' : 'Plan'}</span>
-                                <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-white/90">
-                                  <div
-                                    className={`h-full rounded-full ${
-                                      provSec <= 15
-                                        ? 'bg-rose-500'
-                                        : provSec <= 40
-                                          ? 'bg-amber-500'
-                                          : 'bg-sky-600'
-                                    }`}
-                                    style={{ width: `${provSec}%` }}
-                                  />
-                                </div>
-                                <span className="shrink-0 font-mono text-[11px] font-semibold text-slate-700">
-                                  {isZh ? `剩 ${provSec}%` : `${provSec}% left`}
-                                </span>
-                              </div>
-                              <div className="mt-1 text-[10px] text-slate-400">
-                                {formatResetCountdown(provBal?.quotaWindowSecondary?.resetsAt, isZh)}
-                              </div>
-                            </div>
-                          )}
-                        </div>
-                      )}
+                      {provBal && <TokenPlanUsageStrip balance={provBal} isZh={isZh} compact />}
                     </div>
                   );
                 })}
@@ -556,8 +502,12 @@ export function AccountsPoolTab() {
                           </div>
                         </div>
 
-                        {/* Dual-Window Quota Bars */}
-                        {show5h || showWeekly ? (
+                        {/* Dual-Window Quota Bars / Token Plan Strip */}
+                        {cardBalance && (cardBalance.quotaWindowPrimary || cardBalance.quotaWindowSecondary) ? (
+                          <div className="mt-3">
+                            <TokenPlanUsageStrip balance={cardBalance} isZh={isZh} compact />
+                          </div>
+                        ) : show5h || showWeekly ? (
                           <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
                             {show5h && (
                               <div>
@@ -576,7 +526,9 @@ export function AccountsPoolTab() {
                                     />
                                   </div>
                                   <span className="shrink-0 font-mono text-[11px] font-semibold text-slate-700">
-                                    {isZh ? `剩 ${card5hRemain}%` : `${card5hRemain}% left`}
+                                    {isZh
+                                      ? `用 ${100 - card5hRemain}% · 剩 ${card5hRemain}%`
+                                      : `${100 - card5hRemain}% used · ${card5hRemain}% left`}
                                   </span>
                                 </div>
                                 <div className="mt-1 text-[10px] text-slate-400">
@@ -601,7 +553,9 @@ export function AccountsPoolTab() {
                                     />
                                   </div>
                                   <span className="shrink-0 font-mono text-[11px] font-semibold text-slate-700">
-                                    {isZh ? `剩 ${cardWeeklyRemain}%` : `${cardWeeklyRemain}% left`}
+                                    {isZh
+                                      ? `用 ${100 - cardWeeklyRemain}% · 剩 ${cardWeeklyRemain}%`
+                                      : `${100 - cardWeeklyRemain}% used · ${cardWeeklyRemain}% left`}
                                   </span>
                                 </div>
                                 <div className="mt-1 text-[10px] text-slate-400">

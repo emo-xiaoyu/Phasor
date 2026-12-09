@@ -1,9 +1,11 @@
 import {
+  getTokenPlanTiersForPreset,
   type AgentId,
   type ProtocolBaseUrls,
   type ProviderModelSpec,
   type ProviderProtocol,
   resolveProviderEndpointForAgent,
+  type TokenPlanTierSpec,
   type UnifiedProvider
 } from '@phasor/protocol';
 import {
@@ -11,6 +13,7 @@ import {
   Check,
   Cloud,
   Download,
+  Layers,
   Plus,
   RefreshCw,
   Save,
@@ -23,6 +26,7 @@ import { api } from '../../api';
 import { useI18n } from '../../i18n';
 import { usePhasorStore } from '../../store';
 import { AgentBrandIcon } from '../AgentBrandIcon';
+import { TokenPlanUsageStrip } from './TokenPlanUsageStrip';
 
 interface ProviderPreset {
   presetId: string;
@@ -270,9 +274,12 @@ export function ProvidersHubTab() {
     setSelectedPresetId(preset.presetId);
     setStatusMsg(null);
     const existing = providers.find((p) => p.presetId === preset.presetId);
+    const defaultTier = getTokenPlanTiersForPreset(preset.presetId)[0];
     if (existing) {
       setDraft({
         ...existing,
+        tokenPlanTier: existing.tokenPlanTier || defaultTier?.id || '',
+        tokenPlanUnit: existing.tokenPlanUnit ?? defaultTier?.unit ?? 'requests',
         protocolBaseUrls: {
           ...(preset.protocolBaseUrls ?? {}),
           ...(existing.protocolBaseUrls ?? {}),
@@ -293,10 +300,30 @@ export function ProvidersHubTab() {
         models: preset.defaultModels,
         defaultModelId: preset.defaultModels[0]?.id ?? '',
         smallModelId: preset.defaultModels[1]?.id ?? preset.defaultModels[0]?.id ?? '',
+        tokenPlanTier: defaultTier?.id ?? '',
+        tokenPlanUnit: defaultTier?.unit ?? 'requests',
+        tokenPlanLimit5h: defaultTier?.limit5h ?? null,
+        tokenPlanLimitWeekly: defaultTier?.limitWeekly ?? null,
+        tokenPlanLimitMonthly: defaultTier?.limitMonthly ?? null,
         newApiQuotaCheck: false,
         verified: false
       });
     }
+  };
+
+  const applyTierPreset = (tier: TokenPlanTierSpec) => {
+    setDraft((prev) => ({
+      ...prev,
+      tokenPlanTier: tier.id,
+      tokenPlanUnit: tier.unit,
+      ...(tier.id !== 'custom'
+        ? {
+            tokenPlanLimit5h: tier.limit5h ?? null,
+            tokenPlanLimitWeekly: tier.limitWeekly ?? null,
+            tokenPlanLimitMonthly: tier.limitMonthly ?? null
+          }
+        : {})
+    }));
   };
 
   const handleFetchModels = async () => {
@@ -374,6 +401,7 @@ export function ProvidersHubTab() {
         ? providers.map((p) => (p.id === draft.id ? draft : p))
         : [...providers, draft];
       await saveSettings({ providers: next });
+      void refreshProviderBalances(true);
       setStatusMsg({
         ok: true,
         text: isZh ? '服务商配置已保存到本地，已分发给勾选的 Agent' : 'Provider saved locally and distributed'
@@ -480,11 +508,20 @@ export function ProvidersHubTab() {
                 <span className="mt-1.5 w-full truncate font-mono text-[10px] text-slate-400">
                   {preset.baseUrl || (isZh ? '自己填地址、Key 和模型' : 'Custom endpoint & key')}
                 </span>
-                {bal?.summaryText && (
-                  <span className="mt-1.5 inline-flex items-center gap-1 rounded bg-emerald-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-700">
-                    <Wallet className="h-2.5 w-2.5" />
-                    {bal.summaryText}
-                  </span>
+                {(bal?.summaryText || bal?.tierLabel) && (
+                  <div className="mt-1.5 flex flex-wrap items-center gap-1">
+                    {bal.tierLabel && (
+                      <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-[9.5px] font-semibold text-indigo-700">
+                        {bal.tierLabel}
+                      </span>
+                    )}
+                    {bal.summaryText && (
+                      <span className="inline-flex items-center gap-1 rounded bg-emerald-50 px-1.5 py-0.5 font-mono text-[9.5px] font-semibold text-emerald-700">
+                        <Wallet className="h-2.5 w-2.5" />
+                        {bal.summaryText}
+                      </span>
+                    )}
+                  </div>
                 )}
               </button>
             );
@@ -663,6 +700,131 @@ export function ProvidersHubTab() {
             </p>
           </div>
         </div>
+
+        {/* Live Token Plan / Balance Usage Strip */}
+        {providerBalances[draft.id] && (
+          <TokenPlanUsageStrip balance={providerBalances[draft.id]} isZh={isZh} />
+        )}
+
+        {/* Token Plan Tier Selector & Editable Window Quotas */}
+        {(() => {
+          const tiers = getTokenPlanTiersForPreset(draft.presetId);
+          const activeTierId = draft.tokenPlanTier || tiers[0]?.id || '';
+          const showLimits = activeTierId !== 'payg';
+          return (
+            <div className="space-y-2.5 rounded-xl border border-slate-200/80 bg-slate-50/70 p-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-800">
+                  <Layers className="h-3.5 w-3.5 text-indigo-600" />
+                  <span>{isZh ? 'Token Plan 套餐档位与周期额度' : 'Token Plan Tier & Window Limits'}</span>
+                </div>
+                <span className="text-[10px] text-slate-400">
+                  {isZh
+                    ? '支持官方实时接口自动覆盖；无公开查询接口时按所选档位 + 本机调用实时统计用量与余量'
+                    : 'Live API takes precedence when supported; otherwise tracks rolling usage vs. selected tier'}
+                </span>
+              </div>
+
+              <div className="flex flex-wrap gap-1.5">
+                {tiers.map((tier) => {
+                  const selected = activeTierId === tier.id;
+                  return (
+                    <button
+                      key={tier.id}
+                      type="button"
+                      onClick={() => applyTierPreset(tier)}
+                      className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition ${
+                        selected
+                          ? 'border-indigo-400 bg-indigo-50 font-semibold text-indigo-900 shadow-2xs'
+                          : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300'
+                      }`}
+                    >
+                      {isZh ? tier.labelZh : tier.labelEn}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {showLimits && (
+                <div className="grid grid-cols-2 gap-2 pt-1 sm:grid-cols-4">
+                  <div>
+                    <label className="mb-1 block text-[10px] font-medium text-slate-500">
+                      {isZh ? '计量单位' : 'Quota Unit'}
+                    </label>
+                    <select
+                      value={draft.tokenPlanUnit ?? 'requests'}
+                      onChange={(e) =>
+                        setDraft((prev) => ({
+                          ...prev,
+                          tokenPlanUnit: e.target.value as 'requests' | 'prompts' | 'tokens'
+                        }))
+                      }
+                      className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] text-slate-800 outline-none focus:border-sky-400"
+                    >
+                      <option value="prompts">{isZh ? 'Prompts / 轮次' : 'Prompts'}</option>
+                      <option value="requests">{isZh ? '请求次数 (次)' : 'Requests'}</option>
+                      <option value="tokens">{isZh ? 'Tokens 数量' : 'Tokens'}</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[10px] font-medium text-slate-500">
+                      {isZh ? '5h 窗口上限' : '5h Window Limit'}
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={draft.tokenPlanLimit5h ?? ''}
+                      onChange={(e) =>
+                        setDraft((prev) => ({
+                          ...prev,
+                          tokenPlanLimit5h: e.target.value ? Number(e.target.value) : null
+                        }))
+                      }
+                      placeholder={isZh ? '留空不限' : 'Optional'}
+                      className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-[11px] text-slate-800 outline-none focus:border-sky-400"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[10px] font-medium text-slate-500">
+                      {isZh ? '本周上限' : 'Weekly Limit'}
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={draft.tokenPlanLimitWeekly ?? ''}
+                      onChange={(e) =>
+                        setDraft((prev) => ({
+                          ...prev,
+                          tokenPlanLimitWeekly: e.target.value ? Number(e.target.value) : null
+                        }))
+                      }
+                      placeholder={isZh ? '留空不限' : 'Optional'}
+                      className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-[11px] text-slate-800 outline-none focus:border-sky-400"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[10px] font-medium text-slate-500">
+                      {isZh ? '本月上限' : 'Monthly Limit'}
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={draft.tokenPlanLimitMonthly ?? ''}
+                      onChange={(e) =>
+                        setDraft((prev) => ({
+                          ...prev,
+                          tokenPlanLimitMonthly: e.target.value ? Number(e.target.value) : null
+                        }))
+                      }
+                      placeholder={isZh ? '留空不限' : 'Optional'}
+                      className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-[11px] text-slate-800 outline-none focus:border-sky-400"
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+          );
+        })()}
 
         {/* Agent Distribution Checkboxes */}
         <div className="space-y-2 border-t border-slate-100 pt-3">
