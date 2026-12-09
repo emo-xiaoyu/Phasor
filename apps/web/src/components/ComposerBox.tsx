@@ -35,7 +35,7 @@ import { api } from '../api';
 import { useI18n } from '../i18n';
 import { resolveAgentSelectionDefaults } from '../lib/agent-defaults';
 import { isImeComposing } from '../lib/ime';
-import { useVoiceInput } from '../lib/voice';
+import { matchesHotkeyCombo, useVoiceInput } from '../lib/voice';
 import { usePhasorStore } from '../store';
 import { AgentBrandIcon, ModelBrandIcon } from './AgentBrandIcon';
 import { computeTaskContextUsage, ContextUsageRing } from './ContextUsageRing';
@@ -140,14 +140,21 @@ export function ComposerBox({
   useEffect(() => {
     if (!settings.voice?.enabled || variant !== 'full') return;
     const onKeyDown = (e: KeyboardEvent) => {
-      const keySpec = (settings.voice?.pushToTalkKey || 'Alt+Space').toLowerCase();
-      if (keySpec === 'alt+space' && e.altKey && e.code === 'Space' && !e.repeat) {
+      if (e.repeat) return;
+      const keySpec = settings.voice?.pushToTalkKey || 'Alt+Space';
+      if (matchesHotkeyCombo(e, keySpec)) {
         e.preventDefault();
         voice.toggle();
       }
     };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    const unsubGlobal = window.phasorDesktop?.onVoiceHotkey?.(() => {
+      voice.toggle();
+    });
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      unsubGlobal?.();
+    };
   }, [settings.voice?.enabled, settings.voice?.pushToTalkKey, variant, voice]);
 
   const taskRuns = runsByTask[task.id] ?? [];

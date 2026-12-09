@@ -376,6 +376,37 @@ export const PHASOR_MCP_TOOLS: McpToolDefinition[] = [
     }
   },
   {
+    name: 'phasor_computer_drag',
+    description:
+      'Smoothly drag the mouse from (fromX, fromY) to (toX, toY) using native OS input.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        fromX: { type: 'number' },
+        fromY: { type: 'number' },
+        toX: { type: 'number' },
+        toY: { type: 'number' },
+        steps: { type: 'number', description: 'Interpolation steps (default 16)' },
+        hwnd: { type: 'number', description: 'Optional target window HWND' },
+        taskId: { type: 'string', description: 'Optional task ID for Process Tree audit replay' }
+      },
+      required: ['fromX', 'fromY', 'toX', 'toY']
+    }
+  },
+  {
+    name: 'phasor_computer_clipboard',
+    description: 'Read ("get") or write ("set") Unicode text on the local OS clipboard.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        mode: { type: 'string', enum: ['get', 'set'] },
+        text: { type: 'string', description: 'Text to copy when mode is "set"' },
+        taskId: { type: 'string', description: 'Optional task ID for Process Tree audit replay' }
+      },
+      required: ['mode']
+    }
+  },
+  {
     name: 'phasor_computer_act_ref',
     description:
       'Preferred L2 accessibility action: click or type into a UI element by its ref ID (e.g. "u12") from phasor_computer_ui_tree without guessing coordinates. Uses background UIA InvokePattern when possible.',
@@ -653,7 +684,9 @@ async function executeToolCall(
     case 'phasor_computer_click':
     case 'phasor_computer_type':
     case 'phasor_computer_hotkey':
-    case 'phasor_computer_scroll': {
+    case 'phasor_computer_scroll':
+    case 'phasor_computer_drag':
+    case 'phasor_computer_clipboard': {
       const opMap = {
         phasor_computer_list_windows: 'listWindows',
         phasor_computer_focus_window: 'focusWindow',
@@ -664,7 +697,9 @@ async function executeToolCall(
         phasor_computer_click: 'click',
         phasor_computer_type: 'type',
         phasor_computer_hotkey: 'hotkey',
-        phasor_computer_scroll: 'scroll'
+        phasor_computer_scroll: 'scroll',
+        phasor_computer_drag: 'drag',
+        phasor_computer_clipboard: 'clipboard'
       } as const;
       try {
         const result = await runtime.executeComputerAction(opMap[name], args);

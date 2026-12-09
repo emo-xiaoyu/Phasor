@@ -128,7 +128,9 @@ async function selectAvailablePort(host: string, preferred: number): Promise<num
   return preferred;
 }
 
-export async function ensureDaemonRunning(): Promise<string> {
+export async function ensureDaemonRunning(options?: {
+  masterKeyHex?: string;
+}): Promise<string> {
   const daemonEntry = resolveDaemonEntry();
   const existing = readLockFile();
   if (existing?.url) {
@@ -165,6 +167,7 @@ export async function ensureDaemonRunning(): Promise<string> {
       PHASOR_PORT: String(selectedPort),
       PHASOR_HOST: DEFAULT_HOST,
       PHASOR_DATA_DIR: DATA_DIR,
+      ...(options?.masterKeyHex ? { PHASOR_MASTER_KEY_HEX: options.masterKeyHex } : {}),
       ...(webDist ? { PHASOR_WEB_DIST: webDist } : {})
     }
   });

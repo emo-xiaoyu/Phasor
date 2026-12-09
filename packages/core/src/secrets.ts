@@ -15,6 +15,7 @@ const IV_BYTES = 12;
 export class LocalSecretVault {
   private readonly keyFile: string;
   private key: Buffer;
+  private osKeychainBacked = false;
 
   constructor(dataDir: string) {
     fs.mkdirSync(dataDir, { recursive: true });
@@ -22,7 +23,19 @@ export class LocalSecretVault {
     this.key = this.loadOrCreateKey();
   }
 
+  isOsKeychainBacked(): boolean {
+    return this.osKeychainBacked;
+  }
+
   private loadOrCreateKey(): Buffer {
+    const envHex = process.env.PHASOR_MASTER_KEY_HEX?.trim();
+    if (envHex && /^[0-9a-fA-F]{64}$/.test(envHex)) {
+      const buf = Buffer.from(envHex, 'hex');
+      if (buf.length === KEY_BYTES) {
+        this.osKeychainBacked = true;
+        return buf;
+      }
+    }
     if (fs.existsSync(this.keyFile)) {
       try {
         const hex = fs.readFileSync(this.keyFile, 'utf8').trim();

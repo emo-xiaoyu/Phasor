@@ -33,6 +33,41 @@ contextBridge.exposeInMainWorld('phasorDesktop', {
       ipcRenderer.removeListener('phasor:webview-open-tab', listener);
     };
   },
+  getSystemIntegrationStatus: (): Promise<{
+    osKeychainActive: boolean;
+    protocolRegistered: boolean;
+    launchAtLogin: boolean;
+    platform: string;
+  }> => ipcRenderer.invoke('phasor:get-system-integration'),
+  setLaunchAtLogin: (
+    enabled: boolean
+  ): Promise<{ ok: boolean; launchAtLogin: boolean; error?: string }> =>
+    ipcRenderer.invoke('phasor:set-launch-at-login', enabled),
+  setVoiceGlobalHotkey: (
+    enabled: boolean,
+    accelerator: string
+  ): Promise<{ ok: boolean; registered: boolean; error?: string }> =>
+    ipcRenderer.invoke('phasor:set-voice-hotkey', { enabled, accelerator }),
+  onVoiceHotkey: (callback: () => void): (() => void) => {
+    const listener = () => callback();
+    ipcRenderer.on('phasor:voice-hotkey-triggered', listener);
+    return () => {
+      ipcRenderer.removeListener('phasor:voice-hotkey-triggered', listener);
+    };
+  },
+  onDeepLink: (callback: (url: string) => void): (() => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, url: unknown) => {
+      if (typeof url === 'string' && url) callback(url);
+    };
+    ipcRenderer.on('phasor:deep-link', listener);
+    return () => {
+      ipcRenderer.removeListener('phasor:deep-link', listener);
+    };
+  },
+  downloadAndLaunchUpdate: (
+    downloadUrl: string
+  ): Promise<{ ok: boolean; filePath?: string; error?: string }> =>
+    ipcRenderer.invoke('phasor:download-and-launch-update', downloadUrl),
   onCloseRequested: (callback: () => void): (() => void) => {
     const listener = () => callback();
     ipcRenderer.on('phasor:close-requested', listener);

@@ -1,4 +1,9 @@
+import { execFile } from 'node:child_process';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
+import { promisify } from 'node:util';
 import type {
   PhasorSettings,
   Task,
@@ -8,6 +13,34 @@ import type {
   VoiceTranscribeInput,
   VoiceTranscribeResult
 } from '@phasor/protocol';
+
+const execFileAsync = promisify(execFile);
+
+function findLocalWhisperBinary(customCmd?: string): string | null {
+  const explicit = customCmd?.trim();
+  if (explicit && fs.existsSync(explicit)) {
+    return explicit;
+  }
+  const pathEnv = process.env.PATH ?? '';
+  const dirs = pathEnv.split(path.delimiter).filter(Boolean);
+  const candidates =
+    process.platform === 'win32'
+      ? ['whisper-cli.exe', 'whisper-cpp.exe', 'whisper.exe']
+      : ['whisper-cli', 'whisper-cpp', 'whisper'];
+  for (const dir of dirs) {
+    for (const name of candidates) {
+      const full = path.join(dir, name);
+      try {
+        if (fs.existsSync(full) && fs.statSync(full).isFile()) {
+          return full;
+        }
+      } catch {
+        // Ignore inaccessible PATH directory
+      }
+    }
+  }
+  return null;
+}
 
 const COMMON_PHONETIC_ALIASES: Record<string, string[]> = {
   Phasor: ['飞瑟', '费瑟', '菲瑟', 'phaser'],
@@ -128,6 +161,17 @@ function resolveSttEndpoint(
     };
   }
 
+  if (voice.sttEngine === 'local-whisper') {
+    const url = (voice.localWhisperUrl || 'http://127.0.0.1:8178/inference').trim();
+    if (!url) return null;
+    return {
+      url,
+      apiKey: '',
+      model: voice.sttModel.trim() || 'whisper-local',
+      engineLabel: 'local-whisper-http'
+    };
+  }
+
   return null;
 }
 
@@ -135,11 +179,28 @@ export function getVoiceStatus(settings: PhasorSettings, task?: Task): VoiceStat
   const voice = settings.voice;
   const hotwords = collectProjectHotwords(settings, task);
   const endpoint = resolveSttEndpoint(settings);
+  const localBin = findLocalWhisperBinary(voice?.localWhisperCmd);
+  const modelReady = Boolean(voice?.localWhisperModelPath?.trim() && fs.existsSync(voice.localWhisperModelPath.trim()));
+  const localHttpConfigured = Boolean(voice?.localWhisperUrl?.trim());
+  const localWhisperAvailable = Boolean((localBin && modelReady) || localHttpConfigured);
+  const localWhisperDetail =
+    localBin && modelReady
+      ? `CLI: ${path.basename(localBin)}`
+      : localHttpConfigured
+        ? `HTTP: ${voice?.localWhisperUrl?.trim()}`
+        : 'Not configured';
 
   return {
     enabled: voice?.enabled ?? true,
     sttEngine: voice?.sttEngine ?? 'browser-speech',
-    providerConfigured: voice?.sttEngine === 'browser-speech' ? true : endpoint !== null,
+    providerConfigured:
+      voice?.sttEngine === 'browser-speech'
+        ? true
+        : voice?.sttEngine === 'local-whisper'
+          ? localWhisperAvailable
+          : endpoint !== null,
+    localWhisperAvailable,
+    localWhisperDetail,
     activeHotwordCount: hotwords.length,
     sampleHotwords: hotwords.slice(0, 12)
   };
@@ -161,12 +222,6 @@ export async function transcribeVoiceAudio(
   fetchImpl: typeof fetch = fetch
 ): Promise<VoiceTranscribeResult> {
   const startedAt = Date.now();
-  const endpoint = resolveSttEndpoint(settings);
-  if (!endpoint) {
-    throw new Error(
-      'Voice transcription provider is not configured. Select a Provider with an API key or set a custom OpenAI-compatible STT URL in Settings -> Voice.'
-    );
-  }
 
   const audioBytes = Buffer.from(input.audioBase64, 'base64');
   if (audioBytes.byteLength === 0) {
@@ -180,6 +235,53 @@ export async function transcribeVoiceAudio(
   const promptHint = hotwords.slice(0, 30).join(', ');
   const languageRaw = (input.language ?? settings.voice?.sttLanguage ?? 'zh-CN').trim();
   const isoLang = languageRaw.split('-')[0]?.toLowerCase() || 'zh';
+
+  // Local offline Whisper CLI path (when binary + ggml model file are configured)
+  if (settings.voice?.sttEngine === 'local-whisper') {
+    const localBin = findLocalWhisperBinary(settings.voice.localWhisperCmd);
+    const modelPath = settings.voice.localWhisperModelPath?.trim() || '';
+    if (localBin && modelPath && fs.existsSync(modelPath)) {
+      const ext = path.extname(guessAudioFilename(input.mimeType || 'audio/webm')) || '.webm';
+      const tmpAudio = path.join(os.tmpdir(), `phasor-voice-${crypto.randomUUID()}${ext}`);
+      try {
+        fs.writeFileSync(tmpAudio, audioBytes);
+        const args = ['-m', modelPath, '-f', tmpAudio, '--no-timestamps'];
+        if (isoLang && isoLang !== 'auto') {
+          args.push('-l', isoLang);
+        }
+        if (promptHint) {
+          args.push('--prompt', promptHint);
+        }
+        const { stdout } = await execFileAsync(localBin, args, {
+          windowsHide: true,
+          timeout: 45_000,
+          maxBuffer: 4 * 1024 * 1024
+        });
+        const rawText = stdout.replace(/\r?\n+/g, ' ').trim();
+        const corrected = applyVoiceHotwords(rawText, hotwords);
+        return {
+          text: corrected.text,
+          rawText: corrected.rawText,
+          engine: `local-whisper-cli:${path.basename(localBin)}`,
+          durationMs: Date.now() - startedAt,
+          appliedHotwords: corrected.appliedHotwords
+        };
+      } finally {
+        try {
+          fs.unlinkSync(tmpAudio);
+        } catch {
+          // Ignore temp audio cleanup errors
+        }
+      }
+    }
+  }
+
+  const endpoint = resolveSttEndpoint(settings);
+  if (!endpoint) {
+    throw new Error(
+      'Voice transcription provider is not configured. Select a Provider with an API key, start a local whisper-server, or set a custom OpenAI-compatible STT URL in Settings -> Voice.'
+    );
+  }
 
   const form = new FormData();
   const blob = new Blob([audioBytes], { type: input.mimeType || 'audio/webm' });

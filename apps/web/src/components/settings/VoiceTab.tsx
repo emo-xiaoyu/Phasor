@@ -123,7 +123,7 @@ export function VoiceTab() {
           />
         </div>
 
-        <div className="mt-4 grid gap-3 sm:grid-cols-3">
+        <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           {(
             [
               {
@@ -138,6 +138,13 @@ export function VoiceTab() {
                     : 'Unavailable in current runtime'
               },
               {
+                id: 'local-whisper',
+                title: isZh ? '本地离线 Whisper' : 'Local Offline Whisper',
+                desc: isZh
+                  ? '直连本地 whisper.cpp / whisper-server，断网也能离线转写'
+                  : 'Run offline via local whisper.cpp CLI or loopback whisper-server'
+              },
+              {
                 id: 'provider-api',
                 title: isZh ? '复用服务商中心 Key' : 'Reuse Providers Hub',
                 desc: isZh
@@ -148,8 +155,8 @@ export function VoiceTab() {
                 id: 'custom-openai',
                 title: isZh ? '自定义 STT 端点' : 'Custom STT Endpoint',
                 desc: isZh
-                  ? '连接本地 Whisper.cpp / SenseVoice 或自建兼容服务'
-                  : 'Connect local Whisper.cpp / SenseVoice server'
+                  ? '连接自建 OpenAI 兼容语音转写服务'
+                  : 'Connect any custom OpenAI-compatible STT endpoint'
               }
             ] as Array<{ id: VoiceSttEngine; title: string; desc: string }>
           ).map((opt) => {
@@ -201,6 +208,109 @@ export function VoiceTab() {
               className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 font-mono text-xs text-slate-800 outline-none focus:border-sky-400"
             />
           </label>
+        </div>
+
+        {voice.sttEngine === 'local-whisper' && (
+          <div className="mt-3 grid gap-3 sm:grid-cols-3">
+            <label className="block">
+              <span className="text-[11px] font-medium text-slate-600">
+                {isZh ? '本地 whisper-server 地址' : 'Local whisper-server URL'}
+              </span>
+              <input
+                type="text"
+                value={voice.localWhisperUrl ?? 'http://127.0.0.1:8178/inference'}
+                onChange={(e) => updateVoice({ localWhisperUrl: e.target.value })}
+                placeholder="http://127.0.0.1:8178/inference"
+                className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 font-mono text-xs text-slate-800 outline-none focus:border-sky-400"
+              />
+            </label>
+            <label className="block">
+              <span className="text-[11px] font-medium text-slate-600">
+                {isZh ? '本地 whisper-cli 路径（可选）' : 'Local whisper-cli binary (optional)'}
+              </span>
+              <input
+                type="text"
+                value={voice.localWhisperCmd ?? ''}
+                onChange={(e) => updateVoice({ localWhisperCmd: e.target.value })}
+                placeholder="whisper-cli"
+                className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 font-mono text-xs text-slate-800 outline-none focus:border-sky-400"
+              />
+            </label>
+            <label className="block">
+              <span className="text-[11px] font-medium text-slate-600">
+                {isZh ? '本地 GGML 模型路径（CLI 用）' : 'Local GGML model path (for CLI)'}
+              </span>
+              <input
+                type="text"
+                value={voice.localWhisperModelPath ?? ''}
+                onChange={(e) => updateVoice({ localWhisperModelPath: e.target.value })}
+                placeholder="C:/models/ggml-small.bin"
+                className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 font-mono text-xs text-slate-800 outline-none focus:border-sky-400"
+              />
+            </label>
+          </div>
+        )}
+
+        {/* VAD Auto-Stop & Global System Hotkey */}
+        <div className="mt-3 grid gap-3 border-t border-slate-100 pt-3 sm:grid-cols-2">
+          <div className="flex items-center justify-between gap-2 rounded-xl border border-slate-200/70 bg-slate-50/50 px-3 py-2">
+            <div>
+              <div className="text-xs font-medium text-slate-800">
+                {isZh ? 'VAD 静音自动断句' : 'VAD Auto-Stop on Silence'}
+              </div>
+              <div className="text-[10.5px] text-slate-500">
+                {isZh ? '说完停顿自动结束录音并转写' : 'Auto-stop & transcribe after pause'}
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              <input
+                type="number"
+                min={500}
+                max={5000}
+                step={100}
+                value={voice.vadSilenceMs ?? 1400}
+                onChange={(e) =>
+                  updateVoice({
+                    vadSilenceMs: Math.max(500, Math.min(5000, Number(e.target.value) || 1400))
+                  })
+                }
+                className="w-16 rounded-lg border border-slate-200 bg-white px-2 py-1 text-center font-mono text-[11px] text-slate-800 outline-none"
+                title={isZh ? '静音阈值（毫秒）' : 'Silence duration (ms)'}
+              />
+              <input
+                type="checkbox"
+                checked={voice.vadEnabled !== false}
+                onChange={(e) => updateVoice({ vadEnabled: e.target.checked })}
+                className="h-4 w-4 rounded border-slate-300 text-sky-600 focus:ring-sky-500"
+              />
+            </div>
+          </div>
+
+          <div className="flex items-center justify-between gap-2 rounded-xl border border-slate-200/70 bg-slate-50/50 px-3 py-2">
+            <div>
+              <div className="text-xs font-medium text-slate-800">
+                {isZh ? '桌面端系统级全局热键' : 'Desktop Global Voice Hotkey'}
+              </div>
+              <div className="text-[10.5px] text-slate-500">
+                {isZh
+                  ? '在任意窗口按下热键唤醒 Phasor 并开始听写'
+                  : 'Trigger voice dictation from anywhere via Electron globalShortcut'}
+              </div>
+            </div>
+            <input
+              type="checkbox"
+              checked={Boolean(voice.globalHotkeyEnabled)}
+              onChange={(e) => {
+                const next = e.target.checked;
+                updateVoice({ globalHotkeyEnabled: next });
+                void window.phasorDesktop?.setVoiceGlobalHotkey?.(
+                  next,
+                  voice.pushToTalkKey || 'Alt+Space'
+                );
+              }}
+              className="h-4 w-4 rounded border-slate-300 text-sky-600 focus:ring-sky-500"
+            />
+          </div>
         </div>
 
         {voice.sttEngine === 'provider-api' && (

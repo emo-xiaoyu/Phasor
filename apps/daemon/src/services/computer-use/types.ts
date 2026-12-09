@@ -44,6 +44,7 @@ export interface ComputerDriver {
   focusWindow(hwnd: number): Promise<boolean>;
   getUiTree(hwnd: number, maxDepth?: number, maxNodes?: number): Promise<ComputerUiTreeResult>;
   invokeAtPoint?(x: number, y: number): Promise<boolean>;
+  setValueAtPoint?(x: number, y: number, value: string): Promise<boolean>;
   screenshot(opts?: { hwnd?: number; region?: ComputerRegion }): Promise<ComputerScreenshotRaw>;
   click(opts: {
     x: number;
@@ -51,6 +52,9 @@ export interface ComputerDriver {
     button?: 'left' | 'right' | 'middle';
     clickCount?: number;
   }): Promise<boolean>;
+  drag?(opts: { fromX: number; fromY: number; toX: number; toY: number; steps?: number }): Promise<boolean>;
+  clipboardGet?(): Promise<{ text: string }>;
+  clipboardSet?(text: string): Promise<{ ok: boolean }>;
   type(text: string): Promise<boolean>;
   hotkey(keys: string[]): Promise<boolean>;
   scroll(opts: { x: number; y: number; deltaY: number }): Promise<boolean>;

@@ -3,6 +3,7 @@ export interface UpdateCheckResult {
   latestVersion: string | null;
   updateAvailable: boolean;
   releaseUrl: string;
+  downloadUrl: string | null;
   releaseNotes: string | null;
   checkedAt: string;
   error: string | null;
@@ -53,6 +54,7 @@ export async function checkForUpdates(
         latestVersion: null,
         updateAvailable: false,
         releaseUrl: RELEASES_PAGE_URL,
+        downloadUrl: null,
         releaseNotes: null,
         checkedAt,
         error: `GitHub Releases API returned HTTP ${res.status}`
@@ -62,14 +64,29 @@ export async function checkForUpdates(
       tag_name?: string;
       html_url?: string;
       body?: string;
+      assets?: Array<{ name?: string; browser_download_url?: string }>;
     };
     const latest = (data.tag_name ?? '').replace(/^v/i, '').trim() || null;
     const updateAvailable = Boolean(latest && compareSemver(latest, currentVersion) > 0);
+    const assets = Array.isArray(data.assets) ? data.assets : [];
+    const ext =
+      process.platform === 'win32'
+        ? '.exe'
+        : process.platform === 'darwin'
+          ? '.dmg'
+          : '.AppImage';
+    const matchedAsset = assets.find(
+      (a) =>
+        typeof a.name === 'string' &&
+        a.name.toLowerCase().endsWith(ext.toLowerCase()) &&
+        typeof a.browser_download_url === 'string'
+    );
     return {
       currentVersion,
       latestVersion: latest,
       updateAvailable,
       releaseUrl: data.html_url || RELEASES_PAGE_URL,
+      downloadUrl: matchedAsset?.browser_download_url ?? null,
       releaseNotes: typeof data.body === 'string' ? data.body.slice(0, 1200) : null,
       checkedAt,
       error: null
@@ -80,6 +97,7 @@ export async function checkForUpdates(
       latestVersion: null,
       updateAvailable: false,
       releaseUrl: RELEASES_PAGE_URL,
+      downloadUrl: null,
       releaseNotes: null,
       checkedAt,
       error: err instanceof Error ? err.message : String(err)

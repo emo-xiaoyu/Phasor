@@ -7,8 +7,8 @@ use std::env;
 use std::io::{self, BufRead, Write};
 use std::mem::size_of;
 use std::path::Path;
-use windows::core::{Interface, PWSTR};
-use windows::Win32::Foundation::{BOOL, CloseHandle, HWND, LPARAM, POINT, RECT};
+use windows::core::{BSTR, Interface, PWSTR};
+use windows::Win32::Foundation::{BOOL, CloseHandle, HANDLE, HWND, LPARAM, POINT, RECT};
 use windows::Win32::Graphics::Gdi::{
     BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC, GetDIBits,
     ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HDC, SRCCOPY,
@@ -16,13 +16,22 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED,
 };
+use windows::Win32::System::DataExchange::{
+    CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, SetClipboardData,
+};
+use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
 use windows::Win32::System::Threading::{
     OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
     PROCESS_QUERY_LIMITED_INFORMATION,
 };
 use windows::Win32::UI::Accessibility::{
     CUIAutomation, IUIAutomation, IUIAutomationElement, IUIAutomationInvokePattern,
-    IUIAutomationTreeWalker, UIA_InvokePatternId,
+    IUIAutomationSelectionItemPattern, IUIAutomationTogglePattern, IUIAutomationTreeWalker,
+    IUIAutomationValuePattern, UIA_InvokePatternId, UIA_SelectionItemPatternId,
+    UIA_TogglePatternId, UIA_ValuePatternId,
+};
+use windows::Win32::UI::HiDpi::{
+    SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT, KEYEVENTF_KEYUP,
@@ -335,16 +344,137 @@ fn invoke_at_point(x: i32, y: i32) -> Result<bool, String> {
         let el = uia
             .ElementFromPoint(POINT { x, y })
             .map_err(|e| format!("ElementFromPoint failed: {e}"))?;
+        if let Ok(pattern_unk) = el.GetCurrentPattern(UIA_InvokePatternId) {
+            if let Ok(invoke) = pattern_unk.cast::<IUIAutomationInvokePattern>() {
+                if invoke.Invoke().is_ok() {
+                    return Ok(true);
+                }
+            }
+        }
+        if let Ok(pattern_unk) = el.GetCurrentPattern(UIA_TogglePatternId) {
+            if let Ok(toggle) = pattern_unk.cast::<IUIAutomationTogglePattern>() {
+                if toggle.Toggle().is_ok() {
+                    return Ok(true);
+                }
+            }
+        }
+        if let Ok(pattern_unk) = el.GetCurrentPattern(UIA_SelectionItemPatternId) {
+            if let Ok(sel) = pattern_unk.cast::<IUIAutomationSelectionItemPattern>() {
+                if sel.Select().is_ok() {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
+    }
+}
+
+fn set_value_at_point(x: i32, y: i32, value: &str) -> Result<bool, String> {
+    let uia = create_uia()?;
+    unsafe {
+        let el = uia
+            .ElementFromPoint(POINT { x, y })
+            .map_err(|e| format!("ElementFromPoint failed: {e}"))?;
         let pattern_unk = el
-            .GetCurrentPattern(UIA_InvokePatternId)
-            .map_err(|_| "No InvokePattern".to_string())?;
-        let invoke: IUIAutomationInvokePattern = pattern_unk
+            .GetCurrentPattern(UIA_ValuePatternId)
+            .map_err(|_| "No ValuePattern".to_string())?;
+        let val_pat: IUIAutomationValuePattern = pattern_unk
             .cast()
-            .map_err(|_| "Cast InvokePattern failed".to_string())?;
-        invoke
-            .Invoke()
-            .map_err(|e| format!("Invoke failed: {e}"))?;
+            .map_err(|_| "Cast ValuePattern failed".to_string())?;
+        if val_pat.CurrentIsReadOnly().map(|b| b.as_bool()).unwrap_or(false) {
+            return Ok(false);
+        }
+        let bstr = BSTR::from(value);
+        val_pat
+            .SetValue(&bstr)
+            .map_err(|e| format!("SetValue failed: {e}"))?;
         Ok(true)
+    }
+}
+
+const CF_UNICODETEXT: u32 = 13;
+
+fn clipboard_get() -> Result<String, String> {
+    unsafe {
+        OpenClipboard(HWND(0)).map_err(|e| format!("OpenClipboard failed: {e}"))?;
+        let result = (|| {
+            let handle = GetClipboardData(CF_UNICODETEXT)
+                .map_err(|_| "Clipboard does not contain text".to_string())?;
+            let ptr = GlobalLock(windows::Win32::Foundation::HGLOBAL(handle.0 as *mut _)) as *const u16;
+            if ptr.is_null() {
+                return Ok(String::new());
+            }
+            let mut len = 0usize;
+            while *ptr.add(len) != 0 && len < 262_144 {
+                len += 1;
+            }
+            let slice = std::slice::from_raw_parts(ptr, len);
+            let text = String::from_utf16_lossy(slice);
+            let _ = GlobalUnlock(windows::Win32::Foundation::HGLOBAL(handle.0 as *mut _));
+            Ok(text)
+        })();
+        let _ = CloseClipboard();
+        result
+    }
+}
+
+fn clipboard_set(text: &str) -> Result<bool, String> {
+    let utf16: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
+    let byte_len = utf16.len() * size_of::<u16>();
+    unsafe {
+        OpenClipboard(HWND(0)).map_err(|e| format!("OpenClipboard failed: {e}"))?;
+        let res = (|| {
+            let _ = EmptyClipboard();
+            let hmem = GlobalAlloc(GMEM_MOVEABLE, byte_len)
+                .map_err(|e| format!("GlobalAlloc failed: {e}"))?;
+            let dst = GlobalLock(hmem) as *mut u16;
+            if dst.is_null() {
+                return Err("GlobalLock failed".to_string());
+            }
+            std::ptr::copy_nonoverlapping(utf16.as_ptr(), dst, utf16.len());
+            let _ = GlobalUnlock(hmem);
+            SetClipboardData(CF_UNICODETEXT, HANDLE(hmem.0 as isize))
+                .map_err(|e| format!("SetClipboardData failed: {e}"))?;
+            Ok(true)
+        })();
+        let _ = CloseClipboard();
+        res
+    }
+}
+
+fn mouse_drag(from_x: i32, from_y: i32, to_x: i32, to_y: i32, steps: u32) -> bool {
+    let step_count = steps.clamp(4, 60);
+    unsafe {
+        let _ = SetCursorPos(from_x, from_y);
+        let down = [INPUT {
+            r#type: INPUT_MOUSE,
+            Anonymous: INPUT_0 {
+                mi: MOUSEINPUT {
+                    dwFlags: MOUSEEVENTF_LEFTDOWN,
+                    ..Default::default()
+                },
+            },
+        }];
+        if SendInput(&down, size_of::<INPUT>() as i32) == 0 {
+            return false;
+        }
+        for i in 1..=step_count {
+            let t = (i as f64) / (step_count as f64);
+            let cx = from_x + ((to_x - from_x) as f64 * t).round() as i32;
+            let cy = from_y + ((to_y - from_y) as f64 * t).round() as i32;
+            let _ = SetCursorPos(cx, cy);
+            std::thread::sleep(std::time::Duration::from_millis(8));
+        }
+        let up = [INPUT {
+            r#type: INPUT_MOUSE,
+            Anonymous: INPUT_0 {
+                mi: MOUSEINPUT {
+                    dwFlags: MOUSEEVENTF_LEFTUP,
+                    ..Default::default()
+                },
+            },
+        }];
+        SendInput(&up, size_of::<INPUT>() as i32) > 0
     }
 }
 
@@ -637,6 +767,25 @@ fn handle_request(req: RequestMsg) -> Value {
             let y = req.params.get("y").and_then(Value::as_i64).unwrap_or(0) as i32;
             Ok(json!(invoke_at_point(x, y).unwrap_or(false)))
         }
+        "setValueAtPoint" => {
+            let x = req.params.get("x").and_then(Value::as_i64).unwrap_or(0) as i32;
+            let y = req.params.get("y").and_then(Value::as_i64).unwrap_or(0) as i32;
+            let value = req.params.get("value").and_then(Value::as_str).unwrap_or("");
+            Ok(json!(set_value_at_point(x, y, value).unwrap_or(false)))
+        }
+        "drag" => {
+            let from_x = req.params.get("fromX").and_then(Value::as_i64).unwrap_or(0) as i32;
+            let from_y = req.params.get("fromY").and_then(Value::as_i64).unwrap_or(0) as i32;
+            let to_x = req.params.get("toX").and_then(Value::as_i64).unwrap_or(0) as i32;
+            let to_y = req.params.get("toY").and_then(Value::as_i64).unwrap_or(0) as i32;
+            let steps = req.params.get("steps").and_then(Value::as_u64).unwrap_or(16) as u32;
+            Ok(json!(mouse_drag(from_x, from_y, to_x, to_y, steps)))
+        }
+        "clipboardGet" => clipboard_get().map(|text| json!({ "text": text })),
+        "clipboardSet" => {
+            let text = req.params.get("text").and_then(Value::as_str).unwrap_or("");
+            clipboard_set(text).map(|ok| json!({ "ok": ok }))
+        }
         "screenshot" => {
             let hwnd = req
                 .params
@@ -706,7 +855,9 @@ fn handle_request(req: RequestMsg) -> Value {
 
 fn main() {
     unsafe {
-        let _ = SetProcessDPIAware();
+        if SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2).is_err() {
+            let _ = SetProcessDPIAware();
+        }
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
     }
 

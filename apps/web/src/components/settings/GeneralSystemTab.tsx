@@ -4,8 +4,11 @@ import {
   Download,
   FolderOpen,
   Keyboard,
+  Link2,
   Palette,
+  Power,
   RefreshCw,
+  ShieldCheck,
   Trash2,
   Upload,
   Volume2
@@ -28,7 +31,16 @@ export function GeneralSystemTab() {
     latestVersion: string | null;
     updateAvailable: boolean;
     releaseUrl: string;
+    downloadUrl?: string | null;
     error: string | null;
+  } | null>(null);
+  const [downloadingUpdate, setDownloadingUpdate] = useState(false);
+  const [downloadUpdateMsg, setDownloadUpdateMsg] = useState<string | null>(null);
+  const [sysIntegration, setSysIntegration] = useState<{
+    osKeychainActive: boolean;
+    protocolRegistered: boolean;
+    launchAtLogin: boolean;
+    platform: string;
   } | null>(null);
   const [importMsg, setImportMsg] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -54,6 +66,12 @@ export function GeneralSystemTab() {
 
   useEffect(() => {
     void loadDiag();
+    if (window.phasorDesktop?.getSystemIntegrationStatus) {
+      void window.phasorDesktop
+        .getSystemIntegrationStatus()
+        .then((st) => setSysIntegration(st))
+        .catch(() => {});
+    }
   }, []);
 
   const patchGen = (patch: Partial<GeneralSettings>) =>
@@ -369,6 +387,102 @@ export function GeneralSystemTab() {
         )}
       </div>
 
+      {/* Desktop System Integration & Security */}
+      <div className="divide-y divide-slate-100 rounded-2xl border border-slate-200/90 bg-white shadow-2xs">
+        <div className="flex flex-wrap items-center justify-between gap-3 p-4">
+          <div className="flex items-center gap-2">
+            <ShieldCheck className="h-4 w-4 text-emerald-600" />
+            <div>
+              <div className="font-semibold text-slate-900">
+                {locale === 'zh' ? '系统钥匙串加密保护 (OS Keychain)' : 'OS Keychain Vault Protection'}
+              </div>
+              <div className="mt-0.5 text-[11px] text-slate-500">
+                {locale === 'zh'
+                  ? '通过 Windows DPAPI / macOS Keychain (safeStorage) 加密保护本地密钥库与 API 凭证'
+                  : 'Encrypts local secret vault key via Windows DPAPI / macOS Keychain (safeStorage)'}
+              </div>
+            </div>
+          </div>
+          <span
+            className={`rounded-full px-2.5 py-1 text-[11px] font-semibold ${
+              sysIntegration?.osKeychainActive
+                ? 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200'
+                : 'bg-slate-100 text-slate-500'
+            }`}
+          >
+            {sysIntegration?.osKeychainActive
+              ? locale === 'zh'
+                ? 'OS 硬件级加密已启用'
+                : 'OS Keychain Active'
+              : locale === 'zh'
+                ? '本地 AES-256 密钥文件'
+                : 'Local AES-256 Keyfile'}
+          </span>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-3 p-4">
+          <div className="flex items-center gap-2">
+            <Link2 className="h-4 w-4 text-sky-600" />
+            <div>
+              <div className="font-semibold text-slate-900">
+                {locale === 'zh' ? '自定义协议深度链接 (phasor://)' : 'Deep Link Protocol (phasor://)'}
+              </div>
+              <div className="mt-0.5 text-[11px] text-slate-500">
+                {locale === 'zh'
+                  ? '支持从浏览器或外部工具点击 phasor:// 链接直接唤起工作台'
+                  : 'Launch or focus Phasor directly from phasor:// URLs'}
+              </div>
+            </div>
+          </div>
+          <span
+            className={`rounded-full px-2.5 py-1 text-[11px] font-semibold ${
+              sysIntegration?.protocolRegistered
+                ? 'bg-sky-50 text-sky-700 ring-1 ring-sky-200'
+                : 'bg-slate-100 text-slate-500'
+            }`}
+          >
+            {sysIntegration?.protocolRegistered
+              ? locale === 'zh'
+                ? '已注册'
+                : 'Registered'
+              : locale === 'zh'
+                ? '仅桌面端可用'
+                : 'Desktop Only'}
+          </span>
+        </div>
+
+        <div className="flex items-center justify-between gap-4 p-4">
+          <div className="flex items-center gap-2">
+            <Power className="h-4 w-4 text-indigo-600" />
+            <div>
+              <div className="font-semibold text-slate-900">
+                {locale === 'zh' ? '开机自动启动 Phasor' : 'Launch Phasor at Login'}
+              </div>
+              <div className="mt-0.5 text-[11px] text-slate-500">
+                {locale === 'zh'
+                  ? '系统登录后自动启动桌面端与后台守护进程'
+                  : 'Automatically start desktop workbench and background daemon at OS login'}
+              </div>
+            </div>
+          </div>
+          <input
+            type="checkbox"
+            checked={sysIntegration ? sysIntegration.launchAtLogin : Boolean(gen.launchAtLogin)}
+            onChange={async (e) => {
+              const checked = e.target.checked;
+              await patchGen({ launchAtLogin: checked });
+              if (window.phasorDesktop?.setLaunchAtLogin) {
+                const res = await window.phasorDesktop.setLaunchAtLogin(checked);
+                setSysIntegration((prev) =>
+                  prev ? { ...prev, launchAtLogin: res.launchAtLogin } : prev
+                );
+              }
+            }}
+            className="h-4 w-4 cursor-pointer accent-sky-600"
+          />
+        </div>
+      </div>
+
       {/* Version & Auto-Update Check */}
       <div className="space-y-2.5 rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -406,14 +520,59 @@ export function GeneralSystemTab() {
                     ? `当前已是最新版本 v${updateInfo.currentVersion}`
                     : `Up to date (v${updateInfo.currentVersion})`}
             </div>
-            <a
-              href={updateInfo.releaseUrl}
-              target="_blank"
-              rel="noreferrer"
-              className="font-medium text-sky-700 hover:underline"
-            >
-              {locale === 'zh' ? '查看发布页 →' : 'Open Releases →'}
-            </a>
+            <div className="flex items-center gap-2">
+              {updateInfo.updateAvailable &&
+                updateInfo.downloadUrl &&
+                window.phasorDesktop?.downloadAndLaunchUpdate && (
+                  <button
+                    type="button"
+                    disabled={downloadingUpdate}
+                    onClick={async () => {
+                      setDownloadingUpdate(true);
+                      setDownloadUpdateMsg(null);
+                      try {
+                        const res = await window.phasorDesktop!.downloadAndLaunchUpdate!(
+                          updateInfo.downloadUrl!
+                        );
+                        setDownloadUpdateMsg(
+                          res.ok
+                            ? locale === 'zh'
+                              ? `安装包已下载并启动：${res.filePath ?? ''}`
+                              : `Installer downloaded & launched: ${res.filePath ?? ''}`
+                            : res.error || 'Download failed'
+                        );
+                      } finally {
+                        setDownloadingUpdate(false);
+                      }
+                    }}
+                    className="inline-flex items-center gap-1 rounded-lg bg-sky-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-sky-700 disabled:opacity-50"
+                  >
+                    <Download className="h-3 w-3" />
+                    <span>
+                      {downloadingUpdate
+                        ? locale === 'zh'
+                          ? '正在下载安装包...'
+                          : 'Downloading...'
+                        : locale === 'zh'
+                          ? '一键下载并安装'
+                          : 'Download & Install'}
+                    </span>
+                  </button>
+                )}
+              <a
+                href={updateInfo.releaseUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="font-medium text-sky-700 hover:underline"
+              >
+                {locale === 'zh' ? '查看发布页 →' : 'Open Releases →'}
+              </a>
+            </div>
+          </div>
+        )}
+        {downloadUpdateMsg && (
+          <div className="rounded-xl border border-sky-200 bg-sky-50 px-3 py-1.5 text-[11px] text-sky-800">
+            {downloadUpdateMsg}
           </div>
         )}
       </div>
