@@ -11,7 +11,8 @@ import { BrowserBridgeManager, validateBrowserUrl } from '../services/browser-br
 import {
   BROWSER_SKILL_VERSION,
   inspectAllBuiltinSkills,
-  installBuiltinSkills
+  installBuiltinSkills,
+  syncInstalledBuiltinSkills
 } from '../services/builtin-skills.js';
 import { TerminalManager } from '../terminal.js';
 
@@ -102,7 +103,18 @@ describe('Phasor Built-in Browser Skill & Unified Skills Hub', () => {
     const browserSummary = after.skills.find((s) => s.id === 'phasor-browser');
     expect(browserSummary?.upToDateCount).toBe(1);
     const claudeTarget = browserSummary?.targets.find((t) => t.id === 'claude');
+    const stubContent = fs.readFileSync(claudeTarget!.skillFilePath, 'utf8');
+    expect(stubContent).toContain(BROWSER_SKILL_VERSION);
+    expect(stubContent).toContain('/api/browser/navigate');
+
+    // Simulate an outdated v1 skill stub and verify syncInstalledBuiltinSkills upgrades it in place
+    fs.writeFileSync(claudeTarget!.skillFilePath, '<!-- phasor-browser-v1 -->\nold stub', 'utf8');
+    const updated = syncInstalledBuiltinSkills(fakeHome);
+    expect(updated).toContain(claudeTarget!.skillFilePath);
     expect(fs.readFileSync(claudeTarget!.skillFilePath, 'utf8')).toContain(BROWSER_SKILL_VERSION);
+    // Uninstalled targets must not be created by sync
+    const codexTarget = browserSummary?.targets.find((t) => t.id === 'codex');
+    expect(fs.existsSync(codexTarget!.skillFilePath)).toBe(false);
   });
 
   it('executes browser commands over mock bridge, persists screenshots, and enforces policy guards', async () => {

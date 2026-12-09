@@ -144,7 +144,8 @@ import {
 import {
   buildBuiltinSkillGuide,
   inspectAllBuiltinSkills,
-  installBuiltinSkills
+  installBuiltinSkills,
+  syncInstalledBuiltinSkills
 } from './services/builtin-skills.js';
 import {
   ComputerUseManager,
@@ -2617,8 +2618,9 @@ const readline = require('node:readline');
 
 const DAEMON_URL = (process.env.PHASOR_DAEMON_URL || 'http://127.0.0.1:4318').replace(/\\/+$/, '');
 const TASK_ID = process.env.PHASOR_TASK_ID || '';
+const ACCESS_TOKEN = (process.env.PHASOR_ACCESS_TOKEN || '').trim();
 
-const TOOLS = [
+const LOCAL_TOOLS = [
   {
     name: 'phasor_get_task_context',
     description: 'Read the current Phasor task metadata, checklist, parent topic, and child sub-topics.',
@@ -2667,22 +2669,60 @@ const TOOLS = [
     }
   }
 ];
+const LOCAL_TOOL_NAMES = new Set(LOCAL_TOOLS.map((t) => t.name));
 
 function send(obj) {
   process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...obj }) + '\\n');
 }
 
+function authHeaders(extra) {
+  return {
+    'Content-Type': 'application/json',
+    ...(ACCESS_TOKEN ? { Authorization: 'Bearer ' + ACCESS_TOKEN } : {}),
+    ...(extra || {})
+  };
+}
+
 async function callApi(urlPath, init) {
   const res = await fetch(DAEMON_URL + urlPath, {
     ...init,
-    headers: { 'Content-Type': 'application/json', ...(init && init.headers ? init.headers : {}) }
+    headers: authHeaders(init && init.headers ? init.headers : null)
   });
   const text = await res.text();
   if (!res.ok) throw new Error('HTTP ' + res.status + ': ' + text);
   return text ? JSON.parse(text) : {};
 }
 
-async function handleToolCall(name, args) {
+async function callDaemonMcp(payload) {
+  const res = await fetch(DAEMON_URL + '/api/mcp/rpc', {
+    method: 'POST',
+    headers: authHeaders(null),
+    body: JSON.stringify(payload)
+  });
+  const text = await res.text();
+  if (!res.ok) throw new Error('Daemon MCP HTTP ' + res.status + ': ' + text);
+  return text ? JSON.parse(text) : null;
+}
+
+async function listAllTools() {
+  const merged = [...LOCAL_TOOLS];
+  const seen = new Set(LOCAL_TOOL_NAMES);
+  try {
+    const rpc = await callDaemonMcp({ jsonrpc: '2.0', id: 'list', method: 'tools/list', params: {} });
+    const daemonTools = rpc && rpc.result && Array.isArray(rpc.result.tools) ? rpc.result.tools : [];
+    for (const tool of daemonTools) {
+      if (tool && typeof tool.name === 'string' && !seen.has(tool.name)) {
+        seen.add(tool.name);
+        merged.push(tool);
+      }
+    }
+  } catch {
+    // Keep local workbench tools available even if daemon MCP probe temporarily fails
+  }
+  return merged;
+}
+
+async function handleLocalToolCall(name, args) {
   const targetId = (args && args.taskId) || TASK_ID;
   if (!targetId) throw new Error('PHASOR_TASK_ID is not set and no taskId was provided.');
 
@@ -2755,7 +2795,7 @@ rl.on('line', async (line) => {
       id,
       result: {
         protocolVersion: '2024-11-05',
-        serverInfo: { name: 'phasor-workbench', version: '1.0.0' },
+        serverInfo: { name: 'phasor-workbench', version: '1.1.0' },
         capabilities: { tools: {} }
       }
     });
@@ -2763,13 +2803,37 @@ rl.on('line', async (line) => {
   }
   if (method === 'notifications/initialized') return;
   if (method === 'tools/list') {
-    send({ id, result: { tools: TOOLS } });
+    const tools = await listAllTools();
+    send({ id, result: { tools } });
     return;
   }
   if (method === 'tools/call') {
+    const toolName = params && params.name;
+    const rawArgs = (params && params.arguments) || {};
+    if (LOCAL_TOOL_NAMES.has(toolName)) {
+      try {
+        const data = await handleLocalToolCall(toolName, rawArgs);
+        send({ id, result: { content: [{ type: 'text', text: JSON.stringify(data, null, 2) }] } });
+      } catch (err) {
+        send({ id, result: { isError: true, content: [{ type: 'text', text: err && err.message ? err.message : String(err) }] } });
+      }
+      return;
+    }
     try {
-      const data = await handleToolCall(params && params.name, (params && params.arguments) || {});
-      send({ id, result: { content: [{ type: 'text', text: JSON.stringify(data, null, 2) }] } });
+      const forwardedArgs = TASK_ID && rawArgs && !rawArgs.taskId ? { ...rawArgs, taskId: TASK_ID } : rawArgs;
+      const rpc = await callDaemonMcp({
+        jsonrpc: '2.0',
+        id: id !== undefined ? id : 'call',
+        method: 'tools/call',
+        params: { name: toolName, arguments: forwardedArgs }
+      });
+      if (rpc && rpc.result !== undefined) {
+        send({ id, result: rpc.result });
+      } else if (rpc && rpc.error) {
+        send({ id, result: { isError: true, content: [{ type: 'text', text: rpc.error.message || 'MCP call failed' }] } });
+      } else {
+        send({ id, result: { isError: true, content: [{ type: 'text', text: 'Empty response from Phasor daemon MCP.' }] } });
+      }
     } catch (err) {
       send({ id, result: { isError: true, content: [{ type: 'text', text: err && err.message ? err.message : String(err) }] } });
     }
@@ -2811,6 +2875,9 @@ When running inside Phasor, these environment variables are injected automatical
       ]) {
         fs.mkdirSync(dir, { recursive: true });
         fs.writeFileSync(path.join(dir, 'SKILL.md'), skillContent, 'utf8');
+      }
+      if (!process.env.VITEST) {
+        syncInstalledBuiltinSkills();
       }
     } catch {
       // Non-fatal
