@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleDevelopmentRegion</key>
+    <string>zh_CN</string>
+    <key>CFBundleDisplayName</key>
+    <string>Phasor</string>
+    <key>CFBundleIdentifier</key>
+    <string>dev.phasor.mobile</string>
+    <key>CFBundleInfoDictionaryVersion</key>
+    <string>6.0</string>
+    <key>CFBundleName</key>
+    <string>Phasor</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleShortVersionString</key>
+    <string>0.4.0</string>
+    <key>CFBundleVersion</key>
+    <string>1</string>
+    <key>NSSupportsLiveActivities</key>
+    <true/>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>Phasor uses the microphone for hands-free voice dictation to your coding agents.</string>
+    <key>NSSpeechRecognitionUsageDescription</key>
+    <string>Phasor uses on-device speech recognition for fast voice prompt input.</string>
+    <key>NSFaceIDUsageDescription</key>
+    <string>Phasor uses Face ID to confirm sensitive agent approvals and unlock host credentials.</string>
+    <key>UIBackgroundModes</key>
+    <array>
+        <string>remote-notification</string>
+        <string>fetch</string>
+    </array>
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleURLName</key>
+            <string>dev.phasor.mobile</string>
+            <key>CFBundleURLSchemes</key>
+            <array>
+                <string>phasor</string>
+            </array>
+        </dict>
+    </array>
+</dict>
+</plist>

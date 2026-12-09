@@ -140,6 +140,18 @@ export const DEFAULT_SETTINGS: PhasorSettings = {
     emergencyStopHotkey: 'CommandOrControl+Shift+X',
     preferBrowserLayer: true
   },
+  webSearch: {
+    enabled: true,
+    provider: 'auto',
+    maxResults: 6,
+    timeoutSec: 15,
+    enableWebFetch: true,
+    maxFetchChars: 16000,
+    tavilyApiKey: '',
+    bochaApiKey: '',
+    braveApiKey: '',
+    searxngBaseUrl: ''
+  },
   resources: {
     enabled: true,
     showStatusBar: true,

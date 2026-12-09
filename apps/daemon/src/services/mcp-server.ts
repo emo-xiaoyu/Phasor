@@ -505,6 +505,37 @@ export const PHASOR_MCP_TOOLS: McpToolDefinition[] = [
         refresh: { type: 'boolean' }
       }
     }
+  },
+  {
+    name: 'phasor_web_search',
+    description:
+      'Perform a real-time web search via Phasor unified search engine (auto-routes configured Tavily/Bocha/Brave/SearXNG or keyless Bing/DuckDuckGo). Returns titles, URLs, and snippets.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: 'Search query keywords' },
+        maxResults: { type: 'number', description: 'Maximum results to return (1-20)' },
+        provider: {
+          type: 'string',
+          enum: ['auto', 'bing', 'duckduckgo', 'tavily', 'bocha', 'brave', 'searxng'],
+          description: 'Optional search provider override'
+        }
+      },
+      required: ['query']
+    }
+  },
+  {
+    name: 'phasor_web_fetch',
+    description:
+      'Fetch a public http/https webpage and extract clean readable text/Markdown content for analysis.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        url: { type: 'string', description: 'Public http:// or https:// URL to read' },
+        maxChars: { type: 'number', description: 'Optional max character cap (1000-50000)' }
+      },
+      required: ['url']
+    }
   }
 ];
 
@@ -787,6 +818,33 @@ async function executeToolCall(
     case 'phasor_list_agents': {
       const agents = await runtime.detectAgents(args.refresh === true);
       return toolSuccess({ agents });
+    }
+
+    case 'phasor_web_search': {
+      const query = typeof args.query === 'string' ? args.query.trim() : '';
+      if (!query) return toolError('Missing required argument: query');
+      const providerRaw = typeof args.provider === 'string' ? args.provider : undefined;
+      const validProviders = new Set(['auto', 'bing', 'duckduckgo', 'tavily', 'bocha', 'brave', 'searxng']);
+      const res = await runtime.executeWebSearch({
+        query,
+        ...(typeof args.maxResults === 'number' ? { maxResults: args.maxResults } : {}),
+        ...(providerRaw && validProviders.has(providerRaw)
+          ? { provider: providerRaw as 'auto' | 'bing' | 'duckduckgo' | 'tavily' | 'bocha' | 'brave' | 'searxng' }
+          : {})
+      });
+      if (!res.ok) return toolError(res.error || 'Web search failed');
+      return toolSuccess(res);
+    }
+
+    case 'phasor_web_fetch': {
+      const url = typeof args.url === 'string' ? args.url.trim() : '';
+      if (!url) return toolError('Missing required argument: url');
+      const res = await runtime.executeWebFetch({
+        url,
+        ...(typeof args.maxChars === 'number' ? { maxChars: args.maxChars } : {})
+      });
+      if (!res.ok) return toolError(res.error || 'Web fetch failed');
+      return toolSuccess(res);
     }
 
     default:

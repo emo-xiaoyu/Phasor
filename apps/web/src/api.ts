@@ -80,6 +80,9 @@ import type {
   UsageAnalyticsResponse,
   UsageTimeRange,
   VoiceCorrectInput,
+  WebFetchResponse,
+  WebSearchProvider,
+  WebSearchResponse,
   VoiceCorrectResult,
   VoiceStatusResponse,
   VoiceTranscribeInput,
@@ -475,6 +478,21 @@ export const api = {
     const suffix = qs.toString() ? `?${qs.toString()}` : '';
     return request<UsageAnalyticsResponse>(`/api/analytics/usage${suffix}`);
   },
+  queryWebSearch: (input: {
+    query: string;
+    maxResults?: number;
+    provider?: WebSearchProvider;
+    bypassEnabledCheck?: boolean;
+  }) =>
+    request<WebSearchResponse>('/api/web-search/query', {
+      method: 'POST',
+      body: JSON.stringify(input)
+    }),
+  fetchWebUrl: (input: { url: string; maxChars?: number }) =>
+    request<WebFetchResponse>('/api/web-search/fetch', {
+      method: 'POST',
+      body: JSON.stringify(input)
+    }),
   triggerComputerEmergencyStop: () =>
     request<{ emergencyStopped: boolean }>('/api/computer/emergency-stop', { method: 'POST' }),
   resumeComputerUse: () =>

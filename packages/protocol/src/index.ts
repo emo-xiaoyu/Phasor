@@ -1642,6 +1642,67 @@ export const VoiceStatusResponseSchema = z.object({
 });
 export type VoiceStatusResponse = z.infer<typeof VoiceStatusResponseSchema>;
 
+export const WebSearchProviderSchema = z.enum([
+  'auto',
+  'bing',
+  'duckduckgo',
+  'tavily',
+  'bocha',
+  'brave',
+  'searxng'
+]);
+export type WebSearchProvider = z.infer<typeof WebSearchProviderSchema>;
+
+export const WebSearchSettingsSchema = z.object({
+  enabled: z.boolean().default(true),
+  provider: WebSearchProviderSchema.default('auto'),
+  maxResults: z.number().int().min(1).max(20).default(6),
+  timeoutSec: z.number().int().min(3).max(60).default(15),
+  enableWebFetch: z.boolean().default(true),
+  maxFetchChars: z.number().int().min(1000).max(50000).default(16000),
+  tavilyApiKey: z.string().default(''),
+  hasTavilyApiKey: z.boolean().optional(),
+  bochaApiKey: z.string().default(''),
+  hasBochaApiKey: z.boolean().optional(),
+  braveApiKey: z.string().default(''),
+  hasBraveApiKey: z.boolean().optional(),
+  searxngBaseUrl: z.string().default('')
+});
+export type WebSearchSettings = z.infer<typeof WebSearchSettingsSchema>;
+
+export const WebSearchResultItemSchema = z.object({
+  title: z.string(),
+  url: z.string(),
+  snippet: z.string().default(''),
+  source: z.string().optional(),
+  publishedAt: z.string().optional()
+});
+export type WebSearchResultItem = z.infer<typeof WebSearchResultItemSchema>;
+
+export const WebSearchResponseSchema = z.object({
+  ok: z.boolean(),
+  query: z.string(),
+  providerUsed: z.string(),
+  latencyMs: z.number(),
+  answer: z.string().optional(),
+  results: z.array(WebSearchResultItemSchema).default([]),
+  error: z.string().optional()
+});
+export type WebSearchResponse = z.infer<typeof WebSearchResponseSchema>;
+
+export const WebFetchResponseSchema = z.object({
+  ok: z.boolean(),
+  url: z.string(),
+  finalUrl: z.string().optional(),
+  title: z.string().optional(),
+  contentType: z.string().optional(),
+  content: z.string().default(''),
+  truncated: z.boolean().default(false),
+  latencyMs: z.number(),
+  error: z.string().optional()
+});
+export type WebFetchResponse = z.infer<typeof WebFetchResponseSchema>;
+
 export const PhasorSettingsSchema = z.object({
   engines: z.record(z.string(), AgentEngineConfigSchema).default({}),
   customAcpAgents: z.array(CustomAcpAgentConfigSchema).default([]),
@@ -1663,6 +1724,7 @@ export const PhasorSettingsSchema = z.object({
   orchestration: OrchestrationSettingsSchema.default({}),
   browserSkill: BrowserSkillSettingsSchema.default({}),
   computerUse: ComputerUseSettingsSchema.default({}),
+  webSearch: WebSearchSettingsSchema.default({}),
   resources: ResourceMonitorSettingsSchema.default({}),
   voice: VoiceSettingsSchema.default({}),
   general: GeneralSettingsSchema.default({}),

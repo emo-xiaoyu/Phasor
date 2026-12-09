@@ -1,0 +1,92 @@
+name: Multi-Platform Build & Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+jobs:
+  verify:
+    name: Verify TypeScript, Tests & Relay Server
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - run: pnpm typecheck
+      - run: pnpm test
+
+  desktop:
+    name: Build Desktop (${{ matrix.os }})
+    needs: verify
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            platform: win
+            rust_targets: 'native/resource-monitor native/terminal-host native/computer-use-win'
+          - os: macos-14
+            platform: mac
+            rust_targets: 'native/resource-monitor native/terminal-host'
+          - os: ubuntu-latest
+            platform: linux
+            rust_targets: 'native/resource-monitor native/terminal-host'
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Build Rust Native Helpers
+        shell: bash
+        run: |
+          for dir in ${{ matrix.rust_targets }}; do
+            cargo build --release --manifest-path "$dir/Cargo.toml"
+          done
+
+      - name: Build macOS Swift ScreenCaptureKit Helper
+        if: matrix.platform == 'mac'
+        run: swift build -c release --package-path native/computer-use-mac
+
+      - name: Build Workspace & Stage Native Helpers
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build
+          pnpm --filter @phasor/desktop run bundle:daemon
+
+      - name: Package Electron Installer
+        run: pnpm --filter @phasor/desktop exec electron-builder --${{ matrix.platform }} --publish never
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: phasor-desktop-${{ matrix.platform }}
+          path: |
+            release/*.exe
+            release/*.dmg
+            release/*.zip
+            release/*.AppImage
+            release/*.deb
+          if-no-files-found: ignore
+
+  relay-docker:
+    name: Verify E2EE Relay Docker Image
+    needs: verify
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t phasor-relay:ci packages/relay-server
