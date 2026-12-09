@@ -124,6 +124,8 @@ import type {
   UpsertBotMemoryInput,
   UpsertBotPlaybookInput,
   UpsertSpecialistInput,
+  UsageAnalyticsResponse,
+  UsageTimeRange,
   WebhookEventType,
   WorktreeInfo,
   WsEvent,
@@ -132,6 +134,7 @@ import type {
 import { resolveProviderEndpointForAgent } from '@phasor/protocol';
 import { PhasorBotController } from './bot.js';
 import { DaemonLogger } from './logger.js';
+import { computeUsageAnalytics } from './services/analytics.js';
 import {
   type BrowserCommandAction,
   type BrowserConsoleEntry,
@@ -2765,6 +2768,23 @@ When running inside Phasor, these environment variables are injected automatical
       agentsCacheExists: fs.existsSync(path.join(this.dataDir, 'agents-cache.json')),
       logs: this.logger.listRecent()
     };
+  }
+
+  getUsageAnalytics(query?: {
+    range?: UsageTimeRange;
+    agentId?: string | null;
+    repoPath?: string | null;
+  }): UsageAnalyticsResponse {
+    return computeUsageAnalytics({
+      runs: this.store.listRuns(),
+      tasks: this.store.listTasks(),
+      artifacts: this.store.listArtifacts(),
+      providers: this.store.getSettings().providers ?? [],
+      treesDir: path.join(this.dataDir, 'trees'),
+      range: query?.range ?? '7d',
+      agentId: query?.agentId ?? null,
+      repoPath: query?.repoPath ?? null
+    });
   }
 
   clearCachesAndLogs(): { ok: boolean } {
