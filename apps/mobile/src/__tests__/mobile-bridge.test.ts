@@ -1,6 +1,7 @@
 import { PhasorClient } from '@phasor/client-sdk';
 import { describe, expect, it } from 'vitest';
 import {
+  buildMobileDiffChunks,
   MobileDaemonSession,
   parsePhasorDeepLink,
   type PhasorMobileNativeBridge
@@ -109,5 +110,28 @@ describe('@phasor/mobile native shell bridge & session', () => {
     expect(pushHandled.handled).toBe(true);
     expect(requests[1]?.url).toContain('/api/approvals/appr-42/resolve');
     expect(requests[1]?.body).toContain('allow_once');
+  });
+
+  it('chunks large unified diffs with line numbers and truncation guards for mobile rendering', () => {
+    const sampleDiff = [
+      'diff --git a/src/app.ts b/src/app.ts',
+      'index 1111111..2222222 100644',
+      '--- a/src/app.ts',
+      '+++ b/src/app.ts',
+      '@@ -10,3 +10,4 @@ export function run() {',
+      ' const a = 1;',
+      '-const b = 2;',
+      '+const b = 3;',
+      '+const c = 4;'
+    ].join('\n');
+
+    const chunks = buildMobileDiffChunks(sampleDiff, 3);
+    expect(chunks).toHaveLength(1);
+    expect(chunks[0]?.filePath).toBe('src/app.ts');
+    expect(chunks[0]?.additions).toBe(2);
+    expect(chunks[0]?.deletions).toBe(1);
+    expect(chunks[0]?.hunks).toBe(1);
+    expect(chunks[0]?.lines.length).toBe(3);
+    expect(chunks[0]?.truncated).toBe(true);
   });
 });

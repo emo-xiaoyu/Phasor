@@ -114,6 +114,26 @@ export function registerTaskRoutes(
     return c.json(runtime.clearComputerEmergencyStop());
   });
 
+  app.get('/api/computer/sandbox/status', async (c) => {
+    return c.json(await runtime.sandboxDesktop.getStatus());
+  });
+
+  app.post('/api/computer/sandbox/start', async (c) => {
+    try {
+      return c.json(await runtime.sandboxDesktop.start());
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+    }
+  });
+
+  app.post('/api/computer/sandbox/stop', async (c) => {
+    return c.json(await runtime.sandboxDesktop.stop());
+  });
+
+  app.get('/api/system/terminal-host', (c) => {
+    return c.json(terminals.getStatus());
+  });
+
   const handleComputerPost =
     (
       op:

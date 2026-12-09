@@ -176,7 +176,7 @@
 | **P6-2** | **Computer Use 分层路由与安全审计闭环** | • 基于现有 `services/computer-use` 与 `DeviceControlTab` 深化 L0（CLI）→ L1（内置浏览器/CDP）→ L2（系统无障碍树 ref）→ L3（视觉截屏坐标）分层路由。<br>• 全链路接入 Approval Gate 审批门、全局急停热键、敏感进程硬黑名单，并将每步 GUI 操作与操作前后缩略截图写入激光过程树供逐帧回放。 | 所有接入 Agent 均可通过统一 MCP/Skill 安全操控桌面软件，每步操作可在过程树中回放并可一键急停 |
 | **P6-3** | **Windows 原生 Computer Use 常驻加速** | • 将 Windows 端 UIA 驱动演进为低延迟常驻原生二进制（C# NativeAOT 或 Rust `windows-rs` + `Windows.Graphics.Capture`），支持后台单窗口静默捕获并尽量不抢占前台焦点。 | Windows 下无障碍树读取与单窗口截屏延迟低于 100ms，后台运行稳定不闪窗 |
 
-### Phase 7：全平台 Computer Use 补齐、沙盒隔离与底层原生深化
+### Phase 7：全平台 Computer Use 补齐、沙盒隔离与底层原生深化（✅ 已完成）
 **目标**：补齐 macOS / Linux 原生 GUI 控窗、提供无打扰沙盒虚拟桌面执行，并将终端宿主与移动端高频组件按需原生化。
 
 | 编号 | 交付项 | 核心功能与技术要点 | 验收标准 |
