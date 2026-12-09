@@ -2,7 +2,8 @@ import type {
   BuiltinSkillId,
   BuiltinSkillsStatusResponse,
   ComputerActionAuditRecord,
-  ComputerUseDriverPreference
+  ComputerUseDriverPreference,
+  SandboxDesktopStatus
 } from '@phasor/protocol';
 import {
   Check,
@@ -42,6 +43,8 @@ export function DeviceControlTab() {
     driver?: string;
     nativeBinaryAvailable?: boolean;
   } | null>(null);
+  const [sandboxStatus, setSandboxStatus] = useState<SandboxDesktopStatus | null>(null);
+  const [sandboxBusy, setSandboxBusy] = useState(false);
 
   const browserCfg = settings.browserSkill ?? {
     enabled: true,
@@ -67,15 +70,19 @@ export function DeviceControlTab() {
     setLoading(true);
     setErrorMsg(null);
     try {
-      const [res, auditRes, cuStatus] = await Promise.all([
+      const [res, auditRes, cuStatus, sbStatus] = await Promise.all([
         api.getBuiltinSkillsStatus(),
         api.getComputerAudit(15).catch(() => ({ records: [] })),
-        api.getComputerUseStatus().catch(() => null)
+        api.getComputerUseStatus().catch(() => null),
+        api.getSandboxDesktopStatus().catch(() => null)
       ]);
       setHub(res);
       setAuditRecords(auditRes.records);
       if (cuStatus) {
         setCuDriverInfo(cuStatus as { driver?: string; nativeBinaryAvailable?: boolean });
+      }
+      if (sbStatus) {
+        setSandboxStatus(sbStatus);
       }
     } catch (err) {
       setErrorMsg(
@@ -794,10 +801,97 @@ export function DeviceControlTab() {
               }
               className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800 focus:border-slate-400 focus:outline-none"
             >
-              <option value="auto">{isZh ? '自动优选 (Rust 优先)' : 'Auto (Rust Preferred)'}</option>
-              <option value="native-rust">{isZh ? 'Rust 原生 Win32' : 'Rust Native Win32'}</option>
-              <option value="powershell-uia">{isZh ? 'PowerShell UIA 兼容' : 'PowerShell UIA'}</option>
+              <option value="auto">{isZh ? '自动优选 (本机原生优先)' : 'Auto (Native Preferred)'}</option>
+              <option value="native-rust">{isZh ? 'Windows Rust 原生 Win32' : 'Windows Rust Native Win32'}</option>
+              <option value="powershell-uia">{isZh ? 'Windows PowerShell UIA' : 'Windows PowerShell UIA'}</option>
+              <option value="macos-swift">{isZh ? 'macOS Swift (AXUIElement)' : 'macOS Swift (AXUIElement)'}</option>
+              <option value="linux-atspi">{isZh ? 'Linux AT-SPI2 (X11/Wayland)' : 'Linux AT-SPI2 (X11/Wayland)'}</option>
             </select>
+          </div>
+
+          {/* Phase 7: Isolated Sandbox Virtual Desktop */}
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-3">
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-2 text-xs font-medium text-slate-900">
+                <span>{isZh ? '沙盒虚拟桌面无打扰执行 (Xvfb / noVNC)' : 'Isolated Sandbox Virtual Desktop (Xvfb / noVNC)'}</span>
+                {sandboxStatus && (
+                  <span
+                    className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                      sandboxStatus.running
+                        ? 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200'
+                        : sandboxStatus.dockerAvailable
+                          ? 'bg-sky-50 text-sky-700 ring-1 ring-sky-200'
+                          : 'bg-slate-100 text-slate-500'
+                    }`}
+                  >
+                    {sandboxStatus.running
+                      ? isZh
+                        ? '运行中'
+                        : 'Running'
+                      : sandboxStatus.dockerAvailable
+                        ? isZh
+                          ? 'Docker 就绪'
+                          : 'Docker Ready'
+                        : isZh
+                          ? '未检测到 Docker'
+                          : 'No Docker'}
+                  </span>
+                )}
+              </div>
+              <div className="mt-0.5 text-xs text-slate-500">
+                {sandboxStatus?.detail ||
+                  (isZh
+                    ? '在独立容器中运行无人值守 GUI 桌面任务，不抢占宿主机鼠标键盘，可在内置浏览器实时围观接管。'
+                    : 'Run unattended GUI automation inside an isolated container without disturbing host input.')}
+              </div>
+            </div>
+            <div className="flex shrink-0 items-center gap-2">
+              {sandboxStatus?.previewUrl && (
+                <a
+                  href={sandboxStatus.previewUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-1.5 text-xs font-medium text-sky-700 hover:bg-sky-100"
+                >
+                  {isZh ? '实时围观' : 'Live View'}
+                </a>
+              )}
+              <button
+                type="button"
+                disabled={sandboxBusy || !sandboxStatus?.dockerAvailable}
+                onClick={async () => {
+                  setSandboxBusy(true);
+                  setErrorMsg(null);
+                  try {
+                    const next = sandboxStatus?.running
+                      ? await api.stopSandboxDesktop()
+                      : await api.startSandboxDesktop();
+                    setSandboxStatus(next);
+                  } catch (err) {
+                    setErrorMsg(err instanceof Error ? err.message : String(err));
+                  } finally {
+                    setSandboxBusy(false);
+                  }
+                }}
+                className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition disabled:opacity-50 ${
+                  sandboxStatus?.running
+                    ? 'border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100'
+                    : 'bg-slate-900 text-white hover:bg-slate-800'
+                }`}
+              >
+                {sandboxBusy
+                  ? isZh
+                    ? '处理中...'
+                    : 'Working...'
+                  : sandboxStatus?.running
+                    ? isZh
+                      ? '停止沙盒'
+                      : 'Stop Sandbox'
+                    : isZh
+                      ? '启动沙盒桌面'
+                      : 'Start Sandbox'}
+              </button>
+            </div>
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-3">

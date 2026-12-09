@@ -151,6 +151,7 @@ import {
   recommendComputerUseLayer
 } from './services/computer-use/index.js';
 import { MobileDeviceRegistry } from './services/mobile-push.js';
+import { SandboxDesktopManager } from './services/sandbox-desktop.js';
 import {
   buildOrchestrationGuide,
   inspectOrchestrationStatus,
@@ -255,6 +256,7 @@ export class PhasorRuntime {
   readonly browserBridge: BrowserBridgeManager;
   readonly computerUse: ComputerUseManager;
   readonly mobileDevices: MobileDeviceRegistry;
+  readonly sandboxDesktop: SandboxDesktopManager;
 
   constructor(private readonly dataDir: string) {
     this.logger = new DaemonLogger(dataDir);
@@ -263,6 +265,7 @@ export class PhasorRuntime {
     this.browserBridge = new BrowserBridgeManager(dataDir);
     this.computerUse = new ComputerUseManager(dataDir);
     this.mobileDevices = new MobileDeviceRegistry(dataDir);
+    this.sandboxDesktop = new SandboxDesktopManager();
     this.worktreesRoot = path.join(dataDir, 'worktrees');
     setDiscoveryCacheFile(path.join(dataDir, 'agents-cache.json'));
     for (const [scopeKey, tools] of Object.entries(this.store.getAllowedToolsMap())) {

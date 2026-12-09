@@ -1,24 +1,145 @@
 import { type ChildProcessWithoutNullStreams, spawn } from 'node:child_process';
 import fs from 'node:fs';
+import path from 'node:path';
+import readline from 'node:readline';
+import { fileURLToPath } from 'node:url';
+import type { TerminalHostStatus } from '@phasor/protocol';
 import type { WebSocket } from 'ws';
 
 interface TerminalSession {
   taskId: string;
   cwd: string;
   child: ChildProcessWithoutNullStreams | null;
+  remotePid: number | null;
   clients: Set<WebSocket>;
   buffer: string[];
 }
 
 const MAX_BUFFER_CHUNKS = 200;
 
+export function resolveNativeTerminalHostBinary(): string | null {
+  const exe = process.platform === 'win32' ? 'phasor-terminal-host.exe' : 'phasor-terminal-host';
+  const currentDir =
+    typeof __dirname === 'string'
+      ? __dirname
+      : import.meta.url
+        ? path.dirname(fileURLToPath(import.meta.url))
+        : process.cwd();
+
+  const candidates = [
+    process.env.PHASOR_TERMINAL_HOST_BIN?.trim() || '',
+    path.resolve(currentDir, '../../../native/terminal-host/target/release', exe),
+    path.resolve(currentDir, '../../native/terminal-host/target/release', exe),
+    path.resolve(process.cwd(), 'native/terminal-host/target/release', exe),
+    path.resolve(currentDir, '../native', exe)
+  ].filter(Boolean);
+
+  for (const candidate of candidates) {
+    try {
+      if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+        return candidate;
+      }
+    } catch {
+      // Ignore inaccessible candidate
+    }
+  }
+  return null;
+}
+
 export class TerminalManager {
   private readonly sessions = new Map<string, TerminalSession>();
+  private readonly nativeHostBin: string | null;
+  private hostProc: ChildProcessWithoutNullStreams | null = null;
+  private hostPid: number | null = null;
+
+  constructor(opts?: { enableNativeHost?: boolean; nativeHostBin?: string | null }) {
+    const enabled = opts?.enableNativeHost !== false && process.env.PHASOR_DISABLE_RUST_TERMINAL_HOST !== '1';
+    this.nativeHostBin = enabled
+      ? opts?.nativeHostBin !== undefined
+        ? opts.nativeHostBin
+        : resolveNativeTerminalHostBinary()
+      : null;
+  }
+
+  getStatus(): TerminalHostStatus {
+    return {
+      mode: this.hostProc && !this.hostProc.killed ? 'rust-host' : this.nativeHostBin ? 'rust-host' : 'node-direct',
+      nativeBinaryAvailable: Boolean(this.nativeHostBin),
+      hostPid: this.hostPid,
+      activeSessions: this.sessions.size
+    };
+  }
+
+  private ensureNativeHost(): ChildProcessWithoutNullStreams | null {
+    if (!this.nativeHostBin) return null;
+    if (this.hostProc && !this.hostProc.killed && this.hostProc.exitCode === null) {
+      return this.hostProc;
+    }
+
+    try {
+      const proc = spawn(this.nativeHostBin, [], {
+        windowsHide: true,
+        stdio: ['pipe', 'pipe', 'pipe']
+      });
+      this.hostProc = proc;
+      this.hostPid = proc.pid ?? null;
+
+      const rl = readline.createInterface({ input: proc.stdout });
+      rl.on('line', (line) => {
+        if (!line.trim()) return;
+        try {
+          const msg = JSON.parse(line) as {
+            event?: string;
+            taskId?: string;
+            data?: string;
+            pid?: number;
+            hostPid?: number;
+            code?: number;
+            message?: string;
+          };
+          if (msg.event === 'ready' && typeof msg.hostPid === 'number') {
+            this.hostPid = msg.hostPid;
+            return;
+          }
+          if (!msg.taskId) return;
+          const session = this.sessions.get(msg.taskId);
+          if (!session) return;
+          if (msg.event === 'spawned' && typeof msg.pid === 'number') {
+            session.remotePid = msg.pid;
+          } else if (msg.event === 'output' && typeof msg.data === 'string') {
+            this.pushOutput(session, msg.data);
+          } else if (msg.event === 'exit') {
+            session.remotePid = null;
+            this.pushOutput(session, `\r\n[phasor-terminal-host] Shell exited with code ${msg.code ?? 0}\r\n`);
+          } else if (msg.event === 'error' && msg.message) {
+            this.pushOutput(session, `\r\n[phasor-terminal-host] Error: ${msg.message}\r\n`);
+          }
+        } catch {
+          // Ignore non-JSON lines
+        }
+      });
+
+      proc.on('exit', () => {
+        if (this.hostProc === proc) {
+          this.hostProc = null;
+          this.hostPid = null;
+        }
+      });
+
+      return proc;
+    } catch {
+      return null;
+    }
+  }
 
   private getOrCreate(taskId: string, cwd: string): TerminalSession {
     const existing = this.sessions.get(taskId);
     if (existing) {
-      if (!existing.child || existing.child.killed) {
+      if (this.nativeHostBin) {
+        if (!existing.remotePid) {
+          this.spawnShell(existing);
+        }
+      } else if (!existing.child || existing.child.killed) {
         this.spawnShell(existing);
       }
       return existing;
@@ -28,6 +149,7 @@ export class TerminalManager {
       taskId,
       cwd,
       child: null,
+      remotePid: null,
       clients: new Set(),
       buffer: []
     };
@@ -50,12 +172,21 @@ export class TerminalManager {
   }
 
   private spawnShell(session: TerminalSession): void {
+    const safeCwd = fs.existsSync(session.cwd) ? session.cwd : process.cwd();
+    const host = this.ensureNativeHost();
+    if (host) {
+      host.stdin.write(
+        `${JSON.stringify({ op: 'spawn', taskId: session.taskId, cwd: safeCwd })}\n`
+      );
+      this.pushOutput(session, `\r\n[phasor-terminal-host] Attached persistent Rust shell in ${safeCwd}\r\n`);
+      return;
+    }
+
     const isWindows = process.platform === 'win32';
     const command = isWindows ? 'powershell.exe' : (process.env.SHELL || '/bin/bash');
     const args = isWindows
       ? ['-NoLogo', '-NoExit', '-Command', '[Console]::OutputEncoding = [System.Text.Encoding]::UTF8']
       : ['-i'];
-    const safeCwd = fs.existsSync(session.cwd) ? session.cwd : process.cwd();
 
     const child = spawn(command, args, {
       cwd: safeCwd,
@@ -95,15 +226,28 @@ export class TerminalManager {
       try {
         const msg = JSON.parse(String(raw)) as { type?: string; data?: string };
         if (msg.type === 'input' && typeof msg.data === 'string') {
-          if (!session.child || session.child.killed) {
-            this.spawnShell(session);
+          const host = this.hostProc && !this.hostProc.killed ? this.hostProc : null;
+          if (host) {
+            host.stdin.write(
+              `${JSON.stringify({ op: 'write', taskId: session.taskId, data: msg.data })}\n`
+            );
+          } else {
+            if (!session.child || session.child.killed) {
+              this.spawnShell(session);
+            }
+            session.child?.stdin.write(msg.data);
           }
-          session.child?.stdin.write(msg.data);
         } else if (msg.type === 'restart') {
-          try {
-            session.child?.kill('SIGTERM');
-          } catch {
-            // Ignore kill error
+          const host = this.hostProc && !this.hostProc.killed ? this.hostProc : null;
+          if (host) {
+            host.stdin.write(`${JSON.stringify({ op: 'kill', taskId: session.taskId })}\n`);
+            session.remotePid = null;
+          } else {
+            try {
+              session.child?.kill('SIGTERM');
+            } catch {
+              // Ignore kill error
+            }
           }
           this.spawnShell(session);
         }
@@ -120,6 +264,13 @@ export class TerminalManager {
   closeTask(taskId: string): void {
     const session = this.sessions.get(taskId);
     if (!session) return;
+    if (this.hostProc && !this.hostProc.killed) {
+      try {
+        this.hostProc.stdin.write(`${JSON.stringify({ op: 'kill', taskId })}\n`);
+      } catch {
+        // Ignore write error
+      }
+    }
     try {
       session.child?.kill('SIGTERM');
     } catch {
@@ -138,7 +289,7 @@ export class TerminalManager {
   getTaskPids(): Map<string, number> {
     const result = new Map<string, number>();
     for (const [taskId, session] of this.sessions.entries()) {
-      const pid = session.child?.pid;
+      const pid = session.remotePid ?? session.child?.pid;
       if (typeof pid === 'number' && pid > 0 && !session.child?.killed) {
         result.set(taskId, pid);
       }
@@ -149,6 +300,15 @@ export class TerminalManager {
   closeAll(): void {
     for (const taskId of [...this.sessions.keys()]) {
       this.closeTask(taskId);
+    }
+    if (this.hostProc) {
+      try {
+        this.hostProc.kill('SIGTERM');
+      } catch {
+        // Ignore kill error
+      }
+      this.hostProc = null;
+      this.hostPid = null;
     }
   }
 }

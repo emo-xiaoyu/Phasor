@@ -1345,7 +1345,9 @@ export type BrowserSkillSettings = z.infer<typeof BrowserSkillSettingsSchema>;
 export const ComputerUseDriverPreferenceSchema = z.enum([
   'auto',
   'native-rust',
-  'powershell-uia'
+  'powershell-uia',
+  'macos-swift',
+  'linux-atspi'
 ]);
 export type ComputerUseDriverPreference = z.infer<typeof ComputerUseDriverPreferenceSchema>;
 
@@ -1413,6 +1415,32 @@ export const MobileDeviceRegistrationSchema = RegisterMobileDeviceInputSchema.ex
   lastSeenAt: z.string()
 });
 export type MobileDeviceRegistration = z.infer<typeof MobileDeviceRegistrationSchema>;
+
+export const SandboxDesktopBackendSchema = z.enum(['docker-xvfb', 'xvfb-local', 'none']);
+export type SandboxDesktopBackend = z.infer<typeof SandboxDesktopBackendSchema>;
+
+export const SandboxDesktopStatusSchema = z.object({
+  backend: SandboxDesktopBackendSchema.default('none'),
+  dockerAvailable: z.boolean().default(false),
+  running: z.boolean().default(false),
+  containerName: z.string().default('phasor-sandbox-desktop'),
+  imageName: z.string().default('phasor-sandbox-desktop:latest'),
+  display: z.string().default(':99'),
+  vncPort: z.number().int().default(5900),
+  noVncPort: z.number().int().default(6080),
+  previewUrl: z.string().nullable().default(null),
+  startedAt: z.string().nullable().default(null),
+  detail: z.string().default('')
+});
+export type SandboxDesktopStatus = z.infer<typeof SandboxDesktopStatusSchema>;
+
+export const TerminalHostStatusSchema = z.object({
+  mode: z.enum(['rust-host', 'node-direct']).default('node-direct'),
+  nativeBinaryAvailable: z.boolean().default(false),
+  hostPid: z.number().int().nullable().default(null),
+  activeSessions: z.number().int().default(0)
+});
+export type TerminalHostStatus = z.infer<typeof TerminalHostStatusSchema>;
 
 export const BuiltinSkillIdSchema = z.enum([
   'phasor-orchestration',

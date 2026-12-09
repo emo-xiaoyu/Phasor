@@ -61,11 +61,13 @@ import type {
   Run,
   RuntimeTargetConnectionState,
   RuntimeTargetListResponse,
+  SandboxDesktopStatus,
   SpecialistPreset,
   StartRunInput,
   SystemDiagnostics,
   Task,
   TaskSubagentTracesResponse,
+  TerminalHostStatus,
   TestProviderInput,
   TestProviderResult,
   UpdateBotGroupInput,
@@ -801,6 +803,12 @@ export const api = {
   correctVoiceText: (input: VoiceCorrectInput) => phasorClient.correctVoiceText(input),
   getComputerAudit: (limit = 20) =>
     request<{ records: ComputerActionAuditRecord[] }>(`/api/computer/audit?limit=${limit}`),
+  getSandboxDesktopStatus: () => request<SandboxDesktopStatus>('/api/computer/sandbox/status'),
+  startSandboxDesktop: () =>
+    request<SandboxDesktopStatus>('/api/computer/sandbox/start', { method: 'POST' }),
+  stopSandboxDesktop: () =>
+    request<SandboxDesktopStatus>('/api/computer/sandbox/stop', { method: 'POST' }),
+  getTerminalHostStatus: () => request<TerminalHostStatus>('/api/system/terminal-host'),
   listMobileDevices: () => request<{ devices: MobileDeviceRegistration[] }>('/api/mobile/devices'),
   deleteMobileDevice: (deviceId: string) =>
     request<{ ok: boolean }>(`/api/mobile/devices/${encodeURIComponent(deviceId)}`, {

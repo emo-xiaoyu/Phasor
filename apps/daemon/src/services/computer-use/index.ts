@@ -6,6 +6,8 @@ import type {
   ComputerUseLayer,
   ComputerUseSettings
 } from '@phasor/protocol';
+import { LinuxAtSpiComputerDriver } from './linux-driver.js';
+import { MacOsSwiftComputerDriver } from './macos-driver.js';
 import {
   NativeWin32ComputerDriver,
   resolveNativeWin32ComputerBinary
@@ -118,6 +120,8 @@ export class ComputerUseManager {
   private readonly customDriver: ComputerDriver | null;
   private readonly nativeDriver: NativeWin32ComputerDriver;
   private readonly fallbackDriver: Win32UiaDriver;
+  private readonly macDriver: MacOsSwiftComputerDriver;
+  private readonly linuxDriver: LinuxAtSpiComputerDriver;
   private readonly capturesDir: string;
   private readonly uiRefCache = new Map<number, Map<string, ComputerUiNodeRef>>();
   private readonly auditRecords: ComputerActionAuditRecord[] = [];
@@ -129,11 +133,19 @@ export class ComputerUseManager {
     this.customDriver = driver ?? null;
     this.nativeDriver = new NativeWin32ComputerDriver();
     this.fallbackDriver = new Win32UiaDriver();
+    this.macDriver = new MacOsSwiftComputerDriver();
+    this.linuxDriver = new LinuxAtSpiComputerDriver();
   }
 
   private resolveDriver(settings?: ComputerUseSettings): ComputerDriver {
     if (this.customDriver) return this.customDriver;
     const pref = settings?.preferredDriver ?? 'auto';
+    if (process.platform === 'darwin' || pref === 'macos-swift') {
+      return this.macDriver;
+    }
+    if (process.platform === 'linux' || pref === 'linux-atspi') {
+      return this.linuxDriver;
+    }
     if (pref === 'powershell-uia') {
       return this.fallbackDriver;
     }
@@ -210,6 +222,8 @@ export class ComputerUseManager {
     this.customDriver?.dispose();
     this.nativeDriver.dispose();
     this.fallbackDriver.dispose();
+    this.macDriver.dispose();
+    this.linuxDriver.dispose();
   }
 
   clearEmergencyStop(): void {
@@ -426,5 +440,7 @@ export class ComputerUseManager {
     this.customDriver?.dispose();
     this.nativeDriver.dispose();
     this.fallbackDriver.dispose();
+    this.macDriver.dispose();
+    this.linuxDriver.dispose();
   }
 }
