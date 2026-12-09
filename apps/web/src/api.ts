@@ -459,7 +459,20 @@ export const api = {
     request<{ emergencyStopped: boolean }>('/api/computer/emergency-stop', { method: 'POST' }),
   resumeComputerUse: () =>
     request<{ emergencyStopped: boolean }>('/api/computer/resume', { method: 'POST' }),
-  getGitOverview: (taskId: string) => request<GitOverview>(`/api/tasks/${taskId}/git/overview`),
+  getGitOverview: (taskId: string, branch?: string) =>
+    request<GitOverview>(
+      `/api/tasks/${taskId}/git/overview${branch ? `?branch=${encodeURIComponent(branch)}` : ''}`
+    ),
+  getGitBranchDiff: (taskId: string, branch: string) =>
+    request<{
+      branch: string;
+      baseBranch: string | null;
+      tipSha: string;
+      tipMessage: string;
+      aheadCount: number;
+      stat: string;
+      diff: string;
+    }>(`/api/tasks/${taskId}/git/branch-diff?branch=${encodeURIComponent(branch)}`),
   getGitCommitDiff: (taskId: string, sha: string) =>
     request<{ sha: string; stat: string; diff: string }>(
       `/api/tasks/${taskId}/git/commit/${encodeURIComponent(sha)}`

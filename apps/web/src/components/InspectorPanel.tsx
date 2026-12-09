@@ -234,11 +234,10 @@ export function InspectorPanel() {
     }
   }, [selectedTaskId, refreshDiff]);
 
-  useEffect(() => {
-    if (inspectorPanels.includes('diff') && selectedTaskId) {
-      void loadGitOverview();
-    }
-  }, [inspectorPanels, selectedTaskId, loadGitOverview]);
+  const handleRefreshGitDiff = useCallback(async () => {
+    if (!selectedTaskId) return;
+    await refreshDiff(selectedTaskId);
+  }, [selectedTaskId, refreshDiff]);
 
   useEffect(() => {
     setSelectedCommitSha(null);
@@ -1104,27 +1103,18 @@ export function InspectorPanel() {
                 )}
                 {panelId === 'diff' && (
                   <div className="flex h-full min-h-0 flex-col overflow-hidden bg-white text-xs">
-                    {renderSectionHeader(
-                      'diff',
-                      <GitBranch className="h-3.5 w-3.5 text-sky-600" />,
-                      'Git',
-                      task ? (
-                        <button
-                          type="button"
-                          onClick={() => void api.openLocalPath(task.worktreePath)}
-                          className="rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-medium text-slate-600 hover:bg-slate-100"
-                        >
-                          {isZh ? '打开项目' : 'Open'}
-                        </button>
-                      ) : undefined
-                    )}
+                    {isStacked &&
+                      renderSectionHeader(
+                        'diff',
+                        <GitBranch className="h-3.5 w-3.5 text-sky-600" />,
+                        'Git'
+                      )}
                     {selectedTaskId ? (
                       <GitWorkbenchPane
+                        key={selectedTaskId}
                         taskId={selectedTaskId}
                         diff={diff}
-                        onRefreshDiff={async () => {
-                          await refreshDiff(selectedTaskId);
-                        }}
+                        onRefreshDiff={handleRefreshGitDiff}
                       />
                     ) : (
                       <div className="flex flex-1 items-center justify-center p-6 text-slate-400">

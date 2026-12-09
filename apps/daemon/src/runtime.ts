@@ -3256,7 +3256,7 @@ When running inside Phasor, these environment variables are injected automatical
     return true;
   }
 
-  getGitOverview(taskId: string): GitOverview | null {
+  getGitOverview(taskId: string, branch?: string): GitOverview | null {
     const task = this.store.getTask(taskId);
     if (!task) return null;
     const cwd = fs.existsSync(task.worktreePath) ? task.worktreePath : task.repoPath;
@@ -3328,16 +3328,35 @@ When running inside Phasor, these environment variables are injected automatical
       })
       .filter((b) => b.name && !b.name.includes('HEAD ->'));
 
-    const logRaw =
-      runGit([
-        'log',
-        '--all',
-        '--topo-order',
-        '-n',
-        '60',
-        '--pretty=format:%H%x1f%h%x1f%P%x1f%s%x1f%an%x1f%ad%x1f%D',
-        '--date=short'
-      ]) ?? '';
+    const safeBranch = branch?.trim();
+    const isValidBranchRef = Boolean(
+      safeBranch &&
+        !safeBranch.startsWith('-') &&
+        !/[\s~^:?*\\[\]@{]/.test(safeBranch) &&
+        !safeBranch.includes('..')
+    );
+
+    const logArgs = isValidBranchRef
+      ? [
+          'log',
+          safeBranch!,
+          '--topo-order',
+          '-n',
+          '60',
+          '--pretty=format:%H%x1f%h%x1f%P%x1f%s%x1f%an%x1f%ad%x1f%D',
+          '--date=short'
+        ]
+      : [
+          'log',
+          '--all',
+          '--topo-order',
+          '-n',
+          '60',
+          '--pretty=format:%H%x1f%h%x1f%P%x1f%s%x1f%an%x1f%ad%x1f%D',
+          '--date=short'
+        ];
+
+    const logRaw = runGit(logArgs) ?? '';
     const commits: GitCommitInfo[] = logRaw
       .split(/\r?\n/)
       .filter(Boolean)
@@ -3374,6 +3393,87 @@ When running inside Phasor, these environment variables are injected automatical
       commits,
       changedFiles,
       changedEntries
+    };
+  }
+
+  getGitBranchDiff(
+    taskId: string,
+    branchName: string
+  ): {
+    branch: string;
+    baseBranch: string | null;
+    tipSha: string;
+    tipMessage: string;
+    aheadCount: number;
+    stat: string;
+    diff: string;
+  } | null {
+    const task = this.store.getTask(taskId);
+    if (!task) return null;
+    const cleanBranch = branchName.trim();
+    if (
+      !cleanBranch ||
+      cleanBranch.startsWith('-') ||
+      /[\s~^:?*\\[\]@{]/.test(cleanBranch) ||
+      cleanBranch.includes('..')
+    ) {
+      return null;
+    }
+    const cwd = fs.existsSync(task.worktreePath) ? task.worktreePath : task.repoPath;
+    const runGit = (args: string[]): string | null => {
+      try {
+        return execFileSync('git', args, {
+          cwd,
+          encoding: 'utf8',
+          stdio: ['ignore', 'pipe', 'pipe'],
+          timeout: 8000
+        });
+      } catch {
+        return null;
+      }
+    };
+
+    const tipSha = runGit(['rev-parse', '--verify', cleanBranch])?.trim();
+    if (!tipSha) return null;
+    const tipMessage = runGit(['log', '-1', '--pretty=format:%s', tipSha])?.trim() ?? '';
+
+    const baseCandidates = ['main', 'master', 'origin/main', 'origin/master'];
+    let baseBranch: string | null = null;
+    for (const candidate of baseCandidates) {
+      if (candidate === cleanBranch) continue;
+      if (runGit(['rev-parse', '--verify', candidate])?.trim()) {
+        baseBranch = candidate;
+        break;
+      }
+    }
+
+    let aheadCount = 0;
+    let stat = '';
+    let diff = '';
+
+    if (baseBranch) {
+      const countRaw = runGit(['rev-list', '--count', `${baseBranch}..${cleanBranch}`])?.trim();
+      aheadCount = Number.parseInt(countRaw ?? '0', 10) || 0;
+      if (aheadCount > 0) {
+        stat = (runGit(['diff', '--stat', `${baseBranch}...${cleanBranch}`]) ?? '').trim();
+        diff = (runGit(['diff', '--no-color', `${baseBranch}...${cleanBranch}`]) ?? '').slice(0, 120_000);
+      }
+    }
+
+    // If this IS the base branch or has no diff against base, show its latest commit diff.
+    if (!diff.trim()) {
+      stat = (runGit(['show', '-m', '--first-parent', '--stat', '--oneline', tipSha]) ?? '').trim();
+      diff = (runGit(['show', '-m', '--first-parent', '--patch', '--no-color', tipSha]) ?? '').slice(0, 120_000);
+    }
+
+    return {
+      branch: cleanBranch,
+      baseBranch,
+      tipSha,
+      tipMessage,
+      aheadCount,
+      stat,
+      diff
     };
   }
 
