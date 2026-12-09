@@ -576,10 +576,11 @@ export class PhasorStore {
     return run;
   }
 
-  listArtifacts(taskId: string): Artifact[] {
-    return this.state.artifacts
-      .filter((a) => a.taskId === taskId)
-      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  listArtifacts(taskId?: string): Artifact[] {
+    const items = taskId
+      ? this.state.artifacts.filter((a) => a.taskId === taskId)
+      : [...this.state.artifacts];
+    return items.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }
 
   addArtifact(artifact: Artifact): Artifact {

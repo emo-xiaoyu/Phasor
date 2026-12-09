@@ -70,6 +70,8 @@ import type {
   UpsertBotPlaybookInput,
   UpsertBotSkillInput,
   UpsertSpecialistInput,
+  UsageAnalyticsResponse,
+  UsageTimeRange,
   WorkflowRun,
   WorkflowTemplate,
   WorktreeInfo,
@@ -445,6 +447,18 @@ export const api = {
       lastActionAt: string | null;
       accessMode: 'denylist' | 'allowlist';
     }>('/api/computer/status'),
+  getUsageAnalytics: (params?: {
+    range?: UsageTimeRange;
+    agentId?: string | null;
+    repoPath?: string | null;
+  }) => {
+    const qs = new URLSearchParams();
+    if (params?.range) qs.set('range', params.range);
+    if (params?.agentId) qs.set('agentId', params.agentId);
+    if (params?.repoPath) qs.set('repoPath', params.repoPath);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return request<UsageAnalyticsResponse>(`/api/analytics/usage${suffix}`);
+  },
   triggerComputerEmergencyStop: () =>
     request<{ emergencyStopped: boolean }>('/api/computer/emergency-stop', { method: 'POST' }),
   resumeComputerUse: () =>

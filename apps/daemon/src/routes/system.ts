@@ -17,6 +17,7 @@ import {
   SubmitAgentLoginCodeInputSchema,
   TestProviderInputSchema,
   UpsertSpecialistInputSchema,
+  UsageTimeRangeSchema,
   WorkflowTemplateSchema
 } from '@phasor/protocol';
 import type { Hono } from 'hono';
@@ -844,6 +845,15 @@ export function registerSystemRoutes(
 
   app.get('/api/system/diagnostics', (c) => {
     return c.json(runtime.getSystemDiagnostics());
+  });
+
+  app.get('/api/analytics/usage', (c) => {
+    const rawRange = c.req.query('range') || '7d';
+    const parsedRange = UsageTimeRangeSchema.safeParse(rawRange);
+    const range = parsedRange.success ? parsedRange.data : '7d';
+    const agentId = c.req.query('agentId') || null;
+    const repoPath = c.req.query('repoPath') || null;
+    return c.json(runtime.getUsageAnalytics({ range, agentId, repoPath }));
   });
 
   app.get('/api/system/update-check', async (c) => {

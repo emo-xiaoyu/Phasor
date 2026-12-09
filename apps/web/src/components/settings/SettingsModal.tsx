@@ -1,4 +1,5 @@
 import {
+  BarChart3,
   Bell,
   Bot,
   Cloud,
@@ -6,6 +7,7 @@ import {
   Gauge,
   GitBranch,
   Globe,
+  Monitor,
   Package,
   Plug,
   Radio,
@@ -28,6 +30,7 @@ import { AccountsPoolTab } from './AccountsPoolTab';
 import { AgentAuthModal } from './AgentAuthModal';
 import { AgentEnginesTab } from './AgentEnginesTab';
 import { ChannelsMobileTab } from './ChannelsMobileTab';
+import { DeviceControlTab } from './DeviceControlTab';
 import { GeneralSystemTab } from './GeneralSystemTab';
 import { GitWorktreeTab } from './GitWorktreeTab';
 import { McpServersTab } from './McpServersTab';
@@ -43,6 +46,7 @@ import { QuotasDisplayTab } from './QuotasDisplayTab';
 import { RemoteHostsTab } from './RemoteHostsTab';
 import { SkillsRegistryTab } from './SkillsRegistryTab';
 import { SpecialistsTab } from './SpecialistsTab';
+import { UsageAnalyticsTab } from './UsageAnalyticsTab';
 
 interface NavItem {
   id: SettingsTab;
@@ -64,6 +68,7 @@ export function SettingsModal() {
         { id: 'accounts', icon: UserCheck, ready: true },
         { id: 'providers', icon: Cloud, ready: true },
         { id: 'quotas', icon: Gauge, ready: true },
+        { id: 'usage', icon: BarChart3, ready: true },
         { id: 'specialists', icon: ShieldCheck, ready: true },
         { id: 'proxy', icon: Globe, ready: true }
       ]
@@ -81,6 +86,7 @@ export function SettingsModal() {
       items: [
         { id: 'plugins', icon: Package, ready: true },
         { id: 'orchestration', icon: Workflow, ready: true },
+        { id: 'deviceControl', icon: Monitor, ready: true },
         { id: 'skills', icon: Sparkles, ready: true },
         { id: 'mcp', icon: Plug, ready: true },
         { id: 'channels', icon: Radio, ready: true },
@@ -215,6 +221,7 @@ export function SettingsModal() {
               {settingsTab === 'accounts' && <AccountsPoolTab />}
               {settingsTab === 'providers' && <ProvidersHubTab />}
               {settingsTab === 'quotas' && <QuotasDisplayTab />}
+              {settingsTab === 'usage' && <UsageAnalyticsTab />}
               {settingsTab === 'notifications' && <NotificationsDanmakuTab />}
               {settingsTab === 'plugins' && <PluginsHubTab />}
               {settingsTab === 'specialists' && <SpecialistsTab />}
@@ -224,6 +231,7 @@ export function SettingsModal() {
               {settingsTab === 'projects' && <ProjectsSnippetsTab />}
               {settingsTab === 'skills' && <SkillsRegistryTab />}
               {settingsTab === 'orchestration' && <OrchestrationTab />}
+              {settingsTab === 'deviceControl' && <DeviceControlTab />}
               {settingsTab === 'mcp' && <McpServersTab />}
               {settingsTab === 'channels' && <ChannelsMobileTab />}
               {settingsTab === 'remote' && <RemoteHostsTab />}
