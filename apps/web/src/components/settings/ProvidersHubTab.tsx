@@ -12,11 +12,13 @@ import {
   Cloud,
   Download,
   Plus,
+  RefreshCw,
   Save,
   Trash2,
+  Wallet,
   X
 } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { api } from '../../api';
 import { useI18n } from '../../i18n';
 import { usePhasorStore } from '../../store';
@@ -216,11 +218,16 @@ const DISTRIBUTABLE_AGENTS: Array<{ id: AgentId; label: string }> = [
 ];
 
 export function ProvidersHubTab() {
-  const { settings, saveSettings } = usePhasorStore();
+  const { settings, providerBalances, saveSettings, refreshProviderBalances } = usePhasorStore();
   const { t, locale } = useI18n();
   const isZh = locale === 'zh';
 
   const providers = settings.providers ?? [];
+  const [refreshingBalances, setRefreshingBalances] = useState(false);
+
+  useEffect(() => {
+    void refreshProviderBalances(false);
+  }, [refreshProviderBalances]);
   const [selectedPresetId, setSelectedPresetId] = useState<string>(
     providers[0]?.presetId ?? 'zai-glm'
   );
@@ -411,15 +418,34 @@ export function ProvidersHubTab() {
       <div>
         <div className="mb-2 flex items-center justify-between text-[11px]">
           <span className="font-semibold text-slate-700">{isZh ? '套餐预设' : 'Presets'}</span>
-          <span className="text-slate-400">
-            {providers.filter((p) => p.enabled && (p.hasApiKey || p.apiKey)).length}{' '}
-            {isZh ? '个已配置' : 'configured'}
-          </span>
+          <div className="flex items-center gap-2">
+            <span className="text-slate-400">
+              {providers.filter((p) => p.enabled && (p.hasApiKey || p.apiKey)).length}{' '}
+              {isZh ? '个已配置' : 'configured'}
+            </span>
+            <button
+              type="button"
+              disabled={refreshingBalances}
+              onClick={async () => {
+                setRefreshingBalances(true);
+                try {
+                  await refreshProviderBalances(true);
+                } finally {
+                  setRefreshingBalances(false);
+                }
+              }}
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-medium text-slate-600 hover:bg-slate-50 disabled:opacity-50"
+            >
+              <RefreshCw className={`h-3 w-3 ${refreshingBalances ? 'animate-spin' : ''}`} />
+              <span>{isZh ? '刷新余额 / 额度' : 'Refresh Balances'}</span>
+            </button>
+          </div>
         </div>
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
           {PROVIDER_PRESETS.map((preset) => {
             const saved = providers.find((p) => p.presetId === preset.presetId);
             const configured = Boolean(saved && (saved.hasApiKey || saved.apiKey));
+            const bal = saved ? providerBalances[saved.id] : undefined;
             const active = selectedPresetId === preset.presetId;
             return (
               <button
@@ -454,6 +480,12 @@ export function ProvidersHubTab() {
                 <span className="mt-1.5 w-full truncate font-mono text-[10px] text-slate-400">
                   {preset.baseUrl || (isZh ? '自己填地址、Key 和模型' : 'Custom endpoint & key')}
                 </span>
+                {bal?.summaryText && (
+                  <span className="mt-1.5 inline-flex items-center gap-1 rounded bg-emerald-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-700">
+                    <Wallet className="h-2.5 w-2.5" />
+                    {bal.summaryText}
+                  </span>
+                )}
               </button>
             );
           })}
@@ -463,9 +495,15 @@ export function ProvidersHubTab() {
       {/* Selected Provider Editor */}
       <div className="space-y-4 rounded-2xl border border-slate-200/90 bg-white p-5 shadow-2xs">
         <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-3">
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Cloud className="h-4 w-4 text-sky-600" />
             <span className="text-sm font-bold text-slate-900">{draft.name}</span>
+            {providerBalances[draft.id]?.summaryText && (
+              <span className="inline-flex items-center gap-1 rounded-md bg-emerald-50 px-2 py-0.5 font-mono text-[10px] font-semibold text-emerald-700">
+                <Wallet className="h-3 w-3" />
+                {providerBalances[draft.id].summaryText}
+              </span>
+            )}
           </div>
           <label className="inline-flex cursor-pointer items-center gap-2 text-[11px] font-medium text-slate-700">
             <input

@@ -711,7 +711,7 @@ export function AgentEnginesTab() {
           </div>
           <div className="flex items-center gap-2">
             {selectedAgent.available &&
-              (selectedAgent.supportsOAuthLogin || selectedAgent.consoleKeyUrl) && (
+              (selectedAgent.supportsOAuthLogin || selectedAgent.supportsApiKeyInAccounts) && (
                 <button
                   type="button"
                   onClick={() =>
@@ -801,7 +801,7 @@ export function AgentEnginesTab() {
             <div className="flex items-center gap-2">
               {selectedAgent.available &&
                 selectedAgent.authStatus !== 'ready' &&
-                (selectedAgent.supportsOAuthLogin || selectedAgent.consoleKeyUrl) && (
+                (selectedAgent.supportsOAuthLogin || selectedAgent.supportsApiKeyInAccounts) && (
                   <button
                     type="button"
                     onClick={() =>
@@ -829,13 +829,17 @@ export function AgentEnginesTab() {
             <div className="text-[11px] font-semibold text-slate-700">
               {t.settings.engines.detectedAccountsTitle} ({agentProfiles.length})
             </div>
-            {selectedAgent.id !== 'simulator' && (
+            {selectedAgent.id !== 'simulator' &&
+              (selectedAgent.supportsOAuthLogin || selectedAgent.supportsApiKeyInAccounts) && (
               <button
                 type="button"
                 onClick={() =>
                   openAuthModal({
                     agentId: selectedAgent.id,
-                    createNewSlot: agentProfiles.some((p) => p.authenticated),
+                    createNewSlot:
+                      selectedAgent.id === 'antigravity'
+                        ? false
+                        : agentProfiles.some((p) => p.authenticated),
                     initialMode: selectedAgent.supportsOAuthLogin ? 'oauth' : 'apikey'
                   })
                 }
@@ -898,9 +902,16 @@ export function AgentEnginesTab() {
                           5h {isZh ? `剩 ${remainPct}%` : `${remainPct}% left`}
                         </span>
                       )}
+                      {acct.balanceInfo?.summaryText && (
+                        <span className="rounded bg-emerald-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-700">
+                          {acct.balanceInfo.summaryText}
+                        </span>
+                      )}
                     </div>
                     <div className="flex shrink-0 items-center gap-1.5">
-                      {!isAuthed && selectedAgent.available && (selectedAgent.supportsOAuthLogin || selectedAgent.consoleKeyUrl) && (
+                      {!isAuthed &&
+                        selectedAgent.available &&
+                        (selectedAgent.supportsOAuthLogin || selectedAgent.supportsApiKeyInAccounts) && (
                         <button
                           type="button"
                           onClick={() =>

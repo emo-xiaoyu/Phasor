@@ -91,6 +91,170 @@ export const QuotaWindowSchema = z.object({
 });
 export type QuotaWindow = z.infer<typeof QuotaWindowSchema>;
 
+export const AccountBalanceInfoSchema = z.object({
+  kind: z.enum(['credit', 'token_plan', 'hybrid']).default('credit'),
+  currency: z.string().nullable().default(null),
+  totalBalance: z.number().nullable().default(null),
+  grantedBalance: z.number().nullable().default(null),
+  toppedUpBalance: z.number().nullable().default(null),
+  usedAmount: z.number().nullable().default(null),
+  isAvailable: z.boolean().nullable().default(null),
+  planName: z.string().nullable().default(null),
+  summaryText: z.string().nullable().default(null),
+  quotaWindowPrimary: QuotaWindowSchema.nullable().default(null),
+  quotaWindowSecondary: QuotaWindowSchema.nullable().default(null),
+  checkedAt: z.string(),
+  error: z.string().nullable().default(null)
+});
+export type AccountBalanceInfo = z.infer<typeof AccountBalanceInfoSchema>;
+
+export const ProviderBalanceSnapshotSchema = z.object({
+  providerId: z.string(),
+  balance: AccountBalanceInfoSchema
+});
+export type ProviderBalanceSnapshot = z.infer<typeof ProviderBalanceSnapshotSchema>;
+
+export const OAuthProviderOptionSchema = z.object({
+  id: z.string(),
+  label: z.string(),
+  description: z.string().optional(),
+  method: z.string().optional()
+});
+export type OAuthProviderOption = z.infer<typeof OAuthProviderOptionSchema>;
+
+export const PiOfficialProviderSpecSchema = z.object({
+  id: z.string(),
+  label: z.string(),
+  envKey: z.string(),
+  consoleUrl: z.string(),
+  baseUrlHint: z.string().optional(),
+  defaultModels: z.array(z.string()).default([])
+});
+export type PiOfficialProviderSpec = z.infer<typeof PiOfficialProviderSpecSchema>;
+
+export const PI_OFFICIAL_API_PROVIDERS: PiOfficialProviderSpec[] = [
+  {
+    id: 'minimax-cn',
+    label: 'MiniMax (国内)',
+    envKey: 'MINIMAX_API_KEY',
+    consoleUrl: 'https://platform.minimaxi.com/user-center/basic-information/interface-key',
+    baseUrlHint: 'https://api.minimaxi.com',
+    defaultModels: ['minimax-cn/MiniMax-M3', 'minimax-cn/MiniMax-M3.1-Flash', 'minimax-cn/MiniMax-M2.7', 'minimax-cn/MiniMax-M2.7-highspeed']
+  },
+  {
+    id: 'minimax',
+    label: 'MiniMax (Global)',
+    envKey: 'MINIMAX_API_KEY',
+    consoleUrl: 'https://platform.minimax.io/user-center/basic-information/interface-key',
+    baseUrlHint: 'https://api.minimax.io',
+    defaultModels: ['minimax/MiniMax-M3', 'minimax/MiniMax-M3.1-Flash', 'minimax/MiniMax-M2.7', 'minimax/MiniMax-M2.7-highspeed']
+  },
+  {
+    id: 'deepseek',
+    label: 'DeepSeek (按量计费)',
+    envKey: 'DEEPSEEK_API_KEY',
+    consoleUrl: 'https://platform.deepseek.com/api_keys',
+    baseUrlHint: 'https://api.deepseek.com',
+    defaultModels: ['deepseek/deepseek-v4-pro', 'deepseek/deepseek-flash', 'deepseek/deepseek-chat', 'deepseek/deepseek-reasoner']
+  },
+  {
+    id: 'zai',
+    label: 'Z.ai GLM Coding Plan (Global)',
+    envKey: 'ZAI_API_KEY',
+    consoleUrl: 'https://z.ai/manage-apikey/apikey-list',
+    baseUrlHint: 'https://api.z.ai',
+    defaultModels: ['zai/glm-5.4', 'zai/glm-5.3', 'zai/glm-5']
+  },
+  {
+    id: 'zai-coding-cn',
+    label: '智谱 GLM Coding Plan (国内)',
+    envKey: 'ZAI_CODING_CN_API_KEY',
+    consoleUrl: 'https://open.bigmodel.cn/usercenter/apikeys',
+    baseUrlHint: 'https://open.bigmodel.cn',
+    defaultModels: ['zai-coding-cn/glm-5', 'zai-coding-cn/glm-4.5-air']
+  },
+  {
+    id: 'kimi-coding',
+    label: 'Kimi For Coding',
+    envKey: 'KIMI_API_KEY',
+    consoleUrl: 'https://www.kimi.com/code/console',
+    baseUrlHint: 'https://api.kimi.com/coding',
+    defaultModels: ['kimi-coding/kimi-for-coding', 'kimi-coding/k3.1-pro', 'kimi-coding/k3']
+  },
+  {
+    id: 'moonshotai-cn',
+    label: 'Moonshot AI (国内)',
+    envKey: 'MOONSHOT_API_KEY',
+    consoleUrl: 'https://platform.moonshot.cn/console/api-keys',
+    baseUrlHint: 'https://api.moonshot.cn',
+    defaultModels: ['moonshotai-cn/kimi-k2.5', 'moonshotai-cn/kimi-k2-thinking']
+  },
+  {
+    id: 'anthropic',
+    label: 'Anthropic Claude',
+    envKey: 'ANTHROPIC_API_KEY',
+    consoleUrl: 'https://console.anthropic.com/settings/keys',
+    baseUrlHint: 'https://api.anthropic.com',
+    defaultModels: ['anthropic/claude-sonnet-4-6', 'anthropic/claude-opus-4-6']
+  },
+  {
+    id: 'openai',
+    label: 'OpenAI',
+    envKey: 'OPENAI_API_KEY',
+    consoleUrl: 'https://platform.openai.com/api-keys',
+    baseUrlHint: 'https://api.openai.com',
+    defaultModels: ['openai/gpt-5.4', 'openai/o3']
+  },
+  {
+    id: 'google',
+    label: 'Google Gemini',
+    envKey: 'GEMINI_API_KEY',
+    consoleUrl: 'https://aistudio.google.com/apikey',
+    baseUrlHint: 'https://generativelanguage.googleapis.com',
+    defaultModels: ['google/gemini-2.5-pro', 'google/gemini-2.5-flash']
+  },
+  {
+    id: 'openrouter',
+    label: 'OpenRouter',
+    envKey: 'OPENROUTER_API_KEY',
+    consoleUrl: 'https://openrouter.ai/keys',
+    baseUrlHint: 'https://openrouter.ai/api/v1',
+    defaultModels: ['openrouter/anthropic/claude-sonnet-4.6', 'openrouter/openai/gpt-5.4']
+  },
+  {
+    id: 'qwen-token-plan-individual-cn',
+    label: '阿里云 Qwen Token Plan (国内)',
+    envKey: 'QWEN_TOKEN_PLAN_INDIVIDUAL_CN_API_KEY',
+    consoleUrl: 'https://bailian.console.aliyun.com/',
+    baseUrlHint: 'https://coding.dashscope.aliyuncs.com',
+    defaultModels: ['qwen-token-plan-individual-cn/qwen3-coder-plus']
+  },
+  {
+    id: 'xai',
+    label: 'xAI Grok',
+    envKey: 'XAI_API_KEY',
+    consoleUrl: 'https://console.x.ai/',
+    baseUrlHint: 'https://api.x.ai',
+    defaultModels: ['xai/grok-4']
+  },
+  {
+    id: 'groq',
+    label: 'Groq',
+    envKey: 'GROQ_API_KEY',
+    consoleUrl: 'https://console.groq.com/keys',
+    baseUrlHint: 'https://api.groq.com',
+    defaultModels: ['groq/llama-3.3-70b-versatile']
+  },
+  {
+    id: 'xiaomi-token-plan-cn',
+    label: '小米 MiMo Token Plan (国内)',
+    envKey: 'XIAOMI_TOKEN_PLAN_CN_API_KEY',
+    consoleUrl: 'https://platform.xiaomimimo.com/',
+    baseUrlHint: 'https://api.xiaomimimo.com',
+    defaultModels: ['xiaomi-token-plan-cn/mimo-v2-flash']
+  }
+];
+
 export const DetectedAccountSchema = z.object({
   id: z.string(),
   agentId: AgentIdSchema,
@@ -209,6 +373,7 @@ export const QuotaProfileSchema = z.object({
   authenticated: z.boolean().optional(),
   hasEnvSecret: z.boolean().optional(),
   isolatedSlot: z.boolean().optional(),
+  balanceInfo: AccountBalanceInfoSchema.nullable().optional(),
   updatedAt: z.string()
 });
 export type QuotaProfile = z.infer<typeof QuotaProfileSchema>;
@@ -473,6 +638,7 @@ export const AgentDetectionSchema = z.object({
   liveQuotaPercent: z.number().min(0).max(100).nullable().default(null),
   quotaWindowPrimary: QuotaWindowSchema.nullable().default(null),
   quotaWindowSecondary: QuotaWindowSchema.nullable().default(null),
+  balanceInfo: AccountBalanceInfoSchema.nullable().default(null),
   models: z.array(AgentModelOptionSchema).default([]),
   defaultModel: z.string().nullable().default(null),
   canInstall: z.boolean().default(false),
@@ -480,6 +646,8 @@ export const AgentDetectionSchema = z.object({
   supportsMirrorInstall: z.boolean().default(false),
   supportsOAuthLogin: z.boolean().default(false),
   supportsDeviceAuth: z.boolean().default(false),
+  supportsApiKeyInAccounts: z.boolean().default(false),
+  oauthProviders: z.array(OAuthProviderOptionSchema).default([]),
   consoleKeyUrl: z.string().nullable().default(null),
   latestVersion: z.string().nullable().default(null),
   updateAvailable: z.boolean().default(false),
@@ -559,6 +727,8 @@ export const AgentLoginSessionSchema = z.object({
   createNewSlot: z.boolean().default(false),
   setAsDefault: z.boolean().default(true),
   loginMode: AgentLoginModeSchema.default('browser_oauth'),
+  oauthProvider: z.string().nullable().default(null),
+  oauthMethod: z.string().nullable().default(null),
   status: AgentLoginSessionStatusSchema,
   authUrl: z.string().nullable().default(null),
   deviceCode: z.string().nullable().default(null),
@@ -577,6 +747,8 @@ export const StartAgentLoginInputSchema = z.object({
   createNewSlot: z.boolean().default(false),
   setAsDefault: z.boolean().default(true),
   loginMode: AgentLoginModeSchema.default('browser_oauth'),
+  oauthProvider: z.string().optional(),
+  oauthMethod: z.string().optional(),
   labelHint: z.string().optional()
 });
 export type StartAgentLoginInput = z.infer<typeof StartAgentLoginInputSchema>;

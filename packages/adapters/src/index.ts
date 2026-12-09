@@ -21,6 +21,7 @@ import type { AgentAdapter } from './types.js';
 
 export * from './types.js';
 export * from './acp-registry.js';
+export * from './balance-probe.js';
 export * from './discovery.js';
 export * from './lifecycle.js';
 export * from './provider-helper.js';
@@ -75,6 +76,8 @@ export function detectAgents(): AgentDetection[] {
       supportsMirrorInstall: lifecycle.supportsMirrorInstall,
       supportsOAuthLogin: lifecycle.supportsOAuthLogin,
       supportsDeviceAuth: lifecycle.supportsDeviceAuth,
+      supportsApiKeyInAccounts: lifecycle.supportsApiKeyInAccounts,
+      oauthProviders: lifecycle.oauthProviders,
       consoleKeyUrl: lifecycle.consoleKeyUrl,
       latestVersion: null,
       updateAvailable: false,
@@ -112,6 +115,7 @@ export function detectAgents(): AgentDetection[] {
         liveQuotaPercent: null,
         quotaWindowPrimary: null,
         quotaWindowSecondary: null,
+        balanceInfo: null,
         models: adapter.models ?? [],
         defaultModel: adapter.defaultModel ?? null,
         ...lifecycleFields
@@ -137,6 +141,7 @@ export function detectAgents(): AgentDetection[] {
       liveQuotaPercent: null,
       quotaWindowPrimary: null,
       quotaWindowSecondary: null,
+      balanceInfo: null,
       models: adapter.models ?? [],
       defaultModel: adapter.defaultModel ?? null,
       ...lifecycleFields
@@ -147,6 +152,7 @@ export function detectAgents(): AgentDetection[] {
 export async function detectAgentsLive(opts?: {
   forceRefresh?: boolean;
   activeEnvByAgent?: Partial<Record<AgentId, Record<string, string>>>;
+  allProfileEnvsByAgent?: Partial<Record<AgentId, Array<Record<string, string>>>>;
 }): Promise<AgentDetection[]> {
   return discoverAgentsAsync(listAdapters(), opts);
 }

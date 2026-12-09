@@ -3,14 +3,17 @@ import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import type {
-  AgentDetection,
-  AgentId,
-  AgentModelOption,
-  DetectedAccount,
-  QuotaWindow,
-  ReasoningEffort
+import {
+  PI_OFFICIAL_API_PROVIDERS,
+  type AccountBalanceInfo,
+  type AgentDetection,
+  type AgentId,
+  type AgentModelOption,
+  type DetectedAccount,
+  type QuotaWindow,
+  type ReasoningEffort
 } from '@phasor/protocol';
+import { probeApiBalance } from './balance-probe.js';
 import {
   buildSubprocessEnv,
   clearResolvedBinaryCache,
@@ -549,9 +552,78 @@ async function probeOpenCode(
   };
 }
 
+export function parsePiListModelsOutput(stdout: string): Array<{ provider: string; model: string }> {
+  const rows: Array<{ provider: string; model: string }> = [];
+  const seen = new Set<string>();
+  for (const rawLine of stdout.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    if (/^(provider\s+model|warning:|---)/i.test(line)) continue;
+    const parts = line.split(/\s+/);
+    if (parts.length < 2) continue;
+    const provider = parts[0].trim();
+    const model = parts[1].trim();
+    if (!provider || !model || !/^[a-z0-9][a-z0-9._-]*$/i.test(provider)) continue;
+    const key = `${provider}/${model}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    rows.push({ provider, model });
+  }
+  return rows;
+}
+
+export function extractPiEnvProviders(
+  env: Record<string, string | undefined>
+): Array<{ providerId: string; label: string; envKey: string; apiKey: string; baseUrlHint?: string }> {
+  const found: Array<{ providerId: string; label: string; envKey: string; apiKey: string; baseUrlHint?: string }> = [];
+  const seen = new Set<string>();
+  const explicitProv = env.PHASOR_PI_PROVIDER?.trim();
+
+  if (explicitProv) {
+    const spec = PI_OFFICIAL_API_PROVIDERS.find((p) => p.id === explicitProv);
+    const keyVal = spec ? env[spec.envKey]?.trim() : undefined;
+    if (spec && keyVal) {
+      seen.add(spec.id);
+      found.push({
+        providerId: spec.id,
+        label: spec.label,
+        envKey: spec.envKey,
+        apiKey: keyVal,
+        baseUrlHint: spec.baseUrlHint
+      });
+    }
+  }
+
+  for (const spec of PI_OFFICIAL_API_PROVIDERS) {
+    if (seen.has(spec.id)) continue;
+    const keyVal = env[spec.envKey]?.trim();
+    if (!keyVal) continue;
+    // When MINIMAX_API_KEY is set without an explicit PHASOR_PI_PROVIDER, include both minimax-cn and minimax
+    // When PHASOR_PI_PROVIDER explicitly chose one of the pair, skip the sibling with the same envKey
+    if (
+      explicitProv &&
+      spec.id !== explicitProv &&
+      PI_OFFICIAL_API_PROVIDERS.some((p) => p.id === explicitProv && p.envKey === spec.envKey)
+    ) {
+      continue;
+    }
+    seen.add(spec.id);
+    found.push({
+      providerId: spec.id,
+      label: spec.label,
+      envKey: spec.envKey,
+      apiKey: keyVal,
+      baseUrlHint: spec.baseUrlHint
+    });
+  }
+  return found;
+}
+
 async function probePi(
   base: AgentDetection,
-  envOverrides: Record<string, string> = {}
+  envOverrides: Record<string, string> = {},
+  allProfileEnvs: Array<Record<string, string>> = [],
+  forceRefresh = false
 ): Promise<AgentDetection> {
   const piDir = envOverrides.PI_CODING_AGENT_DIR || path.join(os.homedir(), '.pi', 'agent');
   const settings = readJsonSafe<{ defaultProvider?: string; defaultModel?: string }>(
@@ -565,54 +637,138 @@ async function probePi(
     Record<string, { models?: Array<{ id?: string; name?: string }> }>
   >(path.join(piDir, 'models-store.json'));
 
-  const defaultFull =
-    settings?.defaultProvider && settings?.defaultModel
-      ? `${settings.defaultProvider}/${settings.defaultModel}`
-      : null;
+  const mergedProbeEnv: Record<string, string> = {};
+  for (const profEnv of allProfileEnvs) {
+    for (const [k, v] of Object.entries(profEnv)) {
+      if (k !== 'PHASOR_PI_PROVIDER' && k !== 'PI_CODING_AGENT_DIR' && v?.trim()) {
+        mergedProbeEnv[k] = v;
+      }
+    }
+  }
+  for (const [k, v] of Object.entries(envOverrides)) {
+    if (v?.trim()) mergedProbeEnv[k] = v;
+  }
+
+  const activeEnvProviders = extractPiEnvProviders(envOverrides);
+  const allEnvProviders = extractPiEnvProviders({
+    ...(process.env as Record<string, string | undefined>),
+    ...mergedProbeEnv
+  });
+  const preferredPiProvider =
+    envOverrides.PHASOR_PI_PROVIDER?.trim() ||
+    activeEnvProviders[0]?.providerId ||
+    undefined;
+
+  const authProviders = Object.keys(auth);
+  const activeKeyProviderSet = new Set(allEnvProviders.map((p) => p.providerId));
+  const preferredSpec = preferredPiProvider
+    ? PI_OFFICIAL_API_PROVIDERS.find((p) => p.id === preferredPiProvider)
+    : undefined;
 
   const models: AgentModelOption[] = [];
   const seen = new Set<string>();
-  const addModel = (provider: string, id?: string, name?: string) => {
+  const addModel = (provider: string, id?: string, name?: string, isDefault = false) => {
     if (!id) return;
     const full = id.includes('/') ? id : `${provider}/${id}`;
     if (seen.has(full)) return;
     seen.add(full);
     models.push({
       id: full,
-      label: name ? `${name} (${provider})` : full,
-      isDefault: full === defaultFull,
+      label: name && name !== full ? `${name} (${provider})` : full,
+      isDefault,
       supportedEfforts: ['low', 'medium', 'high', 'xhigh']
     });
   };
 
-  if (defaultFull) {
-    addModel(settings!.defaultProvider!, settings!.defaultModel!, settings!.defaultModel!);
+  // Query live Pi model registry with merged provider API keys so configured vendors unlock their real models
+  let liveRows: Array<{ provider: string; model: string }> = [];
+  if (allEnvProviders.length > 0 || authProviders.length > 0) {
+    const res = await runQuickCommand('pi', ['--list-models'], 4500, mergedProbeEnv);
+    if (res.stdout) {
+      liveRows = parsePiListModelsOutput(res.stdout);
+    }
   }
 
+  // 1. Prioritize models from the active Pi provider (e.g. minimax-cn / deepseek / zai / openai-codex)
+  if (preferredPiProvider) {
+    for (const row of liveRows) {
+      if (row.provider === preferredPiProvider) {
+        addModel(row.provider, row.model, row.model, models.length === 0);
+      }
+    }
+    if (preferredSpec && !models.some((m) => m.id.startsWith(`${preferredPiProvider}/`))) {
+      for (const fullId of preferredSpec.defaultModels) {
+        const slash = fullId.indexOf('/');
+        const prov = slash > 0 ? fullId.slice(0, slash) : preferredPiProvider;
+        const shortId = slash > 0 ? fullId.slice(slash + 1) : fullId;
+        addModel(prov, shortId, shortId, models.length === 0);
+      }
+    }
+  }
+
+  // 2. Include default configured Pi model from settings.json
+  const defaultFull =
+    settings?.defaultProvider && settings?.defaultModel
+      ? `${settings.defaultProvider}/${settings.defaultModel}`
+      : null;
+  if (defaultFull && !preferredPiProvider) {
+    addModel(settings!.defaultProvider!, settings!.defaultModel!, settings!.defaultModel!, true);
+  }
+
+  // 3. Include models for every other configured API key provider
+  for (const row of liveRows) {
+    if (activeKeyProviderSet.has(row.provider) || authProviders.includes(row.provider)) {
+      addModel(row.provider, row.model, row.model, false);
+      if (models.length >= 80) break;
+    }
+  }
+  for (const envProv of allEnvProviders) {
+    const spec = PI_OFFICIAL_API_PROVIDERS.find((p) => p.id === envProv.providerId);
+    if (!spec) continue;
+    if (!models.some((m) => m.id.startsWith(`${spec.id}/`))) {
+      for (const fullId of spec.defaultModels) {
+        const slash = fullId.indexOf('/');
+        const prov = slash > 0 ? fullId.slice(0, slash) : spec.id;
+        const shortId = slash > 0 ? fullId.slice(slash + 1) : fullId;
+        addModel(prov, shortId, shortId, false);
+      }
+    }
+  }
+
+  // 4. Include models from custom models.json and cached models-store.json
   for (const [prov, data] of Object.entries(customModels?.providers ?? {})) {
     for (const m of data.models ?? []) {
-      addModel(prov, m.id, m.name);
-      if (models.length >= 45) break;
+      addModel(prov, m.id, m.name, false);
+      if (models.length >= 90) break;
+    }
+  }
+  for (const prov of authProviders) {
+    for (const m of storeModels?.[prov]?.models ?? []) {
+      addModel(prov, m.id, m.name, false);
+      if (models.length >= 100) break;
     }
   }
 
-  const authProviders = Object.keys(auth);
-  for (const prov of authProviders) {
-    for (const m of storeModels?.[prov]?.models ?? []) {
-      addModel(prov, m.id, m.name);
-      if (models.length >= 60) break;
-    }
+  // Probe live balance/quota for the active Pi API key provider if applicable
+  let balanceInfo: AccountBalanceInfo | null = null;
+  const activeKeyProv = activeEnvProviders[0];
+  if (activeKeyProv?.apiKey) {
+    balanceInfo = await probeApiBalance({
+      apiKey: activeKeyProv.apiKey,
+      baseUrl: activeKeyProv.baseUrlHint,
+      providerHint: activeKeyProv.providerId,
+      forceRefresh
+    });
   }
 
   const accounts: DetectedAccount[] = [];
-  const preferredPiProvider = envOverrides.PHASOR_PI_PROVIDER;
   for (const prov of authProviders) {
     accounts.push({
       id: `acct-pi-${prov}`,
       agentId: 'pi',
       label: prov,
       email: null,
-      plan: 'Pi Auth',
+      plan: 'Pi OAuth',
       source: 'pi-auth',
       isActive: preferredPiProvider ? prov === preferredPiProvider : prov === settings?.defaultProvider,
       envOverrides: { PHASOR_PI_PROVIDER: prov }
@@ -634,17 +790,84 @@ async function probePi(
   }
 
   const finalModels = models.length > 0 ? models : base.models;
-  const finalDefault = defaultFull ?? finalModels[0]?.id ?? base.defaultModel;
-  const activeLabel = accounts.find((a) => a.isActive)?.label ?? accounts[0]?.label ?? null;
+  const finalDefault =
+    (preferredPiProvider ? finalModels.find((m) => m.id.startsWith(`${preferredPiProvider}/`))?.id : null) ??
+    defaultFull ??
+    finalModels[0]?.id ??
+    base.defaultModel;
+  const activeLabel =
+    activeKeyProv?.label ??
+    accounts.find((a) => a.isActive)?.label ??
+    accounts[0]?.label ??
+    null;
+
+  const totalReadyProviders = new Set([...authProviders, ...allEnvProviders.map((p) => p.providerId)]).size;
+  const hasAuth = authProviders.length > 0 || allEnvProviders.length > 0 || Boolean(customModels);
+
+  const primaryWin = balanceInfo?.quotaWindowPrimary ?? null;
+  const secondaryWin = balanceInfo?.quotaWindowSecondary ?? null;
 
   return {
     ...base,
-    authStatus: authProviders.length > 0 || customModels ? 'ready' : 'unauthenticated',
+    authStatus: hasAuth ? 'ready' : 'unauthenticated',
     accounts,
     activeAccountLabel: activeLabel,
-    statusDetail: `${finalModels.length} 个模型 · ${authProviders.length} 个已认证 Provider`,
+    hasQuotaData: Boolean(primaryWin),
+    liveQuotaPercent: primaryWin ? primaryWin.usedPercent : null,
+    quotaWindowPrimary: primaryWin,
+    quotaWindowSecondary: secondaryWin,
+    balanceInfo,
+    statusDetail: balanceInfo?.summaryText
+      ? `${activeLabel ? `${activeLabel} · ` : ''}${balanceInfo.summaryText}`
+      : `${finalModels.length} 个模型 · ${totalReadyProviders} 个已认证 Provider`,
     models: finalModels,
     defaultModel: finalDefault
+  };
+}
+
+async function probeDsh(
+  base: AgentDetection,
+  envOverrides: Record<string, string> = {},
+  forceRefresh = false
+): Promise<AgentDetection> {
+  const apiKey =
+    envOverrides.DEEPSEEK_API_KEY?.trim() ||
+    envOverrides.OPENAI_API_KEY?.trim() ||
+    process.env.DEEPSEEK_API_KEY?.trim() ||
+    '';
+  const baseUrl =
+    envOverrides.DEEPSEEK_BASE_URL?.trim() ||
+    process.env.DEEPSEEK_BASE_URL?.trim() ||
+    'https://api.deepseek.com';
+
+  if (!apiKey) {
+    return {
+      ...base,
+      authStatus: 'unauthenticated',
+      statusDetail: '需配置 DeepSeek 官方 API Key',
+      balanceInfo: null
+    };
+  }
+
+  const balanceInfo = await probeApiBalance({
+    apiKey,
+    baseUrl,
+    providerHint: 'deepseek',
+    forceRefresh
+  });
+
+  const detail = balanceInfo?.summaryText
+    ? `DeepSeek 官方 Key · 余额 ${balanceInfo.summaryText}`
+    : balanceInfo?.error
+      ? `DeepSeek API Key 校验失败 (${balanceInfo.error})`
+      : 'DeepSeek API Key 已就绪';
+
+  return {
+    ...base,
+    authStatus: balanceInfo?.error ? 'unauthenticated' : 'ready',
+    activeAccountLabel: 'DeepSeek Official API',
+    balanceInfo,
+    statusDetail: detail
   };
 }
 
@@ -1120,7 +1343,11 @@ async function probeGemini(
 
 export async function discoverAgentsAsync(
   adapters: AgentAdapter[],
-  opts?: { forceRefresh?: boolean; activeEnvByAgent?: Partial<Record<AgentId, Record<string, string>>> }
+  opts?: {
+    forceRefresh?: boolean;
+    activeEnvByAgent?: Partial<Record<AgentId, Record<string, string>>>;
+    allProfileEnvsByAgent?: Partial<Record<AgentId, Array<Record<string, string>>>>;
+  }
 ): Promise<AgentDetection[]> {
   const now = Date.now();
   if (!opts?.forceRefresh && discoveryCache && now < discoveryCache.expiresAt) {
@@ -1151,6 +1378,8 @@ export async function discoverAgentsAsync(
         supportsMirrorInstall: lifecycle.supportsMirrorInstall,
         supportsOAuthLogin: lifecycle.supportsOAuthLogin,
         supportsDeviceAuth: lifecycle.supportsDeviceAuth,
+        supportsApiKeyInAccounts: lifecycle.supportsApiKeyInAccounts,
+        oauthProviders: lifecycle.oauthProviders,
         consoleKeyUrl: lifecycle.consoleKeyUrl,
         latestVersion: cachedVer?.latestVersion ?? null,
         updateAvailable: false,
@@ -1188,6 +1417,7 @@ export async function discoverAgentsAsync(
           liveQuotaPercent: null,
           quotaWindowPrimary: null,
           quotaWindowSecondary: null,
+          balanceInfo: null,
           models: adapter.models ?? [],
           defaultModel: adapter.defaultModel ?? null,
           ...lifecycleFields
@@ -1215,6 +1445,7 @@ export async function discoverAgentsAsync(
         liveQuotaPercent: null,
         quotaWindowPrimary: null,
         quotaWindowSecondary: null,
+        balanceInfo: null,
         models: adapter.models ?? [],
         defaultModel: adapter.defaultModel ?? null,
         ...lifecycleFields,
@@ -1230,7 +1461,14 @@ export async function discoverAgentsAsync(
         case 'opencode':
           return probeOpenCode(base, activeEnv);
         case 'pi':
-          return probePi(base, activeEnv);
+          return probePi(
+            base,
+            activeEnv,
+            opts?.allProfileEnvsByAgent?.pi ?? [],
+            Boolean(opts?.forceRefresh)
+          );
+        case 'dsh':
+          return probeDsh(base, activeEnv, Boolean(opts?.forceRefresh));
         case 'claude':
           return probeClaude(base, activeEnv);
         case 'antigravity':

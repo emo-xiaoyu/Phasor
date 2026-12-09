@@ -2,7 +2,13 @@ import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import type { AgentDetection, AgentId, AgentLoginMode, QuotaProfile } from '@phasor/protocol';
+import type {
+  AgentDetection,
+  AgentId,
+  AgentLoginMode,
+  OAuthProviderOption,
+  QuotaProfile
+} from '@phasor/protocol';
 import {
   buildSubprocessEnv,
   clearResolvedBinaryCache,
@@ -17,9 +23,44 @@ export interface AgentLifecycleMeta {
   supportsMirrorInstall: boolean;
   supportsOAuthLogin: boolean;
   supportsDeviceAuth: boolean;
+  supportsApiKeyInAccounts: boolean;
+  oauthProviders: OAuthProviderOption[];
   consoleKeyUrl: string | null;
   npmPackage?: string;
 }
+
+const OPENCODE_OAUTH_PROVIDERS: OAuthProviderOption[] = [
+  {
+    id: 'openai',
+    label: 'ChatGPT Plus/Pro (OAuth)',
+    description: 'OpenAI ChatGPT subscription browser OAuth',
+    method: 'ChatGPT Pro/Plus (browser)'
+  },
+  {
+    id: 'anthropic',
+    label: 'Claude Pro/Max (OAuth)',
+    description: 'Anthropic Claude subscription OAuth'
+  },
+  {
+    id: 'github-copilot',
+    label: 'GitHub Copilot (OAuth)',
+    description: 'GitHub Copilot browser/device login'
+  },
+  {
+    id: 'opencode',
+    label: 'OpenCode Zen / Go',
+    description: 'OpenCode official account login'
+  }
+];
+
+const PI_OAUTH_PROVIDERS: OAuthProviderOption[] = [
+  { id: 'openai-codex', label: 'ChatGPT Plus/Pro (Codex OAuth)', description: 'OpenAI ChatGPT Plus/Pro subscription' },
+  { id: 'anthropic', label: 'Claude Pro/Max (OAuth)', description: 'Anthropic Claude Pro/Max subscription' },
+  { id: 'github-copilot', label: 'GitHub Copilot (OAuth)', description: 'GitHub Copilot subscription' },
+  { id: 'google-gemini-cli', label: 'Google Gemini CLI (OAuth)', description: 'Google Cloud Code Assist OAuth' },
+  { id: 'google-antigravity', label: 'Antigravity (OAuth)', description: 'Antigravity Google OAuth' },
+  { id: 'kimi-coding', label: 'Kimi For Coding (OAuth)', description: 'Moonshot Kimi For Coding OAuth' }
+];
 
 const NPM_MIRROR_REGISTRY = 'https://registry.npmmirror.com';
 
@@ -35,7 +76,9 @@ export function getAgentLifecycleMeta(agentId: AgentId): AgentLifecycleMeta {
         supportsMirrorInstall: false,
         supportsOAuthLogin: true,
         supportsDeviceAuth: false,
-        consoleKeyUrl: 'https://aistudio.google.com/apikey'
+        supportsApiKeyInAccounts: false,
+        oauthProviders: [],
+        consoleKeyUrl: null
       };
     case 'claude':
       return {
@@ -44,7 +87,9 @@ export function getAgentLifecycleMeta(agentId: AgentId): AgentLifecycleMeta {
         supportsMirrorInstall: true,
         supportsOAuthLogin: true,
         supportsDeviceAuth: false,
-        consoleKeyUrl: 'https://console.anthropic.com/settings/keys',
+        supportsApiKeyInAccounts: false,
+        oauthProviders: [],
+        consoleKeyUrl: null,
         npmPackage: '@anthropic-ai/claude-code'
       };
     case 'codex':
@@ -54,7 +99,9 @@ export function getAgentLifecycleMeta(agentId: AgentId): AgentLifecycleMeta {
         supportsMirrorInstall: true,
         supportsOAuthLogin: true,
         supportsDeviceAuth: true,
-        consoleKeyUrl: 'https://platform.openai.com/api-keys',
+        supportsApiKeyInAccounts: false,
+        oauthProviders: [],
+        consoleKeyUrl: null,
         npmPackage: '@openai/codex'
       };
     case 'gemini':
@@ -64,7 +111,9 @@ export function getAgentLifecycleMeta(agentId: AgentId): AgentLifecycleMeta {
         supportsMirrorInstall: true,
         supportsOAuthLogin: true,
         supportsDeviceAuth: false,
-        consoleKeyUrl: 'https://aistudio.google.com/apikey',
+        supportsApiKeyInAccounts: false,
+        oauthProviders: [],
+        consoleKeyUrl: null,
         npmPackage: '@google/gemini-cli'
       };
     case 'opencode':
@@ -72,9 +121,11 @@ export function getAgentLifecycleMeta(agentId: AgentId): AgentLifecycleMeta {
         canInstall: true,
         installCommand: 'npm install -g opencode-ai',
         supportsMirrorInstall: true,
-        supportsOAuthLogin: false,
+        supportsOAuthLogin: true,
         supportsDeviceAuth: false,
-        consoleKeyUrl: 'https://openrouter.ai/keys',
+        supportsApiKeyInAccounts: false,
+        oauthProviders: OPENCODE_OAUTH_PROVIDERS,
+        consoleKeyUrl: null,
         npmPackage: 'opencode-ai'
       };
     case 'pi':
@@ -82,9 +133,11 @@ export function getAgentLifecycleMeta(agentId: AgentId): AgentLifecycleMeta {
         canInstall: true,
         installCommand: 'npm install -g @earendil-works/pi-coding-agent',
         supportsMirrorInstall: true,
-        supportsOAuthLogin: false,
-        supportsDeviceAuth: false,
-        consoleKeyUrl: 'https://platform.openai.com/api-keys',
+        supportsOAuthLogin: true,
+        supportsDeviceAuth: true,
+        supportsApiKeyInAccounts: true,
+        oauthProviders: PI_OAUTH_PROVIDERS,
+        consoleKeyUrl: 'https://platform.minimaxi.com/user-center/basic-information/interface-key',
         npmPackage: '@earendil-works/pi-coding-agent'
       };
     case 'dsh':
@@ -94,6 +147,8 @@ export function getAgentLifecycleMeta(agentId: AgentId): AgentLifecycleMeta {
         supportsMirrorInstall: false,
         supportsOAuthLogin: false,
         supportsDeviceAuth: false,
+        supportsApiKeyInAccounts: true,
+        oauthProviders: [],
         consoleKeyUrl: 'https://platform.deepseek.com/api_keys'
       };
     case 'qwen':
@@ -103,6 +158,8 @@ export function getAgentLifecycleMeta(agentId: AgentId): AgentLifecycleMeta {
         supportsMirrorInstall: true,
         supportsOAuthLogin: false,
         supportsDeviceAuth: false,
+        supportsApiKeyInAccounts: false,
+        oauthProviders: [],
         consoleKeyUrl: 'https://bailian.console.aliyun.com/',
         npmPackage: '@qwen-code/qwen-code'
       };
@@ -113,6 +170,8 @@ export function getAgentLifecycleMeta(agentId: AgentId): AgentLifecycleMeta {
         supportsMirrorInstall: true,
         supportsOAuthLogin: false,
         supportsDeviceAuth: false,
+        supportsApiKeyInAccounts: false,
+        oauthProviders: [],
         consoleKeyUrl: 'https://app.augmentcode.com/',
         npmPackage: '@augmentcode/auggie'
       };
@@ -123,6 +182,8 @@ export function getAgentLifecycleMeta(agentId: AgentId): AgentLifecycleMeta {
         supportsMirrorInstall: true,
         supportsOAuthLogin: false,
         supportsDeviceAuth: false,
+        supportsApiKeyInAccounts: false,
+        oauthProviders: [],
         consoleKeyUrl: null,
         npmPackage: 'cline'
       };
@@ -134,6 +195,8 @@ export function getAgentLifecycleMeta(agentId: AgentId): AgentLifecycleMeta {
         supportsMirrorInstall: false,
         supportsOAuthLogin: false,
         supportsDeviceAuth: false,
+        supportsApiKeyInAccounts: false,
+        oauthProviders: [],
         consoleKeyUrl: null
       };
   }
@@ -1229,6 +1292,8 @@ export function startAgentLoginFlow(params: {
   dataDir: string;
   envOverrides: Record<string, string>;
   loginMode: AgentLoginMode;
+  oauthProvider?: string | null;
+  oauthMethod?: string | null;
   onUpdate: (patch: {
     status?: 'starting' | 'waiting_browser' | 'waiting_code' | 'completed' | 'failed' | 'cancelled';
     authUrl?: string | null;
@@ -1240,7 +1305,7 @@ export function startAgentLoginFlow(params: {
     errorMessage?: string | null;
   }) => void;
 }): AgentLoginController {
-  const { agentId, dataDir, envOverrides, loginMode, onUpdate } = params;
+  const { agentId, dataDir, envOverrides, loginMode, oauthProvider, oauthMethod, onUpdate } = params;
   const shimPath = ensureBrowserCaptureShim(dataDir);
   const subEnv = buildSubprocessEnv({
     ...envOverrides,
@@ -1274,6 +1339,27 @@ export function startAgentLoginFlow(params: {
       args = ['--acp'];
       isGeminiOAuthCode = true;
       break;
+    case 'opencode': {
+      command = 'opencode';
+      args = ['auth', 'login'];
+      const prov = oauthProvider?.trim() || 'openai';
+      args.push('-p', prov);
+      const defaultMethod = OPENCODE_OAUTH_PROVIDERS.find((p) => p.id === prov)?.method;
+      const method = oauthMethod?.trim() || defaultMethod;
+      if (method) {
+        args.push('-m', method);
+      }
+      break;
+    }
+    case 'pi': {
+      command = 'pi';
+      const prov = oauthProvider?.trim() || 'openai-codex';
+      args =
+        loginMode === 'device_auth'
+          ? ['auth', 'login', prov, '--no-browser']
+          : ['auth', 'login', prov];
+      break;
+    }
     case 'antigravity': {
       command = 'agy';
       isAgyLogin = true;
@@ -1322,6 +1408,7 @@ export function startAgentLoginFlow(params: {
   let detectedUrl: string | null = null;
   let detectedCode: string | null = null;
   let sawCodePrompt = false;
+  let autoConfirmedOpenCodeMethod = false;
   let acpBuf = '';
   let verifyingAgy = false;
 
@@ -1362,6 +1449,27 @@ export function startAgentLoginFlow(params: {
       return {
         email: meta?.verified?.email || meta?.emailHint || null,
         plan: 'Google Account'
+      };
+    }
+    if (agentId === 'pi') {
+      const piDir = envOverrides.PI_CODING_AGENT_DIR || path.join(home, '.pi', 'agent');
+      const auth = readJsonSafe<Record<string, { email?: string; accountId?: string }>>(
+        path.join(piDir, 'auth.json')
+      );
+      const provKey = oauthProvider?.trim() || Object.keys(auth ?? {})[0] || null;
+      const entry = provKey && auth ? auth[provKey] : undefined;
+      return {
+        email: entry?.email ?? provKey,
+        plan: provKey ? `Pi OAuth (${provKey})` : 'Pi OAuth'
+      };
+    }
+    if (agentId === 'opencode') {
+      const dataHome = envOverrides.XDG_DATA_HOME || path.join(home, '.local', 'share');
+      const auth = readJsonSafe<Record<string, unknown>>(path.join(dataHome, 'opencode', 'auth.json'));
+      const provKey = oauthProvider?.trim() || Object.keys(auth ?? {})[0] || null;
+      return {
+        email: provKey,
+        plan: provKey ? `OpenCode OAuth (${provKey})` : 'OpenCode OAuth'
       };
     }
     return { email: null, plan: null };
@@ -1476,7 +1584,19 @@ export function startAgentLoginFlow(params: {
       if (!trimmed) continue;
       if (isAcpAuth && isStdout && trimmed.startsWith('{')) continue;
 
-      onUpdate({ logLine: trimmed });
+      if (
+        agentId === 'opencode' &&
+        !autoConfirmedOpenCodeMethod &&
+        /login method/i.test(trimmed) &&
+        !child.stdin.destroyed
+      ) {
+        autoConfirmedOpenCodeMethod = true;
+        child.stdin.write('\n');
+      }
+
+      if (!/^waiting for authorization/i.test(trimmed)) {
+        onUpdate({ logLine: trimmed });
+      }
 
       const urls = extractUrls(trimmed);
       const oauthUrl =

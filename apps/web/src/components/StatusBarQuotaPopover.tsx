@@ -5,7 +5,7 @@ import {
   resolveProviderEndpointForAgent,
   type UnifiedProvider
 } from '@phasor/protocol';
-import { Check, Clock, Cloud, Loader2, RefreshCw, SlidersHorizontal, UserCheck, X } from 'lucide-react';
+import { Check, Clock, Cloud, Loader2, RefreshCw, SlidersHorizontal, UserCheck, Wallet, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../api';
 import { useI18n } from '../i18n';
@@ -67,7 +67,7 @@ export function StatusBarQuotaPopover({
   profiles: QuotaProfile[];
   onClose: () => void;
 }) {
-  const { settings, tasks, selectedTaskId, refreshAgents, bootstrap, openSettings } =
+  const { settings, tasks, selectedTaskId, providerBalances, refreshAgents, bootstrap, openSettings } =
     usePhasorStore();
   const { t, locale } = useI18n();
   const isZh = locale === 'zh';
@@ -272,6 +272,18 @@ export function StatusBarQuotaPopover({
               </div>
             );
           })
+        ) : agent.balanceInfo?.summaryText ? (
+          <div className="rounded-xl border border-emerald-200/80 bg-emerald-50/60 p-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-900">
+                <Wallet className="h-3.5 w-3.5 text-emerald-600" />
+                {agent.balanceInfo.planName || (isZh ? '账户实时余额' : 'Live Balance')}
+              </span>
+              <span className="font-mono text-xs font-bold text-emerald-700">
+                {agent.balanceInfo.summaryText}
+              </span>
+            </div>
+          </div>
         ) : (
           <div className="rounded-xl border border-slate-200/80 bg-slate-50/60 p-2.5">
             <div className="mb-1.5 flex items-center justify-between gap-2">
@@ -362,7 +374,9 @@ export function StatusBarQuotaPopover({
                           </span>
                         )
                       )}
-                      <span className="font-mono text-[10px] text-slate-500">{pct}%</span>
+                      <span className="font-mono text-[10px] text-slate-500">
+                        {p.balanceInfo?.summaryText ?? `${pct}%`}
+                      </span>
                     </div>
                   </button>
                 );
@@ -406,6 +420,11 @@ export function StatusBarQuotaPopover({
                       )}
                     </div>
                     <div className="flex shrink-0 items-center gap-1.5">
+                      {providerBalances[prov.id]?.summaryText && (
+                        <span className="rounded bg-emerald-50 px-1.5 py-0.2 font-mono text-[9px] font-semibold text-emerald-700">
+                          {providerBalances[prov.id].summaryText}
+                        </span>
+                      )}
                       {isSwitching ? (
                         <Loader2 className="h-3 w-3 animate-spin text-sky-600" />
                       ) : (
