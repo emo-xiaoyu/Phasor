@@ -113,6 +113,7 @@ declare global {
         webContentsId: number,
         inputEvent: Record<string, unknown>
       ) => Promise<boolean>;
+      onWebviewOpenTab?: (callback: (url: string) => void) => () => void;
       onCloseRequested?: (callback: () => void) => () => void;
       confirmClose?: (action: 'minimize' | 'quit') => Promise<boolean>;
     };

@@ -24,6 +24,15 @@ contextBridge.exposeInMainWorld('phasorDesktop', {
     inputEvent: Record<string, unknown>
   ): Promise<boolean> =>
     ipcRenderer.invoke('phasor:webview-input', { webContentsId, inputEvent }),
+  onWebviewOpenTab: (callback: (url: string) => void): (() => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, url: unknown) => {
+      if (typeof url === 'string' && url) callback(url);
+    };
+    ipcRenderer.on('phasor:webview-open-tab', listener);
+    return () => {
+      ipcRenderer.removeListener('phasor:webview-open-tab', listener);
+    };
+  },
   onCloseRequested: (callback: () => void): (() => void) => {
     const listener = () => callback();
     ipcRenderer.on('phasor:close-requested', listener);

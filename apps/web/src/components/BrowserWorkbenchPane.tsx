@@ -1,0 +1,621 @@
+import type { Task } from '@phasor/protocol';
+import {
+  ArrowLeft,
+  ArrowRight,
+  ExternalLink,
+  Globe,
+  Loader2,
+  Plus,
+  RefreshCw,
+  X
+} from 'lucide-react';
+import { type FormEvent, type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
+import { api } from '../api';
+import { useI18n } from '../i18n';
+import {
+  type ElectronWebviewElement,
+  clearPendingBrowserUrl,
+  emitBrowserConsoleEntry,
+  getPendingBrowserUrl,
+  markWebviewDomReady,
+  registerBrowserBridgeHandlers
+} from '../lib/browserBridge';
+import { usePhasorStore } from '../store';
+
+interface BrowserTabItem {
+  id: string;
+  /** Target URL bound to the <webview>/<iframe> src attribute */
+  srcUrl: string;
+  /** Live URL reflected in the address bar (updated by did-navigate without forcing reload) */
+  currentUrl: string;
+  title: string;
+  loading: boolean;
+  reloadNonce: number;
+}
+
+const QUICK_PORTS = ['http://localhost:3000', 'http://localhost:5173', 'http://localhost:8080'];
+
+function createTabId(): string {
+  return `btab-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+}
+
+function deriveTabTitle(url: string, isZh: boolean): string {
+  const trimmed = url.trim();
+  if (!trimmed) return isZh ? '新标签页' : 'New Tab';
+  try {
+    const parsed = new URL(trimmed);
+    const host = parsed.host.replace(/^www\./, '');
+    return host || trimmed;
+  } catch {
+    return trimmed;
+  }
+}
+
+function normalizeInputUrl(raw: string): string {
+  const cleaned = raw.trim();
+  if (!cleaned) return '';
+  return /^https?:\/\//i.test(cleaned) ? cleaned : `http://${cleaned}`;
+}
+
+interface BrowserTabSurfaceProps {
+  tab: BrowserTabItem;
+  isActive: boolean;
+  isElectron: boolean;
+  selectedTaskId: string | null;
+  isZh: boolean;
+  emptyHint: string;
+  onRegisterWebview: (tabId: string, el: HTMLElement | null) => void;
+  onUpdateTab: (tabId: string, patch: Partial<BrowserTabItem>) => void;
+  onQuickOpen: (tabId: string, url: string) => void;
+}
+
+function BrowserTabSurface({
+  tab,
+  isActive,
+  isElectron,
+  selectedTaskId,
+  isZh,
+  emptyHint,
+  onRegisterWebview,
+  onUpdateTab,
+  onQuickOpen
+}: BrowserTabSurfaceProps) {
+  const localRef = useRef<HTMLElement | null>(null);
+
+  const setRef = useCallback(
+    (node: HTMLElement | null) => {
+      localRef.current = node;
+      onRegisterWebview(tab.id, node);
+    },
+    [onRegisterWebview, tab.id]
+  );
+
+  useEffect(() => {
+    const wv = localRef.current;
+    if (!wv || !isElectron || !tab.srcUrl) return;
+
+    const onDomReady = () => {
+      markWebviewDomReady(wv as unknown as ElectronWebviewElement);
+      const el = wv as unknown as ElectronWebviewElement;
+      try {
+        const title = el.getTitle?.();
+        const url = el.getURL?.();
+        onUpdateTab(tab.id, {
+          loading: false,
+          ...(title ? { title } : {}),
+          ...(url ? { currentUrl: url } : {})
+        });
+      } catch {
+        onUpdateTab(tab.id, { loading: false });
+      }
+    };
+    const onStartLoading = () => {
+      onUpdateTab(tab.id, { loading: true });
+    };
+    const onStopLoading = () => {
+      onUpdateTab(tab.id, { loading: false });
+    };
+    const onDidNavigate = (evt: Event) => {
+      const e = evt as unknown as { url?: string };
+      if (e.url) {
+        onUpdateTab(tab.id, {
+          currentUrl: e.url,
+          title: deriveTabTitle(e.url, isZh)
+        });
+      }
+    };
+    const onTitleUpdated = (evt: Event) => {
+      const e = evt as unknown as { title?: string };
+      if (e.title?.trim()) {
+        onUpdateTab(tab.id, { title: e.title.trim() });
+      }
+    };
+    const onConsoleMessage = (evt: Event) => {
+      const e = evt as unknown as {
+        level?: number;
+        message?: string;
+        sourceId?: string;
+        line?: number;
+      };
+      const levelMap: Record<number, 'log' | 'info' | 'warn' | 'error'> = {
+        0: 'info',
+        1: 'warn',
+        2: 'error'
+      };
+      emitBrowserConsoleEntry({
+        taskId: selectedTaskId || 'global',
+        level: levelMap[e.level ?? 0] ?? 'log',
+        message: e.message || '',
+        source: e.sourceId,
+        line: e.line
+      });
+    };
+
+    wv.addEventListener('dom-ready', onDomReady);
+    wv.addEventListener('did-start-loading', onStartLoading);
+    wv.addEventListener('did-stop-loading', onStopLoading);
+    wv.addEventListener('did-fail-load', onStopLoading);
+    wv.addEventListener('did-navigate', onDidNavigate);
+    wv.addEventListener('did-navigate-in-page', onDidNavigate);
+    wv.addEventListener('page-title-updated', onTitleUpdated);
+    wv.addEventListener('console-message', onConsoleMessage);
+
+    return () => {
+      wv.removeEventListener('dom-ready', onDomReady);
+      wv.removeEventListener('did-start-loading', onStartLoading);
+      wv.removeEventListener('did-stop-loading', onStopLoading);
+      wv.removeEventListener('did-fail-load', onStopLoading);
+      wv.removeEventListener('did-navigate', onDidNavigate);
+      wv.removeEventListener('did-navigate-in-page', onDidNavigate);
+      wv.removeEventListener('page-title-updated', onTitleUpdated);
+      wv.removeEventListener('console-message', onConsoleMessage);
+    };
+  }, [isElectron, isZh, onUpdateTab, selectedTaskId, tab.id, tab.srcUrl]);
+
+  return (
+    <div
+      className={`absolute inset-0 h-full w-full ${
+        isActive ? 'z-10 visible opacity-100 pointer-events-auto' : 'z-0 invisible opacity-0 pointer-events-none'
+      }`}
+    >
+      {tab.srcUrl ? (
+        isElectron ? (
+          <webview
+            ref={setRef as unknown as React.RefObject<HTMLElement>}
+            src={tab.srcUrl}
+            className="h-full w-full"
+          />
+        ) : (
+          <iframe
+            key={`${tab.id}-${tab.srcUrl}-${tab.reloadNonce}`}
+            src={tab.srcUrl}
+            title={tab.title || 'Phasor Live Preview'}
+            className="h-full w-full border-0"
+          />
+        )
+      ) : (
+        <div className="flex h-full flex-col items-center justify-center gap-3 bg-slate-50/70 p-6 text-center">
+          <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-violet-50 text-violet-600 ring-1 ring-violet-200/70">
+            <Globe className="h-5 w-5" />
+          </div>
+          <p className="max-w-xs text-xs text-slate-500">{emptyHint}</p>
+          <div className="flex flex-wrap items-center justify-center gap-1.5">
+            {QUICK_PORTS.map((u) => (
+              <button
+                key={u}
+                type="button"
+                onClick={() => onQuickOpen(tab.id, u)}
+                className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 font-mono text-[11px] text-slate-600 shadow-2xs transition hover:border-violet-300 hover:bg-violet-50 hover:text-violet-700"
+              >
+                {u}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+interface BrowserWorkbenchPaneProps {
+  task?: Task;
+  selectedTaskId: string | null;
+  header?: ReactNode;
+}
+
+export function BrowserWorkbenchPane({
+  task,
+  selectedTaskId,
+  header
+}: BrowserWorkbenchPaneProps) {
+  const { locale, t } = useI18n();
+  const isZh = locale === 'zh';
+  const isElectron = Boolean(window.phasorDesktop?.isElectron);
+
+  const [tabs, setTabs] = useState<BrowserTabItem[]>(() => {
+    const initialUrl = getPendingBrowserUrl() || task?.previewUrl || '';
+    return [
+      {
+        id: createTabId(),
+        srcUrl: initialUrl,
+        currentUrl: initialUrl,
+        title: deriveTabTitle(initialUrl, isZh),
+        loading: false,
+        reloadNonce: 0
+      }
+    ];
+  });
+  const [activeTabId, setActiveTabId] = useState<string>(() => tabs[0].id);
+  const [urlDraft, setUrlDraft] = useState<string>(() => tabs[0].currentUrl);
+
+  const webviewMapRef = useRef<Map<string, HTMLElement | null>>(new Map());
+  const activeTabIdRef = useRef(activeTabId);
+  activeTabIdRef.current = activeTabId;
+
+  const activeTab = tabs.find((item) => item.id === activeTabId) ?? tabs[0];
+
+  // Keep address bar synced when switching tabs or when the active tab navigates
+  useEffect(() => {
+    setUrlDraft(activeTab?.currentUrl ?? '');
+  }, [activeTab?.id, activeTab?.currentUrl]);
+
+  const handleRegisterWebview = useCallback((tabId: string, el: HTMLElement | null) => {
+    if (el) {
+      webviewMapRef.current.set(tabId, el);
+    } else {
+      webviewMapRef.current.delete(tabId);
+    }
+  }, []);
+
+  const handleUpdateTab = useCallback((tabId: string, patch: Partial<BrowserTabItem>) => {
+    setTabs((prev) =>
+      prev.map((item) => {
+        if (item.id !== tabId) return item;
+        return { ...item, ...patch };
+      })
+    );
+  }, []);
+
+  const openNewTab = useCallback(
+    (rawUrl = '') => {
+      const url = rawUrl ? normalizeInputUrl(rawUrl) : '';
+      const id = createTabId();
+      const nextTab: BrowserTabItem = {
+        id,
+        srcUrl: url,
+        currentUrl: url,
+        title: deriveTabTitle(url, isZh),
+        loading: Boolean(url),
+        reloadNonce: 0
+      };
+      setTabs((prev) => [...prev, nextTab]);
+      setActiveTabId(id);
+      setUrlDraft(url);
+      if (url && selectedTaskId) {
+        void api.updateTask(selectedTaskId, { previewUrl: url }).catch(() => {});
+      }
+    },
+    [isZh, selectedTaskId]
+  );
+
+  const navigateTab = useCallback(
+    (tabId: string, rawUrl: string) => {
+      const normalized = normalizeInputUrl(rawUrl);
+      if (!normalized) return;
+      setTabs((prev) =>
+        prev.map((item) => {
+          if (item.id !== tabId) return item;
+          if (item.srcUrl === normalized) {
+            const wv = webviewMapRef.current.get(tabId) as unknown as ElectronWebviewElement | null;
+            if (wv?.loadURL) {
+              try {
+                void wv.loadURL(normalized);
+              } catch {
+                // Ignore transient webview load error
+              }
+            }
+            return {
+              ...item,
+              currentUrl: normalized,
+              title: deriveTabTitle(normalized, isZh),
+              reloadNonce: item.reloadNonce + 1
+            };
+          }
+          return {
+            ...item,
+            srcUrl: normalized,
+            currentUrl: normalized,
+            title: deriveTabTitle(normalized, isZh),
+            loading: true
+          };
+        })
+      );
+      if (tabId === activeTabIdRef.current) {
+        setUrlDraft(normalized);
+      }
+      if (selectedTaskId) {
+        void api.updateTask(selectedTaskId, { previewUrl: normalized }).catch(() => {});
+      }
+    },
+    [isZh, selectedTaskId]
+  );
+
+  const closeTab = useCallback(
+    (tabId: string) => {
+      webviewMapRef.current.delete(tabId);
+      setTabs((prev) => {
+        const idx = prev.findIndex((item) => item.id === tabId);
+        if (idx === -1) return prev;
+        if (prev.length === 1) {
+          const blank: BrowserTabItem = {
+            id: createTabId(),
+            srcUrl: '',
+            currentUrl: '',
+            title: deriveTabTitle('', isZh),
+            loading: false,
+            reloadNonce: 0
+          };
+          setActiveTabId(blank.id);
+          setUrlDraft('');
+          return [blank];
+        }
+        const next = prev.filter((item) => item.id !== tabId);
+        if (activeTabIdRef.current === tabId) {
+          const fallback = next[Math.min(idx, next.length - 1)];
+          setActiveTabId(fallback.id);
+          setUrlDraft(fallback.currentUrl);
+        }
+        return next;
+      });
+    },
+    [isZh]
+  );
+
+  // Sync task.previewUrl into the initial blank tab when switching tasks
+  useEffect(() => {
+    if (!task?.previewUrl) return;
+    setTabs((prev) => {
+      if (prev.length === 1 && !prev[0].srcUrl) {
+        return [
+          {
+            ...prev[0],
+            srcUrl: task.previewUrl!,
+            currentUrl: task.previewUrl!,
+            title: deriveTabTitle(task.previewUrl!, isZh)
+          }
+        ];
+      }
+      return prev;
+    });
+  }, [task?.id, task?.previewUrl, isZh]);
+
+  // Open target="_blank" webview links in a new built-in tab
+  useEffect(() => {
+    if (!window.phasorDesktop?.onWebviewOpenTab) return;
+    return window.phasorDesktop.onWebviewOpenTab((url) => {
+      openNewTab(url);
+    });
+  }, [openNewTab]);
+
+  // Register bridge handlers against the active tab's <webview>
+  useEffect(() => {
+    const pending = getPendingBrowserUrl();
+    if (pending) {
+      navigateTab(activeTabIdRef.current, pending);
+      clearPendingBrowserUrl();
+    }
+    registerBrowserBridgeHandlers({
+      getWebview: () =>
+        (webviewMapRef.current.get(activeTabIdRef.current) as unknown as ElectronWebviewElement) ??
+        null,
+      getTaskId: () => selectedTaskId,
+      onNavigate: (url, autoOpenInspector, options) => {
+        if (options?.newTab) {
+          openNewTab(url);
+        } else {
+          navigateTab(activeTabIdRef.current, url);
+        }
+        clearPendingBrowserUrl();
+        if (autoOpenInspector) {
+          const state = usePhasorStore.getState();
+          if (!state.showInspector) {
+            state.soloInspectorPanel('preview');
+          } else if (!state.inspectorPanels.includes('preview')) {
+            state.setInspectorTab('preview');
+          }
+        }
+      }
+    });
+    return () => {
+      registerBrowserBridgeHandlers(null);
+    };
+  }, [navigateTab, openNewTab, selectedTaskId]);
+
+  const handleLoadUrl = (e: FormEvent) => {
+    e.preventDefault();
+    const cleaned = urlDraft.trim();
+    if (!cleaned || !activeTab) return;
+    navigateTab(activeTab.id, cleaned);
+  };
+
+  const getActiveWebview = (): ElectronWebviewElement | null =>
+    (webviewMapRef.current.get(activeTab.id) as unknown as ElectronWebviewElement) ?? null;
+
+  return (
+    <div className="flex h-full min-h-0 flex-col overflow-hidden bg-white text-xs">
+      {header}
+
+      {/* Browser Multi-Tab Strip */}
+      <div className="flex shrink-0 items-end gap-1 overflow-x-auto border-b border-slate-200/80 bg-slate-100/80 px-2 pt-1.5">
+        {tabs.map((tab) => {
+          const isActive = tab.id === activeTab.id;
+          return (
+            <div
+              key={tab.id}
+              role="tab"
+              aria-selected={isActive}
+              onClick={() => setActiveTabId(tab.id)}
+              onAuxClick={(e) => {
+                if (e.button === 1) {
+                  e.preventDefault();
+                  closeTab(tab.id);
+                }
+              }}
+              title={tab.currentUrl || tab.title}
+              className={`group flex max-w-[180px] min-w-[92px] shrink-0 cursor-pointer items-center gap-1.5 rounded-t-lg px-2.5 py-1.5 text-[11px] transition select-none ${
+                isActive
+                  ? 'border border-b-0 border-slate-200/90 bg-white font-medium text-slate-800 shadow-2xs'
+                  : 'text-slate-500 hover:bg-white/60 hover:text-slate-800'
+              }`}
+            >
+              {tab.loading ? (
+                <Loader2 className="h-3 w-3 shrink-0 animate-spin text-violet-500" />
+              ) : (
+                <Globe
+                  className={`h-3 w-3 shrink-0 ${isActive ? 'text-violet-600' : 'text-slate-400'}`}
+                />
+              )}
+              <span className="min-w-0 flex-1 truncate">{tab.title}</span>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  closeTab(tab.id);
+                }}
+                title={isZh ? '关闭标签页' : 'Close tab'}
+                className={`rounded p-0.5 transition ${
+                  isActive
+                    ? 'text-slate-400 hover:bg-slate-100 hover:text-slate-700'
+                    : 'opacity-0 text-slate-400 group-hover:opacity-100 hover:bg-slate-200/70 hover:text-slate-700'
+                }`}
+              >
+                <X className="h-2.5 w-2.5" />
+              </button>
+            </div>
+          );
+        })}
+        <button
+          type="button"
+          onClick={() => openNewTab('')}
+          title={isZh ? '新建标签页' : 'New tab'}
+          className="mb-1 flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-slate-500 transition hover:bg-white/80 hover:text-slate-800"
+        >
+          <Plus className="h-3.5 w-3.5" />
+        </button>
+      </div>
+
+      {/* Address & Quick Navigation Bar */}
+      <div className="flex min-h-0 flex-1 flex-col p-2.5">
+        <form onSubmit={handleLoadUrl} className="mb-2 flex items-center gap-1">
+          <button
+            type="button"
+            onClick={() => {
+              try {
+                getActiveWebview()?.goBack?.();
+              } catch {
+                // Ignore if webview not ready
+              }
+            }}
+            className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-500 hover:bg-slate-50 hover:text-slate-800"
+            title={isZh ? '后退' : 'Back'}
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              try {
+                getActiveWebview()?.goForward?.();
+              } catch {
+                // Ignore if webview not ready
+              }
+            }}
+            className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-500 hover:bg-slate-50 hover:text-slate-800"
+            title={isZh ? '前进' : 'Forward'}
+          >
+            <ArrowRight className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              const wv = getActiveWebview();
+              if (wv?.reload) {
+                try {
+                  wv.reload();
+                  return;
+                } catch {
+                  // Fallback to nonce bump
+                }
+              }
+              handleUpdateTab(activeTab.id, { reloadNonce: activeTab.reloadNonce + 1 });
+            }}
+            className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-500 hover:bg-slate-50 hover:text-slate-800"
+            title={isZh ? '刷新' : 'Reload'}
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+          </button>
+          <input
+            value={urlDraft}
+            onChange={(e) => setUrlDraft(e.target.value)}
+            placeholder={activeTab.currentUrl || 'http://localhost:3000'}
+            className="min-w-0 flex-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-mono text-[11px] text-slate-800 outline-none focus:border-violet-400 focus:bg-white"
+          />
+          <button
+            type="submit"
+            className="rounded-lg bg-slate-900 px-2.5 py-1.5 font-medium text-white hover:bg-slate-800"
+          >
+            {t.inspector.openBtn}
+          </button>
+          {activeTab.currentUrl && (
+            <button
+              type="button"
+              onClick={() => {
+                if (window.phasorDesktop?.openExternal) {
+                  void window.phasorDesktop.openExternal(activeTab.currentUrl);
+                } else {
+                  window.open(activeTab.currentUrl, '_blank', 'noopener,noreferrer');
+                }
+              }}
+              title={isZh ? '在外部浏览器打开' : 'Open externally'}
+              className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-500 hover:bg-slate-50 hover:text-slate-800"
+            >
+              <ExternalLink className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </form>
+
+        <div className="mb-2 flex flex-wrap items-center gap-1 text-[10px]">
+          <span className="text-slate-400">{isZh ? '快捷端口：' : 'Quick:'}</span>
+          {QUICK_PORTS.map((u) => (
+            <button
+              key={u}
+              type="button"
+              onClick={() => navigateTab(activeTab.id, u)}
+              className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono text-slate-600 hover:border-violet-300 hover:bg-violet-50 hover:text-violet-700"
+            >
+              {u.replace('http://localhost', '')}
+            </button>
+          ))}
+        </div>
+
+        {/* Keep all open tab surfaces mounted so switching tabs preserves scroll & session state */}
+        <div className="relative min-h-0 flex-1 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-inner">
+          {tabs.map((tab) => (
+            <BrowserTabSurface
+              key={tab.id}
+              tab={tab}
+              isActive={tab.id === activeTab.id}
+              isElectron={isElectron}
+              selectedTaskId={selectedTaskId}
+              isZh={isZh}
+              emptyHint={t.inspector.previewEmpty}
+              onRegisterWebview={handleRegisterWebview}
+              onUpdateTab={handleUpdateTab}
+              onQuickOpen={navigateTab}
+            />
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}

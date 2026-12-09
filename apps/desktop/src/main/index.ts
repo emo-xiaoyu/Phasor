@@ -330,7 +330,17 @@ if (!gotSingleInstanceLock) {
       createSystemTray();
       mainWindow = await createMainWindow(daemonUrl);
 
-      app.on('activate', () => {
+      app.on('web-contents-created', (_event, contents) => {
+    if (contents.getType() !== 'webview') return;
+    contents.setWindowOpenHandler(({ url }) => {
+      if (/^https?:\/\//i.test(url) && mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('phasor:webview-open-tab', url);
+      }
+      return { action: 'deny' };
+    });
+  });
+
+  app.on('activate', () => {
         void showMainWindow();
       });
     })
