@@ -1342,6 +1342,21 @@ export const BrowserSkillSettingsSchema = z.object({
 });
 export type BrowserSkillSettings = z.infer<typeof BrowserSkillSettingsSchema>;
 
+export const ComputerUseDriverPreferenceSchema = z.enum([
+  'auto',
+  'native-rust',
+  'powershell-uia'
+]);
+export type ComputerUseDriverPreference = z.infer<typeof ComputerUseDriverPreferenceSchema>;
+
+export const ComputerUseLayerSchema = z.enum([
+  'L0_cli',
+  'L1_browser',
+  'L2_accessibility',
+  'L3_vision'
+]);
+export type ComputerUseLayer = z.infer<typeof ComputerUseLayerSchema>;
+
 export const ComputerUseSettingsSchema = z.object({
   enabled: z.boolean().default(false),
   accessMode: z.enum(['denylist', 'allowlist']).default('denylist'),
@@ -1350,9 +1365,54 @@ export const ComputerUseSettingsSchema = z.object({
     .array(z.string())
     .default(['1password', 'bitwarden', 'keepass', 'keepassxc', 'credentialuibroker']),
   requireApprovalForInput: z.boolean().default(false),
-  maxUiTreeNodes: z.number().int().min(50).max(1000).default(250)
+  maxUiTreeNodes: z.number().int().min(50).max(1000).default(250),
+  preferredDriver: ComputerUseDriverPreferenceSchema.default('auto'),
+  captureAuditFrames: z.boolean().default(true),
+  emergencyStopHotkey: z.string().default('CommandOrControl+Shift+X'),
+  preferBrowserLayer: z.boolean().default(true)
 });
 export type ComputerUseSettings = z.infer<typeof ComputerUseSettingsSchema>;
+
+export const ComputerActionAuditRecordSchema = z.object({
+  id: z.string(),
+  taskId: z.string().nullable().default(null),
+  action: z.string(),
+  layer: ComputerUseLayerSchema.default('L2_accessibility'),
+  hwnd: z.number().int().nullable().default(null),
+  processName: z.string().nullable().default(null),
+  windowTitle: z.string().nullable().default(null),
+  elementRef: z.string().nullable().default(null),
+  x: z.number().nullable().default(null),
+  y: z.number().nullable().default(null),
+  approvedBy: z.enum(['policy', 'user', 'denied']).default('policy'),
+  beforeScreenshotUrl: z.string().nullable().default(null),
+  afterScreenshotUrl: z.string().nullable().default(null),
+  durationMs: z.number().default(0),
+  ok: z.boolean().default(true),
+  error: z.string().nullable().default(null),
+  createdAt: z.string()
+});
+export type ComputerActionAuditRecord = z.infer<typeof ComputerActionAuditRecordSchema>;
+
+export const MobileDevicePlatformSchema = z.enum(['ios', 'android']);
+export type MobileDevicePlatform = z.infer<typeof MobileDevicePlatformSchema>;
+
+export const RegisterMobileDeviceInputSchema = z.object({
+  deviceId: z.string().min(1),
+  platform: MobileDevicePlatformSchema,
+  deviceName: z.string().min(1).default('Mobile Device'),
+  pushToken: z.string().default(''),
+  appVersion: z.string().default('0.1.0'),
+  biometricEnabled: z.boolean().default(false),
+  supportsTwoWayAudio: z.boolean().default(true)
+});
+export type RegisterMobileDeviceInput = z.infer<typeof RegisterMobileDeviceInputSchema>;
+
+export const MobileDeviceRegistrationSchema = RegisterMobileDeviceInputSchema.extend({
+  registeredAt: z.string(),
+  lastSeenAt: z.string()
+});
+export type MobileDeviceRegistration = z.infer<typeof MobileDeviceRegistrationSchema>;
 
 export const BuiltinSkillIdSchema = z.enum([
   'phasor-orchestration',
@@ -1775,6 +1835,10 @@ export const WsEventSchema = z.discriminatedUnion('event', [
   z.object({
     event: z.literal('resource.updated'),
     payload: ResourceSnapshotSchema
+  }),
+  z.object({
+    event: z.literal('computer.action'),
+    payload: ComputerActionAuditRecordSchema
   })
 ]);
 export type WsEvent = z.infer<typeof WsEventSchema>;

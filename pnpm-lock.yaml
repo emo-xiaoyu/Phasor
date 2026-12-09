@@ -64,6 +64,15 @@ importers:
         specifier: ^0.25.0
         version: 0.25.12
 
+  apps/mobile:
+    dependencies:
+      '@phasor/client-sdk':
+        specifier: workspace:*
+        version: link:../../packages/client-sdk
+      '@phasor/protocol':
+        specifier: workspace:*
+        version: link:../../packages/protocol
+
   apps/web:
     dependencies:
       '@gsap/react':

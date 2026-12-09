@@ -134,7 +134,11 @@ export const DEFAULT_SETTINGS: PhasorSettings = {
     allowedProcesses: [],
     deniedProcesses: ['1password', 'bitwarden', 'keepass', 'keepassxc', 'credentialuibroker'],
     requireApprovalForInput: false,
-    maxUiTreeNodes: 250
+    maxUiTreeNodes: 250,
+    preferredDriver: 'auto',
+    captureAuditFrames: true,
+    emergencyStopHotkey: 'CommandOrControl+Shift+X',
+    preferBrowserLayer: true
   },
   resources: {
     enabled: true,

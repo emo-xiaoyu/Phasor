@@ -146,7 +146,11 @@ import {
   inspectAllBuiltinSkills,
   installBuiltinSkills
 } from './services/builtin-skills.js';
-import { ComputerUseManager } from './services/computer-use/index.js';
+import {
+  ComputerUseManager,
+  recommendComputerUseLayer
+} from './services/computer-use/index.js';
+import { MobileDeviceRegistry } from './services/mobile-push.js';
 import {
   buildOrchestrationGuide,
   inspectOrchestrationStatus,
@@ -250,6 +254,7 @@ export class PhasorRuntime {
   private updateCheckTimer: ReturnType<typeof setInterval> | null = null;
   readonly browserBridge: BrowserBridgeManager;
   readonly computerUse: ComputerUseManager;
+  readonly mobileDevices: MobileDeviceRegistry;
 
   constructor(private readonly dataDir: string) {
     this.logger = new DaemonLogger(dataDir);
@@ -257,6 +262,7 @@ export class PhasorRuntime {
     this.trees = new EventTreeStore(dataDir);
     this.browserBridge = new BrowserBridgeManager(dataDir);
     this.computerUse = new ComputerUseManager(dataDir);
+    this.mobileDevices = new MobileDeviceRegistry(dataDir);
     this.worktreesRoot = path.join(dataDir, 'worktrees');
     setDiscoveryCacheFile(path.join(dataDir, 'agents-cache.json'));
     for (const [scopeKey, tools] of Object.entries(this.store.getAllowedToolsMap())) {
@@ -1673,9 +1679,11 @@ export class PhasorRuntime {
   getComputerUseStatus() {
     const settings = this.store.getSettings().computerUse;
     return {
-      ...this.computerUse.getStatus(),
+      ...this.computerUse.getStatus(settings),
       enabled: settings.enabled,
-      accessMode: settings.accessMode
+      accessMode: settings.accessMode,
+      preferredDriver: settings.preferredDriver,
+      emergencyStopHotkey: settings.emergencyStopHotkey
     };
   }
 
@@ -1691,59 +1699,300 @@ export class PhasorRuntime {
     return this.getComputerUseStatus();
   }
 
+  private async requestComputerInputApproval(
+    op: string,
+    params: Record<string, unknown>,
+    taskId: string | null
+  ): Promise<boolean> {
+    const targetTask =
+      (taskId ? this.store.getTask(taskId) : undefined) ??
+      this.store.listTasks().find((t) => t.status === 'running') ??
+      this.store.listTasks()[0];
+
+    const approvalId = `appr_cu_${crypto.randomUUID().slice(0, 10)}`;
+    const targetSummary =
+      typeof params.ref === 'string'
+        ? `ref=${params.ref} (hwnd=${params.hwnd ?? '?'})`
+        : typeof params.x === 'number' && typeof params.y === 'number'
+          ? `(${params.x}, ${params.y})`
+          : typeof params.text === 'string'
+            ? `"${String(params.text).slice(0, 48)}"`
+            : Array.isArray(params.keys)
+              ? params.keys.join('+')
+              : 'desktop input';
+
+    const approvalReq: ApprovalRequest = {
+      id: approvalId,
+      taskId: targetTask?.id ?? 'system',
+      runId: 'computer-use',
+      agentId: targetTask?.activeAgentId ?? 'antigravity',
+      title: `Computer Use: ${op} ${targetSummary}`,
+      description: `Desktop automation requested "${op}" (${targetSummary}). Approve to execute input on host.`,
+      toolName: `computer.${op}`,
+      rawInput: { op, ...params },
+      status: 'pending',
+      options: [
+        { optionId: 'allow_once', label: 'Allow Once', kind: 'allow_once' },
+        { optionId: 'reject_once', label: 'Reject', kind: 'reject_once' }
+      ],
+      selectedOptionId: null,
+      createdAt: new Date().toISOString(),
+      resolvedAt: null
+    };
+
+    this.broadcast({ event: 'approval.requested', payload: approvalReq });
+    this.log('info', 'approval', `Computer Use approval requested: ${approvalReq.title}`);
+    this.fireWebhooks('approval.requested', approvalReq.title, approvalReq.description);
+
+    const decision = await new Promise<{ approved: boolean }>((resolve) => {
+      const timer = setTimeout(() => {
+        if (this.pendingApprovals.has(approvalId)) {
+          this.pendingApprovals.delete(approvalId);
+          this.broadcast({
+            event: 'approval.resolved',
+            payload: { ...approvalReq, status: 'rejected', resolvedAt: new Date().toISOString() }
+          });
+          resolve({ approved: false });
+        }
+      }, 60_000);
+      timer.unref?.();
+
+      this.pendingApprovals.set(approvalId, {
+        request: approvalReq,
+        resolve: (res) => {
+          clearTimeout(timer);
+          resolve({ approved: res.approved });
+        }
+      });
+    });
+
+    return decision.approved;
+  }
+
   async executeComputerAction(
-    op: 'listWindows' | 'focusWindow' | 'getUiTree' | 'screenshot' | 'click' | 'type' | 'hotkey' | 'scroll',
+    op:
+      | 'listWindows'
+      | 'focusWindow'
+      | 'getUiTree'
+      | 'actByRef'
+      | 'routeHint'
+      | 'screenshot'
+      | 'click'
+      | 'type'
+      | 'hotkey'
+      | 'scroll',
     params: Record<string, unknown> = {}
   ): Promise<unknown> {
     const settings = this.store.getSettings().computerUse;
-    this.log('info', 'computer-use', `Action=${op}`);
-    switch (op) {
-      case 'listWindows':
-        return {
-          windows: await this.computerUse.listWindows(settings, Boolean(params.includeMinimized))
-        };
-      case 'focusWindow':
-        return await this.computerUse.focusWindow(settings, Number(params.hwnd));
-      case 'getUiTree':
-        return await this.computerUse.getUiTree(
-          settings,
-          Number(params.hwnd),
-          typeof params.maxDepth === 'number' ? params.maxDepth : 5,
-          typeof params.maxNodes === 'number' ? params.maxNodes : undefined
-        );
-      case 'screenshot':
-        return await this.computerUse.screenshot(settings, {
-          ...(typeof params.hwnd === 'number' ? { hwnd: params.hwnd } : {}),
-          ...(params.region && typeof params.region === 'object'
-            ? { region: params.region as { x: number; y: number; width: number; height: number } }
-            : {})
-        });
-      case 'click':
-        return await this.computerUse.click(settings, {
-          x: Number(params.x),
-          y: Number(params.y),
-          button:
-            params.button === 'right' || params.button === 'middle' ? params.button : 'left',
-          clickCount: typeof params.clickCount === 'number' ? params.clickCount : 1,
-          ...(typeof params.hwnd === 'number' ? { hwnd: params.hwnd } : {})
-        });
-      case 'type':
-        return await this.computerUse.type(settings, {
-          text: String(params.text ?? ''),
-          ...(typeof params.hwnd === 'number' ? { hwnd: params.hwnd } : {})
-        });
-      case 'hotkey':
-        return await this.computerUse.hotkey(
-          settings,
-          Array.isArray(params.keys) ? params.keys.map((k) => String(k)) : []
-        );
-      case 'scroll':
-        return await this.computerUse.scroll(settings, {
-          x: Number(params.x),
-          y: Number(params.y),
-          deltaY: Number(params.deltaY ?? 120)
-        });
+    if (op === 'routeHint') {
+      return recommendComputerUseLayer({
+        targetUrl: typeof params.targetUrl === 'string' ? params.targetUrl : undefined,
+        processName: typeof params.processName === 'string' ? params.processName : undefined,
+        hasUiRefs: typeof params.hasUiRefs === 'boolean' ? params.hasUiRefs : true,
+        browserBridgeConnected: this.browserBridge.isConnected(),
+        settings
+      });
     }
+
+    const startedAt = Date.now();
+    const taskId = typeof params.taskId === 'string' && params.taskId.trim() ? params.taskId.trim() : null;
+    const hwnd = typeof params.hwnd === 'number' && Number.isFinite(params.hwnd) ? params.hwnd : null;
+    const isMutating =
+      op === 'click' || op === 'type' || op === 'hotkey' || op === 'scroll' || op === 'actByRef';
+    const layer =
+      op === 'getUiTree' || op === 'actByRef'
+        ? ('L2_accessibility' as const)
+        : op === 'screenshot' || op === 'click' || op === 'scroll'
+          ? ('L3_vision' as const)
+          : ('L2_accessibility' as const);
+
+    this.log('info', 'computer-use', `Action=${op}`);
+
+    let approvedBy: 'policy' | 'user' | 'denied' = 'policy';
+    if (isMutating && settings.requireApprovalForInput) {
+      const allowed = await this.requestComputerInputApproval(op, params, taskId);
+      if (!allowed) {
+        approvedBy = 'denied';
+        const deniedRecord = this.computerUse.recordAudit({
+          id: `cua_${crypto.randomUUID().slice(0, 10)}`,
+          taskId,
+          action: op,
+          layer,
+          hwnd,
+          processName: null,
+          windowTitle: null,
+          elementRef: typeof params.ref === 'string' ? params.ref : null,
+          x: typeof params.x === 'number' ? params.x : null,
+          y: typeof params.y === 'number' ? params.y : null,
+          approvedBy,
+          beforeScreenshotUrl: null,
+          afterScreenshotUrl: null,
+          durationMs: Date.now() - startedAt,
+          ok: false,
+          error: 'COMPUTER_USE_APPROVAL_DENIED: User rejected desktop input approval.',
+          createdAt: new Date().toISOString()
+        });
+        this.broadcast({ event: 'computer.action', payload: deniedRecord });
+        throw new Error('COMPUTER_USE_APPROVAL_DENIED: User rejected desktop input approval.');
+      }
+      approvedBy = 'user';
+    }
+
+    let beforeScreenshotUrl: string | null = null;
+    let afterScreenshotUrl: string | null = null;
+    let windowMeta: { processName: string; title: string } | null = null;
+
+    if (isMutating && hwnd !== null) {
+      const meta = await this.computerUse.resolveWindowMeta(settings, hwnd).catch(() => null);
+      if (meta) {
+        windowMeta = { processName: meta.processName, title: meta.title };
+      }
+    }
+
+    if (isMutating && settings.captureAuditFrames) {
+      const before = await this.computerUse
+        .screenshot(settings, hwnd !== null ? { hwnd } : undefined)
+        .catch(() => null);
+      beforeScreenshotUrl = before?.url ?? null;
+    }
+
+    let result: unknown;
+    let actionError: string | null = null;
+    try {
+      switch (op) {
+        case 'listWindows':
+          result = {
+            windows: await this.computerUse.listWindows(settings, Boolean(params.includeMinimized))
+          };
+          break;
+        case 'focusWindow':
+          result = await this.computerUse.focusWindow(settings, Number(params.hwnd));
+          break;
+        case 'getUiTree':
+          result = await this.computerUse.getUiTree(
+            settings,
+            Number(params.hwnd),
+            typeof params.maxDepth === 'number' ? params.maxDepth : 5,
+            typeof params.maxNodes === 'number' ? params.maxNodes : undefined
+          );
+          break;
+        case 'actByRef':
+          result = await this.computerUse.actByRef(settings, {
+            hwnd: Number(params.hwnd),
+            ref: String(params.ref ?? ''),
+            action: params.action === 'type' ? 'type' : 'click',
+            ...(typeof params.text === 'string' ? { text: params.text } : {}),
+            ...(params.button === 'right' || params.button === 'middle'
+              ? { button: params.button }
+              : {}),
+            ...(typeof params.clickCount === 'number' ? { clickCount: params.clickCount } : {})
+          });
+          break;
+        case 'screenshot':
+          result = await this.computerUse.screenshot(settings, {
+            ...(typeof params.hwnd === 'number' ? { hwnd: params.hwnd } : {}),
+            ...(params.region && typeof params.region === 'object'
+              ? { region: params.region as { x: number; y: number; width: number; height: number } }
+              : {})
+          });
+          break;
+        case 'click':
+          result = await this.computerUse.click(settings, {
+            x: Number(params.x),
+            y: Number(params.y),
+            button:
+              params.button === 'right' || params.button === 'middle' ? params.button : 'left',
+            clickCount: typeof params.clickCount === 'number' ? params.clickCount : 1,
+            ...(typeof params.hwnd === 'number' ? { hwnd: params.hwnd } : {})
+          });
+          break;
+        case 'type':
+          result = await this.computerUse.type(settings, {
+            text: String(params.text ?? ''),
+            ...(typeof params.hwnd === 'number' ? { hwnd: params.hwnd } : {})
+          });
+          break;
+        case 'hotkey':
+          result = await this.computerUse.hotkey(
+            settings,
+            Array.isArray(params.keys) ? params.keys.map((k) => String(k)) : []
+          );
+          break;
+        case 'scroll':
+          result = await this.computerUse.scroll(settings, {
+            x: Number(params.x),
+            y: Number(params.y),
+            deltaY: Number(params.deltaY ?? 120)
+          });
+          break;
+      }
+    } catch (err) {
+      actionError = err instanceof Error ? err.message : String(err);
+      throw err;
+    } finally {
+      if (isMutating) {
+        if (!actionError && settings.captureAuditFrames) {
+          const after = await this.computerUse
+            .screenshot(settings, hwnd !== null ? { hwnd } : undefined)
+            .catch(() => null);
+          afterScreenshotUrl = after?.url ?? null;
+        }
+        const auditRecord = this.computerUse.recordAudit({
+          id: `cua_${crypto.randomUUID().slice(0, 10)}`,
+          taskId,
+          action: op,
+          layer,
+          hwnd,
+          processName: windowMeta?.processName ?? null,
+          windowTitle: windowMeta?.title ?? null,
+          elementRef: typeof params.ref === 'string' ? params.ref : null,
+          x:
+            typeof params.x === 'number'
+              ? params.x
+              : result && typeof result === 'object' && 'x' in result
+                ? Number((result as { x?: number }).x ?? null)
+                : null,
+          y:
+            typeof params.y === 'number'
+              ? params.y
+              : result && typeof result === 'object' && 'y' in result
+                ? Number((result as { y?: number }).y ?? null)
+                : null,
+          approvedBy,
+          beforeScreenshotUrl,
+          afterScreenshotUrl,
+          durationMs: Date.now() - startedAt,
+          ok: actionError === null,
+          error: actionError,
+          createdAt: new Date().toISOString()
+        });
+        this.broadcast({ event: 'computer.action', payload: auditRecord });
+
+        if (taskId && this.store.getTask(taskId)) {
+          const parentId = this.trees.getLatestNode(taskId)?.id ?? null;
+          const node = this.trees.append({
+            id: `node_${crypto.randomUUID().slice(0, 12)}`,
+            taskId,
+            runId: 'computer-use',
+            parentId,
+            type: 'tool_call',
+            agentId: this.store.getTask(taskId)?.activeAgentId ?? 'antigravity',
+            title: `Computer Use · ${op}${auditRecord.elementRef ? ` (${auditRecord.elementRef})` : ''}`,
+            content: actionError
+              ? `Failed: ${actionError}`
+              : `${op} via ${layer}${windowMeta ? ` on ${windowMeta.processName}` : ''} (${auditRecord.durationMs}ms)`,
+            createdAt: new Date().toISOString(),
+            meta: {
+              acpKind: 'other',
+              computerAction: auditRecord
+            }
+          });
+          this.broadcast({ event: 'node.appended', payload: node });
+        }
+      }
+    }
+
+    return result;
   }
 
   async executeBrowserAction(

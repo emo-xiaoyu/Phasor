@@ -4,6 +4,7 @@ import {
   app,
   BrowserWindow,
   dialog,
+  globalShortcut,
   ipcMain,
   Menu,
   nativeImage,
@@ -268,6 +269,33 @@ function createSystemTray(): void {
   });
 }
 
+function registerGlobalEmergencyStopHotkey(daemonUrl: string): void {
+  const accelerator = 'CommandOrControl+Shift+X';
+  try {
+    globalShortcut.unregister(accelerator);
+    globalShortcut.register(accelerator, () => {
+      void fetch(`${daemonUrl.replace(/\/+$/, '')}/api/computer/emergency-stop`, {
+        method: 'POST'
+      })
+        .then(() => {
+          if (Notification.isSupported()) {
+            const iconPath = resolveAppIconPath();
+            new Notification({
+              title: 'Phasor · Computer Control Locked',
+              body: 'Global emergency stop triggered (Ctrl+Shift+X). All desktop automation halted.',
+              ...(iconPath ? { icon: iconPath } : {})
+            }).show();
+          }
+        })
+        .catch(() => {
+          // Ignore network errors if daemon is restarting
+        });
+    });
+  } catch {
+    // Ignore unsupported shortcut registration
+  }
+}
+
 const gotSingleInstanceLock = app.requestSingleInstanceLock();
 if (!gotSingleInstanceLock) {
   app.quit();
@@ -278,6 +306,10 @@ if (!gotSingleInstanceLock) {
 
   app.on('before-quit', () => {
     isQuitting = true;
+  });
+
+  app.on('will-quit', () => {
+    globalShortcut.unregisterAll();
   });
 
   app.whenReady()
@@ -294,6 +326,7 @@ if (!gotSingleInstanceLock) {
       const daemonUrl = await ensureDaemonRunning();
       activeDaemonUrl = daemonUrl;
       process.env.PHASOR_DAEMON_URL = daemonUrl;
+      registerGlobalEmergencyStopHotkey(daemonUrl);
       createSystemTray();
       mainWindow = await createMainWindow(daemonUrl);
 

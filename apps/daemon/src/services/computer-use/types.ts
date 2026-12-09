@@ -8,11 +8,19 @@ export interface DesktopWindowInfo {
   isMinimized: boolean;
 }
 
+export interface ComputerUiNodeRef {
+  ref: string;
+  role: string;
+  name: string;
+  bounds: ComputerRegion;
+}
+
 export interface ComputerUiTreeResult {
   hwnd: number;
   windowTitle: string;
   nodeCount: number;
   treeText: string;
+  nodes?: ComputerUiNodeRef[];
 }
 
 export interface ComputerScreenshotRaw {
@@ -31,9 +39,11 @@ export interface ComputerRegion {
 
 export interface ComputerDriver {
   readonly supported: boolean;
+  readonly driverName?: string;
   listWindows(includeMinimized?: boolean): Promise<DesktopWindowInfo[]>;
   focusWindow(hwnd: number): Promise<boolean>;
   getUiTree(hwnd: number, maxDepth?: number, maxNodes?: number): Promise<ComputerUiTreeResult>;
+  invokeAtPoint?(x: number, y: number): Promise<boolean>;
   screenshot(opts?: { hwnd?: number; region?: ComputerRegion }): Promise<ComputerScreenshotRaw>;
   click(opts: {
     x: number;

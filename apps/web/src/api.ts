@@ -22,6 +22,7 @@ import type {
   BotStateSnapshot,
   BotWorkspaceFile,
   ChannelWebhook,
+  ComputerActionAuditRecord,
   ConnectRuntimeTargetInput,
   CreateBotGroupInput,
   CreateBotProfileInput,
@@ -44,6 +45,7 @@ import type {
   MergeSubTopicBackInput,
   MergeWorktreeInput,
   MergeWorktreeResult,
+  MobileDeviceRegistration,
   BuiltinSkillId,
   BuiltinSkillsStatusResponse,
   OrchestrationStatusResponse,
@@ -796,7 +798,14 @@ export const api = {
     ),
   getVoiceStatus: () => phasorClient.getVoiceStatus(),
   transcribeVoice: (input: VoiceTranscribeInput) => phasorClient.transcribeVoice(input),
-  correctVoiceText: (input: VoiceCorrectInput) => phasorClient.correctVoiceText(input)
+  correctVoiceText: (input: VoiceCorrectInput) => phasorClient.correctVoiceText(input),
+  getComputerAudit: (limit = 20) =>
+    request<{ records: ComputerActionAuditRecord[] }>(`/api/computer/audit?limit=${limit}`),
+  listMobileDevices: () => request<{ devices: MobileDeviceRegistration[] }>('/api/mobile/devices'),
+  deleteMobileDevice: (deviceId: string) =>
+    request<{ ok: boolean }>(`/api/mobile/devices/${encodeURIComponent(deviceId)}`, {
+      method: 'DELETE'
+    })
 };
 
 export async function openExternalBrowserUrl(url: string): Promise<boolean> {
