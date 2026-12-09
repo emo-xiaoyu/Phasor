@@ -4,7 +4,7 @@
   "main": "./dist/main/index.js",
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "bundle:daemon": "esbuild ../daemon/src/index.ts --bundle --platform=node --target=node22 --format=cjs --outfile=../daemon/dist/bundle/index.js && esbuild ../daemon/src/mcp-stdio.ts --bundle --platform=node --target=node22 --format=cjs --outfile=../daemon/dist/bundle/mcp-stdio.js",
+    "bundle:daemon": "esbuild ../daemon/src/index.ts --bundle --platform=node --target=node22 --format=cjs --outfile=../daemon/dist/bundle/index.js && esbuild ../daemon/src/mcp-stdio.ts --bundle --platform=node --target=node22 --format=cjs --outfile=../daemon/dist/bundle/mcp-stdio.js && node ./scripts/stage-native.mjs",
     "start": "electron .",
     "dev": "tsc -p tsconfig.json && electron .",
     "dist": "pnpm run build && pnpm run bundle:daemon && electron-builder",
@@ -49,6 +49,13 @@
       {
         "from": "../web/dist",
         "to": "web-dist",
+        "filter": [
+          "**/*"
+        ]
+      },
+      {
+        "from": "../daemon/dist/native",
+        "to": "native",
         "filter": [
           "**/*"
         ]
