@@ -14,7 +14,10 @@ import { PhasorLogo } from './PhasorLogo';
 export function CreateTaskModal() {
   const {
     showCreateModal,
+    createModalDefaultRepo,
     setShowCreateModal,
+    tasks,
+    selectedTaskId,
     agents,
     quotas,
     settings,
@@ -42,6 +45,25 @@ export function CreateTaskModal() {
   useEffect(() => {
     if (!showCreateModal) return;
     setUseWorktree(settings.git.defaultUseWorktree);
+    const activeTask = tasks.find((item) => item.id === selectedTaskId);
+    const nextRepo =
+      createModalDefaultRepo?.trim() ||
+      activeTask?.repoPath?.trim() ||
+      settings.projects[0]?.repoPath?.trim() ||
+      'D:\\Phasor';
+    setRepoPath(nextRepo);
+
+    const matchedSaved = settings.projects.find(
+      (p) => p.repoPath.replace(/\\/g, '/').toLowerCase() === nextRepo.replace(/\\/g, '/').toLowerCase()
+    );
+    if (matchedSaved?.defaultPreviewUrl) {
+      setPreviewUrl(matchedSaved.defaultPreviewUrl);
+    }
+    if (matchedSaved?.defaultAgentId) {
+      setAgentId(matchedSaved.defaultAgentId);
+      return;
+    }
+
     if (agents.length === 0) return;
     const preferred =
       agents.find((a) => a.mode === 'cli' && a.authStatus === 'ready') ??
@@ -50,7 +72,7 @@ export function CreateTaskModal() {
     if (preferred) {
       setAgentId(preferred.id);
     }
-  }, [showCreateModal, agents, settings.git.defaultUseWorktree]);
+  }, [showCreateModal, createModalDefaultRepo, selectedTaskId, tasks, agents, settings.git.defaultUseWorktree, settings.projects]);
 
   useEffect(() => {
     if (!showCreateModal || !repoPath.trim()) return;
@@ -224,34 +246,61 @@ export function CreateTaskModal() {
             </div>
           </div>
 
-          {settings.projects.length > 0 && (
-            <div>
-              <div className="mb-1.5 text-[11px] font-medium text-slate-500">
-                {t.createModal.savedProjects}
+          {(() => {
+            const seenPaths = new Set<string>();
+            const quickProjects: Array<{
+              id: string;
+              name: string;
+              repoPath: string;
+              defaultPreviewUrl?: string | null;
+              defaultAgentId?: AgentId | null;
+            }> = [];
+            for (const proj of settings.projects) {
+              const norm = proj.repoPath.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+              if (!norm || seenPaths.has(norm)) continue;
+              seenPaths.add(norm);
+              quickProjects.push(proj);
+            }
+            for (const item of tasks) {
+              if (!item.repoPath) continue;
+              const clean = item.repoPath.replace(/\\/g, '/').replace(/\/+$/, '');
+              const norm = clean.toLowerCase();
+              if (!norm || seenPaths.has(norm)) continue;
+              seenPaths.add(norm);
+              const name = clean.split('/').filter(Boolean).pop() || item.repoPath;
+              quickProjects.push({ id: `task-repo-${norm}`, name, repoPath: item.repoPath });
+            }
+            if (quickProjects.length === 0) return null;
+            return (
+              <div>
+                <div className="mb-1.5 text-[11px] font-medium text-slate-500">
+                  {t.createModal.savedProjects}
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {quickProjects.map((proj) => (
+                    <button
+                      key={proj.id}
+                      type="button"
+                      onClick={() => {
+                        setRepoPath(proj.repoPath);
+                        if (proj.defaultPreviewUrl) setPreviewUrl(proj.defaultPreviewUrl);
+                        if (proj.defaultAgentId) setAgentId(proj.defaultAgentId);
+                      }}
+                      className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-medium transition ${
+                        repoPath.replace(/\\/g, '/').toLowerCase() ===
+                        proj.repoPath.replace(/\\/g, '/').toLowerCase()
+                          ? 'border-sky-300 bg-sky-50 text-sky-800'
+                          : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+                      }`}
+                    >
+                      {proj.defaultAgentId && <AgentBrandIcon agentId={proj.defaultAgentId} size={12} />}
+                      <span>{proj.name}</span>
+                    </button>
+                  ))}
+                </div>
               </div>
-              <div className="flex flex-wrap gap-1.5">
-                {settings.projects.map((proj) => (
-                  <button
-                    key={proj.id}
-                    type="button"
-                    onClick={() => {
-                      setRepoPath(proj.repoPath);
-                      if (proj.defaultPreviewUrl) setPreviewUrl(proj.defaultPreviewUrl);
-                      if (proj.defaultAgentId) setAgentId(proj.defaultAgentId);
-                    }}
-                    className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-medium transition ${
-                      repoPath === proj.repoPath
-                        ? 'border-sky-300 bg-sky-50 text-sky-800'
-                        : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
-                    }`}
-                  >
-                    {proj.defaultAgentId && <AgentBrandIcon agentId={proj.defaultAgentId} size={12} />}
-                    <span>{proj.name}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
+            );
+          })()}
 
           <div className="space-y-3">
             <div>

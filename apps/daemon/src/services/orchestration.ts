@@ -132,18 +132,22 @@ export function buildOrchestrationGuide(params: {
 ${readyList || '- `simulator` (Phasor Simulator)'}
 
 ## Coordinator Workflow
-1. **Same-workspace parallel workers** (default \`worktreeMode: "shared_parent"\`):
-   Split non-overlapping files/modules across different engines (e.g. backend edits on \`claude\`, tests/review on \`codex\`).
-   - MCP: \`phasor_spawn_worker({ parentTaskId: "$PHASOR_TASK_ID", title: "promo-tests", agentId: "codex", prompt: "..." })\`
-   - HTTP: \`POST ${params.daemonUrl}/api/tasks/$PHASOR_TASK_ID/workers\` with JSON \`{"title":"promo-tests","agentId":"codex","prompt":"..."}\`
-   - Omit \`model\` so Phasor automatically uses the user's saved provider and model for that agent.
-2. **Isolated worktree tracks** (\`worktreeMode: "isolated"\`):
-   Use when workers will edit overlapping files or need separate reviewable branches.
-3. **Check worker progress & results**:
+1. **Plan Parallel vs Sequential Dependencies First**:
+   - **Sequential (chained)** when Task B depends on Task A's output (e.g., *code review -> bug fix*, *root-cause diagnosis -> patch*, *feature implementation -> test verification*): spawn Task A first, wait for its automatic report, then spawn Task B with Task A's findings included in the prompt.
+   - **Parallel** when tracks are independent (e.g., *frontend vs backend*, or *independent audits*): spawn all independent workers together.
+2. **Workspace Mode (\`shared_parent\` vs \`isolated\`)**:
+   - Use \`worktreeMode: "shared_parent"\` (default) for read-only reviews or strictly non-overlapping file edits in the same directory.
+   - Use \`worktreeMode: "isolated"\` when workers may edit overlapping files or need separate reviewable Git worktrees & branches (\`task/sub-...\`).
+   - **Merging isolated worker branches**: Isolated worktrees are NOT blindly auto-merged so you can verify first. Once an isolated worker finishes and reports back, review its changes and merge its branch back into the parent branch (via \`POST ${params.daemonUrl}/api/tasks/<workerTaskId>/merge-back\` or \`git merge --no-ff <workerBranch>\`), then verify build/tests and report the consolidated result to the user.
+3. **Spawning a Worker (avoid shell escaping bugs)**:
+   - **Preferred (MCP)**: \`phasor_spawn_worker({ parentTaskId: "$PHASOR_TASK_ID", title: "promo-tests", agentId: "codex", worktreeMode: "isolated", prompt: "..." })\`
+   - **Fallback (HTTP)**: \`POST ${params.daemonUrl}/api/tasks/$PHASOR_TASK_ID/workers\` — on Windows PowerShell always build the JSON body with \`@{ ... } | ConvertTo-Json -Depth 6\` (never hand-escape backslashes inside raw double-quoted strings).
+   - Omit \`model\` so Phasor automatically uses the user's saved provider and last-used model for that agent.
+4. **Check worker progress & results**:
    - MCP: \`phasor_list_workers({ parentTaskId: "$PHASOR_TASK_ID" })\`
    - HTTP: \`GET ${params.daemonUrl}/api/tasks/$PHASOR_TASK_ID/workers\`
-4. **Automatic reporting**:
-   When \`autoReportToParent\` is enabled, each worker automatically posts an \`Update from worker\` summary card back to the coordinator when finished. You do not need to poll in a tight loop.
+5. **Automatic reporting & final synthesis**:
+   When \`autoReportToParent\` is enabled, each worker posts an \`Update from worker\` summary card back to the coordinator when finished, and once all sibling workers complete, Phasor automatically wakes you up with all worker summaries so you can review, merge any isolated branches, and deliver a unified final report to the user.
 
 ## Dispatched Worker Obligations
 - If \`PHASOR_PARENT_TASK_ID\` is set, you are a worker spawned by a coordinator.
