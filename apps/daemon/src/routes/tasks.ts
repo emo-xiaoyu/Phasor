@@ -479,9 +479,18 @@ export function registerTaskRoutes(
   });
 
   app.get('/api/tasks/:id/git/overview', (c) => {
-    const overview = runtime.getGitOverview(c.req.param('id'));
+    const branch = c.req.query('branch')?.trim() || undefined;
+    const overview = runtime.getGitOverview(c.req.param('id'), branch);
     if (!overview) return c.json({ error: 'Task not found' }, 404);
     return c.json(overview);
+  });
+
+  app.get('/api/tasks/:id/git/branch-diff', (c) => {
+    const branch = c.req.query('branch')?.trim() ?? '';
+    if (!branch) return c.json({ error: 'Missing branch query parameter' }, 400);
+    const detail = runtime.getGitBranchDiff(c.req.param('id'), branch);
+    if (!detail) return c.json({ error: 'Branch not found' }, 404);
+    return c.json(detail);
   });
 
   app.get('/api/tasks/:id/git/commit/:sha', (c) => {
