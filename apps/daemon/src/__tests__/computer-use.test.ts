@@ -211,4 +211,77 @@ describe('Phasor Computer Control & Safety Guardrails', () => {
     expect(guideRes.status).toBe(200);
     expect(await guideRes.text()).toContain('Computer control enabled: `false`');
   });
+
+  it('supports L2 actByRef, layered routeHint, audit capture security, and mobile device registry', async () => {
+    const dataDir = createTempDir('phasor-cu-phase6-');
+    const mockDriver = createMockDriver();
+    let invokedPoint: { x: number; y: number } | null = null;
+    mockDriver.invokeAtPoint = async (x, y) => {
+      invokedPoint = { x, y };
+      return true;
+    };
+
+    const mgr = new ComputerUseManager(dataDir, mockDriver);
+    const enabledSettings: ComputerUseSettings = {
+      ...DEFAULT_SETTINGS.computerUse,
+      enabled: true
+    };
+
+    const tree = await mgr.getUiTree(enabledSettings, 1001);
+    expect(tree.nodes.length).toBe(2);
+    expect(tree.nodes[1]?.ref).toBe('u2');
+
+    const actRes = await mgr.actByRef(enabledSettings, {
+      hwnd: 1001,
+      ref: 'u2',
+      action: 'click'
+    });
+    expect(actRes.ok).toBe(true);
+    expect(actRes.invokedInBackground).toBe(true);
+    expect(invokedPoint).toEqual({ x: 400, y: 300 });
+
+    // Path traversal capture lookup must be rejected
+    expect(mgr.resolveCaptureFile('../state.json')).toBeNull();
+    expect(mgr.resolveCaptureFile('..\\state.json')).toBeNull();
+
+    // HTTP routes for route-hint, audit, and mobile device registration
+    const runtime = new PhasorRuntime(dataDir);
+    const terminals = new TerminalManager();
+    const app = createDaemonApp({
+      runtime,
+      terminals,
+      host: '127.0.0.1',
+      port: 4318,
+      dataDir
+    });
+    cleanups.push(() => {
+      terminals.closeAll();
+      runtime.dispose();
+    });
+
+    const routeRes = await app.request('/api/computer/route-hint', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ processName: 'notepad', hasUiRefs: true })
+    });
+    expect(routeRes.status).toBe(200);
+    expect(((await routeRes.json()) as { layer: string }).layer).toBe('L2_accessibility');
+
+    const regRes = await app.request('/api/mobile/devices/register', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        deviceId: 'pixel-9',
+        platform: 'android',
+        deviceName: 'Pixel 9 Pro',
+        pushToken: 'fcm-token-xyz'
+      })
+    });
+    expect(regRes.status).toBe(201);
+
+    const listRes = await app.request('/api/mobile/devices');
+    expect(listRes.status).toBe(200);
+    const listBody = (await listRes.json()) as { devices: Array<{ deviceId: string }> };
+    expect(listBody.devices.map((d) => d.deviceId)).toEqual(['pixel-9']);
+  });
 });

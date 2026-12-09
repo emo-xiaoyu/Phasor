@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import {
   BuiltinSkillIdSchema,
   type BuiltinSkillId,
@@ -118,6 +119,8 @@ export function registerTaskRoutes(
       op:
         | 'focusWindow'
         | 'getUiTree'
+        | 'actByRef'
+        | 'routeHint'
         | 'screenshot'
         | 'click'
         | 'type'
@@ -139,7 +142,8 @@ export function registerTaskRoutes(
         const status =
           message.startsWith('COMPUTER_USE_DISABLED') ||
           message.startsWith('COMPUTER_USE_EMERGENCY_STOPPED') ||
-          message.startsWith('COMPUTER_USE_BLOCKED_PROCESS')
+          message.startsWith('COMPUTER_USE_BLOCKED_PROCESS') ||
+          message.startsWith('COMPUTER_USE_APPROVAL_DENIED')
             ? 403
             : 400;
         return c.json({ error: message }, status);
@@ -162,8 +166,30 @@ export function registerTaskRoutes(
     }
   });
 
+  app.get('/api/computer/audit', (c) => {
+    const limit = Number(c.req.query('limit') ?? 30);
+    const taskId = c.req.query('taskId') || undefined;
+    return c.json({
+      records: runtime.computerUse.listAuditRecords(Number.isFinite(limit) ? limit : 30, taskId)
+    });
+  });
+
+  app.get('/api/computer/captures/:filename', (c) => {
+    const resolved = runtime.computerUse.resolveCaptureFile(c.req.param('filename'));
+    if (!resolved) {
+      return c.json({ error: 'Capture not found' }, 404);
+    }
+    const buf = fs.readFileSync(resolved);
+    return c.body(buf, 200, {
+      'Content-Type': 'image/png',
+      'Cache-Control': 'private, max-age=600'
+    });
+  });
+
   app.post('/api/computer/focus', handleComputerPost('focusWindow'));
   app.post('/api/computer/ui-tree', handleComputerPost('getUiTree'));
+  app.post('/api/computer/act-ref', handleComputerPost('actByRef'));
+  app.post('/api/computer/route-hint', handleComputerPost('routeHint'));
   app.post('/api/computer/screenshot', handleComputerPost('screenshot'));
   app.post('/api/computer/click', handleComputerPost('click'));
   app.post('/api/computer/type', handleComputerPost('type'));

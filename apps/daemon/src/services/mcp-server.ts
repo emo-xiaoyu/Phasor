@@ -369,9 +369,39 @@ export const PHASOR_MCP_TOOLS: McpToolDefinition[] = [
       properties: {
         x: { type: 'number' },
         y: { type: 'number' },
-        deltaY: { type: 'number', description: 'Positive scrolls down, negative scrolls up' }
+        deltaY: { type: 'number', description: 'Positive scrolls down, negative scrolls up' },
+        taskId: { type: 'string', description: 'Optional task ID for Process Tree audit replay' }
       },
       required: ['x', 'y', 'deltaY']
+    }
+  },
+  {
+    name: 'phasor_computer_act_ref',
+    description:
+      'Preferred L2 accessibility action: click or type into a UI element by its ref ID (e.g. "u12") from phasor_computer_ui_tree without guessing coordinates. Uses background UIA InvokePattern when possible.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        hwnd: { type: 'number', description: 'Target window HWND' },
+        ref: { type: 'string', description: 'Element ref from phasor_computer_ui_tree (e.g. "u12")' },
+        action: { type: 'string', enum: ['click', 'type'] },
+        text: { type: 'string', description: 'Text to type when action is "type"' },
+        taskId: { type: 'string', description: 'Optional task ID for Process Tree audit replay' }
+      },
+      required: ['hwnd', 'ref', 'action']
+    }
+  },
+  {
+    name: 'phasor_computer_route_hint',
+    description:
+      'Recommend the safest and fastest automation layer (L1_browser vs L2_accessibility vs L3_vision) before invoking desktop automation.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        targetUrl: { type: 'string' },
+        processName: { type: 'string' },
+        hasUiRefs: { type: 'boolean' }
+      }
     }
   },
   {
@@ -617,6 +647,8 @@ async function executeToolCall(
     case 'phasor_computer_list_windows':
     case 'phasor_computer_focus_window':
     case 'phasor_computer_ui_tree':
+    case 'phasor_computer_act_ref':
+    case 'phasor_computer_route_hint':
     case 'phasor_computer_screenshot':
     case 'phasor_computer_click':
     case 'phasor_computer_type':
@@ -626,6 +658,8 @@ async function executeToolCall(
         phasor_computer_list_windows: 'listWindows',
         phasor_computer_focus_window: 'focusWindow',
         phasor_computer_ui_tree: 'getUiTree',
+        phasor_computer_act_ref: 'actByRef',
+        phasor_computer_route_hint: 'routeHint',
         phasor_computer_screenshot: 'screenshot',
         phasor_computer_click: 'click',
         phasor_computer_type: 'type',

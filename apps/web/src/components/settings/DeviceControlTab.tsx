@@ -1,4 +1,9 @@
-import type { BuiltinSkillId, BuiltinSkillsStatusResponse } from '@phasor/protocol';
+import type {
+  BuiltinSkillId,
+  BuiltinSkillsStatusResponse,
+  ComputerActionAuditRecord,
+  ComputerUseDriverPreference
+} from '@phasor/protocol';
 import {
   Check,
   CheckCircle2,
@@ -32,6 +37,11 @@ export function DeviceControlTab() {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [noticeMsg, setNoticeMsg] = useState<string | null>(null);
   const [emergencyBusy, setEmergencyBusy] = useState(false);
+  const [auditRecords, setAuditRecords] = useState<ComputerActionAuditRecord[]>([]);
+  const [cuDriverInfo, setCuDriverInfo] = useState<{
+    driver?: string;
+    nativeBinaryAvailable?: boolean;
+  } | null>(null);
 
   const browserCfg = settings.browserSkill ?? {
     enabled: true,
@@ -46,15 +56,27 @@ export function DeviceControlTab() {
     allowedProcesses: [] as string[],
     deniedProcesses: ['1password', 'bitwarden', 'keepass', 'keepassxc', 'credentialuibroker'],
     requireApprovalForInput: false,
-    maxUiTreeNodes: 250
+    maxUiTreeNodes: 250,
+    preferredDriver: 'auto' as const,
+    captureAuditFrames: true,
+    emergencyStopHotkey: 'CommandOrControl+Shift+X',
+    preferBrowserLayer: true
   };
 
   const loadStatus = useCallback(async () => {
     setLoading(true);
     setErrorMsg(null);
     try {
-      const res = await api.getBuiltinSkillsStatus();
+      const [res, auditRes, cuStatus] = await Promise.all([
+        api.getBuiltinSkillsStatus(),
+        api.getComputerAudit(15).catch(() => ({ records: [] })),
+        api.getComputerUseStatus().catch(() => null)
+      ]);
       setHub(res);
+      setAuditRecords(auditRes.records);
+      if (cuStatus) {
+        setCuDriverInfo(cuStatus as { driver?: string; nativeBinaryAvailable?: boolean });
+      }
     } catch (err) {
       setErrorMsg(
         err instanceof Error
@@ -746,8 +768,146 @@ export function DeviceControlTab() {
               className="w-24 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-center text-xs font-medium text-slate-900 focus:border-slate-400 focus:outline-none"
             />
           </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-3">
+            <div>
+              <div className="flex items-center gap-2 text-xs font-medium text-slate-900">
+                <span>{isZh ? 'Windows 原生驱动引擎' : 'Windows Native Driver Engine'}</span>
+                {cuDriverInfo?.driver && (
+                  <span className="rounded-full bg-sky-50 px-2 py-0.5 font-mono text-[10px] font-semibold text-sky-700 ring-1 ring-sky-200/80">
+                    {cuDriverInfo.driver}
+                  </span>
+                )}
+              </div>
+              <div className="mt-0.5 text-xs text-slate-500">
+                {isZh
+                  ? '优先使用 Rust 原生常驻 Win32 UIA 驱动（<40ms 静默单窗捕获），未编译时自动降级 PowerShell UIA'
+                  : 'Prefer persistent Rust Win32 UIA binary (<40ms silent window capture) with automatic PowerShell fallback'}
+              </div>
+            </div>
+            <select
+              value={computerCfg.preferredDriver ?? 'auto'}
+              onChange={(e) =>
+                updateComputerCfg({
+                  preferredDriver: e.target.value as ComputerUseDriverPreference
+                })
+              }
+              className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800 focus:border-slate-400 focus:outline-none"
+            >
+              <option value="auto">{isZh ? '自动优选 (Rust 优先)' : 'Auto (Rust Preferred)'}</option>
+              <option value="native-rust">{isZh ? 'Rust 原生 Win32' : 'Rust Native Win32'}</option>
+              <option value="powershell-uia">{isZh ? 'PowerShell UIA 兼容' : 'PowerShell UIA'}</option>
+            </select>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-3">
+            <div>
+              <div className="text-xs font-medium text-slate-900">
+                {isZh ? '操作前后截帧与过程树审计回放' : 'Before/After Audit Frame Replay'}
+              </div>
+              <div className="mt-0.5 text-xs text-slate-500">
+                {isZh
+                  ? '每次点击/输入自动记录分层路由、元素 ref 与前后截图，写入任务过程树供溯源回放；桌面端随时按 Ctrl+Shift+X 全局急停'
+                  : 'Capture before/after frames and element refs into the task Process Tree; press Ctrl+Shift+X globally to lock'}
+              </div>
+            </div>
+            <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-slate-700">
+              <input
+                type="checkbox"
+                checked={computerCfg.captureAuditFrames !== false}
+                onChange={(e) => updateComputerCfg({ captureAuditFrames: e.target.checked })}
+                className="h-4 w-4 rounded border-slate-300 text-sky-600"
+              />
+              <span>{isZh ? '启用审计截帧' : 'Capture Frames'}</span>
+            </label>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-3">
+            <div>
+              <div className="text-xs font-medium text-slate-900">
+                {isZh ? '网页任务优先走 L1 内置浏览器桥' : 'Prefer L1 Browser Bridge for Web Targets'}
+              </div>
+              <div className="mt-0.5 text-xs text-slate-500">
+                {isZh
+                  ? '分层路由建议：L0 CLI → L1 浏览器 DOM → L2 无障碍树 ref → L3 视觉坐标'
+                  : 'Layered routing policy: L0 CLI → L1 Browser DOM → L2 Accessibility Ref → L3 Vision Coordinates'}
+              </div>
+            </div>
+            <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-slate-700">
+              <input
+                type="checkbox"
+                checked={computerCfg.preferBrowserLayer !== false}
+                onChange={(e) => updateComputerCfg({ preferBrowserLayer: e.target.checked })}
+                className="h-4 w-4 rounded border-slate-300 text-sky-600"
+              />
+              <span>{isZh ? '优先 L1' : 'Prefer L1'}</span>
+            </label>
+          </div>
         </div>
       </div>
+
+      {/* Recent Computer Use Audit Replay Trail */}
+      {auditRecords.length > 0 && (
+        <div className="space-y-2.5 rounded-2xl border border-slate-200/80 bg-white p-4 shadow-2xs">
+          <div className="flex items-center justify-between">
+            <h4 className="text-sm font-semibold text-slate-900">
+              {isZh ? '最近桌面操控审计轨迹' : 'Recent Computer Use Audit Trail'}
+            </h4>
+            <span className="font-mono text-[11px] text-slate-400">
+              {auditRecords.length} {isZh ? '条记录' : 'records'}
+            </span>
+          </div>
+          <div className="max-h-56 space-y-1.5 overflow-y-auto">
+            {auditRecords.map((rec) => (
+              <div
+                key={rec.id}
+                className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-100 bg-slate-50/70 px-3 py-2 text-[11px]"
+              >
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5 font-medium text-slate-800">
+                    <span className="rounded bg-slate-200/80 px-1.5 py-0.5 font-mono text-[10px]">
+                      {rec.layer}
+                    </span>
+                    <span>{rec.action}</span>
+                    {rec.elementRef && (
+                      <span className="font-mono text-sky-700">@{rec.elementRef}</span>
+                    )}
+                    {rec.processName && (
+                      <span className="text-slate-500">· {rec.processName}</span>
+                    )}
+                  </div>
+                  <div className="mt-0.5 text-[10px] text-slate-400">
+                    {rec.durationMs}ms · {rec.approvedBy} · {new Date(rec.createdAt).toLocaleTimeString()}
+                    {rec.error ? ` · ${rec.error}` : ''}
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  {rec.beforeScreenshotUrl && (
+                    <a
+                      href={rec.beforeScreenshotUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="rounded-lg border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-medium text-slate-600 hover:text-sky-700"
+                    >
+                      {isZh ? '前帧' : 'Before'}
+                    </a>
+                  )}
+                  {rec.afterScreenshotUrl && (
+                    <a
+                      href={rec.afterScreenshotUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="rounded-lg border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-medium text-slate-600 hover:text-sky-700"
+                    >
+                      {isZh ? '后帧' : 'After'}
+                    </a>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Quick Prompts */}
       <div className="space-y-3">

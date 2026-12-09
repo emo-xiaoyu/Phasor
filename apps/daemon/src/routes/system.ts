@@ -11,6 +11,7 @@ import {
   CustomAcpAgentConfigSchema,
   HeartbeatJobSchema,
   PhasorSettingsSchema,
+  RegisterMobileDeviceInputSchema,
   SshHostProfileSchema,
   StartAgentInstallInputSchema,
   StartAgentLoginInputSchema,
@@ -889,6 +890,29 @@ export function registerSystemRoutes(
 
   app.post('/api/remote/relay/generate-secret', (c) => {
     return c.json(generateRelayCredentials());
+  });
+
+  app.get('/api/mobile/devices', (c) => {
+    return c.json({ devices: runtime.mobileDevices.list() });
+  });
+
+  app.post('/api/mobile/devices/register', async (c) => {
+    try {
+      const body = await c.req.json();
+      const parsed = RegisterMobileDeviceInputSchema.safeParse(body);
+      if (!parsed.success) {
+        return c.json({ error: parsed.error.flatten() }, 400);
+      }
+      return c.json(runtime.mobileDevices.register(parsed.data), 201);
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+    }
+  });
+
+  app.delete('/api/mobile/devices/:deviceId', (c) => {
+    const ok = runtime.mobileDevices.remove(c.req.param('deviceId'));
+    if (!ok) return c.json({ error: 'Mobile device not found' }, 404);
+    return c.json({ ok: true });
   });
 
   app.get('/api/voice/status', (c) => {
