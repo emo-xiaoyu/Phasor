@@ -34,6 +34,7 @@ export function resolveNativeWin32ComputerBinary(): string | null {
     path.resolve(currentDir, '../../../../../native/computer-use-win/target/release', exe),
     path.resolve(currentDir, '../../../../native/computer-use-win/target/release', exe),
     path.resolve(process.cwd(), 'native/computer-use-win/target/release', exe),
+    path.resolve(currentDir, '../native', exe),
     path.resolve(currentDir, '../../native', exe)
   ].filter(Boolean);
 
