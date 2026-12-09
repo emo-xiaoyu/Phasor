@@ -175,6 +175,56 @@ export const claudeAdapter: AgentAdapter = {
       args.push('--settings', tempSettingsPath);
     }
 
+    let tempMcpConfigPath: string | null = null;
+    if (ctx.mcpServers && ctx.mcpServers.length > 0) {
+      const mcpServersObj: Record<
+        string,
+        { type: 'stdio'; command: string; args: string[]; env?: Record<string, string> }
+      > = {};
+      for (const srv of ctx.mcpServers) {
+        const envMap: Record<string, string> = {};
+        for (const pair of srv.env ?? []) {
+          envMap[pair.name] = pair.value;
+        }
+        mcpServersObj[srv.name] = {
+          type: 'stdio',
+          command: srv.command,
+          args: srv.args ?? [],
+          ...(Object.keys(envMap).length > 0 ? { env: envMap } : {})
+        };
+      }
+      tempMcpConfigPath = path.join(os.tmpdir(), `phasor-claude-mcp-${crypto.randomUUID()}.json`);
+      fs.writeFileSync(tempMcpConfigPath, JSON.stringify({ mcpServers: mcpServersObj }), {
+        encoding: 'utf8',
+        mode: 0o600
+      });
+      args.push('--mcp-config', tempMcpConfigPath);
+      if (ctx.executionMode !== 'ask' && ctx.executionMode !== 'plan') {
+        const hasPhasorWorkbench = ctx.mcpServers.some((s) => s.name === 'phasor-workbench');
+        if (hasPhasorWorkbench) {
+          args.push(
+            '--allowedTools',
+            [
+              'mcp__phasor-workbench__phasor_browser_navigate',
+              'mcp__phasor-workbench__phasor_browser_snapshot',
+              'mcp__phasor-workbench__phasor_browser_screenshot',
+              'mcp__phasor-workbench__phasor_browser_click',
+              'mcp__phasor-workbench__phasor_browser_type',
+              'mcp__phasor-workbench__phasor_browser_scroll',
+              'mcp__phasor-workbench__phasor_browser_eval',
+              'mcp__phasor-workbench__phasor_browser_console_logs',
+              'mcp__phasor-workbench__phasor_get_skill_guide',
+              'mcp__phasor-workbench__phasor_get_orchestration_guide',
+              'mcp__phasor-workbench__phasor_get_task_context',
+              'mcp__phasor-workbench__phasor_update_checklist',
+              'mcp__phasor-workbench__phasor_list_tasks',
+              'mcp__phasor-workbench__phasor_get_task'
+            ].join(',')
+          );
+        }
+      }
+    }
+
     let sawOutput = false;
     let streamedMessage = false;
     let streamedThought = false;
@@ -460,6 +510,13 @@ export const claudeAdapter: AgentAdapter = {
           fs.unlinkSync(tempSettingsPath);
         } catch {
           // Ignore temp settings cleanup errors
+        }
+      }
+      if (tempMcpConfigPath) {
+        try {
+          fs.unlinkSync(tempMcpConfigPath);
+        } catch {
+          // Ignore temp mcp-config cleanup errors
         }
       }
     }

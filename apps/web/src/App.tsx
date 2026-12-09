@@ -270,8 +270,10 @@ export function App() {
     registerBrowserPanelOpener((url, autoOpenInspector) => {
       if (autoOpenInspector) {
         const state = usePhasorStore.getState();
-        if (!state.showInspector || !state.inspectorPanels.includes('preview')) {
-          state.toggleInspectorDockTab('preview');
+        if (!state.showInspector) {
+          state.soloInspectorPanel('preview');
+        } else if (!state.inspectorPanels.includes('preview')) {
+          state.setInspectorTab('preview');
         }
       }
       const taskId = usePhasorStore.getState().selectedTaskId;

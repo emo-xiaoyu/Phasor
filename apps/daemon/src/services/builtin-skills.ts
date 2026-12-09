@@ -19,7 +19,7 @@ import {
 } from './orchestration.js';
 
 export const BROWSER_SKILL_NAME = 'phasor-browser';
-export const BROWSER_SKILL_VERSION = 'phasor-browser-v1';
+export const BROWSER_SKILL_VERSION = 'phasor-browser-v2';
 
 export const COMPUTER_SKILL_NAME = 'phasor-computer';
 export const COMPUTER_SKILL_VERSION = 'phasor-computer-v1';
@@ -96,16 +96,29 @@ When running inside Phasor, these environment variables are injected automatical
 - \`PHASOR_TASK_ID\`: Current task ID (routes browser actions to this task's Inspector Browser tab)
 - \`PHASOR_DAEMON_URL\`: Local Phasor daemon base URL (default \`http://127.0.0.1:4318\`)
 
-## Load the Live Version-Matched Guide First
-1. **Preferred (MCP)**: Call \`phasor_get_skill_guide({ skillId: "phasor-browser" })\`.
-2. **Fallback (HTTP)**: \`GET $PHASOR_DAEMON_URL/api/skills/builtin/phasor-browser/guide\`.
+> **Important**: Do **NOT** search the workspace or repository for a \`phasor\` CLI or browser source files. Call the MCP tools or the local Daemon HTTP API below directly.
 
-## Quick Tool Summary
-- \`phasor_browser_navigate({ url })\`: Open URL in Phasor's built-in browser.
-- \`phasor_browser_snapshot()\`: Get compact numbered interactive DOM/ARIA tree (\`e1\`, \`e2\`, ...).
-- \`phasor_browser_click({ ref })\` / \`phasor_browser_type({ ref, text })\` / \`phasor_browser_scroll({ deltaY })\`.
-- \`phasor_browser_screenshot()\`: Save PNG screenshot and return its file path for visual inspection.
-- \`phasor_browser_console_logs()\`: Inspect browser console errors and warnings.
+## Method 1 (Preferred): Native MCP Tools (\`phasor-workbench\`)
+- \`phasor_browser_navigate({ url })\` — Open an \`http://\` or \`https://\` URL in Phasor's built-in Inspector Browser tab (auto-opens the panel).
+- \`phasor_browser_snapshot()\` — Capture a compact numbered interactive DOM/ARIA tree (\`e1\`, \`e2\`, ...).
+- \`phasor_browser_click({ ref })\` / \`phasor_browser_type({ ref, text, pressEnter })\` / \`phasor_browser_scroll({ deltaY })\`.
+- \`phasor_browser_screenshot()\` — Save a PNG screenshot and return its local \`filePath\`.
+- \`phasor_browser_console_logs()\` — Inspect browser console errors and warnings.
+- \`phasor_get_skill_guide({ skillId: "phasor-browser" })\` — Read live runtime status and policy settings.
+
+## Method 2 (Direct HTTP Fallback — works from any shell)
+If the MCP tools above are not available in your tool list, call the local Phasor daemon directly:
+- **Open URL** (\`POST $PHASOR_DAEMON_URL/api/browser/navigate\`):
+  - Bash/curl:
+    \`curl -sS -X POST "\${PHASOR_DAEMON_URL:-http://127.0.0.1:4318}/api/browser/navigate" -H "Content-Type: application/json" -d "{\\"url\\":\\"https://example.com\\",\\"taskId\\":\\"\${PHASOR_TASK_ID}\\"}"\`
+  - PowerShell:
+    \`$u = if ($env:PHASOR_DAEMON_URL) { $env:PHASOR_DAEMON_URL } else { 'http://127.0.0.1:4318' }; Invoke-RestMethod -Method Post -Uri "$u/api/browser/navigate" -ContentType 'application/json' -Body (@{ url = 'https://example.com'; taskId = $env:PHASOR_TASK_ID } | ConvertTo-Json)\`
+- **DOM Snapshot**: \`POST $PHASOR_DAEMON_URL/api/browser/snapshot\` with \`{}\`
+- **Click**: \`POST $PHASOR_DAEMON_URL/api/browser/click\` with \`{"ref":"e1"}\`
+- **Type**: \`POST $PHASOR_DAEMON_URL/api/browser/type\` with \`{"ref":"e2","text":"query","pressEnter":true}\`
+- **Screenshot**: \`POST $PHASOR_DAEMON_URL/api/browser/screenshot\` with \`{"taskId":"$PHASOR_TASK_ID"}\`
+- **Console Logs**: \`GET $PHASOR_DAEMON_URL/api/browser/console?taskId=$PHASOR_TASK_ID\`
+- **Live Guide**: \`GET $PHASOR_DAEMON_URL/api/skills/builtin/phasor-browser/guide\`
 `;
 }
 
@@ -153,16 +166,17 @@ export function buildBrowserGuide(params: {
 ## Recommended Verification Loop
 1. **Open target page**:
    - MCP: \`phasor_browser_navigate({ url: "http://localhost:5173" })\`
-   - HTTP: \`POST ${params.daemonUrl}/api/browser/navigate\`
+   - HTTP: \`POST ${params.daemonUrl}/api/browser/navigate\` with JSON body \`{"url":"http://localhost:5173"}\`
 2. **Inspect interactive elements (Ref-based)**:
    - MCP: \`phasor_browser_snapshot()\` -> returns compact numbered elements like \`[e1] button "Save"\`.
+   - HTTP: \`POST ${params.daemonUrl}/api/browser/snapshot\` with \`{}\`
 3. **Interact**:
-   - Click by ref or selector: \`phasor_browser_click({ ref: "e1" })\`
-   - Fill input: \`phasor_browser_type({ ref: "e2", text: "hello", clear: true })\`
-   - Scroll: \`phasor_browser_scroll({ deltaY: 400 })\`
+   - Click by ref or selector: \`phasor_browser_click({ ref: "e1" })\` (HTTP: \`POST ${params.daemonUrl}/api/browser/click\`)
+   - Fill input: \`phasor_browser_type({ ref: "e2", text: "hello", clear: true })\` (HTTP: \`POST ${params.daemonUrl}/api/browser/type\`)
+   - Scroll: \`phasor_browser_scroll({ deltaY: 400 })\` (HTTP: \`POST ${params.daemonUrl}/api/browser/scroll\`)
 4. **Verify visually & check console**:
-   - Screenshot: \`phasor_browser_screenshot()\` -> returns local PNG \`filePath\` you can inspect.
-   - Console logs: \`phasor_browser_console_logs()\` -> check for runtime errors or failed renders.
+   - Screenshot: \`phasor_browser_screenshot()\` (HTTP: \`POST ${params.daemonUrl}/api/browser/screenshot\`) -> returns local PNG \`filePath\` you can inspect.
+   - Console logs: \`phasor_browser_console_logs()\` (HTTP: \`GET ${params.daemonUrl}/api/browser/console\`) -> check for runtime errors or failed renders.
 `;
 }
 
@@ -380,6 +394,29 @@ export function installBuiltinSkills(params: {
     browserBridgeConnected: params.browserBridgeConnected,
     computerEmergencyStopped: params.computerEmergencyStopped
   });
+}
+
+export function syncInstalledBuiltinSkills(homeDir?: string): string[] {
+  const home = homeDir ?? os.homedir();
+  const updatedPaths: string[] = [];
+  for (const skillId of ALL_BUILTIN_SKILL_IDS) {
+    const meta = getBuiltinSkillMeta(skillId);
+    const marker = `<!-- ${meta.version} -->`;
+    const content = meta.stub();
+    for (const spec of TARGET_DIR_SPECS) {
+      const skillFilePath = path.join(home, ...spec.relRoot, meta.dirName, 'SKILL.md');
+      try {
+        if (!fs.existsSync(skillFilePath)) continue;
+        const current = fs.readFileSync(skillFilePath, 'utf8');
+        if (current.includes(marker)) continue;
+        fs.writeFileSync(skillFilePath, content, 'utf8');
+        updatedPaths.push(skillFilePath);
+      } catch {
+        // Ignore unwritable skill directories
+      }
+    }
+  }
+  return updatedPaths;
 }
 
 export function buildBuiltinSkillGuide(params: {

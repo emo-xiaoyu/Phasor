@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { CreateTaskInputSchema } from '@phasor/protocol';
 import { afterEach, describe, expect, it } from 'vitest';
 import { PhasorRuntime } from '../runtime.js';
 import { createDaemonApp } from '../server.js';
@@ -60,14 +61,16 @@ describe('Git Workbench branch-scoped overview & branch diff API', () => {
       runtime.dispose();
     });
 
-    const task = runtime.createTask({
-      title: 'Git Workbench Test',
-      description: '',
-      repoPath: repoDir,
-      useWorktree: false,
-      activeAgentId: 'simulator',
-      priority: 'normal'
-    });
+    const task = runtime.createTask(
+      CreateTaskInputSchema.parse({
+        title: 'Git Workbench Test',
+        description: '',
+        repoPath: repoDir,
+        useWorktree: false,
+        activeAgentId: 'simulator',
+        priority: 'normal'
+      })
+    );
 
     const ovRes = await app.request(
       `/api/tasks/${task.id}/git/overview?branch=${encodeURIComponent('feat/branch-preview')}`

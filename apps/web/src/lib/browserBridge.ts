@@ -4,6 +4,7 @@ export interface ElectronWebviewElement extends HTMLElement {
   getWebContentsId?: () => number;
   getURL?: () => string;
   getTitle?: () => string;
+  isLoading?: () => boolean;
   reload?: () => void;
   goBack?: () => void;
   goForward?: () => void;
@@ -19,6 +20,8 @@ export interface BrowserBridgeHandlers {
 
 let activeHandlers: BrowserBridgeHandlers | null = null;
 let openBrowserPanelCallback: ((url: string, autoOpenInspector: boolean) => void) | null = null;
+let pendingNavigateUrl: string | null = null;
+const domReadyWebviews = new WeakSet<ElectronWebviewElement>();
 let bridgeWs: WebSocket | null = null;
 let retryTimer: ReturnType<typeof setTimeout> | null = null;
 let started = false;
@@ -31,6 +34,20 @@ export function registerBrowserPanelOpener(
   opener: ((url: string, autoOpenInspector: boolean) => void) | null
 ): void {
   openBrowserPanelCallback = opener;
+}
+
+export function getPendingBrowserUrl(): string | null {
+  return pendingNavigateUrl;
+}
+
+export function clearPendingBrowserUrl(): void {
+  pendingNavigateUrl = null;
+}
+
+export function markWebviewDomReady(wv: ElectronWebviewElement | null): void {
+  if (wv) {
+    domReadyWebviews.add(wv);
+  }
 }
 
 export function emitBrowserConsoleEntry(entry: {
@@ -86,22 +103,120 @@ function buildSnapshotScript(maxElements: number): string {
   })()`;
 }
 
-async function waitForWebviewReady(timeoutMs = 3500): Promise<ElectronWebviewElement> {
+function isWebviewDomReady(wv: ElectronWebviewElement): boolean {
+  if (domReadyWebviews.has(wv)) return true;
+  if (typeof wv.getWebContentsId === 'function') {
+    try {
+      const id = wv.getWebContentsId();
+      if (typeof id === 'number' && id > 0) {
+        domReadyWebviews.add(wv);
+        return true;
+      }
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+function safeGetUrl(wv: ElectronWebviewElement, fallback = ''): string {
+  try {
+    return wv.getURL?.() || fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function safeGetTitle(wv: ElectronWebviewElement): string {
+  try {
+    return wv.getTitle?.() || '';
+  } catch {
+    return '';
+  }
+}
+
+async function waitForWebviewMounted(timeoutMs = 5000): Promise<ElectronWebviewElement> {
   const start = Date.now();
   while (Date.now() - start < timeoutMs) {
     const wv = activeHandlers?.getWebview() ?? null;
     if (wv && typeof wv.executeJavaScript === 'function') {
       return wv;
     }
-    await new Promise((r) => setTimeout(r, 120));
+    await new Promise((r) => setTimeout(r, 100));
   }
   throw new Error('Built-in browser webview is not mounted yet. Open the Inspector Browser tab first.');
+}
+
+async function waitForWebviewDomReady(wv: ElectronWebviewElement, timeoutMs = 8000): Promise<void> {
+  if (isWebviewDomReady(wv)) return;
+  await new Promise<void>((resolve) => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      wv.removeEventListener('dom-ready', onReady);
+      wv.removeEventListener('did-fail-load', onDone);
+      resolve();
+    };
+    const onReady = () => {
+      domReadyWebviews.add(wv);
+      finish();
+    };
+    const onDone = () => {
+      finish();
+    };
+    const timer = setTimeout(finish, timeoutMs);
+    wv.addEventListener('dom-ready', onReady, { once: true });
+    wv.addEventListener('did-fail-load', onDone, { once: true });
+  });
+}
+
+async function waitForWebviewLoadSettle(wv: ElectronWebviewElement, timeoutMs = 4500): Promise<void> {
+  await new Promise<void>((resolve) => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      wv.removeEventListener('dom-ready', onSettle);
+      wv.removeEventListener('did-stop-loading', onSettle);
+      wv.removeEventListener('did-fail-load', onSettle);
+      resolve();
+    };
+    const onSettle = () => {
+      if (isWebviewDomReady(wv)) {
+        domReadyWebviews.add(wv);
+      }
+      finish();
+    };
+    const timer = setTimeout(finish, timeoutMs);
+    wv.addEventListener('dom-ready', onSettle, { once: true });
+    wv.addEventListener('did-stop-loading', onSettle, { once: true });
+    wv.addEventListener('did-fail-load', onSettle, { once: true });
+  });
+}
+
+async function waitForWebviewReady(timeoutMs = 5000): Promise<ElectronWebviewElement> {
+  const wv = await waitForWebviewMounted(timeoutMs);
+  await waitForWebviewDomReady(wv, timeoutMs);
+  return wv;
+}
+
+function normalizeUrlForCompare(raw: string): string {
+  try {
+    const u = new URL(raw);
+    return u.toString().replace(/\/$/, '');
+  } catch {
+    return raw.trim().replace(/\/$/, '');
+  }
 }
 
 async function handleCommand(action: string, params: Record<string, unknown>): Promise<Record<string, unknown>> {
   if (action === 'navigate') {
     const url = String(params.url ?? '');
     const autoOpen = params.autoOpenInspector !== false;
+    pendingNavigateUrl = url;
     if (activeHandlers) {
       activeHandlers.onNavigate(url, autoOpen);
     } else if (openBrowserPanelCallback) {
@@ -109,27 +224,63 @@ async function handleCommand(action: string, params: Record<string, unknown>): P
     } else {
       throw new Error('No active Phasor workspace renderer is ready to handle browser commands.');
     }
-    const wv = await waitForWebviewReady(4500);
-    if (typeof wv.loadURL === 'function') {
+
+    if (!window.phasorDesktop?.isElectron) {
+      await new Promise((r) => setTimeout(r, 150));
+      return {
+        url,
+        title: '',
+        status: 'navigated',
+        mode: 'iframe'
+      };
+    }
+
+    const wv = await waitForWebviewMounted(5000);
+    await new Promise((r) => setTimeout(r, 80));
+    await waitForWebviewDomReady(wv, 8000);
+
+    const currentUrl = safeGetUrl(wv);
+    const srcAttr = wv.getAttribute('src') || '';
+    const alreadyMatchesTarget =
+      normalizeUrlForCompare(currentUrl) === normalizeUrlForCompare(url);
+    const alreadyLoadingTarget =
+      Boolean(wv.isLoading?.()) &&
+      normalizeUrlForCompare(srcAttr) === normalizeUrlForCompare(url);
+
+    if (alreadyLoadingTarget) {
+      await waitForWebviewLoadSettle(wv, 5000);
+    } else if (!alreadyMatchesTarget && typeof wv.loadURL === 'function') {
+      const settlePromise = waitForWebviewLoadSettle(wv, 5000);
       try {
         await wv.loadURL(url);
       } catch {
-        // loadURL may reject on immediate redirect; continue
+        // loadURL may reject with ERR_ABORTED on immediate redirect; continue waiting
       }
+      await settlePromise;
     }
-    await new Promise((r) => setTimeout(r, 350));
+
     return {
-      url: wv.getURL?.() || url,
-      title: wv.getTitle?.() || '',
+      url: safeGetUrl(wv, url),
+      title: safeGetTitle(wv),
       status: 'navigated'
     };
   }
 
-  const wv = await waitForWebviewReady(2500);
+  const wv = await waitForWebviewReady(5000);
 
   if (action === 'reload') {
     wv.reload?.();
-    return { ok: true, url: wv.getURL?.() || '' };
+    return { ok: true, url: safeGetUrl(wv) };
+  }
+
+  if (action === 'back') {
+    wv.goBack?.();
+    return { ok: true, url: safeGetUrl(wv) };
+  }
+
+  if (action === 'forward') {
+    wv.goForward?.();
+    return { ok: true, url: safeGetUrl(wv) };
   }
 
   if (action === 'snapshot') {
@@ -145,7 +296,7 @@ async function handleCommand(action: string, params: Record<string, unknown>): P
       if (captured) {
         return {
           ...captured,
-          url: wv.getURL?.() || ''
+          url: safeGetUrl(wv)
         };
       }
     }

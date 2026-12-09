@@ -28,7 +28,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, getTerminalWsUrl } from '../api';
 import {
   type ElectronWebviewElement,
+  clearPendingBrowserUrl,
   emitBrowserConsoleEntry,
+  getPendingBrowserUrl,
+  markWebviewDomReady,
   registerBrowserBridgeHandlers
 } from '../lib/browserBridge';
 import { useI18n } from '../i18n';
@@ -153,24 +156,33 @@ export function InspectorPanel() {
   } | null>(null);
 
   // Browser tab state
-  const [urlDraft, setUrlDraft] = useState('');
-  const [activeUrl, setActiveUrl] = useState('');
+  const [urlDraft, setUrlDraft] = useState(() => getPendingBrowserUrl() ?? '');
+  const [activeUrl, setActiveUrl] = useState(() => getPendingBrowserUrl() ?? '');
   const [reloadNonce, setReloadNonce] = useState(0);
   const webviewRef = useRef<HTMLElement | null>(null);
   const isElectron = Boolean(window.phasorDesktop?.isElectron);
   const effectivePreviewUrl = activeUrl || task?.previewUrl || '';
 
   useEffect(() => {
+    const pending = getPendingBrowserUrl();
+    if (pending) {
+      setActiveUrl(pending);
+      setUrlDraft(pending);
+      clearPendingBrowserUrl();
+    }
     registerBrowserBridgeHandlers({
       getWebview: () => webviewRef.current as unknown as ElectronWebviewElement | null,
       getTaskId: () => selectedTaskId,
       onNavigate: (url, autoOpenInspector) => {
         setActiveUrl(url);
         setUrlDraft(url);
+        clearPendingBrowserUrl();
         if (autoOpenInspector) {
           const state = usePhasorStore.getState();
-          if (!state.showInspector || !state.inspectorPanels.includes('preview')) {
-            state.toggleInspectorDockTab('preview');
+          if (!state.showInspector) {
+            state.soloInspectorPanel('preview');
+          } else if (!state.inspectorPanels.includes('preview')) {
+            state.setInspectorTab('preview');
           }
         }
       }
@@ -183,6 +195,15 @@ export function InspectorPanel() {
   useEffect(() => {
     const wv = webviewRef.current;
     if (!wv || !isElectron) return;
+    const onDomReady = () => {
+      markWebviewDomReady(wv as unknown as ElectronWebviewElement);
+    };
+    const onDidNavigate = (evt: Event) => {
+      const e = evt as unknown as { url?: string };
+      if (e.url) {
+        setUrlDraft(e.url);
+      }
+    };
     const onConsoleMessage = (evt: Event) => {
       const e = evt as unknown as {
         level?: number;
@@ -203,8 +224,14 @@ export function InspectorPanel() {
         line: e.line
       });
     };
+    wv.addEventListener('dom-ready', onDomReady);
+    wv.addEventListener('did-navigate', onDidNavigate);
+    wv.addEventListener('did-navigate-in-page', onDidNavigate);
     wv.addEventListener('console-message', onConsoleMessage);
     return () => {
+      wv.removeEventListener('dom-ready', onDomReady);
+      wv.removeEventListener('did-navigate', onDidNavigate);
+      wv.removeEventListener('did-navigate-in-page', onDidNavigate);
       wv.removeEventListener('console-message', onConsoleMessage);
     };
   }, [effectivePreviewUrl, isElectron, selectedTaskId]);
