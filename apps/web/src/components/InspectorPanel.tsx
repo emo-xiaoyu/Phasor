@@ -1,21 +1,15 @@
 import type { GitOverview } from '@phasor/protocol';
 import {
   ArrowDownToLine,
-  ArrowLeft,
-  ArrowRight,
   ArrowUpFromLine,
   Check,
   ChevronDown,
   ChevronRight,
   DownloadCloud,
-  ExternalLink,
-  FileCode2,
   GitBranch,
   GitCommit,
-  GitFork,
   Globe,
   Maximize2,
-  Minimize2,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -26,16 +20,9 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, getTerminalWsUrl } from '../api';
-import {
-  type ElectronWebviewElement,
-  clearPendingBrowserUrl,
-  emitBrowserConsoleEntry,
-  getPendingBrowserUrl,
-  markWebviewDomReady,
-  registerBrowserBridgeHandlers
-} from '../lib/browserBridge';
 import { useI18n } from '../i18n';
 import { type InspectorTab, usePhasorStore } from '../store';
+import { BrowserWorkbenchPane } from './BrowserWorkbenchPane';
 import { GitWorkbenchPane } from './GitWorkbenchPane';
 import { ProcessTreeView } from './ProcessTreeView';
 import { WorkspaceFilesPane } from './WorkspaceFilesPane';
@@ -62,12 +49,9 @@ export function InspectorPanel() {
     inspectorPanels,
     inspectorWidth,
     inspectorMaximized,
-    toggleInspectorDockTab,
     closeInspectorPanel,
     soloInspectorPanel,
-    setShowInspector,
     setInspectorWidth,
-    setInspectorMaximized,
     openProcessTreeInInspector,
     refreshDiff
   } = usePhasorStore();
@@ -154,87 +138,6 @@ export function InspectorPanel() {
     stat: string;
     diff: string;
   } | null>(null);
-
-  // Browser tab state
-  const [urlDraft, setUrlDraft] = useState(() => getPendingBrowserUrl() ?? '');
-  const [activeUrl, setActiveUrl] = useState(() => getPendingBrowserUrl() ?? '');
-  const [reloadNonce, setReloadNonce] = useState(0);
-  const webviewRef = useRef<HTMLElement | null>(null);
-  const isElectron = Boolean(window.phasorDesktop?.isElectron);
-  const effectivePreviewUrl = activeUrl || task?.previewUrl || '';
-
-  useEffect(() => {
-    const pending = getPendingBrowserUrl();
-    if (pending) {
-      setActiveUrl(pending);
-      setUrlDraft(pending);
-      clearPendingBrowserUrl();
-    }
-    registerBrowserBridgeHandlers({
-      getWebview: () => webviewRef.current as unknown as ElectronWebviewElement | null,
-      getTaskId: () => selectedTaskId,
-      onNavigate: (url, autoOpenInspector) => {
-        setActiveUrl(url);
-        setUrlDraft(url);
-        clearPendingBrowserUrl();
-        if (autoOpenInspector) {
-          const state = usePhasorStore.getState();
-          if (!state.showInspector) {
-            state.soloInspectorPanel('preview');
-          } else if (!state.inspectorPanels.includes('preview')) {
-            state.setInspectorTab('preview');
-          }
-        }
-      }
-    });
-    return () => {
-      registerBrowserBridgeHandlers(null);
-    };
-  }, [selectedTaskId]);
-
-  useEffect(() => {
-    const wv = webviewRef.current;
-    if (!wv || !isElectron) return;
-    const onDomReady = () => {
-      markWebviewDomReady(wv as unknown as ElectronWebviewElement);
-    };
-    const onDidNavigate = (evt: Event) => {
-      const e = evt as unknown as { url?: string };
-      if (e.url) {
-        setUrlDraft(e.url);
-      }
-    };
-    const onConsoleMessage = (evt: Event) => {
-      const e = evt as unknown as {
-        level?: number;
-        message?: string;
-        sourceId?: string;
-        line?: number;
-      };
-      const levelMap: Record<number, 'log' | 'info' | 'warn' | 'error'> = {
-        0: 'info',
-        1: 'warn',
-        2: 'error'
-      };
-      emitBrowserConsoleEntry({
-        taskId: selectedTaskId || 'global',
-        level: levelMap[e.level ?? 0] ?? 'log',
-        message: e.message || '',
-        source: e.sourceId,
-        line: e.line
-      });
-    };
-    wv.addEventListener('dom-ready', onDomReady);
-    wv.addEventListener('did-navigate', onDidNavigate);
-    wv.addEventListener('did-navigate-in-page', onDidNavigate);
-    wv.addEventListener('console-message', onConsoleMessage);
-    return () => {
-      wv.removeEventListener('dom-ready', onDomReady);
-      wv.removeEventListener('did-navigate', onDidNavigate);
-      wv.removeEventListener('did-navigate-in-page', onDidNavigate);
-      wv.removeEventListener('console-message', onConsoleMessage);
-    };
-  }, [effectivePreviewUrl, isElectron, selectedTaskId]);
 
   // Terminal tab state
   const [termTabs, setTermTabs] = useState<TermTab[]>([
@@ -344,17 +247,6 @@ export function InspectorPanel() {
     }
   };
 
-  const handleLoadUrl = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const cleaned = urlDraft.trim();
-    if (!cleaned) return;
-    const normalized = /^https?:\/\//i.test(cleaned) ? cleaned : `http://${cleaned}`;
-    setActiveUrl(normalized);
-    if (task) {
-      await api.updateTask(task.id, { previewUrl: normalized });
-    }
-  };
-
   const sendTermCommand = (line: string) => {
     if (!termWsRef.current || termWsRef.current.readyState !== WebSocket.OPEN) return;
     termWsRef.current.send(JSON.stringify({ type: 'input', data: `${line}\r\n` }));
@@ -380,39 +272,6 @@ export function InspectorPanel() {
   }, [gitOverview, commitSearch]);
 
   const activeTerm = termTabs.find((item) => item.id === activeTermId) ?? termTabs[0];
-
-  const tabs: Array<{ id: InspectorTab; label: string; icon: typeof FileCode2; activeCls: string }> = [
-    {
-      id: 'files',
-      label: isZh ? '文件' : 'Files',
-      icon: FileCode2,
-      activeCls: 'bg-white text-emerald-700 ring-1 ring-emerald-200/80 shadow-2xs'
-    },
-    {
-      id: 'diff',
-      label: 'Git',
-      icon: GitBranch,
-      activeCls: 'bg-white text-sky-700 ring-1 ring-sky-200/80 shadow-2xs'
-    },
-    {
-      id: 'tree',
-      label: t.app.tabs.tree,
-      icon: GitFork,
-      activeCls: 'bg-white text-cyan-700 ring-1 ring-cyan-200/80 shadow-2xs'
-    },
-    {
-      id: 'preview',
-      label: isZh ? '浏览器' : 'Browser',
-      icon: Globe,
-      activeCls: 'bg-white text-violet-700 ring-1 ring-violet-200/80 shadow-2xs'
-    },
-    {
-      id: 'terminal',
-      label: isZh ? '终端' : 'Terminal',
-      icon: TerminalIcon,
-      activeCls: 'bg-white text-indigo-700 ring-1 ring-indigo-200/80 shadow-2xs'
-    }
-  ];
 
   const diffLines = selectedCommitDiff ? selectedCommitDiff.diff : (diff?.diff ?? '');
 
@@ -767,119 +626,15 @@ export function InspectorPanel() {
   );
 
   const renderBrowserPanel = () => (
-    <div className="flex h-full min-h-0 flex-col overflow-hidden bg-white text-xs">
-      {renderSectionHeader(
+    <BrowserWorkbenchPane
+      task={task}
+      selectedTaskId={selectedTaskId}
+      header={renderSectionHeader(
         'preview',
         <Globe className="h-3.5 w-3.5 text-violet-600" />,
         isZh ? '浏览器' : 'Browser'
       )}
-      <div className="flex min-h-0 flex-1 flex-col p-3">
-        <form onSubmit={handleLoadUrl} className="mb-2 flex items-center gap-1">
-          <button
-            type="button"
-            onClick={() => {
-              const wv = webviewRef.current as unknown as { goBack?: () => void } | null;
-              wv?.goBack?.();
-            }}
-            className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-500 hover:bg-slate-50 hover:text-slate-800"
-            title={isZh ? '后退' : 'Back'}
-          >
-            <ArrowLeft className="h-3.5 w-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              const wv = webviewRef.current as unknown as { goForward?: () => void } | null;
-              wv?.goForward?.();
-            }}
-            className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-500 hover:bg-slate-50 hover:text-slate-800"
-            title={isZh ? '前进' : 'Forward'}
-          >
-            <ArrowRight className="h-3.5 w-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              const wv = webviewRef.current as unknown as { reload?: () => void } | null;
-              if (wv?.reload) wv.reload();
-              else setReloadNonce((n) => n + 1);
-            }}
-            className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-500 hover:bg-slate-50 hover:text-slate-800"
-            title={isZh ? '刷新' : 'Reload'}
-          >
-            <RefreshCw className="h-3.5 w-3.5" />
-          </button>
-          <input
-            value={urlDraft}
-            onChange={(e) => setUrlDraft(e.target.value)}
-            placeholder={effectivePreviewUrl || 'http://localhost:3000'}
-            className="min-w-0 flex-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-mono text-[11px] text-slate-800 outline-none focus:border-violet-400 focus:bg-white"
-          />
-          <button
-            type="submit"
-            className="rounded-lg bg-slate-900 px-2.5 py-1.5 font-medium text-white hover:bg-slate-800"
-          >
-            {t.inspector.openBtn}
-          </button>
-          {effectivePreviewUrl && (
-            <button
-              type="button"
-              onClick={() => {
-                if (window.phasorDesktop?.openExternal) {
-                  void window.phasorDesktop.openExternal(effectivePreviewUrl);
-                } else {
-                  window.open(effectivePreviewUrl, '_blank', 'noopener,noreferrer');
-                }
-              }}
-              title={isZh ? '在外部浏览器打开' : 'Open externally'}
-              className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-500 hover:bg-slate-50 hover:text-slate-800"
-            >
-              <ExternalLink className="h-3.5 w-3.5" />
-            </button>
-          )}
-        </form>
-
-        <div className="mb-2 flex flex-wrap items-center gap-1 text-[10px]">
-          <span className="text-slate-400">{isZh ? '快捷端口：' : 'Quick:'}</span>
-          {['http://localhost:3000', 'http://localhost:5173', 'http://localhost:8080'].map((u) => (
-            <button
-              key={u}
-              type="button"
-              onClick={() => {
-                setUrlDraft(u);
-                setActiveUrl(u);
-              }}
-              className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono text-slate-600 hover:border-violet-300 hover:bg-violet-50 hover:text-violet-700"
-            >
-              {u.replace('http://localhost', '')}
-            </button>
-          ))}
-        </div>
-
-        <div className="min-h-0 flex-1 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-inner">
-          {effectivePreviewUrl ? (
-            isElectron ? (
-              <webview
-                ref={webviewRef as unknown as React.RefObject<HTMLElement>}
-                src={effectivePreviewUrl}
-                className="h-full w-full"
-              />
-            ) : (
-              <iframe
-                key={`${effectivePreviewUrl}-${reloadNonce}`}
-                src={effectivePreviewUrl}
-                title="Phasor Live Preview"
-                className="h-full w-full border-0"
-              />
-            )
-          ) : (
-            <div className="flex h-full items-center justify-center bg-slate-50/70 p-6 text-center text-slate-400">
-              {t.inspector.previewEmpty}
-            </div>
-          )}
-        </div>
-      </div>
-    </div>
+    />
   );
 
   const renderTerminalPanel = () => (
@@ -1043,48 +798,6 @@ export function InspectorPanel() {
           className="absolute top-0 bottom-0 -left-1 z-20 w-2 cursor-col-resize hover:bg-sky-400/30"
         />
       )}
-
-      {/* Top Panel Header + Multi-Panel Toggle Switcher */}
-      <div className="flex shrink-0 items-center gap-1.5 border-b border-slate-200/80 px-2.5 py-2">
-        <div className="grid flex-1 grid-cols-5 gap-1 rounded-xl bg-slate-100/90 p-1 text-[11px]">
-          {tabs.map((tab) => {
-            const Icon = tab.icon;
-            const active = inspectorPanels.includes(tab.id);
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => toggleInspectorDockTab(tab.id)}
-                className={`inline-flex items-center justify-center gap-1 whitespace-nowrap rounded-lg py-1.5 font-medium transition ${
-                  active ? tab.activeCls : 'text-slate-500 hover:text-slate-800'
-                }`}
-              >
-                <Icon className="h-3.5 w-3.5" />
-                <span className="truncate">{tab.label}</span>
-              </button>
-            );
-          })}
-        </div>
-        <button
-          type="button"
-          onClick={() => setInspectorMaximized(!inspectorMaximized)}
-          title={inspectorMaximized ? (isZh ? '还原宽度' : 'Restore') : isZh ? '展开宽屏' : 'Expand'}
-          className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
-        >
-          {inspectorMaximized ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
-        </button>
-        <button
-          type="button"
-          onClick={() => {
-            setInspectorMaximized(false);
-            setShowInspector(false);
-          }}
-          title={isZh ? '关闭右侧面板' : 'Close panel'}
-          className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
-        >
-          <X className="h-3.5 w-3.5" />
-        </button>
-      </div>
 
       {/* Vertically Stacked Active Panels */}
       <div ref={stackContainerRef} className="flex min-h-0 flex-1 flex-col overflow-hidden">

@@ -15,7 +15,7 @@ export interface ElectronWebviewElement extends HTMLElement {
 export interface BrowserBridgeHandlers {
   getWebview: () => ElectronWebviewElement | null;
   getTaskId: () => string | null;
-  onNavigate: (url: string, autoOpenInspector: boolean) => void;
+  onNavigate: (url: string, autoOpenInspector: boolean, options?: { newTab?: boolean }) => void;
 }
 
 let activeHandlers: BrowserBridgeHandlers | null = null;
@@ -216,9 +216,10 @@ async function handleCommand(action: string, params: Record<string, unknown>): P
   if (action === 'navigate') {
     const url = String(params.url ?? '');
     const autoOpen = params.autoOpenInspector !== false;
+    const newTab = Boolean(params.newTab);
     pendingNavigateUrl = url;
     if (activeHandlers) {
-      activeHandlers.onNavigate(url, autoOpen);
+      activeHandlers.onNavigate(url, autoOpen, { newTab });
     } else if (openBrowserPanelCallback) {
       openBrowserPanelCallback(url, autoOpen);
     } else {
