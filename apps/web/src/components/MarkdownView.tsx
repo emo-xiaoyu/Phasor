@@ -335,21 +335,31 @@ export function MarkdownView({
   isStreaming?: boolean;
   onOpenFile?: (filePath: string) => void;
 }) {
+  const sanitizedContent = useMemo(
+    () =>
+      content
+        .replace(/<phasor_delegation_plan>[\s\S]*?(?:<\/phasor_delegation_plan>|$)/gi, '')
+        .trimEnd(),
+    [content]
+  );
+
   // Smooth 60fps adaptive typewriter reveal while streaming so chunked CLI bursts glide naturally
-  const [visibleLen, setVisibleLen] = useState<number>(() => (isStreaming ? Math.min(content.length, 24) : content.length));
-  const targetLenRef = useRef<number>(content.length);
-  targetLenRef.current = content.length;
+  const [visibleLen, setVisibleLen] = useState<number>(() =>
+    isStreaming ? Math.min(sanitizedContent.length, 24) : sanitizedContent.length
+  );
+  const targetLenRef = useRef<number>(sanitizedContent.length);
+  targetLenRef.current = sanitizedContent.length;
 
   useEffect(() => {
     if (!isStreaming) {
-      setVisibleLen(content.length);
+      setVisibleLen(sanitizedContent.length);
       return;
     }
-    if (content.length < visibleLen) {
-      setVisibleLen(content.length);
+    if (sanitizedContent.length < visibleLen) {
+      setVisibleLen(sanitizedContent.length);
       return;
     }
-    if (visibleLen >= content.length) return;
+    if (visibleLen >= sanitizedContent.length) return;
 
     let rafId = 0;
     const step = () => {
@@ -367,9 +377,9 @@ export function MarkdownView({
     };
     rafId = requestAnimationFrame(step);
     return () => cancelAnimationFrame(rafId);
-  }, [content.length, isStreaming, visibleLen]);
+  }, [sanitizedContent.length, isStreaming, visibleLen]);
 
-  const renderedContent = isStreaming ? content.slice(0, visibleLen) : content;
+  const renderedContent = isStreaming ? sanitizedContent.slice(0, visibleLen) : sanitizedContent;
 
   const segments = useMemo(() => {
     const out: Array<{ kind: 'prose' | 'code'; lang?: string; body: string }> = [];

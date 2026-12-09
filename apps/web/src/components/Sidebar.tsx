@@ -1254,7 +1254,7 @@ export function Sidebar() {
                       </button>
                       <button
                         type="button"
-                        onClick={() => setShowCreateModal(true)}
+                        onClick={() => setShowCreateModal(true, group.repoPath)}
                         title={t.sidebar.newTask}
                         className="rounded p-0.5 text-slate-400 opacity-0 transition hover:bg-slate-200/70 hover:text-slate-700 group-hover/proj:opacity-100"
                       >

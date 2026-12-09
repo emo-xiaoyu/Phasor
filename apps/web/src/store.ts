@@ -325,6 +325,7 @@ interface PhasorUiState {
   chatFocusTarget: { taskId: string; nodeId: string | null; runId: string | null; seq: number } | null;
   showQuotaModal: boolean;
   showCreateModal: boolean;
+  createModalDefaultRepo: string | null;
   showSettingsModal: boolean;
   settingsTab: SettingsTab;
   installJobs: Record<string, AgentInstallJob>;
@@ -377,7 +378,7 @@ interface PhasorUiState {
   focusNodeInChat: (taskId: string, nodeId: string | null, runId?: string | null) => Promise<void>;
   openTaskReviewInInspector: (taskId: string) => Promise<void>;
   setShowQuotaModal: (open: boolean) => void;
-  setShowCreateModal: (open: boolean) => void;
+  setShowCreateModal: (open: boolean, defaultRepoPath?: string | null) => void;
   openSettings: (tab?: SettingsTab) => void;
   closeSettings: () => void;
   openAuthModal: (opts: Omit<AgentAuthModalState, 'open'>) => void;
@@ -583,6 +584,7 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
   chatFocusTarget: null,
   showQuotaModal: false,
   showCreateModal: false,
+  createModalDefaultRepo: null,
   showSettingsModal: false,
   settingsTab: 'agents',
   installJobs: {},
@@ -829,7 +831,11 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
     });
   },
   setShowQuotaModal: (showQuotaModal) => set({ showQuotaModal }),
-  setShowCreateModal: (showCreateModal) => set({ showCreateModal }),
+  setShowCreateModal: (showCreateModal, defaultRepoPath = null) =>
+    set({
+      showCreateModal,
+      createModalDefaultRepo: showCreateModal ? (defaultRepoPath ?? null) : null
+    }),
   openSettings: (tab) =>
     set((state) => ({
       showSettingsModal: true,

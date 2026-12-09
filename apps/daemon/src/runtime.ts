@@ -215,6 +215,16 @@ export class PhasorRuntime {
     }
   >();
   private readonly runToDelegationBatch = new Map<string, string>();
+  private readonly pendingDelegationPlans = new Map<
+    string,
+    {
+      taskId: string;
+      masterAgentId: AgentId;
+      originalPrompt: string;
+      fallbackMode: 'parallel' | 'pipeline';
+      fallbackSteps: Array<{ rawMention: string; body: string }>;
+    }
+  >();
   private readonly installJobs = new Map<string, { job: AgentInstallJob; controller: AbortController }>();
   private readonly loginSessions = new Map<
     string,
@@ -1933,7 +1943,30 @@ export class PhasorRuntime {
     });
     if (stillRunningSibling) return;
 
-    const wakePrompt = `[Worker Report — ${worker.title} (${worker.activeAgentId})]\nStatus: ${finalStatus}\n\n${summaryBody}\n\nAll delegated workers in this workspace have finished. Review their results and summarize next steps for the user.`;
+    // Gather summaries from all sibling workers under this parent so coordinator sees every report
+    const siblingWorkers = this.store
+      .listTasks()
+      .filter((t) => t.parentTaskId === parent.id && !t.archived);
+    const workerDigests = siblingWorkers.map((w) => {
+      const wNodes = this.listTreeNodes(w.id);
+      const wRuns = this.store.listRuns(w.id);
+      const wLastRun = wRuns[wRuns.length - 1];
+      const wLastMsg = [...wNodes]
+        .reverse()
+        .find((n) => n.type === 'message' && n.content.trim());
+      const wStatus = w.id === worker.id ? finalStatus : (wLastRun?.status ?? w.status);
+      const wBody =
+        w.id === worker.id
+          ? summaryBody
+          : wLastMsg?.content.trim().slice(0, 1000) || `Worker "${w.title}" (${wStatus}).`;
+      const branchHint =
+        w.worktreeMode === 'isolated' && w.branchName
+          ? ` | Isolated worktree branch: ${w.branchName} (review & merge into ${parent.branchName} if ready)`
+          : ' | Shared parent workspace';
+      return `### Worker: ${w.title} (${w.activeAgentId}, status: ${wStatus})${branchHint}\n${wBody}`;
+    });
+
+    const wakePrompt = `[All Delegated Workers Completed]\n\n${workerDigests.join('\n\n')}\n\nAll delegated workers under "${parent.title}" have finished. Review their results, merge any isolated worker branches if appropriate, verify everything is consistent, and present a clear consolidated summary to the user.`;
     setTimeout(() => {
       try {
         this.startRun(
@@ -4036,6 +4069,8 @@ When running inside Phasor, these environment variables are injected automatical
       skipActiveRunConflict?: boolean;
       delegationBatchId?: string;
       isDelegationSynthesis?: boolean;
+      isDelegationPlanning?: boolean;
+      skipCoordinatorPlan?: boolean;
       delegationPriorContext?: string;
     }
   ): Run {
@@ -4045,13 +4080,16 @@ When running inside Phasor, these environment variables are injected automatical
     }
 
     // Multi-agent delegation parser:
-    // - Parallel: "@a @b shared" or "@a task1 @b task2" (independent)
-    // - Sequential Pipeline: "@a review -> @b fix" or "@a 帮我审查 @b 帮我修改" (chained output)
+    // - Routes through the Main Agent first as Master Coordinator (plans pipeline vs parallel + crafts rich briefs)
+    // - Then launches visual Delegation Cards (pipeline chains outputs step-by-step; parallel runs concurrently)
+    // - Finally wakes the Main Agent to synthesize all delegated outcomes
     if (
       !internalOpts?.skipActiveRunConflict &&
       !internalOpts?.isFork &&
       !internalOpts?.isHandover &&
-      !internalOpts?.isDelegationSynthesis
+      !internalOpts?.isDelegationSynthesis &&
+      !internalOpts?.isDelegationPlanning &&
+      !internalOpts?.skipCoordinatorPlan
     ) {
       const rawTrimmed = input.prompt.trim();
       const specialists = this.listSpecialists();
@@ -4128,9 +4166,9 @@ When running inside Phasor, these environment variables are injected automatical
           deduped.push(seg);
         }
 
-        // Detect natural sequential pipeline dependencies (e.g. review -> fix, plan -> implement, implement -> test)
-        const reviewPlanRe = /(审查|检查|review|audit|分析|排查|定位|规划|设计|诊断)/i;
-        const fixImplRe = /(修改|修复|fix|改代码|改动|实现|重构|编写|落地)/i;
+        // Detect natural sequential pipeline dependencies (e.g. find bug -> fix plan, review -> fix, implement -> test)
+        const reviewPlanRe = /(审查|检查|review|audit|分析|排查|定位|找出|找\s*bug|查找|扫描|规划|设计|诊断)/i;
+        const fixImplRe = /(修改|修复|方案|解决|fix|改代码|改动|实现|重构|编写|落地)/i;
         const verifyTestRe = /(测试|验证|回归|跑一下|test|verify)/i;
         let hasSequentialDependency = false;
         if (deduped.length >= 2) {
@@ -4160,36 +4198,70 @@ When running inside Phasor, these environment variables are injected automatical
           return norm !== task.activeAgentId.toLowerCase();
         });
 
-        let batchId: string | undefined;
-        if (deduped.length >= 2 || hasCrossAgentTarget) {
-          batchId = crypto.randomUUID();
-          this.delegationBatches.set(batchId, {
-            batchId,
+        // Let the Main Agent act as Master Coordinator to plan mode (pipeline vs parallel) and craft rich briefs
+        if ((deduped.length >= 2 || hasCrossAgentTarget) && task.activeAgentId !== 'simulator') {
+          const targetSummary = deduped
+            .map((seg, idx) => `${idx + 1}. @${seg.rawMention}: ${seg.body}`)
+            .join('\n');
+          const coordinatorPlanPrompt = [
+            `你是当前主会话的总控调度 Agent（${task.activeAgentId}），工作区位于：${task.worktreePath}。`,
+            `用户下达了委派指令：`,
+            rawTrimmed,
+            ``,
+            `解析出的目标委派智能体列表：`,
+            targetSummary,
+            ``,
+            `你现在只需要做【总控规划与任务拆解】，不要亲自代替被委派智能体去修改代码或完成全部审查（如需快速确认项目目录结构或 git 状态可做极轻量只读查看，但请保持规划阶段高效简洁）。`,
+            `请完成以下两步：`,
+            `1. 用 2~4 句简洁清晰的中文向用户说明你的调度计划（串行流水线还是并行执行，以及每个智能体负责的具体范围）。`,
+            `2. 在回复最末尾严格输出一个 JSON 规划块（使用 <phasor_delegation_plan> 标签包裹），为每个被委派智能体编写具体、可执行、带目标范围和输出要求的详细任务书（不要只写一句话）：`,
+            `<phasor_delegation_plan>`,
+            `{`,
+            `  "mode": "pipeline 或 parallel（凡是后一步依赖前一步结论的，如找出bug→写修复方案、审查→修改、实现→测试，必须填 pipeline；只有完全独立互不依赖的才填 parallel）",`,
+            `  "steps": [`,
+            `    { "agent": "目标agent或专员标识（必须来自上面列表）", "prompt": "给该智能体的具体详细任务书，包含检查范围、重点关注项、期望输出结构" }`,
+            `  ]`,
+            `}`,
+            `</phasor_delegation_plan>`,
+            ``,
+            `注意：请务必保留用户指定的全部目标智能体；如果是 pipeline，前一步的输出结果会自动由系统传递给后一步智能体，请在后一步 prompt 中明确要求其基于前序智能体的产出继续推进。`
+          ].join('\n');
+
+          const planningRun = this.startRun(
+            taskId,
+            {
+              agentId: task.activeAgentId,
+              prompt: coordinatorPlanPrompt,
+              executionMode: 'full-auto'
+            },
+            {
+              ...internalOpts,
+              isDelegationPlanning: true,
+              skipCoordinatorPlan: true,
+              displayPromptOverride: rawTrimmed
+            }
+          );
+
+          this.pendingDelegationPlans.set(planningRun.id, {
             taskId,
             masterAgentId: task.activeAgentId,
             originalPrompt: rawTrimmed,
-            mode: delegationMode,
-            remainingPipelineSteps: delegationMode === 'pipeline' ? deduped.slice(1) : [],
-            pendingRunIds: new Set<string>(),
-            results: []
+            fallbackMode: delegationMode,
+            fallbackSteps: deduped
           });
+
+          return planningRun;
         }
 
-        const firstRun = this.startRun(
+        return this.launchDelegationBatch({
           taskId,
-          { ...input, prompt: `@${deduped[0].rawMention} ${deduped[0].body}` },
-          { ...internalOpts, skipActiveRunConflict: true, delegationBatchId: batchId }
-        );
-        if (delegationMode === 'parallel') {
-          for (let i = 1; i < deduped.length; i++) {
-            this.startRun(
-              taskId,
-              { prompt: `@${deduped[i].rawMention} ${deduped[i].body}` },
-              { skipActiveRunConflict: true, delegationBatchId: batchId }
-            );
-          }
-        }
-        return firstRun;
+          masterAgentId: task.activeAgentId,
+          originalPrompt: rawTrimmed,
+          mode: delegationMode,
+          steps: deduped,
+          baseInput: input,
+          baseOpts: internalOpts
+        });
       }
     }
 
@@ -4430,7 +4502,12 @@ When running inside Phasor, these environment variables are injected automatical
     this.store.upsertRun(run);
     this.broadcast({ event: 'run.updated', payload: run });
 
-    if (isDelegation || internalOpts?.isFork) {
+    if (
+      isDelegation ||
+      internalOpts?.isFork ||
+      internalOpts?.isDelegationPlanning ||
+      internalOpts?.isDelegationSynthesis
+    ) {
       this.updateTask(taskId, { status: 'running' });
     } else {
       this.updateTask(taskId, {
@@ -5450,11 +5527,168 @@ When running inside Phasor, these environment variables are injected automatical
     }
   }
 
+  private launchDelegationBatch(params: {
+    taskId: string;
+    masterAgentId: AgentId;
+    originalPrompt: string;
+    mode: 'parallel' | 'pipeline';
+    steps: Array<{ rawMention: string; body: string }>;
+    baseInput?: StartRunInput;
+    baseOpts?: {
+      isFork?: boolean;
+      isHandover?: boolean;
+      displayPromptOverride?: string;
+      autoHopCount?: number;
+    };
+  }): Run {
+    const { taskId, masterAgentId, originalPrompt, mode, steps, baseInput, baseOpts } = params;
+    const hasCrossAgentTarget = steps.some((seg) => {
+      const norm =
+        seg.rawMention.toLowerCase() === 'agy' ? 'antigravity' : seg.rawMention.toLowerCase();
+      return norm !== masterAgentId.toLowerCase();
+    });
+
+    let batchId: string | undefined;
+    if (steps.length >= 2 || hasCrossAgentTarget) {
+      batchId = crypto.randomUUID();
+      this.delegationBatches.set(batchId, {
+        batchId,
+        taskId,
+        masterAgentId,
+        originalPrompt,
+        mode,
+        remainingPipelineSteps: mode === 'pipeline' ? steps.slice(1) : [],
+        pendingRunIds: new Set<string>(),
+        results: []
+      });
+    }
+
+    const firstRun = this.startRun(
+      taskId,
+      { ...(baseInput ?? {}), prompt: `@${steps[0].rawMention} ${steps[0].body}` },
+      {
+        ...(baseOpts ?? {}),
+        skipActiveRunConflict: true,
+        skipCoordinatorPlan: true,
+        delegationBatchId: batchId
+      }
+    );
+    if (mode === 'parallel') {
+      for (let i = 1; i < steps.length; i++) {
+        this.startRun(
+          taskId,
+          { prompt: `@${steps[i].rawMention} ${steps[i].body}` },
+          {
+            skipActiveRunConflict: true,
+            skipCoordinatorPlan: true,
+            delegationBatchId: batchId
+          }
+        );
+      }
+    }
+    return firstRun;
+  }
+
+  private parseCoordinatorDelegationPlan(
+    rawText: string,
+    fallbackMode: 'parallel' | 'pipeline',
+    fallbackSteps: Array<{ rawMention: string; body: string }>
+  ): { mode: 'parallel' | 'pipeline'; steps: Array<{ rawMention: string; body: string }> } {
+    const tagMatch = rawText.match(/<phasor_delegation_plan>\s*([\s\S]*?)\s*<\/phasor_delegation_plan>/i);
+    if (!tagMatch) {
+      return { mode: fallbackMode, steps: fallbackSteps };
+    }
+    try {
+      const cleaned = tagMatch[1]
+        .replace(/^```(?:json)?\s*/i, '')
+        .replace(/\s*```$/, '')
+        .trim();
+      const parsed = JSON.parse(cleaned) as {
+        mode?: string;
+        steps?: Array<{ agent?: string; prompt?: string }>;
+      };
+      const allowedHandles = new Set(
+        fallbackSteps.map((s) =>
+          s.rawMention.toLowerCase() === 'agy' ? 'antigravity' : s.rawMention.toLowerCase()
+        )
+      );
+      const specialists = this.listSpecialists();
+      for (const s of specialists) allowedHandles.add(s.handle.toLowerCase());
+      for (const a of detectAgents()) allowedHandles.add(a.id.toLowerCase());
+      allowedHandles.add('agy');
+
+      const parsedSteps: Array<{ rawMention: string; body: string }> = [];
+      if (Array.isArray(parsed.steps)) {
+        for (const st of parsed.steps) {
+          const rawAgent = String(st?.agent ?? '').replace(/^@/, '').trim();
+          const body = String(st?.prompt ?? '').trim();
+          if (!rawAgent || !body) continue;
+          const norm = rawAgent.toLowerCase() === 'agy' ? 'antigravity' : rawAgent.toLowerCase();
+          if (!allowedHandles.has(norm)) continue;
+          parsedSteps.push({ rawMention: rawAgent, body });
+        }
+      }
+      if (parsedSteps.length === 0) {
+        return { mode: fallbackMode, steps: fallbackSteps };
+      }
+      const mode: 'parallel' | 'pipeline' =
+        parsedSteps.length >= 2
+          ? parsed.mode === 'parallel'
+            ? 'parallel'
+            : parsed.mode === 'pipeline'
+              ? 'pipeline'
+              : fallbackMode
+          : 'parallel';
+      return { mode, steps: parsedSteps };
+    } catch {
+      return { mode: fallbackMode, steps: fallbackSteps };
+    }
+  }
+
   private onDelegationRunFinished(
     run: Run,
     finalStatus: 'completed' | 'failed' | 'rate_limited' | 'cancelled',
     errorMessage?: string | null
   ): void {
+    // Phase 1 completion: Coordinator finished planning a @delegation request -> dispatch planned workers
+    const pendingPlan = this.pendingDelegationPlans.get(run.id);
+    if (pendingPlan) {
+      this.pendingDelegationPlans.delete(run.id);
+      if (finalStatus === 'cancelled') return;
+
+      const planNodes = this.listTreeNodes(pendingPlan.taskId).filter(
+        (n) => n.runId === run.id && n.type === 'message' && n.content.trim()
+      );
+      const fullPlanText = planNodes.map((n) => n.content).join('\n\n');
+      const resolved =
+        finalStatus === 'completed'
+          ? this.parseCoordinatorDelegationPlan(
+              fullPlanText,
+              pendingPlan.fallbackMode,
+              pendingPlan.fallbackSteps
+            )
+          : { mode: pendingPlan.fallbackMode, steps: pendingPlan.fallbackSteps };
+
+      setTimeout(() => {
+        try {
+          this.launchDelegationBatch({
+            taskId: pendingPlan.taskId,
+            masterAgentId: pendingPlan.masterAgentId,
+            originalPrompt: pendingPlan.originalPrompt,
+            mode: resolved.mode,
+            steps: resolved.steps
+          });
+        } catch (err) {
+          this.log(
+            'warn',
+            'delegation',
+            `Failed to dispatch planned delegation batch: ${err instanceof Error ? err.message : String(err)}`
+          );
+        }
+      }, 80).unref?.();
+      return;
+    }
+
     const batchId = this.runToDelegationBatch.get(run.id);
     if (!batchId) return;
     this.runToDelegationBatch.delete(run.id);
@@ -5501,6 +5735,7 @@ When running inside Phasor, these environment variables are injected automatical
             { prompt: `@${nextStep.rawMention} ${nextStep.body}` },
             {
               skipActiveRunConflict: true,
+              skipCoordinatorPlan: true,
               delegationBatchId: batch.batchId,
               delegationPriorContext: priorContextBlock
             }

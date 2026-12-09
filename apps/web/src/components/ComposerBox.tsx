@@ -178,8 +178,8 @@ export function ComposerBox({
       }
     });
 
-    const reviewPlanRe = /(审查|检查|review|audit|分析|排查|定位|规划|设计|诊断)/i;
-    const fixImplRe = /(修改|修复|fix|改代码|改动|实现|重构|编写|落地)/i;
+    const reviewPlanRe = /(审查|检查|review|audit|分析|排查|定位|找出|找\s*bug|查找|扫描|规划|设计|诊断)/i;
+    const fixImplRe = /(修改|修复|方案|解决|fix|改代码|改动|实现|重构|编写|落地)/i;
     const verifyTestRe = /(测试|验证|回归|跑一下|test|verify)/i;
     let hasSeqDep = false;
     for (let i = 0; i < targets.length - 1; i++) {
