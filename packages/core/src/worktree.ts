@@ -513,3 +513,36 @@ export function mergeWorktreeIntoBranch(
     message: `Merged ${sourceBranch} into ${targetBranch}${mergedCommit ? ` (${mergedCommit})` : ''}${cleanedWorktree ? ' and cleaned up worktree' : ''}.`
   };
 }
+
+export type GitHunkAction = 'stage' | 'unstage' | 'discard';
+
+export function applyGitHunk(
+  cwd: string,
+  params: { patch: string; action: GitHunkAction }
+): { ok: true; action: GitHunkAction } {
+  const rawPatch = params.patch.replace(/\r\n/g, '\n');
+  if (!rawPatch.trim() || !rawPatch.includes('@@')) {
+    throw new Error('Invalid hunk patch payload.');
+  }
+  if (rawPatch.length > 512_000) {
+    throw new Error('Hunk patch payload too large.');
+  }
+  const normalizedPatch = rawPatch.endsWith('\n') ? rawPatch : `${rawPatch}\n`;
+
+  const args =
+    params.action === 'stage'
+      ? ['apply', '--cached', '--unidiff-zero', '--whitespace=nowarn', '-']
+      : params.action === 'unstage'
+        ? ['apply', '--cached', '-R', '--unidiff-zero', '--whitespace=nowarn', '-']
+        : ['apply', '-R', '--unidiff-zero', '--whitespace=nowarn', '-'];
+
+  execFileSync('git', args, {
+    cwd,
+    input: normalizedPatch,
+    encoding: 'utf8',
+    windowsHide: true,
+    stdio: ['pipe', 'pipe', 'pipe']
+  });
+
+  return { ok: true, action: params.action };
+}

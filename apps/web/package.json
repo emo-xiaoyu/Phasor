@@ -12,12 +12,15 @@
     "@lobehub/icons-static-svg": "^1.107.0",
     "@phasor/client-sdk": "workspace:*",
     "@phasor/protocol": "workspace:*",
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/xterm": "^6.0.0",
     "@xyflow/react": "^12.4.4",
     "gsap": "^3.15.1",
     "lucide-react": "^0.475.0",
     "motion": "^15.0.1",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
+    "shiki": "^4.6.1",
     "zustand": "^5.0.3"
   },
   "devDependencies": {

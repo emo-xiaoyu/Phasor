@@ -187,6 +187,8 @@ async function createMainWindow(daemonUrl: string): Promise<BrowserWindow> {
     return { action: 'deny' };
   });
 
+  attachNativeContextMenu(win.webContents);
+
   win.on('close', (event) => {
     if (!isQuitting && tray) {
       event.preventDefault();
@@ -269,6 +271,106 @@ function createSystemTray(): void {
   });
 }
 
+function attachNativeContextMenu(contents: Electron.WebContents): void {
+  contents.on('context-menu', (_event, params) => {
+    const template: Electron.MenuItemConstructorOptions[] = [];
+    if (params.isEditable) {
+      template.push(
+        { role: 'undo', label: '撤销' },
+        { role: 'redo', label: '重做' },
+        { type: 'separator' },
+        { role: 'cut', label: '剪切' },
+        { role: 'copy', label: '复制' },
+        { role: 'paste', label: '粘贴' },
+        { role: 'selectAll', label: '全选' }
+      );
+    } else {
+      if (params.selectionText.trim().length > 0) {
+        template.push({ role: 'copy', label: '复制' });
+      }
+      if (params.linkURL && /^https?:\/\//i.test(params.linkURL)) {
+        template.push({
+          label: '在外部浏览器打开链接',
+          click: () => {
+            void shell.openExternal(params.linkURL);
+          }
+        });
+      }
+      template.push({ role: 'selectAll', label: '全选' });
+    }
+    if (contents.getType() === 'webview') {
+      template.push(
+        { type: 'separator' },
+        {
+          label: '重新加载页面',
+          click: () => contents.reload()
+        }
+      );
+    }
+    if (template.length > 0) {
+      Menu.buildFromTemplate(template).popup();
+    }
+  });
+}
+
+function installMacApplicationMenu(): void {
+  const template: Electron.MenuItemConstructorOptions[] = [
+    {
+      label: app.name,
+      submenu: [
+        { role: 'about' },
+        { type: 'separator' },
+        { role: 'services' },
+        { type: 'separator' },
+        { role: 'hide' },
+        { role: 'hideOthers' },
+        { role: 'unhide' },
+        { type: 'separator' },
+        { role: 'quit' }
+      ]
+    },
+    {
+      label: 'Edit',
+      submenu: [
+        { role: 'undo' },
+        { role: 'redo' },
+        { type: 'separator' },
+        { role: 'cut' },
+        { role: 'copy' },
+        { role: 'paste' },
+        { role: 'pasteAndMatchStyle' },
+        { role: 'delete' },
+        { role: 'selectAll' }
+      ]
+    },
+    {
+      label: 'View',
+      submenu: [
+        { role: 'reload' },
+        { role: 'forceReload' },
+        { role: 'toggleDevTools' },
+        { type: 'separator' },
+        { role: 'resetZoom' },
+        { role: 'zoomIn' },
+        { role: 'zoomOut' },
+        { type: 'separator' },
+        { role: 'togglefullscreen' }
+      ]
+    },
+    {
+      label: 'Window',
+      submenu: [
+        { role: 'minimize' },
+        { role: 'zoom' },
+        { type: 'separator' },
+        { role: 'front' },
+        { role: 'close' }
+      ]
+    }
+  ];
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}
+
 function registerGlobalEmergencyStopHotkey(daemonUrl: string): void {
   const accelerator = 'CommandOrControl+Shift+X';
   try {
@@ -319,6 +421,7 @@ if (!gotSingleInstanceLock) {
         if (iconPath) {
           app.dock?.setIcon(iconPath);
         }
+        installMacApplicationMenu();
       } else {
         Menu.setApplicationMenu(null);
       }
@@ -331,14 +434,15 @@ if (!gotSingleInstanceLock) {
       mainWindow = await createMainWindow(daemonUrl);
 
       app.on('web-contents-created', (_event, contents) => {
-    if (contents.getType() !== 'webview') return;
-    contents.setWindowOpenHandler(({ url }) => {
-      if (/^https?:\/\//i.test(url) && mainWindow && !mainWindow.isDestroyed()) {
-        mainWindow.webContents.send('phasor:webview-open-tab', url);
-      }
-      return { action: 'deny' };
-    });
-  });
+        if (contents.getType() !== 'webview') return;
+        attachNativeContextMenu(contents);
+        contents.setWindowOpenHandler(({ url }) => {
+          if (/^https?:\/\//i.test(url) && mainWindow && !mainWindow.isDestroyed()) {
+            mainWindow.webContents.send('phasor:webview-open-tab', url);
+          }
+          return { action: 'deny' };
+        });
+      });
 
   app.on('activate', () => {
         void showMainWindow();

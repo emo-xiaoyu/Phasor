@@ -755,7 +755,7 @@ export function Sidebar() {
                             onChange={(e) => setRenameDraft(e.target.value)}
                             onBlur={() => void commitInlineRename(item)}
                             onKeyDown={(e) => {
-                              if (e.key === 'Enter') {
+                              if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.keyCode !== 229) {
                                 e.preventDefault();
                                 void commitInlineRename(item);
                               } else if (e.key === 'Escape') {
@@ -1036,7 +1036,7 @@ export function Sidebar() {
                               onChange={(e) => setRenameDraft(e.target.value)}
                               onBlur={() => void commitInlineRename(task)}
                               onKeyDown={(e) => {
-                                if (e.key === 'Enter') {
+                                if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.keyCode !== 229) {
                                   e.preventDefault();
                                   void commitInlineRename(task);
                                 } else if (e.key === 'Escape') {

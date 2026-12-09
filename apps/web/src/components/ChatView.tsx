@@ -214,7 +214,7 @@ export function ChatView() {
                 }
               }}
               onKeyDown={async (e) => {
-                if (e.key === 'Enter') {
+                if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.keyCode !== 229) {
                   e.preventDefault();
                   setEditingTitle(false);
                   const trimmed = titleDraft.trim();

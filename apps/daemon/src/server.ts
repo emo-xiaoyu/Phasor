@@ -251,13 +251,14 @@ export function startDaemon(options: DaemonOptions = {}) {
       });
     } else if (url.pathname === '/ws/terminal') {
       const taskId = url.searchParams.get('taskId');
+      const tabId = (url.searchParams.get('tabId') || 'default').slice(0, 64);
       const task = taskId ? runtime.getTask(taskId) : undefined;
       if (!taskId || !task) {
         socket.destroy();
         return;
       }
       termWss.handleUpgrade(request, socket, head, (ws) => {
-        terminals.attach(taskId, task.worktreePath, ws);
+        terminals.attach(taskId, task.worktreePath, ws, tabId);
       });
     } else {
       socket.destroy();

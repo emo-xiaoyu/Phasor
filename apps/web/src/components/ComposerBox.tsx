@@ -34,6 +34,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api';
 import { useI18n } from '../i18n';
 import { resolveAgentSelectionDefaults } from '../lib/agent-defaults';
+import { isImeComposing } from '../lib/ime';
 import { useVoiceInput } from '../lib/voice';
 import { usePhasorStore } from '../store';
 import { AgentBrandIcon, ModelBrandIcon } from './AgentBrandIcon';
@@ -118,6 +119,7 @@ export function ComposerBox({
   const [currentGitBranch, setCurrentGitBranch] = useState<string | null>(null);
   const [switchingBranch, setSwitchingBranch] = useState(false);
   const [voiceToast, setVoiceToast] = useState<string | null>(null);
+  const compositionEndAtRef = useRef(0);
 
   const voice = useVoiceInput({
     settings: settings.voice,
@@ -542,6 +544,9 @@ export function ComposerBox({
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (isImeComposing(e, compositionEndAtRef.current)) {
+      return;
+    }
     if (mentionOpen) {
       const currentList =
         mentionTab === 'agents' ? agentItems : mentionTab === 'files' ? fileItems : snippetItems;
@@ -1108,6 +1113,9 @@ export function ComposerBox({
                   void handleAttachFiles(pasted);
                 }
               }}
+              onCompositionEnd={() => {
+                compositionEndAtRef.current = Date.now();
+              }}
               onKeyDown={handleKeyDown}
               rows={2}
               placeholder={t.chat.inputPlaceholder}
@@ -1411,6 +1419,9 @@ export function ComposerBox({
                   e.preventDefault();
                   void handleAttachFiles(pasted);
                 }
+              }}
+              onCompositionEnd={() => {
+                compositionEndAtRef.current = Date.now();
               }}
               onKeyDown={handleKeyDown}
               rows={2}

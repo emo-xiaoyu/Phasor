@@ -7,8 +7,11 @@ import type { TerminalHostStatus } from '@phasor/protocol';
 import type { WebSocket } from 'ws';
 
 interface TerminalSession {
+  sessionKey: string;
   taskId: string;
   cwd: string;
+  cols: number;
+  rows: number;
   child: ChildProcessWithoutNullStreams | null;
   remotePid: number | null;
   clients: Set<WebSocket>;
@@ -132,8 +135,9 @@ export class TerminalManager {
     }
   }
 
-  private getOrCreate(taskId: string, cwd: string): TerminalSession {
-    const existing = this.sessions.get(taskId);
+  private getOrCreate(taskId: string, cwd: string, tabId = 'default'): TerminalSession {
+    const sessionKey = tabId && tabId !== 'default' ? `${taskId}::${tabId}` : taskId;
+    const existing = this.sessions.get(sessionKey);
     if (existing) {
       if (this.nativeHostBin) {
         if (!existing.remotePid) {
@@ -146,14 +150,17 @@ export class TerminalManager {
     }
 
     const session: TerminalSession = {
+      sessionKey,
       taskId,
       cwd,
+      cols: 100,
+      rows: 28,
       child: null,
       remotePid: null,
       clients: new Set(),
       buffer: []
     };
-    this.sessions.set(taskId, session);
+    this.sessions.set(sessionKey, session);
     this.spawnShell(session);
     return session;
   }
@@ -176,9 +183,14 @@ export class TerminalManager {
     const host = this.ensureNativeHost();
     if (host) {
       host.stdin.write(
-        `${JSON.stringify({ op: 'spawn', taskId: session.taskId, cwd: safeCwd })}\n`
+        `${JSON.stringify({
+          op: 'spawn',
+          taskId: session.sessionKey,
+          cwd: safeCwd,
+          cols: session.cols,
+          rows: session.rows
+        })}\n`
       );
-      this.pushOutput(session, `\r\n[phasor-terminal-host] Attached persistent Rust shell in ${safeCwd}\r\n`);
       return;
     }
 
@@ -214,8 +226,8 @@ export class TerminalManager {
     });
   }
 
-  attach(taskId: string, cwd: string, ws: WebSocket): void {
-    const session = this.getOrCreate(taskId, cwd);
+  attach(taskId: string, cwd: string, ws: WebSocket, tabId = 'default'): void {
+    const session = this.getOrCreate(taskId, cwd, tabId);
     session.clients.add(ws);
 
     if (session.buffer.length > 0 && ws.readyState === 1) {
@@ -224,12 +236,17 @@ export class TerminalManager {
 
     ws.on('message', (raw) => {
       try {
-        const msg = JSON.parse(String(raw)) as { type?: string; data?: string };
+        const msg = JSON.parse(String(raw)) as {
+          type?: string;
+          data?: string;
+          cols?: number;
+          rows?: number;
+        };
         if (msg.type === 'input' && typeof msg.data === 'string') {
           const host = this.hostProc && !this.hostProc.killed ? this.hostProc : null;
           if (host) {
             host.stdin.write(
-              `${JSON.stringify({ op: 'write', taskId: session.taskId, data: msg.data })}\n`
+              `${JSON.stringify({ op: 'write', taskId: session.sessionKey, data: msg.data })}\n`
             );
           } else {
             if (!session.child || session.child.killed) {
@@ -237,10 +254,28 @@ export class TerminalManager {
             }
             session.child?.stdin.write(msg.data);
           }
+        } else if (
+          msg.type === 'resize' &&
+          typeof msg.cols === 'number' &&
+          typeof msg.rows === 'number'
+        ) {
+          session.cols = Math.max(20, Math.min(400, Math.floor(msg.cols)));
+          session.rows = Math.max(5, Math.min(160, Math.floor(msg.rows)));
+          const host = this.hostProc && !this.hostProc.killed ? this.hostProc : null;
+          if (host) {
+            host.stdin.write(
+              `${JSON.stringify({
+                op: 'resize',
+                taskId: session.sessionKey,
+                cols: session.cols,
+                rows: session.rows
+              })}\n`
+            );
+          }
         } else if (msg.type === 'restart') {
           const host = this.hostProc && !this.hostProc.killed ? this.hostProc : null;
           if (host) {
-            host.stdin.write(`${JSON.stringify({ op: 'kill', taskId: session.taskId })}\n`);
+            host.stdin.write(`${JSON.stringify({ op: 'kill', taskId: session.sessionKey })}\n`);
             session.remotePid = null;
           } else {
             try {
@@ -249,7 +284,10 @@ export class TerminalManager {
               // Ignore kill error
             }
           }
+          session.buffer = [];
           this.spawnShell(session);
+        } else if (msg.type === 'close') {
+          this.closeSession(session.sessionKey);
         }
       } catch {
         // Ignore malformed terminal messages
@@ -261,12 +299,12 @@ export class TerminalManager {
     });
   }
 
-  closeTask(taskId: string): void {
-    const session = this.sessions.get(taskId);
+  closeSession(sessionKey: string): void {
+    const session = this.sessions.get(sessionKey);
     if (!session) return;
     if (this.hostProc && !this.hostProc.killed) {
       try {
-        this.hostProc.stdin.write(`${JSON.stringify({ op: 'kill', taskId })}\n`);
+        this.hostProc.stdin.write(`${JSON.stringify({ op: 'kill', taskId: sessionKey })}\n`);
       } catch {
         // Ignore write error
       }
@@ -283,23 +321,31 @@ export class TerminalManager {
         // Ignore close error
       }
     }
-    this.sessions.delete(taskId);
+    this.sessions.delete(sessionKey);
+  }
+
+  closeTask(taskId: string): void {
+    for (const [key, session] of [...this.sessions.entries()]) {
+      if (key === taskId || session.taskId === taskId) {
+        this.closeSession(key);
+      }
+    }
   }
 
   getTaskPids(): Map<string, number> {
     const result = new Map<string, number>();
-    for (const [taskId, session] of this.sessions.entries()) {
+    for (const session of this.sessions.values()) {
       const pid = session.remotePid ?? session.child?.pid;
       if (typeof pid === 'number' && pid > 0 && !session.child?.killed) {
-        result.set(taskId, pid);
+        result.set(session.taskId, pid);
       }
     }
     return result;
   }
 
   closeAll(): void {
-    for (const taskId of [...this.sessions.keys()]) {
-      this.closeTask(taskId);
+    for (const sessionKey of [...this.sessions.keys()]) {
+      this.closeSession(sessionKey);
     }
     if (this.hostProc) {
       try {
