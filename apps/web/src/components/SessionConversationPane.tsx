@@ -15,8 +15,11 @@ import {
   ChevronDown,
   ChevronRight,
   Copy,
+  FileDiff,
   FileOutput,
+  GitBranch,
   GitFork,
+  GitMerge,
   Loader2,
   RotateCcw,
   ShieldAlert,
@@ -756,6 +759,9 @@ function EventCard({
   const [expanded, setExpanded] = useState(!isCollapsible);
   const [showDetails, setShowDetails] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [mergingWorker, setMergingWorker] = useState(false);
+  const [workerMerged, setWorkerMerged] = useState(false);
+  const [workerMergeError, setWorkerMergeError] = useState<string | null>(null);
   const modelLabel = typeof node.meta?.model === 'string' && node.meta.model ? node.meta.model : null;
   const agentDisplayName =
     agents.find((a) => a.id === node.agentId)?.label ??
@@ -913,9 +919,36 @@ function EventCard({
 
     if (isWorkerUpdate) {
       const isZh = locale === 'zh';
+      const worktreeMode = typeof node.meta?.worktreeMode === 'string' ? node.meta.worktreeMode : null;
+      const workerBranch = typeof node.meta?.workerBranch === 'string' ? node.meta.workerBranch : null;
+      const changedFilesCount =
+        typeof node.meta?.changedFilesCount === 'number' ? node.meta.changedFilesCount : 0;
+      const isIsolated = worktreeMode === 'isolated';
+
+      const handleOpenWorkerDiff = async () => {
+        if (workerTaskId) {
+          await usePhasorStore.getState().selectTask(workerTaskId);
+        }
+        usePhasorStore.getState().setInspectorTab('diff');
+      };
+
+      const handleMergeWorkerBack = async () => {
+        if (!workerTaskId || mergingWorker || workerMerged) return;
+        setMergingWorker(true);
+        setWorkerMergeError(null);
+        try {
+          await api.mergeSubTopicToParent(workerTaskId, { mergeGitBranch: true });
+          setWorkerMerged(true);
+        } catch (err) {
+          setWorkerMergeError(err instanceof Error ? err.message : String(err));
+        } finally {
+          setMergingWorker(false);
+        }
+      };
+
       return (
         <div className="phasor-animate-in rounded-2xl border border-emerald-200/85 bg-gradient-to-br from-emerald-50/60 via-white to-sky-50/40 px-3.5 py-2.5 text-xs shadow-2xs">
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <button
               type="button"
               onClick={() => {
@@ -929,26 +962,83 @@ function EventCard({
               </span>
               {workerTaskId && <ArrowUpRight className="h-3 w-3 shrink-0 text-slate-400" />}
             </button>
-            <span
-              className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                workerStatus === 'completed'
-                  ? 'bg-emerald-100 text-emerald-700'
-                  : 'bg-rose-100 text-rose-700'
-              }`}
-            >
-              {workerStatus === 'completed'
-                ? isZh
-                  ? '已完成'
-                  : 'Done'
-                : isZh
-                  ? '异常'
-                  : workerStatus}
-            </span>
+            <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+              {isIsolated && workerBranch && (
+                <span className="inline-flex items-center gap-1 rounded-full border border-violet-200/80 bg-violet-50/80 px-2 py-0.5 font-mono text-[10px] font-medium text-violet-700">
+                  <GitBranch className="h-2.5 w-2.5" />
+                  <span className="max-w-[160px] truncate">{workerBranch}</span>
+                </span>
+              )}
+              {changedFilesCount > 0 && (
+                <span className="inline-flex items-center rounded-full border border-sky-200/80 bg-sky-50/80 px-2 py-0.5 font-mono text-[10px] font-medium text-sky-700">
+                  ±{changedFilesCount} {t.delegationCard.workerFilesChanged}
+                </span>
+              )}
+              <span
+                className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                  workerStatus === 'completed'
+                    ? 'bg-emerald-100 text-emerald-700'
+                    : 'bg-rose-100 text-rose-700'
+                }`}
+              >
+                {workerStatus === 'completed'
+                  ? isZh
+                    ? '已完成'
+                    : 'Done'
+                  : isZh
+                    ? '异常'
+                    : workerStatus}
+              </span>
+            </div>
           </div>
           {noteText && (
             <p className="mt-1.5 line-clamp-5 whitespace-pre-wrap text-[12.5px] leading-relaxed text-slate-700">
               {noteText}
             </p>
+          )}
+          {(workerTaskId && (isIsolated || changedFilesCount > 0)) && (
+            <div className="mt-2.5 flex flex-wrap items-center gap-2 border-t border-emerald-100/80 pt-2">
+              <button
+                type="button"
+                onClick={() => void handleOpenWorkerDiff()}
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-200/90 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 shadow-2xs transition hover:border-sky-300 hover:bg-sky-50/50 hover:text-sky-700"
+              >
+                <FileDiff className="h-3 w-3" />
+                <span>{t.delegationCard.workerViewDiff}</span>
+              </button>
+              {isIsolated && (
+                <button
+                  type="button"
+                  disabled={mergingWorker || workerMerged}
+                  onClick={() => void handleMergeWorkerBack()}
+                  className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-semibold shadow-2xs transition disabled:opacity-70 ${
+                    workerMerged
+                      ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                      : 'border-emerald-300 bg-emerald-600 text-white hover:bg-emerald-700'
+                  }`}
+                >
+                  {mergingWorker ? (
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                  ) : workerMerged ? (
+                    <Check className="h-3 w-3" />
+                  ) : (
+                    <GitMerge className="h-3 w-3" />
+                  )}
+                  <span>
+                    {mergingWorker
+                      ? t.delegationCard.workerMerging
+                      : workerMerged
+                        ? t.delegationCard.workerMerged
+                        : t.delegationCard.workerMergeBack}
+                  </span>
+                </button>
+              )}
+              {workerMergeError && (
+                <span className="truncate text-[10.5px] text-rose-600" title={workerMergeError}>
+                  {workerMergeError}
+                </span>
+              )}
+            </div>
           )}
         </div>
       );
@@ -1347,15 +1437,17 @@ export function SessionConversationPane({
   );
   const runsById = new Map(runs.map((r) => [r.id, r]));
   const displayItems = buildChatDisplayItems(nodes, runsById, activeRun);
-  const selectedDelegationItem: DelegationRunEntry | null = selectedDelegationRunId
-    ? displayItems
-        .filter(
-          (item): item is Extract<ChatDisplayItem, { kind: 'delegation_group' }> =>
-            item.kind === 'delegation_group'
-        )
-        .flatMap((group) => group.entries)
-        .find((entry) => entry.runId === selectedDelegationRunId) ?? null
+  const selectedDelegationMatch = selectedDelegationRunId
+    ? (() => {
+        for (const item of displayItems) {
+          if (item.kind !== 'delegation_group') continue;
+          const found = item.entries.find((entry) => entry.runId === selectedDelegationRunId);
+          if (found) return { entry: found, delegationMode: item.delegationMode };
+        }
+        return null;
+      })()
     : null;
+  const selectedDelegationItem: DelegationRunEntry | null = selectedDelegationMatch?.entry ?? null;
   const isCanvas = variant === 'canvas';
 
   return (
@@ -1695,6 +1787,7 @@ export function SessionConversationPane({
         delegationNode={selectedDelegationItem.delegationNode}
         executionNodes={selectedDelegationItem.executionNodes}
         run={selectedDelegationItem.run}
+        delegationMode={selectedDelegationMatch?.delegationMode ?? null}
         worktreePath={task.worktreePath}
         streamingNodeIds={streamingNodeIds}
         onClose={() => setSelectedDelegationRunId(null)}

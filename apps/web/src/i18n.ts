@@ -509,7 +509,18 @@ export const MESSAGES = {
       scrollHint: '可滚动查看完整执行过程',
       agentsCountSuffix: '个智能体',
       parallelMode: '并行',
-      pipelineMode: '流水线'
+      pipelineMode: '流水线',
+      waitingPriorStep: '等待前序步骤产出...',
+      stepPrefix: '步骤 ',
+      stopStep: '停止',
+      retryStep: '重试',
+      skipStep: '跳过继续',
+      relayHandoff: '产出接力',
+      workerViewDiff: '查看 Diff',
+      workerMergeBack: '合并回父分支',
+      workerMerging: '合并中...',
+      workerMerged: '已合并',
+      workerFilesChanged: '个文件改动'
     },
     trace: {
       stepsUnit: '步',
@@ -1716,7 +1727,18 @@ export const MESSAGES = {
       scrollHint: 'Scroll to inspect full execution',
       agentsCountSuffix: 'agents',
       parallelMode: 'Parallel',
-      pipelineMode: 'Pipeline'
+      pipelineMode: 'Pipeline',
+      waitingPriorStep: 'Waiting for previous step output...',
+      stepPrefix: 'Step ',
+      stopStep: 'Stop',
+      retryStep: 'Retry',
+      skipStep: 'Skip & Next',
+      relayHandoff: 'Handoff',
+      workerViewDiff: 'View Diff',
+      workerMergeBack: 'Merge to Parent',
+      workerMerging: 'Merging...',
+      workerMerged: 'Merged',
+      workerFilesChanged: 'files changed'
     },
     trace: {
       stepsUnit: 'steps',

@@ -1,19 +1,25 @@
 import type { AgentId, EventNode, ReasoningEffort, Run } from '@phasor/protocol';
 import {
   AlertTriangle,
+  ArrowDown,
   Ban,
   Bot,
   Check,
   ChevronRight,
+  Clock,
   Copy,
   FileOutput,
   GitFork,
   Loader2,
+  RotateCcw,
   ShieldAlert,
   ShieldCheck,
+  SkipForward,
+  Square,
   X
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { api } from '../api';
 import { useI18n } from '../i18n';
 import { extractSubagentWorkers } from '../lib/subagent-tracker';
 import { usePhasorStore } from '../store';
@@ -225,6 +231,8 @@ function DelegatedAgentCard({
   delegationNode,
   executionNodes,
   run,
+  delegationMode = null,
+  stepNumber = null,
   isSelected = false,
   onOpenDetail,
   onTrace
@@ -232,18 +240,60 @@ function DelegatedAgentCard({
   delegationNode: EventNode;
   executionNodes: EventNode[];
   run?: Run;
+  delegationMode?: 'parallel' | 'pipeline' | null;
+  stepNumber?: number | null;
   isSelected?: boolean;
   onOpenDetail: (runId: string) => void;
   onTrace: (id: string) => void;
 }) {
   const { t, locale } = useI18n();
   const agents = usePhasorStore((s) => s.agents);
+  const [actionBusy, setActionBusy] = useState<'stop' | 'retry' | 'skip' | null>(null);
 
   const isRunning = run?.status === 'running';
   const isQueued = run?.status === 'queued';
   const isCancelled = run?.status === 'cancelled';
   const isFailed = run?.status === 'failed';
   const isRateLimited = run?.status === 'rate_limited';
+
+  const handleStopStep = async (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (actionBusy) return;
+    setActionBusy('stop');
+    try {
+      await api.cancelRun(delegationNode.runId);
+    } catch {
+      // Ignore cancel errors
+    } finally {
+      setActionBusy(null);
+    }
+  };
+
+  const handleRetryStep = async (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (actionBusy) return;
+    setActionBusy('retry');
+    try {
+      await api.retryDelegationRun(delegationNode.runId);
+    } catch {
+      // Ignore retry errors
+    } finally {
+      setActionBusy(null);
+    }
+  };
+
+  const handleSkipStep = async (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (actionBusy) return;
+    setActionBusy('skip');
+    try {
+      await api.skipDelegationRun(delegationNode.runId);
+    } catch {
+      // Ignore skip errors
+    } finally {
+      setActionBusy(null);
+    }
+  };
 
   const specialist = delegationNode.meta?.specialist as
     | { id?: string; handle?: string; nameZh?: string; nameEn?: string }
@@ -314,6 +364,9 @@ function DelegatedAgentCard({
   }
 
   const latestPreview = useMemo(() => {
+    if (isQueued) {
+      return t.delegationCard.waitingPriorStep;
+    }
     if (isRunning) {
       if (activePlanTitle) return `${t.trace.executingPlanPrefix}${activePlanTitle}`;
       const last = executionNodes[executionNodes.length - 1];
@@ -335,7 +388,7 @@ function DelegatedAgentCard({
       return summaryParts.join(' · ');
     }
     return t.delegationCard.noEventsYet;
-  }, [isRunning, activePlanTitle, executionNodes, messageNodes, errorNodes, summaryParts, t]);
+  }, [isQueued, isRunning, activePlanTitle, executionNodes, messageNodes, errorNodes, summaryParts, t]);
 
   const statusMeta = isRunning
     ? {
@@ -347,7 +400,7 @@ function DelegatedAgentCard({
       ? {
           label: t.delegationCard.queued,
           textClass: 'text-slate-500',
-          icon: <Loader2 className="h-3.5 w-3.5 animate-spin text-slate-400" />
+          icon: <Clock className="h-3.5 w-3.5 text-slate-400" />
         }
       : isFailed
         ? {
@@ -394,6 +447,20 @@ function DelegatedAgentCard({
           <span className="inline-flex items-center gap-1.5 font-medium text-slate-400">
             <GitFork className="h-3.5 w-3.5 text-slate-400" />
             <span>{t.delegationCard.badge}</span>
+            {stepNumber != null && (
+              <span
+                className={`rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${
+                  isRunning
+                    ? 'bg-sky-50 text-sky-600'
+                    : isQueued
+                      ? 'bg-slate-100 text-slate-500'
+                      : 'bg-emerald-50 text-emerald-700'
+                }`}
+              >
+                {t.delegationCard.stepPrefix}
+                {stepNumber}
+              </span>
+            )}
           </span>
           <span className={`inline-flex items-center gap-1 font-medium ${statusMeta.textClass}`}>
             {statusMeta.icon}
@@ -425,6 +492,8 @@ function DelegatedAgentCard({
             <span className="mt-0.5 shrink-0">
               {isRunning ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin text-sky-500" />
+              ) : isQueued ? (
+                <Clock className="h-3.5 w-3.5 text-slate-400" />
               ) : isFailed ? (
                 <AlertTriangle className="h-3.5 w-3.5 text-rose-500" />
               ) : isCancelled ? (
@@ -437,9 +506,11 @@ function DelegatedAgentCard({
               className={`min-w-0 flex-1 line-clamp-2 ${
                 isRunning
                   ? 'phasor-shimmer-text font-medium text-sky-700'
-                  : isFailed || (errorNodes.length > 0 && messageNodes.length === 0)
-                    ? 'text-rose-600'
-                    : 'text-slate-600'
+                  : isQueued
+                    ? 'italic text-slate-400'
+                    : isFailed || (errorNodes.length > 0 && messageNodes.length === 0)
+                      ? 'text-rose-600'
+                      : 'text-slate-600'
               }`}
             >
               {latestPreview}
@@ -449,16 +520,55 @@ function DelegatedAgentCard({
 
         <div className="mt-2.5 flex items-center justify-between gap-2 text-[11.5px]">
           <div className="flex min-w-0 items-center gap-2 text-slate-400">
-            {totalMs > 0 && <span className="font-mono">{formatDuration(totalMs, locale)}</span>}
+            {!isQueued && totalMs > 0 && (
+              <span className="font-mono">{formatDuration(totalMs, locale)}</span>
+            )}
             {summaryParts.length > 0 && (
               <>
-                {totalMs > 0 && <span className="text-slate-300">·</span>}
+                {!isQueued && totalMs > 0 && <span className="text-slate-300">·</span>}
                 <span className="truncate">{summaryParts.join(' · ')}</span>
               </>
             )}
           </div>
 
-          <div className="flex shrink-0 items-center gap-2">
+          <div className="flex shrink-0 items-center gap-1.5">
+            {isRunning && (
+              <button
+                type="button"
+                disabled={actionBusy !== null}
+                onClick={(e) => void handleStopStep(e)}
+                className="inline-flex items-center gap-1 rounded-md border border-rose-200/80 bg-white px-1.5 py-0.5 text-[10.5px] font-medium text-rose-600 transition hover:bg-rose-50 disabled:opacity-50"
+              >
+                <Square className="h-2.5 w-2.5 fill-current" />
+                <span>{t.delegationCard.stopStep}</span>
+              </button>
+            )}
+
+            {(isFailed || isCancelled || isRateLimited) && (
+              <button
+                type="button"
+                disabled={actionBusy !== null}
+                onClick={(e) => void handleRetryStep(e)}
+                className="inline-flex items-center gap-1 rounded-md border border-sky-200/80 bg-white px-1.5 py-0.5 text-[10.5px] font-medium text-sky-700 transition hover:bg-sky-50 disabled:opacity-50"
+              >
+                <RotateCcw className="h-2.5 w-2.5" />
+                <span>{t.delegationCard.retryStep}</span>
+              </button>
+            )}
+
+            {delegationMode === 'pipeline' &&
+              (isRunning || isFailed || isCancelled || isRateLimited || isQueued) && (
+                <button
+                  type="button"
+                  disabled={actionBusy !== null}
+                  onClick={(e) => void handleSkipStep(e)}
+                  className="inline-flex items-center gap-1 rounded-md border border-amber-200/80 bg-white px-1.5 py-0.5 text-[10.5px] font-medium text-amber-700 transition hover:bg-amber-50 disabled:opacity-50"
+                >
+                  <SkipForward className="h-2.5 w-2.5" />
+                  <span>{t.delegationCard.skipStep}</span>
+                </button>
+              )}
+
             <button
               type="button"
               onClick={(e) => {
@@ -491,11 +601,13 @@ function DelegatedAgentCard({
       className={`rounded-2xl border bg-white transition-all ${
         isSelected
           ? 'border-sky-400/90 ring-2 ring-sky-400/25 shadow-[0_4px_18px_-6px_rgba(14,165,233,0.22)]'
-          : isFailed
-            ? 'border-rose-200/90 shadow-[0_2px_12px_-4px_rgba(244,63,94,0.1)]'
-            : isRateLimited
-              ? 'border-amber-200/90 shadow-[0_2px_12px_-4px_rgba(245,158,11,0.12)]'
-              : 'border-slate-200/90 shadow-[0_2px_14px_-4px_rgba(15,23,42,0.07)] hover:border-slate-300/90'
+          : isQueued
+            ? 'border-dashed border-slate-300/90 opacity-85 hover:opacity-100'
+            : isFailed
+              ? 'border-rose-200/90 shadow-[0_2px_12px_-4px_rgba(244,63,94,0.1)]'
+              : isRateLimited
+                ? 'border-amber-200/90 shadow-[0_2px_12px_-4px_rgba(245,158,11,0.12)]'
+                : 'border-slate-200/90 shadow-[0_2px_14px_-4px_rgba(15,23,42,0.07)] hover:border-slate-300/90'
       }`}
     >
       {cardInner}
@@ -650,6 +762,7 @@ export function DelegationGroupCard({
               delegationNode={firstNode}
               executionNodes={firstEntry.executionNodes}
               run={firstEntry.run}
+              delegationMode={delegationMode}
               isSelected={selectedRunId === firstEntry.runId}
               onOpenDetail={onOpenDetail}
               onTrace={onTrace}
@@ -704,66 +817,110 @@ export function DelegationGroupCard({
             </div>
           </div>
 
-          {/* Fan-out stack of delegated sub-agent cards */}
+          {/* Fan-out or sequential pipeline stack of delegated sub-agent cards */}
           <div className="flex min-w-0 flex-1 flex-col">
             {entries.map((entry, idx) => {
               const isFirst = idx === 0;
               const isLast = idx === entries.length - 1;
               const entryRunning = entry.run?.status === 'running';
+              const isPipeline = delegationMode === 'pipeline';
+              const nextEntry = !isLast ? entries[idx + 1] : null;
+              const relayActive =
+                isPipeline &&
+                entry.run?.status === 'completed' &&
+                nextEntry?.run?.status === 'running';
+              const relayDone =
+                isPipeline &&
+                entry.run?.status === 'completed' &&
+                nextEntry?.run?.status === 'completed';
+
               return (
-                <div
-                  key={entry.runId}
-                  data-node-id={entry.delegationNode.id}
-                  data-run-id={entry.runId}
-                  className="relative flex items-stretch py-1.5"
-                >
-                  {/* Vertical spine segment + horizontal branch rail */}
-                  <div className="relative hidden w-12 shrink-0 items-center sm:flex md:w-16">
-                    <span
-                      aria-hidden="true"
-                      className={`pointer-events-none absolute left-0 w-[2px] -translate-x-1/2 ${
-                        anyRunning ? 'bg-sky-200/90' : 'bg-slate-200/90'
-                      } ${
-                        isFirst
-                          ? 'top-1/2 bottom-0'
-                          : isLast
-                            ? 'top-0 bottom-1/2'
-                            : 'top-0 bottom-0'
-                      }`}
-                    />
-                    <div
-                      className={`relative h-[2px] w-full overflow-hidden rounded-r-full ${
-                        entryRunning
-                          ? 'bg-gradient-to-r from-sky-200/90 via-sky-300/90 to-violet-200/90'
-                          : 'bg-slate-200/90'
-                      }`}
-                    >
-                      {entryRunning && (
-                        <>
-                          <span className="phasor-delegation-wire-pulse absolute inset-y-0 left-0 w-[46%] rounded-full" />
-                          <span className="phasor-delegation-wire-pulse phasor-delegation-wire-pulse-delayed absolute inset-y-0 left-0 w-[34%] rounded-full opacity-80" />
-                        </>
-                      )}
+                <div key={entry.runId} className="flex flex-col">
+                  <div
+                    data-node-id={entry.delegationNode.id}
+                    data-run-id={entry.runId}
+                    className="relative flex items-stretch py-1.5"
+                  >
+                    {/* Vertical spine segment + horizontal branch rail */}
+                    <div className="relative hidden w-12 shrink-0 items-center sm:flex md:w-16">
+                      <span
+                        aria-hidden="true"
+                        className={`pointer-events-none absolute left-0 w-[2px] -translate-x-1/2 ${
+                          anyRunning ? 'bg-sky-200/90' : 'bg-slate-200/90'
+                        } ${
+                          isFirst
+                            ? 'top-1/2 bottom-0'
+                            : isLast
+                              ? 'top-0 bottom-1/2'
+                              : 'top-0 bottom-0'
+                        }`}
+                      />
+                      <div
+                        className={`relative h-[2px] w-full overflow-hidden rounded-r-full ${
+                          entryRunning
+                            ? 'bg-gradient-to-r from-sky-200/90 via-sky-300/90 to-violet-200/90'
+                            : 'bg-slate-200/90'
+                        }`}
+                      >
+                        {entryRunning && (
+                          <>
+                            <span className="phasor-delegation-wire-pulse absolute inset-y-0 left-0 w-[46%] rounded-full" />
+                            <span className="phasor-delegation-wire-pulse phasor-delegation-wire-pulse-delayed absolute inset-y-0 left-0 w-[34%] rounded-full opacity-80" />
+                          </>
+                        )}
+                      </div>
+                      <span
+                        className={`pointer-events-none absolute right-0 h-2 w-2 translate-x-1/2 rounded-full transition-all ${
+                          entryRunning
+                            ? 'bg-sky-400 shadow-[0_0_9px_rgba(14,165,233,0.95)] phasor-orb-pulse'
+                            : 'bg-slate-300/90'
+                        }`}
+                      />
                     </div>
-                    <span
-                      className={`pointer-events-none absolute right-0 h-2 w-2 translate-x-1/2 rounded-full transition-all ${
-                        entryRunning
-                          ? 'bg-sky-400 shadow-[0_0_9px_rgba(14,165,233,0.95)] phasor-orb-pulse'
-                          : 'bg-slate-300/90'
-                      }`}
-                    />
+
+                    <div className="min-w-0 flex-1">
+                      <DelegatedAgentCard
+                        delegationNode={entry.delegationNode}
+                        executionNodes={entry.executionNodes}
+                        run={entry.run}
+                        delegationMode={delegationMode}
+                        stepNumber={isPipeline ? idx + 1 : null}
+                        isSelected={selectedRunId === entry.runId}
+                        onOpenDetail={onOpenDetail}
+                        onTrace={onTrace}
+                      />
+                    </div>
                   </div>
 
-                  <div className="min-w-0 flex-1">
-                    <DelegatedAgentCard
-                      delegationNode={entry.delegationNode}
-                      executionNodes={entry.executionNodes}
-                      run={entry.run}
-                      isSelected={selectedRunId === entry.runId}
-                      onOpenDetail={onOpenDetail}
-                      onTrace={onTrace}
-                    />
-                  </div>
+                  {/* Pipeline Vertical Relay Connector between Step i and Step i+1 */}
+                  {isPipeline && !isLast && (
+                    <div className="relative flex items-center">
+                      <div className="relative hidden w-12 shrink-0 sm:block md:w-16">
+                        <span
+                          aria-hidden="true"
+                          className={`pointer-events-none absolute left-0 top-[-6px] bottom-[-6px] w-[2px] -translate-x-1/2 ${
+                            anyRunning ? 'bg-sky-200/90' : 'bg-slate-200/90'
+                          }`}
+                        />
+                      </div>
+                      <div className="flex flex-1 items-center justify-center py-0.5">
+                        <div
+                          className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium transition ${
+                            relayActive
+                              ? 'border-sky-200 bg-sky-50 text-sky-700 shadow-2xs'
+                              : relayDone
+                                ? 'border-emerald-200 bg-emerald-50/70 text-emerald-700'
+                                : 'border-slate-200/80 bg-slate-50/80 text-slate-400'
+                          }`}
+                        >
+                          <ArrowDown
+                            className={`h-2.5 w-2.5 ${relayActive ? 'animate-bounce text-sky-500' : ''}`}
+                          />
+                          <span>{t.delegationCard.relayHandoff}</span>
+                        </div>
+                      </div>
+                    </div>
+                  )}
                 </div>
               );
             })}
@@ -805,6 +962,7 @@ export function DelegationDetailDrawer({
   delegationNode,
   executionNodes,
   run,
+  delegationMode = null,
   worktreePath,
   streamingNodeIds,
   onClose,
@@ -814,6 +972,7 @@ export function DelegationDetailDrawer({
   delegationNode: EventNode;
   executionNodes: EventNode[];
   run?: Run;
+  delegationMode?: 'parallel' | 'pipeline' | null;
   worktreePath?: string;
   streamingNodeIds: Record<string, boolean>;
   onClose: () => void;
@@ -823,13 +982,16 @@ export function DelegationDetailDrawer({
   const { t, locale } = useI18n();
   const agents = usePhasorStore((s) => s.agents);
   const [copied, setCopied] = useState(false);
+  const [actionBusy, setActionBusy] = useState<'stop' | 'retry' | 'skip' | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const nearBottomRef = useRef(true);
 
   const isRunning = run?.status === 'running';
+  const isQueued = run?.status === 'queued';
   const isFailed = run?.status === 'failed';
   const isCancelled = run?.status === 'cancelled';
-  const isCompleted = !isRunning && !isFailed && !isCancelled && run?.status !== 'rate_limited';
+  const isRateLimited = run?.status === 'rate_limited';
+  const isCompleted = !isRunning && !isQueued && !isFailed && !isCancelled && !isRateLimited;
 
   const targetAgentObj = agents.find((a) => a.id === delegationNode.agentId);
   const specialist = delegationNode.meta?.specialist as
@@ -996,8 +1158,13 @@ export function DelegationDetailDrawer({
         {segments.length === 0 ? (
           <div className="flex items-center gap-2 py-4 text-xs text-slate-400">
             {isRunning && <Loader2 className="h-3.5 w-3.5 animate-spin text-sky-500" />}
+            {isQueued && <Clock className="h-3.5 w-3.5 text-slate-400" />}
             <span>
-              {isRunning ? t.delegationCard.waitingOutput : t.delegationCard.noEventsYet}
+              {isQueued
+                ? t.delegationCard.waitingPriorStep
+                : isRunning
+                  ? t.delegationCard.waitingOutput
+                  : t.delegationCard.noEventsYet}
             </span>
           </div>
         ) : (
@@ -1165,6 +1332,11 @@ export function DelegationDetailDrawer({
               <Loader2 className="h-3 w-3 animate-spin" />
               <span>{t.delegationCard.running}</span>
             </span>
+          ) : isQueued ? (
+            <span className="inline-flex items-center gap-1.5 font-sans text-slate-500">
+              <Clock className="h-3 w-3 text-slate-400" />
+              <span>{t.delegationCard.queued}</span>
+            </span>
           ) : (
             <>
               <span className="font-sans text-slate-500">
@@ -1172,7 +1344,9 @@ export function DelegationDetailDrawer({
                   ? t.delegationCard.failed
                   : isCancelled
                     ? t.delegationCard.cancelled
-                    : t.delegationCard.completed}
+                    : isRateLimited
+                      ? t.delegationCard.rateLimited
+                      : t.delegationCard.completed}
               </span>
               {totalMs > 0 && (
                 <>
@@ -1208,24 +1382,69 @@ export function DelegationDetailDrawer({
           )}
         </div>
 
-        {combinedCopyText && (
-          <button
-            type="button"
-            onClick={() => void handleCopyOutput()}
-            className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[10.5px] font-medium text-slate-500 transition hover:bg-slate-100 hover:text-slate-800"
-          >
-            {copied ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
-            <span>
-              {copied
-                ? locale === 'zh'
-                  ? '已复制'
-                  : 'Copied'
-                : locale === 'zh'
-                  ? '复制结果'
-                  : 'Copy'}
-            </span>
-          </button>
-        )}
+        <div className="flex shrink-0 items-center gap-1.5">
+          {isRunning && (
+            <button
+              type="button"
+              disabled={actionBusy !== null}
+              onClick={() => {
+                setActionBusy('stop');
+                void api.cancelRun(delegationNode.runId).finally(() => setActionBusy(null));
+              }}
+              className="inline-flex items-center gap-1 rounded-md border border-rose-200/80 bg-white px-2 py-1 text-[10.5px] font-medium text-rose-600 transition hover:bg-rose-50 disabled:opacity-50"
+            >
+              <Square className="h-2.5 w-2.5 fill-current" />
+              <span>{t.delegationCard.stopStep}</span>
+            </button>
+          )}
+          {(isFailed || isCancelled || isRateLimited) && (
+            <button
+              type="button"
+              disabled={actionBusy !== null}
+              onClick={() => {
+                setActionBusy('retry');
+                void api.retryDelegationRun(delegationNode.runId).finally(() => setActionBusy(null));
+              }}
+              className="inline-flex items-center gap-1 rounded-md border border-sky-200/80 bg-white px-2 py-1 text-[10.5px] font-medium text-sky-700 transition hover:bg-sky-50 disabled:opacity-50"
+            >
+              <RotateCcw className="h-3 w-3" />
+              <span>{t.delegationCard.retryStep}</span>
+            </button>
+          )}
+          {delegationMode === 'pipeline' &&
+            (isRunning || isFailed || isCancelled || isRateLimited || isQueued) && (
+              <button
+                type="button"
+                disabled={actionBusy !== null}
+                onClick={() => {
+                  setActionBusy('skip');
+                  void api.skipDelegationRun(delegationNode.runId).finally(() => setActionBusy(null));
+                }}
+                className="inline-flex items-center gap-1 rounded-md border border-amber-200/80 bg-white px-2 py-1 text-[10.5px] font-medium text-amber-700 transition hover:bg-amber-50 disabled:opacity-50"
+              >
+                <SkipForward className="h-3 w-3" />
+                <span>{t.delegationCard.skipStep}</span>
+              </button>
+            )}
+          {combinedCopyText && (
+            <button
+              type="button"
+              onClick={() => void handleCopyOutput()}
+              className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[10.5px] font-medium text-slate-500 transition hover:bg-slate-100 hover:text-slate-800"
+            >
+              {copied ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
+              <span>
+                {copied
+                  ? locale === 'zh'
+                    ? '已复制'
+                    : 'Copied'
+                  : locale === 'zh'
+                    ? '复制结果'
+                    : 'Copy'}
+              </span>
+            </button>
+          )}
+        </div>
       </div>
     </aside>
   );

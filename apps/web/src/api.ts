@@ -382,6 +382,13 @@ export const api = {
     request<Run>(`/api/tasks/${taskId}/runs`, { method: 'POST', body: JSON.stringify(input) }),
   cancelRun: (runId: string) =>
     request<{ ok: boolean; run?: Run | null }>(`/api/runs/${runId}/cancel`, { method: 'POST' }),
+  retryDelegationRun: (runId: string) =>
+    request<Run>(`/api/runs/${encodeURIComponent(runId)}/retry-delegation`, { method: 'POST' }),
+  skipDelegationRun: (runId: string) =>
+    request<{ ok: boolean; skippedRunId: string; advanced: boolean }>(
+      `/api/runs/${encodeURIComponent(runId)}/skip-delegation`,
+      { method: 'POST' }
+    ),
   handoverTask: (taskId: string, input: HandoverInput) =>
     request<Run>(`/api/tasks/${taskId}/handover`, { method: 'POST', body: JSON.stringify(input) }),
   listTree: (taskId: string) => request<EventNode[]>(`/api/tasks/${taskId}/tree`),
