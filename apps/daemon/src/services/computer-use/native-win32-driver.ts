@@ -162,6 +162,22 @@ export class NativeWin32ComputerDriver implements ComputerDriver {
     return this.call<boolean>('invokeAtPoint', { x, y });
   }
 
+  setValueAtPoint(x: number, y: number, value: string): Promise<boolean> {
+    return this.call<boolean>('setValueAtPoint', { x, y, value });
+  }
+
+  drag(opts: { fromX: number; fromY: number; toX: number; toY: number; steps?: number }): Promise<boolean> {
+    return this.call<boolean>('drag', opts);
+  }
+
+  clipboardGet(): Promise<{ text: string }> {
+    return this.call<{ text: string }>('clipboardGet');
+  }
+
+  clipboardSet(text: string): Promise<{ ok: boolean }> {
+    return this.call<{ ok: boolean }>('clipboardSet', { text });
+  }
+
   screenshot(opts?: { hwnd?: number; region?: ComputerRegion }): Promise<ComputerScreenshotRaw> {
     return this.call<ComputerScreenshotRaw>('screenshot', {
       ...(opts?.hwnd !== undefined ? { hwnd: opts.hwnd } : {}),

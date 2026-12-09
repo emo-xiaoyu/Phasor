@@ -363,6 +363,13 @@ export class ComputerUseManager {
       return { ok, ref: opts.ref, x, y, invokedInBackground: false };
     }
 
+    if (driver.setValueAtPoint && typeof opts.text === 'string') {
+      const setOk = await driver.setValueAtPoint(x, y, opts.text).catch(() => false);
+      if (setOk) {
+        return { ok: true, ref: opts.ref, x, y, invokedInBackground: true };
+      }
+    }
+
     await driver.focusWindow(opts.hwnd);
     await driver.click({ x, y, button: 'left', clickCount: 1 });
     const ok = await driver.type(opts.text ?? '');
@@ -434,6 +441,43 @@ export class ComputerUseManager {
     this.lastActionAt = Date.now();
     const ok = await driver.scroll(opts);
     return { ok };
+  }
+
+  async drag(
+    settings: ComputerUseSettings,
+    opts: { fromX: number; fromY: number; toX: number; toY: number; steps?: number; hwnd?: number }
+  ): Promise<{ ok: boolean }> {
+    const driver = this.assertReady(settings);
+    if (opts.hwnd) {
+      await this.assertWindowAllowed(driver, opts.hwnd, settings);
+      await driver.focusWindow(opts.hwnd);
+    }
+    if (!driver.drag) {
+      throw new Error('COMPUTER_USE_UNSUPPORTED: Drag is not supported by the active driver.');
+    }
+    this.lastActionAt = Date.now();
+    const ok = await driver.drag(opts);
+    return { ok };
+  }
+
+  async clipboard(
+    settings: ComputerUseSettings,
+    opts: { mode: 'get' | 'set'; text?: string }
+  ): Promise<{ ok: boolean; text?: string }> {
+    const driver = this.assertReady(settings);
+    this.lastActionAt = Date.now();
+    if (opts.mode === 'get') {
+      if (!driver.clipboardGet) {
+        throw new Error('COMPUTER_USE_UNSUPPORTED: Clipboard get is not supported by the active driver.');
+      }
+      const res = await driver.clipboardGet();
+      return { ok: true, text: res.text };
+    }
+    if (!driver.clipboardSet) {
+      throw new Error('COMPUTER_USE_UNSUPPORTED: Clipboard set is not supported by the active driver.');
+    }
+    const res = await driver.clipboardSet(opts.text ?? '');
+    return { ok: res.ok };
   }
 
   dispose(): void {

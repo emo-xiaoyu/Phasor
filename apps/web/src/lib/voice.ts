@@ -60,6 +60,51 @@ export function isBrowserTtsSupported(): boolean {
   return typeof window !== 'undefined' && 'speechSynthesis' in window;
 }
 
+/**
+ * Matches a KeyboardEvent against a user-configured shortcut string
+ * such as "Alt+Space", "Ctrl+Shift+V", "CommandOrControl+Shift+M", or "F9".
+ */
+export function matchesHotkeyCombo(e: KeyboardEvent, spec: string): boolean {
+  const parts = spec
+    .split('+')
+    .map((p) => p.trim().toLowerCase())
+    .filter(Boolean);
+  if (parts.length === 0) return false;
+
+  let wantCtrl = false;
+  let wantMeta = false;
+  let wantCmdOrCtrl = false;
+  let wantAlt = false;
+  let wantShift = false;
+  let keyToken = '';
+
+  for (const part of parts) {
+    if (part === 'ctrl' || part === 'control') wantCtrl = true;
+    else if (part === 'meta' || part === 'cmd' || part === 'command' || part === 'super') wantMeta = true;
+    else if (part === 'commandorcontrol' || part === 'cmdorctrl') wantCmdOrCtrl = true;
+    else if (part === 'alt' || part === 'option') wantAlt = true;
+    else if (part === 'shift') wantShift = true;
+    else keyToken = part;
+  }
+
+  if (!keyToken) return false;
+  if (wantCmdOrCtrl) {
+    if (!e.ctrlKey && !e.metaKey) return false;
+  } else {
+    if (e.ctrlKey !== wantCtrl) return false;
+    if (e.metaKey !== wantMeta) return false;
+  }
+  if (e.altKey !== wantAlt) return false;
+  if (e.shiftKey !== wantShift) return false;
+
+  const codeLower = e.code.toLowerCase();
+  const keyLower = e.key.toLowerCase();
+  if (keyToken === 'space') {
+    return codeLower === 'space' || keyLower === ' ';
+  }
+  return keyLower === keyToken || codeLower === keyToken || codeLower === `key${keyToken}`;
+}
+
 export function speakPhasorNotice(text: string, settings?: VoiceSettings): void {
   if (!text.trim()) return;
   if (!settings || !settings.enabled || settings.ttsEngine !== 'browser-tts') return;
@@ -265,7 +310,12 @@ export function useVoiceInput(options: UseVoiceInputOptions): UseVoiceInputState
       const recorder = new MediaRecorder(stream, { mimeType });
       recorderRef.current = recorder;
 
-      // Live audio amplitude meter for subtle waveform animation.
+      // Live audio amplitude meter + WebAudio RMS VAD auto-silence stop.
+      const vadEnabled = settings.vadEnabled !== false;
+      const vadSilenceMs = Math.max(500, Math.min(5000, settings.vadSilenceMs ?? 1400));
+      let hasDetectedSpeech = false;
+      let silenceStartedAt = 0;
+
       try {
         const AudioCtx =
           window.AudioContext ||
@@ -286,7 +336,29 @@ export function useVoiceInput(options: UseVoiceInputOptions): UseVoiceInputState
               sum += v * v;
             }
             const rms = Math.sqrt(sum / data.length);
-            setAudioLevel(Math.min(1, rms * 4.5));
+            const level = Math.min(1, rms * 4.5);
+            setAudioLevel(level);
+
+            if (vadEnabled && recorder.state === 'recording') {
+              if (level >= 0.09) {
+                hasDetectedSpeech = true;
+                silenceStartedAt = 0;
+              } else if (hasDetectedSpeech) {
+                const now = performance.now();
+                if (silenceStartedAt === 0) {
+                  silenceStartedAt = now;
+                } else if (now - silenceStartedAt >= vadSilenceMs) {
+                  try {
+                    recorder.stop();
+                  } catch {
+                    // Ignore stop race
+                  }
+                  setListening(false);
+                  return;
+                }
+              }
+            }
+
             rafRef.current = requestAnimationFrame(sample);
           };
           rafRef.current = requestAnimationFrame(sample);
@@ -339,7 +411,15 @@ export function useVoiceInput(options: UseVoiceInputOptions): UseVoiceInputState
       cleanupAudioMeter();
       reportError(err instanceof Error ? err.message : 'Microphone permission denied.');
     }
-  }, [cleanupAudioMeter, onTranscript, reportError, settings.sttLanguage, taskId]);
+  }, [
+    cleanupAudioMeter,
+    onTranscript,
+    reportError,
+    settings.sttLanguage,
+    settings.vadEnabled,
+    settings.vadSilenceMs,
+    taskId
+  ]);
 
   const start = useCallback(() => {
     if (!settings.enabled || listening || transcribing) return;

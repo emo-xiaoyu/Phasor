@@ -1,4 +1,6 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import {
   app,
@@ -9,6 +11,7 @@ import {
   Menu,
   nativeImage,
   Notification,
+  safeStorage,
   shell,
   Tray,
   webContents
@@ -19,6 +22,9 @@ let mainWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let activeDaemonUrl: string | null = null;
 let isQuitting = false;
+let osKeychainActive = false;
+let protocolRegistered = false;
+let activeVoiceHotkey: string | null = null;
 
 if (process.platform === 'win32') {
   app.setAppUserModelId('dev.phasor.workbench');
@@ -140,6 +146,157 @@ function registerIpcHandlers(): void {
       return true;
     }
     return false;
+  });
+
+  ipcMain.handle('phasor:get-system-integration', () => {
+    let launchAtLogin = false;
+    try {
+      launchAtLogin = Boolean(app.getLoginItemSettings().openAtLogin);
+    } catch {
+      launchAtLogin = false;
+    }
+    return {
+      osKeychainActive,
+      protocolRegistered,
+      launchAtLogin,
+      platform: process.platform
+    };
+  });
+
+  ipcMain.handle('phasor:set-launch-at-login', (_event, enabled: unknown) => {
+    const openAtLogin = Boolean(enabled);
+    try {
+      app.setLoginItemSettings({ openAtLogin });
+      return { ok: true, launchAtLogin: Boolean(app.getLoginItemSettings().openAtLogin) };
+    } catch (err) {
+      return {
+        ok: false,
+        launchAtLogin: false,
+        error: err instanceof Error ? err.message : String(err)
+      };
+    }
+  });
+
+  ipcMain.handle('phasor:set-voice-hotkey', (_event, payload: unknown) => {
+    const { enabled, accelerator } = (payload ?? {}) as {
+      enabled?: boolean;
+      accelerator?: string;
+    };
+    if (activeVoiceHotkey) {
+      try {
+        globalShortcut.unregister(activeVoiceHotkey);
+      } catch {
+        // Ignore unregister error
+      }
+      activeVoiceHotkey = null;
+    }
+    if (!enabled) {
+      return { ok: true, registered: false };
+    }
+    const accel = (accelerator || 'Alt+Space').trim();
+    try {
+      const ok = globalShortcut.register(accel, () => {
+        void showMainWindow().then(() => {
+          if (mainWindow && !mainWindow.isDestroyed()) {
+            mainWindow.webContents.send('phasor:voice-hotkey-triggered');
+          }
+        });
+      });
+      if (ok) activeVoiceHotkey = accel;
+      return { ok, registered: ok, accelerator: accel };
+    } catch (err) {
+      return {
+        ok: false,
+        registered: false,
+        error: err instanceof Error ? err.message : String(err)
+      };
+    }
+  });
+
+  ipcMain.handle('phasor:download-and-launch-update', async (_event, rawUrl: unknown) => {
+    if (typeof rawUrl !== 'string') {
+      return { ok: false, error: 'Missing download URL' };
+    }
+    let parsed: URL;
+    try {
+      parsed = new URL(rawUrl);
+    } catch {
+      return { ok: false, error: 'Invalid download URL' };
+    }
+    const allowedHost =
+      parsed.protocol === 'https:' &&
+      (parsed.hostname === 'github.com' || parsed.hostname.endsWith('.githubusercontent.com'));
+    if (!allowedHost) {
+      return { ok: false, error: 'Blocked untrusted update host' };
+    }
+    try {
+      const res = await fetch(parsed.toString(), { redirect: 'follow' });
+      if (!res.ok) {
+        return { ok: false, error: `Download failed with HTTP ${res.status}` };
+      }
+      const bytes = Buffer.from(await res.arrayBuffer());
+      const fileName =
+        path.basename(parsed.pathname).replace(/[^a-zA-Z0-9._-]/g, '_') || 'Phasor-Update.exe';
+      const destPath = path.join(app.getPath('downloads'), fileName);
+      fs.writeFileSync(destPath, bytes);
+      const openErr = await shell.openPath(destPath);
+      if (openErr) {
+        return { ok: false, filePath: destPath, error: openErr };
+      }
+      return { ok: true, filePath: destPath };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  });
+}
+
+function loadOrCreateOsProtectedMasterKey(): string | undefined {
+  const dataDir = process.env.PHASOR_DATA_DIR ?? path.join(os.homedir(), '.phasor');
+  try {
+    fs.mkdirSync(dataDir, { recursive: true });
+    if (!safeStorage.isEncryptionAvailable()) {
+      osKeychainActive = false;
+      return undefined;
+    }
+    const encPath = path.join(dataDir, '.phasor-key.osenc');
+    const legacyPath = path.join(dataDir, '.phasor-key');
+
+    if (fs.existsSync(encPath)) {
+      const cipherBuf = fs.readFileSync(encPath);
+      const hex = safeStorage.decryptString(cipherBuf).trim();
+      if (/^[0-9a-fA-F]{64}$/.test(hex)) {
+        osKeychainActive = true;
+        return hex;
+      }
+    }
+
+    // Transparently migrate existing local key into OS Keychain (DPAPI / Keychain)
+    let keyHex = '';
+    if (fs.existsSync(legacyPath)) {
+      const existing = fs.readFileSync(legacyPath, 'utf8').trim();
+      if (/^[0-9a-fA-F]{64}$/.test(existing)) {
+        keyHex = existing;
+      }
+    }
+    if (!keyHex) {
+      keyHex = crypto.randomBytes(32).toString('hex');
+    }
+    const encrypted = safeStorage.encryptString(keyHex);
+    fs.writeFileSync(encPath, encrypted, { mode: 0o600 });
+    osKeychainActive = true;
+    return keyHex;
+  } catch {
+    osKeychainActive = false;
+    return undefined;
+  }
+}
+
+function forwardDeepLink(rawUrl: string): void {
+  if (!rawUrl.toLowerCase().startsWith('phasor://')) return;
+  void showMainWindow().then(() => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('phasor:deep-link', rawUrl);
+    }
   });
 }
 
@@ -402,8 +559,18 @@ const gotSingleInstanceLock = app.requestSingleInstanceLock();
 if (!gotSingleInstanceLock) {
   app.quit();
 } else {
-  app.on('second-instance', () => {
-    void showMainWindow();
+  app.on('second-instance', (_event, argv) => {
+    const deepLink = argv.find((arg) => arg.toLowerCase().startsWith('phasor://'));
+    if (deepLink) {
+      forwardDeepLink(deepLink);
+    } else {
+      void showMainWindow();
+    }
+  });
+
+  app.on('open-url', (event, url) => {
+    event.preventDefault();
+    forwardDeepLink(url);
   });
 
   app.on('before-quit', () => {
@@ -416,6 +583,18 @@ if (!gotSingleInstanceLock) {
 
   app.whenReady()
     .then(async () => {
+      try {
+        if (process.defaultApp && process.argv.length >= 2) {
+          protocolRegistered = app.setAsDefaultProtocolClient('phasor', process.execPath, [
+            path.resolve(process.argv[1])
+          ]);
+        } else {
+          protocolRegistered = app.setAsDefaultProtocolClient('phasor');
+        }
+      } catch {
+        protocolRegistered = false;
+      }
+
       if (process.platform === 'darwin') {
         const iconPath = resolveAppIconPath();
         if (iconPath) {
@@ -425,8 +604,9 @@ if (!gotSingleInstanceLock) {
       } else {
         Menu.setApplicationMenu(null);
       }
+      const masterKeyHex = loadOrCreateOsProtectedMasterKey();
       registerIpcHandlers();
-      const daemonUrl = await ensureDaemonRunning();
+      const daemonUrl = await ensureDaemonRunning({ masterKeyHex });
       activeDaemonUrl = daemonUrl;
       process.env.PHASOR_DAEMON_URL = daemonUrl;
       registerGlobalEmergencyStopHotkey(daemonUrl);

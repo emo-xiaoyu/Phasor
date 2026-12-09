@@ -1786,7 +1786,9 @@ export class PhasorRuntime {
       | 'click'
       | 'type'
       | 'hotkey'
-      | 'scroll',
+      | 'scroll'
+      | 'drag'
+      | 'clipboard',
     params: Record<string, unknown> = {}
   ): Promise<unknown> {
     const settings = this.store.getSettings().computerUse;
@@ -1804,11 +1806,17 @@ export class PhasorRuntime {
     const taskId = typeof params.taskId === 'string' && params.taskId.trim() ? params.taskId.trim() : null;
     const hwnd = typeof params.hwnd === 'number' && Number.isFinite(params.hwnd) ? params.hwnd : null;
     const isMutating =
-      op === 'click' || op === 'type' || op === 'hotkey' || op === 'scroll' || op === 'actByRef';
+      op === 'click' ||
+      op === 'type' ||
+      op === 'hotkey' ||
+      op === 'scroll' ||
+      op === 'drag' ||
+      op === 'actByRef' ||
+      (op === 'clipboard' && params.mode === 'set');
     const layer =
       op === 'getUiTree' || op === 'actByRef'
         ? ('L2_accessibility' as const)
-        : op === 'screenshot' || op === 'click' || op === 'scroll'
+        : op === 'screenshot' || op === 'click' || op === 'scroll' || op === 'drag'
           ? ('L3_vision' as const)
           : ('L2_accessibility' as const);
 
@@ -1929,6 +1937,22 @@ export class PhasorRuntime {
             x: Number(params.x),
             y: Number(params.y),
             deltaY: Number(params.deltaY ?? 120)
+          });
+          break;
+        case 'drag':
+          result = await this.computerUse.drag(settings, {
+            fromX: Number(params.fromX),
+            fromY: Number(params.fromY),
+            toX: Number(params.toX),
+            toY: Number(params.toY),
+            steps: typeof params.steps === 'number' ? params.steps : 16,
+            hwnd: hwnd ?? undefined
+          });
+          break;
+        case 'clipboard':
+          result = await this.computerUse.clipboard(settings, {
+            mode: params.mode === 'set' ? 'set' : 'get',
+            text: typeof params.text === 'string' ? params.text : undefined
           });
           break;
       }

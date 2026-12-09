@@ -45,6 +45,7 @@ export function DeviceControlTab() {
   } | null>(null);
   const [sandboxStatus, setSandboxStatus] = useState<SandboxDesktopStatus | null>(null);
   const [sandboxBusy, setSandboxBusy] = useState(false);
+  const [showSandboxVnc, setShowSandboxVnc] = useState(false);
 
   const browserCfg = settings.browserSkill ?? {
     enabled: true,
@@ -846,15 +847,30 @@ export function DeviceControlTab() {
               </div>
             </div>
             <div className="flex shrink-0 items-center gap-2">
-              {sandboxStatus?.previewUrl && (
-                <a
-                  href={sandboxStatus.previewUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-1.5 text-xs font-medium text-sky-700 hover:bg-sky-100"
-                >
-                  {isZh ? '实时围观' : 'Live View'}
-                </a>
+              {sandboxStatus?.running && sandboxStatus?.previewUrl && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setShowSandboxVnc((v) => !v)}
+                    className="rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-1.5 text-xs font-medium text-sky-700 hover:bg-sky-100"
+                  >
+                    {showSandboxVnc
+                      ? isZh
+                        ? '收起画面'
+                        : 'Hide Screen'
+                      : isZh
+                        ? '内嵌实时画面'
+                        : 'Embedded View'}
+                  </button>
+                  <a
+                    href={sandboxStatus.previewUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                  >
+                    {isZh ? '新窗口打开' : 'Pop Out'}
+                  </a>
+                </>
               )}
               <button
                 type="button"
@@ -893,6 +909,22 @@ export function DeviceControlTab() {
               </button>
             </div>
           </div>
+
+          {showSandboxVnc && sandboxStatus?.running && sandboxStatus?.previewUrl && (
+            <div className="mt-3 overflow-hidden rounded-xl border border-slate-200 bg-slate-50 shadow-inner">
+              <div className="flex items-center justify-between border-b border-slate-200/80 bg-white px-3 py-1.5 text-[11px] text-slate-600">
+                <span className="font-mono">{sandboxStatus.previewUrl}</span>
+                <span className="text-emerald-600">
+                  {isZh ? 'noVNC 实时画面 · 可直接接管交互' : 'noVNC Live Stream · Interactive'}
+                </span>
+              </div>
+              <iframe
+                src={sandboxStatus.previewUrl}
+                title="Phasor Sandbox Desktop noVNC"
+                className="h-[360px] w-full border-0 bg-white"
+              />
+            </div>
+          )}
 
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-3">
             <div>

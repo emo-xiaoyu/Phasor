@@ -114,6 +114,24 @@ declare global {
         inputEvent: Record<string, unknown>
       ) => Promise<boolean>;
       onWebviewOpenTab?: (callback: (url: string) => void) => () => void;
+      getSystemIntegrationStatus?: () => Promise<{
+        osKeychainActive: boolean;
+        protocolRegistered: boolean;
+        launchAtLogin: boolean;
+        platform: string;
+      }>;
+      setLaunchAtLogin?: (
+        enabled: boolean
+      ) => Promise<{ ok: boolean; launchAtLogin: boolean; error?: string }>;
+      setVoiceGlobalHotkey?: (
+        enabled: boolean,
+        accelerator: string
+      ) => Promise<{ ok: boolean; registered: boolean; error?: string }>;
+      onVoiceHotkey?: (callback: () => void) => () => void;
+      onDeepLink?: (callback: (url: string) => void) => () => void;
+      downloadAndLaunchUpdate?: (
+        downloadUrl: string
+      ) => Promise<{ ok: boolean; filePath?: string; error?: string }>;
       onCloseRequested?: (callback: () => void) => () => void;
       confirmClose?: (action: 'minimize' | 'quit') => Promise<boolean>;
     };
@@ -662,6 +680,7 @@ export const api = {
       latestVersion: string | null;
       updateAvailable: boolean;
       releaseUrl: string;
+      downloadUrl: string | null;
       releaseNotes: string | null;
       checkedAt: string;
       error: string | null;

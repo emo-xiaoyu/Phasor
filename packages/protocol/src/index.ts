@@ -945,7 +945,8 @@ export const GeneralSettingsSchema = z.object({
   laserIntensity: z.enum(['standard', 'subtle', 'off']).default('standard'),
   desktopNotifications: z.boolean().default(true),
   soundEffects: z.boolean().default(false),
-  autoCheckAgentUpdates: z.boolean().default(true)
+  autoCheckAgentUpdates: z.boolean().default(true),
+  launchAtLogin: z.boolean().default(false)
 });
 export type GeneralSettings = z.infer<typeof GeneralSettingsSchema>;
 
@@ -1548,7 +1549,12 @@ export const ResourceSnapshotSchema = z.object({
 });
 export type ResourceSnapshot = z.infer<typeof ResourceSnapshotSchema>;
 
-export const VoiceSttEngineSchema = z.enum(['browser-speech', 'provider-api', 'custom-openai']);
+export const VoiceSttEngineSchema = z.enum([
+  'browser-speech',
+  'provider-api',
+  'custom-openai',
+  'local-whisper'
+]);
 export type VoiceSttEngine = z.infer<typeof VoiceSttEngineSchema>;
 
 export const VoiceTtsEngineSchema = z.enum(['off', 'browser-tts']);
@@ -1563,6 +1569,12 @@ export const VoiceSettingsSchema = z.object({
   customSttUrl: z.string().default(''),
   customSttApiKey: z.string().default(''),
   hasCustomSttApiKey: z.boolean().optional(),
+  localWhisperUrl: z.string().default('http://127.0.0.1:8178/inference'),
+  localWhisperCmd: z.string().default(''),
+  localWhisperModelPath: z.string().default(''),
+  vadEnabled: z.boolean().default(true),
+  vadSilenceMs: z.number().int().min(500).max(5000).default(1400),
+  globalHotkeyEnabled: z.boolean().default(false),
   pushToTalkKey: z.string().default('Alt+Space'),
   autoSubmitAfterVoice: z.boolean().default(false),
   hotwords: z
@@ -1623,6 +1635,8 @@ export const VoiceStatusResponseSchema = z.object({
   enabled: z.boolean(),
   sttEngine: VoiceSttEngineSchema,
   providerConfigured: z.boolean(),
+  localWhisperAvailable: z.boolean().optional(),
+  localWhisperDetail: z.string().optional(),
   activeHotwordCount: z.number().int().default(0),
   sampleHotwords: z.array(z.string()).default([])
 });

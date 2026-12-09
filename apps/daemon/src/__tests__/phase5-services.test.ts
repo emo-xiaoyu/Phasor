@@ -1,3 +1,8 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { LocalSecretVault } from '@phasor/core';
 import { createDefaultSettings, type Task, TaskSchema } from '@phasor/protocol';
 import { describe, expect, it } from 'vitest';
 import {
@@ -150,5 +155,53 @@ describe('Phase 5 daemon services', () => {
         e2eeEnabled: true
       }).status
     ).toBe('ready');
+  });
+
+  it('transcribes via local offline whisper-server without requiring an API key', async () => {
+    const settings = createDefaultSettings();
+    settings.voice.sttEngine = 'local-whisper';
+    settings.voice.localWhisperUrl = 'http://127.0.0.1:8178/inference';
+    settings.voice.localWhisperCmd = '';
+    settings.voice.localWhisperModelPath = '';
+
+    const task = makeTask('t-local', 'Offline STT', 'D:/Phasor');
+    let hitUrl = '';
+    const res = await transcribeVoiceAudio(
+      {
+        audioBase64: Buffer.from('local-wav-bytes').toString('base64'),
+        mimeType: 'audio/wav',
+        extraHotwords: []
+      },
+      settings,
+      task,
+      async (url) => {
+        hitUrl = String(url);
+        return new Response(JSON.stringify({ text: '运行 飞瑟 的 vi test' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' }
+        });
+      }
+    );
+    expect(hitUrl).toBe('http://127.0.0.1:8178/inference');
+    expect(res.engine).toBe('local-whisper-http');
+    expect(res.text).toBe('运行 Phasor 的 Vitest');
+  });
+
+  it('uses OS Keychain master key from PHASOR_MASTER_KEY_HEX when supplied', () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'phasor-vault-'));
+    const prev = process.env.PHASOR_MASTER_KEY_HEX;
+    try {
+      process.env.PHASOR_MASTER_KEY_HEX = crypto.randomBytes(32).toString('hex');
+      const vault = new LocalSecretVault(tmpDir);
+      expect(vault.isOsKeychainBacked()).toBe(true);
+      const cipher = vault.encrypt('sk-secret-value');
+      expect(vault.isEncrypted(cipher)).toBe(true);
+      expect(vault.decrypt(cipher)).toBe('sk-secret-value');
+      expect(fs.existsSync(path.join(tmpDir, '.phasor-key'))).toBe(false);
+    } finally {
+      if (prev === undefined) delete process.env.PHASOR_MASTER_KEY_HEX;
+      else process.env.PHASOR_MASTER_KEY_HEX = prev;
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 });

@@ -157,6 +157,12 @@ export const DEFAULT_SETTINGS: PhasorSettings = {
     sttLanguage: 'zh-CN',
     customSttUrl: '',
     customSttApiKey: '',
+    localWhisperUrl: 'http://127.0.0.1:8178/inference',
+    localWhisperCmd: '',
+    localWhisperModelPath: '',
+    vadEnabled: true,
+    vadSilenceMs: 1400,
+    globalHotkeyEnabled: false,
     pushToTalkKey: 'Alt+Space',
     autoSubmitAfterVoice: false,
     hotwords: [
@@ -183,7 +189,8 @@ export const DEFAULT_SETTINGS: PhasorSettings = {
     laserIntensity: 'standard',
     desktopNotifications: true,
     soundEffects: false,
-    autoCheckAgentUpdates: true
+    autoCheckAgentUpdates: true,
+    launchAtLogin: false
   },
   bot: {
     enabled: false,
