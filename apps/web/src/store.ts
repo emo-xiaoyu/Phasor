@@ -68,6 +68,7 @@ export type SettingsTab =
   | 'skills'
   | 'orchestration'
   | 'deviceControl'
+  | 'webSearch'
   | 'mcp'
   | 'channels'
   | 'remote'
