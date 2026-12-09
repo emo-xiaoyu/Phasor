@@ -4,6 +4,7 @@ import {
   type BuiltinSkillId,
   CreateSubTopicInputSchema,
   CreateTaskInputSchema,
+  ExecuteSlashCommandInputSchema,
   ForkNodeInputSchema,
   GitCommitInputSchema,
   HandoverInputSchema,
@@ -401,6 +402,20 @@ export function registerTaskRoutes(
     try {
       const run = runtime.handoverTask(c.req.param('id'), parsed.data);
       return c.json(run, 201);
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 404);
+    }
+  });
+
+  app.post('/api/tasks/:id/slash', async (c) => {
+    const body = await c.req.json();
+    const parsed = ExecuteSlashCommandInputSchema.safeParse(body);
+    if (!parsed.success) {
+      return c.json({ error: parsed.error.flatten() }, 400);
+    }
+    try {
+      const result = runtime.executeSlashCommand(c.req.param('id'), parsed.data);
+      return c.json(result);
     } catch (err) {
       return c.json({ error: err instanceof Error ? err.message : String(err) }, 404);
     }

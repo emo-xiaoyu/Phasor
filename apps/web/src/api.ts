@@ -36,6 +36,8 @@ import type {
   DiscoveredMcpServer,
   DiscoveredSkill,
   EventNode,
+  ExecuteSlashCommandInput,
+  ExecuteSlashCommandResult,
   ForkNodeInput,
   GitOverview,
   HandoverInput,
@@ -429,6 +431,11 @@ export const api = {
       body: JSON.stringify(input)
     }),
   listArtifacts: (taskId: string) => request<Artifact[]>(`/api/tasks/${taskId}/artifacts`),
+  executeSlashCommand: (taskId: string, input: ExecuteSlashCommandInput) =>
+    request<ExecuteSlashCommandResult>(`/api/tasks/${taskId}/slash`, {
+      method: 'POST',
+      body: JSON.stringify(input)
+    }),
   getSubagentTraces: (taskId: string) =>
     request<TaskSubagentTracesResponse>(`/api/tasks/${taskId}/subagent-traces`),
   readArtifact: (taskId: string, filePath: string) =>

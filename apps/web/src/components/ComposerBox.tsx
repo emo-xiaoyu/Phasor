@@ -1,8 +1,10 @@
 import {
   type AgentId,
   type AgentModelOption,
+  type AgentSlashCommand,
   type ExecutionMode,
   type ReasoningEffort,
+  resolveAgentSlashCommand,
   resolveProviderEndpointForAgent,
   type Run,
   type Task,
@@ -24,6 +26,7 @@ import {
   Paperclip,
   RefreshCw,
   Shield,
+  Slash,
   SlidersHorizontal,
   Square,
   Terminal,
@@ -101,6 +104,7 @@ export function ComposerBox({
     filesByTask,
     diffByTask,
     openSettings,
+    setInspectorTab,
     setShowTerminal,
     refreshAgents,
     stopRun
@@ -397,10 +401,11 @@ export function ComposerBox({
   const files = filesByTask[task.id] ?? [];
   const changedFiles = diffByTask[task.id]?.changedFiles ?? [];
 
-  const { agentItems, fileItems, snippetItems } = useMemo(
+  const { commandItems, agentItems, fileItems, snippetItems } = useMemo(
     () =>
       buildMentionItems({
         query: mentionRange?.query ?? '',
+        activeAgentId: task.activeAgentId,
         specialists,
         agents,
         quotas,
@@ -408,7 +413,7 @@ export function ComposerBox({
         changedFiles,
         snippets: settings.snippets ?? []
       }),
-    [mentionRange?.query, specialists, agents, quotas, files, changedFiles, settings.snippets]
+    [mentionRange?.query, task.activeAgentId, specialists, agents, quotas, files, changedFiles, settings.snippets]
   );
 
   // Close dropdown menus when clicking outside
@@ -431,7 +436,7 @@ export function ComposerBox({
       setMentionRange({ start, end: cursorPos, query: atMatch[2] });
       setMentionOpen(true);
       setMentionIndex(0);
-      if (mentionTab === 'snippets') {
+      if (mentionTab === 'snippets' || mentionTab === 'commands') {
         setMentionTab('agents');
       }
       return;
@@ -440,7 +445,7 @@ export function ComposerBox({
     if (slashMatch) {
       const start = cursorPos - slashMatch[2].length - 1;
       setMentionRange({ start, end: cursorPos, query: slashMatch[2] });
-      setMentionTab('snippets');
+      setMentionTab('commands');
       setMentionOpen(true);
       setMentionIndex(0);
       return;
@@ -455,7 +460,59 @@ export function ComposerBox({
     detectMentionTrigger(val, e.target.selectionStart ?? val.length);
   };
 
+  const runSlashCommandInput = async (rawCmd: string) => {
+    if (sending) return;
+    setSending(true);
+    setOpenMenu(null);
+    setMentionOpen(false);
+    setMentionRange(null);
+    try {
+      const res = await api.executeSlashCommand(task.id, {
+        input: rawCmd,
+        profileId: selectedProvider ? `provider:${selectedProvider.id}` : (task.activeProfileId ?? null),
+        model: currentModelId ?? null
+      });
+      if (res.handled) {
+        setPrompt('');
+        if (res.openInspectorTab) {
+          setInspectorTab(res.openInspectorTab);
+        }
+      }
+    } finally {
+      setSending(false);
+    }
+  };
+
   const insertMentionItem = (item: MentionItem) => {
+    if (item.kind === 'command') {
+      const cmd = item.command;
+      const hasArgsHint = Boolean(cmd.argsHintZh || cmd.argsHintEn);
+      if (cmd.immediate && !hasArgsHint) {
+        void runSlashCommandInput(`/${cmd.name}`);
+        return;
+      }
+      const token = `/${cmd.name} `;
+      let nextPrompt: string;
+      let nextCursor: number;
+      if (mentionRange) {
+        nextPrompt = prompt.slice(0, mentionRange.start) + token + prompt.slice(mentionRange.end);
+        nextCursor = mentionRange.start + token.length;
+      } else {
+        nextPrompt = token;
+        nextCursor = token.length;
+      }
+      setPrompt(nextPrompt);
+      setMentionOpen(false);
+      setMentionRange(null);
+      requestAnimationFrame(() => {
+        if (textareaRef.current) {
+          textareaRef.current.focus();
+          textareaRef.current.setSelectionRange(nextCursor, nextCursor);
+        }
+      });
+      return;
+    }
+
     const token =
       item.kind === 'specialist'
         ? `@${locale === 'zh' ? item.preset.nameZh : item.preset.handle} `
@@ -485,6 +542,26 @@ export function ComposerBox({
       if (textareaRef.current) {
         textareaRef.current.focus();
         textareaRef.current.setSelectionRange(nextCursor, nextCursor);
+      }
+    });
+  };
+
+  const triggerSlashButton = () => {
+    const el = textareaRef.current;
+    const pos = el?.selectionStart ?? prompt.length;
+    const needsSpace = pos > 0 && !/\s/.test(prompt[pos - 1]);
+    const insert = needsSpace ? ' /' : '/';
+    const next = prompt.slice(0, pos) + insert + prompt.slice(pos);
+    const newPos = pos + insert.length;
+    setPrompt(next);
+    setMentionTab('commands');
+    setMentionRange({ start: newPos - 1, end: newPos, query: '' });
+    setMentionOpen(true);
+    setMentionIndex(0);
+    requestAnimationFrame(() => {
+      if (textareaRef.current) {
+        textareaRef.current.focus();
+        textareaRef.current.setSelectionRange(newPos, newPos);
       }
     });
   };
@@ -522,12 +599,20 @@ export function ComposerBox({
 
   const handleSend = async (e?: React.FormEvent, behaviorOverride?: 'steer' | 'queue') => {
     e?.preventDefault();
-    if ((!prompt.trim() && attachments.length === 0) || sending) return;
+    const trimmed = prompt.trim();
+    if ((!trimmed && attachments.length === 0) || sending) return;
+
+    // Intercept native / Phasor slash commands for the active agent
+    if (attachments.length === 0 && trimmed.startsWith('/') && resolveAgentSlashCommand(task.activeAgentId, trimmed)) {
+      await runSlashCommandInput(trimmed);
+      return;
+    }
+
     setSending(true);
     setOpenMenu(null);
     setMentionOpen(false);
-    const fullPrompt = `${formatAttachmentsForPrompt(attachments)}${prompt.trim() || (locale === 'zh' ? '请查看上述附件内容。' : 'Please inspect the attached files.')}`;
-    const isDelegationPrompt = /^@[a-z0-9_-]+\s+/i.test(prompt.trim());
+    const fullPrompt = `${formatAttachmentsForPrompt(attachments)}${trimmed || (locale === 'zh' ? '请查看上述附件内容。' : 'Please inspect the attached files.')}`;
+    const isDelegationPrompt = /^@[a-z0-9_-]+\s+/i.test(trimmed);
     try {
       await api.startRun(task.id, {
         prompt: fullPrompt,
@@ -556,7 +641,13 @@ export function ComposerBox({
     }
     if (mentionOpen) {
       const currentList =
-        mentionTab === 'agents' ? agentItems : mentionTab === 'files' ? fileItems : snippetItems;
+        mentionTab === 'commands'
+          ? commandItems
+          : mentionTab === 'agents'
+            ? agentItems
+            : mentionTab === 'files'
+              ? fileItems
+              : snippetItems;
       if (e.key === 'ArrowDown') {
         e.preventDefault();
         if (currentList.length > 0) {
@@ -573,7 +664,7 @@ export function ComposerBox({
       }
       if (e.key === 'Tab') {
         e.preventDefault();
-        const tabs: MentionTab[] = ['agents', 'files', 'snippets'];
+        const tabs: MentionTab[] = ['commands', 'agents', 'files', 'snippets'];
         setMentionTab((prev) => tabs[(tabs.indexOf(prev) + 1) % tabs.length]);
         setMentionIndex(0);
         return;
@@ -1034,12 +1125,16 @@ export function ComposerBox({
               open={mentionOpen}
               tab={mentionTab}
               setTab={setMentionTab}
+              activeAgentId={task.activeAgentId}
+              activeAgentLabel={activeAgent?.label ?? task.activeAgentId}
+              commandItems={commandItems}
               agentItems={agentItems}
               fileItems={fileItems}
               snippetItems={snippetItems}
               activeIndex={mentionIndex}
               setActiveIndex={setMentionIndex}
               onSelect={insertMentionItem}
+              onExecuteCommandNow={(cmd: AgentSlashCommand) => void runSlashCommandInput(`/${cmd.name}`)}
             />
           </div>
 
@@ -1147,6 +1242,18 @@ export function ComposerBox({
                   className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-slate-400 transition hover:bg-slate-100 hover:text-sky-600"
                 >
                   <AtSign className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={triggerSlashButton}
+                  title={
+                    locale === 'zh'
+                      ? `打开 ${activeAgent?.label ?? task.activeAgentId} 斜杠命令（/compact、/clear 等）`
+                      : `Open ${activeAgent?.label ?? task.activeAgentId} slash commands`
+                  }
+                  className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-slate-400 transition hover:bg-slate-100 hover:text-sky-600"
+                >
+                  <Slash className="h-3.5 w-3.5" />
                 </button>
                 {!selectedProvider &&
                   activeAgent &&
@@ -1296,12 +1403,16 @@ export function ComposerBox({
           open={mentionOpen}
           tab={mentionTab}
           setTab={setMentionTab}
+          activeAgentId={task.activeAgentId}
+          activeAgentLabel={activeAgent?.label ?? task.activeAgentId}
+          commandItems={commandItems}
           agentItems={agentItems}
           fileItems={fileItems}
           snippetItems={snippetItems}
           activeIndex={mentionIndex}
           setActiveIndex={setMentionIndex}
           onSelect={insertMentionItem}
+          onExecuteCommandNow={(cmd: AgentSlashCommand) => void runSlashCommandInput(`/${cmd.name}`)}
         />
 
         <form
@@ -1393,6 +1504,18 @@ export function ComposerBox({
                   className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-slate-400 transition hover:bg-slate-100 hover:text-sky-600"
                 >
                   <AtSign className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={triggerSlashButton}
+                  title={
+                    locale === 'zh'
+                      ? `打开 ${activeAgent?.label ?? task.activeAgentId} 斜杠命令（/compact、/clear 等）`
+                      : `Open ${activeAgent?.label ?? task.activeAgentId} slash commands`
+                  }
+                  className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-slate-400 transition hover:bg-slate-100 hover:text-sky-600"
+                >
+                  <Slash className="h-3.5 w-3.5" />
                 </button>
                 <span className="truncate text-[11px] text-slate-400">{t.composer.atTriggerTip}</span>
               </div>
@@ -1621,7 +1744,21 @@ export function ComposerBox({
                   )}
                 </button>
               )}
-              <ContextUsageRing usage={contextUsage} variant="composer" />
+              <button
+                type="button"
+                disabled={sending || Boolean(activeRun)}
+                onClick={() =>
+                  void runSlashCommandInput(task.activeAgentId === 'gemini' ? '/compress' : '/compact')
+                }
+                title={
+                  locale === 'zh'
+                    ? `点击压缩上下文 (${task.activeAgentId === 'gemini' ? '/compress' : '/compact'})`
+                    : `Click to compact context (${task.activeAgentId === 'gemini' ? '/compress' : '/compact'})`
+                }
+                className="rounded-full transition hover:brightness-95 disabled:cursor-default"
+              >
+                <ContextUsageRing usage={contextUsage} variant="composer" />
+              </button>
               <div className="relative min-w-0">
                 <button
                   type="button"
