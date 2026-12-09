@@ -26,6 +26,7 @@ import {
   type MergeSubTopicBackInput,
   type PhasorSettings,
   type QuotaProfile,
+  type ResourceSnapshot,
   type Run,
   type RuntimeTargetConnectionState,
   type RuntimeTargetEntry,
@@ -41,6 +42,7 @@ import { create } from 'zustand';
 import { api, openExternalBrowserUrl, setActiveTargetUrl } from './api';
 import type { Locale } from './i18n';
 import { resolveAgentSelectionDefaults } from './lib/agent-defaults';
+import { speakPhasorNotice } from './lib/voice';
 
 export type MainViewMode = 'chat' | 'board' | 'canvas';
 export type SidebarTab = 'bot' | 'sessions' | 'tasks';
@@ -56,6 +58,7 @@ export type SettingsTab =
   | 'quotas'
   | 'usage'
   | 'notifications'
+  | 'voice'
   | 'plugins'
   | 'specialists'
   | 'proxy'
@@ -335,6 +338,7 @@ interface PhasorUiState {
   authModalState: AgentAuthModalState | null;
   previewFile: { path: string; content: string } | null;
   danmakuItems: DanmakuItem[];
+  resourceSnapshot: ResourceSnapshot | null;
   inspectorWidth: number;
   inspectorMaximized: boolean;
 
@@ -405,6 +409,7 @@ interface PhasorUiState {
   openFileInInspector: (taskId: string, filePath: string) => Promise<void>;
 
   bootstrap: () => Promise<void>;
+  refreshResources: () => Promise<void>;
   refreshRuntimeTargets: () => Promise<void>;
   connectRuntimeTarget: (targetId: string) => Promise<RuntimeTargetConnectionState>;
   disconnectRuntimeTarget: (targetId: string) => Promise<void>;
@@ -594,6 +599,7 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
   authModalState: null,
   previewFile: null,
   danmakuItems: [],
+  resourceSnapshot: null,
   inspectorWidth: 640,
   inspectorMaximized: false,
 
@@ -1147,9 +1153,22 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
     }));
   },
 
+  async refreshResources() {
+    try {
+      const snap = await api.getSystemResources();
+      set({ resourceSnapshot: snap });
+    } catch {
+      // Ignore resource polling errors when unavailable
+    }
+  },
+
   applyWsEvent(evt) {
     if (evt.event === 'settings.updated') {
       set({ settings: evt.payload });
+      return;
+    }
+    if (evt.event === 'resource.updated') {
+      set({ resourceSnapshot: evt.payload });
       return;
     }
     if (evt.event === 'task.updated') {
@@ -1219,6 +1238,24 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
             run.status === 'completed' ? 'milestone' : run.status === 'rate_limited' ? 'warning' : 'crit'
           );
         }
+        if (s.voice?.ttsEngine === 'browser-tts') {
+          const taskTitle = get().tasks.find((t) => t.id === run.taskId)?.title ?? '';
+          if (run.status === 'completed' && s.voice.announceOnComplete) {
+            speakPhasorNotice(
+              get().locale === 'zh'
+                ? `任务 ${taskTitle || run.agentId} 已完成，等待验收。`
+                : `Task ${taskTitle || run.agentId} completed.`,
+              s.voice
+            );
+          } else if (run.status === 'failed' && s.voice.announceOnFailure) {
+            speakPhasorNotice(
+              get().locale === 'zh'
+                ? `任务 ${taskTitle || run.agentId} 执行失败，请检查日志。`
+                : `Task ${taskTitle || run.agentId} failed.`,
+              s.voice
+            );
+          }
+        }
         if (
           s.notifications.danmakuEnabled &&
           (s.notifications.danmakuScope === 'all' || run.taskId === get().selectedTaskId)
@@ -1285,6 +1322,14 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
       const s = get().settings;
       if (s.notifications.notifyOnApproval) {
         maybeNotifyUser(`Phasor · Approval Required`, req.title, s.general, s.notifications, 'warning');
+      }
+      if (s.voice?.ttsEngine === 'browser-tts' && s.voice.announceOnApproval) {
+        speakPhasorNotice(
+          get().locale === 'zh'
+            ? `${req.agentId} 正在等待你的权限审批：${req.title}`
+            : `${req.agentId} requires your approval for ${req.title}`,
+          s.voice
+        );
       }
       if (
         s.notifications.danmakuEnabled &&

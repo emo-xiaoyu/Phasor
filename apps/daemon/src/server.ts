@@ -18,6 +18,7 @@ import { PhasorRuntime } from './runtime.js';
 import { HeartbeatScheduler } from './services/heartbeat.js';
 import { PairingManager } from './services/pairing.js';
 import { RemoteBridgeManager } from './services/remote-bridge.js';
+import { ResourceMonitorService } from './services/resource-monitor.js';
 import { WorkflowEngine } from './services/workflow-engine.js';
 import { TerminalManager } from './terminal.js';
 
@@ -79,6 +80,7 @@ export function createDaemonApp(params: {
   pairingManager?: PairingManager;
   heartbeatScheduler?: HeartbeatScheduler;
   workflowEngine?: WorkflowEngine;
+  resourceMonitor?: ResourceMonitorService;
   onShutdown?: () => void;
 }): Hono {
   const {
@@ -93,6 +95,13 @@ export function createDaemonApp(params: {
     pairingManager = new PairingManager(),
     heartbeatScheduler = new HeartbeatScheduler(runtime),
     workflowEngine = new WorkflowEngine(runtime),
+    resourceMonitor = new ResourceMonitorService({
+      dataDir,
+      getSettings: () => runtime.getRawSettings().resources,
+      listTasks: () => runtime.listTasks(),
+      getTerminalTaskPids: () => terminals.getTaskPids(),
+      onLog: (level, msg) => runtime.log(level, 'resources', msg)
+    }),
     onShutdown
   } = params;
   const app = new Hono();
@@ -110,6 +119,7 @@ export function createDaemonApp(params: {
     pairingManager,
     heartbeatScheduler,
     workflowEngine,
+    resourceMonitor,
     onShutdown
   });
   registerTaskRoutes(app, runtime, terminals);
@@ -176,6 +186,28 @@ export function startDaemon(options: DaemonOptions = {}) {
   heartbeatScheduler.start();
   const workflowEngine = new WorkflowEngine(runtime);
 
+  const wss = new WebSocketServer({ noServer: true });
+  const termWss = new WebSocketServer({ noServer: true });
+  const browserWss = new WebSocketServer({ noServer: true });
+
+  const resourceMonitor = new ResourceMonitorService({
+    dataDir,
+    getSettings: () => runtime.getRawSettings().resources,
+    listTasks: () => runtime.listTasks(),
+    getTerminalTaskPids: () => terminals.getTaskPids(),
+    onLog: (level, msg) => runtime.log(level, 'resources', msg),
+    onSnapshot: (snapshot) => {
+      if (wss.clients.size === 0) return;
+      const serialized = JSON.stringify({ event: 'resource.updated', payload: snapshot });
+      for (const client of wss.clients) {
+        if (client.readyState === 1) {
+          client.send(serialized);
+        }
+      }
+    }
+  });
+  resourceMonitor.start();
+
   let triggerShutdown: (() => void) | undefined;
   const app = createDaemonApp({
     runtime,
@@ -189,6 +221,7 @@ export function startDaemon(options: DaemonOptions = {}) {
     pairingManager,
     heartbeatScheduler,
     workflowEngine,
+    resourceMonitor,
     onShutdown: () => triggerShutdown?.()
   });
 
@@ -197,10 +230,6 @@ export function startDaemon(options: DaemonOptions = {}) {
     port,
     hostname: host
   });
-
-  const wss = new WebSocketServer({ noServer: true });
-  const termWss = new WebSocketServer({ noServer: true });
-  const browserWss = new WebSocketServer({ noServer: true });
 
   server.on('upgrade', (request, socket, head) => {
     const url = new URL(request.url ?? '/', `http://${host}:${port}`);
@@ -263,6 +292,7 @@ export function startDaemon(options: DaemonOptions = {}) {
 
   const cleanup = () => {
     unsubscribe();
+    resourceMonitor.stop();
     heartbeatScheduler.stop();
     remoteBridge.disposeAll();
     terminals.closeAll();

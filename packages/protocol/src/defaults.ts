@@ -96,7 +96,14 @@ export const DEFAULT_SETTINGS: PhasorSettings = {
   remote: {
     activeTargetId: 'local',
     preferredWslDistro: null,
-    sshHosts: []
+    sshHosts: [],
+    relay: {
+      enabled: false,
+      relayUrl: '',
+      deviceId: '',
+      sharedSecret: '',
+      e2eeEnabled: true
+    }
   },
   board: {
     autoStartOnRunning: true,
@@ -128,6 +135,43 @@ export const DEFAULT_SETTINGS: PhasorSettings = {
     deniedProcesses: ['1password', 'bitwarden', 'keepass', 'keepassxc', 'credentialuibroker'],
     requireApprovalForInput: false,
     maxUiTreeNodes: 250
+  },
+  resources: {
+    enabled: true,
+    showStatusBar: true,
+    sampleIntervalMs: 2500,
+    cpuWarnPercent: 85,
+    memoryWarnPercent: 85,
+    diskWarnPercent: 90,
+    enableNativeCollector: true
+  },
+  voice: {
+    enabled: true,
+    sttEngine: 'browser-speech',
+    sttProviderId: null,
+    sttModel: 'whisper-1',
+    sttLanguage: 'zh-CN',
+    customSttUrl: '',
+    customSttApiKey: '',
+    pushToTalkKey: 'Alt+Space',
+    autoSubmitAfterVoice: false,
+    hotwords: [
+      'Phasor',
+      'Worktree',
+      'ACP',
+      'Claude Code',
+      'Codex',
+      'Antigravity',
+      'TypeScript',
+      'Vitest'
+    ],
+    autoProjectHotwords: true,
+    ttsEngine: 'off',
+    ttsVoice: '',
+    ttsRate: 1.05,
+    announceOnComplete: false,
+    announceOnApproval: false,
+    announceOnFailure: false
   },
   general: {
     surfaceTheme: 'porcelain',

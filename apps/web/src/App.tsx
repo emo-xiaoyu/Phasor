@@ -75,6 +75,9 @@ const SettingsModal = lazy(() =>
 const StatusBarQuotaPopover = lazy(() =>
   import('./components/StatusBarQuotaPopover').then((m) => ({ default: m.StatusBarQuotaPopover }))
 );
+const ResourceMonitorPopover = lazy(() =>
+  import('./components/ResourceMonitorPopover').then((m) => ({ default: m.ResourceMonitorPopover }))
+);
 
 function ViewFallback({ label }: { label: string }) {
   return (
@@ -160,6 +163,7 @@ export function App() {
     openSettings,
     setShowCreateModal,
     bootstrap,
+    refreshResources,
     applyWsEvent,
     connectRuntimeTarget,
     selectRuntimeTarget
@@ -175,11 +179,15 @@ export function App() {
       openSettings: s.openSettings,
       setShowCreateModal: s.setShowCreateModal,
       bootstrap: s.bootstrap,
+      refreshResources: s.refreshResources,
       applyWsEvent: s.applyWsEvent,
       connectRuntimeTarget: s.connectRuntimeTarget,
       selectRuntimeTarget: s.selectRuntimeTarget
     }))
   );
+  const resourceSnapshot = usePhasorStore((s) => s.resourceSnapshot);
+  const showResourceStatusBar = usePhasorStore((s) => s.settings.resources?.showStatusBar !== false);
+  const [showResourcePopover, setShowResourcePopover] = useState(false);
 
   const { locale, t, toggleLocale } = useI18n();
   const isZh = locale === 'zh';
@@ -248,12 +256,16 @@ export function App() {
   useEffect(() => {
     if (authState !== 'authenticated') return;
     void bootstrap();
-  }, [authState, bootstrap]);
+    void refreshResources();
+  }, [authState, bootstrap, refreshResources]);
 
   useEffect(() => {
     if (authState !== 'authenticated') return;
     void targetConnectionVersion;
-    const disconnect = connectWs(applyWsEvent, setConnected);
+    const disconnect = connectWs(applyWsEvent, setConnected, () => {
+      void bootstrap();
+      void refreshResources();
+    });
     const stopBridge = startBrowserBridgeClient();
     registerBrowserPanelOpener((url, autoOpenInspector) => {
       if (autoOpenInspector) {
@@ -920,10 +932,53 @@ export function App() {
           />
         </Suspense>
       )}
+      {showResourcePopover && resourceSnapshot && (
+        <Suspense fallback={null}>
+          <ResourceMonitorPopover
+            snapshot={resourceSnapshot}
+            onRefresh={() => void refreshResources()}
+            onClose={() => setShowResourcePopover(false)}
+          />
+        </Suspense>
+      )}
 
       {/* Bottom Quota & 5-in-1 Right Workbench Dock Status Bar */}
       <footer className="flex h-9 shrink-0 items-center justify-between gap-2 border-t border-slate-200/80 bg-white/95 px-2.5 text-[11px] text-slate-500 sm:h-8 sm:px-3">
         <div className="hidden items-center gap-2.5 overflow-x-auto md:flex">
+          {showResourceStatusBar && resourceSnapshot && (
+            <button
+              type="button"
+              data-resource-chip-trigger="true"
+              onClick={() => setShowResourcePopover((v) => !v)}
+              title={
+                isZh
+                  ? '查看宿主机资源、工作区磁盘与任务进程树归因'
+                  : 'Inspect host resources, workspace disk, and task process tree'
+              }
+              className={`inline-flex shrink-0 items-center gap-1.5 rounded-md border px-2 py-0.5 font-mono text-[10px] transition ${
+                resourceSnapshot.alerts.some((a) => a.level === 'critical')
+                  ? 'border-rose-200 bg-rose-50 text-rose-700'
+                  : resourceSnapshot.alerts.length > 0
+                    ? 'border-amber-200 bg-amber-50 text-amber-800'
+                    : showResourcePopover
+                      ? 'border-sky-200 bg-sky-50 text-sky-800'
+                      : 'border-slate-200/80 bg-slate-50/70 text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+              }`}
+            >
+              <Cpu className="h-3 w-3 shrink-0 text-sky-600" />
+              <span>CPU {Math.round(resourceSnapshot.cpuPercent)}%</span>
+              <span className="text-slate-300">·</span>
+              <span>RAM {Math.round(resourceSnapshot.memoryPercent)}%</span>
+              {resourceSnapshot.tasks.length > 0 && (
+                <>
+                  <span className="text-slate-300">·</span>
+                  <span className="text-sky-700">
+                    {resourceSnapshot.tasks.length} {isZh ? '任务' : 'tasks'}
+                  </span>
+                </>
+              )}
+            </button>
+          )}
           {botEnabled && (
             <button
               type="button"

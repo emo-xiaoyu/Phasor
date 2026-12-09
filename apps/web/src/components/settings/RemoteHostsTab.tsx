@@ -1,13 +1,18 @@
-import type { SshHostProfile, WslDistroInfo } from '@phasor/protocol';
+import type { RemoteAccessOverview, SshHostProfile, WslDistroInfo } from '@phasor/protocol';
 import {
   Activity,
+  Check,
   CheckCircle2,
+  Copy,
   Cpu,
+  Globe,
+  KeyRound,
   Link2,
   Loader2,
   Plus,
   RefreshCw,
   Server,
+  ShieldCheck,
   Terminal,
   Trash2,
   Unlink
@@ -29,13 +34,25 @@ export function RemoteHostsTab() {
     selectRuntimeTarget,
     disconnectRuntimeTarget
   } = usePhasorStore();
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const isZh = locale === 'zh';
   const remote = settings.remote;
+  const relayCfg = remote.relay ?? {
+    enabled: false,
+    relayUrl: '',
+    deviceId: '',
+    sharedSecret: '',
+    e2eeEnabled: true
+  };
 
   const [distros, setDistros] = useState<WslDistroInfo[]>([]);
   const [loadingWsl, setLoadingWsl] = useState(false);
   const [loadingTargets, setLoadingTargets] = useState(false);
   const [targetError, setTargetError] = useState<string | null>(null);
+  const [tunnelOverview, setTunnelOverview] = useState<RemoteAccessOverview | null>(null);
+  const [loadingTunnels, setLoadingTunnels] = useState(false);
+  const [copiedUrl, setCopiedUrl] = useState<string | null>(null);
+  const [generatingRelay, setGeneratingRelay] = useState(false);
 
   const [name, setName] = useState('');
   const [host, setHost] = useState('');
@@ -70,10 +87,52 @@ export function RemoteHostsTab() {
     }
   };
 
+  const loadTunnels = async () => {
+    setLoadingTunnels(true);
+    try {
+      setTunnelOverview(await api.getRemoteTunnels());
+    } catch {
+      // Ignore probe errors
+    } finally {
+      setLoadingTunnels(false);
+    }
+  };
+
   useEffect(() => {
     void loadWsl();
     void loadTargets();
+    void loadTunnels();
   }, []);
+
+  const updateRelay = async (patch: Partial<typeof relayCfg>) => {
+    await saveSettings({
+      remote: {
+        ...remote,
+        relay: { ...relayCfg, ...patch }
+      }
+    });
+    void loadTunnels();
+  };
+
+  const handleGenerateRelayCreds = async () => {
+    setGeneratingRelay(true);
+    try {
+      const creds = await api.generateRelaySecret();
+      await updateRelay({
+        deviceId: creds.deviceId,
+        sharedSecret: creds.sharedSecret,
+        e2eeEnabled: true
+      });
+    } finally {
+      setGeneratingRelay(false);
+    }
+  };
+
+  const handleCopyUrl = (url: string) => {
+    void navigator.clipboard?.writeText(url);
+    setCopiedUrl(url);
+    setTimeout(() => setCopiedUrl((cur) => (cur === url ? null : cur)), 2000);
+  };
 
   const handleConnect = async (targetId: string) => {
     setTargetError(null);
@@ -500,6 +559,205 @@ export function RemoteHostsTab() {
             </button>
           </div>
         </form>
+      </div>
+
+      {/* Phase 5: Out-of-LAN Tunnels (Tailscale / Cloudflared) & E2EE WebSocket Relay */}
+      <div className="space-y-3 rounded-2xl border border-slate-200/80 bg-white p-4 shadow-2xs">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-sky-50 text-sky-600 ring-1 ring-sky-200/80">
+              <Globe className="h-4 w-4" />
+            </div>
+            <div>
+              <div className="text-xs font-semibold text-slate-900">
+                {isZh ? '外网穿透与 E2EE 远程中继' : 'Out-of-LAN Tunnels & E2EE Relay'}
+              </div>
+              <div className="text-[11px] text-slate-500">
+                {isZh
+                  ? '自动探测 Tailscale / Cloudflare Tunnel 状态，并支持配置端到端加密远程中继通道供手机外网直连。'
+                  : 'Auto-detect Tailscale & Cloudflare Tunnel and configure an E2EE WebSocket Relay for mobile access outside LAN.'}
+              </div>
+            </div>
+          </div>
+          <button
+            type="button"
+            disabled={loadingTunnels}
+            onClick={() => void loadTunnels()}
+            className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+          >
+            {loadingTunnels ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <RefreshCw className="h-3.5 w-3.5" />
+            )}
+            <span>{isZh ? '探测通道' : 'Probe'}</span>
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+          {/* Tailscale Card */}
+          <div className="rounded-xl border border-slate-200/80 bg-[#F8F9FB] p-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-slate-900">Tailscale</span>
+              <span
+                className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                  tunnelOverview?.tailscale.running
+                    ? 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200'
+                    : tunnelOverview?.tailscale.installed
+                      ? 'bg-amber-50 text-amber-700 ring-1 ring-amber-200'
+                      : 'bg-slate-100 text-slate-500'
+                }`}
+              >
+                {tunnelOverview?.tailscale.running
+                  ? isZh
+                    ? '已连通'
+                    : 'Connected'
+                  : tunnelOverview?.tailscale.installed
+                    ? isZh
+                      ? '已安装未连接'
+                      : 'Installed'
+                    : isZh
+                      ? '未检测到'
+                      : 'Not Found'}
+              </span>
+            </div>
+            <div className="mt-1 text-[11px] text-slate-500">
+              {tunnelOverview?.tailscale.detail || (isZh ? '点击探测检查本机状态' : 'Click Probe to check')}
+            </div>
+            {tunnelOverview && tunnelOverview.tailscale.accessUrls.length > 0 && (
+              <div className="mt-2 space-y-1">
+                {tunnelOverview.tailscale.accessUrls.map((url) => (
+                  <div
+                    key={url}
+                    className="flex items-center justify-between gap-1.5 rounded-lg border border-slate-200 bg-white px-2 py-1 font-mono text-[10.5px] text-slate-700"
+                  >
+                    <span className="truncate">{url}</span>
+                    <button
+                      type="button"
+                      onClick={() => handleCopyUrl(url)}
+                      className="shrink-0 text-slate-400 hover:text-sky-600"
+                    >
+                      {copiedUrl === url ? (
+                        <Check className="h-3.5 w-3.5 text-emerald-600" />
+                      ) : (
+                        <Copy className="h-3.5 w-3.5" />
+                      )}
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Cloudflare Tunnel Card */}
+          <div className="rounded-xl border border-slate-200/80 bg-[#F8F9FB] p-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-slate-900">Cloudflare Tunnel</span>
+              <span
+                className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                  tunnelOverview?.cloudflared.installed
+                    ? 'bg-sky-50 text-sky-700 ring-1 ring-sky-200'
+                    : 'bg-slate-100 text-slate-500'
+                }`}
+              >
+                {tunnelOverview?.cloudflared.installed
+                  ? isZh
+                    ? '可用'
+                    : 'Ready'
+                  : isZh
+                    ? '未检测到'
+                    : 'Not Found'}
+              </span>
+            </div>
+            <div className="mt-1 text-[11px] text-slate-500">
+              {tunnelOverview?.cloudflared.detail || (isZh ? '点击探测检查本机状态' : 'Click Probe to check')}
+            </div>
+          </div>
+        </div>
+
+        {/* E2EE Relay Config */}
+        <div className="rounded-xl border border-slate-200/80 bg-[#F8F9FB] p-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <ShieldCheck className="h-4 w-4 text-emerald-600" />
+              <span className="text-xs font-semibold text-slate-900">
+                {isZh ? 'E2EE WebSocket 远程中继' : 'E2EE WebSocket Relay'}
+              </span>
+              {tunnelOverview && (
+                <span
+                  className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                    tunnelOverview.relay.status === 'ready' ||
+                    tunnelOverview.relay.status === 'connected'
+                      ? 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200'
+                      : tunnelOverview.relay.status === 'error'
+                        ? 'bg-rose-50 text-rose-700 ring-1 ring-rose-200'
+                        : 'bg-slate-100 text-slate-500'
+                  }`}
+                >
+                  {tunnelOverview.relay.status}
+                </span>
+              )}
+            </div>
+            <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-slate-600">
+              <input
+                type="checkbox"
+                checked={relayCfg.enabled}
+                onChange={(e) => void updateRelay({ enabled: e.target.checked })}
+                className="h-3.5 w-3.5 rounded accent-sky-600"
+              />
+              <span>{isZh ? '启用中继配置' : 'Enable Relay'}</span>
+            </label>
+          </div>
+
+          <div className="mt-2.5 grid grid-cols-1 gap-2 sm:grid-cols-3">
+            <input
+              value={relayCfg.relayUrl}
+              onChange={(e) => void updateRelay({ relayUrl: e.target.value })}
+              placeholder="wss://relay.your-domain.com/ws"
+              className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 font-mono text-[11px] outline-none focus:border-sky-400"
+            />
+            <input
+              value={relayCfg.deviceId}
+              onChange={(e) => void updateRelay({ deviceId: e.target.value })}
+              placeholder={isZh ? '设备 ID（如 phasor-xxx）' : 'Device ID (phasor-xxx)'}
+              className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 font-mono text-[11px] outline-none focus:border-sky-400"
+            />
+            <input
+              type="password"
+              value={relayCfg.sharedSecret}
+              onChange={(e) => void updateRelay({ sharedSecret: e.target.value })}
+              placeholder={
+                relayCfg.hasSharedSecret
+                  ? '••••••••'
+                  : isZh
+                    ? 'E2EE 256-bit 配对密钥'
+                    : 'E2EE 256-bit secret'
+              }
+              className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 font-mono text-[11px] outline-none focus:border-sky-400"
+            />
+          </div>
+
+          <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+            <label className="inline-flex cursor-pointer items-center gap-1.5 text-slate-600">
+              <input
+                type="checkbox"
+                checked={relayCfg.e2eeEnabled}
+                onChange={(e) => void updateRelay({ e2eeEnabled: e.target.checked })}
+                className="h-3.5 w-3.5 rounded accent-sky-600"
+              />
+              <span>{isZh ? '强制端到端加密（中继不可见明文）' : 'Enforce E2EE (relay sees ciphertext only)'}</span>
+            </label>
+            <button
+              type="button"
+              disabled={generatingRelay}
+              onClick={() => void handleGenerateRelayCreds()}
+              className="inline-flex items-center gap-1 rounded-xl border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-medium text-emerald-700 hover:bg-emerald-100 disabled:opacity-50"
+            >
+              <KeyRound className="h-3 w-3" />
+              <span>{isZh ? '一键生成设备 ID 与 E2EE 密钥' : 'Generate Device ID & E2EE Secret'}</span>
+            </button>
+          </div>
+        </div>
       </div>
     </div>
   );

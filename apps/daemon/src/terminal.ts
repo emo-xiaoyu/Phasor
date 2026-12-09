@@ -135,6 +135,17 @@ export class TerminalManager {
     this.sessions.delete(taskId);
   }
 
+  getTaskPids(): Map<string, number> {
+    const result = new Map<string, number>();
+    for (const [taskId, session] of this.sessions.entries()) {
+      const pid = session.child?.pid;
+      if (typeof pid === 'number' && pid > 0 && !session.child?.killed) {
+        result.set(taskId, pid);
+      }
+    }
+    return result;
+  }
+
   closeAll(): void {
     for (const taskId of [...this.sessions.keys()]) {
       this.closeTask(taskId);

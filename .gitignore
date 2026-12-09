@@ -12,3 +12,4 @@ Thumbs.db
 .env.*
 .phasor-data/
 .phasor-deliverables/
+native/*/target/

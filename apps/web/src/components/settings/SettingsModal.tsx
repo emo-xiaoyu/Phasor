@@ -7,6 +7,7 @@ import {
   Gauge,
   GitBranch,
   Globe,
+  Mic,
   Monitor,
   Package,
   Plug,
@@ -47,6 +48,7 @@ import { RemoteHostsTab } from './RemoteHostsTab';
 import { SkillsRegistryTab } from './SkillsRegistryTab';
 import { SpecialistsTab } from './SpecialistsTab';
 import { UsageAnalyticsTab } from './UsageAnalyticsTab';
+import { VoiceTab } from './VoiceTab';
 
 interface NavItem {
   id: SettingsTab;
@@ -97,6 +99,7 @@ export function SettingsModal() {
       title: t.settings.groups.system,
       items: [
         { id: 'notifications', icon: Bell, ready: true },
+        { id: 'voice', icon: Mic, ready: true },
         { id: 'general', icon: Settings2, ready: true }
       ]
     }
@@ -223,6 +226,7 @@ export function SettingsModal() {
               {settingsTab === 'quotas' && <QuotasDisplayTab />}
               {settingsTab === 'usage' && <UsageAnalyticsTab />}
               {settingsTab === 'notifications' && <NotificationsDanmakuTab />}
+              {settingsTab === 'voice' && <VoiceTab />}
               {settingsTab === 'plugins' && <PluginsHubTab />}
               {settingsTab === 'specialists' && <SpecialistsTab />}
               {settingsTab === 'proxy' && <NetworkProxyTab />}

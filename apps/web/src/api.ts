@@ -1,3 +1,4 @@
+import { buildPhasorWsUrl, PhasorClient, PhasorWsClient } from '@phasor/client-sdk';
 import type {
   AcpProbeResult,
   AgentDetection,
@@ -52,7 +53,9 @@ import type {
   PickFolderResponse,
   ProviderModelSpec,
   QuotaProfile,
+  RemoteAccessOverview,
   ResolveApprovalInput,
+  ResourceSnapshot,
   Run,
   RuntimeTargetConnectionState,
   RuntimeTargetListResponse,
@@ -72,6 +75,11 @@ import type {
   UpsertSpecialistInput,
   UsageAnalyticsResponse,
   UsageTimeRange,
+  VoiceCorrectInput,
+  VoiceCorrectResult,
+  VoiceStatusResponse,
+  VoiceTranscribeInput,
+  VoiceTranscribeResult,
   WorkflowRun,
   WorkflowTemplate,
   WorktreeInfo,
@@ -188,55 +196,39 @@ export function getApiBase(): string {
   return getControlApiBase();
 }
 
-function appendTokenParam(url: string): string {
-  const token = getStoredAccessToken();
-  if (!token) return url;
-  const sep = url.includes('?') ? '&' : '?';
-  return `${url}${sep}token=${encodeURIComponent(token)}`;
-}
+export const phasorClient = new PhasorClient({
+  getBaseUrl: () => getApiBase(),
+  getAccessToken: () => getStoredAccessToken(),
+  fallbackOrigin: () =>
+    typeof window !== 'undefined'
+      ? { protocol: window.location.protocol, host: window.location.host }
+      : null
+});
 
 export function getWsUrl(): string {
-  const base = getApiBase();
-  if (base) {
-    return appendTokenParam(`${base.replace(/^http/, 'ws')}/ws`);
-  }
-  const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-  return appendTokenParam(`${proto}//${window.location.host}/ws`);
+  return phasorClient.getWsUrl('/ws');
 }
 
 export function getTerminalWsUrl(taskId: string): string {
-  const base = getApiBase();
-  if (base) {
-    return appendTokenParam(`${base.replace(/^http/, 'ws')}/ws/terminal?taskId=${encodeURIComponent(taskId)}`);
-  }
-  const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-  return appendTokenParam(`${proto}//${window.location.host}/ws/terminal?taskId=${encodeURIComponent(taskId)}`);
+  return buildPhasorWsUrl({
+    baseUrl: getApiBase(),
+    path: `/ws/terminal?taskId=${encodeURIComponent(taskId)}`,
+    token: getStoredAccessToken(),
+    fallbackOrigin: { protocol: window.location.protocol, host: window.location.host }
+  });
 }
 
 export function getBrowserBridgeWsUrl(): string {
-  const base = getApiBase();
-  if (base) {
-    return appendTokenParam(`${base.replace(/^http/, 'ws')}/ws/browser-bridge`);
-  }
-  const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-  return appendTokenParam(`${proto}//${window.location.host}/ws/browser-bridge`);
+  return buildPhasorWsUrl({
+    baseUrl: getApiBase(),
+    path: '/ws/browser-bridge',
+    token: getStoredAccessToken(),
+    fallbackOrigin: { protocol: window.location.protocol, host: window.location.host }
+  });
 }
 
 async function requestFromBase<T>(base: string, path: string, init?: RequestInit): Promise<T> {
-  const token = getStoredAccessToken();
-  const res = await fetch(`${base}${path}`, {
-    ...init,
-    headers: {
-      'Content-Type': 'application/json',
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      ...(init?.headers ?? {})
-    }
-  });
-  if (!res.ok) {
-    const text = await res.text();
-    throw new Error(text || `HTTP ${res.status}`);
-  }
-  return res.json() as Promise<T>;
+  return phasorClient.http.request<T>(path, { ...init, baseUrlOverride: base });
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -793,7 +785,18 @@ export const api = {
     request<{ ok: boolean; detail: string }>('/api/bot/im/test', {
       method: 'POST',
       body: JSON.stringify({ channel })
-    })
+    }),
+  getSystemResources: () => phasorClient.getResources(),
+  killSystemProcess: (pid: number) => phasorClient.killResourceProcess(pid),
+  getRemoteTunnels: () => controlRequest<RemoteAccessOverview>('/api/remote/tunnels'),
+  generateRelaySecret: () =>
+    controlRequest<{ deviceId: string; sharedSecret: string }>(
+      '/api/remote/relay/generate-secret',
+      { method: 'POST' }
+    ),
+  getVoiceStatus: () => phasorClient.getVoiceStatus(),
+  transcribeVoice: (input: VoiceTranscribeInput) => phasorClient.transcribeVoice(input),
+  correctVoiceText: (input: VoiceCorrectInput) => phasorClient.correctVoiceText(input)
 };
 
 export async function openExternalBrowserUrl(url: string): Promise<boolean> {
@@ -843,40 +846,20 @@ export async function pickLocalFolder(
 
 export function connectWs(
   onEvent: (evt: WsEvent) => void,
-  onStatus: (connected: boolean) => void
+  onStatus: (connected: boolean) => void,
+  onReconnect?: () => void
 ): () => void {
-  let ws: WebSocket | null = null;
-  let closed = false;
-  let retryTimer: ReturnType<typeof setTimeout> | null = null;
+  const wsClient = new PhasorWsClient({
+    getUrl: () => getWsUrl(),
+    minReconnectDelayMs: 1000,
+    maxReconnectDelayMs: 12_000,
+    onEvent,
+    onStatusChange: (status) => onStatus(status === 'connected'),
+    onReconnect: () => onReconnect?.()
+  });
 
-  const open = () => {
-    if (closed) return;
-    ws = new WebSocket(getWsUrl());
-    ws.onopen = () => onStatus(true);
-    ws.onclose = () => {
-      onStatus(false);
-      if (!closed) {
-        retryTimer = setTimeout(open, 2000);
-      }
-    };
-    ws.onerror = () => {
-      ws?.close();
-    };
-    ws.onmessage = (msg) => {
-      try {
-        const parsed = JSON.parse(String(msg.data)) as WsEvent;
-        onEvent(parsed);
-      } catch {
-        // Ignore malformed event payloads
-      }
-    };
-  };
-
-  open();
-
+  wsClient.start();
   return () => {
-    closed = true;
-    if (retryTimer) clearTimeout(retryTimer);
-    ws?.close();
+    wsClient.stop();
   };
 }
