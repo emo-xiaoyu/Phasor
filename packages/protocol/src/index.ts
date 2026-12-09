@@ -684,6 +684,497 @@ export type Artifact = z.infer<typeof ArtifactSchema>;
 export const ActiveTurnBehaviorSchema = z.enum(['steer', 'queue', 'replace']);
 export type ActiveTurnBehavior = z.infer<typeof ActiveTurnBehaviorSchema>;
 
+export const SlashCommandExecutionKindSchema = z.enum([
+  'compact',
+  'clear',
+  'context',
+  'status',
+  'mode',
+  'effort',
+  'diff',
+  'prompt'
+]);
+export type SlashCommandExecutionKind = z.infer<typeof SlashCommandExecutionKindSchema>;
+
+export const SlashCommandCategorySchema = z.enum(['context', 'mode', 'workflow', 'info']);
+export type SlashCommandCategory = z.infer<typeof SlashCommandCategorySchema>;
+
+export const AgentSlashCommandSchema = z.object({
+  name: z.string().min(1),
+  aliases: z.array(z.string()).default([]),
+  category: SlashCommandCategorySchema.default('workflow'),
+  execution: SlashCommandExecutionKindSchema,
+  titleZh: z.string(),
+  titleEn: z.string(),
+  descZh: z.string(),
+  descEn: z.string(),
+  argsHintZh: z.string().optional(),
+  argsHintEn: z.string().optional(),
+  immediate: z.boolean().default(false),
+  modeValue: ExecutionModeSchema.optional(),
+  effortValue: ReasoningEffortSchema.optional(),
+  promptTemplate: z.string().optional()
+});
+export type AgentSlashCommand = z.infer<typeof AgentSlashCommandSchema>;
+
+export const ExecuteSlashCommandInputSchema = z.object({
+  input: z.string().min(1),
+  profileId: z.string().nullable().optional(),
+  model: z.string().nullable().optional()
+});
+export type ExecuteSlashCommandInput = z.infer<typeof ExecuteSlashCommandInputSchema>;
+
+export const ExecuteSlashCommandResultSchema = z.object({
+  ok: z.boolean(),
+  handled: z.boolean(),
+  commandName: z.string(),
+  action: z.string(),
+  summary: z.string(),
+  openInspectorTab: z.enum(['files', 'diff', 'tree']).nullable().default(null)
+});
+export type ExecuteSlashCommandResult = z.infer<typeof ExecuteSlashCommandResultSchema>;
+
+const CMD_COMPACT: AgentSlashCommand = {
+  name: 'compact',
+  aliases: ['compress', 'summarize'],
+  category: 'context',
+  execution: 'compact',
+  titleZh: '压缩上下文',
+  titleEn: 'Compact Context',
+  descZh: '将当前对话提炼为精简交接摘要并重置底层会话，大幅释放上下文窗口',
+  descEn: 'Summarize conversation into a compact checkpoint and reset CLI session to free context',
+  argsHintZh: '[保留重点]',
+  argsHintEn: '[focus]',
+  immediate: true
+};
+
+const CMD_CLEAR: AgentSlashCommand = {
+  name: 'clear',
+  aliases: ['reset'],
+  category: 'context',
+  execution: 'clear',
+  titleZh: '清空上下文',
+  titleEn: 'Clear Context',
+  descZh: '重置当前 Agent 会话记忆，开启干净对话而不携带历史上下文',
+  descEn: 'Reset current agent session memory and start fresh',
+  immediate: true
+};
+
+const CMD_NEW: AgentSlashCommand = {
+  name: 'new',
+  aliases: ['clear'],
+  category: 'context',
+  execution: 'clear',
+  titleZh: '开启新会话',
+  titleEn: 'New Session',
+  descZh: '结束当前底层线程并开启全新干净会话',
+  descEn: 'End current thread and start a clean new session',
+  immediate: true
+};
+
+const CMD_PLAN: AgentSlashCommand = {
+  name: 'plan',
+  aliases: [],
+  category: 'mode',
+  execution: 'mode',
+  modeValue: 'plan',
+  titleZh: '规划模式',
+  titleEn: 'Plan Mode',
+  descZh: '切换为只读分析与方案规划模式；附带目标时直接开始规划',
+  descEn: 'Switch to read-only planning mode; starts planning if a goal is provided',
+  argsHintZh: '[任务目标]',
+  argsHintEn: '[goal]',
+  immediate: false
+};
+
+const CMD_AUTO: AgentSlashCommand = {
+  name: 'auto',
+  aliases: [],
+  category: 'mode',
+  execution: 'mode',
+  modeValue: 'full-auto',
+  titleZh: '全自动执行模式',
+  titleEn: 'Full-Auto Mode',
+  descZh: '切换为全自动执行模式，减少中断确认',
+  descEn: 'Switch execution mode to full-auto',
+  immediate: true
+};
+
+const CMD_CONTEXT: AgentSlashCommand = {
+  name: 'context',
+  aliases: [],
+  category: 'info',
+  execution: 'context',
+  titleZh: '查看上下文用量',
+  titleEn: 'Inspect Context',
+  descZh: '展示当前上下文 Token 占用、会话 ID、修改文件数与压缩状态',
+  descEn: 'Show context window usage, active session ID, changed files, and compaction status',
+  immediate: true
+};
+
+const CMD_DIFF: AgentSlashCommand = {
+  name: 'diff',
+  aliases: [],
+  category: 'info',
+  execution: 'diff',
+  titleZh: '查看代码变更',
+  titleEn: 'Inspect Git Diff',
+  descZh: '统计当前 Worktree 的 Git 改动并打开右侧 Diff 视图',
+  descEn: 'Summarize current worktree Git changes and open the Diff view',
+  argsHintZh: '[分析要求]',
+  argsHintEn: '[question]',
+  immediate: true
+};
+
+const CMD_STATUS: AgentSlashCommand = {
+  name: 'status',
+  aliases: [],
+  category: 'info',
+  execution: 'status',
+  titleZh: '会话与模型状态',
+  titleEn: 'Session Status',
+  descZh: '显示当前 Agent、模型、账号/套餐、Token 统计与分支状态',
+  descEn: 'Display active agent, model, account/provider, token totals, and branch status',
+  immediate: true
+};
+
+const CMD_REVIEW: AgentSlashCommand = {
+  name: 'review',
+  aliases: [],
+  category: 'workflow',
+  execution: 'prompt',
+  titleZh: '代码审查',
+  titleEn: 'Code Review',
+  descZh: '审查当前分支改动，重点排查 Bug、边界条件、性能与回归风险',
+  descEn: 'Review current changes for bugs, edge cases, regressions, and risks',
+  argsHintZh: '[关注范围]',
+  argsHintEn: '[scope]',
+  immediate: false,
+  promptTemplate:
+    'Please perform a thorough code review of the current repository / git diff. Focus on correctness bugs, edge cases, security issues, regressions, and actionable fixes.'
+};
+
+const CMD_INIT_AGENTS: AgentSlashCommand = {
+  name: 'init',
+  aliases: [],
+  category: 'workflow',
+  execution: 'prompt',
+  titleZh: '初始化 AGENTS.md',
+  titleEn: 'Init AGENTS.md',
+  descZh: '扫描项目结构与构建脚本，生成或更新仓库级 AGENTS.md 指南',
+  descEn: 'Analyze repository layout and commands to create or update AGENTS.md',
+  immediate: false,
+  promptTemplate:
+    'Analyze this repository structure, build/test commands, and conventions, then create or update AGENTS.md with concise contributor and agent guidelines.'
+};
+
+const CMD_FAST: AgentSlashCommand = {
+  name: 'fast',
+  aliases: [],
+  category: 'mode',
+  execution: 'effort',
+  effortValue: 'low',
+  titleZh: '快速模式（低推理）',
+  titleEn: 'Fast Effort',
+  descZh: '将推理强度切换为低档（Low），加快简单修改的响应速度',
+  descEn: 'Set reasoning effort to low for fast turnaround',
+  argsHintZh: '[指令]',
+  argsHintEn: '[prompt]',
+  immediate: true
+};
+
+export function getSlashCommandsForAgent(agentId: AgentId): AgentSlashCommand[] {
+  switch (agentId) {
+    case 'claude':
+      return [
+        CMD_COMPACT,
+        CMD_CLEAR,
+        CMD_PLAN,
+        CMD_REVIEW,
+        {
+          name: 'security-review',
+          aliases: ['sec'],
+          category: 'workflow',
+          execution: 'prompt',
+          titleZh: '安全审计',
+          titleEn: 'Security Review',
+          descZh: '针对当前改动执行安全审查（注入、越权、凭据泄露、路径穿越等）',
+          descEn: 'Audit current changes for injection, auth bypass, secret leaks, and traversal issues',
+          argsHintZh: '[目录或文件]',
+          argsHintEn: '[path]',
+          immediate: false,
+          promptTemplate:
+            'Perform a focused security audit of the current git diff and modified files. Check for injection, auth/permission bypass, path traversal, credential exposure, and unsafe subprocess/shell usage.'
+        },
+        {
+          name: 'init',
+          aliases: [],
+          category: 'workflow',
+          execution: 'prompt',
+          titleZh: '初始化 CLAUDE.md',
+          titleEn: 'Init CLAUDE.md',
+          descZh: '分析代码库结构并生成或更新 Claude Code 专用的 CLAUDE.md',
+          descEn: 'Inspect codebase and generate or update CLAUDE.md for Claude Code',
+          immediate: false,
+          promptTemplate:
+            'Inspect this repository architecture, build/test commands, and coding conventions, then generate or update CLAUDE.md concisely.'
+        },
+        CMD_CONTEXT,
+        {
+          name: 'cost',
+          aliases: ['status'],
+          category: 'info',
+          execution: 'status',
+          titleZh: '会话用量与费用',
+          titleEn: 'Session Cost & Usage',
+          descZh: '查看本次会话的累计输入/输出 Token、运行次数与套餐状态',
+          descEn: 'Show cumulative input/output tokens, run count, and active plan status',
+          immediate: true
+        },
+        CMD_FAST,
+        {
+          name: 'ultrathink',
+          aliases: ['think'],
+          category: 'mode',
+          execution: 'effort',
+          effortValue: 'max',
+          titleZh: '极致深度思考',
+          titleEn: 'Ultra Think',
+          descZh: '将 Claude 推理深度拉满（Max），适合复杂架构或疑难排障',
+          descEn: 'Switch Claude reasoning effort to max for deep architectural or debugging work',
+          argsHintZh: '[复杂问题]',
+          argsHintEn: '[problem]',
+          immediate: false
+        }
+      ];
+
+    case 'codex':
+      return [
+        CMD_COMPACT,
+        CMD_NEW,
+        CMD_REVIEW,
+        CMD_DIFF,
+        CMD_INIT_AGENTS,
+        CMD_PLAN,
+        CMD_STATUS,
+        CMD_FAST,
+        {
+          name: 'think',
+          aliases: ['high'],
+          category: 'mode',
+          execution: 'effort',
+          effortValue: 'high',
+          titleZh: '高强度推理',
+          titleEn: 'High Reasoning',
+          descZh: '将 Codex 推理档位切换为 High',
+          descEn: 'Set Codex reasoning effort to high',
+          argsHintZh: '[问题]',
+          argsHintEn: '[prompt]',
+          immediate: false
+        }
+      ];
+
+    case 'antigravity':
+      return [
+        CMD_COMPACT,
+        CMD_CLEAR,
+        CMD_PLAN,
+        {
+          name: 'goal',
+          aliases: [],
+          category: 'workflow',
+          execution: 'prompt',
+          titleZh: '长程目标攻坚',
+          titleEn: 'Goal Mode',
+          descZh: '持续推进直至目标完整落地并通过验证，不中途草率收尾',
+          descEn: 'Drive a long-running goal thoroughly until fully implemented and verified',
+          argsHintZh: '<目标描述>',
+          argsHintEn: '<goal>',
+          immediate: false,
+          promptTemplate:
+            'Operate in persistent goal-completion mode: break down the goal, implement all required parts thoroughly, run builds and tests, fix every issue found, and only finish once fully verified.'
+        },
+        {
+          name: 'grill-me',
+          aliases: ['grill'],
+          category: 'workflow',
+          execution: 'prompt',
+          titleZh: '方案深度质询',
+          titleEn: 'Grill Me',
+          descZh: '通过结构化追问对齐需求边界与架构取舍，避免返工',
+          descEn: 'Interview me with sharp architectural questions to resolve design decisions before coding',
+          argsHintZh: '[设计主题]',
+          argsHintEn: '[topic]',
+          immediate: false,
+          promptTemplate:
+            'Before writing any code, interview me with focused, high-leverage architectural and product questions to uncover edge cases, resolve tradeoffs, and align on a crisp design plan.'
+        },
+        {
+          name: 'boost',
+          aliases: ['think'],
+          category: 'mode',
+          execution: 'effort',
+          effortValue: 'xhigh',
+          titleZh: '深度推理增强',
+          titleEn: 'Boost Reasoning',
+          descZh: '开启高深度推理与多角度严谨校验（xHigh）',
+          descEn: 'Switch Antigravity to xhigh reasoning effort for deep analysis and verification',
+          argsHintZh: '[复杂任务]',
+          argsHintEn: '[task]',
+          immediate: false
+        },
+        CMD_CONTEXT,
+        CMD_DIFF,
+        CMD_STATUS
+      ];
+
+    case 'gemini':
+      return [
+        {
+          ...CMD_COMPACT,
+          name: 'compress',
+          aliases: ['compact'],
+          titleZh: '压缩对话上下文',
+          titleEn: 'Compress Context',
+          descZh: 'Gemini CLI 官方上下文压缩命令：提炼摘要并重置底层会话释放 Token',
+          descEn: 'Gemini CLI context compression: summarize history and reset session to free tokens'
+        },
+        CMD_CLEAR,
+        {
+          name: 'init',
+          aliases: [],
+          category: 'workflow',
+          execution: 'prompt',
+          titleZh: '初始化 GEMINI.md',
+          titleEn: 'Init GEMINI.md',
+          descZh: '扫描仓库并生成或更新 Gemini CLI 专用的 GEMINI.md 项目指南',
+          descEn: 'Scan repository and generate or update GEMINI.md context guide',
+          immediate: false,
+          promptTemplate:
+            'Analyze this repository structure, tech stack, and build/test commands, then create or update GEMINI.md as a concise guide for Gemini CLI.'
+        },
+        {
+          name: 'memory',
+          aliases: ['context'],
+          category: 'info',
+          execution: 'context',
+          titleZh: '查看项目记忆与上下文',
+          titleEn: 'Inspect Memory & Context',
+          descZh: '查看当前会话上下文占用、已同步记忆与修改文件摘要',
+          descEn: 'Show current session context usage, synced memory, and changed files',
+          immediate: true
+        },
+        CMD_PLAN,
+        {
+          name: 'stats',
+          aliases: ['status'],
+          category: 'info',
+          execution: 'status',
+          titleZh: '会话统计信息',
+          titleEn: 'Session Stats',
+          descZh: '查看 Gemini 当前模型、账号、累计 Token 与运行次数统计',
+          descEn: 'Display Gemini model, account, token totals, and run stats',
+          immediate: true
+        }
+      ];
+
+    case 'opencode':
+      return [
+        {
+          ...CMD_COMPACT,
+          aliases: ['summarize', 'compress'],
+          descZh: '压缩并总结当前 OpenCode 会话上下文，重置底层会话释放窗口',
+          descEn: 'Summarize and compact OpenCode session context'
+        },
+        CMD_NEW,
+        CMD_INIT_AGENTS,
+        CMD_REVIEW,
+        CMD_PLAN,
+        CMD_DIFF,
+        CMD_STATUS
+      ];
+
+    case 'pi':
+      return [
+        CMD_COMPACT,
+        CMD_NEW,
+        {
+          name: 'tree',
+          aliases: ['context'],
+          category: 'info',
+          execution: 'context',
+          titleZh: '查看会话过程树与上下文',
+          titleEn: 'Session Tree & Context',
+          descZh: '打开过程树视图并输出当前会话节点与上下文占用统计',
+          descEn: 'Open Process Tree and report session node & context usage stats',
+          immediate: true
+        },
+        CMD_PLAN,
+        CMD_REVIEW,
+        CMD_DIFF,
+        CMD_STATUS
+      ];
+
+    case 'dsh':
+      return [
+        CMD_COMPACT,
+        CMD_CLEAR,
+        {
+          name: 'reason',
+          aliases: ['think'],
+          category: 'mode',
+          execution: 'effort',
+          effortValue: 'high',
+          titleZh: '深度推理模式',
+          titleEn: 'Deep Reasoning',
+          descZh: '切换 DeepSeek 高强度推理模式，适合复杂推导与排错',
+          descEn: 'Switch DeepSeek Harness to high reasoning effort',
+          argsHintZh: '[问题]',
+          argsHintEn: '[prompt]',
+          immediate: false
+        },
+        {
+          name: 'flash',
+          aliases: ['fast'],
+          category: 'mode',
+          execution: 'effort',
+          effortValue: 'low',
+          titleZh: '极速响应模式',
+          titleEn: 'Flash Mode',
+          descZh: '切换为低推理快速模式，降低延迟与 Token 消耗',
+          descEn: 'Switch to low-latency fast mode',
+          argsHintZh: '[指令]',
+          argsHintEn: '[prompt]',
+          immediate: true
+        },
+        CMD_REVIEW,
+        CMD_DIFF,
+        CMD_STATUS
+      ];
+
+    default:
+      return [CMD_COMPACT, CMD_CLEAR, CMD_PLAN, CMD_AUTO, CMD_REVIEW, CMD_CONTEXT, CMD_DIFF, CMD_STATUS];
+  }
+}
+
+export function resolveAgentSlashCommand(
+  agentId: AgentId,
+  rawInput: string
+): { command: AgentSlashCommand; rawCommandToken: string; args: string } | null {
+  const trimmed = rawInput.trim();
+  if (!trimmed.startsWith('/')) return null;
+  const match = trimmed.match(/^\/([a-z0-9_-]+)(?:\s+([\s\S]*))?$/i);
+  if (!match) return null;
+  const token = match[1].toLowerCase();
+  const args = (match[2] ?? '').trim();
+  const cmds = getSlashCommandsForAgent(agentId);
+  const found = cmds.find(
+    (c) => c.name.toLowerCase() === token || c.aliases.some((a) => a.toLowerCase() === token)
+  );
+  if (!found) return null;
+  return { command: found, rawCommandToken: match[1], args };
+}
+
 export const StartRunInputSchema = z.object({
   prompt: z.string().min(1),
   agentId: AgentIdSchema.optional(),

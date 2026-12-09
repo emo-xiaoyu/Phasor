@@ -1,11 +1,20 @@
-import type { AgentDetection, PromptSnippet, QuotaProfile, SpecialistPreset } from '@phasor/protocol';
-import { FileCode2, ShieldCheck, Sparkles } from 'lucide-react';
+import {
+  getSlashCommandsForAgent,
+  type AgentDetection,
+  type AgentId,
+  type AgentSlashCommand,
+  type PromptSnippet,
+  type QuotaProfile,
+  type SpecialistPreset
+} from '@phasor/protocol';
+import { FileCode2, ShieldCheck, Sparkles, TerminalSquare, Zap } from 'lucide-react';
 import { useI18n } from '../i18n';
 import { AgentBrandIcon } from './AgentBrandIcon';
 
-export type MentionTab = 'agents' | 'files' | 'snippets';
+export type MentionTab = 'commands' | 'agents' | 'files' | 'snippets';
 
 export type MentionItem =
+  | { kind: 'command'; command: AgentSlashCommand }
   | { kind: 'specialist'; preset: SpecialistPreset }
   | { kind: 'agent'; agent: AgentDetection; quotaPercent: number | null }
   | { kind: 'file'; path: string; isChanged: boolean }
@@ -15,12 +24,16 @@ interface MentionPopoverProps {
   open: boolean;
   tab: MentionTab;
   setTab: (tab: MentionTab) => void;
+  activeAgentId: AgentId;
+  activeAgentLabel: string;
+  commandItems: MentionItem[];
   agentItems: MentionItem[];
   fileItems: MentionItem[];
   snippetItems: MentionItem[];
   activeIndex: number;
   setActiveIndex: (idx: number) => void;
   onSelect: (item: MentionItem) => void;
+  onExecuteCommandNow?: (cmd: AgentSlashCommand) => void;
 }
 
 export function getAgentBadgeColor(id: string): string {
@@ -42,17 +55,62 @@ export function getAgentBadgeColor(id: string): string {
   }
 }
 
+function categoryMeta(cat: AgentSlashCommand['category'], isZh: boolean): { label: string; cls: string } {
+  switch (cat) {
+    case 'context':
+      return {
+        label: isZh ? '上下文' : 'Context',
+        cls: 'border-violet-200 bg-violet-50 text-violet-700'
+      };
+    case 'mode':
+      return {
+        label: isZh ? '模式' : 'Mode',
+        cls: 'border-sky-200 bg-sky-50 text-sky-700'
+      };
+    case 'info':
+      return {
+        label: isZh ? '信息' : 'Info',
+        cls: 'border-slate-200 bg-slate-100 text-slate-600'
+      };
+    default:
+      return {
+        label: isZh ? '工作流' : 'Workflow',
+        cls: 'border-emerald-200 bg-emerald-50 text-emerald-700'
+      };
+  }
+}
+
 export function buildMentionItems(params: {
   query: string;
+  activeAgentId: AgentId;
   specialists: SpecialistPreset[];
   agents: AgentDetection[];
   quotas: QuotaProfile[];
   files: string[];
   changedFiles: string[];
   snippets: PromptSnippet[];
-}): { agentItems: MentionItem[]; fileItems: MentionItem[]; snippetItems: MentionItem[] } {
+}): {
+  commandItems: MentionItem[];
+  agentItems: MentionItem[];
+  fileItems: MentionItem[];
+  snippetItems: MentionItem[];
+} {
   const q = params.query.trim().toLowerCase();
   const changedSet = new Set(params.changedFiles);
+
+  const commandMatches: MentionItem[] = getSlashCommandsForAgent(params.activeAgentId)
+    .filter((cmd) => {
+      if (!q) return true;
+      return (
+        cmd.name.toLowerCase().includes(q) ||
+        cmd.aliases.some((a) => a.toLowerCase().includes(q)) ||
+        cmd.titleZh.toLowerCase().includes(q) ||
+        cmd.titleEn.toLowerCase().includes(q) ||
+        cmd.descZh.toLowerCase().includes(q) ||
+        cmd.descEn.toLowerCase().includes(q)
+      );
+    })
+    .map((command) => ({ kind: 'command', command }));
 
   const specialistMatches: MentionItem[] = params.specialists
     .filter((s) => {
@@ -103,6 +161,7 @@ export function buildMentionItems(params: {
     .map((snippet) => ({ kind: 'snippet', snippet }));
 
   return {
+    commandItems: commandMatches,
     agentItems: [...specialistMatches, ...cliMatches],
     fileItems: fileMatches,
     snippetItems: snippetMatches
@@ -113,89 +172,178 @@ export function MentionPopover({
   open,
   tab,
   setTab,
+  activeAgentId,
+  activeAgentLabel,
+  commandItems,
   agentItems,
   fileItems,
   snippetItems,
   activeIndex,
   setActiveIndex,
-  onSelect
+  onSelect,
+  onExecuteCommandNow
 }: MentionPopoverProps) {
   const { t, locale } = useI18n();
+  const isZh = locale === 'zh';
 
   if (!open) return null;
 
-  const items = tab === 'agents' ? agentItems : tab === 'files' ? fileItems : snippetItems;
+  const items =
+    tab === 'commands'
+      ? commandItems
+      : tab === 'agents'
+        ? agentItems
+        : tab === 'files'
+          ? fileItems
+          : snippetItems;
 
   return (
     <div className="phasor-animate-in absolute bottom-full left-0 z-40 mb-2 w-full max-w-xl overflow-hidden rounded-2xl border border-slate-200/95 bg-white/95 shadow-[0_18px_45px_-12px_rgba(15,23,42,0.18)] backdrop-blur-xl">
       {/* Category Tabs */}
-      <div className="flex items-center gap-1 border-b border-slate-100 bg-slate-50/80 px-3 py-2 text-xs">
-        <button
-          type="button"
-          onClick={() => {
-            setTab('agents');
-            setActiveIndex(0);
-          }}
-          className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 font-medium transition ${
-            tab === 'agents'
-              ? 'bg-white text-slate-900 shadow-2xs'
-              : 'text-slate-500 hover:text-slate-800'
-          }`}
-        >
-          <span>{t.mention.agentsTab}</span>
-          <span className="rounded bg-slate-100 px-1.5 py-0.2 font-mono text-[10px] text-slate-500">
-            {agentItems.length}
-          </span>
-        </button>
+      <div className="flex flex-wrap items-center justify-between gap-1 border-b border-slate-100 bg-slate-50/80 px-3 py-2 text-xs">
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={() => {
+              setTab('commands');
+              setActiveIndex(0);
+            }}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 font-medium transition ${
+              tab === 'commands'
+                ? 'bg-white text-slate-900 shadow-2xs'
+                : 'text-slate-500 hover:text-slate-800'
+            }`}
+          >
+            <TerminalSquare className="h-3 w-3 text-sky-600" />
+            <span>{isZh ? '斜杠命令' : 'Commands'}</span>
+            <span className="rounded bg-slate-100 px-1.5 py-0.2 font-mono text-[10px] text-slate-500">
+              {commandItems.length}
+            </span>
+          </button>
 
-        <button
-          type="button"
-          onClick={() => {
-            setTab('files');
-            setActiveIndex(0);
-          }}
-          className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 font-medium transition ${
-            tab === 'files'
-              ? 'bg-white text-slate-900 shadow-2xs'
-              : 'text-slate-500 hover:text-slate-800'
-          }`}
-        >
-          <span>{t.mention.filesTab}</span>
-          <span className="rounded bg-slate-100 px-1.5 py-0.2 font-mono text-[10px] text-slate-500">
-            {fileItems.length}
-          </span>
-        </button>
+          <button
+            type="button"
+            onClick={() => {
+              setTab('agents');
+              setActiveIndex(0);
+            }}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 font-medium transition ${
+              tab === 'agents'
+                ? 'bg-white text-slate-900 shadow-2xs'
+                : 'text-slate-500 hover:text-slate-800'
+            }`}
+          >
+            <span>{t.mention.agentsTab}</span>
+            <span className="rounded bg-slate-100 px-1.5 py-0.2 font-mono text-[10px] text-slate-500">
+              {agentItems.length}
+            </span>
+          </button>
 
-        <button
-          type="button"
-          onClick={() => {
-            setTab('snippets');
-            setActiveIndex(0);
-          }}
-          className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 font-medium transition ${
-            tab === 'snippets'
-              ? 'bg-white text-slate-900 shadow-2xs'
-              : 'text-slate-500 hover:text-slate-800'
-          }`}
-        >
-          <span>{t.mention.snippetsTab}</span>
-          <span className="rounded bg-slate-100 px-1.5 py-0.2 font-mono text-[10px] text-slate-500">
-            {snippetItems.length}
+          <button
+            type="button"
+            onClick={() => {
+              setTab('files');
+              setActiveIndex(0);
+            }}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 font-medium transition ${
+              tab === 'files'
+                ? 'bg-white text-slate-900 shadow-2xs'
+                : 'text-slate-500 hover:text-slate-800'
+            }`}
+          >
+            <span>{t.mention.filesTab}</span>
+            <span className="rounded bg-slate-100 px-1.5 py-0.2 font-mono text-[10px] text-slate-500">
+              {fileItems.length}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setTab('snippets');
+              setActiveIndex(0);
+            }}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 font-medium transition ${
+              tab === 'snippets'
+                ? 'bg-white text-slate-900 shadow-2xs'
+                : 'text-slate-500 hover:text-slate-800'
+            }`}
+          >
+            <span>{t.mention.snippetsTab}</span>
+            <span className="rounded bg-slate-100 px-1.5 py-0.2 font-mono text-[10px] text-slate-500">
+              {snippetItems.length}
+            </span>
+          </button>
+        </div>
+
+        {tab === 'commands' && (
+          <span className="inline-flex items-center gap-1 rounded-full border border-slate-200/80 bg-white px-2 py-0.5 text-[10px] font-medium text-slate-600">
+            <AgentBrandIcon agentId={activeAgentId} size={12} />
+            <span className="max-w-[120px] truncate">{activeAgentLabel}</span>
           </span>
-        </button>
+        )}
       </div>
 
       {/* Item List */}
-      <div className="max-h-64 overflow-y-auto p-1.5 text-xs">
+      <div className="max-h-72 overflow-y-auto p-1.5 text-xs">
         {items.length === 0 ? (
           <div className="px-3 py-6 text-center text-slate-400">{t.mention.noMatch}</div>
         ) : (
           items.map((item, idx) => {
             const active = idx === activeIndex;
+
+            if (item.kind === 'command') {
+              const { command } = item;
+              const cat = categoryMeta(command.category, isZh);
+              const argsHint = isZh ? command.argsHintZh : command.argsHintEn;
+              const title = isZh ? command.titleZh : command.titleEn;
+              const desc = isZh ? command.descZh : command.descEn;
+              return (
+                <div
+                  key={`cmd-${command.name}`}
+                  onMouseEnter={() => setActiveIndex(idx)}
+                  onClick={() => onSelect(item)}
+                  className={`group flex w-full cursor-pointer items-center justify-between gap-2.5 rounded-xl px-2.5 py-2 text-left transition ${
+                    active ? 'bg-sky-50 text-slate-900' : 'text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="rounded-md border border-slate-200/90 bg-white px-1.5 py-0.5 font-mono text-[11px] font-bold text-slate-900 shadow-2xs">
+                        /{command.name}
+                      </span>
+                      {argsHint && (
+                        <span className="font-mono text-[10px] text-slate-400">{argsHint}</span>
+                      )}
+                      <span className="font-semibold text-slate-800">{title}</span>
+                      <span className={`rounded border px-1.5 py-0.2 text-[9.5px] font-medium ${cat.cls}`}>
+                        {cat.label}
+                      </span>
+                    </div>
+                    <div className="mt-0.5 truncate text-[11px] text-slate-500">{desc}</div>
+                  </div>
+                  {command.immediate && onExecuteCommandNow && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onExecuteCommandNow(command);
+                      }}
+                      title={isZh ? '立即执行此命令' : 'Run command immediately'}
+                      className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-sky-200 bg-white px-2 py-1 text-[10px] font-semibold text-sky-700 opacity-85 transition hover:bg-sky-600 hover:text-white group-hover:opacity-100"
+                    >
+                      <Zap className="h-2.5 w-2.5" />
+                      <span>{isZh ? '执行' : 'Run'}</span>
+                    </button>
+                  )}
+                </div>
+              );
+            }
+
             if (item.kind === 'specialist') {
               const { preset } = item;
-              const name = locale === 'zh' ? preset.nameZh : preset.nameEn;
-              const desc = locale === 'zh' ? preset.descZh : preset.descEn;
+              const name = isZh ? preset.nameZh : preset.nameEn;
+              const desc = isZh ? preset.descZh : preset.descEn;
               return (
                 <button
                   key={`spec-${preset.id}`}

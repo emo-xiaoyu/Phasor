@@ -53,7 +53,12 @@ import {
   provisionWorktree,
   removeWorktree
 } from '@phasor/core';
-import { BuiltinAgentIdSchema } from '@phasor/protocol';
+import {
+  BuiltinAgentIdSchema,
+  resolveAgentSlashCommand,
+  type ExecuteSlashCommandInput,
+  type ExecuteSlashCommandResult
+} from '@phasor/protocol';
 import type {
   AccountBalanceInfo,
   AcpProbeResult,
@@ -5267,28 +5272,58 @@ When running inside Phasor, these environment variables are injected automatical
       !internalOpts?.isFork &&
       !internalOpts?.isDelegationSynthesis
     ) {
-      const switchContext = collectAgentSwitchContextNodes({
-        nodes: this.trees.list(taskId),
-        targetAgentId: agentId,
-        hasResumeSession: Boolean(resumeSessionId)
-      });
-      if (switchContext.shouldInject) {
-        let changedFiles: string[] = [];
-        try {
-          changedFiles = captureGitDiff(task.worktreePath).changedFiles;
-        } catch {
-          // Worktree may not be a git repository; continue with trajectory summary only
+      const allTaskNodes = this.trees.list(taskId);
+      // Respect explicit /clear or /compact session boundaries
+      let latestBoundaryIdx = -1;
+      let latestBoundaryNode: EventNode | null = null;
+      for (let i = allTaskNodes.length - 1; i >= 0; i -= 1) {
+        const meta = allTaskNodes[i].meta as Record<string, unknown> | undefined;
+        if (meta?.sessionCleared || meta?.compacted) {
+          latestBoundaryIdx = i;
+          latestBoundaryNode = allTaskNodes[i];
+          break;
         }
-        adapterPrompt = buildAgentSwitchContextPrompt({
-          task,
-          contextNodes: switchContext.contextNodes,
-          changedFiles,
-          previousAgentId: switchContext.previousAgentId,
-          isIncremental: switchContext.isIncremental,
-          userPrompt: adapterPrompt
-        });
+      }
+
+      const boundaryMeta = latestBoundaryNode?.meta as Record<string, unknown> | undefined;
+      const hasNewerAgentTurn =
+        latestBoundaryIdx >= 0 &&
+        allTaskNodes
+          .slice(latestBoundaryIdx + 1)
+          .some((n) => n.type === 'message' && n.agentId === agentId);
+
+      if (!resumeSessionId && boundaryMeta?.compacted && latestBoundaryNode && !hasNewerAgentTurn) {
+        adapterPrompt = `[Compacted Context Checkpoint]\n${latestBoundaryNode.content}\n\n[User Message]\n${adapterPrompt}`;
         autoContextSynced = true;
-        contextSyncedFromAgent = switchContext.previousAgentId;
+        contextSyncedFromAgent = latestBoundaryNode.agentId;
+      } else {
+        const scopedNodes =
+          latestBoundaryIdx >= 0 && boundaryMeta?.sessionCleared
+            ? allTaskNodes.slice(latestBoundaryIdx + 1)
+            : allTaskNodes;
+        const switchContext = collectAgentSwitchContextNodes({
+          nodes: scopedNodes,
+          targetAgentId: agentId,
+          hasResumeSession: Boolean(resumeSessionId)
+        });
+        if (switchContext.shouldInject) {
+          let changedFiles: string[] = [];
+          try {
+            changedFiles = captureGitDiff(task.worktreePath).changedFiles;
+          } catch {
+            // Worktree may not be a git repository; continue with trajectory summary only
+          }
+          adapterPrompt = buildAgentSwitchContextPrompt({
+            task,
+            contextNodes: switchContext.contextNodes,
+            changedFiles,
+            previousAgentId: switchContext.previousAgentId,
+            isIncremental: switchContext.isIncremental,
+            userPrompt: adapterPrompt
+          });
+          autoContextSynced = true;
+          contextSyncedFromAgent = switchContext.previousAgentId;
+        }
       }
     }
 
@@ -5542,6 +5577,386 @@ When running inside Phasor, these environment variables are injected automatical
         autoHopCount: internalOpts?.autoHopCount ?? 0
       }
     );
+  }
+
+  executeSlashCommand(taskId: string, input: ExecuteSlashCommandInput): ExecuteSlashCommandResult {
+    const task = this.store.getTask(taskId);
+    if (!task) {
+      throw new Error(`Task not found: ${taskId}`);
+    }
+    const agentId = task.activeAgentId;
+    const resolved = resolveAgentSlashCommand(agentId, input.input);
+    if (!resolved) {
+      return {
+        ok: false,
+        handled: false,
+        commandName: input.input.trim().split(/\s+/)[0] ?? '',
+        action: 'unknown',
+        summary: `Unsupported slash command for ${agentId}`,
+        openInspectorTab: null
+      };
+    }
+
+    const { command, rawCommandToken, args } = resolved;
+    const allNodes = this.trees.list(taskId);
+    const parentId = allNodes[allNodes.length - 1]?.id ?? null;
+    const allRuns = this.store.listRuns(taskId);
+    const latestTokenRun = [...allRuns].reverse().find((r) => (r.contextUsedTokens ?? 0) > 0);
+    const prevContextTokens = latestTokenRun?.contextUsedTokens ?? 0;
+    const prevContextWindow = latestTokenRun?.contextWindowSize ?? 128_000;
+
+    const profileId = input.profileId !== undefined ? input.profileId : task.activeProfileId;
+    const chosenProvider = profileId?.startsWith('provider:')
+      ? (this.store.getSettings().providers ?? []).find((p) => `provider:${p.id}` === profileId)
+      : undefined;
+    const sessionSlotKey = chosenProvider ? `${agentId}@provider:${chosenProvider.id}` : agentId;
+    const activeModel = input.model ?? task.activeModel ?? null;
+
+    const resetSessionSlots = () => {
+      const nextSessionIds = { ...(task.sessionIds ?? {}) };
+      delete nextSessionIds[sessionSlotKey];
+      delete nextSessionIds[agentId];
+      task.sessionIds = nextSessionIds;
+      task.updatedAt = new Date().toISOString();
+      this.store.upsertTask(task);
+      this.broadcast({ event: 'task.updated', payload: task });
+    };
+
+    const appendMarkerRun = (contextUsedTokens: number, label: string) => {
+      const now = new Date().toISOString();
+      const markerRun: Run = {
+        id: `slash-${crypto.randomUUID().slice(0, 8)}`,
+        taskId,
+        agentId,
+        profileId: profileId ?? null,
+        model: activeModel,
+        executionMode: task.executionMode ?? 'accept-edits',
+        reasoningEffort: task.reasoningEffort ?? 'medium',
+        transportUsed: null,
+        prompt: label,
+        parentNodeId: parentId,
+        sessionId: null,
+        status: 'completed',
+        errorMessage: null,
+        inputTokens: 0,
+        outputTokens: 0,
+        contextUsedTokens,
+        contextWindowSize: prevContextWindow,
+        startedAt: now,
+        endedAt: now
+      };
+      this.store.upsertRun(markerRun);
+      this.broadcast({ event: 'run.updated', payload: markerRun });
+      return markerRun;
+    };
+
+    switch (command.execution) {
+      case 'compact': {
+        let boundaryIdx = -1;
+        for (let i = allNodes.length - 1; i >= 0; i -= 1) {
+          const m = allNodes[i].meta as Record<string, unknown> | undefined;
+          if (m?.sessionCleared || m?.compacted) {
+            boundaryIdx = i;
+            break;
+          }
+        }
+        const relevantNodes = boundaryIdx >= 0 ? allNodes.slice(boundaryIdx) : allNodes;
+        const userPrompts = relevantNodes
+          .filter((n) => n.type === 'prompt')
+          .slice(-5)
+          .map((n) => `- ${n.content.replace(/\s+/g, ' ').trim().slice(0, 220)}`);
+        const assistantMsgs = relevantNodes
+          .filter((n) => n.type === 'message' || n.type === 'handover')
+          .slice(-5)
+          .map((n) => {
+            const prefix = n.type === 'handover' ? '[交接/摘要]' : `[${n.agentId}]`;
+            return `- ${prefix} ${n.content.replace(/\s+/g, ' ').trim().slice(0, 320)}`;
+          });
+        let changedFiles: string[] = [];
+        try {
+          changedFiles = captureGitDiff(task.worktreePath).changedFiles;
+        } catch {
+          // Ignore non-git worktree
+        }
+
+        const lines: string[] = [
+          `### 上下文压缩检查点 (\`/${rawCommandToken}\`)`,
+          `- **任务**：${task.title}（分支 \`${task.branchName}\`）`,
+          ...(args ? [`- **指定保留重点**：${args}`] : []),
+          ...(changedFiles.length > 0
+            ? [
+                `- **当前变更文件 (${changedFiles.length})**：${changedFiles
+                  .slice(0, 12)
+                  .map((f) => `\`${f}\``)
+                  .join('、')}${changedFiles.length > 12 ? ' 等' : ''}`
+              ]
+            : []),
+          ...(userPrompts.length > 0 ? ['', '**近期指令要点：**', ...userPrompts] : []),
+          ...(assistantMsgs.length > 0 ? ['', '**关键进展与结论：**', ...assistantMsgs] : [])
+        ];
+        const summaryContent = lines.join('\n');
+        const estimatedCompactTokens = Math.max(120, Math.round(summaryContent.length / 2.6));
+
+        resetSessionSlots();
+        const marker = appendMarkerRun(estimatedCompactTokens, `/${rawCommandToken}${args ? ` ${args}` : ''}`);
+        this.appendNode({
+          taskId,
+          runId: marker.id,
+          parentId,
+          type: 'handover',
+          agentId,
+          title: `上下文已压缩 (/${rawCommandToken})`,
+          content: summaryContent,
+          meta: {
+            compacted: true,
+            clearedSessionKey: sessionSlotKey,
+            previousContextTokens: prevContextTokens,
+            estimatedCompactTokens,
+            focus: args || null
+          }
+        });
+
+        const beforeText =
+          prevContextTokens > 0 ? `${(prevContextTokens / 1000).toFixed(1)}k` : '当前';
+        const afterText = `${(estimatedCompactTokens / 1000).toFixed(1)}k`;
+        return {
+          ok: true,
+          handled: true,
+          commandName: rawCommandToken,
+          action: 'compact',
+          summary: `已完成上下文压缩（${beforeText} → ~${afterText} tokens），下一轮将基于精简摘要开启新会话`,
+          openInspectorTab: null
+        };
+      }
+
+      case 'clear': {
+        resetSessionSlots();
+        const marker = appendMarkerRun(0, `/${rawCommandToken}`);
+        this.appendNode({
+          taskId,
+          runId: marker.id,
+          parentId,
+          type: 'status',
+          agentId,
+          title: `会话上下文已重置 (/${rawCommandToken})`,
+          content: `已清除 \`${agentId}\` 的底层会话记忆，接下来的对话将从全新空白上下文开始。`,
+          meta: {
+            sessionCleared: true,
+            clearedSessionKey: sessionSlotKey
+          }
+        });
+        return {
+          ok: true,
+          handled: true,
+          commandName: rawCommandToken,
+          action: 'clear',
+          summary: `已重置 ${agentId} 会话上下文`,
+          openInspectorTab: null
+        };
+      }
+
+      case 'mode': {
+        const nextMode = command.modeValue ?? 'plan';
+        this.updateTask(taskId, { executionMode: nextMode });
+        this.appendNode({
+          taskId,
+          runId: `slash-${crypto.randomUUID().slice(0, 8)}`,
+          parentId,
+          type: 'status',
+          agentId,
+          title: `已切换执行模式 → ${nextMode}`,
+          content: `执行模式已切换为 \`${nextMode}\`。${args ? '正在按新模式执行指令...' : ''}`,
+          meta: { slashCommand: rawCommandToken, executionMode: nextMode }
+        });
+        if (args) {
+          this.startRun(taskId, {
+            prompt: args,
+            executionMode: nextMode,
+            profileId,
+            model: activeModel
+          });
+        }
+        return {
+          ok: true,
+          handled: true,
+          commandName: rawCommandToken,
+          action: 'mode',
+          summary: `已切换执行模式为 ${nextMode}`,
+          openInspectorTab: null
+        };
+      }
+
+      case 'effort': {
+        const nextEffort = command.effortValue ?? 'high';
+        this.updateTask(taskId, { reasoningEffort: nextEffort });
+        this.appendNode({
+          taskId,
+          runId: `slash-${crypto.randomUUID().slice(0, 8)}`,
+          parentId,
+          type: 'status',
+          agentId,
+          title: `已切换推理深度 → ${nextEffort}`,
+          content: `当前 \`${agentId}\` 推理强度已调整为 \`${nextEffort}\`。${args ? '正在执行指令...' : ''}`,
+          meta: { slashCommand: rawCommandToken, reasoningEffort: nextEffort }
+        });
+        if (args) {
+          this.startRun(taskId, {
+            prompt: args,
+            reasoningEffort: nextEffort,
+            profileId,
+            model: activeModel
+          });
+        }
+        return {
+          ok: true,
+          handled: true,
+          commandName: rawCommandToken,
+          action: 'effort',
+          summary: `已切换推理深度为 ${nextEffort}`,
+          openInspectorTab: null
+        };
+      }
+
+      case 'context': {
+        let changedFiles: string[] = [];
+        try {
+          changedFiles = captureGitDiff(task.worktreePath).changedFiles;
+        } catch {
+          // Ignore non-git worktree
+        }
+        const pct =
+          prevContextWindow > 0 ? Math.min(100, Math.round((prevContextTokens / prevContextWindow) * 100)) : 0;
+        const activeSid = task.sessionIds?.[sessionSlotKey] ?? null;
+        const msgCount = allNodes.filter((n) => n.type === 'prompt' || n.type === 'message').length;
+        const toolCount = allNodes.filter((n) => n.type === 'tool_call').length;
+        const content = [
+          `### 上下文状态 (\`/${rawCommandToken}\`)`,
+          `- **当前智能体**：\`${agentId}\` · 模型 \`${activeModel ?? '默认'}\``,
+          `- **底层会话 ID**：\`${activeSid ?? '尚未建立 / 新会话'}\``,
+          `- **上下文占用**：\`${(prevContextTokens / 1000).toFixed(1)}k / ${(prevContextWindow / 1000).toFixed(0)}k\`（**${pct}%**）`,
+          `- **历史节点**：${msgCount} 条对话消息 · ${toolCount} 次工具调用 · ${changedFiles.length} 个变更文件`,
+          `- **建议**：当上下文超过 60% 时可输入 \`/${agentId === 'gemini' ? 'compress' : 'compact'}\` 压缩上下文。`
+        ].join('\n');
+        this.appendNode({
+          taskId,
+          runId: `slash-${crypto.randomUUID().slice(0, 8)}`,
+          parentId,
+          type: 'status',
+          agentId,
+          title: `上下文诊断 (/${rawCommandToken})`,
+          content,
+          meta: { slashCommand: rawCommandToken }
+        });
+        return {
+          ok: true,
+          handled: true,
+          commandName: rawCommandToken,
+          action: 'context',
+          summary: `上下文已用 ${pct}%`,
+          openInspectorTab: command.name === 'tree' ? 'tree' : null
+        };
+      }
+
+      case 'status': {
+        const totalIn = allRuns.reduce((s, r) => s + (r.inputTokens ?? 0), 0);
+        const totalOut = allRuns.reduce((s, r) => s + (r.outputTokens ?? 0), 0);
+        const detected = (getCachedAgents() ?? detectAgents()).find((a) => a.id === agentId);
+        const activeProf = profileId && !profileId.startsWith('provider:')
+          ? this.store.getQuotaProfile(profileId)
+          : undefined;
+        const balanceLine =
+          activeProf?.balanceInfo?.summaryText ?? detected?.balanceInfo?.summaryText ?? null;
+        const accountLabel = chosenProvider
+          ? `${chosenProvider.name} (服务商)`
+          : activeProf?.name ?? detected?.activeAccountLabel ?? '默认账号';
+        const content = [
+          `### 会话状态与用量 (\`/${rawCommandToken}\`)`,
+          `- **Agent / 模型**：\`${detected?.label ?? agentId}\` · \`${activeModel ?? '默认'}\``,
+          `- **模式 / 推理**：\`${task.executionMode ?? 'accept-edits'}\` · \`${task.reasoningEffort ?? 'medium'}\``,
+          `- **当前账号 / 套餐**：${accountLabel}${balanceLine ? `（${balanceLine}）` : ''}`,
+          `- **累计 Token**：输入 \`${(totalIn / 1000).toFixed(1)}k\` · 输出 \`${(totalOut / 1000).toFixed(1)}k\`（共 ${allRuns.length} 次运行）`,
+          `- **工作区分支**：\`${task.branchName}\``
+        ].join('\n');
+        this.appendNode({
+          taskId,
+          runId: `slash-${crypto.randomUUID().slice(0, 8)}`,
+          parentId,
+          type: 'status',
+          agentId,
+          title: `会话状态 (/${rawCommandToken})`,
+          content,
+          meta: { slashCommand: rawCommandToken }
+        });
+        return {
+          ok: true,
+          handled: true,
+          commandName: rawCommandToken,
+          action: 'status',
+          summary: `已输出 ${agentId} 会话状态`,
+          openInspectorTab: null
+        };
+      }
+
+      case 'diff': {
+        let changedFiles: string[] = [];
+        try {
+          changedFiles = captureGitDiff(task.worktreePath).changedFiles;
+        } catch {
+          // Ignore non-git worktree
+        }
+        const content =
+          changedFiles.length > 0
+            ? [
+                `### Git 变更摘要 (\`/${rawCommandToken}\`)`,
+                `当前分支 \`${task.branchName}\` 共检测到 **${changedFiles.length}** 个变更文件：`,
+                ...changedFiles.slice(0, 20).map((f) => `- \`${f}\``)
+              ].join('\n')
+            : `当前工作区（\`${task.branchName}\`）暂无未提交改动。`;
+        this.appendNode({
+          taskId,
+          runId: `slash-${crypto.randomUUID().slice(0, 8)}`,
+          parentId,
+          type: 'status',
+          agentId,
+          title: `代码变更概览 (/${rawCommandToken})`,
+          content,
+          meta: { slashCommand: rawCommandToken }
+        });
+        if (args) {
+          this.startRun(taskId, {
+            prompt: `Inspect the current git diff in this workspace and answer:\n${args}`,
+            profileId,
+            model: activeModel
+          });
+        }
+        return {
+          ok: true,
+          handled: true,
+          commandName: rawCommandToken,
+          action: 'diff',
+          summary: `共 ${changedFiles.length} 个变更文件`,
+          openInspectorTab: 'diff'
+        };
+      }
+
+      case 'prompt': {
+        const basePrompt = command.promptTemplate ?? `Execute /${rawCommandToken}`;
+        const finalPrompt = args ? `${basePrompt}\n\nUser focus:\n${args}` : basePrompt;
+        this.startRun(taskId, {
+          prompt: finalPrompt,
+          profileId,
+          model: activeModel
+        });
+        return {
+          ok: true,
+          handled: true,
+          commandName: rawCommandToken,
+          action: 'prompt',
+          summary: `已触发 /${rawCommandToken}`,
+          openInspectorTab: null
+        };
+      }
+    }
   }
 
   private selectAutoFallback(
