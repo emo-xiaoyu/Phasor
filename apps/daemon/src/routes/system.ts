@@ -337,6 +337,12 @@ export function registerSystemRoutes(
     return c.json(await runtime.pickLocalFolderDialog(initialPath));
   });
 
+  app.get('/api/providers/balances', async (c) => {
+    const force = c.req.query('force') === '1' || c.req.query('force') === 'true';
+    const balances = await runtime.probeProviderBalances(force);
+    return c.json({ balances });
+  });
+
   app.post('/api/providers/fetch-models', async (c) => {
     const body = (await c.req.json()) as {
       providerId?: string;

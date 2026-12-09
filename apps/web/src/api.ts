@@ -53,6 +53,7 @@ import type {
   PairingCodeInfo,
   PhasorSettings,
   PickFolderResponse,
+  ProviderBalanceSnapshot,
   ProviderModelSpec,
   QuotaProfile,
   RemoteAccessOverview,
@@ -349,6 +350,8 @@ export const api = {
       createNewSlot?: boolean;
       setAsDefault?: boolean;
       loginMode?: AgentLoginMode;
+      oauthProvider?: string;
+      oauthMethod?: string;
       labelHint?: string;
     }
   ) =>
@@ -535,6 +538,10 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ action, branchName })
     }),
+  listProviderBalances: (force = false) =>
+    request<{ balances: ProviderBalanceSnapshot[] }>(
+      force ? '/api/providers/balances?force=1' : '/api/providers/balances'
+    ),
   fetchProviderModels: (input: {
     providerId?: string;
     baseUrl: string;

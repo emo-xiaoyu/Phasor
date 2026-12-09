@@ -1,4 +1,4 @@
-import type { AgentId } from '@phasor/protocol';
+import type { AccountBalanceInfo } from '@phasor/protocol';
 import {
   CheckCircle2,
   Cloud,
@@ -10,32 +10,53 @@ import {
   Plus,
   RefreshCw,
   Trash2,
-  X
+  Wallet
 } from 'lucide-react';
-import { useState } from 'react';
-import { api, openExternalBrowserUrl } from '../../api';
+import { useEffect, useState } from 'react';
+import { api } from '../../api';
 import { useI18n } from '../../i18n';
 import { usePhasorStore } from '../../store';
 import { AgentBrandIcon } from '../AgentBrandIcon';
 
-const DEFAULT_ENV_KEY: Partial<Record<AgentId, string>> = {
-  claude: 'ANTHROPIC_API_KEY',
-  codex: 'OPENAI_API_KEY',
-  gemini: 'GEMINI_API_KEY',
-  antigravity: 'GEMINI_API_KEY',
-  opencode: 'OPENAI_API_KEY',
-  pi: 'OPENAI_API_KEY',
-  dsh: 'DEEPSEEK_API_KEY'
-};
+function formatMoneyText(amount: number, currency: string | null | undefined): string {
+  const c = (currency ?? '').trim().toUpperCase();
+  const sym = c === 'CNY' || c === 'RMB' ? '¥' : c === 'USD' ? '$' : c === 'EUR' ? '€' : c ? `${c} ` : '';
+  return `${sym}${amount.toFixed(2)}`;
+}
 
-const LOGIN_COMMANDS: Partial<Record<AgentId, string>> = {
-  antigravity: 'agy auth login',
-  claude: 'claude /login',
-  codex: 'codex login',
-  gemini: 'gemini',
-  opencode: 'opencode auth login',
-  pi: 'pi auth'
-};
+function BalanceBadge({ balance, isZh }: { balance: AccountBalanceInfo; isZh: boolean }) {
+  if (balance.error) {
+    return (
+      <span className="inline-flex items-center gap-1 rounded bg-rose-50 px-1.5 py-0.5 text-[10px] font-medium text-rose-700">
+        {isZh ? `查询失败 (${balance.error})` : `Error (${balance.error})`}
+      </span>
+    );
+  }
+  if (balance.totalBalance !== null && balance.totalBalance !== undefined) {
+    const low = balance.totalBalance <= 1;
+    return (
+      <span
+        className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold ${
+          low ? 'bg-amber-50 text-amber-800' : 'bg-emerald-50 text-emerald-700'
+        }`}
+      >
+        <Wallet className="h-2.5 w-2.5" />
+        <span>
+          {isZh ? '余额 ' : 'Bal '}
+          {formatMoneyText(balance.totalBalance, balance.currency)}
+        </span>
+      </span>
+    );
+  }
+  if (balance.summaryText) {
+    return (
+      <span className="inline-flex items-center gap-1 rounded bg-emerald-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-700">
+        {balance.summaryText}
+      </span>
+    );
+  }
+  return null;
+}
 
 function formatResetCountdown(resetsAt: number | null | undefined, isZh: boolean): string {
   if (!resetsAt) return isZh ? '按周期自动重置' : 'Auto resets by window';
@@ -58,9 +79,11 @@ export function AccountsPoolTab() {
     agents,
     settings,
     installJobs,
+    providerBalances,
     saveSettings,
     bootstrap,
     refreshAgents,
+    refreshProviderBalances,
     openSettings,
     openAuthModal,
     startAgentInstall,
@@ -70,49 +93,14 @@ export function AccountsPoolTab() {
   const { t, locale } = useI18n();
   const isZh = locale === 'zh';
 
-  const [addingForAgent, setAddingForAgent] = useState<AgentId | null>(null);
-  const [name, setName] = useState('');
-  const [planLabel, setPlanLabel] = useState('');
-  const [envKey, setEnvKey] = useState('');
-  const [envValue, setEnvValue] = useState('');
-  const [setAsActive, setSetAsActive] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [switchingId, setSwitchingId] = useState<string | null>(null);
 
+  useEffect(() => {
+    void refreshProviderBalances(false);
+  }, [refreshProviderBalances]);
+
   const visibleAgents = agents.filter((a) => a.id !== 'simulator');
-
-  const openAddDrawer = (agentId: AgentId) => {
-    setAddingForAgent(agentId);
-    setName('');
-    setPlanLabel('');
-    setEnvKey(DEFAULT_ENV_KEY[agentId] ?? 'API_KEY');
-    setEnvValue('');
-    setSetAsActive(true);
-  };
-
-  const handleCreateAccount = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!addingForAgent || !name.trim()) return;
-    const envOverrides: Record<string, string> = {};
-    if (envKey.trim() && envValue.trim()) {
-      envOverrides[envKey.trim()] = envValue.trim();
-    }
-    await api.createQuota({
-      name: name.trim(),
-      agentId: addingForAgent,
-      envOverrides,
-      quotaUsedPercent: 0,
-      status: 'healthy',
-      isDefault: setAsActive,
-      autoFallback: true,
-      fallbackAgentId: null,
-      fallbackProfileId: null,
-      accountEmail: name.includes('@') ? name.trim() : null,
-      planLabel: planLabel.trim() || 'API Key'
-    });
-    setAddingForAgent(null);
-    await bootstrap();
-  };
 
   return (
     <div className="space-y-5 text-xs">
@@ -123,8 +111,8 @@ export function AccountsPoolTab() {
           </h3>
           <p className="mt-0.5 text-[11px] text-slate-500">
             {isZh
-              ? '管理多个 Antigravity、Claude Code、Codex、Pi、Gemini 账号或 API Key；支持状态栏一键切换，也可为单个会话单独指定账号。'
-              : 'Manage multiple accounts and API keys across agents with dual-window quota bars and automatic rollover.'}
+              ? '按官方登录方式管理各 Agent 账号：支持浏览器 OAuth 登录、DeepSeek 按量密钥与 Pi 多厂商官方密钥，并实时查看余额与 Token Plan 额度。'
+              : 'Manage official OAuth accounts, DeepSeek pay-as-you-go keys, and Pi vendor keys with live balance and Token Plan quota tracking.'}
           </p>
         </div>
         <button
@@ -246,7 +234,7 @@ export function AccountsPoolTab() {
                       onClick={() =>
                         openAuthModal({
                           agentId: agent.id,
-                          createNewSlot: hasSignedInAccount,
+                          createNewSlot: agent.id === 'antigravity' ? false : hasSignedInAccount,
                           initialMode: 'oauth'
                         })
                       }
@@ -256,14 +244,30 @@ export function AccountsPoolTab() {
                       <span>{isZh ? '浏览器登录新账号' : 'Browser Sign-In'}</span>
                     </button>
                   )}
-                  <button
-                    type="button"
-                    onClick={() => openAddDrawer(agent.id)}
-                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:border-sky-300 hover:text-sky-700"
-                  >
-                    <Plus className="h-3 w-3" />
-                    <span>{isZh ? `添加 ${agent.label} 密钥` : `Add ${agent.label} Key`}</span>
-                  </button>
+                  {agent.supportsApiKeyInAccounts && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        openAuthModal({
+                          agentId: agent.id,
+                          createNewSlot: true,
+                          initialMode: 'apikey'
+                        })
+                      }
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:border-sky-300 hover:text-sky-700"
+                    >
+                      <Plus className="h-3 w-3" />
+                      <span>
+                        {agent.id === 'pi'
+                          ? isZh
+                            ? '添加官方厂商密钥'
+                            : 'Add Vendor Key'
+                          : isZh
+                            ? `添加 ${agent.label} 密钥`
+                            : `Add ${agent.label} Key`}
+                      </span>
+                    </button>
+                  )}
                 </div>
               </div>
 
@@ -292,122 +296,104 @@ export function AccountsPoolTab() {
                 </div>
               )}
 
-              {/* Inline Add API Key Drawer */}
-              {addingForAgent === agent.id && (
-                <form
-                  onSubmit={handleCreateAccount}
-                  className="space-y-3 rounded-2xl border border-sky-200 bg-sky-50/40 p-4"
-                >
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2">
-                      <KeyRound className="h-3.5 w-3.5 text-amber-600" />
-                      <span className="font-semibold text-slate-900">
-                        {isZh ? `添加 ${agent.label} API Key 账号` : `Add ${agent.label} API Key Account`}
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      {agent.consoleKeyUrl && (
-                        <button
-                          type="button"
-                          onClick={() => void openExternalBrowserUrl(agent.consoleKeyUrl!)}
-                          className="inline-flex items-center gap-1 rounded-lg border border-sky-200 bg-white px-2.5 py-1 text-[10px] font-semibold text-sky-700 hover:bg-sky-50"
-                        >
-                          <ExternalLink className="h-3 w-3" />
-                          <span>{isZh ? '去浏览器获取 Key' : 'Get Key in Browser'}</span>
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => setAddingForAgent(null)}
-                        className="rounded p-1 text-slate-400 hover:bg-white hover:text-slate-700"
-                      >
-                        <X className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                    <input
-                      value={name}
-                      onChange={(e) => setName(e.target.value)}
-                      placeholder={isZh ? '账号名称或邮箱（如 work@example.com）' : 'Account label or email'}
-                      className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-slate-800 outline-none focus:border-sky-400"
-                      required
-                    />
-                    <input
-                      value={planLabel}
-                      onChange={(e) => setPlanLabel(e.target.value)}
-                      placeholder={isZh ? '套餐标签（可选，如 Plus / Pro）' : 'Plan label (optional)'}
-                      className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-slate-800 outline-none focus:border-sky-400"
-                    />
-                    <input
-                      value={envKey}
-                      onChange={(e) => setEnvKey(e.target.value)}
-                      placeholder="ENV KEY"
-                      className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 font-mono text-[11px] text-slate-800 outline-none focus:border-sky-400"
-                      required
-                    />
-                    <input
-                      type="password"
-                      value={envValue}
-                      onChange={(e) => setEnvValue(e.target.value)}
-                      placeholder={isZh ? 'API Key（仅保存在本机）' : 'API Key (stored locally)'}
-                      className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 font-mono text-[11px] text-slate-800 outline-none focus:border-sky-400"
-                      required
-                    />
-                  </div>
-
-                  <div className="flex items-center justify-between">
-                    <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-slate-700">
-                      <input
-                        type="checkbox"
-                        checked={setAsActive}
-                        onChange={(e) => setSetAsActive(e.target.checked)}
-                        className="rounded border-slate-300 text-sky-600"
-                      />
-                      <span>{isZh ? '添加后立即设为当前默认账号' : 'Set as active default account'}</span>
-                    </label>
-                    <button
-                      type="submit"
-                      className="rounded-lg bg-slate-900 px-3.5 py-1.5 font-semibold text-white hover:bg-slate-800"
-                    >
-                      {isZh ? '保存账号' : 'Save Account'}
-                    </button>
-                  </div>
-                </form>
-              )}
-
               {/* Account Cards */}
               <div className="space-y-2">
-                {distributed.map((prov) => (
-                  <div
-                    key={prov.id}
-                    className="flex items-center justify-between gap-3 rounded-2xl border border-sky-200/90 bg-sky-50/40 px-4 py-3 shadow-2xs"
-                  >
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <Cloud className="h-3.5 w-3.5 shrink-0 text-sky-600" />
-                        <span className="truncate font-semibold text-slate-900">{prov.name}</span>
-                        <span className="rounded bg-sky-100 px-1.5 py-0.5 text-[10px] font-semibold text-sky-800">
-                          {isZh ? '服务商分发套餐' : 'Distributed Provider'}
-                        </span>
-                        <span className="rounded bg-white px-1.5 py-0.5 font-mono text-[10px] text-slate-500">
-                          {prov.models.length} {isZh ? '个模型' : 'models'}
-                        </span>
-                      </div>
-                      <div className="mt-0.5 truncate font-mono text-[10px] text-slate-400">
-                        {prov.baseUrl}
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => openSettings('providers')}
-                      className="shrink-0 rounded-lg border border-sky-200 bg-white px-2.5 py-1 text-[10px] font-semibold text-sky-700 hover:bg-sky-50"
+                {distributed.map((prov) => {
+                  const provBal = providerBalances[prov.id];
+                  const prov5h = provBal?.quotaWindowPrimary
+                    ? Math.max(0, Math.round(100 - provBal.quotaWindowPrimary.usedPercent))
+                    : null;
+                  const provSec = provBal?.quotaWindowSecondary
+                    ? Math.max(0, Math.round(100 - provBal.quotaWindowSecondary.usedPercent))
+                    : null;
+                  return (
+                    <div
+                      key={prov.id}
+                      className="space-y-2.5 rounded-2xl border border-sky-200/90 bg-sky-50/40 px-4 py-3 shadow-2xs"
                     >
-                      {isZh ? '管理套餐' : 'Configure'}
-                    </button>
-                  </div>
-                ))}
+                      <div className="flex items-center justify-between gap-3">
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <Cloud className="h-3.5 w-3.5 shrink-0 text-sky-600" />
+                            <span className="truncate font-semibold text-slate-900">{prov.name}</span>
+                            <span className="rounded bg-sky-100 px-1.5 py-0.5 text-[10px] font-semibold text-sky-800">
+                              {isZh ? '服务商分发套餐' : 'Distributed Provider'}
+                            </span>
+                            <span className="rounded bg-white px-1.5 py-0.5 font-mono text-[10px] text-slate-500">
+                              {prov.models.length} {isZh ? '个模型' : 'models'}
+                            </span>
+                            {provBal && <BalanceBadge balance={provBal} isZh={isZh} />}
+                          </div>
+                          <div className="mt-0.5 truncate font-mono text-[10px] text-slate-400">
+                            {prov.baseUrl}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => openSettings('providers')}
+                          className="shrink-0 rounded-lg border border-sky-200 bg-white px-2.5 py-1 text-[10px] font-semibold text-sky-700 hover:bg-sky-50"
+                        >
+                          {isZh ? '管理套餐' : 'Configure'}
+                        </button>
+                      </div>
+
+                      {(prov5h !== null || provSec !== null) && (
+                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                          {prov5h !== null && (
+                            <div>
+                              <div className="flex items-center gap-2 text-[11px]">
+                                <span className="w-8 font-mono text-slate-500">5h</span>
+                                <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-white/90">
+                                  <div
+                                    className={`h-full rounded-full ${
+                                      prov5h <= 15
+                                        ? 'bg-rose-500'
+                                        : prov5h <= 40
+                                          ? 'bg-amber-500'
+                                          : 'bg-sky-600'
+                                    }`}
+                                    style={{ width: `${prov5h}%` }}
+                                  />
+                                </div>
+                                <span className="shrink-0 font-mono text-[11px] font-semibold text-slate-700">
+                                  {isZh ? `剩 ${prov5h}%` : `${prov5h}% left`}
+                                </span>
+                              </div>
+                              <div className="mt-1 text-[10px] text-slate-400">
+                                {formatResetCountdown(provBal?.quotaWindowPrimary?.resetsAt, isZh)}
+                              </div>
+                            </div>
+                          )}
+                          {provSec !== null && (
+                            <div>
+                              <div className="flex items-center gap-2 text-[11px]">
+                                <span className="w-8 text-slate-500">{isZh ? '周期' : 'Plan'}</span>
+                                <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-white/90">
+                                  <div
+                                    className={`h-full rounded-full ${
+                                      provSec <= 15
+                                        ? 'bg-rose-500'
+                                        : provSec <= 40
+                                          ? 'bg-amber-500'
+                                          : 'bg-sky-600'
+                                    }`}
+                                    style={{ width: `${provSec}%` }}
+                                  />
+                                </div>
+                                <span className="shrink-0 font-mono text-[11px] font-semibold text-slate-700">
+                                  {isZh ? `剩 ${provSec}%` : `${provSec}% left`}
+                                </span>
+                              </div>
+                              <div className="mt-1 text-[10px] text-slate-400">
+                                {formatResetCountdown(provBal?.quotaWindowSecondary?.resetsAt, isZh)}
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
                 {agentProfiles.length === 0 && distributed.length === 0 ? (
                   <div className="rounded-2xl border border-dashed border-slate-200 bg-white/70 px-4 py-3 text-[11px] text-slate-400">
                     {isZh ? '尚未配置账号，点击右上角添加或登录本机 CLI。' : 'No accounts configured yet.'}
@@ -415,14 +401,29 @@ export function AccountsPoolTab() {
                 ) : (
                   agentProfiles.map((q) => {
                     const isLoggedIn = Boolean(q.authenticated);
+                    const cardBalance = q.balanceInfo ?? (q.isDefault ? agent.balanceInfo : null);
                     const card5hRemain =
-                      q.window5hRemainingPercent ?? (q.isDefault ? primaryRemaining : null);
+                      q.window5hRemainingPercent ??
+                      (cardBalance?.quotaWindowPrimary
+                        ? Math.max(0, Math.round(100 - cardBalance.quotaWindowPrimary.usedPercent))
+                        : q.isDefault
+                          ? primaryRemaining
+                          : null);
                     const card5hReset =
-                      q.window5hResetsAt ?? (q.isDefault ? agent.quotaWindowPrimary?.resetsAt : null);
+                      q.window5hResetsAt ??
+                      cardBalance?.quotaWindowPrimary?.resetsAt ??
+                      (q.isDefault ? agent.quotaWindowPrimary?.resetsAt : null);
                     const cardWeeklyRemain =
-                      q.windowWeeklyRemainingPercent ?? (q.isDefault ? weeklyRemaining : null);
+                      q.windowWeeklyRemainingPercent ??
+                      (cardBalance?.quotaWindowSecondary
+                        ? Math.max(0, Math.round(100 - cardBalance.quotaWindowSecondary.usedPercent))
+                        : q.isDefault
+                          ? weeklyRemaining
+                          : null);
                     const cardWeeklyReset =
-                      q.windowWeeklyResetsAt ?? (q.isDefault ? agent.quotaWindowSecondary?.resetsAt : null);
+                      q.windowWeeklyResetsAt ??
+                      cardBalance?.quotaWindowSecondary?.resetsAt ??
+                      (q.isDefault ? agent.quotaWindowSecondary?.resetsAt : null);
                     const show5h = card5hRemain !== null && card5hRemain !== undefined;
                     const showWeekly = cardWeeklyRemain !== null && cardWeeklyRemain !== undefined;
                     const fallbackRemain = Math.max(0, 100 - q.quotaUsedPercent);
@@ -469,11 +470,12 @@ export function AccountsPoolTab() {
                                   {q.planLabel}
                                 </span>
                               )}
+                              {cardBalance && <BalanceBadge balance={cardBalance} isZh={isZh} />}
                             </div>
                           </div>
 
                           <div className="flex shrink-0 items-center gap-1.5">
-                            {!isLoggedIn && (agent.available || Boolean(agent.consoleKeyUrl)) && (
+                            {!isLoggedIn && (agent.supportsOAuthLogin || agent.supportsApiKeyInAccounts) && (
                               <button
                                 type="button"
                                 onClick={() =>
@@ -486,8 +488,18 @@ export function AccountsPoolTab() {
                                 }
                                 className="inline-flex items-center gap-1 rounded-lg bg-sky-600 px-2.5 py-0.5 text-[10px] font-semibold text-white hover:bg-sky-700"
                               >
-                                <ExternalLink className="h-3 w-3" />
-                                {isZh ? '去浏览器登录' : 'Sign in'}
+                                {agent.available && agent.supportsOAuthLogin ? (
+                                  <ExternalLink className="h-3 w-3" />
+                                ) : (
+                                  <KeyRound className="h-3 w-3" />
+                                )}
+                                {agent.available && agent.supportsOAuthLogin
+                                  ? isZh
+                                    ? '去浏览器登录'
+                                    : 'Sign in'
+                                  : isZh
+                                    ? '配置密钥'
+                                    : 'Add Key'}
                               </button>
                             )}
                             {isLoggedIn && agent.available && agent.supportsOAuthLogin && q.authKind !== 'api_key' && (
@@ -596,6 +608,27 @@ export function AccountsPoolTab() {
                                   {formatResetCountdown(cardWeeklyReset, isZh)}
                                 </div>
                               </div>
+                            )}
+                          </div>
+                        ) : cardBalance && cardBalance.totalBalance !== null && cardBalance.totalBalance !== undefined ? (
+                          <div className="mt-2.5 flex flex-wrap items-center gap-3 text-[11px] text-slate-600">
+                            <span className="font-semibold text-emerald-700">
+                              {isZh ? '账户余额：' : 'Balance: '}
+                              <span className="font-mono">
+                                {formatMoneyText(cardBalance.totalBalance, cardBalance.currency)}
+                              </span>
+                            </span>
+                            {cardBalance.toppedUpBalance !== null && cardBalance.toppedUpBalance !== undefined && (
+                              <span className="text-[10px] text-slate-400">
+                                {isZh ? '充值 ' : 'Topped up '}
+                                {formatMoneyText(cardBalance.toppedUpBalance, cardBalance.currency)}
+                              </span>
+                            )}
+                            {cardBalance.grantedBalance !== null && cardBalance.grantedBalance !== undefined && (
+                              <span className="text-[10px] text-slate-400">
+                                {isZh ? '赠送 ' : 'Granted '}
+                                {formatMoneyText(cardBalance.grantedBalance, cardBalance.currency)}
+                              </span>
                             )}
                           </div>
                         ) : (

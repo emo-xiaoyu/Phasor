@@ -331,13 +331,22 @@ export const piAdapter: AgentAdapter = {
       });
       piEnvOverrides.PHASOR_PROVIDER_API_KEY = ctx.providerConfig.apiKey;
     } else {
-      if (ctx.envOverrides.PHASOR_PI_PROVIDER && (!ctx.model || !ctx.model.includes('/'))) {
-        args.push('--provider', ctx.envOverrides.PHASOR_PI_PROVIDER);
-        subagentInheritedArgs.push('--provider', ctx.envOverrides.PHASOR_PI_PROVIDER);
-      }
-      if (ctx.model) {
-        args.push('--model', ctx.model);
-        subagentInheritedArgs.push('--model', ctx.model);
+      const explicitProvider = ctx.envOverrides.PHASOR_PI_PROVIDER?.trim();
+      if (ctx.model && ctx.model.includes('/')) {
+        const slash = ctx.model.indexOf('/');
+        const modelProvider = ctx.model.slice(0, slash);
+        const modelId = ctx.model.slice(slash + 1);
+        args.push('--provider', modelProvider, '--model', modelId);
+        subagentInheritedArgs.push('--provider', modelProvider, '--model', modelId);
+      } else {
+        if (explicitProvider) {
+          args.push('--provider', explicitProvider);
+          subagentInheritedArgs.push('--provider', explicitProvider);
+        }
+        if (ctx.model) {
+          args.push('--model', ctx.model);
+          subagentInheritedArgs.push('--model', ctx.model);
+        }
       }
     }
 

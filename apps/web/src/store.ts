@@ -1,4 +1,5 @@
 import {
+  type AccountBalanceInfo,
   type AgentDetection,
   type AgentId,
   type AgentInstallJob,
@@ -335,6 +336,7 @@ interface PhasorUiState {
   showSettingsModal: boolean;
   settingsTab: SettingsTab;
   installJobs: Record<string, AgentInstallJob>;
+  providerBalances: Record<string, AccountBalanceInfo>;
   activeLoginSession: AgentLoginSession | null;
   authModalState: AgentAuthModalState | null;
   previewFile: { path: string; content: string } | null;
@@ -400,6 +402,8 @@ interface PhasorUiState {
     createNewSlot?: boolean;
     setAsDefault?: boolean;
     loginMode?: AgentLoginMode;
+    oauthProvider?: string;
+    oauthMethod?: string;
     labelHint?: string;
   }) => Promise<AgentLoginSession>;
   submitAgentLoginCode: (sessionId: string, code: string) => Promise<void>;
@@ -416,6 +420,7 @@ interface PhasorUiState {
   disconnectRuntimeTarget: (targetId: string) => Promise<void>;
   selectRuntimeTarget: (targetId: string) => Promise<void>;
   refreshAgents: () => Promise<void>;
+  refreshProviderBalances: (force?: boolean) => Promise<void>;
   selectTask: (taskId: string | null) => Promise<void>;
   hydrateTasks: (taskIds: string[]) => Promise<void>;
   refreshDiff: (taskId: string) => Promise<void>;
@@ -596,6 +601,7 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
   showSettingsModal: false,
   settingsTab: 'agents',
   installJobs: {},
+  providerBalances: {},
   activeLoginSession: null,
   authModalState: null,
   previewFile: null,
@@ -888,6 +894,8 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
       createNewSlot: input.createNewSlot,
       setAsDefault: input.setAsDefault,
       loginMode: input.loginMode,
+      oauthProvider: input.oauthProvider,
+      oauthMethod: input.oauthMethod,
       labelHint: input.labelHint
     });
     set({ activeLoginSession: session });
@@ -977,6 +985,7 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
       void get().hydrateTasks(validCanvasItems.map((i) => i.taskId));
     }
     void get().refreshRuntimeTargets();
+    void get().refreshProviderBalances(false);
   },
   async refreshRuntimeTargets() {
     try {
@@ -1064,9 +1073,23 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
     }
   },
 
+  async refreshProviderBalances(force = false) {
+    try {
+      const res = await api.listProviderBalances(force);
+      const map: Record<string, AccountBalanceInfo> = {};
+      for (const item of res.balances) {
+        map[item.providerId] = item.balance;
+      }
+      set({ providerBalances: map });
+    } catch {
+      // Best-effort live balance check
+    }
+  },
+
   async refreshAgents() {
     const [agents, quotas] = await Promise.all([api.getAgents(true), api.listQuotas()]);
     set({ agents, quotas });
+    void get().refreshProviderBalances(true);
   },
 
   async selectTask(taskId) {

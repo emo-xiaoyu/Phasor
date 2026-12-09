@@ -11,6 +11,7 @@ import {
   detectAgents,
   detectAgentsLive,
   disposeAcpSessionPool,
+  extractPiEnvProviders,
   getAdapter,
   getAgentLifecycleMeta,
   getCachedAgents,
@@ -23,6 +24,7 @@ import {
   normalizeAnthropicSdkBaseUrl,
   normalizeOpenAiBaseUrl,
   probeAcpAgent,
+  probeApiBalance,
   provisionIsolatedAccountSlot,
   runAgentInstall,
   setCustomCommandPaths,
@@ -51,6 +53,7 @@ import {
 } from '@phasor/core';
 import { BuiltinAgentIdSchema } from '@phasor/protocol';
 import type {
+  AccountBalanceInfo,
   AcpProbeResult,
   AgentDetection,
   AgentId,
@@ -106,6 +109,7 @@ import type {
   OrchestrationStatusResponse,
   PhasorSettings,
   PickFolderResponse,
+  ProviderBalanceSnapshot,
   ProviderModelSpec,
   ProviderProtocol,
   QuotaProfile,
@@ -496,13 +500,20 @@ export class PhasorRuntime {
     setCustomCommandPaths(customPaths);
 
     const activeEnvByAgent: Partial<Record<AgentId, Record<string, string>>> = {};
+    const allProfileEnvsByAgent: Partial<Record<AgentId, Array<Record<string, string>>>> = {};
     for (const prof of this.store.listQuotaProfiles()) {
-      if (prof.isDefault && Object.keys(prof.envOverrides ?? {}).length > 0) {
-        activeEnvByAgent[prof.agentId] = prof.envOverrides;
+      const env = prof.envOverrides ?? {};
+      if (Object.keys(env).length > 0) {
+        if (prof.isDefault) {
+          activeEnvByAgent[prof.agentId] = env;
+        }
+        const list = allProfileEnvsByAgent[prof.agentId] ?? [];
+        list.push(env);
+        allProfileEnvsByAgent[prof.agentId] = list;
       }
     }
 
-    const live = await detectAgentsLive({ forceRefresh, activeEnvByAgent });
+    const live = await detectAgentsLive({ forceRefresh, activeEnvByAgent, allProfileEnvsByAgent });
     const genericDefaults = new Set([
       'Antigravity Local Auth',
       'Claude Local Auth',
@@ -582,6 +593,9 @@ export class PhasorRuntime {
           patch.windowWeeklyRemainingPercent = remainWk;
           patch.windowWeeklyResetsAt = agent.quotaWindowSecondary.resetsAt ?? null;
         }
+        if (agent.balanceInfo) {
+          patch.balanceInfo = agent.balanceInfo;
+        }
         if (activeAccount?.email && def.accountEmail !== activeAccount.email) {
           patch.accountEmail = activeAccount.email;
         }
@@ -638,7 +652,88 @@ export class PhasorRuntime {
       }
     }
 
+    // Probe live balances for API-key accounts (e.g. non-default dsh or Pi vendor keys)
+    void this.refreshApiKeyProfileBalances(forceRefresh).catch(() => {});
+
     return live;
+  }
+
+  private async probeSingleProfileBalance(
+    profile: QuotaProfile,
+    forceRefresh = false
+  ): Promise<AccountBalanceInfo | null> {
+    const env = profile.envOverrides ?? {};
+    if (profile.agentId === 'dsh') {
+      const apiKey = env.DEEPSEEK_API_KEY?.trim() || env.OPENAI_API_KEY?.trim() || '';
+      if (!apiKey) return null;
+      return probeApiBalance({
+        apiKey,
+        baseUrl: env.DEEPSEEK_BASE_URL || 'https://api.deepseek.com',
+        providerHint: 'deepseek',
+        forceRefresh
+      });
+    }
+    if (profile.agentId === 'pi') {
+      const piProvs = extractPiEnvProviders(env);
+      const primary = piProvs[0];
+      if (!primary?.apiKey) return null;
+      return probeApiBalance({
+        apiKey: primary.apiKey,
+        baseUrl: primary.baseUrlHint,
+        providerHint: primary.providerId,
+        forceRefresh
+      });
+    }
+    return null;
+  }
+
+  async refreshApiKeyProfileBalances(forceRefresh = false): Promise<void> {
+    const targets = this.store
+      .listQuotaProfiles()
+      .filter((p) => p.agentId === 'dsh' || p.agentId === 'pi');
+    await Promise.all(
+      targets.map(async (profile) => {
+        const balance = await this.probeSingleProfileBalance(profile, forceRefresh);
+        if (!balance) return;
+        const patch: Partial<QuotaProfile> = { balanceInfo: balance };
+        if (balance.quotaWindowPrimary) {
+          patch.window5hRemainingPercent = Math.max(
+            0,
+            Math.round(100 - balance.quotaWindowPrimary.usedPercent)
+          );
+          patch.window5hResetsAt = balance.quotaWindowPrimary.resetsAt ?? null;
+          patch.quotaUsedPercent = balance.quotaWindowPrimary.usedPercent;
+        }
+        if (balance.quotaWindowSecondary) {
+          patch.windowWeeklyRemainingPercent = Math.max(
+            0,
+            Math.round(100 - balance.quotaWindowSecondary.usedPercent)
+          );
+          patch.windowWeeklyResetsAt = balance.quotaWindowSecondary.resetsAt ?? null;
+        }
+        this.updateQuotaProfile(profile.id, patch);
+      })
+    );
+  }
+
+  async probeProviderBalances(forceRefresh = false): Promise<ProviderBalanceSnapshot[]> {
+    const providers = (this.store.getSettings().providers ?? []).filter(
+      (p) => p.enabled && Boolean(p.apiKey?.trim())
+    );
+    const settled = await Promise.all(
+      providers.map(async (prov): Promise<ProviderBalanceSnapshot | null> => {
+        const balance = await probeApiBalance({
+          apiKey: prov.apiKey,
+          baseUrl: prov.baseUrl,
+          providerHint: prov.presetId || prov.name,
+          newApiQuotaCheck: prov.newApiQuotaCheck,
+          forceRefresh
+        });
+        if (!balance) return null;
+        return { providerId: prov.id, balance };
+      })
+    );
+    return settled.filter((x): x is ProviderBalanceSnapshot => x !== null);
   }
 
   listSpecialists(): SpecialistPreset[] {
@@ -4080,7 +4175,7 @@ When running inside Phasor, these environment variables are injected automatical
     this.store.upsertQuotaProfile(profile);
     const sanitized = this.sanitizeQuotaProfile(profile);
     this.broadcast({ event: 'quota.updated', payload: sanitized });
-    if (input.isDefault) {
+    if (input.isDefault || input.agentId === 'pi' || input.agentId === 'dsh') {
       void this.detectAgents(true)
         .then((list) => this.broadcast({ event: 'agents.updated', payload: list }))
         .catch(() => {});
@@ -4401,6 +4496,8 @@ When running inside Phasor, these environment variables are injected automatical
       createNewSlot: Boolean(input.createNewSlot),
       setAsDefault: input.setAsDefault ?? true,
       loginMode: input.loginMode ?? 'browser_oauth',
+      oauthProvider: input.oauthProvider?.trim() || null,
+      oauthMethod: input.oauthMethod?.trim() || null,
       status: 'starting',
       authUrl: null,
       deviceCode: null,
@@ -4418,6 +4515,8 @@ When running inside Phasor, these environment variables are injected automatical
       dataDir: this.dataDir,
       envOverrides,
       loginMode: session.loginMode,
+      oauthProvider: session.oauthProvider,
+      oauthMethod: session.oauthMethod,
       onUpdate: (patch) => {
         if (patch.status) session.status = patch.status;
         if (patch.authUrl !== undefined) session.authUrl = patch.authUrl;
@@ -4437,15 +4536,23 @@ When running inside Phasor, these environment variables are injected automatical
           if (agentId === 'antigravity') invalidateAntigravityProbeCache();
           const finalEmail = session.detectedEmail;
           const finalPlan = session.detectedPlan;
+          const finalEnvOverrides: Record<string, string> = {
+            ...envOverrides,
+            ...(agentId === 'pi' && session.oauthProvider ? { PHASOR_PI_PROVIDER: session.oauthProvider } : {})
+          };
           const labelName =
             input.labelHint?.trim() ||
-            (finalEmail ? `${finalEmail}${finalPlan ? ` (${finalPlan})` : ''}` : `${detected.label} Account`);
+            (finalEmail
+              ? `${finalEmail}${finalPlan && !finalPlan.includes(finalEmail) ? ` (${finalPlan})` : ''}`
+              : session.oauthProvider
+                ? `${session.oauthProvider} (${detected.label})`
+                : `${detected.label} Account`);
           const existing = resolvedProfileId ? this.store.getQuotaProfile(resolvedProfileId) : undefined;
           const savedProfile: QuotaProfile = existing
             ? {
                 ...existing,
                 name: labelName,
-                envOverrides,
+                envOverrides: finalEnvOverrides,
                 quotaUsedPercent: 0,
                 status: 'healthy',
                 accountEmail: finalEmail ?? existing.accountEmail ?? null,
@@ -4456,7 +4563,7 @@ When running inside Phasor, these environment variables are injected automatical
                 id: resolvedProfileId ?? crypto.randomUUID(),
                 name: labelName,
                 agentId,
-                envOverrides,
+                envOverrides: finalEnvOverrides,
                 quotaUsedPercent: 0,
                 status: 'healthy',
                 isDefault: false,

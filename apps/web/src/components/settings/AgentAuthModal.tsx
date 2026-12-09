@@ -1,4 +1,8 @@
-import type { AgentId, AgentLoginMode } from '@phasor/protocol';
+import {
+  PI_OFFICIAL_API_PROVIDERS,
+  type AgentId,
+  type AgentLoginMode
+} from '@phasor/protocol';
 import {
   Check,
   CheckCircle2,
@@ -24,7 +28,7 @@ const DEFAULT_ENV_KEY: Partial<Record<AgentId, string>> = {
   gemini: 'GEMINI_API_KEY',
   antigravity: 'GEMINI_API_KEY',
   opencode: 'OPENAI_API_KEY',
-  pi: 'OPENAI_API_KEY',
+  pi: 'MINIMAX_API_KEY',
   dsh: 'DEEPSEEK_API_KEY'
 };
 
@@ -36,6 +40,7 @@ export function AgentAuthModal() {
     activeLoginSession,
     closeAuthModal,
     closeSettings,
+    openSettings,
     setShowTerminal,
     startAgentLogin,
     submitAgentLoginCode,
@@ -49,42 +54,77 @@ export function AgentAuthModal() {
   const existingProfiles = quotas.filter((q) => q.agentId === authModalState?.agentId);
   const hasSignedIn = existingProfiles.some((p) => p.authenticated);
 
+  const supportsOAuth = Boolean(agent?.supportsOAuthLogin);
+  const supportsApiKey = Boolean(agent?.supportsApiKeyInAccounts);
+  const isPi = agent?.id === 'pi';
+  const isAntigravity = agent?.id === 'antigravity';
+
   const [mode, setMode] = useState<'oauth' | 'apikey'>('oauth');
   const [createNewSlot, setCreateNewSlot] = useState(false);
   const [setAsDefault, setSetAsDefault] = useState(true);
   const [loginMode, setLoginMode] = useState<AgentLoginMode>('browser_oauth');
+  const [selectedOAuthProvider, setSelectedOAuthProvider] = useState<string>('');
   const [authCode, setAuthCode] = useState('');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [showManualCode, setShowManualCode] = useState(false);
   const [errorText, setErrorText] = useState<string | null>(null);
 
-  // API Key form fields
+  // API Key form fields (dsh official key & Pi multi-vendor official key)
+  const [selectedPiVendorId, setSelectedPiVendorId] = useState<string>(PI_OFFICIAL_API_PROVIDERS[0].id);
   const [acctName, setAcctName] = useState('');
   const [planLabel, setPlanLabel] = useState('');
-  const [envKey, setEnvKey] = useState('API_KEY');
+  const [envKey, setEnvKey] = useState('DEEPSEEK_API_KEY');
   const [envValue, setEnvValue] = useState('');
   const [savingKey, setSavingKey] = useState(false);
 
+  const selectedPiVendor =
+    PI_OFFICIAL_API_PROVIDERS.find((p) => p.id === selectedPiVendorId) ?? PI_OFFICIAL_API_PROVIDERS[0];
+
   useEffect(() => {
     if (!authModalState?.open || !agent) return;
-    const initial =
-      authModalState.initialMode ?? (agent.supportsOAuthLogin ? 'oauth' : 'apikey');
+    const canOAuth = Boolean(agent.supportsOAuthLogin);
+    const canKey = Boolean(agent.supportsApiKeyInAccounts);
+    let initial: 'oauth' | 'apikey' = canOAuth ? 'oauth' : 'apikey';
+    if (authModalState.initialMode === 'oauth' && canOAuth) initial = 'oauth';
+    if (authModalState.initialMode === 'apikey' && canKey) initial = 'apikey';
     setMode(initial);
     setCreateNewSlot(
-      authModalState.createNewSlot !== undefined
-        ? authModalState.createNewSlot
-        : !authModalState.profileId && hasSignedIn
+      agent.id === 'antigravity'
+        ? false
+        : authModalState.createNewSlot !== undefined
+          ? authModalState.createNewSlot
+          : !authModalState.profileId && hasSignedIn
     );
     setSetAsDefault(true);
     setLoginMode('browser_oauth');
+    setSelectedOAuthProvider(agent.oauthProviders?.[0]?.id ?? '');
     setAuthCode('');
     setShowManualCode(false);
     setErrorText(null);
-    setAcctName('');
-    setPlanLabel('');
-    setEnvKey(DEFAULT_ENV_KEY[agent.id] ?? 'API_KEY');
+
+    if (agent.id === 'pi') {
+      const firstVendor = PI_OFFICIAL_API_PROVIDERS[0];
+      setSelectedPiVendorId(firstVendor.id);
+      setAcctName(firstVendor.label);
+      setPlanLabel(firstVendor.id);
+      setEnvKey(firstVendor.envKey);
+    } else if (agent.id === 'dsh') {
+      setAcctName('DeepSeek 官方 Key');
+      setPlanLabel('按量计费');
+      setEnvKey('DEEPSEEK_API_KEY');
+    } else {
+      setAcctName('');
+      setPlanLabel('');
+      setEnvKey(DEFAULT_ENV_KEY[agent.id] ?? 'API_KEY');
+    }
     setEnvValue('');
-  }, [authModalState?.open, authModalState?.agentId, authModalState?.profileId, authModalState?.createNewSlot, authModalState?.initialMode]);
+  }, [
+    authModalState?.open,
+    authModalState?.agentId,
+    authModalState?.profileId,
+    authModalState?.createNewSlot,
+    authModalState?.initialMode
+  ]);
 
   if (!authModalState?.open || !agent) return null;
 
@@ -94,6 +134,16 @@ export function AgentAuthModal() {
     sessionForAgent?.status === 'starting' ||
     sessionForAgent?.status === 'waiting_browser' ||
     sessionForAgent?.status === 'waiting_code';
+
+  const handleSelectPiVendor = (vendorId: string) => {
+    setSelectedPiVendorId(vendorId);
+    const spec = PI_OFFICIAL_API_PROVIDERS.find((p) => p.id === vendorId);
+    if (spec) {
+      setAcctName(spec.label);
+      setPlanLabel(spec.id);
+      setEnvKey(spec.envKey);
+    }
+  };
 
   const copyText = async (label: string, val: string) => {
     try {
@@ -107,13 +157,16 @@ export function AgentAuthModal() {
 
   const handleStartOAuth = async () => {
     setErrorText(null);
+    const chosenOAuth = agent.oauthProviders?.find((p) => p.id === selectedOAuthProvider);
     try {
       await startAgentLogin({
         agentId: agent.id,
-        profileId: createNewSlot ? null : (authModalState.profileId ?? null),
-        createNewSlot,
+        profileId: isAntigravity ? null : createNewSlot ? null : (authModalState.profileId ?? null),
+        createNewSlot: isAntigravity ? false : createNewSlot,
         setAsDefault,
-        loginMode
+        loginMode,
+        oauthProvider: chosenOAuth?.id || undefined,
+        oauthMethod: chosenOAuth?.method || undefined
       });
     } catch (err) {
       setErrorText(err instanceof Error ? err.message : String(err));
@@ -133,10 +186,14 @@ export function AgentAuthModal() {
     setSavingKey(true);
     setErrorText(null);
     try {
+      const envOverrides: Record<string, string> = {
+        [envKey.trim()]: envValue.trim(),
+        ...(isPi ? { PHASOR_PI_PROVIDER: selectedPiVendor.id } : {})
+      };
       await api.createQuota({
         name: acctName.trim(),
         agentId: agent.id,
-        envOverrides: { [envKey.trim()]: envValue.trim() },
+        envOverrides,
         quotaUsedPercent: 0,
         status: 'healthy',
         isDefault: setAsDefault,
@@ -144,7 +201,7 @@ export function AgentAuthModal() {
         fallbackAgentId: null,
         fallbackProfileId: null,
         accountEmail: acctName.includes('@') ? acctName.trim() : null,
-        planLabel: planLabel.trim() || 'API Key'
+        planLabel: planLabel.trim() || (isPi ? selectedPiVendor.id : 'API Key')
       });
       await bootstrap();
       closeAuthModal();
@@ -154,6 +211,9 @@ export function AgentAuthModal() {
       setSavingKey(false);
     }
   };
+
+  const activeConsoleUrl = isPi ? selectedPiVendor.consoleUrl : agent.consoleKeyUrl;
+  const showModeTabs = supportsOAuth && supportsApiKey;
 
   return (
     <div
@@ -173,7 +233,19 @@ export function AgentAuthModal() {
               <h3 className="text-sm font-bold text-slate-900">
                 {agent.label} · {t.settings.agentAuthModal.titleSuffix}
               </h3>
-              <p className="mt-0.5 text-[11px] text-slate-500">{t.settings.agentAuthModal.subtitle}</p>
+              <p className="mt-0.5 text-[11px] text-slate-500">
+                {supportsOAuth && !supportsApiKey
+                  ? isZh
+                    ? '通过官方浏览器 OAuth 完成授权登录；如需接入第三方中转或 Token Plan，请前往「服务商」。'
+                    : 'Sign in via official browser OAuth. For third-party relays or Token Plans, use Providers.'
+                  : isPi
+                    ? isZh
+                      ? '支持 Pi 官方浏览器 OAuth 订阅登录，或按厂商配置官方 API Key 自动解锁该厂商模型。'
+                      : 'Sign in with Pi official OAuth or add a vendor API key to unlock that vendor’s models.'
+                    : isZh
+                      ? '配置 DeepSeek 官方 API Key，自动实时查询账户余额并支持按量计费调用。'
+                      : 'Configure your official DeepSeek API key with live credit balance inspection.'}
+              </p>
             </div>
           </div>
           <button
@@ -186,9 +258,9 @@ export function AgentAuthModal() {
         </div>
 
         <div className="flex-1 space-y-4 overflow-y-auto p-5 text-xs">
-          {/* Mode Switcher */}
-          <div className="inline-flex rounded-xl border border-slate-200 bg-slate-100/80 p-1">
-            {agent.supportsOAuthLogin && (
+          {/* Mode Switcher — only rendered when an agent officially supports BOTH OAuth & API Key (Pi) */}
+          {showModeTabs && (
+            <div className="inline-flex rounded-xl border border-slate-200 bg-slate-100/80 p-1">
               <button
                 type="button"
                 onClick={() => setMode('oauth')}
@@ -199,18 +271,18 @@ export function AgentAuthModal() {
                 <Globe className="h-3.5 w-3.5 text-sky-600" />
                 <span>{t.settings.agentAuthModal.oauthTab}</span>
               </button>
-            )}
-            <button
-              type="button"
-              onClick={() => setMode('apikey')}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-medium transition ${
-                mode === 'apikey' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-500 hover:text-slate-800'
-              }`}
-            >
-              <KeyRound className="h-3.5 w-3.5 text-amber-600" />
-              <span>{t.settings.agentAuthModal.apiKeyTab}</span>
-            </button>
-          </div>
+              <button
+                type="button"
+                onClick={() => setMode('apikey')}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-medium transition ${
+                  mode === 'apikey' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-500 hover:text-slate-800'
+                }`}
+              >
+                <KeyRound className="h-3.5 w-3.5 text-amber-600" />
+                <span>{isPi ? (isZh ? '官方厂商 API Key' : 'Vendor API Key') : t.settings.agentAuthModal.apiKeyTab}</span>
+              </button>
+            </div>
+          )}
 
           {errorText && (
             <div className="flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-[11px] text-rose-800">
@@ -219,7 +291,7 @@ export function AgentAuthModal() {
             </div>
           )}
 
-          {mode === 'oauth' && agent.supportsOAuthLogin ? (
+          {mode === 'oauth' && supportsOAuth ? (
             <div className="space-y-4">
               {!agent.available && (
                 <div className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-[11px] text-amber-800">
@@ -229,17 +301,57 @@ export function AgentAuthModal() {
                 </div>
               )}
 
+              {/* Official OAuth Provider Selector for OpenCode & Pi */}
+              {agent.oauthProviders && agent.oauthProviders.length > 0 && (
+                <div className="space-y-2 rounded-2xl border border-slate-200/90 bg-slate-50/70 p-4">
+                  <div className="text-[11px] font-semibold text-slate-700">
+                    {isZh ? '选择官方 OAuth 登录渠道' : 'Choose Official OAuth Provider'}
+                  </div>
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    {agent.oauthProviders.map((prov) => {
+                      const active = selectedOAuthProvider === prov.id;
+                      return (
+                        <button
+                          key={prov.id}
+                          type="button"
+                          disabled={isRunning}
+                          onClick={() => setSelectedOAuthProvider(prov.id)}
+                          className={`rounded-xl border px-3 py-2 text-left transition ${
+                            active
+                              ? 'border-sky-400 bg-sky-50/90 text-sky-950 shadow-2xs'
+                              : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300'
+                          }`}
+                        >
+                          <div className="font-semibold text-[11px]">{prov.label}</div>
+                          {prov.description && (
+                            <div className="mt-0.5 text-[10px] text-slate-500">{prov.description}</div>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
               <div className="space-y-2.5 rounded-2xl border border-slate-200/90 bg-slate-50/70 p-4">
-                <label className="flex cursor-pointer items-start gap-2 text-[11px] text-slate-700">
-                  <input
-                    type="checkbox"
-                    checked={createNewSlot}
-                    disabled={isRunning}
-                    onChange={(e) => setCreateNewSlot(e.target.checked)}
-                    className="mt-0.5 rounded border-slate-300 text-sky-600"
-                  />
-                  <span>{t.settings.agentAuthModal.isolatedSlotLabel}</span>
-                </label>
+                {isAntigravity ? (
+                  <div className="text-[11px] leading-relaxed text-slate-600">
+                    {isZh
+                      ? 'Antigravity CLI 与本机 Antigravity 桌面应用共用同一系统登录凭据；未登录时点击下方按钮跳转 Google OAuth 即可完成授权。'
+                      : 'Antigravity CLI shares system credentials with the Antigravity desktop app.'}
+                  </div>
+                ) : (
+                  <label className="flex cursor-pointer items-start gap-2 text-[11px] text-slate-700">
+                    <input
+                      type="checkbox"
+                      checked={createNewSlot}
+                      disabled={isRunning}
+                      onChange={(e) => setCreateNewSlot(e.target.checked)}
+                      className="mt-0.5 rounded border-slate-300 text-sky-600"
+                    />
+                    <span>{t.settings.agentAuthModal.isolatedSlotLabel}</span>
+                  </label>
+                )}
 
                 <label className="flex cursor-pointer items-start gap-2 text-[11px] text-slate-700">
                   <input
@@ -287,28 +399,43 @@ export function AgentAuthModal() {
                 )}
               </div>
 
-              <div className="flex items-center justify-between gap-2">
-                <button
-                  type="button"
-                  disabled={!agent.available || isRunning}
-                  onClick={() => void handleStartOAuth()}
-                  className="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-4 py-2 font-semibold text-white shadow-xs transition hover:bg-slate-800 disabled:opacity-40"
-                >
-                  {isRunning ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <ExternalLink className="h-3.5 w-3.5" />
-                  )}
-                  <span>{t.settings.agentAuthModal.startBrowserLogin}</span>
-                </button>
-
-                {isRunning && sessionForAgent && (
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
                   <button
                     type="button"
-                    onClick={() => void cancelAgentLogin(sessionForAgent.id)}
-                    className="rounded-xl border border-slate-200 bg-white px-3 py-2 font-medium text-slate-600 hover:bg-slate-50"
+                    disabled={!agent.available || isRunning}
+                    onClick={() => void handleStartOAuth()}
+                    className="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-4 py-2 font-semibold text-white shadow-xs transition hover:bg-slate-800 disabled:opacity-40"
                   >
-                    {t.settings.agentAuthModal.cancelLogin}
+                    {isRunning ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <ExternalLink className="h-3.5 w-3.5" />
+                    )}
+                    <span>{t.settings.agentAuthModal.startBrowserLogin}</span>
+                  </button>
+
+                  {isRunning && sessionForAgent && (
+                    <button
+                      type="button"
+                      onClick={() => void cancelAgentLogin(sessionForAgent.id)}
+                      className="rounded-xl border border-slate-200 bg-white px-3 py-2 font-medium text-slate-600 hover:bg-slate-50"
+                    >
+                      {t.settings.agentAuthModal.cancelLogin}
+                    </button>
+                  )}
+                </div>
+
+                {!supportsApiKey && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      closeAuthModal();
+                      openSettings('providers');
+                    }}
+                    className="text-[11px] font-medium text-sky-700 hover:underline"
+                  >
+                    {isZh ? '使用第三方 API / Token Plan？前往服务商 →' : 'Use Third-Party API / Token Plan? →'}
                   </button>
                 )}
               </div>
@@ -389,7 +516,7 @@ export function AgentAuthModal() {
                         onClick={() => void copyText('code', sessionForAgent.deviceCode!)}
                         className="inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-white px-2.5 py-1 text-[11px] font-medium text-amber-900 hover:bg-amber-100"
                       >
-                        {copiedKey === 'code' ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                        {copiedKey === 'code' ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
                         {copiedKey === 'code' ? t.settings.agentAuthModal.copied : 'Copy'}
                       </button>
                     </div>
@@ -426,20 +553,70 @@ export function AgentAuthModal() {
               )}
             </div>
           ) : (
-            <form onSubmit={handleSaveApiKey} className="space-y-3">
-              {agent.consoleKeyUrl && (
+            <form onSubmit={handleSaveApiKey} className="space-y-3.5">
+              {/* Official Pi Multi-Vendor Picker */}
+              {isPi && (
+                <div className="space-y-2 rounded-2xl border border-slate-200/90 bg-slate-50/70 p-3.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold text-slate-800">
+                      {isZh
+                        ? '选择模型厂商（配置哪家的 Key 即解锁哪家的官方模型）'
+                        : 'Select Vendor (configuring a vendor key unlocks its models in Pi)'}
+                    </span>
+                    <span className="rounded bg-white px-1.5 py-0.5 font-mono text-[10px] text-slate-500">
+                      {selectedPiVendor.envKey}
+                    </span>
+                  </div>
+                  <div className="grid max-h-40 grid-cols-2 gap-1.5 overflow-y-auto pr-0.5 sm:grid-cols-3">
+                    {PI_OFFICIAL_API_PROVIDERS.map((spec) => {
+                      const active = spec.id === selectedPiVendor.id;
+                      return (
+                        <button
+                          key={spec.id}
+                          type="button"
+                          onClick={() => handleSelectPiVendor(spec.id)}
+                          className={`truncate rounded-lg border px-2.5 py-1.5 text-left text-[11px] font-medium transition ${
+                            active
+                              ? 'border-sky-400 bg-sky-50 font-semibold text-sky-900'
+                              : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300'
+                          }`}
+                        >
+                          {spec.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {selectedPiVendor.defaultModels.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1 pt-1">
+                      <span className="text-[10px] text-slate-500">
+                        {isZh ? '将解锁模型：' : 'Unlocks models:'}
+                      </span>
+                      {selectedPiVendor.defaultModels.map((m) => (
+                        <span
+                          key={m}
+                          className="rounded-md border border-slate-200 bg-white px-1.5 py-0.5 font-mono text-[10px] text-slate-700"
+                        >
+                          {m}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {activeConsoleUrl && (
                 <div className="flex items-center justify-between gap-2 rounded-xl border border-sky-200 bg-sky-50/50 px-3.5 py-2.5">
                   <div className="flex items-center gap-2 text-[11px] text-sky-900">
-                    <Sparkles className="h-3.5 w-3.5 text-sky-600" />
+                    <Sparkles className="h-3.5 w-3.5 shrink-0 text-sky-600" />
                     <span>
                       {isZh
-                        ? `前往 ${agent.label} 官方控制台创建或复制 API Key`
-                        : `Open ${agent.label} console in browser to get an API Key`}
+                        ? `前往 ${isPi ? selectedPiVendor.label : agent.label} 官方控制台创建或复制 API Key`
+                        : `Open ${isPi ? selectedPiVendor.label : agent.label} console to get an API Key`}
                     </span>
                   </div>
                   <button
                     type="button"
-                    onClick={() => void openExternalBrowserUrl(agent.consoleKeyUrl!)}
+                    onClick={() => void openExternalBrowserUrl(activeConsoleUrl)}
                     className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-sky-600 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-sky-700"
                   >
                     <ExternalLink className="h-3 w-3" />
@@ -490,7 +667,7 @@ export function AgentAuthModal() {
                   <span>{t.settings.agentAuthModal.setDefaultLabel}</span>
                 </label>
                 <div className="flex items-center gap-2">
-                  {(agent.id === 'pi' || agent.id === 'opencode' || agent.id === 'antigravity') && (
+                  {isPi && (
                     <button
                       type="button"
                       onClick={() => {
@@ -501,7 +678,7 @@ export function AgentAuthModal() {
                       className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
                     >
                       <Terminal className="h-3.5 w-3.5 text-slate-500" />
-                      <span>{isZh ? '打开内置终端进行交互式登录' : 'Open Terminal for CLI Login'}</span>
+                      <span>{isZh ? '终端交互登录' : 'CLI Terminal'}</span>
                     </button>
                   )}
                   <button
@@ -509,7 +686,7 @@ export function AgentAuthModal() {
                     disabled={savingKey}
                     className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-4 py-2 font-semibold text-white hover:bg-slate-800 disabled:opacity-40"
                   >
-                    {savingKey ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Terminal className="h-3.5 w-3.5" />}
+                    {savingKey ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <KeyRound className="h-3.5 w-3.5" />}
                     <span>{t.settings.agentAuthModal.saveApiKeyAccount}</span>
                   </button>
                 </div>
