@@ -2,6 +2,9 @@ import AppKit
 import ApplicationServices
 import CoreGraphics
 import Foundation
+#if canImport(ScreenCaptureKit)
+import ScreenCaptureKit
+#endif
 
 struct RequestMsg: Decodable {
     let id: String
@@ -218,25 +221,124 @@ func invokeAtPoint(x: Int, y: Int) -> Bool {
     return AXUIElementPerformAction(target, kAXPressAction as CFString) == .success
 }
 
+func setValueAtPoint(x: Int, y: Int, value: String) -> Bool {
+    guard AXIsProcessTrusted() else { return false }
+    let sysWide = AXUIElementCreateSystemWide()
+    var el: AXUIElement?
+    guard AXUIElementCopyElementAtPosition(sysWide, Float(x), Float(y), &el) == .success,
+          let target = el else {
+        return false
+    }
+    return AXUIElementSetAttributeValue(target, kAXValueAttribute as CFString, value as CFTypeRef) == .success
+}
+
+func sendMouseDrag(fromX: Int, fromY: Int, toX: Int, toY: Int, steps: Int) -> Bool {
+    let stepCount = max(4, min(60, steps))
+    let start = CGPoint(x: fromX, y: fromY)
+    guard let down = CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown, mouseCursorPosition: start, mouseButton: .left) else {
+        return false
+    }
+    down.post(tap: .cghidEventTap)
+    for idx in 1...stepCount {
+        let t = Double(idx) / Double(stepCount)
+        let pt = CGPoint(
+            x: Double(fromX) + Double(toX - fromX) * t,
+            y: Double(fromY) + Double(toY - fromY) * t
+        )
+        if let dragEv = CGEvent(mouseEventSource: nil, mouseType: .leftMouseDragged, mouseCursorPosition: pt, mouseButton: .left) {
+            dragEv.post(tap: .cghidEventTap)
+        }
+        Thread.sleep(forTimeInterval: 0.008)
+    }
+    let end = CGPoint(x: toX, y: toY)
+    guard let up = CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp, mouseCursorPosition: end, mouseButton: .left) else {
+        return false
+    }
+    up.post(tap: .cghidEventTap)
+    return true
+}
+
+func clipboardGet() -> [String: Any] {
+    let text = NSPasteboard.general.string(forType: .string) ?? ""
+    return ["text": text]
+}
+
+func clipboardSet(_ text: String) -> [String: Any] {
+    let pb = NSPasteboard.general
+    pb.clearContents()
+    let ok = pb.setString(text, forType: .string)
+    return ["ok": ok]
+}
+
+#if canImport(ScreenCaptureKit)
+@available(macOS 14.0, *)
+func captureViaScreenCaptureKit(wid: Int?, region: [String: Any]?) -> CGImage? {
+    let sem = DispatchSemaphore(value: 0)
+    var captured: CGImage?
+    Task {
+        defer { sem.signal() }
+        guard let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true) else {
+            return
+        }
+        let filter: SCContentFilter
+        let config = SCStreamConfiguration()
+        config.showsCursor = false
+        if let wid = wid, let targetWin = content.windows.first(where: { Int($0.windowID) == wid }) {
+            filter = SCContentFilter(desktopIndependentWindow: targetWin)
+            config.width = max(1, Int(targetWin.frame.width))
+            config.height = max(1, Int(targetWin.frame.height))
+        } else if let display = content.displays.first {
+            filter = SCContentFilter(display: display, excludingWindows: [])
+            if let r = region {
+                let rect = CGRect(
+                    x: (r["x"] as? Double) ?? Double((r["x"] as? Int) ?? 0),
+                    y: (r["y"] as? Double) ?? Double((r["y"] as? Int) ?? 0),
+                    width: (r["width"] as? Double) ?? Double((r["width"] as? Int) ?? display.width),
+                    height: (r["height"] as? Double) ?? Double((r["height"] as? Int) ?? display.height)
+                )
+                config.sourceRect = rect
+                config.width = max(1, Int(rect.width))
+                config.height = max(1, Int(rect.height))
+            } else {
+                config.width = display.width
+                config.height = display.height
+            }
+        } else {
+            return
+        }
+        captured = try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+    }
+    _ = sem.wait(timeout: .now() + 6.0)
+    return captured
+}
+#endif
+
 func captureScreenshot(wid: Int?, region: [String: Any]?) -> [String: Any]? {
-    let cgImage: CGImage?
-    if let wid = wid {
-        cgImage = CGWindowListCreateImage(
-            .null,
-            .optionIncludingWindow,
-            CGWindowID(wid),
-            [.boundsIgnoreFraming, .bestResolution]
-        )
-    } else if let r = region {
-        let rect = CGRect(
-            x: (r["x"] as? Double) ?? Double((r["x"] as? Int) ?? 0),
-            y: (r["y"] as? Double) ?? Double((r["y"] as? Int) ?? 0),
-            width: (r["width"] as? Double) ?? Double((r["width"] as? Int) ?? 1),
-            height: (r["height"] as? Double) ?? Double((r["height"] as? Int) ?? 1)
-        )
-        cgImage = CGWindowListCreateImage(rect, .optionOnScreenOnly, kCGNullWindowID, [.bestResolution])
-    } else {
-        cgImage = CGWindowListCreateImage(.infinite, .optionOnScreenOnly, kCGNullWindowID, [.bestResolution])
+    var cgImage: CGImage?
+    #if canImport(ScreenCaptureKit)
+    if #available(macOS 14.0, *) {
+        cgImage = captureViaScreenCaptureKit(wid: wid, region: region)
+    }
+    #endif
+    if cgImage == nil {
+        if let wid = wid {
+            cgImage = CGWindowListCreateImage(
+                .null,
+                .optionIncludingWindow,
+                CGWindowID(wid),
+                [.boundsIgnoreFraming, .bestResolution]
+            )
+        } else if let r = region {
+            let rect = CGRect(
+                x: (r["x"] as? Double) ?? Double((r["x"] as? Int) ?? 0),
+                y: (r["y"] as? Double) ?? Double((r["y"] as? Int) ?? 0),
+                width: (r["width"] as? Double) ?? Double((r["width"] as? Int) ?? 1),
+                height: (r["height"] as? Double) ?? Double((r["height"] as? Int) ?? 1)
+            )
+            cgImage = CGWindowListCreateImage(rect, .optionOnScreenOnly, kCGNullWindowID, [.bestResolution])
+        } else {
+            cgImage = CGWindowListCreateImage(.infinite, .optionOnScreenOnly, kCGNullWindowID, [.bestResolution])
+        }
     }
 
     guard let image = cgImage else { return nil }
@@ -338,6 +440,23 @@ while let line = readLine() {
         let x = (p["x"] as? Int) ?? 0
         let y = (p["y"] as? Int) ?? 0
         emitJson(["id": req.id, "ok": true, "result": invokeAtPoint(x: x, y: y)])
+    case "setValueAtPoint":
+        let x = (p["x"] as? Int) ?? 0
+        let y = (p["y"] as? Int) ?? 0
+        let value = (p["value"] as? String) ?? ""
+        emitJson(["id": req.id, "ok": true, "result": setValueAtPoint(x: x, y: y, value: value)])
+    case "drag":
+        let fromX = (p["fromX"] as? Int) ?? 0
+        let fromY = (p["fromY"] as? Int) ?? 0
+        let toX = (p["toX"] as? Int) ?? 0
+        let toY = (p["toY"] as? Int) ?? 0
+        let steps = (p["steps"] as? Int) ?? 16
+        emitJson(["id": req.id, "ok": true, "result": sendMouseDrag(fromX: fromX, fromY: fromY, toX: toX, toY: toY, steps: steps)])
+    case "clipboardGet":
+        emitJson(["id": req.id, "ok": true, "result": clipboardGet()])
+    case "clipboardSet":
+        let text = (p["text"] as? String) ?? ""
+        emitJson(["id": req.id, "ok": true, "result": clipboardSet(text)])
     case "screenshot":
         let hwnd = p["hwnd"] as? Int
         let region = p["region"] as? [String: Any]

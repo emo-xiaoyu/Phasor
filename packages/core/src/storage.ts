@@ -83,6 +83,14 @@ function encryptSecretsForDisk(state: PersistedState, vault: LocalSecretVault): 
       feishuVerificationToken: vault.encrypt(cloned.settings.bot.im.feishuVerificationToken ?? '')
     }
   };
+  if (cloned.settings.webSearch) {
+    cloned.settings.webSearch = {
+      ...cloned.settings.webSearch,
+      tavilyApiKey: vault.encrypt(cloned.settings.webSearch.tavilyApiKey ?? ''),
+      bochaApiKey: vault.encrypt(cloned.settings.webSearch.bochaApiKey ?? ''),
+      braveApiKey: vault.encrypt(cloned.settings.webSearch.braveApiKey ?? '')
+    };
+  }
   return cloned;
 }
 
@@ -112,6 +120,14 @@ function decryptSecretsFromDisk(state: PersistedState, vault: LocalSecretVault):
       feishuVerificationToken: vault.decrypt(state.settings.bot.im.feishuVerificationToken ?? '')
     }
   };
+  if (state.settings.webSearch) {
+    state.settings.webSearch = {
+      ...state.settings.webSearch,
+      tavilyApiKey: vault.decrypt(state.settings.webSearch.tavilyApiKey ?? ''),
+      bochaApiKey: vault.decrypt(state.settings.webSearch.bochaApiKey ?? ''),
+      braveApiKey: vault.decrypt(state.settings.webSearch.braveApiKey ?? '')
+    };
+  }
   return state;
 }
 
@@ -210,6 +226,10 @@ function migratePersistedState(parsed: Partial<PersistedState>): {
       computerUse: {
         ...DEFAULT_SETTINGS.computerUse,
         ...(parsed.settings?.computerUse ?? {})
+      },
+      webSearch: {
+        ...DEFAULT_SETTINGS.webSearch,
+        ...(parsed.settings?.webSearch ?? {})
       },
       resources: {
         ...DEFAULT_SETTINGS.resources,

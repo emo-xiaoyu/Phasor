@@ -21,6 +21,7 @@ import {
   UsageTimeRangeSchema,
   VoiceCorrectInputSchema,
   VoiceTranscribeInputSchema,
+  WebSearchProviderSchema,
   WorkflowTemplateSchema
 } from '@phasor/protocol';
 import type { Hono } from 'hono';
@@ -915,6 +916,26 @@ export function registerSystemRoutes(
     return c.json({ ok: true });
   });
 
+  app.get('/api/mobile/push/status', (c) => {
+    return c.json(runtime.mobilePush.getStatus());
+  });
+
+  app.post('/api/mobile/push/test', async (c) => {
+    let body: { title?: string; body?: string; taskId?: string } = {};
+    try {
+      body = (await c.req.json()) as { title?: string; body?: string; taskId?: string };
+    } catch {
+      body = {};
+    }
+    const deliveries = await runtime.mobilePush.dispatchToAll({
+      title: body.title?.trim() || 'Phasor Test Push',
+      body: body.body?.trim() || 'Mobile push channel is connected.',
+      category: 'test',
+      taskId: body.taskId
+    });
+    return c.json({ count: deliveries.length, deliveries });
+  });
+
   app.get('/api/voice/status', (c) => {
     const taskId = c.req.query('taskId');
     const task = taskId ? runtime.getTask(taskId) : undefined;
@@ -963,6 +984,48 @@ export function registerSystemRoutes(
     const agentId = c.req.query('agentId') || null;
     const repoPath = c.req.query('repoPath') || null;
     return c.json(runtime.getUsageAnalytics({ range, agentId, repoPath }));
+  });
+
+  app.post('/api/web-search/query', async (c) => {
+    try {
+      const body = (await c.req.json()) as {
+        query?: string;
+        maxResults?: number;
+        provider?: string;
+        bypassEnabledCheck?: boolean;
+      };
+      const query = typeof body.query === 'string' ? body.query.trim() : '';
+      if (!query) {
+        return c.json({ error: 'Search query is required' }, 400);
+      }
+      const parsedProv = body.provider ? WebSearchProviderSchema.safeParse(body.provider) : null;
+      const res = await runtime.executeWebSearch({
+        query,
+        ...(typeof body.maxResults === 'number' ? { maxResults: body.maxResults } : {}),
+        ...(parsedProv?.success ? { provider: parsedProv.data } : {}),
+        bypassEnabledCheck: Boolean(body.bypassEnabledCheck)
+      });
+      return c.json(res);
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+    }
+  });
+
+  app.post('/api/web-search/fetch', async (c) => {
+    try {
+      const body = (await c.req.json()) as { url?: string; maxChars?: number };
+      const url = typeof body.url === 'string' ? body.url.trim() : '';
+      if (!url) {
+        return c.json({ error: 'URL is required' }, 400);
+      }
+      const res = await runtime.executeWebFetch({
+        url,
+        ...(typeof body.maxChars === 'number' ? { maxChars: body.maxChars } : {})
+      });
+      return c.json(res);
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+    }
   });
 
   app.get('/api/system/update-check', async (c) => {

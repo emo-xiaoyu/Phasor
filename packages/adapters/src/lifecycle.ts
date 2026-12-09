@@ -163,7 +163,7 @@ function decodeJwtPayload(jwt?: string): Record<string, unknown> | null {
   }
 }
 
-const DSH_RUNNER_VERSION = '0.4.0';
+const DSH_RUNNER_VERSION = '0.5.0';
 
 export function ensureManagedDshRunner(): void {
   const runnerPath = path.join(os.homedir(), '.phasor', 'bin', 'dsh-runner.cjs');
@@ -246,6 +246,39 @@ function buildDshTools(allowSubagent) {
       }
     }
   ];
+  if (process.env.PHASOR_DAEMON_URL) {
+    tools.push(
+      {
+        type: 'function',
+        function: {
+          name: 'web_search',
+          description: 'Search the live internet via Phasor unified search engine and return titles, URLs, and snippets.',
+          parameters: {
+            type: 'object',
+            properties: {
+              query: { type: 'string', description: 'Search keywords' },
+              maxResults: { type: 'number', description: 'Maximum results (1-10)' }
+            },
+            required: ['query']
+          }
+        }
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'web_fetch',
+          description: 'Fetch a public http/https webpage and extract clean readable text.',
+          parameters: {
+            type: 'object',
+            properties: {
+              url: { type: 'string', description: 'Public http:// or https:// URL' }
+            },
+            required: ['url']
+          }
+        }
+      }
+    );
+  }
   if (allowSubagent) {
     tools.push({
       type: 'function',
@@ -484,14 +517,50 @@ async function streamDeepSeek(prompt, model, onThought, onMessage, onToolEvent, 
         const toolName = tc.function.name;
         let argsObj = {};
         try { argsObj = JSON.parse(tc.function.arguments || '{}'); } catch {}
-        const kind = toolName === 'read_file' || toolName === 'list_dir' ? 'read' : 'other';
+        const kind =
+          toolName === 'read_file' || toolName === 'list_dir'
+            ? 'read'
+            : toolName === 'web_search'
+              ? 'search'
+              : toolName === 'web_fetch'
+                ? 'fetch'
+                : 'other';
         if (onToolEvent) {
           onToolEvent('start', { toolCallId: tc.id, name: toolName, kind, args: argsObj });
         }
         let output = '';
         let hasError = false;
         try {
-          if (toolName === 'invoke_subagent') {
+          if (toolName === 'web_search' && process.env.PHASOR_DAEMON_URL) {
+            const daemonBase = String(process.env.PHASOR_DAEMON_URL).replace(/\\/+$/, '');
+            const hdrs = { 'Content-Type': 'application/json' };
+            if (process.env.PHASOR_ACCESS_TOKEN) hdrs.Authorization = 'Bearer ' + process.env.PHASOR_ACCESS_TOKEN;
+            const wsRes = await fetch(daemonBase + '/api/web-search/query', {
+              method: 'POST',
+              headers: hdrs,
+              body: JSON.stringify({ query: String(argsObj.query || ''), maxResults: Number(argsObj.maxResults) || 6 })
+            });
+            const wsJson = await wsRes.json();
+            if (!wsRes.ok || !wsJson.ok) {
+              throw new Error(wsJson.error || ('HTTP ' + wsRes.status));
+            }
+            const lines = (wsJson.results || []).map((r, i) => (i + 1) + '. [' + r.title + '](' + r.url + ')\\n' + (r.snippet || ''));
+            output = (wsJson.answer ? ('Answer: ' + wsJson.answer + '\\n\\n') : '') + (lines.join('\\n\\n') || 'No results found.');
+          } else if (toolName === 'web_fetch' && process.env.PHASOR_DAEMON_URL) {
+            const daemonBase = String(process.env.PHASOR_DAEMON_URL).replace(/\\/+$/, '');
+            const hdrs = { 'Content-Type': 'application/json' };
+            if (process.env.PHASOR_ACCESS_TOKEN) hdrs.Authorization = 'Bearer ' + process.env.PHASOR_ACCESS_TOKEN;
+            const wfRes = await fetch(daemonBase + '/api/web-search/fetch', {
+              method: 'POST',
+              headers: hdrs,
+              body: JSON.stringify({ url: String(argsObj.url || '') })
+            });
+            const wfJson = await wfRes.json();
+            if (!wfRes.ok || !wfJson.ok) {
+              throw new Error(wfJson.error || ('HTTP ' + wfRes.status));
+            }
+            output = (wfJson.title ? ('# ' + wfJson.title + '\\n\\n') : '') + (wfJson.content || '');
+          } else if (toolName === 'invoke_subagent') {
             const subRole = String(argsObj.role || 'Subagent').trim();
             const subPrompt = String(argsObj.prompt || '').trim();
             const subSystemPrompt = 'You are a focused subagent with role: ' + subRole + '.\\nComplete the task and return a concise structured report.\\n\\n' + subPrompt;

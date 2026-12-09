@@ -128,6 +128,9 @@ import type {
   UpsertSpecialistInput,
   UsageAnalyticsResponse,
   UsageTimeRange,
+  WebFetchResponse,
+  WebSearchProvider,
+  WebSearchResponse,
   WebhookEventType,
   WorktreeInfo,
   WsEvent,
@@ -153,7 +156,7 @@ import {
   ComputerUseManager,
   recommendComputerUseLayer
 } from './services/computer-use/index.js';
-import { MobileDeviceRegistry } from './services/mobile-push.js';
+import { MobileDeviceRegistry, MobilePushDispatcher } from './services/mobile-push.js';
 import { SandboxDesktopManager } from './services/sandbox-desktop.js';
 import {
   buildOrchestrationGuide,
@@ -161,6 +164,7 @@ import {
   installOrchestrationSkills
 } from './services/orchestration.js';
 import { collectTaskSubagentTraces } from './services/subagent-trace.js';
+import { runUnifiedWebFetch, runUnifiedWebSearch } from './services/web-search.js';
 import {
   createPhasorSkill,
   deletePhasorSkill,
@@ -259,6 +263,7 @@ export class PhasorRuntime {
   readonly browserBridge: BrowserBridgeManager;
   readonly computerUse: ComputerUseManager;
   readonly mobileDevices: MobileDeviceRegistry;
+  readonly mobilePush: MobilePushDispatcher;
   readonly sandboxDesktop: SandboxDesktopManager;
 
   constructor(private readonly dataDir: string) {
@@ -268,6 +273,7 @@ export class PhasorRuntime {
     this.browserBridge = new BrowserBridgeManager(dataDir);
     this.computerUse = new ComputerUseManager(dataDir);
     this.mobileDevices = new MobileDeviceRegistry(dataDir);
+    this.mobilePush = new MobilePushDispatcher(this.mobileDevices);
     this.sandboxDesktop = new SandboxDesktopManager();
     this.worktreesRoot = path.join(dataDir, 'worktrees');
     setDiscoveryCacheFile(path.join(dataDir, 'agents-cache.json'));
@@ -745,7 +751,16 @@ export class PhasorRuntime {
       hasCustomSttApiKey: Boolean(raw.voice?.customSttApiKey),
       customSttApiKey: raw.voice?.customSttApiKey ? '••••••••' : ''
     };
-    return { ...raw, engines, channels, providers, taskPlugins, remote, voice, bot };
+    const webSearch = {
+      ...raw.webSearch,
+      hasTavilyApiKey: Boolean(raw.webSearch?.tavilyApiKey),
+      tavilyApiKey: raw.webSearch?.tavilyApiKey ? '••••••••' : '',
+      hasBochaApiKey: Boolean(raw.webSearch?.bochaApiKey),
+      bochaApiKey: raw.webSearch?.bochaApiKey ? '••••••••' : '',
+      hasBraveApiKey: Boolean(raw.webSearch?.braveApiKey),
+      braveApiKey: raw.webSearch?.braveApiKey ? '••••••••' : ''
+    };
+    return { ...raw, engines, channels, providers, taskPlugins, remote, voice, webSearch, bot };
   }
 
   updateSettings(patch: Partial<PhasorSettings>): PhasorSettings {
@@ -872,6 +887,26 @@ export class PhasorRuntime {
       };
     }
 
+    let nextWebSearch = cur.webSearch;
+    if (patch.webSearch) {
+      nextWebSearch = {
+        ...cur.webSearch,
+        ...patch.webSearch,
+        tavilyApiKey:
+          patch.webSearch.tavilyApiKey === '••••••••'
+            ? cur.webSearch.tavilyApiKey
+            : (patch.webSearch.tavilyApiKey ?? cur.webSearch.tavilyApiKey),
+        bochaApiKey:
+          patch.webSearch.bochaApiKey === '••••••••'
+            ? cur.webSearch.bochaApiKey
+            : (patch.webSearch.bochaApiKey ?? cur.webSearch.bochaApiKey),
+        braveApiKey:
+          patch.webSearch.braveApiKey === '••••••••'
+            ? cur.webSearch.braveApiKey
+            : (patch.webSearch.braveApiKey ?? cur.webSearch.braveApiKey)
+      };
+    }
+
     const next: PhasorSettings = {
       engines: nextEngines,
       customAcpAgents: patch.customAcpAgents ?? cur.customAcpAgents ?? [],
@@ -905,6 +940,7 @@ export class PhasorRuntime {
       computerUse: patch.computerUse
         ? { ...cur.computerUse, ...patch.computerUse }
         : cur.computerUse,
+      webSearch: nextWebSearch,
       resources: patch.resources ? { ...cur.resources, ...patch.resources } : cur.resources,
       voice: nextVoice,
       general: patch.general ? { ...cur.general, ...patch.general } : cur.general,
@@ -2077,6 +2113,33 @@ export class PhasorRuntime {
       };
     }
     return result;
+  }
+
+  async executeWebSearch(input: {
+    query: string;
+    maxResults?: number;
+    provider?: WebSearchProvider;
+    bypassEnabledCheck?: boolean;
+  }): Promise<WebSearchResponse> {
+    const settings = this.store.getSettings().webSearch;
+    const res = await runUnifiedWebSearch(settings, input);
+    this.log(
+      res.ok ? 'info' : 'warn',
+      'web-search',
+      `Search (${res.providerUsed}, ${res.latencyMs}ms): "${input.query.slice(0, 60)}" -> ${res.ok ? `${res.results.length} results` : res.error}`
+    );
+    return res;
+  }
+
+  async executeWebFetch(input: { url: string; maxChars?: number }): Promise<WebFetchResponse> {
+    const settings = this.store.getSettings().webSearch;
+    const res = await runUnifiedWebFetch(settings, input);
+    this.log(
+      res.ok ? 'info' : 'warn',
+      'web-search',
+      `Fetch (${res.latencyMs}ms): "${input.url.slice(0, 80)}" -> ${res.ok ? `${res.content.length} chars` : res.error}`
+    );
+    return res;
   }
 
   getBrowserConsoleLogs(filter?: {

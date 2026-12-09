@@ -218,7 +218,9 @@ export const claudeAdapter: AgentAdapter = {
               'mcp__phasor-workbench__phasor_get_task_context',
               'mcp__phasor-workbench__phasor_update_checklist',
               'mcp__phasor-workbench__phasor_list_tasks',
-              'mcp__phasor-workbench__phasor_get_task'
+              'mcp__phasor-workbench__phasor_get_task',
+              'mcp__phasor-workbench__phasor_web_search',
+              'mcp__phasor-workbench__phasor_web_fetch'
             ].join(',')
           );
         }
