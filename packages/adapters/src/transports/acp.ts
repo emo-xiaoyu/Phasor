@@ -157,6 +157,9 @@ export interface AcpRunOptions {
   agentLabel: string;
   resolvedModel?: string | null;
   baseModel?: string | null;
+  modeIdMap?: Partial<Record<'plan' | 'accept-edits' | 'full-auto' | 'ask', string>>;
+  effortValueMap?: Partial<Record<'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultra', string>>;
+  unsetEnvKeys?: string[];
   ctx: AdapterRunContext;
 }
 
@@ -224,7 +227,7 @@ function spawnPooledAcpProcess(
   const target = resolveSpawnTarget(command, args);
   const child = spawn(target.command, target.args, {
     cwd: ctx.cwd,
-    env: buildSubprocessEnv(ctx.envOverrides),
+    env: buildSubprocessEnv(ctx.envOverrides, options.unsetEnvKeys),
     shell: target.shell,
     windowsHide: true,
     stdio: ['pipe', 'pipe', 'pipe']
@@ -526,7 +529,7 @@ function spawnPooledAcpProcess(
         const displayTitle = String(update.title ?? '');
         const locations = Array.isArray(update.locations) ? update.locations : [];
         const payload = update.args ?? update.rawInput ?? update;
-        const isSubagentTool = /^(invoke_subagent|subagent|agent|task|spawn_agent|delegate_task)$/i.test(toolName);
+        const isSubagentTool = /^(invoke_subagent|subagent|agent|task|spawn_agent|delegate_task|delegate)$/i.test(toolName);
         const payloadObj =
           payload && typeof payload === 'object' ? (payload as Record<string, unknown>) : null;
         const subRole = isSubagentTool
@@ -833,9 +836,10 @@ export async function runAcpSession(options: AcpRunOptions): Promise<void> {
     }
 
     const mappedEffort = ctx.reasoningEffort
-      ? ctx.reasoningEffort === 'ultra' || ctx.reasoningEffort === 'max'
-        ? 'xhigh'
-        : ctx.reasoningEffort
+      ? (options.effortValueMap?.[ctx.reasoningEffort] ??
+          (ctx.reasoningEffort === 'ultra' || ctx.reasoningEffort === 'max'
+            ? 'xhigh'
+            : ctx.reasoningEffort))
       : null;
     if (mappedEffort && mappedEffort !== entry.lastEffort) {
       await entry
@@ -849,13 +853,14 @@ export async function runAcpSession(options: AcpRunOptions): Promise<void> {
     }
 
     const mappedMode = ctx.executionMode
-      ? ctx.executionMode === 'full-auto'
-        ? 'auto'
-        : ctx.executionMode === 'plan'
-          ? 'plan'
-          : ctx.executionMode === 'ask'
-            ? 'default'
-            : 'accept-edits'
+      ? (options.modeIdMap?.[ctx.executionMode] ??
+          (ctx.executionMode === 'full-auto'
+            ? 'auto'
+            : ctx.executionMode === 'plan'
+              ? 'plan'
+              : ctx.executionMode === 'ask'
+                ? 'default'
+                : 'accept-edits'))
       : null;
     if (mappedMode && mappedMode !== entry.lastMode) {
       await entry

@@ -160,6 +160,8 @@ function getConfigFilePath(agentId: AgentId): string | null {
       return path.join(home, '.gemini', 'settings.json');
     case 'opencode':
       return path.join(home, '.config', 'opencode', 'opencode.json');
+    case 'workbuddy':
+      return path.join(home, '.codebuddy', 'settings.json');
     case 'antigravity':
       return process.platform === 'win32'
         ? path.join(home, 'AppData', 'Roaming', 'Antigravity', 'User', 'settings.json')
@@ -1341,6 +1343,278 @@ async function probeGemini(
   };
 }
 
+function readWorkBuddyPackagedModels(
+  commandPath: string | null,
+  envOverrides: Record<string, string>
+): AgentModelOption[] {
+  const candidates: string[] = [];
+  if (commandPath) {
+    const dir = path.dirname(commandPath);
+    candidates.push(path.join(dir, 'node_modules', '@tencent-ai', 'codebuddy-code'));
+    candidates.push(path.resolve(dir, '..'));
+  }
+  if (process.env.APPDATA) {
+    candidates.push(path.join(process.env.APPDATA, 'npm', 'node_modules', '@tencent-ai', 'codebuddy-code'));
+  }
+  const preferExternal = envOverrides.CODEBUDDY_INTERNET_ENVIRONMENT?.toLowerCase() === 'external';
+  const fileNames = preferExternal
+    ? ['product.json', 'product.internal.json']
+    : ['product.internal.json', 'product.json'];
+
+  for (const pkgRoot of candidates) {
+    for (const fileName of fileNames) {
+      const productFile = path.join(pkgRoot, fileName);
+      const parsed = readJsonSafe<{
+        models?: Array<{
+          id?: string;
+          name?: string;
+          isDefault?: boolean;
+          tags?: string[];
+          supportsReasoning?: boolean;
+          descriptionZh?: string;
+          descriptionEn?: string;
+          reasoning?: { supportedEfforts?: string[] };
+        }>;
+      }>(productFile);
+      if (!parsed?.models || !Array.isArray(parsed.models)) continue;
+      const out: AgentModelOption[] = [];
+      const seen = new Set<string>();
+      for (const m of parsed.models) {
+        const id = m.id?.trim();
+        if (!id || id === 'default' || id === 'default-model' || seen.has(id)) continue;
+        if (m.tags?.some((t) => t === 'text-to-image' || t === 'image-to-image')) continue;
+        seen.add(id);
+        const rawEfforts = (m.reasoning?.supportedEfforts ?? []).filter((e): e is ReasoningEffort =>
+          EFFORT_ORDER.includes(e as ReasoningEffort)
+        );
+        const supportedEfforts: ReasoningEffort[] =
+          rawEfforts.length > 0 ? rawEfforts : m.supportsReasoning ? ['high'] : [];
+        out.push({
+          id,
+          label: m.name?.trim() || id,
+          description: m.descriptionZh || m.descriptionEn,
+          isDefault: Boolean(m.isDefault),
+          supportedEfforts
+        });
+      }
+      if (out.length > 0) {
+        if (!out.some((x) => x.isDefault)) {
+          const hy4 = out.find((x) => x.id === 'hy4-preview');
+          if (hy4) hy4.isDefault = true;
+          else out[0].isDefault = true;
+        }
+        return out;
+      }
+    }
+  }
+  return [];
+}
+
+function readWorkBuddyCustomModels(configDir: string): AgentModelOption[] {
+  const raw = readJsonSafe<
+    | { models?: Array<{ id?: string; name?: string; reasoning?: { supportedEfforts?: string[] }; supportsReasoning?: boolean }> }
+    | Array<{ id?: string; name?: string; reasoning?: { supportedEfforts?: string[] }; supportsReasoning?: boolean }>
+  >(path.join(configDir, 'models.json'));
+  const items = Array.isArray(raw) ? raw : raw?.models ?? [];
+  const out: AgentModelOption[] = [];
+  for (const item of items) {
+    const rawId = item?.id?.trim();
+    if (!rawId) continue;
+    const id = rawId.startsWith('custom-local:') ? rawId : `custom-local:${rawId}`;
+    const rawEfforts = (item.reasoning?.supportedEfforts ?? []).filter((e): e is ReasoningEffort =>
+      EFFORT_ORDER.includes(e as ReasoningEffort)
+    );
+    out.push({
+      id,
+      label: `${item.name?.trim() || rawId} (Local)`,
+      isDefault: false,
+      supportedEfforts: rawEfforts.length > 0 ? rawEfforts : item.supportsReasoning ? ['high'] : []
+    });
+  }
+  return out;
+}
+
+async function probeWorkBuddy(
+  base: AgentDetection,
+  envOverrides: Record<string, string> = {}
+): Promise<AgentDetection> {
+  const configDir = envOverrides.CODEBUDDY_CONFIG_DIR || path.join(os.homedir(), '.codebuddy');
+  let authError: string | null = null;
+  let liveModels: AgentModelOption[] = [];
+  let liveDefaultModel: string | null = null;
+
+  await new Promise<void>((resolve) => {
+    const target = resolveSpawnTarget('codebuddy', ['--acp']);
+    const child = spawn(target.command, target.args, {
+      env: buildSubprocessEnv(envOverrides),
+      shell: target.shell,
+      windowsHide: true,
+      stdio: ['pipe', 'pipe', 'pipe']
+    });
+    let buf = '';
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      try {
+        child.kill('SIGTERM');
+      } catch {
+        // Ignore kill error
+      }
+      resolve();
+    };
+    const timer = setTimeout(finish, 5500);
+    child.on('error', finish);
+    child.stdout.on('data', (chunk: Buffer) => {
+      buf += chunk.toString('utf8');
+      const lines = buf.split(/\r?\n/);
+      buf = lines.pop() ?? '';
+      for (const line of lines) {
+        if (!line.trim()) continue;
+        try {
+          const msg = JSON.parse(line) as {
+            id?: number;
+            result?: {
+              models?: {
+                currentModelId?: string;
+                availableModels?: Array<{
+                  modelId?: string;
+                  name?: string;
+                  description?: string | null;
+                  _meta?: {
+                    credits?: string | null;
+                    effortOptions?: Array<{ value?: string }>;
+                    supportsReasoning?: boolean;
+                  };
+                }>;
+              };
+            };
+            error?: { message?: string };
+          };
+          if (msg.id === 1) {
+            child.stdin.write(
+              `${JSON.stringify({
+                jsonrpc: '2.0',
+                id: 2,
+                method: 'session/new',
+                params: { cwd: process.cwd(), mcpServers: [] }
+              })}\n`
+            );
+          } else if (msg.id === 2) {
+            if (msg.error?.message) {
+              authError = msg.error.message;
+            } else if (msg.result?.models?.availableModels) {
+              liveDefaultModel = msg.result.models.currentModelId ?? null;
+              for (const item of msg.result.models.availableModels) {
+                const id = item.modelId?.trim();
+                if (!id) continue;
+                const efforts = (item._meta?.effortOptions ?? [])
+                  .map((o) => o.value ?? '')
+                  .filter((e): e is ReasoningEffort => EFFORT_ORDER.includes(e as ReasoningEffort));
+                const creditHint = item._meta?.credits ? ` · ${item._meta.credits}` : '';
+                liveModels.push({
+                  id,
+                  label: `${item.name?.trim() || id}${creditHint}`,
+                  description: item.description ?? undefined,
+                  isDefault: id === liveDefaultModel,
+                  supportedEfforts: efforts.length > 0 ? efforts : item._meta?.supportsReasoning ? ['high'] : []
+                });
+              }
+            }
+            finish();
+          }
+        } catch {
+          // Ignore non-JSON preamble
+        }
+      }
+    });
+    child.stdin.write(
+      `${JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'initialize',
+        params: {
+          protocolVersion: 1,
+          clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
+          clientInfo: { name: 'phasor', version: '0.1.0' }
+        }
+      })}\n`
+    );
+  });
+
+  const unauth = Boolean(authError && /auth|login|sign in|credential/i.test(authError));
+  const accounts: DetectedAccount[] = [];
+  const hasApiKey = Boolean(envOverrides.CODEBUDDY_API_KEY?.trim() || process.env.CODEBUDDY_API_KEY?.trim());
+  const regionTag =
+    envOverrides.CODEBUDDY_INTERNET_ENVIRONMENT?.toLowerCase() === 'external'
+      ? 'Global'
+      : envOverrides.CODEBUDDY_INTERNET_ENVIRONMENT?.toLowerCase() === 'ioa'
+        ? 'iOA'
+        : 'CN';
+
+  if (hasApiKey) {
+    accounts.push({
+      id: 'acct-workbuddy-apikey',
+      agentId: 'workbuddy',
+      label: 'WorkBuddy API Key',
+      email: null,
+      plan: 'API Key',
+      source: 'codebuddy-env',
+      isActive: true,
+      envOverrides: {}
+    });
+  } else if (!unauth) {
+    accounts.push({
+      id: 'acct-workbuddy-local',
+      agentId: 'workbuddy',
+      label: `WorkBuddy (${regionTag})`,
+      email: null,
+      plan: `WorkBuddy ${regionTag}`,
+      source: 'codebuddy-acp',
+      isActive: true,
+      envOverrides: {}
+    });
+  }
+
+  const models: AgentModelOption[] = [];
+  const seen = new Set<string>();
+  const appendModels = (list: AgentModelOption[]) => {
+    for (const m of list) {
+      if (!m.id || seen.has(m.id)) continue;
+      seen.add(m.id);
+      models.push(m);
+    }
+  };
+  appendModels(liveModels);
+  if (models.length === 0) {
+    appendModels(readWorkBuddyPackagedModels(base.commandPath, envOverrides));
+  }
+  appendModels(readWorkBuddyCustomModels(configDir));
+  if (models.length === 0) {
+    appendModels(base.models);
+  }
+  if (models.length > 0 && !models.some((m) => m.isDefault)) {
+    models[0].isDefault = true;
+  }
+
+  const defaultModel =
+    liveDefaultModel ?? models.find((m) => m.isDefault)?.id ?? models[0]?.id ?? base.defaultModel;
+  const activeLabel = accounts[0]?.label ?? null;
+
+  return {
+    ...base,
+    authStatus: unauth ? 'unauthenticated' : 'ready',
+    accounts,
+    activeAccountLabel: activeLabel,
+    statusDetail: unauth
+      ? '需通过 WorkBuddy 官方浏览器登录或配置 CODEBUDDY_API_KEY'
+      : activeLabel ?? 'WorkBuddy ACP Ready',
+    models,
+    defaultModel
+  };
+}
+
 export async function discoverAgentsAsync(
   adapters: AgentAdapter[],
   opts?: {
@@ -1475,6 +1749,8 @@ export async function discoverAgentsAsync(
           return probeAntigravity(base, activeEnv);
         case 'gemini':
           return probeGemini(base, activeEnv);
+        case 'workbuddy':
+          return probeWorkBuddy(base, activeEnv);
         default:
           return base;
       }

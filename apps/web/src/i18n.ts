@@ -879,7 +879,7 @@ export const MESSAGES = {
       },
       skillsTab: {
         title: '技能管理 (Skills)',
-        subtitle: '自动扫描本机 ~/.agents、~/.claude、~/.codex、~/.gemini 与 Phasor 自定义技能包，支持预览与一键转为 /快捷指令。',
+        subtitle: '自动扫描本机 ~/.agents、~/.claude、~/.codex、~/.gemini、~/.pi、~/.codebuddy 与 Phasor 自定义技能包，支持预览与一键转为 /快捷指令。',
         searchPlaceholder: '搜索技能名称或描述...',
         allSources: '全部来源',
         newSkill: '新建自定义 Skill',
@@ -2117,7 +2117,7 @@ export const MESSAGES = {
       },
       skillsTab: {
         title: 'Skills Registry',
-        subtitle: 'Discover local skills across ~/.agents, ~/.claude, ~/.codex, ~/.gemini, and Phasor custom skills.',
+        subtitle: 'Discover local skills across ~/.agents, ~/.claude, ~/.codex, ~/.gemini, ~/.pi, ~/.codebuddy, and Phasor custom skills.',
         searchPlaceholder: 'Search skill name or description...',
         allSources: 'All Sources',
         newSkill: 'Create Custom Skill',

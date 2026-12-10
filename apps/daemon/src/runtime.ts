@@ -205,7 +205,14 @@ import { matchSpecialistMention, SPECIALIST_PRESETS } from './specialists.js';
 
 type EventListener = (evt: WsEvent) => void;
 
-const MENTION_REGEX = /^@(antigravity|agy|claude|codex|pi|dsh|gemini|opencode|simulator)\b\s*/i;
+const MENTION_REGEX = /^@(antigravity|agy|claude|codex|pi|dsh|gemini|opencode|workbuddy|wb|codebuddy|cbc|simulator)\b\s*/i;
+
+function normalizeMentionAlias(raw: string): string {
+  const lower = raw.toLowerCase();
+  if (lower === 'agy') return 'antigravity';
+  if (lower === 'wb' || lower === 'codebuddy' || lower === 'cbc') return 'workbuddy';
+  return lower;
+}
 
 interface PendingApprovalEntry {
   request: ApprovalRequest;
@@ -5018,6 +5025,10 @@ When running inside Phasor, these environment variables are injected automatical
         'dsh',
         'gemini',
         'opencode',
+        'workbuddy',
+        'wb',
+        'codebuddy',
+        'cbc',
         'simulator',
         ...detectAgents().map((a) => a.id.toLowerCase())
       ]);
@@ -5073,8 +5084,7 @@ When running inside Phasor, these environment variables are injected automatical
         const deduped: Array<{ rawMention: string; body: string }> = [];
         const seenKeys = new Set<string>();
         for (const seg of validSegments) {
-          const norm =
-            seg.rawMention.toLowerCase() === 'agy' ? 'antigravity' : seg.rawMention.toLowerCase();
+          const norm = normalizeMentionAlias(seg.rawMention);
           const key = `${norm}::${seg.body}`;
           if (seenKeys.has(key)) continue;
           seenKeys.add(key);
@@ -5108,8 +5118,7 @@ When running inside Phasor, these environment variables are injected automatical
             : 'parallel';
 
         const hasCrossAgentTarget = deduped.some((seg) => {
-          const norm =
-            seg.rawMention.toLowerCase() === 'agy' ? 'antigravity' : seg.rawMention.toLowerCase();
+          const norm = normalizeMentionAlias(seg.rawMention);
           return norm !== task.activeAgentId.toLowerCase();
         });
 
@@ -5256,7 +5265,7 @@ When running inside Phasor, these environment variables are injected automatical
       const mentionMatch = displayPrompt.match(MENTION_REGEX);
       if (mentionMatch) {
         const rawMention = mentionMatch[1].toLowerCase();
-        agentId = (rawMention === 'agy' ? 'antigravity' : rawMention) as AgentId;
+        agentId = normalizeMentionAlias(rawMention) as AgentId;
         const remainder = displayPrompt.slice(mentionMatch[0].length).trim();
         if (!remainder) {
           throw new Error(`Please provide an instruction after @${rawMention}.`);
@@ -5706,6 +5715,13 @@ When running inside Phasor, these environment variables are injected automatical
     } else if (agentId === 'opencode') {
       dirs.push(path.join(home, '.config', 'opencode', 'command'));
       if (worktreePath) dirs.push(path.join(worktreePath, '.opencode', 'command'));
+    } else if (agentId === 'workbuddy') {
+      dirs.push(path.join(home, '.codebuddy', 'commands'));
+      dirs.push(path.join(home, '.workbuddy', 'commands'));
+      if (worktreePath) {
+        dirs.push(path.join(worktreePath, '.codebuddy', 'commands'));
+        dirs.push(path.join(worktreePath, '.workbuddy', 'commands'));
+      }
     }
     const found: AgentSlashCommand[] = [];
     const seen = new Set<string>();
@@ -5959,12 +5975,18 @@ When running inside Phasor, these environment variables are injected automatical
           this.log('warn', 'slash', `Antigravity native compact failed, falling back: ${nativeFallbackReason}`);
         } else if (
           resumeSessionId &&
-          (agentId === 'claude' || agentId === 'gemini' || agentId === 'opencode')
+          (agentId === 'claude' || agentId === 'gemini' || agentId === 'opencode' || agentId === 'workbuddy')
         ) {
           const nativeToken = agentId === 'gemini' ? 'compress' : 'compact';
           const nativeCmd = `/${nativeToken}${args ? ` ${args}` : ''}`;
           const engineLabel =
-            agentId === 'claude' ? 'Claude Code' : agentId === 'gemini' ? 'Gemini CLI' : 'OpenCode';
+            agentId === 'claude'
+              ? 'Claude Code'
+              : agentId === 'gemini'
+                ? 'Gemini CLI'
+                : agentId === 'workbuddy'
+                  ? 'WorkBuddy'
+                  : 'OpenCode';
           this.appendNode({
             taskId,
             runId: `slash-${crypto.randomUUID().slice(0, 8)}`,
@@ -6696,6 +6718,7 @@ When running inside Phasor, these environment variables are injected automatical
           if (run.agentId === 'claude') engineEnv.ANTHROPIC_API_KEY = engineCfg.apiKey;
           else if (run.agentId === 'codex') engineEnv.OPENAI_API_KEY = engineCfg.apiKey;
           else if (run.agentId === 'gemini') engineEnv.GEMINI_API_KEY = engineCfg.apiKey;
+          else if (run.agentId === 'workbuddy') engineEnv.CODEBUDDY_API_KEY = engineCfg.apiKey;
         } else if (engineCfg.authMode === 'provider') {
           const provider =
             engineCfg.providers.find((p) => p.id === engineCfg.activeProviderId && p.enabled) ??
@@ -6791,7 +6814,9 @@ When running inside Phasor, these environment variables are injected automatical
         preferredTransport:
           task.preferredTransport ??
           engineCfg?.preferredTransport ??
-          (run.agentId === 'antigravity' || run.agentId === 'dsh' ? 'acp' : 'native'),
+          (run.agentId === 'antigravity' || run.agentId === 'dsh' || run.agentId === 'workbuddy'
+            ? 'acp'
+            : 'native'),
         autoAcpFallback: engineCfg?.autoAcpFallback ?? true,
         resumeSessionId,
         sessionPoolKey: `${task.id}:${run.agentId}:${run.profileId ?? 'default'}`,
@@ -7239,7 +7264,7 @@ When running inside Phasor, these environment variables are injected automatical
     reasoningEffort: ReasoningEffort;
     specialistMeta: { id: string; handle: string; nameZh: string; nameEn: string } | null;
   } {
-    let agentId: AgentId = (rawMention.toLowerCase() === 'agy' ? 'antigravity' : rawMention.toLowerCase()) as AgentId;
+    let agentId: AgentId = normalizeMentionAlias(rawMention) as AgentId;
     let specialistMeta: { id: string; handle: string; nameZh: string; nameEn: string } | null = null;
     let specialistPreferredModel: string | null = null;
     const specialistMatch = matchSpecialistMention(`@${rawMention} ${body}`, this.listSpecialists());
@@ -7307,8 +7332,7 @@ When running inside Phasor, these environment variables are injected automatical
     const { taskId, masterAgentId, originalPrompt, mode, steps, baseInput, baseOpts } = params;
     const task = this.store.getTask(taskId);
     const hasCrossAgentTarget = steps.some((seg) => {
-      const norm =
-        seg.rawMention.toLowerCase() === 'agy' ? 'antigravity' : seg.rawMention.toLowerCase();
+      const norm = normalizeMentionAlias(seg.rawMention);
       return norm !== masterAgentId.toLowerCase();
     });
 
@@ -7446,14 +7470,15 @@ When running inside Phasor, these environment variables are injected automatical
         steps?: Array<{ agent?: string; prompt?: string }>;
       };
       const allowedHandles = new Set(
-        fallbackSteps.map((s) =>
-          s.rawMention.toLowerCase() === 'agy' ? 'antigravity' : s.rawMention.toLowerCase()
-        )
+        fallbackSteps.map((s) => normalizeMentionAlias(s.rawMention))
       );
       const specialists = this.listSpecialists();
       for (const s of specialists) allowedHandles.add(s.handle.toLowerCase());
       for (const a of detectAgents()) allowedHandles.add(a.id.toLowerCase());
       allowedHandles.add('agy');
+      allowedHandles.add('wb');
+      allowedHandles.add('codebuddy');
+      allowedHandles.add('cbc');
 
       const parsedSteps: Array<{ rawMention: string; body: string }> = [];
       if (Array.isArray(parsed.steps)) {
@@ -7461,7 +7486,7 @@ When running inside Phasor, these environment variables are injected automatical
           const rawAgent = String(st?.agent ?? '').replace(/^@/, '').trim();
           const body = String(st?.prompt ?? '').trim();
           if (!rawAgent || !body) continue;
-          const norm = rawAgent.toLowerCase() === 'agy' ? 'antigravity' : rawAgent.toLowerCase();
+          const norm = normalizeMentionAlias(rawAgent);
           if (!allowedHandles.has(norm)) continue;
           parsedSteps.push({ rawMention: rawAgent, body });
         }

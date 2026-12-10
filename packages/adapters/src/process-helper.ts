@@ -33,6 +33,7 @@ export function getExtraCliBinDirs(): string[] {
       ? [
           process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'agy', 'bin') : '',
           process.env.APPDATA ? path.join(process.env.APPDATA, 'npm') : '',
+          path.join(home, '.codebuddy', 'bin'),
           path.join(home, '.local', 'bin'),
           path.join(home, '.phasor', 'bin'),
           process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'pnpm') : ''
@@ -41,6 +42,7 @@ export function getExtraCliBinDirs(): string[] {
           path.join(home, '.local', 'bin'),
           path.join(home, '.antigravity', 'bin'),
           path.join(home, '.opencode', 'bin'),
+          path.join(home, '.codebuddy', 'bin'),
           path.join(home, '.phasor', 'bin'),
           '/opt/homebrew/bin',
           '/usr/local/bin'
@@ -106,7 +108,9 @@ function unwrapWindowsCandidate(candidatePath: string): ResolvedBinaryTarget {
       }
     }
 
-    const jsMatch = shim.match(/"%dp0%\\([^"]+\.(?:mjs|cjs|js))"/i);
+    const jsMatch =
+      shim.match(/"%dp0%\\([^"]+\.(?:mjs|cjs|js))"/i) ??
+      shim.match(/"%_prog%"\s+"%dp0%\\([^"]+)"/i);
     if (jsMatch?.[1]) {
       const resolvedJs = path.resolve(dir, jsMatch[1]);
       if (fs.existsSync(resolvedJs)) {
@@ -350,8 +354,17 @@ function getWindowsSystemProxy(): string | null {
  * explicitly overridden, propagating the active Windows system proxy while
  * bypassing localhost/127.0.0.1 traffic.
  */
-export function buildSubprocessEnv(envOverrides: Record<string, string> = {}): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = { ...process.env, ...envOverrides };
+export function buildSubprocessEnv(
+  envOverrides: Record<string, string> = {},
+  unsetKeys: string[] = []
+): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...process.env };
+  for (const key of unsetKeys) {
+    if (key && !(key in envOverrides)) {
+      delete env[key];
+    }
+  }
+  Object.assign(env, envOverrides);
   if (!('ELECTRON_RUN_AS_NODE' in envOverrides)) {
     delete env.ELECTRON_RUN_AS_NODE;
   }
