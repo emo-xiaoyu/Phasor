@@ -1268,10 +1268,15 @@ export function ExecutionTraceView({
       const spawnSubtopicCount = subagentSteps.filter((s) =>
         s.toolName.toLowerCase().includes('phasor_spawn_worker')
       ).length;
-      const otherSubagentCount = subagentSteps.length - spawnSubtopicCount;
+      const delegateInlineCount = subagentSteps.filter((s) =>
+        s.toolName.toLowerCase().includes('phasor_delegate_agents')
+      ).length;
+      const otherSubagentCount =
+        subagentSteps.length - spawnSubtopicCount - delegateInlineCount;
       const c = {
         plan: steps.filter((s) => s.category === 'plan').length,
         spawnSubtopic: spawnSubtopicCount,
+        delegateInline: delegateInlineCount,
         subagent: otherSubagentCount,
         cmd: steps.filter((s) => s.category === 'command').length,
         read: steps.filter((s) => s.category === 'file_read' && !s.isSearch).length,
@@ -1291,6 +1296,9 @@ export function ExecutionTraceView({
       };
       const segs: string[] = [];
       if (c.plan > 0) segs.push(t.trace.batchPlan.replace('{n}', String(c.plan)));
+      if (c.delegateInline > 0) {
+        segs.push(t.trace.batchDelegateInline.replace('{n}', String(c.delegateInline)));
+      }
       if (c.spawnSubtopic > 0) {
         segs.push(t.trace.batchSpawnSubtopic.replace('{n}', String(c.spawnSubtopic)));
       }
@@ -1388,10 +1396,15 @@ export function ExecutionTraceView({
     const spawnSubtopicCount = subagentSteps.filter((s) =>
       s.toolName.toLowerCase().includes('phasor_spawn_worker')
     ).length;
-    const otherSubagentCount = subagentSteps.length - spawnSubtopicCount;
+    const delegateInlineCount = subagentSteps.filter((s) =>
+      s.toolName.toLowerCase().includes('phasor_delegate_agents')
+    ).length;
+    const otherSubagentCount =
+      subagentSteps.length - spawnSubtopicCount - delegateInlineCount;
     const c = {
       plan: steps.filter((s) => s.category === 'plan').length,
       spawnSubtopic: spawnSubtopicCount,
+      delegateInline: delegateInlineCount,
       subagent: otherSubagentCount,
       cmd: steps.filter((s) => s.category === 'command').length,
       read: steps.filter((s) => s.category === 'file_read' && !s.isSearch).length,
@@ -1411,6 +1424,9 @@ export function ExecutionTraceView({
     };
     const segs: string[] = [];
     if (c.plan > 0) segs.push(t.trace.batchPlan.replace('{n}', String(c.plan)));
+    if (c.delegateInline > 0) {
+      segs.push(t.trace.batchDelegateInline.replace('{n}', String(c.delegateInline)));
+    }
     if (c.spawnSubtopic > 0) {
       segs.push(t.trace.batchSpawnSubtopic.replace('{n}', String(c.spawnSubtopic)));
     }
