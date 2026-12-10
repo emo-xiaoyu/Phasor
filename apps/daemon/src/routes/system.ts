@@ -306,9 +306,14 @@ export function registerSystemRoutes(
   });
 
   app.post('/api/settings/open-path', async (c) => {
-    const body = (await c.req.json()) as { path?: string };
+    const body = (await c.req.json()) as {
+      path?: string;
+      app?: 'explorer' | 'default' | 'vscode' | 'cursor' | 'notepad';
+    };
     if (!body.path) return c.json({ error: 'Missing path' }, 400);
-    const ok = await runtime.openLocalPath(body.path);
+    const allowedApps = new Set(['explorer', 'default', 'vscode', 'cursor', 'notepad']);
+    const targetApp = body.app && allowedApps.has(body.app) ? body.app : 'explorer';
+    const ok = await runtime.openLocalPath(body.path, targetApp);
     if (!ok) return c.json({ error: 'Path not allowed' }, 403);
     return c.json({ ok: true });
   });

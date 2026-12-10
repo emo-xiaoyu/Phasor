@@ -1467,17 +1467,26 @@ export class PhasorRuntime {
     }
   }
 
-  async openLocalPath(targetPath: string): Promise<boolean> {
+  async openLocalPath(
+    targetPath: string,
+    app: 'explorer' | 'default' | 'vscode' | 'cursor' | 'notepad' = 'explorer'
+  ): Promise<boolean> {
     const knownPaths = new Set<string>([this.dataDir, path.join(this.dataDir, 'skills')]);
+    const allowedRoots: string[] = [path.resolve(this.dataDir)];
     for (const agent of await this.detectAgents(false)) {
       if (agent.configFilePath) knownPaths.add(path.resolve(agent.configFilePath));
     }
     for (const task of this.store.listTasks()) {
-      knownPaths.add(path.resolve(task.worktreePath));
-      knownPaths.add(path.resolve(task.repoPath));
+      const wt = path.resolve(task.worktreePath);
+      const repo = path.resolve(task.repoPath);
+      knownPaths.add(wt);
+      knownPaths.add(repo);
+      allowedRoots.push(wt, repo);
     }
     for (const proj of this.store.getSettings().projects) {
-      knownPaths.add(path.resolve(proj.repoPath));
+      const repo = path.resolve(proj.repoPath);
+      knownPaths.add(repo);
+      allowedRoots.push(repo);
     }
     for (const sk of this.listSkills()) {
       knownPaths.add(path.resolve(sk.dirPath));
@@ -1486,20 +1495,99 @@ export class PhasorRuntime {
     for (const srv of this.listMcpServers()) {
       if (srv.configPath) knownPaths.add(path.resolve(srv.configPath));
     }
-    const resolved = path.resolve(targetPath);
-    if (!knownPaths.has(resolved)) return false;
 
-    const dir = fs.existsSync(resolved) ? resolved : path.dirname(resolved);
-    if (process.platform === 'win32') {
-      const args = fs.existsSync(resolved) && fs.statSync(resolved).isFile()
-        ? ['/select,', resolved]
-        : [dir];
-      spawn('explorer.exe', args, { detached: true, stdio: 'ignore' }).unref();
-    } else {
-      const cmd = process.platform === 'darwin' ? 'open' : 'xdg-open';
-      spawn(cmd, [dir], { detached: true, stdio: 'ignore' }).unref();
+    const resolved = path.resolve(targetPath);
+    const isInsideRoot = (candidate: string, root: string): boolean => {
+      const normCand = process.platform === 'win32' ? candidate.toLowerCase() : candidate;
+      const normRoot = process.platform === 'win32' ? root.toLowerCase() : root;
+      const rel = path.relative(normRoot, normCand);
+      return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+    };
+    const allowed =
+      knownPaths.has(resolved) || allowedRoots.some((root) => isInsideRoot(resolved, root));
+    if (!allowed) return false;
+
+    const exists = fs.existsSync(resolved);
+    const isFile = exists && fs.statSync(resolved).isFile();
+    const target = exists ? resolved : path.dirname(resolved);
+
+    const spawnDetached = (cmd: string, args: string[], shell = false): boolean => {
+      try {
+        const child = spawn(cmd, args, {
+          detached: true,
+          stdio: 'ignore',
+          shell,
+          windowsHide: true
+        });
+        child.on('error', () => {});
+        child.unref();
+        return true;
+      } catch {
+        return false;
+      }
+    };
+
+    if (app === 'vscode') {
+      if (process.platform === 'win32') {
+        const winCandidates = [
+          process.env.LOCALAPPDATA
+            ? path.join(process.env.LOCALAPPDATA, 'Programs', 'Microsoft VS Code', 'Code.exe')
+            : '',
+          'C:\\Program Files\\Microsoft VS Code\\Code.exe',
+          'C:\\Program Files (x86)\\Microsoft VS Code\\Code.exe'
+        ].filter(Boolean);
+        const foundExe = winCandidates.find((p) => fs.existsSync(p));
+        if (foundExe) {
+          return spawnDetached(foundExe, [target]);
+        }
+        return spawnDetached('code', [target], true);
+      }
+      return spawnDetached('code', [target]);
     }
-    return true;
+
+    if (app === 'cursor') {
+      if (process.platform === 'win32') {
+        const winCandidates = [
+          process.env.LOCALAPPDATA
+            ? path.join(process.env.LOCALAPPDATA, 'Programs', 'cursor', 'Cursor.exe')
+            : ''
+        ].filter(Boolean);
+        const foundExe = winCandidates.find((p) => fs.existsSync(p));
+        if (foundExe) {
+          return spawnDetached(foundExe, [target]);
+        }
+        return spawnDetached('cursor', [target], true);
+      }
+      return spawnDetached('cursor', [target]);
+    }
+
+    if (app === 'notepad') {
+      if (process.platform === 'win32') {
+        return spawnDetached('notepad.exe', [target]);
+      }
+      if (process.platform === 'darwin') {
+        return spawnDetached('open', ['-a', 'TextEdit', target]);
+      }
+      return spawnDetached('xdg-open', [target]);
+    }
+
+    if (app === 'default') {
+      if (process.platform === 'win32') {
+        return spawnDetached('explorer.exe', [target]);
+      }
+      const cmd = process.platform === 'darwin' ? 'open' : 'xdg-open';
+      return spawnDetached(cmd, [target]);
+    }
+
+    // Default: reveal in OS File Explorer / Finder
+    if (process.platform === 'win32') {
+      const args = isFile ? ['/select,', resolved] : [target];
+      return spawnDetached('explorer.exe', args);
+    }
+    if (process.platform === 'darwin') {
+      return spawnDetached('open', isFile ? ['-R', resolved] : [target]);
+    }
+    return spawnDetached('xdg-open', [isFile ? path.dirname(resolved) : target]);
   }
 
   listWorkspaceFiles(taskId: string): string[] {

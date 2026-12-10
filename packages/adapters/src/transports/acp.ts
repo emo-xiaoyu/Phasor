@@ -529,11 +529,21 @@ function spawnPooledAcpProcess(
         const displayTitle = String(update.title ?? '');
         const locations = Array.isArray(update.locations) ? update.locations : [];
         const payload = update.args ?? update.rawInput ?? update;
-        const isSubagentTool = /^(invoke_subagent|subagent|agent|task|spawn_agent|delegate_task|delegate)$/i.test(toolName);
+        const isSubagentTool =
+          /^(invoke_subagent|subagent|agent|task|spawn_agent|delegate_task|delegate|delegatetool|delegate_tool)$/i.test(
+            toolName
+          );
         const payloadObj =
           payload && typeof payload === 'object' ? (payload as Record<string, unknown>) : null;
         const subRole = isSubagentTool
-          ? String(payloadObj?.role ?? payloadObj?.Role ?? payloadObj?.description ?? '').trim()
+          ? String(
+              payloadObj?.role ??
+                payloadObj?.Role ??
+                payloadObj?.description ??
+                payloadObj?.subagent_type ??
+                displayTitle ??
+                ''
+            ).trim()
           : '';
         if (toolCallId) {
           turn.toolCallsById.set(toolCallId, {

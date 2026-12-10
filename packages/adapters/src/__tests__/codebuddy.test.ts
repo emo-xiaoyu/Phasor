@@ -13,8 +13,10 @@ import {
   getAdapter,
   getAgentLifecycleMeta,
   hasAdapter,
-  provisionIsolatedAccountSlot
+  provisionIsolatedAccountSlot,
+  readCodeBuddyLocalCreditUsage
 } from '../index.js';
+import { isRateLimitText } from '../process-helper.js';
 
 describe('CodeBuddy built-in agent onboarding', () => {
   it('registers codebuddy across protocol schemas, adapter registry, and lifecycle metadata', () => {
@@ -133,5 +135,46 @@ describe('CodeBuddy built-in agent onboarding', () => {
     );
     expect(cmds.find((c) => c.name === 'deep-research')?.execution).toBe('native');
     expect(cmds.find((c) => c.name === 'init')?.source).toBe('native');
+  });
+
+  it('aggregates local CodeBuddy credits by deduplicated requestId and detects credit exhaustion errors', () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'phasor-cb-credits-'));
+    try {
+      const projDir = path.join(tmpDir, 'projects', 'demo-repo');
+      fs.mkdirSync(projDir, { recursive: true });
+      const now = Date.now();
+      const twoDaysAgo = now - 2 * 24 * 60 * 60 * 1000;
+      const lines = [
+        JSON.stringify({
+          type: 'credit-usage',
+          timestamp: now,
+          providerData: { credit: 3.25, conversationRequestId: 'req-1' }
+        }),
+        // Duplicate requestId should deduplicate cleanly
+        JSON.stringify({
+          type: 'function_call',
+          timestamp: now,
+          providerData: { rawUsage: { credit: 3.25 }, conversationRequestId: 'req-1' }
+        }),
+        JSON.stringify({
+          type: 'credit-usage',
+          timestamp: twoDaysAgo,
+          providerData: { credit: 1.5, requestId: 'req-2' }
+        })
+      ];
+      fs.writeFileSync(path.join(projDir, 'session-1.jsonl'), lines.join('\n'), 'utf8');
+
+      const usage = readCodeBuddyLocalCreditUsage(tmpDir, now);
+      expect(usage.todayCredits).toBe(3.25);
+      expect(usage.monthCredits).toBe(4.75);
+      expect(usage.requestCount).toBe(2);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+
+    expect(isRateLimitText('Error: no available credits for this model')).toBe(true);
+    expect(isRateLimitText('quota_balance_exhausted')).toBe(true);
+    expect(isRateLimitText('当前账号额度已用尽，请升级套餐')).toBe(true);
+    expect(isRateLimitText('积分不足，无法继续请求')).toBe(true);
   });
 });

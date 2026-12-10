@@ -317,10 +317,13 @@ export const api = {
       '/api/settings/test-endpoint',
       { method: 'POST', body: JSON.stringify({ url }) }
     ),
-  openLocalPath: (path: string) =>
+  openLocalPath: (
+    path: string,
+    app?: 'explorer' | 'default' | 'vscode' | 'cursor' | 'notepad'
+  ) =>
     request<{ ok: boolean }>('/api/settings/open-path', {
       method: 'POST',
-      body: JSON.stringify({ path })
+      body: JSON.stringify({ path, ...(app ? { app } : {}) })
     }),
   openExternalUrl: (url: string) =>
     request<{ ok: boolean }>('/api/settings/open-url', {

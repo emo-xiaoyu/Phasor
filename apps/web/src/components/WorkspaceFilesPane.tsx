@@ -7,6 +7,7 @@ import {
   ChevronRight,
   Copy,
   Edit3,
+  ExternalLink,
   Eye,
   File,
   FileCode2,
@@ -17,12 +18,17 @@ import {
   FolderOpen,
   GitBranch,
   Image,
+  ListCollapse,
   Maximize2,
+  MessageSquarePlus,
+  MoreHorizontal,
   PackageOpen,
+  RefreshCw,
   Save,
   Search,
   Sparkles,
   Target,
+  WrapText,
   X
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -289,10 +295,12 @@ export function WorkspaceFilesPane({
 }: WorkspaceFilesPaneProps) {
   const { t, locale } = useI18n();
   const isZh = locale === 'zh';
-  const { previewFile, setPreviewFile, refreshDiff } = usePhasorStore();
+  const { previewFile, setPreviewFile, refreshDiff, selectTask, insertTextIntoComposer } =
+    usePhasorStore();
 
   const [viewMode, setViewMode] = useState<'explorer' | 'artifacts'>('explorer');
   const [treeFilter, setTreeFilter] = useState('');
+  const [showDotfiles, setShowDotfiles] = useState(true);
   const [expandedDirs, setExpandedDirs] = useState<Record<string, boolean>>({});
   const [openTabs, setOpenTabs] = useState<string[]>([]);
   const [activePath, setActivePath] = useState<string | null>(null);
@@ -303,6 +311,12 @@ export function WorkspaceFilesPane({
   const [saving, setSaving] = useState(false);
   const [saveToast, setSaveToast] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [wordWrap, setWordWrap] = useState(false);
+  const [showInFileSearch, setShowInFileSearch] = useState(false);
+  const [inFileQuery, setInFileQuery] = useState('');
+  const [inFileCursor, setInFileCursor] = useState(0);
+  const [openHeaderMenu, setOpenHeaderMenu] = useState<'open' | 'more' | 'tree' | null>(null);
+  const [refreshingTree, setRefreshingTree] = useState(false);
   const [fileViewMode, setFileViewMode] = useState<'code' | 'diff'>('code');
   const [highlightRange, setHighlightRange] = useState<{ start: number; end: number } | null>(null);
   const [stepDiffByPath, setStepDiffByPath] = useState<Record<string, FileDiffSummary>>({});
@@ -313,6 +327,8 @@ export function WorkspaceFilesPane({
 
   const codeLineRefs = useRef<Record<number, HTMLTableRowElement | null>>({});
   const diffRowRefs = useRef<Record<number, HTMLTableRowElement | null>>({});
+  const menuContainerRef = useRef<HTMLDivElement | null>(null);
+  const inFileInputRef = useRef<HTMLInputElement | null>(null);
 
   const changedSet = useMemo(() => new Set(changedFiles.map((f) => f.replace(/\\/g, '/'))), [changedFiles]);
   const parsedGitFiles = useMemo(() => parseUnifiedDiffFiles(rawDiff), [rawDiff]);
@@ -331,9 +347,15 @@ export function WorkspaceFilesPane({
 
   const filteredFiles = useMemo(() => {
     const q = treeFilter.trim().replace(/^\?/, '').trim().toLowerCase();
-    if (!q) return workspaceFiles;
-    return workspaceFiles.filter((f) => f.toLowerCase().includes(q));
-  }, [workspaceFiles, treeFilter]);
+    return workspaceFiles.filter((f) => {
+      if (!showDotfiles) {
+        const segs = f.replace(/\\/g, '/').split('/');
+        if (segs.some((s) => s.startsWith('.'))) return false;
+      }
+      if (!q) return true;
+      return f.toLowerCase().includes(q);
+    });
+  }, [workspaceFiles, treeFilter, showDotfiles]);
 
   const treeRoot = useMemo(() => buildFileTree(filteredFiles), [filteredFiles]);
 
@@ -404,11 +426,109 @@ export function WorkspaceFilesPane({
     setStepDiffByPath({});
   }, [task?.id]);
 
-  // Clear active word highlight when switching files or pressing Escape
+  // Close dropdown menus on outside click or Escape
+  useEffect(() => {
+    if (!openHeaderMenu) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (menuContainerRef.current && !menuContainerRef.current.contains(e.target as Node)) {
+        setOpenHeaderMenu(null);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpenHeaderMenu(null);
+    };
+    window.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [openHeaderMenu]);
+
+  // Clear active word highlight & in-file search cursor when switching files
   useEffect(() => {
     setWordAnchor(null);
     setWordLineCursor(0);
+    setInFileCursor(0);
   }, [activePath]);
+
+  const activeAbsolutePath = useMemo(() => {
+    if (!task) return '';
+    const base = task.worktreePath.replace(/[\\/]+$/, '');
+    if (!activePath) return base;
+    const sep = base.includes('\\') ? '\\' : '/';
+    const rel = activePath.replace(/[\\/]+/g, sep);
+    return `${base}${sep}${rel}`;
+  }, [task, activePath]);
+
+  const showQuickToast = useCallback((msg: string) => {
+    setSaveToast(msg);
+    setTimeout(() => setSaveToast((cur) => (cur === msg ? null : cur)), 1800);
+  }, []);
+
+  const handleOpenExternalTarget = useCallback(
+    async (
+      targetPath: string,
+      app: 'explorer' | 'default' | 'vscode' | 'cursor' | 'notepad'
+    ) => {
+      setOpenHeaderMenu(null);
+      if (!targetPath) return;
+      try {
+        await api.openLocalPath(targetPath, app);
+      } catch (err) {
+        showQuickToast(err instanceof Error ? err.message : isZh ? '打开失败' : 'Failed to open');
+      }
+    },
+    [isZh, showQuickToast]
+  );
+
+  const handleReloadActiveFile = useCallback(async () => {
+    setOpenHeaderMenu(null);
+    if (!task || !activePath) return;
+    setLoadingPath(activePath);
+    try {
+      const res = await api.readArtifact(task.id, activePath);
+      setContentCache((prev) => ({ ...prev, [activePath]: res.content }));
+      setDraft(res.content);
+      setPreviewFile({ path: activePath, content: res.content });
+      showQuickToast(isZh ? '已重新加载' : 'Reloaded');
+    } catch {
+      showQuickToast(isZh ? '重新加载失败' : 'Reload failed');
+    } finally {
+      setLoadingPath((curr) => (curr === activePath ? null : curr));
+    }
+  }, [activePath, isZh, setPreviewFile, showQuickToast, task]);
+
+  const handleRefreshFileTree = useCallback(async () => {
+    if (!task || refreshingTree) return;
+    setRefreshingTree(true);
+    try {
+      await selectTask(task.id);
+    } finally {
+      setRefreshingTree(false);
+    }
+  }, [refreshingTree, selectTask, task]);
+
+  const handleCopyPath = useCallback(
+    async (text: string) => {
+      setOpenHeaderMenu(null);
+      if (!text) return;
+      try {
+        await navigator.clipboard.writeText(text);
+        showQuickToast(isZh ? '已复制路径' : 'Path copied');
+      } catch {
+        // Ignore clipboard errors
+      }
+    },
+    [isZh, showQuickToast]
+  );
+
+  const handleAddFileToChat = useCallback(() => {
+    setOpenHeaderMenu(null);
+    if (!task || !activePath) return;
+    insertTextIntoComposer(task.id, `@${activePath} `);
+    showQuickToast(isZh ? '已加入会话' : 'Added to chat');
+  }, [activePath, insertTextIntoComposer, isZh, showQuickToast, task]);
 
   useEffect(() => {
     if (!wordAnchor) return;
@@ -464,6 +584,36 @@ export function WorkspaceFilesPane({
 
   const activeContent = activePath ? (contentCache[activePath] ?? '') : '';
   const activeLines = useMemo(() => activeContent.split(/\r?\n/), [activeContent]);
+  const inFileMatchLines = useMemo(() => {
+    const q = inFileQuery.trim().toLowerCase();
+    if (!q || !showInFileSearch) return [];
+    const hits: number[] = [];
+    for (let i = 0; i < activeLines.length; i += 1) {
+      if (activeLines[i].toLowerCase().includes(q)) {
+        hits.push(i + 1);
+      }
+    }
+    return hits;
+  }, [activeLines, inFileQuery, showInFileSearch]);
+
+  const scrollToInFileMatch = useCallback(
+    (nextIdx: number) => {
+      if (inFileMatchLines.length === 0) return;
+      const wrapped = ((nextIdx % inFileMatchLines.length) + inFileMatchLines.length) % inFileMatchLines.length;
+      setInFileCursor(wrapped);
+      const lineNum = inFileMatchLines[wrapped];
+      codeLineRefs.current[lineNum]?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    },
+    [inFileMatchLines]
+  );
+
+  const effectiveWordAnchor = useMemo<WordOccurrenceAnchor | null>(() => {
+    if (showInFileSearch && inFileQuery.trim().length > 0) {
+      return { word: inFileQuery.trim(), lineIndex: -1, startOffset: -1 };
+    }
+    return wordAnchor;
+  }, [inFileQuery, showInFileSearch, wordAnchor]);
+
   const wordOccurrences = useMemo(
     () => (wordAnchor ? findWordOccurrencesInLines(activeLines, wordAnchor.word) : { total: 0, lineNumbers: [] }),
     [activeLines, wordAnchor]
@@ -703,7 +853,7 @@ export function WorkspaceFilesPane({
   const breadcrumbs = activePath ? activePath.split('/') : [];
 
   return (
-    <div className="flex h-full min-h-0 flex-col overflow-hidden bg-white text-xs">
+    <div ref={menuContainerRef} className="flex h-full min-h-0 flex-col overflow-hidden bg-white text-xs">
       {/* Top Tab & Action Bar */}
       <div className="flex items-center justify-between gap-2 border-b border-slate-200/80 bg-slate-50/70 px-2.5 py-1.5">
         <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
@@ -772,15 +922,191 @@ export function WorkspaceFilesPane({
               </span>
             </button>
           )}
-          {task && (
-            <button
-              type="button"
-              onClick={() => void api.openLocalPath(task.worktreePath)}
-              title={t.inspector.openInSystem}
-              className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-[10px] font-medium text-slate-600 hover:bg-slate-50"
-            >
-              {t.inspector.openInSystem}
-            </button>
+          {task && viewMode === 'explorer' && (
+            <>
+              {/* External Open Menu (VS Code / Cursor / Notepad / Default / Explorer) */}
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => setOpenHeaderMenu((m) => (m === 'open' ? null : 'open'))}
+                  title={isZh ? '使用外部应用打开当前文件' : 'Open file in external app'}
+                  className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium transition ${
+                    openHeaderMenu === 'open'
+                      ? 'border-sky-300 bg-sky-50 text-sky-800'
+                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100/80'
+                  }`}
+                >
+                  <ExternalLink className="h-3 w-3 text-slate-500" />
+                  <span>{isZh ? '打开' : 'Open'}</span>
+                  <ChevronDown className="h-3 w-3 text-slate-400" />
+                </button>
+                {openHeaderMenu === 'open' && (
+                  <div className="phasor-animate-in absolute top-full right-0 z-50 mt-1 w-52 rounded-xl border border-slate-200/95 bg-white p-1 text-[12px] text-slate-700 shadow-xl">
+                    <button
+                      type="button"
+                      onClick={() => void handleOpenExternalTarget(activeAbsolutePath, 'vscode')}
+                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition hover:bg-slate-100"
+                    >
+                      <FileCode2 className="h-3.5 w-3.5 text-sky-600" />
+                      <span>{isZh ? '在 VS Code 中打开' : 'Open in VS Code'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleOpenExternalTarget(activeAbsolutePath, 'cursor')}
+                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition hover:bg-slate-100"
+                    >
+                      <FileCode2 className="h-3.5 w-3.5 text-violet-600" />
+                      <span>{isZh ? '在 Cursor 中打开' : 'Open in Cursor'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleOpenExternalTarget(activeAbsolutePath, 'notepad')}
+                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition hover:bg-slate-100"
+                    >
+                      <FileText className="h-3.5 w-3.5 text-amber-600" />
+                      <span>{isZh ? '用记事本打开' : 'Open in Notepad'}</span>
+                    </button>
+                    <div className="my-1 border-t border-slate-100" />
+                    <button
+                      type="button"
+                      onClick={() => void handleOpenExternalTarget(activeAbsolutePath, 'explorer')}
+                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition hover:bg-slate-100"
+                    >
+                      <FolderOpen className="h-3.5 w-3.5 text-slate-500" />
+                      <span>{isZh ? '在文件资源管理器中显示' : 'Reveal in Explorer'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleOpenExternalTarget(activeAbsolutePath, 'default')}
+                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition hover:bg-slate-100"
+                    >
+                      <ExternalLink className="h-3.5 w-3.5 text-slate-500" />
+                      <span>{isZh ? '用系统默认应用打开' : 'Open with Default App'}</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {/* In-file Search Toggle */}
+              <button
+                type="button"
+                disabled={!activePath}
+                onClick={() => {
+                  setOpenHeaderMenu(null);
+                  setShowInFileSearch((prev) => {
+                    const next = !prev;
+                    if (next) {
+                      requestAnimationFrame(() => inFileInputRef.current?.focus());
+                    }
+                    return next;
+                  });
+                }}
+                title={isZh ? '在当前文件中搜索' : 'Find in file'}
+                className={`rounded-lg p-1.5 transition disabled:opacity-40 ${
+                  showInFileSearch
+                    ? 'bg-sky-100 text-sky-700'
+                    : 'text-slate-500 hover:bg-slate-200/70 hover:text-slate-800'
+                }`}
+              >
+                <Search className="h-3.5 w-3.5" />
+              </button>
+
+              {/* More Actions Menu (...) */}
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => setOpenHeaderMenu((m) => (m === 'more' ? null : 'more'))}
+                  title={isZh ? '更多文件操作' : 'More file actions'}
+                  className={`rounded-lg p-1.5 transition ${
+                    openHeaderMenu === 'more'
+                      ? 'bg-slate-200/90 text-slate-900'
+                      : 'text-slate-500 hover:bg-slate-200/70 hover:text-slate-800'
+                  }`}
+                >
+                  <MoreHorizontal className="h-3.5 w-3.5" />
+                </button>
+                {openHeaderMenu === 'more' && (
+                  <div className="phasor-animate-in absolute top-full right-0 z-50 mt-1 w-56 rounded-xl border border-slate-200/95 bg-white p-1 text-[12px] text-slate-700 shadow-xl">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setWordWrap((v) => !v);
+                        setOpenHeaderMenu(null);
+                      }}
+                      className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left transition hover:bg-slate-100"
+                    >
+                      <span className="inline-flex items-center gap-2">
+                        <WrapText className="h-3.5 w-3.5 text-slate-500" />
+                        <span>
+                          {wordWrap
+                            ? isZh
+                              ? '关闭自动换行'
+                              : 'Disable Word Wrap'
+                            : isZh
+                              ? '开启自动换行'
+                              : 'Enable Word Wrap'}
+                        </span>
+                      </span>
+                      {wordWrap && <Check className="h-3.5 w-3.5 text-sky-600" />}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!activePath}
+                      onClick={() => void handleReloadActiveFile()}
+                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition hover:bg-slate-100 disabled:opacity-40"
+                    >
+                      <RefreshCw className="h-3.5 w-3.5 text-slate-500" />
+                      <span>{isZh ? '从磁盘重新加载' : 'Reload from Disk'}</span>
+                    </button>
+                    <div className="my-1 border-t border-slate-100" />
+                    <button
+                      type="button"
+                      disabled={!activePath}
+                      onClick={handleAddFileToChat}
+                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition hover:bg-slate-100 disabled:opacity-40"
+                    >
+                      <MessageSquarePlus className="h-3.5 w-3.5 text-sky-600" />
+                      <span>{isZh ? '将文件加入会话' : 'Add File to Chat'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!activePath}
+                      onClick={() => void handleCopyPath(activeAbsolutePath)}
+                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition hover:bg-slate-100 disabled:opacity-40"
+                    >
+                      <Copy className="h-3.5 w-3.5 text-slate-500" />
+                      <span>{isZh ? '复制绝对路径' : 'Copy Absolute Path'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!activePath}
+                      onClick={() => void handleCopyPath(activePath ?? '')}
+                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition hover:bg-slate-100 disabled:opacity-40"
+                    >
+                      <Copy className="h-3.5 w-3.5 text-slate-500" />
+                      <span>{isZh ? '复制项目相对路径' : 'Copy Relative Path'}</span>
+                    </button>
+                    <div className="my-1 border-t border-slate-100" />
+                    <button
+                      type="button"
+                      onClick={() => void handleOpenExternalTarget(activeAbsolutePath, 'explorer')}
+                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition hover:bg-slate-100"
+                    >
+                      <FolderOpen className="h-3.5 w-3.5 text-slate-500" />
+                      <span>{isZh ? '在资源管理器中显示' : 'Reveal in Explorer'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleOpenExternalTarget(activeAbsolutePath, 'default')}
+                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition hover:bg-slate-100"
+                    >
+                      <ExternalLink className="h-3.5 w-3.5 text-slate-500" />
+                      <span>{isZh ? '用系统默认应用打开' : 'Open with Default App'}</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            </>
           )}
           {isStacked && (
             <button
@@ -844,37 +1170,7 @@ export function WorkspaceFilesPane({
         </div>
       ) : (
         <div className="flex min-h-0 flex-1 overflow-hidden">
-          {/* Left File Tree Pane */}
-          <div className="flex w-60 shrink-0 flex-col border-r border-slate-200/80 bg-[#F9FAFC]">
-            <div className="border-b border-slate-200/70 p-2">
-              <div className="relative">
-                <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
-                <input
-                  value={treeFilter}
-                  onChange={(e) => setTreeFilter(e.target.value)}
-                  placeholder={t.inspector.filterProjectPlaceholder}
-                  className="w-full rounded-lg border border-slate-200 bg-white py-1.5 pr-2 pl-8 text-[12.5px] text-slate-800 outline-none placeholder:text-slate-400 focus:border-sky-400"
-                />
-              </div>
-            </div>
-
-            <div className="flex-1 overflow-y-auto px-1.5 py-1.5">
-              <div className="mb-1 flex items-center gap-2 px-1.5 py-1.5 text-[13px] font-semibold text-slate-800">
-                <ChevronDown className="h-3.5 w-3.5 shrink-0 text-slate-400" />
-                <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-sky-500" />
-                <span className="truncate">{repoName}</span>
-              </div>
-              {treeRoot.folders.map((folder) => renderFolder(folder, 1))}
-              {treeRoot.files.map((file) => renderFileRow(file, 1))}
-              {treeRoot.folders.length === 0 && treeRoot.files.length === 0 && (
-                <div className="px-3 py-6 text-center text-[11px] text-slate-400">
-                  {isZh ? '没有匹配的文件' : 'No matching files'}
-                </div>
-              )}
-            </div>
-          </div>
-
-          {/* Right Code Viewer / Editor Pane */}
+          {/* Left Code Viewer / Editor Pane */}
           <div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-white">
             {activePath ? (
               <>
@@ -1059,6 +1355,67 @@ export function WorkspaceFilesPane({
                   </div>
                 </div>
 
+                {/* In-file Find Bar */}
+                {showInFileSearch && !editing && (
+                  <div className="flex items-center gap-1.5 border-b border-slate-100 bg-slate-50/80 px-3 py-1.5">
+                    <Search className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                    <input
+                      ref={inFileInputRef}
+                      value={inFileQuery}
+                      onChange={(e) => {
+                        setInFileQuery(e.target.value);
+                        setInFileCursor(0);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          scrollToInFileMatch(e.shiftKey ? inFileCursor - 1 : inFileCursor + 1);
+                        } else if (e.key === 'Escape') {
+                          setShowInFileSearch(false);
+                          setInFileQuery('');
+                        }
+                      }}
+                      placeholder={isZh ? '在当前文件中查找...' : 'Find in current file...'}
+                      className="min-w-0 flex-1 rounded-md border border-slate-200 bg-white px-2 py-1 font-mono text-[11.5px] text-slate-800 outline-none focus:border-sky-400"
+                    />
+                    {inFileQuery.trim() && (
+                      <span className="shrink-0 font-mono text-[10.5px] text-slate-500">
+                        {inFileMatchLines.length > 0
+                          ? `${Math.min(inFileCursor + 1, inFileMatchLines.length)}/${inFileMatchLines.length}`
+                          : isZh
+                            ? '0 匹配'
+                            : '0 matches'}
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      disabled={inFileMatchLines.length === 0}
+                      onClick={() => scrollToInFileMatch(inFileCursor - 1)}
+                      className="rounded p-1 text-slate-500 hover:bg-slate-200/70 disabled:opacity-35"
+                    >
+                      <ArrowUp className="h-3 w-3" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={inFileMatchLines.length === 0}
+                      onClick={() => scrollToInFileMatch(inFileCursor + 1)}
+                      className="rounded p-1 text-slate-500 hover:bg-slate-200/70 disabled:opacity-35"
+                    >
+                      <ArrowDown className="h-3 w-3" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowInFileSearch(false);
+                        setInFileQuery('');
+                      }}
+                      className="rounded p-1 text-slate-400 hover:bg-slate-200/70 hover:text-slate-700"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  </div>
+                )}
+
                 {/* Code / Inline Diff Body */}
                 {loadingPath === activePath ? (
                   <div className="flex flex-1 items-center justify-center text-xs text-slate-400">
@@ -1146,7 +1503,7 @@ export function WorkspaceFilesPane({
                                     row.fileLineIndex ?? idx
                                   )
                                 }
-                                className={`pr-4 whitespace-pre ${
+                                className={`pr-4 ${wordWrap ? 'whitespace-pre-wrap break-all' : 'whitespace-pre'} ${
                                   row.kind === 'del'
                                     ? 'text-rose-900'
                                     : row.kind === 'add'
@@ -1177,7 +1534,7 @@ export function WorkspaceFilesPane({
                                               row.text,
                                               start,
                                               lineIdx,
-                                              wordAnchor,
+                                              effectiveWordAnchor,
                                               `ds-${idx}-${ti}`
                                             )}
                                           </span>
@@ -1191,7 +1548,7 @@ export function WorkspaceFilesPane({
                                           row.text,
                                           0,
                                           row.fileLineIndex ?? idx,
-                                          wordAnchor,
+                                          effectiveWordAnchor,
                                           `dd-${idx}`
                                         )
                                       : ' '
@@ -1199,7 +1556,7 @@ export function WorkspaceFilesPane({
                                         row.text,
                                         activePath,
                                         row.fileLineIndex ?? idx,
-                                        wordAnchor
+                                        effectiveWordAnchor
                                       )}
                               </td>
                             </tr>
@@ -1286,7 +1643,7 @@ export function WorkspaceFilesPane({
                               </td>
                               <td
                                 onMouseUp={(e) => handleCodeCellMouseUp(e.currentTarget, line, idx)}
-                                className="pr-4 whitespace-pre text-slate-800"
+                                className={`pr-4 ${wordWrap ? 'whitespace-pre-wrap break-all' : 'whitespace-pre'} text-slate-800`}
                               >
                                 {shikiTokens && shikiTokens.length > 0
                                   ? (() => {
@@ -1310,14 +1667,14 @@ export function WorkspaceFilesPane({
                                               line,
                                               start,
                                               idx,
-                                              wordAnchor,
+                                              effectiveWordAnchor,
                                               `cs-${idx}-${ti}`
                                             )}
                                           </span>
                                         );
                                       });
                                     })()
-                                  : renderHighlightedLine(line, activePath, idx, wordAnchor)}
+                                  : renderHighlightedLine(line, activePath, idx, effectiveWordAnchor)}
                               </td>
                             </tr>
                           );
@@ -1332,6 +1689,100 @@ export function WorkspaceFilesPane({
                 {t.inspector.noFileSelected}
               </div>
             )}
+          </div>
+
+          {/* Rightmost File Tree Pane */}
+          <div className="flex w-60 shrink-0 flex-col border-l border-slate-200/80 bg-[#F9FAFC]">
+            <div className="flex items-center justify-between gap-1.5 px-2.5 pt-2 pb-1">
+              <span className="truncate text-[13px] font-semibold text-slate-800">{repoName}</span>
+              <div className="flex shrink-0 items-center gap-0.5">
+                <button
+                  type="button"
+                  onClick={() => setExpandedDirs({})}
+                  title={isZh ? '折叠全部文件夹' : 'Collapse all folders'}
+                  className="rounded-md p-1 text-slate-400 transition hover:bg-slate-200/70 hover:text-slate-700"
+                >
+                  <ListCollapse className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  disabled={refreshingTree}
+                  onClick={() => void handleRefreshFileTree()}
+                  title={isZh ? '刷新目录树' : 'Refresh file tree'}
+                  className="rounded-md p-1 text-slate-400 transition hover:bg-slate-200/70 hover:text-slate-700 disabled:opacity-50"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${refreshingTree ? 'animate-spin' : ''}`} />
+                </button>
+                <div className="relative">
+                  <button
+                    type="button"
+                    onClick={() => setOpenHeaderMenu((m) => (m === 'tree' ? null : 'tree'))}
+                    title={isZh ? '目录选项' : 'Directory options'}
+                    className={`rounded-md p-1 transition ${
+                      openHeaderMenu === 'tree'
+                        ? 'bg-slate-200/90 text-slate-900'
+                        : 'text-slate-400 hover:bg-slate-200/70 hover:text-slate-700'
+                    }`}
+                  >
+                    <MoreHorizontal className="h-3.5 w-3.5" />
+                  </button>
+                  {openHeaderMenu === 'tree' && (
+                    <div className="phasor-animate-in absolute top-full right-0 z-50 mt-1 w-52 rounded-xl border border-slate-200/95 bg-white p-1 text-[12px] text-slate-700 shadow-xl">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowDotfiles((v) => !v);
+                          setOpenHeaderMenu(null);
+                        }}
+                        className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left transition hover:bg-slate-100"
+                      >
+                        <span>{isZh ? '显示点文件' : 'Show Dotfiles'}</span>
+                        {showDotfiles && <Check className="h-3.5 w-3.5 text-sky-600" />}
+                      </button>
+                      <div className="my-1 border-t border-slate-100" />
+                      <button
+                        type="button"
+                        onClick={() => void handleOpenExternalTarget(task.worktreePath, 'vscode')}
+                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition hover:bg-slate-100"
+                      >
+                        <FileCode2 className="h-3.5 w-3.5 text-sky-600" />
+                        <span>{isZh ? '在 VS Code 中打开' : 'Open in VS Code'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleOpenExternalTarget(task.worktreePath, 'explorer')}
+                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition hover:bg-slate-100"
+                      >
+                        <FolderOpen className="h-3.5 w-3.5 text-slate-500" />
+                        <span>{isZh ? '在文件资源管理器中打开' : 'Open in Explorer'}</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <div className="border-b border-slate-200/70 px-2 pb-2 pt-1">
+              <div className="relative">
+                <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                <input
+                  value={treeFilter}
+                  onChange={(e) => setTreeFilter(e.target.value)}
+                  placeholder={isZh ? '搜索' : 'Search'}
+                  className="w-full rounded-lg border border-slate-200 bg-white py-1.5 pr-2 pl-8 text-[12.5px] text-slate-800 outline-none placeholder:text-slate-400 focus:border-sky-400"
+                />
+              </div>
+            </div>
+
+            <div className="flex-1 overflow-y-auto px-1.5 py-1.5">
+              {treeRoot.folders.map((folder) => renderFolder(folder, 0))}
+              {treeRoot.files.map((file) => renderFileRow(file, 0))}
+              {treeRoot.folders.length === 0 && treeRoot.files.length === 0 && (
+                <div className="px-3 py-6 text-center text-[11px] text-slate-400">
+                  {isZh ? '没有匹配的文件' : 'No matching files'}
+                </div>
+              )}
+            </div>
           </div>
         </div>
       )}

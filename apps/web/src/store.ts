@@ -362,6 +362,7 @@ interface PhasorUiState {
   authModalState: AgentAuthModalState | null;
   previewFile: PreviewFileState | null;
   pickedBrowserElementsByTask: Record<string, PickedBrowserElement[]>;
+  pendingComposerInsert: { taskId: string; text: string; nonce: number } | null;
   composerFocusNonce: number;
   danmakuItems: DanmakuItem[];
   resourceSnapshot: ResourceSnapshot | null;
@@ -440,6 +441,8 @@ interface PhasorUiState {
   attachPickedBrowserElement: (taskId: string, element: PickedBrowserElement) => void;
   removePickedBrowserElement: (taskId: string, elementId: string) => void;
   clearPickedBrowserElements: (taskId: string) => void;
+  insertTextIntoComposer: (taskId: string, text: string) => void;
+  consumeComposerInsert: (nonce: number) => void;
 
   bootstrap: () => Promise<void>;
   refreshResources: () => Promise<void>;
@@ -635,6 +638,7 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
   authModalState: null,
   previewFile: null,
   pickedBrowserElementsByTask: {},
+  pendingComposerInsert: null,
   composerFocusNonce: 0,
   danmakuItems: [],
   resourceSnapshot: null,
@@ -994,6 +998,13 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
       delete next[taskId];
       return { pickedBrowserElementsByTask: next };
     }),
+  insertTextIntoComposer: (taskId, text) =>
+    set((s) => ({
+      pendingComposerInsert: { taskId, text, nonce: s.composerFocusNonce + 1 },
+      composerFocusNonce: s.composerFocusNonce + 1
+    })),
+  consumeComposerInsert: (nonce) =>
+    set((s) => (s.pendingComposerInsert?.nonce === nonce ? { pendingComposerInsert: null } : s)),
   async openFileInInspector(taskId, filePath, options) {
     const stateNow = get();
     const task = stateNow.tasks.find((t) => t.id === taskId);
