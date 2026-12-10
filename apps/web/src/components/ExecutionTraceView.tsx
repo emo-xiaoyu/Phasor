@@ -237,12 +237,37 @@ function classifyToolCall(
 
   // 0b. Subagent delegation / management (Antigravity, Claude Code Task/Agent, OpenCode Task, Phasor MCP)
   if (
-    /^(invoke_subagent|subagent|delegate_task|manage_subagents|browser_subagent|send_message|agent|task|spawn_agent|dispatch_agent|phasor_spawn_worker|swarm)$/i.test(
+    /^(invoke_subagent|subagent|delegate_task|manage_subagents|browser_subagent|send_message|agent|task|spawn_agent|dispatch_agent|phasor_spawn_worker|phasor_delegate_agents|swarm)$/i.test(
       lowerName
     ) ||
-    /invoke_subagent|delegate_task|spawn_agent|dispatch_agent|phasor_spawn_worker/.test(lowerName) ||
+    /invoke_subagent|delegate_task|spawn_agent|dispatch_agent|phasor_spawn_worker|phasor_delegate_agents/.test(
+      lowerName
+    ) ||
     stepType === 'subagent'
   ) {
+    if (lowerName.includes('phasor_delegate_agents') && Array.isArray(params.tasks)) {
+      const taskItems = params.tasks as Array<Record<string, unknown>>;
+      const labels = taskItems
+        .map((tk) => {
+          const ref = typeof tk.ref === 'string' && tk.ref.trim() ? tk.ref.trim() : '';
+          const ag = typeof tk.agent === 'string' && tk.agent.trim() ? tk.agent.trim() : '';
+          return ref || (ag ? `@${ag}` : '');
+        })
+        .filter(Boolean);
+      const modeTag = params.mode === 'pipeline' ? 'pipeline' : taskItems.length > 1 ? 'parallel' : '';
+      const target =
+        labels.length > 0
+          ? `${labels.join(', ')}${modeTag ? ` (${modeTag})` : ''}`
+          : String(params.summary ?? 'delegate');
+      return {
+        category: 'subagent',
+        isSearch: false,
+        toolName: rawName || 'phasor_delegate_agents',
+        target,
+        filePathToOpen: null,
+        inputPreview: JSON.stringify(params, null, 2)
+      };
+    }
     const subInfo =
       (node.meta?.subagentInfo as { subagents?: Array<Record<string, unknown>> } | undefined) ??
       (parsed?.subagent_info as { subagents?: Array<Record<string, unknown>> } | undefined);

@@ -442,6 +442,11 @@ export const api = {
       `/api/runs/${encodeURIComponent(runId)}/skip-delegation`,
       { method: 'POST' }
     ),
+  followUpDelegationRun: (runId: string, prompt: string) =>
+    request<Run>(`/api/runs/${encodeURIComponent(runId)}/follow-up`, {
+      method: 'POST',
+      body: JSON.stringify({ prompt })
+    }),
   handoverTask: (taskId: string, input: HandoverInput) =>
     request<Run>(`/api/tasks/${taskId}/handover`, { method: 'POST', body: JSON.stringify(input) }),
   listTree: (taskId: string) => request<EventNode[]>(`/api/tasks/${taskId}/tree`),

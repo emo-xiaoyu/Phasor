@@ -1,0 +1,268 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { CreateTaskInputSchema, type EventNode } from '@phasor/protocol';
+import { collectDelegationRunReport, PhasorRuntime } from '../runtime.js';
+import { createDaemonApp } from '../server.js';
+import { TerminalManager } from '../terminal.js';
+
+const cleanups: Array<() => void> = [];
+
+afterEach(() => {
+  while (cleanups.length > 0) {
+    try {
+      cleanups.pop()?.();
+    } catch {
+      // Ignore Windows temp directory cleanup races
+    }
+  }
+});
+
+async function waitForCondition(
+  predicate: () => boolean,
+  timeoutMs = 15_000,
+  intervalMs = 60
+): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (predicate()) return;
+    await new Promise((r) => setTimeout(r, intervalMs));
+  }
+  throw new Error(`Condition not met within ${timeoutMs}ms`);
+}
+
+function makeNode(partial: Partial<EventNode> & Pick<EventNode, 'type' | 'content'>): EventNode {
+  return {
+    id: partial.id ?? `n-${Math.random().toString(36).slice(2)}`,
+    taskId: partial.taskId ?? 't1',
+    runId: partial.runId ?? 'r1',
+    parentId: partial.parentId ?? null,
+    type: partial.type,
+    agentId: partial.agentId ?? 'simulator',
+    title: partial.title ?? '',
+    content: partial.content,
+    meta: partial.meta ?? {},
+    createdAt: partial.createdAt ?? new Date().toISOString()
+  };
+}
+
+describe('Delegation Workflow, Full Report Aggregation & Interactive Follow-Up', () => {
+  it('collectDelegationRunReport preserves all assistant messages instead of only the closing line', () => {
+    const nodes: EventNode[] = [
+      makeNode({ type: 'delegation', content: 'Review the codebase for bugs' }),
+      makeNode({ type: 'tool_call', content: '{"cmd":"git status"}' }),
+      makeNode({
+        type: 'message',
+        content: '## Bug Review Report\n1. Null deref in auth.ts:42\n2. Race condition in queue.ts:88'
+      }),
+      makeNode({ type: 'tool_call', content: '{"cmd":"git diff"}' }),
+      makeNode({
+        type: 'message',
+        content: '审查报告已完整输出，工作区保持干净。'
+      })
+    ];
+
+    const report = collectDelegationRunReport(nodes);
+    expect(report).toContain('## Bug Review Report');
+    expect(report).toContain('Null deref in auth.ts:42');
+    expect(report).toContain('审查报告已完整输出，工作区保持干净。');
+  });
+
+  it('collectDelegationRunReport deduplicates consecutive identical messages and preserves head+tail when capped', () => {
+    const nodes: EventNode[] = [
+      makeNode({ type: 'message', content: 'Repeated paragraph' }),
+      makeNode({ type: 'message', content: 'Repeated paragraph' }),
+      makeNode({ type: 'message', content: 'Final conclusion' })
+    ];
+    expect(collectDelegationRunReport(nodes)).toBe('Repeated paragraph\n\nFinal conclusion');
+
+    const longBody = `${'HEADER_FINDING '.repeat(400)}\n${'MIDDLE_DETAIL '.repeat(1200)}\nFINAL_VERDICT_OK`;
+    const capped = collectDelegationRunReport([makeNode({ type: 'message', content: longBody })], 3000);
+    expect(capped.length).toBeLessThanOrEqual(3200);
+    expect(capped).toContain('HEADER_FINDING');
+    expect(capped).toContain('FINAL_VERDICT_OK');
+    expect(capped).toContain('中间省略');
+  });
+
+  it('dispatches parallel batch via MCP phasor_delegate_agents, emits delegation_result cards, wakes synthesis, and supports drawer follow-up', async () => {
+    const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'phasor-del-data-'));
+    const repoDir = fs.mkdtempSync(path.join(os.tmpdir(), 'phasor-del-repo-'));
+    const runtime = new PhasorRuntime(dataDir);
+    const terminals = new TerminalManager();
+    const app = createDaemonApp({
+      runtime,
+      terminals,
+      host: '127.0.0.1',
+      port: 4318,
+      dataDir
+    });
+    cleanups.push(() => {
+      terminals.closeAll();
+      runtime.dispose();
+      fs.rmSync(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+      fs.rmSync(repoDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    });
+
+    const task = runtime.createTask(
+      CreateTaskInputSchema.parse({
+        title: 'Delegation Test Task',
+        repoPath: repoDir,
+        activeAgentId: 'simulator',
+        useWorktree: false
+      })
+    );
+
+    // 1. Dispatch 2 parallel workers via MCP RPC (forwarding X-Phasor-Task-Id header)
+    const rpcRes = await app.request('/api/mcp/rpc', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Phasor-Task-Id': task.id
+      },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'tools/call',
+        params: {
+          name: 'phasor_delegate_agents',
+          arguments: {
+            mode: 'parallel',
+            summary: 'Parallel read-only review and verification',
+            tasks: [
+              {
+                agent: 'simulator',
+                capability: 'readOnly',
+                ref: 'sim-review-1',
+                prompt: 'Inspect backend routes for edge cases'
+              },
+              {
+                agent: 'simulator',
+                capability: 'readOnly',
+                ref: 'sim-review-2',
+                prompt: 'Inspect frontend components for state issues'
+              }
+            ]
+          }
+        }
+      })
+    });
+
+    expect(rpcRes.status).toBe(200);
+    const rpcJson = (await rpcRes.json()) as {
+      result?: { isError?: boolean; content?: Array<{ text: string }> };
+    };
+    expect(rpcJson.result?.isError).not.toBe(true);
+    const payload = JSON.parse(rpcJson.result?.content?.[0]?.text ?? '{}') as {
+      ok: boolean;
+      batchId: string | null;
+      mode: string;
+      dispatched: Array<{ runId: string; agentId: string; capability: string; ref: string | null }>;
+    };
+    expect(payload.ok).toBe(true);
+    expect(payload.mode).toBe('parallel');
+    expect(payload.batchId).toBeTruthy();
+    expect(payload.dispatched).toHaveLength(2);
+    expect(payload.dispatched[0].capability).toBe('readOnly');
+    expect(payload.dispatched[0].ref).toBe('sim-review-1');
+
+    const [workerRun1, workerRun2] = payload.dispatched;
+
+    // 2. Wait for both workers to finish, delegation_result cards to be emitted, and synthesis to start & finish
+    await waitForCondition(() => {
+      const nodes = runtime.listTreeNodes(task.id);
+      const resultNodes = nodes.filter(
+        (n) => n.type === 'status' && n.meta?.kind === 'delegation_result'
+      );
+      const synthNode = nodes.find(
+        (n) => n.type === 'status' && n.meta?.isDelegationSynthesis === true
+      );
+      const synthRun = synthNode ? runtime.listRuns(task.id).find((r) => r.id === synthNode.runId) : null;
+      return resultNodes.length === 2 && synthRun?.status === 'completed';
+    });
+
+    const allNodes = runtime.listTreeNodes(task.id);
+    const resultNodes = allNodes.filter(
+      (n) => n.type === 'status' && n.meta?.kind === 'delegation_result'
+    );
+    expect(resultNodes).toHaveLength(2);
+    expect(resultNodes.map((n) => n.meta?.delegationRunId).sort()).toEqual(
+      [workerRun1.runId, workerRun2.runId].sort()
+    );
+    for (const rn of resultNodes) {
+      expect(rn.content.trim().length).toBeGreaterThan(0);
+    }
+
+    // 3. Continue chatting with workerRun1 via POST /api/runs/:runId/follow-up (drawer multi-turn chat)
+    const followUpRes = await app.request(`/api/runs/${encodeURIComponent(workerRun1.runId)}/follow-up`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ prompt: 'Please elaborate on finding #1' })
+    });
+    expect(followUpRes.status).toBe(201);
+    const followUpRun = (await followUpRes.json()) as { id: string; agentId: string };
+    expect(followUpRun.agentId).toBe('simulator');
+
+    await waitForCondition(() => {
+      const r = runtime.listRuns(task.id).find((item) => item.id === followUpRun.id);
+      return r?.status === 'completed';
+    });
+
+    const nodesAfterFollowUp = runtime.listTreeNodes(task.id);
+    const followUpPromptNode = nodesAfterFollowUp.find(
+      (n) => n.runId === followUpRun.id && n.type === 'prompt'
+    );
+    expect(followUpPromptNode?.meta?.isDelegationFollowUp).toBe(true);
+    expect(followUpPromptNode?.meta?.delegationThreadRootRunId).toBe(workerRun1.runId);
+    const followUpReply = nodesAfterFollowUp.find(
+      (n) => n.runId === followUpRun.id && n.type === 'message'
+    );
+    expect(followUpReply?.content.trim().length).toBeGreaterThan(0);
+  }, 20_000);
+
+  it('dispatches sequential pipeline via MCP phasor_delegate_agents and chains Step 1 -> Step 2', async () => {
+    const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'phasor-pipe-data-'));
+    const repoDir = fs.mkdtempSync(path.join(os.tmpdir(), 'phasor-pipe-repo-'));
+    const runtime = new PhasorRuntime(dataDir);
+    cleanups.push(() => {
+      runtime.dispose();
+      fs.rmSync(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+      fs.rmSync(repoDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    });
+
+    const task = runtime.createTask(
+      CreateTaskInputSchema.parse({
+        title: 'Pipeline Delegation Task',
+        repoPath: repoDir,
+        activeAgentId: 'simulator',
+        useWorktree: false
+      })
+    );
+
+    const res = runtime.delegateAgentsFromMcp({
+      taskId: task.id,
+      mode: 'pipeline',
+      summary: 'Review then fix',
+      tasks: [
+        { agent: 'simulator', capability: 'readOnly', ref: 'step-1-review', prompt: 'Step 1 audit' },
+        { agent: 'simulator', capability: 'write', ref: 'step-2-fix', prompt: 'Step 2 apply fix' }
+      ]
+    });
+
+    expect(res.ok).toBe(true);
+    expect(res.mode).toBe('pipeline');
+    expect(res.dispatched).toHaveLength(2);
+    expect(res.dispatched[0].status).toBe('running');
+    expect(res.dispatched[1].status).toBe('queued');
+
+    await waitForCondition(() => {
+      const runs = runtime.listRuns(task.id);
+      const r1 = runs.find((r) => r.id === res.dispatched[0].runId);
+      const r2 = runs.find((r) => r.id === res.dispatched[1].runId);
+      return r1?.status === 'completed' && r2?.status === 'completed';
+    });
+
+    const step2Run = runtime.listRuns(task.id).find((r) => r.id === res.dispatched[1].runId);
+    expect(step2Run?.prompt).toContain('流水线前序智能体产出');
+  }, 20_000);
+});

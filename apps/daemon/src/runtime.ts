@@ -214,6 +214,29 @@ function normalizeMentionAlias(raw: string): string {
   return lower;
 }
 
+/**
+ * Collects the complete assistant text output across all message nodes of a delegated run.
+ * Preserves earlier substantive sections (e.g. a full code-review report) even when the worker
+ * emits a brief closing confirmation after running a final verification tool.
+ */
+export function collectDelegationRunReport(runNodes: EventNode[], maxChars = 24_000): string {
+  const chunks: string[] = [];
+  for (const node of runNodes) {
+    if (node.type !== 'message') continue;
+    const text = node.content.trim();
+    if (!text) continue;
+    if (chunks.length > 0 && chunks[chunks.length - 1] === text) continue;
+    chunks.push(text);
+  }
+  const combined = chunks.join('\n\n').trim();
+  if (!combined) return '';
+  if (combined.length <= maxChars) return combined;
+  const headBudget = Math.floor(maxChars * 0.72);
+  const tailBudget = Math.max(800, maxChars - headBudget - 120);
+  const omitted = combined.length - headBudget - tailBudget;
+  return `${combined.slice(0, headBudget).trimEnd()}\n\n…(中间省略 ${omitted} 字符，可在「详情」抽屉查看完整输出)…\n\n${combined.slice(combined.length - tailBudget).trimStart()}`;
+}
+
 interface PendingApprovalEntry {
   request: ApprovalRequest;
   resolve: (result: { approved: boolean; optionId?: string; rememberAlways?: boolean }) => void;
@@ -251,21 +274,32 @@ export class PhasorRuntime {
       masterAgentId: AgentId;
       originalPrompt: string;
       mode: 'parallel' | 'pipeline';
+      callerRunId?: string | null;
+      readyForSynthesis?: boolean;
       remainingPipelineSteps: Array<{
         rawMention: string;
         body: string;
         stepIndex: number;
         queuedRunId?: string;
         queuedNodeId?: string;
+        model?: string | null;
+        capability?: 'readOnly' | 'write';
+        ref?: string;
       }>;
       pendingRunIds: Set<string>;
       skippedRunIds: Set<string>;
       results: Array<{
         runId: string;
         agentId: AgentId;
+        model?: string | null;
+        specialist?: unknown;
         prompt: string;
         status: string;
         summary: string;
+        durationMs?: number;
+        stepCount?: number;
+        ref?: string;
+        emittedResultNode?: boolean;
       }>;
     }
   >();
@@ -5333,6 +5367,12 @@ When running inside Phasor, these environment variables are injected automatical
       pipelineStepIndex?: number;
       rawMention?: string;
       isNativeSlashCommand?: boolean;
+      isDelegationFollowUp?: boolean;
+      delegationThreadRootRunId?: string;
+      explicitResumeSessionId?: string | null;
+      delegationCapability?: 'readOnly' | 'write';
+      delegationRef?: string;
+      delegationModelOverride?: string | null;
     }
   ): Run {
     const task = this.store.getTask(taskId);
@@ -5573,7 +5613,9 @@ When running inside Phasor, these environment variables are injected automatical
     let specialistMeta: { id: string; handle: string; nameZh: string; nameEn: string } | null = null;
     let specialistPreferredModel: string | null = null;
 
-    const specialistMatch = matchSpecialistMention(displayPrompt, this.listSpecialists());
+    const specialistMatch = internalOpts?.isDelegationFollowUp
+      ? null
+      : matchSpecialistMention(displayPrompt, this.listSpecialists());
     if (specialistMatch) {
       const { preset, body } = specialistMatch;
       const availableSet = new Set(
@@ -5598,7 +5640,7 @@ When running inside Phasor, these environment variables are injected automatical
         nameZh: preset.nameZh,
         nameEn: preset.nameEn
       };
-    } else {
+    } else if (!internalOpts?.isDelegationFollowUp) {
       const mentionMatch = displayPrompt.match(MENTION_REGEX);
       if (mentionMatch) {
         const rawMention = mentionMatch[1].toLowerCase();
@@ -5628,9 +5670,20 @@ When running inside Phasor, these environment variables are injected automatical
       if (internalOpts?.delegationPriorContext) {
         contextBlocks.push(internalOpts.delegationPriorContext);
       }
+      if (internalOpts?.delegationCapability === 'readOnly') {
+        contextBlocks.push(
+          '[只读模式约束] 本次委派为只读审查模式：仅允许读取文件、搜索代码和运行只读诊断/测试命令，严禁修改、新增或删除任何项目文件，严禁执行提交或推送操作。'
+        );
+      }
       if (contextBlocks.length > 0) {
         adapterPrompt = `${contextBlocks.join('\n\n')}\n\n[当前分配给你的任务]\n${adapterPrompt}`;
       }
+    } else if (
+      internalOpts?.isDelegationFollowUp &&
+      !internalOpts.explicitResumeSessionId &&
+      internalOpts.delegationPriorContext
+    ) {
+      adapterPrompt = `${internalOpts.delegationPriorContext}\n\n[用户追问]\n${adapterPrompt}`;
     }
 
     let profileId: string | null = isCrossAgentDelegation
@@ -5641,7 +5694,9 @@ When running inside Phasor, these environment variables are injected automatical
           ? (task.activeProfileId ?? targetDefaults.profileId)
           : targetDefaults.profileId;
 
-    if (isCrossAgentDelegation) {
+    if (internalOpts?.delegationModelOverride) {
+      model = internalOpts.delegationModelOverride;
+    } else if (isCrossAgentDelegation) {
       model = targetDefaults.model ?? specialistPreferredModel ?? null;
     } else if (isDelegation && specialistPreferredModel && input.model === undefined) {
       model = targetDefaults.model ?? specialistPreferredModel;
@@ -5713,13 +5768,17 @@ When running inside Phasor, these environment variables are injected automatical
       }
     }
     const sessionSlotKey = chosenProvider ? `${agentId}@provider:${chosenProvider.id}` : agentId;
-    const resumeSessionId =
-      internalOpts?.isFork || isDelegation ? null : (task.sessionIds?.[sessionSlotKey] ?? null);
+    const resumeSessionId = internalOpts?.isDelegationFollowUp
+      ? (internalOpts.explicitResumeSessionId ?? null)
+      : internalOpts?.isFork || isDelegation
+        ? null
+        : (task.sessionIds?.[sessionSlotKey] ?? null);
 
     let autoContextSynced = false;
     let contextSyncedFromAgent: string | null = null;
     if (
       !isDelegation &&
+      !internalOpts?.isDelegationFollowUp &&
       !internalOpts?.isHandover &&
       !internalOpts?.isFork &&
       !internalOpts?.isDelegationSynthesis &&
@@ -5821,6 +5880,7 @@ When running inside Phasor, these environment variables are injected automatical
 
     if (
       isDelegation ||
+      internalOpts?.isDelegationFollowUp ||
       internalOpts?.isFork ||
       internalOpts?.isDelegationPlanning ||
       internalOpts?.isDelegationSynthesis
@@ -5885,6 +5945,10 @@ When running inside Phasor, these environment variables are injected automatical
                 fromAgentId: task.activeAgentId,
                 fromModel: task.activeModel ?? null,
                 ...(internalOpts?.rawMention ? { rawMention: internalOpts.rawMention } : {}),
+                ...(internalOpts?.delegationCapability
+                  ? { capability: internalOpts.delegationCapability }
+                  : {}),
+                ...(internalOpts?.delegationRef ? { ref: internalOpts.delegationRef } : {}),
                 ...(typeof internalOpts?.pipelineStepIndex === 'number'
                   ? { pipelineStepIndex: internalOpts.pipelineStepIndex }
                   : {}),
@@ -5895,6 +5959,12 @@ When running inside Phasor, these environment variables are injected automatical
                         this.delegationBatches.get(internalOpts.delegationBatchId)?.mode ?? null
                     }
                   : {})
+              }
+            : {}),
+          ...(internalOpts?.isDelegationFollowUp
+            ? {
+                isDelegationFollowUp: true,
+                delegationThreadRootRunId: internalOpts.delegationThreadRootRunId ?? null
               }
             : {}),
           isFork: Boolean(internalOpts?.isFork),
@@ -5916,7 +5986,20 @@ When running inside Phasor, these environment variables are injected automatical
       }
     }
 
-    void this.executeRun(task, run, entryNodeId, resumeSessionId, internalOpts?.autoHopCount ?? 0);
+    const isolatedDelegationSession = Boolean(isDelegation || internalOpts?.isDelegationFollowUp);
+    const delegationThreadRootRunId =
+      internalOpts?.delegationThreadRootRunId ?? (isDelegation ? runId : undefined);
+    void this.executeRun(
+      task,
+      run,
+      entryNodeId,
+      resumeSessionId,
+      internalOpts?.autoHopCount ?? 0,
+      {
+        isolatedDelegationSession,
+        delegationThreadRootRunId
+      }
+    );
     return run;
   }
 
@@ -7015,7 +7098,11 @@ When running inside Phasor, these environment variables are injected automatical
     run: Run,
     parentNodeId: string,
     resumeSessionId: string | null = null,
-    autoHopCount = 0
+    autoHopCount = 0,
+    sessionOpts?: {
+      isolatedDelegationSession?: boolean;
+      delegationThreadRootRunId?: string;
+    }
   ): Promise<void> {
     const adapter = getAdapter(run.agentId);
     const chosenProvider = this.resolveUnifiedProvider(run.agentId, run.profileId);
@@ -7154,7 +7241,9 @@ When running inside Phasor, these environment variables are injected automatical
             : 'native'),
         autoAcpFallback: engineCfg?.autoAcpFallback ?? true,
         resumeSessionId,
-        sessionPoolKey: `${task.id}:${run.agentId}:${run.profileId ?? 'default'}`,
+        sessionPoolKey: sessionOpts?.isolatedDelegationSession
+          ? `${task.id}:delegation:${sessionOpts.delegationThreadRootRunId ?? run.id}:${run.agentId}:${run.profileId ?? 'default'}`
+          : `${task.id}:${run.agentId}:${run.profileId ?? 'default'}`,
         mcpServers: workbenchMcpServers,
         onTransportUsed: (transportUsed) => {
           run.transportUsed = transportUsed;
@@ -7209,11 +7298,16 @@ When running inside Phasor, these environment variables are injected automatical
         onSessionId: (sid) => {
           if (!sid || sid === capturedSessionId) return;
           capturedSessionId = sid;
-          const latestTask = this.store.getTask(task.id);
-          if (latestTask) {
-            this.updateTask(task.id, {
-              sessionIds: { ...(latestTask.sessionIds ?? {}), [sessionSlotKey]: sid }
-            } as UpdateTaskInput);
+          run.sessionId = sid;
+          this.store.upsertRun(run);
+          this.broadcast({ event: 'run.updated', payload: run });
+          if (!sessionOpts?.isolatedDelegationSession) {
+            const latestTask = this.store.getTask(task.id);
+            if (latestTask) {
+              this.updateTask(task.id, {
+                sessionIds: { ...(latestTask.sessionIds ?? {}), [sessionSlotKey]: sid }
+              } as UpdateTaskInput);
+            }
           }
         },
         emitDelta: (evt) => {
@@ -7650,12 +7744,19 @@ When running inside Phasor, these environment variables are injected automatical
     }
   }
 
-  private launchDelegationBatch(params: {
+  private launchDelegationBatchDetailed(params: {
     taskId: string;
     masterAgentId: AgentId;
     originalPrompt: string;
     mode: 'parallel' | 'pipeline';
-    steps: Array<{ rawMention: string; body: string }>;
+    callerRunId?: string | null;
+    steps: Array<{
+      rawMention: string;
+      body: string;
+      model?: string | null;
+      capability?: 'readOnly' | 'write';
+      ref?: string;
+    }>;
     baseInput?: StartRunInput;
     baseOpts?: {
       isFork?: boolean;
@@ -7663,8 +7764,8 @@ When running inside Phasor, these environment variables are injected automatical
       displayPromptOverride?: string;
       autoHopCount?: number;
     };
-  }): Run {
-    const { taskId, masterAgentId, originalPrompt, mode, steps, baseInput, baseOpts } = params;
+  }): { batchId: string | undefined; runs: Run[] } {
+    const { taskId, masterAgentId, originalPrompt, mode, callerRunId, steps, baseInput, baseOpts } = params;
     const task = this.store.getTask(taskId);
     const hasCrossAgentTarget = steps.some((seg) => {
       const norm = normalizeMentionAlias(seg.rawMention);
@@ -7672,7 +7773,7 @@ When running inside Phasor, these environment variables are injected automatical
     });
 
     let batchId: string | undefined;
-    if (steps.length >= 2 || hasCrossAgentTarget) {
+    if (steps.length >= 2 || hasCrossAgentTarget || Boolean(callerRunId)) {
       batchId = crypto.randomUUID();
       this.delegationBatches.set(batchId, {
         batchId,
@@ -7680,6 +7781,8 @@ When running inside Phasor, these environment variables are injected automatical
         masterAgentId,
         originalPrompt,
         mode,
+        callerRunId: callerRunId ?? null,
+        readyForSynthesis: false,
         remainingPipelineSteps: [],
         pendingRunIds: new Set<string>(),
         skippedRunIds: new Set<string>(),
@@ -7687,6 +7790,7 @@ When running inside Phasor, these environment variables are injected automatical
       });
     }
 
+    const dispatchedRuns: Run[] = [];
     const firstRun = this.startRun(
       taskId,
       { ...(baseInput ?? {}), prompt: `@${steps[0].rawMention} ${steps[0].body}` },
@@ -7696,22 +7800,30 @@ When running inside Phasor, these environment variables are injected automatical
         skipCoordinatorPlan: true,
         delegationBatchId: batchId,
         pipelineStepIndex: mode === 'pipeline' ? 0 : undefined,
-        rawMention: steps[0].rawMention
+        rawMention: steps[0].rawMention,
+        delegationCapability: steps[0].capability,
+        delegationRef: steps[0].ref,
+        delegationModelOverride: steps[0].model
       }
     );
+    dispatchedRuns.push(firstRun);
 
     if (mode === 'parallel') {
       for (let i = 1; i < steps.length; i++) {
-        this.startRun(
+        const nextRun = this.startRun(
           taskId,
           { prompt: `@${steps[i].rawMention} ${steps[i].body}` },
           {
             skipActiveRunConflict: true,
             skipCoordinatorPlan: true,
             delegationBatchId: batchId,
-            rawMention: steps[i].rawMention
+            rawMention: steps[i].rawMention,
+            delegationCapability: steps[i].capability,
+            delegationRef: steps[i].ref,
+            delegationModelOverride: steps[i].model
           }
         );
+        dispatchedRuns.push(nextRun);
       }
     } else if (mode === 'pipeline' && batchId && steps.length >= 2) {
       const batch = this.delegationBatches.get(batchId);
@@ -7719,6 +7831,7 @@ When running inside Phasor, these environment variables are injected automatical
         for (let i = 1; i < steps.length; i++) {
           const step = steps[i];
           const preview = this.resolveDelegationStepPreview(task, step.rawMention, step.body);
+          const effectiveModel = step.model ?? preview.model;
           const queuedRunId = crypto.randomUUID();
           const now = new Date().toISOString();
           const latestNodeId = this.trees.getLatestNode(taskId)?.id ?? null;
@@ -7728,7 +7841,7 @@ When running inside Phasor, these environment variables are injected automatical
             taskId,
             agentId: preview.agentId,
             profileId: preview.profileId,
-            model: preview.model,
+            model: effectiveModel,
             executionMode: 'full-auto',
             reasoningEffort: preview.reasoningEffort,
             transportUsed: null,
@@ -7746,6 +7859,7 @@ When running inside Phasor, these environment variables are injected automatical
           };
           this.store.upsertRun(queuedRun);
           this.broadcast({ event: 'run.updated', payload: queuedRun });
+          dispatchedRuns.push(queuedRun);
 
           const queuedNode = this.appendNode({
             taskId,
@@ -7759,7 +7873,7 @@ When running inside Phasor, these environment variables are injected automatical
             content: step.body,
             meta: {
               profileId: preview.profileId,
-              model: preview.model,
+              model: effectiveModel,
               executionMode: 'full-auto',
               specialist: preview.specialistMeta,
               fromAgentId: masterAgentId,
@@ -7767,7 +7881,9 @@ When running inside Phasor, these environment variables are injected automatical
               delegationBatchId: batchId,
               delegationMode: 'pipeline',
               pipelineStepIndex: i,
-              rawMention: step.rawMention
+              rawMention: step.rawMention,
+              ...(step.capability ? { capability: step.capability } : {}),
+              ...(step.ref ? { ref: step.ref } : {})
             }
           });
 
@@ -7777,13 +7893,81 @@ When running inside Phasor, these environment variables are injected automatical
             body: step.body,
             stepIndex: i,
             queuedRunId,
-            queuedNodeId: queuedNode.id
+            queuedNodeId: queuedNode.id,
+            model: step.model,
+            capability: step.capability,
+            ref: step.ref
           });
         }
       }
     }
 
-    return firstRun;
+    return { batchId, runs: dispatchedRuns };
+  }
+
+  private launchDelegationBatch(params: {
+    taskId: string;
+    masterAgentId: AgentId;
+    originalPrompt: string;
+    mode: 'parallel' | 'pipeline';
+    steps: Array<{ rawMention: string; body: string }>;
+    baseInput?: StartRunInput;
+    baseOpts?: {
+      isFork?: boolean;
+      isHandover?: boolean;
+      displayPromptOverride?: string;
+      autoHopCount?: number;
+    };
+  }): Run {
+    return this.launchDelegationBatchDetailed(params).runs[0];
+  }
+
+  private emitDelegationResultNode(
+    batch: {
+      batchId: string;
+      taskId: string;
+      mode: 'parallel' | 'pipeline';
+    },
+    result: {
+      runId: string;
+      agentId: AgentId;
+      model?: string | null;
+      specialist?: unknown;
+      prompt: string;
+      status: string;
+      summary: string;
+      durationMs?: number;
+      stepCount?: number;
+      ref?: string;
+      emittedResultNode?: boolean;
+    }
+  ): void {
+    if (result.emittedResultNode) return;
+    result.emittedResultNode = true;
+    const latestNode = this.trees.getLatestNode(batch.taskId);
+    this.appendNode({
+      taskId: batch.taskId,
+      runId: `delegation-result:${result.runId}`,
+      parentId: latestNode?.id ?? null,
+      type: 'status',
+      agentId: result.agentId,
+      title: `Delegation Result (${result.agentId})`,
+      content: result.summary,
+      meta: {
+        kind: 'delegation_result',
+        delegationRunId: result.runId,
+        delegationBatchId: batch.batchId,
+        delegationMode: batch.mode,
+        targetAgentId: result.agentId,
+        targetModel: result.model ?? null,
+        specialist: result.specialist ?? null,
+        status: result.status,
+        durationMs: result.durationMs ?? 0,
+        stepCount: result.stepCount ?? 0,
+        ref: result.ref ?? null,
+        promptPreview: result.prompt.slice(0, 240)
+      }
+    });
   }
 
   private parseCoordinatorDelegationPlan(
@@ -7847,6 +8031,20 @@ When running inside Phasor, these environment variables are injected automatical
     finalStatus: 'completed' | 'failed' | 'rate_limited' | 'cancelled',
     errorMessage?: string | null
   ): void {
+    // If this run was the MCP coordinator turn that dispatched a batch, release any buffered results / synthesis
+    for (const [bId, b] of this.delegationBatches.entries()) {
+      if (b.callerRunId === run.id) {
+        b.callerRunId = null;
+        for (const r of b.results) {
+          this.emitDelegationResultNode(b, r);
+        }
+        if (b.readyForSynthesis && b.pendingRunIds.size === 0) {
+          b.readyForSynthesis = false;
+          this.advanceDelegationBatch(bId);
+        }
+      }
+    }
+
     // Phase 1 completion: Coordinator finished planning a @delegation request -> dispatch planned workers
     const pendingPlan = this.pendingDelegationPlans.get(run.id);
     if (pendingPlan) {
@@ -7895,26 +8093,46 @@ When running inside Phasor, these environment variables are injected automatical
     batch.pendingRunIds.delete(run.id);
     const runNodes = this.listTreeNodes(batch.taskId).filter((n) => n.runId === run.id);
     const delNode = runNodes.find((n) => n.type === 'delegation');
-    const lastMsg = [...runNodes].reverse().find((n) => n.type === 'message' && n.content.trim());
+    const fullReport = collectDelegationRunReport(runNodes);
     const wasSkipped = batch.skippedRunIds.has(run.id);
     const summary = wasSkipped
       ? '(已被用户跳过)'
       : finalStatus === 'completed'
-        ? (lastMsg?.content.trim().slice(0, 4000) || '(已完成，无文本回复)')
+        ? fullReport || '(已完成，无文本回复)'
         : `${finalStatus}${errorMessage ? `: ${errorMessage}` : ''}`;
+
+    const startMs = Date.parse(run.startedAt);
+    const endMs = run.endedAt ? Date.parse(run.endedAt) : Date.now();
+    const durationMs = !Number.isNaN(startMs) && !Number.isNaN(endMs) ? Math.max(0, endMs - startMs) : 0;
+    const toolCalls = runNodes.filter((n) => n.type === 'tool_call').length;
+    const thoughts = runNodes.filter((n) => n.type === 'thought').length;
+    const stepCount = toolCalls > 0 ? toolCalls : thoughts;
 
     const existingResultIdx = batch.results.findIndex((r) => r.runId === run.id);
     const resultRecord = {
       runId: run.id,
       agentId: run.agentId,
+      model: run.model,
+      specialist: delNode?.meta?.specialist ?? null,
       prompt: delNode?.content ?? run.prompt,
       status: wasSkipped ? 'skipped' : finalStatus,
-      summary
+      summary,
+      durationMs,
+      stepCount,
+      ref: typeof delNode?.meta?.ref === 'string' ? delNode.meta.ref : undefined,
+      emittedResultNode: false
     };
     if (existingResultIdx >= 0) {
       batch.results[existingResultIdx] = resultRecord;
     } else {
       batch.results.push(resultRecord);
+    }
+
+    const callerStillRunning = Boolean(
+      batch.callerRunId && this.store.getRun(batch.callerRunId)?.status === 'running'
+    );
+    if (!callerStillRunning && finalStatus !== 'cancelled') {
+      this.emitDelegationResultNode(batch, resultRecord);
     }
 
     if (batch.pendingRunIds.size > 0) return;
@@ -7977,7 +8195,10 @@ When running inside Phasor, these environment variables are injected automatical
               existingQueuedRunId: nextStep.queuedRunId,
               existingQueuedNodeId: nextStep.queuedNodeId,
               pipelineStepIndex: nextStep.stepIndex,
-              rawMention: nextStep.rawMention
+              rawMention: nextStep.rawMention,
+              delegationCapability: nextStep.capability,
+              delegationRef: nextStep.ref,
+              delegationModelOverride: nextStep.model
             }
           );
         } catch (err) {
@@ -7992,6 +8213,19 @@ When running inside Phasor, these environment variables are injected automatical
       return true;
     }
 
+    // Wait for the dispatching coordinator MCP turn to conclude before waking synthesis
+    if (batch.callerRunId && this.store.getRun(batch.callerRunId)?.status === 'running') {
+      batch.readyForSynthesis = true;
+      return false;
+    }
+
+    // Flush any deferred delegation_result nodes cleanly right before coordinator synthesis
+    for (const r of batch.results) {
+      if (r.status !== 'cancelled') {
+        this.emitDelegationResultNode(batch, r);
+      }
+    }
+
     this.delegationBatches.delete(batchId);
 
     // Skip synthesis if every delegated run was cancelled (and none completed/skipped)
@@ -8001,14 +8235,14 @@ When running inside Phasor, these environment variables are injected automatical
     const digest = batch.results
       .map(
         (r, idx) =>
-          `### 委派 ${idx + 1}: @${r.agentId}（状态：${r.status}）\n- 分配任务：${r.prompt}\n- 执行结果：\n${r.summary}`
+          `### 委派 ${idx + 1}: @${r.agentId}（状态：${r.status}）\n- 分配任务：${r.prompt}\n- 完整执行结果：\n${r.summary}`
       )
       .join('\n\n');
 
     const synthesisParts = [
       `你是当前主会话的总控 Agent（${batch.masterAgentId}）。`,
       `用户刚才下达了委派指令：${batch.originalPrompt}`,
-      `以下是各个被委派智能体的执行回报：`,
+      `以下是各个被委派智能体的完整执行回报：`,
       '',
       digest
     ];
@@ -8044,6 +8278,245 @@ When running inside Phasor, these environment variables are injected automatical
       }
     }, 120).unref?.();
     return true;
+  }
+
+  /**
+   * Continues an existing delegated worker inside the detail drawer as a multi-turn follow-up.
+   * Resumes the delegated worker's isolated sessionId (or injects prior thread context as fallback)
+   * without clobbering the main chat timeline or task active agent.
+   */
+  continueDelegatedRun(runId: string, prompt: string): Run {
+    const trimmed = prompt.trim();
+    if (!trimmed) {
+      throw new Error('Follow-up prompt cannot be empty.');
+    }
+    const initialRun = this.store.getRun(runId);
+    if (!initialRun) {
+      throw new Error(`Run not found: ${runId}`);
+    }
+    const taskNodes = this.listTreeNodes(initialRun.taskId);
+
+    // Resolve root delegation runId in case caller passed a follow-up runId
+    let rootRunId = runId;
+    const initialPromptNode = taskNodes.find(
+      (n) => n.runId === runId && n.type === 'prompt' && n.meta?.isDelegationFollowUp
+    );
+    if (
+      initialPromptNode &&
+      typeof initialPromptNode.meta?.delegationThreadRootRunId === 'string' &&
+      initialPromptNode.meta.delegationThreadRootRunId
+    ) {
+      rootRunId = initialPromptNode.meta.delegationThreadRootRunId;
+    }
+
+    const rootRun = this.store.getRun(rootRunId);
+    if (!rootRun) {
+      throw new Error(`Delegation root run not found: ${rootRunId}`);
+    }
+    const rootDelNode = taskNodes.find((n) => n.runId === rootRunId && n.type === 'delegation');
+    if (!rootDelNode) {
+      throw new Error(`Delegation node not found for run: ${rootRunId}`);
+    }
+
+    // Collect every run belonging to this delegation thread (root + follow-ups in chronological order)
+    const threadRunIds: string[] = [rootRunId];
+    const seenRunIds = new Set<string>([rootRunId]);
+    for (const node of taskNodes) {
+      if (
+        node.type === 'prompt' &&
+        node.meta?.isDelegationFollowUp &&
+        node.meta?.delegationThreadRootRunId === rootRunId &&
+        !seenRunIds.has(node.runId)
+      ) {
+        seenRunIds.add(node.runId);
+        threadRunIds.push(node.runId);
+      }
+    }
+
+    // Stop any currently running turn inside this delegation thread before launching the new follow-up
+    let latestSessionId: string | null = null;
+    for (const tid of threadRunIds) {
+      const r = this.store.getRun(tid);
+      if (!r) continue;
+      if (r.status === 'running') {
+        this.cancelRun(r.id);
+      }
+      if (r.sessionId) {
+        latestSessionId = r.sessionId;
+      }
+    }
+
+    // Build fallback context digest if the CLI adapter did not expose a resumable sessionId
+    let fallbackContext: string | undefined;
+    if (!latestSessionId) {
+      const lines: string[] = [
+        '[先前委派会话上下文]',
+        `[初始委派指令]\n${rootDelNode.content.trim().slice(0, 3000)}`
+      ];
+      for (const tid of threadRunIds) {
+        const nodesForTurn = taskNodes.filter((n) => n.runId === tid);
+        if (tid !== rootRunId) {
+          const pNode = nodesForTurn.find((n) => n.type === 'prompt');
+          if (pNode?.content.trim()) {
+            lines.push(`[用户追问]\n${pNode.content.trim().slice(0, 1500)}`);
+          }
+        }
+        const reply = collectDelegationRunReport(nodesForTurn, 6000);
+        if (reply) {
+          lines.push(`[你的回复]\n${reply}`);
+        }
+      }
+      fallbackContext = lines.join('\n\n');
+    }
+
+    return this.startRun(
+      rootRun.taskId,
+      {
+        agentId: rootRun.agentId,
+        profileId: rootRun.profileId,
+        model: rootRun.model,
+        executionMode: rootRun.executionMode,
+        reasoningEffort: rootRun.reasoningEffort,
+        prompt: trimmed
+      },
+      {
+        skipActiveRunConflict: true,
+        skipCoordinatorPlan: true,
+        isDelegationFollowUp: true,
+        delegationThreadRootRunId: rootRunId,
+        explicitResumeSessionId: latestSessionId,
+        delegationPriorContext: fallbackContext
+      }
+    );
+  }
+
+  /**
+   * Autonomous multi-agent inline delegation entrypoint invoked by any coordinator via MCP
+   * (`phasor_delegate_agents`). Supports single, parallel fan-out, and sequential pipeline batches.
+   */
+  delegateAgentsFromMcp(params: {
+    taskId?: string;
+    callerRunId?: string;
+    mode: 'parallel' | 'pipeline';
+    summary?: string;
+    tasks: Array<{
+      agent: string;
+      prompt: string;
+      capability?: 'readOnly' | 'write';
+      model?: string | null;
+      ref?: string;
+    }>;
+  }): {
+    ok: boolean;
+    batchId: string | null;
+    taskId: string;
+    mode: 'parallel' | 'pipeline';
+    dispatched: Array<{
+      runId: string;
+      agentId: AgentId;
+      model: string | null;
+      status: string;
+      capability: 'readOnly' | 'write';
+      ref: string | null;
+    }>;
+  } {
+    const taskId =
+      (params.taskId && params.taskId.trim()) ||
+      this.store.listTasks().find((t) => t.status === 'running')?.id ||
+      this.store.listTasks()[0]?.id ||
+      '';
+    if (!taskId) {
+      throw new Error('No active task found for phasor_delegate_agents.');
+    }
+    const task = this.store.getTask(taskId);
+    if (!task) {
+      throw new Error(`Task not found: ${taskId}`);
+    }
+
+    const orchSettings = this.store.getSettings().orchestration;
+    const maxDepth = orchSettings?.maxWorkerDepth ?? 2;
+    const currentDepth = this.getTaskNestingDepth(taskId);
+    if (currentDepth >= maxDepth) {
+      throw new Error(
+        `Delegation nesting depth (${currentDepth}) reached configured limit (${maxDepth}).`
+      );
+    }
+
+    const callerRun = params.callerRunId
+      ? this.store.getRun(params.callerRunId)
+      : this.store.listRuns(taskId).find((r) => r.status === 'running');
+    // Prevent delegated workers from recursively spawning unbounded nested delegation batches
+    if (callerRun && this.runToDelegationBatch.has(callerRun.id)) {
+      throw new Error(
+        'Delegated workers cannot recursively invoke phasor_delegate_agents; return your findings to the coordinator instead.'
+      );
+    }
+
+    const cappedTasks = params.tasks.slice(0, 8);
+    if (cappedTasks.length === 0) {
+      throw new Error('At least one delegated task is required.');
+    }
+
+    const allowedHandles = new Set<string>(['agy', 'cbc']);
+    for (const a of detectAgents()) allowedHandles.add(a.id.toLowerCase());
+    for (const s of this.listSpecialists()) allowedHandles.add(s.handle.toLowerCase());
+
+    const steps: Array<{
+      rawMention: string;
+      body: string;
+      model?: string | null;
+      capability?: 'readOnly' | 'write';
+      ref?: string;
+    }> = [];
+    for (const item of cappedTasks) {
+      const rawAgent = item.agent.replace(/^@/, '').trim();
+      const norm = normalizeMentionAlias(rawAgent);
+      if (!allowedHandles.has(norm) && !allowedHandles.has(rawAgent.toLowerCase())) {
+        const availableList = detectAgents()
+          .filter((a) => a.available)
+          .map((a) => a.id)
+          .join(', ');
+        throw new Error(`Unknown agent "${item.agent}". Available agents: ${availableList || 'simulator'}`);
+      }
+      steps.push({
+        rawMention: rawAgent,
+        body: item.prompt.trim(),
+        model: item.model ?? null,
+        capability: item.capability ?? 'write',
+        ref: item.ref
+      });
+    }
+
+    const effectiveMode: 'parallel' | 'pipeline' =
+      steps.length >= 2 && params.mode === 'pipeline' ? 'pipeline' : 'parallel';
+    const masterAgentId: AgentId = callerRun?.agentId ?? task.activeAgentId;
+    const originalPrompt =
+      params.summary?.trim() ||
+      steps.map((s) => `@${s.rawMention}: ${s.body.slice(0, 120)}`).join(' | ');
+
+    const { batchId, runs } = this.launchDelegationBatchDetailed({
+      taskId,
+      masterAgentId,
+      originalPrompt,
+      mode: effectiveMode,
+      callerRunId: callerRun?.id ?? null,
+      steps
+    });
+
+    return {
+      ok: true,
+      batchId: batchId ?? null,
+      taskId,
+      mode: effectiveMode,
+      dispatched: runs.map((r, idx) => ({
+        runId: r.id,
+        agentId: r.agentId,
+        model: r.model,
+        status: r.status,
+        capability: steps[idx]?.capability ?? 'write',
+        ref: steps[idx]?.ref ?? null
+      }))
+    };
   }
 
   retryDelegationRun(runId: string): Run {
@@ -8112,7 +8585,12 @@ When running inside Phasor, these environment variables are injected automatical
         existingQueuedRunId: runId,
         existingQueuedNodeId: delNode.id,
         pipelineStepIndex: stepIndex,
-        rawMention
+        rawMention,
+        delegationCapability:
+          meta.capability === 'readOnly' || meta.capability === 'write'
+            ? meta.capability
+            : undefined,
+        delegationRef: typeof meta.ref === 'string' ? meta.ref : undefined
       }
     );
   }

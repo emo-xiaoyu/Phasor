@@ -5,19 +5,25 @@ import {
   Ban,
   Bot,
   Check,
+  ChevronDown,
   ChevronRight,
   Clock,
   Copy,
   FileOutput,
   GitFork,
   Loader2,
+  Lock,
+  MessageSquare,
   RotateCcw,
+  Send,
   ShieldAlert,
   ShieldCheck,
   SkipForward,
   Square,
+  Users,
   X
 } from 'lucide-react';
+import { AnimatePresence, motion } from 'motion/react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api';
 import { useI18n } from '../i18n';
@@ -199,11 +205,19 @@ function MainSessionOrb({ isRunning }: { isRunning: boolean }) {
   );
 }
 
+export interface DelegationFollowUpTurn {
+  runId: string;
+  run?: Run;
+  promptNode: EventNode;
+  executionNodes: EventNode[];
+}
+
 export interface DelegationRunEntry {
   runId: string;
   run?: Run;
   delegationNode: EventNode;
   executionNodes: EventNode[];
+  followUpTurns?: DelegationFollowUpTurn[];
 }
 
 export interface DelegationRunCardProps {
@@ -231,6 +245,7 @@ function DelegatedAgentCard({
   delegationNode,
   executionNodes,
   run,
+  followUpTurns = [],
   delegationMode = null,
   stepNumber = null,
   isSelected = false,
@@ -240,6 +255,7 @@ function DelegatedAgentCard({
   delegationNode: EventNode;
   executionNodes: EventNode[];
   run?: Run;
+  followUpTurns?: DelegationFollowUpTurn[];
   delegationMode?: 'parallel' | 'pipeline' | null;
   stepNumber?: number | null;
   isSelected?: boolean;
@@ -250,11 +266,13 @@ function DelegatedAgentCard({
   const agents = usePhasorStore((s) => s.agents);
   const [actionBusy, setActionBusy] = useState<'stop' | 'retry' | 'skip' | null>(null);
 
-  const isRunning = run?.status === 'running';
-  const isQueued = run?.status === 'queued';
-  const isCancelled = run?.status === 'cancelled';
-  const isFailed = run?.status === 'failed';
-  const isRateLimited = run?.status === 'rate_limited';
+  const activeFollowUpRun = followUpTurns.find((ft) => ft.run?.status === 'running')?.run;
+  const isRunning = run?.status === 'running' || Boolean(activeFollowUpRun);
+  const isQueued = !isRunning && run?.status === 'queued';
+  const isCancelled = !isRunning && run?.status === 'cancelled';
+  const isFailed = !isRunning && run?.status === 'failed';
+  const isRateLimited = !isRunning && run?.status === 'rate_limited';
+  const isReadOnly = delegationNode.meta?.capability === 'readOnly';
 
   const handleStopStep = async (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -378,7 +396,11 @@ function DelegatedAgentCard({
       return t.trace.processingLive;
     }
     if (messageNodes.length > 0) {
-      return stripMarkdownPreview(messageNodes[messageNodes.length - 1].content);
+      const combined = messageNodes
+        .map((m) => m.content.trim())
+        .filter(Boolean)
+        .join(' ');
+      return stripMarkdownPreview(combined);
     }
     if (errorNodes.length > 0) {
       const lastErr = errorNodes[errorNodes.length - 1];
@@ -479,6 +501,20 @@ function DelegatedAgentCard({
           {effortLabel && (
             <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-500">
               {effortLabel}
+            </span>
+          )}
+          {isReadOnly && (
+            <span className="inline-flex items-center gap-0.5 rounded bg-sky-50 px-1.5 py-0.5 text-[10px] font-medium text-sky-700">
+              <Lock className="h-2.5 w-2.5" />
+              <span>{t.delegationCard.readOnlyBadge}</span>
+            </span>
+          )}
+          {followUpTurns.length > 0 && (
+            <span className="inline-flex items-center gap-0.5 rounded-full bg-violet-50 px-1.5 py-0.5 text-[10px] font-medium text-violet-700">
+              <MessageSquare className="h-2.5 w-2.5" />
+              <span>
+                +{followUpTurns.length} {t.delegationCard.followUpTurnsUnit}
+              </span>
             </span>
           )}
         </div>
@@ -762,6 +798,7 @@ export function DelegationGroupCard({
               delegationNode={firstNode}
               executionNodes={firstEntry.executionNodes}
               run={firstEntry.run}
+              followUpTurns={firstEntry.followUpTurns}
               delegationMode={delegationMode}
               isSelected={selectedRunId === firstEntry.runId}
               onOpenDetail={onOpenDetail}
@@ -883,6 +920,7 @@ export function DelegationGroupCard({
                         delegationNode={entry.delegationNode}
                         executionNodes={entry.executionNodes}
                         run={entry.run}
+                        followUpTurns={entry.followUpTurns}
                         delegationMode={delegationMode}
                         stepNumber={isPipeline ? idx + 1 : null}
                         isSelected={selectedRunId === entry.runId}
@@ -954,14 +992,390 @@ export function DelegationRunCard({
 }
 
 /**
- * Pure-white right-side drawer that displays the complete live/historical execution
- * (thinking steps, tool calls, approvals, markdown responses, artifacts, errors)
- * for a clicked delegation card without stretching the main chat stream.
+ * Collapsible inline "Delegation Result Received" card rendered in the main chat stream
+ * when delegated worker(s) complete, right before the coordinator synthesis turn.
+ */
+export function DelegationResultGroupCard({
+  resultNodes,
+  onOpenDetail,
+  onOpenFile
+}: {
+  resultNodes: EventNode[];
+  onOpenDetail: (runId: string) => void;
+  onOpenFile: (filePath: string, options?: OpenFileOptions) => void;
+}) {
+  const { t, locale } = useI18n();
+  const agents = usePhasorStore((s) => s.agents);
+  const [expanded, setExpanded] = useState(false);
+
+  if (resultNodes.length === 0) return null;
+
+  const resolveWorkerMeta = (node: EventNode) => {
+    const meta = (node.meta ?? {}) as Record<string, unknown>;
+    const targetAgentId = (
+      typeof meta.targetAgentId === 'string' ? meta.targetAgentId : node.agentId
+    ) as AgentId;
+    const specialist = meta.specialist as
+      | { nameZh?: string; nameEn?: string }
+      | null
+      | undefined;
+    const targetAgentObj = agents.find((a) => a.id === targetAgentId);
+    const label = specialist
+      ? locale === 'zh'
+        ? specialist.nameZh ?? `@${targetAgentId}`
+        : specialist.nameEn ?? `@${targetAgentId}`
+      : targetAgentObj?.label ?? `@${targetAgentId}`;
+    const status = typeof meta.status === 'string' ? meta.status : 'completed';
+    const delegationRunId =
+      typeof meta.delegationRunId === 'string' ? meta.delegationRunId : node.runId;
+    const durationMs = typeof meta.durationMs === 'number' ? meta.durationMs : 0;
+    const stepCount = typeof meta.stepCount === 'number' ? meta.stepCount : 0;
+
+    const statusInfo =
+      status === 'failed'
+        ? { label: t.delegationCard.failed, textClass: 'text-rose-600' }
+        : status === 'rate_limited'
+          ? { label: t.delegationCard.rateLimited, textClass: 'text-amber-600' }
+          : status === 'skipped'
+            ? { label: t.delegationCard.skipped, textClass: 'text-slate-500' }
+            : status === 'cancelled'
+              ? { label: t.delegationCard.cancelled, textClass: 'text-slate-500' }
+              : { label: t.delegationCard.completed, textClass: 'text-emerald-600' };
+
+    return {
+      targetAgentId,
+      label,
+      statusInfo,
+      delegationRunId,
+      durationMs,
+      stepCount
+    };
+  };
+
+  return (
+    <div className="my-1.5">
+      <button
+        type="button"
+        onClick={() => setExpanded((v) => !v)}
+        className="group inline-flex max-w-full flex-wrap items-center gap-2 rounded-lg px-1.5 py-1 text-left text-[12.5px] transition hover:bg-slate-100/80"
+      >
+        <span className="inline-flex items-center gap-1.5 font-semibold text-slate-700">
+          <Users className="h-3.5 w-3.5 text-slate-500" />
+          <span>{t.delegationCard.resultReceived}</span>
+        </span>
+        <span className="inline-flex flex-wrap items-center gap-2">
+          {resultNodes.map((node) => {
+            const info = resolveWorkerMeta(node);
+            return (
+              <span
+                key={node.id}
+                className="inline-flex items-center gap-1 text-[12px]"
+              >
+                <AgentBrandIcon agentId={info.targetAgentId} size={14} />
+                <span className="font-medium text-slate-700">{info.label}</span>
+                <span className={`font-medium ${info.statusInfo.textClass}`}>
+                  {info.statusInfo.label}
+                </span>
+              </span>
+            );
+          })}
+        </span>
+        <ChevronDown
+          className={`h-3.5 w-3.5 text-slate-400 transition-transform duration-200 ${
+            expanded ? 'rotate-180 text-slate-600' : ''
+          }`}
+        />
+      </button>
+
+      <AnimatePresence initial={false}>
+        {expanded && (
+          <motion.div
+            key="delegation-result-body"
+            initial={{ height: 0, opacity: 0 }}
+            animate={{ height: 'auto', opacity: 1 }}
+            exit={{ height: 0, opacity: 0 }}
+            transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+            className="overflow-hidden"
+          >
+            <div className="mt-1.5 space-y-2.5 pl-1">
+              {resultNodes.map((node) => {
+                const info = resolveWorkerMeta(node);
+                return (
+                  <div
+                    key={node.id}
+                    data-node-id={node.id}
+                    className="overflow-hidden rounded-xl border border-slate-200/85 bg-white shadow-[0_2px_10px_-4px_rgba(15,23,42,0.06)]"
+                  >
+                    <div className="flex items-center justify-between gap-2 border-b border-slate-100 bg-slate-50/50 px-3.5 py-2 text-[12px]">
+                      <div className="flex min-w-0 items-center gap-1.5">
+                        <AgentBrandIcon agentId={info.targetAgentId} size={14} />
+                        <span className="truncate font-semibold text-slate-800">{info.label}</span>
+                        <span className={`font-medium ${info.statusInfo.textClass}`}>
+                          {info.statusInfo.label}
+                        </span>
+                        {info.durationMs > 0 && (
+                          <span className="font-mono text-[11px] text-slate-400">
+                            · {formatDuration(info.durationMs, locale)}
+                          </span>
+                        )}
+                        {info.stepCount > 0 && (
+                          <span className="text-[11px] text-slate-400">
+                            · {info.stepCount} {t.trace.stepsUnit}
+                          </span>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => onOpenDetail(info.delegationRunId)}
+                        className="inline-flex shrink-0 items-center gap-0.5 rounded-md px-2 py-0.5 text-[11.5px] font-medium text-amber-600 transition hover:bg-amber-50 hover:text-amber-700"
+                      >
+                        <span>{t.delegationCard.details}</span>
+                      </button>
+                    </div>
+                    <div className="max-h-[360px] overflow-y-auto px-4 py-3 text-[13px]">
+                      <MarkdownView
+                        content={node.content || t.delegationCard.noEventsYet}
+                        onOpenFile={onOpenFile}
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}
+
+/**
+ * Shared execution-turn body used inside DelegationDetailDrawer for both the initial
+ * delegated run (Turn 1) and every subsequent follow-up conversation turn (Turn 2+).
+ */
+function DelegatedTurnSegments({
+  taskId,
+  executionNodes,
+  run,
+  startIso,
+  worktreePath,
+  streamingNodeIds,
+  onTrace,
+  onOpenFile
+}: {
+  taskId: string;
+  executionNodes: EventNode[];
+  run?: Run;
+  startIso: string;
+  worktreePath?: string;
+  streamingNodeIds: Record<string, boolean>;
+  onTrace: (id: string) => void;
+  onOpenFile: (filePath: string, options?: OpenFileOptions) => void;
+}) {
+  const { t } = useI18n();
+  const isRunning = run?.status === 'running';
+  const isQueued = run?.status === 'queued';
+
+  const segments = useMemo(() => buildDelegatedSegments(executionNodes), [executionNodes]);
+  const activePlanTitle = useMemo(() => extractActivePlanTitle(executionNodes), [executionNodes]);
+  const subagentWorkers = useMemo(
+    () => extractSubagentWorkers(executionNodes, !isRunning),
+    [executionNodes, isRunning]
+  );
+  const activeSubagents: ActiveSubagentBrief[] = isRunning
+    ? subagentWorkers
+        .filter((w) => w.status === 'running')
+        .map((w) => ({ id: w.id, role: w.role, typeName: w.typeName, prompt: w.prompt }))
+    : [];
+
+  const runStartMs = run?.startedAt ? Date.parse(run.startedAt) : Date.parse(startIso);
+  const runEndMs = run?.endedAt ? Date.parse(run.endedAt) : undefined;
+
+  if (segments.length === 0) {
+    return (
+      <div className="flex items-center gap-2 py-2 text-xs text-slate-400">
+        {isRunning && <Loader2 className="h-3.5 w-3.5 animate-spin text-sky-500" />}
+        {isQueued && <Clock className="h-3.5 w-3.5 text-slate-400" />}
+        <span>
+          {isQueued
+            ? t.delegationCard.waitingPriorStep
+            : isRunning
+              ? t.delegationCard.waitingOutput
+              : t.delegationCard.noEventsYet}
+        </span>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-2.5">
+      {segments.map((seg, segIdx) => {
+        if (seg.kind === 'trace') {
+          const prevSeg = segIdx > 0 ? segments[segIdx - 1] : null;
+          const nextSeg = segIdx < segments.length - 1 ? segments[segIdx + 1] : null;
+          const segStartMs =
+            prevSeg && prevSeg.kind !== 'trace'
+              ? Date.parse(prevSeg.node.createdAt)
+              : runStartMs;
+          const segEndMs = nextSeg
+            ? Date.parse(
+                nextSeg.kind === 'trace'
+                  ? nextSeg.nodes[0].createdAt
+                  : nextSeg.node.createdAt
+              )
+            : runEndMs;
+          const isSegActive = isRunning && segIdx === segments.length - 1;
+
+          return (
+            <div key={seg.id} className="-ml-6">
+              <ExecutionTraceView
+                run={run}
+                traceNodes={seg.nodes}
+                isActive={isSegActive}
+                isTurnRunning={isRunning}
+                segmentStartMs={segStartMs}
+                segmentEndMs={segEndMs}
+                activePlanTitle={isSegActive ? activePlanTitle : null}
+                activeSubagents={isSegActive ? activeSubagents : undefined}
+                streamingNodeIds={streamingNodeIds}
+                worktreePath={worktreePath}
+                onTraceNode={onTrace}
+                onOpenFile={onOpenFile}
+              />
+            </div>
+          );
+        }
+
+        if (seg.kind === 'approval') {
+          const titleLower = seg.node.title.toLowerCase();
+          const isApproved = titleLower.startsWith('approved');
+          const isRejected = titleLower.startsWith('rejected');
+          const tone = isApproved
+            ? {
+                box: 'border-emerald-200/85 bg-emerald-50/50 text-emerald-900',
+                icon: <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+              }
+            : isRejected
+              ? {
+                  box: 'border-rose-200/85 bg-rose-50/50 text-rose-900',
+                  icon: <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-rose-600" />
+                }
+              : {
+                  box: 'border-amber-200/85 bg-amber-50/60 text-amber-950',
+                  icon: <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-amber-600" />
+                };
+          return (
+            <div
+              key={seg.node.id}
+              data-node-id={seg.node.id}
+              className={`rounded-xl border px-3 py-2 text-[11.5px] ${tone.box}`}
+            >
+              <div className="flex items-center gap-1.5 font-semibold">
+                {tone.icon}
+                <span className="truncate">{seg.node.title}</span>
+              </div>
+              {seg.node.content && (
+                <p className="mt-1 whitespace-pre-wrap break-words text-[11px] opacity-85">
+                  {seg.node.content}
+                </p>
+              )}
+            </div>
+          );
+        }
+
+        if (seg.kind === 'message') {
+          return (
+            <div
+              key={seg.node.id}
+              data-node-id={seg.node.id}
+              className="rounded-xl border border-slate-100 bg-white px-3.5 py-2.5"
+            >
+              <MarkdownView
+                content={seg.node.content}
+                isStreaming={Boolean(streamingNodeIds[seg.node.id])}
+                onOpenFile={onOpenFile}
+              />
+            </div>
+          );
+        }
+
+        if (seg.kind === 'artifact') {
+          const filePath =
+            typeof seg.node.meta?.filePath === 'string' ? seg.node.meta.filePath : null;
+          return (
+            <div
+              key={seg.node.id}
+              data-node-id={seg.node.id}
+              className="flex items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50/60 px-3 py-2 text-xs"
+            >
+              <div className="flex min-w-0 items-center gap-2">
+                <FileOutput className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                <span className="truncate font-medium text-emerald-900">{seg.node.title}</span>
+                {filePath && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenFile(filePath)}
+                    className="truncate font-mono text-[11px] text-emerald-700 underline"
+                  >
+                    {filePath}
+                  </button>
+                )}
+              </div>
+            </div>
+          );
+        }
+
+        if (seg.kind === 'error') {
+          return (
+            <div
+              key={seg.node.id}
+              data-node-id={seg.node.id}
+              className="rounded-xl border border-rose-200 bg-rose-50/70 px-3 py-2 text-xs text-rose-900"
+            >
+              <div className="mb-1 flex items-center gap-1.5 font-semibold">
+                <AlertTriangle className="h-3.5 w-3.5 text-rose-600" />
+                <span>{seg.node.title}</span>
+              </div>
+              <pre className="whitespace-pre-wrap break-words font-mono text-[11px] leading-relaxed text-rose-800">
+                {formatReadableError(seg.node.content)}
+              </pre>
+            </div>
+          );
+        }
+
+        return (
+          <div
+            key={seg.node.id}
+            data-node-id={seg.node.id}
+            className="rounded-lg border border-slate-100 bg-white px-2.5 py-1.5 text-[11px] text-slate-600"
+          >
+            <span className="font-medium text-slate-700">{seg.node.title}</span>
+            {seg.node.content && <span className="ml-1.5">{seg.node.content}</span>}
+          </div>
+        );
+      })}
+
+      {subagentWorkers.length > 0 && (
+        <LiveSubagentDeck
+          taskId={taskId}
+          workers={subagentWorkers}
+          isTurnActive={isRunning}
+        />
+      )}
+    </div>
+  );
+}
+
+/**
+ * Pure-white right-side drawer that behaves like a full interactive mini-conversation
+ * for any delegated agent: collapsible initial instruction, full execution traces,
+ * markdown replies, and multi-turn follow-up chat resuming the worker's own session.
  */
 export function DelegationDetailDrawer({
   delegationNode,
   executionNodes,
   run,
+  followUpTurns = [],
   delegationMode = null,
   worktreePath,
   streamingNodeIds,
@@ -972,6 +1386,7 @@ export function DelegationDetailDrawer({
   delegationNode: EventNode;
   executionNodes: EventNode[];
   run?: Run;
+  followUpTurns?: DelegationFollowUpTurn[];
   delegationMode?: 'parallel' | 'pipeline' | null;
   worktreePath?: string;
   streamingNodeIds: Record<string, boolean>;
@@ -982,16 +1397,32 @@ export function DelegationDetailDrawer({
   const { t, locale } = useI18n();
   const agents = usePhasorStore((s) => s.agents);
   const [copied, setCopied] = useState(false);
+  const [instructionExpanded, setInstructionExpanded] = useState(false);
   const [actionBusy, setActionBusy] = useState<'stop' | 'retry' | 'skip' | null>(null);
+  const [draft, setDraft] = useState('');
+  const [sendingFollowUp, setSendingFollowUp] = useState(false);
+  const [followUpError, setFollowUpError] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const nearBottomRef = useRef(true);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
 
-  const isRunning = run?.status === 'running';
-  const isQueued = run?.status === 'queued';
-  const isFailed = run?.status === 'failed';
-  const isCancelled = run?.status === 'cancelled';
-  const isRateLimited = run?.status === 'rate_limited';
-  const isCompleted = !isRunning && !isQueued && !isFailed && !isCancelled && !isRateLimited;
+  // Reset instruction expand state when switching to a different delegation card
+  useEffect(() => {
+    setInstructionExpanded(false);
+    setFollowUpError(null);
+  }, [delegationNode.runId]);
+
+  const activeFollowUpRun = followUpTurns.find((ft) => ft.run?.status === 'running')?.run;
+  const activeThreadRun = run?.status === 'running' ? run : activeFollowUpRun;
+  const isThreadRunning = Boolean(activeThreadRun);
+  const isRootRunning = run?.status === 'running';
+  const isQueued = !isThreadRunning && run?.status === 'queued';
+  const isFailed = !isThreadRunning && run?.status === 'failed';
+  const isCancelled = !isThreadRunning && run?.status === 'cancelled';
+  const isRateLimited = !isThreadRunning && run?.status === 'rate_limited';
+  const isCompleted =
+    !isThreadRunning && !isQueued && !isFailed && !isCancelled && !isRateLimited;
+  const isReadOnly = delegationNode.meta?.capability === 'readOnly';
 
   const targetAgentObj = agents.find((a) => a.id === delegationNode.agentId);
   const specialist = delegationNode.meta?.specialist as
@@ -1013,26 +1444,24 @@ export function DelegationDetailDrawer({
     ? targetAgentObj?.models?.find((m) => m.id === rawModel)?.label ?? rawModel
     : null;
 
-  const segments = useMemo(() => buildDelegatedSegments(executionNodes), [executionNodes]);
-  const activePlanTitle = useMemo(() => extractActivePlanTitle(executionNodes), [executionNodes]);
-  const subagentWorkers = useMemo(
-    () => extractSubagentWorkers(executionNodes, !isRunning),
-    [executionNodes, isRunning]
-  );
-  const activeSubagents: ActiveSubagentBrief[] = isRunning
-    ? subagentWorkers
-        .filter((w) => w.status === 'running')
-        .map((w) => ({ id: w.id, role: w.role, typeName: w.typeName, prompt: w.prompt }))
-    : [];
+  const isLongInstruction =
+    delegationNode.content.length > 180 || delegationNode.content.split('\n').length > 3;
 
-  const messageNodes = useMemo(
-    () => executionNodes.filter((n) => n.type === 'message'),
-    [executionNodes]
-  );
-  const combinedCopyText = useMemo(
-    () => messageNodes.map((m) => m.content).join('\n\n').trim(),
-    [messageNodes]
-  );
+  const combinedCopyText = useMemo(() => {
+    const allMsgs: string[] = [];
+    for (const n of executionNodes) {
+      if (n.type === 'message' && n.content.trim()) allMsgs.push(n.content.trim());
+    }
+    for (const ft of followUpTurns) {
+      for (const n of ft.executionNodes) {
+        if (n.type === 'message' && n.content.trim()) allMsgs.push(n.content.trim());
+      }
+    }
+    return allMsgs.join('\n\n').trim();
+  }, [executionNodes, followUpTurns]);
+
+  const latestRunForTelemetry =
+    followUpTurns.length > 0 ? (followUpTurns[followUpTurns.length - 1].run ?? run) : run;
 
   const runStartMs = run?.startedAt
     ? Date.parse(run.startedAt)
@@ -1041,15 +1470,15 @@ export function DelegationDetailDrawer({
   const [liveNowMs, setLiveNowMs] = useState(() => Date.now());
 
   useEffect(() => {
-    if (!isRunning) return;
+    if (!isThreadRunning) return;
     setLiveNowMs(Date.now());
     const timer = setInterval(() => setLiveNowMs(Date.now()), 500);
     return () => clearInterval(timer);
-  }, [isRunning]);
+  }, [isThreadRunning]);
 
   const totalMs = runEndMs
     ? Math.max(0, runEndMs - runStartMs)
-    : isRunning
+    : isRootRunning
       ? Math.max(0, liveNowMs - runStartMs)
       : executionNodes.length > 0
         ? Math.max(
@@ -1058,14 +1487,22 @@ export function DelegationDetailDrawer({
           )
         : 0;
 
+  const totalNodeCount =
+    executionNodes.length +
+    followUpTurns.reduce((sum, ft) => sum + ft.executionNodes.length, 0);
+  const lastTurnNodes =
+    followUpTurns.length > 0
+      ? followUpTurns[followUpTurns.length - 1].executionNodes
+      : executionNodes;
   const lastExecLen =
-    executionNodes.length > 0 ? executionNodes[executionNodes.length - 1].content.length : 0;
+    lastTurnNodes.length > 0 ? lastTurnNodes[lastTurnNodes.length - 1].content.length : 0;
+
   useEffect(() => {
-    if (!isRunning) return;
+    if (!isThreadRunning) return;
     const el = scrollRef.current;
     if (!el || !nearBottomRef.current) return;
     el.scrollTop = el.scrollHeight;
-  }, [isRunning, executionNodes.length, lastExecLen]);
+  }, [isThreadRunning, totalNodeCount, lastExecLen, followUpTurns.length]);
 
   const handleCopyOutput = async () => {
     if (!combinedCopyText) return;
@@ -1078,16 +1515,48 @@ export function DelegationDetailDrawer({
     }
   };
 
+  const handleSendFollowUp = async () => {
+    const trimmed = draft.trim();
+    if (!trimmed || sendingFollowUp || isQueued) return;
+    setSendingFollowUp(true);
+    setFollowUpError(null);
+    nearBottomRef.current = true;
+    try {
+      await api.followUpDelegationRun(delegationNode.runId, trimmed);
+      setDraft('');
+      if (textareaRef.current) {
+        textareaRef.current.style.height = 'auto';
+      }
+      requestAnimationFrame(() => {
+        const el = scrollRef.current;
+        if (el) el.scrollTop = el.scrollHeight;
+      });
+    } catch (err) {
+      setFollowUpError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSendingFollowUp(false);
+    }
+  };
+
   const hasTokenTelemetry = Boolean(
-    run && (run.inputTokens || run.outputTokens || run.contextUsedTokens)
+    latestRunForTelemetry &&
+      (latestRunForTelemetry.inputTokens ||
+        latestRunForTelemetry.outputTokens ||
+        latestRunForTelemetry.contextUsedTokens)
   );
   const contextPct =
-    run?.contextUsedTokens && run?.contextWindowSize
-      ? Math.max(1, Math.round((run.contextUsedTokens / run.contextWindowSize) * 100))
+    latestRunForTelemetry?.contextUsedTokens && latestRunForTelemetry?.contextWindowSize
+      ? Math.max(
+          1,
+          Math.round(
+            (latestRunForTelemetry.contextUsedTokens / latestRunForTelemetry.contextWindowSize) *
+              100
+          )
+        )
       : null;
 
   return (
-    <aside className="phasor-animate-in flex h-full w-[420px] shrink-0 flex-col border-l border-slate-200/90 bg-white xl:w-[460px]">
+    <aside className="phasor-animate-in flex h-full w-[460px] shrink-0 flex-col border-l border-slate-200/90 bg-white xl:w-[540px]">
       {/* Pure White Sticky Header */}
       <div className="flex items-center justify-between gap-2 border-b border-slate-100 bg-white px-4 py-3">
         <div className="flex min-w-0 items-center gap-2">
@@ -1102,6 +1571,12 @@ export function DelegationDetailDrawer({
                   {friendlyModel}
                 </span>
               )}
+              {isReadOnly && (
+                <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-sky-50 px-1.5 py-0.5 text-[10px] font-medium text-sky-700">
+                  <Lock className="h-2.5 w-2.5" />
+                  <span>{t.delegationCard.readOnlyBadge}</span>
+                </span>
+              )}
             </div>
             <div className="flex items-center gap-1.5 text-[10.5px] text-slate-400">
               <span>{t.delegationCard.badge}</span>
@@ -1109,6 +1584,14 @@ export function DelegationDetailDrawer({
                 <>
                   <span>·</span>
                   <span className="font-mono">{formatDuration(totalMs, locale)}</span>
+                </>
+              )}
+              {followUpTurns.length > 0 && (
+                <>
+                  <span>·</span>
+                  <span className="text-violet-600">
+                    +{followUpTurns.length} {t.delegationCard.followUpTurnsUnit}
+                  </span>
                 </>
               )}
             </div>
@@ -1135,17 +1618,7 @@ export function DelegationDetailDrawer({
         </div>
       </div>
 
-      {/* Delegated Prompt Strip */}
-      <div className="border-b border-slate-100 bg-white px-4 py-2.5">
-        <div className="text-[10.5px] font-medium text-slate-400">
-          {locale === 'zh' ? '委派指令' : 'Delegated Instruction'}
-        </div>
-        <p className="mt-1 whitespace-pre-wrap text-[12.5px] leading-relaxed text-slate-800">
-          {delegationNode.content}
-        </p>
-      </div>
-
-      {/* Full-Height Pure White Scrollable Execution Process */}
+      {/* Full-Height Scrollable Conversation Thread (Initial Delegation + Multi-Turn Follow-Ups) */}
       <div
         ref={scrollRef}
         onScroll={() => {
@@ -1153,297 +1626,260 @@ export function DelegationDetailDrawer({
           if (!el) return;
           nearBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60;
         }}
-        className="flex-1 space-y-3 overflow-y-auto bg-white px-4 py-3"
+        className="flex-1 space-y-4 overflow-y-auto bg-white px-4 py-3.5"
       >
-        {segments.length === 0 ? (
-          <div className="flex items-center gap-2 py-4 text-xs text-slate-400">
-            {isRunning && <Loader2 className="h-3.5 w-3.5 animate-spin text-sky-500" />}
-            {isQueued && <Clock className="h-3.5 w-3.5 text-slate-400" />}
-            <span>
-              {isQueued
-                ? t.delegationCard.waitingPriorStep
-                : isRunning
-                  ? t.delegationCard.waitingOutput
-                  : t.delegationCard.noEventsYet}
+        {/* Turn 1: Collapsible Initial Delegated Instruction */}
+        <div className="rounded-xl border border-slate-200/80 bg-slate-50/75 px-3 py-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] font-medium text-slate-500">
+              {t.delegationCard.delegatedInstruction}
             </span>
-          </div>
-        ) : (
-          segments.map((seg, segIdx) => {
-            if (seg.kind === 'trace') {
-              const prevSeg = segIdx > 0 ? segments[segIdx - 1] : null;
-              const nextSeg = segIdx < segments.length - 1 ? segments[segIdx + 1] : null;
-              const segStartMs =
-                prevSeg && prevSeg.kind !== 'trace'
-                  ? Date.parse(prevSeg.node.createdAt)
-                  : runStartMs;
-              const segEndMs = nextSeg
-                ? Date.parse(
-                    nextSeg.kind === 'trace'
-                      ? nextSeg.nodes[0].createdAt
-                      : nextSeg.node.createdAt
-                  )
-                : runEndMs;
-              const isSegActive = isRunning && segIdx === segments.length - 1;
-
-              return (
-                <div key={seg.id} className="-ml-6">
-                  <ExecutionTraceView
-                    run={run}
-                    traceNodes={seg.nodes}
-                    isActive={isSegActive}
-                    isTurnRunning={isRunning}
-                    segmentStartMs={segStartMs}
-                    segmentEndMs={segEndMs}
-                    activePlanTitle={isSegActive ? activePlanTitle : null}
-                    activeSubagents={isSegActive ? activeSubagents : undefined}
-                    streamingNodeIds={streamingNodeIds}
-                    worktreePath={worktreePath}
-                    onTraceNode={onTrace}
-                    onOpenFile={onOpenFile}
-                  />
-                </div>
-              );
-            }
-
-            if (seg.kind === 'approval') {
-              const titleLower = seg.node.title.toLowerCase();
-              const isApproved = titleLower.startsWith('approved');
-              const isRejected = titleLower.startsWith('rejected');
-              const tone = isApproved
-                ? {
-                    box: 'border-emerald-200/85 bg-emerald-50/50 text-emerald-900',
-                    icon: <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
-                  }
-                : isRejected
-                  ? {
-                      box: 'border-rose-200/85 bg-rose-50/50 text-rose-900',
-                      icon: <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-rose-600" />
-                    }
-                  : {
-                      box: 'border-amber-200/85 bg-amber-50/60 text-amber-950',
-                      icon: <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-amber-600" />
-                    };
-              return (
-                <div
-                  key={seg.node.id}
-                  data-node-id={seg.node.id}
-                  className={`rounded-xl border px-3 py-2 text-[11.5px] ${tone.box}`}
-                >
-                  <div className="flex items-center gap-1.5 font-semibold">
-                    {tone.icon}
-                    <span className="truncate">{seg.node.title}</span>
-                  </div>
-                  {seg.node.content && (
-                    <p className="mt-1 whitespace-pre-wrap break-words text-[11px] opacity-85">
-                      {seg.node.content}
-                    </p>
-                  )}
-                </div>
-              );
-            }
-
-            if (seg.kind === 'message') {
-              return (
-                <div
-                  key={seg.node.id}
-                  data-node-id={seg.node.id}
-                  className="rounded-xl border border-slate-100 bg-white px-3 py-2"
-                >
-                  <MarkdownView
-                    content={seg.node.content}
-                    isStreaming={Boolean(streamingNodeIds[seg.node.id])}
-                    onOpenFile={onOpenFile}
-                  />
-                </div>
-              );
-            }
-
-            if (seg.kind === 'artifact') {
-              const filePath =
-                typeof seg.node.meta?.filePath === 'string' ? seg.node.meta.filePath : null;
-              return (
-                <div
-                  key={seg.node.id}
-                  data-node-id={seg.node.id}
-                  className="flex items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50/60 px-3 py-2 text-xs"
-                >
-                  <div className="flex min-w-0 items-center gap-2">
-                    <FileOutput className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
-                    <span className="truncate font-medium text-emerald-900">{seg.node.title}</span>
-                    {filePath && (
-                      <button
-                        type="button"
-                        onClick={() => onOpenFile(filePath)}
-                        className="truncate font-mono text-[11px] text-emerald-700 underline"
-                      >
-                        {filePath}
-                      </button>
-                    )}
-                  </div>
-                </div>
-              );
-            }
-
-            if (seg.kind === 'error') {
-              return (
-                <div
-                  key={seg.node.id}
-                  data-node-id={seg.node.id}
-                  className="rounded-xl border border-rose-200 bg-rose-50/70 px-3 py-2 text-xs text-rose-900"
-                >
-                  <div className="mb-1 flex items-center gap-1.5 font-semibold">
-                    <AlertTriangle className="h-3.5 w-3.5 text-rose-600" />
-                    <span>{seg.node.title}</span>
-                  </div>
-                  <pre className="whitespace-pre-wrap break-words font-mono text-[11px] leading-relaxed text-rose-800">
-                    {formatReadableError(seg.node.content)}
-                  </pre>
-                </div>
-              );
-            }
-
-            return (
-              <div
-                key={seg.node.id}
-                data-node-id={seg.node.id}
-                className="rounded-lg border border-slate-100 bg-white px-2.5 py-1.5 text-[11px] text-slate-600"
+            {isLongInstruction && (
+              <button
+                type="button"
+                onClick={() => setInstructionExpanded((v) => !v)}
+                className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[11px] font-medium text-sky-600 transition hover:bg-sky-50 hover:text-sky-700"
               >
-                <span className="font-medium text-slate-700">{seg.node.title}</span>
-                {seg.node.content && <span className="ml-1.5">{seg.node.content}</span>}
-              </div>
-            );
-          })
-        )}
-
-        {subagentWorkers.length > 0 && (
-          <LiveSubagentDeck
-            taskId={delegationNode.taskId}
-            workers={subagentWorkers}
-            isTurnActive={isRunning}
-          />
-        )}
-      </div>
-
-      {/* Pure White Footer */}
-      <div className="flex items-center justify-between gap-2 border-t border-slate-100 bg-white px-4 py-2 text-[11px] text-slate-400">
-        <div className="flex flex-wrap items-center gap-1.5 font-mono">
-          {isRunning ? (
-            <span className="inline-flex items-center gap-1.5 font-sans text-sky-600">
-              <Loader2 className="h-3 w-3 animate-spin" />
-              <span>{t.delegationCard.running}</span>
-            </span>
-          ) : isQueued ? (
-            <span className="inline-flex items-center gap-1.5 font-sans text-slate-500">
-              <Clock className="h-3 w-3 text-slate-400" />
-              <span>{t.delegationCard.queued}</span>
-            </span>
-          ) : (
-            <>
-              <span className="font-sans text-slate-500">
-                {isFailed
-                  ? t.delegationCard.failed
-                  : isCancelled
-                    ? t.delegationCard.cancelled
-                    : isRateLimited
-                      ? t.delegationCard.rateLimited
-                      : t.delegationCard.completed}
-              </span>
-              {totalMs > 0 && (
-                <>
-                  <span>·</span>
-                  <span>{formatDuration(totalMs, locale)}</span>
-                </>
-              )}
-              {isCompleted && hasTokenTelemetry && run && (
-                <>
-                  {typeof run.inputTokens === 'number' && run.inputTokens > 0 && (
-                    <>
-                      <span>·</span>
-                      <span>↑ {formatCompactTokens(run.inputTokens)}</span>
-                    </>
-                  )}
-                  {typeof run.outputTokens === 'number' && run.outputTokens > 0 && (
-                    <>
-                      <span>·</span>
-                      <span>↓ {formatCompactTokens(run.outputTokens)}</span>
-                    </>
-                  )}
-                  {contextPct !== null && (
-                    <>
-                      <span>·</span>
-                      <span className="font-sans">
-                        {t.trace.contextUsed} {contextPct}%
-                      </span>
-                    </>
-                  )}
-                </>
-              )}
-            </>
-          )}
+                <span>
+                  {instructionExpanded
+                    ? t.delegationCard.collapseInstruction
+                    : t.delegationCard.expandInstruction}
+                </span>
+                <ChevronDown
+                  className={`h-3 w-3 transition-transform duration-200 ${
+                    instructionExpanded ? 'rotate-180' : ''
+                  }`}
+                />
+              </button>
+            )}
+          </div>
+          <p
+            className={`mt-1 whitespace-pre-wrap break-words text-[12.5px] leading-relaxed text-slate-800 ${
+              isLongInstruction && !instructionExpanded ? 'line-clamp-3' : ''
+            }`}
+          >
+            {delegationNode.content}
+          </p>
         </div>
 
-        <div className="flex shrink-0 items-center gap-1.5">
-          {isRunning && (
+        {/* Turn 1: Execution Trace + Markdown Response + Subagent Deck */}
+        <DelegatedTurnSegments
+          taskId={delegationNode.taskId}
+          executionNodes={executionNodes}
+          run={run}
+          startIso={delegationNode.createdAt}
+          worktreePath={worktreePath}
+          streamingNodeIds={streamingNodeIds}
+          onTrace={onTrace}
+          onOpenFile={onOpenFile}
+        />
+
+        {/* Turn 2+: Follow-Up Conversation Turns */}
+        {followUpTurns.map((turn) => (
+          <div key={turn.runId} className="space-y-3 border-t border-slate-100 pt-3.5">
+            <div className="flex justify-end">
+              <div className="max-w-[88%] rounded-2xl rounded-tr-sm border border-sky-200/75 bg-sky-50/80 px-3.5 py-2 text-[12.5px] leading-relaxed text-slate-800 shadow-2xs">
+                <p className="whitespace-pre-wrap break-words">{turn.promptNode.content}</p>
+                <div className="mt-1 text-right font-mono text-[10px] text-slate-400">
+                  {formatShortTime(turn.promptNode.createdAt)}
+                </div>
+              </div>
+            </div>
+
+            <DelegatedTurnSegments
+              taskId={delegationNode.taskId}
+              executionNodes={turn.executionNodes}
+              run={turn.run}
+              startIso={turn.promptNode.createdAt}
+              worktreePath={worktreePath}
+              streamingNodeIds={streamingNodeIds}
+              onTrace={onTrace}
+              onOpenFile={onOpenFile}
+            />
+          </div>
+        ))}
+      </div>
+
+      {/* Interactive Follow-Up Composer + Telemetry Footer */}
+      <div className="border-t border-slate-200/80 bg-white px-4 pt-2.5 pb-3">
+        {followUpError && (
+          <div className="mb-2 flex items-center justify-between gap-2 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-[11px] text-rose-700">
+            <span className="truncate">{followUpError}</span>
+            <button
+              type="button"
+              onClick={() => setFollowUpError(null)}
+              className="shrink-0 text-rose-500 hover:text-rose-700"
+            >
+              <X className="h-3 w-3" />
+            </button>
+          </div>
+        )}
+
+        <div className="flex items-end gap-2 rounded-xl border border-slate-200/90 bg-slate-50/60 px-3 py-2 transition focus-within:border-sky-400 focus-within:bg-white focus-within:ring-2 focus-within:ring-sky-500/15">
+          <textarea
+            ref={textareaRef}
+            rows={1}
+            value={draft}
+            disabled={isQueued || sendingFollowUp}
+            placeholder={
+              isQueued
+                ? t.delegationCard.waitingPriorStep
+                : t.delegationCard.followUpPlaceholder
+            }
+            onChange={(e) => {
+              setDraft(e.target.value);
+              const el = e.currentTarget;
+              el.style.height = 'auto';
+              el.style.height = `${Math.min(el.scrollHeight, 120)}px`;
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                e.preventDefault();
+                void handleSendFollowUp();
+              }
+            }}
+            className="max-h-[120px] min-h-[24px] flex-1 resize-none bg-transparent text-[12.5px] leading-relaxed text-slate-800 placeholder:text-slate-400 focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
+          />
+
+          {isThreadRunning && activeThreadRun ? (
             <button
               type="button"
               disabled={actionBusy !== null}
               onClick={() => {
                 setActionBusy('stop');
-                void api.cancelRun(delegationNode.runId).finally(() => setActionBusy(null));
+                void api.cancelRun(activeThreadRun.id).finally(() => setActionBusy(null));
               }}
-              className="inline-flex items-center gap-1 rounded-md border border-rose-200/80 bg-white px-2 py-1 text-[10.5px] font-medium text-rose-600 transition hover:bg-rose-50 disabled:opacity-50"
+              title={t.delegationCard.stopStep}
+              className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg bg-rose-500 px-2.5 text-[11.5px] font-medium text-white shadow-2xs transition hover:bg-rose-600 disabled:opacity-50"
             >
               <Square className="h-2.5 w-2.5 fill-current" />
               <span>{t.delegationCard.stopStep}</span>
             </button>
-          )}
-          {(isFailed || isCancelled || isRateLimited) && (
+          ) : (
             <button
               type="button"
-              disabled={actionBusy !== null}
-              onClick={() => {
-                setActionBusy('retry');
-                void api.retryDelegationRun(delegationNode.runId).finally(() => setActionBusy(null));
-              }}
-              className="inline-flex items-center gap-1 rounded-md border border-sky-200/80 bg-white px-2 py-1 text-[10.5px] font-medium text-sky-700 transition hover:bg-sky-50 disabled:opacity-50"
+              disabled={!draft.trim() || sendingFollowUp || isQueued}
+              onClick={() => void handleSendFollowUp()}
+              title={t.delegationCard.followUpSend}
+              className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg bg-slate-900 px-2.5 text-[11.5px] font-medium text-white shadow-2xs transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-400"
             >
-              <RotateCcw className="h-3 w-3" />
-              <span>{t.delegationCard.retryStep}</span>
+              {sendingFollowUp ? (
+                <Loader2 className="h-3 w-3 animate-spin" />
+              ) : (
+                <Send className="h-3 w-3" />
+              )}
+              <span>{t.delegationCard.followUpSend}</span>
             </button>
           )}
-          {delegationMode === 'pipeline' &&
-            (isRunning || isFailed || isCancelled || isRateLimited || isQueued) && (
+        </div>
+
+        {/* Subtle Status & Action Bar */}
+        <div className="mt-2 flex items-center justify-between gap-2 text-[11px] text-slate-400">
+          <div className="flex flex-wrap items-center gap-1.5 font-mono">
+            {isThreadRunning ? (
+              <span className="inline-flex items-center gap-1.5 font-sans text-sky-600">
+                <Loader2 className="h-3 w-3 animate-spin" />
+                <span>{t.delegationCard.running}</span>
+              </span>
+            ) : isQueued ? (
+              <span className="inline-flex items-center gap-1.5 font-sans text-slate-500">
+                <Clock className="h-3 w-3 text-slate-400" />
+                <span>{t.delegationCard.queued}</span>
+              </span>
+            ) : (
+              <>
+                <span className="font-sans text-slate-500">
+                  {isFailed
+                    ? t.delegationCard.failed
+                    : isCancelled
+                      ? t.delegationCard.cancelled
+                      : isRateLimited
+                        ? t.delegationCard.rateLimited
+                        : t.delegationCard.completed}
+                </span>
+                {totalMs > 0 && (
+                  <>
+                    <span>·</span>
+                    <span>{formatDuration(totalMs, locale)}</span>
+                  </>
+                )}
+                {isCompleted && hasTokenTelemetry && latestRunForTelemetry && (
+                  <>
+                    {typeof latestRunForTelemetry.inputTokens === 'number' &&
+                      latestRunForTelemetry.inputTokens > 0 && (
+                        <>
+                          <span>·</span>
+                          <span>↑ {formatCompactTokens(latestRunForTelemetry.inputTokens)}</span>
+                        </>
+                      )}
+                    {typeof latestRunForTelemetry.outputTokens === 'number' &&
+                      latestRunForTelemetry.outputTokens > 0 && (
+                        <>
+                          <span>·</span>
+                          <span>↓ {formatCompactTokens(latestRunForTelemetry.outputTokens)}</span>
+                        </>
+                      )}
+                    {contextPct !== null && (
+                      <>
+                        <span>·</span>
+                        <span className="font-sans">
+                          {t.trace.contextUsed} {contextPct}%
+                        </span>
+                      </>
+                    )}
+                  </>
+                )}
+              </>
+            )}
+          </div>
+
+          <div className="flex shrink-0 items-center gap-1.5">
+            {(isFailed || isCancelled || isRateLimited) && (
               <button
                 type="button"
                 disabled={actionBusy !== null}
                 onClick={() => {
-                  setActionBusy('skip');
-                  void api.skipDelegationRun(delegationNode.runId).finally(() => setActionBusy(null));
+                  setActionBusy('retry');
+                  void api.retryDelegationRun(delegationNode.runId).finally(() => setActionBusy(null));
                 }}
-                className="inline-flex items-center gap-1 rounded-md border border-amber-200/80 bg-white px-2 py-1 text-[10.5px] font-medium text-amber-700 transition hover:bg-amber-50 disabled:opacity-50"
+                className="inline-flex items-center gap-1 rounded-md border border-sky-200/80 bg-white px-2 py-0.5 text-[10.5px] font-medium text-sky-700 transition hover:bg-sky-50 disabled:opacity-50"
               >
-                <SkipForward className="h-3 w-3" />
-                <span>{t.delegationCard.skipStep}</span>
+                <RotateCcw className="h-3 w-3" />
+                <span>{t.delegationCard.retryStep}</span>
               </button>
             )}
-          {combinedCopyText && (
-            <button
-              type="button"
-              onClick={() => void handleCopyOutput()}
-              className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[10.5px] font-medium text-slate-500 transition hover:bg-slate-100 hover:text-slate-800"
-            >
-              {copied ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
-              <span>
-                {copied
-                  ? locale === 'zh'
-                    ? '已复制'
-                    : 'Copied'
-                  : locale === 'zh'
-                    ? '复制结果'
-                    : 'Copy'}
-              </span>
-            </button>
-          )}
+            {delegationMode === 'pipeline' &&
+              (isRootRunning || isFailed || isCancelled || isRateLimited || isQueued) && (
+                <button
+                  type="button"
+                  disabled={actionBusy !== null}
+                  onClick={() => {
+                    setActionBusy('skip');
+                    void api.skipDelegationRun(delegationNode.runId).finally(() => setActionBusy(null));
+                  }}
+                  className="inline-flex items-center gap-1 rounded-md border border-amber-200/80 bg-white px-2 py-0.5 text-[10.5px] font-medium text-amber-700 transition hover:bg-amber-50 disabled:opacity-50"
+                >
+                  <SkipForward className="h-3 w-3" />
+                  <span>{t.delegationCard.skipStep}</span>
+                </button>
+              )}
+            {combinedCopyText && (
+              <button
+                type="button"
+                onClick={() => void handleCopyOutput()}
+                className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10.5px] font-medium text-slate-500 transition hover:bg-slate-100 hover:text-slate-800"
+              >
+                {copied ? (
+                  <Check className="h-3 w-3 text-emerald-600" />
+                ) : (
+                  <Copy className="h-3 w-3" />
+                )}
+                <span>
+                  {copied ? t.delegationCard.copiedResult : t.delegationCard.copyResult}
+                </span>
+              </button>
+            )}
+          </div>
         </div>
       </div>
     </aside>
