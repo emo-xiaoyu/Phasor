@@ -115,6 +115,10 @@ describe('Phasor Built-in Browser Skill & Unified Skills Hub', () => {
     // Uninstalled targets must not be created by sync
     const codexTarget = browserSummary?.targets.find((t) => t.id === 'codex');
     expect(fs.existsSync(codexTarget!.skillFilePath)).toBe(false);
+    // Verify Pi CLI native skills root (~/.pi/agent/skills) is registered in builtin skill targets
+    const piTarget = browserSummary?.targets.find((t) => t.id === 'pi');
+    expect(piTarget).toBeDefined();
+    expect(piTarget!.skillFilePath.replace(/\\/g, '/')).toContain('/.pi/agent/skills/phasor-browser/SKILL.md');
   });
 
   it('executes browser commands over mock bridge, persists screenshots, and enforces policy guards', async () => {

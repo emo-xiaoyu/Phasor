@@ -205,7 +205,23 @@ export const MESSAGES = {
       youPrefix: '你 ->',
       treeLink: '过程树',
       traceLink: '溯源',
-      copyTip: '复制内容'
+      copyTip: '复制内容',
+      errorRecovery: {
+        authExpiredTitle: '登录失效或凭据缺失',
+        authExpiredHint: '当前账号会话可能已过期或未配置密钥，请重新登录或切换可用账号后重试。',
+        reloginBtn: '重新登录账号',
+        contextOverflowTitle: '上下文长度超出上限',
+        contextOverflowHint: '当前对话历史已超出模型上下文窗口，可先一键压缩上下文后再继续。',
+        compactBtn: '一键压缩上下文 (/compact)',
+        compactingBtn: '正在压缩...',
+        modelUnavailableTitle: '模型不可用或无权限',
+        modelUnavailableHint: '当前所选模型在目标账号或服务商下不可用，可恢复为默认模型后重试。',
+        resetModelBtn: '恢复默认模型',
+        modelResetDone: '已恢复为默认模型',
+        rateLimitedTitle: '触发限流或额度耗尽',
+        rateLimitedHint: '当前账号请求频率受限或额度已耗尽，可检查账号池额度或切换至其他可用账号。',
+        openAccountsBtn: '检查账号与额度'
+      }
     },
     tree: {
       empty: '请先选择或创建一个任务，以查看激光过程树。',
@@ -1427,7 +1443,23 @@ export const MESSAGES = {
       youPrefix: 'You ->',
       treeLink: 'Tree',
       traceLink: 'Trace',
-      copyTip: 'Copy content'
+      copyTip: 'Copy content',
+      errorRecovery: {
+        authExpiredTitle: 'Authentication Required',
+        authExpiredHint: 'Account credentials may have expired or are missing. Re-authenticate or switch accounts and retry.',
+        reloginBtn: 'Re-authenticate',
+        contextOverflowTitle: 'Context Window Exceeded',
+        contextOverflowHint: 'Conversation history exceeds the model context window. Compact context first and continue.',
+        compactBtn: 'Compact Context (/compact)',
+        compactingBtn: 'Compacting...',
+        modelUnavailableTitle: 'Model Unavailable',
+        modelUnavailableHint: 'The selected model is unavailable on this account or provider. Reset to default model and retry.',
+        resetModelBtn: 'Reset to Default Model',
+        modelResetDone: 'Reset to default model',
+        rateLimitedTitle: 'Rate Limit / Quota Exhausted',
+        rateLimitedHint: 'This account hit a rate limit or exhausted quota. Check account quotas or switch accounts.',
+        openAccountsBtn: 'Check Accounts & Quotas'
+      }
     },
     tree: {
       empty: 'Select or create a task to inspect its laser process tree.',

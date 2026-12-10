@@ -330,6 +330,254 @@ export function ensurePhasorPiSubagentExtensionFile(): string {
   return extFile;
 }
 
+const PHASOR_PI_WORKBENCH_EXTENSION_SOURCE = `let rpcSeq = 1;
+
+async function callPhasorMcpTool(name, rawArgs, signal) {
+  const baseUrl = String(process.env.PHASOR_DAEMON_URL || '').trim().replace(/\\/+$/, '');
+  if (!baseUrl) {
+    return {
+      content: [{ type: 'text', text: 'Phasor daemon URL is not available in this session.' }],
+      details: { toolName: name, error: 'missing_daemon_url' }
+    };
+  }
+  const mergedArgs = { ...(rawArgs && typeof rawArgs === 'object' ? rawArgs : {}) };
+  const taskId = String(process.env.PHASOR_TASK_ID || '').trim();
+  if (taskId) {
+    if ((name === 'phasor_spawn_worker' || name === 'phasor_list_workers') && !mergedArgs.parentTaskId) {
+      mergedArgs.parentTaskId = taskId;
+    } else if (
+      (name === 'phasor_ask_user' || name.startsWith('phasor_browser_')) &&
+      !mergedArgs.taskId
+    ) {
+      mergedArgs.taskId = taskId;
+    }
+  }
+
+  const headers = { 'Content-Type': 'application/json' };
+  const token = String(process.env.PHASOR_ACCESS_TOKEN || '').trim();
+  if (token) headers.Authorization = 'Bearer ' + token;
+
+  try {
+    const res = await fetch(baseUrl + '/api/mcp/rpc', {
+      method: 'POST',
+      headers,
+      signal,
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 'pi-wb-' + rpcSeq++,
+        method: 'tools/call',
+        params: { name, arguments: mergedArgs }
+      })
+    });
+    const text = await res.text();
+    if (!res.ok) {
+      return {
+        content: [{ type: 'text', text: 'Phasor workbench error (HTTP ' + res.status + '): ' + text.slice(0, 600) }],
+        details: { toolName: name, status: res.status }
+      };
+    }
+    const parsed = JSON.parse(text);
+    if (parsed.error) {
+      return {
+        content: [{ type: 'text', text: 'Phasor MCP error: ' + String(parsed.error.message || JSON.stringify(parsed.error)) }],
+        details: { toolName: name, error: parsed.error }
+      };
+    }
+    const content = Array.isArray(parsed.result?.content) && parsed.result.content.length > 0
+      ? parsed.result.content
+      : [{ type: 'text', text: JSON.stringify(parsed.result ?? {}, null, 2) }];
+    return { content, details: { toolName: name } };
+  } catch (err) {
+    return {
+      content: [{ type: 'text', text: 'Phasor workbench call failed: ' + (err && err.message ? err.message : String(err)) }],
+      details: { toolName: name, error: String(err) }
+    };
+  }
+}
+
+export default function (pi) {
+  if (!String(process.env.PHASOR_DAEMON_URL || '').trim()) return;
+
+  const tools = [
+    {
+      name: 'phasor_ask_user',
+      label: 'Ask User',
+      description: 'Present interactive multiple-choice questions in the Phasor UI and wait for the user selection.',
+      parameters: {
+        type: 'object',
+        properties: {
+          title: { type: 'string', description: 'Optional card header title' },
+          questions: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                question: { type: 'string' },
+                multiSelect: { type: 'boolean' },
+                options: {
+                  type: 'array',
+                  items: {
+                    type: 'object',
+                    properties: {
+                      label: { type: 'string' },
+                      description: { type: 'string' },
+                      recommended: { type: 'boolean' }
+                    },
+                    required: ['label']
+                  }
+                }
+              },
+              required: ['question', 'options']
+            }
+          }
+        },
+        required: ['questions']
+      }
+    },
+    {
+      name: 'phasor_spawn_worker',
+      label: 'Spawn Worker',
+      description: 'Spawn a parallel worker sub-topic running a named coding agent (claude, codex, antigravity, gemini, opencode, pi, dsh) inside Phasor.',
+      parameters: {
+        type: 'object',
+        properties: {
+          parentTaskId: { type: 'string' },
+          title: { type: 'string' },
+          agentId: { type: 'string' },
+          prompt: { type: 'string' },
+          model: { type: 'string' },
+          worktreeMode: { type: 'string', enum: ['shared_parent', 'isolated'] }
+        },
+        required: ['title', 'agentId', 'prompt']
+      }
+    },
+    {
+      name: 'phasor_list_workers',
+      label: 'List Workers',
+      description: 'Inspect status and latest outputs of spawned worker sub-topics under the current task.',
+      parameters: {
+        type: 'object',
+        properties: { parentTaskId: { type: 'string' } }
+      }
+    },
+    {
+      name: 'phasor_web_search',
+      label: 'Web Search',
+      description: 'Search the live web using Phasor web search providers and return titles, URLs, and snippets.',
+      parameters: {
+        type: 'object',
+        properties: {
+          query: { type: 'string' },
+          maxResults: { type: 'number' }
+        },
+        required: ['query']
+      }
+    },
+    {
+      name: 'phasor_web_fetch',
+      label: 'Web Fetch',
+      description: 'Fetch a web URL via Phasor and extract clean readable text content.',
+      parameters: {
+        type: 'object',
+        properties: { url: { type: 'string' } },
+        required: ['url']
+      }
+    },
+    {
+      name: 'phasor_browser_navigate',
+      label: 'Browser Navigate',
+      description: 'Open an http:// or https:// URL in Phasor built-in preview browser.',
+      parameters: {
+        type: 'object',
+        properties: { url: { type: 'string' } },
+        required: ['url']
+      }
+    },
+    {
+      name: 'phasor_browser_snapshot',
+      label: 'Browser Snapshot',
+      description: 'Capture numbered interactive DOM/ARIA elements ([e1], [e2], ...) from the Phasor preview browser.',
+      parameters: {
+        type: 'object',
+        properties: { maxElements: { type: 'number' } }
+      }
+    },
+    {
+      name: 'phasor_browser_screenshot',
+      label: 'Browser Screenshot',
+      description: 'Capture a PNG screenshot of the Phasor preview browser and return its file path.',
+      parameters: { type: 'object', properties: {} }
+    },
+    {
+      name: 'phasor_browser_click',
+      label: 'Browser Click',
+      description: 'Click an element ref (e.g. e1) in the Phasor preview browser.',
+      parameters: {
+        type: 'object',
+        properties: { ref: { type: 'string' } },
+        required: ['ref']
+      }
+    },
+    {
+      name: 'phasor_browser_type',
+      label: 'Browser Type',
+      description: 'Type text into an element ref in the Phasor preview browser.',
+      parameters: {
+        type: 'object',
+        properties: {
+          ref: { type: 'string' },
+          text: { type: 'string' },
+          pressEnter: { type: 'boolean' }
+        },
+        required: ['ref', 'text']
+      }
+    },
+    {
+      name: 'phasor_browser_console_logs',
+      label: 'Browser Console',
+      description: 'Inspect console errors and warnings from the Phasor preview browser.',
+      parameters: {
+        type: 'object',
+        properties: { limit: { type: 'number' } }
+      }
+    },
+    {
+      name: 'phasor_get_skill_guide',
+      label: 'Skill Guide',
+      description: 'Read live runtime instructions for phasor-orchestration, phasor-browser, or phasor-computer.',
+      parameters: {
+        type: 'object',
+        properties: { skillId: { type: 'string', enum: ['phasor-orchestration', 'phasor-browser', 'phasor-computer'] } },
+        required: ['skillId']
+      }
+    }
+  ];
+
+  for (const spec of tools) {
+    pi.registerTool({
+      name: spec.name,
+      label: spec.label,
+      description: spec.description,
+      executionMode: 'parallel',
+      parameters: spec.parameters,
+      async execute(_toolCallId, params, signal) {
+        return await callPhasorMcpTool(spec.name, params, signal);
+      }
+    });
+  }
+}
+`;
+
+export function ensurePhasorPiWorkbenchExtensionFile(): string {
+  const extDir = path.join(os.homedir(), '.phasor', 'pi-extensions');
+  fs.mkdirSync(extDir, { recursive: true });
+  const extFile = path.join(extDir, 'phasor-workbench.mjs');
+  if (!fs.existsSync(extFile) || fs.readFileSync(extFile, 'utf8') !== PHASOR_PI_WORKBENCH_EXTENSION_SOURCE) {
+    fs.writeFileSync(extFile, PHASOR_PI_WORKBENCH_EXTENSION_SOURCE, 'utf8');
+  }
+  return extFile;
+}
+
 function resolvePiSessionFile(resumeSessionId?: string | null): string {
   if (resumeSessionId && resumeSessionId.trim()) {
     return resumeSessionId;
@@ -373,6 +621,13 @@ export const piAdapter: AgentAdapter = {
     const subagentExtPath = ensurePhasorPiSubagentExtensionFile();
     args.push('-e', subagentExtPath);
     const subagentInheritedArgs: string[] = [];
+    const hasDaemonWorkbench =
+      Boolean(ctx.envOverrides.PHASOR_DAEMON_URL?.trim()) || (ctx.mcpServers?.length ?? 0) > 0;
+    if (hasDaemonWorkbench) {
+      const workbenchExtPath = ensurePhasorPiWorkbenchExtensionFile();
+      args.push('-e', workbenchExtPath);
+      subagentInheritedArgs.push('-e', workbenchExtPath);
+    }
     const piEnvOverrides: Record<string, string> = { ...ctx.envOverrides };
     let allowThinkingFlag = true;
 

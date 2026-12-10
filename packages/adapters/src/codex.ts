@@ -5,7 +5,26 @@ import { isRateLimitText, resolveCommand, spawnLineStream } from './process-help
 import { runAcpSession } from './transports/acp.js';
 import { startOpenAiResponsesBridge } from './transports/openai-responses-bridge.js';
 import { JsonRpcStdioClient } from './transports/transport-jsonrpc.js';
-import type { AdapterRunContext, AgentAdapter } from './types.js';
+import type { AdapterMcpServerSpec, AdapterRunContext, AgentAdapter } from './types.js';
+
+export function buildCodexMcpConfigArgs(mcpServers?: AdapterMcpServerSpec[]): string[] {
+  const args: string[] = ['-c', 'mcp_servers={}'];
+  if (!mcpServers || mcpServers.length === 0) return args;
+
+  for (const server of mcpServers) {
+    const rawKey = (server.name || '').trim().replace(/[^a-zA-Z0-9_]/g, '_');
+    const key = rawKey && /^[a-zA-Z_]/.test(rawKey) ? rawKey : `srv_${rawKey || 'mcp'}`;
+    if (!server.command) continue;
+    args.push('-c', `mcp_servers.${key}.command=${JSON.stringify(server.command)}`);
+    args.push('-c', `mcp_servers.${key}.args=${JSON.stringify(server.args ?? [])}`);
+    for (const envEntry of server.env ?? []) {
+      const envName = (envEntry.name || '').trim();
+      if (!envName || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(envName)) continue;
+      args.push('-c', `mcp_servers.${key}.env.${envName}=${JSON.stringify(envEntry.value ?? '')}`);
+    }
+  }
+  return args;
+}
 
 function appendLocalNoProxy(existing?: string): string {
   const parts = (existing ?? '')
@@ -124,9 +143,10 @@ async function runCodexAppServer(ctx: AdapterRunContext, effectiveModel: string 
 
   const providerSetup = await prepareCodexProvider(ctx);
 
+  const mcpConfigArgs = buildCodexMcpConfigArgs(ctx.mcpServers);
   const client = new JsonRpcStdioClient({
     command: 'codex',
-    args: ['-c', 'mcp_servers={}', ...providerSetup.configArgs, 'app-server'],
+    args: [...mcpConfigArgs, ...providerSetup.configArgs, 'app-server'],
     cwd: ctx.cwd,
     envOverrides: providerSetup.envOverrides,
     label: 'Codex app-server',
@@ -551,11 +571,11 @@ async function runCodexExecFallback(ctx: AdapterRunContext, effectiveModel: stri
     ctx.executionMode === 'full-auto' ? ['--dangerously-bypass-approvals-and-sandbox'] : [];
 
   const providerSetup = await prepareCodexProvider(ctx);
+  const mcpConfigArgs = buildCodexMcpConfigArgs(ctx.mcpServers);
   const sharedFlags = [
     '--json',
     '--skip-git-repo-check',
-    '-c',
-    'mcp_servers={}',
+    ...mcpConfigArgs,
     ...providerSetup.configArgs,
     ...modelArgs,
     ...effortArgs

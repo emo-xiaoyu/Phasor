@@ -5,8 +5,10 @@ import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { classifyAgentError } from '@phasor/protocol';
+import { buildCodexMcpConfigArgs } from '../codex.js';
 import { ensureManagedDshRunner } from '../lifecycle.js';
-import { ensurePhasorPiSubagentExtensionFile } from '../pi.js';
+import { ensurePhasorPiSubagentExtensionFile, ensurePhasorPiWorkbenchExtensionFile } from '../pi.js';
 import {
   startOpenAiResponsesBridge,
   translateResponsesRequestToChat
@@ -339,8 +341,58 @@ describe('Managed DSH runner provider compatibility', () => {
       expect(output).toContain('"name":"invoke_subagent"');
       expect(output).toContain('SUBAGENT_REPORT_OK');
       expect(output).toContain('FINAL_SYNTHESIS_OK');
+      expect(output).toContain('"sessionUpdate":"usage_update"');
+      expect(output).toContain('"size":128000');
     } finally {
       await upstream.close();
     }
+  });
+});
+
+describe('Agent onboarding gap coverage (Codex/Pi workbench & error classification)', () => {
+  it('builds safe Codex TOML MCP overrides for phasor-workbench without mutating config.toml', () => {
+    expect(buildCodexMcpConfigArgs([])).toEqual(['-c', 'mcp_servers={}']);
+    const args = buildCodexMcpConfigArgs([
+      {
+        name: 'phasor-workbench',
+        command: 'C:\\Program Files\\node\\node.exe',
+        args: ['D:\\Phasor\\apps\\daemon\\dist\\mcp-stdio.js'],
+        env: [
+          { name: 'PHASOR_TASK_ID', value: 'task-1' },
+          { name: 'BAD-KEY!', value: 'ignored' }
+        ]
+      }
+    ]);
+    expect(args.slice(0, 2)).toEqual(['-c', 'mcp_servers={}']);
+    expect(args).toContain('mcp_servers.phasor_workbench.command="C:\\\\Program Files\\\\node\\\\node.exe"');
+    expect(args).toContain('mcp_servers.phasor_workbench.args=["D:\\\\Phasor\\\\apps\\\\daemon\\\\dist\\\\mcp-stdio.js"]');
+    expect(args).toContain('mcp_servers.phasor_workbench.env.PHASOR_TASK_ID="task-1"');
+    expect(args.some((a) => a.includes('BAD-KEY'))).toBe(false);
+  });
+
+  it('provisions Pi CLI phasor-workbench extension exposing HITL, orchestration, browser, and web tools', () => {
+    const extPath = ensurePhasorPiWorkbenchExtensionFile();
+    expect(fs.existsSync(extPath)).toBe(true);
+    const source = fs.readFileSync(extPath, 'utf8');
+    expect(source).toContain("name: 'phasor_ask_user'");
+    expect(source).toContain("name: 'phasor_spawn_worker'");
+    expect(source).toContain("name: 'phasor_web_search'");
+    expect(source).toContain("name: 'phasor_browser_navigate'");
+    expect(source).toContain('/api/mcp/rpc');
+  });
+
+  it('classifies auth, context overflow, model unavailable, rate limit, and generic errors accurately', () => {
+    expect(classifyAgentError('HTTP 401: invalid_api_key provided')).toBe('auth_expired');
+    expect(classifyAgentError('DEEPSEEK_API_KEY is not configured. Configure an API Key')).toBe('auth_expired');
+    expect(classifyAgentError('This model maximum context length is 128000 tokens (context_length_exceeded)')).toBe(
+      'context_overflow'
+    );
+    expect(classifyAgentError('Error: prompt is too long for this model')).toBe('context_overflow');
+    expect(classifyAgentError('HTTP 404: model_not_found: gpt-99-unknown')).toBe('model_unavailable');
+    expect(classifyAgentError('403 unauthorized: You are not authorized to use model o3-pro')).toBe(
+      'model_unavailable'
+    );
+    expect(classifyAgentError('HTTP 429: Too Many Requests / rate_limit_exceeded')).toBe('rate_limited');
+    expect(classifyAgentError('ENOENT: no such file or directory')).toBe('generic');
   });
 });

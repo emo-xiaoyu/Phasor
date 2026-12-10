@@ -22,7 +22,9 @@ function getSkillRoots(dataDir: string, extraDirs: string[]): Array<{ source: Sk
     { source: 'agents', dir: path.join(home, '.agents', 'skills') },
     { source: 'claude', dir: path.join(home, '.claude', 'skills') },
     { source: 'codex', dir: path.join(home, '.codex', 'skills') },
-    { source: 'gemini', dir: path.join(home, '.gemini', 'config', 'skills') }
+    { source: 'gemini', dir: path.join(home, '.gemini', 'config', 'skills') },
+    { source: 'pi', dir: path.join(home, '.pi', 'agent', 'skills') },
+    { source: 'opencode', dir: path.join(home, '.config', 'opencode', 'skills') }
   ];
   for (const extra of extraDirs) {
     if (extra.trim()) {

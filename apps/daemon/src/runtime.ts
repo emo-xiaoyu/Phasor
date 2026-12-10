@@ -57,6 +57,7 @@ import {
 } from '@phasor/core';
 import {
   BuiltinAgentIdSchema,
+  classifyAgentError,
   getSlashCommandsForAgent,
   resolveSlashCommandFromList,
   type AgentSlashCommand,
@@ -7038,6 +7039,13 @@ When running inside Phasor, these environment variables are injected automatical
             }
           }
 
+          const isErrorLike = evt.type === 'rate_limited' || evt.type === 'error';
+          const errorCategory = isErrorLike
+            ? evt.type === 'rate_limited'
+              ? 'rate_limited'
+              : classifyAgentError(evt.content)
+            : undefined;
+
           const node = this.appendNode({
             taskId: task.id,
             runId: run.id,
@@ -7051,7 +7059,8 @@ When running inside Phasor, these environment variables are injected automatical
               model: run.model,
               executionMode: run.executionMode,
               filePath: evt.filePath,
-              rateLimited: evt.type === 'rate_limited'
+              rateLimited: evt.type === 'rate_limited',
+              ...(errorCategory ? { errorCategory } : {})
             }
           });
           currentParentId = node.id;
@@ -7182,6 +7191,7 @@ When running inside Phasor, these environment variables are injected automatical
       }
       const aborted = controller.signal.aborted;
       const message = err instanceof Error ? err.message : String(err);
+      const errorCategory = aborted ? 'generic' : classifyAgentError(message);
 
       this.appendNode({
         taskId: task.id,
@@ -7191,7 +7201,7 @@ When running inside Phasor, these environment variables are injected automatical
         agentId: run.agentId,
         title: aborted ? 'Run Cancelled' : 'Run Failed',
         content: message,
-        meta: { aborted }
+        meta: { aborted, errorCategory, model: run.model ?? null }
       });
 
       const finalRun: Run = {
