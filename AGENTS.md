@@ -42,6 +42,62 @@ See [docs/PROJECT_PLAN.md](docs/PROJECT_PLAN.md) for the product roadmap and mil
    - All code in this repository must be independently designed and written for Phasor. Never copy or plagiarize source code from external projects.
    - Never write comments, docstrings, commit messages, or documentation stating that code "references", "borrows from", or "is inspired by" any external project (e.g., no `// 参考 xxx 项目` or `// borrowed from ...`). Keep all comments strictly focused on Phasor's own logic and intent.
 
+## New Agent Onboarding Checklist (Mandatory)
+
+Whenever integrating a new built-in or first-class Agent into Phasor, complete **all 20 items** below across protocol, adapters, daemon, and UI before considering the integration done:
+
+### A. Protocol, Transport & CLI Lifecycle
+1. **Protocol Registration & Capability Matrix** (`packages/protocol/src/index.ts`, `packages/adapters/src/index.ts`):
+   - Register the agent ID (if built-in) and declare accurate `acpProtocolMode` (`native_acp` / `hybrid_bridge` / `custom_acp`) and `capabilities` (`supportsEffort`, `supportsMode`, `supportsResume`, `supportsFork`, `supportsApproval`, `supportsAcpFallback`, `supportedTransports`) so UI controls adapt dynamically without agent-hardcoded branches.
+2. **CLI Lifecycle Management** (`packages/adapters/src/lifecycle.ts`, `discovery.ts`, `process-helper.ts`):
+   - Support cross-platform binary resolution (including Windows `.cmd`/`.ps1` and user custom paths), live CLI detection, one-click installation (with mirror fallback where applicable), SemVer update checking, and one-click upgrade in the Engines settings tab.
+3. **Dynamic Models & Reasoning Effort Mapping**:
+   - Dynamically discover unlocked models from the user's signed-in account or configured providers, define a safe default model fallback, and map per-model `supportedEfforts` (`low` / `medium` / `high` / `xhigh` / `max`) to the CLI's native flags or environment variables.
+4. **Session Continuity, Pooling & Isolation**:
+   - Capture and persist `sessionId` per `agentId` and `agentId@provider:<id>` slot; support resume (`--resume` / `session/load` with replay suppression), fork, auto-generated session titles (`onSessionTitle`), and automatic incremental context sync when switching between agents.
+
+### B. Official Auth, Quota & Provider Distribution
+5. **Official Authentication Flow** (`lifecycle.ts`, `runtime.ts`, `AgentAuthModal.tsx`, `AccountsPoolTab.tsx`):
+   - Match the agent's official login contract (Browser OAuth, Device Code, Official API Key, or Hybrid OAuth + multi-vendor API key).
+   - Support isolated multi-account credential slots (`~/.phasor/accounts/<agentId>/<profileId>`) when the CLI allows config-dir isolation; when credentials are OS-shared, implement explicit logout-before-reauth (`logout` RPC / sign-out) and deduplicate account cards.
+6. **Quota, Token Plan & Balance Telemetry** (`discovery.ts`, `balance-probe.ts`, `TokenPlanUsageStrip.tsx`):
+   - Probe live subscription windows (5h / weekly / monthly) or pay-as-you-go balances with accurate units (credits / requests / currency), plan tiers, and reset timers; wire into the status bar pills and Accounts/Providers cards.
+7. **Unified Provider Distribution Compatibility** (`provider-helper.ts`, `ProvidersHubTab.tsx`):
+   - Declare whether the agent accepts distributed third-party providers and which protocols it supports (`anthropic`, `openai`, `openai-responses`); route Base URLs and inject API keys in-memory only without mutating the user's native CLI config files.
+8. **Rate-Limit Detection & Auto-Fallback**:
+   - Detect engine-specific 429 / quota-exhausted / rate-limit errors (`isRateLimitText`) and emit `rate_limited` events so the account pool's auto-switch-on-exhausted and fallback routing work automatically.
+
+### C. Slash Commands, Streaming UX & Subagent Observability
+9. **Native Slash Commands & Compaction** (`packages/protocol/src/index.ts`, `runtime.ts`, `MentionPopover.tsx`):
+   - Register the agent's real official slash commands as `execution: 'native', source: 'native'` so they pass through verbatim from index 0 (`isNativeSlashCommand: true`) without prompt rewriting.
+   - Prefer the agent's native context compaction (`/compact` / `/compress` / CLI subcommand) when an active session exists, falling back cleanly to a Phasor checkpoint otherwise.
+   - Capture dynamic CLI commands (`onCommandsUpdate` from ACP `available_commands_update` or init events) and scan any native custom command directories alongside local Skills.
+10. **Plaintext Reasoning / Thinking Stream**:
+    - Stream thinking/reasoning tokens separately via `emitDelta({ channel: 'thought' })` (never mixed into the final answer) with duration tracking and auto-collapse on turn completion.
+11. **Live Subagent Internal-Step Observability** (`subagent-trace.ts`, `subagent-tracker.ts`, `ExecutionTraceView.tsx`, `LiveSubagentDeck.tsx`):
+    - Expose internal subagent steps (thoughts, file reads/edits, commands, reports) via `meta.parentToolUseId` inline streams, ACP `_meta` child-session updates (e.g. `opencode/child-session-updates`), or local subagent transcript/rollout JSONL parsing.
+    - Always populate `meta.subagentRole` and `meta.stepType: 'subagent'` with valid non-truncated JSON payloads, filter `parentToolUseId` child nodes from the top-level chat stream, and drive the bottom `LiveSubagentDeck` overview card with live step counts and completion previews.
+12. **Canonical Tool Normalization, File Line-Jump & Inline File Diff** (`acp-registry.ts`, `ExecutionTraceView.tsx`, `WorkspaceFilesPane.tsx`):
+    - Normalize every tool call with `acpKind`, `toolCallId`, and `locations` (file path + line numbers), and emit structured edit before/after payloads or patches so chat `+N -M` modified-file lists, `#L` line-jump highlighting, and inline red/green diffs inside the `Files` panel work automatically.
+13. **Execution Modes & Interactive Approval Gate**:
+    - Map `plan`, `accept-edits`, and `full-auto` modes to native CLI permissions; wire `ctx.requestApproval` for interactive permission cards and "Always Allow" rules outside `full-auto`.
+14. **Human-in-the-Loop Interactive Questions (HITL)** (`hitl-questions.ts`, `AskUserQuestionCard.tsx`):
+    - Map the agent's native user-question tool (or `phasor_ask_user` via built-in MCP) to interactive single/multi-select cards with recommended badges and custom "Other" input.
+15. **Context Window & Token Usage Telemetry**:
+    - Report `ctx.onUsage({ inputTokens, outputTokens, contextUsedTokens, contextWindowSize })` so the composer `ContextUsageRing`, `/context`, `/status`, and Usage Analytics stay accurate.
+16. **Brand Identity & Bilingual Localization** (`AgentBrandIcon.tsx`, `MentionPopover.tsx`, `i18n.ts`):
+    - Add the official brand SVG icon from `@lobehub/icons-static-svg`, mention badge colors, and full `zh` + `en` strings in `apps/web/src/i18n.ts`.
+
+### D. Multi-Agent Orchestration, Workbench MCP & Verification
+17. **Manual `@agent` Delegation & Master Coordinator Role** (`runtime.ts`, `DelegationRunCard.tsx`):
+    - Support `@<handle>` (and common shorthand aliases) for manual parallel/pipeline delegation, cross-agent handover, and acting as the main coordinator that plans multi-`@` batches and synthesizes worker results.
+18. **Multi-Agent Orchestration & Built-in MCP / Workbench Skills**:
+    - Mount `ctx.mcpServers` (`phasor-workbench`) on launch so the agent seamlessly uses `phasor-orchestration` (`phasor_spawn_worker`, `PHASOR_WORKER_DEPTH`, auto-report/wake), `phasor-browser`, `phasor-computer-use`, live `phasor_web_search`/`phasor_web_fetch`, board CRUD, and `phasor_ask_user`.
+19. **Multimodal Attachments, Live Steering & Clean Process-Tree Termination**:
+    - Pass uploaded image/file attachments cleanly; support mid-turn `steer` / `queue` / `replace`; and ensure `AbortSignal` / Stop reliably terminates the full child process tree (Windows `taskkill /T /F`) with zero orphan processes.
+20. **Automated Tests & Smoke Verification**:
+    - Add unit tests covering detection/auth/balance, slash command catalog & native passthrough, normalized tool/diff events, and subagent trace extraction; verify `pnpm build`, `pnpm typecheck`, and `pnpm test` pass with zero errors.
+
 ## Build, Typecheck, and Development Commands
 
 - `pnpm install` — Install workspace dependencies (use `$env:ELECTRON_MIRROR = "https://npmmirror.com/mirrors/electron/"` in China if needed).
