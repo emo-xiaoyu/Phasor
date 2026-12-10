@@ -44,7 +44,7 @@ See [docs/PROJECT_PLAN.md](docs/PROJECT_PLAN.md) for the product roadmap and mil
 
 ## New Agent Onboarding Checklist (Mandatory)
 
-Whenever integrating a new built-in or first-class Agent into Phasor, complete **all 20 items** below across protocol, adapters, daemon, and UI before considering the integration done:
+Whenever integrating a new built-in or first-class Agent into Phasor, complete **all 26 items** below across protocol, adapters, daemon, and UI before considering the integration done:
 
 ### A. Protocol, Transport & CLI Lifecycle
 1. **Protocol Registration & Capability Matrix** (`packages/protocol/src/index.ts`, `packages/adapters/src/index.ts`):
@@ -83,12 +83,12 @@ Whenever integrating a new built-in or first-class Agent into Phasor, complete *
     - Map `plan`, `accept-edits`, and `full-auto` modes to native CLI permissions; wire `ctx.requestApproval` for interactive permission cards and "Always Allow" rules outside `full-auto`.
 14. **Human-in-the-Loop Interactive Questions (HITL)** (`hitl-questions.ts`, `AskUserQuestionCard.tsx`):
     - Map the agent's native user-question tool (or `phasor_ask_user` via built-in MCP) to interactive single/multi-select cards with recommended badges and custom "Other" input.
-15. **Context Window & Token Usage Telemetry**:
-    - Report `ctx.onUsage({ inputTokens, outputTokens, contextUsedTokens, contextWindowSize })` so the composer `ContextUsageRing`, `/context`, `/status`, and Usage Analytics stay accurate.
+15. **Context Window, Token Usage & Cost Analytics** (`analytics.ts`):
+    - Report `ctx.onUsage({ inputTokens, outputTokens, contextUsedTokens, contextWindowSize })` so the composer `ContextUsageRing`, `/context`, `/status`, and Usage/Cost Analytics stay accurate.
 16. **Brand Identity & Bilingual Localization** (`AgentBrandIcon.tsx`, `MentionPopover.tsx`, `i18n.ts`):
     - Add the official brand SVG icon from `@lobehub/icons-static-svg`, mention badge colors, and full `zh` + `en` strings in `apps/web/src/i18n.ts`.
 
-### D. Multi-Agent Orchestration, Workbench MCP & Verification
+### D. Multi-Agent Orchestration, Workbench MCP & Execution Safety
 17. **Manual `@agent` Delegation & Master Coordinator Role** (`runtime.ts`, `DelegationRunCard.tsx`):
     - Support `@<handle>` (and common shorthand aliases) for manual parallel/pipeline delegation, cross-agent handover, and acting as the main coordinator that plans multi-`@` batches and synthesizes worker results.
 18. **Multi-Agent Orchestration & Built-in MCP / Workbench Skills**:
@@ -97,6 +97,20 @@ Whenever integrating a new built-in or first-class Agent into Phasor, complete *
     - Pass uploaded image/file attachments cleanly; support mid-turn `steer` / `queue` / `replace`; and ensure `AbortSignal` / Stop reliably terminates the full child process tree (Windows `taskkill /T /F`) with zero orphan processes.
 20. **Automated Tests & Smoke Verification**:
     - Add unit tests covering detection/auth/balance, slash command catalog & native passthrough, normalized tool/diff events, and subagent trace extraction; verify `pnpm build`, `pnpm typecheck`, and `pnpm test` pass with zero errors.
+
+### E. Ecosystem Sync, Bot/Workflow Integration & Runtime Resilience
+21. **Native Skills Directory & Local MCP Config Sync** (`builtin-skills.ts`, `skills.ts`, `mcp.ts`):
+    - Register the agent's native Skills root (e.g. `~/.claude/skills`, `~/.pi/agent/skills`, `~/.config/opencode/skills`) in `TARGET_DIR_SPECS` so one-click Phasor built-in skill installation reaches it, and wire its native MCP config path into local MCP discovery/sync.
+22. **Personal Assistant (Bot) Engine & Skill Isolation** (`bot.ts`):
+    - Verify the agent works as a Bot / Bot-Group backend engine, honors `isolateSkills` when running in isolated Bot workspaces, and supports patrol/scheduled triggers cleanly.
+23. **Proxy, Windows Console Hiding, UTF-8/Space Paths & Remote Targets** (`process-helper.ts`, `remote-bridge.ts`):
+    - Inherit Phasor proxy settings (`HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY`) via `buildSubprocessEnv`, always set `windowsHide: true` on Windows, handle spaces and CJK characters in paths, and remain compatible with WSL/SSH remote runtimes.
+24. **Structured Error Classification & Recovery UX**:
+    - Translate engine-specific failures beyond 429 — specifically **auth expired / unauthenticated**, **model unavailable / unauthorized**, and **context window overflow** — into actionable localized messages with clear recovery paths (re-login modal, default model fallback, or `/compact`).
+25. **Board Automation, DAG Workflow Engine & Heartbeat Compatibility** (`workflow-engine.ts`, `heartbeat.ts`):
+    - Ensure the agent can be assigned to automated Kanban column triggers (e.g. auto-review on `review`), DAG workflow steps (respecting `maxRuns` budget breakers), and recurring Heartbeat jobs.
+26. **Status Bar, Notifications/Danmaku, Voice & Mobile/Remote Parity** (`NotificationsDanmakuTab.tsx`, `StatusBar`, `apps/mobile`):
+    - Confirm the agent can be toggled in Status Bar quota settings and renders its proper brand icon and localized display name across desktop notifications, danmaku/voice announcements, and mobile/remote web clients.
 
 ## Build, Typecheck, and Development Commands
 
