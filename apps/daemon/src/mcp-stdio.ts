@@ -40,12 +40,16 @@ async function forwardJsonRpcLine(line: string): Promise<void> {
 
   const daemonUrl = resolveDaemonUrl();
   const token = process.env.PHASOR_ACCESS_TOKEN?.trim();
+  const callerTaskId = process.env.PHASOR_TASK_ID?.trim();
+  const callerRunId = process.env.PHASOR_RUN_ID?.trim();
   try {
     const res = await fetch(`${daemonUrl}/api/mcp/rpc`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        ...(token ? { Authorization: `Bearer ${token}` } : {})
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...(callerTaskId ? { 'X-Phasor-Task-Id': callerTaskId } : {}),
+        ...(callerRunId ? { 'X-Phasor-Run-Id': callerRunId } : {})
       },
       body: trimmed
     });

@@ -414,6 +414,21 @@ export function registerTaskRoutes(
     }
   });
 
+  app.post('/api/runs/:runId/follow-up', async (c) => {
+    const body = (await c.req.json().catch(() => ({}))) as { prompt?: unknown };
+    const prompt = typeof body.prompt === 'string' ? body.prompt.trim() : '';
+    if (!prompt) {
+      return c.json({ error: 'Follow-up prompt is required.' }, 400);
+    }
+    try {
+      const run = runtime.continueDelegatedRun(c.req.param('runId'), prompt);
+      return c.json(run, 201);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      return c.json({ error: msg }, msg.includes('not found') ? 404 : 400);
+    }
+  });
+
   app.post('/api/tasks/:id/handover', async (c) => {
     const body = await c.req.json();
     const parsed = HandoverInputSchema.safeParse(body);

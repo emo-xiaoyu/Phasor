@@ -486,14 +486,18 @@ export function registerSystemRoutes(
 
   app.post('/api/mcp/rpc', async (c) => {
     const body = (await c.req.json()) as McpJsonRpcRequest | McpJsonRpcRequest[];
+    const callerCtx = {
+      taskId: c.req.header('x-phasor-task-id')?.trim() || undefined,
+      runId: c.req.header('x-phasor-run-id')?.trim() || undefined
+    };
     if (Array.isArray(body)) {
       const results = (
-        await Promise.all(body.map((item) => handleMcpJsonRpc(runtime, item)))
+        await Promise.all(body.map((item) => handleMcpJsonRpc(runtime, item, callerCtx)))
       ).filter((item) => item !== null);
       if (results.length === 0) return c.body(null, 204);
       return c.json(results);
     }
-    const res = await handleMcpJsonRpc(runtime, body);
+    const res = await handleMcpJsonRpc(runtime, body, callerCtx);
     if (res === null) return c.body(null, 204);
     return c.json(res);
   });

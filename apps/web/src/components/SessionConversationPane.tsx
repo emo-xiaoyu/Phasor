@@ -46,7 +46,9 @@ import { UserMessageWithAttachments } from './AttachmentStrip';
 import { ComposerBox } from './ComposerBox';
 import {
   DelegationDetailDrawer,
+  type DelegationFollowUpTurn,
   DelegationGroupCard,
+  DelegationResultGroupCard,
   type DelegationRunEntry
 } from './DelegationRunCard';
 import { type ActiveSubagentBrief, ExecutionTraceView } from './ExecutionTraceView';
@@ -63,6 +65,12 @@ type ChatDisplayItem =
       batchId: string | null;
       delegationMode: 'parallel' | 'pipeline' | null;
       entries: DelegationRunEntry[];
+    }
+  | {
+      kind: 'delegation_result_group';
+      id: string;
+      batchId: string | null;
+      nodes: EventNode[];
     }
   | {
       kind: 'assistant_turn';
@@ -91,6 +99,7 @@ function buildChatDisplayItems(
 ): ChatDisplayItem[] {
   const items: ChatDisplayItem[] = [];
   const delegationByRunId = new Map<string, DelegationRunEntry>();
+  const followUpTurnByRunId = new Map<string, DelegationFollowUpTurn>();
   const groupByBatchId = new Map<string, Extract<ChatDisplayItem, { kind: 'delegation_group' }>>();
   let activeRunSeenInAssistant = false;
 
@@ -100,7 +109,8 @@ function buildChatDisplayItems(
         runId: node.runId,
         run: runsById.get(node.runId),
         delegationNode: node,
-        executionNodes: []
+        executionNodes: [],
+        followUpTurns: []
       };
       delegationByRunId.set(node.runId, entry);
       if (activeRun && node.runId === activeRun.id) {
@@ -157,6 +167,61 @@ function buildChatDisplayItems(
       items.push(group);
       if (batchId) {
         groupByBatchId.set(batchId, group);
+      }
+      continue;
+    }
+
+    // Route follow-up conversation turns inside the delegation detail drawer
+    if (
+      node.type === 'prompt' &&
+      node.meta?.isDelegationFollowUp &&
+      typeof node.meta?.delegationThreadRootRunId === 'string'
+    ) {
+      const rootEntry = delegationByRunId.get(node.meta.delegationThreadRootRunId);
+      if (rootEntry) {
+        const turn: DelegationFollowUpTurn = {
+          runId: node.runId,
+          run: runsById.get(node.runId),
+          promptNode: node,
+          executionNodes: []
+        };
+        if (!rootEntry.followUpTurns) {
+          rootEntry.followUpTurns = [];
+        }
+        rootEntry.followUpTurns.push(turn);
+        followUpTurnByRunId.set(node.runId, turn);
+        if (activeRun && node.runId === activeRun.id) {
+          activeRunSeenInAssistant = true;
+        }
+        continue;
+      }
+    }
+
+    const parentFollowUpTurn = followUpTurnByRunId.get(node.runId);
+    if (parentFollowUpTurn) {
+      parentFollowUpTurn.executionNodes.push(node);
+      if (activeRun && node.runId === activeRun.id) {
+        activeRunSeenInAssistant = true;
+      }
+      continue;
+    }
+
+    // Render collapsible inline "Delegation Result Received" cards in chronological flow
+    if (node.type === 'status' && node.meta?.kind === 'delegation_result') {
+      const batchId =
+        typeof node.meta?.delegationBatchId === 'string' && node.meta.delegationBatchId
+          ? node.meta.delegationBatchId
+          : null;
+      const prev = items[items.length - 1];
+      if (prev && prev.kind === 'delegation_result_group' && batchId && prev.batchId === batchId) {
+        prev.nodes.push(node);
+      } else {
+        items.push({
+          kind: 'delegation_result_group',
+          id: `delegation-result-${batchId ?? node.runId}-${node.id}`,
+          batchId,
+          nodes: [node]
+        });
       }
       continue;
     }
@@ -1734,7 +1799,18 @@ export function SessionConversationPane({
 
   const nodes = nodesByTask[task.id] ?? EMPTY_NODES;
   const runs = runsByTask[task.id] ?? EMPTY_RUNS;
-  const activeRun = runs.find((r) => r.status === 'running');
+  const delegationFollowUpRunIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const n of nodes) {
+      if (n.type === 'prompt' && n.meta?.isDelegationFollowUp) {
+        ids.add(n.runId);
+      }
+    }
+    return ids;
+  }, [nodes]);
+  const activeRun = runs.find(
+    (r) => r.status === 'running' && !delegationFollowUpRunIds.has(r.id)
+  );
   const lastRun = runs.length > 0 ? runs[runs.length - 1] : null;
   const pendingApproval = approvals.find((a) => a.taskId === task.id);
   const pendingQuestion = questions.find((q) => q.taskId === task.id && q.status === 'pending');
@@ -2041,6 +2117,20 @@ export function SessionConversationPane({
                       onTrace={handleTrace}
                     />
                   </div>
+                ) : item.kind === 'delegation_result_group' ? (
+                  <div
+                    key={item.id}
+                    data-focus-key={item.id}
+                    className={`transition-all duration-300 ${
+                      focusedKey === item.id ? 'rounded-2xl ring-2 ring-sky-400/80 ring-offset-2' : ''
+                    }`}
+                  >
+                    <DelegationResultGroupCard
+                      resultNodes={item.nodes}
+                      onOpenDetail={(runId) => setSelectedDelegationRunId(runId)}
+                      onOpenFile={(filePath, opts) => void openFileInInspector(task.id, filePath, opts)}
+                    />
+                  </div>
                 ) : item.kind === 'assistant_turn' ? (
                   (() => {
                     const hasSubsequentPrompt = displayItems
@@ -2283,6 +2373,7 @@ export function SessionConversationPane({
         delegationNode={selectedDelegationItem.delegationNode}
         executionNodes={selectedDelegationItem.executionNodes}
         run={selectedDelegationItem.run}
+        followUpTurns={selectedDelegationItem.followUpTurns}
         delegationMode={selectedDelegationMatch?.delegationMode ?? null}
         worktreePath={task.worktreePath}
         streamingNodeIds={streamingNodeIds}

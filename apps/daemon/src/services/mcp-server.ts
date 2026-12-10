@@ -34,6 +34,11 @@ export interface McpToolDefinition {
   };
 }
 
+export interface McpCallContext {
+  taskId?: string;
+  runId?: string;
+}
+
 export const PHASOR_MCP_PROTOCOL_VERSION = '2024-11-05';
 
 export const PHASOR_MCP_TOOLS: McpToolDefinition[] = [
@@ -577,6 +582,64 @@ export const PHASOR_MCP_TOOLS: McpToolDefinition[] = [
     }
   },
   {
+    name: 'phasor_delegate_agents',
+    description:
+      'Delegate one or more focused sub-tasks to other agents directly inside the current Phasor conversation — supporting single dispatch, parallel fan-out (mode="parallel"), or sequential chaining (mode="pipeline"). Renders inline delegation cards, delivers each worker\'s complete report as a collapsible result card, allows the user to inspect full execution steps or continue chatting with any worker in the detail drawer, and automatically wakes you with every worker\'s complete output once all delegated workers finish.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        taskId: {
+          type: 'string',
+          description: 'Optional current task ID (automatically inferred from PHASOR_TASK_ID when omitted)'
+        },
+        mode: {
+          type: 'string',
+          enum: ['parallel', 'pipeline'],
+          description:
+            'Dispatch mode: "parallel" runs all tasks concurrently (for independent tracks); "pipeline" chains tasks sequentially passing each step\'s full output to the next step.'
+        },
+        summary: {
+          type: 'string',
+          description: 'Brief overview of the delegation goal for coordinator synthesis'
+        },
+        tasks: {
+          type: 'array',
+          description: 'Ordered list of 1 to 8 delegated agent assignments',
+          items: {
+            type: 'object',
+            properties: {
+              agent: {
+                type: 'string',
+                description:
+                  'Target agent ID or alias (e.g. "codebuddy", "codex", "claude", "antigravity", "gemini", "opencode", "pi", "dsh", "simulator")'
+              },
+              prompt: {
+                type: 'string',
+                description: 'Detailed, self-contained task instruction for the delegated agent'
+              },
+              capability: {
+                type: 'string',
+                enum: ['readOnly', 'write'],
+                description:
+                  'Execution boundary: "readOnly" restricts the worker to inspection/review without modifying files; "write" allows editing code (default "write").'
+              },
+              model: {
+                type: 'string',
+                description: 'Optional model override; omit to use the agent\'s configured default model'
+              },
+              ref: {
+                type: 'string',
+                description: 'Optional short reference slug for this delegation (e.g. "codebuddy-review-bugs-1")'
+              }
+            },
+            required: ['agent', 'prompt']
+          }
+        }
+      },
+      required: ['tasks']
+    }
+  },
+  {
     name: 'phasor_spawn_worker',
     description:
       'Spawn a collaborating worker agent (e.g. codex, claude, gemini, opencode, codebuddy) inside the same workspace/worktree as a parent task. The worker runs in parallel and automatically reports its result back to the coordinator parent task when finished.',
@@ -701,7 +764,8 @@ function toolError(message: string) {
 async function executeToolCall(
   runtime: PhasorRuntime,
   name: string,
-  args: Record<string, unknown>
+  args: Record<string, unknown>,
+  ctx?: McpCallContext
 ): Promise<ReturnType<typeof toolSuccess> | ReturnType<typeof toolError>> {
   switch (name) {
     case 'phasor_list_tasks': {
@@ -1000,6 +1064,49 @@ async function executeToolCall(
       return toolSuccess(res);
     }
 
+    case 'phasor_delegate_agents': {
+      const rawTasks = Array.isArray(args.tasks) ? args.tasks : [];
+      if (rawTasks.length === 0) {
+        return toolError('Missing required argument: tasks (must be a non-empty array of { agent, prompt })');
+      }
+      const mode: 'parallel' | 'pipeline' = args.mode === 'pipeline' ? 'pipeline' : 'parallel';
+      const normalizedTasks = rawTasks
+        .map((item) => {
+          if (!item || typeof item !== 'object') return null;
+          const obj = item as Record<string, unknown>;
+          const agent = String(obj.agent ?? obj.agentId ?? '').replace(/^@/, '').trim();
+          const prompt = String(obj.prompt ?? obj.instruction ?? '').trim();
+          if (!agent || !prompt) return null;
+          const capability: 'readOnly' | 'write' =
+            obj.capability === 'readOnly' || obj.readOnly === true ? 'readOnly' : 'write';
+          const model = typeof obj.model === 'string' && obj.model.trim() ? obj.model.trim() : null;
+          const ref = typeof obj.ref === 'string' && obj.ref.trim() ? obj.ref.trim() : undefined;
+          return { agent, prompt, capability, model, ref };
+        })
+        .filter((x): x is NonNullable<typeof x> => x !== null);
+
+      if (normalizedTasks.length === 0) {
+        return toolError('Each item in tasks must include non-empty "agent" and "prompt" fields.');
+      }
+
+      try {
+        const result = runtime.delegateAgentsFromMcp({
+          taskId: typeof args.taskId === 'string' ? args.taskId.trim() : ctx?.taskId,
+          callerRunId: ctx?.runId,
+          mode,
+          summary: typeof args.summary === 'string' ? args.summary.trim() : undefined,
+          tasks: normalizedTasks
+        });
+        return toolSuccess({
+          ...result,
+          note:
+            'Delegated worker(s) are now running in the background. Conclude this turn briefly without polling; Phasor will deliver each worker\'s complete report and automatically wake you once all delegated workers finish.'
+        });
+      } catch (err) {
+        return toolError(err instanceof Error ? err.message : String(err));
+      }
+    }
+
     case 'phasor_ask_user': {
       const rawQuestions = Array.isArray(args.questions)
         ? (args.questions as Array<Record<string, unknown>>)
@@ -1008,11 +1115,11 @@ async function executeToolCall(
         return toolError('Missing required argument: questions (non-empty array)');
       }
       const taskId =
-        typeof args.taskId === 'string' && args.taskId.trim()
-          ? args.taskId.trim()
-          : (runtime.listTasks().find((t) => t.status === 'running')?.id ??
-            runtime.listTasks()[0]?.id ??
-            '');
+        (typeof args.taskId === 'string' && args.taskId.trim()) ||
+        ctx?.taskId ||
+        runtime.listTasks().find((t) => t.status === 'running')?.id ||
+        runtime.listTasks()[0]?.id ||
+        '';
       if (!taskId) return toolError('No active task found for phasor_ask_user');
       const normalized = rawQuestions.map((q, idx) => {
         const rawOpts = Array.isArray(q.options) ? q.options : [];
@@ -1051,7 +1158,8 @@ async function executeToolCall(
 
 export async function handleMcpJsonRpc(
   runtime: PhasorRuntime,
-  req: McpJsonRpcRequest
+  req: McpJsonRpcRequest,
+  ctx?: McpCallContext
 ): Promise<McpJsonRpcResponse | null> {
   const id = req.id ?? null;
 
@@ -1112,7 +1220,7 @@ export async function handleMcpJsonRpc(
             error: { code: -32602, message: 'Missing tool name in tools/call' }
           };
         }
-        const result = await executeToolCall(runtime, toolName, toolArgs);
+        const result = await executeToolCall(runtime, toolName, toolArgs, ctx);
         return { jsonrpc: '2.0', id, result };
       }
 

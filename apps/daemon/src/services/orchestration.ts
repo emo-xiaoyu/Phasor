@@ -9,7 +9,7 @@ import type {
 } from '@phasor/protocol';
 
 export const ORCHESTRATION_SKILL_NAME = 'phasor-orchestration';
-export const ORCHESTRATION_SKILL_VERSION = 'phasor-orchestration-v1';
+export const ORCHESTRATION_SKILL_VERSION = 'phasor-orchestration-v2';
 const VERSION_MARKER = `<!-- ${ORCHESTRATION_SKILL_VERSION} -->`;
 
 interface SkillTargetSpec {
@@ -114,9 +114,11 @@ Before spawning workers or handing off tasks, load the live orchestration guide 
 2. **Fallback (HTTP)**: Run \`curl -s "$PHASOR_DAEMON_URL/api/orchestration/guide"\` (or \`Invoke-RestMethod\` on PowerShell).
 
 ## Quick Command Summary
-- **Spawn a collaborating worker in the same workspace** (MCP \`phasor_spawn_worker\` or \`POST $PHASOR_DAEMON_URL/api/tasks/$PHASOR_TASK_ID/workers\`):
-  specify \`title\`, \`agentId\`, \`prompt\`, and optional \`worktreeMode\` (\`shared_parent\` or \`isolated\`).
-- **Inspect worker status & reports** (MCP \`phasor_list_workers\` or \`GET $PHASOR_DAEMON_URL/api/tasks/$PHASOR_TASK_ID/workers\`).
+- **Inline Agent Delegation — Preferred for most tasks** (MCP \`phasor_delegate_agents\`):
+  dispatch 1 to 8 workers directly inside the current conversation in \`mode: "parallel"\` (concurrent fan-out) or \`mode: "pipeline"\` (sequential hand-off), with \`capability: "readOnly" | "write"\`. Renders inline delegation & result cards, supports full execution trace inspection and follow-up dialogue in the detail drawer, and automatically wakes you with every worker's complete report once all finish.
+- **Isolated Worktree Sub-Topic Worker** (MCP \`phasor_spawn_worker\` or \`POST $PHASOR_DAEMON_URL/api/tasks/$PHASOR_TASK_ID/workers\`):
+  use only when workers need separate Git branches/worktrees (\`worktreeMode: "isolated"\`) to edit overlapping files independently.
+- **Inspect sub-topic workers** (MCP \`phasor_list_workers\`).
 - **Hand off current task to another agent** (MCP \`phasor_handover_task\`).
 `;
 }
@@ -146,22 +148,23 @@ export function buildOrchestrationGuide(params: {
 ${readyList || '- `simulator` (Phasor Simulator)'}
 
 ## Coordinator Workflow
-1. **Plan Parallel vs Sequential Dependencies First**:
-   - **Sequential (chained)** when Task B depends on Task A's output (e.g., *code review -> bug fix*, *root-cause diagnosis -> patch*, *feature implementation -> test verification*): spawn Task A first, wait for its automatic report, then spawn Task B with Task A's findings included in the prompt.
-   - **Parallel** when tracks are independent (e.g., *frontend vs backend*, or *independent audits*): spawn all independent workers together.
-2. **Workspace Mode (\`shared_parent\` vs \`isolated\`)**:
-   - Use \`worktreeMode: "shared_parent"\` (default) for read-only reviews or strictly non-overlapping file edits in the same directory.
-   - Use \`worktreeMode: "isolated"\` when workers may edit overlapping files or need separate reviewable Git worktrees & branches (\`task/sub-...\`).
-   - **Merging isolated worker branches**: Isolated worktrees are NOT blindly auto-merged so you can verify first. Once an isolated worker finishes and reports back, review its changes and merge its branch back into the parent branch (via \`POST ${params.daemonUrl}/api/tasks/<workerTaskId>/merge-back\` or \`git merge --no-ff <workerBranch>\`), then verify build/tests and report the consolidated result to the user.
-3. **Spawning a Worker (avoid shell escaping bugs)**:
+1. **Choose Inline Delegation (\`phasor_delegate_agents\`) vs Worktree Sub-Topics (\`phasor_spawn_worker\`)**:
+   - **Prefer \`phasor_delegate_agents\` (Default)** whenever you want to delegate code review, bug investigation, parallel independent analysis/edits, or sequential multi-step workflows inside the current session without cluttering the sidebar. Phasor renders visual inline delegation cards, collects each worker's full multi-message output into collapsible result cards, lets the user inspect execution steps or follow up directly with any worker in the detail drawer, and automatically wakes you up once **all** dispatched workers finish.
+   - **Use \`phasor_spawn_worker\` with \`worktreeMode: "isolated"\`** only when parallel workers will modify overlapping files and require separate Git branches (\`task/sub-...\`) that you will review and merge back later.
+2. **Plan Parallel vs Sequential Dependencies First**:
+   - **Parallel (\`mode: "parallel"\`)** when tracks are independent (e.g., *frontend vs backend audit*, *multi-agent code review*, *independent modules*): pass all independent tasks in one \`phasor_delegate_agents\` call so they execute concurrently and wake you together when all complete.
+   - **Sequential (\`mode: "pipeline"\`)** when Step B depends on Step A's output (e.g., *code review -> bug fix*, *root-cause diagnosis -> patch -> test verification*): pass ordered steps with \`mode: "pipeline"\` so Phasor automatically feeds each step's complete output and workspace diff into the next step.
+   - **Read-Only Safety**: set \`capability: "readOnly"\` for review, audit, or diagnostic delegations so workers do not modify files.
+3. **Invoking Inline Delegation (MCP \`phasor_delegate_agents\`)**:
+   - Example: \`phasor_delegate_agents({ mode: "parallel", summary: "Review backend and frontend", tasks: [{ agent: "codebuddy", capability: "readOnly", ref: "codebuddy-review", prompt: "..." }, { agent: "codex", capability: "readOnly", ref: "codex-review", prompt: "..." }] })\`
+   - Omit \`model\` unless the user explicitly requested a specific model so Phasor uses each agent's saved default.
+   - After calling \`phasor_delegate_agents\`, briefly tell the user what was dispatched and **end your turn** — do NOT poll or sleep. Phasor will automatically deliver the full reports and wake you when all workers complete.
+4. **Spawning an Isolated Worktree Worker (when separate Git branches are required)**:
    - **Preferred (MCP)**: \`phasor_spawn_worker({ parentTaskId: "$PHASOR_TASK_ID", title: "promo-tests", agentId: "codex", worktreeMode: "isolated", prompt: "..." })\`
-   - **Fallback (HTTP)**: \`POST ${params.daemonUrl}/api/tasks/$PHASOR_TASK_ID/workers\` — on Windows PowerShell always build the JSON body with \`@{ ... } | ConvertTo-Json -Depth 6\` (never hand-escape backslashes inside raw double-quoted strings).
-   - Omit \`model\` so Phasor automatically uses the user's saved provider and last-used model for that agent.
-4. **Check worker progress & results**:
-   - MCP: \`phasor_list_workers({ parentTaskId: "$PHASOR_TASK_ID" })\`
-   - HTTP: \`GET ${params.daemonUrl}/api/tasks/$PHASOR_TASK_ID/workers\`
+   - **Fallback (HTTP)**: \`POST ${params.daemonUrl}/api/tasks/$PHASOR_TASK_ID/workers\` — on Windows PowerShell always build the JSON body with \`@{ ... } | ConvertTo-Json -Depth 6\`.
+   - **Merging isolated worker branches**: Once an isolated worker finishes, review its changes and merge its branch back via \`POST ${params.daemonUrl}/api/tasks/<workerTaskId>/merge-back\` or \`git merge --no-ff <workerBranch>\`.
 5. **Automatic reporting & final synthesis**:
-   When \`autoReportToParent\` is enabled, each worker posts an \`Update from worker\` summary card back to the coordinator when finished, and once all sibling workers complete, Phasor automatically wakes you up with all worker summaries so you can review, merge any isolated branches, and deliver a unified final report to the user.
+   Phasor automatically collects every worker's complete multi-message output and wakes you once the batch completes so you can cross-check findings and deliver a unified final report to the user.
 
 ## Dispatched Worker Obligations
 - If \`PHASOR_PARENT_TASK_ID\` is set, you are a worker spawned by a coordinator.
