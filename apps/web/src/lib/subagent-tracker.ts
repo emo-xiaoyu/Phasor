@@ -2,6 +2,8 @@ import type { EventNode } from '@phasor/protocol';
 
 export interface SubagentWorkerState {
   id: string;
+  callId?: string;
+  threadIds?: string[];
   role: string;
   typeName: string;
   prompt: string;
@@ -34,15 +36,53 @@ export function extractSubagentWorkers(
 ): SubagentWorkerState[] {
   const workers: SubagentWorkerState[] = [];
   const seenKeys = new Set<string>();
+  const workerByCallId = new Map<string, SubagentWorkerState>();
 
   for (const node of nodes) {
     if (node.type !== 'tool_call' && node.type !== 'tool_result') continue;
+    // Skip nested child events emitted inside a subagent
+    if (node.meta?.parentToolUseId) continue;
+
     const parsed = tryParseJson(node.content);
     const toolName = String(
       node.meta?.toolName ?? parsed?.tool_name ?? parsed?.name ?? node.title
     ).toLowerCase();
     const stepType = String(node.meta?.stepType ?? parsed?.step_type ?? '').toLowerCase();
     const tsMs = new Date(node.createdAt).getTime() || Date.now();
+    const callId = String(node.meta?.toolCallId ?? parsed?.tool_call_id ?? '').trim();
+
+    // Update completion state when a matching tool_result arrives (Pi, DSH, Claude, Codex, OpenCode).
+    // Skip async launch acknowledgements that only return `{ conversationId }` (Antigravity background subagents).
+    if (node.type === 'tool_result' && callId && workerByCallId.has(callId)) {
+      const target = workerByCallId.get(callId)!;
+      const isAsyncLaunchAck = Boolean(
+        parsed &&
+          typeof (parsed.conversationId ?? parsed.conversation_id) === 'string' &&
+          !parsed.output &&
+          !parsed.summary &&
+          !parsed.status
+      );
+      if (!isAsyncLaunchAck) {
+        target.status = 'completed';
+        target.finishedAtMs = tsMs;
+        const metaIds = Array.isArray(node.meta?.receiverThreadIds)
+          ? (node.meta.receiverThreadIds as unknown[]).filter((x): x is string => typeof x === 'string')
+          : [];
+        if (metaIds.length > 0) {
+          target.threadIds = [...new Set([...(target.threadIds ?? []), ...metaIds])];
+        }
+        const rawOut = node.content.trim();
+        if (rawOut && !target.resultPreview) {
+          if (parsed) {
+            const textOut = String(parsed.output ?? parsed.summary ?? parsed.status ?? '').trim();
+            if (textOut) target.resultPreview = textOut.slice(0, 240);
+          } else {
+            target.resultPreview = rawOut.slice(0, 240);
+          }
+        }
+      }
+      continue;
+    }
 
     const isSubagentLaunch =
       /^(invoke_subagent|delegate_task|browser_subagent|subagent|agent|task|spawn_agent|dispatch_agent|phasor_spawn_worker)$/i.test(
@@ -61,7 +101,6 @@ export function extractSubagentWorkers(
         continue;
       }
 
-      const callId = String(node.meta?.toolCallId ?? parsed?.tool_call_id ?? '').trim();
       const stepIdx = node.meta?.stepIndex ?? parsed?.step_index;
       const baseKey = callId
         ? `call:${callId}`
@@ -79,6 +118,7 @@ export function extractSubagentWorkers(
           const prompt = String(sa.initial_prompt ?? '').trim();
           workers.push({
             id: `${baseKey}-${idx}`,
+            callId: callId || undefined,
             role,
             typeName,
             prompt,
@@ -92,33 +132,53 @@ export function extractSubagentWorkers(
           (parsed?.input as Record<string, unknown> | undefined) ??
           parsed ??
           {};
-        const role = String(
-          params.Role ??
-            params.role ??
-            params.description ??
-            params.title ??
-            params.name ??
-            params.TypeName ??
-            params.type_name ??
-            params.subagent_type ??
-            ''
-        ).trim();
-        const typeName = String(
-          params.TypeName ?? params.type_name ?? params.subagent_type ?? params.agentId ?? ''
-        ).trim();
+        const metaRole =
+          typeof node.meta?.subagentRole === 'string' ? node.meta.subagentRole.trim() : '';
+        const metaType =
+          typeof node.meta?.subagentType === 'string' ? node.meta.subagentType.trim() : '';
+        const role =
+          metaRole ||
+          String(
+            params.Role ??
+              params.role ??
+              params.description ??
+              params.title ??
+              params.name ??
+              params.TypeName ??
+              params.type_name ??
+              params.subagent_type ??
+              ''
+          ).trim();
+        const typeName =
+          metaType ||
+          String(
+            params.TypeName ?? params.type_name ?? params.subagent_type ?? params.agentId ?? ''
+          ).trim();
         const prompt = String(
           params.Prompt ?? params.prompt ?? params.initial_prompt ?? params.brief ?? ''
         ).trim();
-        // Skip empty acknowledgement tool_calls that have no role or prompt
-        if (!role && !prompt) continue;
-        workers.push({
+        const threadIds = [
+          ...(Array.isArray(node.meta?.receiverThreadIds)
+            ? (node.meta.receiverThreadIds as unknown[]).filter((x): x is string => typeof x === 'string')
+            : []),
+          ...(typeof node.meta?.childSessionId === 'string' ? [node.meta.childSessionId] : [])
+        ];
+        // Skip empty acknowledgement tool_calls that have no role, prompt, or child ID
+        if (!role && !prompt && threadIds.length === 0) continue;
+        const worker: SubagentWorkerState = {
           id: baseKey,
+          callId: callId || undefined,
+          threadIds: threadIds.length > 0 ? threadIds : undefined,
           role: role || typeName || 'Subagent',
           typeName,
           prompt,
           status: runIsFinished ? 'completed' : 'running',
           startedAtMs: tsMs
-        });
+        };
+        workers.push(worker);
+        if (callId) {
+          workerByCallId.set(callId, worker);
+        }
       }
       continue;
     }

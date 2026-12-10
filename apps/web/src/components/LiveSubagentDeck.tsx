@@ -90,13 +90,23 @@ function matchTraceForWorker(
   traces: SubagentTraceEntry[],
   usedConvIds: Set<string>
 ): SubagentTraceEntry | undefined {
-  const normRole = worker.role.trim().toLowerCase();
-  const exactRole = traces.find(
-    (t) => !usedConvIds.has(t.conversationId) && t.role.trim().toLowerCase() === normRole
-  );
-  if (exactRole) {
-    usedConvIds.add(exactRole.conversationId);
-    return exactRole;
+  if (worker.callId) {
+    const exactCall = traces.find(
+      (t) => !usedConvIds.has(t.conversationId) && t.conversationId === worker.callId
+    );
+    if (exactCall) {
+      usedConvIds.add(exactCall.conversationId);
+      return exactCall;
+    }
+  }
+  if (worker.threadIds && worker.threadIds.length > 0) {
+    const byThread = traces.find(
+      (t) => !usedConvIds.has(t.conversationId) && worker.threadIds!.includes(t.conversationId)
+    );
+    if (byThread) {
+      usedConvIds.add(byThread.conversationId);
+      return byThread;
+    }
   }
   const byCallId = traces.find(
     (t) => !usedConvIds.has(t.conversationId) && worker.id.includes(t.conversationId)
@@ -104,6 +114,14 @@ function matchTraceForWorker(
   if (byCallId) {
     usedConvIds.add(byCallId.conversationId);
     return byCallId;
+  }
+  const normRole = worker.role.trim().toLowerCase();
+  const exactRole = traces.find(
+    (t) => !usedConvIds.has(t.conversationId) && t.role.trim().toLowerCase() === normRole
+  );
+  if (exactRole) {
+    usedConvIds.add(exactRole.conversationId);
+    return exactRole;
   }
   const fallback = traces[workerIndex];
   if (fallback && !usedConvIds.has(fallback.conversationId)) {

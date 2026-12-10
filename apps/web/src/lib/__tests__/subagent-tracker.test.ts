@@ -122,4 +122,51 @@ describe('subagent-tracker', () => {
     expect(workers[1].role).toBe('Backend API Reviewer');
     expect(workers[1].typeName).toBe('codex');
   });
+
+  it('ignores nested parentToolUseId child events and marks Pi/DSH/OpenCode workers done on tool_result', () => {
+    const nodes: EventNode[] = [
+      mkNode({
+        id: 'p1',
+        agentId: 'pi',
+        type: 'tool_call',
+        title: 'Pi Subagent: Security Audit',
+        meta: {
+          toolCallId: 'pi-tc-1',
+          toolName: 'invoke_subagent',
+          stepType: 'subagent',
+          subagentRole: 'Security Audit',
+          subagentType: 'pi-subagent'
+        },
+        content: JSON.stringify({ role: 'Security Audit', prompt: 'Check routes' })
+      }),
+      // Nested child tool_call inside the subagent must NOT be treated as a new top-level worker
+      mkNode({
+        id: 'p2',
+        agentId: 'pi',
+        type: 'tool_call',
+        title: 'Pi Subagent Tool: read_file',
+        meta: {
+          parentToolUseId: 'pi-tc-1',
+          toolName: 'read_file'
+        },
+        content: JSON.stringify({ path: 'apps/daemon/src/runtime.ts' })
+      }),
+      mkNode({
+        id: 'p3',
+        agentId: 'pi',
+        type: 'tool_result',
+        title: 'Pi Subagent Result: Security Audit',
+        meta: { toolCallId: 'pi-tc-1', toolName: 'invoke_subagent' },
+        content: 'Security audit found 0 issues.',
+        createdAt: '2026-12-07T12:00:45.000Z'
+      })
+    ];
+
+    const workers = extractSubagentWorkers(nodes, false);
+    expect(workers).toHaveLength(1);
+    expect(workers[0].role).toBe('Security Audit');
+    expect(workers[0].callId).toBe('pi-tc-1');
+    expect(workers[0].status).toBe('completed');
+    expect(workers[0].resultPreview).toContain('0 issues');
+  });
 });

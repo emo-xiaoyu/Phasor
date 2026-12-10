@@ -175,6 +175,10 @@ async function runCodexAppServer(ctx: AdapterRunContext, effectiveModel: string 
           const agentRole = String(
             item?.agentName ?? item?.agent_name ?? item?.nickname ?? item?.role ?? collabTool
           ).trim();
+          const rawReceivers = item?.receiverThreadIds ?? item?.receiver_thread_ids;
+          const receiverThreadIds = Array.isArray(rawReceivers)
+            ? rawReceivers.filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+            : [];
           ctx.emit({
             type: 'tool_call',
             title: `Codex Subagent: ${agentRole}`,
@@ -182,16 +186,19 @@ async function runCodexAppServer(ctx: AdapterRunContext, effectiveModel: string 
               {
                 tool: collabTool,
                 role: agentRole,
-                prompt: promptStr,
-                receiverThreadIds: item?.receiverThreadIds ?? item?.receiver_thread_ids ?? []
+                prompt: promptStr.slice(0, 1200),
+                receiverThreadIds
               },
               null,
               2
-            ).slice(0, 1200),
+            ),
             meta: {
               ...(toolCallId ? { toolCallId } : {}),
               toolName,
               stepType: 'subagent',
+              subagentRole: agentRole,
+              subagentType: 'codex-subagent',
+              ...(receiverThreadIds.length > 0 ? { receiverThreadIds } : {}),
               acpKind: 'other'
             }
           });
@@ -289,6 +296,12 @@ async function runCodexAppServer(ctx: AdapterRunContext, effectiveModel: string 
                   ? 'manage_subagents'
                   : 'subagent';
           const agentsStates = item?.agentsStates ?? item?.agents_states ?? item?.receiverThreadIds ?? {};
+          const rawReceivers = item?.receiverThreadIds ?? item?.receiver_thread_ids;
+          const receiverThreadIds: string[] = Array.isArray(rawReceivers)
+            ? rawReceivers.filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+            : agentsStates && typeof agentsStates === 'object' && !Array.isArray(agentsStates)
+              ? Object.keys(agentsStates as Record<string, unknown>)
+              : [];
           ctx.emit({
             type: 'tool_result',
             title: `Codex Subagent Result (${String(item?.status ?? 'done')})`,
@@ -296,15 +309,17 @@ async function runCodexAppServer(ctx: AdapterRunContext, effectiveModel: string 
               {
                 status: item?.status ?? 'completed',
                 tool: collabTool,
+                receiverThreadIds,
                 agentsStates
               },
               null,
               2
-            ).slice(0, 1200),
+            ).slice(0, 1800),
             meta: {
               ...(toolCallId ? { toolCallId } : {}),
               toolName,
               stepType: 'subagent',
+              ...(receiverThreadIds.length > 0 ? { receiverThreadIds } : {}),
               acpKind: 'other'
             }
           });

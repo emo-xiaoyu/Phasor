@@ -226,7 +226,7 @@ function decodeJwtPayload(jwt?: string): Record<string, unknown> | null {
   }
 }
 
-const DSH_RUNNER_VERSION = '0.5.0';
+const DSH_RUNNER_VERSION = '0.6.0';
 
 export function ensureManagedDshRunner(): void {
   const runnerPath = path.join(os.homedir(), '.phasor', 'bin', 'dsh-runner.cjs');
@@ -628,15 +628,33 @@ async function streamDeepSeek(prompt, model, onThought, onMessage, onToolEvent, 
             const subPrompt = String(argsObj.prompt || '').trim();
             const subSystemPrompt = 'You are a focused subagent with role: ' + subRole + '.\\nComplete the task and return a concise structured report.\\n\\n' + subPrompt;
             let subReply = '';
+            let subThoughtBuf = '';
+            const childMeta = { parentToolUseId: tc.id, subagentRole: subRole, depth: depth + 1 };
+            const flushSubThought = () => {
+              const t = subThoughtBuf.trim();
+              if (t && onToolEvent) {
+                onToolEvent('child_thought', { text: t.slice(0, 1200), _meta: childMeta });
+              }
+              subThoughtBuf = '';
+            };
             await streamDeepSeek(
               subSystemPrompt,
               model,
-              () => {},
+              (tChunk) => { subThoughtBuf += tChunk; },
               (chunk) => { subReply += chunk; },
-              null,
+              (subPhase, subInfo) => {
+                flushSubThought();
+                if (onToolEvent) {
+                  onToolEvent(subPhase, { ...subInfo, _meta: subInfo && subInfo._meta ? subInfo._meta : childMeta });
+                }
+              },
               depth + 1
             );
+            flushSubThought();
             output = subReply.trim() || ('Subagent [' + subRole + '] completed.');
+            if (onToolEvent && subReply.trim()) {
+              onToolEvent('child_message', { text: subReply.trim().slice(0, 1400), _meta: childMeta });
+            }
           } else {
             output = runLocalWorkspaceTool(toolName, argsObj);
           }
@@ -718,7 +736,32 @@ if (args.includes('--acp') || args.includes('acp')) {
             params: { sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: chunk } } }
           }),
           (phase, info) => {
-            if (phase === 'start') {
+            const extraMeta = info && info._meta ? { _meta: info._meta } : {};
+            if (phase === 'child_thought') {
+              send({
+                method: 'session/update',
+                params: {
+                  sessionId,
+                  update: {
+                    sessionUpdate: 'agent_thought_chunk',
+                    content: { type: 'text', text: String(info.text || '') },
+                    ...extraMeta
+                  }
+                }
+              });
+            } else if (phase === 'child_message') {
+              send({
+                method: 'session/update',
+                params: {
+                  sessionId,
+                  update: {
+                    sessionUpdate: 'agent_message_chunk',
+                    content: { type: 'text', text: String(info.text || '') },
+                    ...extraMeta
+                  }
+                }
+              });
+            } else if (phase === 'start') {
               send({
                 method: 'session/update',
                 params: {
@@ -729,7 +772,8 @@ if (args.includes('--acp') || args.includes('acp')) {
                     name: info.name,
                     title: info.name,
                     kind: info.kind,
-                    rawInput: info.args
+                    rawInput: info.args,
+                    ...extraMeta
                   }
                 }
               });
@@ -744,7 +788,8 @@ if (args.includes('--acp') || args.includes('acp')) {
                     name: info.name,
                     kind: info.kind,
                     status: info.hasError ? 'failed' : 'completed',
-                    content: [{ type: 'text', text: String(info.output || '').slice(0, 3000) }]
+                    content: [{ type: 'text', text: String(info.output || '').slice(0, 3000) }],
+                    ...extraMeta
                   }
                 }
               });

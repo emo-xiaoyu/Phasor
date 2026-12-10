@@ -19,6 +19,10 @@ interface ActiveTurnState {
   streamedThought: boolean;
   peakUsedTokens: number;
   toolCallsById: Map<string, { name: string; kind: string; title: string; locations: unknown[] }>;
+  childSessions: Map<
+    string,
+    { role: string; thoughtBuffer: string; messageBuffer: string; announced: boolean }
+  >;
 }
 
 interface PooledAcpSession {
@@ -156,8 +160,34 @@ export interface AcpRunOptions {
   ctx: AdapterRunContext;
 }
 
+function flushChildBuffer(turn: ActiveTurnState, parentToolUseId: string): void {
+  const child = turn.childSessions.get(parentToolUseId);
+  if (!child) return;
+  if (child.thoughtBuffer.trim()) {
+    turn.ctx.emit({
+      type: 'thought',
+      title: `${turn.agentLabel} Subagent Thinking`,
+      content: child.thoughtBuffer.trim().slice(0, 1400),
+      meta: { parentToolUseId, subagentRole: child.role }
+    });
+    child.thoughtBuffer = '';
+  }
+  if (child.messageBuffer.trim()) {
+    turn.ctx.emit({
+      type: 'message',
+      title: `${turn.agentLabel} Subagent Report`,
+      content: child.messageBuffer.trim().slice(0, 1600),
+      meta: { parentToolUseId, subagentRole: child.role }
+    });
+    child.messageBuffer = '';
+  }
+}
+
 function flushTurnBuffers(turn: ActiveTurnState): void {
   const { ctx, agentLabel } = turn;
+  for (const childId of turn.childSessions.keys()) {
+    flushChildBuffer(turn, childId);
+  }
   if (ctx.emitDelta) {
     if (turn.streamedThought) {
       ctx.emitDelta({ channel: 'thought', title: `${agentLabel} Reasoning`, delta: '', done: true });
@@ -354,6 +384,123 @@ function spawnPooledAcpProcess(
       const contentObj = update.content as { text?: string } | undefined;
       const text = typeof contentObj?.text === 'string' ? contentObj.text : '';
 
+      // Detect nested child-session / subagent events (OpenCode `_meta['opencode/child-session']` or DSH `_meta.parentToolUseId`)
+      const rawUpdateMeta =
+        (update._meta as Record<string, unknown> | undefined) ??
+        (msg.params._meta as Record<string, unknown> | undefined);
+      const ocChild = rawUpdateMeta?.['opencode/child-session'] as
+        | { id?: string; parentID?: string; depth?: number; title?: string }
+        | undefined;
+      const explicitParentToolId =
+        typeof rawUpdateMeta?.parentToolUseId === 'string' ? rawUpdateMeta.parentToolUseId.trim() : '';
+      const childParentId = (typeof ocChild?.id === 'string' ? ocChild.id.trim() : '') || explicitParentToolId;
+      const childRole =
+        (typeof ocChild?.title === 'string' && ocChild.title.trim()) ||
+        (typeof rawUpdateMeta?.subagentRole === 'string' && rawUpdateMeta.subagentRole.trim()) ||
+        'Subagent';
+
+      if (childParentId) {
+        let childState = turn.childSessions.get(childParentId);
+        if (!childState) {
+          childState = {
+            role: childRole,
+            thoughtBuffer: '',
+            messageBuffer: '',
+            announced: Boolean(explicitParentToolId) || turn.toolCallsById.has(childParentId)
+          };
+          turn.childSessions.set(childParentId, childState);
+        } else if (childRole !== 'Subagent' && childState.role === 'Subagent') {
+          childState.role = childRole;
+        }
+        // For OpenCode child sessions without a matching top-level toolCallId, emit a clean subagent anchor node
+        if (!childState.announced && ocChild?.id) {
+          childState.announced = true;
+          flushTurnBuffers(turn);
+          turn.ctx.emit({
+            type: 'tool_call',
+            title: `${turn.agentLabel} Subagent: ${childState.role}`,
+            content: JSON.stringify(
+              {
+                role: childState.role,
+                childSessionId: ocChild.id,
+                parentSessionId: ocChild.parentID ?? null,
+                depth: ocChild.depth ?? 1
+              },
+              null,
+              2
+            ),
+            meta: {
+              toolCallId: childParentId,
+              toolName: 'subagent',
+              stepType: 'subagent',
+              subagentRole: childState.role,
+              subagentType: 'child-session',
+              childSessionId: ocChild.id,
+              acpKind: 'other'
+            }
+          });
+        }
+
+        if (kind === 'agent_message_chunk' && text) {
+          childState.messageBuffer += text;
+          return;
+        }
+        if (kind === 'agent_thought_chunk' && text) {
+          childState.thoughtBuffer += text;
+          return;
+        }
+        if (kind === 'tool_call') {
+          flushChildBuffer(turn, childParentId);
+          const toolCallId = String(update.toolCallId ?? '');
+          const toolName = String(update.name ?? update.title ?? toolCallId ?? 'tool');
+          const acpKind = normalizeAcpToolKind(
+            typeof update.kind === 'string' ? update.kind : null,
+            toolName
+          );
+          const displayTitle = String(update.title ?? '');
+          const locations = Array.isArray(update.locations) ? update.locations : [];
+          const payload = update.args ?? update.rawInput ?? update;
+          turn.ctx.emit({
+            type: 'tool_call',
+            title: `${turn.agentLabel} Subagent Tool: ${toolName}`,
+            content: JSON.stringify(payload, null, 2).slice(0, 2400),
+            meta: {
+              parentToolUseId: childParentId,
+              subagentRole: childState.role,
+              ...(ocChild?.id ? { childSessionId: ocChild.id } : {}),
+              ...(toolCallId ? { toolCallId } : {}),
+              toolName,
+              acpKind,
+              ...(displayTitle ? { displayTitle } : {}),
+              locations
+            }
+          });
+          return;
+        }
+        if (kind === 'tool_call_update') {
+          const status = String(update.status ?? '');
+          if (status === 'completed' || status === 'failed' || status === 'error') {
+            const toolCallId = String(update.toolCallId ?? '');
+            const toolName = String(update.name ?? update.title ?? 'tool');
+            const extractedOutput = extractAcpToolOutput(update.rawOutput, update.content, status);
+            turn.ctx.emit({
+              type: 'tool_result',
+              title: `${turn.agentLabel} Subagent Result (${status})`,
+              content: JSON.stringify({ output: extractedOutput }, null, 2).slice(0, 1800),
+              meta: {
+                parentToolUseId: childParentId,
+                subagentRole: childState.role,
+                ...(ocChild?.id ? { childSessionId: ocChild.id } : {}),
+                ...(toolCallId ? { toolCallId } : {}),
+                toolName,
+                hasError: status !== 'completed'
+              }
+            });
+          }
+          return;
+        }
+      }
+
       if (kind === 'agent_message_chunk' && text) {
         if (turn.ctx.emitDelta) {
           turn.streamedMessage = true;
@@ -379,6 +526,12 @@ function spawnPooledAcpProcess(
         const displayTitle = String(update.title ?? '');
         const locations = Array.isArray(update.locations) ? update.locations : [];
         const payload = update.args ?? update.rawInput ?? update;
+        const isSubagentTool = /^(invoke_subagent|subagent|agent|task|spawn_agent|delegate_task)$/i.test(toolName);
+        const payloadObj =
+          payload && typeof payload === 'object' ? (payload as Record<string, unknown>) : null;
+        const subRole = isSubagentTool
+          ? String(payloadObj?.role ?? payloadObj?.Role ?? payloadObj?.description ?? '').trim()
+          : '';
         if (toolCallId) {
           turn.toolCallsById.set(toolCallId, {
             name: toolName,
@@ -387,13 +540,30 @@ function spawnPooledAcpProcess(
             locations
           });
         }
+        const safeContent =
+          isSubagentTool && payloadObj
+            ? JSON.stringify(
+                {
+                  role: subRole || displayTitle || 'Subagent',
+                  prompt: String(payloadObj.prompt ?? payloadObj.Prompt ?? '').slice(0, 1400)
+                },
+                null,
+                2
+              )
+            : JSON.stringify(payload, null, 2).slice(0, 3000);
         turn.ctx.emit({
           type: 'tool_call',
-          title: `${turn.agentLabel} Tool: ${toolName}`,
-          content: JSON.stringify(payload, null, 2).slice(0, 3000),
+          title: isSubagentTool && subRole ? `${turn.agentLabel} Subagent: ${subRole}` : `${turn.agentLabel} Tool: ${toolName}`,
+          content: safeContent,
           meta: {
             ...(toolCallId ? { toolCallId } : {}),
             toolName,
+            ...(isSubagentTool
+              ? {
+                  stepType: 'subagent',
+                  ...(subRole ? { subagentRole: subRole } : {})
+                }
+              : {}),
             acpKind,
             ...(displayTitle ? { displayTitle } : {}),
             locations
@@ -570,7 +740,8 @@ export async function runAcpSession(options: AcpRunOptions): Promise<void> {
     streamedMessage: false,
     streamedThought: false,
     peakUsedTokens: 0,
-    toolCallsById: new Map()
+    toolCallsById: new Map(),
+    childSessions: new Map()
   };
   entry.activeTurn = turn;
 
@@ -598,9 +769,15 @@ export async function runAcpSession(options: AcpRunOptions): Promise<void> {
         protocolVersion: 1,
         clientCapabilities: {
           fs: { readTextFile: false, writeTextFile: false },
-          terminal: false
+          terminal: false,
+          _meta: {
+            'opencode/child-session-updates': true
+          }
         },
-        clientInfo: { name: 'phasor', version: '0.1.0' }
+        clientInfo: { name: 'phasor', version: '0.1.0' },
+        _meta: {
+          'opencode/child-session-updates': true
+        }
       });
 
       const agentCaps = (initRes.agentCapabilities as { loadSession?: boolean } | undefined) ?? {};
