@@ -5,7 +5,7 @@ import {
   resolveProviderEndpointForAgent,
   type UnifiedProvider
 } from '@phasor/protocol';
-import { Check, Clock, Cloud, Loader2, RefreshCw, SlidersHorizontal, UserCheck, Wallet, X } from 'lucide-react';
+import { Check, Clock, Cloud, ExternalLink, Loader2, RefreshCw, SlidersHorizontal, UserCheck, Wallet, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../api';
 import { useI18n } from '../i18n';
@@ -273,16 +273,35 @@ export function StatusBarQuotaPopover({
             );
           })
         ) : agent.balanceInfo?.summaryText ? (
-          <div className="rounded-xl border border-emerald-200/80 bg-emerald-50/60 p-2.5">
+          <div className="space-y-1.5 rounded-xl border border-emerald-200/80 bg-emerald-50/60 p-2.5">
             <div className="flex items-center justify-between gap-2">
               <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-900">
                 <Wallet className="h-3.5 w-3.5 text-emerald-600" />
                 {agent.balanceInfo.planName || (isZh ? '账户实时余额' : 'Live Balance')}
               </span>
-              <span className="font-mono text-xs font-bold text-emerald-700">
+              <span className="font-mono text-[11px] font-bold text-emerald-700">
                 {agent.balanceInfo.summaryText}
               </span>
             </div>
+            {agent.balanceInfo.source === 'local_estimate' && (
+              <div className="flex items-center justify-between gap-2 text-[10px] text-emerald-800/80">
+                <span className="min-w-0 flex-1">
+                  {isZh
+                    ? 'CLI 未公开剩余总额接口，已自动汇总本地实耗记录'
+                    : 'CLI does not expose total remaining balance; showing local recorded usage'}
+                </span>
+                {agent.consoleKeyUrl && (
+                  <button
+                    type="button"
+                    onClick={() => void api.openExternalUrl(agent.consoleKeyUrl!)}
+                    className="inline-flex shrink-0 items-center gap-0.5 font-medium text-emerald-700 underline decoration-emerald-400 underline-offset-2 hover:text-emerald-900"
+                  >
+                    <span>{isZh ? '官网余额' : 'Console'}</span>
+                    <ExternalLink className="h-2.5 w-2.5" />
+                  </button>
+                )}
+              </div>
+            )}
           </div>
         ) : (
           <div className="rounded-xl border border-slate-200/80 bg-slate-50/60 p-2.5">

@@ -111,11 +111,13 @@ export function ComposerBox({
     filesByTask,
     diffByTask,
     pickedBrowserElementsByTask,
+    pendingComposerInsert,
     composerFocusNonce,
     openSettings,
     openFileInInspector,
     removePickedBrowserElement,
     clearPickedBrowserElements,
+    consumeComposerInsert,
     setInspectorTab,
     setShowTerminal,
     refreshAgents,
@@ -340,6 +342,19 @@ export function ComposerBox({
       }
     }
   }, [composerFocusNonce, pickedElements.length, variant]);
+
+  useEffect(() => {
+    if (!pendingComposerInsert || pendingComposerInsert.taskId !== task.id || variant !== 'full') return;
+    const { text, nonce } = pendingComposerInsert;
+    setPrompt((prev) => {
+      const trimmed = prev.trimEnd();
+      return trimmed ? `${trimmed} ${text}` : text;
+    });
+    consumeComposerInsert(nonce);
+    requestAnimationFrame(() => {
+      textareaRef.current?.focus();
+    });
+  }, [pendingComposerInsert, task.id, variant, consumeComposerInsert]);
 
   const activeAgent = agents.find((a) => a.id === task.activeAgentId);
   const agentProfiles = quotas.filter((q) => q.agentId === task.activeAgentId);

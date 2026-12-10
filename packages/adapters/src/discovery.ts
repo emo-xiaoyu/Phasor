@@ -1410,6 +1410,122 @@ function readCodeBuddyCustomModels(configDir: string): AgentModelOption[] {
   return out;
 }
 
+export function readCodeBuddyLocalCreditUsage(
+  configDir: string,
+  nowMs = Date.now()
+): { todayCredits: number; monthCredits: number; requestCount: number } {
+  const projectsDir = path.join(configDir, 'projects');
+  if (!fs.existsSync(projectsDir)) {
+    return { todayCredits: 0, monthCredits: 0, requestCount: 0 };
+  }
+
+  const startOfToday = new Date(nowMs);
+  startOfToday.setHours(0, 0, 0, 0);
+  const todayStartMs = startOfToday.getTime();
+  const monthCutoffMs = nowMs - 30 * 24 * 60 * 60 * 1000;
+
+  const candidateFiles: Array<{ filePath: string; mtimeMs: number }> = [];
+  const walk = (dir: string, depth: number) => {
+    if (depth > 3) return;
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        walk(full, depth + 1);
+      } else if (entry.isFile() && /\.jsonl?$/i.test(entry.name)) {
+        try {
+          const stat = fs.statSync(full);
+          if (stat.mtimeMs >= monthCutoffMs && stat.size <= 16 * 1024 * 1024) {
+            candidateFiles.push({ filePath: full, mtimeMs: stat.mtimeMs });
+          }
+        } catch {
+          // Ignore transient file stat errors
+        }
+      }
+    }
+  };
+  walk(projectsDir, 0);
+  candidateFiles.sort((a, b) => b.mtimeMs - a.mtimeMs);
+
+  const byRequestId = new Map<string, { credit: number; ts: number }>();
+  let anonymousIdx = 0;
+
+  for (const item of candidateFiles.slice(0, 80)) {
+    let raw: string;
+    try {
+      raw = fs.readFileSync(item.filePath, 'utf8');
+    } catch {
+      continue;
+    }
+    if (!raw.includes('credit')) continue;
+    for (const line of raw.split(/\r?\n/)) {
+      if (!line || !line.includes('credit')) continue;
+      try {
+        const row = JSON.parse(line) as {
+          type?: string;
+          timestamp?: number | string;
+          providerData?: {
+            credit?: unknown;
+            conversationRequestId?: unknown;
+            requestId?: unknown;
+            rawUsage?: { credit?: unknown };
+          };
+        };
+        const pd = row.providerData;
+        const creditVal =
+          row.type === 'credit-usage'
+            ? pd?.credit
+            : pd?.rawUsage?.credit ?? pd?.credit;
+        if (typeof creditVal !== 'number' || !Number.isFinite(creditVal) || creditVal < 0) {
+          continue;
+        }
+        const rawTs =
+          typeof row.timestamp === 'number'
+            ? row.timestamp
+            : typeof row.timestamp === 'string'
+              ? Date.parse(row.timestamp)
+              : item.mtimeMs;
+        const ts = Number.isFinite(rawTs) ? rawTs : item.mtimeMs;
+        if (ts < monthCutoffMs) continue;
+
+        const reqIdRaw =
+          typeof pd?.conversationRequestId === 'string' && pd.conversationRequestId.trim()
+            ? pd.conversationRequestId.trim()
+            : typeof pd?.requestId === 'string' && pd.requestId.trim()
+              ? pd.requestId.trim()
+              : `anon:${item.filePath}:${anonymousIdx++}`;
+        const prev = byRequestId.get(reqIdRaw);
+        if (!prev || creditVal > prev.credit) {
+          byRequestId.set(reqIdRaw, { credit: creditVal, ts });
+        }
+      } catch {
+        // Ignore malformed JSONL rows
+      }
+    }
+  }
+
+  let todayCredits = 0;
+  let monthCredits = 0;
+  for (const rec of byRequestId.values()) {
+    monthCredits += rec.credit;
+    if (rec.ts >= todayStartMs) {
+      todayCredits += rec.credit;
+    }
+  }
+
+  const round2 = (n: number) => Math.round(n * 100) / 100;
+  return {
+    todayCredits: round2(todayCredits),
+    monthCredits: round2(monthCredits),
+    requestCount: byRequestId.size
+  };
+}
+
 async function probeCodeBuddy(
   base: AgentDetection,
   envOverrides: Record<string, string> = {}
@@ -1434,6 +1550,7 @@ async function probeCodeBuddy(
   let authError: string | null = null;
   let liveModels: AgentModelOption[] = [];
   let liveDefaultModel: string | null = null;
+  let userDisplayName: string | null = null;
 
   await new Promise<void>((resolve) => {
     const target = resolveSpawnTarget('codebuddy', ['--acp']);
@@ -1445,6 +1562,8 @@ async function probeCodeBuddy(
     });
     let buf = '';
     let settled = false;
+    let sessionDone = false;
+    let userInfoDone = false;
     const finish = () => {
       if (settled) return;
       settled = true;
@@ -1455,6 +1574,9 @@ async function probeCodeBuddy(
         // Ignore kill error
       }
       resolve();
+    };
+    const maybeFinish = () => {
+      if (sessionDone && userInfoDone) finish();
     };
     const timer = setTimeout(finish, 5500);
     child.on('error', finish);
@@ -1468,6 +1590,11 @@ async function probeCodeBuddy(
           const msg = JSON.parse(line) as {
             id?: number;
             result?: {
+              userInfo?: {
+                userName?: string;
+                userNickname?: string;
+                enterpriseId?: string;
+              };
               models?: {
                 currentModelId?: string;
                 availableModels?: Array<{
@@ -1493,6 +1620,14 @@ async function probeCodeBuddy(
                 params: { cwd: process.cwd(), mcpServers: [] }
               })}\n`
             );
+            child.stdin.write(
+              `${JSON.stringify({
+                jsonrpc: '2.0',
+                id: 3,
+                method: '_codebuddy.ai/getUserInfo',
+                params: {}
+              })}\n`
+            );
           } else if (msg.id === 2) {
             if (msg.error?.message) {
               authError = msg.error.message;
@@ -1514,7 +1649,16 @@ async function probeCodeBuddy(
                 });
               }
             }
-            finish();
+            sessionDone = true;
+            maybeFinish();
+          } else if (msg.id === 3) {
+            const ui = msg.result?.userInfo;
+            const nick = ui?.userNickname?.trim() || ui?.userName?.trim() || '';
+            if (nick) {
+              userDisplayName = nick;
+            }
+            userInfoDone = true;
+            maybeFinish();
           }
         } catch {
           // Ignore non-JSON preamble
@@ -1545,11 +1689,37 @@ async function probeCodeBuddy(
         ? 'iOA'
         : 'CN';
 
+  const creditUsage = unauth ? null : readCodeBuddyLocalCreditUsage(configDir);
+  const balanceInfo =
+    !unauth && creditUsage
+      ? {
+          kind: 'credit' as const,
+          source: 'local_estimate' as const,
+          tierLabel: `CodeBuddy ${regionTag}`,
+          currency: 'credits',
+          totalBalance: null,
+          grantedBalance: null,
+          toppedUpBalance: null,
+          usedAmount: creditUsage.monthCredits,
+          isAvailable: true,
+          planName: `CodeBuddy ${regionTag} · Credits`,
+          summaryText:
+            creditUsage.monthCredits > 0
+              ? `今日 ${creditUsage.todayCredits} · 近30天 ${creditUsage.monthCredits} credits`
+              : `近30天已耗 0 credits`,
+          quotaWindowPrimary: null,
+          quotaWindowSecondary: null,
+          quotaWindowMonthly: null,
+          checkedAt: new Date().toISOString(),
+          error: null
+        }
+      : null;
+
   if (hasApiKey) {
     accounts.push({
       id: 'acct-codebuddy-apikey',
       agentId: 'codebuddy',
-      label: 'CodeBuddy API Key',
+      label: userDisplayName ? `${userDisplayName} (API Key)` : 'CodeBuddy API Key',
       email: null,
       plan: 'API Key',
       source: 'codebuddy-env',
@@ -1560,7 +1730,7 @@ async function probeCodeBuddy(
     accounts.push({
       id: 'acct-codebuddy-local',
       agentId: 'codebuddy',
-      label: `CodeBuddy (${regionTag})`,
+      label: userDisplayName ? `${userDisplayName} (${regionTag})` : `CodeBuddy (${regionTag})`,
       email: null,
       plan: `CodeBuddy ${regionTag}`,
       source: 'codebuddy-acp',
@@ -1602,6 +1772,10 @@ async function probeCodeBuddy(
     statusDetail: unauth
       ? '需通过 CodeBuddy 官方浏览器登录或配置 CODEBUDDY_API_KEY'
       : activeLabel ?? 'CodeBuddy ACP Ready',
+    balanceInfo,
+    consoleKeyUrl: isInternational
+      ? 'https://www.codebuddy.ai/profile/plan'
+      : 'https://www.codebuddy.cn/profile/plan',
     models,
     defaultModel
   };

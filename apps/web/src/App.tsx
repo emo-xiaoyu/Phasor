@@ -1021,10 +1021,20 @@ export function App() {
                 >
                   <AgentBrandIcon agentId={agent.id} size={12} />
                   <span className="font-medium text-slate-600">{agent.label}</span>
-                  <span className="h-1.5 w-8 overflow-hidden rounded-full bg-slate-200">
-                    <span className={`block h-full ${barColor}`} style={{ width: `${usedPct}%` }} />
-                  </span>
-                  <span className="font-mono text-[10px] text-slate-400">{displayPct}%</span>
+                  {agent.liveQuotaPercent == null &&
+                  agent.balanceInfo?.currency === 'credits' &&
+                  agent.balanceInfo.usedAmount != null ? (
+                    <span className="font-mono text-[10px] text-emerald-700">
+                      {agent.balanceInfo.usedAmount} cr
+                    </span>
+                  ) : (
+                    <>
+                      <span className="h-1.5 w-8 overflow-hidden rounded-full bg-slate-200">
+                        <span className={`block h-full ${barColor}`} style={{ width: `${usedPct}%` }} />
+                      </span>
+                      <span className="font-mono text-[10px] text-slate-400">{displayPct}%</span>
+                    </>
+                  )}
                 </button>
               );
             })}
