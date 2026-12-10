@@ -1053,6 +1053,11 @@ export function AgentEnginesTab() {
               <option value="acp">{t.settings.engines.transportAcp}</option>
               <option value="native">{t.settings.engines.transportNative}</option>
             </select>
+            <p className="mt-1 text-[10.5px] text-slate-400">
+              {selectedAgent.transport === 'acp'
+                ? t.settings.engines.transportHintAcpDefault
+                : t.settings.engines.transportHintNativeDefault}
+            </p>
           </div>
         )}
       </div>

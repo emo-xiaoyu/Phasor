@@ -724,8 +724,12 @@ export const MESSAGES = {
         defaultMode: '默认权限模式',
         openConfigFile: '打开配置文件',
         transportLabel: '通信协议通道',
-        transportAcp: 'ACP 双向全流式（明文思考 + 实时工具流）',
-        transportNative: 'Native CLI 流模式',
+        transportAcp: 'ACP 标准协议通道（长连接复用 · 协议级 MCP / 审批）',
+        transportNative: 'Native 原生 CLI 通道（引擎自有流式驱动）',
+        transportHintAcpDefault:
+          '推荐保持 ACP：两种通道均支持实时思考与工具流，ACP 额外支持会话常驻复用与协议级回调。',
+        transportHintNativeDefault:
+          '推荐保持 Native：两种通道均支持实时思考与工具流；选 ACP 需安装对应桥接器，未安装会自动回退 Native。',
         installCardTitle: 'CLI 运行时未安装',
         installCardDesc: '一键下载并安装官方 CLI 至本机环境，安装完成后自动探测就绪。',
         oneClickInstall: '一键安装',
@@ -2000,8 +2004,12 @@ export const MESSAGES = {
         defaultMode: 'Default Permission Mode',
         openConfigFile: 'Open Config File',
         transportLabel: 'Transport Protocol',
-        transportAcp: 'ACP Full-Duplex (Plaintext Thinking + Live Tools)',
-        transportNative: 'Native CLI Stream',
+        transportAcp: 'ACP Standard Protocol (Persistent Session · Native MCP & Approval)',
+        transportNative: 'Native CLI Channel (Engine Native Stream Driver)',
+        transportHintAcpDefault:
+          'Recommended: ACP. Both channels support live thinking & tools; ACP adds persistent session pooling and protocol-level hooks.',
+        transportHintNativeDefault:
+          'Recommended: Native. Both channels support live thinking & tools; ACP requires an external bridge and auto-falls back to Native if absent.',
         installCardTitle: 'CLI Runtime Not Installed',
         installCardDesc: 'Download and install the official CLI locally with 1 click; Phasor will auto-detect it immediately.',
         oneClickInstall: 'One-Click Install',
