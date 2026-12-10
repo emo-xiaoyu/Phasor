@@ -44,6 +44,7 @@ import { create } from 'zustand';
 import { api, openExternalBrowserUrl, setActiveTargetUrl } from './api';
 import type { Locale } from './i18n';
 import { resolveAgentSelectionDefaults } from './lib/agent-defaults';
+import type { PickedBrowserElement } from './lib/browserElementPicker';
 import type { FileDiffSummary } from './lib/diff-utils';
 import { parseFileReference } from './lib/file-ref';
 import { speakPhasorNotice } from './lib/voice';
@@ -360,6 +361,8 @@ interface PhasorUiState {
   activeLoginSession: AgentLoginSession | null;
   authModalState: AgentAuthModalState | null;
   previewFile: PreviewFileState | null;
+  pickedBrowserElementsByTask: Record<string, PickedBrowserElement[]>;
+  composerFocusNonce: number;
   danmakuItems: DanmakuItem[];
   resourceSnapshot: ResourceSnapshot | null;
   inspectorWidth: number;
@@ -434,6 +437,9 @@ interface PhasorUiState {
   saveSettings: (patch: Partial<PhasorSettings>) => Promise<void>;
   setPreviewFile: (file: PreviewFileState | null) => void;
   openFileInInspector: (taskId: string, filePath: string, options?: OpenFileOptions) => Promise<void>;
+  attachPickedBrowserElement: (taskId: string, element: PickedBrowserElement) => void;
+  removePickedBrowserElement: (taskId: string, elementId: string) => void;
+  clearPickedBrowserElements: (taskId: string) => void;
 
   bootstrap: () => Promise<void>;
   refreshResources: () => Promise<void>;
@@ -628,6 +634,8 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
   activeLoginSession: null,
   authModalState: null,
   previewFile: null,
+  pickedBrowserElementsByTask: {},
+  composerFocusNonce: 0,
   danmakuItems: [],
   resourceSnapshot: null,
   inspectorWidth: 640,
@@ -957,6 +965,35 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
     set({ settings: res.settings, systemProxy: res.systemProxy });
   },
   setPreviewFile: (previewFile) => set({ previewFile }),
+  attachPickedBrowserElement: (taskId, element) =>
+    set((s) => {
+      const prev = s.pickedBrowserElementsByTask[taskId] ?? [];
+      const deduped = prev.filter((item) => item.id !== element.id && item.selector !== element.selector);
+      return {
+        pickedBrowserElementsByTask: {
+          ...s.pickedBrowserElementsByTask,
+          [taskId]: [...deduped, element].slice(-6)
+        },
+        composerFocusNonce: s.composerFocusNonce + 1
+      };
+    }),
+  removePickedBrowserElement: (taskId, elementId) =>
+    set((s) => {
+      const prev = s.pickedBrowserElementsByTask[taskId] ?? [];
+      return {
+        pickedBrowserElementsByTask: {
+          ...s.pickedBrowserElementsByTask,
+          [taskId]: prev.filter((item) => item.id !== elementId)
+        }
+      };
+    }),
+  clearPickedBrowserElements: (taskId) =>
+    set((s) => {
+      if (!(taskId in s.pickedBrowserElementsByTask)) return s;
+      const next = { ...s.pickedBrowserElementsByTask };
+      delete next[taskId];
+      return { pickedBrowserElementsByTask: next };
+    }),
   async openFileInInspector(taskId, filePath, options) {
     const stateNow = get();
     const task = stateNow.tasks.find((t) => t.id === taskId);

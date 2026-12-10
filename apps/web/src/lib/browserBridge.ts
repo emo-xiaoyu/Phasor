@@ -1,4 +1,5 @@
 import { getBrowserBridgeWsUrl } from '../api';
+import { buildElementInspectScript } from './browserElementPicker';
 
 export interface ElectronWebviewElement extends HTMLElement {
   getWebContentsId?: () => number;
@@ -74,7 +75,7 @@ function buildSnapshotScript(maxElements: number): string {
   return `(() => {
     const MAX = ${Math.max(10, Math.min(300, maxElements))};
     document.querySelectorAll('[data-phasor-ref]').forEach((el) => el.removeAttribute('data-phasor-ref'));
-    const selector = 'a,button,input,textarea,select,[role="button"],[role="link"],[role="textbox"],[role="tab"],[role="checkbox"],[role="menuitem"],[contenteditable="true"],h1,h2,h3';
+    const selector = 'a,button,input,textarea,select,[role="button"],[role="link"],[role="textbox"],[role="combobox"],[role="listbox"],[role="option"],[role="tab"],[role="checkbox"],[role="switch"],[role="slider"],[role="menuitem"],[contenteditable="true"],[draggable="true"],h1,h2,h3';
     const nodes = Array.from(document.querySelectorAll(selector));
     const lines = [];
     let count = 0;
@@ -91,7 +92,17 @@ function buildSnapshotScript(maxElements: number): string {
       const role = el.getAttribute('role') || tag;
       const rawText = (el.innerText || el.getAttribute('aria-label') || el.getAttribute('placeholder') || el.getAttribute('title') || '').replace(/\\s+/g, ' ').trim().slice(0, 80);
       const val = ('value' in el && typeof el.value === 'string' && el.type !== 'password') ? el.value.slice(0, 60) : '';
-      const extra = val ? ' value=' + JSON.stringify(val) : '';
+      const flags = [];
+      if (val) flags.push('value=' + JSON.stringify(val));
+      if (tag === 'select' && el.options) {
+        const opts = Array.from(el.options).slice(0, 8).map((o) => (o.selected ? '*' : '') + (o.textContent || o.value || '').trim()).join('|');
+        if (opts) flags.push('options=[' + opts + ']');
+      }
+      if (el.draggable || el.getAttribute('draggable') === 'true') flags.push('draggable');
+      if (el.disabled || el.getAttribute('aria-disabled') === 'true') flags.push('disabled');
+      if (el.checked || el.getAttribute('aria-checked') === 'true') flags.push('checked');
+      if (el.getAttribute('aria-expanded') === 'true') flags.push('expanded');
+      const extra = flags.length > 0 ? ' ' + flags.join(' ') : '';
       lines.push('[' + ref + '] ' + role + (rawText ? ' ' + JSON.stringify(rawText) : '') + extra + ' (x=' + Math.round(rect.left + rect.width / 2) + ', y=' + Math.round(rect.top + rect.height / 2) + ', ' + Math.round(rect.width) + 'x' + Math.round(rect.height) + ')');
     }
     return {
@@ -392,6 +403,413 @@ async function handleCommand(action: string, params: Record<string, unknown>): P
       throw new Error(res?.error || 'Failed to type into target element');
     }
     return { ok: true };
+  }
+
+  if (action === 'select') {
+    const ref = typeof params.ref === 'string' ? params.ref.trim() : '';
+    const selector = typeof params.selector === 'string' ? params.selector.trim() : '';
+    const value = typeof params.value === 'string' ? params.value : undefined;
+    const label = typeof params.label === 'string' ? params.label : undefined;
+    const index = typeof params.index === 'number' && Number.isInteger(params.index) ? params.index : undefined;
+
+    if (!ref && !selector) {
+      throw new Error('Provide ref or selector for the dropdown element.');
+    }
+    if (value === undefined && label === undefined && index === undefined) {
+      throw new Error('Provide value, label, or index to select an option.');
+    }
+
+    const targetExpr = ref
+      ? `document.querySelector('[data-phasor-ref=${JSON.stringify(ref)}]')`
+      : `document.querySelector(${JSON.stringify(selector)})`;
+
+    const selectCode = `(() => {
+      const el = ${targetExpr};
+      if (!el) return { ok: false, error: 'Dropdown element not found' };
+      el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+      if (el instanceof HTMLSelectElement) {
+        const opts = Array.from(el.options);
+        let chosen = null;
+        if (${value !== undefined}) {
+          chosen = opts.find((o) => o.value === ${JSON.stringify(value ?? '')}) || null;
+        }
+        if (!chosen && ${label !== undefined}) {
+          const want = ${JSON.stringify((label ?? '').trim().toLowerCase())};
+          chosen =
+            opts.find((o) => (o.textContent || '').trim().toLowerCase() === want) ||
+            opts.find((o) => (o.textContent || '').trim().toLowerCase().includes(want)) ||
+            null;
+        }
+        if (!chosen && ${index !== undefined}) {
+          chosen = opts[${index ?? -1}] || null;
+        }
+        if (!chosen) {
+          return {
+            ok: false,
+            error: 'Option not found in <select>. Available: ' + opts.map((o) => o.label + '(' + o.value + ')').join(', ')
+          };
+        }
+        const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set;
+        if (setter) setter.call(el, chosen.value);
+        else el.value = chosen.value;
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+        return {
+          ok: true,
+          mode: 'native-select',
+          selectedValue: chosen.value,
+          selectedLabel: (chosen.textContent || '').trim()
+        };
+      }
+      // Custom ARIA combobox / dropdown trigger: click to open, then pick option
+      el.focus();
+      el.click();
+      return { ok: true, mode: 'custom-trigger-opened' };
+    })()`;
+
+    const initialRes = await wv.executeJavaScript!<{
+      ok: boolean;
+      mode?: string;
+      selectedValue?: string;
+      selectedLabel?: string;
+      error?: string;
+    }>(selectCode, true);
+
+    if (!initialRes?.ok) {
+      throw new Error(initialRes?.error || 'Failed to select dropdown option');
+    }
+
+    if (initialRes.mode === 'custom-trigger-opened') {
+      await new Promise((r) => setTimeout(r, 160));
+      const wantLabel = (label ?? value ?? '').trim();
+      const pickCustomCode = `(() => {
+        const want = ${JSON.stringify(wantLabel.toLowerCase())};
+        const candidates = Array.from(
+          document.querySelectorAll('[role="option"],[role="menuitem"],[role="menuitemradio"],[data-value],li,button')
+        ).filter((node) => {
+          const rect = node.getBoundingClientRect();
+          if (rect.width <= 0 || rect.height <= 0) return false;
+          const st = window.getComputedStyle(node);
+          return st.visibility !== 'hidden' && st.display !== 'none';
+        });
+        const match =
+          candidates.find((n) => (n.getAttribute('data-value') || '').toLowerCase() === want) ||
+          candidates.find((n) => (n.innerText || n.textContent || '').trim().toLowerCase() === want) ||
+          candidates.find((n) => (n.innerText || n.textContent || '').trim().toLowerCase().includes(want));
+        if (!match) {
+          return { ok: false, error: 'Custom dropdown option matching ' + JSON.stringify(${JSON.stringify(wantLabel)}) + ' not found' };
+        }
+        match.scrollIntoView({ block: 'center', behavior: 'instant' });
+        match.click();
+        return {
+          ok: true,
+          mode: 'custom-dropdown',
+          selectedLabel: (match.innerText || match.textContent || '').trim().slice(0, 120)
+        };
+      })()`;
+      const customRes = await wv.executeJavaScript!<{
+        ok: boolean;
+        mode?: string;
+        selectedLabel?: string;
+        error?: string;
+      }>(pickCustomCode, true);
+      if (!customRes?.ok) {
+        throw new Error(customRes?.error || 'Failed to pick custom dropdown option');
+      }
+      return customRes as unknown as Record<string, unknown>;
+    }
+
+    return initialRes as unknown as Record<string, unknown>;
+  }
+
+  if (action === 'drag') {
+    const sourceRef = typeof params.sourceRef === 'string' ? params.sourceRef.trim() : '';
+    const sourceSelector = typeof params.sourceSelector === 'string' ? params.sourceSelector.trim() : '';
+    const targetRef = typeof params.targetRef === 'string' ? params.targetRef.trim() : '';
+    const targetSelector = typeof params.targetSelector === 'string' ? params.targetSelector.trim() : '';
+    let fromX = typeof params.fromX === 'number' ? params.fromX : NaN;
+    let fromY = typeof params.fromY === 'number' ? params.fromY : NaN;
+    let toX = typeof params.toX === 'number' ? params.toX : NaN;
+    let toY = typeof params.toY === 'number' ? params.toY : NaN;
+    const steps = Math.max(4, Math.min(40, typeof params.steps === 'number' ? Math.round(params.steps) : 12));
+    const mode = typeof params.mode === 'string' ? params.mode : 'auto';
+
+    const locatePoint = async (ref: string, selector: string, roleName: string) => {
+      const expr = ref
+        ? `document.querySelector('[data-phasor-ref=${JSON.stringify(ref)}]')`
+        : `document.querySelector(${JSON.stringify(selector)})`;
+      const found = await wv.executeJavaScript!<{
+        x: number;
+        y: number;
+        draggable: boolean;
+        summary: string;
+      } | null>(`(() => {
+        const el = ${expr};
+        if (!el) return null;
+        el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+        const rect = el.getBoundingClientRect();
+        return {
+          x: Math.round(rect.left + rect.width / 2),
+          y: Math.round(rect.top + rect.height / 2),
+          draggable: Boolean(el.draggable || el.getAttribute('draggable') === 'true'),
+          summary: el.tagName.toLowerCase() + ' ' + ((el.innerText || el.getAttribute('aria-label') || '').trim().slice(0, 50))
+        };
+      })()`);
+      if (!found) {
+        throw new Error(`${roleName} element not found for ${ref ? `ref="${ref}"` : `selector="${selector}"`}`);
+      }
+      return found;
+    };
+
+    let sourceDraggable = false;
+    if (sourceRef || sourceSelector) {
+      const src = await locatePoint(sourceRef, sourceSelector, 'Source');
+      fromX = src.x;
+      fromY = src.y;
+      sourceDraggable = src.draggable;
+    }
+    if (targetRef || targetSelector) {
+      const dst = await locatePoint(targetRef, targetSelector, 'Target');
+      toX = dst.x;
+      toY = dst.y;
+    }
+
+    if (!Number.isFinite(fromX) || !Number.isFinite(fromY) || !Number.isFinite(toX) || !Number.isFinite(toY)) {
+      throw new Error('Provide source/target refs, selectors, or numeric (fromX, fromY, toX, toY) coordinates for drag.');
+    }
+
+    const useHtml5 = mode === 'html5' || (mode === 'auto' && sourceDraggable);
+    if (useHtml5) {
+      const srcExpr = sourceRef
+        ? `document.querySelector('[data-phasor-ref=${JSON.stringify(sourceRef)}]')`
+        : sourceSelector
+          ? `document.querySelector(${JSON.stringify(sourceSelector)})`
+          : `document.elementFromPoint(${fromX}, ${fromY})`;
+      const dstExpr = targetRef
+        ? `document.querySelector('[data-phasor-ref=${JSON.stringify(targetRef)}]')`
+        : targetSelector
+          ? `document.querySelector(${JSON.stringify(targetSelector)})`
+          : `document.elementFromPoint(${toX}, ${toY})`;
+
+      await wv.executeJavaScript!(
+        `(() => {
+          const src = ${srcExpr};
+          const dst = ${dstExpr};
+          if (!src || !dst) return { ok: false };
+          const dt = typeof DataTransfer !== 'undefined' ? new DataTransfer() : undefined;
+          const mkMouse = (type, x, y) => new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, buttons: type === 'mouseup' ? 0 : 1 });
+          const mkDrag = (type, x, y) => {
+            try {
+              return new DragEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, dataTransfer: dt });
+            } catch {
+              const e = new Event(type, { bubbles: true, cancelable: true });
+              Object.defineProperty(e, 'dataTransfer', { value: dt });
+              return e;
+            }
+          };
+          src.dispatchEvent(mkMouse('mousedown', ${fromX}, ${fromY}));
+          src.dispatchEvent(mkDrag('dragstart', ${fromX}, ${fromY}));
+          dst.dispatchEvent(mkDrag('dragenter', ${toX}, ${toY}));
+          dst.dispatchEvent(mkDrag('dragover', ${toX}, ${toY}));
+          dst.dispatchEvent(mkDrag('drop', ${toX}, ${toY}));
+          src.dispatchEvent(mkDrag('dragend', ${toX}, ${toY}));
+          dst.dispatchEvent(mkMouse('mouseup', ${toX}, ${toY}));
+          return { ok: true };
+        })()`,
+        true
+      );
+    }
+
+    const wcId = wv.getWebContentsId?.();
+    if (mode !== 'html5' && typeof wcId === 'number' && window.phasorDesktop?.sendWebviewInput) {
+      await window.phasorDesktop.sendWebviewInput(wcId, { type: 'mouseMove', x: fromX, y: fromY });
+      await window.phasorDesktop.sendWebviewInput(wcId, {
+        type: 'mouseDown',
+        x: fromX,
+        y: fromY,
+        button: 'left',
+        clickCount: 1
+      });
+      for (let i = 1; i <= steps; i += 1) {
+        const ratio = i / steps;
+        const curX = Math.round(fromX + (toX - fromX) * ratio);
+        const curY = Math.round(fromY + (toY - fromY) * ratio);
+        await window.phasorDesktop.sendWebviewInput(wcId, {
+          type: 'mouseMove',
+          x: curX,
+          y: curY,
+          button: 'left',
+          modifiers: ['leftButtonDown']
+        });
+        await new Promise((r) => setTimeout(r, 18));
+      }
+      await window.phasorDesktop.sendWebviewInput(wcId, {
+        type: 'mouseUp',
+        x: toX,
+        y: toY,
+        button: 'left',
+        clickCount: 1
+      });
+    }
+
+    return {
+      ok: true,
+      from: { x: fromX, y: fromY },
+      to: { x: toX, y: toY },
+      strategy: useHtml5 ? 'html5+pointer' : 'pointer'
+    };
+  }
+
+  if (action === 'hover') {
+    const ref = typeof params.ref === 'string' ? params.ref.trim() : '';
+    const selector = typeof params.selector === 'string' ? params.selector.trim() : '';
+    let x = typeof params.x === 'number' ? params.x : NaN;
+    let y = typeof params.y === 'number' ? params.y : NaN;
+
+    if (ref || selector) {
+      const expr = ref
+        ? `document.querySelector('[data-phasor-ref=${JSON.stringify(ref)}]')`
+        : `document.querySelector(${JSON.stringify(selector)})`;
+      const found = await wv.executeJavaScript!<{ x: number; y: number } | null>(`(() => {
+        const el = ${expr};
+        if (!el) return null;
+        el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+        const rect = el.getBoundingClientRect();
+        el.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, clientX: rect.left + rect.width / 2, clientY: rect.top + rect.height / 2 }));
+        el.dispatchEvent(new MouseEvent('mouseenter', { bubbles: false, clientX: rect.left + rect.width / 2, clientY: rect.top + rect.height / 2 }));
+        return { x: Math.round(rect.left + rect.width / 2), y: Math.round(rect.top + rect.height / 2) };
+      })()`);
+      if (!found) {
+        throw new Error(`Element not found for ${ref ? `ref="${ref}"` : `selector="${selector}"`}`);
+      }
+      x = found.x;
+      y = found.y;
+    }
+
+    if (!Number.isFinite(x) || !Number.isFinite(y)) {
+      throw new Error('Provide ref, selector, or numeric (x, y) coordinates to hover.');
+    }
+
+    const wcId = wv.getWebContentsId?.();
+    if (typeof wcId === 'number' && window.phasorDesktop?.sendWebviewInput) {
+      await window.phasorDesktop.sendWebviewInput(wcId, { type: 'mouseMove', x, y });
+    }
+    return { ok: true, x, y };
+  }
+
+  if (action === 'press_key') {
+    const key = typeof params.key === 'string' ? params.key.trim() : '';
+    if (!key) {
+      throw new Error('key is required for press_key');
+    }
+    const modifiers = Array.isArray(params.modifiers)
+      ? params.modifiers.filter((m): m is string => typeof m === 'string')
+      : [];
+    const ref = typeof params.ref === 'string' ? params.ref.trim() : '';
+    const selector = typeof params.selector === 'string' ? params.selector.trim() : '';
+
+    if (ref || selector) {
+      const expr = ref
+        ? `document.querySelector('[data-phasor-ref=${JSON.stringify(ref)}]')`
+        : `document.querySelector(${JSON.stringify(selector)})`;
+      await wv.executeJavaScript!(`(() => { const el = ${expr}; el?.focus?.(); })()`, true);
+    }
+
+    const wcId = wv.getWebContentsId?.();
+    if (typeof wcId === 'number' && window.phasorDesktop?.sendWebviewInput) {
+      await window.phasorDesktop.sendWebviewInput(wcId, {
+        type: 'keyDown',
+        keyCode: key,
+        modifiers
+      });
+      if (key.length === 1) {
+        await window.phasorDesktop.sendWebviewInput(wcId, {
+          type: 'char',
+          keyCode: key,
+          modifiers
+        });
+      }
+      await window.phasorDesktop.sendWebviewInput(wcId, {
+        type: 'keyUp',
+        keyCode: key,
+        modifiers
+      });
+    } else {
+      await wv.executeJavaScript!(
+        `(() => {
+          const target = document.activeElement || document.body;
+          const opts = {
+            key: ${JSON.stringify(key)},
+            bubbles: true,
+            cancelable: true,
+            shiftKey: ${modifiers.includes('shift')},
+            ctrlKey: ${modifiers.includes('control')},
+            altKey: ${modifiers.includes('alt')},
+            metaKey: ${modifiers.includes('meta')}
+          };
+          target.dispatchEvent(new KeyboardEvent('keydown', opts));
+          target.dispatchEvent(new KeyboardEvent('keyup', opts));
+        })()`,
+        true
+      );
+    }
+    return { ok: true, key, modifiers };
+  }
+
+  if (action === 'wait') {
+    const selector = typeof params.selector === 'string' ? params.selector.trim() : '';
+    const text = typeof params.text === 'string' ? params.text.trim() : '';
+    const ms = typeof params.ms === 'number' ? Math.max(0, Math.min(10000, params.ms)) : 0;
+    const timeoutMs = Math.max(500, Math.min(12000, typeof params.timeoutMs === 'number' ? params.timeoutMs : 8000));
+
+    if (!selector && !text) {
+      const delay = ms > 0 ? ms : 500;
+      await new Promise((r) => setTimeout(r, delay));
+      return { ok: true, waitedMs: delay };
+    }
+
+    const startedAt = Date.now();
+    while (Date.now() - startedAt < timeoutMs) {
+      const matched = await wv.executeJavaScript!<boolean>(`(() => {
+        if (${Boolean(selector)}) {
+          const el = document.querySelector(${JSON.stringify(selector)});
+          if (el) {
+            const rect = el.getBoundingClientRect();
+            if (rect.width > 0 || rect.height > 0) return true;
+          }
+        }
+        if (${Boolean(text)}) {
+          const bodyText = (document.body?.innerText || '').toLowerCase();
+          if (bodyText.includes(${JSON.stringify(text.toLowerCase())})) return true;
+        }
+        return false;
+      })()`);
+      if (matched) {
+        return { ok: true, matched: true, waitedMs: Date.now() - startedAt };
+      }
+      await new Promise((r) => setTimeout(r, 180));
+    }
+    throw new Error(
+      `Timed out after ${timeoutMs}ms waiting for ${selector ? `selector="${selector}"` : `text="${text}"`}`
+    );
+  }
+
+  if (action === 'inspect') {
+    const ref = typeof params.ref === 'string' ? params.ref.trim() : '';
+    const selector = typeof params.selector === 'string' ? params.selector.trim() : '';
+    if (!ref && !selector) {
+      throw new Error('Provide ref or selector to inspect an element.');
+    }
+    const targetExpr = ref
+      ? `document.querySelector('[data-phasor-ref=${JSON.stringify(ref)}]')`
+      : `document.querySelector(${JSON.stringify(selector)})`;
+    const inspected = await wv.executeJavaScript!<Record<string, unknown> | null>(
+      buildElementInspectScript(targetExpr)
+    );
+    if (!inspected) {
+      throw new Error(`Element not found for ${ref ? `ref="${ref}"` : `selector="${selector}"`}`);
+    }
+    return inspected;
   }
 
   if (action === 'scroll') {

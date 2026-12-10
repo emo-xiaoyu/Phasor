@@ -369,6 +369,9 @@ export function buildSubprocessEnv(
     delete env.ELECTRON_RUN_AS_NODE;
   }
 
+  const disableSystemProxy = envOverrides.PHASOR_DISABLE_SYSTEM_PROXY === '1';
+  delete env.PHASOR_DISABLE_SYSTEM_PROXY;
+
   const hasExplicitProxy = Boolean(
     envOverrides.HTTP_PROXY ||
       envOverrides.HTTPS_PROXY ||
@@ -377,11 +380,13 @@ export function buildSubprocessEnv(
   );
 
   if (!hasExplicitProxy) {
-    if (runtimeProxySettings.mode === 'direct') {
+    if (disableSystemProxy || runtimeProxySettings.mode === 'direct') {
       delete env.HTTP_PROXY;
       delete env.HTTPS_PROXY;
+      delete env.ALL_PROXY;
       delete env.http_proxy;
       delete env.https_proxy;
+      delete env.all_proxy;
     } else if (runtimeProxySettings.mode === 'manual' && runtimeProxySettings.proxyUrl.trim()) {
       const clean = runtimeProxySettings.proxyUrl.trim();
       const normalized = /^https?:\/\//i.test(clean) ? clean : `http://${clean}`;

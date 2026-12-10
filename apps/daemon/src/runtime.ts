@@ -4736,8 +4736,23 @@ When running inside Phasor, these environment variables are injected automatical
           if (agentId === 'antigravity') invalidateAntigravityProbeCache();
           const finalEmail = session.detectedEmail;
           const finalPlan = session.detectedPlan;
+          const cbRegionEnv: Record<string, string> =
+            agentId === 'codebuddy'
+              ? (() => {
+                  const prov = (session.oauthProvider?.trim() || 'internal').toLowerCase();
+                  const internetEnv = prov === 'ioa' ? 'ioa' : prov === 'external' ? 'external' : 'internal';
+                  return {
+                    CODEBUDDY_INTERNET_ENVIRONMENT: internetEnv,
+                    CODEBUDDY_BASE_URL:
+                      internetEnv === 'external'
+                        ? 'https://www.codebuddy.ai/v2'
+                        : 'https://www.codebuddy.cn/v2'
+                  };
+                })()
+              : {};
           const finalEnvOverrides: Record<string, string> = {
             ...envOverrides,
+            ...cbRegionEnv,
             ...(agentId === 'pi' && session.oauthProvider ? { PHASOR_PI_PROVIDER: session.oauthProvider } : {})
           };
           const labelName =

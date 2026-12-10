@@ -2,11 +2,16 @@ import type { Task } from '@phasor/protocol';
 import {
   ArrowLeft,
   ArrowRight,
+  Check,
+  Copy,
+  Crosshair,
   ExternalLink,
+  FileCode2,
   Globe,
   Loader2,
   Plus,
   RefreshCw,
+  Send,
   X
 } from 'lucide-react';
 import { type FormEvent, type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
@@ -20,6 +25,16 @@ import {
   markWebviewDomReady,
   registerBrowserBridgeHandlers
 } from '../lib/browserBridge';
+import {
+  buildElementPickerStartScript,
+  buildElementPickerStopScript,
+  formatPickedElementForPrompt,
+  formatPickedElementSummary,
+  formatSourceLocation,
+  parsePickerConsoleMessage,
+  type PickedBrowserElement,
+  type PickerConsoleEvent
+} from '../lib/browserElementPicker';
 import { usePhasorStore } from '../store';
 
 interface BrowserTabItem {
@@ -67,6 +82,7 @@ interface BrowserTabSurfaceProps {
   onRegisterWebview: (tabId: string, el: HTMLElement | null) => void;
   onUpdateTab: (tabId: string, patch: Partial<BrowserTabItem>) => void;
   onQuickOpen: (tabId: string, url: string) => void;
+  onPickerEvent: (evt: PickerConsoleEvent) => void;
 }
 
 function BrowserTabSurface({
@@ -78,7 +94,8 @@ function BrowserTabSurface({
   emptyHint,
   onRegisterWebview,
   onUpdateTab,
-  onQuickOpen
+  onQuickOpen,
+  onPickerEvent
 }: BrowserTabSurfaceProps) {
   const localRef = useRef<HTMLElement | null>(null);
 
@@ -137,6 +154,12 @@ function BrowserTabSurface({
         sourceId?: string;
         line?: number;
       };
+      const rawMessage = e.message || '';
+      const pickerEvt = parsePickerConsoleMessage(rawMessage);
+      if (pickerEvt) {
+        onPickerEvent(pickerEvt);
+        return;
+      }
       const levelMap: Record<number, 'log' | 'info' | 'warn' | 'error'> = {
         0: 'info',
         1: 'warn',
@@ -145,7 +168,7 @@ function BrowserTabSurface({
       emitBrowserConsoleEntry({
         taskId: selectedTaskId || 'global',
         level: levelMap[e.level ?? 0] ?? 'log',
-        message: e.message || '',
+        message: rawMessage,
         source: e.sourceId,
         line: e.line
       });
@@ -170,7 +193,7 @@ function BrowserTabSurface({
       wv.removeEventListener('page-title-updated', onTitleUpdated);
       wv.removeEventListener('console-message', onConsoleMessage);
     };
-  }, [isElectron, isZh, onUpdateTab, selectedTaskId, tab.id, tab.srcUrl]);
+  }, [isElectron, isZh, onPickerEvent, onUpdateTab, selectedTaskId, tab.id, tab.srcUrl]);
 
   return (
     <div
@@ -247,12 +270,103 @@ export function BrowserWorkbenchPane({
   });
   const [activeTabId, setActiveTabId] = useState<string>(() => tabs[0].id);
   const [urlDraft, setUrlDraft] = useState<string>(() => tabs[0].currentUrl);
+  const [isPicking, setIsPicking] = useState(false);
+  const [pickedElement, setPickedElement] = useState<PickedBrowserElement | null>(null);
+  const [pickerNotice, setPickerNotice] = useState<string | null>(null);
+  const [copiedPicked, setCopiedPicked] = useState(false);
+  const [attachedPicked, setAttachedPicked] = useState(false);
+
+  const attachPickedBrowserElement = usePhasorStore((s) => s.attachPickedBrowserElement);
+  const openFileInInspector = usePhasorStore((s) => s.openFileInInspector);
 
   const webviewMapRef = useRef<Map<string, HTMLElement | null>>(new Map());
   const activeTabIdRef = useRef(activeTabId);
   activeTabIdRef.current = activeTabId;
 
   const activeTab = tabs.find((item) => item.id === activeTabId) ?? tabs[0];
+
+  const stopElementPicker = useCallback(async () => {
+    setIsPicking(false);
+    const wv = webviewMapRef.current.get(activeTabIdRef.current) as unknown as ElectronWebviewElement | null;
+    if (wv?.executeJavaScript) {
+      try {
+        await wv.executeJavaScript(buildElementPickerStopScript());
+      } catch {
+        // Ignore if webview navigated away or is not mounted
+      }
+    }
+  }, []);
+
+  const startElementPicker = useCallback(async () => {
+    setPickerNotice(null);
+    setAttachedPicked(false);
+    if (!isElectron) {
+      setPickerNotice(t.inspector.pickElementUnsupported);
+      setTimeout(() => setPickerNotice(null), 3200);
+      return;
+    }
+    const wv = webviewMapRef.current.get(activeTabIdRef.current) as unknown as ElectronWebviewElement | null;
+    if (!wv?.executeJavaScript) {
+      setPickerNotice(t.inspector.previewEmpty);
+      setTimeout(() => setPickerNotice(null), 3000);
+      return;
+    }
+    try {
+      await wv.executeJavaScript(buildElementPickerStartScript());
+      setIsPicking(true);
+    } catch {
+      setIsPicking(false);
+      setPickerNotice(isZh ? '页面尚未加载完成，请稍后重试拾取。' : 'Page is still loading. Try picking again in a moment.');
+      setTimeout(() => setPickerNotice(null), 3000);
+    }
+  }, [isElectron, isZh, t.inspector.pickElementUnsupported, t.inspector.previewEmpty]);
+
+  const toggleElementPicker = useCallback(() => {
+    if (isPicking) {
+      void stopElementPicker();
+    } else {
+      void startElementPicker();
+    }
+  }, [isPicking, startElementPicker, stopElementPicker]);
+
+  const handlePickerEvent = useCallback((evt: PickerConsoleEvent) => {
+    setIsPicking(false);
+    if (evt.type === 'picked') {
+      setPickedElement(evt.element);
+      setAttachedPicked(false);
+      setCopiedPicked(false);
+    }
+  }, []);
+
+  const handleSendPickedToAgent = useCallback(
+    (el: PickedBrowserElement) => {
+      if (!selectedTaskId) return;
+      attachPickedBrowserElement(selectedTaskId, el);
+      setAttachedPicked(true);
+      setTimeout(() => setAttachedPicked(false), 2400);
+    },
+    [attachPickedBrowserElement, selectedTaskId]
+  );
+
+  const handleCopyPicked = useCallback(
+    async (el: PickedBrowserElement) => {
+      try {
+        await navigator.clipboard.writeText(formatPickedElementForPrompt(el, locale));
+        setCopiedPicked(true);
+        setTimeout(() => setCopiedPicked(false), 1800);
+      } catch {
+        // Ignore clipboard errors
+      }
+    },
+    [locale]
+  );
+
+  // Stop active picker cleanly when switching tabs
+  useEffect(() => {
+    if (isPicking) {
+      setIsPicking(false);
+    }
+  }, [activeTabId]);
 
   // Keep address bar synced when switching tabs or when the active tab navigates
   useEffect(() => {
@@ -566,6 +680,20 @@ export function BrowserWorkbenchPane({
           >
             {t.inspector.openBtn}
           </button>
+          <button
+            type="button"
+            disabled={!activeTab.srcUrl}
+            onClick={toggleElementPicker}
+            title={t.inspector.pickElementTip}
+            className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1.5 font-medium transition disabled:cursor-not-allowed disabled:opacity-45 ${
+              isPicking
+                ? 'border-indigo-500 bg-indigo-600 text-white shadow-xs'
+                : 'border-indigo-200 bg-indigo-50/70 text-indigo-700 hover:border-indigo-300 hover:bg-indigo-100/80'
+            }`}
+          >
+            <Crosshair className={`h-3.5 w-3.5 ${isPicking ? 'animate-pulse' : ''}`} />
+            <span className="hidden sm:inline">{t.inspector.pickElementBtn}</span>
+          </button>
           {activeTab.currentUrl && (
             <button
               type="button"
@@ -598,6 +726,120 @@ export function BrowserWorkbenchPane({
           ))}
         </div>
 
+        {isPicking && (
+          <div className="mb-2 flex items-center justify-between gap-2 rounded-xl border border-indigo-200 bg-indigo-50/90 px-2.5 py-1.5 text-[11px] text-indigo-900">
+            <span className="flex min-w-0 items-center gap-1.5 font-medium">
+              <span className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-indigo-600" />
+              <span className="truncate">{t.inspector.pickingElementHint}</span>
+            </span>
+            <button
+              type="button"
+              onClick={() => void stopElementPicker()}
+              className="shrink-0 rounded-md border border-indigo-200 bg-white px-2 py-0.5 text-[10.5px] font-medium text-indigo-700 hover:bg-indigo-100/60"
+            >
+              {t.inspector.pickElementCancel}
+            </button>
+          </div>
+        )}
+
+        {pickerNotice && (
+          <div className="mb-2 rounded-xl border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[11px] text-amber-800">
+            {pickerNotice}
+          </div>
+        )}
+
+        {pickedElement && (
+          <div className="mb-2 space-y-1.5 rounded-xl border border-indigo-200/90 bg-slate-50/90 p-2.5 shadow-2xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+                <span className="inline-flex items-center gap-1 rounded-md bg-indigo-600 px-1.5 py-0.5 font-mono text-[10.5px] font-semibold text-white">
+                  <Crosshair className="h-2.5 w-2.5" />
+                  {formatPickedElementSummary(pickedElement)}
+                </span>
+                <span className="rounded-md bg-white px-1.5 py-0.5 font-mono text-[10px] text-slate-500 ring-1 ring-slate-200">
+                  {pickedElement.rect.width}×{pickedElement.rect.height}
+                </span>
+                {formatSourceLocation(pickedElement.frameworkSource) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const loc = formatSourceLocation(pickedElement.frameworkSource);
+                      if (loc && selectedTaskId) {
+                        void openFileInInspector(selectedTaskId, loc);
+                      }
+                    }}
+                    title={t.inspector.pickedOpenSourceTip}
+                    className="inline-flex max-w-[260px] items-center gap-1 truncate rounded-md border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 font-mono text-[10px] font-medium text-emerald-800 transition hover:bg-emerald-100"
+                  >
+                    <FileCode2 className="h-3 w-3 shrink-0 text-emerald-600" />
+                    <span className="truncate">{formatSourceLocation(pickedElement.frameworkSource)}</span>
+                  </button>
+                )}
+              </div>
+              <div className="flex shrink-0 items-center gap-1">
+                <button
+                  type="button"
+                  disabled={!selectedTaskId}
+                  onClick={() => handleSendPickedToAgent(pickedElement)}
+                  className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1 text-[11px] font-semibold text-white shadow-2xs transition hover:bg-indigo-700 disabled:opacity-45"
+                >
+                  {attachedPicked ? (
+                    <>
+                      <Check className="h-3 w-3" />
+                      <span>{t.inspector.pickedSentBadge}</span>
+                    </>
+                  ) : (
+                    <>
+                      <Send className="h-3 w-3" />
+                      <span>{t.inspector.pickedSendToAgent}</span>
+                    </>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void startElementPicker()}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[10.5px] font-medium text-slate-700 transition hover:border-indigo-300 hover:text-indigo-700"
+                >
+                  <Crosshair className="h-3 w-3" />
+                  <span>{t.inspector.pickedContinueBtn}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleCopyPicked(pickedElement)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[10.5px] font-medium text-slate-600 transition hover:bg-slate-100"
+                >
+                  {copiedPicked ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
+                  <span>{copiedPicked ? t.inspector.pickedCopiedBtn : t.inspector.pickedCopyBtn}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPickedElement(null)}
+                  className="rounded-lg p-1 text-slate-400 hover:bg-slate-200/70 hover:text-slate-700"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-slate-600">
+              <span className="max-w-full truncate rounded bg-white px-1.5 py-0.5 font-mono text-slate-700 ring-1 ring-slate-200/80">
+                {pickedElement.selector}
+              </span>
+              {(['display', 'font-size', 'color', 'background-color', 'padding', 'border-radius'] as const)
+                .filter((prop) => pickedElement.computedStyles[prop])
+                .slice(0, 5)
+                .map((prop) => (
+                  <span
+                    key={prop}
+                    className="rounded bg-white px-1.5 py-0.5 font-mono text-slate-500 ring-1 ring-slate-200/70"
+                  >
+                    {prop}: {pickedElement.computedStyles[prop]}
+                  </span>
+                ))}
+            </div>
+          </div>
+        )}
+
         {/* Keep all open tab surfaces mounted so switching tabs preserves scroll & session state */}
         <div className="relative min-h-0 flex-1 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-inner">
           {tabs.map((tab) => (
@@ -612,6 +854,7 @@ export function BrowserWorkbenchPane({
               onRegisterWebview={handleRegisterWebview}
               onUpdateTab={handleUpdateTab}
               onQuickOpen={navigateTab}
+              onPickerEvent={handlePickerEvent}
             />
           ))}
         </div>

@@ -267,6 +267,110 @@ export const PHASOR_MCP_TOOLS: McpToolDefinition[] = [
     }
   },
   {
+    name: 'phasor_browser_select',
+    description:
+      'Select an option from a native <select> dropdown or custom ARIA combobox/listbox in the Phasor built-in browser.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        ref: { type: 'string', description: 'Dropdown element ref from phasor_browser_snapshot (e.g. "e5")' },
+        selector: { type: 'string', description: 'CSS selector fallback for the dropdown' },
+        value: { type: 'string', description: 'Option value attribute to select' },
+        label: { type: 'string', description: 'Visible option label/text to select' },
+        index: { type: 'number', description: 'Zero-based option index (for native <select>)' },
+        taskId: { type: 'string', description: 'Optional task ID' }
+      }
+    }
+  },
+  {
+    name: 'phasor_browser_drag',
+    description:
+      'Drag an element and drop it onto a target element or viewport coordinates in the Phasor built-in browser (supports both HTML5 drag-and-drop and pointer/mouse drag).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        sourceRef: { type: 'string', description: 'Source element ref from phasor_browser_snapshot' },
+        sourceSelector: { type: 'string', description: 'Source element CSS selector' },
+        fromX: { type: 'number', description: 'Optional start viewport X coordinate' },
+        fromY: { type: 'number', description: 'Optional start viewport Y coordinate' },
+        targetRef: { type: 'string', description: 'Target drop element ref from phasor_browser_snapshot' },
+        targetSelector: { type: 'string', description: 'Target drop element CSS selector' },
+        toX: { type: 'number', description: 'Optional destination viewport X coordinate' },
+        toY: { type: 'number', description: 'Optional destination viewport Y coordinate' },
+        steps: { type: 'number', description: 'Intermediate pointer move steps for smooth dragging (default 12)' },
+        mode: {
+          type: 'string',
+          enum: ['auto', 'pointer', 'html5'],
+          description: 'Drag strategy: auto (default), pointer mouse trajectory, or HTML5 DataTransfer events'
+        },
+        taskId: { type: 'string', description: 'Optional task ID' }
+      }
+    }
+  },
+  {
+    name: 'phasor_browser_hover',
+    description:
+      'Hover the pointer over an element in the Phasor built-in browser to reveal tooltips, hover menus, or hover states.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        ref: { type: 'string', description: 'Element ref from phasor_browser_snapshot' },
+        selector: { type: 'string', description: 'CSS selector fallback' },
+        x: { type: 'number', description: 'Optional viewport X coordinate' },
+        y: { type: 'number', description: 'Optional viewport Y coordinate' },
+        taskId: { type: 'string', description: 'Optional task ID' }
+      }
+    }
+  },
+  {
+    name: 'phasor_browser_press_key',
+    description:
+      'Send a keyboard key press or shortcut (e.g. "Enter", "Escape", "Tab", "ArrowDown", "a" with modifiers) to the Phasor built-in browser.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        key: { type: 'string', description: 'Key name (e.g. "Enter", "Escape", "Tab", "ArrowDown", "Backspace", "a")' },
+        modifiers: {
+          type: 'array',
+          items: { type: 'string', enum: ['shift', 'control', 'alt', 'meta'] },
+          description: 'Optional modifier keys'
+        },
+        ref: { type: 'string', description: 'Optional element ref to focus first' },
+        selector: { type: 'string', description: 'Optional CSS selector to focus first' },
+        taskId: { type: 'string', description: 'Optional task ID' }
+      },
+      required: ['key']
+    }
+  },
+  {
+    name: 'phasor_browser_wait',
+    description:
+      'Wait for a CSS selector or visible text to appear in the Phasor built-in browser, or wait for a short duration in milliseconds.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        selector: { type: 'string', description: 'CSS selector to wait for' },
+        text: { type: 'string', description: 'Substring of visible page text to wait for' },
+        ms: { type: 'number', description: 'Fixed delay in milliseconds (max 10000)' },
+        timeoutMs: { type: 'number', description: 'Maximum wait timeout in milliseconds (default 8000, max 12000)' },
+        taskId: { type: 'string', description: 'Optional task ID' }
+      }
+    }
+  },
+  {
+    name: 'phasor_browser_inspect',
+    description:
+      'Inspect a specific DOM element in the Phasor built-in browser to retrieve its exact HTML, computed CSS styles, bounding box, attributes, and framework component source file/line (React/Vue/Svelte/Astro).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        ref: { type: 'string', description: 'Element ref from phasor_browser_snapshot' },
+        selector: { type: 'string', description: 'CSS selector to inspect' },
+        taskId: { type: 'string', description: 'Optional task ID' }
+      }
+    }
+  },
+  {
     name: 'phasor_browser_scroll',
     description: 'Scroll the Phasor built-in browser page or a target element.',
     inputSchema: {
@@ -715,6 +819,12 @@ async function executeToolCall(
     case 'phasor_browser_screenshot':
     case 'phasor_browser_click':
     case 'phasor_browser_type':
+    case 'phasor_browser_select':
+    case 'phasor_browser_drag':
+    case 'phasor_browser_hover':
+    case 'phasor_browser_press_key':
+    case 'phasor_browser_wait':
+    case 'phasor_browser_inspect':
     case 'phasor_browser_scroll':
     case 'phasor_browser_eval': {
       const actionMap = {
@@ -723,6 +833,12 @@ async function executeToolCall(
         phasor_browser_screenshot: 'screenshot',
         phasor_browser_click: 'click',
         phasor_browser_type: 'type',
+        phasor_browser_select: 'select',
+        phasor_browser_drag: 'drag',
+        phasor_browser_hover: 'hover',
+        phasor_browser_press_key: 'press_key',
+        phasor_browser_wait: 'wait',
+        phasor_browser_inspect: 'inspect',
         phasor_browser_scroll: 'scroll',
         phasor_browser_eval: 'eval'
       } as const;
