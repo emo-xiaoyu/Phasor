@@ -73,6 +73,11 @@ type ChatDisplayItem =
       nodes: EventNode[];
     }
   | {
+      kind: 'worker_spawn_group';
+      id: string;
+      nodes: EventNode[];
+    }
+  | {
       kind: 'assistant_turn';
       id: string;
       runId: string;
@@ -101,6 +106,8 @@ function buildChatDisplayItems(
   const delegationByRunId = new Map<string, DelegationRunEntry>();
   const followUpTurnByRunId = new Map<string, DelegationFollowUpTurn>();
   const groupByBatchId = new Map<string, Extract<ChatDisplayItem, { kind: 'delegation_group' }>>();
+  const assistantTurnByRunId = new Map<string, Extract<ChatDisplayItem, { kind: 'assistant_turn' }>>();
+  let activeWorkerSpawnGroup: Extract<ChatDisplayItem, { kind: 'worker_spawn_group' }> | null = null;
   let activeRunSeenInAssistant = false;
 
   for (const node of nodes) {
@@ -235,11 +242,32 @@ function buildChatDisplayItems(
       continue;
     }
 
+    // Group "delegate agent to spawn sub-topic" status nodes into dedicated cards without splitting coordinator turns
+    if (node.type === 'status' && Boolean(node.meta?.workerStarted)) {
+      if (activeWorkerSpawnGroup) {
+        activeWorkerSpawnGroup.nodes.push(node);
+      } else {
+        activeWorkerSpawnGroup = {
+          kind: 'worker_spawn_group',
+          id: `worker-spawn-group-${node.id}`,
+          nodes: [node]
+        };
+        items.push(activeWorkerSpawnGroup);
+      }
+      continue;
+    }
+
     const isSlashDisplayNode =
       Boolean(node.meta?.slashCommand) ||
       Boolean(node.meta?.sessionCleared) ||
       Boolean(node.meta?.compacted);
     if (STANDALONE_TYPES.has(node.type) || isSlashDisplayNode) {
+      if (node.type === 'prompt' || node.type === 'handover') {
+        activeWorkerSpawnGroup = null;
+      }
+      if (node.type === 'prompt') {
+        assistantTurnByRunId.clear();
+      }
       items.push({ kind: 'single', node });
       continue;
     }
@@ -248,18 +276,24 @@ function buildChatDisplayItems(
       activeRunSeenInAssistant = true;
     }
 
+    const existingTurn = assistantTurnByRunId.get(node.runId);
     const prev = items[items.length - 1];
-    if (prev && prev.kind === 'assistant_turn' && prev.runId === node.runId) {
+    if (existingTurn) {
+      existingTurn.nodes.push(node);
+    } else if (prev && prev.kind === 'assistant_turn' && prev.runId === node.runId) {
       prev.nodes.push(node);
+      assistantTurnByRunId.set(node.runId, prev);
     } else {
-      items.push({
+      const nextTurn: Extract<ChatDisplayItem, { kind: 'assistant_turn' }> = {
         kind: 'assistant_turn',
         id: `turn-${node.runId}-${node.id}`,
         runId: node.runId,
         run: runsById.get(node.runId),
         agentId: node.agentId,
         nodes: [node]
-      });
+      };
+      items.push(nextTurn);
+      assistantTurnByRunId.set(node.runId, nextTurn);
     }
   }
 
@@ -1121,6 +1155,220 @@ function formatReadableError(raw: string): string {
   return trimmed;
 }
 
+function WorkerSpawnGroupCard({
+  spawnNodes,
+  onOpenSubTopic
+}: {
+  spawnNodes: EventNode[];
+  onOpenSubTopic: (workerTaskId: string) => void;
+}) {
+  const { t } = useI18n();
+  const agents = usePhasorStore((s) => s.agents);
+  const tasks = usePhasorStore((s) => s.tasks);
+  const runsByTask = usePhasorStore((s) => s.runsByTask);
+  const [expandedMap, setExpandedMap] = useState<Record<string, boolean>>({});
+
+  if (spawnNodes.length === 0) return null;
+
+  return (
+    <div className="phasor-animate-in space-y-2 py-0.5">
+      <div className="flex items-center gap-2 px-0.5 text-[11.5px]">
+        <span className="inline-flex items-center gap-1.5 font-semibold text-slate-700">
+          <GitFork className="h-3.5 w-3.5 text-sky-600" />
+          <span>{t.delegationCard.spawnSubtopicBadge}</span>
+        </span>
+        <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10.5px] font-medium text-slate-500">
+          {spawnNodes.length} {t.delegationCard.subtopicsUnit}
+        </span>
+      </div>
+
+      <div
+        className={
+          spawnNodes.length >= 2
+            ? 'grid grid-cols-1 gap-2.5 md:grid-cols-2'
+            : 'grid grid-cols-1 gap-2'
+        }
+      >
+        {spawnNodes.map((node) => {
+          const meta = (node.meta ?? {}) as Record<string, unknown>;
+          const workerTaskId = typeof meta.workerTaskId === 'string' ? meta.workerTaskId : null;
+          const workerTitle =
+            typeof meta.workerTitle === 'string' && meta.workerTitle.trim()
+              ? meta.workerTitle.trim()
+              : node.title.replace(/^Started worker\s+/i, '');
+          const workerAgentId = (
+            typeof meta.workerAgentId === 'string' && meta.workerAgentId
+              ? meta.workerAgentId
+              : node.agentId
+          ) as AgentId;
+          const workerTask = workerTaskId ? tasks.find((tk) => tk.id === workerTaskId) : undefined;
+          const workerRuns = workerTaskId ? (runsByTask[workerTaskId] ?? []) : [];
+          const latestWorkerRun = workerRuns[workerRuns.length - 1];
+          const workerAgentObj = agents.find((a) => a.id === workerAgentId);
+          const agentLabel = workerAgentObj?.label ?? `@${workerAgentId}`;
+          const rawModel =
+            workerTask?.activeModel ??
+            latestWorkerRun?.model ??
+            (typeof meta.workerModel === 'string' && meta.workerModel ? meta.workerModel : null);
+          const friendlyModel = rawModel
+            ? workerAgentObj?.models?.find((m) => m.id === rawModel)?.label ?? rawModel
+            : null;
+          const isIsolated =
+            (workerTask?.worktreeMode ?? meta.worktreeMode) === 'isolated';
+
+          const isRunning =
+            latestWorkerRun?.status === 'running' ||
+            (!latestWorkerRun && workerTask?.status === 'running');
+          const isFailed =
+            latestWorkerRun?.status === 'failed' || workerTask?.status === 'failed';
+          const isDone =
+            !isRunning &&
+            !isFailed &&
+            (latestWorkerRun?.status === 'completed' ||
+              workerTask?.status === 'review' ||
+              workerTask?.status === 'done');
+
+          const promptBody = node.content.trim();
+          const isLong = promptBody.length > 140 || promptBody.split('\n').length > 2;
+          const isPromptExpanded = Boolean(expandedMap[node.id]);
+
+          return (
+            <div
+              key={node.id}
+              data-node-id={node.id}
+              role={workerTaskId ? 'button' : undefined}
+              tabIndex={workerTaskId ? 0 : undefined}
+              onClick={() => {
+                if (workerTaskId) onOpenSubTopic(workerTaskId);
+              }}
+              onKeyDown={(e) => {
+                if (workerTaskId && (e.key === 'Enter' || e.key === ' ')) {
+                  e.preventDefault();
+                  onOpenSubTopic(workerTaskId);
+                }
+              }}
+              className={`group flex flex-col justify-between rounded-2xl border bg-white px-3.5 py-2.5 text-xs shadow-[0_2px_10px_-4px_rgba(15,23,42,0.06)] transition ${
+                workerTaskId
+                  ? 'cursor-pointer hover:border-sky-300/90 hover:shadow-[0_4px_14px_-6px_rgba(14,165,233,0.2)]'
+                  : ''
+              } ${
+                isRunning
+                  ? 'border-sky-200/90'
+                  : isDone
+                    ? 'border-emerald-200/80'
+                    : isFailed
+                      ? 'border-rose-200/90'
+                      : 'border-slate-200/90'
+              }`}
+            >
+              <div>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border border-slate-200/80 bg-white shadow-2xs">
+                      <AgentBrandIcon agentId={workerAgentId} size={14} />
+                    </span>
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <span className="truncate text-[12.5px] font-semibold text-slate-900">
+                          {workerTitle}
+                        </span>
+                        <span className="shrink-0 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600">
+                          {agentLabel}
+                        </span>
+                      </div>
+                      <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10.5px] text-slate-400">
+                        {friendlyModel && <span className="truncate font-mono">{friendlyModel}</span>}
+                        {friendlyModel && <span>·</span>}
+                        <span>
+                          {isIsolated
+                            ? t.delegationCard.isolatedWorktree
+                            : t.delegationCard.sharedWorkspace}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <span
+                    className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[10.5px] font-medium ${
+                      isRunning
+                        ? 'bg-sky-50 text-sky-600'
+                        : isDone
+                          ? 'bg-emerald-50 text-emerald-700'
+                          : isFailed
+                            ? 'bg-rose-50 text-rose-600'
+                            : 'bg-slate-100 text-slate-500'
+                    }`}
+                  >
+                    {isRunning ? (
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                    ) : isDone ? (
+                      <Check className="h-3 w-3" />
+                    ) : null}
+                    <span>
+                      {isRunning
+                        ? t.delegationCard.running
+                        : isDone
+                          ? t.delegationCard.completed
+                          : isFailed
+                            ? t.delegationCard.failed
+                            : t.delegationCard.running}
+                    </span>
+                  </span>
+                </div>
+
+                {promptBody && (
+                  <p
+                    className={`mt-2 whitespace-pre-wrap break-words text-[12px] leading-relaxed text-slate-600 ${
+                      isLong && !isPromptExpanded ? 'line-clamp-2' : ''
+                    }`}
+                  >
+                    {promptBody}
+                  </p>
+                )}
+              </div>
+
+              <div className="mt-2 flex items-center justify-between gap-2 border-t border-slate-100 pt-1.5 text-[11px]">
+                <div>
+                  {isLong && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setExpandedMap((prev) => ({
+                          ...prev,
+                          [node.id]: !prev[node.id]
+                        }));
+                      }}
+                      className="inline-flex items-center gap-0.5 font-medium text-slate-400 transition hover:text-sky-600"
+                    >
+                      <span>
+                        {isPromptExpanded
+                          ? t.delegationCard.collapseInstruction
+                          : t.delegationCard.expandInstruction}
+                      </span>
+                      <ChevronDown
+                        className={`h-3 w-3 transition-transform ${
+                          isPromptExpanded ? 'rotate-180' : ''
+                        }`}
+                      />
+                    </button>
+                  )}
+                </div>
+                {workerTaskId && (
+                  <span className="inline-flex items-center gap-0.5 font-medium text-sky-600 transition group-hover:text-sky-700">
+                    <span>{t.delegationCard.enterSubtopic}</span>
+                    <ArrowUpRight className="h-3 w-3" />
+                  </span>
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 function EventCard({
   node,
   isStreaming,
@@ -1137,6 +1385,7 @@ function EventCard({
   const isCollapsible = node.type === 'thought' || node.type === 'tool_call' || node.type === 'tool_result';
   const [expanded, setExpanded] = useState(!isCollapsible);
   const [showDetails, setShowDetails] = useState(false);
+  const [reportExpanded, setReportExpanded] = useState(false);
   const [copied, setCopied] = useState(false);
   const [mergingWorker, setMergingWorker] = useState(false);
   const [workerMerged, setWorkerMerged] = useState(false);
@@ -1325,21 +1574,57 @@ function EventCard({
         }
       };
 
+      const workerModel =
+        typeof node.meta?.workerModel === 'string' && node.meta.workerModel
+          ? node.meta.workerModel
+          : null;
+      const workerDurationMs =
+        typeof node.meta?.durationMs === 'number' ? node.meta.durationMs : 0;
+      const workerStepCount =
+        typeof node.meta?.stepCount === 'number' ? node.meta.stepCount : 0;
+      const isLongReport = noteText.length > 260 || noteText.split('\n').length > 5;
+      const formattedWorkerDuration =
+        workerDurationMs > 0
+          ? workerDurationMs >= 60_000
+            ? isZh
+              ? `${Math.floor(workerDurationMs / 60_000)} 分 ${Math.round((workerDurationMs % 60_000) / 1000)} 秒`
+              : `${Math.floor(workerDurationMs / 60_000)}m ${Math.round((workerDurationMs % 60_000) / 1000)}s`
+            : isZh
+              ? `${(workerDurationMs / 1000).toFixed(workerDurationMs >= 10_000 ? 0 : 1)} 秒`
+              : `${(workerDurationMs / 1000).toFixed(workerDurationMs >= 10_000 ? 0 : 1)}s`
+          : null;
+
       return (
-        <div className="phasor-animate-in rounded-2xl border border-emerald-200/85 bg-gradient-to-br from-emerald-50/60 via-white to-sky-50/40 px-3.5 py-2.5 text-xs shadow-2xs">
+        <div className="phasor-animate-in rounded-2xl border border-emerald-200/85 bg-gradient-to-br from-emerald-50/55 via-white to-sky-50/35 px-3.5 py-3 text-xs shadow-2xs">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <button
               type="button"
               onClick={() => {
                 if (workerTaskId) void usePhasorStore.getState().selectTask(workerTaskId);
               }}
-              className="inline-flex min-w-0 items-center gap-1.5 text-left font-semibold text-slate-900 transition hover:text-sky-700"
+              className="group inline-flex min-w-0 items-center gap-2 text-left font-semibold text-slate-900 transition hover:text-sky-700"
             >
-              <AgentBrandIcon agentId={node.agentId} size={14} />
-              <span className="truncate">
+              <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border border-emerald-200/80 bg-white shadow-2xs">
+                <AgentBrandIcon agentId={node.agentId} size={14} />
+              </span>
+              <span className="truncate text-[13px]">
                 {isZh ? `协作回报 · ${workerTitle}` : `Update from worker ${workerTitle}`}
               </span>
-              {workerTaskId && <ArrowUpRight className="h-3 w-3 shrink-0 text-slate-400" />}
+              {workerModel && (
+                <span className="hidden truncate font-mono text-[10.5px] font-normal text-slate-400 sm:inline">
+                  {workerModel}
+                </span>
+              )}
+              {formattedWorkerDuration && (
+                <span className="hidden font-mono text-[10.5px] font-normal text-slate-400 sm:inline">
+                  · {formattedWorkerDuration}
+                </span>
+              )}
+              {workerStepCount > 0 && (
+                <span className="hidden text-[10.5px] font-normal text-slate-400 md:inline">
+                  · {workerStepCount} {t.trace.stepsUnit}
+                </span>
+              )}
             </button>
             <div className="flex shrink-0 flex-wrap items-center gap-1.5">
               {isIsolated && workerBranch && (
@@ -1368,14 +1653,62 @@ function EventCard({
                     ? '异常'
                     : workerStatus}
               </span>
+              {workerTaskId && (
+                <button
+                  type="button"
+                  onClick={() => void usePhasorStore.getState().selectTask(workerTaskId)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-emerald-200/90 bg-white px-2 py-0.5 text-[11px] font-medium text-emerald-700 shadow-2xs transition hover:border-emerald-300 hover:bg-emerald-50"
+                >
+                  <span>{t.delegationCard.enterSubtopic}</span>
+                  <ArrowUpRight className="h-3 w-3" />
+                </button>
+              )}
             </div>
           </div>
+
           {noteText && (
-            <p className="mt-1.5 line-clamp-5 whitespace-pre-wrap text-[12.5px] leading-relaxed text-slate-700">
-              {noteText}
-            </p>
+            <div className="mt-2.5 overflow-hidden rounded-xl border border-emerald-100/90 bg-white/95">
+              <div
+                className={`overflow-y-auto px-3.5 py-2.5 text-[12.5px] transition-[max-height] duration-200 ${
+                  reportExpanded ? 'max-h-[460px]' : 'max-h-[168px]'
+                }`}
+              >
+                <MarkdownView content={noteText} onOpenFile={onOpenFile} />
+              </div>
+              {isLongReport && (
+                <div className="flex items-center justify-between border-t border-slate-100 bg-slate-50/60 px-3 py-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setReportExpanded((v) => !v)}
+                    className="inline-flex items-center gap-1 text-[11px] font-medium text-sky-600 transition hover:text-sky-700"
+                  >
+                    <span>
+                      {reportExpanded
+                        ? t.delegationCard.collapseReport
+                        : t.delegationCard.expandReport}
+                    </span>
+                    <ChevronDown
+                      className={`h-3.5 w-3.5 transition-transform duration-200 ${
+                        reportExpanded ? 'rotate-180' : ''
+                      }`}
+                    />
+                  </button>
+                  {workerTaskId && (
+                    <button
+                      type="button"
+                      onClick={() => void usePhasorStore.getState().selectTask(workerTaskId)}
+                      className="inline-flex items-center gap-0.5 text-[11px] font-medium text-amber-600 transition hover:text-amber-700"
+                    >
+                      <span>{t.delegationCard.enterSubtopic}</span>
+                      <ArrowUpRight className="h-3 w-3" />
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
           )}
-          {(workerTaskId && (isIsolated || changedFilesCount > 0)) && (
+
+          {workerTaskId && (isIsolated || changedFilesCount > 0) && (
             <div className="mt-2.5 flex flex-wrap items-center gap-2 border-t border-emerald-100/80 pt-2">
               <button
                 type="button"
@@ -2115,6 +2448,19 @@ export function SessionConversationPane({
                         setSelectedDelegationRunId((prev) => (prev === runId ? null : runId))
                       }
                       onTrace={handleTrace}
+                    />
+                  </div>
+                ) : item.kind === 'worker_spawn_group' ? (
+                  <div
+                    key={item.id}
+                    data-focus-key={item.id}
+                    className={`transition-all duration-300 ${
+                      focusedKey === item.id ? 'rounded-2xl ring-2 ring-sky-400/80 ring-offset-2' : ''
+                    }`}
+                  >
+                    <WorkerSpawnGroupCard
+                      spawnNodes={item.nodes}
+                      onOpenSubTopic={(workerTaskId) => void selectTask(workerTaskId)}
                     />
                   </div>
                 ) : item.kind === 'delegation_result_group' ? (

@@ -265,4 +265,80 @@ describe('Delegation Workflow, Full Report Aggregation & Interactive Follow-Up',
     const step2Run = runtime.listRuns(task.id).find((r) => r.id === res.dispatched[1].runId);
     expect(step2Run?.prompt).toContain('流水线前序智能体产出');
   }, 20_000);
+
+  it('spawns multiple sub-topic workers, emits full worker reports, and wakes parent synthesis only after all finish', async () => {
+    const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'phasor-subtopic-data-'));
+    const repoDir = fs.mkdtempSync(path.join(os.tmpdir(), 'phasor-subtopic-repo-'));
+    const runtime = new PhasorRuntime(dataDir);
+    cleanups.push(() => {
+      runtime.dispose();
+      fs.rmSync(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+      fs.rmSync(repoDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    });
+
+    const parent = runtime.createTask(
+      CreateTaskInputSchema.parse({
+        title: 'Multi-Subtopic Coordinator',
+        repoPath: repoDir,
+        activeAgentId: 'simulator',
+        useWorktree: false
+      })
+    );
+
+    const w1 = runtime.spawnWorkerSubTopic(parent.id, {
+      title: 'backend-bug-review',
+      agentId: 'simulator',
+      prompt: 'Inspect backend/ routes and services for bugs',
+      autoReportToParent: true,
+      autoWakeParent: true
+    });
+    const w2 = runtime.spawnWorkerSubTopic(parent.id, {
+      title: 'frontend-bug-review',
+      agentId: 'simulator',
+      prompt: 'Inspect frontend/ components for state leaks',
+      autoReportToParent: true,
+      autoWakeParent: true
+    });
+
+    const spawnNodes = runtime
+      .listTreeNodes(parent.id)
+      .filter((n) => n.type === 'status' && n.meta?.workerStarted === true);
+    expect(spawnNodes).toHaveLength(2);
+    expect(spawnNodes[0].runId).toBe(`worker-spawn:${w1.worker.id}`);
+    expect(spawnNodes[1].runId).toBe(`worker-spawn:${w2.worker.id}`);
+    expect(spawnNodes[0].content).toContain('Inspect backend/');
+    expect(spawnNodes[1].content).toContain('Inspect frontend/');
+
+    await waitForCondition(() => {
+      const parentNodes = runtime.listTreeNodes(parent.id);
+      const reports = parentNodes.filter(
+        (n) => n.type === 'handover' && n.meta?.workerUpdate === true
+      );
+      const synthNode = parentNodes.find(
+        (n) => n.type === 'status' && n.meta?.isDelegationSynthesis === true
+      );
+      const synthRun = synthNode
+        ? runtime.listRuns(parent.id).find((r) => r.id === synthNode.runId)
+        : null;
+      return reports.length === 2 && synthRun?.status === 'completed';
+    });
+
+    const parentNodes = runtime.listTreeNodes(parent.id);
+    const reports = parentNodes.filter(
+      (n) => n.type === 'handover' && n.meta?.workerUpdate === true
+    );
+    expect(reports).toHaveLength(2);
+    for (const r of reports) {
+      expect(r.content.trim().length).toBeGreaterThan(20);
+      expect(typeof r.meta?.workerTaskId).toBe('string');
+      expect(typeof r.meta?.durationMs).toBe('number');
+    }
+
+    const synthRun = runtime
+      .listRuns(parent.id)
+      .find((r) => r.prompt.includes('[All Delegated Workers Completed]'));
+    expect(synthRun).toBeDefined();
+    expect(synthRun?.prompt).toContain('backend-bug-review');
+    expect(synthRun?.prompt).toContain('frontend-bug-review');
+  }, 20_000);
 });

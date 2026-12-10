@@ -236,17 +236,51 @@ function classifyToolCall(
   }
 
   // 0b. Subagent delegation / management (Antigravity, Claude Code Task/Agent, OpenCode Task, Phasor MCP)
+  const unwrappedMcpToolName =
+    lowerName === 'call_mcp_tool' || lowerName.startsWith('mcp_') || lowerName.startsWith('mcp__')
+      ? String(params.ToolName ?? params.tool ?? params.name ?? '').toLowerCase()
+      : '';
+  const effectiveToolLower = unwrappedMcpToolName || lowerName;
+  const effectiveParams: Record<string, unknown> =
+    unwrappedMcpToolName && params.Arguments && typeof params.Arguments === 'object'
+      ? (params.Arguments as Record<string, unknown>)
+      : unwrappedMcpToolName && params.arguments && typeof params.arguments === 'object'
+        ? (params.arguments as Record<string, unknown>)
+        : params;
+
   if (
     /^(invoke_subagent|subagent|delegate_task|manage_subagents|browser_subagent|send_message|agent|task|spawn_agent|dispatch_agent|phasor_spawn_worker|phasor_delegate_agents|swarm)$/i.test(
-      lowerName
+      effectiveToolLower
     ) ||
     /invoke_subagent|delegate_task|spawn_agent|dispatch_agent|phasor_spawn_worker|phasor_delegate_agents/.test(
-      lowerName
+      effectiveToolLower
     ) ||
     stepType === 'subagent'
   ) {
-    if (lowerName.includes('phasor_delegate_agents') && Array.isArray(params.tasks)) {
-      const taskItems = params.tasks as Array<Record<string, unknown>>;
+    if (effectiveToolLower.includes('phasor_spawn_worker')) {
+      const workerTitle = String(effectiveParams.title ?? '').trim();
+      const workerAgent = String(effectiveParams.agentId ?? effectiveParams.agent ?? '').trim();
+      const workerPrompt = String(effectiveParams.prompt ?? '').trim();
+      const target = workerTitle
+        ? `${workerTitle}${workerAgent ? ` (@${workerAgent})` : ''}`
+        : workerAgent
+          ? `@${workerAgent}`
+          : 'worker';
+      return {
+        category: 'subagent',
+        isSearch: false,
+        toolName: 'phasor_spawn_worker',
+        target,
+        filePathToOpen: null,
+        inputPreview: workerPrompt || JSON.stringify(effectiveParams, null, 2)
+      };
+    }
+
+    if (
+      effectiveToolLower.includes('phasor_delegate_agents') &&
+      Array.isArray(effectiveParams.tasks)
+    ) {
+      const taskItems = effectiveParams.tasks as Array<Record<string, unknown>>;
       const labels = taskItems
         .map((tk) => {
           const ref = typeof tk.ref === 'string' && tk.ref.trim() ? tk.ref.trim() : '';
@@ -254,18 +288,19 @@ function classifyToolCall(
           return ref || (ag ? `@${ag}` : '');
         })
         .filter(Boolean);
-      const modeTag = params.mode === 'pipeline' ? 'pipeline' : taskItems.length > 1 ? 'parallel' : '';
+      const modeTag =
+        effectiveParams.mode === 'pipeline' ? 'pipeline' : taskItems.length > 1 ? 'parallel' : '';
       const target =
         labels.length > 0
           ? `${labels.join(', ')}${modeTag ? ` (${modeTag})` : ''}`
-          : String(params.summary ?? 'delegate');
+          : String(effectiveParams.summary ?? 'delegate');
       return {
         category: 'subagent',
         isSearch: false,
-        toolName: rawName || 'phasor_delegate_agents',
+        toolName: 'phasor_delegate_agents',
         target,
         filePathToOpen: null,
-        inputPreview: JSON.stringify(params, null, 2)
+        inputPreview: JSON.stringify(effectiveParams, null, 2)
       };
     }
     const subInfo =
@@ -1182,7 +1217,11 @@ export function ExecutionTraceView({
         case 'plan':
           return t.trace.updatePlan;
         case 'subagent':
-          return t.trace.callSubagent;
+          return s.toolName.toLowerCase().includes('phasor_spawn_worker')
+            ? t.trace.spawnSubtopic
+            : s.toolName.toLowerCase().includes('phasor_delegate_agents')
+              ? t.trace.delegateInline
+              : t.trace.callSubagent;
         case 'subagent_wakeup':
           return t.trace.subagentWakeupBadge;
         case 'skill_read':
@@ -1225,9 +1264,15 @@ export function ExecutionTraceView({
     };
 
     const summarizeSteps = (steps: ParsedToolStep[]) => {
+      const subagentSteps = steps.filter((s) => s.category === 'subagent');
+      const spawnSubtopicCount = subagentSteps.filter((s) =>
+        s.toolName.toLowerCase().includes('phasor_spawn_worker')
+      ).length;
+      const otherSubagentCount = subagentSteps.length - spawnSubtopicCount;
       const c = {
         plan: steps.filter((s) => s.category === 'plan').length,
-        subagent: steps.filter((s) => s.category === 'subagent').length,
+        spawnSubtopic: spawnSubtopicCount,
+        subagent: otherSubagentCount,
         cmd: steps.filter((s) => s.category === 'command').length,
         read: steps.filter((s) => s.category === 'file_read' && !s.isSearch).length,
         search: steps.filter((s) => s.category === 'file_read' && s.isSearch).length,
@@ -1246,6 +1291,9 @@ export function ExecutionTraceView({
       };
       const segs: string[] = [];
       if (c.plan > 0) segs.push(t.trace.batchPlan.replace('{n}', String(c.plan)));
+      if (c.spawnSubtopic > 0) {
+        segs.push(t.trace.batchSpawnSubtopic.replace('{n}', String(c.spawnSubtopic)));
+      }
       if (c.subagent > 0) segs.push(t.trace.batchSubagent.replace('{n}', String(c.subagent)));
       if (c.cmd > 0) segs.push(t.trace.batchCmd.replace('{n}', String(c.cmd)));
       if (c.read > 0) segs.push(t.trace.batchRead.replace('{n}', String(c.read)));
@@ -1336,9 +1384,15 @@ export function ExecutionTraceView({
   }, [run?.taskId, hasOpenSubagentStep, isActive]);
 
   const formatBatchSummary = (steps: ParsedToolStep[]) => {
+    const subagentSteps = steps.filter((s) => s.category === 'subagent');
+    const spawnSubtopicCount = subagentSteps.filter((s) =>
+      s.toolName.toLowerCase().includes('phasor_spawn_worker')
+    ).length;
+    const otherSubagentCount = subagentSteps.length - spawnSubtopicCount;
     const c = {
       plan: steps.filter((s) => s.category === 'plan').length,
-      subagent: steps.filter((s) => s.category === 'subagent').length,
+      spawnSubtopic: spawnSubtopicCount,
+      subagent: otherSubagentCount,
       cmd: steps.filter((s) => s.category === 'command').length,
       read: steps.filter((s) => s.category === 'file_read' && !s.isSearch).length,
       search: steps.filter((s) => s.category === 'file_read' && s.isSearch).length,
@@ -1357,6 +1411,9 @@ export function ExecutionTraceView({
     };
     const segs: string[] = [];
     if (c.plan > 0) segs.push(t.trace.batchPlan.replace('{n}', String(c.plan)));
+    if (c.spawnSubtopic > 0) {
+      segs.push(t.trace.batchSpawnSubtopic.replace('{n}', String(c.spawnSubtopic)));
+    }
     if (c.subagent > 0) segs.push(t.trace.batchSubagent.replace('{n}', String(c.subagent)));
     if (c.cmd > 0) segs.push(t.trace.batchCmd.replace('{n}', String(c.cmd)));
     if (c.read > 0) segs.push(t.trace.batchRead.replace('{n}', String(c.read)));
@@ -1394,7 +1451,11 @@ export function ExecutionTraceView({
       case 'plan':
         return t.trace.updatePlan;
       case 'subagent':
-        return t.trace.callSubagent;
+        return step.toolName.toLowerCase().includes('phasor_spawn_worker')
+          ? t.trace.spawnSubtopic
+          : step.toolName.toLowerCase().includes('phasor_delegate_agents')
+            ? t.trace.delegateInline
+            : t.trace.callSubagent;
       case 'subagent_wakeup':
         return t.trace.subagentWakeupBadge;
       case 'skill_read':
