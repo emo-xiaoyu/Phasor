@@ -974,6 +974,7 @@ export function ExecutionTraceView({
           durationMs: 0
         });
       } else if (node.type === 'status') {
+        if (node.meta?.slashCommand || node.meta?.sessionCleared) continue;
         const statusText = `${node.title} ${node.content}`.toLowerCase();
         const isCompact = /compact|压缩上下文|compress_context|summarize_context/.test(statusText);
         const isRetry = /retry|重试|rate.?limit|429|backoff/.test(statusText);

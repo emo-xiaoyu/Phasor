@@ -337,9 +337,38 @@ export function ComposerBox({
     : undefined;
 
   const activeModels = activeAgent?.models ?? [];
-  const willAutoSyncContext = useMemo(() => {
+  const contextSyncMode = useMemo<'none' | 'switch' | 'compacted'>(() => {
     const taskNodes = nodesByTask[task.id] ?? [];
-    const relevant = taskNodes.filter(
+    let latestBoundaryIdx = -1;
+    let latestBoundaryKind: 'cleared' | 'compacted' | null = null;
+    for (let i = taskNodes.length - 1; i >= 0; i--) {
+      const m = taskNodes[i].meta as Record<string, unknown> | undefined;
+      if (m?.sessionCleared) {
+        latestBoundaryIdx = i;
+        latestBoundaryKind = 'cleared';
+        break;
+      }
+      if (m?.compacted) {
+        latestBoundaryIdx = i;
+        latestBoundaryKind = 'compacted';
+        break;
+      }
+    }
+
+    const afterBoundary = latestBoundaryIdx >= 0 ? taskNodes.slice(latestBoundaryIdx + 1) : taskNodes;
+    const hasNewerAgentTurn = afterBoundary.some(
+      (n) => n.type === 'message' && n.agentId === task.activeAgentId
+    );
+    const sessionSlotKey = selectedProvider
+      ? `${task.activeAgentId}@provider:${selectedProvider.id}`
+      : task.activeAgentId;
+    const hasResumeSession = Boolean(task.sessionIds?.[sessionSlotKey]);
+
+    if (latestBoundaryKind === 'compacted' && !hasResumeSession && !hasNewerAgentTurn) {
+      return 'compacted';
+    }
+
+    const relevant = afterBoundary.filter(
       (n) =>
         (n.type === 'prompt' ||
           n.type === 'message' ||
@@ -348,7 +377,8 @@ export function ComposerBox({
           n.type === 'handover') &&
         n.content.trim().length > 0
     );
-    if (relevant.length === 0) return false;
+    if (relevant.length === 0) return 'none';
+
     let lastDialogueAgent: string | null = null;
     for (let i = relevant.length - 1; i >= 0; i--) {
       const n = relevant[i];
@@ -359,11 +389,7 @@ export function ComposerBox({
     }
     const switchedFromOtherAgent =
       lastDialogueAgent !== null && lastDialogueAgent !== task.activeAgentId;
-    const sessionSlotKey = selectedProvider
-      ? `${task.activeAgentId}@provider:${selectedProvider.id}`
-      : task.activeAgentId;
-    const hasResumeSession = Boolean(task.sessionIds?.[sessionSlotKey]);
-    return switchedFromOtherAgent || !hasResumeSession;
+    return switchedFromOtherAgent || !hasResumeSession ? 'switch' : 'none';
   }, [nodesByTask, task.id, task.activeAgentId, task.sessionIds, selectedProvider]);
 
   const orderedProviders = selectedProvider
@@ -1480,10 +1506,26 @@ export function ComposerBox({
                 ))}
               </div>
             )}
-            {mentionedTargets.length === 0 && willAutoSyncContext && !activeRun && (
-              <div className="mb-1.5 inline-flex max-w-full items-center gap-1.5 rounded-full border border-sky-200/80 bg-sky-50/70 px-2.5 py-0.5 text-[10.5px] font-medium text-sky-800">
-                <ArrowRightLeft className="h-2.5 w-2.5 shrink-0 text-sky-600" />
-                <span className="truncate">{t.composer.agentSwitchContextBadge}</span>
+            {mentionedTargets.length === 0 && contextSyncMode !== 'none' && !activeRun && (
+              <div
+                className={`mb-1.5 inline-flex max-w-full items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[10.5px] font-medium ${
+                  contextSyncMode === 'compacted'
+                    ? 'border-violet-200/80 bg-violet-50/75 text-violet-800'
+                    : 'border-sky-200/80 bg-sky-50/70 text-sky-800'
+                }`}
+              >
+                <ArrowRightLeft
+                  className={`h-2.5 w-2.5 shrink-0 ${
+                    contextSyncMode === 'compacted' ? 'text-violet-600' : 'text-sky-600'
+                  }`}
+                />
+                <span className="truncate">
+                  {contextSyncMode === 'compacted'
+                    ? locale === 'zh'
+                      ? '上下文已压缩 · 下次发送将携带精简检查点开启新会话'
+                      : 'Context compacted · next message starts fresh with the compact checkpoint'
+                    : t.composer.agentSwitchContextBadge}
+                </span>
               </div>
             )}
             <div className="mb-1 flex items-center justify-between gap-2">

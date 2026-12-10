@@ -198,6 +198,43 @@ export const PHASOR_MCP_TOOLS: McpToolDefinition[] = [
     }
   },
   {
+    name: 'phasor_ask_user',
+    description:
+      'Present one or more interactive multiple-choice questions to the user in the Phasor UI (e.g. during planning or architectural decisions) and wait for their structured selections.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        taskId: { type: 'string', description: 'Optional current task ID' },
+        title: { type: 'string', description: 'Optional card header title' },
+        questions: {
+          type: 'array',
+          description: 'List of questions with selectable options',
+          items: {
+            type: 'object',
+            properties: {
+              question: { type: 'string' },
+              multiSelect: { type: 'boolean' },
+              options: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    label: { type: 'string' },
+                    description: { type: 'string' },
+                    recommended: { type: 'boolean' }
+                  },
+                  required: ['label']
+                }
+              }
+            },
+            required: ['question', 'options']
+          }
+        }
+      },
+      required: ['questions']
+    }
+  },
+  {
     name: 'phasor_browser_click',
     description:
       'Click an element in the Phasor built-in preview browser by snapshot ref (e.g. "e3"), CSS selector, or viewport coordinates (x, y).',
@@ -845,6 +882,50 @@ async function executeToolCall(
       });
       if (!res.ok) return toolError(res.error || 'Web fetch failed');
       return toolSuccess(res);
+    }
+
+    case 'phasor_ask_user': {
+      const rawQuestions = Array.isArray(args.questions)
+        ? (args.questions as Array<Record<string, unknown>>)
+        : [];
+      if (rawQuestions.length === 0) {
+        return toolError('Missing required argument: questions (non-empty array)');
+      }
+      const taskId =
+        typeof args.taskId === 'string' && args.taskId.trim()
+          ? args.taskId.trim()
+          : (runtime.listTasks().find((t) => t.status === 'running')?.id ??
+            runtime.listTasks()[0]?.id ??
+            '');
+      if (!taskId) return toolError('No active task found for phasor_ask_user');
+      const normalized = rawQuestions.map((q, idx) => {
+        const rawOpts = Array.isArray(q.options) ? q.options : [];
+        return {
+          id: typeof q.id === 'string' ? q.id : `q${idx + 1}`,
+          header: typeof q.header === 'string' ? q.header : undefined,
+          question: String(q.question ?? '').trim() || `Question ${idx + 1}`,
+          multiSelect: Boolean(q.multiSelect ?? q.is_multi_select),
+          options: rawOpts.map((opt) => {
+            if (typeof opt === 'string') {
+              const rec = /\(recommended\)|推荐/i.test(opt);
+              return { label: opt.replace(/^\(recommended\)\s*/i, '').trim(), recommended: rec };
+            }
+            const o = opt as Record<string, unknown>;
+            const label = String(o.label ?? o.title ?? '').trim();
+            return {
+              label: label.replace(/^\(recommended\)\s*/i, '').trim() || label,
+              description: typeof o.description === 'string' ? o.description : undefined,
+              recommended: Boolean(o.recommended) || /\(recommended\)|推荐/i.test(label)
+            };
+          })
+        };
+      });
+      const answerRes = await runtime.requestUserQuestion({
+        taskId,
+        title: typeof args.title === 'string' ? args.title : undefined,
+        questions: normalized
+      });
+      return toolSuccess(answerRes);
     }
 
     default:

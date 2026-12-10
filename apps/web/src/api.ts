@@ -60,6 +60,7 @@ import type {
   QuotaProfile,
   RemoteAccessOverview,
   ResolveApprovalInput,
+  ResolveUserQuestionInput,
   ResourceSnapshot,
   Run,
   RuntimeTargetConnectionState,
@@ -82,6 +83,7 @@ import type {
   UpsertSpecialistInput,
   UsageAnalyticsResponse,
   UsageTimeRange,
+  UserQuestionRequest,
   VoiceCorrectInput,
   WebFetchResponse,
   WebSearchProvider,
@@ -354,6 +356,7 @@ export const api = {
       loginMode?: AgentLoginMode;
       oauthProvider?: string;
       oauthMethod?: string;
+      forceReauth?: boolean;
       labelHint?: string;
     }
   ) =>
@@ -427,6 +430,15 @@ export const api = {
     request<ApprovalRequest[]>(taskId ? `/api/approvals?taskId=${encodeURIComponent(taskId)}` : '/api/approvals'),
   resolveApproval: (id: string, input: ResolveApprovalInput) =>
     request<ApprovalRequest>(`/api/approvals/${id}/resolve`, {
+      method: 'POST',
+      body: JSON.stringify(input)
+    }),
+  listQuestions: (taskId?: string) =>
+    request<UserQuestionRequest[]>(
+      taskId ? `/api/questions?taskId=${encodeURIComponent(taskId)}` : '/api/questions'
+    ),
+  answerQuestion: (id: string, input: ResolveUserQuestionInput) =>
+    request<UserQuestionRequest>(`/api/questions/${encodeURIComponent(id)}/answer`, {
       method: 'POST',
       body: JSON.stringify(input)
     }),

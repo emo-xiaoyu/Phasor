@@ -445,6 +445,42 @@ export const ResolveApprovalInputSchema = z.object({
 });
 export type ResolveApprovalInput = z.infer<typeof ResolveApprovalInputSchema>;
 
+export const UserQuestionOptionSchema = z.object({
+  label: z.string().min(1),
+  description: z.string().optional(),
+  recommended: z.boolean().default(false)
+});
+export type UserQuestionOption = z.infer<typeof UserQuestionOptionSchema>;
+
+export const UserQuestionItemSchema = z.object({
+  id: z.string().optional(),
+  header: z.string().optional(),
+  question: z.string().min(1),
+  multiSelect: z.boolean().default(false),
+  options: z.array(UserQuestionOptionSchema).default([])
+});
+export type UserQuestionItem = z.infer<typeof UserQuestionItemSchema>;
+
+export const UserQuestionRequestSchema = z.object({
+  id: z.string(),
+  taskId: z.string(),
+  runId: z.string().nullable().default(null),
+  agentId: AgentIdSchema,
+  title: z.string().default(''),
+  questions: z.array(UserQuestionItemSchema).min(1),
+  status: z.enum(['pending', 'answered', 'cancelled']).default('pending'),
+  answers: z.record(z.string(), z.array(z.string())).optional(),
+  createdAt: z.string(),
+  resolvedAt: z.string().nullable().default(null)
+});
+export type UserQuestionRequest = z.infer<typeof UserQuestionRequestSchema>;
+
+export const ResolveUserQuestionInputSchema = z.object({
+  answers: z.record(z.string(), z.array(z.string())).default({}),
+  cancelled: z.boolean().default(false)
+});
+export type ResolveUserQuestionInput = z.infer<typeof ResolveUserQuestionInputSchema>;
+
 export const QuotaStatusSchema = z.enum([
   'healthy',
   'warning',
@@ -1340,6 +1376,7 @@ export const StartAgentLoginInputSchema = z.object({
   loginMode: AgentLoginModeSchema.default('browser_oauth'),
   oauthProvider: z.string().optional(),
   oauthMethod: z.string().optional(),
+  forceReauth: z.boolean().default(false),
   labelHint: z.string().optional()
 });
 export type StartAgentLoginInput = z.infer<typeof StartAgentLoginInputSchema>;
@@ -2632,6 +2669,14 @@ export const WsEventSchema = z.discriminatedUnion('event', [
   z.object({
     event: z.literal('approval.resolved'),
     payload: ApprovalRequestSchema
+  }),
+  z.object({
+    event: z.literal('question.requested'),
+    payload: UserQuestionRequestSchema
+  }),
+  z.object({
+    event: z.literal('question.resolved'),
+    payload: UserQuestionRequestSchema
   }),
   z.object({
     event: z.literal('artifact.recorded'),

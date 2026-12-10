@@ -32,6 +32,7 @@ import { api } from '../api';
 import { useI18n } from '../i18n';
 import { usePhasorStore } from '../store';
 import { AgentBrandIcon } from './AgentBrandIcon';
+import { AskUserQuestionCard } from './AskUserQuestionCard';
 import { UserMessageWithAttachments } from './AttachmentStrip';
 import { ComposerBox } from './ComposerBox';
 import {
@@ -42,6 +43,7 @@ import {
 import { type ActiveSubagentBrief, ExecutionTraceView } from './ExecutionTraceView';
 import { DispatchedAgentsBanner, LiveSubagentDeck } from './LiveSubagentDeck';
 import { MarkdownView } from './MarkdownView';
+import { extractTurnQuestions, formatUserQuestionReply } from '../lib/hitl-questions';
 import { extractSubagentWorkers } from '../lib/subagent-tracker';
 
 type ChatDisplayItem =
@@ -159,7 +161,11 @@ function buildChatDisplayItems(
       continue;
     }
 
-    if (STANDALONE_TYPES.has(node.type)) {
+    const isSlashDisplayNode =
+      Boolean(node.meta?.slashCommand) ||
+      Boolean(node.meta?.sessionCleared) ||
+      Boolean(node.meta?.compacted);
+    if (STANDALONE_TYPES.has(node.type) || isSlashDisplayNode) {
       items.push({ kind: 'single', node });
       continue;
     }
@@ -203,6 +209,8 @@ function buildTurnSegments(nodes: EventNode[]): TurnSegment[] {
   for (const node of nodes) {
     const isTraceStatus =
       node.type === 'status' &&
+      !node.meta?.slashCommand &&
+      !node.meta?.sessionCleared &&
       /compact|压缩上下文|compress_context|summarize_context|retry|重试|rate.?limit|429|backoff/i.test(
         `${node.title} ${node.content}`
       );
@@ -1044,6 +1052,54 @@ function EventCard({
       );
     }
 
+    if (Boolean(node.meta?.compacted)) {
+      const prevTokens =
+        typeof node.meta?.previousContextTokens === 'number' ? node.meta.previousContextTokens : 0;
+      const nextTokens =
+        typeof node.meta?.estimatedCompactTokens === 'number' ? node.meta.estimatedCompactTokens : 0;
+      const isZh = locale === 'zh';
+      return (
+        <div className="phasor-animate-in rounded-2xl border border-violet-200/90 bg-gradient-to-br from-violet-50/75 via-white to-sky-50/35 px-4 py-3 text-xs shadow-2xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-2">
+              <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border border-violet-200 bg-violet-100/80 text-violet-700">
+                <RotateCcw className="h-3.5 w-3.5" />
+              </span>
+              <span className="font-semibold text-violet-950">{node.title}</span>
+              {nextTokens > 0 && (
+                <span className="rounded-full border border-violet-200 bg-white px-2 py-0.5 font-mono text-[10px] font-semibold text-violet-700">
+                  {prevTokens > 0 ? `${formatCompactTokens(prevTokens)} → ` : ''}~
+                  {formatCompactTokens(nextTokens)} tokens
+                </span>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowDetails((v) => !v)}
+              className="inline-flex items-center gap-1 rounded-lg border border-violet-200/80 bg-white px-2 py-0.5 text-[10.5px] font-medium text-violet-700 hover:bg-violet-50"
+            >
+              {showDetails ? (
+                <>
+                  <ChevronRight className="h-3 w-3" />
+                  <span>{isZh ? '展开摘要' : 'Expand'}</span>
+                </>
+              ) : (
+                <>
+                  <ChevronDown className="h-3 w-3" />
+                  <span>{isZh ? '收起摘要' : 'Collapse'}</span>
+                </>
+              )}
+            </button>
+          </div>
+          {!showDetails && noteText && (
+            <div className="mt-2.5 border-t border-violet-100/80 pt-2.5 text-[12.5px] text-slate-700">
+              <MarkdownView content={noteText} onOpenFile={onOpenFile} />
+            </div>
+          )}
+        </div>
+      );
+    }
+
     return (
       <div className="phasor-animate-in group flex items-center gap-3 py-1">
         <div className="h-px flex-1 bg-slate-200/80" />
@@ -1068,6 +1124,49 @@ function EventCard({
           </button>
         </div>
         <div className="h-px flex-1 bg-slate-200/80" />
+      </div>
+    );
+  }
+
+  if (node.type === 'status' && Boolean(node.meta?.sessionCleared)) {
+    const isZh = locale === 'zh';
+    return (
+      <div className="phasor-animate-in flex items-center gap-3 py-2">
+        <div className="h-px flex-1 bg-slate-200/90" />
+        <div className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3 py-1 text-[11px] font-medium text-slate-600 shadow-2xs">
+          <RotateCcw className="h-3 w-3 text-sky-600" />
+          <span>{node.title}</span>
+          <span className="text-slate-300">·</span>
+          <span className="text-[10.5px] text-slate-400">
+            {isZh ? '以下开始全新对话' : 'Fresh conversation starts below'}
+          </span>
+        </div>
+        <div className="h-px flex-1 bg-slate-200/90" />
+      </div>
+    );
+  }
+
+  if (node.type === 'status' && Boolean(node.meta?.slashCommand)) {
+    const cmdToken = String(node.meta?.slashCommand ?? '');
+    return (
+      <div className="phasor-animate-in rounded-2xl border border-sky-200/85 bg-gradient-to-br from-sky-50/55 via-white to-slate-50/50 px-4 py-3 text-xs shadow-2xs">
+        <div className="mb-2 flex items-center justify-between gap-2 border-b border-slate-100 pb-2">
+          <div className="flex min-w-0 items-center gap-2">
+            <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border border-sky-200 bg-sky-50 text-sky-600">
+              <Terminal className="h-3.5 w-3.5" />
+            </span>
+            <span className="rounded-md bg-slate-900 px-1.5 py-0.5 font-mono text-[10.5px] font-semibold text-white">
+              /{cmdToken}
+            </span>
+            <span className="truncate font-semibold text-slate-800">{node.title}</span>
+          </div>
+          <span className="shrink-0 font-mono text-[10px] text-slate-400">
+            {formatShortTime(node.createdAt)}
+          </span>
+        </div>
+        <div className="text-[12.5px] text-slate-700">
+          <MarkdownView content={node.content} onOpenFile={onOpenFile} />
+        </div>
       </div>
     );
   }
@@ -1277,6 +1376,7 @@ export function SessionConversationPane({
     streamingNodeIds,
     hydrateTasks,
     approvals,
+    questions,
     agents,
     quotas,
     settings,
@@ -1285,13 +1385,15 @@ export function SessionConversationPane({
     openProcessTreeInInspector,
     openFileInInspector
   } = usePhasorStore();
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const isZh = locale === 'zh';
 
   const nodes = nodesByTask[task.id] ?? EMPTY_NODES;
   const runs = runsByTask[task.id] ?? EMPTY_RUNS;
   const activeRun = runs.find((r) => r.status === 'running');
   const lastRun = runs.length > 0 ? runs[runs.length - 1] : null;
   const pendingApproval = approvals.find((a) => a.taskId === task.id);
+  const pendingQuestion = questions.find((q) => q.taskId === task.id && q.status === 'pending');
 
   const [showHandoverLocal, setShowHandoverLocal] = useState(false);
   const showHandover = showHandoverExternal ?? showHandoverLocal;
@@ -1574,7 +1676,7 @@ export function SessionConversationPane({
             )
           ) : (
             <div className={isCanvas ? 'space-y-3.5' : 'mx-auto max-w-3xl space-y-4'}>
-              {displayItems.map((item) =>
+              {displayItems.map((item, itemIdx) =>
                 item.kind === 'delegation_group' ? (
                   <div
                     key={item.id}
@@ -1596,23 +1698,54 @@ export function SessionConversationPane({
                     />
                   </div>
                 ) : item.kind === 'assistant_turn' ? (
-                  <div
-                    key={item.id}
-                    data-run-id={item.runId}
-                    data-focus-key={item.id}
-                    className={`transition-all duration-300 ${
-                      focusedKey === item.id ? 'rounded-2xl ring-2 ring-sky-400/80 ring-offset-2' : ''
-                    }`}
-                  >
-                    <AssistantTurnCard
-                      turn={item}
-                      worktreePath={task.worktreePath}
-                      streamingNodeIds={streamingNodeIds}
-                      onTrace={handleTrace}
-                      onOpenFile={(filePath) => void openFileInInspector(task.id, filePath)}
-                      onForkToSubTopic={onForkToSubTopic}
-                    />
-                  </div>
+                  (() => {
+                    const hasSubsequentPrompt = displayItems
+                      .slice(itemIdx + 1)
+                      .some((next) => next.kind === 'single' && next.node.type === 'prompt');
+                    const isFinishedTurn = item.run?.status !== 'running';
+                    const turnQuestions =
+                      !activeRun && !pendingQuestion && isFinishedTurn && !hasSubsequentPrompt
+                        ? extractTurnQuestions(item.nodes)
+                        : [];
+                    return (
+                      <div
+                        key={item.id}
+                        data-run-id={item.runId}
+                        data-focus-key={item.id}
+                        className={`space-y-2.5 transition-all duration-300 ${
+                          focusedKey === item.id ? 'rounded-2xl ring-2 ring-sky-400/80 ring-offset-2' : ''
+                        }`}
+                      >
+                        <AssistantTurnCard
+                          turn={item}
+                          worktreePath={task.worktreePath}
+                          streamingNodeIds={streamingNodeIds}
+                          onTrace={handleTrace}
+                          onOpenFile={(filePath) => void openFileInInspector(task.id, filePath)}
+                          onForkToSubTopic={onForkToSubTopic}
+                        />
+                        {turnQuestions.length > 0 && (
+                          <div className="pl-8">
+                            <AskUserQuestionCard
+                              key={`turn-q-${item.id}`}
+                              questions={turnQuestions}
+                              isZh={isZh}
+                              onSubmit={async (answers) => {
+                                const reply = formatUserQuestionReply(turnQuestions, answers, isZh);
+                                await api.startRun(task.id, {
+                                  prompt: reply,
+                                  profileId: task.activeProfileId ?? null,
+                                  model: task.activeModel ?? null,
+                                  executionMode: task.executionMode ?? 'accept-edits',
+                                  reasoningEffort: task.reasoningEffort ?? 'medium'
+                                });
+                              }}
+                            />
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()
                 ) : (
                   <div
                     key={item.node.id}
@@ -1647,6 +1780,25 @@ export function SessionConversationPane({
           </button>
         )}
       </div>
+
+      {/* Live Blocking Human-in-the-Loop Question Card (from MCP phasor_ask_user) */}
+      {pendingQuestion && (
+        <div className={isCanvas ? 'nodrag nowheel mx-3 mb-2' : 'mx-auto mb-2 w-full max-w-3xl px-6'}>
+          <AskUserQuestionCard
+            key={pendingQuestion.id}
+            title={pendingQuestion.title}
+            questions={pendingQuestion.questions}
+            isLiveBlocking={true}
+            isZh={isZh}
+            onSubmit={async (answers) => {
+              await api.answerQuestion(pendingQuestion.id, { answers, cancelled: false });
+            }}
+            onCancel={async () => {
+              await api.answerQuestion(pendingQuestion.id, { answers: {}, cancelled: true });
+            }}
+          />
+        </div>
+      )}
 
       {/* Inline Window Banners above Composer */}
       {isCanvas && pendingApproval && (

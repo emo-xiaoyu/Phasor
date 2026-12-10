@@ -67,6 +67,7 @@ export function AgentAuthModal() {
   const [authCode, setAuthCode] = useState('');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [showManualCode, setShowManualCode] = useState(false);
+  const [startingOAuth, setStartingOAuth] = useState(false);
   const [errorText, setErrorText] = useState<string | null>(null);
 
   // API Key form fields (dsh official key & Pi multi-vendor official key)
@@ -155,7 +156,9 @@ export function AgentAuthModal() {
     }
   };
 
-  const handleStartOAuth = async () => {
+  const handleStartOAuth = async (forceReauth = false) => {
+    if (startingOAuth) return;
+    setStartingOAuth(true);
     setErrorText(null);
     const chosenOAuth = agent.oauthProviders?.find((p) => p.id === selectedOAuthProvider);
     try {
@@ -166,10 +169,13 @@ export function AgentAuthModal() {
         setAsDefault,
         loginMode,
         oauthProvider: chosenOAuth?.id || undefined,
-        oauthMethod: chosenOAuth?.method || undefined
+        oauthMethod: chosenOAuth?.method || undefined,
+        forceReauth
       });
     } catch (err) {
       setErrorText(err instanceof Error ? err.message : String(err));
+    } finally {
+      setStartingOAuth(false);
     }
   };
 
@@ -403,16 +409,26 @@ export function AgentAuthModal() {
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
-                    disabled={!agent.available || isRunning}
-                    onClick={() => void handleStartOAuth()}
+                    disabled={!agent.available || isRunning || startingOAuth}
+                    onClick={() => void handleStartOAuth(isAntigravity && agent.authStatus === 'ready')}
                     className="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-4 py-2 font-semibold text-white shadow-xs transition hover:bg-slate-800 disabled:opacity-40"
                   >
-                    {isRunning ? (
+                    {isRunning || startingOAuth ? (
                       <Loader2 className="h-3.5 w-3.5 animate-spin" />
                     ) : (
                       <ExternalLink className="h-3.5 w-3.5" />
                     )}
-                    <span>{t.settings.agentAuthModal.startBrowserLogin}</span>
+                    <span>
+                      {startingOAuth
+                        ? isZh
+                          ? '正在拉起浏览器登录...'
+                          : 'Launching browser sign-in...'
+                        : isAntigravity && agent.authStatus === 'ready'
+                          ? isZh
+                            ? '重新授权 / 切换 Google 账号'
+                            : 'Re-authorize / Switch Google Account'
+                          : t.settings.agentAuthModal.startBrowserLogin}
+                    </span>
                   </button>
 
                   {isRunning && sessionForAgent && (

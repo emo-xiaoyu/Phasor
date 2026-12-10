@@ -57,7 +57,10 @@ import {
   BuiltinAgentIdSchema,
   resolveAgentSlashCommand,
   type ExecuteSlashCommandInput,
-  type ExecuteSlashCommandResult
+  type ExecuteSlashCommandResult,
+  type ResolveUserQuestionInput,
+  type UserQuestionItem,
+  type UserQuestionRequest
 } from '@phasor/protocol';
 import type {
   AccountBalanceInfo,
@@ -204,6 +207,11 @@ interface PendingApprovalEntry {
   resolve: (result: { approved: boolean; optionId?: string; rememberAlways?: boolean }) => void;
 }
 
+interface PendingQuestionEntry {
+  request: UserQuestionRequest;
+  resolve: (result: { answers: Record<string, string[]>; cancelled: boolean }) => void;
+}
+
 export class PhasorRuntime {
   private readonly store: PhasorStore;
   private readonly trees: EventTreeStore;
@@ -211,6 +219,7 @@ export class PhasorRuntime {
   private readonly listeners = new Set<EventListener>();
   private readonly activeControllers = new Map<string, AbortController>();
   private readonly pendingApprovals = new Map<string, PendingApprovalEntry>();
+  private readonly pendingQuestions = new Map<string, PendingQuestionEntry>();
   private readonly alwaysAllowedTools = new Map<string, Set<string>>();
   private readonly inFlightNodes = new Map<string, EventNode>();
   private readonly boardTriggerCooldown = new Map<string, number>();
@@ -3479,6 +3488,70 @@ When running inside Phasor, these environment variables are injected automatical
     return merged;
   }
 
+  listPendingQuestions(taskId?: string): UserQuestionRequest[] {
+    const all = [...this.pendingQuestions.values()].map((e) => e.request);
+    return taskId ? all.filter((q) => q.taskId === taskId) : all;
+  }
+
+  requestUserQuestion(params: {
+    taskId: string;
+    runId?: string | null;
+    agentId?: AgentId;
+    title?: string;
+    questions: UserQuestionItem[];
+    timeoutMs?: number;
+  }): Promise<{ answers: Record<string, string[]>; cancelled: boolean }> {
+    const task = this.store.getTask(params.taskId);
+    const agentId = params.agentId ?? task?.activeAgentId ?? 'simulator';
+    const questionId = `q_${crypto.randomUUID().slice(0, 10)}`;
+    const req: UserQuestionRequest = {
+      id: questionId,
+      taskId: params.taskId,
+      runId: params.runId ?? null,
+      agentId,
+      title: params.title?.trim() || params.questions[0]?.question || 'User Decision Required',
+      questions: params.questions,
+      status: 'pending',
+      createdAt: new Date().toISOString(),
+      resolvedAt: null
+    };
+    this.broadcast({ event: 'question.requested', payload: req });
+    return new Promise((resolve) => {
+      const timeout = setTimeout(() => {
+        if (this.pendingQuestions.has(questionId)) {
+          this.pendingQuestions.delete(questionId);
+          this.broadcast({
+            event: 'question.resolved',
+            payload: { ...req, status: 'cancelled', resolvedAt: new Date().toISOString() }
+          });
+          resolve({ answers: {}, cancelled: true });
+        }
+      }, params.timeoutMs ?? 10 * 60_000);
+      this.pendingQuestions.set(questionId, {
+        request: req,
+        resolve: (result) => {
+          clearTimeout(timeout);
+          resolve(result);
+        }
+      });
+    });
+  }
+
+  resolveUserQuestion(questionId: string, input: ResolveUserQuestionInput): UserQuestionRequest | null {
+    const entry = this.pendingQuestions.get(questionId);
+    if (!entry) return null;
+    this.pendingQuestions.delete(questionId);
+    const resolvedReq: UserQuestionRequest = {
+      ...entry.request,
+      status: input.cancelled ? 'cancelled' : 'answered',
+      answers: input.answers,
+      resolvedAt: new Date().toISOString()
+    };
+    this.broadcast({ event: 'question.resolved', payload: resolvedReq });
+    entry.resolve({ answers: input.answers, cancelled: Boolean(input.cancelled) });
+    return resolvedReq;
+  }
+
   listApprovals(taskId?: string): ApprovalRequest[] {
     const all = [...this.pendingApprovals.values()].map((e) => e.request);
     return taskId ? all.filter((a) => a.taskId === taskId) : all;
@@ -4495,17 +4568,15 @@ When running inside Phasor, these environment variables are injected automatical
     if (agentId === 'antigravity') {
       if (input.createNewSlot) {
         throw new Error(
-          'Antigravity CLI 与本机 Antigravity 桌面应用共用同一个系统登录凭据，无法创建隔离账号；请直接使用当前已登录的账号。'
+          'Antigravity CLI 与本机 Antigravity 桌面应用共用同一个系统登录凭据，无法创建隔离账号；请取消隔离槽位或点击重新授权。'
         );
       }
-      const fresh = (await (invalidateAntigravityProbeCache(), this.detectAgents(true))).find(
-        (a) => a.id === 'antigravity'
-      );
-      if (fresh?.authStatus === 'ready') {
+      if (!input.forceReauth && detected.authStatus === 'ready') {
         throw new Error(
-          'Antigravity CLI 已经是登录状态（与本机 Antigravity 桌面应用共用登录），无需重复登录。重复授权会覆盖桌面应用的登录状态并导致其反复要求登录。'
+          'Antigravity CLI 已经是登录状态（与本机 Antigravity 桌面应用共用登录）。如需重新授权或切换 Google 账号，请点击弹窗中的「重新授权 / 切换 Google 账号」。'
         );
       }
+      invalidateAntigravityProbeCache();
     }
 
     for (const entry of this.loginSessions.values()) {
