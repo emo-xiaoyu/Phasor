@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
@@ -8,22 +9,21 @@ import {
   resolveProviderEndpointForAgent
 } from '@phasor/protocol';
 import {
-  ensureWorkBuddyProviderConfigDir,
+  ensureCodeBuddyProviderConfigDir,
   getAdapter,
   getAgentLifecycleMeta,
   hasAdapter,
   provisionIsolatedAccountSlot
 } from '../index.js';
-import os from 'node:os';
 
-describe('WorkBuddy built-in agent onboarding', () => {
-  it('registers workbuddy across protocol schemas, adapter registry, and lifecycle metadata', () => {
-    expect(BuiltinAgentIdSchema.safeParse('workbuddy').success).toBe(true);
-    expect(SkillSourceSchema.safeParse('workbuddy').success).toBe(true);
-    expect(hasAdapter('workbuddy')).toBe(true);
+describe('CodeBuddy built-in agent onboarding', () => {
+  it('registers codebuddy across protocol schemas, adapter registry, and lifecycle metadata', () => {
+    expect(BuiltinAgentIdSchema.safeParse('codebuddy').success).toBe(true);
+    expect(SkillSourceSchema.safeParse('codebuddy').success).toBe(true);
+    expect(hasAdapter('codebuddy')).toBe(true);
 
-    const adapter = getAdapter('workbuddy');
-    expect(adapter.label).toBe('WorkBuddy');
+    const adapter = getAdapter('codebuddy');
+    expect(adapter.label).toBe('CodeBuddy');
     expect(adapter.transport).toBe('acp');
     expect(adapter.acpProtocolMode).toBe('native_acp');
     expect(adapter.commandName).toBe('codebuddy');
@@ -33,7 +33,7 @@ describe('WorkBuddy built-in agent onboarding', () => {
     expect(adapter.capabilities?.supportsApproval).toBe(true);
     expect(adapter.models?.length).toBeGreaterThanOrEqual(5);
 
-    const lifecycle = getAgentLifecycleMeta('workbuddy');
+    const lifecycle = getAgentLifecycleMeta('codebuddy');
     expect(lifecycle.canInstall).toBe(true);
     expect(lifecycle.npmPackage).toBe('@tencent-ai/codebuddy-code');
     expect(lifecycle.supportsMirrorInstall).toBe(true);
@@ -45,9 +45,9 @@ describe('WorkBuddy built-in agent onboarding', () => {
   });
 
   it('provides isolated CODEBUDDY_CONFIG_DIR slots and isolated third-party models.json without touching ~/.codebuddy', () => {
-    const tmpDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'phasor-wb-slot-'));
+    const tmpDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'phasor-cb-slot-'));
     try {
-      const slotEnv = provisionIsolatedAccountSlot(tmpDataDir, 'workbuddy', 'acct-cn-1');
+      const slotEnv = provisionIsolatedAccountSlot(tmpDataDir, 'codebuddy', 'acct-cn-1');
       expect(slotEnv.CODEBUDDY_CONFIG_DIR).toBeDefined();
       expect(fs.existsSync(slotEnv.CODEBUDDY_CONFIG_DIR)).toBe(true);
     } finally {
@@ -63,20 +63,20 @@ describe('WorkBuddy built-in agent onboarding', () => {
           openai: 'https://api.z.ai/api/coding/paas/v4'
         }
       },
-      'workbuddy'
+      'codebuddy'
     );
     expect(endpoint).toEqual({
       protocol: 'openai',
       baseUrl: 'https://api.z.ai/api/coding/paas/v4'
     });
 
-    const provisioned = ensureWorkBuddyProviderConfigDir(
+    const provisioned = ensureCodeBuddyProviderConfigDir(
       {
-        id: 'test-wb-provider',
+        id: 'test-cb-provider',
         name: 'Test GLM Plan',
         protocol: 'openai',
         baseUrl: 'https://api.z.ai/api/coding/paas/v4',
-        apiKey: 'sk-test-wb-only',
+        apiKey: 'sk-test-cb-only',
         models: [
           {
             id: 'glm-5.3',
@@ -108,8 +108,8 @@ describe('WorkBuddy built-in agent onboarding', () => {
     fs.rmSync(provisioned.configDir, { recursive: true, force: true });
   });
 
-  it('exposes WorkBuddy native slash commands including /compact, /deep-research, /init, /branch, /btw', () => {
-    const cmds = getSlashCommandsForAgent('workbuddy');
+  it('exposes CodeBuddy native slash commands including /compact, /deep-research, /init, /branch, /btw', () => {
+    const cmds = getSlashCommandsForAgent('codebuddy');
     const names = cmds.map((c) => c.name);
     expect(names).toEqual(
       expect.arrayContaining([

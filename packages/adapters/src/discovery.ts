@@ -160,7 +160,7 @@ function getConfigFilePath(agentId: AgentId): string | null {
       return path.join(home, '.gemini', 'settings.json');
     case 'opencode':
       return path.join(home, '.config', 'opencode', 'opencode.json');
-    case 'workbuddy':
+    case 'codebuddy':
       return path.join(home, '.codebuddy', 'settings.json');
     case 'antigravity':
       return process.platform === 'win32'
@@ -1343,7 +1343,7 @@ async function probeGemini(
   };
 }
 
-function readWorkBuddyPackagedModels(
+function readCodeBuddyPackagedModels(
   commandPath: string | null,
   envOverrides: Record<string, string>
 ): AgentModelOption[] {
@@ -1410,7 +1410,7 @@ function readWorkBuddyPackagedModels(
   return [];
 }
 
-function readWorkBuddyCustomModels(configDir: string): AgentModelOption[] {
+function readCodeBuddyCustomModels(configDir: string): AgentModelOption[] {
   const raw = readJsonSafe<
     | { models?: Array<{ id?: string; name?: string; reasoning?: { supportedEfforts?: string[] }; supportsReasoning?: boolean }> }
     | Array<{ id?: string; name?: string; reasoning?: { supportedEfforts?: string[] }; supportsReasoning?: boolean }>
@@ -1434,7 +1434,7 @@ function readWorkBuddyCustomModels(configDir: string): AgentModelOption[] {
   return out;
 }
 
-async function probeWorkBuddy(
+async function probeCodeBuddy(
   base: AgentDetection,
   envOverrides: Record<string, string> = {}
 ): Promise<AgentDetection> {
@@ -1555,9 +1555,9 @@ async function probeWorkBuddy(
 
   if (hasApiKey) {
     accounts.push({
-      id: 'acct-workbuddy-apikey',
-      agentId: 'workbuddy',
-      label: 'WorkBuddy API Key',
+      id: 'acct-codebuddy-apikey',
+      agentId: 'codebuddy',
+      label: 'CodeBuddy API Key',
       email: null,
       plan: 'API Key',
       source: 'codebuddy-env',
@@ -1566,11 +1566,11 @@ async function probeWorkBuddy(
     });
   } else if (!unauth) {
     accounts.push({
-      id: 'acct-workbuddy-local',
-      agentId: 'workbuddy',
-      label: `WorkBuddy (${regionTag})`,
+      id: 'acct-codebuddy-local',
+      agentId: 'codebuddy',
+      label: `CodeBuddy (${regionTag})`,
       email: null,
-      plan: `WorkBuddy ${regionTag}`,
+      plan: `CodeBuddy ${regionTag}`,
       source: 'codebuddy-acp',
       isActive: true,
       envOverrides: {}
@@ -1588,9 +1588,9 @@ async function probeWorkBuddy(
   };
   appendModels(liveModels);
   if (models.length === 0) {
-    appendModels(readWorkBuddyPackagedModels(base.commandPath, envOverrides));
+    appendModels(readCodeBuddyPackagedModels(base.commandPath, envOverrides));
   }
-  appendModels(readWorkBuddyCustomModels(configDir));
+  appendModels(readCodeBuddyCustomModels(configDir));
   if (models.length === 0) {
     appendModels(base.models);
   }
@@ -1608,8 +1608,8 @@ async function probeWorkBuddy(
     accounts,
     activeAccountLabel: activeLabel,
     statusDetail: unauth
-      ? '需通过 WorkBuddy 官方浏览器登录或配置 CODEBUDDY_API_KEY'
-      : activeLabel ?? 'WorkBuddy ACP Ready',
+      ? '需通过 CodeBuddy 官方浏览器登录或配置 CODEBUDDY_API_KEY'
+      : activeLabel ?? 'CodeBuddy ACP Ready',
     models,
     defaultModel
   };
@@ -1749,8 +1749,8 @@ export async function discoverAgentsAsync(
           return probeAntigravity(base, activeEnv);
         case 'gemini':
           return probeGemini(base, activeEnv);
-        case 'workbuddy':
-          return probeWorkBuddy(base, activeEnv);
+        case 'codebuddy':
+          return probeCodeBuddy(base, activeEnv);
         default:
           return base;
       }

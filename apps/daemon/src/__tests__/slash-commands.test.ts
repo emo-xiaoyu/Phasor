@@ -228,35 +228,78 @@ describe('per-agent slash commands and daemon execution', () => {
       expect.objectContaining({ isNativeSlashCommand: true })
     );
 
-    // WorkBuddy native /deep-research & /compact passthrough + .codebuddy/commands discovery
+    // CodeBuddy native /deep-research & /compact passthrough + .codebuddy/commands discovery
     fs.mkdirSync(path.join(repoDir, '.codebuddy', 'commands'), { recursive: true });
     fs.writeFileSync(
-      path.join(repoDir, '.codebuddy', 'commands', 'wb-check.md'),
-      '---\ndescription: Run WorkBuddy custom check\n---\nCheck everything.',
+      path.join(repoDir, '.codebuddy', 'commands', 'cb-check.md'),
+      '---\ndescription: Run CodeBuddy custom check\n---\nCheck everything.',
       'utf8'
     );
-    runtime.updateTask(task.id, { activeAgentId: 'workbuddy' });
-    const wbTask = runtime.getTask(task.id)!;
-    wbTask.sessionIds = { ...wbTask.sessionIds, workbuddy: 'wb-session-001' };
+    runtime.updateTask(task.id, { activeAgentId: 'codebuddy' });
+    const cbTask = runtime.getTask(task.id)!;
+    cbTask.sessionIds = { ...cbTask.sessionIds, codebuddy: 'cb-session-001' };
 
-    const wbCmds = runtime.listAgentSlashCommands('workbuddy', task.id);
-    expect(wbCmds.find((c) => c.name === 'wb-check')?.source).toBe('native');
+    const cbCmds = runtime.listAgentSlashCommands('codebuddy', task.id);
+    expect(cbCmds.find((c) => c.name === 'cb-check')?.source).toBe('native');
 
-    const wbResearchRes = await runtime.executeSlashCommand(task.id, {
+    const cbResearchRes = await runtime.executeSlashCommand(task.id, {
       input: '/deep-research 评估 ACP 架构'
     });
-    expect(wbResearchRes.ok).toBe(true);
-    expect(wbResearchRes.action).toBe('native');
+    expect(cbResearchRes.ok).toBe(true);
+    expect(cbResearchRes.action).toBe('native');
     expect(startRunSpy).toHaveBeenCalledWith(
       task.id,
       expect.objectContaining({ prompt: '/deep-research 评估 ACP 架构' }),
       expect.objectContaining({ isNativeSlashCommand: true })
     );
 
-    const wbCompactRes = await runtime.executeSlashCommand(task.id, { input: '/compact' });
-    expect(wbCompactRes.ok).toBe(true);
-    expect(wbCompactRes.action).toBe('compact_native');
+    const cbCompactRes = await runtime.executeSlashCommand(task.id, { input: '/compact' });
+    expect(cbCompactRes.ok).toBe(true);
+    expect(cbCompactRes.action).toBe('compact_native');
 
     startRunSpy.mockRestore();
+  });
+
+  it('broadcasts quota.deleted, promotes next default account, and remembers dismissed auto-discovered accounts', () => {
+    const dataDir = createTempDir();
+    const runtime = new PhasorRuntime(dataDir);
+    const events: Array<{ event: string; payload: unknown }> = [];
+    runtime.subscribe((evt) => events.push({ event: evt.event, payload: evt.payload }));
+
+    const acct1 = runtime.createQuotaProfile({
+      name: 'acct-one@example.com',
+      agentId: 'codex',
+      envOverrides: { CODEX_HOME: path.join(dataDir, 'accounts', 'codex', 'slot-1') },
+      quotaUsedPercent: 0,
+      status: 'healthy',
+      isDefault: true,
+      autoFallback: true,
+      fallbackAgentId: null,
+      fallbackProfileId: null,
+      accountEmail: 'acct-one@example.com',
+      planLabel: 'Plus'
+    });
+    const acct2 = runtime.createQuotaProfile({
+      name: 'acct-two@example.com',
+      agentId: 'codex',
+      envOverrides: { CODEX_HOME: path.join(dataDir, 'accounts', 'codex', 'slot-2') },
+      quotaUsedPercent: 0,
+      status: 'healthy',
+      isDefault: false,
+      autoFallback: true,
+      fallbackAgentId: null,
+      fallbackProfileId: null,
+      accountEmail: 'acct-two@example.com',
+      planLabel: 'Plus'
+    });
+
+    const deleted = runtime.deleteQuotaProfile(acct1.id);
+    expect(deleted).toBe(true);
+    expect(events.some((e) => e.event === 'quota.deleted' && (e.payload as { id?: string })?.id === acct1.id)).toBe(true);
+
+    const remainingCodex = runtime.listQuotaProfiles().filter((p) => p.agentId === 'codex');
+    expect(remainingCodex.some((p) => p.id === acct1.id)).toBe(false);
+    expect(remainingCodex.some((p) => p.isDefault)).toBe(true);
+    expect(remainingCodex.some((p) => p.id === acct2.id)).toBe(true);
   });
 });

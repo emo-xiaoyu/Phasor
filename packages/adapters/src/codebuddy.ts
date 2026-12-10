@@ -12,14 +12,14 @@ import {
 import { runAcpSession } from './transports/acp.js';
 import type { AdapterRunContext, AgentAdapter } from './types.js';
 
-const WORKBUDDY_MODE_MAP = {
+const CODEBUDDY_MODE_MAP = {
   plan: 'plan',
   'accept-edits': 'acceptEdits',
   'full-auto': 'bypassPermissions',
   ask: 'default'
 } as const;
 
-const WORKBUDDY_EFFORT_MAP = {
+const CODEBUDDY_EFFORT_MAP = {
   low: 'low',
   medium: 'medium',
   high: 'high',
@@ -36,12 +36,12 @@ const CONFLICTING_THIRD_PARTY_ENV_KEYS = [
   'ANTHROPIC_AUTH_TOKEN'
 ];
 
-export function ensureWorkBuddyProviderConfigDir(
+export function ensureCodeBuddyProviderConfigDir(
   providerConfig: AdapterProviderConfig,
   requestedModel?: string | null
 ): { configDir: string; resolvedModel: string | null } {
   const providerSlug = toProviderSlug(providerConfig.id);
-  const configDir = path.join(os.homedir(), '.phasor', 'runtime-configs', 'workbuddy', providerSlug);
+  const configDir = path.join(os.homedir(), '.phasor', 'runtime-configs', 'codebuddy', providerSlug);
   fs.mkdirSync(configDir, { recursive: true });
 
   const baseUrl = normalizeOpenAiBaseUrl(providerConfig.baseUrl);
@@ -127,7 +127,7 @@ export function ensureWorkBuddyProviderConfigDir(
   };
 }
 
-function buildWorkBuddyMcpConfigJson(ctx: AdapterRunContext): string | null {
+function buildCodeBuddyMcpConfigJson(ctx: AdapterRunContext): string | null {
   const servers = ctx.mcpServers ?? [];
   if (servers.length === 0) return null;
   const mcpServers: Record<string, { command: string; args: string[]; env?: Record<string, string> }> = {};
@@ -147,9 +147,9 @@ function buildWorkBuddyMcpConfigJson(ctx: AdapterRunContext): string | null {
   return JSON.stringify({ mcpServers });
 }
 
-export const workbuddyAdapter: AgentAdapter = {
-  id: 'workbuddy',
-  label: 'WorkBuddy',
+export const codebuddyAdapter: AgentAdapter = {
+  id: 'codebuddy',
+  label: 'CodeBuddy',
   mode: 'cli',
   transport: 'acp',
   tier: 'primary',
@@ -166,7 +166,7 @@ export const workbuddyAdapter: AgentAdapter = {
   },
   commandName: 'codebuddy',
   installCommandHint: 'npm install -g @tencent-ai/codebuddy-code',
-  description: 'Tencent WorkBuddy / CodeBuddy Code CLI (native ACP v1)',
+  description: 'Tencent CodeBuddy Code CLI (native ACP v1)',
   defaultModel: 'hy4-preview',
   models: [
     { id: 'hy4-preview', label: 'Hy4 Preview', isDefault: true, supportedEfforts: ['high'] },
@@ -189,10 +189,10 @@ export const workbuddyAdapter: AgentAdapter = {
     if (ctx.providerConfig) {
       if (ctx.providerConfig.protocol === 'anthropic') {
         throw new Error(
-          `WorkBuddy 自定义模型（models.json）仅支持 OpenAI 兼容协议接口，不支持纯 Anthropic 协议端点（${ctx.providerConfig.name}）。请在服务商配置中填写 OpenAI 兼容地址或切换为 WorkBuddy 原生账号。`
+          `CodeBuddy 自定义模型（models.json）仅支持 OpenAI 兼容协议接口，不支持纯 Anthropic 协议端点（${ctx.providerConfig.name}）。请在服务商配置中填写 OpenAI 兼容地址或切换为 CodeBuddy 原生账号。`
         );
       }
-      const provisioned = ensureWorkBuddyProviderConfigDir(ctx.providerConfig, ctx.model);
+      const provisioned = ensureCodeBuddyProviderConfigDir(ctx.providerConfig, ctx.model);
       resolvedModel = provisioned.resolvedModel;
       effectiveCtx = {
         ...ctx,
@@ -204,7 +204,7 @@ export const workbuddyAdapter: AgentAdapter = {
         }
       };
     } else {
-      // Environment hygiene: prevent stale host third-party provider vars from hijacking WorkBuddy official OAuth
+      // Environment hygiene: prevent stale host third-party provider vars from hijacking CodeBuddy official OAuth
       unsetEnvKeys = [...CONFLICTING_THIRD_PARTY_ENV_KEYS];
       if (!ctx.envOverrides.CODEBUDDY_API_KEY) {
         unsetEnvKeys.push('CODEBUDDY_API_KEY', 'CODEBUDDY_AUTH_TOKEN');
@@ -212,18 +212,18 @@ export const workbuddyAdapter: AgentAdapter = {
     }
 
     const args = ['--acp'];
-    const permMode = ctx.executionMode ? WORKBUDDY_MODE_MAP[ctx.executionMode] : 'acceptEdits';
+    const permMode = ctx.executionMode ? CODEBUDDY_MODE_MAP[ctx.executionMode] : 'acceptEdits';
     if (permMode) {
       args.push('--permission-mode', permMode);
     }
     if (ctx.reasoningEffort) {
-      const mappedEffort = WORKBUDDY_EFFORT_MAP[ctx.reasoningEffort] ?? 'high';
+      const mappedEffort = CODEBUDDY_EFFORT_MAP[ctx.reasoningEffort] ?? 'high';
       args.push('--effort', mappedEffort);
     }
     if (resolvedModel) {
       args.push('--model', resolvedModel);
     }
-    const mcpJson = buildWorkBuddyMcpConfigJson(effectiveCtx);
+    const mcpJson = buildCodeBuddyMcpConfigJson(effectiveCtx);
     if (mcpJson) {
       args.push('--mcp-config', mcpJson);
     }
@@ -231,11 +231,11 @@ export const workbuddyAdapter: AgentAdapter = {
     await runAcpSession({
       command: 'codebuddy',
       args,
-      agentLabel: 'WorkBuddy',
+      agentLabel: 'CodeBuddy',
       resolvedModel,
       baseModel: resolvedModel,
-      modeIdMap: WORKBUDDY_MODE_MAP,
-      effortValueMap: WORKBUDDY_EFFORT_MAP,
+      modeIdMap: CODEBUDDY_MODE_MAP,
+      effortValueMap: CODEBUDDY_EFFORT_MAP,
       unsetEnvKeys,
       ctx: effectiveCtx
     });

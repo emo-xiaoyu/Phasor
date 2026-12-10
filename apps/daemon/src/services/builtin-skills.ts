@@ -84,9 +84,9 @@ const TARGET_DIR_SPECS: SkillTargetDirSpec[] = [
     relRoot: ['.pi', 'agent', 'skills']
   },
   {
-    id: 'workbuddy',
-    agentId: 'workbuddy',
-    label: 'WorkBuddy (~/.codebuddy/skills)',
+    id: 'codebuddy',
+    agentId: 'codebuddy',
+    label: 'CodeBuddy (~/.codebuddy/skills)',
     relRoot: ['.codebuddy', 'skills']
   }
 ];
