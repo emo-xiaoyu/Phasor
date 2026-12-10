@@ -44,7 +44,7 @@ See [docs/PROJECT_PLAN.md](docs/PROJECT_PLAN.md) for the product roadmap and mil
 
 ## New Agent Onboarding Checklist (Mandatory)
 
-Whenever integrating a new built-in or first-class Agent into Phasor, complete **all 29 items** below across protocol, adapters, daemon, and UI before considering the integration done:
+Whenever integrating a new built-in or first-class Agent into Phasor, complete **all 30 items** below across protocol, adapters, daemon, and UI before considering the integration done:
 
 ### A. Protocol, Transport & CLI Lifecycle
 1. **Protocol Registration & Capability Matrix** (`packages/protocol/src/index.ts`, `packages/adapters/src/index.ts`):
@@ -67,7 +67,7 @@ Whenever integrating a new built-in or first-class Agent into Phasor, complete *
 8. **Rate-Limit Detection & Auto-Fallback**:
    - Detect engine-specific 429 / quota-exhausted / rate-limit errors (`isRateLimitText`) and emit `rate_limited` events so the account pool's auto-switch-on-exhausted and fallback routing work automatically.
 
-### C. Slash Commands, Streaming UX & Subagent Observability
+### C. Slash Commands, Streaming UX, Inline Preview & Subagent Observability
 9. **Native Slash Commands & Compaction** (`packages/protocol/src/index.ts`, `runtime.ts`, `MentionPopover.tsx`):
    - Register the agent's real official slash commands as `execution: 'native', source: 'native'` so they pass through verbatim from index 0 (`isNativeSlashCommand: true`) without prompt rewriting.
    - Prefer the agent's native context compaction (`/compact` / `/compress` / CLI subcommand) when an active session exists, falling back cleanly to a Phasor checkpoint otherwise.
@@ -81,41 +81,50 @@ Whenever integrating a new built-in or first-class Agent into Phasor, complete *
     - Normalize every tool call with `acpKind`, `toolCallId`, and `locations` (file path + line numbers), and emit structured edit before/after payloads or patches so chat `+N -M` modified-file lists, `#L` line-jump highlighting, and inline red/green diffs inside the `Files` panel work automatically.
 13. **Execution Modes & Interactive Approval Gate**:
     - Map `plan`, `accept-edits`, and `full-auto` modes to native CLI permissions; wire `ctx.requestApproval` for interactive permission cards and "Always Allow" rules outside `full-auto`.
-14. **Human-in-the-Loop Interactive Questions (HITL)** (`hitl-questions.ts`, `AskUserQuestionCard.tsx`):
-    - Map the agent's native user-question tool (or `phasor_ask_user` via built-in MCP) to interactive single/multi-select cards with recommended badges and custom "Other" input.
-15. **Context Window, Token Usage & Cost Analytics** (`analytics.ts`):
+14. **Human-in-the-Loop Interactive Questions (HITL)** (`hitl-questions.ts`, `AskUserQuestionCard.tsx`, `mcp-server.ts`):
+    - Support complex-task human-in-the-loop clarification: map both the agent's native user-question tool (e.g. `AskUserQuestion` / `ask_user` / `request_user_input`) AND Phasor's unified `phasor_ask_user` MCP tool to interactive single-select / multi-select cards with recommended badges and custom "Other" input.
+    - Pause cleanly while waiting for the user's answer (emitting structured `question` / `question_answered` events without failing or timing out the turn) and resume execution seamlessly with the user's selections.
+15. **Inline Interactive Preview & Rich Media Rendering** (`runtime.ts`, `MarkdownView.tsx`, `RichMediaBlocks.tsx`, `previewUtils.ts`):
+    - Ensure the agent receives the synced `phasor-workbench` Skill and runtime `[Phasor Inline Preview]` capability hint so visual/demo/comparison turns output a self-contained fenced ```` ```html-preview ```` (or complete ```` ```html ````), ```` ```mermaid ````, ```` ```svg ````, or local media Markdown directly in chat instead of returning external cloud links or asking the user to open local `.html`/`.gif` files manually.
+16. **Context Window, Token Usage & Cost Analytics** (`analytics.ts`):
     - Report `ctx.onUsage({ inputTokens, outputTokens, contextUsedTokens, contextWindowSize })` so the composer `ContextUsageRing`, `/context`, `/status`, and Usage/Cost Analytics stay accurate.
-16. **Brand Identity & Bilingual Localization** (`AgentBrandIcon.tsx`, `MentionPopover.tsx`, `i18n.ts`):
+17. **Brand Identity & Bilingual Localization** (`AgentBrandIcon.tsx`, `MentionPopover.tsx`, `i18n.ts`):
     - Add the official brand SVG icon from `@lobehub/icons-static-svg`, mention badge colors, and full `zh` + `en` strings in `apps/web/src/i18n.ts`.
 
-### D. Multi-Agent Orchestration, Workbench MCP & Execution Safety
-17. **Manual `@agent` Delegation & Master Coordinator Role** (`runtime.ts`, `DelegationRunCard.tsx`):
-    - Support `@<handle>` (and common shorthand aliases) for manual parallel/pipeline delegation, cross-agent handover, and acting as the main coordinator that plans multi-`@` batches and synthesizes worker results.
-18. **Multi-Agent Orchestration & Built-in MCP / Workbench Skills**:
-    - Mount `ctx.mcpServers` (`phasor-workbench`) on launch so the agent seamlessly uses `phasor-orchestration` (`phasor_spawn_worker`, `PHASOR_WORKER_DEPTH`, auto-report/wake), `phasor-browser`, `phasor-computer-use`, live `phasor_web_search`/`phasor_web_fetch`, board CRUD, and `phasor_ask_user`.
-19. **Multimodal Attachments, Live Steering & Clean Process-Tree Termination**:
+### D. Multi-Agent Collaboration, Built-in MCP/Skills & Execution Safety
+18. **Inline Session Delegation (Orb Card + Right Drawer) & Collaborative Sub-Topics (`+ 新建子主题` / Split-Screen)** (`runtime.ts`, `DelegationRunCard.tsx`, `ChatView.tsx`):
+    - Support **inline session delegation** via both manual `@<handle>` (parallel & pipeline) and MCP `phasor_delegate_agents`, rendering live **orb cards + right detail drawer** (full thinking/tool stream, direct interactive follow-up inside the drawer, full-auto delegated execution with last-used model, and automatic parent coordinator synthesis).
+    - Support **collaborative sub-topics** (`+ 新建子主题` / `phasor_spawn_worker` / `phasor_spawn_subtopic`) with shared-parent or isolated Git Worktree (`phasor/sub-*` branch prefix), split-screen multi-agent view, auto-report/wake back to parent, and merge-to-main workflow.
+19. **Unified Built-in MCP (`phasor-workbench`) & Built-in Skills Mounting** (`runtime.ts`, `mcp-server.ts`, `builtin-skills.ts`):
+    - Mount `ctx.mcpServers` (`phasor-workbench`, backed by `~/.phasor/bin/phasor-mcp.cjs` → `/api/mcp/rpc`, exposing all 47 unified tools across 7 domains: Task/Board CRUD, Multi-Agent Delegation & Workers, `phasor_ask_user` HITL, Live `phasor_web_search`/`phasor_web_fetch`, Built-in Browser Control, Desktop Computer Control, and Artifacts/Skills/Agents discovery) on every launch.
+    - Verify the agent works seamlessly with all 4 Phasor built-in Skills:
+      - `phasor-workbench` (auto-synced on startup: task context/checklist/board + inline `html-preview` interactive UI cards)
+      - `phasor-orchestration` (multi-agent inline delegation & collaborative sub-topic orchestration)
+      - `phasor-browser` (built-in preview browser automation)
+      - `phasor-computer` (Windows UI Automation desktop control, opt-in with safety guardrails)
+20. **Multimodal Attachments, Live Steering & Clean Process-Tree Termination**:
     - Pass uploaded image/file attachments cleanly; support mid-turn `steer` / `queue` / `replace`; and ensure `AbortSignal` / Stop reliably terminates the full child process tree (Windows `taskkill /T /F`) with zero orphan processes.
-20. **Automated Tests & Smoke Verification**:
-    - Add unit tests covering detection/auth/balance, slash command catalog & native passthrough, normalized tool/diff events, and subagent trace extraction; verify `pnpm build`, `pnpm typecheck`, and `pnpm test` pass with zero errors.
+21. **Automated Tests & Smoke Verification**:
+    - Add unit tests covering detection/auth/balance, slash command catalog & native passthrough, normalized tool/diff events, HITL questions, and subagent trace extraction; verify `pnpm build`, `pnpm typecheck`, and `pnpm test` pass with zero errors.
 
 ### E. Ecosystem Sync, Bot/Workflow Integration & Runtime Resilience
-21. **Native Skills Directory & Local MCP Config Sync** (`builtin-skills.ts`, `skills.ts`, `mcp.ts`):
-    - Register the agent's native Skills root (e.g. `~/.claude/skills`, `~/.pi/agent/skills`, `~/.config/opencode/skills`) in `TARGET_DIR_SPECS` so one-click Phasor built-in skill installation reaches it, and wire its native MCP config path into local MCP discovery/sync.
-22. **Personal Assistant (Bot) Engine & Skill Isolation** (`bot.ts`):
+22. **Native Skills Directory & Local MCP Config Sync** (`builtin-skills.ts`, `orchestration.ts`, `skills.ts`, `mcp.ts`):
+    - Register the agent's native Skills root (e.g. `~/.claude/skills`, `~/.codex/skills`, `~/.codebuddy/skills`, `~/.kimi/skills`, `~/.pi/agent/skills`, `~/.config/opencode/skills`) in `TARGET_DIR_SPECS` (and `orchestration.ts`) so automatic `phasor-workbench` sync and one-click built-in skill installation (`phasor-orchestration` / `phasor-browser` / `phasor-computer`) reach it, and wire its native MCP config path into local MCP discovery/sync.
+23. **Personal Assistant (Bot) Engine & Skill Isolation** (`bot.ts`):
     - Verify the agent works as a Bot / Bot-Group backend engine, honors `isolateSkills` when running in isolated Bot workspaces, and supports patrol/scheduled triggers cleanly.
-23. **Proxy, Windows Console Hiding, UTF-8/Space Paths & Remote Targets** (`process-helper.ts`, `remote-bridge.ts`):
+24. **Proxy, Windows Console Hiding, UTF-8/Space Paths & Remote Targets** (`process-helper.ts`, `remote-bridge.ts`):
     - Inherit Phasor proxy settings (`HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY`) via `buildSubprocessEnv`, always set `windowsHide: true` on Windows, handle spaces and CJK characters in paths, and remain compatible with WSL/SSH remote runtimes.
-24. **Structured Error Classification & Recovery UX**:
+25. **Structured Error Classification & Recovery UX**:
     - Translate engine-specific failures beyond 429 — specifically **auth expired / unauthenticated**, **model unavailable / unauthorized**, and **context window overflow** — into actionable localized messages with clear recovery paths (re-login modal, default model fallback, or `/compact`).
-25. **Board Automation, DAG Workflow Engine & Heartbeat Compatibility** (`workflow-engine.ts`, `heartbeat.ts`):
+26. **Board Automation, DAG Workflow Engine & Heartbeat Compatibility** (`workflow-engine.ts`, `heartbeat.ts`):
     - Ensure the agent can be assigned to automated Kanban column triggers (e.g. auto-review on `review`), DAG workflow steps (respecting `maxRuns` budget breakers), and recurring Heartbeat jobs.
-26. **Status Bar, Notifications/Danmaku, Voice & Mobile/Remote Parity** (`NotificationsDanmakuTab.tsx`, `StatusBar`, `apps/mobile`):
+27. **Status Bar, Notifications/Danmaku, Voice & Mobile/Remote Parity** (`NotificationsDanmakuTab.tsx`, `StatusBar`, `apps/mobile`):
     - Confirm the agent can be toggled in Status Bar quota settings and renders its proper brand icon and localized display name across desktop notifications, danmaku/voice announcements, and mobile/remote web clients.
-27. **Non-Interactive / Headless Safety**:
+28. **Non-Interactive / Headless Safety**:
     - Explicitly disable interactive workspace-trust, ToS/telemetry onboarding, and self-update confirmation prompts on headless launches, and enforce bounded initialization/handshake timeouts so background runs never hang on TTY prompts.
-28. **Environment Hygiene & Worktree `cwd` Isolation**:
+29. **Environment Hygiene & Worktree `cwd` Isolation**:
     - Clear conflicting host/provider environment variables (`OPENAI_BASE_URL`, `ANTHROPIC_BASE_URL`, `*_API_KEY`, etc.) when launching official OAuth accounts so stale shell or third-party provider vars never hijack auth; strictly lock subprocess `cwd` to `task.worktreePath`.
-29. **Project Instruction File Alignment**:
+30. **Project Instruction File Alignment**:
     - Document and align the agent's native repository instruction file (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, etc.) with its `/init` slash command and Phasor workspace guidance.
 
 ## Build, Typecheck, and Development Commands
