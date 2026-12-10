@@ -88,6 +88,12 @@ const TARGET_DIR_SPECS: SkillTargetDirSpec[] = [
     agentId: 'codebuddy',
     label: 'CodeBuddy (~/.codebuddy/skills)',
     relRoot: ['.codebuddy', 'skills']
+  },
+  {
+    id: 'kimi',
+    agentId: 'kimi',
+    label: 'Kimi CLI (~/.kimi/skills)',
+    relRoot: ['.kimi', 'skills']
   }
 ];
 
@@ -417,6 +423,31 @@ export function installBuiltinSkills(params: {
     browserBridgeConnected: params.browserBridgeConnected,
     computerEmergencyStopped: params.computerEmergencyStopped
   });
+}
+
+export function syncWorkbenchSkillToAllAgents(skillContent: string, homeDir?: string): string[] {
+  const home = homeDir ?? os.homedir();
+  const writtenPaths: string[] = [];
+  for (const spec of TARGET_DIR_SPECS) {
+    const skillsRoot = path.join(home, ...spec.relRoot);
+    const parentRoot = path.dirname(skillsRoot);
+    const shouldSync =
+      Boolean(spec.alwaysDetected) || fs.existsSync(skillsRoot) || fs.existsSync(parentRoot);
+    if (!shouldSync) continue;
+    const skillDir = path.join(skillsRoot, 'phasor-workbench');
+    const skillFile = path.join(skillDir, 'SKILL.md');
+    try {
+      fs.mkdirSync(skillDir, { recursive: true });
+      const prev = fs.existsSync(skillFile) ? fs.readFileSync(skillFile, 'utf8') : null;
+      if (prev !== skillContent) {
+        fs.writeFileSync(skillFile, skillContent, 'utf8');
+      }
+      writtenPaths.push(skillFile);
+    } catch {
+      // Ignore unwritable target directories without affecting other agents
+    }
+  }
+  return writtenPaths;
 }
 
 export function syncInstalledBuiltinSkills(homeDir?: string): string[] {

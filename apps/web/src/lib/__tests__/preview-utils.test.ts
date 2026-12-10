@@ -7,6 +7,7 @@ import {
   parseCsvTable,
   resolveMediaSrcUrl,
   sanitizeSvgMarkup,
+  shouldAutoPreviewHtmlBlock,
   supportsRichPreviewTab
 } from '../previewUtils';
 
@@ -83,5 +84,24 @@ describe('previewUtils', () => {
     expect(cleaned).not.toContain('onload=');
     expect(cleaned).not.toContain('onclick=');
     expect(cleaned).toContain('<circle r="10"');
+  });
+
+  it('auto-previews self-contained HTML widgets while keeping short snippets in code mode', () => {
+    expect(shouldAutoPreviewHtmlBlock('<div class="card">Hello</div>')).toBe(false);
+    expect(
+      shouldAutoPreviewHtmlBlock(
+        '<!doctype html><html><head><style>body{font-family:sans-serif}</style></head><body><div class="box">Interactive Preview Card Demo</div></body></html>'
+      )
+    ).toBe(true);
+    expect(
+      shouldAutoPreviewHtmlBlock(
+        '<style>.pill{padding:8px 16px;border-radius:12px;background:#ecfdf5;color:#065f46}</style><div class="pill">Interactive status card preview with live controls</div>'
+      )
+    ).toBe(true);
+    expect(
+      shouldAutoPreviewHtmlBlock(
+        '<div id="app"><button id="btn">Toggle</button></div><script>document.getElementById("btn").onclick=()=>alert("ok");/* interactive demo block */</script>'
+      )
+    ).toBe(true);
   });
 });

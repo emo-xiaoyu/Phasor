@@ -394,10 +394,19 @@ export function HtmlWidgetPreviewBlock({
 }) {
   const widgetId = useId();
   const [tab, setTab] = useState<'preview' | 'code'>(defaultPreview ? 'preview' : 'code');
+  const userToggledTabRef = useRef(false);
   const [height, setHeight] = useState<number>(220);
   const [reloadNonce, setReloadNonce] = useState(0);
   const [copied, setCopied] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
+
+  // If a streamed ```html block grows into a full self-contained widget, auto-switch to preview
+  // unless the user manually toggled tabs.
+  useEffect(() => {
+    if (defaultPreview && !userToggledTabRef.current) {
+      setTab('preview');
+    }
+  }, [defaultPreview]);
 
   const srcDoc = useMemo(
     () => buildSandboxedWidgetSrcDoc(code, widgetId),
@@ -438,7 +447,9 @@ export function HtmlWidgetPreviewBlock({
             <div className="inline-flex items-center rounded-lg border border-slate-200/90 bg-white p-0.5 text-[10px]">
               <button
                 type="button"
-                onClick={() => setTab('preview')}
+                onClick={() => {
+                  setTab('preview');
+                }}
                 className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-medium transition ${
                   tab === 'preview' ? 'bg-sky-50 text-sky-700' : 'text-slate-500 hover:text-slate-800'
                 }`}
@@ -448,7 +459,9 @@ export function HtmlWidgetPreviewBlock({
               </button>
               <button
                 type="button"
-                onClick={() => setTab('code')}
+                onClick={() => {
+                  setTab('code');
+                }}
                 className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-medium transition ${
                   tab === 'code' ? 'bg-slate-100 text-slate-900' : 'text-slate-500 hover:text-slate-800'
                 }`}

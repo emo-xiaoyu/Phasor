@@ -169,7 +169,8 @@ import {
   buildBuiltinSkillGuide,
   inspectAllBuiltinSkills,
   installBuiltinSkills,
-  syncInstalledBuiltinSkills
+  syncInstalledBuiltinSkills,
+  syncWorkbenchSkillToAllAgents
 } from './services/builtin-skills.js';
 import {
   ComputerUseManager,
@@ -235,6 +236,19 @@ export function collectDelegationRunReport(runNodes: EventNode[], maxChars = 24_
   const tailBudget = Math.max(800, maxChars - headBudget - 120);
   const omitted = combined.length - headBudget - tailBudget;
   return `${combined.slice(0, headBudget).trimEnd()}\n\n…(中间省略 ${omitted} 字符，可在「详情」抽屉查看完整输出)…\n\n${combined.slice(combined.length - tailBudget).trimStart()}`;
+}
+
+const INLINE_PREVIEW_INTENT_RE =
+  /(展示|预览|演示|动效|动画|交互|原型|方案对比|卡片|效果图|界面方案|画给我看|画出来|可视化|在这个页面|直接看|直接展示|做几个方案|\b(preview|mockup|prototype|interactive|widget|visuali[sz]e|showcase|animation|demo|compare\s+designs?|render\s+inline|show\s+(?:me\s+)?inline)\b)/i;
+
+export const PHASOR_INLINE_PREVIEW_HINT = `[Phasor Inline Preview]
+You are running inside Phasor chat, which natively renders fenced \`\`\`html-preview blocks as live interactive sandboxed cards directly in the conversation (supported identically for ALL agents).
+When the user asks to preview, demonstrate, animate, visualize, or compare UI/design variants directly on this page: output ONE self-contained \`\`\`html-preview block (pure HTML + inline <style> + inline <script>/<svg>, zero external CDN links) directly in your reply. Do NOT return external cloud preview URLs or only save a local .html/.gif file and tell the user to open it externally.`;
+
+export function shouldInjectInlinePreviewHint(prompt: string): boolean {
+  const trimmed = prompt.trim();
+  if (!trimmed || trimmed.startsWith('/')) return false;
+  return INLINE_PREVIEW_INTENT_RE.test(trimmed);
 }
 
 interface PendingApprovalEntry {
@@ -3373,15 +3387,23 @@ rl.on('line', async (line) => {
 
       const skillContent = `---
 name: phasor-workbench
-description: Interact with the local Phasor multi-agent workbench to read current task context, check off checklist items, spawn sub-topics, or advance board status.
+description: Interact with the local Phasor multi-agent workbench (task context, checklist, sub-topics, board status) AND render live inline interactive HTML/UI previews, animation demos, design comparison cards, SVG/Mermaid diagrams, and local media directly inside Phasor chat.
 ---
 
-# Phasor Workbench Control Skill
+# Phasor Workbench & Inline Interactive Preview Skill
 
 When running inside Phasor, these environment variables are injected automatically:
 - \`PHASOR_TASK_ID\`: Current task ID
 - \`PHASOR_RUN_ID\`: Current run ID
 - \`PHASOR_DAEMON_URL\`: Local control plane URL (default \`http://127.0.0.1:4318\`)
+
+## Inline Interactive Previews (Rendered Natively by Phasor for ALL Agents)
+Phasor's chat stream renders rich interactive cards directly inline for EVERY agent (not just one agent):
+- **Interactive UI Mockups, Animation Demos & Design Comparisons**: Whenever the user asks to preview, demonstrate, visualize, animate, or compare UI/style/layout variants directly in chat, output a **single self-contained fenced \`\`\`html-preview block** (pure HTML + inline \`<style>\` + inline \`<script>\` / \`<svg>\`, zero external CDN links) directly in your Markdown reply. Phasor automatically renders it as an interactive sandboxed auto-resizing preview card with Preview / Code / Expand / Copy controls.
+- **DO NOT** return third-party cloud preview URLs (e.g. \`workbuddy.link\`) or only save a local \`.html\` / \`.gif\` file and tell the user to open it externally when the user asked to see it directly on this page.
+- **Diagrams**: Output standard fenced \`\`\`mermaid or \`\`\`svg blocks; Phasor renders them interactively with zoom & SVG export.
+- **Images / Video / Audio**: Reference generated local files (inside the workspace or artifact folder) using standard Markdown \`![caption](relative/or/absolute/path.png)\` (or \`.mp4\` / \`.mp3\`); Phasor streams and renders them inline.
+- **Math**: Standard LaTeX inline \`$...$\` and block \`$$...$$\` formulas are rendered via KaTeX.
 
 ## Preferred: Native MCP Tools (\`phasor-workbench\`)
 - \`phasor_get_task_context\` — Read current task title, description, checklist, parent/sub-topics.
@@ -3393,21 +3415,17 @@ When running inside Phasor, these environment variables are injected automatical
 - \`GET $PHASOR_DAEMON_URL/api/tasks\`
 - \`PATCH $PHASOR_DAEMON_URL/api/tasks/$PHASOR_TASK_ID\`
 - \`POST $PHASOR_DAEMON_URL/api/tasks/$PHASOR_TASK_ID/subtopics\`
-
-## Inline Rich Previews (Rendered Natively by Phasor for All Agents)
-- **Diagrams**: Output standard fenced \`\`\`mermaid or \`\`\`svg blocks; Phasor renders them interactively with zoom & SVG export.
-- **Interactive UI Mockups / Widgets**: When the user asks for a live visual comparison, mockup, or interactive demo, output a self-contained \`\`\`html-preview block (HTML/CSS/JS); Phasor renders it in a sandboxed auto-resizing card directly inside chat.
-- **Images / Video / Audio**: Reference generated local files (inside the workspace or artifact folder) using standard Markdown \`![caption](relative/or/absolute/path.png)\` (or \`.mp4\` / \`.mp3\`); Phasor streams and renders them inline.
-- **Math**: Standard LaTeX inline \`$...$\` and block \`$$...$$\` formulas are rendered via KaTeX.
 `;
-      for (const dir of [
-        path.join(os.homedir(), '.phasor', 'skills', 'phasor-workbench'),
-        path.join(os.homedir(), '.agents', 'skills', 'phasor-workbench')
-      ]) {
-        fs.mkdirSync(dir, { recursive: true });
-        fs.writeFileSync(path.join(dir, 'SKILL.md'), skillContent, 'utf8');
-      }
-      if (!process.env.VITEST) {
+      if (process.env.VITEST) {
+        for (const dir of [
+          path.join(os.homedir(), '.phasor', 'skills', 'phasor-workbench'),
+          path.join(os.homedir(), '.agents', 'skills', 'phasor-workbench')
+        ]) {
+          fs.mkdirSync(dir, { recursive: true });
+          fs.writeFileSync(path.join(dir, 'SKILL.md'), skillContent, 'utf8');
+        }
+      } else {
+        syncWorkbenchSkillToAllAgents(skillContent);
         syncInstalledBuiltinSkills();
       }
     } catch {
@@ -5791,14 +5809,15 @@ When running inside Phasor, these environment variables are injected automatical
 
     const latestNode = this.trees.getLatestNode(taskId);
     const baseParentId = input.parentNodeId !== undefined ? input.parentNodeId : (latestNode?.id ?? null);
-    // Pre-run quota-aware auto-switch when active account is already exhausted
+    // Pre-run quota-aware auto-switch when explicitly enabled by user and active account is already exhausted
     const accountSettings = this.store.getSettings().accounts;
-    if (accountSettings?.autoSwitchOnExhausted && profileId) {
+    if (Boolean(accountSettings?.autoSwitchOnExhausted) && profileId) {
       const selectedProfile = this.store.listQuotaProfiles().find((p) => p.id === profileId);
       const isQuotaDepleted =
         selectedProfile &&
         (selectedProfile.status === 'exhausted' ||
-          (typeof selectedProfile.window5hRemainingPercent === 'number' &&
+          (selectedProfile.agentId !== 'antigravity' &&
+            typeof selectedProfile.window5hRemainingPercent === 'number' &&
             selectedProfile.window5hRemainingPercent <= 2));
       if (isQuotaDepleted) {
         const alt = this.selectAutoFallback(agentId, selectedProfile);
@@ -5896,6 +5915,20 @@ When running inside Phasor, these environment variables are injected automatical
       }
     }
 
+    // Inject lightweight universal inline-preview capability hint when user asks for visual/interactive previews
+    if (
+      !isDelegation &&
+      !internalOpts?.isDelegationFollowUp &&
+      !internalOpts?.isHandover &&
+      !internalOpts?.isFork &&
+      !internalOpts?.isDelegationSynthesis &&
+      !internalOpts?.isNativeSlashCommand &&
+      shouldInjectInlinePreviewHint(input.prompt) &&
+      !adapterPrompt.includes('[Phasor Inline Preview]')
+    ) {
+      adapterPrompt = `${PHASOR_INLINE_PREVIEW_HINT}\n\n${adapterPrompt}`;
+    }
+
     const runId = internalOpts?.existingQueuedRunId ?? crypto.randomUUID();
     const now = new Date().toISOString();
     if (internalOpts?.delegationPriorContext) {
@@ -5949,10 +5982,25 @@ When running inside Phasor, these environment variables are injected automatical
       });
     }
 
-    const nodeDisplayContent =
+    let nodeDisplayContent =
       internalOpts?.displayPromptOverride !== undefined
         ? internalOpts.displayPromptOverride
         : displayPrompt;
+    if (internalOpts?.displayPromptOverride === undefined) {
+      if (nodeDisplayContent.startsWith('[Cross-Agent Context Sync]')) {
+        const reqMatch = nodeDisplayContent.match(/##\s*User Request\s*\r?\n+([\s\S]*)$/i);
+        if (reqMatch?.[1]?.trim()) {
+          nodeDisplayContent = reqMatch[1].trim();
+          autoContextSynced = true;
+        }
+      } else if (nodeDisplayContent.startsWith('[Compacted Context Checkpoint]')) {
+        const msgMatch = nodeDisplayContent.match(/\[User Message\]\s*\r?\n+([\s\S]*)$/i);
+        if (msgMatch?.[1]?.trim()) {
+          nodeDisplayContent = msgMatch[1].trim();
+          autoContextSynced = true;
+        }
+      }
+    }
 
     let entryNodeId = baseParentId;
     if (internalOpts?.existingQueuedNodeId) {
@@ -6880,13 +6928,17 @@ When running inside Phasor, these environment variables are injected automatical
       }
     }
 
-    const sameAgentAlt = allProfiles.find(
-      (p) =>
-        p.agentId === currentAgentId &&
-        p.id !== exhaustedProfile?.id &&
-        p.status !== 'exhausted' &&
-        availableAgents.has(p.agentId)
-    );
+    // Antigravity shares one OS-level credential, so never cycle between duplicate agy profiles
+    const sameAgentAlt =
+      currentAgentId === 'antigravity'
+        ? undefined
+        : allProfiles.find(
+            (p) =>
+              p.agentId === currentAgentId &&
+              p.id !== exhaustedProfile?.id &&
+              p.status !== 'exhausted' &&
+              availableAgents.has(p.agentId)
+          );
     if (sameAgentAlt) {
       return { agentId: sameAgentAlt.agentId, profileId: sameAgentAlt.id };
     }
@@ -7637,7 +7689,14 @@ When running inside Phasor, these environment variables are injected automatical
         `Agent: ${run.agentId}${finalRun.model ? ` · ${finalRun.model}` : ''}`
       );
 
-      if (sawRateLimit && (profile?.autoFallback ?? true) && autoHopCount < 2 && !controller.signal.aborted) {
+      const autoSwitchEnabled = Boolean(this.store.getSettings().accounts?.autoSwitchOnExhausted);
+      if (
+        autoSwitchEnabled &&
+        sawRateLimit &&
+        (profile?.autoFallback ?? true) &&
+        autoHopCount < 2 &&
+        !controller.signal.aborted
+      ) {
         const fallback = this.selectAutoFallback(run.agentId, profile);
         if (fallback) {
           this.handoverTask(
