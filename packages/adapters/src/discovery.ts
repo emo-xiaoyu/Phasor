@@ -342,9 +342,8 @@ async function probeCodex(
     }
   }
 
-  // Discover local Codex accounts (active JWT + saved multi-account vault)
+  // Discover local Codex account from active auth.json JWT
   const accounts: DetectedAccount[] = [];
-  const seenEmails = new Set<string>();
   const auth = readJsonSafe<{ auth_mode?: string; tokens?: { id_token?: string } }>(
     path.join(codexHome, 'auth.json')
   );
@@ -358,7 +357,6 @@ async function probeCodex(
     : 'ChatGPT';
 
   if (activeEmail) {
-    seenEmails.add(activeEmail);
     accounts.push({
       id: `acct-codex-${activeEmail}`,
       agentId: 'codex',
@@ -367,28 +365,6 @@ async function probeCodex(
       plan: activePlan,
       source: 'codex-auth',
       isActive: true,
-      envOverrides: {}
-    });
-  }
-
-  const vault = readJsonSafe<{
-    accounts?: Array<{ email?: string; label?: string; planType?: string }>;
-  }>(path.join(codexHome, '.codexhost-native-accounts', 'vault.json'));
-  for (const va of vault?.accounts ?? []) {
-    const email = va.email || va.label;
-    if (!email || seenEmails.has(email)) continue;
-    seenEmails.add(email);
-    const plan = va.planType
-      ? va.planType.charAt(0).toUpperCase() + va.planType.slice(1)
-      : 'ChatGPT';
-    accounts.push({
-      id: `acct-codex-${email}`,
-      agentId: 'codex',
-      label: `${email} (${plan})`,
-      email,
-      plan,
-      source: 'codex-vault',
-      isActive: false,
       envOverrides: {}
     });
   }
