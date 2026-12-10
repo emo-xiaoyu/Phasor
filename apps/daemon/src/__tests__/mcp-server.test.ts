@@ -74,9 +74,16 @@ describe('Phasor built-in MCP Server', () => {
 
     const infoRes = await app.request('/api/mcp/server-info');
     expect(infoRes.status).toBe(200);
-    const info = (await infoRes.json()) as { httpUrl: string; tools: unknown[] };
+    const info = (await infoRes.json()) as {
+      httpUrl: string;
+      targets: Array<{ id: string; runtimeAutoMount: boolean }>;
+      tools: unknown[];
+    };
     expect(info.httpUrl).toBe('http://127.0.0.1:4318/api/mcp/rpc');
-    expect(info.tools.length).toBe(PHASOR_MCP_TOOLS.length);
+    expect(info.tools.length).toBe(PHASOR_MCP_TOOLS.length + 4);
+    expect(Array.isArray(info.targets)).toBe(true);
+    expect(info.targets.length).toBeGreaterThanOrEqual(5);
+    expect(info.targets.every((t) => t.runtimeAutoMount)).toBe(true);
   });
 
   it('executes board task CRUD and enforces artifact worktree sandbox', async () => {

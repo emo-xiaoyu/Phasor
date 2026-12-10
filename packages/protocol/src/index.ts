@@ -2668,6 +2668,7 @@ export const TerminalHostStatusSchema = z.object({
 export type TerminalHostStatus = z.infer<typeof TerminalHostStatusSchema>;
 
 export const BuiltinSkillIdSchema = z.enum([
+  'phasor-workbench',
   'phasor-orchestration',
   'phasor-browser',
   'phasor-computer'

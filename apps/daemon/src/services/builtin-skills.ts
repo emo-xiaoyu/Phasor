@@ -18,6 +18,9 @@ import {
   buildOrchestrationSkillStub
 } from './orchestration.js';
 
+export const WORKBENCH_SKILL_NAME = 'phasor-workbench';
+export const WORKBENCH_SKILL_VERSION = 'phasor-workbench-v2';
+
 export const BROWSER_SKILL_NAME = 'phasor-browser';
 export const BROWSER_SKILL_VERSION = 'phasor-browser-v3';
 
@@ -96,6 +99,43 @@ const TARGET_DIR_SPECS: SkillTargetDirSpec[] = [
     relRoot: ['.kimi', 'skills']
   }
 ];
+
+export function buildWorkbenchSkillStub(): string {
+  return `---
+name: ${WORKBENCH_SKILL_NAME}
+description: Interact with the local Phasor multi-agent workbench (task context, checklist, sub-topics, board status) AND render live inline interactive HTML/UI previews, animation demos, design comparison cards, SVG/Mermaid diagrams, and local media directly inside Phasor chat.
+---
+<!-- ${WORKBENCH_SKILL_VERSION} -->
+
+# Phasor Workbench & Inline Interactive Preview Skill
+
+When running inside Phasor, these environment variables are injected automatically:
+- \`PHASOR_TASK_ID\`: Current task ID
+- \`PHASOR_RUN_ID\`: Current run ID
+- \`PHASOR_DAEMON_URL\`: Local control plane URL (default \`http://127.0.0.1:4318\`)
+
+## Inline Interactive Previews (Rendered Natively by Phasor for ALL Agents)
+Phasor's chat stream renders rich interactive cards directly inline for EVERY agent (not just one agent):
+- **Interactive UI Mockups, Animation Demos & Design Comparisons**: Whenever the user asks to preview, demonstrate, visualize, animate, or compare UI/style/layout variants directly in chat, output a **single self-contained fenced \`\`\`html-preview block** (pure HTML + inline \`<style>\` + inline \`<script>\` / \`<svg>\`, zero external CDN links) directly in your Markdown reply. Phasor automatically renders it as an interactive sandboxed auto-resizing preview card with Preview / Code / Expand / Copy controls.
+- **DO NOT** return third-party cloud preview URLs (e.g. \`workbuddy.link\`) or only save a local \`.html\` / \`.gif\` file and tell the user to open it externally when the user asked to see it directly on this page.
+- **Diagrams**: Output standard fenced \`\`\`mermaid or \`\`\`svg blocks; Phasor renders them interactively with zoom & SVG export.
+- **Images / Video / Audio**: Reference generated local files (inside the workspace or artifact folder) using standard Markdown \`![caption](relative/or/absolute/path.png)\` (or \`.mp4\` / \`.mp3\`); Phasor streams and renders them inline.
+- **Math**: Standard LaTeX inline \`$...$\` and block \`$$...$$\` formulas are rendered via KaTeX.
+
+## Preferred: Native MCP Tools (\`phasor-workbench\`)
+- \`phasor_get_task_context\` — Read current task title, description, checklist, parent/sub-topics.
+- \`phasor_update_checklist\` — Mark checklist items done (\`completeText\`) or add new items (\`addItems\`).
+- \`phasor_spawn_subtopic\` — Create a parallel sub-topic under the current task.
+- \`phasor_advance_status\` — Move the task on the Kanban board (e.g. \`review\` or \`done\`).
+- \`phasor_ask_user\` — Pause and render an interactive single/multi-select clarification card in chat.
+- \`phasor_web_search\` / \`phasor_web_fetch\` — Unified real-time web search and webpage reading.
+
+## Fallback: Local HTTP Endpoints
+- \`GET $PHASOR_DAEMON_URL/api/tasks\`
+- \`PATCH $PHASOR_DAEMON_URL/api/tasks/$PHASOR_TASK_ID\`
+- \`POST $PHASOR_DAEMON_URL/api/tasks/$PHASOR_TASK_ID/subtopics\`
+`;
+}
 
 export function buildBrowserSkillStub(): string {
   return `---
@@ -241,6 +281,13 @@ export function getBuiltinSkillMeta(skillId: BuiltinSkillId): {
   stub: () => string;
 } {
   switch (skillId) {
+    case 'phasor-workbench':
+      return {
+        id: 'phasor-workbench',
+        dirName: WORKBENCH_SKILL_NAME,
+        version: WORKBENCH_SKILL_VERSION,
+        stub: buildWorkbenchSkillStub
+      };
     case 'phasor-orchestration':
       return {
         id: 'phasor-orchestration',
@@ -266,6 +313,7 @@ export function getBuiltinSkillMeta(skillId: BuiltinSkillId): {
 }
 
 export const ALL_BUILTIN_SKILL_IDS: BuiltinSkillId[] = [
+  'phasor-workbench',
   'phasor-orchestration',
   'phasor-browser',
   'phasor-computer'
@@ -338,6 +386,13 @@ export function inspectAllBuiltinSkills(params: {
 }): BuiltinSkillsStatusResponse {
   const isWin = process.platform === 'win32';
   const skills: BuiltinSkillSummary[] = [
+    inspectSingleBuiltinSkill({
+      skillId: 'phasor-workbench',
+      homeDir: params.homeDir,
+      detectedAgents: params.detectedAgents,
+      enabled: true,
+      availableOnPlatform: true
+    }),
     inspectSingleBuiltinSkill({
       skillId: 'phasor-orchestration',
       homeDir: params.homeDir,
@@ -484,6 +539,8 @@ export function buildBuiltinSkillGuide(params: {
   computerEmergencyStopped: boolean;
 }): string {
   switch (params.skillId) {
+    case 'phasor-workbench':
+      return buildWorkbenchSkillStub();
     case 'phasor-orchestration':
       return buildOrchestrationGuide({
         daemonUrl: params.daemonUrl,

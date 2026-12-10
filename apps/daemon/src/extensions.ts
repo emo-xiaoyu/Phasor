@@ -489,6 +489,197 @@ export async function probeMcpServer(target: {
   });
 }
 
+export interface BuiltinMcpTargetStatus {
+  id: string;
+  agentId: string;
+  label: string;
+  configPath: string;
+  detected: boolean;
+  installed: boolean;
+  runtimeAutoMount: boolean;
+}
+
+interface BuiltinMcpTargetSpec {
+  id: string;
+  agentId: string;
+  label: string;
+  relPath: string[];
+  format: 'json-mcpServers' | 'json-opencode' | 'toml-codex';
+}
+
+const BUILTIN_MCP_TARGET_SPECS: BuiltinMcpTargetSpec[] = [
+  {
+    id: 'claude',
+    agentId: 'claude',
+    label: 'Claude Code (~/.claude.json)',
+    relPath: ['.claude.json'],
+    format: 'json-mcpServers'
+  },
+  {
+    id: 'antigravity',
+    agentId: 'antigravity',
+    label: 'Antigravity (~/.gemini/antigravity/mcp_config.json)',
+    relPath: ['.gemini', 'antigravity', 'mcp_config.json'],
+    format: 'json-mcpServers'
+  },
+  {
+    id: 'gemini',
+    agentId: 'gemini',
+    label: 'Gemini CLI (~/.gemini/settings.json)',
+    relPath: ['.gemini', 'settings.json'],
+    format: 'json-mcpServers'
+  },
+  {
+    id: 'codex',
+    agentId: 'codex',
+    label: 'Codex CLI (~/.codex/config.toml)',
+    relPath: ['.codex', 'config.toml'],
+    format: 'toml-codex'
+  },
+  {
+    id: 'opencode',
+    agentId: 'opencode',
+    label: 'OpenCode (~/.config/opencode/opencode.json)',
+    relPath: ['.config', 'opencode', 'opencode.json'],
+    format: 'json-opencode'
+  },
+  {
+    id: 'codebuddy',
+    agentId: 'codebuddy',
+    label: 'CodeBuddy (~/.codebuddy/mcp.json)',
+    relPath: ['.codebuddy', 'mcp.json'],
+    format: 'json-mcpServers'
+  },
+  {
+    id: 'kimi',
+    agentId: 'kimi',
+    label: 'Kimi CLI (~/.kimi/mcp.json)',
+    relPath: ['.kimi', 'mcp.json'],
+    format: 'json-mcpServers'
+  }
+];
+
+function isBuiltinMcpInstalledInFile(filePath: string, format: BuiltinMcpTargetSpec['format']): boolean {
+  if (!fs.existsSync(filePath)) return false;
+  try {
+    if (format === 'toml-codex') {
+      const raw = fs.readFileSync(filePath, 'utf8');
+      return /^\[mcp_servers\.(?:"phasor-workbench"|phasor-workbench|phasor)\]/m.test(raw);
+    }
+    const parsed = readJsonSafe<Record<string, unknown>>(filePath);
+    if (!parsed) return false;
+    if (format === 'json-opencode') {
+      const map = parsed.mcp as Record<string, unknown> | undefined;
+      return Boolean(map && (map['phasor-workbench'] || map.phasor));
+    }
+    const map = parsed.mcpServers as Record<string, unknown> | undefined;
+    return Boolean(map && (map['phasor-workbench'] || map.phasor));
+  } catch {
+    return false;
+  }
+}
+
+export function inspectBuiltinMcpTargets(
+  availableAgentIds: Set<string>,
+  homeDir?: string
+): BuiltinMcpTargetStatus[] {
+  const home = homeDir ?? os.homedir();
+  return BUILTIN_MCP_TARGET_SPECS.map((spec) => {
+    const configPath = path.join(home, ...spec.relPath);
+    const parentRoot =
+      spec.relPath.length > 1 ? path.join(home, spec.relPath[0]) : path.join(home, '.claude');
+    const detected = Boolean(
+      availableAgentIds.has(spec.agentId) || fs.existsSync(configPath) || fs.existsSync(parentRoot)
+    );
+    const installed = isBuiltinMcpInstalledInFile(configPath, spec.format);
+    return {
+      id: spec.id,
+      agentId: spec.agentId,
+      label: spec.label,
+      configPath,
+      detected,
+      installed,
+      runtimeAutoMount: true
+    };
+  });
+}
+
+function escapeTomlString(value: string): string {
+  return value.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+}
+
+export function syncBuiltinMcpToTargets(params: {
+  command: string;
+  args: string[];
+  availableAgentIds: Set<string>;
+  targetIds?: string[];
+  homeDir?: string;
+}): { syncedPaths: string[]; targets: BuiltinMcpTargetStatus[] } {
+  const home = params.homeDir ?? os.homedir();
+  const currentTargets = inspectBuiltinMcpTargets(params.availableAgentIds, home);
+  const explicitSet =
+    Array.isArray(params.targetIds) && params.targetIds.length > 0 ? new Set(params.targetIds) : null;
+  const syncedPaths: string[] = [];
+
+  for (const spec of BUILTIN_MCP_TARGET_SPECS) {
+    const status = currentTargets.find((t) => t.id === spec.id);
+    const shouldWrite = explicitSet ? explicitSet.has(spec.id) : Boolean(status?.detected);
+    if (!shouldWrite) continue;
+
+    const configPath = path.join(home, ...spec.relPath);
+    try {
+      fs.mkdirSync(path.dirname(configPath), { recursive: true });
+      if (spec.format === 'toml-codex') {
+        const existing = fs.existsSync(configPath) ? fs.readFileSync(configPath, 'utf8') : '';
+        const sectionHeader = '[mcp_servers."phasor-workbench"]';
+        const argsLiteral = params.args.map((a) => `"${escapeTomlString(a)}"`).join(', ');
+        const block = `${sectionHeader}\ncommand = "${escapeTomlString(params.command)}"\nargs = [${argsLiteral}]\n`;
+        const cleaned = existing
+          .replace(/^\[mcp_servers\.(?:"phasor-workbench"|phasor-workbench)\][\s\S]*?(?=^\[|\s*$)/gm, '')
+          .trimEnd();
+        const nextToml = cleaned ? `${cleaned}\n\n${block}` : block;
+        fs.writeFileSync(configPath, nextToml, 'utf8');
+      } else if (spec.format === 'json-opencode') {
+        const current = readJsonSafe<Record<string, unknown>>(configPath) ?? {};
+        const existingMap =
+          current.mcp && typeof current.mcp === 'object'
+            ? { ...(current.mcp as Record<string, unknown>) }
+            : {};
+        existingMap['phasor-workbench'] = {
+          type: 'local',
+          command: [params.command, ...params.args],
+          enabled: true
+        };
+        fs.writeFileSync(configPath, JSON.stringify({ ...current, mcp: existingMap }, null, 2), 'utf8');
+      } else {
+        const current = readJsonSafe<Record<string, unknown>>(configPath) ?? {};
+        const existingMap =
+          current.mcpServers && typeof current.mcpServers === 'object'
+            ? { ...(current.mcpServers as Record<string, unknown>) }
+            : {};
+        existingMap['phasor-workbench'] = {
+          type: 'stdio',
+          command: params.command,
+          args: params.args
+        };
+        fs.writeFileSync(
+          configPath,
+          JSON.stringify({ ...current, mcpServers: existingMap }, null, 2),
+          'utf8'
+        );
+      }
+      syncedPaths.push(configPath);
+    } catch {
+      // Ignore unwritable target config files without aborting remaining targets
+    }
+  }
+
+  return {
+    syncedPaths,
+    targets: inspectBuiltinMcpTargets(params.availableAgentIds, home)
+  };
+}
+
 export function syncCustomMcpToLocal(customServers: CustomMcpServer[]): { syncedPaths: string[] } {
   const home = os.homedir();
   const enabled = customServers.filter((s) => s.enabled);

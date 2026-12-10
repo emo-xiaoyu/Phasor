@@ -167,6 +167,7 @@ import {
 } from './services/browser-bridge.js';
 import {
   buildBuiltinSkillGuide,
+  buildWorkbenchSkillStub,
   inspectAllBuiltinSkills,
   installBuiltinSkills,
   syncInstalledBuiltinSkills,
@@ -186,15 +187,18 @@ import {
 import { collectTaskSubagentTraces } from './services/subagent-trace.js';
 import { runUnifiedWebFetch, runUnifiedWebSearch } from './services/web-search.js';
 import {
+  type BuiltinMcpTargetStatus,
   createPhasorSkill,
   deletePhasorSkill,
   discoverLocalMcpServers,
   discoverLocalSkills,
   dispatchWebhookPayload,
   getLanUrls,
+  inspectBuiltinMcpTargets,
   listWslDistros,
   probeMcpServer,
   readSkillMarkdown,
+  syncBuiltinMcpToTargets,
   syncCustomMcpToLocal,
   testSshHost
 } from './extensions.js';
@@ -3385,37 +3389,7 @@ rl.on('line', async (line) => {
 `;
       fs.writeFileSync(mcpPath, mcpSource, 'utf8');
 
-      const skillContent = `---
-name: phasor-workbench
-description: Interact with the local Phasor multi-agent workbench (task context, checklist, sub-topics, board status) AND render live inline interactive HTML/UI previews, animation demos, design comparison cards, SVG/Mermaid diagrams, and local media directly inside Phasor chat.
----
-
-# Phasor Workbench & Inline Interactive Preview Skill
-
-When running inside Phasor, these environment variables are injected automatically:
-- \`PHASOR_TASK_ID\`: Current task ID
-- \`PHASOR_RUN_ID\`: Current run ID
-- \`PHASOR_DAEMON_URL\`: Local control plane URL (default \`http://127.0.0.1:4318\`)
-
-## Inline Interactive Previews (Rendered Natively by Phasor for ALL Agents)
-Phasor's chat stream renders rich interactive cards directly inline for EVERY agent (not just one agent):
-- **Interactive UI Mockups, Animation Demos & Design Comparisons**: Whenever the user asks to preview, demonstrate, visualize, animate, or compare UI/style/layout variants directly in chat, output a **single self-contained fenced \`\`\`html-preview block** (pure HTML + inline \`<style>\` + inline \`<script>\` / \`<svg>\`, zero external CDN links) directly in your Markdown reply. Phasor automatically renders it as an interactive sandboxed auto-resizing preview card with Preview / Code / Expand / Copy controls.
-- **DO NOT** return third-party cloud preview URLs (e.g. \`workbuddy.link\`) or only save a local \`.html\` / \`.gif\` file and tell the user to open it externally when the user asked to see it directly on this page.
-- **Diagrams**: Output standard fenced \`\`\`mermaid or \`\`\`svg blocks; Phasor renders them interactively with zoom & SVG export.
-- **Images / Video / Audio**: Reference generated local files (inside the workspace or artifact folder) using standard Markdown \`![caption](relative/or/absolute/path.png)\` (or \`.mp4\` / \`.mp3\`); Phasor streams and renders them inline.
-- **Math**: Standard LaTeX inline \`$...$\` and block \`$$...$$\` formulas are rendered via KaTeX.
-
-## Preferred: Native MCP Tools (\`phasor-workbench\`)
-- \`phasor_get_task_context\` — Read current task title, description, checklist, parent/sub-topics.
-- \`phasor_update_checklist\` — Mark checklist items done (\`completeText\`) or add new items (\`addItems\`).
-- \`phasor_spawn_subtopic\` — Create a parallel sub-topic under the current task.
-- \`phasor_advance_status\` — Move the task on the Kanban board (e.g. \`review\` or \`done\`).
-
-## Fallback: Local HTTP Endpoints
-- \`GET $PHASOR_DAEMON_URL/api/tasks\`
-- \`PATCH $PHASOR_DAEMON_URL/api/tasks/$PHASOR_TASK_ID\`
-- \`POST $PHASOR_DAEMON_URL/api/tasks/$PHASOR_TASK_ID/subtopics\`
-`;
+      const skillContent = buildWorkbenchSkillStub();
       if (process.env.VITEST) {
         for (const dir of [
           path.join(os.homedir(), '.phasor', 'skills', 'phasor-workbench'),
@@ -3626,6 +3600,37 @@ Phasor's chat stream renders rich interactive cards directly inline for EVERY ag
   syncMcpToLocal(): { syncedPaths: string[] } {
     const res = syncCustomMcpToLocal(this.store.getSettings().mcp.servers);
     this.log('info', 'mcp', `Synced custom MCP servers to ${res.syncedPaths.length} local config(s)`);
+    return res;
+  }
+
+  getBuiltinMcpBridgeInfo(): {
+    scriptPath: string;
+    targets: BuiltinMcpTargetStatus[];
+  } {
+    const available = new Set(detectAgents().filter((a) => a.available).map((a) => a.id));
+    return {
+      scriptPath: this.getWorkbenchMcpScriptPath(),
+      targets: inspectBuiltinMcpTargets(available)
+    };
+  }
+
+  syncBuiltinMcpToLocal(targetIds?: string[]): {
+    syncedPaths: string[];
+    targets: BuiltinMcpTargetStatus[];
+  } {
+    this.ensureWorkbenchControlSkill();
+    const available = new Set(detectAgents().filter((a) => a.available).map((a) => a.id));
+    const res = syncBuiltinMcpToTargets({
+      command: 'node',
+      args: [this.getWorkbenchMcpScriptPath()],
+      availableAgentIds: available,
+      targetIds
+    });
+    this.log(
+      'info',
+      'mcp',
+      `Synced built-in phasor-workbench MCP to ${res.syncedPaths.length} local agent config(s)`
+    );
     return res;
   }
 
