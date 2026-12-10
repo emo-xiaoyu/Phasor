@@ -22,7 +22,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api';
 import { useI18n } from '../i18n';
 import { extractSubagentWorkers } from '../lib/subagent-tracker';
-import { usePhasorStore } from '../store';
+import { type OpenFileOptions, usePhasorStore } from '../store';
 import { AgentBrandIcon } from './AgentBrandIcon';
 import { type ActiveSubagentBrief, ExecutionTraceView } from './ExecutionTraceView';
 import { LiveSubagentDeck } from './LiveSubagentDeck';
@@ -977,7 +977,7 @@ export function DelegationDetailDrawer({
   streamingNodeIds: Record<string, boolean>;
   onClose: () => void;
   onTrace: (id: string) => void;
-  onOpenFile: (filePath: string) => void;
+  onOpenFile: (filePath: string, options?: OpenFileOptions) => void;
 }) {
   const { t, locale } = useI18n();
   const agents = usePhasorStore((s) => s.agents);

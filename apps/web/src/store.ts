@@ -44,7 +44,25 @@ import { create } from 'zustand';
 import { api, openExternalBrowserUrl, setActiveTargetUrl } from './api';
 import type { Locale } from './i18n';
 import { resolveAgentSelectionDefaults } from './lib/agent-defaults';
+import type { FileDiffSummary } from './lib/diff-utils';
+import { parseFileReference } from './lib/file-ref';
 import { speakPhasorNotice } from './lib/voice';
+
+export interface PreviewFileState {
+  path: string;
+  content: string;
+  highlightRange?: { start: number; end: number } | null;
+  preferDiff?: boolean;
+  stepDiff?: FileDiffSummary | null;
+  jumpNonce?: number;
+}
+
+export interface OpenFileOptions {
+  lineStart?: number | null;
+  lineEnd?: number | null;
+  preferDiff?: boolean;
+  stepDiff?: FileDiffSummary | null;
+}
 
 export type MainViewMode = 'chat' | 'board' | 'canvas';
 export type SidebarTab = 'bot' | 'sessions' | 'tasks';
@@ -341,7 +359,7 @@ interface PhasorUiState {
   providerBalances: Record<string, AccountBalanceInfo>;
   activeLoginSession: AgentLoginSession | null;
   authModalState: AgentAuthModalState | null;
-  previewFile: { path: string; content: string } | null;
+  previewFile: PreviewFileState | null;
   danmakuItems: DanmakuItem[];
   resourceSnapshot: ResourceSnapshot | null;
   inspectorWidth: number;
@@ -413,8 +431,8 @@ interface PhasorUiState {
   cancelAgentLogin: (sessionId: string) => Promise<void>;
   switchAgentAccount: (profileId: string) => Promise<void>;
   saveSettings: (patch: Partial<PhasorSettings>) => Promise<void>;
-  setPreviewFile: (file: { path: string; content: string } | null) => void;
-  openFileInInspector: (taskId: string, filePath: string) => Promise<void>;
+  setPreviewFile: (file: PreviewFileState | null) => void;
+  openFileInInspector: (taskId: string, filePath: string, options?: OpenFileOptions) => Promise<void>;
 
   bootstrap: () => Promise<void>;
   refreshResources: () => Promise<void>;
@@ -930,7 +948,24 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
     set({ settings: res.settings, systemProxy: res.systemProxy });
   },
   setPreviewFile: (previewFile) => set({ previewFile }),
-  async openFileInInspector(taskId, filePath) {
+  async openFileInInspector(taskId, filePath, options) {
+    const stateNow = get();
+    const task = stateNow.tasks.find((t) => t.id === taskId);
+    const workspaceFiles = stateNow.filesByTask[taskId] ?? [];
+    const parsed = parseFileReference(filePath, {
+      worktreePath: task?.worktreePath,
+      repoPath: task?.repoPath,
+      workspaceFiles
+    });
+    const cleanPath = parsed.path || filePath;
+    const lineStart = options?.lineStart ?? parsed.lineStart;
+    const lineEnd = options?.lineEnd ?? parsed.lineEnd ?? lineStart;
+    const highlightRange =
+      lineStart !== null && lineStart !== undefined && lineStart > 0
+        ? { start: lineStart, end: Math.max(lineStart, lineEnd ?? lineStart) }
+        : null;
+    const jumpNonce = Date.now();
+
     set((state) => {
       const next = state.inspectorPanels.includes('files')
         ? state.inspectorPanels
@@ -938,10 +973,28 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
       return { showInspector: true, inspectorTab: 'files', inspectorPanels: next };
     });
     try {
-      const res = await api.readArtifact(taskId, filePath);
-      set({ previewFile: res });
+      const res = await api.readArtifact(taskId, cleanPath);
+      set({
+        previewFile: {
+          path: cleanPath,
+          content: res.content,
+          highlightRange,
+          preferDiff: Boolean(options?.preferDiff),
+          stepDiff: options?.stepDiff ?? null,
+          jumpNonce
+        }
+      });
     } catch {
-      set({ previewFile: { path: filePath, content: 'Unable to read file from workspace.' } });
+      set({
+        previewFile: {
+          path: cleanPath,
+          content: 'Unable to read file from workspace.',
+          highlightRange,
+          preferDiff: Boolean(options?.preferDiff),
+          stepDiff: options?.stepDiff ?? null,
+          jumpNonce
+        }
+      });
     }
   },
 

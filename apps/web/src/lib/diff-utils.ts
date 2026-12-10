@@ -582,3 +582,102 @@ export function lookupFileGitDiff(
   }
   return null;
 }
+
+export function lookupParsedFileDiff(
+  files: ParsedFileDiff[],
+  filePath: string | null | undefined
+): ParsedFileDiff | null {
+  if (!filePath || files.length === 0) return null;
+  const norm = filePath.replace(/\\/g, '/').replace(/^\.\//, '');
+  const lower = norm.toLowerCase();
+  const exact = files.find((f) => f.filePath.replace(/\\/g, '/').toLowerCase() === lower);
+  if (exact) return exact;
+  return (
+    files.find((f) => {
+      const fl = f.filePath.replace(/\\/g, '/').toLowerCase();
+      return fl.endsWith(`/${lower}`) || lower.endsWith(`/${fl}`);
+    }) ?? null
+  );
+}
+
+export interface MergedFileDiffRow {
+  kind: 'ctx' | 'add' | 'del';
+  text: string;
+  oldLine: number | null;
+  newLine: number | null;
+  /** 0-based index into current file's lines array for syntax highlighting; null for deleted lines */
+  fileLineIndex: number | null;
+  hunkIndex: number | null;
+}
+
+/**
+ * Merges a file's current lines with its parsed unified Git diff hunks into a continuous
+ * inline red/green editor view with exact old/new line numbers.
+ */
+export function buildMergedInlineFileDiff(
+  fileLines: string[],
+  parsedDiff: ParsedFileDiff
+): MergedFileDiffRow[] {
+  const rows: MergedFileDiffRow[] = [];
+  const sortedHunks = [...parsedDiff.hunks].sort((a, b) => a.newStart - b.newStart);
+  let cursorNew = 1;
+  let oldDelta = 0;
+
+  sortedHunks.forEach((hunk, hunkIdx) => {
+    const targetStart = Math.max(1, hunk.newStart);
+    while (cursorNew < targetStart && cursorNew <= fileLines.length) {
+      rows.push({
+        kind: 'ctx',
+        text: fileLines[cursorNew - 1] ?? '',
+        oldLine: Math.max(1, cursorNew - oldDelta),
+        newLine: cursorNew,
+        fileLineIndex: cursorNew - 1,
+        hunkIndex: null
+      });
+      cursorNew += 1;
+    }
+
+    for (const line of hunk.lines) {
+      if (line.kind === 'del') {
+        rows.push({
+          kind: 'del',
+          text: line.text,
+          oldLine: line.oldLine,
+          newLine: null,
+          fileLineIndex: null,
+          hunkIndex: hunkIdx
+        });
+      } else {
+        const nLine = line.newLine ?? cursorNew;
+        const idx = nLine >= 1 && nLine <= fileLines.length ? nLine - 1 : null;
+        rows.push({
+          kind: line.kind,
+          text: idx !== null ? fileLines[idx] : line.text,
+          oldLine: line.oldLine,
+          newLine: nLine,
+          fileLineIndex: idx,
+          hunkIndex: line.kind === 'add' ? hunkIdx : null
+        });
+        if (nLine >= cursorNew) {
+          cursorNew = nLine + 1;
+        }
+      }
+    }
+
+    oldDelta += hunk.newCount - hunk.oldCount;
+  });
+
+  while (cursorNew <= fileLines.length) {
+    rows.push({
+      kind: 'ctx',
+      text: fileLines[cursorNew - 1] ?? '',
+      oldLine: Math.max(1, cursorNew - oldDelta),
+      newLine: cursorNew,
+      fileLineIndex: cursorNew - 1,
+      hunkIndex: null
+    });
+    cursorNew += 1;
+  }
+
+  return rows;
+}

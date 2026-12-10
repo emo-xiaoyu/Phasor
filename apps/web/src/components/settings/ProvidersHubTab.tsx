@@ -25,7 +25,7 @@ import { useEffect, useState } from 'react';
 import { api } from '../../api';
 import { useI18n } from '../../i18n';
 import { usePhasorStore } from '../../store';
-import { AgentBrandIcon } from '../AgentBrandIcon';
+import { AgentBrandIcon, ProviderBrandIcon } from '../AgentBrandIcon';
 import { TokenPlanUsageStrip } from './TokenPlanUsageStrip';
 
 interface ProviderPreset {
@@ -488,8 +488,13 @@ export function ProvidersHubTab() {
               >
                 <div className="flex w-full items-center justify-between gap-1.5">
                   <div className="flex min-w-0 items-center gap-1.5">
-                    <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-slate-900 text-[9px] font-bold text-white">
-                      {preset.badge}
+                    <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border border-slate-200/80 bg-white shadow-2xs">
+                      <ProviderBrandIcon
+                        presetId={preset.presetId}
+                        name={preset.name}
+                        baseUrl={preset.baseUrl}
+                        size={15}
+                      />
                     </span>
                     <span className="truncate text-[11px] font-semibold text-slate-900">
                       {preset.name}
@@ -533,7 +538,14 @@ export function ProvidersHubTab() {
       <div className="space-y-4 rounded-2xl border border-slate-200/90 bg-white p-5 shadow-2xs">
         <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-3">
           <div className="flex flex-wrap items-center gap-2">
-            <Cloud className="h-4 w-4 text-sky-600" />
+            <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border border-slate-200/80 bg-slate-50">
+              <ProviderBrandIcon
+                presetId={draft.presetId}
+                name={draft.name}
+                baseUrl={draft.baseUrl}
+                size={16}
+              />
+            </span>
             <span className="text-sm font-bold text-slate-900">{draft.name}</span>
             {providerBalances[draft.id]?.summaryText && (
               <span className="inline-flex items-center gap-1 rounded-md bg-emerald-50 px-2 py-0.5 font-mono text-[10px] font-semibold text-emerald-700">

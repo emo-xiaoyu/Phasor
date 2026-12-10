@@ -44,7 +44,7 @@ import {
   type FileDiffSummary
 } from '../lib/diff-utils';
 import { applePanelSpring } from '../lib/motion';
-import { usePhasorStore } from '../store';
+import { type OpenFileOptions, usePhasorStore } from '../store';
 import { MarkdownView } from './MarkdownView';
 
 type ToolCategory =
@@ -94,6 +94,8 @@ interface ParsedToolStep {
   planSteps?: PlanStepItem[];
   diffSummary?: FileDiffSummary | null;
   filePathToOpen: string | null;
+  lineStart?: number | null;
+  lineEnd?: number | null;
   inputPreview: string;
   outputPreview: string;
   status: 'running' | 'done' | 'error';
@@ -137,7 +139,7 @@ interface ExecutionTraceViewProps {
   streamingNodeIds: Record<string, boolean>;
   worktreePath?: string;
   onTraceNode: (nodeId: string) => void;
-  onOpenFile: (filePath: string) => void;
+  onOpenFile: (filePath: string, options?: OpenFileOptions) => void;
 }
 
 function tryParseJson(raw: string): Record<string, unknown> | null {
@@ -196,6 +198,8 @@ function classifyToolCall(
   planSteps?: PlanStepItem[];
   diffSummary?: FileDiffSummary | null;
   filePathToOpen: string | null;
+  lineStart?: number | null;
+  lineEnd?: number | null;
   inputPreview: string;
 } {
   const parsed = tryParseJson(node.content);
@@ -214,9 +218,11 @@ function classifyToolCall(
   const acpKind = String(node.meta?.acpKind ?? '').toLowerCase();
   const acpDisplayTitle = String(node.meta?.displayTitle ?? '').trim();
   const acpLocations = Array.isArray(node.meta?.locations)
-    ? (node.meta?.locations as Array<{ path?: string }>)
+    ? (node.meta?.locations as Array<{ path?: string; line?: number }>)
     : [];
-  const acpLocPath = acpLocations.find((l) => typeof l?.path === 'string' && l.path)?.path ?? '';
+  const acpLoc = acpLocations.find((l) => typeof l?.path === 'string' && l.path);
+  const acpLocPath = acpLoc?.path ?? '';
+  const acpLocLine = typeof acpLoc?.line === 'number' && acpLoc.line > 0 ? acpLoc.line : null;
   const params =
     (parsed?.parameters as Record<string, unknown> | undefined) ??
     (parsed?.input as Record<string, unknown> | undefined) ??
@@ -419,11 +425,22 @@ function classifyToolCall(
   ).trim();
   const relPath = rawPath ? stripWorkspacePrefix(rawPath, worktreePath) : '';
 
-  const startLine = params.StartLine ?? params.startLine;
-  const endLine = params.EndLine ?? params.endLine;
+  const rawStartLine =
+    params.StartLine ?? params.startLine ?? params.start_line ?? params.offset ?? acpLocLine;
+  const rawEndLine = params.EndLine ?? params.endLine ?? params.end_line;
+  const rawLimit = params.limit;
+  const lineStartNum = typeof rawStartLine === 'number' && rawStartLine > 0 ? rawStartLine : null;
+  const lineEndNum =
+    typeof rawEndLine === 'number' && rawEndLine > 0
+      ? rawEndLine
+      : lineStartNum !== null && typeof rawLimit === 'number' && rawLimit > 0
+        ? lineStartNum + rawLimit - 1
+        : lineStartNum;
   const lineSuffix =
-    typeof startLine === 'number' && typeof endLine === 'number'
-      ? ` L${startLine}-${endLine}`
+    lineStartNum !== null
+      ? lineEndNum !== null && lineEndNum > lineStartNum
+        ? ` L${lineStartNum}-${lineEndNum}`
+        : ` L${lineStartNum}`
       : '';
 
   // 1. Skill read vs skill execution
@@ -595,6 +612,8 @@ function classifyToolCall(
       toolName: rawName || 'read_file',
       target,
       filePathToOpen: !isSearchTool && relPath ? relPath : null,
+      lineStart: lineStartNum,
+      lineEnd: lineEndNum,
       inputPreview: JSON.stringify(params, null, 2)
     };
   }
@@ -615,6 +634,8 @@ function classifyToolCall(
       target: relPath || rawName,
       diffSummary,
       filePathToOpen: relPath || null,
+      lineStart: lineStartNum,
+      lineEnd: lineEndNum,
       inputPreview: JSON.stringify(params, null, 2)
     };
   }
@@ -861,6 +882,8 @@ export function ExecutionTraceView({
               ? lookupFileGitDiff(gitDiffByFile, info.filePathToOpen || info.target)
               : null),
           filePathToOpen: info.filePathToOpen,
+          lineStart: info.lineStart ?? null,
+          lineEnd: info.lineEnd ?? null,
           inputPreview: info.inputPreview,
           outputPreview: parsedErr ? JSON.stringify(parsedErr, null, 2) : '',
           status: parsedErr ? 'error' : isActive ? 'running' : 'done',
@@ -1547,9 +1570,15 @@ export function ExecutionTraceView({
                 type="button"
                 onClick={(e) => {
                   e.stopPropagation();
-                  onOpenFile(step.filePathToOpen!);
+                  const isEdited = step.category === 'file_write' || step.category === 'file_delete';
+                  onOpenFile(step.filePathToOpen!, {
+                    lineStart: step.lineStart ?? null,
+                    lineEnd: step.lineEnd ?? null,
+                    preferDiff: isEdited,
+                    stepDiff: isEdited ? (step.diffSummary ?? null) : null
+                  });
                 }}
-                className="min-w-0 truncate text-left font-mono text-[11.5px] hover:underline"
+                className="min-w-0 truncate text-left font-mono text-[11.5px] hover:text-sky-700 hover:underline"
               >
                 {dirPrefix && <span className="text-slate-400">{dirPrefix}</span>}
                 <span className="font-medium text-slate-800">{fileLeaf}</span>
@@ -1638,11 +1667,23 @@ export function ExecutionTraceView({
                 {step.filePathToOpen && (
                   <button
                     type="button"
-                    onClick={() => onOpenFile(step.filePathToOpen!)}
+                    onClick={() => {
+                      const isEdited = step.category === 'file_write' || step.category === 'file_delete';
+                      onOpenFile(step.filePathToOpen!, {
+                        lineStart: step.lineStart ?? null,
+                        lineEnd: step.lineEnd ?? null,
+                        preferDiff: isEdited,
+                        stepDiff: isEdited ? (step.diffSummary ?? null) : null
+                      });
+                    }}
                     className="inline-flex items-center gap-1 rounded-md border border-sky-200 bg-sky-50 px-2 py-0.5 text-[10px] font-medium text-sky-700 hover:bg-sky-100"
                   >
                     <FileCode2 className="h-3 w-3" />
-                    {t.trace.openInFiles}
+                    {step.category === 'file_write'
+                      ? isZh
+                        ? '在文件中查看变动'
+                        : 'View Diff in Files'
+                      : t.trace.openInFiles}
                   </button>
                 )}
                 <button
