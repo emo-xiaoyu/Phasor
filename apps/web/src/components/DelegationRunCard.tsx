@@ -627,7 +627,7 @@ export function DelegationGroupCard({
         ? 'bg-gradient-to-r from-rose-300/90 via-rose-200/90 to-slate-200/90'
         : hubState === 'warning'
           ? 'bg-gradient-to-r from-amber-300/90 via-amber-200/80 to-slate-200/90'
-          : 'bg-gradient-to-r from-emerald-200/75 via-slate-200/90 to-slate-200/90';
+          : 'bg-gradient-to-r from-indigo-200/75 via-sky-200/70 to-slate-200/90';
   const leftDotClass =
     hubState === 'running'
       ? 'bg-sky-400 shadow-[0_0_8px_rgba(14,165,233,0.9)] phasor-orb-pulse'
@@ -635,7 +635,7 @@ export function DelegationGroupCard({
         ? 'bg-rose-400 shadow-[0_0_6px_rgba(244,63,94,0.75)]'
         : hubState === 'warning'
           ? 'bg-amber-400'
-          : 'bg-emerald-400/85';
+          : 'bg-sky-300/85';
   const rightDotClass =
     hubState === 'running'
       ? 'bg-violet-400 shadow-[0_0_9px_rgba(139,92,246,0.9)] phasor-orb-pulse'
