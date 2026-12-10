@@ -67,7 +67,21 @@ export function registerTaskRoutes(
 
   // Built-in Browser Control routes
   const handleBrowserPost = (
-    action: 'navigate' | 'snapshot' | 'screenshot' | 'click' | 'type' | 'scroll' | 'eval' | 'reload'
+    action:
+      | 'navigate'
+      | 'snapshot'
+      | 'screenshot'
+      | 'click'
+      | 'type'
+      | 'select'
+      | 'drag'
+      | 'hover'
+      | 'press_key'
+      | 'wait'
+      | 'inspect'
+      | 'scroll'
+      | 'eval'
+      | 'reload'
   ) => async (c: Context) => {
     let body: Record<string, unknown> = {};
     try {
@@ -90,6 +104,12 @@ export function registerTaskRoutes(
   app.post('/api/browser/screenshot', handleBrowserPost('screenshot'));
   app.post('/api/browser/click', handleBrowserPost('click'));
   app.post('/api/browser/type', handleBrowserPost('type'));
+  app.post('/api/browser/select', handleBrowserPost('select'));
+  app.post('/api/browser/drag', handleBrowserPost('drag'));
+  app.post('/api/browser/hover', handleBrowserPost('hover'));
+  app.post('/api/browser/press-key', handleBrowserPost('press_key'));
+  app.post('/api/browser/wait', handleBrowserPost('wait'));
+  app.post('/api/browser/inspect', handleBrowserPost('inspect'));
   app.post('/api/browser/scroll', handleBrowserPost('scroll'));
   app.post('/api/browser/eval', handleBrowserPost('eval'));
   app.post('/api/browser/reload', handleBrowserPost('reload'));

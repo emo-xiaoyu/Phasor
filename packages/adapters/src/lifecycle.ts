@@ -1520,15 +1520,23 @@ export function startAgentLoginFlow(params: {
   const { agentId, dataDir, envOverrides, loginMode, oauthProvider, oauthMethod, forceReauth, onUpdate } = params;
   const shimPath = ensureBrowserCaptureShim(dataDir);
   const cbEnv: Record<string, string> =
-    agentId === 'codebuddy' && oauthProvider?.trim()
-      ? {
-          CODEBUDDY_INTERNET_ENVIRONMENT:
-            oauthProvider.trim().toLowerCase() === 'ioa'
-              ? 'ioa'
-              : oauthProvider.trim().toLowerCase() === 'external'
-                ? 'external'
-                : 'internal'
-        }
+    agentId === 'codebuddy'
+      ? (() => {
+          const prov = (oauthProvider?.trim() || 'internal').toLowerCase();
+          const internetEnv = prov === 'ioa' ? 'ioa' : prov === 'external' ? 'external' : 'internal';
+          const isIntl = internetEnv === 'external';
+          return {
+            CODEBUDDY_INTERNET_ENVIRONMENT: internetEnv,
+            CODEBUDDY_BASE_URL: isIntl ? 'https://www.codebuddy.ai/v2' : 'https://www.codebuddy.cn/v2',
+            ...(!isIntl
+              ? {
+                  NO_PROXY: 'localhost,127.0.0.1,::1,.codebuddy.cn,www.codebuddy.cn,.tencent.com,copilot.tencent.com,.workbuddy.cn',
+                  no_proxy: 'localhost,127.0.0.1,::1,.codebuddy.cn,www.codebuddy.cn,.tencent.com,copilot.tencent.com,.workbuddy.cn',
+                  PHASOR_DISABLE_SYSTEM_PROXY: '1'
+                }
+              : {})
+          };
+        })()
       : {};
   const subEnv = buildSubprocessEnv({
     ...envOverrides,

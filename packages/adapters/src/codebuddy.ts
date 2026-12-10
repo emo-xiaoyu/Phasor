@@ -209,6 +209,33 @@ export const codebuddyAdapter: AgentAdapter = {
       if (!ctx.envOverrides.CODEBUDDY_API_KEY) {
         unsetEnvKeys.push('CODEBUDDY_API_KEY', 'CODEBUDDY_AUTH_TOKEN');
       }
+      // Route CN (internal/ioa) accounts explicitly to https://www.codebuddy.cn/v2 and bypass
+      // local system proxies that frequently reset TLS connections to Tencent Cloud CN endpoints.
+      const internetEnv = (ctx.envOverrides.CODEBUDDY_INTERNET_ENVIRONMENT || 'internal').trim().toLowerCase();
+      const isInternational = internetEnv === 'external';
+      const baseUrl =
+        ctx.envOverrides.CODEBUDDY_BASE_URL?.trim() ||
+        (isInternational ? 'https://www.codebuddy.ai/v2' : 'https://www.codebuddy.cn/v2');
+      const cnNoProxy =
+        'localhost,127.0.0.1,::1,.codebuddy.cn,www.codebuddy.cn,.tencent.com,copilot.tencent.com,.workbuddy.cn';
+      const mergedNoProxy = ctx.envOverrides.NO_PROXY
+        ? `${ctx.envOverrides.NO_PROXY},${cnNoProxy}`
+        : cnNoProxy;
+      effectiveCtx = {
+        ...ctx,
+        envOverrides: {
+          ...ctx.envOverrides,
+          CODEBUDDY_INTERNET_ENVIRONMENT: internetEnv,
+          CODEBUDDY_BASE_URL: baseUrl,
+          ...(!isInternational
+            ? {
+                NO_PROXY: mergedNoProxy,
+                no_proxy: mergedNoProxy,
+                PHASOR_DISABLE_SYSTEM_PROXY: '1'
+              }
+            : {})
+        }
+      };
     }
 
     const args = ['--acp'];

@@ -1439,6 +1439,22 @@ async function probeCodeBuddy(
   envOverrides: Record<string, string> = {}
 ): Promise<AgentDetection> {
   const configDir = envOverrides.CODEBUDDY_CONFIG_DIR || path.join(os.homedir(), '.codebuddy');
+  const internetEnv = (envOverrides.CODEBUDDY_INTERNET_ENVIRONMENT || 'internal').trim().toLowerCase();
+  const isInternational = internetEnv === 'external';
+  const effectiveProbeEnv: Record<string, string> = {
+    ...envOverrides,
+    CODEBUDDY_INTERNET_ENVIRONMENT: internetEnv,
+    CODEBUDDY_BASE_URL:
+      envOverrides.CODEBUDDY_BASE_URL?.trim() ||
+      (isInternational ? 'https://www.codebuddy.ai/v2' : 'https://www.codebuddy.cn/v2'),
+    ...(!isInternational
+      ? {
+          NO_PROXY: 'localhost,127.0.0.1,::1,.codebuddy.cn,www.codebuddy.cn,.tencent.com,copilot.tencent.com,.workbuddy.cn',
+          no_proxy: 'localhost,127.0.0.1,::1,.codebuddy.cn,www.codebuddy.cn,.tencent.com,copilot.tencent.com,.workbuddy.cn',
+          PHASOR_DISABLE_SYSTEM_PROXY: '1'
+        }
+      : {})
+  };
   let authError: string | null = null;
   let liveModels: AgentModelOption[] = [];
   let liveDefaultModel: string | null = null;
@@ -1446,7 +1462,7 @@ async function probeCodeBuddy(
   await new Promise<void>((resolve) => {
     const target = resolveSpawnTarget('codebuddy', ['--acp']);
     const child = spawn(target.command, target.args, {
-      env: buildSubprocessEnv(envOverrides),
+      env: buildSubprocessEnv(effectiveProbeEnv),
       shell: target.shell,
       windowsHide: true,
       stdio: ['pipe', 'pipe', 'pipe']

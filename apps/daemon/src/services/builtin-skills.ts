@@ -19,7 +19,7 @@ import {
 } from './orchestration.js';
 
 export const BROWSER_SKILL_NAME = 'phasor-browser';
-export const BROWSER_SKILL_VERSION = 'phasor-browser-v2';
+export const BROWSER_SKILL_VERSION = 'phasor-browser-v3';
 
 export const COMPUTER_SKILL_NAME = 'phasor-computer';
 export const COMPUTER_SKILL_VERSION = 'phasor-computer-v1';
@@ -112,8 +112,12 @@ When running inside Phasor, these environment variables are injected automatical
 
 ## Method 1 (Preferred): Native MCP Tools (\`phasor-workbench\`)
 - \`phasor_browser_navigate({ url })\` — Open an \`http://\` or \`https://\` URL in Phasor's built-in Inspector Browser tab (auto-opens the panel).
-- \`phasor_browser_snapshot()\` — Capture a compact numbered interactive DOM/ARIA tree (\`e1\`, \`e2\`, ...).
+- \`phasor_browser_snapshot()\` — Capture a compact numbered interactive DOM/ARIA tree (\`e1\`, \`e2\`, ...) including buttons, inputs, dropdown options, and draggable targets.
 - \`phasor_browser_click({ ref })\` / \`phasor_browser_type({ ref, text, pressEnter })\` / \`phasor_browser_scroll({ deltaY })\`.
+- \`phasor_browser_select({ ref, value, label, index })\` — Choose an option in a native \`<select>\` or custom ARIA combobox/dropdown.
+- \`phasor_browser_drag({ sourceRef, targetRef, steps })\` — Drag and drop elements (supports both pointer/mouse dragging and HTML5 Drag-and-Drop).
+- \`phasor_browser_hover({ ref })\` / \`phasor_browser_press_key({ key, modifiers })\` / \`phasor_browser_wait({ selector, text, ms })\`.
+- \`phasor_browser_inspect({ ref, selector })\` — Read exact HTML, computed styles, bounding box, and framework source file/line (React/Vue/Svelte).
 - \`phasor_browser_screenshot()\` — Save a PNG screenshot and return its local \`filePath\`.
 - \`phasor_browser_console_logs()\` — Inspect browser console errors and warnings.
 - \`phasor_get_skill_guide({ skillId: "phasor-browser" })\` — Read live runtime status and policy settings.
@@ -128,6 +132,9 @@ If the MCP tools above are not available in your tool list, call the local Phaso
 - **DOM Snapshot**: \`POST $PHASOR_DAEMON_URL/api/browser/snapshot\` with \`{}\`
 - **Click**: \`POST $PHASOR_DAEMON_URL/api/browser/click\` with \`{"ref":"e1"}\`
 - **Type**: \`POST $PHASOR_DAEMON_URL/api/browser/type\` with \`{"ref":"e2","text":"query","pressEnter":true}\`
+- **Select Dropdown**: \`POST $PHASOR_DAEMON_URL/api/browser/select\` with \`{"ref":"e3","label":"Option A"}\`
+- **Drag & Drop**: \`POST $PHASOR_DAEMON_URL/api/browser/drag\` with \`{"sourceRef":"e4","targetRef":"e7"}\`
+- **Hover / Key / Wait / Inspect**: \`POST /api/browser/hover\`, \`/api/browser/press-key\`, \`/api/browser/wait\`, \`/api/browser/inspect\`
 - **Screenshot**: \`POST $PHASOR_DAEMON_URL/api/browser/screenshot\` with \`{"taskId":"$PHASOR_TASK_ID"}\`
 - **Console Logs**: \`GET $PHASOR_DAEMON_URL/api/browser/console?taskId=$PHASOR_TASK_ID\`
 - **Live Guide**: \`GET $PHASOR_DAEMON_URL/api/skills/builtin/phasor-browser/guide\`
@@ -182,9 +189,13 @@ export function buildBrowserGuide(params: {
 2. **Inspect interactive elements (Ref-based)**:
    - MCP: \`phasor_browser_snapshot()\` -> returns compact numbered elements like \`[e1] button "Save"\`.
    - HTTP: \`POST ${params.daemonUrl}/api/browser/snapshot\` with \`{}\`
-3. **Interact**:
+3. **Interact & Automate**:
    - Click by ref or selector: \`phasor_browser_click({ ref: "e1" })\` (HTTP: \`POST ${params.daemonUrl}/api/browser/click\`)
    - Fill input: \`phasor_browser_type({ ref: "e2", text: "hello", clear: true })\` (HTTP: \`POST ${params.daemonUrl}/api/browser/type\`)
+   - Select dropdown option: \`phasor_browser_select({ ref: "e3", label: "Pro" })\` (HTTP: \`POST ${params.daemonUrl}/api/browser/select\`)
+   - Drag & drop element: \`phasor_browser_drag({ sourceRef: "e4", targetRef: "e8" })\` (HTTP: \`POST ${params.daemonUrl}/api/browser/drag\`)
+   - Hover / Key / Wait: \`phasor_browser_hover({ ref: "e5" })\`, \`phasor_browser_press_key({ key: "Escape" })\`, \`phasor_browser_wait({ text: "Saved" })\`
+   - Inspect exact styles & component source: \`phasor_browser_inspect({ ref: "e1" })\` (HTTP: \`POST ${params.daemonUrl}/api/browser/inspect\`)
    - Scroll: \`phasor_browser_scroll({ deltaY: 400 })\` (HTTP: \`POST ${params.daemonUrl}/api/browser/scroll\`)
 4. **Verify visually & check console**:
    - Screenshot: \`phasor_browser_screenshot()\` (HTTP: \`POST ${params.daemonUrl}/api/browser/screenshot\`) -> returns local PNG \`filePath\` you can inspect.

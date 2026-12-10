@@ -20,6 +20,7 @@ import {
   ChevronDown,
   Cloud,
   CornerDownLeft,
+  Crosshair,
   GitBranch,
   Loader2,
   Mic,
@@ -38,6 +39,11 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api';
 import { useI18n } from '../i18n';
 import { resolveAgentSelectionDefaults } from '../lib/agent-defaults';
+import {
+  formatPickedElementsBatchForPrompt,
+  formatPickedElementSummary,
+  formatSourceLocation
+} from '../lib/browserElementPicker';
 import { isImeComposing } from '../lib/ime';
 import { matchesHotkeyCombo, useVoiceInput } from '../lib/voice';
 import { usePhasorStore } from '../store';
@@ -104,13 +110,19 @@ export function ComposerBox({
     runsByTask,
     filesByTask,
     diffByTask,
+    pickedBrowserElementsByTask,
+    composerFocusNonce,
     openSettings,
+    openFileInInspector,
+    removePickedBrowserElement,
+    clearPickedBrowserElements,
     setInspectorTab,
     setShowTerminal,
     refreshAgents,
     stopRun
   } = usePhasorStore();
   const { t, locale } = useI18n();
+  const pickedElements = pickedBrowserElementsByTask[task.id] ?? [];
 
   const [prompt, setPrompt] = useState('');
   const [attachments, setAttachments] = useState<UploadedAttachment[]>([]);
@@ -316,6 +328,18 @@ export function ComposerBox({
 
   const containerRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const prevFocusNonceRef = useRef(composerFocusNonce);
+
+  useEffect(() => {
+    if (composerFocusNonce !== prevFocusNonceRef.current) {
+      prevFocusNonceRef.current = composerFocusNonce;
+      if (pickedElements.length > 0 && variant === 'full') {
+        requestAnimationFrame(() => {
+          textareaRef.current?.focus();
+        });
+      }
+    }
+  }, [composerFocusNonce, pickedElements.length, variant]);
 
   const activeAgent = agents.find((a) => a.id === task.activeAgentId);
   const agentProfiles = quotas.filter((q) => q.agentId === task.activeAgentId);
@@ -665,11 +689,12 @@ export function ComposerBox({
   const handleSend = async (e?: React.FormEvent, behaviorOverride?: 'steer' | 'queue') => {
     e?.preventDefault();
     const trimmed = prompt.trim();
-    if ((!trimmed && attachments.length === 0) || sending) return;
+    if ((!trimmed && attachments.length === 0 && pickedElements.length === 0) || sending) return;
 
     // Intercept native / Phasor / skill slash commands for the active agent
     if (
       attachments.length === 0 &&
+      pickedElements.length === 0 &&
       trimmed.startsWith('/') &&
       resolveSlashCommandFromList(agentSlashCommands, trimmed)
     ) {
@@ -680,7 +705,19 @@ export function ComposerBox({
     setSending(true);
     setOpenMenu(null);
     setMentionOpen(false);
-    const fullPrompt = `${formatAttachmentsForPrompt(attachments)}${trimmed || (locale === 'zh' ? '请查看上述附件内容。' : 'Please inspect the attached files.')}`;
+    const pickedContextPrefix =
+      pickedElements.length > 0
+        ? `${formatPickedElementsBatchForPrompt(pickedElements, locale)}\n\n`
+        : '';
+    const fallbackPrompt =
+      pickedElements.length > 0
+        ? locale === 'zh'
+          ? '请根据上述拾取元素的精确源码位置、样式与 DOM 信息进行分析或自动化操作。'
+          : 'Please analyze or automate the picked browser element(s) using the exact source location, styles, and DOM context above.'
+        : locale === 'zh'
+          ? '请查看上述附件内容。'
+          : 'Please inspect the attached files.';
+    const fullPrompt = `${formatAttachmentsForPrompt(attachments)}${pickedContextPrefix}${trimmed || fallbackPrompt}`;
     const isDelegationPrompt = /^@[a-z0-9_-]+\s+/i.test(trimmed);
     try {
       await api.startRun(task.id, {
@@ -699,6 +736,9 @@ export function ComposerBox({
       });
       setPrompt('');
       setAttachments([]);
+      if (pickedElements.length > 0) {
+        clearPickedBrowserElements(task.id);
+      }
     } finally {
       setSending(false);
     }
@@ -1245,6 +1285,40 @@ export function ComposerBox({
               attachments={attachments}
               onRemove={(id) => setAttachments((prev) => prev.filter((a) => a.id !== id))}
             />
+            {pickedElements.length > 0 && (
+              <div className="mb-1.5 flex flex-wrap items-center gap-1.5">
+                {pickedElements.map((el) => {
+                  const sourceLoc = formatSourceLocation(el.frameworkSource);
+                  return (
+                    <span
+                      key={el.id}
+                      title={`${el.selector} (${el.rect.width}×${el.rect.height})`}
+                      className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-indigo-200/90 bg-indigo-50/75 py-0.5 pr-1 pl-2 text-[11px] font-medium text-indigo-900 shadow-2xs"
+                    >
+                      <Crosshair className="h-3 w-3 shrink-0 text-indigo-600" />
+                      <span className="truncate font-mono text-[10.5px]">{formatPickedElementSummary(el)}</span>
+                      {sourceLoc && (
+                        <button
+                          type="button"
+                          onClick={() => void openFileInInspector(task.id, sourceLoc)}
+                          title={t.inspector.pickedOpenSourceTip}
+                          className="max-w-[160px] truncate rounded bg-white/80 px-1 py-0.2 font-mono text-[10px] text-indigo-700 underline decoration-indigo-300 transition hover:bg-white"
+                        >
+                          {sourceLoc.split(/[/\\]/).pop()}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => removePickedBrowserElement(task.id, el.id)}
+                        className="rounded p-0.5 text-indigo-400 transition hover:bg-indigo-200/60 hover:text-indigo-700"
+                      >
+                        <X className="h-2.5 w-2.5" />
+                      </button>
+                    </span>
+                  );
+                })}
+              </div>
+            )}
             {mentionedTargets.length > 0 && (
               <div className="mb-1.5 flex flex-wrap items-center gap-1.5">
                 <span className="text-[10.5px] font-medium text-slate-400">
@@ -1396,7 +1470,7 @@ export function ComposerBox({
                 ) : (
                   <button
                     type="submit"
-                    disabled={sending || !prompt.trim()}
+                    disabled={sending || (!prompt.trim() && attachments.length === 0 && pickedElements.length === 0)}
                     title={t.chat.runBtn}
                     className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-slate-900 text-white shadow-xs transition hover:bg-slate-800 active:scale-[0.97] disabled:bg-slate-200 disabled:text-slate-400 disabled:shadow-none"
                   >
@@ -1529,6 +1603,40 @@ export function ComposerBox({
               attachments={attachments}
               onRemove={(id) => setAttachments((prev) => prev.filter((a) => a.id !== id))}
             />
+            {pickedElements.length > 0 && (
+              <div className="mb-1.5 flex flex-wrap items-center gap-1.5">
+                {pickedElements.map((el) => {
+                  const sourceLoc = formatSourceLocation(el.frameworkSource);
+                  return (
+                    <span
+                      key={el.id}
+                      title={`${el.selector} (${el.rect.width}×${el.rect.height})`}
+                      className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-indigo-200/90 bg-indigo-50/75 py-0.5 pr-1 pl-2 text-[11px] font-medium text-indigo-900 shadow-2xs"
+                    >
+                      <Crosshair className="h-3 w-3 shrink-0 text-indigo-600" />
+                      <span className="truncate font-mono text-[10.5px]">{formatPickedElementSummary(el)}</span>
+                      {sourceLoc && (
+                        <button
+                          type="button"
+                          onClick={() => void openFileInInspector(task.id, sourceLoc)}
+                          title={t.inspector.pickedOpenSourceTip}
+                          className="max-w-[160px] truncate rounded bg-white/80 px-1 py-0.2 font-mono text-[10px] text-indigo-700 underline decoration-indigo-300 transition hover:bg-white"
+                        >
+                          {sourceLoc.split(/[/\\]/).pop()}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => removePickedBrowserElement(task.id, el.id)}
+                        className="rounded p-0.5 text-indigo-400 transition hover:bg-indigo-200/60 hover:text-indigo-700"
+                      >
+                        <X className="h-2.5 w-2.5" />
+                      </button>
+                    </span>
+                  );
+                })}
+              </div>
+            )}
             {mentionedTargets.length > 0 && (
               <div className="mb-1.5 flex flex-wrap items-center gap-1.5">
                 <span className="text-[10.5px] font-medium text-slate-400">
@@ -1932,7 +2040,7 @@ export function ComposerBox({
               ) : (
                 <button
                   type="submit"
-                  disabled={sending || !prompt.trim()}
+                  disabled={sending || (!prompt.trim() && attachments.length === 0 && pickedElements.length === 0)}
                   title={t.chat.runBtn}
                   className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-xl bg-gradient-to-r from-orange-500 to-amber-500 text-white shadow-[0_3px_10px_-2px_rgba(249,115,22,0.45)] transition hover:brightness-105 active:scale-[0.97] disabled:bg-slate-200 disabled:from-slate-200 disabled:to-slate-200 disabled:text-slate-400 disabled:shadow-none"
                 >
