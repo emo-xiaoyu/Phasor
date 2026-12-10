@@ -349,6 +349,10 @@ export function registerBotRoutes(app: Hono, runtime: PhasorRuntime): void {
 
   app.post('/api/bot/im/feishu/webhook', async (c) => {
     const body = (await c.req.json()) as Record<string, unknown>;
-    return c.json(await runtime.handleFeishuBotWebhook(body));
+    const result = await runtime.handleFeishuBotWebhook(body, { requireVerificationToken: true });
+    if (typeof result.error === 'string') {
+      return c.json(result, 401);
+    }
+    return c.json(result);
   });
 }

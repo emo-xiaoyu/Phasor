@@ -1,7 +1,7 @@
 import { FileText, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { api } from '../api';
+import { api, getAttachmentUrl } from '../api';
 
 export interface UploadedAttachment {
   id: string;
@@ -179,7 +179,7 @@ export function UserMessageWithAttachments({ content }: { content: string }) {
       const rawPath = m[3].trim();
       const baseName = rawPath.split(/[\\/]/).pop() || '';
       if (kind === 'Image' && baseName) {
-        images.push({ name, url: `/api/attachments/${encodeURIComponent(baseName)}` });
+        images.push({ name, url: getAttachmentUrl(baseName) });
       } else {
         files.push({ name });
       }
