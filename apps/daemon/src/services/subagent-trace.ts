@@ -294,35 +294,235 @@ export function parseAntigravityTranscriptJsonl(
 }
 
 /**
+ * Parses a Codex CLI rollout JSONL file (`~/.codex/sessions/YYYY/MM/DD/rollout-*-<threadId>.jsonl`)
+ * into structured subagent execution steps.
+ */
+export function parseCodexRolloutJsonl(
+  rawJsonl: string,
+  meta: {
+    threadId: string;
+    role: string;
+    typeName?: string;
+  }
+): SubagentTraceEntry {
+  const steps: SubagentTraceStep[] = [];
+  let model: string | null = null;
+  let totalInput = 0;
+  let totalOutput = 0;
+  let hasTokens = false;
+  let completed = false;
+
+  const lines = rawJsonl.split(/\r?\n/);
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i].trim();
+    if (!line) continue;
+    let row: Record<string, unknown>;
+    try {
+      row = JSON.parse(line) as Record<string, unknown>;
+    } catch {
+      continue;
+    }
+    const rowType = String(row.type ?? '');
+    const payload = (row.payload as Record<string, unknown> | undefined) ?? {};
+    const pType = String(payload.type ?? '');
+    const createdAt = typeof row.timestamp === 'string' ? row.timestamp : null;
+
+    if (rowType === 'turn_context' && typeof payload.model === 'string' && payload.model.trim()) {
+      model = payload.model.trim();
+    } else if (rowType === 'token_usage_record') {
+      const usage =
+        (payload.thread_token_usage as Record<string, unknown> | undefined) ??
+        (payload.usage as Record<string, unknown> | undefined);
+      if (usage) {
+        const inTok = Number(usage.input_tokens ?? usage.inputTokens ?? NaN);
+        const outTok = Number(usage.output_tokens ?? usage.outputTokens ?? NaN);
+        if (Number.isFinite(inTok)) {
+          totalInput = Math.max(totalInput, inTok);
+          hasTokens = true;
+        }
+        if (Number.isFinite(outTok)) {
+          totalOutput = Math.max(totalOutput, outTok);
+          hasTokens = true;
+        }
+      }
+    } else if (rowType === 'event_msg' && pType === 'task_complete') {
+      completed = true;
+    } else if (rowType === 'response_item') {
+      if (pType === 'reasoning') {
+        const collectParts = (val: unknown): string[] => {
+          if (!Array.isArray(val)) return typeof val === 'string' && val.trim() ? [val.trim()] : [];
+          return val
+            .map((p) =>
+              typeof p === 'string'
+                ? p
+                : p && typeof p === 'object' && typeof (p as { text?: unknown }).text === 'string'
+                  ? String((p as { text: string }).text)
+                  : ''
+            )
+            .filter((s) => s.trim().length > 0);
+        };
+        const text = [...collectParts(payload.summary), ...collectParts(payload.content)]
+          .join('\n')
+          .trim();
+        if (text) {
+          steps.push({
+            id: `${meta.threadId}-r${i}`,
+            kind: 'thought',
+            title: text.split(/\r?\n/)[0].slice(0, 140),
+            detail: text.slice(0, 600),
+            filePath: null,
+            toolName: null,
+            status: 'done',
+            createdAt
+          });
+        }
+      } else if (
+        pType === 'function_call' ||
+        pType === 'custom_tool_call' ||
+        pType === 'local_shell_call'
+      ) {
+        const toolName = String(payload.name ?? (pType === 'local_shell_call' ? 'shell' : 'tool'));
+        let args: Record<string, unknown> = {};
+        if (typeof payload.arguments === 'string') {
+          try {
+            const parsed = JSON.parse(payload.arguments);
+            if (parsed && typeof parsed === 'object') args = parsed as Record<string, unknown>;
+          } catch {
+            args = { command: payload.arguments };
+          }
+        } else if (payload.arguments && typeof payload.arguments === 'object') {
+          args = payload.arguments as Record<string, unknown>;
+        } else if (payload.action && typeof payload.action === 'object') {
+          args = payload.action as Record<string, unknown>;
+        }
+        const summary = summarizeToolCall(toolName, args);
+        steps.push({
+          id: `${meta.threadId}-tc${i}`,
+          kind: summary.kind,
+          title: summary.title,
+          detail: summary.detail,
+          filePath: summary.filePath,
+          toolName,
+          status: 'done',
+          createdAt
+        });
+      } else if (pType === 'message' && payload.role === 'assistant') {
+        const contentArr = Array.isArray(payload.content)
+          ? (payload.content as Array<{ text?: string; type?: string }>)
+          : [];
+        const text =
+          typeof payload.content === 'string'
+            ? payload.content.trim()
+            : contentArr
+                .map((b) => (typeof b?.text === 'string' ? b.text : ''))
+                .filter(Boolean)
+                .join('\n')
+                .trim();
+        if (text) {
+          steps.push({
+            id: `${meta.threadId}-m${i}`,
+            kind: 'message',
+            title: text.split(/\r?\n/)[0].slice(0, 140),
+            detail: text.slice(0, 600),
+            filePath: null,
+            toolName: null,
+            status: 'done',
+            createdAt
+          });
+        }
+      }
+    }
+  }
+
+  return {
+    conversationId: meta.threadId,
+    role: meta.role,
+    typeName: meta.typeName ?? 'codex-subagent',
+    state: completed ? 'completed' : 'running',
+    model,
+    inputTokens: hasTokens ? totalInput : null,
+    outputTokens: hasTokens ? totalOutput : null,
+    steps: steps.slice(-120)
+  };
+}
+
+function findCodexRolloutFile(threadId: string, sessionRoots: string[]): string | null {
+  if (!SAFE_ID_REGEX.test(threadId)) return null;
+  const suffix = `-${threadId}.jsonl`;
+  for (const root of sessionRoots) {
+    if (!fs.existsSync(root)) continue;
+    // Codex stores sessions under YYYY/MM/DD/rollout-<ts>-<threadId>.jsonl
+    try {
+      const years = fs.readdirSync(root).sort().reverse().slice(0, 3);
+      for (const y of years) {
+        const yDir = path.join(root, y);
+        if (!fs.statSync(yDir).isDirectory()) continue;
+        const months = fs.readdirSync(yDir).sort().reverse().slice(0, 4);
+        for (const m of months) {
+          const mDir = path.join(yDir, m);
+          if (!fs.statSync(mDir).isDirectory()) continue;
+          const days = fs.readdirSync(mDir).sort().reverse().slice(0, 10);
+          for (const d of days) {
+            const dDir = path.join(mDir, d);
+            if (!fs.statSync(dDir).isDirectory()) continue;
+            const match = fs.readdirSync(dDir).find((f) => f.endsWith(suffix));
+            if (match) return path.join(dDir, match);
+          }
+        }
+      }
+      // Also support flat test directory layout
+      const direct = fs.readdirSync(root).find((f) => f.endsWith(suffix) || f === `${threadId}.jsonl`);
+      if (direct) return path.join(root, direct);
+    } catch {
+      // Ignore unreadable directories
+    }
+  }
+  return null;
+}
+
+/**
  * Extracts nested subagent steps emitted inline via `meta.parentToolUseId`
- * (e.g. Claude Code `Agent` / `Task` subagent tool streams).
+ * (e.g. Claude Code `Agent`/`Task`, Pi `invoke_subagent`, DSH `invoke_subagent`, OpenCode ACP child sessions).
  */
 export function extractInlineSubagentTraces(nodes: EventNode[]): SubagentTraceEntry[] {
-  const byParent = new Map<string, { role: string; typeName: string; steps: SubagentTraceStep[] }>();
+  const byParent = new Map<
+    string,
+    { role: string; typeName: string; completed: boolean; steps: SubagentTraceStep[] }
+  >();
 
   for (const node of nodes) {
     const toolCallId = typeof node.meta?.toolCallId === 'string' ? node.meta.toolCallId : '';
     const toolName = String(node.meta?.toolName ?? '').toLowerCase();
-    if (
-      node.type === 'tool_call' &&
-      toolCallId &&
-      (/^(agent|task|invoke_subagent|delegate_task|subagent)$/i.test(toolName) ||
-        toolName.includes('subagent'))
-    ) {
-      let role = node.title;
-      let typeName = toolName;
-      try {
-        const parsed = JSON.parse(node.content) as Record<string, unknown>;
-        role = String(
-          parsed.Role ?? parsed.role ?? parsed.description ?? parsed.subagent_type ?? role
-        ).trim();
-        typeName = String(parsed.TypeName ?? parsed.subagent_type ?? typeName).trim();
-      } catch {
-        // Ignore non-JSON payload
+    const metaSubRole =
+      typeof node.meta?.subagentRole === 'string' ? node.meta.subagentRole.trim() : '';
+    const metaSubType =
+      typeof node.meta?.subagentType === 'string' ? node.meta.subagentType.trim() : '';
+    const isSubagentCall =
+      node.meta?.stepType === 'subagent' ||
+      /^(agent|task|invoke_subagent|delegate_task|subagent|spawn_agent)$/i.test(toolName) ||
+      toolName.includes('subagent');
+
+    if (node.type === 'tool_call' && toolCallId && isSubagentCall) {
+      let role = metaSubRole || node.title;
+      let typeName = metaSubType || toolName;
+      if (!metaSubRole) {
+        try {
+          const parsed = JSON.parse(node.content) as Record<string, unknown>;
+          role = String(
+            parsed.Role ?? parsed.role ?? parsed.description ?? parsed.subagent_type ?? role
+          ).trim();
+          typeName = String(parsed.TypeName ?? parsed.subagent_type ?? typeName).trim();
+        } catch {
+          // Ignore non-JSON payload
+        }
       }
       if (!byParent.has(toolCallId)) {
-        byParent.set(toolCallId, { role, typeName, steps: [] });
+        byParent.set(toolCallId, { role, typeName, completed: false, steps: [] });
       }
+    }
+
+    if (node.type === 'tool_result' && toolCallId && byParent.has(toolCallId) && !node.meta?.parentToolUseId) {
+      byParent.get(toolCallId)!.completed = true;
     }
 
     const parentId =
@@ -331,8 +531,10 @@ export function extractInlineSubagentTraces(nodes: EventNode[]): SubagentTraceEn
 
     let entry = byParent.get(parentId);
     if (!entry) {
-      entry = { role: 'Subagent', typeName: '', steps: [] };
+      entry = { role: metaSubRole || 'Subagent', typeName: metaSubType || '', completed: false, steps: [] };
       byParent.set(parentId, entry);
+    } else if (metaSubRole && (entry.role === 'Subagent' || entry.role.startsWith('Pi Tool:'))) {
+      entry.role = metaSubRole;
     }
 
     if (node.type === 'thought' && node.content.trim()) {
@@ -389,7 +591,7 @@ export function extractInlineSubagentTraces(nodes: EventNode[]): SubagentTraceEn
       conversationId: parentId,
       role: entry.role,
       typeName: entry.typeName,
-      state: 'completed',
+      state: entry.completed ? 'completed' : 'running',
       model: null,
       inputTokens: null,
       outputTokens: null,
@@ -401,13 +603,13 @@ export function extractInlineSubagentTraces(nodes: EventNode[]): SubagentTraceEn
 
 /**
  * Collects live and historical subagent execution traces for a Phasor task by
- * inspecting local Antigravity CLI brain transcripts (if applicable) and inline
- * nested `parentToolUseId` nodes.
+ * inspecting Antigravity brain transcripts, Codex child thread rollouts, and inline
+ * nested `parentToolUseId` streams (Claude Code, Pi CLI, DSH, OpenCode ACP).
  */
 export function collectTaskSubagentTraces(
   task: Task,
   nodes: EventNode[],
-  options?: { brainRoots?: string[] }
+  options?: { brainRoots?: string[]; codexSessionRoots?: string[] }
 ): SubagentTraceEntry[] {
   const traces: SubagentTraceEntry[] = [];
   const seenConvIds = new Set<string>();
@@ -489,7 +691,65 @@ export function collectTaskSubagentTraces(
     }
   }
 
-  // Merge inline nested subagent traces (e.g. Claude Code parent_tool_use_id)
+  // Merge Codex CLI child-thread rollouts referenced by collabAgentToolCall receiverThreadIds
+  const defaultCodexRoots = [path.join(os.homedir(), '.codex', 'sessions')];
+  const codexRoots = options?.codexSessionRoots ?? defaultCodexRoots;
+  const codexChildThreads = new Map<string, string>();
+  for (const node of nodes) {
+    if (node.agentId !== 'codex') continue;
+    const roleHint =
+      (typeof node.meta?.subagentRole === 'string' && node.meta.subagentRole.trim()) ||
+      node.title.replace(/^Codex Subagent:\s*/i, '').trim() ||
+      'Codex Subagent';
+    const metaIds = Array.isArray(node.meta?.receiverThreadIds)
+      ? (node.meta.receiverThreadIds as unknown[]).filter((x): x is string => typeof x === 'string')
+      : [];
+    for (const tid of metaIds) {
+      if (SAFE_ID_REGEX.test(tid) && !codexChildThreads.has(tid)) {
+        codexChildThreads.set(tid, roleHint);
+      }
+    }
+    if (node.content.includes('receiverThreadIds') || node.content.includes('agentsStates')) {
+      try {
+        const parsed = JSON.parse(node.content) as {
+          role?: string;
+          receiverThreadIds?: unknown;
+          agentsStates?: unknown;
+        };
+        const rName = (typeof parsed.role === 'string' && parsed.role.trim()) || roleHint;
+        if (Array.isArray(parsed.receiverThreadIds)) {
+          for (const tid of parsed.receiverThreadIds) {
+            if (typeof tid === 'string' && SAFE_ID_REGEX.test(tid) && !codexChildThreads.has(tid)) {
+              codexChildThreads.set(tid, rName);
+            }
+          }
+        }
+        if (parsed.agentsStates && typeof parsed.agentsStates === 'object' && !Array.isArray(parsed.agentsStates)) {
+          for (const tid of Object.keys(parsed.agentsStates as Record<string, unknown>)) {
+            if (SAFE_ID_REGEX.test(tid) && !codexChildThreads.has(tid)) {
+              codexChildThreads.set(tid, rName);
+            }
+          }
+        }
+      } catch {
+        // Ignore non-JSON payload
+      }
+    }
+  }
+  for (const [threadId, role] of codexChildThreads.entries()) {
+    if (seenConvIds.has(threadId)) continue;
+    const rolloutPath = findCodexRolloutFile(threadId, codexRoots);
+    if (!rolloutPath) continue;
+    try {
+      const rawJsonl = fs.readFileSync(rolloutPath, 'utf8');
+      seenConvIds.add(threadId);
+      traces.push(parseCodexRolloutJsonl(rawJsonl, { threadId, role }));
+    } catch {
+      // Ignore unreadable rollout file
+    }
+  }
+
+  // Merge inline nested subagent traces (Claude Code, Pi CLI, DSH, OpenCode ACP)
   for (const inline of extractInlineSubagentTraces(nodes)) {
     if (!seenConvIds.has(inline.conversationId)) {
       seenConvIds.add(inline.conversationId);

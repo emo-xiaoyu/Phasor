@@ -14,7 +14,28 @@ import {
 } from './provider-helper.js';
 import type { AgentAdapter } from './types.js';
 
-const PHASOR_PI_EXTENSION_SOURCE = `export default function (pi) {
+const PHASOR_PI_EXTENSION_SOURCE = `function extractAssistantThinking(msg) {
+  if (!msg || typeof msg !== 'object' || !Array.isArray(msg.content)) return '';
+  return msg.content
+    .filter((b) => b && (b.type === 'thinking' || b.type === 'reasoning') && typeof (b.thinking || b.text) === 'string')
+    .map((b) => b.thinking || b.text)
+    .join('\\n');
+}
+
+function sanitizeChildArgs(raw) {
+  if (!raw || typeof raw !== 'object') return {};
+  const out = {};
+  for (const [k, v] of Object.entries(raw)) {
+    if (typeof v === 'string') {
+      out[k] = v.length > 600 ? v.slice(0, 600) + '...' : v;
+    } else if (typeof v === 'number' || typeof v === 'boolean' || v === null) {
+      out[k] = v;
+    }
+  }
+  return out;
+}
+
+export default function (pi) {
   const raw = process.env.PHASOR_PI_PROVIDER_SPEC;
   if (!raw) return;
   const spec = JSON.parse(raw);
@@ -53,6 +74,27 @@ function extractAssistantText(msg) {
       .join('');
   }
   return '';
+}
+
+function extractAssistantThinking(msg) {
+  if (!msg || typeof msg !== 'object' || !Array.isArray(msg.content)) return '';
+  return msg.content
+    .filter((b) => b && (b.type === 'thinking' || b.type === 'reasoning') && typeof (b.thinking || b.text) === 'string')
+    .map((b) => b.thinking || b.text)
+    .join('\\n');
+}
+
+function sanitizeChildArgs(raw) {
+  if (!raw || typeof raw !== 'object') return {};
+  const out = {};
+  for (const [k, v] of Object.entries(raw)) {
+    if (typeof v === 'string') {
+      out[k] = v.length > 600 ? v.slice(0, 600) + '...' : v;
+    } else if (typeof v === 'number' || typeof v === 'boolean' || v === null) {
+      out[k] = v;
+    }
+  }
+  return out;
 }
 
 export default function (pi) {
@@ -169,14 +211,77 @@ export default function (pi) {
               const obj = JSON.parse(trimmed);
               if (obj.type === 'tool_execution_start') {
                 steps += 1;
+                const childToolName = String(obj.toolName || 'tool');
+                const childToolCallId = String(obj.toolCallId || ('sub-tc-' + steps));
+                const safeArgs = sanitizeChildArgs(obj.args);
                 onUpdate?.({
-                  content: [{ type: 'text', text: \`[\${role}] running \${String(obj.toolName || 'tool')}...\` }],
-                  details: { role, steps }
+                  content: [{ type: 'text', text: \`[\${role}] running \${childToolName}...\` }],
+                  details: {
+                    role,
+                    steps,
+                    subagentEvent: {
+                      kind: 'tool_call',
+                      toolCallId: childToolCallId,
+                      toolName: childToolName,
+                      args: safeArgs
+                    }
+                  }
+                });
+              } else if (obj.type === 'tool_execution_end') {
+                const childToolName = String(obj.toolName || 'tool');
+                const childToolCallId = String(obj.toolCallId || '');
+                const rawRes = obj.result;
+                const resPreview =
+                  typeof rawRes === 'string'
+                    ? rawRes.slice(0, 500)
+                    : rawRes && typeof rawRes === 'object'
+                      ? JSON.stringify(rawRes).slice(0, 500)
+                      : '';
+                onUpdate?.({
+                  content: [{ type: 'text', text: \`[\${role}] finished \${childToolName}\` }],
+                  details: {
+                    role,
+                    steps,
+                    subagentEvent: {
+                      kind: 'tool_result',
+                      toolCallId: childToolCallId,
+                      toolName: childToolName,
+                      hasError: Boolean(obj.isError),
+                      result: resPreview
+                    }
+                  }
                 });
               } else if (obj.type === 'message_end' || obj.type === 'assistant_message') {
                 if (obj.message && (!obj.message.role || obj.message.role === 'assistant')) {
+                  const thinking = extractAssistantThinking(obj.message).trim();
+                  if (thinking) {
+                    onUpdate?.({
+                      content: [{ type: 'text', text: \`[\${role}] thinking...\` }],
+                      details: {
+                        role,
+                        steps,
+                        subagentEvent: {
+                          kind: 'thought',
+                          text: thinking.slice(0, 1200)
+                        }
+                      }
+                    });
+                  }
                   const text = extractAssistantText(obj.message).trim();
-                  if (text) finalText = text;
+                  if (text) {
+                    finalText = text;
+                    onUpdate?.({
+                      content: [{ type: 'text', text: \`[\${role}] \${text.slice(0, 160)}\` }],
+                      details: {
+                        role,
+                        steps,
+                        subagentEvent: {
+                          kind: 'message',
+                          text: text.slice(0, 1400)
+                        }
+                      }
+                    });
+                  }
                 }
               }
             } catch {
@@ -482,33 +587,145 @@ export const piAdapter: AgentAdapter = {
             flushStreams();
             const toolName = String(obj.toolName ?? 'tool');
             const toolCallId = obj.toolCallId ? String(obj.toolCallId) : undefined;
+            const rawArgs =
+              typeof obj.args === 'string'
+                ? (() => {
+                    try {
+                      return JSON.parse(obj.args) as Record<string, unknown>;
+                    } catch {
+                      return { raw: obj.args };
+                    }
+                  })()
+                : ((obj.args ?? {}) as Record<string, unknown>);
+            const isSubagentTool = toolName === 'invoke_subagent' || /subagent/i.test(toolName);
+            const subRole = isSubagentTool
+              ? String(rawArgs.role ?? rawArgs.Role ?? rawArgs.description ?? '').trim()
+              : '';
+            const safePayload = isSubagentTool
+              ? JSON.stringify(
+                  {
+                    role: subRole || 'Subagent',
+                    readOnly: Boolean(rawArgs.readOnly),
+                    prompt: String(rawArgs.prompt ?? rawArgs.Prompt ?? '').slice(0, 1400)
+                  },
+                  null,
+                  2
+                )
+              : JSON.stringify(rawArgs, null, 2).slice(0, 1800);
             ctx.emit({
               type: 'tool_call',
-              title: `Pi Tool: ${toolName}`,
-              content: JSON.stringify(obj.args ?? {}, null, 2).slice(0, 1800),
+              title: isSubagentTool && subRole ? `Pi Subagent: ${subRole}` : `Pi Tool: ${toolName}`,
+              content: safePayload,
               meta: {
                 ...(toolCallId ? { toolCallId } : {}),
                 toolName,
+                ...(isSubagentTool
+                  ? {
+                      stepType: 'subagent',
+                      ...(subRole ? { subagentRole: subRole } : {}),
+                      subagentType: 'pi-subagent'
+                    }
+                  : {}),
                 acpKind: normalizeAcpToolKind(null, toolName)
               }
             });
+          } else if (type === 'tool_execution_update') {
+            const parentToolUseId = obj.toolCallId ? String(obj.toolCallId) : '';
+            const partial = obj.partialResult as
+              | {
+                  details?: {
+                    role?: string;
+                    steps?: number;
+                    subagentEvent?: {
+                      kind?: string;
+                      toolCallId?: string;
+                      toolName?: string;
+                      args?: Record<string, unknown>;
+                      hasError?: boolean;
+                      result?: string;
+                      text?: string;
+                    };
+                  };
+                }
+              | undefined;
+            const subEv = partial?.details?.subagentEvent;
+            const subRole = partial?.details?.role ? String(partial.details.role).trim() : undefined;
+            if (parentToolUseId && subEv?.kind) {
+              if (subEv.kind === 'tool_call' && subEv.toolName) {
+                ctx.emit({
+                  type: 'tool_call',
+                  title: `Pi Subagent Tool: ${subEv.toolName}`,
+                  content: JSON.stringify(subEv.args ?? {}, null, 2).slice(0, 1600),
+                  meta: {
+                    parentToolUseId,
+                    ...(subRole ? { subagentRole: subRole } : {}),
+                    ...(subEv.toolCallId ? { toolCallId: subEv.toolCallId } : {}),
+                    toolName: subEv.toolName,
+                    acpKind: normalizeAcpToolKind(null, subEv.toolName)
+                  }
+                });
+              } else if (subEv.kind === 'tool_result' && subEv.toolName) {
+                ctx.emit({
+                  type: 'tool_result',
+                  title: `Pi Subagent Result: ${subEv.toolName}`,
+                  content: String(subEv.result ?? '').slice(0, 1000),
+                  meta: {
+                    parentToolUseId,
+                    ...(subRole ? { subagentRole: subRole } : {}),
+                    ...(subEv.toolCallId ? { toolCallId: subEv.toolCallId } : {}),
+                    toolName: subEv.toolName,
+                    hasError: Boolean(subEv.hasError)
+                  }
+                });
+              } else if (subEv.kind === 'thought' && subEv.text) {
+                ctx.emit({
+                  type: 'thought',
+                  title: 'Pi Subagent Thinking',
+                  content: subEv.text,
+                  meta: {
+                    parentToolUseId,
+                    ...(subRole ? { subagentRole: subRole } : {})
+                  }
+                });
+              } else if (subEv.kind === 'message' && subEv.text) {
+                ctx.emit({
+                  type: 'message',
+                  title: 'Pi Subagent Report',
+                  content: subEv.text,
+                  meta: {
+                    parentToolUseId,
+                    ...(subRole ? { subagentRole: subRole } : {})
+                  }
+                });
+              }
+            }
           } else if (type === 'tool_execution_end') {
             const toolName = String(obj.toolName ?? 'tool');
             const toolCallId = obj.toolCallId ? String(obj.toolCallId) : undefined;
-            const rawResult = obj.result;
+            const rawResult = obj.result as { content?: Array<{ text?: string }>; details?: { role?: string } } | string | undefined;
+            const subRole =
+              rawResult && typeof rawResult === 'object' && rawResult.details?.role
+                ? String(rawResult.details.role).trim()
+                : undefined;
             const formattedResult =
               typeof rawResult === 'string'
                 ? rawResult
                 : rawResult && typeof rawResult === 'object'
-                  ? JSON.stringify(rawResult, null, 2)
+                  ? Array.isArray(rawResult.content)
+                    ? rawResult.content
+                        .map((c) => (typeof c?.text === 'string' ? c.text : ''))
+                        .filter(Boolean)
+                        .join('\n') || JSON.stringify(rawResult, null, 2)
+                    : JSON.stringify(rawResult, null, 2)
                   : '';
             ctx.emit({
               type: 'tool_result',
-              title: `Pi Result: ${toolName}`,
+              title: subRole ? `Pi Subagent Result: ${subRole}` : `Pi Result: ${toolName}`,
               content: formattedResult.slice(0, 1800),
               meta: {
                 ...(toolCallId ? { toolCallId } : {}),
                 toolName,
+                ...(subRole ? { subagentRole: subRole } : {}),
                 acpKind: normalizeAcpToolKind(null, toolName),
                 hasError: Boolean(obj.isError)
               }

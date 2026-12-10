@@ -409,9 +409,10 @@ function AssistantTurnCard({
   const agents = usePhasorStore((s) => s.agents);
   const [copied, setCopied] = useState(false);
 
-  const segments = buildTurnSegments(turn.nodes);
-  const messageNodes = turn.nodes.filter((n) => n.type === 'message');
-  const activePlanTitle = extractActivePlanTitle(turn.nodes);
+  const topLevelNodes = turn.nodes.filter((n) => !n.meta?.parentToolUseId);
+  const segments = buildTurnSegments(topLevelNodes);
+  const messageNodes = topLevelNodes.filter((n) => n.type === 'message');
+  const activePlanTitle = extractActivePlanTitle(topLevelNodes);
   const isTurnRunning = turn.run?.status === 'running';
   const subagentWorkers = extractSubagentWorkers(turn.nodes, !isTurnRunning);
   const activeSubagents: ActiveSubagentBrief[] = isTurnRunning

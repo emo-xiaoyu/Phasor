@@ -282,21 +282,30 @@ function classifyToolCall(
       };
     }
 
-    const role = String(
-      params.Role ??
-        params.role ??
-        params.description ??
-        params.title ??
-        params.name ??
+    const metaRole =
+      typeof node.meta?.subagentRole === 'string' ? node.meta.subagentRole.trim() : '';
+    const role =
+      metaRole ||
+      String(
+        params.Role ??
+          params.role ??
+          params.description ??
+          params.title ??
+          params.name ??
+          params.TypeName ??
+          params.subagent_type ??
+          params.agentId ??
+          params.Recipient ??
+          params.Action ??
+          ''
+      ).trim();
+    const typeHint = String(
+      node.meta?.subagentType ??
         params.TypeName ??
+        params.type_name ??
         params.subagent_type ??
         params.agentId ??
-        params.Recipient ??
-        params.Action ??
         ''
-    ).trim();
-    const typeHint = String(
-      params.TypeName ?? params.type_name ?? params.subagent_type ?? params.agentId ?? ''
     ).trim();
     const targetLabel =
       role && typeHint && role.toLowerCase() !== typeHint.toLowerCase()
@@ -737,18 +746,41 @@ function subagentStepKindLabel(kind: SubagentTraceStep['kind'], isZh: boolean): 
 }
 
 function extractSubagentConvId(step: ParsedToolStep): string | null {
-  const fromMeta = String(step.callNode.meta?.toolCallId ?? '').trim();
-  const parsedOut = tryParseJson(step.outputPreview);
-  const parsedIn = tryParseJson(step.callNode.content);
-  const convId = String(
-    parsedOut?.conversationId ??
-      parsedOut?.conversation_id ??
-      parsedOut?.sessionId ??
-      parsedIn?.conversationId ??
-      parsedIn?.Recipient ??
+  const fromMeta = String(
+    step.callNode.meta?.childSessionId ??
+      (Array.isArray(step.callNode.meta?.receiverThreadIds)
+        ? (step.callNode.meta.receiverThreadIds[0] ?? '')
+        : '') ??
       ''
   ).trim();
-  return convId || fromMeta || null;
+  const fromResultMeta = String(
+    Array.isArray(step.resultNode?.meta?.receiverThreadIds)
+      ? (step.resultNode?.meta?.receiverThreadIds[0] ?? '')
+      : ''
+  ).trim();
+  const fromToolCallId = String(step.callNode.meta?.toolCallId ?? '').trim();
+  const parsedOut = tryParseJson(step.outputPreview);
+  const parsedIn = tryParseJson(step.callNode.content);
+  const outReceivers = Array.isArray(parsedOut?.receiverThreadIds)
+    ? String(parsedOut?.receiverThreadIds[0] ?? '')
+    : '';
+  const inReceivers = Array.isArray(parsedIn?.receiverThreadIds)
+    ? String(parsedIn?.receiverThreadIds[0] ?? '')
+    : '';
+  const convId = String(
+    fromMeta ||
+      fromResultMeta ||
+      parsedOut?.conversationId ||
+      parsedOut?.conversation_id ||
+      parsedOut?.sessionId ||
+      outReceivers ||
+      parsedIn?.conversationId ||
+      parsedIn?.childSessionId ||
+      inReceivers ||
+      parsedIn?.Recipient ||
+      ''
+  ).trim();
+  return convId || fromToolCallId || null;
 }
 
 function extractSubagentTaskId(step: ParsedToolStep): string | null {
@@ -842,6 +874,8 @@ export function ExecutionTraceView({
     let sawSubagentInSegment = false;
 
     for (const node of traceNodes) {
+      // Nested child events emitted inside a subagent are shown inside the subagent drilldown & LiveSubagentDeck
+      if (node.meta?.parentToolUseId) continue;
       const nodeMs = Date.parse(node.createdAt) || startMs;
       if (node.type === 'thought') {
         const prevEnd = rawItems.length > 0 ? rawItems[rawItems.length - 1].endMs : startMs;
