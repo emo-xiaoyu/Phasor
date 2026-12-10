@@ -2135,10 +2135,19 @@ export const RemoteSettingsSchema = z.object({
 });
 export type RemoteSettings = z.infer<typeof RemoteSettingsSchema>;
 
+export const TraceIconPresetSchema = z.enum([
+  'porcelain-mono',
+  'semantic-soft',
+  'vivid-prism',
+  'classic-minimal'
+]);
+export type TraceIconPreset = z.infer<typeof TraceIconPresetSchema>;
+
 export const GeneralSettingsSchema = z.object({
   surfaceTheme: z.enum(['porcelain', 'frost', 'slate']).default('porcelain'),
   uiDensity: z.enum(['comfortable', 'compact']).default('comfortable'),
   laserIntensity: z.enum(['standard', 'subtle', 'off']).default('standard'),
+  traceIconPreset: TraceIconPresetSchema.default('porcelain-mono'),
   desktopNotifications: z.boolean().default(true),
   soundEffects: z.boolean().default(false),
   autoCheckAgentUpdates: z.boolean().default(true),

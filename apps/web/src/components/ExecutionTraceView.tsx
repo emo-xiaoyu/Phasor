@@ -1,36 +1,22 @@
 import type { EventNode, Run, SubagentTraceEntry, SubagentTraceStep } from '@phasor/protocol';
 import {
-  ArrowRightLeft,
   ArrowUpRight,
-  BookOpen,
   Bot,
   Brain,
   Check,
   ChevronDown,
   ChevronRight,
   FileCode2,
-  FileEdit,
   FilePenLine,
   FileText,
   GitFork,
-  Globe,
-  HelpCircle,
-  Image,
   Layers,
-  Link2,
-  ListChecks,
   Loader2,
   MessageSquare,
-  Minimize2,
-  Monitor,
-  Plug,
-  RefreshCw,
   Search,
-  ShieldAlert,
   Sparkles,
+  SquareTerminal,
   Terminal,
-  Trash2,
-  Wand2,
   Wrench
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
@@ -44,6 +30,7 @@ import {
   type FileDiffSummary
 } from '../lib/diff-utils';
 import { applePanelSpring } from '../lib/motion';
+import { getTraceThinkingSpineClasses, renderTraceCategoryIcon } from '../lib/trace-icons';
 
 const TRACE_ACCORDION_TRANSITION = {
   height: { duration: 0.24, ease: [0.22, 1, 0.36, 1] as const },
@@ -713,6 +700,7 @@ function extractResultSummary(resultNode: EventNode): { text: string; hasError: 
 }
 
 function SubagentStepIcon({ kind }: { kind: SubagentTraceStep['kind'] }) {
+  const traceIconPreset = usePhasorStore((s) => s.settings.general?.traceIconPreset ?? 'porcelain-mono');
   switch (kind) {
     case 'thought':
       return <Brain className="mt-0.5 h-3 w-3 shrink-0 text-violet-500" />;
@@ -723,7 +711,11 @@ function SubagentStepIcon({ kind }: { kind: SubagentTraceStep['kind'] }) {
     case 'search':
       return <Search className="mt-0.5 h-3 w-3 shrink-0 text-indigo-500" />;
     case 'command':
-      return <Terminal className="mt-0.5 h-3 w-3 shrink-0 text-amber-600" />;
+      return traceIconPreset === 'classic-minimal' ? (
+        <Terminal className="mt-0.5 h-3 w-3 shrink-0 text-amber-600" />
+      ) : (
+        <SquareTerminal className="mt-0.5 h-3 w-3 shrink-0 text-amber-600" />
+      );
     case 'message':
       return <MessageSquare className="mt-0.5 h-3 w-3 shrink-0 text-emerald-600" />;
     default:
@@ -832,6 +824,9 @@ export function ExecutionTraceView({
   const nodesByTask = usePhasorStore((s) => s.nodesByTask);
   const diffByTask = usePhasorStore((s) => s.diffByTask);
   const selectTask = usePhasorStore((s) => s.selectTask);
+  const traceIconPreset = usePhasorStore(
+    (s) => s.settings.general?.traceIconPreset ?? 'porcelain-mono'
+  );
   const childTasks = useMemo(
     () => (run?.taskId ? allTasks.filter((tk) => tk.parentTaskId === run.taskId) : []),
     [allTasks, run?.taskId]
@@ -1356,53 +1351,17 @@ export function ExecutionTraceView({
     return segs.join(locale === 'zh' ? '，' : ', ');
   };
 
-  const getStepCategoryIcon = (step: ParsedToolStep, className = 'h-3.5 w-3.5 shrink-0') => {
-    switch (step.category) {
-      case 'plan':
-        return <ListChecks className={`${className} text-slate-500`} />;
-      case 'subagent':
-      case 'subagent_wakeup':
-        return <Bot className={`${className} text-slate-500`} />;
-      case 'skill_read':
-        return <BookOpen className={`${className} text-slate-500`} />;
-      case 'skill_call':
-        return <Wand2 className={`${className} text-slate-500`} />;
-      case 'mcp_read':
-      case 'mcp_call':
-        return <Plug className={`${className} text-slate-500`} />;
-      case 'file_read':
-        return step.isSearch ? (
-          <Search className={`${className} text-slate-500`} />
-        ) : (
-          <BookOpen className={`${className} text-slate-500`} />
-        );
-      case 'file_write':
-        return <FileEdit className={`${className} text-slate-500`} />;
-      case 'file_delete':
-        return <Trash2 className={`${className} text-rose-500`} />;
-      case 'file_move':
-        return <ArrowRightLeft className={`${className} text-slate-500`} />;
-      case 'command':
-        return <Terminal className={`${className} text-slate-500`} />;
-      case 'web_search':
-        return <Globe className={`${className} text-slate-500`} />;
-      case 'web_fetch':
-        return <Link2 className={`${className} text-slate-500`} />;
-      case 'browser':
-        return <Monitor className={`${className} text-slate-500`} />;
-      case 'media':
-        return <Image className={`${className} text-slate-500`} />;
-      case 'approval':
-        return <ShieldAlert className={`${className} text-amber-600`} />;
-      case 'ask_user':
-        return <HelpCircle className={`${className} text-amber-600`} />;
-      case 'compact':
-        return <Minimize2 className={`${className} text-slate-500`} />;
-      case 'retry':
-        return <RefreshCw className={`${className} text-amber-600`} />;
-      default:
-        return <Wrench className={`${className} text-slate-400`} />;
-    }
+  const getStepCategoryIcon = (
+    step: ParsedToolStep,
+    className = 'h-3.5 w-3.5 shrink-0',
+    inlineBadge = true
+  ) => {
+    return renderTraceCategoryIcon(step.category, {
+      preset: traceIconPreset,
+      isSearch: step.isSearch,
+      className,
+      inlineBadge
+    });
   };
 
   const getStepCategoryText = (step: ParsedToolStep): string => {
@@ -2017,13 +1976,16 @@ export function ExecutionTraceView({
               return (
                 <div key={entry.id} className="phasor-step-in relative">
                   <span
-                    className={`absolute top-[3px] -left-[28px] flex h-5 w-5 items-center justify-center rounded-full border bg-white transition-all duration-200 ${
+                    className={`absolute top-[3px] -left-[28px] flex h-5 w-5 items-center justify-center rounded-full border transition-all duration-200 ${getTraceThinkingSpineClasses(
+                      traceIconPreset,
                       isActiveThinking
-                        ? 'border-sky-400 text-sky-600 phasor-orb-pulse'
-                        : 'border-slate-200/90 text-slate-400'
-                    }`}
+                    )}`}
                   >
-                    <Sparkles className="h-3 w-3" />
+                    {traceIconPreset === 'classic-minimal' ? (
+                      <Sparkles className="h-3 w-3" />
+                    ) : (
+                      <Brain className="h-3 w-3" />
+                    )}
                   </span>
                   <button
                     type="button"
@@ -2152,7 +2114,7 @@ export function ExecutionTraceView({
                           : 'border-slate-200/90 text-slate-500'
                     }`}
                   >
-                    {getStepCategoryIcon(singleStep, 'h-3 w-3')}
+                    {getStepCategoryIcon(singleStep, 'h-3 w-3', false)}
                   </span>
                   {renderToolStepRow(singleStep, { isSpineRoot: true })}
                 </div>
@@ -2174,7 +2136,7 @@ export function ExecutionTraceView({
                       : 'border-slate-200/90 text-slate-500'
                   }`}
                 >
-                  {batchPrimaryStep ? getStepCategoryIcon(batchPrimaryStep, 'h-3 w-3') : <Layers className="h-3 w-3" />}
+                  {batchPrimaryStep ? getStepCategoryIcon(batchPrimaryStep, 'h-3 w-3', false) : <Layers className="h-3 w-3" />}
                 </span>
 
                 <button

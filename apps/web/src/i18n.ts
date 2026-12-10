@@ -1018,6 +1018,8 @@ export const MESSAGES = {
           subtle: '柔和微光',
           off: '关闭动效'
         },
+        traceIconLabel: '执行过程图标预设',
+        traceIconDesc: '自定义对话流中思考、命令、文件编辑、Skill、MCP 等中间步骤的图标与配色风格',
         langLabel: '界面语言',
         notifyTitle: '通知与提示音',
         desktopNotifyLabel: '启用桌面系统通知（运行完成 / 等待审批）',
@@ -2268,6 +2270,8 @@ export const MESSAGES = {
           subtle: 'Subtle',
           off: 'Off'
         },
+        traceIconLabel: 'Execution Trace Icon Preset',
+        traceIconDesc: 'Choose the icon set and color style for thinking, command, file edit, skill, and MCP steps',
         langLabel: 'Interface Language',
         notifyTitle: 'Notifications & Sound',
         desktopNotifyLabel: 'Desktop notifications (Run done / Approval required)',

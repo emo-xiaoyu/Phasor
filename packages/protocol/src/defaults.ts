@@ -200,6 +200,7 @@ export const DEFAULT_SETTINGS: PhasorSettings = {
     surfaceTheme: 'porcelain',
     uiDensity: 'comfortable',
     laserIntensity: 'standard',
+    traceIconPreset: 'porcelain-mono',
     desktopNotifications: true,
     soundEffects: false,
     autoCheckAgentUpdates: true,

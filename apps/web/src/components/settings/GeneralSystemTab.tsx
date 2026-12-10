@@ -1,6 +1,7 @@
-import type { GeneralSettings, SystemDiagnostics } from '@phasor/protocol';
+import type { GeneralSettings, SystemDiagnostics, TraceIconPreset } from '@phasor/protocol';
 import {
   Bell,
+  Check,
   Download,
   FolderOpen,
   Keyboard,
@@ -9,6 +10,7 @@ import {
   Power,
   RefreshCw,
   ShieldCheck,
+  Sparkles,
   Trash2,
   Upload,
   Volume2
@@ -16,6 +18,11 @@ import {
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../../api';
 import { useI18n } from '../../i18n';
+import {
+  renderTraceCategoryIcon,
+  TRACE_ICON_PRESETS,
+  type TraceIconCategory
+} from '../../lib/trace-icons';
 import { playPhasorChime, usePhasorStore } from '../../store';
 
 export function GeneralSystemTab() {
@@ -207,6 +214,94 @@ export function GeneralSystemTab() {
               </button>
             ))}
           </div>
+        </div>
+      </div>
+
+      {/* Execution Trace Icon Presets */}
+      <div className="space-y-3 rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs">
+        <div className="flex items-start gap-2">
+          <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-violet-600" />
+          <div>
+            <div className="font-semibold text-slate-900">{t.settings.generalTab.traceIconLabel}</div>
+            <div className="mt-0.5 text-[11px] text-slate-500">
+              {t.settings.generalTab.traceIconDesc}
+            </div>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+          {TRACE_ICON_PRESETS.map((preset) => {
+            const currentPreset: TraceIconPreset = gen.traceIconPreset ?? 'porcelain-mono';
+            const active = currentPreset === preset.id;
+            const previewCategories: Array<{ cat: TraceIconCategory; label: string }> = [
+              { cat: 'thought', label: locale === 'zh' ? '思考' : 'Think' },
+              { cat: 'file_read', label: locale === 'zh' ? '读取' : 'Read' },
+              { cat: 'file_write', label: locale === 'zh' ? '编辑' : 'Edit' },
+              { cat: 'command', label: locale === 'zh' ? '命令' : 'Run' },
+              { cat: 'skill_read', label: 'Skill' },
+              { cat: 'mcp_call', label: 'MCP' },
+              { cat: 'subagent', label: locale === 'zh' ? '子代理' : 'Sub' },
+              { cat: 'web_search', label: locale === 'zh' ? '搜索' : 'Web' }
+            ];
+
+            return (
+              <button
+                key={preset.id}
+                type="button"
+                onClick={() => void patchGen({ traceIconPreset: preset.id })}
+                className={`flex flex-col gap-2.5 rounded-xl border p-3 text-left transition ${
+                  active
+                    ? 'border-sky-500 bg-sky-50/35 ring-1 ring-sky-500/20'
+                    : 'border-slate-200/85 bg-white hover:border-slate-300 hover:bg-slate-50/60'
+                }`}
+              >
+                <div className="flex w-full items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5">
+                    <span className="font-semibold text-slate-900">
+                      {locale === 'zh' ? preset.nameZh : preset.nameEn}
+                    </span>
+                    <span
+                      className={`rounded-full px-1.5 py-0.5 text-[10px] font-medium ${
+                        active ? 'bg-sky-100 text-sky-700' : 'bg-slate-100 text-slate-500'
+                      }`}
+                    >
+                      {locale === 'zh' ? preset.tagZh : preset.tagEn}
+                    </span>
+                  </div>
+                  <span
+                    className={`flex h-4 w-4 items-center justify-center rounded-full border ${
+                      active
+                        ? 'border-sky-600 bg-sky-600 text-white'
+                        : 'border-slate-300 bg-white'
+                    }`}
+                  >
+                    {active && <Check className="h-2.5 w-2.5" />}
+                  </span>
+                </div>
+
+                {/* Live Mini Preview Strip */}
+                <div className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-100 bg-slate-50/75 px-2.5 py-2">
+                  {previewCategories.map((item) => (
+                    <span
+                      key={item.cat}
+                      title={item.label}
+                      className="inline-flex items-center gap-1 text-[10.5px] text-slate-600"
+                    >
+                      {renderTraceCategoryIcon(item.cat, {
+                        preset: preset.id,
+                        className: 'h-3.5 w-3.5 shrink-0'
+                      })}
+                      <span>{item.label}</span>
+                    </span>
+                  ))}
+                </div>
+
+                <p className="text-[11px] leading-relaxed text-slate-500">
+                  {locale === 'zh' ? preset.descZh : preset.descEn}
+                </p>
+              </button>
+            );
+          })}
         </div>
       </div>
 
