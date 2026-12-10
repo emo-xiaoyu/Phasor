@@ -36,6 +36,43 @@ const TRACE_ACCORDION_TRANSITION = {
   height: { duration: 0.24, ease: [0.22, 1, 0.36, 1] as const },
   opacity: { duration: 0.18, ease: 'easeOut' as const }
 };
+
+function ScrollableThoughtBox({
+  content,
+  isStreaming,
+  onOpenFile
+}: {
+  content: string;
+  isStreaming: boolean;
+  onOpenFile?: (filePath: string, options?: OpenFileOptions) => void;
+}) {
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const pinnedRef = useRef(true);
+
+  useEffect(() => {
+    if (!isStreaming) return;
+    const el = scrollRef.current;
+    if (el && pinnedRef.current) {
+      el.scrollTop = el.scrollHeight;
+    }
+  }, [content, isStreaming]);
+
+  const handleScroll = () => {
+    const el = scrollRef.current;
+    if (!el) return;
+    pinnedRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 28;
+  };
+
+  return (
+    <div
+      ref={scrollRef}
+      onScroll={handleScroll}
+      className="mt-1 ml-2 max-h-56 overflow-y-auto rounded-r-lg border-l-2 border-violet-200/80 bg-slate-50/50 py-1.5 pr-2 pl-3 text-[12px] leading-relaxed text-slate-600"
+    >
+      <MarkdownView content={content} isStreaming={isStreaming} onOpenFile={onOpenFile} />
+    </div>
+  );
+}
 import { type OpenFileOptions, usePhasorStore } from '../store';
 import { MarkdownView } from './MarkdownView';
 
@@ -2053,7 +2090,11 @@ export function ExecutionTraceView({
             transition={TRACE_ACCORDION_TRANSITION}
             className="overflow-hidden"
           >
-            <div className="relative mt-1.5 ml-1.5 space-y-1 pl-7">
+            <div
+              className={`relative mt-1.5 ml-1.5 space-y-1 pl-7 ${
+                entries.length > 6 ? 'max-h-[420px] overflow-y-auto pr-1' : ''
+              }`}
+            >
           {/* Optical Spine Rail (center X = 10px, matching 20px icons at left=0px) */}
           <div
             className={`absolute top-2.5 bottom-2.5 left-[9.5px] w-px ${
@@ -2134,13 +2175,11 @@ export function ExecutionTraceView({
                         className="overflow-hidden"
                       >
                         {hasPlaintextThought ? (
-                        <div className="mt-1 ml-2 border-l-2 border-violet-200/80 bg-slate-50/50 py-1.5 pr-2 pl-3 text-[12px] leading-relaxed text-slate-600 rounded-r-lg">
-                          <MarkdownView
-                            content={entry.content}
-                            isStreaming={isActiveThinking}
-                            onOpenFile={onOpenFile}
-                          />
-                        </div>
+                        <ScrollableThoughtBox
+                          content={entry.content}
+                          isStreaming={isActiveThinking}
+                          onOpenFile={onOpenFile}
+                        />
                       ) : hasActiveSubagents && activeSubagents ? (
                         <div className="mt-1 ml-2 rounded-xl border border-slate-200/80 bg-white/95 p-2.5 text-xs shadow-2xs">
                           <div className="space-y-2 text-[11px]">
@@ -2289,11 +2328,7 @@ export function ExecutionTraceView({
                       transition={TRACE_ACCORDION_TRANSITION}
                       className="overflow-hidden"
                     >
-                      <div
-                        className={`mt-1 ml-1.5 space-y-0.5 border-l border-slate-200/80 pl-2.5 ${
-                          entry.steps.length > 8 ? 'max-h-72 overflow-y-auto pr-1' : ''
-                        }`}
-                      >
+                      <div className="mt-1 ml-1.5 max-h-72 space-y-0.5 overflow-y-auto border-l border-slate-200/80 pr-1 pl-2.5">
                         {entry.steps.map((step) => renderToolStepRow(step))}
                       </div>
                     </motion.div>

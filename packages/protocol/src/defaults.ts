@@ -38,7 +38,8 @@ export const DEFAULT_SETTINGS: PhasorSettings = {
     smartRecommendation: true
   },
   accounts: {
-    autoSwitchOnExhausted: true,
+    autoSwitchOnExhausted: false,
+    autoSwitchPolicyVersion: 2,
     waitOnAllExhausted: true,
     dismissedAccountIds: []
   },
@@ -201,6 +202,7 @@ export const DEFAULT_SETTINGS: PhasorSettings = {
     uiDensity: 'comfortable',
     laserIntensity: 'standard',
     traceIconPreset: 'porcelain-mono',
+    delegationHubPreset: 'mobius-ribbon',
     desktopNotifications: true,
     soundEffects: false,
     autoCheckAgentUpdates: true,
