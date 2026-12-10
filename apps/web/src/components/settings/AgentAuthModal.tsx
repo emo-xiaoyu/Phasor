@@ -46,6 +46,7 @@ export function AgentAuthModal() {
     startAgentLogin,
     submitAgentLoginCode,
     cancelAgentLogin,
+    refreshAgents,
     bootstrap
   } = usePhasorStore();
   const { t, locale } = useI18n();
@@ -132,6 +133,29 @@ export function AgentAuthModal() {
     authModalState?.initialMode
   ]);
 
+  const completedSessionId =
+    authModalState?.open &&
+    agent &&
+    activeLoginSession &&
+    activeLoginSession.agentId === agent.id &&
+    activeLoginSession.status === 'completed'
+      ? activeLoginSession.id
+      : null;
+
+  useEffect(() => {
+    if (!completedSessionId) return;
+    let cancelled = false;
+    const minVisibleDelay = new Promise((resolve) => setTimeout(resolve, 900));
+    void Promise.all([refreshAgents().catch(() => {}), minVisibleDelay]).then(() => {
+      if (!cancelled) {
+        closeAuthModal();
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [completedSessionId, refreshAgents, closeAuthModal]);
+
   if (!authModalState?.open || !agent) return null;
 
   const sessionForAgent =
@@ -214,6 +238,7 @@ export function AgentAuthModal() {
         accountEmail: acctName.includes('@') ? acctName.trim() : null,
         planLabel: planLabel.trim() || (isPi ? selectedPiVendor.id : 'API Key')
       });
+      await refreshAgents();
       await bootstrap();
       closeAuthModal();
     } catch (err) {
@@ -484,7 +509,9 @@ export function AgentAuthModal() {
                       )}
                       <span className="font-semibold text-slate-800">
                         {sessionForAgent.status === 'completed'
-                          ? t.settings.agentAuthModal.loginCompleted
+                          ? isZh
+                            ? `${t.settings.agentAuthModal.loginCompleted} 正在同步额度并关闭...`
+                            : `${t.settings.agentAuthModal.loginCompleted} Syncing quota...`
                           : sessionForAgent.status === 'failed' || sessionForAgent.status === 'cancelled'
                             ? `${t.settings.agentAuthModal.loginFailed}: ${sessionForAgent.errorMessage ?? ''}`
                             : sessionForAgent.status === 'waiting_code'

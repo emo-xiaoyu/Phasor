@@ -5122,6 +5122,14 @@ When running inside Phasor, these environment variables are injected automatical
                 status: 'healthy',
                 accountEmail: finalEmail ?? (preservePreviousEmail ? existing.accountEmail ?? null : null),
                 planLabel: finalPlan ?? existing.planLabel ?? null,
+                ...(!preservePreviousEmail
+                  ? {
+                      window5hRemainingPercent: null,
+                      window5hResetAt: null,
+                      windowWeeklyRemainingPercent: null,
+                      windowWeeklyResetAt: null
+                    }
+                  : {}),
                 updatedAt: new Date().toISOString()
               }
             : {
@@ -5161,10 +5169,20 @@ When running inside Phasor, these environment variables are injected automatical
             this.setDefaultQuotaProfile(savedProfile.id);
           } else {
             this.broadcast({ event: 'quota.updated', payload: this.sanitizeQuotaProfile(savedProfile) });
-            void this.detectAgents(true)
-              .then((list) => this.broadcast({ event: 'agents.updated', payload: list }))
-              .catch(() => {});
           }
+          // Always trigger an immediate fresh agent & quota probe after OAuth binding so UI reflects live windows/balance automatically
+          void this.detectAgents(true)
+            .then((list) => {
+              this.broadcast({ event: 'agents.updated', payload: list });
+              const refreshedProfile = this.store.getQuotaProfile(savedProfile.id);
+              if (refreshedProfile) {
+                this.broadcast({
+                  event: 'quota.updated',
+                  payload: this.sanitizeQuotaProfile(refreshedProfile)
+                });
+              }
+            })
+            .catch(() => {});
           this.log('info', 'login', `Completed OAuth login for ${agentId} (${finalEmail ?? savedProfile.name})`);
         } else if (session.status === 'failed' || session.status === 'cancelled') {
           session.endedAt = new Date().toISOString();
