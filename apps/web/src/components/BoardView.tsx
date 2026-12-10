@@ -1448,7 +1448,7 @@ export function BoardView() {
 
           {distinctProjects.length > 1 && (
             <div className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] text-slate-700 focus-within:border-sky-400">
-              <Folder className="h-3.5 w-3.5 shrink-0 text-amber-500" />
+              <Folder className="h-3.5 w-3.5 shrink-0 text-sky-600/80" />
               <select
                 value={projectFilter}
                 onChange={(e) => setProjectFilter(e.target.value)}

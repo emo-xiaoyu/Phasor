@@ -60,6 +60,40 @@ export interface TraceIconPresetMeta {
   descEn: string;
 }
 
+export interface TraceIconCatalogItem {
+  key: string;
+  cat: TraceIconCategory;
+  isSearch?: boolean;
+  labelZh: string;
+  labelEn: string;
+}
+
+export const ALL_TRACE_ICON_ITEMS: TraceIconCatalogItem[] = [
+  { key: 'thought', cat: 'thought', labelZh: '思考', labelEn: 'Thinking' },
+  { key: 'plan', cat: 'plan', labelZh: '规划步骤', labelEn: 'Plan' },
+  { key: 'file_read', cat: 'file_read', labelZh: '读取文件', labelEn: 'Read File' },
+  { key: 'file_search', cat: 'file_read', isSearch: true, labelZh: '搜索代码', labelEn: 'Search Code' },
+  { key: 'file_write', cat: 'file_write', labelZh: '编辑文件', labelEn: 'Edit File' },
+  { key: 'file_delete', cat: 'file_delete', labelZh: '删除文件', labelEn: 'Delete File' },
+  { key: 'file_move', cat: 'file_move', labelZh: '移动 / 重命名', labelEn: 'Move File' },
+  { key: 'command', cat: 'command', labelZh: '运行命令', labelEn: 'Run Command' },
+  { key: 'skill_read', cat: 'skill_read', labelZh: '加载 Skill', labelEn: 'Load Skill' },
+  { key: 'skill_call', cat: 'skill_call', labelZh: '调用 Skill', labelEn: 'Run Skill' },
+  { key: 'mcp_read', cat: 'mcp_read', labelZh: '读取 MCP', labelEn: 'MCP Read' },
+  { key: 'mcp_call', cat: 'mcp_call', labelZh: '调用 MCP', labelEn: 'MCP Call' },
+  { key: 'subagent', cat: 'subagent', labelZh: '委派子代理', labelEn: 'Subagent' },
+  { key: 'subagent_wakeup', cat: 'subagent_wakeup', labelZh: '唤醒子代理', labelEn: 'Wake Subagent' },
+  { key: 'web_search', cat: 'web_search', labelZh: '实时联网搜索', labelEn: 'Web Search' },
+  { key: 'web_fetch', cat: 'web_fetch', labelZh: '抓取网页', labelEn: 'Web Fetch' },
+  { key: 'browser', cat: 'browser', labelZh: '浏览器控制', labelEn: 'Browser' },
+  { key: 'media', cat: 'media', labelZh: '媒体 / 图像', labelEn: 'Media' },
+  { key: 'approval', cat: 'approval', labelZh: '权限审批', labelEn: 'Approval' },
+  { key: 'ask_user', cat: 'ask_user', labelZh: '交互提问', labelEn: 'Ask User' },
+  { key: 'compact', cat: 'compact', labelZh: '上下文压缩', labelEn: 'Compact' },
+  { key: 'retry', cat: 'retry', labelZh: '重试 / 恢复', labelEn: 'Retry' },
+  { key: 'tool', cat: 'tool', labelZh: '通用工具', labelEn: 'Other Tool' }
+];
+
 export const TRACE_ICON_PRESETS: TraceIconPresetMeta[] = [
   {
     id: 'porcelain-mono',

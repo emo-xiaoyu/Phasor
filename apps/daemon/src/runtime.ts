@@ -1474,12 +1474,21 @@ export class PhasorRuntime {
     targetPath: string,
     app: 'explorer' | 'default' | 'vscode' | 'cursor' | 'notepad' = 'explorer'
   ): Promise<boolean> {
+    const res = await this.openLocalPathDetailed(targetPath, app);
+    return res.ok;
+  }
+
+  async openLocalPathDetailed(
+    targetPath: string,
+    app: 'explorer' | 'default' | 'vscode' | 'cursor' | 'notepad' = 'explorer'
+  ): Promise<{ ok: boolean; error?: string }> {
     const knownPaths = new Set<string>([this.dataDir, path.join(this.dataDir, 'skills')]);
     const allowedRoots: string[] = [path.resolve(this.dataDir)];
+    const tasks = this.store.listTasks();
     for (const agent of await this.detectAgents(false)) {
       if (agent.configFilePath) knownPaths.add(path.resolve(agent.configFilePath));
     }
-    for (const task of this.store.listTasks()) {
+    for (const task of tasks) {
       const wt = path.resolve(task.worktreePath);
       const repo = path.resolve(task.repoPath);
       knownPaths.add(wt);
@@ -1499,7 +1508,7 @@ export class PhasorRuntime {
       if (srv.configPath) knownPaths.add(path.resolve(srv.configPath));
     }
 
-    const resolved = path.resolve(targetPath);
+    let resolved = path.resolve(targetPath);
     const isInsideRoot = (candidate: string, root: string): boolean => {
       const normCand = process.platform === 'win32' ? candidate.toLowerCase() : candidate;
       const normRoot = process.platform === 'win32' ? root.toLowerCase() : root;
@@ -1508,19 +1517,45 @@ export class PhasorRuntime {
     };
     const allowed =
       knownPaths.has(resolved) || allowedRoots.some((root) => isInsideRoot(resolved, root));
-    if (!allowed) return false;
+    if (!allowed) return { ok: false, error: 'Path not allowed' };
+
+    // If a task's worktree was cleaned up or does not exist on disk, fall back to the same relative path inside repoPath.
+    if (!fs.existsSync(resolved)) {
+      for (const task of tasks) {
+        const wt = path.resolve(task.worktreePath);
+        const repo = path.resolve(task.repoPath);
+        if (isInsideRoot(resolved, wt) && fs.existsSync(repo)) {
+          const rel = path.relative(wt, resolved);
+          const fallback = rel ? path.join(repo, rel) : repo;
+          if (fs.existsSync(fallback)) {
+            resolved = fallback;
+            break;
+          }
+        }
+      }
+    }
 
     const exists = fs.existsSync(resolved);
     const isFile = exists && fs.statSync(resolved).isFile();
     const target = exists ? resolved : path.dirname(resolved);
+    if (!fs.existsSync(target)) {
+      return { ok: false, error: 'Target path does not exist' };
+    }
 
-    const spawnDetached = (cmd: string, args: string[], shell = false): boolean => {
+    const spawnDetached = (
+      cmd: string,
+      args: string[],
+      opts?: { shell?: boolean; windowsHide?: boolean; windowsVerbatimArguments?: boolean }
+    ): boolean => {
       try {
         const child = spawn(cmd, args, {
           detached: true,
           stdio: 'ignore',
-          shell,
-          windowsHide: true
+          shell: opts?.shell ?? false,
+          // Explicit windowsHide: false is critical on Windows for GUI apps (Explorer/Notepad/Code/Cursor),
+          // because hide-windows.ts defaults undefined windowsHide to true.
+          windowsHide: opts?.windowsHide ?? false,
+          ...(opts?.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {})
         });
         child.on('error', () => {});
         child.unref();
@@ -1528,6 +1563,47 @@ export class PhasorRuntime {
       } catch {
         return false;
       }
+    };
+
+    const resolveWinBin = (name: string): string | null => {
+      try {
+        const out = execFileSync('where.exe', [name], {
+          encoding: 'utf8',
+          windowsHide: true,
+          timeout: 1500
+        });
+        const first = out
+          .split(/\r?\n/)
+          .map((l) => l.trim())
+          .find((l) => l.length > 0 && fs.existsSync(l));
+        return first ?? null;
+      } catch {
+        return null;
+      }
+    };
+
+    const launchWinEditor = (
+      exeCandidates: string[],
+      cliName: string,
+      displayName: string
+    ): { ok: boolean; error?: string } => {
+      const foundExe = exeCandidates.find((p) => fs.existsSync(p));
+      if (foundExe) {
+        return { ok: spawnDetached(foundExe, [target], { windowsHide: false }) };
+      }
+      const fromPath = resolveWinBin(cliName);
+      if (fromPath) {
+        if (/\.(cmd|bat)$/i.test(fromPath)) {
+          return {
+            ok: spawnDetached('cmd.exe', ['/d', '/c', `"${fromPath}"`, `"${target}"`], {
+              windowsHide: true,
+              windowsVerbatimArguments: true
+            })
+          };
+        }
+        return { ok: spawnDetached(fromPath, [target], { windowsHide: false }) };
+      }
+      return { ok: false, error: `${displayName} not found on this machine` };
     };
 
     if (app === 'vscode') {
@@ -1539,13 +1615,9 @@ export class PhasorRuntime {
           'C:\\Program Files\\Microsoft VS Code\\Code.exe',
           'C:\\Program Files (x86)\\Microsoft VS Code\\Code.exe'
         ].filter(Boolean);
-        const foundExe = winCandidates.find((p) => fs.existsSync(p));
-        if (foundExe) {
-          return spawnDetached(foundExe, [target]);
-        }
-        return spawnDetached('code', [target], true);
+        return launchWinEditor(winCandidates, 'code', 'VS Code');
       }
-      return spawnDetached('code', [target]);
+      return { ok: spawnDetached('code', [target]) };
     }
 
     if (app === 'cursor') {
@@ -1553,44 +1625,56 @@ export class PhasorRuntime {
         const winCandidates = [
           process.env.LOCALAPPDATA
             ? path.join(process.env.LOCALAPPDATA, 'Programs', 'cursor', 'Cursor.exe')
-            : ''
+            : '',
+          'C:\\Program Files\\cursor\\Cursor.exe'
         ].filter(Boolean);
-        const foundExe = winCandidates.find((p) => fs.existsSync(p));
-        if (foundExe) {
-          return spawnDetached(foundExe, [target]);
-        }
-        return spawnDetached('cursor', [target], true);
+        return launchWinEditor(winCandidates, 'cursor', 'Cursor');
       }
-      return spawnDetached('cursor', [target]);
+      return { ok: spawnDetached('cursor', [target]) };
     }
 
     if (app === 'notepad') {
       if (process.platform === 'win32') {
-        return spawnDetached('notepad.exe', [target]);
+        const notepadExe = process.env.SystemRoot
+          ? path.join(process.env.SystemRoot, 'System32', 'notepad.exe')
+          : 'notepad.exe';
+        return { ok: spawnDetached(notepadExe, [target], { windowsHide: false }) };
       }
       if (process.platform === 'darwin') {
-        return spawnDetached('open', ['-a', 'TextEdit', target]);
+        return { ok: spawnDetached('open', ['-a', 'TextEdit', target]) };
       }
-      return spawnDetached('xdg-open', [target]);
+      return { ok: spawnDetached('xdg-open', [target]) };
     }
 
     if (app === 'default') {
       if (process.platform === 'win32') {
-        return spawnDetached('explorer.exe', [target]);
+        return {
+          ok: spawnDetached('cmd.exe', ['/d', '/c', 'start', '""', `"${target}"`], {
+            windowsHide: true,
+            windowsVerbatimArguments: true
+          })
+        };
       }
       const cmd = process.platform === 'darwin' ? 'open' : 'xdg-open';
-      return spawnDetached(cmd, [target]);
+      return { ok: spawnDetached(cmd, [target]) };
     }
 
     // Default: reveal in OS File Explorer / Finder
     if (process.platform === 'win32') {
-      const args = isFile ? ['/select,', resolved] : [target];
-      return spawnDetached('explorer.exe', args);
+      if (isFile) {
+        return {
+          ok: spawnDetached('explorer.exe', [`/select,"${resolved}"`], {
+            windowsHide: false,
+            windowsVerbatimArguments: true
+          })
+        };
+      }
+      return { ok: spawnDetached('explorer.exe', [target], { windowsHide: false }) };
     }
     if (process.platform === 'darwin') {
-      return spawnDetached('open', isFile ? ['-R', resolved] : [target]);
+      return { ok: spawnDetached('open', isFile ? ['-R', resolved] : [target]) };
     }
-    return spawnDetached('xdg-open', [isFile ? path.dirname(resolved) : target]);
+    return { ok: spawnDetached('xdg-open', [isFile ? path.dirname(resolved) : target]) };
   }
 
   listWorkspaceFiles(taskId: string): string[] {

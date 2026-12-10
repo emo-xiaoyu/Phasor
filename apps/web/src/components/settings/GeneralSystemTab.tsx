@@ -2,6 +2,8 @@ import type { GeneralSettings, SystemDiagnostics, TraceIconPreset } from '@phaso
 import {
   Bell,
   Check,
+  ChevronDown,
+  ChevronUp,
   Download,
   FolderOpen,
   Keyboard,
@@ -19,6 +21,7 @@ import { useEffect, useRef, useState } from 'react';
 import { api } from '../../api';
 import { useI18n } from '../../i18n';
 import {
+  ALL_TRACE_ICON_ITEMS,
   renderTraceCategoryIcon,
   TRACE_ICON_PRESETS,
   type TraceIconCategory
@@ -50,6 +53,7 @@ export function GeneralSystemTab() {
     platform: string;
   } | null>(null);
   const [importMsg, setImportMsg] = useState<string | null>(null);
+  const [showAllTraceIcons, setShowAllTraceIcons] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const loadDiag = async () => {
@@ -219,14 +223,36 @@ export function GeneralSystemTab() {
 
       {/* Execution Trace Icon Presets */}
       <div className="space-y-3 rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs">
-        <div className="flex items-start gap-2">
-          <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-violet-600" />
-          <div>
-            <div className="font-semibold text-slate-900">{t.settings.generalTab.traceIconLabel}</div>
-            <div className="mt-0.5 text-[11px] text-slate-500">
-              {t.settings.generalTab.traceIconDesc}
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div className="flex items-start gap-2">
+            <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-violet-600" />
+            <div>
+              <div className="font-semibold text-slate-900">{t.settings.generalTab.traceIconLabel}</div>
+              <div className="mt-0.5 text-[11px] text-slate-500">
+                {t.settings.generalTab.traceIconDesc}
+              </div>
             </div>
           </div>
+          <button
+            type="button"
+            onClick={() => setShowAllTraceIcons((v) => !v)}
+            className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-medium text-slate-600 transition hover:border-slate-300 hover:bg-white hover:text-slate-900"
+          >
+            <span>
+              {showAllTraceIcons
+                ? locale === 'zh'
+                  ? '收起全部图标'
+                  : 'Hide all icons'
+                : locale === 'zh'
+                  ? `查看全部 ${ALL_TRACE_ICON_ITEMS.length} 项图标`
+                  : `View all ${ALL_TRACE_ICON_ITEMS.length} icons`}
+            </span>
+            {showAllTraceIcons ? (
+              <ChevronUp className="h-3.5 w-3.5 text-slate-400" />
+            ) : (
+              <ChevronDown className="h-3.5 w-3.5 text-slate-400" />
+            )}
+          </button>
         </div>
 
         <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
@@ -303,6 +329,44 @@ export function GeneralSystemTab() {
             );
           })}
         </div>
+
+        {showAllTraceIcons && (
+          <div className="rounded-xl border border-slate-200/80 bg-slate-50/70 p-3">
+            <div className="mb-2 flex items-center justify-between gap-2 text-[11px]">
+              <span className="font-semibold text-slate-700">
+                {locale === 'zh'
+                  ? `当前预设「${
+                      TRACE_ICON_PRESETS.find((p) => p.id === (gen.traceIconPreset ?? 'porcelain-mono'))
+                        ?.nameZh ?? '瓷白极简'
+                    }」全部过程图标`
+                  : `All trace icons for "${
+                      TRACE_ICON_PRESETS.find((p) => p.id === (gen.traceIconPreset ?? 'porcelain-mono'))
+                        ?.nameEn ?? 'Porcelain Mono'
+                    }"`}
+              </span>
+              <span className="text-[10.5px] text-slate-400">
+                {locale === 'zh'
+                  ? `共 ${ALL_TRACE_ICON_ITEMS.length} 种执行状态`
+                  : `${ALL_TRACE_ICON_ITEMS.length} step types`}
+              </span>
+            </div>
+            <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3 md:grid-cols-4">
+              {ALL_TRACE_ICON_ITEMS.map((item) => (
+                <div
+                  key={item.key}
+                  className="flex items-center gap-2 rounded-lg border border-slate-200/70 bg-white px-2.5 py-1.5 text-[11px] text-slate-700"
+                >
+                  {renderTraceCategoryIcon(item.cat, {
+                    preset: gen.traceIconPreset ?? 'porcelain-mono',
+                    isSearch: item.isSearch,
+                    className: 'h-3.5 w-3.5 shrink-0'
+                  })}
+                  <span className="truncate">{locale === 'zh' ? item.labelZh : item.labelEn}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Notifications & Sound */}

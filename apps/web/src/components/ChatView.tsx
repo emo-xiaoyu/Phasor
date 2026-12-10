@@ -352,9 +352,9 @@ export function ChatView() {
           )}
           <button
             onClick={() => setShowHandover((v) => !v)}
-            className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 font-medium text-amber-800 transition hover:bg-amber-100"
+            className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-200/90 bg-white px-3 py-1.5 font-medium text-slate-700 transition hover:border-sky-300 hover:bg-sky-50/50 hover:text-sky-800"
           >
-            <ArrowRightLeft className="h-3.5 w-3.5 text-amber-600" />
+            <ArrowRightLeft className="h-3.5 w-3.5 text-sky-600" />
             {t.chat.handoverBtn}
           </button>
           {activeRun && (

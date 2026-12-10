@@ -210,9 +210,9 @@ export function GitFileTree({
               <ChevronDown className="h-3 w-3 shrink-0 text-slate-400" />
             )}
             {isClosed ? (
-              <Folder className="h-3.5 w-3.5 shrink-0 fill-amber-100 text-amber-500" />
+              <Folder className="h-3.5 w-3.5 shrink-0 fill-sky-50 text-sky-600/80" />
             ) : (
-              <FolderOpen className="h-3.5 w-3.5 shrink-0 fill-amber-100 text-amber-500" />
+              <FolderOpen className="h-3.5 w-3.5 shrink-0 fill-sky-50 text-sky-600/80" />
             )}
             <span className="truncate font-mono text-[11px] font-medium text-slate-700">
               {node.label}
