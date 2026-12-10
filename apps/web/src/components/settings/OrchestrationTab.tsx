@@ -120,35 +120,35 @@ export function OrchestrationTab() {
     {
       id: 'parallel',
       icon: GitFork,
-      title: isZh ? '同工作区并行协作' : 'Parallel workers in same workspace',
+      title: isZh ? '会话内联并行委派（默认）' : 'Inline parallel delegation (default)',
       desc: isZh
-        ? '主控拆分不重叠文件，拉起多个不同 Agent 在同分支并行干活并自动回报'
-        : 'Split non-overlapping files across multiple engines sharing one branch with auto-reporting',
+        ? '默认在当前会话以光球连线卡片并行派发多个 Agent，右侧抽屉可看完整步骤并二次追问，全部完成后自动汇总'
+        : 'Default mode: dispatch multiple agents concurrently as inline delegation cards with an interactive follow-up drawer and automatic synthesis',
       prompt: isZh
-        ? '请作为主控：拉起 Codex 负责修改核心逻辑并跑单测，拉起 Claude 负责补充边界测试，你自己同步更新文档，全部完成后汇总给我。'
-        : 'Act as coordinator: spawn Codex for core implementation, spawn Claude for edge-case tests, update docs yourself, and summarize once all workers finish.'
-    },
-    {
-      id: 'isolated-pr',
-      icon: GitBranch,
-      title: isZh ? '大变更拆分独立工作树' : 'Split large change into isolated worktrees',
-      desc: isZh
-        ? '为每个子 Agent 分配独立 Git worktree（phasor/sub-*）并行开发，验收后再合并回父分支'
-        : 'Assign separate Git worktrees (phasor/sub-*) so parallel changes stay conflict-free and reviewable',
-      prompt: isZh
-        ? '请把这项重构拆成 2 个独立 worktree 子任务分别交给 Codex 和 Claude 并行实现，完成后我再逐个合并回主分支。'
-        : 'Split this refactor into 2 isolated worktree workers on Codex and Claude so I can review and merge each cleanly.'
+        ? '让 pi 只读审查前端 bug，让 codebuddy 只读审查后端 bug，全部完成后给我汇总结论。'
+        : 'Have pi do a read-only frontend bug review and codebuddy do a read-only backend bug review in parallel, then summarize once both finish.'
     },
     {
       id: 'pipeline',
       icon: Layers,
-      title: isZh ? '串行流水线 @ 委派' : 'Sequential @agent pipeline delegation',
+      title: isZh ? '会话内联串行流水线' : 'Inline sequential pipeline',
       desc: isZh
-        ? '主控先规划详细任务书，按顺序接力执行审查 → 修复 → 验证，最后自动汇总结论'
-        : 'Coordinator plans detailed briefs, chains review -> fix -> verify with diff handoff, then synthesizes results',
+        ? '按依赖顺序接力执行审查 → 修复 → 验证，前序完整产出与代码变更自动传递给下游，最后主控统一汇总'
+        : 'Chain review -> fix -> verify sequentially with full output and diff handoff, followed by coordinator synthesis',
       prompt: isZh
         ? '@claude 审查当前改动找出潜在 bug，然后 @codex 按审查结果修复并运行测试'
         : '@claude review recent changes for bugs, then @codex fix the findings and run tests'
+    },
+    {
+      id: 'isolated-pr',
+      icon: GitBranch,
+      title: isZh ? '显式创建协作子主题 / 独立工作树' : 'Explicit sub-topics & isolated worktrees',
+      desc: isZh
+        ? '仅当你明确要求「创建子主题」时才会开启顶部标签与分屏子主题，支持独立 Git 分支并行开发并一键合并回父分支'
+        : 'Triggered only when you explicitly ask to create sub-topics; supports split-pane collaboration and isolated Git branches with merge-back',
+      prompt: isZh
+        ? '请创建 2 个独立工作树子主题，分别交给 Codex 和 Claude 并行实现并跑单测，完成后我再逐个合并回主分支。'
+        : 'Create 2 isolated worktree sub-topics for Codex and Claude to implement in parallel and run tests so I can merge each back cleanly.'
     },
     {
       id: 'handover',
@@ -171,8 +171,8 @@ export function OrchestrationTab() {
         </h3>
         <p className="mt-0.5 text-xs text-slate-500">
           {isZh
-            ? '分发 Phasor 多智能体编排技能并配置子主题协作、自动汇报与总控唤醒策略（浏览器与计算机控制已独立到专属设置页）'
-            : 'Sync the Phasor multi-agent orchestration skill and configure worker depth, auto-reporting, and coordinator wake policies'}
+            ? '分发 Phasor 多智能体编排技能（默认统一走会话内联委派与追问抽屉，显式要求时创建协作子主题），并配置自动汇报与总控唤醒策略'
+            : 'Sync the Phasor multi-agent orchestration skill (inline delegation cards + follow-up drawer by default; sub-topics on explicit request) and configure coordinator policies'}
         </p>
       </div>
 
@@ -213,8 +213,8 @@ export function OrchestrationTab() {
               </div>
               <p className="mt-0.5 text-[11px] text-slate-500">
                 {isZh
-                  ? '让主控 Agent 能通过 Phasor 派生同工作区或独立 Worktree 子主题、自动汇报并汇总结果'
-                  : 'Enables coordinator agents to spawn shared or isolated worktree workers, auto-report, and synthesize results'}
+                  ? '配合内置 phasor-workbench MCP：默认通过会话内联委派智能拆解并行/串行任务并自动汇总；明确说「创建子主题」时开启分屏/独立 Worktree 子主题协作'
+                  : 'Pairs with built-in phasor-workbench MCP: defaults to inline parallel/sequential delegation with auto-synthesis, and spawns split-pane or isolated worktree sub-topics when explicitly requested'}
               </p>
             </div>
           </div>
