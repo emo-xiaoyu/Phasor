@@ -115,7 +115,10 @@ export function createAuthMiddleware(
       if (!cfg.allowLanAccess) {
         return c.json({ error: 'LAN access is disabled' }, 403);
       }
-      if (cfg.requireAccessToken && cfg.accessToken) {
+      if (cfg.requireAccessToken) {
+        if (!cfg.accessToken) {
+          return c.json({ error: 'Unauthorized' }, 401);
+        }
         const bearer = extractBearerToken(c.req.header('authorization'));
         const queryToken = c.req.query('token') ?? '';
         const provided = bearer || queryToken;
@@ -146,7 +149,10 @@ export function verifyWsUpgrade(
     if (!cfg.allowLanAccess) {
       return { ok: false, statusCode: 403, reason: 'LAN access is disabled' };
     }
-    if (cfg.requireAccessToken && cfg.accessToken) {
+    if (cfg.requireAccessToken) {
+      if (!cfg.accessToken) {
+        return { ok: false, statusCode: 401, reason: 'Unauthorized' };
+      }
       const authHeader = request.headers.authorization;
       const bearer = extractBearerToken(Array.isArray(authHeader) ? authHeader[0] : authHeader);
       const queryToken = url.searchParams.get('token') ?? '';

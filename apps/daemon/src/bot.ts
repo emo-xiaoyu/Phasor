@@ -38,6 +38,7 @@ import type {
   WsEvent
 } from '@phasor/protocol';
 import { BotFleetService } from './bot-fleet.js';
+import { timingSafeTokenEqual } from './routes/middleware.js';
 import { FeishuLongConnectionClient } from './services/feishu-ws.js';
 import {
   buildFeishuApprovalCard,
@@ -1828,20 +1829,30 @@ export class PhasorBotController {
     return this.sendFeishuOpenApiMessage('interactive', card);
   }
 
-  async handleFeishuInboundWebhook(body: Record<string, unknown>): Promise<Record<string, unknown>> {
+  async handleFeishuInboundWebhook(
+    body: Record<string, unknown>,
+    opts?: { requireVerificationToken?: boolean }
+  ): Promise<Record<string, unknown>> {
     const im = this.store.getSettings().bot.im;
-    const challenge = body.challenge;
-    if (typeof challenge === 'string') {
-      const token = typeof body.token === 'string' ? body.token : '';
-      if (im.feishuVerificationToken.trim() && token !== im.feishuVerificationToken.trim()) {
-        return { error: 'Invalid verification token' };
-      }
-      return { challenge };
+    const expectedToken = im.feishuVerificationToken.trim();
+    const header = body.header as { event_id?: string; event_type?: string; token?: string } | undefined;
+    const bodyToken = typeof body.token === 'string' ? body.token : '';
+    const headerToken = typeof header?.token === 'string' ? header.token : '';
+    const providedToken = headerToken || bodyToken;
+
+    if (opts?.requireVerificationToken && !expectedToken) {
+      return { error: 'Feishu verification token is not configured' };
     }
 
-    const header = body.header as { event_id?: string; event_type?: string; token?: string } | undefined;
-    if (im.feishuVerificationToken.trim() && header?.token && header.token !== im.feishuVerificationToken.trim()) {
-      return { error: 'Invalid verification token' };
+    if (expectedToken && (opts?.requireVerificationToken || providedToken || typeof body.challenge === 'string')) {
+      if (!timingSafeTokenEqual(providedToken, expectedToken)) {
+        return { error: 'Invalid verification token' };
+      }
+    }
+
+    const challenge = body.challenge;
+    if (typeof challenge === 'string') {
+      return { challenge };
     }
 
     // Handle Feishu Interactive Approval Card button clicks (v2 card.action.trigger or legacy action.value)

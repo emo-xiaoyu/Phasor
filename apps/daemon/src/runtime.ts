@@ -1431,8 +1431,11 @@ export class PhasorRuntime {
     return this.bot.testImConnection(channel);
   }
 
-  handleFeishuBotWebhook(body: Record<string, unknown>): Promise<Record<string, unknown>> {
-    return this.bot.handleFeishuInboundWebhook(body);
+  handleFeishuBotWebhook(
+    body: Record<string, unknown>,
+    opts?: { requireVerificationToken?: boolean }
+  ): Promise<Record<string, unknown>> {
+    return this.bot.handleFeishuInboundWebhook(body, opts);
   }
 
   getSystemProxyInfo(): { systemProxy: string | null } {

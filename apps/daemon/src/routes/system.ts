@@ -619,10 +619,19 @@ export function registerSystemRoutes(
         isLoopback: false
       });
     }
-    if (!cfg.requireAccessToken || !cfg.accessToken) {
+    if (!cfg.requireAccessToken) {
       return c.json({
         authenticated: true,
-        requireAccessToken: cfg.requireAccessToken,
+        requireAccessToken: false,
+        allowLanAccess: true,
+        isLoopback: false
+      });
+    }
+
+    if (!cfg.accessToken) {
+      return c.json({
+        authenticated: false,
+        requireAccessToken: true,
         allowLanAccess: true,
         isLoopback: false
       });

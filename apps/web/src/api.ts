@@ -1,4 +1,4 @@
-import { buildPhasorWsUrl, PhasorClient, PhasorWsClient } from '@phasor/client-sdk';
+import { appendQueryToken, buildPhasorWsUrl, PhasorClient, PhasorWsClient } from '@phasor/client-sdk';
 import type {
   AcpProbeResult,
   AgentDetection,
@@ -258,6 +258,13 @@ export function getBrowserBridgeWsUrl(): string {
     token: getStoredAccessToken(),
     fallbackOrigin: { protocol: window.location.protocol, host: window.location.host }
   });
+}
+
+export function getAttachmentUrl(fileName: string): string {
+  const base = getApiBase().replace(/\/+$/, '');
+  const path = `/api/attachments/${encodeURIComponent(fileName)}`;
+  const url = base ? `${base}${path}` : path;
+  return appendQueryToken(url, getStoredAccessToken());
 }
 
 async function requestFromBase<T>(base: string, path: string, init?: RequestInit): Promise<T> {
