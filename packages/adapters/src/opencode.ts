@@ -1,6 +1,8 @@
 import {
+  inferProviderModelSpec,
   normalizeAiSdkAnthropicBaseUrl,
   normalizeOpenAiBaseUrl,
+  parseTokenSpecCount,
   stripProviderPrefix,
   toProviderSlug
 } from './provider-helper.js';
@@ -53,16 +55,45 @@ export const opencodeAdapter: AgentAdapter = {
           ? normalizeAiSdkAnthropicBaseUrl(ctx.providerConfig.baseUrl)
           : normalizeOpenAiBaseUrl(ctx.providerConfig.baseUrl);
 
-      const modelsMap: Record<string, { name: string }> = {};
+      const modelsMap: Record<
+        string,
+        {
+          name: string;
+          limit?: { context: number; output: number };
+          reasoning?: boolean;
+          modalities?: { input: string[]; output: string[] };
+        }
+      > = {};
+      const buildOpenCodeModelEntry = (modelId: string, label?: string, rawSpec?: (typeof ctx.providerConfig.models)[number]) => {
+        const spec = inferProviderModelSpec(
+          rawSpec ?? {
+            id: modelId,
+            label: label || modelId,
+            contextWindow: '128k',
+            maxOutput: '16k',
+            reasoningEfforts: [],
+            supportsVision: false
+          }
+        );
+        return {
+          name: spec.label?.trim() || modelId,
+          limit: {
+            context: parseTokenSpecCount(spec.contextWindow, 128000),
+            output: parseTokenSpecCount(spec.maxOutput, 32768)
+          },
+          ...(spec.reasoningEfforts && spec.reasoningEfforts.length > 0 ? { reasoning: true } : {}),
+          ...(spec.supportsVision ? { modalities: { input: ['text', 'image'], output: ['text'] } } : {})
+        };
+      };
       for (const m of ctx.providerConfig.models) {
         if (!m.id.trim()) continue;
-        modelsMap[m.id] = { name: m.label?.trim() || m.id };
+        modelsMap[m.id] = buildOpenCodeModelEntry(m.id, m.label, m);
       }
       if (rawModelId && !modelsMap[rawModelId]) {
-        modelsMap[rawModelId] = { name: rawModelId };
+        modelsMap[rawModelId] = buildOpenCodeModelEntry(rawModelId);
       }
       if (rawSmall && !modelsMap[rawSmall]) {
-        modelsMap[rawSmall] = { name: rawSmall };
+        modelsMap[rawSmall] = buildOpenCodeModelEntry(rawSmall);
       }
 
       const openCodeConfig = {

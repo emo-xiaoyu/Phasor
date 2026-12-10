@@ -85,7 +85,12 @@ export function inferProviderModelSpec(model: ProviderModelSpec): ProviderModelS
     else if (/^(glm-5|kimi|qwen3|doubao|minimax)/i.test(id)) contextWindow = '200k';
     else contextWindow = contextWindow || '128k';
   }
-  const maxOutput = !model.maxOutput || model.maxOutput === '8k' ? '16k' : model.maxOutput;
+  const maxOutput =
+    !model.maxOutput || model.maxOutput === '8k' || model.maxOutput === '16k'
+      ? /^(glm-5|gemini|claude|gpt-[56]|kimi|deepseek-(reasoner|r1)|qwen3)/i.test(id)
+        ? '64k'
+        : model.maxOutput || '16k'
+      : model.maxOutput;
   return {
     ...model,
     id,
