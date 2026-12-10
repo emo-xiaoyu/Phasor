@@ -1,0 +1,222 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 360" width="1100" height="360" role="img" aria-label="Phasor Local-First Multi-Agent Orchestration Workbench">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#F8FAFC"/>
+      <stop offset="50%" stop-color="#F1F5F9"/>
+      <stop offset="100%" stop-color="#ECFEFF"/>
+    </linearGradient>
+    <linearGradient id="brandGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0EA5E9"/>
+      <stop offset="55%" stop-color="#6366F1"/>
+      <stop offset="100%" stop-color="#10B981"/>
+    </linearGradient>
+    <linearGradient id="beamCyan" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#0EA5E9" stop-opacity="0.1"/>
+      <stop offset="50%" stop-color="#0EA5E9" stop-opacity="0.9"/>
+      <stop offset="100%" stop-color="#10B981" stop-opacity="0.9"/>
+    </linearGradient>
+    <linearGradient id="beamIndigo" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#6366F1" stop-opacity="0.1"/>
+      <stop offset="50%" stop-color="#6366F1" stop-opacity="0.9"/>
+      <stop offset="100%" stop-color="#0EA5E9" stop-opacity="0.9"/>
+    </linearGradient>
+    <radialGradient id="hubGlow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.32"/>
+      <stop offset="60%" stop-color="#818CF8" stop-opacity="0.12"/>
+      <stop offset="100%" stop-color="#818CF8" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="cardShadow" x="-10%" y="-15%" width="120%" height="135%">
+      <feDropShadow dx="0" dy="6" stdDeviation="10" flood-color="#0F172A" flood-opacity="0.06"/>
+    </filter>
+    <pattern id="dotGrid" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1.1" fill="#CBD5E1" opacity="0.55"/>
+    </pattern>
+    <style>
+      .f { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; }
+      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+      .pulse-ring {
+        transform-origin: 760px 180px;
+        animation: ringExpand 3.4s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+      }
+      .pulse-ring-2 {
+        transform-origin: 760px 180px;
+        animation: ringExpand 3.4s cubic-bezier(0.22, 1, 0.36, 1) 1.7s infinite;
+      }
+      @keyframes ringExpand {
+        0% { transform: scale(0.68); opacity: 0.72; }
+        100% { transform: scale(1.65); opacity: 0; }
+      }
+      .laser-flow {
+        stroke-dasharray: 8 10;
+        animation: dashFlow 1.8s linear infinite;
+      }
+      .laser-flow-slow {
+        stroke-dasharray: 6 12;
+        animation: dashFlow 2.6s linear infinite;
+      }
+      @keyframes dashFlow {
+        from { stroke-dashoffset: 36; }
+        to { stroke-dashoffset: 0; }
+      }
+      .float-a { animation: floatY 3.8s ease-in-out infinite; }
+      .float-b { animation: floatY 4.3s ease-in-out 0.8s infinite; }
+      .float-c { animation: floatY 3.5s ease-in-out 1.4s infinite; }
+      @keyframes floatY {
+        0%, 100% { transform: translateY(0px); }
+        50% { transform: translateY(-4px); }
+      }
+      .orb-spin {
+        transform-origin: 760px 180px;
+        animation: spinSlow 18s linear infinite;
+      }
+      @keyframes spinSlow {
+        from { transform: rotate(0deg); }
+        to { transform: rotate(360deg); }
+      }
+      .status-dot { animation: blink 2s ease-in-out infinite; }
+      @keyframes blink {
+        0%, 100% { opacity: 1; }
+        50% { opacity: 0.35; }
+      }
+    </style>
+  </defs>
+
+  <!-- Canvas -->
+  <rect x="0" y="0" width="1100" height="360" rx="22" fill="url(#bgGrad)" stroke="#E2E8F0" stroke-width="1.5"/>
+  <rect x="0" y="0" width="1100" height="360" rx="22" fill="url(#dotGrid)"/>
+
+  <!-- Ambient Hub Glow -->
+  <circle cx="760" cy="180" r="165" fill="url(#hubGlow)"/>
+
+  <!-- Left Headline Block -->
+  <g transform="translate(52, 52)">
+    <rect x="0" y="0" width="218" height="28" rx="14" fill="#FFFFFF" stroke="#BAE6FD" stroke-width="1.2"/>
+    <circle cx="16" cy="14" r="4.5" fill="#10B981" class="status-dot"/>
+    <text x="29" y="18.5" class="f" font-size="12" font-weight="600" fill="#0369A1">Local-First · Unified ACP v1.0</text>
+
+    <text x="0" y="84" class="f" font-size="52" font-weight="800" fill="#0F172A" letter-spacing="-1">Phasor</text>
+    <text x="192" y="84" class="f" font-size="22" font-weight="700" fill="url(#brandGrad)">多 Agent 编排工作台</text>
+
+    <text x="0" y="122" class="f" font-size="15.5" fill="#475569">把 Antigravity、Claude、Codex、CodeBuddy、Kimi、Gemini、</text>
+    <text x="0" y="146" class="f" font-size="15.5" fill="#475569">OpenCode、Pi、DSH 统一进同一瓷白光学工作台并行交付</text>
+
+    <!-- Highlight Pills -->
+    <g transform="translate(0, 178)">
+      <rect x="0" y="0" width="144" height="32" rx="10" fill="#FFFFFF" stroke="#E2E8F0" filter="url(#cardShadow)"/>
+      <circle cx="16" cy="16" r="4" fill="#0EA5E9"/>
+      <text x="28" y="20.5" class="f" font-size="12" font-weight="600" fill="#1E293B">内联光球委派 &amp; 汇总</text>
+
+      <rect x="156" y="0" width="146" height="32" rx="10" fill="#FFFFFF" stroke="#E2E8F0" filter="url(#cardShadow)"/>
+      <circle cx="16" cy="16" r="4" fill="#10B981" transform="translate(156,0)"/>
+      <text x="184" y="20.5" class="f" font-size="12" font-weight="600" fill="#1E293B">Git Worktree 零冲突</text>
+
+      <rect x="314" y="0" width="144" height="32" rx="10" fill="#FFFFFF" stroke="#E2E8F0" filter="url(#cardShadow)"/>
+      <circle cx="16" cy="16" r="4" fill="#6366F1" transform="translate(314,0)"/>
+      <text x="342" y="20.5" class="f" font-size="12" font-weight="600" fill="#1E293B">47 项统一内置 MCP</text>
+    </g>
+
+    <g transform="translate(0, 222)">
+      <rect x="0" y="0" width="144" height="32" rx="10" fill="#FFFFFF" stroke="#E2E8F0" filter="url(#cardShadow)"/>
+      <circle cx="16" cy="16" r="4" fill="#10B981"/>
+      <text x="28" y="20.5" class="f" font-size="12" font-weight="600" fill="#1E293B">全引擎内联交互预览</text>
+
+      <rect x="156" y="0" width="146" height="32" rx="10" fill="#FFFFFF" stroke="#E2E8F0" filter="url(#cardShadow)"/>
+      <circle cx="16" cy="16" r="4" fill="#0EA5E9" transform="translate(156,0)"/>
+      <text x="184" y="20.5" class="f" font-size="12" font-weight="600" fill="#1E293B">双周期额度 &amp; 自动交棒</text>
+
+      <rect x="314" y="0" width="144" height="32" rx="10" fill="#FFFFFF" stroke="#E2E8F0" filter="url(#cardShadow)"/>
+      <circle cx="16" cy="16" r="4" fill="#6366F1" transform="translate(314,0)"/>
+      <text x="342" y="20.5" class="f" font-size="12" font-weight="600" fill="#1E293B">关窗续跑 · 手机遥控</text>
+    </g>
+  </g>
+
+  <!-- Right Animated Multi-Agent Optical Orbit -->
+  <g>
+    <!-- Concentric Dashed Orbits -->
+    <circle cx="760" cy="180" r="126" fill="none" stroke="#CBD5E1" stroke-width="1.2" stroke-dasharray="5 7" class="orb-spin"/>
+    <circle cx="760" cy="180" r="82" fill="none" stroke="#BAE6FD" stroke-width="1.2"/>
+
+    <!-- Expanding Optical Phase Rings -->
+    <circle cx="760" cy="180" r="56" fill="none" stroke="#0EA5E9" stroke-width="1.8" class="pulse-ring"/>
+    <circle cx="760" cy="180" r="56" fill="none" stroke="#10B981" stroke-width="1.5" class="pulse-ring-2"/>
+
+    <!-- Laser Filaments to Satellite Agents -->
+    <path d="M 760 180 Q 675 110 620 82" fill="none" stroke="url(#beamCyan)" stroke-width="2" class="laser-flow"/>
+    <path d="M 760 180 Q 855 105 935 78" fill="none" stroke="url(#beamIndigo)" stroke-width="2" class="laser-flow"/>
+    <path d="M 760 180 Q 655 182 592 182" fill="none" stroke="url(#beamIndigo)" stroke-width="2" class="laser-flow-slow"/>
+    <path d="M 760 180 Q 875 180 956 180" fill="none" stroke="url(#beamCyan)" stroke-width="2" class="laser-flow-slow"/>
+    <path d="M 760 180 Q 675 255 620 282" fill="none" stroke="url(#beamCyan)" stroke-width="2" class="laser-flow"/>
+    <path d="M 760 180 Q 855 258 935 284" fill="none" stroke="url(#beamIndigo)" stroke-width="2" class="laser-flow"/>
+
+    <!-- Moving Photon Pulses -->
+    <circle r="3.5" fill="#0EA5E9">
+      <animateMotion dur="2.1s" repeatCount="indefinite" path="M 760 180 Q 675 110 620 82"/>
+    </circle>
+    <circle r="3.5" fill="#6366F1">
+      <animateMotion dur="2.3s" repeatCount="indefinite" path="M 760 180 Q 855 105 935 78"/>
+    </circle>
+    <circle r="3.5" fill="#10B981">
+      <animateMotion dur="2.5s" repeatCount="indefinite" path="M 760 180 Q 875 180 956 180"/>
+    </circle>
+    <circle r="3.5" fill="#0EA5E9">
+      <animateMotion dur="2.2s" repeatCount="indefinite" path="M 760 180 Q 675 255 620 282"/>
+    </circle>
+    <circle r="3.5" fill="#10B981">
+      <animateMotion dur="2.4s" repeatCount="indefinite" path="M 760 180 Q 855 258 935 284"/>
+    </circle>
+
+    <!-- Central Phasor Hub -->
+    <g filter="url(#cardShadow)">
+      <circle cx="760" cy="180" r="46" fill="#FFFFFF" stroke="url(#brandGrad)" stroke-width="2.5"/>
+      <circle cx="760" cy="180" r="36" fill="#F0F9FF"/>
+      <!-- Stylized Phasor Infinity / Wave Mark -->
+      <path d="M 738 180 C 738 166 753 166 760 180 C 767 194 782 194 782 180 C 782 166 767 166 760 180 C 753 194 738 194 738 180 Z"
+            fill="none" stroke="url(#brandGrad)" stroke-width="4" stroke-linecap="round"/>
+      <circle cx="760" cy="180" r="4.5" fill="#0EA5E9"/>
+    </g>
+    <text x="760" y="242" text-anchor="middle" class="mono" font-size="10.5" font-weight="700" fill="#0F172A">PHASOR DAEMON</text>
+
+    <!-- Satellite Agent Cards -->
+    <g class="float-a" filter="url(#cardShadow)">
+      <rect x="556" y="58" width="128" height="44" rx="12" fill="#FFFFFF" stroke="#BAE6FD" stroke-width="1.2"/>
+      <circle cx="574" cy="80" r="6" fill="#0EA5E9"/>
+      <text x="588" y="77" class="f" font-size="12" font-weight="700" fill="#0F172A">Antigravity</text>
+      <text x="588" y="92" class="mono" font-size="9.5" fill="#0284C7">ACP · Gemini 4</text>
+    </g>
+
+    <g class="float-b" filter="url(#cardShadow)">
+      <rect x="886" y="54" width="132" height="44" rx="12" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1.2"/>
+      <circle cx="904" cy="76" r="6" fill="#F97316"/>
+      <text x="918" y="73" class="f" font-size="12" font-weight="700" fill="#0F172A">Claude Code</text>
+      <text x="918" y="88" class="mono" font-size="9.5" fill="#64748B">Native + ACP</text>
+    </g>
+
+    <g class="float-c" filter="url(#cardShadow)">
+      <rect x="528" y="160" width="120" height="44" rx="12" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1.2"/>
+      <circle cx="546" cy="182" r="6" fill="#0F172A"/>
+      <text x="560" y="179" class="f" font-size="12" font-weight="700" fill="#0F172A">Codex CLI</text>
+      <text x="560" y="194" class="mono" font-size="9.5" fill="#64748B">JSON-RPC</text>
+    </g>
+
+    <g class="float-a" filter="url(#cardShadow)">
+      <rect x="912" y="158" width="134" height="44" rx="12" fill="#FFFFFF" stroke="#A7F3D0" stroke-width="1.2"/>
+      <circle cx="930" cy="180" r="6" fill="#10B981"/>
+      <text x="944" y="177" class="f" font-size="12" font-weight="700" fill="#0F172A">CodeBuddy</text>
+      <text x="944" y="192" class="mono" font-size="9.5" fill="#059669">ACP · Built-in</text>
+    </g>
+
+    <g class="float-b" filter="url(#cardShadow)">
+      <rect x="552" y="260" width="136" height="44" rx="12" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1.2"/>
+      <circle cx="570" cy="282" r="6" fill="#6366F1"/>
+      <text x="584" y="279" class="f" font-size="12" font-weight="700" fill="#0F172A">OpenCode · Pi</text>
+      <text x="584" y="294" class="mono" font-size="9.5" fill="#64748B">ACP · Multi-Vendor</text>
+    </g>
+
+    <g class="float-c" filter="url(#cardShadow)">
+      <rect x="880" y="262" width="152" height="44" rx="12" fill="#FFFFFF" stroke="#C7D2FE" stroke-width="1.2"/>
+      <circle cx="898" cy="284" r="6" fill="#4F46E5"/>
+      <text x="912" y="281" class="f" font-size="12" font-weight="700" fill="#0F172A">Kimi · Gemini · DSH</text>
+      <text x="912" y="296" class="mono" font-size="9.5" fill="#4F46E5">+ Custom ACP</text>
+    </g>
+  </g>
+</svg>
