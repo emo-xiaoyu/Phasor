@@ -6,6 +6,7 @@ import type {
   AgentInstallJob,
   AgentLoginMode,
   AgentLoginSession,
+  AgentSlashCommand,
   AllowedToolRule,
   ApprovalRequest,
   Artifact,
@@ -443,6 +444,10 @@ export const api = {
       body: JSON.stringify(input)
     }),
   listArtifacts: (taskId: string) => request<Artifact[]>(`/api/tasks/${taskId}/artifacts`),
+  listAgentSlashCommands: (agentId: AgentId, taskId?: string) =>
+    request<{ agentId: AgentId; commands: AgentSlashCommand[] }>(
+      `/api/agents/${encodeURIComponent(agentId)}/commands${taskId ? `?taskId=${encodeURIComponent(taskId)}` : ''}`
+    ),
   executeSlashCommand: (taskId: string, input: ExecuteSlashCommandInput) =>
     request<ExecuteSlashCommandResult>(`/api/tasks/${taskId}/slash`, {
       method: 'POST',

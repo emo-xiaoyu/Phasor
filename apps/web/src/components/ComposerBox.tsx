@@ -3,8 +3,9 @@ import {
   type AgentModelOption,
   type AgentSlashCommand,
   type ExecutionMode,
+  getSlashCommandsForAgent,
   type ReasoningEffort,
-  resolveAgentSlashCommand,
+  resolveSlashCommandFromList,
   resolveProviderEndpointForAgent,
   type Run,
   type Task,
@@ -123,6 +124,9 @@ export function ComposerBox({
   const [currentGitBranch, setCurrentGitBranch] = useState<string | null>(null);
   const [switchingBranch, setSwitchingBranch] = useState(false);
   const [voiceToast, setVoiceToast] = useState<string | null>(null);
+  const [agentSlashCommands, setAgentSlashCommands] = useState<AgentSlashCommand[]>(() =>
+    getSlashCommandsForAgent(task.activeAgentId)
+  );
   const compositionEndAtRef = useRef(0);
 
   const voice = useVoiceInput({
@@ -433,11 +437,30 @@ export function ComposerBox({
   const files = filesByTask[task.id] ?? [];
   const changedFiles = diffByTask[task.id]?.changedFiles ?? [];
 
+  useEffect(() => {
+    let cancelled = false;
+    setAgentSlashCommands(getSlashCommandsForAgent(task.activeAgentId));
+    void api
+      .listAgentSlashCommands(task.activeAgentId, task.id)
+      .then((res) => {
+        if (!cancelled && Array.isArray(res.commands) && res.commands.length > 0) {
+          setAgentSlashCommands(res.commands);
+        }
+      })
+      .catch(() => {
+        // Keep built-in fallback commands
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [task.activeAgentId, task.id, mentionOpen]);
+
   const { commandItems, agentItems, fileItems, snippetItems } = useMemo(
     () =>
       buildMentionItems({
         query: mentionRange?.query ?? '',
         activeAgentId: task.activeAgentId,
+        commands: agentSlashCommands,
         specialists,
         agents,
         quotas,
@@ -445,7 +468,17 @@ export function ComposerBox({
         changedFiles,
         snippets: settings.snippets ?? []
       }),
-    [mentionRange?.query, task.activeAgentId, specialists, agents, quotas, files, changedFiles, settings.snippets]
+    [
+      mentionRange?.query,
+      task.activeAgentId,
+      agentSlashCommands,
+      specialists,
+      agents,
+      quotas,
+      files,
+      changedFiles,
+      settings.snippets
+    ]
   );
 
   // Close dropdown menus when clicking outside
@@ -634,8 +667,12 @@ export function ComposerBox({
     const trimmed = prompt.trim();
     if ((!trimmed && attachments.length === 0) || sending) return;
 
-    // Intercept native / Phasor slash commands for the active agent
-    if (attachments.length === 0 && trimmed.startsWith('/') && resolveAgentSlashCommand(task.activeAgentId, trimmed)) {
+    // Intercept native / Phasor / skill slash commands for the active agent
+    if (
+      attachments.length === 0 &&
+      trimmed.startsWith('/') &&
+      resolveSlashCommandFromList(agentSlashCommands, trimmed)
+    ) {
       await runSlashCommandInput(trimmed);
       return;
     }

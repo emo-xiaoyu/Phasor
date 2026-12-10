@@ -60,6 +60,12 @@ export interface AdapterUsageReport {
   contextWindowSize?: number | null;
 }
 
+export interface AdapterNativeCommand {
+  name: string;
+  description?: string;
+  inputHint?: string | null;
+}
+
 export interface AdapterMcpServerSpec {
   name: string;
   command: string;
@@ -86,6 +92,7 @@ export interface AdapterRunContext {
   onSessionTitle?: (title: string) => void;
   onTransportUsed?: (transport: TransportKind) => void;
   onUsage?: (usage: AdapterUsageReport) => void;
+  onCommandsUpdate?: (commands: AdapterNativeCommand[]) => void;
   emit: (event: AdapterStreamEvent) => void;
   emitDelta?: (event: AdapterDeltaEvent) => void;
   requestApproval?: (req: AdapterApprovalRequest) => Promise<AdapterApprovalResult>;

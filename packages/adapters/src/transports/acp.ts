@@ -343,7 +343,12 @@ function spawnPooledAcpProcess(
       const kind = String(update.sessionUpdate ?? update.type ?? '');
       // Ignore historical conversation replay emitted by ACP servers during session/load
       // before session/prompt is dispatched for the current turn.
-      if (!turn.acceptingUpdates && kind !== 'usage_update' && kind !== 'session_info_update') {
+      if (
+        !turn.acceptingUpdates &&
+        kind !== 'usage_update' &&
+        kind !== 'session_info_update' &&
+        kind !== 'available_commands_update'
+      ) {
         return;
       }
       const contentObj = update.content as { text?: string } | undefined;
@@ -445,6 +450,24 @@ function spawnPooledAcpProcess(
       } else if (kind === 'session_info_update') {
         if (typeof update.title === 'string' && update.title.trim()) {
           turn.ctx.onSessionTitle?.(update.title.trim());
+        }
+      } else if (kind === 'available_commands_update') {
+        const rawCmds = Array.isArray(update.availableCommands)
+          ? (update.availableCommands as Array<{
+              name?: string;
+              description?: string;
+              input?: { hint?: string };
+            }>)
+          : [];
+        const normalized = rawCmds
+          .filter((c) => typeof c?.name === 'string' && c.name.trim().length > 0)
+          .map((c) => ({
+            name: c.name!.trim().replace(/^\//, ''),
+            description: typeof c.description === 'string' ? c.description.trim() : undefined,
+            inputHint: typeof c.input?.hint === 'string' ? c.input.hint.trim() : null
+          }));
+        if (normalized.length > 0) {
+          turn.ctx.onCommandsUpdate?.(normalized);
         }
       } else if (kind === 'plan' && Array.isArray(update.entries)) {
         const summary = (update.entries as Array<{ content?: string; status?: string }>)

@@ -721,6 +721,7 @@ export const ActiveTurnBehaviorSchema = z.enum(['steer', 'queue', 'replace']);
 export type ActiveTurnBehavior = z.infer<typeof ActiveTurnBehaviorSchema>;
 
 export const SlashCommandExecutionKindSchema = z.enum([
+  'native',
   'compact',
   'clear',
   'context',
@@ -728,18 +729,23 @@ export const SlashCommandExecutionKindSchema = z.enum([
   'mode',
   'effort',
   'diff',
-  'prompt'
+  'prompt',
+  'skill'
 ]);
 export type SlashCommandExecutionKind = z.infer<typeof SlashCommandExecutionKindSchema>;
 
 export const SlashCommandCategorySchema = z.enum(['context', 'mode', 'workflow', 'info']);
 export type SlashCommandCategory = z.infer<typeof SlashCommandCategorySchema>;
 
+export const SlashCommandSourceSchema = z.enum(['native', 'workbench', 'skill']);
+export type SlashCommandSource = z.infer<typeof SlashCommandSourceSchema>;
+
 export const AgentSlashCommandSchema = z.object({
   name: z.string().min(1),
   aliases: z.array(z.string()).default([]),
   category: SlashCommandCategorySchema.default('workflow'),
   execution: SlashCommandExecutionKindSchema,
+  source: SlashCommandSourceSchema.default('workbench'),
   titleZh: z.string(),
   titleEn: z.string(),
   descZh: z.string(),
@@ -749,7 +755,8 @@ export const AgentSlashCommandSchema = z.object({
   immediate: z.boolean().default(false),
   modeValue: ExecutionModeSchema.optional(),
   effortValue: ReasoningEffortSchema.optional(),
-  promptTemplate: z.string().optional()
+  promptTemplate: z.string().optional(),
+  skillPath: z.string().nullable().optional()
 });
 export type AgentSlashCommand = z.infer<typeof AgentSlashCommandSchema>;
 
@@ -775,6 +782,7 @@ const CMD_COMPACT: AgentSlashCommand = {
   aliases: ['compress', 'summarize'],
   category: 'context',
   execution: 'compact',
+  source: 'native',
   titleZh: '压缩上下文',
   titleEn: 'Compact Context',
   descZh: '优先调用当前 Agent 原生压缩命令释放上下文；无活跃原生会话或 CLI 不支持时自动回退为 Phasor 检查点',
@@ -789,6 +797,7 @@ const CMD_CLEAR: AgentSlashCommand = {
   aliases: ['reset'],
   category: 'context',
   execution: 'clear',
+  source: 'workbench',
   titleZh: '清空上下文',
   titleEn: 'Clear Context',
   descZh: '重置当前 Agent 会话记忆，开启干净对话而不携带历史上下文',
@@ -801,6 +810,7 @@ const CMD_NEW: AgentSlashCommand = {
   aliases: ['clear'],
   category: 'context',
   execution: 'clear',
+  source: 'native',
   titleZh: '开启新会话',
   titleEn: 'New Session',
   descZh: '结束当前底层线程并开启全新干净会话',
@@ -813,6 +823,7 @@ const CMD_PLAN: AgentSlashCommand = {
   aliases: [],
   category: 'mode',
   execution: 'mode',
+  source: 'native',
   modeValue: 'plan',
   titleZh: '规划模式',
   titleEn: 'Plan Mode',
@@ -828,6 +839,7 @@ const CMD_AUTO: AgentSlashCommand = {
   aliases: [],
   category: 'mode',
   execution: 'mode',
+  source: 'workbench',
   modeValue: 'full-auto',
   titleZh: '全自动执行模式',
   titleEn: 'Full-Auto Mode',
@@ -841,6 +853,7 @@ const CMD_CONTEXT: AgentSlashCommand = {
   aliases: [],
   category: 'info',
   execution: 'context',
+  source: 'workbench',
   titleZh: '查看上下文用量',
   titleEn: 'Inspect Context',
   descZh: '展示当前上下文 Token 占用、会话 ID、修改文件数与压缩状态',
@@ -853,6 +866,7 @@ const CMD_DIFF: AgentSlashCommand = {
   aliases: [],
   category: 'info',
   execution: 'diff',
+  source: 'workbench',
   titleZh: '查看代码变更',
   titleEn: 'Inspect Git Diff',
   descZh: '统计当前 Worktree 的 Git 改动并打开右侧 Diff 视图',
@@ -867,6 +881,7 @@ const CMD_STATUS: AgentSlashCommand = {
   aliases: [],
   category: 'info',
   execution: 'status',
+  source: 'workbench',
   titleZh: '会话与模型状态',
   titleEn: 'Session Status',
   descZh: '显示当前 Agent、模型、账号/套餐、Token 统计与分支状态',
@@ -879,6 +894,7 @@ const CMD_REVIEW: AgentSlashCommand = {
   aliases: [],
   category: 'workflow',
   execution: 'prompt',
+  source: 'workbench',
   titleZh: '代码审查',
   titleEn: 'Code Review',
   descZh: '审查当前分支改动，重点排查 Bug、边界条件、性能与回归风险',
@@ -894,14 +910,13 @@ const CMD_INIT_AGENTS: AgentSlashCommand = {
   name: 'init',
   aliases: [],
   category: 'workflow',
-  execution: 'prompt',
-  titleZh: '初始化 AGENTS.md',
-  titleEn: 'Init AGENTS.md',
-  descZh: '扫描项目结构与构建脚本，生成或更新仓库级 AGENTS.md 指南',
-  descEn: 'Analyze repository layout and commands to create or update AGENTS.md',
-  immediate: false,
-  promptTemplate:
-    'Analyze this repository structure, build/test commands, and conventions, then create or update AGENTS.md with concise contributor and agent guidelines.'
+  execution: 'native',
+  source: 'native',
+  titleZh: '初始化项目指南',
+  titleEn: 'Init Project Guide',
+  descZh: '原样调用底层 Agent 的 /init，扫描项目结构并生成或更新仓库指南',
+  descEn: 'Invoke the native /init command to inspect the repository and generate/update its guide',
+  immediate: false
 };
 
 const CMD_SUBAGENT: AgentSlashCommand = {
@@ -909,6 +924,7 @@ const CMD_SUBAGENT: AgentSlashCommand = {
   aliases: ['agents', 'agent'],
   category: 'workflow',
   execution: 'prompt',
+  source: 'workbench',
   titleZh: '唤出子 Agent',
   titleEn: 'Spawn Subagent',
   descZh: '派发独立上下文的子 Agent（原生子代理或 Phasor Worker）执行子任务并回报结果',
@@ -925,6 +941,7 @@ const CMD_TEAMWORK: AgentSlashCommand = {
   aliases: ['swarm', 'team'],
   category: 'workflow',
   execution: 'prompt',
+  source: 'workbench',
   titleZh: '多子 Agent 并行协作',
   titleEn: 'Multi-Agent Teamwork',
   descZh: '将复杂目标拆分为多条并行轨道，由多个子 Agent 分工执行并统一验收汇总',
@@ -941,67 +958,96 @@ export function getSlashCommandsForAgent(agentId: AgentId): AgentSlashCommand[] 
     case 'claude':
       return [
         CMD_COMPACT,
-        CMD_CLEAR,
+        { ...CMD_CLEAR, source: 'native' },
         CMD_PLAN,
         {
-          ...CMD_SUBAGENT,
-          name: 'agents',
-          aliases: ['subagent', 'agent'],
-          titleZh: '唤出 Claude 子 Agent',
-          titleEn: 'Claude Subagents',
-          descZh: '调用 Claude Code 原生子 Agent 工具（Agent/Task）或 Phasor Worker 并行处理独立子任务',
-          descEn: 'Spawn Claude Code native subagent(s) or Phasor workers to handle an isolated subtask',
-          promptTemplate:
-            'Use Claude Code’s native Agent/subagent tool (or Phasor worker orchestration if cross-agent / isolated worktree is needed) to delegate the requested subtask to a focused subagent, wait for its findings, and present a verified synthesis.'
+          name: 'review',
+          aliases: [],
+          category: 'workflow',
+          execution: 'native',
+          source: 'native',
+          titleZh: '代码审查（原生）',
+          titleEn: 'Code Review',
+          descZh: '原样下发 Claude Code 原生 /review 命令执行代码审查',
+          descEn: 'Run Claude Code native /review command directly',
+          argsHintZh: '[PR 或范围]',
+          argsHintEn: '[PR or scope]',
+          immediate: false
         },
-        CMD_TEAMWORK,
-        CMD_REVIEW,
         {
           name: 'security-review',
           aliases: ['sec'],
           category: 'workflow',
-          execution: 'prompt',
-          titleZh: '安全审计',
+          execution: 'native',
+          source: 'native',
+          titleZh: '安全审计（原生）',
           titleEn: 'Security Review',
-          descZh: '针对当前改动执行安全审查（注入、越权、凭据泄露、路径穿越等）',
-          descEn: 'Audit current changes for injection, auth bypass, secret leaks, and traversal issues',
+          descZh: '原样下发 Claude Code 原生 /security-review 执行安全审查',
+          descEn: 'Run Claude Code native /security-review command directly',
           argsHintZh: '[目录或文件]',
           argsHintEn: '[path]',
-          immediate: false,
-          promptTemplate:
-            'Perform a focused security audit of the current git diff and modified files. Check for injection, auth/permission bypass, path traversal, credential exposure, and unsafe subprocess/shell usage.'
+          immediate: false
         },
         {
           name: 'init',
           aliases: [],
           category: 'workflow',
-          execution: 'prompt',
-          titleZh: '初始化 CLAUDE.md',
+          execution: 'native',
+          source: 'native',
+          titleZh: '初始化 CLAUDE.md（原生）',
           titleEn: 'Init CLAUDE.md',
-          descZh: '分析代码库结构并生成或更新 Claude Code 专用的 CLAUDE.md',
-          descEn: 'Inspect codebase and generate or update CLAUDE.md for Claude Code',
-          immediate: false,
-          promptTemplate:
-            'Inspect this repository architecture, build/test commands, and coding conventions, then generate or update CLAUDE.md concisely.'
+          descZh: '原样下发 Claude Code 原生 /init 生成或更新 CLAUDE.md',
+          descEn: 'Run Claude Code native /init to create or update CLAUDE.md',
+          immediate: false
         },
+        {
+          ...CMD_SUBAGENT,
+          name: 'subagent',
+          aliases: ['agents', 'agent'],
+          titleZh: '唤出 Claude 子 Agent',
+          titleEn: 'Claude Subagents',
+          descZh: '调用 Claude Code 子 Agent（原生 Agent 工具或 Phasor Worker）并行处理独立子任务',
+          descEn: 'Spawn Claude Code subagent(s) or Phasor workers for an isolated subtask',
+          promptTemplate:
+            'Use Claude Code’s native Agent/subagent tool (or Phasor worker orchestration if cross-agent / isolated worktree is needed) to delegate the requested subtask to a focused subagent, wait for its findings, and present a verified synthesis.'
+        },
+        CMD_TEAMWORK,
         CMD_CONTEXT,
         {
           name: 'cost',
           aliases: ['status'],
           category: 'info',
           execution: 'status',
+          source: 'workbench',
           titleZh: '会话用量与费用',
           titleEn: 'Session Cost & Usage',
           descZh: '查看本次会话的累计输入/输出 Token、运行次数与套餐状态',
           descEn: 'Show cumulative input/output tokens, run count, and active plan status',
           immediate: true
-        }
+        },
+        CMD_DIFF
       ];
 
     case 'codex':
       return [
-        CMD_COMPACT,
+        { ...CMD_COMPACT, source: 'workbench' },
         CMD_NEW,
+        {
+          name: 'review',
+          aliases: [],
+          category: 'workflow',
+          execution: 'native',
+          source: 'native',
+          titleZh: '代码审查（原生）',
+          titleEn: 'Code Review',
+          descZh: '原样下发 Codex 原生 /review 命令审查当前代码变更',
+          descEn: 'Run Codex native /review command directly',
+          argsHintZh: '[关注范围]',
+          argsHintEn: '[scope]',
+          immediate: false
+        },
+        CMD_INIT_AGENTS,
+        CMD_PLAN,
         {
           ...CMD_SUBAGENT,
           titleZh: '唤出 Codex 子 Agent',
@@ -1010,57 +1056,121 @@ export function getSlashCommandsForAgent(agentId: AgentId): AgentSlashCommand[] 
           descEn: 'Dispatch a Codex subagent or Phasor worker for isolated investigation, review, or parallel work'
         },
         CMD_TEAMWORK,
-        CMD_REVIEW,
         CMD_DIFF,
-        CMD_INIT_AGENTS,
-        CMD_PLAN,
         CMD_STATUS
       ];
 
     case 'antigravity':
       return [
-        CMD_COMPACT,
-        CMD_CLEAR,
-        CMD_PLAN,
         {
-          ...CMD_SUBAGENT,
-          titleZh: '唤出 Antigravity 子 Agent',
-          titleEn: 'Invoke Subagent',
-          descZh: '调用 Antigravity 原生子 Agent（invoke_subagent）在独立上下文执行子任务并回报',
-          descEn: 'Invoke an Antigravity native subagent (invoke_subagent) in an isolated context and report back',
-          promptTemplate:
-            'Invoke a dedicated Antigravity subagent via invoke_subagent with a clear role and completion criteria to handle the requested subtask in an isolated context, then integrate and report the verified outcome.'
-        },
-        CMD_TEAMWORK,
-        {
-          name: 'goal',
+          name: 'boost',
           aliases: [],
           category: 'workflow',
-          execution: 'prompt',
-          titleZh: '长程目标攻坚',
-          titleEn: 'Goal Mode',
-          descZh: '持续推进直至目标完整落地并通过验证，不中途草率收尾',
-          descEn: 'Drive a long-running goal thoroughly until fully implemented and verified',
-          argsHintZh: '<目标描述>',
-          argsHintEn: '<goal>',
-          immediate: false,
-          promptTemplate:
-            'Operate in persistent goal-completion mode: break down the goal, implement all required parts thoroughly, run builds and tests, fix every issue found, and only finish once fully verified.'
+          execution: 'native',
+          source: 'native',
+          titleZh: 'Boost 多智能体编排',
+          titleEn: 'Boost Orchestrator',
+          descZh: '原样调用 Antigravity 原生 /boost 多智能体编排器，适合复杂编码与深度研究项目',
+          descEn: 'Invoke the native Antigravity Boost multi-agent orchestrator for complex tasks',
+          argsHintZh: '<复杂任务目标>',
+          argsHintEn: '<complex task>',
+          immediate: false
         },
+        {
+          name: 'teamwork',
+          aliases: ['swarm', 'team'],
+          category: 'workflow',
+          execution: 'native',
+          source: 'native',
+          titleZh: '多 Agent 自治团队',
+          titleEn: 'Agent Teamwork',
+          descZh: '原样调用 Antigravity 原生 /teamwork，拉起自治多 Agent 团队协作攻克大型项目',
+          descEn: 'Invoke the native Antigravity /teamwork command to coordinate a team of autonomous agents',
+          argsHintZh: '<项目协作目标>',
+          argsHintEn: '<project goal>',
+          immediate: false
+        },
+        CMD_PLAN,
         {
           name: 'grill-me',
           aliases: ['grill'],
           category: 'workflow',
-          execution: 'prompt',
+          execution: 'native',
+          source: 'native',
           titleZh: '方案深度质询',
           titleEn: 'Grill Me',
-          descZh: '通过结构化追问对齐需求边界与架构取舍，避免返工',
-          descEn: 'Interview me with sharp architectural questions to resolve design decisions before coding',
+          descZh: '原样调用 Antigravity 原生 /grill-me，通过交互式追问对齐方案与关键设计决策',
+          descEn: 'Invoke native Antigravity /grill-me to interview and align on design decisions',
           argsHintZh: '[设计主题]',
           argsHintEn: '[topic]',
-          immediate: false,
+          immediate: false
+        },
+        {
+          name: 'goal',
+          aliases: [],
+          category: 'workflow',
+          execution: 'native',
+          source: 'native',
+          titleZh: '长程目标攻坚',
+          titleEn: 'Goal Mode',
+          descZh: '原样调用 Antigravity 原生 /goal，持续彻底推进直至目标完全落地并通过验收',
+          descEn: 'Invoke native Antigravity /goal mode for persistent end-to-end execution',
+          argsHintZh: '<目标描述>',
+          argsHintEn: '<goal>',
+          immediate: false
+        },
+        {
+          name: 'browser',
+          aliases: [],
+          category: 'workflow',
+          execution: 'native',
+          source: 'native',
+          titleZh: '浏览器代理',
+          titleEn: 'Browser Agent',
+          descZh: '原样调用 Antigravity 原生 /browser，委派浏览器 Agent 访问网页与执行页面操作',
+          descEn: 'Invoke native Antigravity /browser agent for live web browsing and UI tasks',
+          argsHintZh: '<网页任务>',
+          argsHintEn: '<web task>',
+          immediate: false
+        },
+        {
+          name: 'learn',
+          aliases: [],
+          category: 'workflow',
+          execution: 'native',
+          source: 'native',
+          titleZh: '沉淀规则与技能',
+          titleEn: 'Learn & Persist',
+          descZh: '原样调用 Antigravity 原生 /learn，总结近期纠偏与经验并持久化为可复用规则或技能',
+          descEn: 'Invoke native Antigravity /learn to reflect and persist reusable rules or skills',
+          argsHintZh: '[沉淀主题]',
+          argsHintEn: '[topic]',
+          immediate: false
+        },
+        {
+          name: 'schedule',
+          aliases: [],
+          category: 'workflow',
+          execution: 'native',
+          source: 'native',
+          titleZh: '定时与周期任务',
+          titleEn: 'Schedule Automation',
+          descZh: '原样调用 Antigravity 原生 /schedule，创建一次性定时器或周期性执行指令',
+          descEn: 'Invoke native Antigravity /schedule to set a one-shot timer or recurring cron task',
+          argsHintZh: '<调度要求>',
+          argsHintEn: '<schedule>',
+          immediate: false
+        },
+        CMD_COMPACT,
+        CMD_CLEAR,
+        {
+          ...CMD_SUBAGENT,
+          titleZh: '唤出子 Agent（工作台）',
+          titleEn: 'Spawn Subagent',
+          descZh: '调用 Antigravity 子 Agent（invoke_subagent）或 Phasor 跨引擎 Worker 并行处理子任务',
+          descEn: 'Invoke an Antigravity subagent or Phasor cross-agent worker for an isolated subtask',
           promptTemplate:
-            'Before writing any code, interview me with focused, high-leverage architectural and product questions to uncover edge cases, resolve tradeoffs, and align on a crisp design plan.'
+            'Invoke a dedicated Antigravity subagent via invoke_subagent with a clear role and completion criteria to handle the requested subtask in an isolated context, then integrate and report the verified outcome.'
         },
         CMD_CONTEXT,
         CMD_DIFF,
@@ -1073,12 +1183,26 @@ export function getSlashCommandsForAgent(agentId: AgentId): AgentSlashCommand[] 
           ...CMD_COMPACT,
           name: 'compress',
           aliases: ['compact'],
+          source: 'native',
           titleZh: '压缩对话上下文',
           titleEn: 'Compress Context',
           descZh: '优先调用 Gemini CLI 原生 /compress 压缩当前会话；无活跃会话时回退为 Phasor 检查点',
           descEn: 'Invoke Gemini CLI native /compress on the active session; falls back to Phasor checkpoint otherwise'
         },
-        CMD_CLEAR,
+        { ...CMD_CLEAR, source: 'native' },
+        {
+          name: 'init',
+          aliases: [],
+          category: 'workflow',
+          execution: 'native',
+          source: 'native',
+          titleZh: '初始化 GEMINI.md（原生）',
+          titleEn: 'Init GEMINI.md',
+          descZh: '原样下发 Gemini CLI 原生 /init 扫描仓库并生成或更新 GEMINI.md',
+          descEn: 'Run Gemini CLI native /init to create or update GEMINI.md',
+          immediate: false
+        },
+        CMD_PLAN,
         {
           ...CMD_SUBAGENT,
           titleZh: '唤出 Gemini 子 Agent',
@@ -1087,35 +1211,23 @@ export function getSlashCommandsForAgent(agentId: AgentId): AgentSlashCommand[] 
           descEn: 'Spawn a Gemini subagent or Phasor worker in an isolated context and synthesize the result'
         },
         {
-          name: 'init',
-          aliases: [],
-          category: 'workflow',
-          execution: 'prompt',
-          titleZh: '初始化 GEMINI.md',
-          titleEn: 'Init GEMINI.md',
-          descZh: '扫描仓库并生成或更新 Gemini CLI 专用的 GEMINI.md 项目指南',
-          descEn: 'Scan repository and generate or update GEMINI.md context guide',
-          immediate: false,
-          promptTemplate:
-            'Analyze this repository structure, tech stack, and build/test commands, then create or update GEMINI.md as a concise guide for Gemini CLI.'
-        },
-        {
           name: 'memory',
           aliases: ['context'],
           category: 'info',
           execution: 'context',
+          source: 'workbench',
           titleZh: '查看项目记忆与上下文',
           titleEn: 'Inspect Memory & Context',
           descZh: '查看当前会话上下文占用、已同步记忆与修改文件摘要',
           descEn: 'Show current session context usage, synced memory, and changed files',
           immediate: true
         },
-        CMD_PLAN,
         {
           name: 'stats',
           aliases: ['status'],
           category: 'info',
           execution: 'status',
+          source: 'workbench',
           titleZh: '会话统计信息',
           titleEn: 'Session Stats',
           descZh: '查看 Gemini 当前模型、账号、累计 Token 与运行次数统计',
@@ -1129,10 +1241,27 @@ export function getSlashCommandsForAgent(agentId: AgentId): AgentSlashCommand[] 
         {
           ...CMD_COMPACT,
           aliases: ['summarize', 'compress'],
+          source: 'native',
           descZh: '优先调用 OpenCode 原生 /compact 压缩当前会话；无活跃会话时回退为 Phasor 检查点',
           descEn: 'Invoke OpenCode native /compact on the active session; falls back to Phasor checkpoint otherwise'
         },
         CMD_NEW,
+        CMD_INIT_AGENTS,
+        {
+          name: 'review',
+          aliases: [],
+          category: 'workflow',
+          execution: 'native',
+          source: 'native',
+          titleZh: '代码审查（原生）',
+          titleEn: 'Code Review',
+          descZh: '原样下发 OpenCode 原生 /review 命令执行变更审查',
+          descEn: 'Run OpenCode native /review command directly',
+          argsHintZh: '[关注范围]',
+          argsHintEn: '[scope]',
+          immediate: false
+        },
+        CMD_PLAN,
         {
           ...CMD_SUBAGENT,
           titleZh: '唤出 OpenCode 子 Agent',
@@ -1140,16 +1269,13 @@ export function getSlashCommandsForAgent(agentId: AgentId): AgentSlashCommand[] 
           descZh: '调用 OpenCode 原生 Task 子代理（explore / general）或 Phasor Worker 处理独立子任务',
           descEn: 'Invoke OpenCode native Task subagent (explore/general) or Phasor worker for an isolated subtask'
         },
-        CMD_INIT_AGENTS,
-        CMD_REVIEW,
-        CMD_PLAN,
         CMD_DIFF,
         CMD_STATUS
       ];
 
     case 'pi':
       return [
-        CMD_COMPACT,
+        { ...CMD_COMPACT, source: 'workbench' },
         CMD_NEW,
         {
           ...CMD_SUBAGENT,
@@ -1163,13 +1289,14 @@ export function getSlashCommandsForAgent(agentId: AgentId): AgentSlashCommand[] 
           aliases: ['context'],
           category: 'info',
           execution: 'context',
+          source: 'workbench',
           titleZh: '查看会话过程树与上下文',
           titleEn: 'Session Tree & Context',
           descZh: '打开过程树视图并输出当前会话节点与上下文占用统计',
           descEn: 'Open Process Tree and report session node & context usage stats',
           immediate: true
         },
-        CMD_PLAN,
+        { ...CMD_PLAN, source: 'workbench' },
         CMD_REVIEW,
         CMD_DIFF,
         CMD_STATUS
@@ -1177,7 +1304,7 @@ export function getSlashCommandsForAgent(agentId: AgentId): AgentSlashCommand[] 
 
     case 'dsh':
       return [
-        CMD_COMPACT,
+        { ...CMD_COMPACT, source: 'workbench' },
         CMD_CLEAR,
         {
           ...CMD_SUBAGENT,
@@ -1186,7 +1313,7 @@ export function getSlashCommandsForAgent(agentId: AgentId): AgentSlashCommand[] 
           descZh: '调用 DeepSeek Harness 子 Agent 或 Phasor Worker 并行处理子任务并汇总',
           descEn: 'Invoke a DeepSeek Harness subagent or Phasor worker to handle a focused subtask'
         },
-        CMD_PLAN,
+        { ...CMD_PLAN, source: 'workbench' },
         CMD_REVIEW,
         CMD_DIFF,
         CMD_STATUS
@@ -1194,10 +1321,10 @@ export function getSlashCommandsForAgent(agentId: AgentId): AgentSlashCommand[] 
 
     default:
       return [
-        CMD_COMPACT,
+        { ...CMD_COMPACT, source: 'workbench' },
         CMD_CLEAR,
         CMD_SUBAGENT,
-        CMD_PLAN,
+        { ...CMD_PLAN, source: 'workbench' },
         CMD_AUTO,
         CMD_REVIEW,
         CMD_CONTEXT,
@@ -1207,22 +1334,28 @@ export function getSlashCommandsForAgent(agentId: AgentId): AgentSlashCommand[] 
   }
 }
 
-export function resolveAgentSlashCommand(
-  agentId: AgentId,
+export function resolveSlashCommandFromList(
+  commands: AgentSlashCommand[],
   rawInput: string
 ): { command: AgentSlashCommand; rawCommandToken: string; args: string } | null {
   const trimmed = rawInput.trim();
   if (!trimmed.startsWith('/')) return null;
-  const match = trimmed.match(/^\/([a-z0-9_-]+)(?:\s+([\s\S]*))?$/i);
+  const match = trimmed.match(/^\/([a-z0-9_.:-]+)(?:\s+([\s\S]*))?$/i);
   if (!match) return null;
   const token = match[1].toLowerCase();
   const args = (match[2] ?? '').trim();
-  const cmds = getSlashCommandsForAgent(agentId);
-  const found = cmds.find(
+  const found = commands.find(
     (c) => c.name.toLowerCase() === token || c.aliases.some((a) => a.toLowerCase() === token)
   );
   if (!found) return null;
   return { command: found, rawCommandToken: match[1], args };
+}
+
+export function resolveAgentSlashCommand(
+  agentId: AgentId,
+  rawInput: string
+): { command: AgentSlashCommand; rawCommandToken: string; args: string } | null {
+  return resolveSlashCommandFromList(getSlashCommandsForAgent(agentId), rawInput);
 }
 
 export const StartRunInputSchema = z.object({

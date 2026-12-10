@@ -298,6 +298,20 @@ export const claudeAdapter: AgentAdapter = {
 
         const eventType = String(obj.type ?? '');
 
+        if (eventType === 'system' && obj.subtype === 'init') {
+          const rawSlash = Array.isArray(obj.slash_commands)
+            ? (obj.slash_commands as unknown[]).filter((x): x is string => typeof x === 'string')
+            : [];
+          const normalized = rawSlash
+            .map((name) => name.trim().replace(/^\//, ''))
+            .filter(Boolean)
+            .map((name) => ({ name }));
+          if (normalized.length > 0) {
+            ctx.onCommandsUpdate?.(normalized);
+          }
+          return;
+        }
+
         // Bidirectional permission control request
         if (eventType === 'control_request') {
           flushStreams();

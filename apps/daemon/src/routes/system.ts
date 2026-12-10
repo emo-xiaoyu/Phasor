@@ -104,6 +104,15 @@ export function registerSystemRoutes(
     return c.json(await runtime.detectAgents(refresh));
   });
 
+  app.get('/api/agents/:id/commands', (c) => {
+    const agentId = c.req.param('id');
+    const taskId = c.req.query('taskId') || undefined;
+    return c.json({
+      agentId,
+      commands: runtime.listAgentSlashCommands(agentId, taskId)
+    });
+  });
+
   app.get('/api/agents/acp/presets', (c) => {
     return c.json(runtime.listCustomAcpPresets());
   });
