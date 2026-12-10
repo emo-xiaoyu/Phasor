@@ -1,7 +1,20 @@
 import { Check, Copy, ExternalLink } from 'lucide-react';
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
+import { buildRawMediaUrl } from '../api';
+import { useI18n } from '../i18n';
 import { isLikelyCodeFileRef, parseFileReference } from '../lib/file-ref';
+import { classifyMediaUrlKind } from '../lib/previewUtils';
 import { useHighlightedCode } from '../lib/syntaxHighlight';
+import { usePhasorStore } from '../store';
+import {
+  HtmlWidgetPreviewBlock,
+  InlineAudioCard,
+  InlineImageCard,
+  InlineVideoCard,
+  MathFormula,
+  MermaidDiagramBlock,
+  SvgPreviewBlock
+} from './RichMediaBlocks';
 
 function CodeBlock({ lang, code }: { lang: string; code: string }) {
   const [copied, setCopied] = useState(false);
@@ -71,13 +84,21 @@ function cleanFileTooltip(href: string): string {
   return out;
 }
 
+interface InlineRenderCtx {
+  onOpenFile?: (filePath: string) => void;
+  taskId?: string | null;
+  isZh?: boolean;
+}
+
 function renderInlineSegment(
   text: string,
-  onOpenFile?: (filePath: string) => void,
+  ctx: InlineRenderCtx,
   keyPrefix = 'seg'
 ): React.ReactNode[] {
+  const { onOpenFile, taskId, isZh = true } = ctx;
   const tokens: React.ReactNode[] = [];
-  const pattern = /(`[^`]+`|\*\*[^*]+\*\*|\[([^\]]+)\]\(([^)\s]+)\))/g;
+  const pattern =
+    /(`[^`]+`|\*\*[^*]+\*\*|!\[([^\]]*)\]\(([^)\s]+)\)|\[([^\]]+)\]\(([^)\s]+)\)|(?<![\\$\w])\$(?!\s)([^$\n]+?)(?<!\s)\$(?!\d))/g;
   let lastIndex = 0;
   let match: RegExpExecArray | null;
   let key = 0;
@@ -166,9 +187,44 @@ function renderInlineSegment(
           {token.slice(2, -2)}
         </strong>
       );
-    } else if (match[2] !== undefined && match[3] !== undefined) {
-      const label = match[2];
-      const href = match[3];
+    } else if (token.startsWith('![') && match[2] !== undefined && match[3] !== undefined) {
+      const alt = match[2];
+      const rawHref = match[3];
+      const mediaSrc = buildRawMediaUrl(rawHref, taskId);
+      const mediaKind = classifyMediaUrlKind(rawHref);
+      if (mediaKind === 'video') {
+        tokens.push(
+          <InlineVideoCard
+            key={`${keyPrefix}-vid-${key++}`}
+            src={mediaSrc}
+            label={alt || rawHref.split(/[/\\]/).pop()}
+            isZh={isZh}
+          />
+        );
+      } else if (mediaKind === 'audio') {
+        tokens.push(
+          <InlineAudioCard
+            key={`${keyPrefix}-aud-${key++}`}
+            src={mediaSrc}
+            label={alt || rawHref.split(/[/\\]/).pop()}
+            isZh={isZh}
+          />
+        );
+      } else {
+        tokens.push(
+          <InlineImageCard
+            key={`${keyPrefix}-img-${key++}`}
+            src={mediaSrc}
+            alt={alt}
+            rawPath={rawHref}
+            onOpenFile={onOpenFile}
+            isZh={isZh}
+          />
+        );
+      }
+    } else if (match[4] !== undefined && match[5] !== undefined) {
+      const label = match[4];
+      const href = match[5];
       if (/^https?:\/\//i.test(href)) {
         tokens.push(
           <a
@@ -207,6 +263,14 @@ function renderInlineSegment(
           </button>
         );
       }
+    } else if (match[6] !== undefined) {
+      const mathExpr = match[6].trim();
+      // Skip plain numbers like "$100" so currency prose is never misread as LaTeX
+      if (/^\d+(?:[.,]\d+)?$/.test(mathExpr)) {
+        tokens.push(token);
+      } else {
+        tokens.push(<MathFormula key={`${keyPrefix}-math-${key++}`} expr={mathExpr} />);
+      }
     }
     lastIndex = pattern.lastIndex;
   }
@@ -217,17 +281,17 @@ function renderInlineSegment(
   return tokens;
 }
 
-function renderInline(text: string, onOpenFile?: (filePath: string) => void): React.ReactNode[] {
+function renderInline(text: string, ctx: InlineRenderCtx): React.ReactNode[] {
   const parts = text.split(/<br\s*\/?>/gi);
   if (parts.length === 1) {
-    return renderInlineSegment(text, onOpenFile, 's0');
+    return renderInlineSegment(text, ctx, 's0');
   }
   const out: React.ReactNode[] = [];
   parts.forEach((part, idx) => {
     if (idx > 0) {
       out.push(<br key={`br-${idx}`} />);
     }
-    out.push(...renderInlineSegment(part, onOpenFile, `s${idx}`));
+    out.push(...renderInlineSegment(part, ctx, `s${idx}`));
   });
   return out;
 }
@@ -246,7 +310,7 @@ function isTableSeparator(line: string): boolean {
 function renderProseBlock(
   block: string,
   blockKey: number,
-  onOpenFile?: (filePath: string) => void
+  ctx: InlineRenderCtx
 ) {
   const lines = block.split('\n');
   const elements: React.ReactNode[] = [];
@@ -262,7 +326,7 @@ function renderProseBlock(
         className="my-1.5 list-disc space-y-1 pl-5 text-[13.5px] leading-relaxed text-slate-700"
       >
         {ulBuffer.map((item, idx) => (
-          <li key={idx}>{renderInline(item, onOpenFile)}</li>
+          <li key={idx}>{renderInline(item, ctx)}</li>
         ))}
       </ul>
     );
@@ -277,7 +341,7 @@ function renderProseBlock(
         className="my-1.5 list-decimal space-y-1 pl-5 text-[13.5px] leading-relaxed text-slate-700"
       >
         {olBuffer.map((item, idx) => (
-          <li key={idx}>{renderInline(item, onOpenFile)}</li>
+          <li key={idx}>{renderInline(item, ctx)}</li>
         ))}
       </ol>
     );
@@ -294,7 +358,7 @@ function renderProseBlock(
         {quoteBuffer.map((q, idx) => (
           <Fragment key={idx}>
             {idx > 0 && <br />}
-            {renderInline(q, onOpenFile)}
+            {renderInline(q, ctx)}
           </Fragment>
         ))}
       </blockquote>
@@ -311,6 +375,36 @@ function renderProseBlock(
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i];
     const trimmed = line.trim();
+
+    // Display math blocks: $$ ... $$ (single-line or multi-line)
+    if (trimmed.startsWith('$$')) {
+      flushAll();
+      if (trimmed.length > 4 && trimmed.endsWith('$$')) {
+        elements.push(<MathFormula key={`dmath-${i}`} expr={trimmed.slice(2, -2)} displayMode />);
+        continue;
+      }
+      const mathLines: string[] = [];
+      const firstRest = trimmed.slice(2).trim();
+      if (firstRest) mathLines.push(firstRest);
+      let j = i + 1;
+      let closed = false;
+      while (j < lines.length) {
+        const lt = lines[j].trim();
+        if (lt.endsWith('$$')) {
+          const tail = lt.slice(0, -2).trim();
+          if (tail) mathLines.push(tail);
+          closed = true;
+          break;
+        }
+        mathLines.push(lines[j]);
+        j += 1;
+      }
+      if (closed) {
+        elements.push(<MathFormula key={`dmath-${i}`} expr={mathLines.join('\n')} displayMode />);
+        i = j;
+        continue;
+      }
+    }
 
     if (
       trimmed.includes('|') &&
@@ -335,7 +429,7 @@ function renderProseBlock(
               <tr>
                 {headers.map((h, hIdx) => (
                   <th key={hIdx} className="px-3 py-2 font-semibold whitespace-nowrap">
-                    {renderInline(h, onOpenFile)}
+                    {renderInline(h, ctx)}
                   </th>
                 ))}
               </tr>
@@ -345,7 +439,7 @@ function renderProseBlock(
                 <tr key={rIdx} className="hover:bg-slate-50/60">
                   {headers.map((_, cIdx) => (
                     <td key={cIdx} className="px-3 py-2 align-top leading-relaxed">
-                      {renderInline(row[cIdx] ?? '', onOpenFile)}
+                      {renderInline(row[cIdx] ?? '', ctx)}
                     </td>
                   ))}
                 </tr>
@@ -390,31 +484,37 @@ function renderProseBlock(
     } else if (trimmed.startsWith('#### ')) {
       elements.push(
         <h5 key={`h5-${i}`} className="mt-2.5 mb-1 text-[13px] font-semibold text-slate-900">
-          {renderInline(trimmed.slice(5), onOpenFile)}
+          {renderInline(trimmed.slice(5), ctx)}
         </h5>
       );
     } else if (trimmed.startsWith('### ')) {
       elements.push(
         <h4 key={`h4-${i}`} className="mt-3 mb-1 text-[13.5px] font-semibold text-slate-900">
-          {renderInline(trimmed.slice(4), onOpenFile)}
+          {renderInline(trimmed.slice(4), ctx)}
         </h4>
       );
     } else if (trimmed.startsWith('## ')) {
       elements.push(
         <h3 key={`h3-${i}`} className="mt-3.5 mb-1.5 text-sm font-bold text-slate-950">
-          {renderInline(trimmed.slice(3), onOpenFile)}
+          {renderInline(trimmed.slice(3), ctx)}
         </h3>
       );
     } else if (trimmed.startsWith('# ')) {
       elements.push(
         <h2 key={`h2-${i}`} className="mt-4 mb-1.5 text-[15px] font-bold text-slate-950">
-          {renderInline(trimmed.slice(2), onOpenFile)}
+          {renderInline(trimmed.slice(2), ctx)}
         </h2>
+      );
+    } else if (/^!\[[^\]]*\]\([^)\s]+\)$/.test(trimmed)) {
+      elements.push(
+        <div key={`media-${i}`} className="my-1">
+          {renderInline(trimmed, ctx)}
+        </div>
       );
     } else {
       elements.push(
         <p key={`p-${i}`} className="my-1.5 text-[13.5px] leading-relaxed text-slate-700">
-          {renderInline(line, onOpenFile)}
+          {renderInline(line, ctx)}
         </p>
       );
     }
@@ -427,12 +527,23 @@ function renderProseBlock(
 export function MarkdownView({
   content,
   isStreaming,
-  onOpenFile
+  onOpenFile,
+  taskId
 }: {
   content: string;
   isStreaming?: boolean;
   onOpenFile?: (filePath: string) => void;
+  taskId?: string | null;
 }) {
+  const { locale } = useI18n();
+  const isZh = locale === 'zh';
+  const selectedTaskId = usePhasorStore((s) => s.selectedTaskId);
+  const resolvedTaskId = taskId !== undefined ? taskId : selectedTaskId;
+  const inlineCtx = useMemo<InlineRenderCtx>(
+    () => ({ onOpenFile, taskId: resolvedTaskId, isZh }),
+    [onOpenFile, resolvedTaskId, isZh]
+  );
+
   const sanitizedContent = useMemo(
     () =>
       content
@@ -480,7 +591,7 @@ export function MarkdownView({
   const renderedContent = isStreaming ? sanitizedContent.slice(0, visibleLen) : sanitizedContent;
 
   const segments = useMemo(() => {
-    const out: Array<{ kind: 'prose' | 'code'; lang?: string; body: string }> = [];
+    const out: Array<{ kind: 'prose' | 'code'; lang?: string; body: string; unclosed?: boolean }> = [];
     const fencePattern = /```([^\n`]*)\n([\s\S]*?)```/g;
     let lastIndex = 0;
     let match: RegExpExecArray | null;
@@ -494,20 +605,78 @@ export function MarkdownView({
     }
 
     if (lastIndex < renderedContent.length) {
-      out.push({ kind: 'prose', body: renderedContent.slice(lastIndex) });
+      const tail = renderedContent.slice(lastIndex);
+      const unclosedMatch = tail.match(/^([\s\S]*?)```([^\n`]*)\n([\s\S]*)$/);
+      if (unclosedMatch) {
+        if (unclosedMatch[1]) {
+          out.push({ kind: 'prose', body: unclosedMatch[1] });
+        }
+        out.push({
+          kind: 'code',
+          lang: unclosedMatch[2].trim(),
+          body: unclosedMatch[3],
+          unclosed: true
+        });
+      } else {
+        out.push({ kind: 'prose', body: tail });
+      }
     }
     return out;
   }, [renderedContent]);
 
   return (
     <div className="min-w-0 break-words">
-      {segments.map((seg, idx) =>
-        seg.kind === 'code' ? (
-          <CodeBlock key={idx} lang={seg.lang ?? ''} code={seg.body} />
-        ) : (
-          renderProseBlock(seg.body, idx, onOpenFile)
-        )
-      )}
+      {segments.map((seg, idx) => {
+        if (seg.kind === 'prose') {
+          return renderProseBlock(seg.body, idx, inlineCtx);
+        }
+        const rawLang = (seg.lang ?? '').trim();
+        const lowerLang = rawLang.toLowerCase();
+        if (lowerLang === 'mermaid') {
+          return (
+            <MermaidDiagramBlock
+              key={idx}
+              code={seg.body}
+              isStreaming={Boolean(seg.unclosed)}
+              isZh={isZh}
+            />
+          );
+        }
+        if (lowerLang === 'svg') {
+          return <SvgPreviewBlock key={idx} code={seg.body} isZh={isZh} />;
+        }
+        if (
+          lowerLang === 'html-preview' ||
+          lowerLang === 'widget' ||
+          lowerLang === 'preview' ||
+          lowerLang === 'ui-preview' ||
+          lowerLang === 'html-widget'
+        ) {
+          return (
+            <HtmlWidgetPreviewBlock
+              key={idx}
+              code={seg.body}
+              lang={rawLang}
+              defaultPreview
+              isStreaming={Boolean(seg.unclosed)}
+              isZh={isZh}
+            />
+          );
+        }
+        if (lowerLang === 'html') {
+          return (
+            <HtmlWidgetPreviewBlock
+              key={idx}
+              code={seg.body}
+              lang="html"
+              defaultPreview={false}
+              isStreaming={Boolean(seg.unclosed)}
+              isZh={isZh}
+            />
+          );
+        }
+        return <CodeBlock key={idx} lang={rawLang} code={seg.body} />;
+      })}
       {isStreaming && (
         <span className="ml-0.5 inline-block h-3.5 w-1.5 animate-pulse rounded-xs bg-sky-500 align-middle" />
       )}

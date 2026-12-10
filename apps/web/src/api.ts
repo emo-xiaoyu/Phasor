@@ -228,6 +228,19 @@ export function getApiBase(): string {
   return getControlApiBase();
 }
 
+export function buildRawMediaUrl(filePath: string, taskId?: string | null): string {
+  const trimmed = filePath.trim();
+  if (!trimmed) return '';
+  if (/^(https?:\/\/|data:image\/|data:video\/|data:audio\/|blob:)/i.test(trimmed)) {
+    return trimmed;
+  }
+  const base = getApiBase().replace(/\/+$/, '');
+  const endpoint = taskId
+    ? `${base}/api/tasks/${encodeURIComponent(taskId)}/raw-file?path=${encodeURIComponent(trimmed)}`
+    : `${base}/api/media/file?path=${encodeURIComponent(trimmed)}`;
+  return appendQueryToken(endpoint, getStoredAccessToken());
+}
+
 export const phasorClient = new PhasorClient({
   getBaseUrl: () => getApiBase(),
   getAccessToken: () => getStoredAccessToken(),

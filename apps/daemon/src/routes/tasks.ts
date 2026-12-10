@@ -496,6 +496,85 @@ export function registerTaskRoutes(
     return c.json(runtime.listArtifacts(c.req.param('id')));
   });
 
+  const serveRawMediaResponse = (
+    c: Context,
+    fileInfo: { resolvedPath: string; mimeType: string; size: number }
+  ) => {
+    const rangeHeader = c.req.header('range');
+    const baseHeaders: Record<string, string> = {
+      'Content-Type': fileInfo.mimeType,
+      'Accept-Ranges': 'bytes',
+      'Cache-Control': 'private, max-age=15',
+      'X-Content-Type-Options': 'nosniff'
+    };
+
+    if (rangeHeader && /^bytes=\d*-\d*$/i.test(rangeHeader.trim())) {
+      const [startStr, endStr] = rangeHeader.trim().slice(6).split('-');
+      const total = fileInfo.size;
+      let start = startStr ? Number.parseInt(startStr, 10) : 0;
+      let end = endStr ? Number.parseInt(endStr, 10) : total - 1;
+      if (!startStr && endStr) {
+        const suffixLen = Number.parseInt(endStr, 10);
+        start = Math.max(0, total - suffixLen);
+        end = total - 1;
+      }
+      if (
+        !Number.isFinite(start) ||
+        !Number.isFinite(end) ||
+        start < 0 ||
+        start >= total ||
+        end < start
+      ) {
+        return new Response(null, {
+          status: 416,
+          headers: { 'Content-Range': `bytes */${total}` }
+        });
+      }
+      end = Math.min(end, total - 1);
+      const chunkLen = end - start + 1;
+      const fd = fs.openSync(fileInfo.resolvedPath, 'r');
+      try {
+        const buf = Buffer.alloc(chunkLen);
+        fs.readSync(fd, buf, 0, chunkLen, start);
+        return new Response(buf, {
+          status: 206,
+          headers: {
+            ...baseHeaders,
+            'Content-Range': `bytes ${start}-${end}/${total}`,
+            'Content-Length': String(chunkLen)
+          }
+        });
+      } finally {
+        fs.closeSync(fd);
+      }
+    }
+
+    const data = fs.readFileSync(fileInfo.resolvedPath);
+    return new Response(data, {
+      status: 200,
+      headers: {
+        ...baseHeaders,
+        'Content-Length': String(fileInfo.size)
+      }
+    });
+  };
+
+  app.get('/api/tasks/:id/raw-file', (c) => {
+    const filePath = c.req.query('path');
+    if (!filePath) return c.json({ error: 'Missing path query parameter' }, 400);
+    const info = runtime.resolveRawMediaFile(filePath, c.req.param('id'));
+    if (!info) return c.json({ error: 'File not found or path not allowed' }, 404);
+    return serveRawMediaResponse(c, info);
+  });
+
+  app.get('/api/media/file', (c) => {
+    const filePath = c.req.query('path');
+    if (!filePath) return c.json({ error: 'Missing path query parameter' }, 400);
+    const info = runtime.resolveRawMediaFile(filePath);
+    if (!info) return c.json({ error: 'Media file not found or path not allowed' }, 404);
+    return serveRawMediaResponse(c, info);
+  });
+
   app.get('/api/tasks/:id/artifact-content', (c) => {
     const filePath = c.req.query('path');
     if (!filePath) return c.json({ error: 'Missing path query parameter' }, 400);

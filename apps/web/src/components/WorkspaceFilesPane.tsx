@@ -14,6 +14,7 @@ import {
   FileDiff,
   FileJson,
   FileText,
+  Film,
   Folder,
   FolderOpen,
   GitBranch,
@@ -22,17 +23,19 @@ import {
   Maximize2,
   MessageSquarePlus,
   MoreHorizontal,
+  Music,
   PackageOpen,
   RefreshCw,
   Save,
   Search,
   Sparkles,
+  Table2,
   Target,
   WrapText,
   X
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { api } from '../api';
+import { api, buildRawMediaUrl } from '../api';
 import { useI18n } from '../i18n';
 import {
   buildMergedInlineFileDiff,
@@ -40,6 +43,11 @@ import {
   parseUnifiedDiffFiles,
   type FileDiffSummary
 } from '../lib/diff-utils';
+import {
+  classifyPreviewFileKind,
+  isBinaryPreviewKind,
+  supportsRichPreviewTab
+} from '../lib/previewUtils';
 import { useHighlightedCode } from '../lib/syntaxHighlight';
 import {
   extractWordFromCellSelection,
@@ -48,6 +56,16 @@ import {
   type WordOccurrenceAnchor
 } from '../lib/wordHighlight';
 import { usePhasorStore } from '../store';
+import { MarkdownView } from './MarkdownView';
+import {
+  CsvTablePreview,
+  HtmlWidgetPreviewBlock,
+  InlineAudioCard,
+  InlineImageCard,
+  InlineVideoCard,
+  PdfEmbedPreview,
+  SvgPreviewBlock
+} from './RichMediaBlocks';
 
 interface WorkspaceFilesPaneProps {
   task: Task | undefined;
@@ -149,8 +167,20 @@ function renderFileBadge(fileName: string) {
   if (lower.endsWith('.css') || lower.endsWith('.scss')) {
     return <FileCode2 className="h-4 w-4 shrink-0 text-fuchsia-500" />;
   }
-  if (lower.endsWith('.svg') || lower.endsWith('.png') || lower.endsWith('.ico') || lower.endsWith('.jpg')) {
+  if (lower.endsWith('.svg') || lower.endsWith('.png') || lower.endsWith('.ico') || lower.endsWith('.jpg') || lower.endsWith('.jpeg') || lower.endsWith('.webp') || lower.endsWith('.gif')) {
     return <Image className="h-4 w-4 shrink-0 text-violet-500" />;
+  }
+  if (lower.endsWith('.mp4') || lower.endsWith('.webm') || lower.endsWith('.mov')) {
+    return <Film className="h-4 w-4 shrink-0 text-indigo-500" />;
+  }
+  if (lower.endsWith('.mp3') || lower.endsWith('.wav') || lower.endsWith('.m4a') || lower.endsWith('.ogg')) {
+    return <Music className="h-4 w-4 shrink-0 text-pink-500" />;
+  }
+  if (lower.endsWith('.csv') || lower.endsWith('.tsv')) {
+    return <Table2 className="h-4 w-4 shrink-0 text-emerald-600" />;
+  }
+  if (lower.endsWith('.pdf')) {
+    return <FileText className="h-4 w-4 shrink-0 text-rose-500" />;
   }
   if (lower.startsWith('.git')) {
     return <GitBranch className="h-4 w-4 shrink-0 text-orange-500" />;
@@ -295,7 +325,7 @@ export function WorkspaceFilesPane({
 }: WorkspaceFilesPaneProps) {
   const { t, locale } = useI18n();
   const isZh = locale === 'zh';
-  const { previewFile, setPreviewFile, refreshDiff, selectTask, insertTextIntoComposer } =
+  const { previewFile, setPreviewFile, openFileInInspector, refreshDiff, selectTask, insertTextIntoComposer } =
     usePhasorStore();
 
   const [viewMode, setViewMode] = useState<'explorer' | 'artifacts'>('explorer');
@@ -317,7 +347,7 @@ export function WorkspaceFilesPane({
   const [inFileCursor, setInFileCursor] = useState(0);
   const [openHeaderMenu, setOpenHeaderMenu] = useState<'open' | 'more' | 'tree' | null>(null);
   const [refreshingTree, setRefreshingTree] = useState(false);
-  const [fileViewMode, setFileViewMode] = useState<'code' | 'diff'>('code');
+  const [fileViewMode, setFileViewMode] = useState<'preview' | 'code' | 'diff'>('code');
   const [highlightRange, setHighlightRange] = useState<{ start: number; end: number } | null>(null);
   const [stepDiffByPath, setStepDiffByPath] = useState<Record<string, FileDiffSummary>>({});
   const [jumpSeq, setJumpSeq] = useState(0);
@@ -385,9 +415,23 @@ export function WorkspaceFilesPane({
       setHighlightRange(null);
       setActiveHunkCursor(0);
       const hasGitDiff = Boolean(lookupParsedFileDiff(parsedGitFiles, normalized));
-      setFileViewMode(opts?.preferDiff && hasGitDiff ? 'diff' : 'code');
+      const fileKind = classifyPreviewFileKind(normalized);
+      const isBinary = isBinaryPreviewKind(fileKind);
+      if (isBinary) {
+        setFileViewMode('preview');
+      } else if (opts?.preferDiff && hasGitDiff) {
+        setFileViewMode('diff');
+      } else if (fileKind === 'markdown' || fileKind === 'svg' || fileKind === 'csv') {
+        setFileViewMode('preview');
+      } else {
+        setFileViewMode('code');
+      }
       setOpenTabs((prev) => (prev.includes(normalized) ? prev : [...prev, normalized]));
       expandAncestors(normalized);
+
+      if (isBinary) {
+        return;
+      }
 
       if (contentCache[normalized] !== undefined) {
         setDraft(contentCache[normalized]);
@@ -559,10 +603,15 @@ export function WorkspaceFilesPane({
     setActiveHunkCursor(0);
     const hasDiff =
       Boolean(lookupParsedFileDiff(parsedGitFiles, normalized)) || Boolean(previewFile.stepDiff);
-    if (previewFile.preferDiff && hasDiff) {
+    const kind = classifyPreviewFileKind(normalized);
+    if (isBinaryPreviewKind(kind)) {
+      setFileViewMode('preview');
+    } else if (previewFile.preferDiff && hasDiff) {
       setFileViewMode('diff');
     } else if (previewFile.highlightRange) {
       setFileViewMode('code');
+    } else if (kind === 'markdown' || kind === 'svg' || kind === 'csv') {
+      setFileViewMode('preview');
     } else if (previewFile.preferDiff !== undefined) {
       setFileViewMode('code');
     }
@@ -581,6 +630,14 @@ export function WorkspaceFilesPane({
       void openFile(preferred);
     }
   }, [task, workspaceFiles, activePath, openFile]);
+
+  const activeFileKind = useMemo(() => classifyPreviewFileKind(activePath), [activePath]);
+  const activeIsBinary = isBinaryPreviewKind(activeFileKind);
+  const activeSupportsPreview = supportsRichPreviewTab(activeFileKind);
+  const activeMediaUrl = useMemo(
+    () => (activePath && task ? buildRawMediaUrl(activePath, task.id) : ''),
+    [activePath, task]
+  );
 
   const activeContent = activePath ? (contentCache[activePath] ?? '') : '';
   const activeLines = useMemo(() => activeContent.split(/\r?\n/), [activeContent]);
@@ -880,6 +937,17 @@ export function WorkspaceFilesPane({
                   onClick={() => {
                     setActivePath(tabPath);
                     setEditing(false);
+                    const nextKind = classifyPreviewFileKind(tabPath);
+                    if (
+                      isBinaryPreviewKind(nextKind) ||
+                      nextKind === 'markdown' ||
+                      nextKind === 'svg' ||
+                      nextKind === 'csv'
+                    ) {
+                      setFileViewMode('preview');
+                    } else {
+                      setFileViewMode('code');
+                    }
                     if (contentCache[tabPath] !== undefined) {
                       setDraft(contentCache[tabPath]);
                     }
@@ -1255,8 +1323,22 @@ export function WorkspaceFilesPane({
                     {saveToast && (
                       <span className="text-[10px] font-medium text-emerald-600">{saveToast}</span>
                     )}
-                    {!editing && hasAnyDiffForActiveFile && (
+                    {!editing && !activeIsBinary && (activeSupportsPreview || hasAnyDiffForActiveFile) && (
                       <div className="inline-flex items-center rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-[10px]">
+                        {activeSupportsPreview && (
+                          <button
+                            type="button"
+                            onClick={() => setFileViewMode('preview')}
+                            className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-medium transition ${
+                              fileViewMode === 'preview'
+                                ? 'bg-white text-indigo-700 shadow-2xs'
+                                : 'text-slate-500 hover:text-slate-800'
+                            }`}
+                          >
+                            <Eye className="h-3 w-3" />
+                            <span>{isZh ? '预览' : 'Preview'}</span>
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => setFileViewMode('code')}
@@ -1268,21 +1350,23 @@ export function WorkspaceFilesPane({
                         >
                           {isZh ? '源码' : 'Code'}
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setFileViewMode('diff');
-                            setJumpSeq((s) => s + 1);
-                          }}
-                          className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-medium transition ${
-                            fileViewMode === 'diff'
-                              ? 'bg-white text-emerald-700 shadow-2xs'
-                              : 'text-slate-500 hover:text-slate-800'
-                          }`}
-                        >
-                          <FileDiff className="h-3 w-3" />
-                          <span>{isZh ? '变动对照' : 'Diff'}</span>
-                        </button>
+                        {hasAnyDiffForActiveFile && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setFileViewMode('diff');
+                              setJumpSeq((s) => s + 1);
+                            }}
+                            className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-medium transition ${
+                              fileViewMode === 'diff'
+                                ? 'bg-white text-emerald-700 shadow-2xs'
+                                : 'text-slate-500 hover:text-slate-800'
+                            }`}
+                          >
+                            <FileDiff className="h-3 w-3" />
+                            <span>{isZh ? '变动对照' : 'Diff'}</span>
+                          </button>
+                        )}
                       </div>
                     )}
                     {!editing && fileViewMode === 'diff' && hunkStartRowIndices.length > 1 && (
@@ -1308,50 +1392,53 @@ export function WorkspaceFilesPane({
                         </button>
                       </div>
                     )}
-                    <button
-                      type="button"
-                      onClick={() => void handleCopy()}
-                      title={t.inspector.copyCodeTip}
-                      className="rounded-md p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
-                    >
-                      {copied ? (
-                        <Check className="h-3.5 w-3.5 text-emerald-600" />
-                      ) : (
-                        <Copy className="h-3.5 w-3.5" />
-                      )}
-                    </button>
-                    {editing ? (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => setEditing(false)}
-                          className="rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-medium text-slate-600 hover:bg-slate-50"
-                        >
-                          {t.inspector.cancelEditBtn}
-                        </button>
-                        <button
-                          type="button"
-                          disabled={saving}
-                          onClick={() => void handleSave()}
-                          className="inline-flex items-center gap-1 rounded-md bg-sky-600 px-2 py-0.5 text-[10px] font-semibold text-white hover:bg-sky-500 disabled:opacity-50"
-                        >
-                          <Save className="h-3 w-3" />
-                          {t.inspector.saveFileBtn}
-                        </button>
-                      </>
-                    ) : (
+                    {!activeIsBinary && (
                       <button
                         type="button"
-                        onClick={() => {
-                          setDraft(activeContent);
-                          setEditing(true);
-                        }}
-                        className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-medium text-slate-600 hover:bg-slate-50"
+                        onClick={() => void handleCopy()}
+                        title={t.inspector.copyCodeTip}
+                        className="rounded-md p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
                       >
-                        <Edit3 className="h-3 w-3" />
-                        {t.inspector.editFileBtn}
+                        {copied ? (
+                          <Check className="h-3.5 w-3.5 text-emerald-600" />
+                        ) : (
+                          <Copy className="h-3.5 w-3.5" />
+                        )}
                       </button>
                     )}
+                    {!activeIsBinary &&
+                      (editing ? (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => setEditing(false)}
+                            className="rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-medium text-slate-600 hover:bg-slate-50"
+                          >
+                            {t.inspector.cancelEditBtn}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={saving}
+                            onClick={() => void handleSave()}
+                            className="inline-flex items-center gap-1 rounded-md bg-sky-600 px-2 py-0.5 text-[10px] font-semibold text-white hover:bg-sky-500 disabled:opacity-50"
+                          >
+                            <Save className="h-3 w-3" />
+                            {t.inspector.saveFileBtn}
+                          </button>
+                        </>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDraft(activeContent);
+                            setEditing(true);
+                          }}
+                          className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-medium text-slate-600 hover:bg-slate-50"
+                        >
+                          <Edit3 className="h-3 w-3" />
+                          {t.inspector.editFileBtn}
+                        </button>
+                      ))}
                   </div>
                 </div>
 
@@ -1416,8 +1503,40 @@ export function WorkspaceFilesPane({
                   </div>
                 )}
 
-                {/* Code / Inline Diff Body */}
-                {loadingPath === activePath ? (
+                {/* Code / Rich Preview / Multimodal Media Body */}
+                {activeFileKind === 'image' ? (
+                  <div className="flex flex-1 items-center justify-center overflow-auto bg-[radial-gradient(#e2e8f0_1px,transparent_1px)] [background-size:16px_16px] p-6">
+                    <InlineImageCard
+                      src={activeMediaUrl}
+                      alt={activePath.split('/').pop() ?? activePath}
+                      rawPath={activePath}
+                      isZh={isZh}
+                    />
+                  </div>
+                ) : activeFileKind === 'video' ? (
+                  <div className="flex flex-1 items-center justify-center overflow-auto bg-slate-50/70 p-6">
+                    <InlineVideoCard
+                      src={activeMediaUrl}
+                      label={activePath.split('/').pop() ?? activePath}
+                      isZh={isZh}
+                    />
+                  </div>
+                ) : activeFileKind === 'audio' ? (
+                  <div className="flex flex-1 items-center justify-center overflow-auto bg-slate-50/70 p-6">
+                    <InlineAudioCard
+                      src={activeMediaUrl}
+                      label={activePath.split('/').pop() ?? activePath}
+                      isZh={isZh}
+                    />
+                  </div>
+                ) : activeFileKind === 'pdf' ? (
+                  <PdfEmbedPreview
+                    src={activeMediaUrl}
+                    fileName={activePath.split('/').pop() ?? activePath}
+                    onOpenExternal={() => void handleOpenExternalTarget(activeAbsolutePath, 'default')}
+                    isZh={isZh}
+                  />
+                ) : loadingPath === activePath ? (
                   <div className="flex flex-1 items-center justify-center text-xs text-slate-400">
                     <Sparkles className="mr-1.5 h-3.5 w-3.5 animate-spin text-sky-500" />
                     {isZh ? '加载文件中...' : 'Loading file...'}
@@ -1434,6 +1553,26 @@ export function WorkspaceFilesPane({
                     }}
                     className="flex-1 resize-none bg-[#FAFBFD] p-3 font-mono text-[12px] leading-[1.6] text-slate-800 outline-none"
                   />
+                ) : fileViewMode === 'preview' && activeFileKind === 'markdown' ? (
+                  <div className="flex-1 overflow-y-auto bg-white px-6 py-4">
+                    <div className="mx-auto max-w-3xl">
+                      <MarkdownView
+                        content={activeContent}
+                        taskId={task.id}
+                        onOpenFile={(fileRef) => void openFileInInspector(task.id, fileRef)}
+                      />
+                    </div>
+                  </div>
+                ) : fileViewMode === 'preview' && activeFileKind === 'svg' ? (
+                  <div className="flex-1 overflow-auto bg-white p-4">
+                    <SvgPreviewBlock code={activeContent} isZh={isZh} />
+                  </div>
+                ) : fileViewMode === 'preview' && activeFileKind === 'csv' ? (
+                  <CsvTablePreview content={activeContent} filePath={activePath} isZh={isZh} />
+                ) : fileViewMode === 'preview' && activeFileKind === 'html' ? (
+                  <div className="flex-1 overflow-auto bg-white p-3">
+                    <HtmlWidgetPreviewBlock code={activeContent} lang="html" defaultPreview isZh={isZh} />
+                  </div>
                 ) : fileViewMode === 'diff' && mergedDiffRows ? (
                   <div className="flex-1 overflow-auto bg-white py-2 font-mono text-[12px] leading-[1.6]">
                     <table className="w-full border-collapse">
