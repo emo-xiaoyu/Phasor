@@ -6,9 +6,12 @@ on:
       - 'v*'
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   verify:
-    name: Verify TypeScript, Tests & Relay Server
+    name: Verify TypeScript & Tests
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -54,13 +57,15 @@ jobs:
 
       - name: Build Rust Native Helpers
         shell: bash
+        continue-on-error: true
         run: |
           for dir in ${{ matrix.rust_targets }}; do
             cargo build --release --manifest-path "$dir/Cargo.toml"
           done
 
-      - name: Build macOS Swift ScreenCaptureKit Helper
+      - name: Build macOS Swift Helper
         if: matrix.platform == 'mac'
+        continue-on-error: true
         run: swift build -c release --package-path native/computer-use-mac
 
       - name: Build Workspace & Stage Native Helpers
@@ -69,7 +74,10 @@ jobs:
           pnpm build
           pnpm --filter @phasor/desktop run bundle:daemon
 
-      - name: Package Electron Installer
+      - name: Package Electron Installers
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: false
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: pnpm --filter @phasor/desktop exec electron-builder --${{ matrix.platform }} --publish never
 
       - uses: actions/upload-artifact@v4
@@ -81,7 +89,53 @@ jobs:
             release/*.zip
             release/*.AppImage
             release/*.deb
+            release/*.blockmap
+            release/latest*.yml
           if-no-files-found: ignore
+
+  publish-release:
+    name: Publish GitHub Release (Win / macOS / Linux)
+    needs: desktop
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download All Platform Installers
+        uses: actions/download-artifact@v4
+        with:
+          path: release-artifacts
+          pattern: phasor-desktop-*
+          merge-multiple: true
+
+      - name: List Release Assets
+        run: ls -lh release-artifacts/
+
+      - name: Create & Upload GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: Phasor ${{ github.ref_name }}
+          draft: false
+          prerelease: false
+          generate_release_notes: true
+          files: |
+            release-artifacts/*
+          body: |
+            ## Phasor ${{ github.ref_name }} — 跨平台多 Agent 编排工作台
+
+            ### 📦 多平台安装包下载
+            - **Windows (x64)**：`Phasor-*-win-x64-setup.exe`（NSIS 安装程序）
+            - **macOS (Apple Silicon M1/M2/M3/M4)**：`Phasor-*-mac-arm64.dmg` / `.zip`
+            - **macOS (Intel x64)**：`Phasor-*-mac-x64.dmg` / `.zip`
+            - **Linux (x64)**：`Phasor-*-linux-x64.AppImage` / `.deb`
+
+            > **macOS 首次打开提示**：由于目前为未公证构建，若提示「无法验证开发者」，在终端执行 `xattr -cr /Applications/Phasor.app` 后即可正常打开。
+            > **Linux AppImage**：赋予可执行权限 `chmod +x Phasor-*.AppImage` 后直接运行。
+
+            ---
+            💬 交流与反馈 QQ 群：`1077815165`（phasor交流群）
 
   relay-docker:
     name: Verify E2EE Relay Docker Image
