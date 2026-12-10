@@ -37,6 +37,7 @@ import {
   type UpdateBotProfileInput,
   type UpsertBotMemoryInput,
   type UpsertBotPlaybookInput,
+  type UserQuestionRequest,
   type WsEvent
 } from '@phasor/protocol';
 import { create } from 'zustand';
@@ -316,6 +317,7 @@ interface PhasorUiState {
   settings: PhasorSettings;
   systemProxy: string | null;
   approvals: ApprovalRequest[];
+  questions: UserQuestionRequest[];
   streamingNodeIds: Record<string, boolean>;
   runtimeTargets: RuntimeTargetEntry[];
   activeTargetId: string;
@@ -404,6 +406,7 @@ interface PhasorUiState {
     loginMode?: AgentLoginMode;
     oauthProvider?: string;
     oauthMethod?: string;
+    forceReauth?: boolean;
     labelHint?: string;
   }) => Promise<AgentLoginSession>;
   submitAgentLoginCode: (sessionId: string, code: string) => Promise<void>;
@@ -581,6 +584,7 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
   settings: DEFAULT_SETTINGS,
   systemProxy: null,
   approvals: [],
+  questions: [],
   streamingNodeIds: {},
   runtimeTargets: [],
   activeTargetId: 'local',
@@ -896,6 +900,7 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
       loginMode: input.loginMode,
       oauthProvider: input.oauthProvider,
       oauthMethod: input.oauthMethod,
+      forceReauth: input.forceReauth,
       labelHint: input.labelHint
     });
     set({ activeLoginSession: session });
@@ -941,12 +946,13 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
   },
 
   async bootstrap() {
-    const [agents, specialists, tasks, quotas, approvals, settingsRes, botState] = await Promise.all([
+    const [agents, specialists, tasks, quotas, approvals, questions, settingsRes, botState] = await Promise.all([
       api.getAgents(),
       api.getSpecialists(),
       api.listTasks(),
       api.listQuotas(),
       api.listApprovals(),
+      api.listQuestions(),
       api.getSettings(),
       api.getBotState()
     ]);
@@ -962,6 +968,7 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
       tasks,
       quotas,
       approvals,
+      questions,
       settings: settingsRes.settings,
       systemProxy: settingsRes.systemProxy,
       botState,
@@ -1372,6 +1379,17 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
       const resolved = evt.payload;
       set((state) => ({
         approvals: state.approvals.filter((a) => a.id !== resolved.id)
+      }));
+    } else if (evt.event === 'question.requested') {
+      const req = evt.payload;
+      set((state) => {
+        if (state.questions.some((q) => q.id === req.id)) return state;
+        return { questions: [req, ...state.questions] };
+      });
+    } else if (evt.event === 'question.resolved') {
+      const resolved = evt.payload;
+      set((state) => ({
+        questions: state.questions.filter((q) => q.id !== resolved.id)
       }));
     } else if (evt.event === 'artifact.recorded') {
       const artifact = evt.payload;

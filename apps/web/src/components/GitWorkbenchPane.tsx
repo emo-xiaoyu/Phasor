@@ -27,6 +27,7 @@ import { useI18n } from '../i18n';
 import { parseUnifiedGitDiffByFile } from '../lib/diff-utils';
 import { usePhasorStore } from '../store';
 import { CodeDiffViewer } from './CodeDiffViewer';
+import { GitFileTree, type GitTreeFileEntry } from './GitFileTree';
 import { MergeWorktreeModal } from './MergeWorktreeModal';
 
 const GRAPH_COLORS = ['#0284c7', '#10b981', '#8b5cf6', '#f59e0b', '#ec4899', '#06b6d4'];
@@ -356,34 +357,28 @@ export function GitWorkbenchPane({
     [overview, selectedCommitSha]
   );
 
-  const commitFilesGrouped = useMemo(() => {
+  const commitTreeEntries = useMemo<GitTreeFileEntry[]>(() => {
     if (!commitDetail?.diff) return [];
     const parsed = parseUnifiedGitDiffByFile(commitDetail.diff);
-    const byDir = new Map<string, Array<{ path: string; name: string; added: number; removed: number; lines: typeof parsed[string]['lines'] }>>();
-    for (const [filePath, info] of Object.entries(parsed)) {
-      const idx = filePath.lastIndexOf('/');
-      const dir = idx >= 0 ? filePath.slice(0, idx) : '.';
-      const name = idx >= 0 ? filePath.slice(idx + 1) : filePath;
-      const arr = byDir.get(dir) ?? [];
-      arr.push({ path: filePath, name, added: info.added, removed: info.removed, lines: info.lines });
-      byDir.set(dir, arr);
-    }
-    return [...byDir.entries()].map(([dir, files]) => ({ dir, files }));
+    return Object.entries(parsed).map(([filePath, info]) => ({
+      path: filePath,
+      status: info.added > 0 && info.removed === 0 ? 'A' : info.removed > 0 && info.added === 0 ? 'D' : 'M',
+      added: info.added,
+      removed: info.removed,
+      lines: info.lines
+    }));
   }, [commitDetail]);
 
-  const branchFilesGrouped = useMemo(() => {
+  const branchTreeEntries = useMemo<GitTreeFileEntry[]>(() => {
     if (!branchDiff?.diff) return [];
     const parsed = parseUnifiedGitDiffByFile(branchDiff.diff);
-    const byDir = new Map<string, Array<{ path: string; name: string; added: number; removed: number; lines: typeof parsed[string]['lines'] }>>();
-    for (const [filePath, info] of Object.entries(parsed)) {
-      const idx = filePath.lastIndexOf('/');
-      const dir = idx >= 0 ? filePath.slice(0, idx) : '.';
-      const name = idx >= 0 ? filePath.slice(idx + 1) : filePath;
-      const arr = byDir.get(dir) ?? [];
-      arr.push({ path: filePath, name, added: info.added, removed: info.removed, lines: info.lines });
-      byDir.set(dir, arr);
-    }
-    return [...byDir.entries()].map(([dir, files]) => ({ dir, files }));
+    return Object.entries(parsed).map(([filePath, info]) => ({
+      path: filePath,
+      status: info.added > 0 && info.removed === 0 ? 'A' : info.removed > 0 && info.added === 0 ? 'D' : 'M',
+      added: info.added,
+      removed: info.removed,
+      lines: info.lines
+    }));
   }, [branchDiff]);
 
   const handleSelectCommit = async (sha: string) => {
@@ -1185,78 +1180,14 @@ export function GitWorkbenchPane({
                     <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
                     {isZh ? '加载分支代码改动...' : 'Loading branch diff...'}
                   </div>
-                ) : branchFilesGrouped.length > 0 ? (
-                  <div className="divide-y divide-slate-100">
-                    {branchFilesGrouped.map((group) => (
-                      <div key={group.dir} className="px-3 py-2">
-                        <div className="mb-1 flex items-center gap-1.5 text-[11px] font-medium text-slate-500">
-                          <ChevronDown className="h-3 w-3 text-slate-400" />
-                          <span className="font-mono">{group.dir}</span>
-                          <span className="text-slate-400">· {group.files.length}</span>
-                        </div>
-                        <div className="space-y-1 pl-2">
-                          {group.files.map((f) => {
-                            const isFileOpen = selectedBranchFile === f.path;
-                            return (
-                              <div key={f.path} className="rounded-lg border border-transparent">
-                                <div
-                                  onClick={() => setSelectedBranchFile(isFileOpen ? null : f.path)}
-                                  className={`flex cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-[12px] transition ${
-                                    isFileOpen ? 'bg-sky-50/90 text-sky-950' : 'hover:bg-slate-50'
-                                  }`}
-                                >
-                                  <div className="flex min-w-0 items-center gap-2">
-                                    <span className="font-mono text-[10.5px] font-bold text-sky-600">M</span>
-                                    <span className="truncate font-medium text-sky-700 hover:underline">
-                                      {f.name}
-                                    </span>
-                                  </div>
-                                  <div className="flex shrink-0 items-center gap-2 font-mono text-[11px]">
-                                    <span className="text-emerald-600">+{f.added}</span>
-                                    <span className="text-rose-600">-{f.removed}</span>
-                                    <button
-                                      type="button"
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        void openFileInInspector(taskId, f.path);
-                                      }}
-                                      title={isZh ? '在文件树打开' : 'Open file'}
-                                      className="rounded p-0.5 text-slate-400 hover:bg-slate-200/70 hover:text-slate-700"
-                                    >
-                                      <FileCode2 className="h-3.5 w-3.5" />
-                                    </button>
-                                  </div>
-                                </div>
-                                {isFileOpen && f.lines.length > 0 && (
-                                  <div className="mt-1 mb-1.5 max-h-72 overflow-auto rounded-lg border border-slate-200/80 bg-white font-mono text-[10.5px] leading-[1.55]">
-                                    {f.lines.slice(0, 200).map((line, i) => (
-                                      <div
-                                        key={i}
-                                        className={`whitespace-pre-wrap break-all px-2.5 py-0 ${
-                                          line.kind === 'add'
-                                            ? 'bg-emerald-50/85 text-emerald-900'
-                                            : line.kind === 'del'
-                                              ? 'bg-rose-50/85 text-rose-900'
-                                              : line.kind === 'hunk'
-                                                ? 'bg-slate-100/80 text-slate-500'
-                                                : 'text-slate-600'
-                                        }`}
-                                      >
-                                        <span className="mr-2 inline-block w-2.5 select-none opacity-65">
-                                          {line.kind === 'add' ? '+' : line.kind === 'del' ? '-' : line.kind === 'hunk' ? '' : ' '}
-                                        </span>
-                                        {line.text}
-                                      </div>
-                                    ))}
-                                  </div>
-                                )}
-                              </div>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
+                ) : branchTreeEntries.length > 0 ? (
+                  <GitFileTree
+                    entries={branchTreeEntries}
+                    selectedFile={selectedBranchFile}
+                    onSelectFile={(p) => setSelectedBranchFile(selectedBranchFile === p ? null : p)}
+                    onOpenFile={(p) => void openFileInInspector(taskId, p)}
+                    isZh={isZh}
+                  />
                 ) : branchDiff?.diff ? (
                   <>
                     <pre className="border-b border-slate-100 bg-slate-50 px-3 py-2 font-mono text-[10.5px] text-slate-600">
@@ -1343,82 +1274,14 @@ export function GitWorkbenchPane({
                     <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
                     {isZh ? '加载提交变动...' : 'Loading commit diff...'}
                   </div>
-                ) : commitFilesGrouped.length > 0 ? (
-                  <div className="divide-y divide-slate-100">
-                    {commitFilesGrouped.map((group) => (
-                      <div key={group.dir} className="px-3 py-2">
-                        <div className="mb-1 flex items-center gap-1.5 text-[11px] font-medium text-slate-500">
-                          <ChevronDown className="h-3 w-3 text-slate-400" />
-                          <span className="font-mono">{group.dir}</span>
-                          <span className="text-slate-400">· {group.files.length}</span>
-                        </div>
-                        <div className="space-y-1 pl-2">
-                          {group.files.map((f) => {
-                            const isFileOpen = selectedCommitFile === f.path;
-                            return (
-                              <div key={f.path} className="rounded-lg border border-transparent">
-                                <div
-                                  onClick={() => setSelectedCommitFile(isFileOpen ? null : f.path)}
-                                  className={`flex cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-[12px] transition ${
-                                    isFileOpen ? 'bg-sky-50/90 text-sky-950' : 'hover:bg-slate-50'
-                                  }`}
-                                >
-                                  <div className="flex min-w-0 items-center gap-2">
-                                    <span className="font-mono text-[10.5px] font-bold text-sky-600">M</span>
-                                    <span className="truncate font-medium text-sky-700 hover:underline">
-                                      {f.name}
-                                    </span>
-                                    <span className="hidden truncate font-mono text-[10.5px] text-slate-400 sm:inline">
-                                      {group.dir}
-                                    </span>
-                                  </div>
-                                  <div className="flex shrink-0 items-center gap-2 font-mono text-[11px]">
-                                    <span className="text-emerald-600">+{f.added}</span>
-                                    <span className="text-rose-600">-{f.removed}</span>
-                                    <button
-                                      type="button"
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        void openFileInInspector(taskId, f.path);
-                                      }}
-                                      title={isZh ? '在文件树打开' : 'Open file'}
-                                      className="rounded p-0.5 text-slate-400 hover:bg-slate-200/70 hover:text-slate-700"
-                                    >
-                                      <FileCode2 className="h-3.5 w-3.5" />
-                                    </button>
-                                  </div>
-                                </div>
-
-                                {isFileOpen && f.lines.length > 0 && (
-                                  <div className="mt-1 mb-1.5 max-h-72 overflow-auto rounded-lg border border-slate-200/80 bg-white font-mono text-[10.5px] leading-[1.55]">
-                                    {f.lines.slice(0, 200).map((line, i) => (
-                                      <div
-                                        key={i}
-                                        className={`whitespace-pre-wrap break-all px-2.5 py-0 ${
-                                          line.kind === 'add'
-                                            ? 'bg-emerald-50/85 text-emerald-900'
-                                            : line.kind === 'del'
-                                              ? 'bg-rose-50/85 text-rose-900'
-                                              : line.kind === 'hunk'
-                                                ? 'bg-slate-100/80 text-slate-500'
-                                                : 'text-slate-600'
-                                        }`}
-                                      >
-                                        <span className="mr-2 inline-block w-2.5 select-none opacity-65">
-                                          {line.kind === 'add' ? '+' : line.kind === 'del' ? '-' : line.kind === 'hunk' ? '' : ' '}
-                                        </span>
-                                        {line.text}
-                                      </div>
-                                    ))}
-                                  </div>
-                                )}
-                              </div>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
+                ) : commitTreeEntries.length > 0 ? (
+                  <GitFileTree
+                    entries={commitTreeEntries}
+                    selectedFile={selectedCommitFile}
+                    onSelectFile={(p) => setSelectedCommitFile(selectedCommitFile === p ? null : p)}
+                    onOpenFile={(p) => void openFileInInspector(taskId, p)}
+                    isZh={isZh}
+                  />
                 ) : commitDetail ? (
                   <>
                     <pre className="border-b border-slate-100 bg-slate-50 px-3 py-2 font-mono text-[10.5px] text-slate-600">
@@ -1450,34 +1313,13 @@ export function GitWorkbenchPane({
               </div>
 
               {changedEntries.length > 0 && (
-                <div className="max-h-40 space-y-0.5 overflow-y-auto">
-                  {changedEntries.map((entry) => {
-                    const badge = statusBadgeStyle(entry.status);
-                    const slashIdx = entry.path.lastIndexOf('/');
-                    const fileName = slashIdx >= 0 ? entry.path.slice(slashIdx + 1) : entry.path;
-                    const dirName = slashIdx >= 0 ? entry.path.slice(0, slashIdx) : '';
-                    return (
-                      <div
-                        key={entry.path}
-                        className="flex items-center justify-between gap-2 rounded-lg px-2 py-1 hover:bg-slate-50"
-                      >
-                        <div className="flex min-w-0 items-center gap-1.5">
-                          <span
-                            className={`inline-flex h-4 w-4 shrink-0 items-center justify-center rounded font-mono text-[9.5px] font-bold ring-1 ${badge.cls}`}
-                          >
-                            {badge.label}
-                          </span>
-                          <FileCode2 className="h-3 w-3 shrink-0 text-slate-400" />
-                          <span className="truncate font-medium text-slate-800">{fileName}</span>
-                          {dirName && (
-                            <span className="truncate font-mono text-[10px] text-slate-400">
-                              {dirName}
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })}
+                <div className="max-h-52 overflow-y-auto">
+                  <GitFileTree
+                    entries={changedEntries.map((e) => ({ path: e.path, status: e.status }))}
+                    onOpenFile={(p) => void openFileInInspector(taskId, p)}
+                    isZh={isZh}
+                    showToolbar={false}
+                  />
                 </div>
               )}
             </div>

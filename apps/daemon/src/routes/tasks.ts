@@ -11,6 +11,7 @@ import {
   MergeSubTopicBackInputSchema,
   MergeWorktreeInputSchema,
   ResolveApprovalInputSchema,
+  ResolveUserQuestionInputSchema,
   StartRunInputSchema,
   UpdateTaskInputSchema
 } from '@phasor/protocol';
@@ -419,6 +420,22 @@ export function registerTaskRoutes(
     } catch (err) {
       return c.json({ error: err instanceof Error ? err.message : String(err) }, 404);
     }
+  });
+
+  app.get('/api/questions', (c) => {
+    const taskId = c.req.query('taskId') || undefined;
+    return c.json(runtime.listPendingQuestions(taskId));
+  });
+
+  app.post('/api/questions/:id/answer', async (c) => {
+    const body = await c.req.json();
+    const parsed = ResolveUserQuestionInputSchema.safeParse(body);
+    if (!parsed.success) {
+      return c.json({ error: parsed.error.flatten() }, 400);
+    }
+    const resolved = runtime.resolveUserQuestion(c.req.param('id'), parsed.data);
+    if (!resolved) return c.json({ error: 'Question request not found' }, 404);
+    return c.json(resolved);
   });
 
   app.get('/api/tasks/:id/tree', (c) => {

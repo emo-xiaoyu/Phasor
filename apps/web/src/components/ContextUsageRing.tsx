@@ -51,6 +51,10 @@ export function computeTaskContextUsage(
   let targetRun: Run | null = null;
   for (let i = runs.length - 1; i >= 0; i--) {
     const r = runs[i];
+    if (r.id.startsWith('slash-') && r.contextUsedTokens === 0) {
+      // Explicit /clear or /new reset boundary — context is clean (0%)
+      return null;
+    }
     const used =
       typeof r.contextUsedTokens === 'number' && r.contextUsedTokens > 0
         ? r.contextUsedTokens
