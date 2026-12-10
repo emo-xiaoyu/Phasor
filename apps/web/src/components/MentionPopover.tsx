@@ -80,9 +80,29 @@ function categoryMeta(cat: AgentSlashCommand['category'], isZh: boolean): { labe
   }
 }
 
+function sourceMeta(source: AgentSlashCommand['source'] | undefined, isZh: boolean): { label: string; cls: string } {
+  if (source === 'native') {
+    return {
+      label: isZh ? '原生' : 'Native',
+      cls: 'border-emerald-200 bg-emerald-50 text-emerald-700'
+    };
+  }
+  if (source === 'skill') {
+    return {
+      label: isZh ? '技能' : 'Skill',
+      cls: 'border-amber-200 bg-amber-50 text-amber-700'
+    };
+  }
+  return {
+    label: isZh ? '工作台' : 'Workbench',
+    cls: 'border-slate-200 bg-slate-100 text-slate-600'
+  };
+}
+
 export function buildMentionItems(params: {
   query: string;
   activeAgentId: AgentId;
+  commands?: AgentSlashCommand[];
   specialists: SpecialistPreset[];
   agents: AgentDetection[];
   quotas: QuotaProfile[];
@@ -97,8 +117,11 @@ export function buildMentionItems(params: {
 } {
   const q = params.query.trim().toLowerCase();
   const changedSet = new Set(params.changedFiles);
+  const catalog = params.commands && params.commands.length > 0
+    ? params.commands
+    : getSlashCommandsForAgent(params.activeAgentId);
 
-  const commandMatches: MentionItem[] = getSlashCommandsForAgent(params.activeAgentId)
+  const commandMatches: MentionItem[] = catalog
     .filter((cmd) => {
       if (!q) return true;
       return (
@@ -295,12 +318,13 @@ export function MentionPopover({
             if (item.kind === 'command') {
               const { command } = item;
               const cat = categoryMeta(command.category, isZh);
+              const src = sourceMeta(command.source, isZh);
               const argsHint = isZh ? command.argsHintZh : command.argsHintEn;
               const title = isZh ? command.titleZh : command.titleEn;
               const desc = isZh ? command.descZh : command.descEn;
               return (
                 <div
-                  key={`cmd-${command.name}`}
+                  key={`cmd-${command.source ?? 'wb'}-${command.name}`}
                   onMouseEnter={() => setActiveIndex(idx)}
                   onClick={() => onSelect(item)}
                   className={`group flex w-full cursor-pointer items-center justify-between gap-2.5 rounded-xl px-2.5 py-2 text-left transition ${
@@ -315,10 +339,17 @@ export function MentionPopover({
                       {argsHint && (
                         <span className="font-mono text-[10px] text-slate-400">{argsHint}</span>
                       )}
-                      <span className="font-semibold text-slate-800">{title}</span>
-                      <span className={`rounded border px-1.5 py-0.2 text-[9.5px] font-medium ${cat.cls}`}>
-                        {cat.label}
+                      {title.toLowerCase() !== command.name.toLowerCase() && (
+                        <span className="font-semibold text-slate-800">{title}</span>
+                      )}
+                      <span className={`rounded border px-1.5 py-0.2 text-[9.5px] font-semibold ${src.cls}`}>
+                        {src.label}
                       </span>
+                      {command.source !== 'skill' && (
+                        <span className={`rounded border px-1.5 py-0.2 text-[9.5px] font-medium ${cat.cls}`}>
+                          {cat.label}
+                        </span>
+                      )}
                     </div>
                     <div className="mt-0.5 truncate text-[11px] text-slate-500">{desc}</div>
                   </div>

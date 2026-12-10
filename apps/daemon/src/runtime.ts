@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
+  type AdapterNativeCommand,
   type AdapterProviderConfig,
   type AgentLoginController,
   CUSTOM_ACP_AGENT_PRESETS,
@@ -56,7 +57,9 @@ import {
 } from '@phasor/core';
 import {
   BuiltinAgentIdSchema,
-  resolveAgentSlashCommand,
+  getSlashCommandsForAgent,
+  resolveSlashCommandFromList,
+  type AgentSlashCommand,
   type ExecuteSlashCommandInput,
   type ExecuteSlashCommandResult,
   type ResolveUserQuestionInput,
@@ -275,6 +278,7 @@ export class PhasorRuntime {
     string,
     { session: AgentLoginSession; controller: AgentLoginController }
   >();
+  private readonly nativeCommandsByAgent = new Map<AgentId, AdapterNativeCommand[]>();
   private readonly logger: DaemonLogger;
   private readonly startedAtMs = Date.now();
   private readonly bot: PhasorBotController;
@@ -4981,6 +4985,7 @@ When running inside Phasor, these environment variables are injected automatical
       existingQueuedNodeId?: string;
       pipelineStepIndex?: number;
       rawMention?: string;
+      isNativeSlashCommand?: boolean;
     }
   ): Run {
     const task = this.store.getTask(taskId);
@@ -5370,7 +5375,8 @@ When running inside Phasor, these environment variables are injected automatical
       !isDelegation &&
       !internalOpts?.isHandover &&
       !internalOpts?.isFork &&
-      !internalOpts?.isDelegationSynthesis
+      !internalOpts?.isDelegationSynthesis &&
+      !internalOpts?.isNativeSlashCommand
     ) {
       const allTaskNodes = this.trees.list(taskId);
       // Respect explicit /clear or /compact session boundaries
@@ -5685,6 +5691,149 @@ When running inside Phasor, these environment variables are injected automatical
     );
   }
 
+  private scanCustomCommandFiles(agentId: AgentId, worktreePath?: string | null): AgentSlashCommand[] {
+    const home = os.homedir();
+    const dirs: string[] = [];
+    if (agentId === 'claude') {
+      dirs.push(path.join(home, '.claude', 'commands'));
+      if (worktreePath) dirs.push(path.join(worktreePath, '.claude', 'commands'));
+    } else if (agentId === 'codex') {
+      dirs.push(path.join(home, '.codex', 'prompts'));
+    } else if (agentId === 'gemini') {
+      dirs.push(path.join(home, '.gemini', 'commands'));
+      if (worktreePath) dirs.push(path.join(worktreePath, '.gemini', 'commands'));
+    } else if (agentId === 'opencode') {
+      dirs.push(path.join(home, '.config', 'opencode', 'command'));
+      if (worktreePath) dirs.push(path.join(worktreePath, '.opencode', 'command'));
+    }
+    const found: AgentSlashCommand[] = [];
+    const seen = new Set<string>();
+    for (const dir of dirs) {
+      if (!fs.existsSync(dir)) continue;
+      let entries: fs.Dirent[];
+      try {
+        entries = fs.readdirSync(dir, { withFileTypes: true });
+      } catch {
+        continue;
+      }
+      for (const entry of entries) {
+        if (!entry.isFile()) continue;
+        const ext = path.extname(entry.name).toLowerCase();
+        if (ext !== '.md' && ext !== '.toml') continue;
+        const slug = entry.name.slice(0, -ext.length).trim();
+        if (!slug || seen.has(slug.toLowerCase())) continue;
+        seen.add(slug.toLowerCase());
+        let desc = '';
+        try {
+          const raw = fs.readFileSync(path.join(dir, entry.name), 'utf8').slice(0, 600);
+          const fmDesc = raw.match(/^description\s*[:=]\s*["']?([^\r\n"']+)["']?/im);
+          if (fmDesc?.[1]) {
+            desc = fmDesc[1].trim();
+          } else {
+            const firstLine = raw
+              .split(/\r?\n/)
+              .map((l) => l.replace(/^#+\s*/, '').trim())
+              .find((l) => l && !l.startsWith('---'));
+            if (firstLine) desc = firstLine.slice(0, 120);
+          }
+        } catch {
+          // Ignore unreadable file
+        }
+        found.push({
+          name: slug,
+          aliases: [],
+          category: 'workflow',
+          execution: 'native',
+          source: 'native',
+          titleZh: slug,
+          titleEn: slug,
+          descZh: desc || `自定义原生命令 (/${slug})`,
+          descEn: desc || `Custom native command (/${slug})`,
+          argsHintZh: '[参数]',
+          argsHintEn: '[args]',
+          immediate: false
+        });
+      }
+    }
+    return found;
+  }
+
+  listAgentSlashCommands(agentId: AgentId, taskId?: string): AgentSlashCommand[] {
+    const task = taskId ? this.store.getTask(taskId) : undefined;
+    const base = getSlashCommandsForAgent(agentId);
+    const merged: AgentSlashCommand[] = [...base];
+    const seen = new Set<string>();
+    for (const cmd of base) {
+      seen.add(cmd.name.toLowerCase());
+      for (const alias of cmd.aliases) {
+        seen.add(alias.toLowerCase());
+      }
+    }
+
+    // 1. Merge dynamically discovered native CLI commands (ACP available_commands_update / Claude init)
+    for (const dyn of this.nativeCommandsByAgent.get(agentId) ?? []) {
+      const key = dyn.name.toLowerCase();
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      merged.push({
+        name: dyn.name,
+        aliases: [],
+        category: 'workflow',
+        execution: 'native',
+        source: 'native',
+        titleZh: dyn.name,
+        titleEn: dyn.name,
+        descZh: dyn.description || `原生 ${agentId} 斜杠命令`,
+        descEn: dyn.description || `Native ${agentId} slash command`,
+        ...(dyn.inputHint ? { argsHintZh: dyn.inputHint, argsHintEn: dyn.inputHint } : {}),
+        immediate: false
+      });
+    }
+
+    // 2. Merge local custom command files (.claude/commands, .codex/prompts, .gemini/commands, .opencode/command)
+    for (const custom of this.scanCustomCommandFiles(agentId, task?.worktreePath ?? null)) {
+      const key = custom.name.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      merged.push(custom);
+    }
+
+    // 3. Merge enabled local skills (similar to native IDE slash menus listing skills below core commands)
+    try {
+      const skills = this.listSkills();
+      for (const skill of skills) {
+        if (skill.enabled === false) continue;
+        const rawSlug = path.basename(skill.dirPath || '') || skill.name;
+        const slug = rawSlug
+          .trim()
+          .replace(/\s+/g, '-')
+          .replace(/[^a-z0-9_.:-]/gi, '');
+        const key = slug.toLowerCase();
+        if (!key || seen.has(key)) continue;
+        seen.add(key);
+        merged.push({
+          name: slug,
+          aliases: [],
+          category: 'workflow',
+          execution: 'skill',
+          source: 'skill',
+          titleZh: skill.name,
+          titleEn: skill.name,
+          descZh: skill.description || `调用技能 ${skill.name}`,
+          descEn: skill.description || `Invoke skill ${skill.name}`,
+          argsHintZh: '[任务说明]',
+          argsHintEn: '[task]',
+          immediate: false,
+          skillPath: skill.skillFilePath
+        });
+      }
+    } catch {
+      // Ignore skill discovery errors
+    }
+
+    return merged;
+  }
+
   async executeSlashCommand(
     taskId: string,
     input: ExecuteSlashCommandInput
@@ -5694,7 +5843,8 @@ When running inside Phasor, these environment variables are injected automatical
       throw new Error(`Task not found: ${taskId}`);
     }
     const agentId = task.activeAgentId;
-    const resolved = resolveAgentSlashCommand(agentId, input.input);
+    const effectiveCommands = this.listAgentSlashCommands(agentId, taskId);
+    const resolved = resolveSlashCommandFromList(effectiveCommands, input.input);
     if (!resolved) {
       return {
         ok: false,
@@ -5841,7 +5991,7 @@ When running inside Phasor, these environment variables are injected automatical
               profileId,
               model: activeModel
             },
-            { displayPromptOverride: nativeCmd }
+            { displayPromptOverride: nativeCmd, isNativeSlashCommand: true }
           );
           return {
             ok: true,
@@ -6147,6 +6297,54 @@ When running inside Phasor, these environment variables are injected automatical
           action: 'diff',
           summary: `共 ${changedFiles.length} 个变更文件`,
           openInspectorTab: 'diff'
+        };
+      }
+
+      case 'native': {
+        const rawNativePrompt = `/${rawCommandToken}${args ? ` ${args}` : ''}`;
+        this.startRun(
+          taskId,
+          {
+            prompt: rawNativePrompt,
+            profileId,
+            model: activeModel
+          },
+          {
+            displayPromptOverride: rawNativePrompt,
+            isNativeSlashCommand: true
+          }
+        );
+        return {
+          ok: true,
+          handled: true,
+          commandName: rawCommandToken,
+          action: 'native',
+          summary: `已原样透传原生命令 /${rawCommandToken}`,
+          openInspectorTab: null
+        };
+      }
+
+      case 'skill': {
+        const display = `/${rawCommandToken}${args ? ` ${args}` : ''}`;
+        const skillPrompt = command.skillPath
+          ? `Use the skill "${command.titleEn}" by reading and following its instructions at \`${command.skillPath}\`.${args ? `\n\nUser request:\n${args}` : ''}`
+          : `Apply the "${command.titleEn}" skill.${args ? `\n\nUser request:\n${args}` : ''}`;
+        this.startRun(
+          taskId,
+          {
+            prompt: skillPrompt,
+            profileId,
+            model: activeModel
+          },
+          { displayPromptOverride: display }
+        );
+        return {
+          ok: true,
+          handled: true,
+          commandName: rawCommandToken,
+          action: 'skill',
+          summary: `已调用技能 /${rawCommandToken}`,
+          openInspectorTab: null
         };
       }
 
@@ -6601,6 +6799,11 @@ When running inside Phasor, these environment variables are injected automatical
           run.transportUsed = transportUsed;
           this.store.upsertRun(run);
           this.broadcast({ event: 'run.updated', payload: run });
+        },
+        onCommandsUpdate: (commands) => {
+          if (commands.length > 0) {
+            this.nativeCommandsByAgent.set(run.agentId, commands);
+          }
         },
         onUsage: (usage) => {
           let changed = false;

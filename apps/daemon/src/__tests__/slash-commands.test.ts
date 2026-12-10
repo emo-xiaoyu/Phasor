@@ -48,14 +48,17 @@ describe('per-agent slash commands and daemon execution', () => {
     expect(geminiNames).toContain('stats');
     expect(geminiNames).toContain('subagent');
 
-    const claudeNames = getSlashCommandsForAgent('claude').map((c) => c.name);
+    const claudeCmds = getSlashCommandsForAgent('claude');
+    const claudeNames = claudeCmds.map((c) => c.name);
     expect(claudeNames).toContain('compact');
-    expect(claudeNames).toContain('agents');
+    expect(claudeNames).toContain('subagent');
     expect(claudeNames).toContain('teamwork');
     expect(claudeNames).toContain('security-review');
     expect(claudeNames).toContain('cost');
     expect(claudeNames).not.toContain('ultrathink');
     expect(claudeNames).not.toContain('fast');
+    expect(claudeCmds.find((c) => c.name === 'review')?.execution).toBe('native');
+    expect(claudeCmds.find((c) => c.name === 'security-review')?.execution).toBe('native');
 
     const codexNames = getSlashCommandsForAgent('codex').map((c) => c.name);
     expect(codexNames).toContain('compact');
@@ -64,12 +67,18 @@ describe('per-agent slash commands and daemon execution', () => {
     expect(codexNames).toContain('diff');
     expect(codexNames).not.toContain('think');
 
-    const agyNames = getSlashCommandsForAgent('antigravity').map((c) => c.name);
+    const agyCmds = getSlashCommandsForAgent('antigravity');
+    const agyNames = agyCmds.map((c) => c.name);
+    expect(agyNames).toContain('boost');
+    expect(agyNames).toContain('teamwork');
+    expect(agyNames).toContain('browser');
+    expect(agyNames).toContain('learn');
     expect(agyNames).toContain('goal');
     expect(agyNames).toContain('grill-me');
     expect(agyNames).toContain('subagent');
-    expect(agyNames).toContain('teamwork');
-    expect(agyNames).not.toContain('boost');
+    expect(agyCmds.find((c) => c.name === 'boost')?.execution).toBe('native');
+    expect(agyCmds.find((c) => c.name === 'teamwork')?.execution).toBe('native');
+    expect(agyCmds.find((c) => c.name === 'browser')?.execution).toBe('native');
 
     const piNames = getSlashCommandsForAgent('pi').map((c) => c.name);
     expect(piNames).toContain('tree');
@@ -156,5 +165,69 @@ describe('per-agent slash commands and daemon execution', () => {
     const treeRes = await runtime.executeSlashCommand(task.id, { input: '/tree' });
     expect(treeRes.ok).toBe(true);
     expect(treeRes.openInspectorTab).toBe('tree');
+  });
+
+  it('passes native /boost verbatim to Antigravity and discovers custom .claude/commands & local skills', async () => {
+    const dataDir = createTempDir();
+    const repoDir = createTempDir();
+    fs.mkdirSync(path.join(repoDir, '.claude', 'commands'), { recursive: true });
+    fs.writeFileSync(
+      path.join(repoDir, '.claude', 'commands', 'my-deploy.md'),
+      '---\ndescription: Deploy staging environment\n---\nDeploy now.',
+      'utf8'
+    );
+
+    const runtime = new PhasorRuntime(dataDir);
+    const task = runtime.createTask({
+      title: 'Native Slash Test',
+      description: 'Verify native passthrough',
+      repoPath: repoDir,
+      useWorktree: false,
+      activeAgentId: 'antigravity',
+      activeProfileId: null,
+      activeModel: null,
+      executionMode: 'accept-edits',
+      reasoningEffort: 'medium',
+      previewUrl: null
+    });
+
+    const startRunSpy = vi.spyOn(runtime, 'startRun').mockImplementation(() => ({} as never));
+
+    // Antigravity /boost is passed verbatim with isNativeSlashCommand: true (never rewritten)
+    const boostRes = await runtime.executeSlashCommand(task.id, {
+      input: '/boost 重构多 Agent 调度层'
+    });
+    expect(boostRes.ok).toBe(true);
+    expect(boostRes.action).toBe('native');
+    expect(startRunSpy).toHaveBeenCalledWith(
+      task.id,
+      expect.objectContaining({ prompt: '/boost 重构多 Agent 调度层' }),
+      expect.objectContaining({
+        displayPromptOverride: '/boost 重构多 Agent 调度层',
+        isNativeSlashCommand: true
+      })
+    );
+
+    // Claude custom command file .claude/commands/my-deploy.md is discovered and passed verbatim
+    runtime.updateTask(task.id, { activeAgentId: 'claude' });
+    const claudeEffective = runtime.listAgentSlashCommands('claude', task.id);
+    const customCmd = claudeEffective.find((c) => c.name === 'my-deploy');
+    expect(customCmd).toBeDefined();
+    expect(customCmd?.source).toBe('native');
+    expect(customCmd?.execution).toBe('native');
+    expect(customCmd?.descEn).toContain('Deploy staging environment');
+
+    const customRes = await runtime.executeSlashCommand(task.id, {
+      input: '/my-deploy us-west'
+    });
+    expect(customRes.ok).toBe(true);
+    expect(customRes.action).toBe('native');
+    expect(startRunSpy).toHaveBeenCalledWith(
+      task.id,
+      expect.objectContaining({ prompt: '/my-deploy us-west' }),
+      expect.objectContaining({ isNativeSlashCommand: true })
+    );
+
+    startRunSpy.mockRestore();
   });
 });
