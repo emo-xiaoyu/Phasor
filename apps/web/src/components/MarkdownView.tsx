@@ -1,4 +1,4 @@
-import { Check, Copy, ExternalLink, FileCode2 } from 'lucide-react';
+import { Check, Copy, ExternalLink } from 'lucide-react';
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { isLikelyCodeFileRef, parseFileReference } from '../lib/file-ref';
 import { useHighlightedCode } from '../lib/syntaxHighlight';
@@ -104,7 +104,7 @@ function renderInlineSegment(
           type="button"
           title={cleanFileTooltip(targetHref)}
           onClick={() => onOpenFile(targetHref)}
-          className="mx-0.5 inline-flex items-center rounded border border-amber-200/80 bg-amber-50/70 px-1 py-0 align-baseline font-mono text-[11px] font-medium text-amber-800 transition hover:border-amber-300 hover:bg-amber-100/80"
+          className="cursor-pointer align-baseline font-mono text-[12px] text-sky-600 underline decoration-sky-400/70 underline-offset-[3px] transition-colors hover:text-sky-700 hover:decoration-sky-600"
         >
           {lineTok}
         </button>
@@ -131,7 +131,7 @@ function renderInlineSegment(
             type="button"
             title={cleanFileTooltip(targetHref)}
             onClick={() => onOpenFile(targetHref)}
-            className="mx-0.5 inline-flex items-center rounded-md border border-amber-200/80 bg-amber-50/70 px-1.5 py-0.5 align-baseline font-mono text-[11.5px] font-medium text-amber-800 transition hover:border-amber-300 hover:bg-amber-100/80"
+            className="cursor-pointer align-baseline font-mono text-[12px] text-sky-600 underline decoration-sky-400/70 underline-offset-[3px] transition-colors hover:text-sky-700 hover:decoration-sky-600"
           >
             {inner}
           </button>
@@ -145,10 +145,9 @@ function renderInlineSegment(
             type="button"
             title={cleanFileTooltip(inner)}
             onClick={() => onOpenFile(inner)}
-            className="mx-0.5 inline-flex items-center gap-1 rounded-md border border-sky-200/80 bg-sky-50/60 px-1.5 py-0.5 align-baseline font-mono text-[11.5px] font-medium text-sky-700 transition hover:border-sky-300 hover:bg-sky-100/80"
+            className="cursor-pointer align-baseline text-left font-normal text-sky-600 underline decoration-sky-400/70 underline-offset-[3px] transition-colors hover:text-sky-700 hover:decoration-sky-600"
           >
-            <FileCode2 className="h-3 w-3 shrink-0 text-sky-500" />
-            <span>{inner}</span>
+            {inner}
           </button>
         );
       } else {
@@ -192,8 +191,8 @@ function renderInlineSegment(
         const lineTag =
           parsedHref.lineStart !== null && !/#L\d+|:\d+/.test(label)
             ? parsedHref.lineEnd && parsedHref.lineEnd !== parsedHref.lineStart
-              ? `L${parsedHref.lineStart}-${parsedHref.lineEnd}`
-              : `L${parsedHref.lineStart}`
+              ? `:${parsedHref.lineStart}-${parsedHref.lineEnd}`
+              : `:${parsedHref.lineStart}`
             : null;
         tokens.push(
           <button
@@ -201,15 +200,10 @@ function renderInlineSegment(
             type="button"
             title={tip}
             onClick={() => onOpenFile?.(href)}
-            className="mx-0.5 inline-flex items-center gap-1 rounded-md border border-sky-200/80 bg-sky-50/70 px-1.5 py-0.5 align-baseline font-mono text-[11.5px] font-medium text-sky-700 transition hover:border-sky-300 hover:bg-sky-100/80"
+            className="cursor-pointer align-baseline text-left font-normal text-sky-600 underline decoration-sky-400/70 underline-offset-[3px] transition-colors hover:text-sky-700 hover:decoration-sky-600"
           >
-            <FileCode2 className="h-3 w-3 shrink-0 text-sky-500" />
             <span>{label}</span>
-            {lineTag && (
-              <span className="rounded bg-sky-100/90 px-1 py-0 text-[10px] font-semibold text-sky-600">
-                {lineTag}
-              </span>
-            )}
+            {lineTag && <span className="text-sky-500/85">{lineTag}</span>}
           </button>
         );
       }
