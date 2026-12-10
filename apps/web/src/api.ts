@@ -649,6 +649,22 @@ export const api = {
   }) =>
     request<McpProbeResult>('/api/mcp/probe', { method: 'POST', body: JSON.stringify(target) }),
   syncMcpToLocal: () => request<{ syncedPaths: string[] }>('/api/mcp/sync', { method: 'POST' }),
+  syncBuiltinMcp: (targetIds?: string[]) =>
+    request<{
+      syncedPaths: string[];
+      targets: Array<{
+        id: string;
+        agentId: string;
+        label: string;
+        configPath: string;
+        detected: boolean;
+        installed: boolean;
+        runtimeAutoMount: boolean;
+      }>;
+    }>('/api/mcp/builtin/sync', {
+      method: 'POST',
+      body: JSON.stringify(targetIds ? { targetIds } : {})
+    }),
   getMcpServerInfo: () =>
     request<{
       name: string;
@@ -657,6 +673,15 @@ export const api = {
       httpUrl: string;
       stdioCommand: string;
       stdioArgs: string[];
+      targets?: Array<{
+        id: string;
+        agentId: string;
+        label: string;
+        configPath: string;
+        detected: boolean;
+        installed: boolean;
+        runtimeAutoMount: boolean;
+      }>;
       tools: Array<{ name: string; description: string }>;
     }>('/api/mcp/server-info'),
   listHeartbeats: () => request<HeartbeatJob[]>('/api/automation/heartbeats'),

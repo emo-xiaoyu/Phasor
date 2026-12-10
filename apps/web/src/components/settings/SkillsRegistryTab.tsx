@@ -1,16 +1,32 @@
-import type { DiscoveredSkill, SkillSource } from '@phasor/protocol';
-import { Eye, FolderOpen, Plus, RefreshCw, Search, Sparkles, Trash2, X } from 'lucide-react';
+import type { BuiltinSkillSummary, DiscoveredSkill, SkillSource } from '@phasor/protocol';
+import {
+  CheckCircle2,
+  Download,
+  Eye,
+  FolderOpen,
+  Loader2,
+  Plus,
+  RefreshCw,
+  Search,
+  Sparkles,
+  Trash2,
+  X
+} from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { api } from '../../api';
 import { useI18n } from '../../i18n';
 import { usePhasorStore } from '../../store';
+import { AgentBrandIcon } from '../AgentBrandIcon';
 
 const SOURCES: Array<SkillSource | 'all'> = ['all', 'phasor', 'agents', 'claude', 'codex', 'gemini', 'pi', 'opencode', 'codebuddy'];
 
 export function SkillsRegistryTab() {
   const { settings, saveSettings } = usePhasorStore();
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const isZh = locale === 'zh';
   const [skills, setSkills] = useState<DiscoveredSkill[]>([]);
+  const [workbenchSkill, setWorkbenchSkill] = useState<BuiltinSkillSummary | null>(null);
+  const [syncingTargetId, setSyncingTargetId] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [sourceFilter, setSourceFilter] = useState<SkillSource | 'all'>('all');
   const [query, setQuery] = useState('');
@@ -25,9 +41,40 @@ export function SkillsRegistryTab() {
   const loadSkills = async () => {
     setLoading(true);
     try {
-      setSkills(await api.listSkills());
+      const [list, builtinStatus] = await Promise.all([
+        api.listSkills(),
+        api.getBuiltinSkillsStatus().catch(() => null)
+      ]);
+      setSkills(list);
+      if (builtinStatus) {
+        setWorkbenchSkill(
+          builtinStatus.skills.find((s) => s.id === 'phasor-workbench') ?? null
+        );
+      }
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleSyncWorkbenchSkill = async (targetIds?: string[]) => {
+    const busyKey = targetIds?.length === 1 ? targetIds[0] : '__all__';
+    setSyncingTargetId(busyKey);
+    try {
+      const res = await api.installBuiltinSkills({
+        skillIds: ['phasor-workbench'],
+        ...(targetIds ? { targetIds } : {})
+      });
+      const wb = res.skills.find((s) => s.id === 'phasor-workbench') ?? null;
+      setWorkbenchSkill(wb);
+      setSkills(await api.listSkills());
+      setToast(
+        isZh
+          ? `已同步 phasor-workbench 技能（已覆盖 ${wb?.upToDateCount ?? 0}/${wb?.detectedCount ?? 0} 个目录）`
+          : `Synced phasor-workbench skill (${wb?.upToDateCount ?? 0}/${wb?.detectedCount ?? 0} directories up to date)`
+      );
+      setTimeout(() => setToast(null), 2800);
+    } finally {
+      setSyncingTargetId(null);
     }
   };
 
@@ -137,6 +184,100 @@ export function SkillsRegistryTab() {
       {toast && (
         <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-[11px] font-medium text-emerald-800">
           {toast}
+        </div>
+      )}
+
+      {/* Core Workbench & Inline Preview Built-in Skill Sync Card */}
+      {workbenchSkill && (
+        <div className="space-y-3 rounded-2xl border border-sky-200/80 bg-sky-50/35 p-4 shadow-2xs">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <Sparkles className="h-4 w-4 shrink-0 text-sky-600" />
+                <span className="font-semibold text-slate-900">
+                  {isZh
+                    ? '核心工作台与内联预览技能 (phasor-workbench)'
+                    : 'Core Workbench & Inline Preview Skill (phasor-workbench)'}
+                </span>
+                <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-medium text-emerald-700">
+                  {isZh
+                    ? `已最新 ${workbenchSkill.upToDateCount}/${workbenchSkill.detectedCount}`
+                    : `Up to date ${workbenchSkill.upToDateCount}/${workbenchSkill.detectedCount}`}
+                </span>
+              </div>
+              <p className="mt-1 text-[11px] leading-relaxed text-slate-500">
+                {isZh
+                  ? '提供任务上下文/清单控制与聊天内联交互预览（html-preview / Mermaid / SVG / 本地媒体）规范。Daemon 启动时会自动同步，也可在此一键重同步或按需单独分发给指定 Agent。'
+                  : 'Provides task context/checklist control and native inline preview (html-preview / Mermaid / SVG / local media) guidance. Auto-synced on daemon startup, with one-click or per-agent resync here.'}
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={syncingTargetId !== null}
+              onClick={() => void handleSyncWorkbenchSkill()}
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-slate-900 px-3 py-1.5 text-[11px] font-medium text-white transition hover:bg-slate-800 disabled:opacity-50"
+            >
+              {syncingTargetId === '__all__' ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Download className="h-3.5 w-3.5" />
+              )}
+              <span>{isZh ? '一键同步全部' : 'Sync All Detected'}</span>
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            {workbenchSkill.targets
+              .filter((item) => item.detected || item.installed)
+              .map((target) => {
+                const isBusy = syncingTargetId === target.id;
+                return (
+                  <div
+                    key={target.id}
+                    className="flex items-center justify-between gap-2 rounded-xl border border-slate-200/80 bg-white px-3 py-2"
+                  >
+                    <div className="flex min-w-0 items-center gap-2">
+                      <AgentBrandIcon agentId={target.agentId} size={16} />
+                      <div className="min-w-0">
+                        <div className="truncate text-[11px] font-medium text-slate-800">
+                          {target.label}
+                        </div>
+                        <div className="text-[10px] text-slate-400">
+                          {target.upToDate
+                            ? isZh
+                              ? '已同步最新'
+                              : 'Up to date'
+                            : target.installed
+                              ? isZh
+                                ? '有新版可更新'
+                                : 'Update available'
+                              : isZh
+                                ? '未同步'
+                                : 'Not synced'}
+                        </div>
+                      </div>
+                    </div>
+                    {target.upToDate ? (
+                      <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-500" />
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={syncingTargetId !== null}
+                        onClick={() => void handleSyncWorkbenchSkill([target.id])}
+                        className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-sky-200 bg-sky-50 px-2 py-1 text-[10px] font-medium text-sky-700 transition hover:bg-sky-100 disabled:opacity-50"
+                      >
+                        {isBusy ? (
+                          <Loader2 className="h-3 w-3 animate-spin" />
+                        ) : (
+                          <Download className="h-3 w-3" />
+                        )}
+                        <span>{isZh ? '同步' : 'Sync'}</span>
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+          </div>
         </div>
       )}
 

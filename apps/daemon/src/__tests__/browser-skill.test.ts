@@ -84,6 +84,7 @@ describe('Phasor Built-in Browser Skill & Unified Skills Hub', () => {
       computerEmergencyStopped: false
     });
     expect(before.skills.map((s) => s.id)).toEqual([
+      'phasor-workbench',
       'phasor-orchestration',
       'phasor-browser',
       'phasor-computer'

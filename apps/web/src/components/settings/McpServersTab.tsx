@@ -1,9 +1,27 @@
 import type { CustomMcpServer, DiscoveredMcpServer, McpProbeResult } from '@phasor/protocol';
-import { Activity, Check, Copy, FolderOpen, KeyRound, Plug, Plus, RefreshCw, Server, Share2, Trash2 } from 'lucide-react';
+import {
+  Activity,
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Copy,
+  Download,
+  FolderOpen,
+  KeyRound,
+  Loader2,
+  Plug,
+  Plus,
+  RefreshCw,
+  Server,
+  Share2,
+  Trash2
+} from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { api } from '../../api';
 import { useI18n } from '../../i18n';
 import { usePhasorStore } from '../../store';
+import { AgentBrandIcon } from '../AgentBrandIcon';
 
 export function McpServersTab() {
   const { settings, saveSettings } = usePhasorStore();
@@ -14,8 +32,19 @@ export function McpServersTab() {
     httpUrl: string;
     stdioCommand: string;
     stdioArgs: string[];
+    targets?: Array<{
+      id: string;
+      agentId: string;
+      label: string;
+      configPath: string;
+      detected: boolean;
+      installed: boolean;
+      runtimeAutoMount: boolean;
+    }>;
     tools: Array<{ name: string; description: string }>;
   } | null>(null);
+  const [syncingBuiltinMcpId, setSyncingBuiltinMcpId] = useState<string | null>(null);
+  const [showAllBuiltinTools, setShowAllBuiltinTools] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [probingId, setProbingId] = useState<string | null>(null);
@@ -100,6 +129,24 @@ export function McpServersTab() {
     await loadServers();
   };
 
+  const handleSyncBuiltinMcp = async (targetIds?: string[]) => {
+    const key = targetIds?.length === 1 ? targetIds[0] : '__all__';
+    setSyncingBuiltinMcpId(key);
+    try {
+      const res = await api.syncBuiltinMcp(targetIds);
+      setBuiltinMcp((prev) => (prev ? { ...prev, targets: res.targets } : prev));
+      setSyncMsg(
+        isZh
+          ? `已将内置 phasor-workbench MCP 写入 ${res.syncedPaths.length} 个本机 Agent 配置`
+          : `Synced built-in phasor-workbench MCP to ${res.syncedPaths.length} local agent config(s)`
+      );
+      setTimeout(() => setSyncMsg(null), 4000);
+      await loadServers();
+    } finally {
+      setSyncingBuiltinMcpId(null);
+    }
+  };
+
   return (
     <div className="space-y-5 text-xs">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -136,13 +183,23 @@ export function McpServersTab() {
             <div className="flex items-start gap-2">
               <Server className="mt-0.5 h-4 w-4 shrink-0 text-sky-600" />
               <div>
-                <div className="font-semibold text-slate-900">
-                  {isZh ? 'Phasor 内置本地 MCP Server' : 'Phasor Built-in Local MCP Server'}
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-semibold text-slate-900">
+                    {isZh
+                      ? 'Phasor 内置本地 MCP Server (phasor-workbench)'
+                      : 'Phasor Built-in Local MCP Server (phasor-workbench)'}
+                  </span>
+                  <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-medium text-emerald-700">
+                    {isZh ? 'Phasor 内全自动挂载' : 'Auto-mounted inside Phasor'}
+                  </span>
+                  <span className="rounded-full bg-white px-2 py-0.5 text-[10px] font-medium text-sky-700 ring-1 ring-sky-200/80">
+                    {builtinMcp.tools.length} {isZh ? '个工具' : 'tools'}
+                  </span>
                 </div>
                 <p className="mt-0.5 text-[11px] text-slate-500">
                   {isZh
-                    ? '将 Phasor 看板任务、状态流转、交棒与交付物读取暴露为标准 MCP 工具，支持外部 Agent 自主协作。'
-                    : 'Exposes Phasor board tasks, status transitions, handover, and worktree artifacts as standard MCP tools.'}
+                    ? '统一提供任务看板、多 Agent 委派、人机协同提问、实时联网搜索、内置浏览器与计算机控制。在 Phasor 中运行时会自动注入给所有 Agent；如需在外部终端 CLI 中直接调用，可下方一键或按需同步。'
+                    : 'Provides unified board CRUD, multi-agent delegation, HITL questions, live web search, browser & computer control. Auto-mounted for all agents inside Phasor; optionally sync below for external terminal CLI usage.'}
                 </p>
               </div>
             </div>
@@ -154,7 +211,7 @@ export function McpServersTab() {
                   JSON.stringify(
                     {
                       mcpServers: {
-                        phasor: {
+                        'phasor-workbench': {
                           command: builtinMcp.stdioCommand,
                           args: builtinMcp.stdioArgs
                         }
@@ -199,16 +256,144 @@ export function McpServersTab() {
             </button>
           </div>
 
-          <div className="flex flex-wrap gap-1.5">
-            {builtinMcp.tools.map((tool) => (
-              <span
-                key={tool.name}
-                title={tool.description}
-                className="rounded-md border border-sky-200/70 bg-white px-2 py-0.5 font-mono text-[10px] text-slate-700"
-              >
-                {tool.name}
+          {/* Built-in MCP One-Click & Per-Agent External CLI Sync Matrix */}
+          {builtinMcp.targets && builtinMcp.targets.length > 0 && (
+            <div className="space-y-2 rounded-xl border border-slate-200/80 bg-white/90 p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="text-[11px] font-semibold text-slate-800">
+                    {isZh
+                      ? '各 Agent 挂载状态与外部 CLI 配置同步'
+                      : 'Agent Mount Status & External CLI Config Sync'}
+                  </div>
+                  <div className="text-[10px] text-slate-500">
+                    {isZh
+                      ? 'Phasor 内所有 Agent 均已运行期自动挂载；点击同步可写入外部原生配置，方便在独立终端内调用'
+                      : 'All agents auto-mount inside Phasor; sync writes native configs for standalone terminal usage'}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={syncingBuiltinMcpId !== null}
+                  onClick={() => void handleSyncBuiltinMcp()}
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-slate-900 px-2.5 py-1 text-[10.5px] font-medium text-white transition hover:bg-slate-800 disabled:opacity-50"
+                >
+                  {syncingBuiltinMcpId === '__all__' ? (
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                  ) : (
+                    <Download className="h-3 w-3" />
+                  )}
+                  <span>{isZh ? '一键同步全部已检测 Agent' : 'Sync All Detected Agents'}</span>
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                {builtinMcp.targets
+                  .filter((tgt) => tgt.detected || tgt.installed)
+                  .map((tgt) => {
+                    const isBusy = syncingBuiltinMcpId === tgt.id;
+                    return (
+                      <div
+                        key={tgt.id}
+                        className="flex items-center justify-between gap-2 rounded-lg border border-slate-200/75 bg-slate-50/70 px-2.5 py-1.5"
+                      >
+                        <div className="flex min-w-0 items-center gap-2">
+                          <AgentBrandIcon agentId={tgt.agentId} size={15} />
+                          <div className="min-w-0">
+                            <div className="truncate text-[11px] font-medium text-slate-800">
+                              {tgt.label}
+                            </div>
+                            <div className="flex flex-wrap items-center gap-1.5 text-[9.5px]">
+                              <span className="text-emerald-600">
+                                {isZh ? 'Phasor 内自动挂载' : 'Auto-mounted'}
+                              </span>
+                              <span className="text-slate-300">·</span>
+                              <span className={tgt.installed ? 'text-sky-700' : 'text-slate-400'}>
+                                {tgt.installed
+                                  ? isZh
+                                    ? '外部配置已写入'
+                                    : 'External config synced'
+                                  : isZh
+                                    ? '外部未写入'
+                                    : 'External not synced'}
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+                        {tgt.installed ? (
+                          <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-500" />
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={syncingBuiltinMcpId !== null}
+                            onClick={() => void handleSyncBuiltinMcp([tgt.id])}
+                            className="inline-flex shrink-0 items-center gap-1 rounded-md border border-sky-200 bg-white px-2 py-0.5 text-[10px] font-medium text-sky-700 transition hover:bg-sky-50 disabled:opacity-50"
+                          >
+                            {isBusy ? (
+                              <Loader2 className="h-3 w-3 animate-spin" />
+                            ) : (
+                              <Download className="h-3 w-3" />
+                            )}
+                            <span>{isZh ? '同步' : 'Sync'}</span>
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+              </div>
+            </div>
+          )}
+
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-[10.5px] font-medium text-slate-500">
+                {isZh
+                  ? `内置统一工具清单（共 ${builtinMcp.tools.length} 项）`
+                  : `Unified Built-in Tools (${builtinMcp.tools.length})`}
               </span>
-            ))}
+              {builtinMcp.tools.length > 12 && (
+                <button
+                  type="button"
+                  onClick={() => setShowAllBuiltinTools((v) => !v)}
+                  className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10.5px] font-medium text-sky-700 hover:bg-sky-100/70"
+                >
+                  <span>
+                    {showAllBuiltinTools
+                      ? isZh
+                        ? '收起'
+                        : 'Collapse'
+                      : isZh
+                        ? `展开全部 ${builtinMcp.tools.length} 项`
+                        : `Show all ${builtinMcp.tools.length}`}
+                  </span>
+                  {showAllBuiltinTools ? (
+                    <ChevronUp className="h-3 w-3" />
+                  ) : (
+                    <ChevronDown className="h-3 w-3" />
+                  )}
+                </button>
+              )}
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {(showAllBuiltinTools ? builtinMcp.tools : builtinMcp.tools.slice(0, 12)).map((tool) => (
+                <span
+                  key={tool.name}
+                  title={tool.description}
+                  className="rounded-md border border-sky-200/70 bg-white px-2 py-0.5 font-mono text-[10px] text-slate-700"
+                >
+                  {tool.name}
+                </span>
+              ))}
+              {!showAllBuiltinTools && builtinMcp.tools.length > 12 && (
+                <button
+                  type="button"
+                  onClick={() => setShowAllBuiltinTools(true)}
+                  className="rounded-md border border-dashed border-sky-300 bg-sky-50/70 px-2 py-0.5 text-[10px] font-medium text-sky-700 hover:bg-sky-100"
+                >
+                  +{builtinMcp.tools.length - 12} {isZh ? '更多' : 'more'}
+                </button>
+              )}
+            </div>
           </div>
         </div>
       )}

@@ -1,6 +1,5 @@
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import {
   type AgentId,
   AgentIdSchema,
@@ -463,27 +462,53 @@ export function registerSystemRoutes(
     return c.json(runtime.syncMcpToLocal());
   });
 
+  app.post('/api/mcp/builtin/sync', async (c) => {
+    let body: { targetIds?: string[] } = {};
+    try {
+      body = (await c.req.json()) as { targetIds?: string[] };
+    } catch {
+      body = {};
+    }
+    return c.json(runtime.syncBuiltinMcpToLocal(body.targetIds));
+  });
+
   app.get('/api/mcp/server-info', (c) => {
     const clientHost = ctx.host === '0.0.0.0' ? '127.0.0.1' : ctx.host;
     const httpUrl = `http://${clientHost}:${ctx.port}/api/mcp/rpc`;
-    const currentDir =
-      typeof __dirname === 'string'
-        ? __dirname
-        : import.meta.url
-          ? path.dirname(fileURLToPath(import.meta.url))
-          : process.cwd();
-    const stdioScript = path.resolve(currentDir, '../mcp-stdio.js');
+    const bridge = runtime.getBuiltinMcpBridgeInfo();
+    const workbenchLocalTools = [
+      {
+        name: 'phasor_get_task_context',
+        description: 'Read current task metadata, checklist, parent topic, and child sub-topics.'
+      },
+      {
+        name: 'phasor_update_checklist',
+        description: 'Update or check off checklist items on the current Phasor task.'
+      },
+      {
+        name: 'phasor_spawn_subtopic',
+        description: 'Spawn a sub-topic under the current Phasor task for parallel collaboration.'
+      },
+      {
+        name: 'phasor_advance_status',
+        description: 'Advance the current Phasor task status on the Kanban board.'
+      }
+    ];
     return c.json({
-      name: 'phasor-mcp',
-      version: '0.1.0',
+      name: 'phasor-workbench',
+      version: '1.1.0',
       protocolVersion: PHASOR_MCP_PROTOCOL_VERSION,
       httpUrl,
       stdioCommand: 'node',
-      stdioArgs: [stdioScript],
-      tools: PHASOR_MCP_TOOLS.map((tool) => ({
-        name: tool.name,
-        description: tool.description
-      }))
+      stdioArgs: [bridge.scriptPath],
+      targets: bridge.targets,
+      tools: [
+        ...workbenchLocalTools,
+        ...PHASOR_MCP_TOOLS.map((tool) => ({
+          name: tool.name,
+          description: tool.description
+        }))
+      ]
     });
   });
 
