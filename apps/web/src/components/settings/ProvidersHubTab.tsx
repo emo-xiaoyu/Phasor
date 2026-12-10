@@ -709,7 +709,12 @@ export function ProvidersHubTab() {
         {/* Token Plan Tier Selector & Editable Window Quotas */}
         {(() => {
           const tiers = getTokenPlanTiersForPreset(draft.presetId);
-          const activeTierId = draft.tokenPlanTier || tiers[0]?.id || '';
+          const detectedTierId = providerBalances[draft.id]?.tierLabel
+            ? tiers.find((t) =>
+                providerBalances[draft.id]!.tierLabel!.toLowerCase().includes(t.id.toLowerCase())
+              )?.id
+            : undefined;
+          const activeTierId = draft.tokenPlanTier || detectedTierId || tiers[0]?.id || '';
           const showLimits = activeTierId !== 'payg';
           return (
             <div className="space-y-2.5 rounded-xl border border-slate-200/80 bg-slate-50/70 p-3.5">

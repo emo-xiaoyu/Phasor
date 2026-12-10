@@ -1053,19 +1053,49 @@ function EventCard({
     }
 
     if (Boolean(node.meta?.compacted)) {
+      const isNative = Boolean(node.meta?.nativeCompacted);
       const prevTokens =
         typeof node.meta?.previousContextTokens === 'number' ? node.meta.previousContextTokens : 0;
       const nextTokens =
         typeof node.meta?.estimatedCompactTokens === 'number' ? node.meta.estimatedCompactTokens : 0;
       const isZh = locale === 'zh';
       return (
-        <div className="phasor-animate-in rounded-2xl border border-violet-200/90 bg-gradient-to-br from-violet-50/75 via-white to-sky-50/35 px-4 py-3 text-xs shadow-2xs">
+        <div
+          className={`phasor-animate-in rounded-2xl border px-4 py-3 text-xs shadow-2xs ${
+            isNative
+              ? 'border-emerald-200/90 bg-gradient-to-br from-emerald-50/75 via-white to-sky-50/35'
+              : 'border-violet-200/90 bg-gradient-to-br from-violet-50/75 via-white to-sky-50/35'
+          }`}
+        >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex min-w-0 items-center gap-2">
-              <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border border-violet-200 bg-violet-100/80 text-violet-700">
+              <span
+                className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border ${
+                  isNative
+                    ? 'border-emerald-200 bg-emerald-100/80 text-emerald-700'
+                    : 'border-violet-200 bg-violet-100/80 text-violet-700'
+                }`}
+              >
                 <RotateCcw className="h-3.5 w-3.5" />
               </span>
-              <span className="font-semibold text-violet-950">{node.title}</span>
+              <span className={`font-semibold ${isNative ? 'text-emerald-950' : 'text-violet-950'}`}>
+                {node.title}
+              </span>
+              <span
+                className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                  isNative
+                    ? 'border border-emerald-200 bg-emerald-50 text-emerald-700'
+                    : 'border border-violet-200 bg-violet-50 text-violet-700'
+                }`}
+              >
+                {isNative
+                  ? isZh
+                    ? '原生压缩'
+                    : 'Native Compact'
+                  : isZh
+                    ? 'Phasor 检查点'
+                    : 'Phasor Checkpoint'}
+              </span>
               {nextTokens > 0 && (
                 <span className="rounded-full border border-violet-200 bg-white px-2 py-0.5 font-mono text-[10px] font-semibold text-violet-700">
                   {prevTokens > 0 ? `${formatCompactTokens(prevTokens)} → ` : ''}~
@@ -1076,7 +1106,11 @@ function EventCard({
             <button
               type="button"
               onClick={() => setShowDetails((v) => !v)}
-              className="inline-flex items-center gap-1 rounded-lg border border-violet-200/80 bg-white px-2 py-0.5 text-[10.5px] font-medium text-violet-700 hover:bg-violet-50"
+              className={`inline-flex items-center gap-1 rounded-lg border bg-white px-2 py-0.5 text-[10.5px] font-medium ${
+                isNative
+                  ? 'border-emerald-200/80 text-emerald-700 hover:bg-emerald-50'
+                  : 'border-violet-200/80 text-violet-700 hover:bg-violet-50'
+              }`}
             >
               {showDetails ? (
                 <>
@@ -1092,7 +1126,11 @@ function EventCard({
             </button>
           </div>
           {!showDetails && noteText && (
-            <div className="mt-2.5 border-t border-violet-100/80 pt-2.5 text-[12.5px] text-slate-700">
+            <div
+              className={`mt-2.5 border-t pt-2.5 text-[12.5px] text-slate-700 ${
+                isNative ? 'border-emerald-100/80' : 'border-violet-100/80'
+              }`}
+            >
               <MarkdownView content={noteText} onOpenFile={onOpenFile} />
             </div>
           )}

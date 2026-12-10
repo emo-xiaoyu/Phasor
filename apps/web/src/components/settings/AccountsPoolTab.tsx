@@ -242,7 +242,15 @@ export function AccountsPoolTab() {
                       className="inline-flex items-center gap-1 rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-1 text-[11px] font-semibold text-sky-700 hover:bg-sky-100"
                     >
                       <Globe className="h-3 w-3" />
-                      <span>{isZh ? '浏览器登录新账号' : 'Browser Sign-In'}</span>
+                      <span>
+                        {agent.id === 'antigravity' && hasSignedInAccount
+                          ? isZh
+                            ? '切换 / 登录其他 Google 账号'
+                            : 'Switch Google Account'
+                          : isZh
+                            ? '浏览器登录新账号'
+                            : 'Browser Sign-In'}
+                      </span>
                     </button>
                   )}
                   {agent.supportsApiKeyInAccounts && (
