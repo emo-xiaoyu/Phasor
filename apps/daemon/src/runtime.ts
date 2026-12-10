@@ -3242,6 +3242,12 @@ When running inside Phasor, these environment variables are injected automatical
 - \`GET $PHASOR_DAEMON_URL/api/tasks\`
 - \`PATCH $PHASOR_DAEMON_URL/api/tasks/$PHASOR_TASK_ID\`
 - \`POST $PHASOR_DAEMON_URL/api/tasks/$PHASOR_TASK_ID/subtopics\`
+
+## Inline Rich Previews (Rendered Natively by Phasor for All Agents)
+- **Diagrams**: Output standard fenced \`\`\`mermaid or \`\`\`svg blocks; Phasor renders them interactively with zoom & SVG export.
+- **Interactive UI Mockups / Widgets**: When the user asks for a live visual comparison, mockup, or interactive demo, output a self-contained \`\`\`html-preview block (HTML/CSS/JS); Phasor renders it in a sandboxed auto-resizing card directly inside chat.
+- **Images / Video / Audio**: Reference generated local files (inside the workspace or artifact folder) using standard Markdown \`![caption](relative/or/absolute/path.png)\` (or \`.mp4\` / \`.mp3\`); Phasor streams and renders them inline.
+- **Math**: Standard LaTeX inline \`$...$\` and block \`$$...$$\` formulas are rendered via KaTeX.
 `;
       for (const dir of [
         path.join(os.homedir(), '.phasor', 'skills', 'phasor-workbench'),
@@ -3742,6 +3748,107 @@ When running inside Phasor, these environment variables are injected automatical
         }
       }
     }
+    return null;
+  }
+
+  resolveRawMediaFile(
+    rawFilePath: string,
+    taskId?: string
+  ): { resolvedPath: string; mimeType: string; size: number } | null {
+    let cleaned = rawFilePath.trim();
+    if (!cleaned) return null;
+    if (/^file:\/\//i.test(cleaned)) {
+      cleaned = cleaned.replace(/^file:\/\/\/?/i, '');
+      try {
+        cleaned = decodeURIComponent(cleaned);
+      } catch {
+        // Keep raw string if URI decoding fails
+      }
+      if (/^\/[a-zA-Z]:/.test(cleaned)) {
+        cleaned = cleaned.slice(1);
+      }
+    }
+    cleaned = cleaned.replace(/[#?].*$/, '').trim();
+    if (!cleaned) return null;
+
+    const MIME_BY_EXT: Record<string, string> = {
+      '.png': 'image/png',
+      '.jpg': 'image/jpeg',
+      '.jpeg': 'image/jpeg',
+      '.webp': 'image/webp',
+      '.gif': 'image/gif',
+      '.svg': 'image/svg+xml',
+      '.ico': 'image/x-icon',
+      '.bmp': 'image/bmp',
+      '.avif': 'image/avif',
+      '.mp4': 'video/mp4',
+      '.webm': 'video/webm',
+      '.mov': 'video/quicktime',
+      '.m4v': 'video/mp4',
+      '.mp3': 'audio/mpeg',
+      '.wav': 'audio/wav',
+      '.ogg': 'audio/ogg',
+      '.m4a': 'audio/mp4',
+      '.flac': 'audio/flac',
+      '.aac': 'audio/aac',
+      '.pdf': 'application/pdf'
+    };
+
+    const isInside = (candidate: string, root: string): boolean => {
+      const normCand = process.platform === 'win32' ? candidate.toLowerCase() : candidate;
+      const normRoot = process.platform === 'win32' ? root.toLowerCase() : root;
+      const rel = path.relative(normRoot, normCand);
+      return Boolean(rel) && !rel.startsWith('..') && !path.isAbsolute(rel);
+    };
+
+    const workspaceRoots: string[] = [];
+    if (taskId) {
+      const task = this.store.getTask(taskId);
+      if (task) {
+        workspaceRoots.push(path.resolve(task.worktreePath), path.resolve(task.repoPath));
+      }
+    }
+    const home = os.homedir();
+    const mediaArtifactRoots = [
+      path.resolve(this.dataDir, 'browser-captures'),
+      path.resolve(this.dataDir, 'attachments'),
+      path.resolve(home, '.phasor'),
+      path.resolve(home, '.gemini', 'antigravity', 'brain'),
+      path.resolve(home, '.codebuddy')
+    ];
+
+    const tryCandidate = (resolved: string, allowAnyExt: boolean): { resolvedPath: string; mimeType: string; size: number } | null => {
+      const ext = path.extname(resolved).toLowerCase();
+      const mimeType = MIME_BY_EXT[ext] ?? (allowAnyExt ? 'application/octet-stream' : null);
+      if (!mimeType) return null;
+      try {
+        if (!fs.existsSync(resolved)) return null;
+        const stat = fs.statSync(resolved);
+        if (!stat.isFile()) return null;
+        return { resolvedPath: resolved, mimeType, size: stat.size };
+      } catch {
+        return null;
+      }
+    };
+
+    // 1. Resolve inside task worktree / repo roots (supports both relative & absolute paths)
+    for (const root of workspaceRoots) {
+      const resolved = path.isAbsolute(cleaned) ? path.resolve(cleaned) : path.resolve(root, cleaned);
+      if (isInside(resolved, root)) {
+        const hit = tryCandidate(resolved, true);
+        if (hit) return hit;
+      }
+    }
+
+    // 2. For absolute paths outside the task repo, strictly restrict to known safe media artifact dirs & media MIME types
+    if (path.isAbsolute(cleaned)) {
+      const resolved = path.resolve(cleaned);
+      if (mediaArtifactRoots.some((root) => isInside(resolved, root))) {
+        const hit = tryCandidate(resolved, false);
+        if (hit) return hit;
+      }
+    }
+
     return null;
   }
 
