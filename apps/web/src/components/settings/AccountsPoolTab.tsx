@@ -140,13 +140,32 @@ export function AccountsPoolTab() {
       {/* Global Auto-Switch Toggle Card */}
       <div className="flex items-center justify-between gap-4 rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs">
         <div>
-          <div className="text-xs font-semibold text-slate-900">
-            {isZh ? '额度用完时自动换下一个账号' : 'Auto-switch to next account on quota exhaustion'}
+          <div className="flex items-center gap-2 text-xs font-semibold text-slate-900">
+            <span>
+              {isZh
+                ? '额度用完时自动切换账号 / Agent 接力'
+                : 'Auto-switch account / agent on quota exhaustion'}
+            </span>
+            <span
+              className={`rounded-full px-1.5 py-0.5 text-[10px] font-medium ${
+                settings.accounts.autoSwitchOnExhausted
+                  ? 'bg-sky-50 text-sky-700'
+                  : 'bg-slate-100 text-slate-500'
+              }`}
+            >
+              {settings.accounts.autoSwitchOnExhausted
+                ? isZh
+                  ? '已开启'
+                  : 'Enabled'
+                : isZh
+                  ? '默认关闭 · 人工切换'
+                  : 'Off by default · Manual'}
+            </span>
           </div>
           <p className="mt-0.5 text-[11px] leading-relaxed text-slate-500">
             {isZh
-              ? '撞上额度上限的会话立即在仍有额度的同 Agent 账号上接着跑，状态栏的当前账号也会跟着换；所有账号都用完时，等待最早的那个重置。'
-              : 'Immediately roll over rate-limited sessions to the next available account and sync the status bar.'}
+              ? '默认关闭：当某个 Agent 触发限流或额度耗尽时仅提示并暂停，由你手动切换账号或 Agent 接力，不会擅自切走当前账号。开启后才会在限流时自动切到备用账号或 Agent。'
+              : 'Off by default: rate-limited runs pause with a notice so you can manually switch accounts or hand over. Enable only if you want automatic failover.'}
           </p>
         </div>
         <button
@@ -157,6 +176,7 @@ export function AccountsPoolTab() {
             void saveSettings({
               accounts: {
                 ...settings.accounts,
+                autoSwitchPolicyVersion: 2,
                 autoSwitchOnExhausted: !settings.accounts.autoSwitchOnExhausted
               }
             })

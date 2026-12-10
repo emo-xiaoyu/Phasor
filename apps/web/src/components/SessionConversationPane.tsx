@@ -110,7 +110,27 @@ function buildChatDisplayItems(
   let activeWorkerSpawnGroup: Extract<ChatDisplayItem, { kind: 'worker_spawn_group' }> | null = null;
   let activeRunSeenInAssistant = false;
 
+  // Deduplicate paired pending+resolved approval nodes so each approval only shows once
+  const resolvedApprovalIds = new Set<string>();
+  for (const n of nodes) {
+    if (n.type !== 'approval') continue;
+    const aid = typeof n.meta?.approvalId === 'string' ? n.meta.approvalId : '';
+    const st = typeof n.meta?.status === 'string' ? n.meta.status : '';
+    if (aid && (st === 'approved' || st === 'rejected' || /^(?:Approved|Rejected)\b/i.test(n.title))) {
+      resolvedApprovalIds.add(aid);
+    }
+  }
+
   for (const node of nodes) {
+    if (node.type === 'approval') {
+      const aid = typeof node.meta?.approvalId === 'string' ? node.meta.approvalId : '';
+      const st = typeof node.meta?.status === 'string' ? node.meta.status : '';
+      const isPending =
+        st === 'pending' || (!st && /^Approval Required\b/i.test(node.title));
+      if (aid && isPending && resolvedApprovalIds.has(aid)) {
+        continue;
+      }
+    }
     if (node.type === 'delegation') {
       const entry: DelegationRunEntry = {
         runId: node.runId,
@@ -1088,9 +1108,29 @@ function AssistantTurnCard({
   );
 }
 
+function extractCleanUserPromptText(raw: string): string {
+  const trimmed = raw.trim();
+  if (trimmed.startsWith('[Cross-Agent Context Sync]')) {
+    const reqMatch = trimmed.match(/##\s*User Request\s*\r?\n+([\s\S]*)$/i);
+    if (reqMatch?.[1]?.trim()) return reqMatch[1].trim();
+  }
+  if (trimmed.startsWith('[Compacted Context Checkpoint]')) {
+    const msgMatch = trimmed.match(/\[User Message\]\s*\r?\n+([\s\S]*)$/i);
+    if (msgMatch?.[1]?.trim()) return msgMatch[1].trim();
+  }
+  if (trimmed.startsWith('You are taking over an active Phasor task via continuous handover.')) {
+    const noteMatch = trimmed.match(/##\s*Handover Note\s*\r?\n+([\s\S]*?)(?=\r?\n+##\s|$)/i);
+    if (noteMatch?.[1]?.trim()) return noteMatch[1].trim();
+  }
+  return trimmed;
+}
+
 function parseHandoverOrContextPrompt(node: EventNode): {
   isHandover: boolean;
   isInherited: boolean;
+  isContextSync: boolean;
+  isSynthesisWake: boolean;
+  fromAgent: string | null;
   conciseNote: string;
   fullContext: string | null;
 } {
@@ -1100,9 +1140,69 @@ function parseHandoverOrContextPrompt(node: EventNode): {
     'You are taking over an active Phasor task via continuous handover.'
   );
   const isInheritedContext = raw.startsWith('Context inherited from parent topic');
+  const isCrossAgentSync = raw.startsWith('[Cross-Agent Context Sync]');
+  const isCompactedSync = raw.startsWith('[Compacted Context Checkpoint]');
+  const isSynthesisWake =
+    raw.startsWith('[All Delegated Workers Completed]') ||
+    /^你是当前主会话的总控\s*Agent/.test(raw) ||
+    raw.includes('\n### 委派 1:');
+
+  if (isCrossAgentSync) {
+    const fromMatch = raw.match(/switched to you from\s+([a-zA-Z0-9_-]+)/i);
+    const reqMatch = raw.match(/##\s*User Request\s*\r?\n+([\s\S]*)$/i);
+    return {
+      isHandover: false,
+      isInherited: false,
+      isContextSync: true,
+      isSynthesisWake: false,
+      fromAgent:
+        (typeof node.meta?.contextSyncedFromAgent === 'string' && node.meta.contextSyncedFromAgent) ||
+        fromMatch?.[1] ||
+        null,
+      conciseNote: reqMatch?.[1]?.trim() ?? '',
+      fullContext: raw
+    };
+  }
+
+  if (isCompactedSync) {
+    const msgMatch = raw.match(/\[User Message\]\s*\r?\n+([\s\S]*)$/i);
+    return {
+      isHandover: false,
+      isInherited: false,
+      isContextSync: true,
+      isSynthesisWake: false,
+      fromAgent:
+        typeof node.meta?.contextSyncedFromAgent === 'string'
+          ? node.meta.contextSyncedFromAgent
+          : null,
+      conciseNote: msgMatch?.[1]?.trim() ?? '',
+      fullContext: raw
+    };
+  }
+
+  if (isSynthesisWake) {
+    const origMatch = raw.match(/用户刚才下达了委派指令：([^\r\n]+)/);
+    return {
+      isHandover: false,
+      isInherited: false,
+      isContextSync: false,
+      isSynthesisWake: true,
+      fromAgent: null,
+      conciseNote: origMatch?.[1]?.trim() ?? '',
+      fullContext: raw
+    };
+  }
 
   if (!isMetaHandover && !isLegacyHandover && !isInheritedContext) {
-    return { isHandover: false, isInherited: false, conciseNote: raw, fullContext: null };
+    return {
+      isHandover: false,
+      isInherited: false,
+      isContextSync: false,
+      isSynthesisWake: false,
+      fromAgent: null,
+      conciseNote: raw,
+      fullContext: null
+    };
   }
 
   if (isLegacyHandover) {
@@ -1111,6 +1211,9 @@ function parseHandoverOrContextPrompt(node: EventNode): {
     return {
       isHandover: true,
       isInherited: false,
+      isContextSync: false,
+      isSynthesisWake: false,
+      fromAgent: null,
       conciseNote: extractedNote,
       fullContext: raw
     };
@@ -1122,6 +1225,9 @@ function parseHandoverOrContextPrompt(node: EventNode): {
     return {
       isHandover: false,
       isInherited: true,
+      isContextSync: false,
+      isSynthesisWake: false,
+      fromAgent: null,
       conciseNote: extractedTask,
       fullContext: raw
     };
@@ -1130,6 +1236,9 @@ function parseHandoverOrContextPrompt(node: EventNode): {
   return {
     isHandover: true,
     isInherited: false,
+    isContextSync: false,
+    isSynthesisWake: false,
+    fromAgent: null,
     conciseNote: raw,
     fullContext: null
   };
@@ -1409,6 +1518,93 @@ function EventCard({
     const isZh = locale === 'zh';
     const parsedPrompt = parseHandoverOrContextPrompt(node);
     const timeLabel = formatShortTime(node.createdAt);
+
+    // Compact delegation synthesis wake-up pill (never dump giant aggregated worker prompts)
+    if (parsedPrompt.isSynthesisWake) {
+      return (
+        <div className="phasor-animate-in group flex flex-col items-start gap-1 py-0.5">
+          <div className="inline-flex max-w-full flex-wrap items-center gap-1.5 rounded-xl border border-slate-200/80 bg-slate-50/80 px-2.5 py-1 text-[11px] text-slate-600">
+            <ArrowRightLeft className="h-3 w-3 shrink-0 text-sky-600" />
+            <span className="font-medium text-slate-700">
+              {isZh ? '已汇总委派结果，交由主会话整合' : 'Delegation results handed to coordinator'}
+            </span>
+            {parsedPrompt.conciseNote && (
+              <span className="max-w-[260px] truncate text-slate-400">
+                · {parsedPrompt.conciseNote}
+              </span>
+            )}
+            {parsedPrompt.fullContext && (
+              <button
+                type="button"
+                onClick={() => setShowDetails((v) => !v)}
+                className="inline-flex items-center gap-0.5 rounded px-1 py-0 text-[10px] font-medium text-sky-600 hover:bg-sky-50"
+              >
+                {showDetails ? (isZh ? '收起' : 'Hide') : isZh ? '原文' : 'Raw'}
+              </button>
+            )}
+          </div>
+          {showDetails && parsedPrompt.fullContext && (
+            <div className="max-h-52 w-full max-w-2xl overflow-y-auto whitespace-pre-wrap rounded-xl border border-slate-200/70 bg-slate-50/80 p-2.5 font-mono text-[10.5px] leading-relaxed text-slate-600">
+              {parsedPrompt.fullContext}
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    // Compact cross-agent context sync: show tiny sync pill + clean user message only
+    if (parsedPrompt.isContextSync) {
+      const fromLabel = parsedPrompt.fromAgent
+        ? agents.find((a) => a.id === parsedPrompt.fromAgent)?.label ?? parsedPrompt.fromAgent
+        : null;
+      return (
+        <div className="phasor-animate-in group flex flex-col items-end gap-1 py-0.5">
+          <div className="inline-flex items-center gap-1.5 rounded-full border border-slate-200/80 bg-slate-50/90 px-2.5 py-0.5 text-[10.5px] text-slate-500">
+            <ArrowRightLeft className="h-2.5 w-2.5 text-sky-600" />
+            <span>
+              {fromLabel
+                ? isZh
+                  ? `已同步上下文 · 来自 ${fromLabel}`
+                  : `Context synced from ${fromLabel}`
+                : isZh
+                  ? '已自动同步切换上下文'
+                  : 'Context synced'}
+            </span>
+            {parsedPrompt.fullContext && (
+              <button
+                type="button"
+                onClick={() => setShowDetails((v) => !v)}
+                className="font-medium text-sky-600 hover:underline"
+              >
+                {showDetails ? (isZh ? '收起' : 'Hide') : isZh ? '详情' : 'Details'}
+              </button>
+            )}
+          </div>
+          {showDetails && parsedPrompt.fullContext && (
+            <div className="max-h-48 w-full max-w-xl overflow-y-auto whitespace-pre-wrap rounded-xl border border-slate-200/70 bg-slate-50/85 p-2.5 font-mono text-[10.5px] leading-relaxed text-slate-600">
+              {parsedPrompt.fullContext}
+            </div>
+          )}
+          {parsedPrompt.conciseNote && (
+            <div className="max-w-[82%] rounded-[20px] rounded-br-[6px] border border-slate-200/90 bg-gradient-to-br from-[#F4F8FF] via-[#F8FAFD] to-white px-4 py-2.5 text-[13.5px] leading-[1.6] text-slate-800 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.08)]">
+              <UserMessageWithAttachments content={parsedPrompt.conciseNote} />
+            </div>
+          )}
+          <div className="flex items-center gap-2 pr-1 text-[10.5px] text-slate-400">
+            <span className="inline-flex items-center gap-1 text-slate-500">
+              <AgentBrandIcon agentId={node.agentId} size={11} />
+              <span>{agentDisplayName}</span>
+            </span>
+            {modelLabel && (
+              <span className="rounded-full bg-slate-100/90 px-1.5 py-0 font-mono text-[9.5px] text-slate-500">
+                {modelLabel}
+              </span>
+            )}
+            {timeLabel && <span className="font-mono text-[10px] text-slate-400">{timeLabel}</span>}
+          </div>
+        </div>
+      );
+    }
 
     // Compact handover / inherited-context card instead of dumping raw trace walls
     if (parsedPrompt.isHandover || parsedPrompt.isInherited) {
@@ -2023,14 +2219,93 @@ function EventCard({
     );
   }
 
+  if (node.type === 'approval') {
+    const isZh = locale === 'zh';
+    const statusMeta = typeof node.meta?.status === 'string' ? node.meta.status : '';
+    const isApproved = statusMeta === 'approved' || /^Approved\b/i.test(node.title);
+    const isRejected = statusMeta === 'rejected' || /^Rejected\b/i.test(node.title);
+    const isAlways = Boolean(node.meta?.rememberAlways) || /\(Always\)/i.test(node.title);
+    const cleanAction = node.title
+      .replace(/^(?:Approval Required|Approved(?:\s*\(Always\))?|Rejected)\s*:\s*/i, '')
+      .trim();
+    const statusLabel = isApproved
+      ? isAlways
+        ? isZh
+          ? '始终允许'
+          : 'Always Allowed'
+        : isZh
+          ? '已允许'
+          : 'Approved'
+      : isRejected
+        ? isZh
+          ? '已拒绝'
+          : 'Rejected'
+        : isZh
+          ? '待审批'
+          : 'Approval';
+    const pillTone = isApproved
+      ? 'border-emerald-200/75 bg-emerald-50/45 text-emerald-800 hover:bg-emerald-50/80'
+      : isRejected
+        ? 'border-rose-200/75 bg-rose-50/45 text-rose-800 hover:bg-rose-50/80'
+        : 'border-amber-200/80 bg-amber-50/55 text-amber-900 hover:bg-amber-50/90';
+
+    return (
+      <div className="phasor-animate-in group flex flex-col items-start gap-1 py-0.5">
+        <div className="flex max-w-full items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setShowDetails((v) => !v)}
+            title={node.content ? `${node.title}\n${node.content}` : node.title}
+            className={`inline-flex max-w-full items-center gap-1.5 rounded-lg border px-2.5 py-1 text-left text-[11px] transition ${pillTone}`}
+          >
+            {isApproved ? (
+              <Check className="h-3 w-3 shrink-0 text-emerald-600" />
+            ) : (
+              <ShieldAlert
+                className={`h-3 w-3 shrink-0 ${isRejected ? 'text-rose-500' : 'text-amber-600'}`}
+              />
+            )}
+            <span className="shrink-0 font-semibold">{statusLabel}</span>
+            {cleanAction && (
+              <>
+                <span className="opacity-35">·</span>
+                <span className="max-w-[360px] truncate font-mono text-[10.5px] opacity-85">
+                  {cleanAction}
+                </span>
+              </>
+            )}
+            {node.content && (
+              <ChevronRight
+                className={`h-3 w-3 shrink-0 opacity-45 transition-transform ${
+                  showDetails ? 'rotate-90' : ''
+                }`}
+              />
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={() => onTrace(node.id)}
+            title={t.chat.treeLink}
+            className="rounded p-1 text-slate-400 opacity-0 transition hover:bg-slate-100 hover:text-sky-600 group-hover:opacity-100"
+          >
+            <GitFork className="h-3 w-3" />
+          </button>
+        </div>
+        {showDetails && node.content && (
+          <div className="max-h-36 max-w-xl overflow-y-auto whitespace-pre-wrap break-words rounded-lg border border-slate-200/75 bg-slate-50/85 px-2.5 py-1.5 font-mono text-[10.5px] leading-relaxed text-slate-600">
+            {node.content}
+          </div>
+        )}
+      </div>
+    );
+  }
+
   const cardTheme =
-    node.type === 'approval'
-      ? 'border-amber-200 bg-amber-50/70'
-      : node.type === 'artifact'
-        ? 'border-emerald-200 bg-emerald-50/60'
-        : isCollapsible
-          ? 'border-slate-200/80 bg-slate-50/80'
-          : 'border-slate-200/90 bg-white shadow-[0_2px_10px_-4px_rgba(15,23,42,0.06)]';
+    node.type === 'artifact'
+      ? 'border-emerald-200 bg-emerald-50/60'
+      : isCollapsible
+        ? 'border-slate-200/80 bg-slate-50/80'
+        : 'border-slate-200/90 bg-white shadow-[0_2px_10px_-4px_rgba(15,23,42,0.06)]';
 
   return (
     <div className={`phasor-animate-in group rounded-2xl border p-3.5 text-xs transition ${cardTheme}`}>
@@ -2052,8 +2327,6 @@ function EventCard({
             <Terminal className="h-3.5 w-3.5 shrink-0 text-indigo-500" />
           ) : node.type === 'artifact' ? (
             <FileOutput className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
-          ) : node.type === 'approval' ? (
-            <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-amber-600" />
           ) : (
             <AgentBrandIcon agentId={node.agentId} size={15} />
           )}
@@ -2254,8 +2527,10 @@ export function SessionConversationPane({
     if (!lastRun || retrying) return;
     setRetrying(true);
     try {
+      const originalPromptNode = nodes.find((n) => n.runId === lastRun.id && n.type === 'prompt');
+      const cleanPrompt = extractCleanUserPromptText(originalPromptNode?.content ?? lastRun.prompt);
       await api.startRun(task.id, {
-        prompt: lastRun.prompt,
+        prompt: cleanPrompt,
         profileId: task.activeProfileId ?? lastRun.profileId ?? null,
         model: task.activeModel ?? lastRun.model ?? null,
         executionMode: task.executionMode ?? 'accept-edits',

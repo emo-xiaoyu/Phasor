@@ -3,6 +3,7 @@ import {
   CreateTaskInputSchema,
   createDefaultSettings,
   DEFAULT_SETTINGS,
+  DelegationHubPresetSchema,
   PhasorSettingsSchema
 } from '../index.js';
 
@@ -13,6 +14,15 @@ describe('@phasor/protocol', () => {
     expect(DEFAULT_SETTINGS.projects).toEqual([]);
     expect(DEFAULT_SETTINGS.channels.allowLanAccess).toBe(false);
     expect(DEFAULT_SETTINGS.channels.requireAccessToken).toBe(false);
+    expect(DEFAULT_SETTINGS.accounts.autoSwitchOnExhausted).toBe(false);
+    expect(DEFAULT_SETTINGS.accounts.autoSwitchPolicyVersion).toBe(2);
+    expect(DEFAULT_SETTINGS.general.delegationHubPreset).toBe('mobius-ribbon');
+    expect(DelegationHubPresetSchema.options).toEqual([
+      'mobius-ribbon',
+      'optical-ribbon',
+      'holo-crest',
+      'portal-gate'
+    ]);
   });
 
   it('returns an isolated clone from createDefaultSettings()', () => {

@@ -2143,11 +2143,20 @@ export const TraceIconPresetSchema = z.enum([
 ]);
 export type TraceIconPreset = z.infer<typeof TraceIconPresetSchema>;
 
+export const DelegationHubPresetSchema = z.enum([
+  'mobius-ribbon',
+  'optical-ribbon',
+  'holo-crest',
+  'portal-gate'
+]);
+export type DelegationHubPreset = z.infer<typeof DelegationHubPresetSchema>;
+
 export const GeneralSettingsSchema = z.object({
   surfaceTheme: z.enum(['porcelain', 'frost', 'slate']).default('porcelain'),
   uiDensity: z.enum(['comfortable', 'compact']).default('comfortable'),
   laserIntensity: z.enum(['standard', 'subtle', 'off']).default('standard'),
   traceIconPreset: TraceIconPresetSchema.default('porcelain-mono'),
+  delegationHubPreset: DelegationHubPresetSchema.default('mobius-ribbon'),
   desktopNotifications: z.boolean().default(true),
   soundEffects: z.boolean().default(false),
   autoCheckAgentUpdates: z.boolean().default(true),
@@ -2206,7 +2215,8 @@ export const NotificationSettingsSchema = z.object({
 export type NotificationSettings = z.infer<typeof NotificationSettingsSchema>;
 
 export const AccountsSettingsSchema = z.object({
-  autoSwitchOnExhausted: z.boolean().default(true),
+  autoSwitchOnExhausted: z.boolean().default(false),
+  autoSwitchPolicyVersion: z.number().int().default(2),
   waitOnAllExhausted: z.boolean().default(true),
   dismissedAccountIds: z.array(z.string()).default([])
 });

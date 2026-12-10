@@ -191,7 +191,15 @@ function migratePersistedState(parsed: Partial<PersistedState>): {
         : [],
       proxy: { ...DEFAULT_SETTINGS.proxy, ...(parsed.settings?.proxy ?? {}) },
       quotaDisplay: { ...DEFAULT_SETTINGS.quotaDisplay, ...(parsed.settings?.quotaDisplay ?? {}) },
-      accounts: { ...DEFAULT_SETTINGS.accounts, ...(parsed.settings?.accounts ?? {}) },
+      accounts: (() => {
+        const merged = { ...DEFAULT_SETTINGS.accounts, ...(parsed.settings?.accounts ?? {}) };
+        const rawVer = (parsed.settings?.accounts as { autoSwitchPolicyVersion?: number } | undefined)
+          ?.autoSwitchPolicyVersion;
+        if (rawVer !== 2) {
+          return { ...merged, autoSwitchOnExhausted: false, autoSwitchPolicyVersion: 2 };
+        }
+        return merged;
+      })(),
       providers: Array.isArray(parsed.settings?.providers) ? parsed.settings.providers : [],
       notifications: { ...DEFAULT_SETTINGS.notifications, ...(parsed.settings?.notifications ?? {}) },
       taskPlugins: Array.isArray(parsed.settings?.taskPlugins) ? parsed.settings.taskPlugins : [],

@@ -35,6 +35,18 @@
   html[data-laser="off"] .phasor-spine-laser,
   html[data-laser="off"] .phasor-orb-pulse,
   html[data-laser="off"] .phasor-orb-orbit,
+  html[data-laser="off"] .phasor-hub-spin-fast,
+  html[data-laser="off"] .phasor-hub-spin-slow,
+  html[data-laser="off"] .phasor-hub-float,
+  html[data-laser="off"] .phasor-hub-float-slow,
+  html[data-laser="off"] .phasor-hub-flow,
+  html[data-laser="off"] .phasor-hub-pulse,
+  html[data-laser="off"] .phasor-hub-twinkle,
+  html[data-laser="off"] .phasor-hub-twinkle-2,
+  html[data-laser="off"] .phasor-hub-ripple,
+  html[data-laser="off"] .phasor-hub-vortex,
+  html[data-laser="off"] .phasor-hub-jitter,
+  html[data-laser="off"] .phasor-hub-err-pulse,
   html[data-laser="off"] .phasor-delegation-wire-pulse,
   html[data-laser="off"] .phasor-delegation-running,
   html[data-laser="off"] .phasor-delegation-running::before,
@@ -572,6 +584,103 @@
 
 .phasor-orb-orbit-fast {
   animation: phasor-orb-spin 6.5s linear infinite;
+}
+
+/* Main Session Delegation Hub 4-state icon animations */
+.phasor-hub-c {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+@keyframes phasor-hub-float {
+  0%, 100% { transform: translateY(0px); }
+  50% { transform: translateY(-2.6px); }
+}
+
+@keyframes phasor-hub-flow {
+  from { stroke-dashoffset: 120; }
+  to { stroke-dashoffset: 0; }
+}
+
+@keyframes phasor-hub-pulse {
+  0%, 100% { transform: scale(0.95); opacity: 0.65; }
+  50% { transform: scale(1.08); opacity: 1; }
+}
+
+@keyframes phasor-hub-twinkle {
+  0%, 100% { transform: scale(0.78); opacity: 0.52; }
+  50% { transform: scale(1.18); opacity: 1; }
+}
+
+@keyframes phasor-hub-ripple {
+  0% { transform: scale(0.84); opacity: 0.72; }
+  100% { transform: scale(1.26); opacity: 0; }
+}
+
+@keyframes phasor-hub-vortex {
+  from { transform: rotate(0deg) scale(1); }
+  50% { transform: rotate(180deg) scale(1.06); }
+  to { transform: rotate(360deg) scale(1); }
+}
+
+@keyframes phasor-hub-jitter {
+  0%, 84%, 100% { transform: translate(0, 0) rotate(0deg); }
+  88% { transform: translate(-1.2px, 0.6px) rotate(-1.4deg); }
+  92% { transform: translate(1.2px, -0.5px) rotate(1.4deg); }
+  96% { transform: translate(-0.7px, -0.4px) rotate(-0.7deg); }
+}
+
+@keyframes phasor-hub-err-pulse {
+  0%, 100% { transform: scale(0.94); opacity: 0.45; }
+  50% { transform: scale(1.13); opacity: 0.92; }
+}
+
+.phasor-hub-spin-fast {
+  animation: phasor-orb-spin 5.5s linear infinite;
+}
+
+.phasor-hub-spin-slow {
+  animation: phasor-orb-spin 22s linear infinite;
+}
+
+.phasor-hub-float {
+  animation: phasor-hub-float 2.1s ease-in-out infinite;
+}
+
+.phasor-hub-float-slow {
+  animation: phasor-hub-float 4.5s ease-in-out infinite;
+}
+
+.phasor-hub-flow {
+  animation: phasor-hub-flow 1.4s linear infinite;
+}
+
+.phasor-hub-pulse {
+  animation: phasor-hub-pulse 1.8s ease-in-out infinite;
+}
+
+.phasor-hub-twinkle {
+  animation: phasor-hub-twinkle 1.4s ease-in-out infinite;
+}
+
+.phasor-hub-twinkle-2 {
+  animation: phasor-hub-twinkle 1.8s ease-in-out 0.5s infinite;
+}
+
+.phasor-hub-ripple {
+  animation: phasor-hub-ripple 1.8s cubic-bezier(0.2, 0.7, 0.3, 1) infinite;
+}
+
+.phasor-hub-vortex {
+  animation: phasor-hub-vortex 3.2s linear infinite;
+}
+
+.phasor-hub-jitter {
+  animation: phasor-hub-jitter 2.4s ease-in-out infinite;
+}
+
+.phasor-hub-err-pulse {
+  animation: phasor-hub-err-pulse 1.5s ease-in-out infinite;
 }
 
 /* Flowing optical border wrapper for actively executing delegated agent cards */

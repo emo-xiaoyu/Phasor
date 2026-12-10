@@ -30,6 +30,7 @@ import { useI18n } from '../i18n';
 import { extractSubagentWorkers } from '../lib/subagent-tracker';
 import { type OpenFileOptions, usePhasorStore } from '../store';
 import { AgentBrandIcon } from './AgentBrandIcon';
+import { DelegationHubIcon, type DelegationHubState } from './DelegationHubIcon';
 import { type ActiveSubagentBrief, ExecutionTraceView } from './ExecutionTraceView';
 import { LiveSubagentDeck } from './LiveSubagentDeck';
 import { MarkdownView } from './MarkdownView';
@@ -139,70 +140,6 @@ function stripMarkdownPreview(md: string): string {
     .replace(/[#>*_~[\]()]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
-}
-
-function MainSessionOrb({ isRunning }: { isRunning: boolean }) {
-  return (
-    <div className="relative flex h-16 w-16 items-center justify-center">
-      <svg
-        viewBox="0 0 64 64"
-        className={`pointer-events-none absolute inset-0 h-full w-full ${
-          isRunning ? 'phasor-orb-orbit-fast' : 'phasor-orb-orbit'
-        }`}
-        aria-hidden="true"
-      >
-        <circle
-          cx="32"
-          cy="32"
-          r="27.5"
-          fill="none"
-          stroke={isRunning ? 'rgba(14, 165, 233, 0.34)' : 'rgba(52, 168, 108, 0.28)'}
-          strokeWidth="1"
-          strokeDasharray="16 7 3 6 24 8 2 6"
-          strokeLinecap="round"
-        />
-        <circle
-          cx="32"
-          cy="32"
-          r="23.5"
-          fill="none"
-          stroke={isRunning ? 'rgba(16, 185, 129, 0.32)' : 'rgba(52, 168, 108, 0.2)'}
-          strokeWidth="0.9"
-          strokeDasharray="2 5"
-          strokeLinecap="round"
-        />
-        <circle
-          cx="32"
-          cy="4.5"
-          r="1.7"
-          fill={isRunning ? '#0ea5e9' : '#4fa874'}
-          opacity="0.85"
-        />
-        <circle
-          cx="55.5"
-          cy="44"
-          r="1.3"
-          fill={isRunning ? '#10b981' : '#68b989'}
-          opacity="0.7"
-        />
-        <circle
-          cx="11"
-          cy="46"
-          r="1.1"
-          fill={isRunning ? '#8b5cf6' : '#85c9a0'}
-          opacity="0.65"
-        />
-      </svg>
-
-      <span
-        className={`pointer-events-none absolute h-11 w-11 rounded-full blur-md transition-opacity ${
-          isRunning ? 'bg-emerald-400/35 opacity-100' : 'bg-emerald-400/20 opacity-85'
-        }`}
-      />
-
-      <span className="phasor-main-orb relative z-10 block h-10 w-10 rounded-full" />
-    </div>
-  );
 }
 
 export interface DelegationFollowUpTurn {
@@ -662,12 +599,51 @@ export function DelegationGroupCard({
 }: DelegationGroupCardProps) {
   const { t } = useI18n();
   const agents = usePhasorStore((s) => s.agents);
+  const delegationHubPreset = usePhasorStore(
+    (s) => s.settings.general?.delegationHubPreset ?? 'mobius-ribbon'
+  );
 
   if (entries.length === 0) return null;
 
   const firstEntry = entries[0];
   const firstNode = firstEntry.delegationNode;
-  const anyRunning = entries.some((e) => e.run?.status === 'running');
+  const anyRunning = entries.some((e) => e.run?.status === 'running' || e.run?.status === 'queued');
+  const anyFailed = !anyRunning && entries.some((e) => e.run?.status === 'failed');
+  const anyWarning =
+    !anyRunning &&
+    !anyFailed &&
+    entries.some((e) => e.run?.status === 'rate_limited' || e.run?.status === 'cancelled');
+  const hubState: DelegationHubState = anyRunning
+    ? 'running'
+    : anyFailed
+      ? 'failed'
+      : anyWarning
+        ? 'warning'
+        : 'completed';
+  const wireClass =
+    hubState === 'running'
+      ? 'bg-gradient-to-r from-emerald-200/90 via-sky-200/90 to-violet-200/90'
+      : hubState === 'failed'
+        ? 'bg-gradient-to-r from-rose-300/90 via-rose-200/90 to-slate-200/90'
+        : hubState === 'warning'
+          ? 'bg-gradient-to-r from-amber-300/90 via-amber-200/80 to-slate-200/90'
+          : 'bg-gradient-to-r from-emerald-200/75 via-slate-200/90 to-slate-200/90';
+  const leftDotClass =
+    hubState === 'running'
+      ? 'bg-sky-400 shadow-[0_0_8px_rgba(14,165,233,0.9)] phasor-orb-pulse'
+      : hubState === 'failed'
+        ? 'bg-rose-400 shadow-[0_0_6px_rgba(244,63,94,0.75)]'
+        : hubState === 'warning'
+          ? 'bg-amber-400'
+          : 'bg-emerald-400/85';
+  const rightDotClass =
+    hubState === 'running'
+      ? 'bg-violet-400 shadow-[0_0_9px_rgba(139,92,246,0.9)] phasor-orb-pulse'
+      : hubState === 'failed'
+        ? 'bg-rose-300'
+        : hubState === 'warning'
+          ? 'bg-amber-300'
+          : 'bg-slate-300/90';
 
   const fromAgentId =
     (typeof firstNode.meta?.fromAgentId === 'string' && firstNode.meta.fromAgentId
@@ -748,7 +724,7 @@ export function DelegationGroupCard({
           data-run-id={firstEntry.runId}
         >
           <div className="hidden w-[78px] shrink-0 flex-col items-center pt-2.5 sm:flex">
-            <MainSessionOrb isRunning={anyRunning} />
+            <DelegationHubIcon preset={delegationHubPreset} state={hubState} size={62} />
             <span className="mt-1.5 text-[12px] font-medium text-slate-700">
               {t.delegationCard.mainSession}
             </span>
@@ -759,15 +735,9 @@ export function DelegationGroupCard({
             )}
           </div>
 
-          {/* Wide Optical Pulse Laser Bridge (aligned with Orb center) */}
+          {/* Wide Optical Pulse Laser Bridge (aligned with Hub center) */}
           <div className="relative mt-[32px] hidden h-5 w-20 shrink-0 items-center sm:flex md:w-28">
-            <div
-              className={`relative h-[2px] w-full overflow-hidden rounded-full ${
-                anyRunning
-                  ? 'bg-gradient-to-r from-emerald-200/90 via-sky-200/90 to-violet-200/90'
-                  : 'bg-gradient-to-r from-emerald-200/70 via-slate-200/90 to-slate-200/90'
-              }`}
-            >
+            <div className={`relative h-[2px] w-full overflow-hidden rounded-full ${wireClass}`}>
               {anyRunning && (
                 <>
                   <span className="phasor-delegation-wire-pulse absolute inset-y-0 left-0 w-[46%] rounded-full" />
@@ -777,19 +747,11 @@ export function DelegationGroupCard({
             </div>
 
             <span
-              className={`pointer-events-none absolute left-0 h-2 w-2 -translate-x-1/2 rounded-full transition-all ${
-                anyRunning
-                  ? 'bg-emerald-400 shadow-[0_0_8px_rgba(16,185,129,0.9)] phasor-orb-pulse'
-                  : 'bg-emerald-300/80'
-              }`}
+              className={`pointer-events-none absolute left-0 h-2 w-2 -translate-x-1/2 rounded-full transition-all ${leftDotClass}`}
             />
 
             <span
-              className={`pointer-events-none absolute right-0 h-2 w-2 translate-x-1/2 rounded-full transition-all ${
-                anyRunning
-                  ? 'bg-sky-400 shadow-[0_0_9px_rgba(14,165,233,0.95)] phasor-orb-pulse'
-                  : 'bg-slate-300/90'
-              }`}
+              className={`pointer-events-none absolute right-0 h-2 w-2 translate-x-1/2 rounded-full transition-all ${rightDotClass}`}
             />
           </div>
 
@@ -811,7 +773,7 @@ export function DelegationGroupCard({
           {/* Single Main Session Jade Orb vertically centered across all delegated cards */}
           <div className="hidden shrink-0 items-center sm:flex">
             <div className="flex w-[78px] shrink-0 flex-col items-center">
-              <MainSessionOrb isRunning={anyRunning} />
+              <DelegationHubIcon preset={delegationHubPreset} state={hubState} size={62} />
               <span className="mt-1.5 text-[12px] font-medium text-slate-700">
                 {t.delegationCard.mainSession}
               </span>
@@ -822,34 +784,20 @@ export function DelegationGroupCard({
               )}
             </div>
 
-            {/* Horizontal trunk rail from Orb equator to vertical fan-out spine */}
+            {/* Horizontal trunk rail from Hub equator to vertical fan-out spine */}
             <div className="relative mb-[38px] flex h-5 w-8 shrink-0 items-center md:w-12">
-              <div
-                className={`relative h-[2px] w-full overflow-hidden rounded-full ${
-                  anyRunning
-                    ? 'bg-gradient-to-r from-emerald-200/90 via-sky-200/90 to-sky-300/90'
-                    : 'bg-gradient-to-r from-emerald-200/70 to-slate-200/90'
-                }`}
-              >
+              <div className={`relative h-[2px] w-full overflow-hidden rounded-full ${wireClass}`}>
                 {anyRunning && (
                   <span className="phasor-delegation-wire-pulse absolute inset-y-0 left-0 w-[55%] rounded-full" />
                 )}
               </div>
 
               <span
-                className={`pointer-events-none absolute left-0 h-2 w-2 -translate-x-1/2 rounded-full transition-all ${
-                  anyRunning
-                    ? 'bg-emerald-400 shadow-[0_0_8px_rgba(16,185,129,0.9)] phasor-orb-pulse'
-                    : 'bg-emerald-300/80'
-                }`}
+                className={`pointer-events-none absolute left-0 h-2 w-2 -translate-x-1/2 rounded-full transition-all ${leftDotClass}`}
               />
 
               <span
-                className={`pointer-events-none absolute right-0 z-10 h-2 w-2 translate-x-1/2 rounded-full transition-all ${
-                  anyRunning
-                    ? 'bg-sky-400 shadow-[0_0_8px_rgba(14,165,233,0.9)]'
-                    : 'bg-slate-300/90'
-                }`}
+                className={`pointer-events-none absolute right-0 z-10 h-2 w-2 translate-x-1/2 rounded-full transition-all ${rightDotClass}`}
               />
             </div>
           </div>
@@ -1172,7 +1120,7 @@ function DelegatedTurnSegments({
   onTrace: (id: string) => void;
   onOpenFile: (filePath: string, options?: OpenFileOptions) => void;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const isRunning = run?.status === 'running';
   const isQueued = run?.status === 'queued';
 
@@ -1248,36 +1196,42 @@ function DelegatedTurnSegments({
 
         if (seg.kind === 'approval') {
           const titleLower = seg.node.title.toLowerCase();
-          const isApproved = titleLower.startsWith('approved');
-          const isRejected = titleLower.startsWith('rejected');
+          const isApproved = titleLower.startsWith('approved') || seg.node.meta?.status === 'approved';
+          const isRejected = titleLower.startsWith('rejected') || seg.node.meta?.status === 'rejected';
+          const cleanAction = seg.node.title
+            .replace(/^(?:Approval Required|Approved(?:\s*\(Always\))?|Rejected)\s*:\s*/i, '')
+            .trim();
           const tone = isApproved
             ? {
-                box: 'border-emerald-200/85 bg-emerald-50/50 text-emerald-900',
-                icon: <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                box: 'border-emerald-200/75 bg-emerald-50/45 text-emerald-800',
+                badge: locale === 'zh' ? '已允许' : 'Approved',
+                icon: <ShieldCheck className="h-3 w-3 shrink-0 text-emerald-600" />
               }
             : isRejected
               ? {
-                  box: 'border-rose-200/85 bg-rose-50/50 text-rose-900',
-                  icon: <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-rose-600" />
+                  box: 'border-rose-200/75 bg-rose-50/45 text-rose-800',
+                  badge: locale === 'zh' ? '已拒绝' : 'Rejected',
+                  icon: <ShieldAlert className="h-3 w-3 shrink-0 text-rose-500" />
                 }
               : {
-                  box: 'border-amber-200/85 bg-amber-50/60 text-amber-950',
-                  icon: <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-amber-600" />
+                  box: 'border-amber-200/80 bg-amber-50/50 text-amber-900',
+                  badge: locale === 'zh' ? '待审批' : 'Approval',
+                  icon: <ShieldAlert className="h-3 w-3 shrink-0 text-amber-600" />
                 };
           return (
             <div
               key={seg.node.id}
               data-node-id={seg.node.id}
-              className={`rounded-xl border px-3 py-2 text-[11.5px] ${tone.box}`}
+              title={seg.node.content ? `${seg.node.title}\n${seg.node.content}` : seg.node.title}
+              className={`inline-flex max-w-full items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] ${tone.box}`}
             >
-              <div className="flex items-center gap-1.5 font-semibold">
-                {tone.icon}
-                <span className="truncate">{seg.node.title}</span>
-              </div>
-              {seg.node.content && (
-                <p className="mt-1 whitespace-pre-wrap break-words text-[11px] opacity-85">
-                  {seg.node.content}
-                </p>
+              {tone.icon}
+              <span className="shrink-0 font-semibold">{tone.badge}</span>
+              {cleanAction && (
+                <>
+                  <span className="opacity-35">·</span>
+                  <span className="truncate font-mono text-[10.5px] opacity-85">{cleanAction}</span>
+                </>
               )}
             </div>
           );

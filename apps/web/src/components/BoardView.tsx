@@ -571,7 +571,15 @@ function BoardTaskCard({
     if (busyAction || activeRun) return;
     setBusyAction(true);
     try {
-      await api.startRun(task.id, { prompt: lastRun?.prompt ?? buildRunPromptFromTask(task) });
+      let promptToRun = lastRun?.prompt ?? buildRunPromptFromTask(task);
+      if (promptToRun.startsWith('[Cross-Agent Context Sync]')) {
+        const m = promptToRun.match(/##\s*User Request\s*\r?\n+([\s\S]*)$/i);
+        if (m?.[1]?.trim()) promptToRun = m[1].trim();
+      } else if (promptToRun.startsWith('[Compacted Context Checkpoint]')) {
+        const m = promptToRun.match(/\[User Message\]\s*\r?\n+([\s\S]*)$/i);
+        if (m?.[1]?.trim()) promptToRun = m[1].trim();
+      }
+      await api.startRun(task.id, { prompt: promptToRun });
     } finally {
       setBusyAction(false);
     }

@@ -1,4 +1,9 @@
-import type { GeneralSettings, SystemDiagnostics, TraceIconPreset } from '@phasor/protocol';
+import type {
+  DelegationHubPreset,
+  GeneralSettings,
+  SystemDiagnostics,
+  TraceIconPreset
+} from '@phasor/protocol';
 import {
   Bell,
   Check,
@@ -26,6 +31,11 @@ import {
   TRACE_ICON_PRESETS,
   type TraceIconCategory
 } from '../../lib/trace-icons';
+import {
+  DELEGATION_HUB_PRESETS,
+  DelegationHubIcon,
+  type DelegationHubState
+} from '../DelegationHubIcon';
 import { playPhasorChime, usePhasorStore } from '../../store';
 
 export function GeneralSystemTab() {
@@ -54,6 +64,7 @@ export function GeneralSystemTab() {
   } | null>(null);
   const [importMsg, setImportMsg] = useState<string | null>(null);
   const [showAllTraceIcons, setShowAllTraceIcons] = useState(false);
+  const [hubPreviewState, setHubPreviewState] = useState<DelegationHubState>('running');
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const loadDiag = async () => {
@@ -367,6 +378,97 @@ export function GeneralSystemTab() {
             </div>
           </div>
         )}
+      </div>
+
+      {/* Main Session Delegation Hub Icon Presets */}
+      <div className="space-y-3 rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs">
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div className="flex items-start gap-2">
+            <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-sky-600" />
+            <div>
+              <div className="font-semibold text-slate-900">
+                {t.settings.generalTab.delegationHubLabel}
+              </div>
+              <div className="mt-0.5 text-[11px] text-slate-500">
+                {t.settings.generalTab.delegationHubDesc}
+              </div>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-1 rounded-xl border border-slate-200 bg-slate-100/80 p-0.5 text-[10.5px]">
+            {(
+              [
+                { id: 'running', zh: '执行中', en: 'Running' },
+                { id: 'completed', zh: '已完成', en: 'Done' },
+                { id: 'failed', zh: '执行失败', en: 'Failed' },
+                { id: 'warning', zh: '中断/限流', en: 'Warn' }
+              ] as const
+            ).map((st) => (
+              <button
+                key={st.id}
+                type="button"
+                onClick={() => setHubPreviewState(st.id)}
+                className={`rounded-lg px-2 py-0.5 font-medium transition ${
+                  hubPreviewState === st.id
+                    ? 'bg-white text-slate-950 shadow-2xs'
+                    : 'text-slate-500 hover:text-slate-900'
+                }`}
+              >
+                {locale === 'zh' ? st.zh : st.en}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+          {DELEGATION_HUB_PRESETS.map((preset) => {
+            const currentHub: DelegationHubPreset = gen.delegationHubPreset ?? 'mobius-ribbon';
+            const active = currentHub === preset.id;
+            return (
+              <button
+                key={preset.id}
+                type="button"
+                onClick={() => void patchGen({ delegationHubPreset: preset.id })}
+                className={`flex items-center gap-3 rounded-xl border p-3 text-left transition ${
+                  active
+                    ? 'border-sky-500 bg-sky-50/35 ring-1 ring-sky-500/20'
+                    : 'border-slate-200/85 bg-white hover:border-slate-300 hover:bg-slate-50/60'
+                }`}
+              >
+                <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-xl border border-slate-200/75 bg-[#F5F6F8]">
+                  <DelegationHubIcon preset={preset.id} state={hubPreviewState} size={56} />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      <span className="truncate font-semibold text-slate-900">
+                        {locale === 'zh' ? preset.nameZh : preset.nameEn}
+                      </span>
+                      <span
+                        className={`shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-medium ${
+                          active ? 'bg-sky-100 text-sky-700' : 'bg-slate-100 text-slate-500'
+                        }`}
+                      >
+                        {locale === 'zh' ? preset.badgeZh : preset.badgeEn}
+                      </span>
+                    </div>
+                    <span
+                      className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-full border ${
+                        active
+                          ? 'border-sky-600 bg-sky-600 text-white'
+                          : 'border-slate-300 bg-white'
+                      }`}
+                    >
+                      {active && <Check className="h-2.5 w-2.5" />}
+                    </span>
+                  </div>
+                  <p className="mt-1 line-clamp-2 text-[11px] leading-relaxed text-slate-500">
+                    {locale === 'zh' ? preset.descZh : preset.descEn}
+                  </p>
+                </div>
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       {/* Notifications & Sound */}
