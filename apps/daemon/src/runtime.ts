@@ -260,6 +260,7 @@ export class PhasorRuntime {
   private readonly boardTriggerCooldown = new Map<string, number>();
   private readonly queuedRuns = new Map<string, StartRunInput[]>();
   private readonly autoReportWorkers = new Map<string, { wakeParent: boolean }>();
+  private readonly pendingWorkerSynthesisParents = new Set<string>();
   private readonly autoArchiveTimers = new Map<string, NodeJS.Timeout>();
   private readonly pendingDeltas = new Map<
     string,
@@ -2674,23 +2675,89 @@ export class PhasorRuntime {
 
     this.appendNode({
       taskId: rootParent.id,
-      runId: 'worker-spawn',
+      runId: `worker-spawn:${worker.id}`,
       parentId: this.trees.getLatestNode(rootParent.id)?.id ?? null,
       type: 'status',
       agentId: worker.activeAgentId,
       title: `Started worker ${worker.title}`,
-      content: input.prompt.trim().slice(0, 260),
+      content: input.prompt.trim().slice(0, 2000),
       meta: {
         workerStarted: true,
         workerTaskId: worker.id,
         workerTitle: worker.title,
         workerAgentId: worker.activeAgentId,
+        workerModel: worker.activeModel ?? null,
         worktreeMode: worker.worktreeMode
       }
     });
 
     const runs = this.store.listRuns(worker.id);
     return { worker, run: runs[runs.length - 1] ?? null };
+  }
+
+  private tryWakeParentAfterWorkers(parentTaskId: string): void {
+    if (!this.pendingWorkerSynthesisParents.has(parentTaskId)) return;
+    const parent = this.store.getTask(parentTaskId);
+    if (!parent) {
+      this.pendingWorkerSynthesisParents.delete(parentTaskId);
+      return;
+    }
+    const parentStillRunning = this.store
+      .listRuns(parent.id)
+      .some((r) => r.status === 'running');
+    if (parentStillRunning) return;
+
+    const stillRunningSibling = this.store.listTasks().some((t) => {
+      if (t.parentTaskId !== parent.id || t.archived) return false;
+      return (
+        this.autoReportWorkers.has(t.id) ||
+        this.store.listRuns(t.id).some((r) => r.status === 'running')
+      );
+    });
+    if (stillRunningSibling) return;
+
+    this.pendingWorkerSynthesisParents.delete(parentTaskId);
+
+    const siblingWorkers = this.store
+      .listTasks()
+      .filter((t) => t.parentTaskId === parent.id && !t.archived);
+    if (siblingWorkers.length === 0) return;
+
+    const workerDigests = siblingWorkers.map((w) => {
+      const wNodes = this.listTreeNodes(w.id);
+      const wRuns = this.store.listRuns(w.id);
+      const wLastRun = wRuns[wRuns.length - 1];
+      const wStatus = wLastRun?.status ?? w.status;
+      const wFullReport = collectDelegationRunReport(wNodes, 12_000);
+      const wBody =
+        wStatus === 'completed'
+          ? wFullReport || `Worker "${w.title}" completed.`
+          : `Worker "${w.title}" (${wStatus}${wLastRun?.errorMessage ? `: ${wLastRun.errorMessage}` : ''}).${wFullReport ? `\n\n${wFullReport}` : ''}`;
+      const branchHint =
+        w.worktreeMode === 'isolated' && w.branchName
+          ? ` | Isolated worktree branch: ${w.branchName} (review & merge into ${parent.branchName} if ready)`
+          : ' | Shared parent workspace';
+      return `### Worker: ${w.title} (${w.activeAgentId}, status: ${wStatus})${branchHint}\n${wBody}`;
+    });
+
+    const wakePrompt = `[All Delegated Workers Completed]\n\n${workerDigests.join('\n\n')}\n\nAll ${siblingWorkers.length} delegated sub-topic workers under "${parent.title}" have finished. Review their full results above, merge any isolated worker branches if appropriate, cross-check everything for consistency, and present a clear, structured final conclusion to the user.`;
+    setTimeout(() => {
+      try {
+        this.startRun(
+          parent.id,
+          {
+            prompt: wakePrompt,
+            executionMode: 'full-auto'
+          },
+          {
+            skipActiveRunConflict: true,
+            isDelegationSynthesis: true
+          }
+        );
+      } catch {
+        // Ignore if parent task was deleted
+      }
+    }, 80).unref?.();
   }
 
   private notifyParentOnWorkerFinished(
@@ -2709,13 +2776,21 @@ export class PhasorRuntime {
     if (!parent) return;
 
     const workerNodes = this.listTreeNodes(worker.id);
-    const lastMsg = [...workerNodes]
-      .reverse()
-      .find((n) => n.type === 'message' && n.content.trim());
+    const workerRuns = this.store.listRuns(worker.id);
+    const latestWorkerRun = workerRuns[workerRuns.length - 1];
+    const fullWorkerReport = collectDelegationRunReport(workerNodes, 24_000);
     const summaryBody =
       finalStatus === 'completed'
-        ? (lastMsg?.content.trim().slice(0, 1200) || `Worker "${worker.title}" completed.`)
-        : `Worker "${worker.title}" ${finalStatus}${errorMessage ? `: ${errorMessage}` : ''}.`;
+        ? fullWorkerReport || `Worker "${worker.title}" completed.`
+        : `Worker "${worker.title}" ${finalStatus}${errorMessage ? `: ${errorMessage}` : ''}.${fullWorkerReport ? `\n\n${fullWorkerReport}` : ''}`;
+
+    const startMs = latestWorkerRun?.startedAt ? Date.parse(latestWorkerRun.startedAt) : Number.NaN;
+    const endMs = latestWorkerRun?.endedAt ? Date.parse(latestWorkerRun.endedAt) : Date.now();
+    const durationMs =
+      !Number.isNaN(startMs) && !Number.isNaN(endMs) ? Math.max(0, endMs - startMs) : 0;
+    const toolCalls = workerNodes.filter((n) => n.type === 'tool_call').length;
+    const thoughts = workerNodes.filter((n) => n.type === 'thought').length;
+    const stepCount = toolCalls > 0 ? toolCalls : thoughts;
 
     let workerChangedFiles: string[] = [];
     try {
@@ -2726,7 +2801,7 @@ export class PhasorRuntime {
 
     this.appendNode({
       taskId: parent.id,
-      runId: 'worker-report',
+      runId: `worker-report:${worker.id}`,
       parentId: this.trees.getLatestNode(parent.id)?.id ?? null,
       type: 'handover',
       agentId: worker.activeAgentId,
@@ -2737,12 +2812,15 @@ export class PhasorRuntime {
         workerTaskId: worker.id,
         workerTitle: worker.title,
         workerAgentId: worker.activeAgentId,
+        workerModel: worker.activeModel ?? latestWorkerRun?.model ?? null,
         workerStatus: finalStatus,
         worktreeMode: worker.worktreeMode,
         workerBranch: worker.branchName,
         parentBranch: parent.branchName,
         changedFilesCount: workerChangedFiles.length,
-        changedFiles: workerChangedFiles.slice(0, 12)
+        changedFiles: workerChangedFiles.slice(0, 12),
+        durationMs,
+        stepCount
       }
     });
 
@@ -2767,53 +2845,8 @@ export class PhasorRuntime {
 
     if (!reportCfg.wakeParent) return;
 
-    // Only auto-wake the coordinator once all pending sibling workers have finished
-    const stillRunningSibling = this.store.listTasks().some((t) => {
-      if (t.parentTaskId !== parent.id || t.id === worker.id || t.archived) return false;
-      return this.autoReportWorkers.has(t.id) || this.store.listRuns(t.id).some((r) => r.status === 'running');
-    });
-    if (stillRunningSibling) return;
-
-    // Gather summaries from all sibling workers under this parent so coordinator sees every report
-    const siblingWorkers = this.store
-      .listTasks()
-      .filter((t) => t.parentTaskId === parent.id && !t.archived);
-    const workerDigests = siblingWorkers.map((w) => {
-      const wNodes = this.listTreeNodes(w.id);
-      const wRuns = this.store.listRuns(w.id);
-      const wLastRun = wRuns[wRuns.length - 1];
-      const wLastMsg = [...wNodes]
-        .reverse()
-        .find((n) => n.type === 'message' && n.content.trim());
-      const wStatus = w.id === worker.id ? finalStatus : (wLastRun?.status ?? w.status);
-      const wBody =
-        w.id === worker.id
-          ? summaryBody
-          : wLastMsg?.content.trim().slice(0, 1000) || `Worker "${w.title}" (${wStatus}).`;
-      const branchHint =
-        w.worktreeMode === 'isolated' && w.branchName
-          ? ` | Isolated worktree branch: ${w.branchName} (review & merge into ${parent.branchName} if ready)`
-          : ' | Shared parent workspace';
-      return `### Worker: ${w.title} (${w.activeAgentId}, status: ${wStatus})${branchHint}\n${wBody}`;
-    });
-
-    const wakePrompt = `[All Delegated Workers Completed]\n\n${workerDigests.join('\n\n')}\n\nAll delegated workers under "${parent.title}" have finished. Review their results, merge any isolated worker branches if appropriate, verify everything is consistent, and present a clear consolidated summary to the user.`;
-    setTimeout(() => {
-      try {
-        this.startRun(
-          parent.id,
-          {
-            prompt: wakePrompt,
-            activeTurnBehavior: 'queue'
-          },
-          {
-            displayPromptOverride: `Worker "${worker.title}" 已回报，主控正在汇总结果`
-          }
-        );
-      } catch {
-        // Ignore if parent task was deleted
-      }
-    }, 80).unref?.();
+    this.pendingWorkerSynthesisParents.add(parent.id);
+    this.tryWakeParentAfterWorkers(parent.id);
   }
 
   mergeWorktreeToBranch(taskId: string, input: MergeWorktreeInput): MergeWorktreeResult {
@@ -7632,6 +7665,7 @@ When running inside Phasor, these environment variables are injected automatical
         sawRateLimit ? 'rate_limited' : 'completed',
         finalRun.errorMessage
       );
+      this.tryWakeParentAfterWorkers(task.id);
       this.onDelegationRunFinished(
         finalRun,
         sawRateLimit ? 'rate_limited' : 'completed',
