@@ -584,7 +584,7 @@ export const PHASOR_MCP_TOOLS: McpToolDefinition[] = [
   {
     name: 'phasor_delegate_agents',
     description:
-      'Delegate one or more focused sub-tasks to other agents directly inside the current Phasor conversation — supporting single dispatch, parallel fan-out (mode="parallel"), or sequential chaining (mode="pipeline"). Renders inline delegation cards, delivers each worker\'s complete report as a collapsible result card, allows the user to inspect full execution steps or continue chatting with any worker in the detail drawer, and automatically wakes you with every worker\'s complete output once all delegated workers finish.',
+      '[DEFAULT FOR ALL DELEGATION] Delegate one or more focused sub-tasks to other agents directly inside the current Phasor conversation — supporting single dispatch, parallel fan-out (mode="parallel"), or sequential chaining (mode="pipeline"). ALWAYS use this tool by default for both natural-language and @agent delegation requests unless the user EXPLICITLY asks to create a sub-topic. Renders inline delegation cards, delivers each worker\'s complete report as a collapsible result card, lets the user inspect full execution steps or continue chatting in the detail drawer, and automatically wakes you once all workers finish.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -642,7 +642,7 @@ export const PHASOR_MCP_TOOLS: McpToolDefinition[] = [
   {
     name: 'phasor_spawn_worker',
     description:
-      'Spawn a collaborating worker agent (e.g. codex, claude, gemini, opencode, codebuddy) inside the same workspace/worktree as a parent task. The worker runs in parallel and automatically reports its result back to the coordinator parent task when finished.',
+      '[EXPLICIT SUB-TOPIC ONLY] Create a separate collaborating sub-topic (child task / split-pane workspace) for a worker agent. ONLY call this tool when the user EXPLICITLY asks to create/open a sub-topic (e.g. "创建子主题", "新建子主题", "开子主题", "分屏子主题", "create sub-topic"). For ALL other delegation requests (reviews, bug fixes, parallel/sequential tasks), ALWAYS use phasor_delegate_agents instead.',
     inputSchema: {
       type: 'object',
       properties: {
