@@ -158,6 +158,34 @@ export function parseCsvTable(raw: string, delimiter?: ',' | '\t'): ParsedCsvTab
 }
 
 /**
+ * Detects whether a standard ```html fenced block contains a self-contained visual
+ * page, interactive demo, or styled component that should open directly in interactive
+ * preview mode instead of staying collapsed as raw source code.
+ */
+export function shouldAutoPreviewHtmlBlock(code: string): boolean {
+  const trimmed = code.trim();
+  if (trimmed.length < 120) return false;
+  if (/^<!doctype\s+html/i.test(trimmed) || /<html[\s>]/i.test(trimmed)) {
+    return true;
+  }
+  const hasVisualTag =
+    /<(div|section|main|article|header|nav|table|canvas|svg|button|form|ul|ol|figure)\b/i.test(
+      trimmed
+    );
+  const hasStyleOrScript =
+    /<style[\s>]/i.test(trimmed) ||
+    /<script[\s>]/i.test(trimmed) ||
+    /style\s*=\s*["'][^"']{20,}["']/i.test(trimmed);
+  if (hasVisualTag && hasStyleOrScript) {
+    return true;
+  }
+  if (/<svg[\s>]/i.test(trimmed) && /<\/svg>/i.test(trimmed) && trimmed.length >= 160) {
+    return true;
+  }
+  return false;
+}
+
+/**
  * Wraps an HTML/CSS/JS snippet or full document for safe sandboxed <iframe srcDoc>
  * rendering with clean porcelain typography and automatic height reporting.
  */

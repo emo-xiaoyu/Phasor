@@ -5,6 +5,7 @@ import { useI18n } from '../i18n';
 import { isLikelyCodeFileRef, parseFileReference } from '../lib/file-ref';
 import { classifyMediaUrlKind } from '../lib/previewUtils';
 import { useHighlightedCode } from '../lib/syntaxHighlight';
+import { shouldAutoPreviewHtmlBlock } from '../lib/previewUtils';
 import { usePhasorStore } from '../store';
 import {
   HtmlWidgetPreviewBlock,
@@ -669,7 +670,7 @@ export function MarkdownView({
               key={idx}
               code={seg.body}
               lang="html"
-              defaultPreview={false}
+              defaultPreview={shouldAutoPreviewHtmlBlock(seg.body)}
               isStreaming={Boolean(seg.unclosed)}
               isZh={isZh}
             />
