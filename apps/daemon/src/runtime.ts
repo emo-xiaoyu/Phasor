@@ -243,11 +243,14 @@ export function collectDelegationRunReport(runNodes: EventNode[], maxChars = 24_
 }
 
 const INLINE_PREVIEW_INTENT_RE =
-  /(展示|预览|演示|动效|动画|交互|原型|方案对比|卡片|效果图|界面方案|画给我看|画出来|可视化|在这个页面|直接看|直接展示|做几个方案|\b(preview|mockup|prototype|interactive|widget|visuali[sz]e|showcase|animation|demo|compare\s+designs?|render\s+inline|show\s+(?:me\s+)?inline)\b)/i;
+  /(展示|预览|演示|动效|动画|交互|原型|方案对比|卡片|效果图|界面方案|画给我看|画出来|可视化|在这个页面|直接看|直接展示|做几个方案|\b(preview|mockup|prototype|interactive|widget|visuali[sz]e|showcase|animation|interactive\s+demo|visual\s+demo|ui\s+demo|compare\s+designs?|render\s+inline|show\s+(?:me\s+)?inline)\b)/i;
 
 export const PHASOR_INLINE_PREVIEW_HINT = `[Phasor Inline Preview]
 You are running inside Phasor chat, which natively renders fenced \`\`\`html-preview blocks as live interactive sandboxed cards directly in the conversation (supported identically for ALL agents).
-When the user asks to preview, demonstrate, animate, visualize, or compare UI/design variants directly on this page: output ONE self-contained \`\`\`html-preview block (pure HTML + inline <style> + inline <script>/<svg>, zero external CDN links) directly in your reply. Do NOT return external cloud preview URLs or only save a local .html/.gif file and tell the user to open it externally.`;
+Rules when the user asks to visually preview, animate, demonstrate, or compare UI/icon/design variants directly on this page:
+1. Do at most 2-3 quick read-only checks for brand colors/motifs (NEVER write Python scripts to crop/grid-measure PNG pixels).
+2. Keep reasoning VERY BRIEF (< 500 words). NEVER draft or rehearse HTML/CSS/SVG/JS code inside thinking — write the code directly in your final response so output tokens are not spent in thinking.
+3. Output ONE concise, self-contained \`\`\`html-preview block (~150-300 lines: pure HTML + inline <style> + inline <script>/<svg>, zero external CDN links) directly in your reply. Do NOT return external cloud preview URLs or only save a local .html/.gif file and tell the user to open it externally.`;
 
 export function shouldInjectInlinePreviewHint(prompt: string): boolean {
   const trimmed = prompt.trim();
@@ -7643,6 +7646,46 @@ rl.on('line', async (line) => {
       flushAllInFlight();
       if (controller.signal.aborted) {
         throw new Error('Stopped by user.');
+      }
+
+      // Guard against silent empty-reply completions (e.g., reasoning models exhausting
+      // max_tokens purely inside thinking before emitting the final response or html-preview).
+      const finishedRunNodes = this.trees
+        .list(task.id)
+        .filter((n) => n.runId === run.id && !(n.meta && (n.meta as Record<string, unknown>).parentToolUseId));
+      const hasVisibleAssistantMsg = finishedRunNodes.some(
+        (n) => n.type === 'message' && typeof n.content === 'string' && n.content.trim().length > 0
+      );
+      const hasErrorNode = finishedRunNodes.some((n) => n.type === 'error');
+      const totalThoughtChars = finishedRunNodes
+        .filter((n) => n.type === 'thought')
+        .reduce((sum, n) => sum + (n.content?.length ?? 0), 0);
+      const toolStepCount = finishedRunNodes.filter((n) => n.type === 'tool_call').length;
+
+      if (!hasVisibleAssistantMsg && !hasErrorNode && (totalThoughtChars > 0 || toolStepCount > 0)) {
+        const looksLikeThinkingTruncation =
+          totalThoughtChars >= 8000 || (typeof run.outputTokens === 'number' && run.outputTokens >= 15500);
+        const noticeText = looksLikeThinkingTruncation
+          ? `> ⚠️ **本轮思考内容过长（约 ${(totalThoughtChars / 1000).toFixed(1)}k 字符${
+              run.outputTokens ? ` / 输出 ${run.outputTokens.toLocaleString()} tokens` : ''
+            }），模型已触发单次输出长度上限并在思考阶段被截断，未能输出最终正文或预览代码。**\n>\n> 建议将下方**思考强度调为「低」或「中」**，或直接回复：**「直接输出 html-preview 代码，不要在思考里写草稿」** 即可立即渲染。`
+          : `> ⚠️ **本轮已完成工具调用（共 ${toolStepCount} 步），但模型未输出最终总结正文。** 请直接回复「继续输出最终结果」或「直接输出 html-preview」继续。`;
+        const noticeNode = this.appendNode({
+          taskId: task.id,
+          runId: run.id,
+          parentId: currentParentId,
+          type: 'message',
+          agentId: run.agentId,
+          title: 'Truncated Output Notice',
+          content: noticeText,
+          meta: {
+            model: run.model,
+            executionMode: run.executionMode,
+            emptyReplyRecovery: true,
+            thinkingTruncated: looksLikeThinkingTruncation
+          }
+        });
+        currentParentId = noticeNode.id;
       }
       if (this.store.getRun(run.id)?.status === 'cancelled') {
         return;

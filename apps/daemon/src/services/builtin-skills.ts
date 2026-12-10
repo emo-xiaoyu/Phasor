@@ -19,7 +19,7 @@ import {
 } from './orchestration.js';
 
 export const WORKBENCH_SKILL_NAME = 'phasor-workbench';
-export const WORKBENCH_SKILL_VERSION = 'phasor-workbench-v2';
+export const WORKBENCH_SKILL_VERSION = 'phasor-workbench-v3';
 
 export const BROWSER_SKILL_NAME = 'phasor-browser';
 export const BROWSER_SKILL_VERSION = 'phasor-browser-v3';
@@ -116,7 +116,10 @@ When running inside Phasor, these environment variables are injected automatical
 
 ## Inline Interactive Previews (Rendered Natively by Phasor for ALL Agents)
 Phasor's chat stream renders rich interactive cards directly inline for EVERY agent (not just one agent):
-- **Interactive UI Mockups, Animation Demos & Design Comparisons**: Whenever the user asks to preview, demonstrate, visualize, animate, or compare UI/style/layout variants directly in chat, output a **single self-contained fenced \`\`\`html-preview block** (pure HTML + inline \`<style>\` + inline \`<script>\` / \`<svg>\`, zero external CDN links) directly in your Markdown reply. Phasor automatically renders it as an interactive sandboxed auto-resizing preview card with Preview / Code / Expand / Copy controls.
+- **Interactive UI Mockups, Animation Demos & Design Comparisons**: Whenever the user asks to preview, demonstrate, visualize, animate, or compare UI/style/layout variants directly in chat:
+  1. Do at most 2–3 quick read-only checks for brand colors/motifs (NEVER write Python scripts to crop or pixel-measure PNGs).
+  2. Keep internal reasoning brief (< 500 words). NEVER draft full HTML/CSS/SVG/JS code inside thinking — write it directly in the final reply so output tokens are never exhausted during thinking.
+  3. Output **ONE concise, self-contained fenced \`\`\`html-preview block** (~150–300 lines, pure HTML + inline \`<style>\` + inline \`<script>\` / \`<svg>\`, zero external CDN links) directly in your Markdown reply. Phasor automatically renders it as an interactive sandboxed auto-resizing preview card with Preview / Code / Expand / Copy controls.
 - **DO NOT** return third-party cloud preview URLs (e.g. \`workbuddy.link\`) or only save a local \`.html\` / \`.gif\` file and tell the user to open it externally when the user asked to see it directly on this page.
 - **Diagrams**: Output standard fenced \`\`\`mermaid or \`\`\`svg blocks; Phasor renders them interactively with zoom & SVG export.
 - **Images / Video / Audio**: Reference generated local files (inside the workspace or artifact folder) using standard Markdown \`![caption](relative/or/absolute/path.png)\` (or \`.mp4\` / \`.mp3\`); Phasor streams and renders them inline.

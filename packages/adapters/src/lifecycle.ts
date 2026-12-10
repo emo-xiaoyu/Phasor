@@ -261,7 +261,7 @@ function decodeJwtPayload(jwt?: string): Record<string, unknown> | null {
   }
 }
 
-const DSH_RUNNER_VERSION = '0.7.0';
+const DSH_RUNNER_VERSION = '0.8.0';
 
 export function ensureManagedDshRunner(): void {
   const runnerPath = path.join(os.homedir(), '.phasor', 'bin', 'dsh-runner.cjs');
@@ -286,6 +286,7 @@ function provisionDshHarness(onLog: (line: string) => void): string {
 'use strict';
 
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const readline = require('node:readline');
 const args = process.argv.slice(2);
@@ -299,17 +300,57 @@ const modelMap = {
   'deepseek-v4.1-flash': 'deepseek-chat'
 };
 
-const MAX_TOOL_ROUNDS = 8;
+const MAX_TOOL_ROUNDS = 20;
 const MAX_SUBAGENT_DEPTH = 2;
 
-function resolveWorkspacePath(relPath) {
+function resolveWorkspacePath(relPath, allowAttachments = false) {
   const root = path.resolve(process.cwd());
   const target = path.resolve(root, String(relPath || '.'));
   const rel = path.relative(root, target);
-  if (rel.startsWith('..') || path.isAbsolute(rel)) {
-    throw new Error('Access denied outside workspace: ' + relPath);
+  if (!rel.startsWith('..') && !path.isAbsolute(rel)) {
+    return target;
   }
-  return target;
+  if (allowAttachments) {
+    const attachmentsRoot = path.resolve(os.homedir(), '.phasor', 'attachments');
+    const relAtt = path.relative(attachmentsRoot, target);
+    if (!relAtt.startsWith('..') && !path.isAbsolute(relAtt)) {
+      return target;
+    }
+  }
+  throw new Error('Access denied outside workspace: ' + relPath);
+}
+
+function buildUserMessageContent(promptText) {
+  const text = String(promptText || 'Hello');
+  const imageMatches = [];
+  const re = /\\[Attached Image:[^\\]]*\\]\\s*([^\\r\\n]+)/gi;
+  let m;
+  while ((m = re.exec(text)) !== null) {
+    const p = m[1].trim().replace(/^["']|["']$/g, '');
+    if (p) imageMatches.push(p);
+  }
+  if (imageMatches.length === 0) return text;
+  const parts = [{ type: 'text', text }];
+  for (const imgPath of imageMatches.slice(0, 4)) {
+    try {
+      const resolved = resolveWorkspacePath(imgPath, true);
+      if (!fs.existsSync(resolved)) continue;
+      const stat = fs.statSync(resolved);
+      if (!stat.isFile() || stat.size > 6 * 1024 * 1024) continue;
+      const ext = path.extname(resolved).toLowerCase();
+      const mime =
+        ext === '.png'
+          ? 'image/png'
+          : ext === '.webp'
+            ? 'image/webp'
+            : ext === '.gif'
+              ? 'image/gif'
+              : 'image/jpeg';
+      const b64 = fs.readFileSync(resolved).toString('base64');
+      parts.push({ type: 'image_url', image_url: { url: 'data:' + mime + ';base64,' + b64 } });
+    } catch {}
+  }
+  return parts.length > 1 ? parts : text;
 }
 
 function buildDshTools(allowSubagent) {
@@ -407,7 +448,11 @@ function runLocalWorkspaceTool(name, argsObj) {
     return entries.join('\\n') || '(empty directory)';
   }
   if (name === 'read_file') {
-    const file = resolveWorkspacePath(argsObj && argsObj.path ? argsObj.path : '');
+    const file = resolveWorkspacePath(argsObj && argsObj.path ? argsObj.path : '', true);
+    if (/\\.(png|jpe?g|webp|gif|ico|bmp|pdf|mp4|mov|mp3|wav)$/i.test(file)) {
+      const stat = fs.statSync(file);
+      return '(Binary media file: ' + path.basename(file) + ', ' + stat.size + ' bytes; inspect visually if attached instead of reading raw bytes.)';
+    }
     const raw = fs.readFileSync(file, 'utf8');
     const lines = raw.split(/\\r?\\n/);
     const start = Math.max(1, Number(argsObj && argsObj.startLine) || 1);
@@ -645,7 +690,7 @@ async function streamDeepSeek(prompt, model, onThought, onMessage, onToolEvent, 
 
   const endpoint = resolveChatCompletionsEndpoint(rawBaseUrl);
   const tools = buildDshTools(depth < MAX_SUBAGENT_DEPTH);
-  const messages = [{ role: 'user', content: prompt || 'Hello' }];
+  const messages = [{ role: 'user', content: depth === 0 ? buildUserMessageContent(prompt) : (prompt || 'Hello') }];
   const contextWindowSize = resolveDshContextWindow(resolvedModel);
   let cumulativeOut = 0;
 
@@ -781,7 +826,14 @@ async function streamDeepSeek(prompt, model, onThought, onMessage, onToolEvent, 
     );
     messages.push(...results);
   }
-  return '';
+  // Force one final tool-free synthesis turn so DSH never silently ends with an empty reply.
+  messages.push({
+    role: 'user',
+    content:
+      'Tool-call limit reached. Stop calling tools and immediately output your complete final response now (including the full \`\`\`html-preview block directly if visual preview was requested).'
+  });
+  const finalRes = await streamOpenAiRound(endpoint, apiKey, resolvedModel, messages, [], onThought, onMessage);
+  return finalRes.assistantContent || '';
 }
 
 if (args.includes('--acp') || args.includes('acp')) {
