@@ -17,7 +17,7 @@ function formatCompact(val: number): string {
 function formatUnitSuffix(unit: QuotaWindow['unit'], isZh: boolean): string {
   if (unit === 'tokens') return 'tok';
   if (unit === 'prompts' || unit === 'requests') return isZh ? '次' : 'req';
-  if (unit === 'credits') return isZh ? '点' : 'cr';
+  if (unit === 'credits') return isZh ? '积分' : 'cr';
   return '';
 }
 

@@ -349,6 +349,12 @@ export function ComposerBox({
         break;
       }
       if (m?.compacted) {
+        if (m?.nativeCompacted) {
+          // Native CLI compaction preserves the active session; no checkpoint-reset pill needed.
+          latestBoundaryIdx = i;
+          latestBoundaryKind = null;
+          break;
+        }
         latestBoundaryIdx = i;
         latestBoundaryKind = 'compacted';
         break;

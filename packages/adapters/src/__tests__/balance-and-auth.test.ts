@@ -123,6 +123,56 @@ describe('live balance and token-plan prober', () => {
     expect(res?.quotaWindowSecondary?.remainingValue).toBe(2730);
     expect(res?.summaryText).toContain('108/600');
     expect(res?.summaryText).toContain('492');
+    expect(res?.quotaWindowPrimary?.unit).toBe('credits');
+  });
+
+  it('does NOT multiply Z.ai 1% usage into 100% and uses credits unit', async () => {
+    const resetMs = Date.now() + 4.5 * 3600 * 1000;
+    const res = await probeApiBalance({
+      apiKey: 'zai-key-1pct',
+      baseUrl: 'https://api.z.ai/api/anthropic',
+      providerHint: 'zai-glm',
+      forceRefresh: true,
+      fetchImpl: mockFetchJson(() => ({
+        status: 200,
+        body: {
+          code: 200,
+          data: {
+            level: 'pro',
+            limits: [
+              {
+                type: 'TOKENS_LIMIT',
+                unit: 3,
+                number: 5,
+                percentage: 1,
+                usage: 12000,
+                currentValue: 23,
+                remaining: 11977,
+                nextResetTime: resetMs
+              },
+              {
+                type: 'TIME_LIMIT',
+                unit: 5,
+                number: 7,
+                percentage: 8,
+                usage: 60000,
+                currentValue: 4815,
+                remaining: 55185,
+                nextResetTime: resetMs + 4 * 86400_000
+              }
+            ]
+          }
+        }
+      }))
+    });
+    expect(res).not.toBeNull();
+    expect(res?.tierLabel).toBe('Pro 档位');
+    expect(res?.quotaWindowPrimary?.usedPercent).toBe(1);
+    expect(res?.quotaWindowPrimary?.usedValue).toBe(23);
+    expect(res?.quotaWindowPrimary?.remainingValue).toBe(11977);
+    expect(res?.quotaWindowPrimary?.unit).toBe('credits');
+    expect(res?.quotaWindowSecondary?.usedPercent).toBe(8);
+    expect(res?.summaryText).toContain('积分');
   });
 
   it('parses MiniMax Coding Plan remains endpoint with used & remaining counts and tier', async () => {

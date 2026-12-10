@@ -777,8 +777,8 @@ const CMD_COMPACT: AgentSlashCommand = {
   execution: 'compact',
   titleZh: '压缩上下文',
   titleEn: 'Compact Context',
-  descZh: '将当前对话提炼为精简交接摘要并重置底层会话，大幅释放上下文窗口',
-  descEn: 'Summarize conversation into a compact checkpoint and reset CLI session to free context',
+  descZh: '优先调用当前 Agent 原生压缩命令释放上下文；无活跃原生会话或 CLI 不支持时自动回退为 Phasor 检查点',
+  descEn: 'Invoke the agent’s native compaction when an active session exists; otherwise fall back to a Phasor checkpoint',
   argsHintZh: '[保留重点]',
   argsHintEn: '[focus]',
   immediate: true
@@ -904,19 +904,36 @@ const CMD_INIT_AGENTS: AgentSlashCommand = {
     'Analyze this repository structure, build/test commands, and conventions, then create or update AGENTS.md with concise contributor and agent guidelines.'
 };
 
-const CMD_FAST: AgentSlashCommand = {
-  name: 'fast',
-  aliases: [],
-  category: 'mode',
-  execution: 'effort',
-  effortValue: 'low',
-  titleZh: '快速模式（低推理）',
-  titleEn: 'Fast Effort',
-  descZh: '将推理强度切换为低档（Low），加快简单修改的响应速度',
-  descEn: 'Set reasoning effort to low for fast turnaround',
-  argsHintZh: '[指令]',
-  argsHintEn: '[prompt]',
-  immediate: true
+const CMD_SUBAGENT: AgentSlashCommand = {
+  name: 'subagent',
+  aliases: ['agents', 'agent'],
+  category: 'workflow',
+  execution: 'prompt',
+  titleZh: '唤出子 Agent',
+  titleEn: 'Spawn Subagent',
+  descZh: '派发独立上下文的子 Agent（原生子代理或 Phasor Worker）执行子任务并回报结果',
+  descEn: 'Spawn an isolated subagent (native subagent or Phasor worker) for a focused subtask and report back',
+  argsHintZh: '<子任务描述>',
+  argsHintEn: '<subtask>',
+  immediate: false,
+  promptTemplate:
+    'Spawn a focused subagent in an isolated context (using your native subagent tool when available, or Phasor worker orchestration for cross-agent / isolated-worktree work) to execute the requested subtask independently, then review and synthesize the verified result.'
+};
+
+const CMD_TEAMWORK: AgentSlashCommand = {
+  name: 'teamwork',
+  aliases: ['swarm', 'team'],
+  category: 'workflow',
+  execution: 'prompt',
+  titleZh: '多子 Agent 并行协作',
+  titleEn: 'Multi-Agent Teamwork',
+  descZh: '将复杂目标拆分为多条并行轨道，由多个子 Agent 分工执行并统一验收汇总',
+  descEn: 'Split a complex goal into parallel tracks handled by multiple subagents and synthesize verified results',
+  argsHintZh: '<协作目标>',
+  argsHintEn: '<goal>',
+  immediate: false,
+  promptTemplate:
+    'Decompose this goal into independent parallel tracks, dispatch multiple subagents (or Phasor parallel workers) with clear ownership boundaries and completion criteria, monitor their outputs, and integrate & verify the combined result.'
 };
 
 export function getSlashCommandsForAgent(agentId: AgentId): AgentSlashCommand[] {
@@ -926,6 +943,18 @@ export function getSlashCommandsForAgent(agentId: AgentId): AgentSlashCommand[] 
         CMD_COMPACT,
         CMD_CLEAR,
         CMD_PLAN,
+        {
+          ...CMD_SUBAGENT,
+          name: 'agents',
+          aliases: ['subagent', 'agent'],
+          titleZh: '唤出 Claude 子 Agent',
+          titleEn: 'Claude Subagents',
+          descZh: '调用 Claude Code 原生子 Agent 工具（Agent/Task）或 Phasor Worker 并行处理独立子任务',
+          descEn: 'Spawn Claude Code native subagent(s) or Phasor workers to handle an isolated subtask',
+          promptTemplate:
+            'Use Claude Code’s native Agent/subagent tool (or Phasor worker orchestration if cross-agent / isolated worktree is needed) to delegate the requested subtask to a focused subagent, wait for its findings, and present a verified synthesis.'
+        },
+        CMD_TEAMWORK,
         CMD_REVIEW,
         {
           name: 'security-review',
@@ -966,21 +995,6 @@ export function getSlashCommandsForAgent(agentId: AgentId): AgentSlashCommand[] 
           descZh: '查看本次会话的累计输入/输出 Token、运行次数与套餐状态',
           descEn: 'Show cumulative input/output tokens, run count, and active plan status',
           immediate: true
-        },
-        CMD_FAST,
-        {
-          name: 'ultrathink',
-          aliases: ['think'],
-          category: 'mode',
-          execution: 'effort',
-          effortValue: 'max',
-          titleZh: '极致深度思考',
-          titleEn: 'Ultra Think',
-          descZh: '将 Claude 推理深度拉满（Max），适合复杂架构或疑难排障',
-          descEn: 'Switch Claude reasoning effort to max for deep architectural or debugging work',
-          argsHintZh: '[复杂问题]',
-          argsHintEn: '[problem]',
-          immediate: false
         }
       ];
 
@@ -988,26 +1002,19 @@ export function getSlashCommandsForAgent(agentId: AgentId): AgentSlashCommand[] 
       return [
         CMD_COMPACT,
         CMD_NEW,
+        {
+          ...CMD_SUBAGENT,
+          titleZh: '唤出 Codex 子 Agent',
+          titleEn: 'Spawn Codex Subagent',
+          descZh: '派发 Codex 子代理 / Phasor 独立 Worker 执行调研、审查或并行开发并回报',
+          descEn: 'Dispatch a Codex subagent or Phasor worker for isolated investigation, review, or parallel work'
+        },
+        CMD_TEAMWORK,
         CMD_REVIEW,
         CMD_DIFF,
         CMD_INIT_AGENTS,
         CMD_PLAN,
-        CMD_STATUS,
-        CMD_FAST,
-        {
-          name: 'think',
-          aliases: ['high'],
-          category: 'mode',
-          execution: 'effort',
-          effortValue: 'high',
-          titleZh: '高强度推理',
-          titleEn: 'High Reasoning',
-          descZh: '将 Codex 推理档位切换为 High',
-          descEn: 'Set Codex reasoning effort to high',
-          argsHintZh: '[问题]',
-          argsHintEn: '[prompt]',
-          immediate: false
-        }
+        CMD_STATUS
       ];
 
     case 'antigravity':
@@ -1015,6 +1022,16 @@ export function getSlashCommandsForAgent(agentId: AgentId): AgentSlashCommand[] 
         CMD_COMPACT,
         CMD_CLEAR,
         CMD_PLAN,
+        {
+          ...CMD_SUBAGENT,
+          titleZh: '唤出 Antigravity 子 Agent',
+          titleEn: 'Invoke Subagent',
+          descZh: '调用 Antigravity 原生子 Agent（invoke_subagent）在独立上下文执行子任务并回报',
+          descEn: 'Invoke an Antigravity native subagent (invoke_subagent) in an isolated context and report back',
+          promptTemplate:
+            'Invoke a dedicated Antigravity subagent via invoke_subagent with a clear role and completion criteria to handle the requested subtask in an isolated context, then integrate and report the verified outcome.'
+        },
+        CMD_TEAMWORK,
         {
           name: 'goal',
           aliases: [],
@@ -1045,20 +1062,6 @@ export function getSlashCommandsForAgent(agentId: AgentId): AgentSlashCommand[] 
           promptTemplate:
             'Before writing any code, interview me with focused, high-leverage architectural and product questions to uncover edge cases, resolve tradeoffs, and align on a crisp design plan.'
         },
-        {
-          name: 'boost',
-          aliases: ['think'],
-          category: 'mode',
-          execution: 'effort',
-          effortValue: 'xhigh',
-          titleZh: '深度推理增强',
-          titleEn: 'Boost Reasoning',
-          descZh: '开启高深度推理与多角度严谨校验（xHigh）',
-          descEn: 'Switch Antigravity to xhigh reasoning effort for deep analysis and verification',
-          argsHintZh: '[复杂任务]',
-          argsHintEn: '[task]',
-          immediate: false
-        },
         CMD_CONTEXT,
         CMD_DIFF,
         CMD_STATUS
@@ -1072,10 +1075,17 @@ export function getSlashCommandsForAgent(agentId: AgentId): AgentSlashCommand[] 
           aliases: ['compact'],
           titleZh: '压缩对话上下文',
           titleEn: 'Compress Context',
-          descZh: 'Gemini CLI 官方上下文压缩命令：提炼摘要并重置底层会话释放 Token',
-          descEn: 'Gemini CLI context compression: summarize history and reset session to free tokens'
+          descZh: '优先调用 Gemini CLI 原生 /compress 压缩当前会话；无活跃会话时回退为 Phasor 检查点',
+          descEn: 'Invoke Gemini CLI native /compress on the active session; falls back to Phasor checkpoint otherwise'
         },
         CMD_CLEAR,
+        {
+          ...CMD_SUBAGENT,
+          titleZh: '唤出 Gemini 子 Agent',
+          titleEn: 'Spawn Gemini Subagent',
+          descZh: '派发 Gemini 子代理或 Phasor Worker 在独立上下文处理子任务并汇总结果',
+          descEn: 'Spawn a Gemini subagent or Phasor worker in an isolated context and synthesize the result'
+        },
         {
           name: 'init',
           aliases: [],
@@ -1119,10 +1129,17 @@ export function getSlashCommandsForAgent(agentId: AgentId): AgentSlashCommand[] 
         {
           ...CMD_COMPACT,
           aliases: ['summarize', 'compress'],
-          descZh: '压缩并总结当前 OpenCode 会话上下文，重置底层会话释放窗口',
-          descEn: 'Summarize and compact OpenCode session context'
+          descZh: '优先调用 OpenCode 原生 /compact 压缩当前会话；无活跃会话时回退为 Phasor 检查点',
+          descEn: 'Invoke OpenCode native /compact on the active session; falls back to Phasor checkpoint otherwise'
         },
         CMD_NEW,
+        {
+          ...CMD_SUBAGENT,
+          titleZh: '唤出 OpenCode 子 Agent',
+          titleEn: 'Spawn OpenCode Subagent',
+          descZh: '调用 OpenCode 原生 Task 子代理（explore / general）或 Phasor Worker 处理独立子任务',
+          descEn: 'Invoke OpenCode native Task subagent (explore/general) or Phasor worker for an isolated subtask'
+        },
         CMD_INIT_AGENTS,
         CMD_REVIEW,
         CMD_PLAN,
@@ -1134,6 +1151,13 @@ export function getSlashCommandsForAgent(agentId: AgentId): AgentSlashCommand[] 
       return [
         CMD_COMPACT,
         CMD_NEW,
+        {
+          ...CMD_SUBAGENT,
+          titleZh: '唤出 Pi 子 Agent',
+          titleEn: 'Spawn Pi Subagent',
+          descZh: '通过 Pi 子代理扩展或 Phasor Worker 派发隔离上下文的子任务并回报',
+          descEn: 'Dispatch an isolated subtask via Pi subagent extension or Phasor worker and report back'
+        },
         {
           name: 'tree',
           aliases: ['context'],
@@ -1156,40 +1180,30 @@ export function getSlashCommandsForAgent(agentId: AgentId): AgentSlashCommand[] 
         CMD_COMPACT,
         CMD_CLEAR,
         {
-          name: 'reason',
-          aliases: ['think'],
-          category: 'mode',
-          execution: 'effort',
-          effortValue: 'high',
-          titleZh: '深度推理模式',
-          titleEn: 'Deep Reasoning',
-          descZh: '切换 DeepSeek 高强度推理模式，适合复杂推导与排错',
-          descEn: 'Switch DeepSeek Harness to high reasoning effort',
-          argsHintZh: '[问题]',
-          argsHintEn: '[prompt]',
-          immediate: false
+          ...CMD_SUBAGENT,
+          titleZh: '唤出 DSH 子 Agent',
+          titleEn: 'Invoke DSH Subagent',
+          descZh: '调用 DeepSeek Harness 子 Agent 或 Phasor Worker 并行处理子任务并汇总',
+          descEn: 'Invoke a DeepSeek Harness subagent or Phasor worker to handle a focused subtask'
         },
-        {
-          name: 'flash',
-          aliases: ['fast'],
-          category: 'mode',
-          execution: 'effort',
-          effortValue: 'low',
-          titleZh: '极速响应模式',
-          titleEn: 'Flash Mode',
-          descZh: '切换为低推理快速模式，降低延迟与 Token 消耗',
-          descEn: 'Switch to low-latency fast mode',
-          argsHintZh: '[指令]',
-          argsHintEn: '[prompt]',
-          immediate: true
-        },
+        CMD_PLAN,
         CMD_REVIEW,
         CMD_DIFF,
         CMD_STATUS
       ];
 
     default:
-      return [CMD_COMPACT, CMD_CLEAR, CMD_PLAN, CMD_AUTO, CMD_REVIEW, CMD_CONTEXT, CMD_DIFF, CMD_STATUS];
+      return [
+        CMD_COMPACT,
+        CMD_CLEAR,
+        CMD_SUBAGENT,
+        CMD_PLAN,
+        CMD_AUTO,
+        CMD_REVIEW,
+        CMD_CONTEXT,
+        CMD_DIFF,
+        CMD_STATUS
+      ];
   }
 }
 

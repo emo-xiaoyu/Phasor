@@ -9,6 +9,7 @@ import {
   CUSTOM_ACP_AGENT_PRESETS,
   buildLocalTokenPlanBalance,
   checkAgentLatestVersion,
+  compactAntigravityConversation,
   detectAgents,
   detectAgentsLive,
   disposeAcpSessionPool,
@@ -4598,7 +4599,18 @@ When running inside Phasor, these environment variables are injected automatical
     let envOverrides: Record<string, string> = {};
     let resolvedProfileId = targetProfile?.id ?? null;
 
-    if (input.createNewSlot || !targetProfile) {
+    if (agentId === 'antigravity') {
+      // Antigravity shares a single OS-level OAuth session; never spawn isolated slot directories
+      // or duplicate cards for the same host credential.
+      const canonical =
+        targetProfile ??
+        existingProfiles.find((p) => p.isDefault && !p.envOverrides.GEMINI_API_KEY) ??
+        existingProfiles.find((p) => !p.envOverrides.GEMINI_API_KEY) ??
+        existingProfiles[0];
+      targetProfile = canonical;
+      resolvedProfileId = canonical?.id ?? null;
+      envOverrides = {};
+    } else if (input.createNewSlot || !targetProfile) {
       const hasAuthenticated = existingProfiles.some(
         (p) => inspectQuotaProfileAuth(p, detected).authenticated
       );
@@ -4651,6 +4663,7 @@ When running inside Phasor, these environment variables are injected automatical
       loginMode: session.loginMode,
       oauthProvider: session.oauthProvider,
       oauthMethod: session.oauthMethod,
+      forceReauth: Boolean(input.forceReauth),
       onUpdate: (patch) => {
         if (patch.status) session.status = patch.status;
         if (patch.authUrl !== undefined) session.authUrl = patch.authUrl;
@@ -4709,6 +4722,22 @@ When running inside Phasor, these environment variables are injected automatical
                 updatedAt: new Date().toISOString()
               };
           this.store.upsertQuotaProfile(savedProfile);
+          if (agentId === 'antigravity') {
+            // Remove stale duplicate Antigravity OAuth/slot cards pointing to the same OS credential.
+            const agyOthers = this.store
+              .listQuotaProfiles()
+              .filter(
+                (p) =>
+                  p.agentId === 'antigravity' &&
+                  p.id !== savedProfile.id &&
+                  !p.envOverrides.GEMINI_API_KEY &&
+                  (Boolean(p.envOverrides.PHASOR_AGY_SLOT_DIR) ||
+                    (finalEmail && p.accountEmail?.toLowerCase() === finalEmail.toLowerCase()))
+              );
+            for (const dup of agyOthers) {
+              this.deleteQuotaProfile(dup.id);
+            }
+          }
           session.profileId = savedProfile.id;
           if (session.setAsDefault) {
             this.setDefaultQuotaProfile(savedProfile.id);
@@ -5363,7 +5392,13 @@ When running inside Phasor, these environment variables are injected automatical
           .slice(latestBoundaryIdx + 1)
           .some((n) => n.type === 'message' && n.agentId === agentId);
 
-      if (!resumeSessionId && boundaryMeta?.compacted && latestBoundaryNode && !hasNewerAgentTurn) {
+      if (
+        !resumeSessionId &&
+        boundaryMeta?.compacted &&
+        !boundaryMeta?.nativeCompacted &&
+        latestBoundaryNode &&
+        !hasNewerAgentTurn
+      ) {
         adapterPrompt = `[Compacted Context Checkpoint]\n${latestBoundaryNode.content}\n\n[User Message]\n${adapterPrompt}`;
         autoContextSynced = true;
         contextSyncedFromAgent = latestBoundaryNode.agentId;
@@ -5650,7 +5685,10 @@ When running inside Phasor, these environment variables are injected automatical
     );
   }
 
-  executeSlashCommand(taskId: string, input: ExecuteSlashCommandInput): ExecuteSlashCommandResult {
+  async executeSlashCommand(
+    taskId: string,
+    input: ExecuteSlashCommandInput
+  ): Promise<ExecuteSlashCommandResult> {
     const task = this.store.getTask(taskId);
     if (!task) {
       throw new Error(`Task not found: ${taskId}`);
@@ -5723,6 +5761,103 @@ When running inside Phasor, these environment variables are injected automatical
 
     switch (command.execution) {
       case 'compact': {
+        const resumeSessionId = task.sessionIds?.[sessionSlotKey] ?? task.sessionIds?.[agentId] ?? null;
+        let nativeFallbackReason: string | null = null;
+
+        // 1. Prefer real native CLI compaction whenever an active CLI session exists.
+        if (resumeSessionId && agentId === 'antigravity') {
+          const profileEnv =
+            profileId && !profileId.startsWith('provider:')
+              ? (this.store.getQuotaProfile(profileId)?.envOverrides ?? {})
+              : {};
+          const nativeRes = await compactAntigravityConversation(resumeSessionId, profileEnv);
+          if (nativeRes.ok) {
+            const detailLines = [
+              `已调用 Antigravity CLI 原生命令（\`agy conversations compact --yes\`）压缩会话 \`${resumeSessionId}\`。`,
+              `- **模式**：Agent 原生压缩（底层会话保持连续，无需重置）`,
+              ...(args ? [`- **附加重点**：${args}`] : []),
+              ...(nativeRes.output ? ['', '```text', nativeRes.output.slice(0, 600), '```'] : [])
+            ];
+            this.appendNode({
+              taskId,
+              runId: `slash-${crypto.randomUUID().slice(0, 8)}`,
+              parentId,
+              type: 'handover',
+              agentId,
+              title: `原生上下文已压缩 (/${rawCommandToken})`,
+              content: detailLines.join('\n'),
+              meta: {
+                compacted: true,
+                nativeCompacted: true,
+                nativeEngine: 'antigravity',
+                keptSessionId: resumeSessionId,
+                previousContextTokens: prevContextTokens,
+                focus: args || null
+              }
+            });
+            return {
+              ok: true,
+              handled: true,
+              commandName: rawCommandToken,
+              action: 'compact_native',
+              summary: '已通过 Antigravity 原生命令完成压缩，底层会话保持连续',
+              openInspectorTab: null
+            };
+          }
+          nativeFallbackReason = nativeRes.error || 'Antigravity 原生压缩未就绪';
+          this.log('warn', 'slash', `Antigravity native compact failed, falling back: ${nativeFallbackReason}`);
+        } else if (
+          resumeSessionId &&
+          (agentId === 'claude' || agentId === 'gemini' || agentId === 'opencode')
+        ) {
+          const nativeToken = agentId === 'gemini' ? 'compress' : 'compact';
+          const nativeCmd = `/${nativeToken}${args ? ` ${args}` : ''}`;
+          const engineLabel =
+            agentId === 'claude' ? 'Claude Code' : agentId === 'gemini' ? 'Gemini CLI' : 'OpenCode';
+          this.appendNode({
+            taskId,
+            runId: `slash-${crypto.randomUUID().slice(0, 8)}`,
+            parentId,
+            type: 'handover',
+            agentId,
+            title: `原生上下文压缩 (${nativeCmd})`,
+            content: [
+              `已向 **${engineLabel}** 当前底层会话 \`${resumeSessionId}\` 直接下发原生 \`${nativeCmd}\` 指令。`,
+              `- **模式**：Agent 原生压缩（底层会话保持连续，由 ${engineLabel} 自行在窗口内完成压缩）`
+            ].join('\n'),
+            meta: {
+              compacted: true,
+              nativeCompacted: true,
+              nativeEngine: agentId,
+              keptSessionId: resumeSessionId,
+              previousContextTokens: prevContextTokens,
+              focus: args || null
+            }
+          });
+          this.startRun(
+            taskId,
+            {
+              prompt: nativeCmd,
+              profileId,
+              model: activeModel
+            },
+            { displayPromptOverride: nativeCmd }
+          );
+          return {
+            ok: true,
+            handled: true,
+            commandName: rawCommandToken,
+            action: 'compact_native',
+            summary: `已向 ${engineLabel} 原生会话下发 ${nativeCmd} 压缩指令`,
+            openInspectorTab: null
+          };
+        } else if (!resumeSessionId) {
+          nativeFallbackReason = '当前尚无已建立的底层原生会话';
+        } else {
+          nativeFallbackReason = `${agentId} 暂不支持无头原生压缩指令`;
+        }
+
+        // 2. Fallback: Phasor structured checkpoint compaction + fresh CLI session on next turn.
         let boundaryIdx = -1;
         for (let i = allNodes.length - 1; i >= 0; i -= 1) {
           const m = allNodes[i].meta as Record<string, unknown> | undefined;
@@ -5751,8 +5886,11 @@ When running inside Phasor, these environment variables are injected automatical
         }
 
         const lines: string[] = [
-          `### 上下文压缩检查点 (\`/${rawCommandToken}\`)`,
+          `### Phasor 摘要检查点 (\`/${rawCommandToken}\`)`,
           `- **任务**：${task.title}（分支 \`${task.branchName}\`）`,
+          ...(nativeFallbackReason
+            ? [`- **压缩方式**：Phasor 检查点回退（${nativeFallbackReason}）`]
+            : []),
           ...(args ? [`- **指定保留重点**：${args}`] : []),
           ...(changedFiles.length > 0
             ? [
@@ -5776,10 +5914,12 @@ When running inside Phasor, these environment variables are injected automatical
           parentId,
           type: 'handover',
           agentId,
-          title: `上下文已压缩 (/${rawCommandToken})`,
+          title: `上下文已压缩 · Phasor 检查点 (/${rawCommandToken})`,
           content: summaryContent,
           meta: {
             compacted: true,
+            nativeCompacted: false,
+            fallbackReason: nativeFallbackReason,
             clearedSessionKey: sessionSlotKey,
             previousContextTokens: prevContextTokens,
             estimatedCompactTokens,
@@ -5795,7 +5935,7 @@ When running inside Phasor, these environment variables are injected automatical
           handled: true,
           commandName: rawCommandToken,
           action: 'compact',
-          summary: `已完成上下文压缩（${beforeText} → ~${afterText} tokens），下一轮将基于精简摘要开启新会话`,
+          summary: `已完成 Phasor 检查点压缩（${beforeText} → ~${afterText} tokens），下一轮将携带摘要开启新会话`,
           openInspectorTab: null
         };
       }

@@ -270,7 +270,9 @@ function parseZaiQuotaPayload(
 
     let usedPercent: number | null = null;
     if (rawPct !== null) {
-      usedPercent = rawPct > 0 && rawPct <= 1 ? clampPercent(rawPct * 100) : clampPercent(rawPct);
+      // Z.ai / BigModel returns percentage on a 0..100 integer scale (e.g. 1 = 1%, 8 = 8%, 100 = 100%).
+      // Only treat strictly (0 < rawPct < 1) as a 0..1 fraction so 1% is never multiplied into 100%.
+      usedPercent = rawPct > 0 && rawPct < 1 ? clampPercent(rawPct * 100) : clampPercent(rawPct);
     } else if (usage !== null && usage > 0) {
       if (currentValue !== null) {
         usedPercent = clampPercent((currentValue / usage) * 100);
@@ -308,8 +310,7 @@ function parseZaiQuotaPayload(
         : usage !== null && computedUsed !== null
           ? Math.max(0, usage - computedUsed)
           : null;
-    const winUnit: QuotaWindowUnit =
-      usage !== null ? (type === 'TOKENS_LIMIT' ? 'prompts' : 'requests') : 'percent';
+    const winUnit: QuotaWindowUnit = usage !== null ? 'credits' : 'percent';
 
     const win: QuotaWindow = {
       usedPercent,
@@ -338,9 +339,12 @@ function parseZaiQuotaPayload(
   }
   if (!primary) return null;
 
-  const rawTier =
+  const rawTierRaw =
     (typeof root.level === 'string' && root.level.trim() ? root.level.trim() : null) ??
     (typeof detectedTierHint === 'string' && detectedTierHint.trim() ? detectedTierHint.trim() : null);
+  const rawTier = rawTierRaw
+    ? rawTierRaw.charAt(0).toUpperCase() + rawTierRaw.slice(1)
+    : null;
   const tierLabel = rawTier ? (/(档|tier|plan)/i.test(rawTier) ? rawTier : `${rawTier} 档位`) : null;
   const planRaw =
     rawTier
@@ -354,7 +358,7 @@ function parseZaiQuotaPayload(
   const sRemain = secondary ? Math.max(0, 100 - secondary.usedPercent) : null;
   const summaryText =
     primary.limitValue && primary.usedValue !== null && primary.usedValue !== undefined && primary.remainingValue !== null && primary.remainingValue !== undefined
-      ? `5h 已用 ${formatCompactCount(primary.usedValue)}/${formatCompactCount(primary.limitValue)} · 剩 ${formatCompactCount(primary.remainingValue)}`
+      ? `5h 已用 ${formatCompactCount(primary.usedValue)}/${formatCompactCount(primary.limitValue)} 积分 · 剩 ${formatCompactCount(primary.remainingValue)}`
       : sRemain !== null
         ? `5h 已用 ${pUsed}% · 剩 ${pRemain}% · 周期剩 ${sRemain}%`
         : `5h 已用 ${pUsed}% · 剩 ${pRemain}%`;
@@ -861,7 +865,8 @@ export function enrichBalanceWithConfiguredTier(
     primary.remainingValue !== null &&
     primary.remainingValue !== undefined
   ) {
-    const unitSuffix = primary.unit === 'tokens' ? 'tok' : '次';
+    const unitSuffix =
+      primary.unit === 'tokens' ? 'tok' : primary.unit === 'credits' ? '积分' : '次';
     summaryText = `5h 已用 ${formatCompactCount(primary.usedValue)}/${formatCompactCount(primary.limitValue)} ${unitSuffix} · 剩 ${formatCompactCount(primary.remainingValue)}`;
   }
 

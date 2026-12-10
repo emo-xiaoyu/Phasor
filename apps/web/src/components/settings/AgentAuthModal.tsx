@@ -220,6 +220,9 @@ export function AgentAuthModal() {
 
   const activeConsoleUrl = isPi ? selectedPiVendor.consoleUrl : agent.consoleKeyUrl;
   const showModeTabs = supportsOAuth && supportsApiKey;
+  const agySignedIn = isAntigravity && (agent.authStatus === 'ready' || hasSignedIn);
+  const agyCurrentEmail =
+    existingProfiles.find((p) => p.accountEmail)?.accountEmail ?? agent.accounts?.[0]?.email ?? null;
 
   return (
     <div
@@ -342,9 +345,13 @@ export function AgentAuthModal() {
               <div className="space-y-2.5 rounded-2xl border border-slate-200/90 bg-slate-50/70 p-4">
                 {isAntigravity ? (
                   <div className="text-[11px] leading-relaxed text-slate-600">
-                    {isZh
-                      ? 'Antigravity CLI 与本机 Antigravity 桌面应用共用同一系统登录凭据；未登录时点击下方按钮跳转 Google OAuth 即可完成授权。'
-                      : 'Antigravity CLI shares system credentials with the Antigravity desktop app.'}
+                    {agySignedIn
+                      ? isZh
+                        ? `当前本机 Antigravity 已登录${agyCurrentEmail ? `（${agyCurrentEmail}）` : ''}。点击下方「登出并登录其他 Google 账号」会先执行官方登出（ACP logout），再打开浏览器让你选择其他 Google 账号完成授权。`
+                        : `Antigravity is currently signed in${agyCurrentEmail ? ` (${agyCurrentEmail})` : ''}. Clicking below signs out the existing OS session via ACP logout first, then opens Google OAuth in your browser to choose another Google account.`
+                      : isZh
+                        ? 'Antigravity CLI 与本机 Antigravity 桌面应用共用同一系统登录凭据；点击下方按钮将跳转浏览器完成 Google OAuth 授权。'
+                        : 'Antigravity CLI shares system credentials with the Antigravity desktop app. Click below to sign in via Google OAuth.'}
                   </div>
                 ) : (
                   <label className="flex cursor-pointer items-start gap-2 text-[11px] text-slate-700">
@@ -410,7 +417,7 @@ export function AgentAuthModal() {
                   <button
                     type="button"
                     disabled={!agent.available || isRunning || startingOAuth}
-                    onClick={() => void handleStartOAuth(isAntigravity && agent.authStatus === 'ready')}
+                    onClick={() => void handleStartOAuth(agySignedIn)}
                     className="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-4 py-2 font-semibold text-white shadow-xs transition hover:bg-slate-800 disabled:opacity-40"
                   >
                     {isRunning || startingOAuth ? (
@@ -423,10 +430,10 @@ export function AgentAuthModal() {
                         ? isZh
                           ? '正在拉起浏览器登录...'
                           : 'Launching browser sign-in...'
-                        : isAntigravity && agent.authStatus === 'ready'
+                        : agySignedIn
                           ? isZh
-                            ? '重新授权 / 切换 Google 账号'
-                            : 'Re-authorize / Switch Google Account'
+                            ? '登出并登录其他 Google 账号'
+                            : 'Sign Out & Switch Google Account'
                           : t.settings.agentAuthModal.startBrowserLogin}
                     </span>
                   </button>

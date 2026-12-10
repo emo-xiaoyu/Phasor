@@ -1433,6 +1433,10 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
       }
       if (session.status === 'completed') {
         void get().refreshAgents();
+        void api
+          .listQuotas()
+          .then((quotas) => set({ quotas }))
+          .catch(() => {});
       }
     } else if (evt.event === 'bot.status') {
       set((state) => ({

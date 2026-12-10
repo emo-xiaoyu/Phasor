@@ -415,7 +415,7 @@ export function registerTaskRoutes(
       return c.json({ error: parsed.error.flatten() }, 400);
     }
     try {
-      const result = runtime.executeSlashCommand(c.req.param('id'), parsed.data);
+      const result = await runtime.executeSlashCommand(c.req.param('id'), parsed.data);
       return c.json(result);
     } catch (err) {
       return c.json({ error: err instanceof Error ? err.message : String(err) }, 404);

@@ -1294,6 +1294,7 @@ export function startAgentLoginFlow(params: {
   loginMode: AgentLoginMode;
   oauthProvider?: string | null;
   oauthMethod?: string | null;
+  forceReauth?: boolean;
   onUpdate: (patch: {
     status?: 'starting' | 'waiting_browser' | 'waiting_code' | 'completed' | 'failed' | 'cancelled';
     authUrl?: string | null;
@@ -1305,7 +1306,7 @@ export function startAgentLoginFlow(params: {
     errorMessage?: string | null;
   }) => void;
 }): AgentLoginController {
-  const { agentId, dataDir, envOverrides, loginMode, oauthProvider, oauthMethod, onUpdate } = params;
+  const { agentId, dataDir, envOverrides, loginMode, oauthProvider, oauthMethod, forceReauth, onUpdate } = params;
   const shimPath = ensureBrowserCaptureShim(dataDir);
   const subEnv = buildSubprocessEnv({
     ...envOverrides,
@@ -1411,6 +1412,8 @@ export function startAgentLoginFlow(params: {
   let autoConfirmedOpenCodeMethod = false;
   let acpBuf = '';
   let verifyingAgy = false;
+  let acpAuthRpcId = 2;
+  let pendingAcpAuthMethodId = 'oauth-personal';
 
   const inspectCapturedCredentials = (): { email: string | null; plan: string | null } => {
     const home = os.homedir();
@@ -1549,20 +1552,65 @@ export function startAgentLoginFlow(params: {
         try {
           const msg = JSON.parse(line) as {
             id?: number;
-            result?: { authMethods?: Array<{ id?: string }> };
+            method?: string;
+            params?: Record<string, unknown>;
+            result?: {
+              authMethods?: Array<{ id?: string }>;
+              agentCapabilities?: {
+                auth?: {
+                  logout?: unknown;
+                };
+              };
+            };
             error?: { message?: string };
           };
           if (msg.id === 1) {
-            const firstMethodId = msg.result?.authMethods?.[0]?.id ?? 'oauth-personal';
+            pendingAcpAuthMethodId = msg.result?.authMethods?.[0]?.id ?? 'oauth-personal';
+            const supportsAcpLogout = Boolean(msg.result?.agentCapabilities?.auth?.logout);
+            if (agentId === 'antigravity' && forceReauth && supportsAcpLogout) {
+              acpAuthRpcId = 3;
+              onUpdate({
+                status: 'starting',
+                logLine: 'Signing out current Antigravity session before fresh Google OAuth...'
+              });
+              child.stdin.write(
+                `${JSON.stringify({
+                  jsonrpc: '2.0',
+                  id: 2,
+                  method: 'logout',
+                  params: {}
+                })}\n`
+              );
+            } else {
+              acpAuthRpcId = 2;
+              onUpdate({
+                status: 'waiting_browser',
+                logLine: 'Requesting ACP authentication...'
+              });
+              child.stdin.write(
+                `${JSON.stringify({
+                  jsonrpc: '2.0',
+                  id: 2,
+                  method: 'authenticate',
+                  params: { methodId: pendingAcpAuthMethodId }
+                })}\n`
+              );
+            }
+          } else if (msg.id === 2 && acpAuthRpcId === 3) {
+            // Logout finished (or was already signed out); now start a fresh browser OAuth flow.
+            onUpdate({
+              status: 'waiting_browser',
+              logLine: 'Signed out previous session. Launching Google OAuth in browser...'
+            });
             child.stdin.write(
               `${JSON.stringify({
                 jsonrpc: '2.0',
-                id: 2,
+                id: 3,
                 method: 'authenticate',
-                params: { methodId: firstMethodId }
+                params: { methodId: pendingAcpAuthMethodId }
               })}\n`
             );
-          } else if (msg.id === 2) {
+          } else if (msg.id === acpAuthRpcId) {
             if (msg.error?.message) {
               finishError(msg.error.message);
             } else if (agentId === 'antigravity') {
@@ -1572,6 +1620,18 @@ export function startAgentLoginFlow(params: {
               finishSuccess();
             }
             killChildProcessTree(child);
+          } else {
+            // Inspect ACP JSON notifications for OAuth URLs emitted over stdout.
+            const urlsInJson = extractUrls(line);
+            const oauthUrl =
+              urlsInJson.find((u) => !/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/i.test(u)) ?? null;
+            if (oauthUrl && oauthUrl !== detectedUrl) {
+              detectedUrl = oauthUrl;
+              onUpdate({
+                status: sawCodePrompt ? 'waiting_code' : 'waiting_browser',
+                authUrl: oauthUrl
+              });
+            }
           }
         } catch {
           // Ignore non-JSON lines
@@ -1816,4 +1876,58 @@ export async function checkAgentLatestVersion(
   };
   versionCheckCache.set(agentId, { result, expiresAt: now + VERSION_CHECK_TTL_MS });
   return result;
+}
+
+export async function compactAntigravityConversation(
+  sessionId: string,
+  envOverrides: Record<string, string> = {}
+): Promise<{ ok: boolean; output: string; error?: string }> {
+  const sid = sessionId.trim();
+  if (!sid) {
+    return { ok: false, output: '', error: 'Missing Antigravity conversation ID.' };
+  }
+  const target = resolveSpawnTarget('agy', ['conversations', 'compact', '--yes', sid]);
+  const env = buildSubprocessEnv({ ...envOverrides, NO_COLOR: '1' });
+  return await new Promise((resolve) => {
+    const child = spawn(target.command, target.args, {
+      env,
+      shell: target.shell,
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'pipe']
+    });
+    let stdout = '';
+    let stderr = '';
+    const timer = setTimeout(() => {
+      killChildProcessTree(child);
+      resolve({
+        ok: false,
+        output: stripAnsi(stdout).trim(),
+        error: 'Antigravity native compaction timed out after 25s.'
+      });
+    }, 25_000);
+    child.stdout.on('data', (d: Buffer) => {
+      stdout += d.toString('utf8');
+    });
+    child.stderr.on('data', (d: Buffer) => {
+      stderr += d.toString('utf8');
+    });
+    child.on('error', (err) => {
+      clearTimeout(timer);
+      resolve({ ok: false, output: '', error: err.message });
+    });
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      const out = stripAnsi(stdout).trim();
+      const err = stripAnsi(stderr).trim();
+      if (code === 0) {
+        resolve({ ok: true, output: out || err });
+      } else {
+        resolve({
+          ok: false,
+          output: out,
+          error: err || `agy conversations compact exited with code ${code ?? -1}`
+        });
+      }
+    });
+  });
 }
