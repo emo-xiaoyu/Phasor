@@ -44,7 +44,7 @@ See [docs/PROJECT_PLAN.md](docs/PROJECT_PLAN.md) for the product roadmap and mil
 
 ## New Agent Onboarding Checklist (Mandatory)
 
-Whenever integrating a new built-in or first-class Agent into Phasor, complete **all 26 items** below across protocol, adapters, daemon, and UI before considering the integration done:
+Whenever integrating a new built-in or first-class Agent into Phasor, complete **all 29 items** below across protocol, adapters, daemon, and UI before considering the integration done:
 
 ### A. Protocol, Transport & CLI Lifecycle
 1. **Protocol Registration & Capability Matrix** (`packages/protocol/src/index.ts`, `packages/adapters/src/index.ts`):
@@ -111,6 +111,12 @@ Whenever integrating a new built-in or first-class Agent into Phasor, complete *
     - Ensure the agent can be assigned to automated Kanban column triggers (e.g. auto-review on `review`), DAG workflow steps (respecting `maxRuns` budget breakers), and recurring Heartbeat jobs.
 26. **Status Bar, Notifications/Danmaku, Voice & Mobile/Remote Parity** (`NotificationsDanmakuTab.tsx`, `StatusBar`, `apps/mobile`):
     - Confirm the agent can be toggled in Status Bar quota settings and renders its proper brand icon and localized display name across desktop notifications, danmaku/voice announcements, and mobile/remote web clients.
+27. **Non-Interactive / Headless Safety**:
+    - Explicitly disable interactive workspace-trust, ToS/telemetry onboarding, and self-update confirmation prompts on headless launches, and enforce bounded initialization/handshake timeouts so background runs never hang on TTY prompts.
+28. **Environment Hygiene & Worktree `cwd` Isolation**:
+    - Clear conflicting host/provider environment variables (`OPENAI_BASE_URL`, `ANTHROPIC_BASE_URL`, `*_API_KEY`, etc.) when launching official OAuth accounts so stale shell or third-party provider vars never hijack auth; strictly lock subprocess `cwd` to `task.worktreePath`.
+29. **Project Instruction File Alignment**:
+    - Document and align the agent's native repository instruction file (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, etc.) with its `/init` slash command and Phasor workspace guidance.
 
 ## Build, Typecheck, and Development Commands
 

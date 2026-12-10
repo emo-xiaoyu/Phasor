@@ -705,6 +705,58 @@ export const EventNodeSchema = z.object({
 });
 export type EventNode = z.infer<typeof EventNodeSchema>;
 
+export const AgentErrorCategorySchema = z.enum([
+  'auth_expired',
+  'context_overflow',
+  'model_unavailable',
+  'rate_limited',
+  'generic'
+]);
+export type AgentErrorCategory = z.infer<typeof AgentErrorCategorySchema>;
+
+export function classifyAgentError(rawMessage: string): AgentErrorCategory {
+  const text = (rawMessage || '').trim();
+  if (!text) return 'generic';
+
+  // 1. Context window / prompt length overflow
+  if (
+    /context_length_exceeded|maximum context length|context window (?:exceeded|full|limit)|prompt (?:is )?too long|input (?:is )?too long|too many tokens|token limit exceeded|exceeds the maximum number of tokens|exceeds maximum context|上下文超长|超出上下文|输入过长/i.test(
+      text
+    )
+  ) {
+    return 'context_overflow';
+  }
+
+  // 2. Rate limits / quota exhausted
+  if (
+    /\b429\b|rate[_\s-]?limit|too many requests|quota exceeded|insufficient[_\s-]?quota|credit balance is too low|usage limit reached|capacity exhausted|overloaded_error|额度已用尽|频率限制|请求过于频繁/i.test(
+      text
+    )
+  ) {
+    return 'rate_limited';
+  }
+
+  // 3. Model unavailable / not found / unauthorized model (check before generic 401/unauthorized)
+  if (
+    /model[_\s-]?not[_\s-]?found|unknown model|unsupported model|invalid model|model (?:is )?not available|model[_\s-]?decommissioned|not authorized to (?:use|access) (?:the )?model|no access to model|model .* does not exist|does not have access to model|模型不存在|模型不可用|不支持该模型/i.test(
+      text
+    )
+  ) {
+    return 'model_unavailable';
+  }
+
+  // 4. Authentication expired / missing credentials / unauthorized
+  if (
+    /\b401\b|invalid[_\s-]?api[_\s-]?key|authentication[_\s-]?(?:error|failed|required)|unauthenticated|unauthorized|token(?: has)? expired|session(?: has)? expired|invalid (?:access )?token|please (?:sign|log) ?in|login required|not logged in|credentials? (?:not found|missing|expired)|(?:DEEPSEEK|OPENAI|ANTHROPIC|GEMINI|GOOGLE)_API_KEY.*(?:not configured|missing|not set)|未登录|登录已过期|鉴权失败|认证失败|令牌无效|密钥无效/i.test(
+      text
+    )
+  ) {
+    return 'auth_expired';
+  }
+
+  return 'generic';
+}
+
 export const ArtifactSchema = z.object({
   id: z.string(),
   taskId: z.string(),
@@ -1619,7 +1671,7 @@ export const PromptSnippetSchema = z.object({
 });
 export type PromptSnippet = z.infer<typeof PromptSnippetSchema>;
 
-export const SkillSourceSchema = z.enum(['phasor', 'agents', 'claude', 'codex', 'gemini']);
+export const SkillSourceSchema = z.enum(['phasor', 'agents', 'claude', 'codex', 'gemini', 'pi', 'opencode']);
 export type SkillSource = z.infer<typeof SkillSourceSchema>;
 
 export const DiscoveredSkillSchema = z.object({

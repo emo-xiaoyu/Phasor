@@ -76,6 +76,12 @@ const TARGET_DIR_SPECS: SkillTargetDirSpec[] = [
     agentId: 'opencode',
     label: 'OpenCode (~/.config/opencode/skills)',
     relRoot: ['.config', 'opencode', 'skills']
+  },
+  {
+    id: 'pi',
+    agentId: 'pi',
+    label: 'Pi CLI (~/.pi/agent/skills)',
+    relRoot: ['.pi', 'agent', 'skills']
   }
 ];
 

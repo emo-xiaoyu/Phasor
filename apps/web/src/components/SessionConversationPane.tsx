@@ -1,5 +1,7 @@
 import {
+  type AgentErrorCategory,
   type AgentId,
+  classifyAgentError,
   type EventNode,
   type ReasoningEffort,
   resolveProviderEndpointForAgent,
@@ -308,6 +310,10 @@ function AssistantTurnCard({
   const { t, locale } = useI18n();
   const isZh = locale === 'zh';
   const [showAllModifiedFiles, setShowAllModifiedFiles] = useState(false);
+  const [recoveryBusyNodeId, setRecoveryBusyNodeId] = useState<string | null>(null);
+  const [recoveryDoneByNode, setRecoveryDoneByNode] = useState<Record<string, string>>({});
+  const openAuthModal = usePhasorStore((s) => s.openAuthModal);
+  const openSettings = usePhasorStore((s) => s.openSettings);
   const taskIdForTurn = turn.nodes[0]?.taskId ?? '';
   const taskDiff = usePhasorStore((s) => (taskIdForTurn ? s.diffByTask[taskIdForTurn] : undefined));
   const turnModifiedFiles = useMemo(() => {
@@ -648,15 +654,54 @@ function AssistantTurnCard({
           );
         }
 
+        const rawMetaCat = seg.node.meta?.errorCategory;
+        const isAbortedErr = seg.node.meta?.aborted === true;
+        const errorCategory: AgentErrorCategory = isAbortedErr
+          ? 'generic'
+          : rawMetaCat === 'auth_expired' ||
+              rawMetaCat === 'context_overflow' ||
+              rawMetaCat === 'model_unavailable' ||
+              rawMetaCat === 'rate_limited'
+            ? rawMetaCat
+            : classifyAgentError(seg.node.content);
+        const recovery = t.chat.errorRecovery;
+        const recoveryBadge =
+          errorCategory === 'auth_expired'
+            ? recovery.authExpiredTitle
+            : errorCategory === 'context_overflow'
+              ? recovery.contextOverflowTitle
+              : errorCategory === 'model_unavailable'
+                ? recovery.modelUnavailableTitle
+                : errorCategory === 'rate_limited'
+                  ? recovery.rateLimitedTitle
+                  : null;
+        const recoveryHint =
+          errorCategory === 'auth_expired'
+            ? recovery.authExpiredHint
+            : errorCategory === 'context_overflow'
+              ? recovery.contextOverflowHint
+              : errorCategory === 'model_unavailable'
+                ? recovery.modelUnavailableHint
+                : errorCategory === 'rate_limited'
+                  ? recovery.rateLimitedHint
+                  : null;
+        const isRecoveryBusy = recoveryBusyNodeId === seg.node.id;
+        const recoveryDoneMsg = recoveryDoneByNode[seg.node.id];
+
         return (
           <div
             key={seg.node.id}
             className="ml-8 rounded-xl border border-rose-200 bg-rose-50/80 p-3 text-xs text-rose-900"
           >
             <div className="mb-1 flex items-center justify-between gap-2 font-semibold">
-              <span className="inline-flex items-center gap-1.5">
+              <span className="inline-flex flex-wrap items-center gap-1.5">
                 <AlertTriangle className="h-3.5 w-3.5 text-rose-600" />
                 {seg.node.title}
+                {recoveryBadge && (
+                  <span className="rounded-full border border-rose-200 bg-white/90 px-2 py-0.5 text-[10px] font-medium text-rose-700">
+                    {recoveryBadge}
+                  </span>
+                )}
               </span>
               <button
                 type="button"
@@ -664,12 +709,100 @@ function AssistantTurnCard({
                 className="inline-flex items-center gap-1 text-[10px] font-medium text-rose-700 hover:underline"
               >
                 <GitFork className="h-3 w-3" />
-                {locale === 'zh' ? '溯源' : 'Trace'}
+                {t.chat.traceLink}
               </button>
             </div>
             <pre className="whitespace-pre-wrap break-words font-mono text-[11px] leading-relaxed text-rose-800">
               {seg.node.content}
             </pre>
+            {recoveryHint && (
+              <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-rose-200/80 bg-white/90 px-2.5 py-2 text-[11px] text-slate-700">
+                <span className="leading-snug">{recoveryHint}</span>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  {recoveryDoneMsg && (
+                    <span className="inline-flex items-center gap-1 rounded-md bg-emerald-50 px-2 py-1 text-[11px] font-medium text-emerald-700">
+                      <Check className="h-3 w-3" />
+                      {recoveryDoneMsg}
+                    </span>
+                  )}
+                  {errorCategory === 'auth_expired' && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          openAuthModal({
+                            agentId: seg.node.agentId,
+                            initialMode:
+                              seg.node.agentId === 'dsh' || seg.node.agentId === 'pi' ? 'apikey' : 'oauth'
+                          })
+                        }
+                        className="rounded-md bg-slate-900 px-2.5 py-1 text-[11px] font-medium text-white transition hover:bg-slate-800"
+                      >
+                        {recovery.reloginBtn}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openSettings('accounts')}
+                        className="rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 transition hover:bg-slate-50"
+                      >
+                        {recovery.openAccountsBtn}
+                      </button>
+                    </>
+                  )}
+                  {errorCategory === 'context_overflow' && taskIdForTurn && (
+                    <button
+                      type="button"
+                      disabled={isRecoveryBusy}
+                      onClick={async () => {
+                        setRecoveryBusyNodeId(seg.node.id);
+                        try {
+                          await api.executeSlashCommand(taskIdForTurn, {
+                            input: '/compact'
+                          });
+                        } finally {
+                          setRecoveryBusyNodeId(null);
+                        }
+                      }}
+                      className="inline-flex items-center gap-1 rounded-md bg-slate-900 px-2.5 py-1 text-[11px] font-medium text-white transition hover:bg-slate-800 disabled:opacity-60"
+                    >
+                      {isRecoveryBusy && <Loader2 className="h-3 w-3 animate-spin" />}
+                      {isRecoveryBusy ? recovery.compactingBtn : recovery.compactBtn}
+                    </button>
+                  )}
+                  {errorCategory === 'model_unavailable' && taskIdForTurn && (
+                    <button
+                      type="button"
+                      disabled={isRecoveryBusy}
+                      onClick={async () => {
+                        setRecoveryBusyNodeId(seg.node.id);
+                        try {
+                          await api.updateTask(taskIdForTurn, { activeModel: null });
+                          setRecoveryDoneByNode((prev) => ({
+                            ...prev,
+                            [seg.node.id]: recovery.modelResetDone
+                          }));
+                        } finally {
+                          setRecoveryBusyNodeId(null);
+                        }
+                      }}
+                      className="inline-flex items-center gap-1 rounded-md bg-slate-900 px-2.5 py-1 text-[11px] font-medium text-white transition hover:bg-slate-800 disabled:opacity-60"
+                    >
+                      {isRecoveryBusy && <Loader2 className="h-3 w-3 animate-spin" />}
+                      {recovery.resetModelBtn}
+                    </button>
+                  )}
+                  {errorCategory === 'rate_limited' && (
+                    <button
+                      type="button"
+                      onClick={() => openSettings('accounts')}
+                      className="rounded-md bg-slate-900 px-2.5 py-1 text-[11px] font-medium text-white transition hover:bg-slate-800"
+                    >
+                      {recovery.openAccountsBtn}
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
           </div>
         );
       })}

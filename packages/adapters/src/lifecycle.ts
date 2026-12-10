@@ -226,7 +226,7 @@ function decodeJwtPayload(jwt?: string): Record<string, unknown> | null {
   }
 }
 
-const DSH_RUNNER_VERSION = '0.6.0';
+const DSH_RUNNER_VERSION = '0.7.0';
 
 export function ensureManagedDshRunner(): void {
   const runnerPath = path.join(os.homedir(), '.phasor', 'bin', 'dsh-runner.cjs');
@@ -396,7 +396,13 @@ function resolveAnthropicMessagesEndpoint(rawBaseUrl) {
   return baseUrl + '/v1/messages';
 }
 
-async function streamAnthropic(prompt, resolvedModel, apiKey, rawBaseUrl, onThought, onMessage) {
+function resolveDshContextWindow(modelName) {
+  const m = String(modelName || '').toLowerCase();
+  if (/claude|kimi|glm-5|gemini/i.test(m)) return 200000;
+  return 128000;
+}
+
+async function streamAnthropic(prompt, resolvedModel, apiKey, rawBaseUrl, onThought, onMessage, onUsage) {
   const endpoint = resolveAnthropicMessagesEndpoint(rawBaseUrl);
   const res = await fetch(endpoint, {
     method: 'POST',
@@ -419,6 +425,10 @@ async function streamAnthropic(prompt, resolvedModel, apiKey, rawBaseUrl, onThou
   }
 
   let buffer = '';
+  let inputTokens = 0;
+  let outputTokens = 0;
+  let sawUsage = false;
+  let outputChars = 0;
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
 
@@ -435,15 +445,39 @@ async function streamAnthropic(prompt, resolvedModel, apiKey, rawBaseUrl, onThou
       if (!payload || payload === '[DONE]') continue;
       try {
         const parsed = JSON.parse(payload);
-        if (parsed.type === 'content_block_delta' && parsed.delta) {
+        if (parsed.type === 'message_start' && parsed.message && parsed.message.usage) {
+          const u = parsed.message.usage;
+          if (typeof u.input_tokens === 'number') {
+            inputTokens = u.input_tokens + (typeof u.cache_read_input_tokens === 'number' ? u.cache_read_input_tokens : 0);
+            sawUsage = true;
+          }
+        } else if (parsed.type === 'message_delta' && parsed.usage) {
+          if (typeof parsed.usage.output_tokens === 'number') {
+            outputTokens = parsed.usage.output_tokens;
+            sawUsage = true;
+          }
+        } else if (parsed.type === 'content_block_delta' && parsed.delta) {
           if (parsed.delta.type === 'thinking_delta' && parsed.delta.thinking) {
+            outputChars += parsed.delta.thinking.length;
             onThought(parsed.delta.thinking);
           } else if (parsed.delta.type === 'text_delta' && parsed.delta.text) {
+            outputChars += parsed.delta.text.length;
             onMessage(parsed.delta.text);
           }
         }
       } catch {}
     }
+  }
+
+  if (onUsage) {
+    const inTok = sawUsage && inputTokens > 0 ? inputTokens : Math.max(1, Math.ceil(String(prompt || '').length / 3.5));
+    const outTok = sawUsage && outputTokens > 0 ? outputTokens : Math.max(1, Math.ceil(outputChars / 3.5));
+    onUsage({
+      inputTokens: inTok,
+      outputTokens: outTok,
+      contextUsedTokens: inTok + outTok,
+      contextWindowSize: resolveDshContextWindow(resolvedModel)
+    });
   }
 }
 
@@ -451,27 +485,16 @@ async function streamOpenAiRound(endpoint, apiKey, resolvedModel, messages, tool
   const body = {
     model: resolvedModel,
     messages,
-    stream: true
+    stream: true,
+    stream_options: { include_usage: true }
   };
   if (tools && tools.length > 0) {
     body.tools = tools;
     body.tool_choice = 'auto';
   }
 
-  let res = await fetch(endpoint, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: 'Bearer ' + apiKey
-    },
-    body: JSON.stringify(body)
-  });
-
-  // Fallback gracefully if an upstream endpoint/model does not support function calling tools
-  if (!res.ok && res.status === 400 && body.tools) {
-    delete body.tools;
-    delete body.tool_choice;
-    res = await fetch(endpoint, {
+  const doPost = () =>
+    fetch(endpoint, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -479,6 +502,18 @@ async function streamOpenAiRound(endpoint, apiKey, resolvedModel, messages, tool
       },
       body: JSON.stringify(body)
     });
+
+  let res = await doPost();
+
+  // Fallback gracefully if an upstream relay rejects stream_options or function calling tools
+  if (!res.ok && res.status === 400 && body.stream_options) {
+    delete body.stream_options;
+    res = await doPost();
+  }
+  if (!res.ok && res.status === 400 && body.tools) {
+    delete body.tools;
+    delete body.tool_choice;
+    res = await doPost();
   }
 
   if (!res.ok) {
@@ -489,6 +524,7 @@ async function streamOpenAiRound(endpoint, apiKey, resolvedModel, messages, tool
   let buffer = '';
   let assistantContent = '';
   let assistantReasoning = '';
+  let usage = null;
   const toolCallMap = new Map();
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
@@ -506,6 +542,23 @@ async function streamOpenAiRound(endpoint, apiKey, resolvedModel, messages, tool
       if (!payload || payload === '[DONE]') continue;
       try {
         const parsed = JSON.parse(payload);
+        if (parsed.usage && typeof parsed.usage === 'object') {
+          const inTok = typeof parsed.usage.prompt_tokens === 'number'
+            ? parsed.usage.prompt_tokens
+            : (typeof parsed.usage.input_tokens === 'number' ? parsed.usage.input_tokens : null);
+          const outTok = typeof parsed.usage.completion_tokens === 'number'
+            ? parsed.usage.completion_tokens
+            : (typeof parsed.usage.output_tokens === 'number' ? parsed.usage.output_tokens : null);
+          if (inTok !== null || outTok !== null) {
+            usage = {
+              inputTokens: inTok ?? 0,
+              outputTokens: outTok ?? 0,
+              totalTokens: typeof parsed.usage.total_tokens === 'number'
+                ? parsed.usage.total_tokens
+                : (inTok ?? 0) + (outTok ?? 0)
+            };
+          }
+        }
         const delta = parsed.choices && parsed.choices[0] && parsed.choices[0].delta;
         if (!delta) continue;
         if (delta.reasoning_content) {
@@ -539,10 +592,10 @@ async function streamOpenAiRound(endpoint, apiKey, resolvedModel, messages, tool
     }))
     .filter((tc) => tc.function.name);
 
-  return { assistantContent, assistantReasoning, toolCalls };
+  return { assistantContent, assistantReasoning, toolCalls, usage };
 }
 
-async function streamDeepSeek(prompt, model, onThought, onMessage, onToolEvent, depth = 0) {
+async function streamDeepSeek(prompt, model, onThought, onMessage, onToolEvent, depth = 0, onUsage = null) {
   const apiKey = process.env.DEEPSEEK_API_KEY || process.env.OPENAI_API_KEY || '';
   if (!apiKey) {
     throw new Error('DEEPSEEK_API_KEY is not configured. Configure an API Key in Phasor Settings -> Accounts.');
@@ -552,15 +605,38 @@ async function streamDeepSeek(prompt, model, onThought, onMessage, onToolEvent, 
   const protocol = (process.env.DEEPSEEK_API_PROTOCOL || 'openai').toLowerCase();
 
   if (protocol === 'anthropic') {
-    return streamAnthropic(prompt, resolvedModel, apiKey, rawBaseUrl, onThought, onMessage);
+    return streamAnthropic(prompt, resolvedModel, apiKey, rawBaseUrl, onThought, onMessage, depth === 0 ? onUsage : null);
   }
 
   const endpoint = resolveChatCompletionsEndpoint(rawBaseUrl);
   const tools = buildDshTools(depth < MAX_SUBAGENT_DEPTH);
   const messages = [{ role: 'user', content: prompt || 'Hello' }];
+  const contextWindowSize = resolveDshContextWindow(resolvedModel);
+  let cumulativeOut = 0;
 
   for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
     const res = await streamOpenAiRound(endpoint, apiKey, resolvedModel, messages, tools, onThought, onMessage);
+    if (depth === 0 && onUsage) {
+      if (res.usage) {
+        cumulativeOut += res.usage.outputTokens;
+        onUsage({
+          inputTokens: res.usage.inputTokens,
+          outputTokens: cumulativeOut,
+          contextUsedTokens: res.usage.totalTokens || (res.usage.inputTokens + res.usage.outputTokens),
+          contextWindowSize
+        });
+      } else {
+        const approxIn = Math.max(1, Math.ceil(JSON.stringify(messages).length / 3.5));
+        const approxOut = Math.max(1, Math.ceil((res.assistantContent.length + res.assistantReasoning.length) / 3.5));
+        cumulativeOut += approxOut;
+        onUsage({
+          inputTokens: approxIn,
+          outputTokens: cumulativeOut,
+          contextUsedTokens: approxIn + approxOut,
+          contextWindowSize
+        });
+      }
+    }
     if (!res.toolCalls || res.toolCalls.length === 0) {
       return res.assistantContent;
     }
@@ -723,6 +799,7 @@ if (args.includes('--acp') || args.includes('acp')) {
       const blocks = Array.isArray(params && params.prompt) ? params.prompt : [];
       const text = blocks.map((b) => (b && typeof b.text === 'string' ? b.text : '')).join('\\n').trim();
       const sessionId = (params && params.sessionId) || 'dsh-session';
+      let lastUsage = null;
       try {
         await streamDeepSeek(
           text,
@@ -794,9 +871,37 @@ if (args.includes('--acp') || args.includes('acp')) {
                 }
               });
             }
+          },
+          0,
+          (usage) => {
+            lastUsage = usage;
+            send({
+              method: 'session/update',
+              params: {
+                sessionId,
+                update: {
+                  sessionUpdate: 'usage_update',
+                  used: usage.contextUsedTokens,
+                  size: usage.contextWindowSize
+                }
+              }
+            });
           }
         );
-        send({ id, result: { stopReason: 'end_turn' } });
+        send({
+          id,
+          result: {
+            stopReason: 'end_turn',
+            ...(lastUsage
+              ? {
+                  usage: {
+                    input_tokens: lastUsage.inputTokens,
+                    output_tokens: lastUsage.outputTokens
+                  }
+                }
+              : {})
+          }
+        });
       } catch (err) {
         send({ id, error: { code: -32000, message: err && err.message ? err.message : String(err) } });
       }
