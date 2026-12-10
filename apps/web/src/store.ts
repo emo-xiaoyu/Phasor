@@ -892,8 +892,28 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
       settingsTab: tab ?? state.settingsTab
     })),
   closeSettings: () => set({ showSettingsModal: false }),
-  openAuthModal: (opts) => set({ authModalState: { open: true, ...opts } }),
-  closeAuthModal: () => set({ authModalState: null }),
+  openAuthModal: (opts) =>
+    set((state) => {
+      const cur = state.activeLoginSession;
+      const clearStale =
+        cur &&
+        (cur.status === 'completed' || cur.status === 'failed' || cur.status === 'cancelled');
+      return {
+        authModalState: { open: true, ...opts },
+        ...(clearStale ? { activeLoginSession: null } : {})
+      };
+    }),
+  closeAuthModal: () =>
+    set((state) => {
+      const cur = state.activeLoginSession;
+      const clearStale =
+        cur &&
+        (cur.status === 'completed' || cur.status === 'failed' || cur.status === 'cancelled');
+      return {
+        authModalState: null,
+        ...(clearStale ? { activeLoginSession: null } : {})
+      };
+    }),
   async startAgentInstall(agentId, useMirror = false) {
     const job = await api.startAgentInstall(agentId, useMirror);
     set((state) => ({
@@ -1204,7 +1224,8 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
   },
 
   async refreshAgents() {
-    const [agents, quotas] = await Promise.all([api.getAgents(true), api.listQuotas()]);
+    const agents = await api.getAgents(true);
+    const quotas = await api.listQuotas();
     set({ agents, quotas });
     void get().refreshProviderBalances(true);
   },
@@ -1548,10 +1569,6 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
       }
       if (session.status === 'completed') {
         void get().refreshAgents();
-        void api
-          .listQuotas()
-          .then((quotas) => set({ quotas }))
-          .catch(() => {});
       }
     } else if (evt.event === 'bot.status') {
       set((state) => ({
