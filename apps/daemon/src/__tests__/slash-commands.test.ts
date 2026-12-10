@@ -228,6 +228,35 @@ describe('per-agent slash commands and daemon execution', () => {
       expect.objectContaining({ isNativeSlashCommand: true })
     );
 
+    // WorkBuddy native /deep-research & /compact passthrough + .codebuddy/commands discovery
+    fs.mkdirSync(path.join(repoDir, '.codebuddy', 'commands'), { recursive: true });
+    fs.writeFileSync(
+      path.join(repoDir, '.codebuddy', 'commands', 'wb-check.md'),
+      '---\ndescription: Run WorkBuddy custom check\n---\nCheck everything.',
+      'utf8'
+    );
+    runtime.updateTask(task.id, { activeAgentId: 'workbuddy' });
+    const wbTask = runtime.getTask(task.id)!;
+    wbTask.sessionIds = { ...wbTask.sessionIds, workbuddy: 'wb-session-001' };
+
+    const wbCmds = runtime.listAgentSlashCommands('workbuddy', task.id);
+    expect(wbCmds.find((c) => c.name === 'wb-check')?.source).toBe('native');
+
+    const wbResearchRes = await runtime.executeSlashCommand(task.id, {
+      input: '/deep-research 评估 ACP 架构'
+    });
+    expect(wbResearchRes.ok).toBe(true);
+    expect(wbResearchRes.action).toBe('native');
+    expect(startRunSpy).toHaveBeenCalledWith(
+      task.id,
+      expect.objectContaining({ prompt: '/deep-research 评估 ACP 架构' }),
+      expect.objectContaining({ isNativeSlashCommand: true })
+    );
+
+    const wbCompactRes = await runtime.executeSlashCommand(task.id, { input: '/compact' });
+    expect(wbCompactRes.ok).toBe(true);
+    expect(wbCompactRes.action).toBe('compact_native');
+
     startRunSpy.mockRestore();
   });
 });

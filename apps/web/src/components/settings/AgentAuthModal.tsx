@@ -28,6 +28,7 @@ const DEFAULT_ENV_KEY: Partial<Record<AgentId, string>> = {
   gemini: 'GEMINI_API_KEY',
   antigravity: 'GEMINI_API_KEY',
   opencode: 'OPENAI_API_KEY',
+  workbuddy: 'CODEBUDDY_API_KEY',
   pi: 'MINIMAX_API_KEY',
   dsh: 'DEEPSEEK_API_KEY'
 };
@@ -113,6 +114,10 @@ export function AgentAuthModal() {
       setAcctName('DeepSeek 官方 Key');
       setPlanLabel('按量计费');
       setEnvKey('DEEPSEEK_API_KEY');
+    } else if (agent.id === 'workbuddy') {
+      setAcctName('WorkBuddy API Key');
+      setPlanLabel('CODEBUDDY_API_KEY');
+      setEnvKey('CODEBUDDY_API_KEY');
     } else {
       setAcctName('');
       setPlanLabel('');
@@ -251,9 +256,13 @@ export function AgentAuthModal() {
                     ? isZh
                       ? '支持 Pi 官方浏览器 OAuth 订阅登录，或按厂商配置官方 API Key 自动解锁该厂商模型。'
                       : 'Sign in with Pi official OAuth or add a vendor API key to unlock that vendor’s models.'
-                    : isZh
-                      ? '配置 DeepSeek 官方 API Key，自动实时查询账户余额并支持按量计费调用。'
-                      : 'Configure your official DeepSeek API key with live credit balance inspection.'}
+                    : agent.id === 'workbuddy'
+                      ? isZh
+                        ? '支持 WorkBuddy 官方浏览器登录（中国站微信 / 国际站 Google & GitHub / 企业 iOA），或配置官方 CODEBUDDY_API_KEY。'
+                        : 'Sign in via WorkBuddy official browser OAuth (CN WeChat / International / Enterprise iOA), or configure CODEBUDDY_API_KEY.'
+                      : isZh
+                        ? '配置 DeepSeek 官方 API Key，自动实时查询账户余额并支持按量计费调用。'
+                        : 'Configure your official DeepSeek API key with live credit balance inspection.'}
               </p>
             </div>
           </div>

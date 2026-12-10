@@ -50,6 +50,8 @@ export function getAgentBadgeColor(id: string): string {
       return 'bg-violet-50 text-violet-600 border-violet-200';
     case 'opencode':
       return 'bg-teal-50 text-teal-600 border-teal-200';
+    case 'workbuddy':
+      return 'bg-cyan-50 text-cyan-700 border-cyan-200';
     default:
       return 'bg-slate-100 text-slate-600 border-slate-200';
   }

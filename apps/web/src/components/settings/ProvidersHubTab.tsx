@@ -54,7 +54,7 @@ const PROVIDER_PRESETS: ProviderPreset[] = [
     defaultModels: [
       { id: 'doubao-seed-code', label: 'Doubao Seed Code', contextWindow: '256k', maxOutput: '16k', reasoningEfforts: ['low', 'high'], supportsVision: true }
     ],
-    defaultTargets: ['claude', 'codex', 'opencode', 'pi', 'dsh']
+    defaultTargets: ['claude', 'codex', 'opencode', 'pi', 'dsh', 'workbuddy']
   },
   {
     presetId: 'volcengine-coding',
@@ -70,7 +70,7 @@ const PROVIDER_PRESETS: ProviderPreset[] = [
     defaultModels: [
       { id: 'ark-code-latest', label: 'Ark Code Latest', contextWindow: '256k', maxOutput: '16k', reasoningEfforts: ['low', 'high'], supportsVision: false }
     ],
-    defaultTargets: ['claude', 'codex', 'opencode', 'pi', 'dsh']
+    defaultTargets: ['claude', 'codex', 'opencode', 'pi', 'dsh', 'workbuddy']
   },
   {
     presetId: 'zhipu-glm',
@@ -87,7 +87,7 @@ const PROVIDER_PRESETS: ProviderPreset[] = [
       { id: 'glm-5', label: 'GLM-5', contextWindow: '200k', maxOutput: '16k', reasoningEfforts: ['low', 'high'], supportsVision: true },
       { id: 'glm-4.5-air', label: 'GLM-4.5 Air', contextWindow: '128k', maxOutput: '8k', reasoningEfforts: [], supportsVision: false }
     ],
-    defaultTargets: ['claude', 'codex', 'opencode', 'pi', 'dsh']
+    defaultTargets: ['claude', 'codex', 'opencode', 'pi', 'dsh', 'workbuddy']
   },
   {
     presetId: 'zai-glm',
@@ -105,7 +105,7 @@ const PROVIDER_PRESETS: ProviderPreset[] = [
       { id: 'glm-5.3', label: 'GLM-5.3', contextWindow: '1M', maxOutput: '16k', reasoningEfforts: ['low', 'medium', 'high'], supportsVision: true },
       { id: 'glm-5.3-flash', label: 'GLM-5.3 Flash', contextWindow: '1M', maxOutput: '16k', reasoningEfforts: ['low', 'medium', 'high'], supportsVision: false }
     ],
-    defaultTargets: ['claude', 'codex', 'opencode', 'pi', 'dsh']
+    defaultTargets: ['claude', 'codex', 'opencode', 'pi', 'dsh', 'workbuddy']
   },
   {
     presetId: 'kimi-code',
@@ -121,7 +121,7 @@ const PROVIDER_PRESETS: ProviderPreset[] = [
     defaultModels: [
       { id: 'kimi-for-coding', label: 'Kimi For Coding', contextWindow: '256k', maxOutput: '16k', reasoningEfforts: ['medium', 'high'], supportsVision: true }
     ],
-    defaultTargets: ['claude', 'codex', 'opencode', 'pi', 'dsh']
+    defaultTargets: ['claude', 'codex', 'opencode', 'pi', 'dsh', 'workbuddy']
   },
   {
     presetId: 'minimax-cn',
@@ -136,7 +136,7 @@ const PROVIDER_PRESETS: ProviderPreset[] = [
     defaultModels: [
       { id: 'MiniMax-M2.5', label: 'MiniMax M2.5', contextWindow: '200k', maxOutput: '16k', reasoningEfforts: ['low', 'high'], supportsVision: false }
     ],
-    defaultTargets: ['claude', 'opencode', 'pi', 'dsh']
+    defaultTargets: ['claude', 'opencode', 'pi', 'dsh', 'workbuddy']
   },
   {
     presetId: 'minimax-global',
@@ -151,7 +151,7 @@ const PROVIDER_PRESETS: ProviderPreset[] = [
     defaultModels: [
       { id: 'MiniMax-M2.5', label: 'MiniMax M2.5', contextWindow: '200k', maxOutput: '16k', reasoningEfforts: ['low', 'high'], supportsVision: false }
     ],
-    defaultTargets: ['claude', 'opencode', 'pi', 'dsh']
+    defaultTargets: ['claude', 'opencode', 'pi', 'dsh', 'workbuddy']
   },
   {
     presetId: 'bailian',
@@ -167,7 +167,7 @@ const PROVIDER_PRESETS: ProviderPreset[] = [
     defaultModels: [
       { id: 'qwen3-coder-plus', label: 'Qwen3 Coder Plus', contextWindow: '256k', maxOutput: '16k', reasoningEfforts: ['medium', 'high'], supportsVision: false }
     ],
-    defaultTargets: ['claude', 'codex', 'opencode', 'pi', 'dsh']
+    defaultTargets: ['claude', 'codex', 'opencode', 'pi', 'dsh', 'workbuddy']
   },
   {
     presetId: 'deepseek',
@@ -183,7 +183,7 @@ const PROVIDER_PRESETS: ProviderPreset[] = [
       { id: 'deepseek-chat', label: 'DeepSeek V3', contextWindow: '128k', maxOutput: '8k', reasoningEfforts: [], supportsVision: false },
       { id: 'deepseek-reasoner', label: 'DeepSeek R1', contextWindow: '128k', maxOutput: '16k', reasoningEfforts: ['high'], supportsVision: false }
     ],
-    defaultTargets: ['claude', 'opencode', 'pi', 'dsh']
+    defaultTargets: ['claude', 'opencode', 'pi', 'dsh', 'workbuddy']
   },
   {
     presetId: 'cliproxy',
@@ -197,7 +197,7 @@ const PROVIDER_PRESETS: ProviderPreset[] = [
     },
     badge: 'CLI',
     defaultModels: [],
-    defaultTargets: ['claude', 'codex', 'opencode', 'pi', 'dsh']
+    defaultTargets: ['claude', 'codex', 'opencode', 'pi', 'dsh', 'workbuddy']
   },
   {
     presetId: 'custom',
@@ -215,6 +215,7 @@ const DISTRIBUTABLE_AGENTS: Array<{ id: AgentId; label: string }> = [
   { id: 'claude', label: 'Claude Code' },
   { id: 'codex', label: 'Codex' },
   { id: 'opencode', label: 'OpenCode' },
+  { id: 'workbuddy', label: 'WorkBuddy' },
   { id: 'pi', label: 'Pi' },
   { id: 'antigravity', label: 'Antigravity' },
   { id: 'gemini', label: 'Gemini CLI' },

@@ -18,6 +18,7 @@ import qwenIcon from '@lobehub/icons-static-svg/icons/qwen-color.svg';
 import siliconcloudIcon from '@lobehub/icons-static-svg/icons/siliconcloud-color.svg';
 import togetherIcon from '@lobehub/icons-static-svg/icons/together-color.svg';
 import volcengineIcon from '@lobehub/icons-static-svg/icons/volcengine-color.svg';
+import workbuddyIcon from '@lobehub/icons-static-svg/icons/workbuddy-color.svg';
 import xaiIcon from '@lobehub/icons-static-svg/icons/xai.svg';
 import zaiIcon from '@lobehub/icons-static-svg/icons/zai.svg';
 import zhipuIcon from '@lobehub/icons-static-svg/icons/zhipu-color.svg';
@@ -37,6 +38,8 @@ const AGENT_SVG_MAP: Record<string, string> = {
   pi: piIcon,
   dsh: deepseekIcon,
   opencode: opencodeIcon,
+  workbuddy: workbuddyIcon,
+  codebuddy: workbuddyIcon,
   kimi: kimiIcon,
   qwen: qwenIcon
 };

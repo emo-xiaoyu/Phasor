@@ -464,6 +464,19 @@ export class PhasorStore {
         updatedAt: now
       },
       {
+        id: 'profile-workbuddy-main',
+        name: 'WorkBuddy ACP Local Auth',
+        agentId: 'workbuddy',
+        envOverrides: {},
+        quotaUsedPercent: 0,
+        status: 'healthy',
+        isDefault: true,
+        autoFallback: true,
+        fallbackAgentId: null,
+        fallbackProfileId: null,
+        updatedAt: now
+      },
+      {
         id: 'profile-sim-default',
         name: 'Simulator Primary',
         agentId: 'simulator',
