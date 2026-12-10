@@ -654,7 +654,7 @@ export function App() {
                 {botEnabled ? t.app.botOn : t.app.bot}
               </span>
               {botActiveAlertsCount > 0 && (
-                <span className="rounded-full bg-amber-500 px-1.5 py-0 text-[9px] font-bold text-white">
+                <span className="rounded-full bg-emerald-600 px-1.5 py-0 text-[9px] font-bold text-white">
                   {botActiveAlertsCount}
                 </span>
               )}

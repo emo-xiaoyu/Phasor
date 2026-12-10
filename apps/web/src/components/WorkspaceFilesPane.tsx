@@ -34,7 +34,7 @@ import {
   WrapText,
   X
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { api, buildRawMediaUrl } from '../api';
 import { useI18n } from '../i18n';
 import {
@@ -141,13 +141,13 @@ function buildFileTree(paths: string[]): TreeFolder {
 
 function getFolderTint(name: string): string {
   const lower = name.toLowerCase();
-  if (lower === 'apps') return 'text-rose-500';
+  if (lower === 'apps') return 'text-indigo-500';
   if (lower === 'packages') return 'text-blue-500';
   if (lower === 'docs') return 'text-sky-500';
-  if (lower === 'scripts') return 'text-slate-600';
+  if (lower === 'scripts') return 'text-slate-500';
   if (lower === 'src') return 'text-emerald-600';
-  if (lower.startsWith('.')) return 'text-indigo-500';
-  return 'text-amber-500';
+  if (lower.startsWith('.')) return 'text-violet-500';
+  return 'text-sky-500/80';
 }
 
 function renderFileBadge(fileName: string) {
@@ -191,14 +191,102 @@ function renderFileBadge(fileName: string) {
 const TOKEN_REGEX =
   /(\/\/.*$|\/\*[\s\S]*?\*\/|#.*$)|('(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|`(?:\\.|[^`\\])*`)|\b(import|from|export|default|const|let|var|function|async|await|return|if|else|for|of|in|while|switch|case|break|continue|try|catch|finally|throw|new|class|interface|type|extends|implements|true|false|null|undefined|void|typeof|as)\b|\b(require|console|process|Buffer|Promise|Math|JSON|Object|Array|String|Number|Boolean|Map|Set|Error|app|document|window)\b|\b(\d+(?:\.\d+)?)\b/g;
 
+async function copyTextReliable(text: string): Promise<boolean> {
+  if (!text) return false;
+  if (navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // Fall through to execCommand fallback
+    }
+  }
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.left = '-9999px';
+    ta.style.top = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand('copy');
+    document.body.removeChild(ta);
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+interface SearchHighlightSpec {
+  query: string;
+  activeLineNumber: number | null;
+}
+
+function findCaseInsensitiveRanges(lineText: string, query: string): Array<{ start: number; end: number }> {
+  if (!query || !lineText) return [];
+  const lowerLine = lineText.toLowerCase();
+  const lowerQuery = query.toLowerCase();
+  const ranges: Array<{ start: number; end: number }> = [];
+  let pos = 0;
+  while (pos <= lowerLine.length - lowerQuery.length) {
+    const found = lowerLine.indexOf(lowerQuery, pos);
+    if (found < 0) break;
+    ranges.push({ start: found, end: found + lowerQuery.length });
+    pos = found + lowerQuery.length;
+  }
+  return ranges;
+}
+
 function renderTextWithWordHighlight(
   segmentText: string,
   fullLineText: string,
   segmentStartOffset: number,
   lineIndex: number,
   wordAnchor: WordOccurrenceAnchor | null,
-  keyPrefix: string
+  keyPrefix: string,
+  searchSpec: SearchHighlightSpec | null = null
 ): React.ReactNode {
+  if (searchSpec?.query) {
+    const lineRanges = findCaseInsensitiveRanges(fullLineText, searchSpec.query);
+    if (lineRanges.length === 0) return segmentText;
+    const segEnd = segmentStartOffset + segmentText.length;
+    const overlaps: Array<{ start: number; end: number }> = [];
+    for (const r of lineRanges) {
+      const s = Math.max(r.start, segmentStartOffset);
+      const e = Math.min(r.end, segEnd);
+      if (s < e) {
+        overlaps.push({ start: s - segmentStartOffset, end: e - segmentStartOffset });
+      }
+    }
+    if (overlaps.length === 0) return segmentText;
+    const isActiveLine = searchSpec.activeLineNumber === lineIndex + 1;
+    const nodes: React.ReactNode[] = [];
+    let cursor = 0;
+    overlaps.forEach((ov, idx) => {
+      if (ov.start > cursor) {
+        nodes.push(<span key={`${keyPrefix}-st-${idx}`}>{segmentText.slice(cursor, ov.start)}</span>);
+      }
+      nodes.push(
+        <mark
+          key={`${keyPrefix}-sm-${idx}`}
+          className={
+            isActiveLine
+              ? 'rounded-[2px] bg-emerald-300/90 font-semibold text-emerald-950 ring-1 ring-inset ring-emerald-500/80'
+              : 'rounded-[2px] bg-emerald-200/75 text-inherit ring-1 ring-inset ring-emerald-400/60'
+          }
+        >
+          {segmentText.slice(ov.start, ov.end)}
+        </mark>
+      );
+      cursor = ov.end;
+    });
+    if (cursor < segmentText.length) {
+      nodes.push(<span key={`${keyPrefix}-st-tail`}>{segmentText.slice(cursor)}</span>);
+    }
+    return nodes;
+  }
+
   if (!wordAnchor?.word || !segmentText.includes(wordAnchor.word)) {
     return segmentText;
   }
@@ -212,8 +300,8 @@ function renderTextWithWordHighlight(
         key={`${keyPrefix}-wm-${idx}`}
         className={
           lineIndex === wordAnchor.lineIndex && part.startOffset === wordAnchor.startOffset
-            ? 'rounded-[2px] bg-sky-300/75 text-inherit ring-1 ring-inset ring-sky-500/70'
-            : 'rounded-[2px] bg-sky-200/75 text-inherit ring-1 ring-inset ring-sky-400/50'
+            ? 'rounded-[2px] bg-emerald-300/85 text-emerald-950 ring-1 ring-inset ring-emerald-500/70'
+            : 'rounded-[2px] bg-emerald-100/90 text-inherit ring-1 ring-inset ring-emerald-400/55'
         }
       >
         {part.text}
@@ -228,12 +316,21 @@ function renderHighlightedLine(
   line: string,
   filePath: string | null,
   lineIndex: number,
-  wordAnchor: WordOccurrenceAnchor | null
+  wordAnchor: WordOccurrenceAnchor | null,
+  searchSpec: SearchHighlightSpec | null = null
 ) {
   if (!line) return ' ';
   const lower = (filePath ?? '').toLowerCase();
   if (lower.endsWith('.md') || lower.endsWith('.txt')) {
-    const content = renderTextWithWordHighlight(line, line, 0, lineIndex, wordAnchor, `md-${lineIndex}`);
+    const content = renderTextWithWordHighlight(
+      line,
+      line,
+      0,
+      lineIndex,
+      wordAnchor,
+      `md-${lineIndex}`,
+      searchSpec
+    );
     if (/^#{1,6}\s/.test(line)) {
       return <span className="font-semibold text-sky-700">{content}</span>;
     }
@@ -251,7 +348,15 @@ function renderHighlightedLine(
       const plain = line.slice(lastIndex, match.index);
       parts.push(
         <span key={key++}>
-          {renderTextWithWordHighlight(plain, line, lastIndex, lineIndex, wordAnchor, `p-${lineIndex}-${key}`)}
+          {renderTextWithWordHighlight(
+            plain,
+            line,
+            lastIndex,
+            lineIndex,
+            wordAnchor,
+            `p-${lineIndex}-${key}`,
+            searchSpec
+          )}
         </span>
       );
     }
@@ -263,7 +368,8 @@ function renderHighlightedLine(
       tokOffset,
       lineIndex,
       wordAnchor,
-      `t-${lineIndex}-${key}`
+      `t-${lineIndex}-${key}`,
+      searchSpec
     );
     if (commentTok) {
       parts.push(
@@ -305,7 +411,15 @@ function renderHighlightedLine(
     const tail = line.slice(lastIndex);
     parts.push(
       <span key={key++}>
-        {renderTextWithWordHighlight(tail, line, lastIndex, lineIndex, wordAnchor, `tail-${lineIndex}`)}
+        {renderTextWithWordHighlight(
+          tail,
+          line,
+          lastIndex,
+          lineIndex,
+          wordAnchor,
+          `tail-${lineIndex}`,
+          searchSpec
+        )}
       </span>
     );
   }
@@ -325,8 +439,15 @@ export function WorkspaceFilesPane({
 }: WorkspaceFilesPaneProps) {
   const { t, locale } = useI18n();
   const isZh = locale === 'zh';
-  const { previewFile, setPreviewFile, openFileInInspector, refreshDiff, selectTask, insertTextIntoComposer } =
-    usePhasorStore();
+  const {
+    previewFile,
+    setPreviewFile,
+    openFileInInspector,
+    refreshDiff,
+    selectTask,
+    insertTextIntoComposer,
+    setViewMode: setMainViewMode
+  } = usePhasorStore();
 
   const [viewMode, setViewMode] = useState<'explorer' | 'artifacts'>('explorer');
   const [treeFilter, setTreeFilter] = useState('');
@@ -339,12 +460,13 @@ export function WorkspaceFilesPane({
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState('');
   const [saving, setSaving] = useState(false);
-  const [saveToast, setSaveToast] = useState<string | null>(null);
+  const [saveToast, setSaveToast] = useState<{ text: string; tone?: 'ok' | 'error' } | null>(null);
   const [copied, setCopied] = useState(false);
   const [wordWrap, setWordWrap] = useState(false);
   const [showInFileSearch, setShowInFileSearch] = useState(false);
   const [inFileQuery, setInFileQuery] = useState('');
   const [inFileCursor, setInFileCursor] = useState(0);
+  const [mdMatchCount, setMdMatchCount] = useState(0);
   const [openHeaderMenu, setOpenHeaderMenu] = useState<'open' | 'more' | 'tree' | null>(null);
   const [refreshingTree, setRefreshingTree] = useState(false);
   const [fileViewMode, setFileViewMode] = useState<'preview' | 'code' | 'diff'>('code');
@@ -359,6 +481,8 @@ export function WorkspaceFilesPane({
   const diffRowRefs = useRef<Record<number, HTMLTableRowElement | null>>({});
   const menuContainerRef = useRef<HTMLDivElement | null>(null);
   const inFileInputRef = useRef<HTMLInputElement | null>(null);
+  const markdownPreviewRef = useRef<HTMLDivElement | null>(null);
+  const mdMarksRef = useRef<HTMLElement[]>([]);
 
   const changedSet = useMemo(() => new Set(changedFiles.map((f) => f.replace(/\\/g, '/'))), [changedFiles]);
   const parsedGitFiles = useMemo(() => parseUnifiedDiffFiles(rawDiff), [rawDiff]);
@@ -505,9 +629,9 @@ export function WorkspaceFilesPane({
     return `${base}${sep}${rel}`;
   }, [task, activePath]);
 
-  const showQuickToast = useCallback((msg: string) => {
-    setSaveToast(msg);
-    setTimeout(() => setSaveToast((cur) => (cur === msg ? null : cur)), 1800);
+  const showQuickToast = useCallback((msg: string, tone: 'ok' | 'error' = 'ok') => {
+    setSaveToast({ text: msg, tone });
+    setTimeout(() => setSaveToast((cur) => (cur?.text === msg ? null : cur)), 2400);
   }, []);
 
   const handleOpenExternalTarget = useCallback(
@@ -519,8 +643,39 @@ export function WorkspaceFilesPane({
       if (!targetPath) return;
       try {
         await api.openLocalPath(targetPath, app);
+        const okLabel =
+          app === 'explorer'
+            ? isZh
+              ? '已在资源管理器中打开'
+              : 'Revealed in Explorer'
+            : app === 'vscode'
+              ? isZh
+                ? '已在 VS Code 中打开'
+                : 'Opened in VS Code'
+              : app === 'cursor'
+                ? isZh
+                  ? '已在 Cursor 中打开'
+                  : 'Opened in Cursor'
+                : app === 'notepad'
+                  ? isZh
+                    ? '已用记事本打开'
+                    : 'Opened in Notepad'
+                  : isZh
+                    ? '已用系统默认应用打开'
+                    : 'Opened with default app';
+        showQuickToast(okLabel, 'ok');
       } catch (err) {
-        showQuickToast(err instanceof Error ? err.message : isZh ? '打开失败' : 'Failed to open');
+        const raw = err instanceof Error ? err.message : '';
+        const friendly = /VS Code not found/i.test(raw)
+          ? isZh
+            ? '未检测到 VS Code，请确认已安装'
+            : 'VS Code not found on this machine'
+          : /Cursor not found/i.test(raw)
+            ? isZh
+              ? '未检测到 Cursor，请确认已安装'
+              : 'Cursor not found on this machine'
+            : raw || (isZh ? '打开失败' : 'Failed to open');
+        showQuickToast(friendly, 'error');
       }
     },
     [isZh, showQuickToast]
@@ -535,9 +690,9 @@ export function WorkspaceFilesPane({
       setContentCache((prev) => ({ ...prev, [activePath]: res.content }));
       setDraft(res.content);
       setPreviewFile({ path: activePath, content: res.content });
-      showQuickToast(isZh ? '已重新加载' : 'Reloaded');
+      showQuickToast(isZh ? '已从磁盘重新加载' : 'Reloaded from disk', 'ok');
     } catch {
-      showQuickToast(isZh ? '重新加载失败' : 'Reload failed');
+      showQuickToast(isZh ? '重新加载失败' : 'Reload failed', 'error');
     } finally {
       setLoadingPath((curr) => (curr === activePath ? null : curr));
     }
@@ -554,14 +709,14 @@ export function WorkspaceFilesPane({
   }, [refreshingTree, selectTask, task]);
 
   const handleCopyPath = useCallback(
-    async (text: string) => {
+    async (text: string, label?: string) => {
       setOpenHeaderMenu(null);
       if (!text) return;
-      try {
-        await navigator.clipboard.writeText(text);
-        showQuickToast(isZh ? '已复制路径' : 'Path copied');
-      } catch {
-        // Ignore clipboard errors
+      const ok = await copyTextReliable(text);
+      if (ok) {
+        showQuickToast(label ?? (isZh ? '已复制路径' : 'Path copied'), 'ok');
+      } else {
+        showQuickToast(isZh ? '复制失败' : 'Copy failed', 'error');
       }
     },
     [isZh, showQuickToast]
@@ -570,9 +725,10 @@ export function WorkspaceFilesPane({
   const handleAddFileToChat = useCallback(() => {
     setOpenHeaderMenu(null);
     if (!task || !activePath) return;
+    setMainViewMode('chat');
     insertTextIntoComposer(task.id, `@${activePath} `);
-    showQuickToast(isZh ? '已加入会话' : 'Added to chat');
-  }, [activePath, insertTextIntoComposer, isZh, showQuickToast, task]);
+    showQuickToast(isZh ? '已加入会话输入框' : 'Added to chat composer', 'ok');
+  }, [activePath, insertTextIntoComposer, isZh, setMainViewMode, showQuickToast, task]);
 
   useEffect(() => {
     if (!wordAnchor) return;
@@ -641,9 +797,12 @@ export function WorkspaceFilesPane({
 
   const activeContent = activePath ? (contentCache[activePath] ?? '') : '';
   const activeLines = useMemo(() => activeContent.split(/\r?\n/), [activeContent]);
+  const isMarkdownPreviewActive = !editing && fileViewMode === 'preview' && activeFileKind === 'markdown';
+  const trimmedInFileQuery = showInFileSearch ? inFileQuery.trim() : '';
+
   const inFileMatchLines = useMemo(() => {
-    const q = inFileQuery.trim().toLowerCase();
-    if (!q || !showInFileSearch) return [];
+    const q = trimmedInFileQuery.toLowerCase();
+    if (!q) return [];
     const hits: number[] = [];
     for (let i = 0; i < activeLines.length; i += 1) {
       if (activeLines[i].toLowerCase().includes(q)) {
@@ -651,25 +810,130 @@ export function WorkspaceFilesPane({
       }
     }
     return hits;
-  }, [activeLines, inFileQuery, showInFileSearch]);
+  }, [activeLines, trimmedInFileQuery]);
+
+  const activeSearchSpec = useMemo<SearchHighlightSpec | null>(() => {
+    if (!trimmedInFileQuery) return null;
+    const clampedIdx =
+      inFileMatchLines.length > 0 ? Math.min(inFileCursor, inFileMatchLines.length - 1) : -1;
+    return {
+      query: trimmedInFileQuery,
+      activeLineNumber: clampedIdx >= 0 ? inFileMatchLines[clampedIdx] : null
+    };
+  }, [trimmedInFileQuery, inFileMatchLines, inFileCursor]);
+
+  const activeSearchMatchCount = isMarkdownPreviewActive ? mdMatchCount : inFileMatchLines.length;
+
+  // Real-time green DOM highlighting for Markdown preview mode (cleans up before React reconciles)
+  useLayoutEffect(() => {
+    const root = markdownPreviewRef.current;
+    const clearMarks = () => {
+      if (!root) {
+        mdMarksRef.current = [];
+        return;
+      }
+      const existing = root.querySelectorAll('mark[data-phasor-md-hit="true"]');
+      const touchedParents = new Set<Node>();
+      existing.forEach((mark) => {
+        const parent = mark.parentNode;
+        if (!parent) return;
+        const textNode = document.createTextNode(mark.textContent ?? '');
+        parent.replaceChild(textNode, mark);
+        touchedParents.add(parent);
+      });
+      touchedParents.forEach((p) => p.normalize());
+      mdMarksRef.current = [];
+    };
+
+    clearMarks();
+
+    if (!isMarkdownPreviewActive || !root || !trimmedInFileQuery) {
+      setMdMatchCount(0);
+      return clearMarks;
+    }
+
+    const qLower = trimmedInFileQuery.toLowerCase();
+    const qLen = trimmedInFileQuery.length;
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    const matchingNodes: Text[] = [];
+    let currentNode = walker.nextNode();
+    while (currentNode) {
+      const parentTag = currentNode.parentElement?.tagName;
+      if (
+        parentTag !== 'SCRIPT' &&
+        parentTag !== 'STYLE' &&
+        parentTag !== 'MARK' &&
+        currentNode.nodeValue &&
+        currentNode.nodeValue.toLowerCase().includes(qLower)
+      ) {
+        matchingNodes.push(currentNode as Text);
+      }
+      currentNode = walker.nextNode();
+    }
+
+    const createdMarks: HTMLElement[] = [];
+    for (const textNode of matchingNodes) {
+      const val = textNode.nodeValue ?? '';
+      const lowerVal = val.toLowerCase();
+      const frag = document.createDocumentFragment();
+      let pos = 0;
+      while (pos <= lowerVal.length - qLen) {
+        const found = lowerVal.indexOf(qLower, pos);
+        if (found < 0) break;
+        if (found > pos) {
+          frag.appendChild(document.createTextNode(val.slice(pos, found)));
+        }
+        const mark = document.createElement('mark');
+        mark.setAttribute('data-phasor-md-hit', 'true');
+        mark.className =
+          'rounded-[2px] bg-emerald-200/80 px-0.5 text-emerald-950 ring-1 ring-inset ring-emerald-400/60';
+        mark.textContent = val.slice(found, found + qLen);
+        frag.appendChild(mark);
+        createdMarks.push(mark);
+        pos = found + qLen;
+      }
+      if (pos < val.length) {
+        frag.appendChild(document.createTextNode(val.slice(pos)));
+      }
+      textNode.parentNode?.replaceChild(frag, textNode);
+    }
+
+    mdMarksRef.current = createdMarks;
+    setMdMatchCount(createdMarks.length);
+
+    if (createdMarks.length > 0) {
+      const activeIdx = ((inFileCursor % createdMarks.length) + createdMarks.length) % createdMarks.length;
+      const activeEl = createdMarks[activeIdx];
+      activeEl.className =
+        'rounded-[2px] bg-emerald-300 px-0.5 font-semibold text-emerald-950 ring-1 ring-inset ring-emerald-500';
+      activeEl.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    }
+
+    return clearMarks;
+  }, [isMarkdownPreviewActive, activeContent, activePath, trimmedInFileQuery, inFileCursor]);
 
   const scrollToInFileMatch = useCallback(
     (nextIdx: number) => {
+      if (isMarkdownPreviewActive) {
+        const marks = mdMarksRef.current;
+        if (marks.length === 0) return;
+        const wrapped = ((nextIdx % marks.length) + marks.length) % marks.length;
+        setInFileCursor(wrapped);
+        return;
+      }
       if (inFileMatchLines.length === 0) return;
       const wrapped = ((nextIdx % inFileMatchLines.length) + inFileMatchLines.length) % inFileMatchLines.length;
       setInFileCursor(wrapped);
-      const lineNum = inFileMatchLines[wrapped];
-      codeLineRefs.current[lineNum]?.scrollIntoView({ block: 'center', behavior: 'smooth' });
     },
-    [inFileMatchLines]
+    [inFileMatchLines, isMarkdownPreviewActive]
   );
 
   const effectiveWordAnchor = useMemo<WordOccurrenceAnchor | null>(() => {
-    if (showInFileSearch && inFileQuery.trim().length > 0) {
-      return { word: inFileQuery.trim(), lineIndex: -1, startOffset: -1 };
+    if (trimmedInFileQuery.length > 0) {
+      return null;
     }
     return wordAnchor;
-  }, [inFileQuery, showInFileSearch, wordAnchor]);
+  }, [trimmedInFileQuery, wordAnchor]);
 
   const wordOccurrences = useMemo(
     () => (wordAnchor ? findWordOccurrencesInLines(activeLines, wordAnchor.word) : { total: 0, lineNumbers: [] }),
@@ -721,6 +985,23 @@ export function WorkspaceFilesPane({
     if (!activeGitFileDiff) return null;
     return buildMergedInlineFileDiff(activeLines, activeGitFileDiff);
   }, [activeLines, activeGitFileDiff]);
+
+  // Auto-scroll to matched line as the user types or navigates in Code / Diff mode
+  useEffect(() => {
+    if (isMarkdownPreviewActive || editing || !trimmedInFileQuery || inFileMatchLines.length === 0) return;
+    const lineNum = inFileMatchLines[Math.min(inFileCursor, inFileMatchLines.length - 1)];
+    const raf = requestAnimationFrame(() => {
+      if (fileViewMode === 'diff' && mergedDiffRows) {
+        const diffIdx = mergedDiffRows.findIndex((r) => r.newLine === lineNum);
+        if (diffIdx >= 0) {
+          diffRowRefs.current[diffIdx]?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+          return;
+        }
+      }
+      codeLineRefs.current[lineNum]?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [isMarkdownPreviewActive, editing, fileViewMode, mergedDiffRows, trimmedInFileQuery, inFileMatchLines, inFileCursor]);
 
   const addedLineNumbers = useMemo(() => {
     const set = new Set<number>();
@@ -798,11 +1079,10 @@ export function WorkspaceFilesPane({
       setContentCache((prev) => ({ ...prev, [activePath]: draft }));
       setPreviewFile({ path: activePath, content: draft });
       setEditing(false);
-      setSaveToast(isZh ? '已保存' : 'Saved');
-      setTimeout(() => setSaveToast(null), 1800);
+      showQuickToast(isZh ? '已保存' : 'Saved', 'ok');
       await refreshDiff(task.id);
     } catch (err) {
-      setSaveToast(err instanceof Error ? err.message : String(err));
+      showQuickToast(err instanceof Error ? err.message : String(err), 'error');
     } finally {
       setSaving(false);
     }
@@ -810,12 +1090,13 @@ export function WorkspaceFilesPane({
 
   const handleCopy = async () => {
     if (!activePath) return;
-    try {
-      await navigator.clipboard.writeText(editing ? draft : activeContent);
+    const ok = await copyTextReliable(editing ? draft : activeContent);
+    if (ok) {
       setCopied(true);
+      showQuickToast(isZh ? '已复制文件内容' : 'File content copied', 'ok');
       setTimeout(() => setCopied(false), 1500);
-    } catch {
-      // Ignore clipboard failures
+    } else {
+      showQuickToast(isZh ? '复制失败' : 'Copy failed', 'error');
     }
   };
 
@@ -898,7 +1179,7 @@ export function WorkspaceFilesPane({
             </span>
           )}
           {isChanged && (
-            <span className="rounded bg-amber-100 px-1 py-0 text-[10px] font-semibold text-amber-700">
+            <span className="rounded bg-emerald-100 px-1 py-0 text-[10px] font-semibold text-emerald-700">
               M
             </span>
           )}
@@ -910,7 +1191,23 @@ export function WorkspaceFilesPane({
   const breadcrumbs = activePath ? activePath.split('/') : [];
 
   return (
-    <div ref={menuContainerRef} className="flex h-full min-h-0 flex-col overflow-hidden bg-white text-xs">
+    <div ref={menuContainerRef} className="relative flex h-full min-h-0 flex-col overflow-hidden bg-white text-xs">
+      {saveToast && (
+        <div
+          className={`phasor-animate-in pointer-events-none absolute top-11 right-3 z-[60] flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-medium shadow-md ${
+            saveToast.tone === 'error'
+              ? 'border-rose-200 bg-rose-50/95 text-rose-700'
+              : 'border-emerald-200 bg-emerald-50/95 text-emerald-800'
+          }`}
+        >
+          <span
+            className={`h-1.5 w-1.5 rounded-full ${
+              saveToast.tone === 'error' ? 'bg-rose-500' : 'bg-emerald-500'
+            }`}
+          />
+          <span>{saveToast.text}</span>
+        </div>
+      )}
       {/* Top Tab & Action Bar */}
       <div className="flex items-center justify-between gap-2 border-b border-slate-200/80 bg-slate-50/70 px-2.5 py-1.5">
         <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
@@ -1031,7 +1328,7 @@ export function WorkspaceFilesPane({
                       onClick={() => void handleOpenExternalTarget(activeAbsolutePath, 'notepad')}
                       className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition hover:bg-slate-100"
                     >
-                      <FileText className="h-3.5 w-3.5 text-amber-600" />
+                      <FileText className="h-3.5 w-3.5 text-slate-500" />
                       <span>{isZh ? '用记事本打开' : 'Open in Notepad'}</span>
                     </button>
                     <div className="my-1 border-t border-slate-100" />
@@ -1072,7 +1369,7 @@ export function WorkspaceFilesPane({
                 title={isZh ? '在当前文件中搜索' : 'Find in file'}
                 className={`rounded-lg p-1.5 transition disabled:opacity-40 ${
                   showInFileSearch
-                    ? 'bg-sky-100 text-sky-700'
+                    ? 'bg-emerald-100 text-emerald-700'
                     : 'text-slate-500 hover:bg-slate-200/70 hover:text-slate-800'
                 }`}
               >
@@ -1139,7 +1436,12 @@ export function WorkspaceFilesPane({
                     <button
                       type="button"
                       disabled={!activePath}
-                      onClick={() => void handleCopyPath(activeAbsolutePath)}
+                      onClick={() =>
+                        void handleCopyPath(
+                          activeAbsolutePath,
+                          isZh ? '已复制绝对路径' : 'Absolute path copied'
+                        )
+                      }
                       className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition hover:bg-slate-100 disabled:opacity-40"
                     >
                       <Copy className="h-3.5 w-3.5 text-slate-500" />
@@ -1148,7 +1450,12 @@ export function WorkspaceFilesPane({
                     <button
                       type="button"
                       disabled={!activePath}
-                      onClick={() => void handleCopyPath(activePath ?? '')}
+                      onClick={() =>
+                        void handleCopyPath(
+                          activePath ?? '',
+                          isZh ? '已复制相对路径' : 'Relative path copied'
+                        )
+                      }
                       className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition hover:bg-slate-100 disabled:opacity-40"
                     >
                       <Copy className="h-3.5 w-3.5 text-slate-500" />
@@ -1259,7 +1566,7 @@ export function WorkspaceFilesPane({
                       </span>
                     ))}
                     {highlightRange && (
-                      <span className="ml-1 inline-flex shrink-0 items-center gap-1 rounded-md border border-amber-200 bg-amber-50 px-1.5 py-0 font-mono text-[10px] font-semibold text-amber-800">
+                      <span className="ml-1 inline-flex shrink-0 items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-1.5 py-0 font-mono text-[10px] font-semibold text-emerald-800">
                         <button
                           type="button"
                           onClick={() => setJumpSeq((s) => s + 1)}
@@ -1272,7 +1579,7 @@ export function WorkspaceFilesPane({
                         <button
                           type="button"
                           onClick={() => setHighlightRange(null)}
-                          className="text-amber-500 hover:text-amber-800"
+                          className="text-emerald-500 hover:text-emerald-800"
                         >
                           <X className="h-2.5 w-2.5" />
                         </button>
@@ -1285,16 +1592,16 @@ export function WorkspaceFilesPane({
                       </span>
                     )}
                     {!editing && wordAnchor && wordOccurrences.total > 0 && (
-                      <span className="ml-1 inline-flex shrink-0 items-center gap-1 rounded-md border border-sky-200 bg-sky-50/90 px-1.5 py-0 font-mono text-[10px] text-sky-800">
+                      <span className="ml-1 inline-flex shrink-0 items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50/90 px-1.5 py-0 font-mono text-[10px] text-emerald-800">
                         <span className="max-w-[110px] truncate font-semibold">{wordAnchor.word}</span>
-                        <span className="text-sky-600/90">{wordOccurrences.total}</span>
+                        <span className="text-emerald-600/90">{wordOccurrences.total}</span>
                         {fileViewMode === 'code' && wordOccurrences.lineNumbers.length > 1 && (
                           <>
                             <button
                               type="button"
                               onClick={() => scrollToWordOccurrence(wordLineCursor - 1)}
                               title={isZh ? '上一处匹配' : 'Previous match'}
-                              className="rounded p-0.5 text-sky-600 hover:bg-sky-200/60"
+                              className="rounded p-0.5 text-emerald-600 hover:bg-emerald-200/60"
                             >
                               <ArrowUp className="h-2.5 w-2.5" />
                             </button>
@@ -1302,7 +1609,7 @@ export function WorkspaceFilesPane({
                               type="button"
                               onClick={() => scrollToWordOccurrence(wordLineCursor + 1)}
                               title={isZh ? '下一处匹配' : 'Next match'}
-                              className="rounded p-0.5 text-sky-600 hover:bg-sky-200/60"
+                              className="rounded p-0.5 text-emerald-600 hover:bg-emerald-200/60"
                             >
                               <ArrowDown className="h-2.5 w-2.5" />
                             </button>
@@ -1312,7 +1619,7 @@ export function WorkspaceFilesPane({
                           type="button"
                           onClick={() => setWordAnchor(null)}
                           title={isZh ? '清除高亮 (Esc)' : 'Clear highlight (Esc)'}
-                          className="rounded p-0.5 text-sky-500 hover:bg-sky-200/60 hover:text-sky-800"
+                          className="rounded p-0.5 text-emerald-500 hover:bg-emerald-200/60 hover:text-emerald-800"
                         >
                           <X className="h-2.5 w-2.5" />
                         </button>
@@ -1320,9 +1627,6 @@ export function WorkspaceFilesPane({
                     )}
                   </div>
                   <div className="flex shrink-0 items-center gap-1">
-                    {saveToast && (
-                      <span className="text-[10px] font-medium text-emerald-600">{saveToast}</span>
-                    )}
                     {!editing && !activeIsBinary && (activeSupportsPreview || hasAnyDiffForActiveFile) && (
                       <div className="inline-flex items-center rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-[10px]">
                         {activeSupportsPreview && (
@@ -1463,12 +1767,16 @@ export function WorkspaceFilesPane({
                         }
                       }}
                       placeholder={isZh ? '在当前文件中查找...' : 'Find in current file...'}
-                      className="min-w-0 flex-1 rounded-md border border-slate-200 bg-white px-2 py-1 font-mono text-[11.5px] text-slate-800 outline-none focus:border-sky-400"
+                      className="min-w-0 flex-1 rounded-md border border-slate-200 bg-white px-2 py-1 font-mono text-[11.5px] text-slate-800 outline-none focus:border-emerald-400"
                     />
                     {inFileQuery.trim() && (
-                      <span className="shrink-0 font-mono text-[10.5px] text-slate-500">
-                        {inFileMatchLines.length > 0
-                          ? `${Math.min(inFileCursor + 1, inFileMatchLines.length)}/${inFileMatchLines.length}`
+                      <span
+                        className={`shrink-0 font-mono text-[10.5px] ${
+                          activeSearchMatchCount > 0 ? 'font-medium text-emerald-700' : 'text-slate-400'
+                        }`}
+                      >
+                        {activeSearchMatchCount > 0
+                          ? `${Math.min(inFileCursor + 1, activeSearchMatchCount)}/${activeSearchMatchCount}`
                           : isZh
                             ? '0 匹配'
                             : '0 matches'}
@@ -1476,7 +1784,7 @@ export function WorkspaceFilesPane({
                     )}
                     <button
                       type="button"
-                      disabled={inFileMatchLines.length === 0}
+                      disabled={activeSearchMatchCount === 0}
                       onClick={() => scrollToInFileMatch(inFileCursor - 1)}
                       className="rounded p-1 text-slate-500 hover:bg-slate-200/70 disabled:opacity-35"
                     >
@@ -1484,7 +1792,7 @@ export function WorkspaceFilesPane({
                     </button>
                     <button
                       type="button"
-                      disabled={inFileMatchLines.length === 0}
+                      disabled={activeSearchMatchCount === 0}
                       onClick={() => scrollToInFileMatch(inFileCursor + 1)}
                       className="rounded p-1 text-slate-500 hover:bg-slate-200/70 disabled:opacity-35"
                     >
@@ -1555,7 +1863,7 @@ export function WorkspaceFilesPane({
                   />
                 ) : fileViewMode === 'preview' && activeFileKind === 'markdown' ? (
                   <div className="flex-1 overflow-y-auto bg-white px-6 py-4">
-                    <div className="mx-auto max-w-3xl">
+                    <div ref={markdownPreviewRef} className="mx-auto max-w-3xl">
                       <MarkdownView
                         content={activeContent}
                         taskId={task.id}
@@ -1591,7 +1899,7 @@ export function WorkspaceFilesPane({
                               : row.kind === 'del'
                                 ? 'bg-rose-50/90 hover:bg-rose-100/70'
                                 : isHighlighted
-                                  ? 'bg-amber-100/80 ring-1 ring-inset ring-amber-300/80'
+                                  ? 'bg-emerald-100/75 ring-1 ring-inset ring-emerald-300/80'
                                   : 'hover:bg-slate-50/90';
                           const gutterBorder =
                             row.kind === 'add'
@@ -1599,7 +1907,7 @@ export function WorkspaceFilesPane({
                               : row.kind === 'del'
                                 ? 'border-l-2 border-rose-400'
                                 : isHighlighted
-                                  ? 'border-l-2 border-amber-500'
+                                  ? 'border-l-2 border-emerald-500'
                                   : 'border-l-2 border-transparent';
                           return (
                             <tr
@@ -1674,7 +1982,8 @@ export function WorkspaceFilesPane({
                                               start,
                                               lineIdx,
                                               effectiveWordAnchor,
-                                              `ds-${idx}-${ti}`
+                                              `ds-${idx}-${ti}`,
+                                              activeSearchSpec
                                             )}
                                           </span>
                                         );
@@ -1688,14 +1997,16 @@ export function WorkspaceFilesPane({
                                           0,
                                           row.fileLineIndex ?? idx,
                                           effectiveWordAnchor,
-                                          `dd-${idx}`
+                                          `dd-${idx}`,
+                                          activeSearchSpec
                                         )
                                       : ' '
                                     : renderHighlightedLine(
                                         row.text,
                                         activePath,
                                         row.fileLineIndex ?? idx,
-                                        effectiveWordAnchor
+                                        effectiveWordAnchor,
+                                        activeSearchSpec
                                       )}
                               </td>
                             </tr>
@@ -1763,7 +2074,7 @@ export function WorkspaceFilesPane({
                               }}
                               className={
                                 isHighlighted
-                                  ? 'bg-amber-100/80 ring-1 ring-inset ring-amber-300/75'
+                                  ? 'bg-emerald-100/75 ring-1 ring-inset ring-emerald-300/80'
                                   : isAddedInGit
                                     ? 'bg-emerald-50/55 hover:bg-emerald-50/90'
                                     : 'hover:bg-slate-50/90'
@@ -1772,7 +2083,7 @@ export function WorkspaceFilesPane({
                               <td
                                 className={`w-11 select-none pr-3 pl-2 text-right align-top text-[11px] ${
                                   isHighlighted
-                                    ? 'border-l-2 border-amber-500 font-semibold text-amber-800'
+                                    ? 'border-l-2 border-emerald-500 font-semibold text-emerald-800'
                                     : isAddedInGit
                                       ? 'border-l-2 border-emerald-500 font-medium text-emerald-700'
                                       : 'border-l-2 border-transparent text-slate-400'
@@ -1807,13 +2118,20 @@ export function WorkspaceFilesPane({
                                               start,
                                               idx,
                                               effectiveWordAnchor,
-                                              `cs-${idx}-${ti}`
+                                              `cs-${idx}-${ti}`,
+                                              activeSearchSpec
                                             )}
                                           </span>
                                         );
                                       });
                                     })()
-                                  : renderHighlightedLine(line, activePath, idx, effectiveWordAnchor)}
+                                  : renderHighlightedLine(
+                                      line,
+                                      activePath,
+                                      idx,
+                                      effectiveWordAnchor,
+                                      activeSearchSpec
+                                    )}
                               </td>
                             </tr>
                           );

@@ -295,7 +295,7 @@ export function Sidebar() {
               ),
               badge:
                 alertCount > 0 ? (
-                  <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />
+                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
                 ) : undefined
             },
             {
@@ -420,7 +420,7 @@ export function Sidebar() {
                     title="Bot 模板"
                     className="inline-flex items-center gap-0.5 rounded-md border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-semibold text-slate-600 hover:border-sky-300 hover:text-sky-700"
                   >
-                    <Sparkles className="h-3 w-3 text-amber-500" />
+                    <Sparkles className="h-3 w-3 text-emerald-500" />
                   </button>
                   <button
                     type="button"
@@ -767,7 +767,7 @@ export function Sidebar() {
                         ) : (
                           <>
                             {item.pinned && (
-                              <Pin className="h-2.5 w-2.5 shrink-0 text-amber-500" />
+                              <Pin className="h-2.5 w-2.5 shrink-0 text-sky-500" />
                             )}
                             <span
                               className={`truncate text-[14px] ${
@@ -1048,7 +1048,7 @@ export function Sidebar() {
                           ) : (
                             <>
                               {task.pinned && (
-                                <Pin className="h-2.5 w-2.5 shrink-0 text-amber-500" />
+                                <Pin className="h-2.5 w-2.5 shrink-0 text-sky-500" />
                               )}
                               <span
                                 className={`truncate ${
@@ -1238,9 +1238,9 @@ export function Sidebar() {
                           }`}
                         />
                         {isProjCollapsed ? (
-                          <Folder strokeWidth={1.75} className="h-4 w-4 shrink-0 text-amber-500/90" />
+                          <Folder strokeWidth={1.75} className="h-4 w-4 shrink-0 text-sky-600/80" />
                         ) : (
-                          <FolderOpen strokeWidth={1.75} className="h-4 w-4 shrink-0 text-amber-500" />
+                          <FolderOpen strokeWidth={1.75} className="h-4 w-4 shrink-0 text-sky-600" />
                         )}
                         <span className="truncate font-semibold tracking-tight text-slate-800">
                           {group.label}
@@ -1385,9 +1385,9 @@ export function Sidebar() {
               className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-slate-700 transition hover:bg-slate-100"
             >
               {contextMenu.task.pinned ? (
-                <PinOff className="h-3.5 w-3.5 text-amber-500" />
+                <PinOff className="h-3.5 w-3.5 text-sky-500" />
               ) : (
-                <Pin className="h-3.5 w-3.5 text-amber-500" />
+                <Pin className="h-3.5 w-3.5 text-sky-500" />
               )}
               <span>
                 {contextMenu.task.pinned

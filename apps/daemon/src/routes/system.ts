@@ -313,8 +313,11 @@ export function registerSystemRoutes(
     if (!body.path) return c.json({ error: 'Missing path' }, 400);
     const allowedApps = new Set(['explorer', 'default', 'vscode', 'cursor', 'notepad']);
     const targetApp = body.app && allowedApps.has(body.app) ? body.app : 'explorer';
-    const ok = await runtime.openLocalPath(body.path, targetApp);
-    if (!ok) return c.json({ error: 'Path not allowed' }, 403);
+    const res = await runtime.openLocalPathDetailed(body.path, targetApp);
+    if (!res.ok) {
+      const status = res.error === 'Path not allowed' ? 403 : 400;
+      return c.json({ error: res.error ?? 'Failed to open path' }, status);
+    }
     return c.json({ ok: true });
   });
 
