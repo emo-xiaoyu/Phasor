@@ -44,6 +44,11 @@ import {
   type FileDiffSummary
 } from '../lib/diff-utils';
 import { applePanelSpring } from '../lib/motion';
+
+const TRACE_ACCORDION_TRANSITION = {
+  height: { duration: 0.24, ease: [0.22, 1, 0.36, 1] as const },
+  opacity: { duration: 0.18, ease: 'easeOut' as const }
+};
 import { type OpenFileOptions, usePhasorStore } from '../store';
 import { MarkdownView } from './MarkdownView';
 
@@ -1658,11 +1663,10 @@ export function ExecutionTraceView({
           {isStepOpen && (
             <motion.div
               key={`${step.id}-body`}
-              layout="position"
               initial={{ height: 0, opacity: 0 }}
               animate={{ height: 'auto', opacity: 1 }}
               exit={{ height: 0, opacity: 0 }}
-              transition={applePanelSpring}
+              transition={TRACE_ACCORDION_TRANSITION}
               className="overflow-hidden"
             >
               <div className="ml-5 space-y-2 border-l-2 border-slate-200/80 py-1.5 pl-3 text-[11px]">
@@ -1946,51 +1950,49 @@ export function ExecutionTraceView({
     );
   };
 
-  if (!expanded) {
-    return (
-      <motion.div layout="position" transition={applePanelSpring} className="pl-8">
-        <button
-          type="button"
-          onClick={() => setExpanded(true)}
-          className="inline-flex max-w-full items-center gap-1.5 rounded-lg px-1.5 py-0.5 text-left text-xs text-slate-500 transition hover:bg-slate-100/80 hover:text-slate-800"
-        >
-          <ChevronRight className="h-3.5 w-3.5 shrink-0 text-slate-400" />
-          <span className="truncate font-medium text-slate-600">
-            {totalStepCount} {t.trace.stepsUnit}
-            {categorySummaryText ? ` · ${categorySummaryText}` : ''}
-          </span>
-          {renderDiffCounters(totalDiffAdded, totalDiffRemoved)}
-          <span className="shrink-0 font-mono text-[11px] text-slate-400">
-            · {formatDuration(totalDurationMs, locale)}
-          </span>
-        </button>
-      </motion.div>
-    );
-  }
-
   return (
     <motion.div layout="position" transition={applePanelSpring} className="pl-8">
-      {/* Collapse Trigger when inspecting a completed turn */}
+      {/* Unified Step Summary Toggle (Wrench icon + silky accordion chevron) */}
       {!effectiveTurnRunning && (
         <button
           type="button"
-          onClick={() => setExpanded(false)}
-          className="mb-1 inline-flex max-w-full items-center gap-1.5 rounded-lg px-1.5 py-0.5 text-left text-xs text-slate-500 transition hover:bg-slate-100/80 hover:text-slate-800"
+          onClick={() => setExpanded((prev) => !prev)}
+          aria-expanded={expanded}
+          className={`group/trace inline-flex max-w-full items-center gap-1.5 rounded-lg px-1.5 py-0.5 text-left text-xs transition-colors duration-150 ${
+            expanded
+              ? 'mb-1 text-slate-700 hover:bg-slate-100/80 hover:text-slate-900'
+              : 'text-slate-500 hover:bg-slate-100/80 hover:text-slate-800'
+          }`}
         >
-          <ChevronDown className="h-3.5 w-3.5 shrink-0 text-slate-400" />
-          <span className="truncate font-medium text-slate-700">
+          <Wrench className="h-3.5 w-3.5 shrink-0 text-slate-400 transition-colors group-hover/trace:text-slate-600" />
+          <span className={`truncate font-medium ${expanded ? 'text-slate-700' : 'text-slate-600'}`}>
             {totalStepCount} {t.trace.stepsUnit}
+            {!expanded && categorySummaryText ? ` · ${categorySummaryText}` : ''}
           </span>
           {renderDiffCounters(totalDiffAdded, totalDiffRemoved)}
           <span className="shrink-0 font-mono text-[11px] text-slate-400">
             · {formatDuration(totalDurationMs, locale)}
           </span>
+          <ChevronDown
+            className={`h-3.5 w-3.5 shrink-0 text-slate-400 transition-transform duration-200 ease-out group-hover/trace:text-slate-600 ${
+              expanded ? 'rotate-180' : ''
+            }`}
+          />
         </button>
       )}
 
-      {/* Expandable Frameless Vertical Spine */}
-      {entries.length > 0 && (
-        <div className="relative mt-1.5 ml-1.5 space-y-1 pl-7">
+      {/* Expandable Frameless Vertical Spine with Smooth Dropdown Animation */}
+      <AnimatePresence initial={false}>
+        {expanded && entries.length > 0 && (
+          <motion.div
+            key="trace-spine-accordion"
+            initial={{ height: 0, opacity: 0 }}
+            animate={{ height: 'auto', opacity: 1 }}
+            exit={{ height: 0, opacity: 0 }}
+            transition={TRACE_ACCORDION_TRANSITION}
+            className="overflow-hidden"
+          >
+            <div className="relative mt-1.5 ml-1.5 space-y-1 pl-7">
           {/* Optical Spine Rail (center X = 10px, matching 20px icons at left=0px) */}
           <div
             className={`absolute top-2.5 bottom-2.5 left-[9.5px] w-px ${
@@ -2061,11 +2063,10 @@ export function ExecutionTraceView({
                     {isOpen && (
                       <motion.div
                         key={`${entry.id}-thought`}
-                        layout="position"
                         initial={{ height: 0, opacity: 0 }}
                         animate={{ height: 'auto', opacity: 1 }}
                         exit={{ height: 0, opacity: 0 }}
-                        transition={applePanelSpring}
+                        transition={TRACE_ACCORDION_TRANSITION}
                         className="overflow-hidden"
                       >
                         {hasPlaintextThought ? (
@@ -2218,11 +2219,10 @@ export function ExecutionTraceView({
                   {batchExpanded && (
                     <motion.div
                       key={`${entry.id}-batch`}
-                      layout="position"
                       initial={{ height: 0, opacity: 0 }}
                       animate={{ height: 'auto', opacity: 1 }}
                       exit={{ height: 0, opacity: 0 }}
-                      transition={applePanelSpring}
+                      transition={TRACE_ACCORDION_TRANSITION}
                       className="overflow-hidden"
                     >
                       <div
@@ -2255,8 +2255,10 @@ export function ExecutionTraceView({
               </div>
             </div>
           )}
-        </div>
-      )}
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </motion.div>
   );
 }

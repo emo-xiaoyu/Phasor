@@ -35,6 +35,12 @@ import {
   type FileDiffSummary
 } from '../lib/diff-utils';
 import { useHighlightedCode } from '../lib/syntaxHighlight';
+import {
+  extractWordFromCellSelection,
+  findWordOccurrencesInLines,
+  splitSegmentByWordMatches,
+  type WordOccurrenceAnchor
+} from '../lib/wordHighlight';
 import { usePhasorStore } from '../store';
 
 interface WorkspaceFilesPaneProps {
@@ -149,14 +155,53 @@ function renderFileBadge(fileName: string) {
 const TOKEN_REGEX =
   /(\/\/.*$|\/\*[\s\S]*?\*\/|#.*$)|('(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|`(?:\\.|[^`\\])*`)|\b(import|from|export|default|const|let|var|function|async|await|return|if|else|for|of|in|while|switch|case|break|continue|try|catch|finally|throw|new|class|interface|type|extends|implements|true|false|null|undefined|void|typeof|as)\b|\b(require|console|process|Buffer|Promise|Math|JSON|Object|Array|String|Number|Boolean|Map|Set|Error|app|document|window)\b|\b(\d+(?:\.\d+)?)\b/g;
 
-function renderHighlightedLine(line: string, filePath: string | null) {
+function renderTextWithWordHighlight(
+  segmentText: string,
+  fullLineText: string,
+  segmentStartOffset: number,
+  lineIndex: number,
+  wordAnchor: WordOccurrenceAnchor | null,
+  keyPrefix: string
+): React.ReactNode {
+  if (!wordAnchor?.word || !segmentText.includes(wordAnchor.word)) {
+    return segmentText;
+  }
+  const parts = splitSegmentByWordMatches(segmentText, wordAnchor.word, fullLineText, segmentStartOffset);
+  if (parts.length === 1 && !parts[0].isMatch) {
+    return segmentText;
+  }
+  return parts.map((part, idx) =>
+    part.isMatch ? (
+      <mark
+        key={`${keyPrefix}-wm-${idx}`}
+        className={
+          lineIndex === wordAnchor.lineIndex && part.startOffset === wordAnchor.startOffset
+            ? 'rounded-[2px] bg-sky-300/75 text-inherit ring-1 ring-inset ring-sky-500/70'
+            : 'rounded-[2px] bg-sky-200/75 text-inherit ring-1 ring-inset ring-sky-400/50'
+        }
+      >
+        {part.text}
+      </mark>
+    ) : (
+      <span key={`${keyPrefix}-wt-${idx}`}>{part.text}</span>
+    )
+  );
+}
+
+function renderHighlightedLine(
+  line: string,
+  filePath: string | null,
+  lineIndex: number,
+  wordAnchor: WordOccurrenceAnchor | null
+) {
   if (!line) return ' ';
   const lower = (filePath ?? '').toLowerCase();
   if (lower.endsWith('.md') || lower.endsWith('.txt')) {
+    const content = renderTextWithWordHighlight(line, line, 0, lineIndex, wordAnchor, `md-${lineIndex}`);
     if (/^#{1,6}\s/.test(line)) {
-      return <span className="font-semibold text-sky-700">{line}</span>;
+      return <span className="font-semibold text-sky-700">{content}</span>;
     }
-    return <span className="text-slate-700">{line}</span>;
+    return <span className="text-slate-700">{content}</span>;
   }
 
   const parts: React.ReactNode[] = [];
@@ -167,47 +212,66 @@ function renderHighlightedLine(line: string, filePath: string | null) {
 
   while ((match = TOKEN_REGEX.exec(line)) !== null) {
     if (match.index > lastIndex) {
-      parts.push(line.slice(lastIndex, match.index));
+      const plain = line.slice(lastIndex, match.index);
+      parts.push(
+        <span key={key++}>
+          {renderTextWithWordHighlight(plain, line, lastIndex, lineIndex, wordAnchor, `p-${lineIndex}-${key}`)}
+        </span>
+      );
     }
     const [full, commentTok, stringTok, keywordTok, builtinTok, numberTok] = match;
+    const tokOffset = match.index;
+    const renderedTok = renderTextWithWordHighlight(
+      full,
+      line,
+      tokOffset,
+      lineIndex,
+      wordAnchor,
+      `t-${lineIndex}-${key}`
+    );
     if (commentTok) {
       parts.push(
         <span key={key++} className="text-slate-400 italic">
-          {full}
+          {renderedTok}
         </span>
       );
     } else if (stringTok) {
       parts.push(
         <span key={key++} className="text-emerald-700">
-          {full}
+          {renderedTok}
         </span>
       );
     } else if (keywordTok) {
       parts.push(
         <span key={key++} className="font-medium text-fuchsia-700">
-          {full}
+          {renderedTok}
         </span>
       );
     } else if (builtinTok) {
       parts.push(
         <span key={key++} className="text-sky-700">
-          {full}
+          {renderedTok}
         </span>
       );
     } else if (numberTok) {
       parts.push(
         <span key={key++} className="text-amber-700">
-          {full}
+          {renderedTok}
         </span>
       );
     } else {
-      parts.push(full);
+      parts.push(<span key={key++}>{renderedTok}</span>);
     }
     lastIndex = match.index + full.length;
   }
 
   if (lastIndex < line.length) {
-    parts.push(line.slice(lastIndex));
+    const tail = line.slice(lastIndex);
+    parts.push(
+      <span key={key++}>
+        {renderTextWithWordHighlight(tail, line, lastIndex, lineIndex, wordAnchor, `tail-${lineIndex}`)}
+      </span>
+    );
   }
   return parts;
 }
@@ -244,6 +308,8 @@ export function WorkspaceFilesPane({
   const [stepDiffByPath, setStepDiffByPath] = useState<Record<string, FileDiffSummary>>({});
   const [jumpSeq, setJumpSeq] = useState(0);
   const [activeHunkCursor, setActiveHunkCursor] = useState(0);
+  const [wordAnchor, setWordAnchor] = useState<WordOccurrenceAnchor | null>(null);
+  const [wordLineCursor, setWordLineCursor] = useState(0);
 
   const codeLineRefs = useRef<Record<number, HTMLTableRowElement | null>>({});
   const diffRowRefs = useRef<Record<number, HTMLTableRowElement | null>>({});
@@ -332,9 +398,28 @@ export function WorkspaceFilesPane({
     setSaveToast(null);
     setExpandedDirs({});
     setHighlightRange(null);
+    setWordAnchor(null);
+    setWordLineCursor(0);
     setFileViewMode('code');
     setStepDiffByPath({});
   }, [task?.id]);
+
+  // Clear active word highlight when switching files or pressing Escape
+  useEffect(() => {
+    setWordAnchor(null);
+    setWordLineCursor(0);
+  }, [activePath]);
+
+  useEffect(() => {
+    if (!wordAnchor) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setWordAnchor(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [wordAnchor]);
 
   // Sync external file opens (e.g. clicking file:// link, #L line ref, or modified file pill in ChatView)
   useEffect(() => {
@@ -379,6 +464,39 @@ export function WorkspaceFilesPane({
 
   const activeContent = activePath ? (contentCache[activePath] ?? '') : '';
   const activeLines = useMemo(() => activeContent.split(/\r?\n/), [activeContent]);
+  const wordOccurrences = useMemo(
+    () => (wordAnchor ? findWordOccurrencesInLines(activeLines, wordAnchor.word) : { total: 0, lineNumbers: [] }),
+    [activeLines, wordAnchor]
+  );
+
+  const handleCodeCellMouseUp = useCallback(
+    (cell: HTMLElement, lineText: string, lineIndex: number) => {
+      const picked = extractWordFromCellSelection(cell, lineText, lineIndex);
+      if (picked) {
+        setWordAnchor(picked);
+        const hitIdx = findWordOccurrencesInLines(activeLines, picked.word).lineNumbers.indexOf(lineIndex + 1);
+        setWordLineCursor(hitIdx >= 0 ? hitIdx : 0);
+      } else {
+        setWordAnchor(null);
+      }
+    },
+    [activeLines]
+  );
+
+  const scrollToWordOccurrence = useCallback(
+    (nextIdx: number) => {
+      const list = wordOccurrences.lineNumbers;
+      if (list.length === 0) return;
+      const wrapped = ((nextIdx % list.length) + list.length) % list.length;
+      setWordLineCursor(wrapped);
+      const targetLineNum = list[wrapped];
+      const rowEl = codeLineRefs.current[targetLineNum];
+      if (rowEl) {
+        rowEl.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      }
+    },
+    [wordOccurrences.lineNumbers]
+  );
   const highlightedLines = useHighlightedCode(editing ? '' : activeContent, activePath);
   const activeGitFileDiff = useMemo(
     () => lookupParsedFileDiff(parsedGitFiles, activePath),
@@ -802,6 +920,40 @@ export function WorkspaceFilesPane({
                         <span className="text-rose-600">-{activeDiffStats.removed}</span>
                       </span>
                     )}
+                    {!editing && wordAnchor && wordOccurrences.total > 0 && (
+                      <span className="ml-1 inline-flex shrink-0 items-center gap-1 rounded-md border border-sky-200 bg-sky-50/90 px-1.5 py-0 font-mono text-[10px] text-sky-800">
+                        <span className="max-w-[110px] truncate font-semibold">{wordAnchor.word}</span>
+                        <span className="text-sky-600/90">{wordOccurrences.total}</span>
+                        {fileViewMode === 'code' && wordOccurrences.lineNumbers.length > 1 && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => scrollToWordOccurrence(wordLineCursor - 1)}
+                              title={isZh ? '上一处匹配' : 'Previous match'}
+                              className="rounded p-0.5 text-sky-600 hover:bg-sky-200/60"
+                            >
+                              <ArrowUp className="h-2.5 w-2.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => scrollToWordOccurrence(wordLineCursor + 1)}
+                              title={isZh ? '下一处匹配' : 'Next match'}
+                              className="rounded p-0.5 text-sky-600 hover:bg-sky-200/60"
+                            >
+                              <ArrowDown className="h-2.5 w-2.5" />
+                            </button>
+                          </>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setWordAnchor(null)}
+                          title={isZh ? '清除高亮 (Esc)' : 'Clear highlight (Esc)'}
+                          className="rounded p-0.5 text-sky-500 hover:bg-sky-200/60 hover:text-sky-800"
+                        >
+                          <X className="h-2.5 w-2.5" />
+                        </button>
+                      </span>
+                    )}
                   </div>
                   <div className="flex shrink-0 items-center gap-1">
                     {saveToast && (
@@ -987,6 +1139,13 @@ export function WorkspaceFilesPane({
                                 {row.kind === 'add' ? '+' : row.kind === 'del' ? '-' : ''}
                               </td>
                               <td
+                                onMouseUp={(e) =>
+                                  handleCodeCellMouseUp(
+                                    e.currentTarget,
+                                    row.text,
+                                    row.fileLineIndex ?? idx
+                                  )
+                                }
                                 className={`pr-4 whitespace-pre ${
                                   row.kind === 'del'
                                     ? 'text-rose-900'
@@ -996,23 +1155,52 @@ export function WorkspaceFilesPane({
                                 }`}
                               >
                                 {row.kind !== 'del' && shikiTokens && shikiTokens.length > 0
-                                  ? shikiTokens.map((tok, ti) => (
-                                      <span
-                                        key={ti}
-                                        style={{
-                                          color: tok.color,
-                                          fontStyle:
-                                            tok.fontStyle && tok.fontStyle & 1 ? 'italic' : undefined,
-                                          fontWeight:
-                                            tok.fontStyle && tok.fontStyle & 2 ? 600 : undefined
-                                        }}
-                                      >
-                                        {tok.content}
-                                      </span>
-                                    ))
+                                  ? (() => {
+                                      let tokOffset = 0;
+                                      const lineIdx = row.fileLineIndex ?? idx;
+                                      return shikiTokens.map((tok, ti) => {
+                                        const start = tokOffset;
+                                        tokOffset += tok.content.length;
+                                        return (
+                                          <span
+                                            key={ti}
+                                            style={{
+                                              color: tok.color,
+                                              fontStyle:
+                                                tok.fontStyle && tok.fontStyle & 1 ? 'italic' : undefined,
+                                              fontWeight:
+                                                tok.fontStyle && tok.fontStyle & 2 ? 600 : undefined
+                                            }}
+                                          >
+                                            {renderTextWithWordHighlight(
+                                              tok.content,
+                                              row.text,
+                                              start,
+                                              lineIdx,
+                                              wordAnchor,
+                                              `ds-${idx}-${ti}`
+                                            )}
+                                          </span>
+                                        );
+                                      });
+                                    })()
                                   : row.kind === 'del'
-                                    ? row.text || ' '
-                                    : renderHighlightedLine(row.text, activePath)}
+                                    ? row.text
+                                      ? renderTextWithWordHighlight(
+                                          row.text,
+                                          row.text,
+                                          0,
+                                          row.fileLineIndex ?? idx,
+                                          wordAnchor,
+                                          `dd-${idx}`
+                                        )
+                                      : ' '
+                                    : renderHighlightedLine(
+                                        row.text,
+                                        activePath,
+                                        row.fileLineIndex ?? idx,
+                                        wordAnchor
+                                      )}
                               </td>
                             </tr>
                           );
@@ -1096,23 +1284,40 @@ export function WorkspaceFilesPane({
                               >
                                 {lineNum}
                               </td>
-                              <td className="pr-4 whitespace-pre text-slate-800">
+                              <td
+                                onMouseUp={(e) => handleCodeCellMouseUp(e.currentTarget, line, idx)}
+                                className="pr-4 whitespace-pre text-slate-800"
+                              >
                                 {shikiTokens && shikiTokens.length > 0
-                                  ? shikiTokens.map((tok, ti) => (
-                                      <span
-                                        key={ti}
-                                        style={{
-                                          color: tok.color,
-                                          fontStyle:
-                                            tok.fontStyle && tok.fontStyle & 1 ? 'italic' : undefined,
-                                          fontWeight:
-                                            tok.fontStyle && tok.fontStyle & 2 ? 600 : undefined
-                                        }}
-                                      >
-                                        {tok.content}
-                                      </span>
-                                    ))
-                                  : renderHighlightedLine(line, activePath)}
+                                  ? (() => {
+                                      let tokOffset = 0;
+                                      return shikiTokens.map((tok, ti) => {
+                                        const start = tokOffset;
+                                        tokOffset += tok.content.length;
+                                        return (
+                                          <span
+                                            key={ti}
+                                            style={{
+                                              color: tok.color,
+                                              fontStyle:
+                                                tok.fontStyle && tok.fontStyle & 1 ? 'italic' : undefined,
+                                              fontWeight:
+                                                tok.fontStyle && tok.fontStyle & 2 ? 600 : undefined
+                                            }}
+                                          >
+                                            {renderTextWithWordHighlight(
+                                              tok.content,
+                                              line,
+                                              start,
+                                              idx,
+                                              wordAnchor,
+                                              `cs-${idx}-${ti}`
+                                            )}
+                                          </span>
+                                        );
+                                      });
+                                    })()
+                                  : renderHighlightedLine(line, activePath, idx, wordAnchor)}
                               </td>
                             </tr>
                           );
