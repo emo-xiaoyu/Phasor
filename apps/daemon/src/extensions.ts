@@ -25,8 +25,7 @@ function getSkillRoots(dataDir: string, extraDirs: string[]): Array<{ source: Sk
     { source: 'gemini', dir: path.join(home, '.gemini', 'config', 'skills') },
     { source: 'pi', dir: path.join(home, '.pi', 'agent', 'skills') },
     { source: 'opencode', dir: path.join(home, '.config', 'opencode', 'skills') },
-    { source: 'workbuddy', dir: path.join(home, '.codebuddy', 'skills') },
-    { source: 'workbuddy', dir: path.join(home, '.workbuddy', 'skills') }
+    { source: 'codebuddy', dir: path.join(home, '.codebuddy', 'skills') }
   ];
   for (const extra of extraDirs) {
     if (extra.trim()) {
@@ -230,8 +229,8 @@ export function discoverLocalMcpServers(customServers: CustomMcpServer[]): Disco
     },
     { source: 'gemini', filePath: path.join(home, '.gemini', 'settings.json'), rootKey: 'mcpServers' },
     { source: 'opencode', filePath: path.join(home, '.config', 'opencode', 'opencode.json'), rootKey: 'mcp' },
-    { source: 'workbuddy', filePath: path.join(home, '.codebuddy', 'mcp.json'), rootKey: 'mcpServers' },
-    { source: 'workbuddy', filePath: path.join(home, '.codebuddy.json'), rootKey: 'mcpServers' }
+    { source: 'codebuddy', filePath: path.join(home, '.codebuddy', 'mcp.json'), rootKey: 'mcpServers' },
+    { source: 'codebuddy', filePath: path.join(home, '.codebuddy.json'), rootKey: 'mcpServers' }
   ];
 
   for (const src of jsonSources) {

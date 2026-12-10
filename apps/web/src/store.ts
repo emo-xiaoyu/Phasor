@@ -430,6 +430,7 @@ interface PhasorUiState {
   submitAgentLoginCode: (sessionId: string, code: string) => Promise<void>;
   cancelAgentLogin: (sessionId: string) => Promise<void>;
   switchAgentAccount: (profileId: string) => Promise<void>;
+  deleteQuota: (profileId: string) => Promise<void>;
   saveSettings: (patch: Partial<PhasorSettings>) => Promise<void>;
   setPreviewFile: (file: PreviewFileState | null) => void;
   openFileInInspector: (taskId: string, filePath: string, options?: OpenFileOptions) => Promise<void>;
@@ -941,7 +942,15 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
   },
   async switchAgentAccount(profileId) {
     await api.setDefaultQuota(profileId);
-    await get().bootstrap();
+    const quotas = await api.listQuotas();
+    set({ quotas });
+  },
+  async deleteQuota(profileId) {
+    await api.deleteQuota(profileId);
+    set((state) => ({
+      quotas: state.quotas.filter((q) => q.id !== profileId)
+    }));
+    void api.listQuotas().then((quotas) => set({ quotas })).catch(() => {});
   },
   async saveSettings(patch) {
     const res = await api.updateSettings(patch);
@@ -1463,6 +1472,11 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
           : [...state.quotas, profile];
         return { quotas };
       });
+    } else if (evt.event === 'quota.deleted') {
+      const deletedId = evt.payload.id;
+      set((state) => ({
+        quotas: state.quotas.filter((q) => q.id !== deletedId)
+      }));
     } else if (evt.event === 'agents.updated') {
       set({ agents: evt.payload });
       void api.listQuotas().then((quotas) => set({ quotas })).catch(() => {});

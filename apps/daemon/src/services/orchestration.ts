@@ -72,9 +72,9 @@ const SKILL_TARGET_SPECS: SkillTargetSpec[] = [
     relPath: ['.pi', 'agent', 'skills', ORCHESTRATION_SKILL_NAME, 'SKILL.md']
   },
   {
-    id: 'workbuddy',
-    agentId: 'workbuddy',
-    label: 'WorkBuddy (~/.codebuddy/skills)',
+    id: 'codebuddy',
+    agentId: 'codebuddy',
+    label: 'CodeBuddy (~/.codebuddy/skills)',
     relPath: ['.codebuddy', 'skills', ORCHESTRATION_SKILL_NAME, 'SKILL.md']
   }
 ];
@@ -88,7 +88,7 @@ export function buildOrchestrationSkillStub(): string {
   return `---
 name: ${ORCHESTRATION_SKILL_NAME}
 description: >-
-  Coordinate multiple coding agents (Claude Code, Codex, Antigravity, Gemini, OpenCode, Pi, WorkBuddy)
+  Coordinate multiple coding agents (Claude Code, Codex, Antigravity, Gemini, OpenCode, Pi, CodeBuddy)
   inside Phasor. Use whenever the user asks to delegate or review work with another named agent,
   run parallel worker agents in the same workspace or isolated worktrees, split a large change
   into parallel tracks, or hand off a task to another agent. Keep single-agent read-only codebase

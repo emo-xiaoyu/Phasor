@@ -39,7 +39,8 @@ export const DEFAULT_SETTINGS: PhasorSettings = {
   },
   accounts: {
     autoSwitchOnExhausted: true,
-    waitOnAllExhausted: true
+    waitOnAllExhausted: true,
+    dismissedAccountIds: []
   },
   providers: [],
   notifications: {

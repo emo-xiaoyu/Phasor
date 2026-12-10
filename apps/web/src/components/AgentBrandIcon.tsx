@@ -2,6 +2,7 @@ import antigravityIcon from '@lobehub/icons-static-svg/icons/antigravity-color.s
 import anthropicIcon from '@lobehub/icons-static-svg/icons/anthropic.svg';
 import bailianIcon from '@lobehub/icons-static-svg/icons/bailian-color.svg';
 import claudeIcon from '@lobehub/icons-static-svg/icons/claude-color.svg';
+import codebuddyIcon from '@lobehub/icons-static-svg/icons/codebuddy-color.svg';
 import deepseekIcon from '@lobehub/icons-static-svg/icons/deepseek-color.svg';
 import geminiIcon from '@lobehub/icons-static-svg/icons/gemini-color.svg';
 import grokIcon from '@lobehub/icons-static-svg/icons/grok.svg';
@@ -38,8 +39,8 @@ const AGENT_SVG_MAP: Record<string, string> = {
   pi: piIcon,
   dsh: deepseekIcon,
   opencode: opencodeIcon,
+  codebuddy: codebuddyIcon,
   workbuddy: workbuddyIcon,
-  codebuddy: workbuddyIcon,
   kimi: kimiIcon,
   qwen: qwenIcon
 };

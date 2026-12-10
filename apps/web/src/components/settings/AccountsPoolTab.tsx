@@ -89,13 +89,16 @@ export function AccountsPoolTab() {
     openAuthModal,
     startAgentInstall,
     cancelAgentInstall,
-    switchAgentAccount
+    switchAgentAccount,
+    deleteQuota
   } = usePhasorStore();
   const { t, locale } = useI18n();
   const isZh = locale === 'zh';
 
   const [refreshing, setRefreshing] = useState(false);
   const [switchingId, setSwitchingId] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
 
   useEffect(() => {
     void refreshProviderBalances(false);
@@ -201,6 +204,18 @@ export function AccountsPoolTab() {
                   <span className="text-[11px] text-slate-400">
                     {agentProfiles.length} {isZh ? '个账号' : 'accounts'}
                   </span>
+                  {agent.id === 'antigravity' && (
+                    <span
+                      title={
+                        isZh
+                          ? 'Antigravity CLI 与本机 Antigravity 应用共用单个系统 OAuth 凭据，切换 Google 账号会替换当前系统会话；其余 CLI（Claude / Codex / Gemini / OpenCode / Pi / CodeBuddy）均支持多账号隔离无缝切换。'
+                          : 'Antigravity CLI shares a single OS-level OAuth credential with the Antigravity app; other CLIs support isolated multi-account switching.'
+                      }
+                      className="rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-medium text-amber-700"
+                    >
+                      {isZh ? '单系统凭据（切换覆盖）' : 'Single OS Session'}
+                    </span>
+                  )}
                   {!agent.available && (
                     <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-500">
                       {isZh ? '未安装 CLI' : 'Not installed'}
@@ -502,16 +517,44 @@ export function AccountsPoolTab() {
                             >
                               {isZh ? '重置' : 'Reset'}
                             </button>
-                            <button
-                              type="button"
-                              onClick={async () => {
-                                await api.deleteQuota(q.id);
-                                await bootstrap();
-                              }}
-                              className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-500"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </button>
+                            {confirmDeleteId === q.id ? (
+                              <div className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-1.5 py-0.5">
+                                <button
+                                  type="button"
+                                  disabled={deletingId === q.id}
+                                  onClick={async () => {
+                                    setDeletingId(q.id);
+                                    try {
+                                      await deleteQuota(q.id);
+                                    } finally {
+                                      setDeletingId(null);
+                                      setConfirmDeleteId(null);
+                                    }
+                                  }}
+                                  className="inline-flex items-center gap-1 rounded bg-rose-600 px-1.5 py-0.5 text-[10px] font-semibold text-white hover:bg-rose-700 disabled:opacity-50"
+                                >
+                                  {deletingId === q.id && <Loader2 className="h-2.5 w-2.5 animate-spin" />}
+                                  <span>{isZh ? '确认删除' : 'Confirm'}</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={deletingId === q.id}
+                                  onClick={() => setConfirmDeleteId(null)}
+                                  className="rounded px-1 py-0.5 text-[10px] font-medium text-slate-600 hover:bg-white"
+                                >
+                                  {isZh ? '取消' : 'Cancel'}
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                title={isZh ? `删除账号「${q.accountEmail || q.name}」` : `Delete account ${q.accountEmail || q.name}`}
+                                onClick={() => setConfirmDeleteId(q.id)}
+                                className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-500"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            )}
                           </div>
                         </div>
 

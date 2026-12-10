@@ -28,7 +28,7 @@ const DEFAULT_ENV_KEY: Partial<Record<AgentId, string>> = {
   gemini: 'GEMINI_API_KEY',
   antigravity: 'GEMINI_API_KEY',
   opencode: 'OPENAI_API_KEY',
-  workbuddy: 'CODEBUDDY_API_KEY',
+  codebuddy: 'CODEBUDDY_API_KEY',
   pi: 'MINIMAX_API_KEY',
   dsh: 'DEEPSEEK_API_KEY'
 };
@@ -114,8 +114,8 @@ export function AgentAuthModal() {
       setAcctName('DeepSeek 官方 Key');
       setPlanLabel('按量计费');
       setEnvKey('DEEPSEEK_API_KEY');
-    } else if (agent.id === 'workbuddy') {
-      setAcctName('WorkBuddy API Key');
+    } else if (agent.id === 'codebuddy') {
+      setAcctName('CodeBuddy API Key');
       setPlanLabel('CODEBUDDY_API_KEY');
       setEnvKey('CODEBUDDY_API_KEY');
     } else {
@@ -232,10 +232,8 @@ export function AgentAuthModal() {
   return (
     <div
       className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-900/35 p-4 backdrop-blur-xs"
-      onClick={closeAuthModal}
     >
       <div
-        onClick={(e) => e.stopPropagation()}
         className="phasor-animate-in flex max-h-[88vh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-[0_28px_70px_-15px_rgba(15,23,42,0.28)]"
       >
         <div className="flex items-center justify-between border-b border-slate-100 bg-slate-50/80 px-5 py-4">
@@ -256,10 +254,10 @@ export function AgentAuthModal() {
                     ? isZh
                       ? '支持 Pi 官方浏览器 OAuth 订阅登录，或按厂商配置官方 API Key 自动解锁该厂商模型。'
                       : 'Sign in with Pi official OAuth or add a vendor API key to unlock that vendor’s models.'
-                    : agent.id === 'workbuddy'
+                    : agent.id === 'codebuddy'
                       ? isZh
-                        ? '支持 WorkBuddy 官方浏览器登录（中国站微信 / 国际站 Google & GitHub / 企业 iOA），或配置官方 CODEBUDDY_API_KEY。'
-                        : 'Sign in via WorkBuddy official browser OAuth (CN WeChat / International / Enterprise iOA), or configure CODEBUDDY_API_KEY.'
+                        ? '支持 CodeBuddy 官方浏览器登录（中国站微信 / 国际站 Google & GitHub / 企业 iOA），或配置官方 CODEBUDDY_API_KEY。'
+                        : 'Sign in via CodeBuddy official browser OAuth (CN WeChat / International / Enterprise iOA), or configure CODEBUDDY_API_KEY.'
                       : isZh
                         ? '配置 DeepSeek 官方 API Key，自动实时查询账户余额并支持按量计费调用。'
                         : 'Configure your official DeepSeek API key with live credit balance inspection.'}

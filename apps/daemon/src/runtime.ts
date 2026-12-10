@@ -205,12 +205,12 @@ import { matchSpecialistMention, SPECIALIST_PRESETS } from './specialists.js';
 
 type EventListener = (evt: WsEvent) => void;
 
-const MENTION_REGEX = /^@(antigravity|agy|claude|codex|pi|dsh|gemini|opencode|workbuddy|wb|codebuddy|cbc|simulator)\b\s*/i;
+const MENTION_REGEX = /^@(antigravity|agy|claude|codex|pi|dsh|gemini|opencode|codebuddy|cbc|simulator)\b\s*/i;
 
 function normalizeMentionAlias(raw: string): string {
   const lower = raw.toLowerCase();
   if (lower === 'agy') return 'antigravity';
-  if (lower === 'wb' || lower === 'codebuddy' || lower === 'cbc') return 'workbuddy';
+  if (lower === 'cbc') return 'codebuddy';
   return lower;
 }
 
@@ -593,6 +593,8 @@ export class PhasorRuntime {
       }
     }
 
+    const dismissedAccountIds = new Set(this.store.getSettings().accounts?.dismissedAccountIds ?? []);
+
     for (const agent of live) {
       const profiles = this.store.listQuotaProfiles();
       const def = profiles.find((p) => p.agentId === agent.id && p.isDefault);
@@ -600,14 +602,22 @@ export class PhasorRuntime {
 
       if (def) {
         const patch: Partial<QuotaProfile> = {};
+        const defInspected = inspectQuotaProfileAuth(def, agent);
         if (activeAccount && genericDefaults.has(def.name)) {
           patch.name = activeAccount.label;
           if (Object.keys(def.envOverrides ?? {}).length === 0 && Object.keys(activeAccount.envOverrides ?? {}).length > 0) {
             patch.envOverrides = activeAccount.envOverrides;
           }
         }
-        if (activeAccount?.email && !def.accountEmail) {
-          patch.accountEmail = activeAccount.email;
+        // Only fill accountEmail when missing or when verified directly from this profile's own isolated slot;
+        // never overwrite one account's email with another account's local-default email.
+        const verifiedEmail = defInspected.isolatedSlot
+          ? defInspected.accountEmail
+          : !def.accountEmail
+            ? activeAccount?.email ?? null
+            : null;
+        if (verifiedEmail && def.accountEmail !== verifiedEmail) {
+          patch.accountEmail = verifiedEmail;
         }
         if (activeAccount?.plan && !def.planLabel) {
           patch.planLabel = activeAccount.plan;
@@ -624,12 +634,6 @@ export class PhasorRuntime {
         }
         if (agent.balanceInfo) {
           patch.balanceInfo = agent.balanceInfo;
-        }
-        if (activeAccount?.email && def.accountEmail !== activeAccount.email) {
-          patch.accountEmail = activeAccount.email;
-        }
-        if (activeAccount?.plan && def.planLabel !== activeAccount.plan) {
-          patch.planLabel = activeAccount.plan;
         }
         if (agent.liveQuotaPercent !== null && def.quotaUsedPercent !== agent.liveQuotaPercent) {
           patch.quotaUsedPercent = agent.liveQuotaPercent;
@@ -648,11 +652,21 @@ export class PhasorRuntime {
         }
       }
 
-      // Auto-register or enrich any additional discovered local accounts as QuotaProfiles
+      // Auto-register or enrich any additional discovered local accounts as QuotaProfiles,
+      // respecting user-deleted accounts and avoiding duplicate email cards.
       for (const acct of agent.accounts) {
         if (acct.id === activeAccount?.id && def) continue;
+        if (dismissedAccountIds.has(acct.id)) continue;
         const existing = this.store.getQuotaProfile(acct.id);
         if (!existing) {
+          const sameEmailExists =
+            acct.email &&
+            profiles.some(
+              (p) =>
+                p.agentId === agent.id &&
+                p.accountEmail?.toLowerCase() === acct.email!.toLowerCase()
+            );
+          if (sameEmailExists) continue;
           const created: QuotaProfile = {
             id: acct.id,
             name: acct.label,
@@ -4396,6 +4410,33 @@ When running inside Phasor, these environment variables are injected automatical
           // Ignore slot cleanup error
         }
       }
+      // Remember dismissed auto-discovered local accounts so live discovery never resurrects them.
+      if (existing.id.startsWith('acct-')) {
+        const settings = this.store.getSettings();
+        const dismissed = new Set(settings.accounts?.dismissedAccountIds ?? []);
+        if (!dismissed.has(existing.id)) {
+          dismissed.add(existing.id);
+          this.store.saveSettings({
+            ...settings,
+            accounts: {
+              ...settings.accounts,
+              dismissedAccountIds: [...dismissed]
+            }
+          });
+        }
+      }
+      this.broadcast({ event: 'quota.deleted', payload: { id } });
+      // If the active default profile was removed, promote the next available profile for the same agent.
+      if (existing.isDefault) {
+        const remaining = this.store
+          .listQuotaProfiles()
+          .filter((p) => p.agentId === existing.agentId);
+        const nextDefault =
+          remaining.find((p) => inspectQuotaProfileAuth(p).authenticated) ?? remaining[0];
+        if (nextDefault) {
+          this.setDefaultQuotaProfile(nextDefault.id);
+        }
+      }
     }
     return ok;
   }
@@ -4707,6 +4748,7 @@ When running inside Phasor, these environment variables are injected automatical
                 ? `${session.oauthProvider} (${detected.label})`
                 : `${detected.label} Account`);
           const existing = resolvedProfileId ? this.store.getQuotaProfile(resolvedProfileId) : undefined;
+          const preservePreviousEmail = !(agentId === 'antigravity' && Boolean(input.forceReauth));
           const savedProfile: QuotaProfile = existing
             ? {
                 ...existing,
@@ -4714,7 +4756,7 @@ When running inside Phasor, these environment variables are injected automatical
                 envOverrides: finalEnvOverrides,
                 quotaUsedPercent: 0,
                 status: 'healthy',
-                accountEmail: finalEmail ?? existing.accountEmail ?? null,
+                accountEmail: finalEmail ?? (preservePreviousEmail ? existing.accountEmail ?? null : null),
                 planLabel: finalPlan ?? existing.planLabel ?? null,
                 updatedAt: new Date().toISOString()
               }
@@ -5025,8 +5067,6 @@ When running inside Phasor, these environment variables are injected automatical
         'dsh',
         'gemini',
         'opencode',
-        'workbuddy',
-        'wb',
         'codebuddy',
         'cbc',
         'simulator',
@@ -5715,12 +5755,10 @@ When running inside Phasor, these environment variables are injected automatical
     } else if (agentId === 'opencode') {
       dirs.push(path.join(home, '.config', 'opencode', 'command'));
       if (worktreePath) dirs.push(path.join(worktreePath, '.opencode', 'command'));
-    } else if (agentId === 'workbuddy') {
+    } else if (agentId === 'codebuddy') {
       dirs.push(path.join(home, '.codebuddy', 'commands'));
-      dirs.push(path.join(home, '.workbuddy', 'commands'));
       if (worktreePath) {
         dirs.push(path.join(worktreePath, '.codebuddy', 'commands'));
-        dirs.push(path.join(worktreePath, '.workbuddy', 'commands'));
       }
     }
     const found: AgentSlashCommand[] = [];
@@ -5975,7 +6013,7 @@ When running inside Phasor, these environment variables are injected automatical
           this.log('warn', 'slash', `Antigravity native compact failed, falling back: ${nativeFallbackReason}`);
         } else if (
           resumeSessionId &&
-          (agentId === 'claude' || agentId === 'gemini' || agentId === 'opencode' || agentId === 'workbuddy')
+          (agentId === 'claude' || agentId === 'gemini' || agentId === 'opencode' || agentId === 'codebuddy')
         ) {
           const nativeToken = agentId === 'gemini' ? 'compress' : 'compact';
           const nativeCmd = `/${nativeToken}${args ? ` ${args}` : ''}`;
@@ -5984,8 +6022,8 @@ When running inside Phasor, these environment variables are injected automatical
               ? 'Claude Code'
               : agentId === 'gemini'
                 ? 'Gemini CLI'
-                : agentId === 'workbuddy'
-                  ? 'WorkBuddy'
+                : agentId === 'codebuddy'
+                  ? 'CodeBuddy'
                   : 'OpenCode';
           this.appendNode({
             taskId,
@@ -6718,7 +6756,7 @@ When running inside Phasor, these environment variables are injected automatical
           if (run.agentId === 'claude') engineEnv.ANTHROPIC_API_KEY = engineCfg.apiKey;
           else if (run.agentId === 'codex') engineEnv.OPENAI_API_KEY = engineCfg.apiKey;
           else if (run.agentId === 'gemini') engineEnv.GEMINI_API_KEY = engineCfg.apiKey;
-          else if (run.agentId === 'workbuddy') engineEnv.CODEBUDDY_API_KEY = engineCfg.apiKey;
+          else if (run.agentId === 'codebuddy') engineEnv.CODEBUDDY_API_KEY = engineCfg.apiKey;
         } else if (engineCfg.authMode === 'provider') {
           const provider =
             engineCfg.providers.find((p) => p.id === engineCfg.activeProviderId && p.enabled) ??
@@ -6814,7 +6852,7 @@ When running inside Phasor, these environment variables are injected automatical
         preferredTransport:
           task.preferredTransport ??
           engineCfg?.preferredTransport ??
-          (run.agentId === 'antigravity' || run.agentId === 'dsh' || run.agentId === 'workbuddy'
+          (run.agentId === 'antigravity' || run.agentId === 'dsh' || run.agentId === 'codebuddy'
             ? 'acp'
             : 'native'),
         autoAcpFallback: engineCfg?.autoAcpFallback ?? true,
@@ -7476,7 +7514,6 @@ When running inside Phasor, these environment variables are injected automatical
       for (const s of specialists) allowedHandles.add(s.handle.toLowerCase());
       for (const a of detectAgents()) allowedHandles.add(a.id.toLowerCase());
       allowedHandles.add('agy');
-      allowedHandles.add('wb');
       allowedHandles.add('codebuddy');
       allowedHandles.add('cbc');
 

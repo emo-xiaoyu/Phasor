@@ -18,7 +18,7 @@ export const BuiltinAgentIdSchema = z.enum([
   'dsh',
   'gemini',
   'opencode',
-  'workbuddy',
+  'codebuddy',
   'simulator'
 ]);
 export type BuiltinAgentId = z.infer<typeof BuiltinAgentIdSchema>;
@@ -1355,21 +1355,21 @@ export function getSlashCommandsForAgent(agentId: AgentId): AgentSlashCommand[] 
         CMD_STATUS
       ];
 
-    case 'workbuddy':
+    case 'codebuddy':
       return [
         {
           ...CMD_COMPACT,
           aliases: ['summarize', 'compress'],
           source: 'native',
-          descZh: '优先调用 WorkBuddy 原生 /compact 压缩当前会话；无活跃会话时回退为 Phasor 检查点',
-          descEn: 'Invoke WorkBuddy native /compact on the active session; falls back to Phasor checkpoint otherwise'
+          descZh: '优先调用 CodeBuddy 原生 /compact 压缩当前会话；无活跃会话时回退为 Phasor 检查点',
+          descEn: 'Invoke CodeBuddy native /compact on the active session; falls back to Phasor checkpoint otherwise'
         },
         { ...CMD_CLEAR, aliases: ['new'], source: 'native' },
         {
           ...CMD_PLAN,
           source: 'native',
-          descZh: '切换到 WorkBuddy 原生规划模式（仅分析设计不直接改文件）',
-          descEn: 'Switch to WorkBuddy native plan mode (analyze and design without modifying files)'
+          descZh: '切换到 CodeBuddy 原生规划模式（仅分析设计不直接改文件）',
+          descEn: 'Switch to CodeBuddy native plan mode (analyze and design without modifying files)'
         },
         {
           name: 'review',
@@ -1379,8 +1379,8 @@ export function getSlashCommandsForAgent(agentId: AgentId): AgentSlashCommand[] 
           source: 'native',
           titleZh: '代码审查（原生）',
           titleEn: 'Code Review',
-          descZh: '原样下发 WorkBuddy 原生 /review 命令审查当前分支变更',
-          descEn: 'Run WorkBuddy native /review command directly on current changes',
+          descZh: '原样下发 CodeBuddy 原生 /review 命令审查当前分支变更',
+          descEn: 'Run CodeBuddy native /review command directly on current changes',
           argsHintZh: '[PR 或关注范围]',
           argsHintEn: '[PR or scope]',
           immediate: false
@@ -1393,8 +1393,8 @@ export function getSlashCommandsForAgent(agentId: AgentId): AgentSlashCommand[] 
           source: 'native',
           titleZh: '安全审计（原生）',
           titleEn: 'Security Review',
-          descZh: '原样下发 WorkBuddy 原生 /security-review 执行安全漏洞排查',
-          descEn: 'Run WorkBuddy native /security-review command directly',
+          descZh: '原样下发 CodeBuddy 原生 /security-review 执行安全漏洞排查',
+          descEn: 'Run CodeBuddy native /security-review command directly',
           argsHintZh: '[目录或文件]',
           argsHintEn: '[path]',
           immediate: false
@@ -1407,8 +1407,8 @@ export function getSlashCommandsForAgent(agentId: AgentId): AgentSlashCommand[] 
           source: 'native',
           titleZh: '深度调研（原生）',
           titleEn: 'Deep Research',
-          descZh: '原样下发 WorkBuddy 原生 /deep-research 对复杂技术方案进行系统调研',
-          descEn: 'Invoke WorkBuddy native /deep-research for systematic technical analysis',
+          descZh: '原样下发 CodeBuddy 原生 /deep-research 对复杂技术方案进行系统调研',
+          descEn: 'Invoke CodeBuddy native /deep-research for systematic technical analysis',
           argsHintZh: '<调研主题>',
           argsHintEn: '<topic>',
           immediate: false
@@ -1421,8 +1421,8 @@ export function getSlashCommandsForAgent(agentId: AgentId): AgentSlashCommand[] 
           source: 'native',
           titleZh: '代码精简重构（原生）',
           titleEn: 'Simplify Code',
-          descZh: '原样下发 WorkBuddy 原生 /simplify 精简并优化近期改动的代码质量',
-          descEn: 'Run WorkBuddy native /simplify to refine and simplify recent changes',
+          descZh: '原样下发 CodeBuddy 原生 /simplify 精简并优化近期改动的代码质量',
+          descEn: 'Run CodeBuddy native /simplify to refine and simplify recent changes',
           argsHintZh: '[文件或范围]',
           argsHintEn: '[scope]',
           immediate: false
@@ -1435,8 +1435,8 @@ export function getSlashCommandsForAgent(agentId: AgentId): AgentSlashCommand[] 
           source: 'native',
           titleZh: '端到端验收（原生）',
           titleEn: 'Verify Changes',
-          descZh: '原样下发 WorkBuddy 原生 /verify 执行构建、测试与改动验证',
-          descEn: 'Run WorkBuddy native /verify to validate build, tests, and changes',
+          descZh: '原样下发 CodeBuddy 原生 /verify 执行构建、测试与改动验证',
+          descEn: 'Run CodeBuddy native /verify to validate build, tests, and changes',
           argsHintZh: '[验证项]',
           argsHintEn: '[target]',
           immediate: false
@@ -1449,8 +1449,8 @@ export function getSlashCommandsForAgent(agentId: AgentId): AgentSlashCommand[] 
           source: 'native',
           titleZh: '长程目标攻坚（原生）',
           titleEn: 'Goal Mode',
-          descZh: '原样下发 WorkBuddy 原生 /goal 持续推进直至目标完整交付',
-          descEn: 'Invoke WorkBuddy native /goal mode for persistent end-to-end execution',
+          descZh: '原样下发 CodeBuddy 原生 /goal 持续推进直至目标完整交付',
+          descEn: 'Invoke CodeBuddy native /goal mode for persistent end-to-end execution',
           argsHintZh: '<目标描述>',
           argsHintEn: '<goal>',
           immediate: false
@@ -1463,8 +1463,8 @@ export function getSlashCommandsForAgent(agentId: AgentId): AgentSlashCommand[] 
           source: 'native',
           titleZh: '初始化 CODEBUDDY.md（原生）',
           titleEn: 'Init CODEBUDDY.md',
-          descZh: '原样下发 WorkBuddy 原生 /init 扫描项目并生成或更新 CODEBUDDY.md',
-          descEn: 'Run WorkBuddy native /init to create or update CODEBUDDY.md',
+          descZh: '原样下发 CodeBuddy 原生 /init 扫描项目并生成或更新 CODEBUDDY.md',
+          descEn: 'Run CodeBuddy native /init to create or update CODEBUDDY.md',
           immediate: false
         },
         {
@@ -1475,8 +1475,8 @@ export function getSlashCommandsForAgent(agentId: AgentId): AgentSlashCommand[] 
           source: 'native',
           titleZh: '智能提交变更（原生）',
           titleEn: 'Smart Commit',
-          descZh: '原样下发 WorkBuddy 原生 /commit 生成规范提交信息并提交改动',
-          descEn: 'Run WorkBuddy native /commit to stage and commit changes cleanly',
+          descZh: '原样下发 CodeBuddy 原生 /commit 生成规范提交信息并提交改动',
+          descEn: 'Run CodeBuddy native /commit to stage and commit changes cleanly',
           argsHintZh: '[提交说明]',
           argsHintEn: '[message]',
           immediate: false
@@ -1489,8 +1489,8 @@ export function getSlashCommandsForAgent(agentId: AgentId): AgentSlashCommand[] 
           source: 'native',
           titleZh: '分叉会话（原生）',
           titleEn: 'Fork Session Branch',
-          descZh: '原样下发 WorkBuddy 原生 /branch 从当前节点分叉出独立对话分支',
-          descEn: 'Run WorkBuddy native /branch to fork the conversation from this point',
+          descZh: '原样下发 CodeBuddy 原生 /branch 从当前节点分叉出独立对话分支',
+          descEn: 'Run CodeBuddy native /branch to fork the conversation from this point',
           argsHintZh: '[分支名]',
           argsHintEn: '[name]',
           immediate: false
@@ -1503,8 +1503,8 @@ export function getSlashCommandsForAgent(agentId: AgentId): AgentSlashCommand[] 
           source: 'native',
           titleZh: '旁路快问（原生）',
           titleEn: 'Side Question (/btw)',
-          descZh: '原样下发 WorkBuddy 原生 /btw 在不打断主线任务的前提下快速提问',
-          descEn: 'Ask a quick side question via WorkBuddy native /btw without disrupting the main task',
+          descZh: '原样下发 CodeBuddy 原生 /btw 在不打断主线任务的前提下快速提问',
+          descEn: 'Ask a quick side question via CodeBuddy native /btw without disrupting the main task',
           argsHintZh: '<问题>',
           argsHintEn: '<question>',
           immediate: false
@@ -1512,12 +1512,12 @@ export function getSlashCommandsForAgent(agentId: AgentId): AgentSlashCommand[] 
         {
           ...CMD_SUBAGENT,
           aliases: ['delegate', 'agents', 'agent'],
-          titleZh: '唤出 WorkBuddy 子 Agent',
-          titleEn: 'WorkBuddy Subagents',
-          descZh: '调用 WorkBuddy 原生子代理或 Phasor Worker 并行处理隔离上下文的子任务',
-          descEn: 'Spawn WorkBuddy subagents or Phasor workers for isolated subtasks',
+          titleZh: '唤出 CodeBuddy 子 Agent',
+          titleEn: 'CodeBuddy Subagents',
+          descZh: '调用 CodeBuddy 原生子代理或 Phasor Worker 并行处理隔离上下文的子任务',
+          descEn: 'Spawn CodeBuddy subagents or Phasor workers for isolated subtasks',
           promptTemplate:
-            'Use WorkBuddy’s native subagent / delegate capability (or Phasor worker orchestration if cross-agent / isolated worktree is needed) to delegate the requested subtask with clear ownership and return a verified synthesis.'
+            'Use CodeBuddy’s native subagent / delegate capability (or Phasor worker orchestration if cross-agent / isolated worktree is needed) to delegate the requested subtask with clear ownership and return a verified synthesis.'
         },
         {
           ...CMD_TEAMWORK,
@@ -1531,8 +1531,8 @@ export function getSlashCommandsForAgent(agentId: AgentId): AgentSlashCommand[] 
           source: 'native',
           titleZh: '环境自检（原生）',
           titleEn: 'Environment Doctor',
-          descZh: '原样下发 WorkBuddy 原生 /doctor 检查 CLI 状态、权限与连接健康度',
-          descEn: 'Run WorkBuddy native /doctor to inspect CLI health and environment',
+          descZh: '原样下发 CodeBuddy 原生 /doctor 检查 CLI 状态、权限与连接健康度',
+          descEn: 'Run CodeBuddy native /doctor to inspect CLI health and environment',
           immediate: true
         },
         CMD_CONTEXT,
@@ -1544,7 +1544,7 @@ export function getSlashCommandsForAgent(agentId: AgentId): AgentSlashCommand[] 
           source: 'workbench',
           titleZh: '会话用量与费用',
           titleEn: 'Session Cost & Usage',
-          descZh: '查看当前 WorkBuddy 会话的累计输入/输出 Token、模型与账号状态',
+          descZh: '查看当前 CodeBuddy 会话的累计输入/输出 Token、模型与账号状态',
           descEn: 'Show cumulative input/output tokens, model, and active account status',
           immediate: true
         },
@@ -1868,7 +1868,7 @@ export const PromptSnippetSchema = z.object({
 });
 export type PromptSnippet = z.infer<typeof PromptSnippetSchema>;
 
-export const SkillSourceSchema = z.enum(['phasor', 'agents', 'claude', 'codex', 'gemini', 'pi', 'opencode', 'workbuddy']);
+export const SkillSourceSchema = z.enum(['phasor', 'agents', 'claude', 'codex', 'gemini', 'pi', 'opencode', 'codebuddy']);
 export type SkillSource = z.infer<typeof SkillSourceSchema>;
 
 export const DiscoveredSkillSchema = z.object({
@@ -1910,7 +1910,7 @@ export type CustomMcpServer = z.infer<typeof CustomMcpServerSchema>;
 export const DiscoveredMcpServerSchema = z.object({
   id: z.string(),
   name: z.string(),
-  source: z.enum(['phasor', 'claude', 'antigravity', 'codex', 'gemini', 'opencode', 'workbuddy']),
+  source: z.enum(['phasor', 'claude', 'antigravity', 'codex', 'gemini', 'opencode', 'codebuddy']),
   transport: z.enum(['stdio', 'http']),
   command: z.string().nullable().default(null),
   args: z.array(z.string()).default([]),
@@ -2198,7 +2198,8 @@ export type NotificationSettings = z.infer<typeof NotificationSettingsSchema>;
 
 export const AccountsSettingsSchema = z.object({
   autoSwitchOnExhausted: z.boolean().default(true),
-  waitOnAllExhausted: z.boolean().default(true)
+  waitOnAllExhausted: z.boolean().default(true),
+  dismissedAccountIds: z.array(z.string()).default([])
 });
 export type AccountsSettings = z.infer<typeof AccountsSettingsSchema>;
 
@@ -2290,7 +2291,7 @@ export function resolveProviderEndpointForAgent(
   if (agentId === 'dsh') {
     return pick(['openai', 'anthropic', 'openai-responses']);
   }
-  if (agentId === 'workbuddy') {
+  if (agentId === 'codebuddy') {
     return pick(['openai', 'openai-responses']);
   }
   return pick([provider.protocol, 'anthropic', 'openai', 'openai-responses']);
@@ -3084,6 +3085,10 @@ export const WsEventSchema = z.discriminatedUnion('event', [
   z.object({
     event: z.literal('quota.updated'),
     payload: QuotaProfileSchema
+  }),
+  z.object({
+    event: z.literal('quota.deleted'),
+    payload: z.object({ id: z.string() })
   }),
   z.object({
     event: z.literal('agents.updated'),

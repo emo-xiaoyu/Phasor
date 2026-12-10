@@ -119,7 +119,6 @@ export function SettingsModal() {
           animate="visible"
           exit="exit"
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/24 p-3 backdrop-blur-md sm:p-6"
-          onClick={closeSettings}
         >
           <motion.div
             key="settings-panel"
@@ -127,7 +126,6 @@ export function SettingsModal() {
             initial="hidden"
             animate="visible"
             exit="exit"
-            onClick={(e) => e.stopPropagation()}
             className="apple-glass-panel flex h-[88vh] w-full max-w-6xl overflow-hidden rounded-2xl !bg-[#F7F8FA]/92"
           >
         {/* Left Navigation Sidebar */}

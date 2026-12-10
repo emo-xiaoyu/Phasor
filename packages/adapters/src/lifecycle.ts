@@ -62,7 +62,7 @@ const PI_OAUTH_PROVIDERS: OAuthProviderOption[] = [
   { id: 'kimi-coding', label: 'Kimi For Coding (OAuth)', description: 'Moonshot Kimi For Coding OAuth' }
 ];
 
-const WORKBUDDY_OAUTH_PROVIDERS: OAuthProviderOption[] = [
+const CODEBUDDY_OAUTH_PROVIDERS: OAuthProviderOption[] = [
   {
     id: 'internal',
     label: '中国站 / 微信登录 (codebuddy.cn)',
@@ -71,7 +71,7 @@ const WORKBUDDY_OAUTH_PROVIDERS: OAuthProviderOption[] = [
   {
     id: 'external',
     label: '国际站 / Google & GitHub (codebuddy.ai)',
-    description: 'WorkBuddy International account (Google / GitHub OAuth)'
+    description: 'CodeBuddy International account (Google / GitHub OAuth)'
   },
   {
     id: 'iOA',
@@ -81,7 +81,7 @@ const WORKBUDDY_OAUTH_PROVIDERS: OAuthProviderOption[] = [
   {
     id: 'selfhosted',
     label: '企业私有化域名登录',
-    description: 'Enterprise self-hosted WorkBuddy domain authentication'
+    description: 'Enterprise self-hosted CodeBuddy domain authentication'
   }
 ];
 
@@ -151,7 +151,7 @@ export function getAgentLifecycleMeta(agentId: AgentId): AgentLifecycleMeta {
         consoleKeyUrl: null,
         npmPackage: 'opencode-ai'
       };
-    case 'workbuddy':
+    case 'codebuddy':
       return {
         canInstall: true,
         installCommand: 'npm install -g @tencent-ai/codebuddy-code',
@@ -159,7 +159,7 @@ export function getAgentLifecycleMeta(agentId: AgentId): AgentLifecycleMeta {
         supportsOAuthLogin: true,
         supportsDeviceAuth: false,
         supportsApiKeyInAccounts: true,
-        oauthProviders: WORKBUDDY_OAUTH_PROVIDERS,
+        oauthProviders: CODEBUDDY_OAUTH_PROVIDERS,
         consoleKeyUrl: 'https://www.codebuddy.cn/profile/plan',
         npmPackage: '@tencent-ai/codebuddy-code'
       };
@@ -1138,7 +1138,7 @@ export async function runAgentInstall(params: {
           ? 'gemini'
           : agentId === 'opencode'
             ? 'opencode'
-            : agentId === 'workbuddy'
+            : agentId === 'codebuddy'
               ? 'codebuddy'
               : agentId === 'qwen'
               ? 'qwen'
@@ -1227,7 +1227,7 @@ export function provisionIsolatedAccountSlot(
       fs.mkdirSync(configHome, { recursive: true });
       return { XDG_DATA_HOME: dataHome, XDG_CONFIG_HOME: configHome };
     }
-    case 'workbuddy':
+    case 'codebuddy':
       return { CODEBUDDY_CONFIG_DIR: slotDir };
     case 'antigravity':
       return { PHASOR_AGY_SLOT_DIR: slotDir };
@@ -1395,7 +1395,7 @@ export function inspectQuotaProfileAuth(
           planLabel: profile.planLabel ?? 'OpenCode'
         };
       }
-      case 'workbuddy': {
+      case 'codebuddy': {
         const localStorageDir = path.join(slotDir, 'local_storage');
         let hasLocalState = false;
         try {
@@ -1411,7 +1411,7 @@ export function inspectQuotaProfileAuth(
           hasEnvSecret: false,
           isolatedSlot: true,
           accountEmail: profile.accountEmail ?? null,
-          planLabel: profile.planLabel ?? 'WorkBuddy'
+          planLabel: profile.planLabel ?? 'CodeBuddy'
         };
       }
       case 'antigravity': {
@@ -1519,8 +1519,8 @@ export function startAgentLoginFlow(params: {
 }): AgentLoginController {
   const { agentId, dataDir, envOverrides, loginMode, oauthProvider, oauthMethod, forceReauth, onUpdate } = params;
   const shimPath = ensureBrowserCaptureShim(dataDir);
-  const wbEnv: Record<string, string> =
-    agentId === 'workbuddy' && oauthProvider?.trim()
+  const cbEnv: Record<string, string> =
+    agentId === 'codebuddy' && oauthProvider?.trim()
       ? {
           CODEBUDDY_INTERNET_ENVIRONMENT:
             oauthProvider.trim().toLowerCase() === 'ioa'
@@ -1532,11 +1532,16 @@ export function startAgentLoginFlow(params: {
       : {};
   const subEnv = buildSubprocessEnv({
     ...envOverrides,
-    ...wbEnv,
+    ...cbEnv,
     BROWSER: shimPath,
     NO_COLOR: '1',
     ...(agentId === 'gemini' ? { NO_BROWSER: 'true' } : {})
   });
+  const agyMetaPath = path.join(os.homedir(), '.gemini', 'antigravity-acp-meta.json');
+  const agyMetaMtimeBefore =
+    agentId === 'antigravity' && fs.existsSync(agyMetaPath)
+      ? fs.statSync(agyMetaPath).mtimeMs
+      : 0;
 
   if (agentId === 'antigravity' && envOverrides.PHASOR_AGY_SLOT_DIR) {
     const defaultBackupDir = path.join(dataDir, 'accounts', 'antigravity', '_default_local');
@@ -1584,7 +1589,7 @@ export function startAgentLoginFlow(params: {
           : ['auth', 'login', prov];
       break;
     }
-    case 'workbuddy': {
+    case 'codebuddy': {
       command = 'codebuddy';
       args = ['--acp'];
       isAcpAuth = true;
@@ -1675,9 +1680,13 @@ export function startAgentLoginFlow(params: {
       if (envOverrides.PHASOR_AGY_SLOT_DIR) {
         captureAntigravityCredentialsToSlot(envOverrides.PHASOR_AGY_SLOT_DIR);
       }
-      const meta = readJsonSafe<{ verified?: { email?: string }; emailHint?: string }>(
-        path.join(home, '.gemini', 'antigravity-acp-meta.json')
-      );
+      // Only trust antigravity-acp-meta.json on forceReauth if the file actually updated during this login;
+      // otherwise it may hold a stale email from a previous account.
+      const metaMtimeAfter = fs.existsSync(agyMetaPath) ? fs.statSync(agyMetaPath).mtimeMs : 0;
+      const metaFresh = !forceReauth || metaMtimeAfter !== agyMetaMtimeBefore;
+      const meta = metaFresh
+        ? readJsonSafe<{ verified?: { email?: string }; emailHint?: string }>(agyMetaPath)
+        : null;
       return {
         email: meta?.verified?.email || meta?.emailHint || null,
         plan: 'Google Account'
@@ -1704,16 +1713,16 @@ export function startAgentLoginFlow(params: {
         plan: provKey ? `OpenCode OAuth (${provKey})` : 'OpenCode OAuth'
       };
     }
-    if (agentId === 'workbuddy') {
+    if (agentId === 'codebuddy') {
       const regionId = oauthProvider?.trim() || 'internal';
       const regionLabel =
         regionId === 'external'
-          ? 'WorkBuddy Global (codebuddy.ai)'
+          ? 'CodeBuddy Global (codebuddy.ai)'
           : regionId === 'iOA'
-            ? 'WorkBuddy iOA'
+            ? 'CodeBuddy iOA'
             : regionId === 'selfhosted'
-              ? 'WorkBuddy Enterprise'
-              : 'WorkBuddy CN (codebuddy.cn)';
+              ? 'CodeBuddy Enterprise'
+              : 'CodeBuddy CN (codebuddy.cn)';
       return {
         email: null,
         plan: regionLabel
@@ -1816,7 +1825,7 @@ export function startAgentLoginFlow(params: {
               : null;
             pendingAcpAuthMethodId =
               requestedMethod ??
-              (agentId === 'workbuddy'
+              (agentId === 'codebuddy'
                 ? availMethods.find((m) => m.id === 'internal')?.id ?? availMethods[0]?.id ?? 'internal'
                 : availMethods[0]?.id ?? 'oauth-personal');
             const supportsAcpLogout = Boolean(msg.result?.agentCapabilities?.auth?.logout);
