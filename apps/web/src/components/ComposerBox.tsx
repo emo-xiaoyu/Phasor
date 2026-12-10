@@ -2008,7 +2008,7 @@ export function ComposerBox({
 
               {activeRun ? (
                 <div className="flex shrink-0 items-center gap-1">
-                  {prompt.trim() && (
+                  {(prompt.trim() || pickedElements.length > 0) && (
                     <>
                       <button
                         type="button"

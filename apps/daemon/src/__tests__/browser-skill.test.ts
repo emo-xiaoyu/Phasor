@@ -14,6 +14,7 @@ import {
   installBuiltinSkills,
   syncInstalledBuiltinSkills
 } from '../services/builtin-skills.js';
+import { PHASOR_MCP_TOOLS } from '../services/mcp-server.js';
 import { TerminalManager } from '../terminal.js';
 
 const cleanups: Array<() => void> = [];
@@ -217,7 +218,65 @@ describe('Phasor Built-in Browser Skill & Unified Skills Hub', () => {
     // Live skill guide via HTTP & MCP
     const guideRes = await app.request('/api/skills/builtin/phasor-browser/guide');
     expect(guideRes.status).toBe(200);
-    expect(await guideRes.text()).toContain('Desktop browser bridge connected: `true`');
+    const guideText = await guideRes.text();
+    expect(guideText).toContain('Desktop browser bridge connected: `true`');
+    expect(guideText).toContain('phasor_browser_select');
+    expect(guideText).toContain('phasor_browser_drag');
+    expect(guideText).toContain('phasor_browser_inspect');
+
+    // Extended automation routes: select, drag, hover, press-key, wait, inspect
+    const automationEndpoints = [
+      { path: '/api/browser/select', body: { ref: 'e3', label: 'Pro' }, expectedAction: 'select' },
+      { path: '/api/browser/drag', body: { sourceRef: 'e4', targetRef: 'e7', steps: 8 }, expectedAction: 'drag' },
+      { path: '/api/browser/hover', body: { ref: 'e2' }, expectedAction: 'hover' },
+      { path: '/api/browser/press-key', body: { key: 'Enter', modifiers: ['control'] }, expectedAction: 'press_key' },
+      { path: '/api/browser/wait', body: { text: 'Saved', timeoutMs: 2000 }, expectedAction: 'wait' },
+      { path: '/api/browser/inspect', body: { selector: '#submit-btn' }, expectedAction: 'inspect' }
+    ];
+
+    for (const ep of automationEndpoints) {
+      const beforeCount = mockWs.sent.length;
+      const res = await app.request(ep.path, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(ep.body)
+      });
+      expect(res.status).toBe(200);
+      const lastCmd = JSON.parse(mockWs.sent[mockWs.sent.length - 1]) as {
+        action: string;
+        params: Record<string, unknown>;
+      };
+      expect(mockWs.sent.length).toBe(beforeCount + 1);
+      expect(lastCmd.action).toBe(ep.expectedAction);
+    }
+
+    // MCP tool catalog and dispatch for new browser automation tools
+    const toolNames = PHASOR_MCP_TOOLS.map((t) => t.name);
+    expect(toolNames).toContain('phasor_browser_select');
+    expect(toolNames).toContain('phasor_browser_drag');
+    expect(toolNames).toContain('phasor_browser_hover');
+    expect(toolNames).toContain('phasor_browser_press_key');
+    expect(toolNames).toContain('phasor_browser_wait');
+    expect(toolNames).toContain('phasor_browser_inspect');
+
+    const mcpDragRes = await app.request('/api/mcp/rpc', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 101,
+        method: 'tools/call',
+        params: {
+          name: 'phasor_browser_drag',
+          arguments: { sourceRef: 'e1', targetRef: 'e9', mode: 'auto' }
+        }
+      })
+    });
+    expect(mcpDragRes.status).toBe(200);
+    const mcpDragJson = (await mcpDragRes.json()) as { result?: { isError?: boolean } };
+    expect(mcpDragJson.result?.isError).toBeUndefined();
+    const lastMcpCmd = JSON.parse(mockWs.sent[mockWs.sent.length - 1]) as { action: string };
+    expect(lastMcpCmd.action).toBe('drag');
   });
 
   it('prunes old screenshots cleanly via BrowserBridgeManager', () => {

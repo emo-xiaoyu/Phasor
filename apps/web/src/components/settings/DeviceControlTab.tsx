@@ -185,8 +185,8 @@ export function DeviceControlTab() {
         icon: Globe,
         title: isZh ? '内置浏览器控制' : 'Built-in Browser Control',
         desc: isZh
-          ? '让 Agent 直接操作 Phasor 内置预览浏览器：DOM 快照、点击输入、截屏与查错'
-          : 'Let agents navigate, snapshot DOM/ARIA refs, click, type, screenshot, and read console errors in Phasor preview'
+          ? '让 Agent 直接操作 Phasor 内置预览浏览器：DOM 快照、点击输入、下拉选择、元素拖拽、截屏查错与源码样式检视'
+          : 'Let agents navigate, snapshot DOM/ARIA refs, click, type, select dropdowns, drag-and-drop, inspect styles/source, screenshot, and read console errors in Phasor preview'
       },
       {
         id: 'phasor-computer' as BuiltinSkillId,
