@@ -16,7 +16,7 @@ import { useEffect, useState } from 'react';
 import { api } from '../../api';
 import { useI18n } from '../../i18n';
 import { usePhasorStore } from '../../store';
-import { AgentBrandIcon } from '../AgentBrandIcon';
+import { AgentBrandIcon, ProviderBrandIcon } from '../AgentBrandIcon';
 import { TokenPlanUsageStrip } from './TokenPlanUsageStrip';
 
 function formatMoneyText(amount: number, currency: string | null | undefined): string {
@@ -317,7 +317,12 @@ export function AccountsPoolTab() {
                       <div className="flex items-center justify-between gap-3">
                         <div className="min-w-0">
                           <div className="flex flex-wrap items-center gap-1.5">
-                            <Cloud className="h-3.5 w-3.5 shrink-0 text-sky-600" />
+                            <ProviderBrandIcon
+                              presetId={prov.presetId}
+                              name={prov.name}
+                              baseUrl={prov.baseUrl}
+                              size={15}
+                            />
                             <span className="truncate font-semibold text-slate-900">{prov.name}</span>
                             <span className="rounded bg-sky-100 px-1.5 py-0.5 text-[10px] font-semibold text-sky-800">
                               {isZh ? '服务商分发套餐' : 'Distributed Provider'}

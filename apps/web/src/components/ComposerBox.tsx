@@ -41,7 +41,7 @@ import { resolveAgentSelectionDefaults } from '../lib/agent-defaults';
 import { isImeComposing } from '../lib/ime';
 import { matchesHotkeyCombo, useVoiceInput } from '../lib/voice';
 import { usePhasorStore } from '../store';
-import { AgentBrandIcon, ModelBrandIcon } from './AgentBrandIcon';
+import { AgentBrandIcon, ModelBrandIcon, ProviderBrandIcon } from './AgentBrandIcon';
 import { computeTaskContextUsage, ContextUsageRing } from './ContextUsageRing';
 import {
   AttachmentStrip,
@@ -972,7 +972,12 @@ export function ComposerBox({
                   }`}
                 >
                   <span className="flex min-w-0 items-center gap-1.5">
-                    <Cloud className="h-3.5 w-3.5 shrink-0 text-sky-600" />
+                    <ProviderBrandIcon
+                      presetId={prov.presetId}
+                      name={prov.name}
+                      baseUrl={prov.baseUrl}
+                      size={14}
+                    />
                     <span className="truncate">{prov.name}</span>
                   </span>
                   <span className="ml-2 flex shrink-0 items-center gap-1 font-mono text-[10px] text-slate-400">
@@ -1061,7 +1066,12 @@ export function ComposerBox({
             return (
               <div key={prov.id} className="mt-1.5 border-t border-slate-100 pt-1">
                 <div className="flex items-center gap-1.5 px-2.5 py-1 text-[10px] font-semibold text-sky-700">
-                  <Cloud className="h-3 w-3 shrink-0" />
+                  <ProviderBrandIcon
+                    presetId={prov.presetId}
+                    name={prov.name}
+                    baseUrl={prov.baseUrl}
+                    size={12}
+                  />
                   <span className="truncate">{prov.name}</span>
                 </div>
                 {opts.map((m) => {
@@ -1430,7 +1440,12 @@ export function ComposerBox({
                   }`}
                 >
                   {selectedProvider ? (
-                    <Cloud className="h-3 w-3 shrink-0 text-sky-600" />
+                    <ProviderBrandIcon
+                      presetId={selectedProvider.presetId}
+                      name={selectedProvider.name}
+                      baseUrl={selectedProvider.baseUrl}
+                      size={12}
+                    />
                   ) : (
                     <UserCheck className="h-3 w-3 shrink-0 text-slate-400" />
                   )}
@@ -1691,7 +1706,12 @@ export function ComposerBox({
                   }`}
                 >
                   {selectedProvider ? (
-                    <Cloud className="h-3 w-3 shrink-0 text-sky-600" />
+                    <ProviderBrandIcon
+                      presetId={selectedProvider.presetId}
+                      name={selectedProvider.name}
+                      baseUrl={selectedProvider.baseUrl}
+                      size={12}
+                    />
                   ) : (
                     <UserCheck className="h-3 w-3 shrink-0 text-slate-400" />
                   )}

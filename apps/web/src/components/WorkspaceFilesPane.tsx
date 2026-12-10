@@ -1,5 +1,7 @@
 import type { Artifact, Task } from '@phasor/protocol';
 import {
+  ArrowDown,
+  ArrowUp,
   Check,
   ChevronDown,
   ChevronRight,
@@ -8,6 +10,7 @@ import {
   Eye,
   File,
   FileCode2,
+  FileDiff,
   FileJson,
   FileText,
   Folder,
@@ -22,9 +25,15 @@ import {
   Target,
   X
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api';
 import { useI18n } from '../i18n';
+import {
+  buildMergedInlineFileDiff,
+  lookupParsedFileDiff,
+  parseUnifiedDiffFiles,
+  type FileDiffSummary
+} from '../lib/diff-utils';
 import { useHighlightedCode } from '../lib/syntaxHighlight';
 import { usePhasorStore } from '../store';
 
@@ -32,6 +41,7 @@ interface WorkspaceFilesPaneProps {
   task: Task | undefined;
   workspaceFiles: string[];
   changedFiles: string[];
+  rawDiff?: string;
   artifacts: Artifact[];
   onClose: () => void;
   onSolo: () => void;
@@ -206,6 +216,7 @@ export function WorkspaceFilesPane({
   task,
   workspaceFiles,
   changedFiles,
+  rawDiff = '',
   artifacts,
   onClose,
   onSolo,
@@ -228,8 +239,24 @@ export function WorkspaceFilesPane({
   const [saving, setSaving] = useState(false);
   const [saveToast, setSaveToast] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [fileViewMode, setFileViewMode] = useState<'code' | 'diff'>('code');
+  const [highlightRange, setHighlightRange] = useState<{ start: number; end: number } | null>(null);
+  const [stepDiffByPath, setStepDiffByPath] = useState<Record<string, FileDiffSummary>>({});
+  const [jumpSeq, setJumpSeq] = useState(0);
+  const [activeHunkCursor, setActiveHunkCursor] = useState(0);
+
+  const codeLineRefs = useRef<Record<number, HTMLTableRowElement | null>>({});
+  const diffRowRefs = useRef<Record<number, HTMLTableRowElement | null>>({});
 
   const changedSet = useMemo(() => new Set(changedFiles.map((f) => f.replace(/\\/g, '/'))), [changedFiles]);
+  const parsedGitFiles = useMemo(() => parseUnifiedDiffFiles(rawDiff), [rawDiff]);
+  const gitStatsByPath = useMemo(() => {
+    const map: Record<string, { added: number; removed: number }> = {};
+    for (const f of parsedGitFiles) {
+      map[f.filePath.replace(/\\/g, '/')] = { added: f.added, removed: f.removed };
+    }
+    return map;
+  }, [parsedGitFiles]);
 
   const repoName = useMemo(() => {
     const raw = task?.repoPath || task?.worktreePath || 'Workspace';
@@ -260,13 +287,17 @@ export function WorkspaceFilesPane({
   }, []);
 
   const openFile = useCallback(
-    async (filePath: string) => {
+    async (filePath: string, opts?: { preferDiff?: boolean }) => {
       if (!task) return;
       const normalized = filePath.replace(/\\/g, '/');
       setViewMode('explorer');
       setEditing(false);
       setSaveToast(null);
       setActivePath(normalized);
+      setHighlightRange(null);
+      setActiveHunkCursor(0);
+      const hasGitDiff = Boolean(lookupParsedFileDiff(parsedGitFiles, normalized));
+      setFileViewMode(opts?.preferDiff && hasGitDiff ? 'diff' : 'code');
       setOpenTabs((prev) => (prev.includes(normalized) ? prev : [...prev, normalized]));
       expandAncestors(normalized);
 
@@ -280,7 +311,7 @@ export function WorkspaceFilesPane({
         const res = await api.readArtifact(task.id, normalized);
         setContentCache((prev) => ({ ...prev, [normalized]: res.content }));
         setDraft(res.content);
-        setPreviewFile(res);
+        setPreviewFile({ path: normalized, content: res.content });
       } catch {
         const fallback = t.inspector.readFailed;
         setContentCache((prev) => ({ ...prev, [normalized]: fallback }));
@@ -289,7 +320,7 @@ export function WorkspaceFilesPane({
         setLoadingPath((curr) => (curr === normalized ? null : curr));
       }
     },
-    [task, contentCache, expandAncestors, setPreviewFile, t.inspector.readFailed]
+    [task, contentCache, expandAncestors, setPreviewFile, t.inspector.readFailed, parsedGitFiles]
   );
 
   // Reset tabs when task changes
@@ -300,9 +331,12 @@ export function WorkspaceFilesPane({
     setEditing(false);
     setSaveToast(null);
     setExpandedDirs({});
+    setHighlightRange(null);
+    setFileViewMode('code');
+    setStepDiffByPath({});
   }, [task?.id]);
 
-  // Sync external file opens (e.g. clicking file:// link in ChatView)
+  // Sync external file opens (e.g. clicking file:// link, #L line ref, or modified file pill in ChatView)
   useEffect(() => {
     if (!previewFile?.path) return;
     const normalized = previewFile.path.replace(/\\/g, '/');
@@ -313,7 +347,22 @@ export function WorkspaceFilesPane({
     setDraft(previewFile.content);
     setEditing(false);
     expandAncestors(normalized);
-  }, [previewFile, expandAncestors]);
+    if (previewFile.stepDiff) {
+      setStepDiffByPath((prev) => ({ ...prev, [normalized]: previewFile.stepDiff! }));
+    }
+    setHighlightRange(previewFile.highlightRange ?? null);
+    setActiveHunkCursor(0);
+    const hasDiff =
+      Boolean(lookupParsedFileDiff(parsedGitFiles, normalized)) || Boolean(previewFile.stepDiff);
+    if (previewFile.preferDiff && hasDiff) {
+      setFileViewMode('diff');
+    } else if (previewFile.highlightRange) {
+      setFileViewMode('code');
+    } else if (previewFile.preferDiff !== undefined) {
+      setFileViewMode('code');
+    }
+    setJumpSeq((s) => s + 1);
+  }, [previewFile, expandAncestors, parsedGitFiles]);
 
   // Auto-open an initial file when task files load
   useEffect(() => {
@@ -331,6 +380,90 @@ export function WorkspaceFilesPane({
   const activeContent = activePath ? (contentCache[activePath] ?? '') : '';
   const activeLines = useMemo(() => activeContent.split(/\r?\n/), [activeContent]);
   const highlightedLines = useHighlightedCode(editing ? '' : activeContent, activePath);
+  const activeGitFileDiff = useMemo(
+    () => lookupParsedFileDiff(parsedGitFiles, activePath),
+    [parsedGitFiles, activePath]
+  );
+  const activeStepDiff = activePath ? (stepDiffByPath[activePath] ?? null) : null;
+  const activeDiffStats = activeGitFileDiff
+    ? { added: activeGitFileDiff.added, removed: activeGitFileDiff.removed }
+    : activeStepDiff
+      ? { added: activeStepDiff.added, removed: activeStepDiff.removed }
+      : null;
+  const hasAnyDiffForActiveFile = Boolean(activeGitFileDiff || activeStepDiff);
+
+  const mergedDiffRows = useMemo(() => {
+    if (!activeGitFileDiff) return null;
+    return buildMergedInlineFileDiff(activeLines, activeGitFileDiff);
+  }, [activeLines, activeGitFileDiff]);
+
+  const addedLineNumbers = useMemo(() => {
+    const set = new Set<number>();
+    if (!activeGitFileDiff) return set;
+    for (const h of activeGitFileDiff.hunks) {
+      for (const l of h.lines) {
+        if (l.kind === 'add' && l.newLine !== null) {
+          set.add(l.newLine);
+        }
+      }
+    }
+    return set;
+  }, [activeGitFileDiff]);
+
+  const hunkStartRowIndices = useMemo(() => {
+    if (!mergedDiffRows) return [];
+    const seen = new Set<number>();
+    const indices: number[] = [];
+    mergedDiffRows.forEach((row, idx) => {
+      if (row.hunkIndex !== null && !seen.has(row.hunkIndex)) {
+        seen.add(row.hunkIndex);
+        indices.push(idx);
+      }
+    });
+    return indices;
+  }, [mergedDiffRows]);
+
+  const scrollToHunk = useCallback(
+    (nextIndex: number) => {
+      if (hunkStartRowIndices.length === 0) return;
+      const wrapped =
+        ((nextIndex % hunkStartRowIndices.length) + hunkStartRowIndices.length) %
+        hunkStartRowIndices.length;
+      setActiveHunkCursor(wrapped);
+      const rowIdx = hunkStartRowIndices[wrapped];
+      const el = diffRowRefs.current[rowIdx];
+      el?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    },
+    [hunkStartRowIndices]
+  );
+
+  // Auto-scroll to highlighted line or first changed hunk after opening/jumping
+  useEffect(() => {
+    if (!activePath || editing || loadingPath === activePath) return;
+    const raf = requestAnimationFrame(() => {
+      if (fileViewMode === 'diff') {
+        if (highlightRange && mergedDiffRows) {
+          const targetIdx = mergedDiffRows.findIndex((r) => r.newLine === highlightRange.start);
+          if (targetIdx >= 0) {
+            diffRowRefs.current[targetIdx]?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+            return;
+          }
+        }
+        if (hunkStartRowIndices.length > 0) {
+          diffRowRefs.current[hunkStartRowIndices[0]]?.scrollIntoView({
+            block: 'center',
+            behavior: 'smooth'
+          });
+        }
+      } else if (highlightRange) {
+        codeLineRefs.current[highlightRange.start]?.scrollIntoView({
+          block: 'center',
+          behavior: 'smooth'
+        });
+      }
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [activePath, fileViewMode, highlightRange, jumpSeq, editing, loadingPath, mergedDiffRows, hunkStartRowIndices]);
 
   const handleSave = async () => {
     if (!task || !activePath || saving) return;
@@ -415,11 +548,12 @@ export function WorkspaceFilesPane({
   const renderFileRow = (file: TreeFile, depth: number) => {
     const selected = activePath === file.path;
     const isChanged = changedSet.has(file.path);
+    const stats = gitStatsByPath[file.path];
     return (
       <button
         key={file.path}
         type="button"
-        onClick={() => void openFile(file.path)}
+        onClick={() => void openFile(file.path, { preferDiff: Boolean(stats) })}
         style={{ paddingLeft: `${depth * 14 + 22}px` }}
         className={`flex w-full items-center justify-between gap-2 rounded-md py-1.5 pr-2 text-left text-[13px] transition ${
           selected
@@ -431,11 +565,19 @@ export function WorkspaceFilesPane({
           {renderFileBadge(file.name)}
           <span className="truncate">{file.name}</span>
         </span>
-        {isChanged && (
-          <span className="shrink-0 rounded bg-amber-100 px-1.5 py-0 text-[10.5px] font-semibold text-amber-700">
-            M
-          </span>
-        )}
+        <span className="flex shrink-0 items-center gap-1">
+          {stats && (stats.added > 0 || stats.removed > 0) && (
+            <span className="inline-flex items-center gap-0.5 font-mono text-[10px] font-semibold">
+              {stats.added > 0 && <span className="text-emerald-600">+{stats.added}</span>}
+              {stats.removed > 0 && <span className="text-rose-600">-{stats.removed}</span>}
+            </span>
+          )}
+          {isChanged && (
+            <span className="rounded bg-amber-100 px-1 py-0 text-[10px] font-semibold text-amber-700">
+              M
+            </span>
+          )}
+        </span>
       </button>
     );
   };
@@ -619,7 +761,7 @@ export function WorkspaceFilesPane({
             {activePath ? (
               <>
                 {/* Breadcrumb & Actions */}
-                <div className="flex items-center justify-between gap-2 border-b border-slate-100 bg-white px-3 py-1.5 text-[12.5px]">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 bg-white px-3 py-1.5 text-[12.5px]">
                   <div className="flex min-w-0 items-center gap-1 overflow-hidden text-slate-500">
                     <span className="shrink-0 font-medium text-slate-700">{repoName}</span>
                     {breadcrumbs.map((seg, i) => (
@@ -634,10 +776,89 @@ export function WorkspaceFilesPane({
                         </span>
                       </span>
                     ))}
+                    {highlightRange && (
+                      <span className="ml-1 inline-flex shrink-0 items-center gap-1 rounded-md border border-amber-200 bg-amber-50 px-1.5 py-0 font-mono text-[10px] font-semibold text-amber-800">
+                        <button
+                          type="button"
+                          onClick={() => setJumpSeq((s) => s + 1)}
+                          title={isZh ? '重新定位到高亮行' : 'Scroll to highlighted lines'}
+                        >
+                          {highlightRange.end > highlightRange.start
+                            ? `L${highlightRange.start}-${highlightRange.end}`
+                            : `L${highlightRange.start}`}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setHighlightRange(null)}
+                          className="text-amber-500 hover:text-amber-800"
+                        >
+                          <X className="h-2.5 w-2.5" />
+                        </button>
+                      </span>
+                    )}
+                    {activeDiffStats && (activeDiffStats.added > 0 || activeDiffStats.removed > 0) && (
+                      <span className="ml-1 inline-flex shrink-0 items-center gap-1 rounded-md border border-slate-200/80 bg-slate-50 px-1.5 py-0 font-mono text-[10px] font-semibold">
+                        <span className="text-emerald-600">+{activeDiffStats.added}</span>
+                        <span className="text-rose-600">-{activeDiffStats.removed}</span>
+                      </span>
+                    )}
                   </div>
                   <div className="flex shrink-0 items-center gap-1">
                     {saveToast && (
                       <span className="text-[10px] font-medium text-emerald-600">{saveToast}</span>
+                    )}
+                    {!editing && hasAnyDiffForActiveFile && (
+                      <div className="inline-flex items-center rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-[10px]">
+                        <button
+                          type="button"
+                          onClick={() => setFileViewMode('code')}
+                          className={`rounded-md px-2 py-0.5 font-medium transition ${
+                            fileViewMode === 'code'
+                              ? 'bg-white text-slate-900 shadow-2xs'
+                              : 'text-slate-500 hover:text-slate-800'
+                          }`}
+                        >
+                          {isZh ? '源码' : 'Code'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setFileViewMode('diff');
+                            setJumpSeq((s) => s + 1);
+                          }}
+                          className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-medium transition ${
+                            fileViewMode === 'diff'
+                              ? 'bg-white text-emerald-700 shadow-2xs'
+                              : 'text-slate-500 hover:text-slate-800'
+                          }`}
+                        >
+                          <FileDiff className="h-3 w-3" />
+                          <span>{isZh ? '变动对照' : 'Diff'}</span>
+                        </button>
+                      </div>
+                    )}
+                    {!editing && fileViewMode === 'diff' && hunkStartRowIndices.length > 1 && (
+                      <div className="inline-flex items-center gap-0.5 rounded-md border border-slate-200 bg-white px-1 py-0.5 text-[10px] text-slate-500">
+                        <button
+                          type="button"
+                          onClick={() => scrollToHunk(activeHunkCursor - 1)}
+                          title={isZh ? '上一处变动' : 'Previous change'}
+                          className="rounded p-0.5 hover:bg-slate-100 hover:text-slate-800"
+                        >
+                          <ArrowUp className="h-3 w-3" />
+                        </button>
+                        <span className="font-mono text-[9.5px]">
+                          {activeHunkCursor + 1}/{hunkStartRowIndices.length}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => scrollToHunk(activeHunkCursor + 1)}
+                          title={isZh ? '下一处变动' : 'Next change'}
+                          className="rounded p-0.5 hover:bg-slate-100 hover:text-slate-800"
+                        >
+                          <ArrowDown className="h-3 w-3" />
+                        </button>
+                      </div>
                     )}
                     <button
                       type="button"
@@ -686,7 +907,7 @@ export function WorkspaceFilesPane({
                   </div>
                 </div>
 
-                {/* Code Body */}
+                {/* Code / Inline Diff Body */}
                 {loadingPath === activePath ? (
                   <div className="flex flex-1 items-center justify-center text-xs text-slate-400">
                     <Sparkles className="mr-1.5 h-3.5 w-3.5 animate-spin text-sky-500" />
@@ -704,16 +925,176 @@ export function WorkspaceFilesPane({
                     }}
                     className="flex-1 resize-none bg-[#FAFBFD] p-3 font-mono text-[12px] leading-[1.6] text-slate-800 outline-none"
                   />
+                ) : fileViewMode === 'diff' && mergedDiffRows ? (
+                  <div className="flex-1 overflow-auto bg-white py-2 font-mono text-[12px] leading-[1.6]">
+                    <table className="w-full border-collapse">
+                      <tbody>
+                        {mergedDiffRows.map((row, idx) => {
+                          const shikiTokens =
+                            row.fileLineIndex !== null ? highlightedLines?.[row.fileLineIndex] : undefined;
+                          const isHighlighted =
+                            highlightRange !== null &&
+                            row.newLine !== null &&
+                            row.newLine >= highlightRange.start &&
+                            row.newLine <= highlightRange.end;
+                          const rowCls =
+                            row.kind === 'add'
+                              ? 'bg-emerald-50/90 hover:bg-emerald-100/70'
+                              : row.kind === 'del'
+                                ? 'bg-rose-50/90 hover:bg-rose-100/70'
+                                : isHighlighted
+                                  ? 'bg-amber-100/80 ring-1 ring-inset ring-amber-300/80'
+                                  : 'hover:bg-slate-50/90';
+                          const gutterBorder =
+                            row.kind === 'add'
+                              ? 'border-l-2 border-emerald-500'
+                              : row.kind === 'del'
+                                ? 'border-l-2 border-rose-400'
+                                : isHighlighted
+                                  ? 'border-l-2 border-amber-500'
+                                  : 'border-l-2 border-transparent';
+                          return (
+                            <tr
+                              key={idx}
+                              ref={(el) => {
+                                diffRowRefs.current[idx] = el;
+                              }}
+                              className={rowCls}
+                            >
+                              <td
+                                className={`w-10 select-none pr-1.5 pl-2 text-right align-top text-[10.5px] ${gutterBorder} ${
+                                  row.kind === 'del' ? 'text-rose-500' : 'text-slate-400'
+                                }`}
+                              >
+                                {row.oldLine ?? ''}
+                              </td>
+                              <td
+                                className={`w-10 select-none pr-2 text-right align-top text-[10.5px] ${
+                                  row.kind === 'add' ? 'text-emerald-600 font-semibold' : 'text-slate-400'
+                                }`}
+                              >
+                                {row.newLine ?? ''}
+                              </td>
+                              <td
+                                className={`w-5 select-none text-center align-top font-bold ${
+                                  row.kind === 'add'
+                                    ? 'text-emerald-600'
+                                    : row.kind === 'del'
+                                      ? 'text-rose-500'
+                                      : 'text-slate-300'
+                                }`}
+                              >
+                                {row.kind === 'add' ? '+' : row.kind === 'del' ? '-' : ''}
+                              </td>
+                              <td
+                                className={`pr-4 whitespace-pre ${
+                                  row.kind === 'del'
+                                    ? 'text-rose-900'
+                                    : row.kind === 'add'
+                                      ? 'text-emerald-950'
+                                      : 'text-slate-800'
+                                }`}
+                              >
+                                {row.kind !== 'del' && shikiTokens && shikiTokens.length > 0
+                                  ? shikiTokens.map((tok, ti) => (
+                                      <span
+                                        key={ti}
+                                        style={{
+                                          color: tok.color,
+                                          fontStyle:
+                                            tok.fontStyle && tok.fontStyle & 1 ? 'italic' : undefined,
+                                          fontWeight:
+                                            tok.fontStyle && tok.fontStyle & 2 ? 600 : undefined
+                                        }}
+                                      >
+                                        {tok.content}
+                                      </span>
+                                    ))
+                                  : row.kind === 'del'
+                                    ? row.text || ' '
+                                    : renderHighlightedLine(row.text, activePath)}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : fileViewMode === 'diff' && activeStepDiff ? (
+                  <div className="flex-1 overflow-auto bg-white py-2 font-mono text-[12px] leading-[1.6]">
+                    <div className="mb-2 mx-3 rounded-lg border border-slate-200/80 bg-slate-50 px-2.5 py-1 text-[11px] text-slate-500">
+                      {isZh
+                        ? '当前工作区已干净，以下展示该步骤记录的修改对比（可切换「源码」查看完整文件）'
+                        : 'Working tree is clean; showing recorded edit diff for this step.'}
+                    </div>
+                    <table className="w-full border-collapse">
+                      <tbody>
+                        {activeStepDiff.lines.map((line, idx) => (
+                          <tr
+                            key={idx}
+                            className={
+                              line.kind === 'add'
+                                ? 'bg-emerald-50/90 text-emerald-950'
+                                : line.kind === 'del'
+                                  ? 'bg-rose-50/90 text-rose-900'
+                                  : line.kind === 'hunk'
+                                    ? 'bg-sky-50/70 text-sky-700 font-semibold'
+                                    : 'text-slate-700'
+                            }
+                          >
+                            <td
+                              className={`w-6 select-none pl-2 text-center align-top font-bold ${
+                                line.kind === 'add'
+                                  ? 'border-l-2 border-emerald-500 text-emerald-600'
+                                  : line.kind === 'del'
+                                    ? 'border-l-2 border-rose-400 text-rose-500'
+                                    : 'border-l-2 border-transparent text-slate-300'
+                              }`}
+                            >
+                              {line.kind === 'add' ? '+' : line.kind === 'del' ? '-' : ''}
+                            </td>
+                            <td className="pr-4 whitespace-pre">{line.text || ' '}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
                 ) : (
                   <div className="flex-1 overflow-auto bg-white py-2 font-mono text-[12px] leading-[1.6]">
                     <table className="w-full border-collapse">
                       <tbody>
                         {activeLines.map((line, idx) => {
+                          const lineNum = idx + 1;
                           const shikiTokens = highlightedLines?.[idx];
+                          const isHighlighted =
+                            highlightRange !== null &&
+                            lineNum >= highlightRange.start &&
+                            lineNum <= highlightRange.end;
+                          const isAddedInGit = addedLineNumbers.has(lineNum);
                           return (
-                            <tr key={idx} className="hover:bg-slate-50/90">
-                              <td className="w-11 select-none pr-3 pl-2 text-right align-top text-[11px] text-slate-400">
-                                {idx + 1}
+                            <tr
+                              key={idx}
+                              ref={(el) => {
+                                codeLineRefs.current[lineNum] = el;
+                              }}
+                              className={
+                                isHighlighted
+                                  ? 'bg-amber-100/80 ring-1 ring-inset ring-amber-300/75'
+                                  : isAddedInGit
+                                    ? 'bg-emerald-50/55 hover:bg-emerald-50/90'
+                                    : 'hover:bg-slate-50/90'
+                              }
+                            >
+                              <td
+                                className={`w-11 select-none pr-3 pl-2 text-right align-top text-[11px] ${
+                                  isHighlighted
+                                    ? 'border-l-2 border-amber-500 font-semibold text-amber-800'
+                                    : isAddedInGit
+                                      ? 'border-l-2 border-emerald-500 font-medium text-emerald-700'
+                                      : 'border-l-2 border-transparent text-slate-400'
+                                }`}
+                              >
+                                {lineNum}
                               </td>
                               <td className="pr-4 whitespace-pre text-slate-800">
                                 {shikiTokens && shikiTokens.length > 0

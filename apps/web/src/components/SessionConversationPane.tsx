@@ -27,10 +27,17 @@ import {
   User,
   X
 } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api';
 import { useI18n } from '../i18n';
-import { usePhasorStore } from '../store';
+import {
+  extractEditStepDiff,
+  lookupFileGitDiff,
+  parseUnifiedGitDiffByFile,
+  type FileDiffSummary
+} from '../lib/diff-utils';
+import { parseFileReference, splitDirAndLeaf } from '../lib/file-ref';
+import { type OpenFileOptions, usePhasorStore } from '../store';
 import { AgentBrandIcon } from './AgentBrandIcon';
 import { AskUserQuestionCard } from './AskUserQuestionCard';
 import { UserMessageWithAttachments } from './AttachmentStrip';
@@ -295,10 +302,110 @@ function AssistantTurnCard({
   worktreePath?: string;
   streamingNodeIds: Record<string, boolean>;
   onTrace: (id: string) => void;
-  onOpenFile: (filePath: string) => void;
+  onOpenFile: (filePath: string, options?: OpenFileOptions) => void;
   onForkToSubTopic?: (nodeId: string) => void;
 }) {
   const { t, locale } = useI18n();
+  const isZh = locale === 'zh';
+  const [showAllModifiedFiles, setShowAllModifiedFiles] = useState(false);
+  const taskIdForTurn = turn.nodes[0]?.taskId ?? '';
+  const taskDiff = usePhasorStore((s) => (taskIdForTurn ? s.diffByTask[taskIdForTurn] : undefined));
+  const turnModifiedFiles = useMemo(() => {
+    const gitDiffMap = parseUnifiedGitDiffByFile(taskDiff?.diff ?? '');
+    const map = new Map<
+      string,
+      { path: string; added: number; removed: number; stepDiff: FileDiffSummary | null }
+    >();
+
+    for (const n of turn.nodes) {
+      if (n.type === 'artifact') {
+        const rawFp = typeof n.meta?.filePath === 'string' ? n.meta.filePath : '';
+        if (!rawFp) continue;
+        const parsedRef = parseFileReference(rawFp, { worktreePath });
+        if (!parsedRef.path) continue;
+        const gitSummary = lookupFileGitDiff(gitDiffMap, parsedRef.path);
+        const existing = map.get(parsedRef.path);
+        if (!existing) {
+          map.set(parsedRef.path, {
+            path: parsedRef.path,
+            added: gitSummary?.added ?? 0,
+            removed: gitSummary?.removed ?? 0,
+            stepDiff: gitSummary
+          });
+        }
+        continue;
+      }
+
+      if (n.type !== 'tool_call') continue;
+      const acpKind = String(n.meta?.acpKind ?? '').toLowerCase();
+      const rawTool = String(n.meta?.toolName ?? n.title ?? '').toLowerCase();
+      const isEdit =
+        acpKind === 'edit' ||
+        acpKind === 'delete' ||
+        /write_file|edit_file|replace_file_content|multi_replace_file_content|apply_patch|file_edit|filechange|\bwrite\b|\bedit\b/.test(
+          rawTool
+        );
+      if (!isEdit) continue;
+
+      let parsedPayload: Record<string, unknown> | null = null;
+      try {
+        const trimmed = n.content.trim();
+        if (trimmed.startsWith('{')) {
+          parsedPayload = JSON.parse(trimmed) as Record<string, unknown>;
+        }
+      } catch {
+        parsedPayload = null;
+      }
+      const params =
+        (parsedPayload?.parameters as Record<string, unknown> | undefined) ??
+        (parsedPayload?.input as Record<string, unknown> | undefined) ??
+        (parsedPayload?.rawInput as Record<string, unknown> | undefined) ??
+        parsedPayload ??
+        {};
+      const locs = Array.isArray(n.meta?.locations)
+        ? (n.meta?.locations as Array<{ path?: string }>)
+        : [];
+      const rawFp = String(
+        locs.find((l) => typeof l?.path === 'string' && l.path)?.path ??
+          params.Path ??
+          params.path ??
+          params.filePath ??
+          params.file_path ??
+          params.TargetFile ??
+          params.AbsolutePath ??
+          ''
+      ).trim();
+      if (!rawFp) continue;
+      const parsedRef = parseFileReference(rawFp, { worktreePath });
+      if (!parsedRef.path) continue;
+      const stepDiff = extractEditStepDiff(params, n.content, rawTool);
+      const gitSummary = lookupFileGitDiff(gitDiffMap, parsedRef.path);
+      const prev = map.get(parsedRef.path);
+      if (gitSummary) {
+        map.set(parsedRef.path, {
+          path: parsedRef.path,
+          added: gitSummary.added,
+          removed: gitSummary.removed,
+          stepDiff: stepDiff ?? gitSummary
+        });
+      } else if (prev) {
+        map.set(parsedRef.path, {
+          path: parsedRef.path,
+          added: prev.added + (stepDiff?.added ?? 0),
+          removed: prev.removed + (stepDiff?.removed ?? 0),
+          stepDiff: stepDiff ?? prev.stepDiff
+        });
+      } else {
+        map.set(parsedRef.path, {
+          path: parsedRef.path,
+          added: stepDiff?.added ?? 0,
+          removed: stepDiff?.removed ?? 0,
+          stepDiff
+        });
+      }
+    }
+    return [...map.values()];
+  }, [turn.nodes, taskDiff?.diff, worktreePath]);
   const agents = usePhasorStore((s) => s.agents);
   const [copied, setCopied] = useState(false);
 
@@ -521,7 +628,7 @@ function AssistantTurnCard({
                 {filePath && (
                   <button
                     type="button"
-                    onClick={() => onOpenFile(filePath)}
+                    onClick={() => onOpenFile(filePath, { preferDiff: true })}
                     className="truncate font-mono text-[11px] text-emerald-700 underline decoration-emerald-300 hover:text-emerald-900"
                   >
                     {filePath}
@@ -591,6 +698,71 @@ function AssistantTurnCard({
           onTraceNode={onTrace}
           onOpenFile={onOpenFile}
         />
+      )}
+
+      {/* Modified Files Summary List (+added -removed, click to view inline diff in Files tab) */}
+      {turnModifiedFiles.length > 0 && (
+        <div className="ml-8 overflow-hidden rounded-xl border border-slate-200/85 bg-white/95 shadow-2xs">
+          <div className="divide-y divide-slate-100">
+            {(showAllModifiedFiles ? turnModifiedFiles : turnModifiedFiles.slice(0, 4)).map((file) => {
+              const { dirPrefix, leaf } = splitDirAndLeaf(file.path);
+              return (
+                <button
+                  key={file.path}
+                  type="button"
+                  onClick={() =>
+                    onOpenFile(file.path, {
+                      preferDiff: true,
+                      stepDiff: file.stepDiff
+                    })
+                  }
+                  title={
+                    isZh
+                      ? `在右侧「文件」面板中查看 ${file.path} 的红绿代码变动`
+                      : `Open ${file.path} inline diff in Files panel`
+                  }
+                  className="group/mod flex w-full items-center justify-between gap-3 px-3 py-1.5 text-left text-[12px] transition hover:bg-slate-50"
+                >
+                  <span className="flex min-w-0 items-center gap-1.5 font-mono">
+                    <FileDiff className="h-3.5 w-3.5 shrink-0 text-slate-400 group-hover/mod:text-sky-600" />
+                    <span className="min-w-0 truncate">
+                      {dirPrefix && <span className="text-slate-400">{dirPrefix}</span>}
+                      <span className="font-medium text-slate-800 group-hover/mod:text-sky-800">
+                        {leaf}
+                      </span>
+                    </span>
+                  </span>
+                  <span className="flex shrink-0 items-center gap-1.5 font-mono text-[11.5px] font-semibold">
+                    <span className="text-emerald-600">+{file.added}</span>
+                    <span className="text-rose-500">-{file.removed}</span>
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+          {turnModifiedFiles.length > 4 && (
+            <button
+              type="button"
+              onClick={() => setShowAllModifiedFiles((v) => !v)}
+              className="flex w-full items-center gap-1 border-t border-slate-100 bg-slate-50/60 px-3 py-1.5 text-[11px] font-medium text-slate-500 transition hover:bg-slate-100/70 hover:text-slate-800"
+            >
+              <span>
+                {showAllModifiedFiles
+                  ? isZh
+                    ? '收起部分文件'
+                    : 'Show fewer files'
+                  : isZh
+                    ? `再显示 ${turnModifiedFiles.length - 4} 个文件`
+                    : `Show ${turnModifiedFiles.length - 4} more files`}
+              </span>
+              {showAllModifiedFiles ? (
+                <ChevronRight className="h-3 w-3 rotate-[-90deg]" />
+              ) : (
+                <ChevronDown className="h-3 w-3" />
+              )}
+            </button>
+          )}
+        </div>
       )}
 
       {/* Live Bottom Activity Footer while running */}
@@ -759,7 +931,7 @@ function EventCard({
   node: EventNode;
   isStreaming: boolean;
   onTrace: (id: string) => void;
-  onOpenFile: (filePath: string) => void;
+  onOpenFile: (filePath: string, options?: OpenFileOptions) => void;
 }) {
   const { t, locale } = useI18n();
   const agents = usePhasorStore((s) => s.agents);
@@ -1759,7 +1931,7 @@ export function SessionConversationPane({
                           worktreePath={task.worktreePath}
                           streamingNodeIds={streamingNodeIds}
                           onTrace={handleTrace}
-                          onOpenFile={(filePath) => void openFileInInspector(task.id, filePath)}
+                          onOpenFile={(filePath, opts) => void openFileInInspector(task.id, filePath, opts)}
                           onForkToSubTopic={onForkToSubTopic}
                         />
                         {turnQuestions.length > 0 && (
@@ -1798,7 +1970,7 @@ export function SessionConversationPane({
                       node={item.node}
                       isStreaming={Boolean(streamingNodeIds[item.node.id])}
                       onTrace={handleTrace}
-                      onOpenFile={(filePath) => void openFileInInspector(task.id, filePath)}
+                      onOpenFile={(filePath, opts) => void openFileInInspector(task.id, filePath, opts)}
                     />
                   </div>
                 )
@@ -1982,7 +2154,7 @@ export function SessionConversationPane({
         streamingNodeIds={streamingNodeIds}
         onClose={() => setSelectedDelegationRunId(null)}
         onTrace={handleTrace}
-        onOpenFile={(filePath) => void openFileInInspector(task.id, filePath)}
+        onOpenFile={(filePath, opts) => void openFileInInspector(task.id, filePath, opts)}
       />
     )}
     </div>

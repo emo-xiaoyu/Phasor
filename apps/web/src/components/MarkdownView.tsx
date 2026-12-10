@@ -1,5 +1,6 @@
 import { Check, Copy, ExternalLink, FileCode2 } from 'lucide-react';
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
+import { isLikelyCodeFileRef, parseFileReference } from '../lib/file-ref';
 import { useHighlightedCode } from '../lib/syntaxHighlight';
 
 function CodeBlock({ lang, code }: { lang: string; code: string }) {
@@ -80,21 +81,86 @@ function renderInlineSegment(
   let lastIndex = 0;
   let match: RegExpExecArray | null;
   let key = 0;
+  let lastFileBasePath: string | null = null;
+
+  const pushPlainTextWithLineRefs = (plain: string) => {
+    if (!plain) return;
+    if (!onOpenFile || !lastFileBasePath) {
+      tokens.push(plain);
+      return;
+    }
+    const lineRefRe = /#L(\d+)(?:-L?(\d+))?/g;
+    let cursor = 0;
+    let lm: RegExpExecArray | null;
+    while ((lm = lineRefRe.exec(plain)) !== null) {
+      if (lm.index > cursor) {
+        tokens.push(plain.slice(cursor, lm.index));
+      }
+      const lineTok = lm[0];
+      const targetHref = `${lastFileBasePath}${lineTok}`;
+      tokens.push(
+        <button
+          key={`${keyPrefix}-lref-${key++}`}
+          type="button"
+          title={cleanFileTooltip(targetHref)}
+          onClick={() => onOpenFile(targetHref)}
+          className="mx-0.5 inline-flex items-center rounded border border-amber-200/80 bg-amber-50/70 px-1 py-0 align-baseline font-mono text-[11px] font-medium text-amber-800 transition hover:border-amber-300 hover:bg-amber-100/80"
+        >
+          {lineTok}
+        </button>
+      );
+      cursor = lineRefRe.lastIndex;
+    }
+    if (cursor < plain.length) {
+      tokens.push(plain.slice(cursor));
+    }
+  };
 
   while ((match = pattern.exec(text)) !== null) {
     if (match.index > lastIndex) {
-      tokens.push(text.slice(lastIndex, match.index));
+      pushPlainTextWithLineRefs(text.slice(lastIndex, match.index));
     }
     const token = match[0];
     if (token.startsWith('`') && token.endsWith('`')) {
-      tokens.push(
-        <code
-          key={`${keyPrefix}-${key++}`}
-          className="rounded-md border border-slate-200/80 bg-slate-100/90 px-1.5 py-0.5 font-mono text-[12px] text-slate-800"
-        >
-          {token.slice(1, -1)}
-        </code>
-      );
+      const inner = token.slice(1, -1);
+      if (onOpenFile && /^#L\d+(?:-L?\d+)?$/i.test(inner) && lastFileBasePath) {
+        const targetHref = `${lastFileBasePath}${inner}`;
+        tokens.push(
+          <button
+            key={`${keyPrefix}-${key++}`}
+            type="button"
+            title={cleanFileTooltip(targetHref)}
+            onClick={() => onOpenFile(targetHref)}
+            className="mx-0.5 inline-flex items-center rounded-md border border-amber-200/80 bg-amber-50/70 px-1.5 py-0.5 align-baseline font-mono text-[11.5px] font-medium text-amber-800 transition hover:border-amber-300 hover:bg-amber-100/80"
+          >
+            {inner}
+          </button>
+        );
+      } else if (onOpenFile && isLikelyCodeFileRef(inner)) {
+        const parsed = parseFileReference(inner);
+        if (parsed.path) lastFileBasePath = parsed.path;
+        tokens.push(
+          <button
+            key={`${keyPrefix}-${key++}`}
+            type="button"
+            title={cleanFileTooltip(inner)}
+            onClick={() => onOpenFile(inner)}
+            className="mx-0.5 inline-flex items-center gap-1 rounded-md border border-sky-200/80 bg-sky-50/60 px-1.5 py-0.5 align-baseline font-mono text-[11.5px] font-medium text-sky-700 transition hover:border-sky-300 hover:bg-sky-100/80"
+          >
+            <FileCode2 className="h-3 w-3 shrink-0 text-sky-500" />
+            <span>{inner}</span>
+          </button>
+        );
+      } else {
+        tokens.push(
+          <code
+            key={`${keyPrefix}-${key++}`}
+            className="rounded-md border border-slate-200/80 bg-slate-100/90 px-1.5 py-0.5 font-mono text-[12px] text-slate-800"
+          >
+            {inner}
+          </code>
+        );
+      }
     } else if (token.startsWith('**') && token.endsWith('**')) {
       tokens.push(
         <strong key={`${keyPrefix}-${key++}`} className="font-semibold text-slate-900">
@@ -119,6 +185,16 @@ function renderInlineSegment(
         );
       } else {
         const tip = cleanFileTooltip(href);
+        const parsedHref = parseFileReference(href);
+        if (parsedHref.path) {
+          lastFileBasePath = href.replace(/#L\d+(?:-L?\d+)?$/i, '');
+        }
+        const lineTag =
+          parsedHref.lineStart !== null && !/#L\d+|:\d+/.test(label)
+            ? parsedHref.lineEnd && parsedHref.lineEnd !== parsedHref.lineStart
+              ? `L${parsedHref.lineStart}-${parsedHref.lineEnd}`
+              : `L${parsedHref.lineStart}`
+            : null;
         tokens.push(
           <button
             key={`${keyPrefix}-${key++}`}
@@ -129,6 +205,11 @@ function renderInlineSegment(
           >
             <FileCode2 className="h-3 w-3 shrink-0 text-sky-500" />
             <span>{label}</span>
+            {lineTag && (
+              <span className="rounded bg-sky-100/90 px-1 py-0 text-[10px] font-semibold text-sky-600">
+                {lineTag}
+              </span>
+            )}
           </button>
         );
       }
@@ -137,7 +218,7 @@ function renderInlineSegment(
   }
 
   if (lastIndex < text.length) {
-    tokens.push(text.slice(lastIndex));
+    pushPlainTextWithLineRefs(text.slice(lastIndex));
   }
   return tokens;
 }

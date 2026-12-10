@@ -648,6 +648,7 @@ export function InspectorPanel() {
                     task={task}
                     workspaceFiles={workspaceFiles}
                     changedFiles={diff?.changedFiles ?? []}
+                    rawDiff={diff?.diff ?? ''}
                     artifacts={artifacts}
                     isStacked={isStacked}
                     onClose={() => closeInspectorPanel('files')}

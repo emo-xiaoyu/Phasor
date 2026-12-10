@@ -1,13 +1,25 @@
 import antigravityIcon from '@lobehub/icons-static-svg/icons/antigravity-color.svg';
+import anthropicIcon from '@lobehub/icons-static-svg/icons/anthropic.svg';
+import bailianIcon from '@lobehub/icons-static-svg/icons/bailian-color.svg';
 import claudeIcon from '@lobehub/icons-static-svg/icons/claude-color.svg';
 import deepseekIcon from '@lobehub/icons-static-svg/icons/deepseek-color.svg';
 import geminiIcon from '@lobehub/icons-static-svg/icons/gemini-color.svg';
 import grokIcon from '@lobehub/icons-static-svg/icons/grok.svg';
+import groqIcon from '@lobehub/icons-static-svg/icons/groq.svg';
 import kimiIcon from '@lobehub/icons-static-svg/icons/kimi-color.svg';
 import minimaxIcon from '@lobehub/icons-static-svg/icons/minimax-color.svg';
+import mistralIcon from '@lobehub/icons-static-svg/icons/mistral-color.svg';
+import newapiIcon from '@lobehub/icons-static-svg/icons/newapi-color.svg';
 import openaiIcon from '@lobehub/icons-static-svg/icons/openai.svg';
 import opencodeIcon from '@lobehub/icons-static-svg/icons/opencode.svg';
+import openrouterIcon from '@lobehub/icons-static-svg/icons/openrouter-color.svg';
+import piIcon from '@lobehub/icons-static-svg/icons/pi.svg';
 import qwenIcon from '@lobehub/icons-static-svg/icons/qwen-color.svg';
+import siliconcloudIcon from '@lobehub/icons-static-svg/icons/siliconcloud-color.svg';
+import togetherIcon from '@lobehub/icons-static-svg/icons/together-color.svg';
+import volcengineIcon from '@lobehub/icons-static-svg/icons/volcengine-color.svg';
+import xaiIcon from '@lobehub/icons-static-svg/icons/xai.svg';
+import zaiIcon from '@lobehub/icons-static-svg/icons/zai.svg';
 import zhipuIcon from '@lobehub/icons-static-svg/icons/zhipu-color.svg';
 import type { AgentId } from '@phasor/protocol';
 
@@ -22,6 +34,7 @@ const AGENT_SVG_MAP: Record<string, string> = {
   codex: openaiIcon,
   antigravity: antigravityIcon,
   gemini: geminiIcon,
+  pi: piIcon,
   dsh: deepseekIcon,
   opencode: opencodeIcon,
   kimi: kimiIcon,
@@ -42,28 +55,6 @@ export function AgentBrandIcon({ agentId, size = 16, className = '' }: AgentBran
     );
   }
 
-  if (agentId === 'pi') {
-    return (
-      <svg
-        width={size}
-        height={size}
-        viewBox="0 0 24 24"
-        fill="none"
-        className={`shrink-0 ${className}`}
-        aria-hidden="true"
-      >
-        <rect x="2.5" y="2.5" width="19" height="19" rx="5" fill="#7C3AED" fillOpacity="0.12" stroke="#7C3AED" strokeWidth="1.6" />
-        <path
-          d="M7.2 8.8h9.6M10 8.8v6.8c0 .8-.5 1.4-1.2 1.4M14.2 8.8v5.5c0 1.4.7 2.2 1.8 2.2"
-          stroke="#7C3AED"
-          strokeWidth="1.9"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-      </svg>
-    );
-  }
-
   return (
     <svg
       width={size}
@@ -80,6 +71,122 @@ export function AgentBrandIcon({ agentId, size = 16, className = '' }: AgentBran
         strokeWidth="1.9"
         strokeLinecap="round"
         strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+interface ProviderBrandIconProps {
+  presetId?: string | null;
+  name?: string | null;
+  baseUrl?: string | null;
+  size?: number;
+  className?: string;
+}
+
+export function resolveProviderBrandSvg(
+  presetId?: string | null,
+  name?: string | null,
+  baseUrl?: string | null
+): string | null {
+  const hay = `${presetId ?? ''} ${name ?? ''} ${baseUrl ?? ''}`.toLowerCase();
+  if (hay.includes('volcengine') || hay.includes('volces.com') || hay.includes('火山') || hay.includes('doubao')) {
+    return volcengineIcon;
+  }
+  if (hay.includes('z.ai') || hay.includes('zai-glm') || hay.includes('zai ')) {
+    return zaiIcon;
+  }
+  if (hay.includes('zhipu') || hay.includes('bigmodel.cn') || hay.includes('智谱') || hay.includes('glm')) {
+    return zhipuIcon;
+  }
+  if (hay.includes('kimi') || hay.includes('moonshot')) {
+    return kimiIcon;
+  }
+  if (hay.includes('minimax')) {
+    return minimaxIcon;
+  }
+  if (
+    hay.includes('bailian') ||
+    hay.includes('dashscope') ||
+    hay.includes('百炼') ||
+    hay.includes('alibaba') ||
+    hay.includes('aliyun')
+  ) {
+    return bailianIcon;
+  }
+  if (hay.includes('deepseek')) {
+    return deepseekIcon;
+  }
+  if (hay.includes('openrouter')) {
+    return openrouterIcon;
+  }
+  if (hay.includes('silicon')) {
+    return siliconcloudIcon;
+  }
+  if (hay.includes('cliproxy') || hay.includes('newapi') || hay.includes('oneapi') || hay.includes('127.0.0.1:8317')) {
+    return newapiIcon;
+  }
+  if (hay.includes('anthropic') || hay.includes('claude')) {
+    return anthropicIcon;
+  }
+  if (hay.includes('openai')) {
+    return openaiIcon;
+  }
+  if (hay.includes('gemini') || hay.includes('googleapis')) {
+    return geminiIcon;
+  }
+  if (hay.includes('qwen')) {
+    return qwenIcon;
+  }
+  if (hay.includes('groq')) {
+    return groqIcon;
+  }
+  if (hay.includes('xai') || hay.includes('x.ai') || hay.includes('grok')) {
+    return xaiIcon;
+  }
+  if (hay.includes('mistral')) {
+    return mistralIcon;
+  }
+  if (hay.includes('together')) {
+    return togetherIcon;
+  }
+  return null;
+}
+
+export function ProviderBrandIcon({
+  presetId,
+  name,
+  baseUrl,
+  size = 18,
+  className = ''
+}: ProviderBrandIconProps) {
+  const src = resolveProviderBrandSvg(presetId, name, baseUrl);
+  if (src) {
+    return (
+      <img
+        src={src}
+        alt={name ?? presetId ?? 'provider'}
+        width={size}
+        height={size}
+        className={`shrink-0 object-contain ${className}`}
+      />
+    );
+  }
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      className={`shrink-0 ${className}`}
+      aria-hidden="true"
+    >
+      <rect x="2.5" y="2.5" width="19" height="19" rx="5.5" fill="#F1F5F9" stroke="#CBD5E1" strokeWidth="1.4" />
+      <path
+        d="M12 7.5v9M7.5 12h9"
+        stroke="#475569"
+        strokeWidth="1.8"
+        strokeLinecap="round"
       />
     </svg>
   );
@@ -119,6 +226,8 @@ export function ModelBrandIcon({
     src = grokIcon;
   } else if (id.includes('qwen')) {
     src = qwenIcon;
+  } else if (id.includes('doubao') || id.includes('ark')) {
+    src = volcengineIcon;
   }
 
   if (src) {
