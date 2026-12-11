@@ -168,34 +168,25 @@ export function ContextUsageRing({
     : `Context usage ${usage.percent}% (${usedLabel} / ${windowLabel} tokens · ${palette.statusLabel})`;
 
   if (variant === 'sidebar') {
+    const barTextClass =
+      usage.tier === 'red'
+        ? 'text-rose-600'
+        : usage.tier === 'yellow'
+          ? 'text-amber-600'
+          : 'text-slate-500';
     return (
       <span
         title={tooltip}
-        className="inline-flex shrink-0 items-center gap-1 rounded-full px-1 py-0.5"
+        className="inline-flex w-7 shrink-0 flex-col items-end gap-0.5 py-0.5"
       >
-        <svg viewBox="0 0 18 18" className="h-3.5 w-3.5 shrink-0 -rotate-90" aria-hidden="true">
-          <circle
-            cx="9"
-            cy="9"
-            r={radius}
-            fill="none"
-            stroke={palette.track}
-            strokeWidth="2.4"
-          />
-          <circle
-            cx="9"
-            cy="9"
-            r={radius}
-            fill="none"
-            stroke={palette.stroke}
-            strokeWidth="2.4"
-            strokeDasharray={circumference}
-            strokeDashoffset={dashOffset}
-            strokeLinecap="round"
-          />
-        </svg>
-        <span className={`font-mono text-[9.5px] font-semibold leading-none ${palette.text}`}>
+        <span className={`font-mono text-[9.5px] font-semibold leading-none tabular-nums ${barTextClass}`}>
           {usage.percent}%
+        </span>
+        <span className="h-[3px] w-full overflow-hidden rounded-full bg-slate-200/80">
+          <span
+            className="block h-full rounded-full transition-all duration-200"
+            style={{ width: `${usage.percent}%`, backgroundColor: palette.stroke }}
+          />
         </span>
       </span>
     );

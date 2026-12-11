@@ -273,22 +273,39 @@ export function ChatView() {
         </div>
         <div className="flex shrink-0 items-center gap-2">
           {parentTask ? (
-            <button
-              type="button"
-              disabled={mergingBack}
-              onClick={async () => {
-                setMergingBack(true);
-                try {
-                  await mergeSubTopicToParent(task.id, { mergeGitBranch: true });
-                } finally {
-                  setMergingBack(false);
-                }
-              }}
-              className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 font-medium text-emerald-700 transition hover:bg-emerald-100 disabled:opacity-50"
-            >
-              <Merge className="h-3.5 w-3.5" />
-              {t.sidebar.mergeToParent}
-            </button>
+            (() => {
+              const hasIsolatedSubBranch = Boolean(
+                task.useWorktree &&
+                  task.branchName &&
+                  parentTask.branchName &&
+                  task.branchName !== parentTask.branchName
+              );
+              return (
+                <button
+                  type="button"
+                  disabled={mergingBack}
+                  title={
+                    hasIsolatedSubBranch
+                      ? locale === 'zh'
+                        ? `将 ${task.branchName} 合并回父分支 ${parentTask.branchName} 并汇总结果`
+                        : `Merge ${task.branchName} into ${parentTask.branchName} and summarize back`
+                      : t.sidebar.mergeToParent
+                  }
+                  onClick={async () => {
+                    setMergingBack(true);
+                    try {
+                      await mergeSubTopicToParent(task.id, { mergeGitBranch: true });
+                    } finally {
+                      setMergingBack(false);
+                    }
+                  }}
+                  className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 font-medium text-emerald-700 transition hover:bg-emerald-100 disabled:opacity-50"
+                >
+                  <Merge className="h-3.5 w-3.5" />
+                  {hasIsolatedSubBranch ? t.sidebar.mergeBranchToParent : t.sidebar.mergeToParent}
+                </button>
+              );
+            })()
           ) : (
             <>
               <button
@@ -340,7 +357,7 @@ export function ChatView() {
               {t.sidebar.promoteToTask}
             </button>
           )}
-          {task.useWorktree && (
+          {!parentTask && task.useWorktree && (
             <button
               type="button"
               onClick={() => setMergeWorktreeOpen(true)}
