@@ -6,6 +6,7 @@ import readline from 'node:readline';
 import type { AcpProbeResult, ApprovalOption } from '@phasor/protocol';
 import { normalizeAcpToolKind } from '../acp-registry.js';
 import { buildSubprocessEnv, isRateLimitText, killChildProcessTree, resolveSpawnTarget } from '../process-helper.js';
+import { serializeToolPayloadSafely } from '../provider-helper.js';
 import type { AdapterRunContext } from '../types.js';
 
 const MAX_POOLED_ACP_SESSIONS = 6;
@@ -590,7 +591,7 @@ function spawnPooledAcpProcess(
                 null,
                 2
               )
-            : JSON.stringify(payload, null, 2).slice(0, 3000);
+            : serializeToolPayloadSafely(toolName, payload, 3000);
         turn.ctx.emit({
           type: 'tool_call',
           title: isSubagentTool && subRole ? `${turn.agentLabel} Subagent: ${subRole}` : `${turn.agentLabel} Tool: ${toolName}`,

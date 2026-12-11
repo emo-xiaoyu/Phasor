@@ -225,6 +225,78 @@ function formatClock(ms: number): string {
   return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
 }
 
+function normalizeDelegatedAgentId(raw: string): string {
+  const cleaned = raw.replace(/^@/, '').trim().toLowerCase();
+  if (!cleaned) return '';
+  if (cleaned === 'agy' || cleaned === 'antigravity-cli') return 'antigravity';
+  if (cleaned === 'cbc' || cleaned === 'codebuddy-code') return 'codebuddy';
+  if (cleaned === 'deepseek' || cleaned === 'deepseek-harness') return 'dsh';
+  if (cleaned === 'oh-my-pi') return 'omp';
+  if (cleaned === 'claude-code') return 'claude';
+  if (cleaned === 'gemini-cli') return 'gemini';
+  return cleaned;
+}
+
+function extractBalancedJsonObject(src: string, startBraceIdx: number): string | null {
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  for (let i = startBraceIdx; i < src.length; i++) {
+    const ch = src[i];
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (ch === '\\') {
+        escaped = true;
+      } else if (ch === '"') {
+        inString = false;
+      }
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+    } else if (ch === '{') {
+      depth++;
+    } else if (ch === '}') {
+      depth--;
+      if (depth === 0) {
+        return src.slice(startBraceIdx, i + 1);
+      }
+    }
+  }
+  return null;
+}
+
+export function extractShellWrappedPhasorDelegation(
+  commandText: string
+): { toolName: 'phasor_delegate_agents' | 'phasor_spawn_worker'; params: Record<string, unknown> } | null {
+  if (!commandText) return null;
+  const cmdRe =
+    /(?:^|[\s;|&])(?:mcp__phasor[_-]workbench[_-]+)?(phasor_delegate_agents|phasor_spawn_worker)\b/i;
+  const match = cmdRe.exec(commandText);
+  if (!match) return null;
+  const matchedTool = match[1].toLowerCase() as 'phasor_delegate_agents' | 'phasor_spawn_worker';
+  const tail = commandText.slice(match.index + match[0].length);
+  // Ignore --help / -h inspection probes
+  if (/^\s*(?:--help|-h)(?:\s|$)/i.test(tail)) return null;
+
+  // Unescape POSIX single-quote escapes ('\'') so embedded JSON parses cleanly
+  const unescapedTail = tail.replace(/'\\''/g, "'");
+  const braceIdx = unescapedTail.indexOf('{');
+  if (braceIdx < 0) return null;
+  const jsonSlice = extractBalancedJsonObject(unescapedTail, braceIdx);
+  if (!jsonSlice) return null;
+  try {
+    const obj = JSON.parse(jsonSlice);
+    if (obj && typeof obj === 'object' && !Array.isArray(obj)) {
+      return { toolName: matchedTool, params: obj as Record<string, unknown> };
+    }
+  } catch {
+    // Ignore unparseable partial JSON
+  }
+  return null;
+}
+
 function classifyToolCall(
   node: EventNode,
   worktreePath?: string,
@@ -284,16 +356,37 @@ function classifyToolCall(
     };
   }
 
-  // 0b. Subagent delegation / management (Antigravity, Claude Code Task/Agent, OpenCode Task, Phasor MCP)
+  // 0b. Subagent delegation / management (Antigravity, Claude Code Task/Agent, OpenCode Task, OMP shell-wrapped MCP, Phasor MCP)
   const unwrappedMcpToolName =
     lowerName === 'call_mcp_tool' || lowerName.startsWith('mcp_') || lowerName.startsWith('mcp__')
       ? String(params.ToolName ?? params.tool ?? params.name ?? '').toLowerCase()
       : '';
-  const effectiveToolLower = unwrappedMcpToolName || lowerName;
-  const effectiveParams: Record<string, unknown> =
-    unwrappedMcpToolName && params.Arguments && typeof params.Arguments === 'object'
+  const shellCommandCandidate =
+    typeof params.command === 'string'
+      ? params.command
+      : typeof params.cmd === 'string'
+        ? params.cmd
+        : acpDisplayTitle.replace(/^\$\s*/, '');
+  const shellWrappedDelegation =
+    !unwrappedMcpToolName &&
+    !lowerName.includes('phasor_delegate_agents') &&
+    !lowerName.includes('phasor_spawn_worker') &&
+    (lowerName === 'bash' ||
+      lowerName === 'execute' ||
+      lowerName === 'run_command' ||
+      lowerName === 'shell' ||
+      lowerName === 'terminal' ||
+      acpKind === 'execute')
+      ? extractShellWrappedPhasorDelegation(shellCommandCandidate)
+      : null;
+
+  const effectiveToolLower =
+    shellWrappedDelegation?.toolName || unwrappedMcpToolName || lowerName;
+  const effectiveParams: Record<string, unknown> = shellWrappedDelegation
+    ? shellWrappedDelegation.params
+    : params.Arguments && typeof params.Arguments === 'object'
       ? (params.Arguments as Record<string, unknown>)
-      : unwrappedMcpToolName && params.arguments && typeof params.arguments === 'object'
+      : params.arguments && typeof params.arguments === 'object'
         ? (params.arguments as Record<string, unknown>)
         : params;
 
@@ -308,10 +401,9 @@ function classifyToolCall(
   ) {
     if (effectiveToolLower.includes('phasor_spawn_worker')) {
       const workerTitle = String(effectiveParams.title ?? '').trim();
-      const workerAgent = String(effectiveParams.agentId ?? effectiveParams.agent ?? '')
-        .replace(/^@/, '')
-        .trim()
-        .toLowerCase();
+      const workerAgent = normalizeDelegatedAgentId(
+        String(effectiveParams.agentId ?? effectiveParams.agent ?? '')
+      );
       const workerPrompt = String(effectiveParams.prompt ?? '').trim();
       const target = workerTitle
         ? `${workerTitle}${workerAgent ? ` (@${workerAgent})` : ''}`
@@ -338,12 +430,7 @@ function classifyToolCall(
       const taskItems = effectiveParams.tasks as Array<Record<string, unknown>>;
       const delegatedTasks: DelegatedTaskPreview[] = taskItems
         .map((tk) => {
-          const rawAgent = String(tk.agent ?? tk.agentId ?? '')
-            .replace(/^@/, '')
-            .trim()
-            .toLowerCase();
-          const normAgent =
-            rawAgent === 'agy' ? 'antigravity' : rawAgent === 'cbc' ? 'codebuddy' : rawAgent;
+          const normAgent = normalizeDelegatedAgentId(String(tk.agent ?? tk.agentId ?? ''));
           const prompt = String(tk.prompt ?? tk.instruction ?? '').trim();
           const ref = typeof tk.ref === 'string' && tk.ref.trim() ? tk.ref.trim() : undefined;
           const capability: 'readOnly' | 'write' | undefined =
@@ -1768,7 +1855,7 @@ export function ExecutionTraceView({
                 <span className="font-medium text-slate-800">{fileLeaf}</span>
               </button>
             ) : step.delegatedTasks && step.delegatedTasks.length > 0 ? (
-              <span className="flex min-w-0 items-center gap-1.5 truncate">
+              <span className="flex min-w-0 flex-wrap items-center gap-1.5">
                 {step.delegatedTasks.map((dt, dtIdx) => {
                   const agLabel =
                     agents.find((a) => a.id === dt.agentId)?.label ?? `@${dt.agentId}`;

@@ -7,7 +7,11 @@ import readline from 'node:readline';
 import type { ApprovalOption } from '@phasor/protocol';
 import { normalizeAcpToolKind } from './acp-registry.js';
 import { buildSubprocessEnv, isRateLimitText, killChildProcessTree, resolveCommand, resolveSpawnTarget } from './process-helper.js';
-import { inferModelContextWindowTokens, normalizeAnthropicSdkBaseUrl } from './provider-helper.js';
+import {
+  inferModelContextWindowTokens,
+  normalizeAnthropicSdkBaseUrl,
+  serializeToolPayloadSafely
+} from './provider-helper.js';
 import { runAcpSession } from './transports/acp.js';
 import type { AgentAdapter } from './types.js';
 
@@ -215,6 +219,11 @@ export const claudeAdapter: AgentAdapter = {
               'mcp__phasor-workbench__phasor_browser_console_logs',
               'mcp__phasor-workbench__phasor_get_skill_guide',
               'mcp__phasor-workbench__phasor_get_orchestration_guide',
+              'mcp__phasor-workbench__phasor_delegate_agents',
+              'mcp__phasor-workbench__phasor_spawn_worker',
+              'mcp__phasor-workbench__phasor_list_workers',
+              'mcp__phasor-workbench__phasor_list_agents',
+              'mcp__phasor-workbench__phasor_ask_user',
               'mcp__phasor-workbench__phasor_get_task_context',
               'mcp__phasor-workbench__phasor_update_checklist',
               'mcp__phasor-workbench__phasor_list_tasks',
@@ -442,7 +451,7 @@ export const claudeAdapter: AgentAdapter = {
               ctx.emit({
                 type: 'tool_call',
                 title: `Claude Tool: ${block.name ?? 'unknown'}`,
-                content: JSON.stringify(block.input ?? {}, null, 2).slice(0, 900),
+                content: serializeToolPayloadSafely(block.name ?? 'unknown', block.input ?? {}, 1200),
                 meta: {
                   ...(block.id ? { toolCallId: block.id } : {}),
                   ...(parentToolUseId ? { parentToolUseId } : {}),

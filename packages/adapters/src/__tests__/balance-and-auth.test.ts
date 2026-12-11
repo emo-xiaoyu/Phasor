@@ -10,7 +10,8 @@ import {
   inferModelContextWindowTokens,
   inferProviderModelSpec,
   parsePiListModelsOutput,
-  probeApiBalance
+  probeApiBalance,
+  serializeToolPayloadSafely
 } from '../index.js';
 
 function mockFetchJson(
@@ -396,5 +397,34 @@ deepseek    deepseek-v4-pro          1M       384K     yes       no
         supportsVision: false
       }).contextWindow
     ).toBe('128k');
+  });
+
+  it('preserves valid JSON when serializing large multi-agent phasor_delegate_agents payloads', () => {
+    const bigTasks = ['omp', 'pi', 'claude', 'codex', 'agy', 'opencode', 'codebuddy'].map((agent) => ({
+      agent,
+      ref: `${agent}-greet`,
+      capability: 'readOnly',
+      prompt: `Please greet the user as ${agent}. `.repeat(40)
+    }));
+    const serialized = serializeToolPayloadSafely(
+      'mcp__phasor-workbench__phasor_delegate_agents',
+      {
+        server: 'phasor_workbench',
+        tool: 'phasor_delegate_agents',
+        arguments: { mode: 'pipeline', summary: '7 agents sequential', tasks: bigTasks }
+      },
+      900
+    );
+    const reparsed = JSON.parse(serialized) as { mode: string; tasks: Array<{ agent: string }> };
+    expect(reparsed.mode).toBe('pipeline');
+    expect(reparsed.tasks.map((t) => t.agent)).toEqual([
+      'omp',
+      'pi',
+      'claude',
+      'codex',
+      'agy',
+      'opencode',
+      'codebuddy'
+    ]);
   });
 });

@@ -130,3 +130,49 @@ export function inferProviderModelSpec(model: ProviderModelSpec): ProviderModelS
     supportsVision
   };
 }
+
+export function serializeToolPayloadSafely(
+  toolName: string,
+  payload: unknown,
+  fallbackMaxLen = 1800
+): string {
+  const lower = (toolName || '').toLowerCase();
+  const isDelegationTool =
+    lower.includes('phasor_delegate_agents') || lower.includes('phasor_spawn_worker');
+
+  if (isDelegationTool && payload && typeof payload === 'object') {
+    const obj = payload as Record<string, unknown>;
+    const rawArgs =
+      obj.Arguments && typeof obj.Arguments === 'object'
+        ? (obj.Arguments as Record<string, unknown>)
+        : obj.arguments && typeof obj.arguments === 'object'
+          ? (obj.arguments as Record<string, unknown>)
+          : obj;
+    const compact: Record<string, unknown> = { ...rawArgs };
+    if (Array.isArray(rawArgs.tasks)) {
+      compact.tasks = rawArgs.tasks.map((item) => {
+        if (!item || typeof item !== 'object') return item;
+        const tk = item as Record<string, unknown>;
+        return {
+          ...tk,
+          ...(typeof tk.prompt === 'string' && tk.prompt.length > 600
+            ? { prompt: `${tk.prompt.slice(0, 600)}…` }
+            : {}),
+          ...(typeof tk.instruction === 'string' && tk.instruction.length > 600
+            ? { instruction: `${tk.instruction.slice(0, 600)}…` }
+            : {})
+        };
+      });
+    } else if (typeof rawArgs.prompt === 'string' && rawArgs.prompt.length > 1000) {
+      compact.prompt = `${rawArgs.prompt.slice(0, 1000)}…`;
+    }
+    return JSON.stringify(compact, null, 2);
+  }
+
+  const raw = JSON.stringify(payload ?? {}, null, 2);
+  if (raw.includes('phasor_delegate_agents') || raw.includes('phasor_spawn_worker')) {
+    // Preserve shell-wrapped MCP delegation commands (e.g. OMP bash) up to 16k chars so JSON stays parseable
+    return raw.length > 16_000 ? raw.slice(0, 16_000) : raw;
+  }
+  return raw.length > fallbackMaxLen ? raw.slice(0, fallbackMaxLen) : raw;
+}
