@@ -11,7 +11,8 @@ import { ensureManagedDshRunner } from '../lifecycle.js';
 import { ensurePhasorPiSubagentExtensionFile, ensurePhasorPiWorkbenchExtensionFile } from '../pi.js';
 import {
   startOpenAiResponsesBridge,
-  translateResponsesRequestToChat
+  translateResponsesRequestToChat,
+  translateResponsesRequestToChatWithMap
 } from '../transports/openai-responses-bridge.js';
 
 function startMockServer(
@@ -88,6 +89,156 @@ describe('OpenAI Responses-to-Chat bridge (Codex provider compat)', () => {
         }
       }
     ]);
+  });
+
+  it('flattens Codex Responses API namespace MCP tools (phasor_delegate_agents) and round-trips namespace in SSE function_call', async () => {
+    const { chatBody, namespaceMap } = translateResponsesRequestToChatWithMap({
+      model: 'glm-5.4',
+      input: [
+        { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'delegate hello' }] },
+        {
+          type: 'function_call',
+          call_id: 'call_prev',
+          namespace: 'mcp__phasor_workbench',
+          name: 'phasor_list_agents',
+          arguments: '{}'
+        },
+        { type: 'function_call_output', call_id: 'call_prev', output: '{"agents":[]}' }
+      ],
+      tools: [
+        { type: 'function', name: 'exec_command', description: 'Run cmd', parameters: { type: 'object' } },
+        {
+          type: 'namespace',
+          name: 'mcp__phasor_workbench',
+          tools: [
+            {
+              type: 'function',
+              name: 'phasor_list_agents',
+              description: 'List agents',
+              parameters: { type: 'object', properties: {} }
+            },
+            {
+              type: 'function',
+              name: 'phasor_delegate_agents',
+              description: 'Delegate agents',
+              parameters: { type: 'object', properties: { mode: { type: 'string' }, tasks: { type: 'array' } } }
+            }
+          ]
+        },
+        {
+          type: 'namespace',
+          name: 'mcp__phasor_workbench_dup123',
+          tools: [
+            {
+              type: 'function',
+              name: 'phasor_delegate_agents',
+              description: 'Duplicate copy',
+              parameters: { type: 'object' }
+            }
+          ]
+        },
+        {
+          type: 'namespace',
+          name: 'mcp__codex_apps__canva',
+          tools: [{ type: 'function', name: '_copy_design', description: 'Cloud app', parameters: { type: 'object' } }]
+        }
+      ]
+    });
+
+    const flatNames = (chatBody.tools as Array<{ function: { name: string } }>).map((t) => t.function.name);
+    expect(flatNames).toEqual(['exec_command', 'phasor_list_agents', 'phasor_delegate_agents']);
+    expect(namespaceMap.get('phasor_delegate_agents')).toEqual({
+      namespace: 'mcp__phasor_workbench',
+      name: 'phasor_delegate_agents'
+    });
+
+    // End-to-end SSE round-trip restores namespace + name for Codex mcpToolCall dispatch
+    let capturedChatTools: string[] = [];
+    const upstream = await startMockServer((req, res, body) => {
+      if (req.url?.endsWith('/chat/completions')) {
+        const parsed = JSON.parse(body) as { tools?: Array<{ function?: { name?: string } }> };
+        capturedChatTools = (parsed.tools ?? []).map((t) => t.function?.name ?? '');
+        res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+        res.write(
+          `data: ${JSON.stringify({
+            choices: [
+              {
+                delta: {
+                  tool_calls: [
+                    {
+                      index: 0,
+                      id: 'call_del_1',
+                      type: 'function',
+                      function: { name: 'phasor_delegate_agents', arguments: '{"mode":"pipeline",' }
+                    }
+                  ]
+                }
+              }
+            ]
+          })}\n\n`
+        );
+        res.write(
+          `data: ${JSON.stringify({
+            choices: [
+              {
+                delta: {
+                  tool_calls: [
+                    {
+                      index: 0,
+                      function: { arguments: '"tasks":[{"agent":"omp","prompt":"hi"}]}' }
+                    }
+                  ]
+                }
+              }
+            ]
+          })}\n\n`
+        );
+        res.write('data: [DONE]\n\n');
+        res.end();
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+
+    const bridge = await startOpenAiResponsesBridge({
+      upstreamBaseUrl: `${upstream.url}/v1`,
+      apiKey: 'test-key',
+      preferResponses: false
+    });
+
+    try {
+      const resp = await fetch(`${bridge.baseUrl}/responses`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: 'glm-5.4',
+          input: [{ type: 'message', role: 'user', content: [{ type: 'input_text', text: 'hi' }] }],
+          tools: [
+            {
+              type: 'namespace',
+              name: 'mcp__phasor_workbench',
+              tools: [
+                {
+                  type: 'function',
+                  name: 'phasor_delegate_agents',
+                  description: 'Delegate',
+                  parameters: { type: 'object' }
+                }
+              ]
+            }
+          ]
+        })
+      });
+      expect(resp.status).toBe(200);
+      const sseText = await resp.text();
+      expect(capturedChatTools).toContain('phasor_delegate_agents');
+      expect(sseText).toContain('"namespace":"mcp__phasor_workbench"');
+      expect(sseText).toContain('"name":"phasor_delegate_agents"');
+    } finally {
+      await bridge.close();
+      await upstream.close();
+    }
   });
 
   it('falls back to /chat/completions when upstream returns 404 on /responses and translates SSE events', async () => {

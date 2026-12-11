@@ -384,6 +384,25 @@ async function runCodexAppServer(ctx: AdapterRunContext, effectiveModel: string 
               acpKind: 'edit'
             }
           });
+        } else if (itemType === 'mcpToolCall') {
+          const toolCallId = item?.id ? String(item.id) : undefined;
+          const toolName = String(item?.tool ?? item?.name ?? 'mcp');
+          const status = String(item?.status ?? 'completed');
+          const hasError = status === 'failed' || status === 'error' || Boolean(item?.error);
+          const resultObj = item?.error ?? item?.result ?? { status };
+          const resultText =
+            typeof resultObj === 'string' ? resultObj : JSON.stringify(resultObj, null, 2);
+          ctx.emit({
+            type: 'tool_result',
+            title: `Codex Tool Result: ${toolName}`,
+            content: resultText.slice(0, 1400),
+            meta: {
+              ...(toolCallId ? { toolCallId } : {}),
+              toolName,
+              acpKind: normalizeAcpToolKind(null, toolName),
+              hasError
+            }
+          });
         }
         return;
       }

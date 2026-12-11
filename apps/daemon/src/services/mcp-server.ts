@@ -37,6 +37,7 @@ export interface McpToolDefinition {
 export interface McpCallContext {
   taskId?: string;
   runId?: string;
+  viaStdioBridge?: boolean;
 }
 
 export const PHASOR_MCP_PROTOCOL_VERSION = '2024-11-05';
@@ -1093,6 +1094,7 @@ async function executeToolCall(
         const result = runtime.delegateAgentsFromMcp({
           taskId: typeof args.taskId === 'string' ? args.taskId.trim() : ctx?.taskId,
           callerRunId: ctx?.runId,
+          viaStdioBridge: ctx?.viaStdioBridge,
           mode,
           summary: typeof args.summary === 'string' ? args.summary.trim() : undefined,
           tasks: normalizedTasks

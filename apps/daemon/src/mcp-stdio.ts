@@ -47,6 +47,7 @@ async function forwardJsonRpcLine(line: string): Promise<void> {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
+        'X-Phasor-Mcp-Bridge': 'stdio',
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
         ...(callerTaskId ? { 'X-Phasor-Task-Id': callerTaskId } : {}),
         ...(callerRunId ? { 'X-Phasor-Run-Id': callerRunId } : {})
