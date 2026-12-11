@@ -24,6 +24,7 @@ import xaiIcon from '@lobehub/icons-static-svg/icons/xai.svg';
 import zaiIcon from '@lobehub/icons-static-svg/icons/zai.svg';
 import zhipuIcon from '@lobehub/icons-static-svg/icons/zhipu-color.svg';
 import type { AgentId } from '@phasor/protocol';
+import ompIcon from '../assets/omp-color.svg';
 
 interface AgentBrandIconProps {
   agentId: AgentId | string;
@@ -37,6 +38,7 @@ const AGENT_SVG_MAP: Record<string, string> = {
   antigravity: antigravityIcon,
   gemini: geminiIcon,
   pi: piIcon,
+  omp: ompIcon,
   dsh: deepseekIcon,
   opencode: opencodeIcon,
   codebuddy: codebuddyIcon,
@@ -56,27 +58,6 @@ export function AgentBrandIcon({ agentId, size = 16, className = '' }: AgentBran
         height={size}
         className={`shrink-0 object-contain ${className}`}
       />
-    );
-  }
-  if (agentId === 'omp') {
-    return (
-      <svg
-        width={size}
-        height={size}
-        viewBox="0 0 24 24"
-        fill="none"
-        className={`shrink-0 ${className}`}
-        aria-label="OMP"
-      >
-        <rect x="2.2" y="2.2" width="19.6" height="19.6" rx="5.5" fill="#FDF4FF" stroke="#A21CAF" strokeWidth="1.6" />
-        <path
-          d="M6.8 8.4h10.4M9.4 8.4v6.6c0 1.2-.5 2-1.4 2.4M14.6 8.4v6.2c0 1.3.7 2.2 1.8 2.2.5 0 .9-.1 1.2-.4"
-          stroke="#A21CAF"
-          strokeWidth="2"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-      </svg>
     );
   }
 
