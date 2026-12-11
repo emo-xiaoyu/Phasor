@@ -236,11 +236,55 @@ export interface AgentAuthModalState {
   initialMode?: 'oauth' | 'apikey';
 }
 
+export type CanvasWidgetKind = 'sticky' | 'preview' | 'section';
+
+export interface CanvasWidgetItem {
+  id: string;
+  kind: CanvasWidgetKind;
+  title: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  accent: CanvasAccent;
+  collapsed?: boolean;
+  /** Markdown content for sticky note, or HTML/SVG/Mermaid source for preview card */
+  content?: string;
+  /** Preview type when kind === 'preview' */
+  previewLang?: 'html' | 'svg' | 'mermaid';
+  sourceTaskId?: string | null;
+}
+
+export interface CanvasPipelineEdge {
+  id: string;
+  sourceTaskId: string;
+  targetTaskId: string;
+  mode: 'auto-pipe';
+  promptPrefix?: string;
+  enabled: boolean;
+  lastTriggeredRunId?: string | null;
+}
+
+export interface CanvasBoardWorkspace {
+  id: string;
+  name: string;
+  items: CanvasWindowLayout[];
+  widgets: CanvasWidgetItem[];
+  pipelines: CanvasPipelineEdge[];
+}
+
+const CANVAS_BOARDS_STORAGE_KEY = 'phasor.canvas.boards.v1';
+
 interface PersistedCanvasState {
   items: CanvasWindowLayout[];
   initialized: boolean;
   showMinimap: boolean;
   showRelations: boolean;
+}
+
+interface PersistedCanvasBoardsState {
+  activeBoardId: string;
+  boards: CanvasBoardWorkspace[];
 }
 
 function loadPersistedCanvasState(): PersistedCanvasState {
@@ -262,6 +306,51 @@ function loadPersistedCanvasState(): PersistedCanvasState {
   }
 }
 
+function loadPersistedCanvasBoards(fallbackItems: CanvasWindowLayout[]): PersistedCanvasBoardsState {
+  try {
+    const raw = window.localStorage.getItem(CANVAS_BOARDS_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<PersistedCanvasBoardsState>;
+      if (Array.isArray(parsed.boards) && parsed.boards.length > 0) {
+        const boards = parsed.boards.map((b) => ({
+          id: b.id || `board-${Math.random().toString(36).slice(2, 8)}`,
+          name: b.name || 'Workspace',
+          items: Array.isArray(b.items) ? b.items : [],
+          widgets: Array.isArray(b.widgets) ? b.widgets : [],
+          pipelines: Array.isArray(b.pipelines) ? b.pipelines : []
+        }));
+        const activeBoardId =
+          parsed.activeBoardId && boards.some((b) => b.id === parsed.activeBoardId)
+            ? parsed.activeBoardId
+            : boards[0].id;
+        return { activeBoardId, boards };
+      }
+    }
+  } catch {
+    // Fall through to default board migration
+  }
+  return {
+    activeBoardId: 'default',
+    boards: [
+      {
+        id: 'default',
+        name: '默认画布',
+        items: fallbackItems,
+        widgets: [],
+        pipelines: []
+      }
+    ]
+  };
+}
+
+function savePersistedCanvasBoards(state: PersistedCanvasBoardsState): void {
+  try {
+    window.localStorage.setItem(CANVAS_BOARDS_STORAGE_KEY, JSON.stringify(state));
+  } catch {
+    // Ignore storage write errors
+  }
+}
+
 function savePersistedCanvasState(state: PersistedCanvasState): void {
   try {
     window.localStorage.setItem(CANVAS_STORAGE_KEY, JSON.stringify(state));
@@ -269,6 +358,11 @@ function savePersistedCanvasState(state: PersistedCanvasState): void {
     // Ignore storage write errors
   }
 }
+
+const initialCanvasBoards = loadPersistedCanvasBoards(loadPersistedCanvasState().items);
+const initialActiveBoard =
+  initialCanvasBoards.boards.find((b) => b.id === initialCanvasBoards.activeBoardId) ??
+  initialCanvasBoards.boards[0];
 
 export function computePresetLayout(
   items: CanvasWindowLayout[],
@@ -384,6 +478,10 @@ interface PhasorUiState {
   canvasBroadcastTaskIds: string[];
   canvasFocusSeq: { taskId: string; seq: number } | null;
   canvasLayoutVersion: number;
+  canvasWidgets: CanvasWidgetItem[];
+  canvasPipelines: CanvasPipelineEdge[];
+  canvasBoards: CanvasBoardWorkspace[];
+  activeCanvasBoardId: string;
 
   setLocale: (locale: Locale) => void;
   setConnected: (connected: boolean) => void;
@@ -476,6 +574,24 @@ interface PhasorUiState {
   toggleCanvasBroadcastTask: (taskId: string) => void;
   setCanvasBroadcastTasks: (ids: string[]) => void;
   requestCanvasFocus: (taskId: string) => void;
+  addCanvasWidget: (widget: Omit<CanvasWidgetItem, 'id'> & { id?: string }) => string;
+  updateCanvasWidget: (id: string, patch: Partial<CanvasWidgetItem>) => void;
+  removeCanvasWidget: (id: string) => void;
+  pinPreviewToCanvas: (input: {
+    title: string;
+    content: string;
+    previewLang: 'html' | 'svg' | 'mermaid';
+    sourceTaskId?: string | null;
+  }) => void;
+  addCanvasPipeline: (sourceTaskId: string, targetTaskId: string, promptPrefix?: string) => void;
+  removeCanvasPipeline: (id: string) => void;
+  toggleCanvasPipeline: (id: string) => void;
+  createCanvasBoard: (name: string) => void;
+  switchCanvasBoard: (boardId: string) => void;
+  renameCanvasBoard: (boardId: string, name: string) => void;
+  deleteCanvasBoard: (boardId: string) => void;
+  applyCanvasRepoClusterLayout: () => void;
+  batchUpdateCanvasWindows: (taskIds: string[], patch: Partial<CanvasWindowLayout>) => void;
 
   setShowBotDock: (open: boolean) => void;
   setBotDockTab: (tab: BotSectionTab) => void;
@@ -671,7 +787,7 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
   botDockTab: 'chat',
   activeBotTarget: { kind: 'bot', id: 'default-bot' },
 
-  canvasItems: initialCanvas.items,
+  canvasItems: initialActiveBoard?.items ?? initialCanvas.items,
   canvasInitialized: initialCanvas.initialized,
   canvasPast: [],
   canvasFuture: [],
@@ -681,6 +797,10 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
   canvasBroadcastTaskIds: [],
   canvasFocusSeq: null,
   canvasLayoutVersion: 0,
+  canvasWidgets: initialActiveBoard?.widgets ?? [],
+  canvasPipelines: initialActiveBoard?.pipelines ?? [],
+  canvasBoards: initialCanvasBoards.boards,
+  activeCanvasBoardId: initialCanvasBoards.activeBoardId,
 
   setLocale: (locale) => {
     try {
@@ -1384,6 +1504,41 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
       });
       if (run.status === 'completed' || run.status === 'rate_limited') {
         void get().refreshDiff(run.taskId);
+      }
+      if (run.status === 'completed') {
+        const currentState = get();
+        const activePipes = currentState.canvasPipelines.filter(
+          (p) => p.enabled && p.sourceTaskId === run.taskId && p.lastTriggeredRunId !== run.id
+        );
+        if (activePipes.length > 0) {
+          const srcNodes = currentState.nodesByTask[run.taskId] ?? [];
+          const srcTask = currentState.tasks.find((t) => t.id === run.taskId);
+          const lastMsg = [...srcNodes]
+            .reverse()
+            .find((n) => n.type === 'message' && n.runId === run.id && n.content.trim());
+          const conclusion = (lastMsg?.content ?? '').trim().slice(0, 6000);
+          const updatedPipes = currentState.canvasPipelines.map((p) =>
+            activePipes.some((ap) => ap.id === p.id) ? { ...p, lastTriggeredRunId: run.id } : p
+          );
+          set({ canvasPipelines: updatedPipes });
+          for (const pipe of activePipes) {
+            const targetTask = currentState.tasks.find((t) => t.id === pipe.targetTaskId);
+            if (!targetTask) continue;
+            const header = pipe.promptPrefix?.trim()
+              ? `${pipe.promptPrefix.trim()}\n\n`
+              : `[Canvas Pipeline ← ${srcTask?.title ?? run.taskId}]\n\n`;
+            const payload = conclusion
+              ? `${header}${conclusion}`
+              : `${header}Upstream task "${srcTask?.title ?? run.taskId}" completed. Please review and proceed.`;
+            void api.startRun(targetTask.id, {
+              prompt: payload,
+              profileId: targetTask.activeProfileId ?? null,
+              model: targetTask.activeModel ?? null,
+              executionMode: targetTask.executionMode ?? 'accept-edits',
+              reasoningEffort: targetTask.reasoningEffort ?? 'medium'
+            });
+          }
+        }
       }
       if (run.status === 'completed' || run.status === 'failed' || run.status === 'rate_limited') {
         const s = get().settings;
@@ -2210,5 +2365,291 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
     set((state) => ({
       canvasFocusSeq: { taskId, seq: (state.canvasFocusSeq?.seq ?? 0) + 1 }
     }));
+  },
+
+  addCanvasWidget(input) {
+    const state = get();
+    const id = input.id ?? `widget-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+    const nextWidget: CanvasWidgetItem = { ...input, id };
+    const nextWidgets = [...state.canvasWidgets, nextWidget];
+    const nextBoards = state.canvasBoards.map((b) =>
+      b.id === state.activeCanvasBoardId
+        ? { ...b, items: state.canvasItems, widgets: nextWidgets, pipelines: state.canvasPipelines }
+        : b
+    );
+    set({
+      canvasWidgets: nextWidgets,
+      canvasBoards: nextBoards,
+      canvasLayoutVersion: state.canvasLayoutVersion + 1
+    });
+    savePersistedCanvasBoards({ activeBoardId: state.activeCanvasBoardId, boards: nextBoards });
+    return id;
+  },
+
+  updateCanvasWidget(id, patch) {
+    const state = get();
+    const nextWidgets = state.canvasWidgets.map((w) => (w.id === id ? { ...w, ...patch } : w));
+    const nextBoards = state.canvasBoards.map((b) =>
+      b.id === state.activeCanvasBoardId
+        ? { ...b, items: state.canvasItems, widgets: nextWidgets, pipelines: state.canvasPipelines }
+        : b
+    );
+    set({
+      canvasWidgets: nextWidgets,
+      canvasBoards: nextBoards
+    });
+    savePersistedCanvasBoards({ activeBoardId: state.activeCanvasBoardId, boards: nextBoards });
+  },
+
+  removeCanvasWidget(id) {
+    const state = get();
+    const nextWidgets = state.canvasWidgets.filter((w) => w.id !== id);
+    const nextBoards = state.canvasBoards.map((b) =>
+      b.id === state.activeCanvasBoardId
+        ? { ...b, items: state.canvasItems, widgets: nextWidgets, pipelines: state.canvasPipelines }
+        : b
+    );
+    set({
+      canvasWidgets: nextWidgets,
+      canvasBoards: nextBoards,
+      canvasLayoutVersion: state.canvasLayoutVersion + 1
+    });
+    savePersistedCanvasBoards({ activeBoardId: state.activeCanvasBoardId, boards: nextBoards });
+  },
+
+  pinPreviewToCanvas(input) {
+    const state = get();
+    const basePos = nextCanvasSlotPosition(state.canvasItems);
+    const offset = state.canvasWidgets.filter((w) => w.kind === 'preview').length * 36;
+    get().addCanvasWidget({
+      kind: 'preview',
+      title: input.title,
+      content: input.content,
+      previewLang: input.previewLang,
+      sourceTaskId: input.sourceTaskId ?? null,
+      x: basePos.x + offset,
+      y: basePos.y + offset,
+      width: 560,
+      height: 440,
+      accent: 'violet'
+    });
+    set({ viewMode: 'canvas' });
+  },
+
+  addCanvasPipeline(sourceTaskId, targetTaskId, promptPrefix) {
+    if (!sourceTaskId || !targetTaskId || sourceTaskId === targetTaskId) return;
+    const state = get();
+    const exists = state.canvasPipelines.some(
+      (p) => p.sourceTaskId === sourceTaskId && p.targetTaskId === targetTaskId
+    );
+    if (exists) return;
+    const nextPipelines: CanvasPipelineEdge[] = [
+      ...state.canvasPipelines,
+      {
+        id: `pipe-${sourceTaskId}-${targetTaskId}-${Date.now().toString(36)}`,
+        sourceTaskId,
+        targetTaskId,
+        mode: 'auto-pipe',
+        promptPrefix: promptPrefix?.trim() || undefined,
+        enabled: true,
+        lastTriggeredRunId: null
+      }
+    ];
+    const nextBoards = state.canvasBoards.map((b) =>
+      b.id === state.activeCanvasBoardId
+        ? { ...b, items: state.canvasItems, widgets: state.canvasWidgets, pipelines: nextPipelines }
+        : b
+    );
+    set({ canvasPipelines: nextPipelines, canvasBoards: nextBoards });
+    savePersistedCanvasBoards({ activeBoardId: state.activeCanvasBoardId, boards: nextBoards });
+  },
+
+  removeCanvasPipeline(id) {
+    const state = get();
+    const nextPipelines = state.canvasPipelines.filter((p) => p.id !== id);
+    const nextBoards = state.canvasBoards.map((b) =>
+      b.id === state.activeCanvasBoardId
+        ? { ...b, items: state.canvasItems, widgets: state.canvasWidgets, pipelines: nextPipelines }
+        : b
+    );
+    set({ canvasPipelines: nextPipelines, canvasBoards: nextBoards });
+    savePersistedCanvasBoards({ activeBoardId: state.activeCanvasBoardId, boards: nextBoards });
+  },
+
+  toggleCanvasPipeline(id) {
+    const state = get();
+    const nextPipelines = state.canvasPipelines.map((p) =>
+      p.id === id ? { ...p, enabled: !p.enabled } : p
+    );
+    const nextBoards = state.canvasBoards.map((b) =>
+      b.id === state.activeCanvasBoardId
+        ? { ...b, items: state.canvasItems, widgets: state.canvasWidgets, pipelines: nextPipelines }
+        : b
+    );
+    set({ canvasPipelines: nextPipelines, canvasBoards: nextBoards });
+    savePersistedCanvasBoards({ activeBoardId: state.activeCanvasBoardId, boards: nextBoards });
+  },
+
+  createCanvasBoard(name) {
+    const state = get();
+    const cleanName = name.trim() || `画布 ${state.canvasBoards.length + 1}`;
+    const savedBoards = state.canvasBoards.map((b) =>
+      b.id === state.activeCanvasBoardId
+        ? { ...b, items: state.canvasItems, widgets: state.canvasWidgets, pipelines: state.canvasPipelines }
+        : b
+    );
+    const nextBoard: CanvasBoardWorkspace = {
+      id: `board-${Date.now().toString(36)}`,
+      name: cleanName,
+      items: [],
+      widgets: [],
+      pipelines: []
+    };
+    const nextBoards = [...savedBoards, nextBoard];
+    set({
+      canvasBoards: nextBoards,
+      activeCanvasBoardId: nextBoard.id,
+      canvasItems: [],
+      canvasWidgets: [],
+      canvasPipelines: [],
+      canvasPast: [],
+      canvasFuture: [],
+      canvasBroadcastTaskIds: [],
+      canvasLayoutVersion: state.canvasLayoutVersion + 1
+    });
+    savePersistedCanvasBoards({ activeBoardId: nextBoard.id, boards: nextBoards });
+  },
+
+  switchCanvasBoard(boardId) {
+    const state = get();
+    if (boardId === state.activeCanvasBoardId) return;
+    const savedBoards = state.canvasBoards.map((b) =>
+      b.id === state.activeCanvasBoardId
+        ? { ...b, items: state.canvasItems, widgets: state.canvasWidgets, pipelines: state.canvasPipelines }
+        : b
+    );
+    const target = savedBoards.find((b) => b.id === boardId);
+    if (!target) return;
+    const existingTaskIds = new Set(state.tasks.map((t) => t.id));
+    const validItems = target.items.filter((i) => existingTaskIds.has(i.taskId));
+    set({
+      canvasBoards: savedBoards,
+      activeCanvasBoardId: target.id,
+      canvasItems: validItems,
+      canvasWidgets: target.widgets,
+      canvasPipelines: target.pipelines,
+      canvasPast: [],
+      canvasFuture: [],
+      canvasBroadcastTaskIds: [],
+      canvasLayoutVersion: state.canvasLayoutVersion + 1
+    });
+    savePersistedCanvasBoards({ activeBoardId: target.id, boards: savedBoards });
+    savePersistedCanvasState({
+      items: validItems,
+      initialized: true,
+      showMinimap: state.canvasShowMinimap,
+      showRelations: state.canvasShowRelations
+    });
+    if (validItems.length > 0) {
+      void get().hydrateTasks(validItems.map((i) => i.taskId));
+    }
+  },
+
+  renameCanvasBoard(boardId, name) {
+    const clean = name.trim();
+    if (!clean) return;
+    const state = get();
+    const nextBoards = state.canvasBoards.map((b) => (b.id === boardId ? { ...b, name: clean } : b));
+    set({ canvasBoards: nextBoards });
+    savePersistedCanvasBoards({ activeBoardId: state.activeCanvasBoardId, boards: nextBoards });
+  },
+
+  deleteCanvasBoard(boardId) {
+    const state = get();
+    if (state.canvasBoards.length <= 1) return;
+    const nextBoards = state.canvasBoards.filter((b) => b.id !== boardId);
+    const nextActive =
+      state.activeCanvasBoardId === boardId
+        ? nextBoards[0]
+        : nextBoards.find((b) => b.id === state.activeCanvasBoardId) ?? nextBoards[0];
+    set({
+      canvasBoards: nextBoards,
+      activeCanvasBoardId: nextActive.id,
+      canvasItems: nextActive.items,
+      canvasWidgets: nextActive.widgets,
+      canvasPipelines: nextActive.pipelines,
+      canvasPast: [],
+      canvasFuture: [],
+      canvasLayoutVersion: state.canvasLayoutVersion + 1
+    });
+    savePersistedCanvasBoards({ activeBoardId: nextActive.id, boards: nextBoards });
+  },
+
+  applyCanvasRepoClusterLayout() {
+    const state = get();
+    if (state.canvasItems.length === 0) return;
+    const byRepo = new Map<string, CanvasWindowLayout[]>();
+    for (const item of state.canvasItems) {
+      const task = state.tasks.find((t) => t.id === item.taskId);
+      const repoKey = (task?.repoPath || '__general__').replace(/\\/g, '/').toLowerCase();
+      const list = byRepo.get(repoKey) ?? [];
+      list.push(item);
+      byRepo.set(repoKey, list);
+    }
+    const arranged: CanvasWindowLayout[] = [];
+    let offsetY = 48;
+    const w = 600;
+    const h = 500;
+    const gapX = 36;
+    const gapY = 48;
+    for (const group of byRepo.values()) {
+      const cols = Math.min(3, Math.max(1, group.length));
+      group.forEach((item, idx) => {
+        arranged.push({
+          ...item,
+          x: 48 + (idx % cols) * (w + gapX),
+          y: offsetY + Math.floor(idx / cols) * (h + 32),
+          width: w,
+          height: h,
+          minimized: false
+        });
+      });
+      offsetY += Math.ceil(group.length / cols) * (h + 32) + gapY;
+    }
+    const nextPast = [...state.canvasPast.slice(-(CANVAS_MAX_UNDO - 1)), state.canvasItems];
+    set({
+      canvasItems: arranged,
+      canvasPast: nextPast,
+      canvasFuture: [],
+      canvasLayoutVersion: state.canvasLayoutVersion + 1
+    });
+    savePersistedCanvasState({
+      items: arranged,
+      initialized: state.canvasInitialized,
+      showMinimap: state.canvasShowMinimap,
+      showRelations: state.canvasShowRelations
+    });
+  },
+
+  batchUpdateCanvasWindows(taskIds, patch) {
+    if (taskIds.length === 0) return;
+    const idSet = new Set(taskIds);
+    const state = get();
+    const nextItems = state.canvasItems.map((item) =>
+      idSet.has(item.taskId) ? { ...item, ...patch } : item
+    );
+    const nextPast = [...state.canvasPast.slice(-(CANVAS_MAX_UNDO - 1)), state.canvasItems];
+    set({
+      canvasItems: nextItems,
+      canvasPast: nextPast,
+      canvasFuture: [],
+      canvasLayoutVersion: state.canvasLayoutVersion + 1
+    });
+    savePersistedCanvasState({
+      items: nextItems,
+      initialized: state.canvasInitialized,
+      showMinimap: state.canvasShowMinimap,
+      showRelations: state.canvasShowRelations
+    });
   }
 }));

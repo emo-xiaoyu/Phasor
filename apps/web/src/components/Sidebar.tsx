@@ -9,10 +9,14 @@ import {
   CheckSquare,
   ChevronRight,
   ClipboardList,
+  Copy,
   CornerDownRight,
+  Download,
+  ExternalLink,
   Folder,
   FolderOpen,
   FolderTree,
+  GitBranch,
   Layers,
   LayoutGrid,
   List,
@@ -28,18 +32,20 @@ import {
   Settings2,
   ShieldAlert,
   Sparkles,
+  Square,
+  Terminal,
   Trash2,
   Users,
   Workflow
 } from 'lucide-react';
 import { motion } from 'motion/react';
 import { useEffect, useState } from 'react';
-import { createPortal } from 'react-dom';
 import { api } from '../api';
 import { useI18n } from '../i18n';
 import { applePanelSpring } from '../lib/motion';
 import { type BotSectionTab, type SidebarTab, usePhasorStore } from '../store';
 import { AgentBrandIcon } from './AgentBrandIcon';
+import { ContextMenu, type ContextMenuEntry, type ContextMenuState } from './ContextMenu';
 import { computeTaskContextUsage, ContextUsageRing } from './ContextUsageRing';
 import { BotAvatarBadge, BotGroupAvatar } from './BotAvatarBadge';
 import { BotTemplateGalleryModal, CreateBotGroupModal, CreateBotModal } from './BotModals';
@@ -96,6 +102,8 @@ export function Sidebar() {
     mergeSubTopicToParent,
     openTopicTreeOnCanvas,
     addTaskToCanvas,
+    stopRun,
+    setShowTerminal,
     setShowCreateModal,
     toggleBot,
     generateBotBriefing,
@@ -120,25 +128,14 @@ export function Sidebar() {
   const [showTemplateGallery, setShowTemplateGallery] = useState(false);
   const [selectedTemplate, setSelectedTemplate] = useState<BotTemplateSpec | null>(null);
   const [showCreateGroupModal, setShowCreateGroupModal] = useState(false);
-  const [contextMenu, setContextMenu] = useState<{ task: Task; x: number; y: number } | null>(null);
+  const [contextMenu, setContextMenu] = useState<
+    ContextMenuState<
+      | { kind: 'task'; task: Task }
+      | { kind: 'project'; key: string; label: string; repoPath: string; items: Task[] }
+    > | null
+  >(null);
   const [renamingTaskId, setRenamingTaskId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
-
-  useEffect(() => {
-    if (!contextMenu) return;
-    const close = () => setContextMenu(null);
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') close();
-    };
-    window.addEventListener('mousedown', close);
-    window.addEventListener('keydown', onKey);
-    window.addEventListener('scroll', close, true);
-    return () => {
-      window.removeEventListener('mousedown', close);
-      window.removeEventListener('keydown', onKey);
-      window.removeEventListener('scroll', close, true);
-    };
-  }, [contextMenu]);
 
   const commitInlineRename = async (task: Task) => {
     setRenamingTaskId(null);
@@ -720,7 +717,7 @@ export function Sidebar() {
                     }}
                     onContextMenu={(e) => {
                       e.preventDefault();
-                      setContextMenu({ task: item, x: e.clientX, y: e.clientY });
+                      setContextMenu({ x: e.clientX, y: e.clientY, data: { kind: 'task', task: item } });
                     }}
                     className={`group relative cursor-pointer rounded-lg px-2.5 py-2 transition-colors ${
                       isRunning
@@ -966,7 +963,7 @@ export function Sidebar() {
                       }}
                       onContextMenu={(e) => {
                         e.preventDefault();
-                        setContextMenu({ task, x: e.clientX, y: e.clientY });
+                        setContextMenu({ x: e.clientX, y: e.clientY, data: { kind: 'task', task } });
                       }}
                       title={`${task.title}${task.branchName ? ` · ${task.branchName}` : ''}`}
                       className={`group relative cursor-pointer rounded-lg transition-all ${
@@ -1221,7 +1218,18 @@ export function Sidebar() {
                 );
                 return (
                   <div key={key} className="mb-1.5 space-y-0.5">
-                    <div className="group/proj flex items-center justify-between gap-1 rounded-lg px-2 py-1.5 text-[13.5px] font-medium text-slate-600 transition hover:bg-slate-100/80 hover:text-slate-900">
+                    <div
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setContextMenu({
+                          x: e.clientX,
+                          y: e.clientY,
+                          data: { kind: 'project', key, label: group.label, repoPath: group.repoPath, items: group.items }
+                        });
+                      }}
+                      className="group/proj flex items-center justify-between gap-1 rounded-lg px-2 py-1.5 text-[13.5px] font-medium text-slate-600 transition hover:bg-slate-100/80 hover:text-slate-900"
+                    >
                       <button
                         type="button"
                         onClick={() =>
@@ -1332,128 +1340,303 @@ export function Sidebar() {
       )}
       {showCreateGroupModal && <CreateBotGroupModal onClose={() => setShowCreateGroupModal(false)} />}
 
-      {/* Right-Click Context Menu for Sessions & Tasks (portaled to body so sidebar backdrop-blur never clips it) */}
-      {contextMenu &&
-        createPortal(
-          <div
-            onMouseDown={(e) => e.stopPropagation()}
-            style={{
-              left: Math.max(8, Math.min(contextMenu.x, window.innerWidth - 196)),
-              top: Math.max(8, Math.min(contextMenu.y, window.innerHeight - 240))
-            }}
-            className="fixed z-[90] w-44 rounded-xl border border-slate-200/90 bg-white p-1.5 text-[12.5px] shadow-xl ring-1 ring-slate-900/5"
-          >
-            {!contextMenu.task.parentTaskId ? (
-              <button
-                type="button"
-                onClick={() => {
-                  const target = contextMenu.task;
-                  setContextMenu(null);
-                  setSubTopicParent(target);
-                }}
-                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left font-medium text-violet-700 transition hover:bg-violet-50"
-              >
-                <CornerDownRight className="h-3.5 w-3.5 text-violet-600" />
-                <span>{isZh ? '新建子主题' : 'New Sub-Topic'}</span>
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => {
-                  const target = contextMenu.task;
-                  setContextMenu(null);
-                  void mergeSubTopicToParent(target.id);
-                }}
-                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left font-medium text-emerald-700 transition hover:bg-emerald-50"
-              >
-                <Merge className="h-3.5 w-3.5 text-emerald-600" />
-                <span>{isZh ? '合并回父主题' : 'Merge to Parent'}</span>
-              </button>
-            )}
+      <ContextMenu
+        open={Boolean(contextMenu)}
+        x={contextMenu?.x ?? 0}
+        y={contextMenu?.y ?? 0}
+        onClose={() => setContextMenu(null)}
+        minWidth={210}
+        items={(() => {
+          if (!contextMenu) return [] as ContextMenuEntry[];
+          if (contextMenu.data.kind === 'project') {
+            const proj = contextMenu.data;
+            const isCollapsed = Boolean(collapsedProjects[proj.key]);
+            return [
+              { kind: 'label', label: proj.label },
+              {
+                id: 'proj-new-task',
+                label: isZh ? '在此项目新建任务/会话' : 'New Task in Project',
+                icon: <Plus className="h-3.5 w-3.5 text-sky-600" />,
+                accent: 'sky',
+                onSelect: () => setShowCreateModal(true, proj.repoPath)
+              },
+              {
+                id: 'proj-tile-canvas',
+                label: isZh ? `平铺 ${proj.items.length} 个会话到空间画布` : `Open ${proj.items.length} Sessions on Canvas`,
+                icon: <LayoutGrid className="h-3.5 w-3.5 text-violet-600" />,
+                disabled: proj.items.length === 0,
+                onSelect: () => {
+                  setViewMode('canvas');
+                  proj.items.slice(0, 8).forEach((item, idx) => {
+                    addTaskToCanvas(
+                      item.id,
+                      { x: 60 + (idx % 3) * 560, y: 60 + Math.floor(idx / 3) * 520 },
+                      idx === 0
+                    );
+                  });
+                }
+              },
+              { kind: 'separator' },
+              {
+                id: 'proj-open-ext',
+                label: isZh ? '外部打开仓库' : 'Open Repo With',
+                icon: <ExternalLink className="h-3.5 w-3.5 text-slate-500" />,
+                disabled: !proj.repoPath,
+                children: [
+                  {
+                    id: 'proj-exp',
+                    label: isZh ? '资源管理器' : 'Explorer',
+                    icon: <FolderOpen className="h-3.5 w-3.5 text-amber-600" />,
+                    onSelect: () => void api.openLocalPath(proj.repoPath, 'explorer')
+                  },
+                  {
+                    id: 'proj-vscode',
+                    label: 'VS Code',
+                    onSelect: () => void api.openLocalPath(proj.repoPath, 'vscode')
+                  },
+                  {
+                    id: 'proj-cursor',
+                    label: 'Cursor',
+                    onSelect: () => void api.openLocalPath(proj.repoPath, 'cursor')
+                  }
+                ]
+              },
+              {
+                id: 'proj-copy-path',
+                label: isZh ? '复制仓库路径' : 'Copy Repo Path',
+                icon: <Copy className="h-3.5 w-3.5 text-slate-500" />,
+                disabled: !proj.repoPath,
+                onSelect: () => void navigator.clipboard?.writeText(proj.repoPath)
+              },
+              {
+                id: 'proj-toggle-collapse',
+                label: isCollapsed
+                  ? isZh
+                    ? '展开项目分组'
+                    : 'Expand Group'
+                  : isZh
+                    ? '折叠项目分组'
+                    : 'Collapse Group',
+                icon: <ChevronRight className="h-3.5 w-3.5 text-slate-500" />,
+                onSelect: () =>
+                  setCollapsedProjects((prev) => ({ ...prev, [proj.key]: !isCollapsed }))
+              }
+            ];
+          }
 
-            <div className="my-1 border-t border-slate-100" />
-
-            <button
-              type="button"
-              onClick={() => {
-                const target = contextMenu.task;
-                setContextMenu(null);
-                void api.updateTask(target.id, { pinned: !target.pinned });
-              }}
-              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-slate-700 transition hover:bg-slate-100"
-            >
-              {contextMenu.task.pinned ? (
+          const target = contextMenu.data.task;
+          const activeRun = (runsByTask[target.id] ?? []).find((r) => r.status === 'running');
+          const workDir = target.worktreePath || target.repoPath;
+          const statusOptions: Array<{ id: TaskStatus; label: string }> = [
+            { id: 'todo', label: isZh ? '待开始 (Todo)' : 'Todo' },
+            { id: 'planning', label: isZh ? '规划中 (Planning)' : 'Planning' },
+            { id: 'running', label: isZh ? '执行中 (Running)' : 'Running' },
+            { id: 'review', label: isZh ? '待验收 (Review)' : 'Review' },
+            { id: 'done', label: isZh ? '已完成 (Done)' : 'Done' }
+          ];
+          const items: ContextMenuEntry[] = [
+            ...(!target.parentTaskId
+              ? [
+                  {
+                    id: 'task-new-subtopic',
+                    label: isZh ? '新建子主题' : 'New Sub-Topic',
+                    icon: <CornerDownRight className="h-3.5 w-3.5 text-violet-600" />,
+                    accent: 'violet' as const,
+                    onSelect: () => setSubTopicParent(target)
+                  }
+                ]
+              : [
+                  {
+                    id: 'task-merge-parent',
+                    label: isZh ? '合并回父主题' : 'Merge to Parent',
+                    icon: <Merge className="h-3.5 w-3.5 text-emerald-600" />,
+                    accent: 'emerald' as const,
+                    onSelect: () => void mergeSubTopicToParent(target.id)
+                  },
+                  {
+                    id: 'task-promote-subtopic',
+                    label: isZh ? '提升为独立主任务' : 'Promote to Top-Level Task',
+                    icon: <ArrowUpRight className="h-3.5 w-3.5 text-sky-600" />,
+                    onSelect: () => void promoteSubTopic(target.id)
+                  }
+                ]),
+            {
+              id: 'task-open-canvas',
+              label: onCanvasIds.has(target.id)
+                ? isZh
+                  ? '在空间画布中定位'
+                  : 'Focus on Spatial Canvas'
+                : isZh
+                  ? '在空间画布中打开'
+                  : 'Open on Spatial Canvas',
+              icon: <LayoutGrid className="h-3.5 w-3.5 text-sky-600" />,
+              onSelect: () => {
+                setViewMode('canvas');
+                addTaskToCanvas(target.id, undefined, true);
+              }
+            },
+            ...(activeRun
+              ? [
+                  {
+                    id: 'task-stop-run',
+                    label: isZh ? '停止当前运行' : 'Stop Active Run',
+                    icon: <Square className="h-3 w-3 fill-rose-500 text-rose-500" />,
+                    danger: true,
+                    onSelect: () => void stopRun(activeRun.id)
+                  }
+                ]
+              : []),
+            { kind: 'separator' },
+            {
+              id: 'task-status-sub',
+              label: isZh ? '切换任务状态' : 'Move Status',
+              icon: <ClipboardList className="h-3.5 w-3.5 text-slate-500" />,
+              children: statusOptions.map((st) => ({
+                id: `st-${st.id}`,
+                label: st.label,
+                active: target.status === st.id,
+                onSelect: () => void api.updateTask(target.id, { status: st.id })
+              }))
+            },
+            {
+              id: 'task-open-ext',
+              label: isZh ? '外部工具 / 终端' : 'Open Worktree / Terminal',
+              icon: <ExternalLink className="h-3.5 w-3.5 text-slate-500" />,
+              children: [
+                {
+                  id: 't-term',
+                  label: isZh ? '在内置终端打开' : 'Open Built-in Terminal',
+                  icon: <Terminal className="h-3.5 w-3.5 text-sky-600" />,
+                  onSelect: () => {
+                    void selectTask(target.id);
+                    setShowTerminal(true);
+                  }
+                },
+                {
+                  id: 't-exp',
+                  label: isZh ? '在资源管理器中打开' : 'Reveal in Explorer',
+                  icon: <FolderOpen className="h-3.5 w-3.5 text-amber-600" />,
+                  disabled: !workDir,
+                  onSelect: () => void api.openLocalPath(workDir, 'explorer')
+                },
+                {
+                  id: 't-vs',
+                  label: 'VS Code',
+                  disabled: !workDir,
+                  onSelect: () => void api.openLocalPath(workDir, 'vscode')
+                },
+                {
+                  id: 't-cur',
+                  label: 'Cursor',
+                  disabled: !workDir,
+                  onSelect: () => void api.openLocalPath(workDir, 'cursor')
+                }
+              ]
+            },
+            {
+              id: 'task-copy-sub',
+              label: isZh ? '复制与导出' : 'Copy & Export',
+              icon: <Copy className="h-3.5 w-3.5 text-slate-500" />,
+              children: [
+                {
+                  id: 'c-worktree',
+                  label: isZh ? '复制工作区路径' : 'Copy Worktree Path',
+                  disabled: !workDir,
+                  onSelect: () => void navigator.clipboard?.writeText(workDir)
+                },
+                ...(target.branchName
+                  ? [
+                      {
+                        id: 'c-branch',
+                        label: isZh ? '复制分支名' : 'Copy Branch Name',
+                        hint: target.branchName,
+                        icon: <GitBranch className="h-3.5 w-3.5 text-slate-500" />,
+                        onSelect: () => void navigator.clipboard?.writeText(target.branchName ?? '')
+                      }
+                    ]
+                  : []),
+                {
+                  id: 'c-export-md',
+                  label: isZh ? '导出对话为 Markdown' : 'Export Conversation (.md)',
+                  icon: <Download className="h-3.5 w-3.5 text-emerald-600" />,
+                  onSelect: () => {
+                    const nodes = nodesByTask[target.id] ?? [];
+                    const md = [
+                      `# ${target.title}`,
+                      `- Repo: ${target.repoPath}`,
+                      target.branchName ? `- Branch: ${target.branchName}` : '',
+                      '',
+                      ...nodes
+                        .filter((n) => n.type === 'prompt' || n.type === 'message')
+                        .map((n) => `## ${n.type === 'prompt' ? 'User' : n.agentId}\n\n${n.content}\n`)
+                    ]
+                      .filter(Boolean)
+                      .join('\n');
+                    const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = `${target.title.replace(/[^a-zA-Z0-9\u4e00-\u9fa5_-]+/g, '_') || 'session'}.md`;
+                    a.click();
+                    URL.revokeObjectURL(url);
+                  }
+                }
+              ]
+            },
+            { kind: 'separator' },
+            {
+              id: 'task-pin',
+              label: target.pinned
+                ? isZh
+                  ? '取消置顶'
+                  : 'Unpin'
+                : isZh
+                  ? '置顶'
+                  : 'Pin',
+              icon: target.pinned ? (
                 <PinOff className="h-3.5 w-3.5 text-sky-500" />
               ) : (
                 <Pin className="h-3.5 w-3.5 text-sky-500" />
-              )}
-              <span>
-                {contextMenu.task.pinned
-                  ? isZh
-                    ? '取消置顶'
-                    : 'Unpin'
-                  : isZh
-                    ? '置顶'
-                    : 'Pin'}
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                const target = contextMenu.task;
-                setContextMenu(null);
+              ),
+              onSelect: () => void api.updateTask(target.id, { pinned: !target.pinned })
+            },
+            {
+              id: 'task-rename',
+              label: isZh ? '重命名' : 'Rename',
+              icon: <Pencil className="h-3.5 w-3.5 text-slate-500" />,
+              onSelect: () => {
                 setRenameDraft(target.title);
                 setRenamingTaskId(target.id);
-              }}
-              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-slate-700 transition hover:bg-slate-100"
-            >
-              <Pencil className="h-3.5 w-3.5 text-slate-500" />
-              <span>{isZh ? '重命名' : 'Rename'}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                const target = contextMenu.task;
-                setContextMenu(null);
-                void api.updateTask(target.id, { archived: !target.archived });
-              }}
-              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-slate-700 transition hover:bg-slate-100"
-            >
-              {contextMenu.task.archived ? (
+              }
+            },
+            {
+              id: 'task-archive',
+              label: target.archived
+                ? isZh
+                  ? '取消归档'
+                  : 'Unarchive'
+                : isZh
+                  ? '归档'
+                  : 'Archive',
+              icon: target.archived ? (
                 <ArchiveRestore className="h-3.5 w-3.5 text-sky-600" />
               ) : (
                 <Archive className="h-3.5 w-3.5 text-slate-500" />
-              )}
-              <span>
-                {contextMenu.task.archived
-                  ? isZh
-                    ? '取消归档'
-                    : 'Unarchive'
-                  : isZh
-                    ? '归档'
-                    : 'Archive'}
-              </span>
-            </button>
-
-            <div className="my-1 border-t border-slate-100" />
-
-            <button
-              type="button"
-              onClick={() => {
-                const target = contextMenu.task;
-                setContextMenu(null);
-                void api.deleteTask(target.id);
-              }}
-              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-rose-600 transition hover:bg-rose-50"
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-              <span>{isZh ? '删除' : 'Delete'}</span>
-            </button>
-          </div>,
-          document.body
-        )}
+              ),
+              onSelect: () => void api.updateTask(target.id, { archived: !target.archived })
+            },
+            { kind: 'separator' },
+            {
+              id: 'task-delete',
+              label: isZh ? '删除' : 'Delete',
+              icon: <Trash2 className="h-3.5 w-3.5" />,
+              danger: true,
+              onSelect: () => void api.deleteTask(target.id)
+            }
+          ];
+          return items;
+        })()}
+      />
     </aside>
   );
 }

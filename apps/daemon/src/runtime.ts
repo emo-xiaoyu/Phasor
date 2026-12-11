@@ -4097,6 +4097,46 @@ rl.on('line', async (line) => {
     return true;
   }
 
+  private resolveSafeWorktreeTarget(taskId: string, relPath: string): { root: string; resolved: string; rel: string } | null {
+    const task = this.store.getTask(taskId);
+    if (!task) return null;
+    const root = path.resolve(task.worktreePath);
+    const cleaned = relPath.trim().replace(/^[/\\]+/, '');
+    if (!cleaned) return null;
+    const resolved = path.resolve(root, cleaned);
+    const rel = path.relative(root, resolved);
+    if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) {
+      return null;
+    }
+    const firstSeg = rel.split(/[\\/]/)[0]?.toLowerCase();
+    if (firstSeg === '.git') return null;
+    return { root, resolved, rel };
+  }
+
+  createWorkspaceDirectory(taskId: string, relDirPath: string): boolean {
+    const target = this.resolveSafeWorktreeTarget(taskId, relDirPath);
+    if (!target) return false;
+    fs.mkdirSync(target.resolved, { recursive: true });
+    return true;
+  }
+
+  renameWorkspacePath(taskId: string, fromRelPath: string, toRelPath: string): boolean {
+    const src = this.resolveSafeWorktreeTarget(taskId, fromRelPath);
+    const dst = this.resolveSafeWorktreeTarget(taskId, toRelPath);
+    if (!src || !dst) return false;
+    if (!fs.existsSync(src.resolved) || fs.existsSync(dst.resolved)) return false;
+    fs.mkdirSync(path.dirname(dst.resolved), { recursive: true });
+    fs.renameSync(src.resolved, dst.resolved);
+    return true;
+  }
+
+  deleteWorkspacePath(taskId: string, relPath: string): boolean {
+    const target = this.resolveSafeWorktreeTarget(taskId, relPath);
+    if (!target || !fs.existsSync(target.resolved)) return false;
+    fs.rmSync(target.resolved, { recursive: true, force: false });
+    return true;
+  }
+
   getGitOverview(taskId: string, branch?: string): GitOverview | null {
     const task = this.store.getTask(taskId);
     if (!task) return null;
@@ -4355,12 +4395,41 @@ rl.on('line', async (line) => {
 
   runGitAction(
     taskId: string,
-    action: 'checkout' | 'create-branch' | 'fetch' | 'pull' | 'push' | 'merge',
-    branchName?: string
+    action:
+      | 'checkout'
+      | 'create-branch'
+      | 'create-branch-from'
+      | 'delete-branch'
+      | 'rename-branch'
+      | 'rebase'
+      | 'cherry-pick'
+      | 'revert'
+      | 'reset-soft'
+      | 'reset-mixed'
+      | 'reset-hard'
+      | 'stage-file'
+      | 'unstage-file'
+      | 'discard-file'
+      | 'stash-push'
+      | 'stash-pop'
+      | 'fetch'
+      | 'pull'
+      | 'push'
+      | 'merge',
+    branchName?: string,
+    extra?: string
   ): { ok: boolean; output: string } {
     const task = this.store.getTask(taskId);
     if (!task) throw new Error('Task not found');
     const cwd = fs.existsSync(task.worktreePath) ? task.worktreePath : task.repoPath;
+    const refArg = branchName?.trim() ?? '';
+    const extraArg = extra?.trim() ?? '';
+    const assertSafeRef = (val: string, label: string) => {
+      if (!val || val.startsWith('-') || /[\s~^:?*\\[\]@{]/.test(val) || val.includes('..')) {
+        throw new Error(`Invalid ${label}: ${val}`);
+      }
+      return val;
+    };
     const args: string[] = [];
     if (action === 'fetch') {
       args.push('fetch', '--all', '--prune');
@@ -4391,14 +4460,65 @@ rl.on('line', async (line) => {
         args.push('push', '-u', 'origin', curBranch || 'HEAD');
       }
     } else if (action === 'checkout') {
-      if (!branchName?.trim()) throw new Error('Missing branch name');
-      args.push('checkout', branchName.trim());
+      args.push('checkout', assertSafeRef(refArg, 'branch name'));
     } else if (action === 'create-branch') {
-      if (!branchName?.trim()) throw new Error('Missing branch name');
-      args.push('checkout', '-b', branchName.trim());
+      args.push('checkout', '-b', assertSafeRef(refArg, 'branch name'));
+    } else if (action === 'create-branch-from') {
+      args.push('checkout', '-b', assertSafeRef(extraArg, 'new branch name'), assertSafeRef(refArg, 'base ref'));
+    } else if (action === 'delete-branch') {
+      args.push('branch', extraArg === 'force' ? '-D' : '-d', assertSafeRef(refArg, 'branch name'));
+    } else if (action === 'rename-branch') {
+      args.push('branch', '-m', assertSafeRef(refArg, 'branch name'), assertSafeRef(extraArg, 'new branch name'));
     } else if (action === 'merge') {
-      if (!branchName?.trim()) throw new Error('Missing branch name to merge');
-      args.push('merge', '--no-edit', branchName.trim());
+      args.push('merge', '--no-edit', assertSafeRef(refArg, 'branch name'));
+    } else if (action === 'rebase') {
+      args.push('rebase', assertSafeRef(refArg, 'base branch'));
+    } else if (action === 'cherry-pick') {
+      args.push('cherry-pick', assertSafeRef(refArg, 'commit SHA'));
+    } else if (action === 'revert') {
+      args.push('revert', '--no-edit', assertSafeRef(refArg, 'commit SHA'));
+    } else if (action === 'reset-soft') {
+      args.push('reset', '--soft', assertSafeRef(refArg, 'commit SHA'));
+    } else if (action === 'reset-mixed') {
+      args.push('reset', '--mixed', assertSafeRef(refArg, 'commit SHA'));
+    } else if (action === 'reset-hard') {
+      args.push('reset', '--hard', assertSafeRef(refArg, 'commit SHA'));
+    } else if (action === 'stage-file') {
+      const safe = this.resolveSafeWorktreeTarget(taskId, refArg);
+      if (!safe) throw new Error('Invalid file path');
+      args.push('add', '--', safe.rel);
+    } else if (action === 'unstage-file') {
+      const safe = this.resolveSafeWorktreeTarget(taskId, refArg);
+      if (!safe) throw new Error('Invalid file path');
+      args.push('reset', 'HEAD', '--', safe.rel);
+    } else if (action === 'discard-file') {
+      const safe = this.resolveSafeWorktreeTarget(taskId, refArg);
+      if (!safe) throw new Error('Invalid file path');
+      const tracked = (() => {
+        try {
+          execFileSync('git', ['ls-files', '--error-unmatch', '--', safe.rel], {
+            cwd,
+            stdio: ['ignore', 'pipe', 'pipe'],
+            timeout: 4000
+          });
+          return true;
+        } catch {
+          return false;
+        }
+      })();
+      if (!tracked) {
+        if (fs.existsSync(safe.resolved)) {
+          fs.rmSync(safe.resolved, { recursive: true, force: false });
+        }
+        return { ok: true, output: `Removed untracked path ${safe.rel}` };
+      }
+      args.push('checkout', '--', safe.rel);
+    } else if (action === 'stash-push') {
+      args.push('stash', 'push', '-u', '-m', refArg || 'Phasor stash');
+    } else if (action === 'stash-pop') {
+      args.push('stash', 'pop');
+    } else {
+      throw new Error(`Unsupported git action: ${String(action)}`);
     }
 
     const out = execFileSync('git', args, {

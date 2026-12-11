@@ -19,8 +19,11 @@ import {
   CheckSquare,
   ChevronDown,
   ChevronRight,
+  Copy,
   CopyCheck,
   CornerDownRight,
+  ExternalLink,
+  LayoutGrid,
   FileDiff,
   FilePenLine,
   FileText,
@@ -53,6 +56,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api';
 import { useI18n } from '../i18n';
 import { resolveAgentSelectionDefaults } from '../lib/agent-defaults';
+import { ContextMenu, type ContextMenuEntry, type ContextMenuState } from './ContextMenu';
 import { usePhasorStore } from '../store';
 import { AgentBrandIcon } from './AgentBrandIcon';
 import { computeTaskContextUsage, ContextUsageRing } from './ContextUsageRing';
@@ -464,8 +468,9 @@ function BoardTaskCard({
   onDragStart,
   onDragEnd,
   onOpenChat,
-  onInspect
-}: BoardTaskCardProps) {
+  onInspect,
+  onContextMenu
+}: BoardTaskCardProps & { onContextMenu?: (e: React.MouseEvent, task: Task) => void }) {
   const { t, locale } = useI18n();
   const isZh = locale === 'zh';
   const stopRun = usePhasorStore((s) => s.stopRun);
@@ -635,6 +640,12 @@ function BoardTaskCard({
       onDragStart={(e) => onDragStart(e, task.id)}
       onDragEnd={onDragEnd}
       onClick={() => onOpenChat(task.id)}
+      onContextMenu={(e) => {
+        if (!onContextMenu) return;
+        e.preventDefault();
+        e.stopPropagation();
+        onContextMenu(e, task);
+      }}
       className={`group phasor-card phasor-card-hover cursor-pointer rounded-xl p-3 text-left transition-all duration-150 ${
         activeRun
           ? 'phasor-node-running border-sky-300'
@@ -1052,12 +1063,19 @@ export function BoardView() {
     selectTask,
     hydrateTasks,
     setViewMode,
+    addTaskToCanvas,
     setShowCreateModal,
     saveSettings,
     openTaskReviewInInspector
   } = usePhasorStore();
   const { locale, t } = useI18n();
   const stopRun = usePhasorStore((s) => s.stopRun);
+  const [boardCtx, setBoardCtx] = useState<
+    ContextMenuState<
+      | { kind: 'card'; task: Task }
+      | { kind: 'column'; colId: TaskStatus; colLabel: string; count: number }
+    > | null
+  >(null);
 
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [showHeartbeatModal, setShowHeartbeatModal] = useState(false);
@@ -1663,7 +1681,18 @@ export function BoardView() {
                         : 'border-slate-200/80 bg-white/70 backdrop-blur-md'
                     }`}
                   >
-                    <div className="mb-2.5 flex items-center justify-between gap-1.5 px-1">
+                    <div
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setBoardCtx({
+                          x: e.clientX,
+                          y: e.clientY,
+                          data: { kind: 'column', colId: col.id, colLabel: col.label, count: colTasks.length }
+                        });
+                      }}
+                      className="mb-2.5 flex items-center justify-between gap-1.5 px-1"
+                    >
                       <div className="flex min-w-0 items-center gap-1.5 text-xs font-semibold text-slate-800">
                         <span className={`h-2 w-2 shrink-0 rounded-full ${col.dot}`} />
                         <span className="truncate">{col.label}</span>
@@ -1716,6 +1745,9 @@ export function BoardView() {
                             isDrawerActive={drawerTaskId === task.id}
                             isDragging={draggingId === task.id}
                             onToggleSelect={toggleSelect}
+                            onContextMenu={(e, target) =>
+                              setBoardCtx({ x: e.clientX, y: e.clientY, data: { kind: 'card', task: target } })
+                            }
                             onDragStart={(e, id) => {
                               setDraggingId(id);
                               e.dataTransfer.setData('text/plain', id);
@@ -1890,6 +1922,180 @@ export function BoardView() {
       {showWorkflowModal && (
         <WorkflowStudioModal onClose={() => setShowWorkflowModal(false)} />
       )}
+      <ContextMenu
+        open={Boolean(boardCtx)}
+        x={boardCtx?.x ?? 0}
+        y={boardCtx?.y ?? 0}
+        onClose={() => setBoardCtx(null)}
+        minWidth={208}
+        items={(() => {
+          if (!boardCtx) return [] as ContextMenuEntry[];
+          const isZh = locale === 'zh';
+          if (boardCtx.data.kind === 'column') {
+            const { colId, colLabel, count } = boardCtx.data;
+            return [
+              { kind: 'label', label: `${colLabel} (${count})` },
+              {
+                id: 'col-new-task',
+                label: isZh ? '在此列新建任务' : 'New Task in Column',
+                icon: <Plus className="h-3.5 w-3.5 text-sky-600" />,
+                accent: 'sky',
+                onSelect: () => setShowCreateModal(true)
+              },
+              ...(colId === 'done'
+                ? [
+                    {
+                      id: 'col-archive-done',
+                      label: isZh ? '一键归档所有已完成' : 'Archive All Done',
+                      icon: <Archive className="h-3.5 w-3.5 text-emerald-600" />,
+                      disabled: count === 0,
+                      onSelect: () => void archiveAllDone()
+                    } as ContextMenuEntry
+                  ]
+                : [])
+            ];
+          }
+
+          const card = boardCtx.data.task;
+          const activeRun = (runsByTask[card.id] ?? []).find((r) => r.status === 'running');
+          const workDir = card.worktreePath || card.repoPath;
+          const statuses: Array<{ id: TaskStatus; label: string }> = [
+            { id: 'todo', label: isZh ? '待开始 (Todo)' : 'Todo' },
+            { id: 'running', label: isZh ? '执行中 (Running)' : 'Running' },
+            { id: 'review', label: isZh ? '待验收 (Review)' : 'Review' },
+            { id: 'done', label: isZh ? '已完成 (Done)' : 'Done' }
+          ];
+          const priorities: Array<{ id: TaskPriority; label: string }> = [
+            { id: 'urgent', label: t.board.priorities.urgent },
+            { id: 'high', label: t.board.priorities.high },
+            { id: 'normal', label: t.board.priorities.normal },
+            { id: 'low', label: t.board.priorities.low }
+          ];
+          return [
+            { kind: 'label', label: card.title },
+            {
+              id: 'b-open-chat',
+              label: isZh ? '全屏进入聊天流' : 'Open Full Chat',
+              icon: <MessageSquare className="h-3.5 w-3.5 text-sky-600" />,
+              onSelect: () => {
+                void selectTask(card.id);
+                setViewMode('chat');
+              }
+            },
+            {
+              id: 'b-open-canvas',
+              label: isZh ? '在空间画布中打开' : 'Open on Spatial Canvas',
+              icon: <LayoutGrid className="h-3.5 w-3.5 text-violet-600" />,
+              onSelect: () => {
+                setViewMode('canvas');
+                addTaskToCanvas(card.id, undefined, true);
+              }
+            },
+            {
+              id: 'b-inspect',
+              label: isZh ? '查看代码变更 Diff' : 'Inspect Code Diff',
+              icon: <FileDiff className="h-3.5 w-3.5 text-emerald-600" />,
+              onSelect: () => openTaskReviewInInspector(card.id)
+            },
+            ...(activeRun
+              ? [
+                  {
+                    id: 'b-stop',
+                    label: isZh ? '停止运行' : 'Stop Run',
+                    icon: <Square className="h-3 w-3 fill-rose-500 text-rose-500" />,
+                    danger: true,
+                    onSelect: () => void stopRun(activeRun.id)
+                  } as ContextMenuEntry
+                ]
+              : []),
+            { kind: 'separator' },
+            {
+              id: 'b-move-col',
+              label: isZh ? '移动到列' : 'Move to Column',
+              icon: <Layers className="h-3.5 w-3.5 text-slate-500" />,
+              children: statuses.map((s) => ({
+                id: `b-st-${s.id}`,
+                label: s.label,
+                active: card.status === s.id,
+                onSelect: () => void handleDropToColumn(card.id, s.id)
+              }))
+            },
+            {
+              id: 'b-priority',
+              label: isZh ? '设置优先级' : 'Set Priority',
+              icon: <Zap className="h-3.5 w-3.5 text-amber-500" />,
+              children: priorities.map((p) => ({
+                id: `b-pr-${p.id}`,
+                label: p.label,
+                active: (card.priority ?? 'normal') === p.id,
+                onSelect: () => void api.updateTask(card.id, { priority: p.id })
+              }))
+            },
+            {
+              id: 'b-handover',
+              label: isZh ? '交接给其他 Agent' : 'Handover to Agent',
+              icon: <Sparkles className="h-3.5 w-3.5 text-violet-600" />,
+              children: availableAgents.slice(0, 10).map((ag) => ({
+                id: `b-ho-${ag.id}`,
+                label: ag.label,
+                active: card.activeAgentId === ag.id,
+                onSelect: () =>
+                  void api.handoverTask(card.id, {
+                    targetAgentId: ag.id,
+                    note: isZh ? `看板快捷交接至 ${ag.label}` : `Board handover to ${ag.label}`
+                  })
+              }))
+            },
+            { kind: 'separator' },
+            {
+              id: 'b-open-ext',
+              label: isZh ? '外部打开工作区' : 'Open Worktree',
+              icon: <ExternalLink className="h-3.5 w-3.5 text-slate-500" />,
+              disabled: !workDir,
+              children: [
+                { id: 'b-exp', label: isZh ? '资源管理器' : 'Explorer', onSelect: () => void api.openLocalPath(workDir, 'explorer') },
+                { id: 'b-vs', label: 'VS Code', onSelect: () => void api.openLocalPath(workDir, 'vscode') },
+                { id: 'b-cur', label: 'Cursor', onSelect: () => void api.openLocalPath(workDir, 'cursor') }
+              ]
+            },
+            {
+              id: 'b-copy-branch',
+              label: isZh ? '复制分支名' : 'Copy Branch',
+              hint: card.branchName ?? undefined,
+              icon: <Copy className="h-3.5 w-3.5 text-slate-500" />,
+              disabled: !card.branchName,
+              onSelect: () => void navigator.clipboard?.writeText(card.branchName ?? '')
+            },
+            {
+              id: 'b-archive',
+              label: card.archived
+                ? isZh
+                  ? '取消归档'
+                  : 'Unarchive'
+                : isZh
+                  ? '归档任务'
+                  : 'Archive Task',
+              icon: card.archived ? (
+                <ArchiveRestore className="h-3.5 w-3.5 text-sky-600" />
+              ) : (
+                <Archive className="h-3.5 w-3.5 text-slate-500" />
+              ),
+              onSelect: () => void api.updateTask(card.id, { archived: !card.archived })
+            },
+            {
+              id: 'b-delete',
+              label: isZh ? '删除任务' : 'Delete Task',
+              icon: <Trash2 className="h-3.5 w-3.5" />,
+              danger: true,
+              onSelect: () => {
+                if (window.confirm(isZh ? `确定删除任务 "${card.title}"？` : `Delete task "${card.title}"?`)) {
+                  void api.deleteTask(card.id);
+                }
+              }
+            }
+          ];
+        })()}
+      />
     </div>
   );
 }

@@ -13,10 +13,12 @@ import {
   FileCode2,
   FileDiff,
   FileJson,
+  FilePlus2,
   FileText,
   Film,
   Folder,
   FolderOpen,
+  FolderPlus,
   GitBranch,
   Image,
   ListCollapse,
@@ -25,12 +27,14 @@ import {
   MoreHorizontal,
   Music,
   PackageOpen,
+  Pencil,
   RefreshCw,
   Save,
   Search,
   Sparkles,
   Table2,
   Target,
+  Trash2,
   WrapText,
   X
 } from 'lucide-react';
@@ -56,6 +60,7 @@ import {
   type WordOccurrenceAnchor
 } from '../lib/wordHighlight';
 import { usePhasorStore } from '../store';
+import { ContextMenu, type ContextMenuEntry, type ContextMenuState } from './ContextMenu';
 import { MarkdownView } from './MarkdownView';
 import {
   CsvTablePreview,
@@ -476,6 +481,15 @@ export function WorkspaceFilesPane({
   const [activeHunkCursor, setActiveHunkCursor] = useState(0);
   const [wordAnchor, setWordAnchor] = useState<WordOccurrenceAnchor | null>(null);
   const [wordLineCursor, setWordLineCursor] = useState(0);
+  const [fileCtxMenu, setFileCtxMenu] = useState<
+    ContextMenuState<
+      | { kind: 'file'; path: string; name: string }
+      | { kind: 'folder'; path: string; name: string }
+      | { kind: 'tab'; path: string }
+      | { kind: 'code'; path: string; selection: string; lineNum?: number }
+      | { kind: 'tree-root' }
+    > | null
+  >(null);
 
   const codeLineRefs = useRef<Record<number, HTMLTableRowElement | null>>({});
   const diffRowRefs = useRef<Record<number, HTMLTableRowElement | null>>({});
@@ -1116,6 +1130,481 @@ export function WorkspaceFilesPane({
     });
   };
 
+  const resolveWorkspaceAbsPath = useCallback(
+    (relPath: string) => {
+      const root = (task?.worktreePath || task?.repoPath || '').replace(/[\\/]+$/, '');
+      if (!root) return relPath;
+      if (!relPath) return root;
+      const sep = root.includes('\\') ? '\\' : '/';
+      return `${root}${sep}${relPath.replace(/[\\/]+/g, sep)}`;
+    },
+    [task]
+  );
+
+  const handleCreateNewFile = useCallback(
+    async (baseDir: string) => {
+      if (!task) return;
+      const prefix = baseDir ? `${baseDir}/` : '';
+      const input = window.prompt(
+        isZh ? `新建文件路径（基于工作区）：` : `New file path (relative to workspace):`,
+        `${prefix}untitled.ts`
+      );
+      const cleaned = input?.trim().replace(/^[/\\]+/, '');
+      if (!cleaned) return;
+      try {
+        await api.writeTaskFile(task.id, cleaned, '');
+        await refreshDiff(task.id).catch(() => {});
+        await openFile(cleaned);
+        showQuickToast(isZh ? `已创建 ${cleaned}` : `Created ${cleaned}`);
+      } catch (err) {
+        showQuickToast(err instanceof Error ? err.message : String(err), 'error');
+      }
+    },
+    [task, isZh, refreshDiff, openFile]
+  );
+
+  const handleCreateNewFolder = useCallback(
+    async (baseDir: string) => {
+      if (!task) return;
+      const prefix = baseDir ? `${baseDir}/` : '';
+      const input = window.prompt(
+        isZh ? `新建文件夹路径（基于工作区）：` : `New folder path (relative to workspace):`,
+        `${prefix}new-folder`
+      );
+      const cleaned = input?.trim().replace(/^[/\\]+/, '');
+      if (!cleaned) return;
+      try {
+        await api.createTaskDir(task.id, cleaned);
+        await refreshDiff(task.id).catch(() => {});
+        setExpandedDirs((prev) => ({ ...prev, [cleaned]: true }));
+        showQuickToast(isZh ? `已创建目录 ${cleaned}` : `Created folder ${cleaned}`);
+      } catch (err) {
+        showQuickToast(err instanceof Error ? err.message : String(err), 'error');
+      }
+    },
+    [task, isZh, refreshDiff]
+  );
+
+  const handleRenameWorkspaceItem = useCallback(
+    async (fromPath: string) => {
+      if (!task) return;
+      const input = window.prompt(
+        isZh ? `重命名 "${fromPath}" 为：` : `Rename "${fromPath}" to:`,
+        fromPath
+      );
+      const toPath = input?.trim().replace(/^[/\\]+/, '');
+      if (!toPath || toPath === fromPath) return;
+      try {
+        await api.renameTaskPath(task.id, fromPath, toPath);
+        setOpenTabs((prev) => prev.map((p) => (p === fromPath ? toPath : p)));
+        if (activePath === fromPath) setActivePath(toPath);
+        await refreshDiff(task.id).catch(() => {});
+        showQuickToast(isZh ? `已重命名为 ${toPath}` : `Renamed to ${toPath}`);
+      } catch (err) {
+        showQuickToast(err instanceof Error ? err.message : String(err), 'error');
+      }
+    },
+    [task, isZh, activePath, refreshDiff]
+  );
+
+  const handleDeleteWorkspaceItem = useCallback(
+    async (targetPath: string, isDir: boolean) => {
+      if (!task) return;
+      const ok = window.confirm(
+        isZh
+          ? `确定永久删除${isDir ? '目录及其所有内容' : '文件'} "${targetPath}" 吗？`
+          : `Permanently delete ${isDir ? 'folder and all contents' : 'file'} "${targetPath}"?`
+      );
+      if (!ok) return;
+      try {
+        await api.deleteTaskPath(task.id, targetPath);
+        setOpenTabs((prev) => prev.filter((p) => p !== targetPath && !p.startsWith(`${targetPath}/`)));
+        if (activePath === targetPath || activePath?.startsWith(`${targetPath}/`)) {
+          setActivePath(null);
+        }
+        await refreshDiff(task.id).catch(() => {});
+        showQuickToast(isZh ? `已删除 ${targetPath}` : `Deleted ${targetPath}`);
+      } catch (err) {
+        showQuickToast(err instanceof Error ? err.message : String(err), 'error');
+      }
+    },
+    [task, isZh, activePath, refreshDiff]
+  );
+
+  const buildFileContextMenuItems = useCallback((): ContextMenuEntry[] => {
+    if (!fileCtxMenu || !task) return [];
+    const { data } = fileCtxMenu;
+    const copyVal = (val: string, label: string) => {
+      void navigator.clipboard?.writeText(val);
+      showQuickToast(isZh ? `已复制${label}` : `Copied ${label}`);
+    };
+
+    if (data.kind === 'tab') {
+      const tabIdx = openTabs.indexOf(data.path);
+      const absPath = resolveWorkspaceAbsPath(data.path);
+      return [
+        {
+          id: 'tab-close',
+          label: isZh ? '关闭标签页' : 'Close Tab',
+          icon: <X className="h-3.5 w-3.5 text-slate-500" />,
+          onSelect: () => {
+            const next = openTabs.filter((p) => p !== data.path);
+            setOpenTabs(next);
+            if (activePath === data.path) setActivePath(next[next.length - 1] ?? null);
+          }
+        },
+        {
+          id: 'tab-close-others',
+          label: isZh ? '关闭其他标签页' : 'Close Others',
+          disabled: openTabs.length <= 1,
+          onSelect: () => {
+            setOpenTabs([data.path]);
+            setActivePath(data.path);
+          }
+        },
+        {
+          id: 'tab-close-right',
+          label: isZh ? '关闭右侧标签页' : 'Close to the Right',
+          disabled: tabIdx < 0 || tabIdx >= openTabs.length - 1,
+          onSelect: () => {
+            const next = openTabs.slice(0, tabIdx + 1);
+            setOpenTabs(next);
+            if (activePath && !next.includes(activePath)) setActivePath(data.path);
+          }
+        },
+        {
+          id: 'tab-close-all',
+          label: isZh ? '关闭全部标签页' : 'Close All Tabs',
+          danger: true,
+          onSelect: () => {
+            setOpenTabs([]);
+            setActivePath(null);
+          }
+        },
+        { kind: 'separator' },
+        {
+          id: 'tab-reveal-tree',
+          label: isZh ? '在文件树中定位' : 'Reveal in File Tree',
+          icon: <Target className="h-3.5 w-3.5 text-sky-600" />,
+          onSelect: () => expandAncestors(data.path)
+        },
+        {
+          id: 'tab-quote',
+          label: isZh ? '引用到聊天输入框 (@file)' : 'Reference in Chat (@file)',
+          icon: <MessageSquarePlus className="h-3.5 w-3.5 text-violet-600" />,
+          onSelect: () => insertTextIntoComposer(task.id, `@${data.path}`)
+        },
+        {
+          id: 'tab-copy-rel',
+          label: isZh ? '复制相对路径' : 'Copy Relative Path',
+          icon: <Copy className="h-3.5 w-3.5 text-slate-500" />,
+          onSelect: () => copyVal(data.path, isZh ? '相对路径' : 'relative path')
+        },
+        {
+          id: 'tab-open-ext',
+          label: isZh ? '外部打开' : 'Open With',
+          icon: <ExternalLink className="h-3.5 w-3.5 text-slate-500" />,
+          children: [
+            { id: 't-vs', label: 'VS Code', onSelect: () => void api.openLocalPath(absPath, 'vscode') },
+            { id: 't-cur', label: 'Cursor', onSelect: () => void api.openLocalPath(absPath, 'cursor') },
+            { id: 't-exp', label: isZh ? '在资源管理器中显示' : 'Reveal in Explorer', onSelect: () => void api.openLocalPath(absPath, 'explorer') }
+          ]
+        }
+      ];
+    }
+
+    if (data.kind === 'code') {
+      const locRef = data.lineNum ? `${data.path}#L${data.lineNum}` : data.path;
+      const absPath = resolveWorkspaceAbsPath(data.path);
+      return [
+        { kind: 'label', label: locRef },
+        {
+          id: 'code-ask-sel',
+          label: data.selection
+            ? isZh
+              ? '将选中代码发送到聊天追问'
+              : 'Send Selection to Chat'
+            : isZh
+              ? '将当前行引用发送到聊天'
+              : 'Send Line Reference to Chat',
+          icon: <MessageSquarePlus className="h-3.5 w-3.5 text-violet-600" />,
+          accent: 'violet',
+          onSelect: () => {
+            if (data.selection) {
+              insertTextIntoComposer(task.id, `@${locRef}\n\`\`\`\n${data.selection.slice(0, 2000)}\n\`\`\`\n`);
+            } else {
+              insertTextIntoComposer(task.id, `@${locRef} `);
+            }
+          }
+        },
+        {
+          id: 'code-copy-sel',
+          label: isZh ? '复制选中内容' : 'Copy Selection',
+          icon: <Copy className="h-3.5 w-3.5 text-slate-500" />,
+          disabled: !data.selection,
+          onSelect: () => copyVal(data.selection, isZh ? '选中代码' : 'selection')
+        },
+        {
+          id: 'code-copy-ref',
+          label: isZh ? '复制带行号引用' : 'Copy File:Line Reference',
+          hint: locRef,
+          icon: <Copy className="h-3.5 w-3.5 text-slate-500" />,
+          onSelect: () => copyVal(locRef, isZh ? '行号引用' : 'reference')
+        },
+        { kind: 'separator' },
+        {
+          id: 'code-open-vscode',
+          label: isZh ? '在 VS Code 中打开' : 'Open in VS Code',
+          icon: <FileCode2 className="h-3.5 w-3.5 text-sky-600" />,
+          onSelect: () => void api.openLocalPath(absPath, 'vscode')
+        },
+        {
+          id: 'code-open-explorer',
+          label: isZh ? '在资源管理器中显示' : 'Reveal in Explorer',
+          icon: <FolderOpen className="h-3.5 w-3.5 text-amber-600" />,
+          onSelect: () => void api.openLocalPath(absPath, 'explorer')
+        }
+      ];
+    }
+
+    if (data.kind === 'tree-root') {
+      const rootAbs = resolveWorkspaceAbsPath('');
+      return [
+        {
+          id: 'root-new-file',
+          label: isZh ? '新建文件...' : 'New File...',
+          icon: <FilePlus2 className="h-3.5 w-3.5 text-sky-600" />,
+          onSelect: () => void handleCreateNewFile('')
+        },
+        {
+          id: 'root-new-folder',
+          label: isZh ? '新建文件夹...' : 'New Folder...',
+          icon: <FolderPlus className="h-3.5 w-3.5 text-amber-600" />,
+          onSelect: () => void handleCreateNewFolder('')
+        },
+        { kind: 'separator' },
+        {
+          id: 'root-collapse',
+          label: isZh ? '折叠全部文件夹' : 'Collapse All Folders',
+          icon: <ListCollapse className="h-3.5 w-3.5 text-slate-500" />,
+          onSelect: () => setExpandedDirs({})
+        },
+        {
+          id: 'root-open-explorer',
+          label: isZh ? '在资源管理器中打开工作区' : 'Open Workspace in Explorer',
+          icon: <FolderOpen className="h-3.5 w-3.5 text-slate-500" />,
+          onSelect: () => void api.openLocalPath(rootAbs, 'explorer')
+        },
+        {
+          id: 'root-open-vscode',
+          label: isZh ? '在 VS Code 中打开工作区' : 'Open Workspace in VS Code',
+          icon: <FileCode2 className="h-3.5 w-3.5 text-sky-600" />,
+          onSelect: () => void api.openLocalPath(rootAbs, 'vscode')
+        }
+      ];
+    }
+
+    if (data.kind === 'folder') {
+      const absPath = resolveWorkspaceAbsPath(data.path);
+      return [
+        { kind: 'label', label: `${data.path}/` },
+        {
+          id: 'dir-new-file',
+          label: isZh ? '在此目录新建文件...' : 'New File Here...',
+          icon: <FilePlus2 className="h-3.5 w-3.5 text-sky-600" />,
+          onSelect: () => void handleCreateNewFile(data.path)
+        },
+        {
+          id: 'dir-new-folder',
+          label: isZh ? '在此目录新建文件夹...' : 'New Folder Here...',
+          icon: <FolderPlus className="h-3.5 w-3.5 text-amber-600" />,
+          onSelect: () => void handleCreateNewFolder(data.path)
+        },
+        { kind: 'separator' },
+        {
+          id: 'dir-quote',
+          label: isZh ? '引用目录到聊天 (@dir/)' : 'Reference Folder in Chat',
+          icon: <MessageSquarePlus className="h-3.5 w-3.5 text-violet-600" />,
+          onSelect: () => insertTextIntoComposer(task.id, `@${data.path}/`)
+        },
+        {
+          id: 'dir-filter',
+          label: isZh ? '在目录内筛选文件' : 'Filter Inside Folder',
+          icon: <Search className="h-3.5 w-3.5 text-slate-500" />,
+          onSelect: () => setTreeFilter(`${data.path}/`)
+        },
+        { kind: 'separator' },
+        {
+          id: 'dir-open-ext',
+          label: isZh ? '外部打开' : 'Open With',
+          icon: <ExternalLink className="h-3.5 w-3.5 text-slate-500" />,
+          children: [
+            { id: 'd-exp', label: isZh ? '在资源管理器中打开' : 'Open in Explorer', onSelect: () => void api.openLocalPath(absPath, 'explorer') },
+            { id: 'd-vs', label: 'VS Code', onSelect: () => void api.openLocalPath(absPath, 'vscode') },
+            { id: 'd-cur', label: 'Cursor', onSelect: () => void api.openLocalPath(absPath, 'cursor') }
+          ]
+        },
+        {
+          id: 'dir-copy-rel',
+          label: isZh ? '复制相对路径' : 'Copy Relative Path',
+          icon: <Copy className="h-3.5 w-3.5 text-slate-500" />,
+          onSelect: () => copyVal(data.path, isZh ? '目录路径' : 'folder path')
+        },
+        {
+          id: 'dir-copy-abs',
+          label: isZh ? '复制绝对路径' : 'Copy Absolute Path',
+          icon: <Copy className="h-3.5 w-3.5 text-slate-500" />,
+          onSelect: () => copyVal(absPath, isZh ? '绝对路径' : 'absolute path')
+        },
+        { kind: 'separator' },
+        {
+          id: 'dir-rename',
+          label: isZh ? '重命名文件夹...' : 'Rename Folder...',
+          icon: <Pencil className="h-3.5 w-3.5 text-slate-500" />,
+          onSelect: () => void handleRenameWorkspaceItem(data.path)
+        },
+        {
+          id: 'dir-delete',
+          label: isZh ? '删除文件夹' : 'Delete Folder',
+          icon: <Trash2 className="h-3.5 w-3.5 text-rose-500" />,
+          danger: true,
+          onSelect: () => void handleDeleteWorkspaceItem(data.path, true)
+        }
+      ];
+    }
+
+    // kind === 'file'
+    const absPath = resolveWorkspaceAbsPath(data.path);
+    const parentDir = data.path.includes('/') ? data.path.slice(0, data.path.lastIndexOf('/')) : '';
+    const hasDiff = Boolean(gitStatsByPath[data.path] || changedSet.has(data.path));
+    return [
+      { kind: 'label', label: data.name },
+      {
+        id: 'f-open',
+        label: isZh ? '打开文件' : 'Open File',
+        icon: <FileCode2 className="h-3.5 w-3.5 text-sky-600" />,
+        onSelect: () => void openFile(data.path)
+      },
+      ...(hasDiff
+        ? [
+            {
+              id: 'f-diff',
+              label: isZh ? '查看 Git Diff 对比' : 'Open Git Diff',
+              icon: <FileDiff className="h-3.5 w-3.5 text-emerald-600" />,
+              onSelect: () => void openFile(data.path, { preferDiff: true })
+            } as ContextMenuEntry
+          ]
+        : []),
+      {
+        id: 'f-quote',
+        label: isZh ? '引用到聊天输入框 (@file)' : 'Reference in Chat (@file)',
+        icon: <MessageSquarePlus className="h-3.5 w-3.5 text-violet-600" />,
+        onSelect: () => insertTextIntoComposer(task.id, `@${data.path}`)
+      },
+      {
+        id: 'f-ai-actions',
+        label: isZh ? '交给 Agent 处理' : 'Ask Agent',
+        icon: <Sparkles className="h-3.5 w-3.5 text-violet-600" />,
+        children: [
+          {
+            id: 'f-ai-explain',
+            label: isZh ? '解释代码逻辑' : 'Explain Code',
+            onSelect: () =>
+              insertTextIntoComposer(
+                task.id,
+                isZh ? `请简要解释 @${data.path} 的核心职责与关键逻辑。` : `Explain the core responsibilities and logic of @${data.path}.`
+              )
+          },
+          {
+            id: 'f-ai-review',
+            label: isZh ? '审查 Bug 与边界风险' : 'Audit Bugs & Edge Cases',
+            onSelect: () =>
+              insertTextIntoComposer(
+                task.id,
+                isZh ? `请只读审查 @${data.path} 中的潜在 bug、边界条件和性能问题。` : `Review @${data.path} for bugs, edge cases, and performance risks.`
+              )
+          },
+          {
+            id: 'f-ai-tests',
+            label: isZh ? '补充单元测试' : 'Write Unit Tests',
+            onSelect: () =>
+              insertTextIntoComposer(
+                task.id,
+                isZh ? `请为 @${data.path} 的关键逻辑补充确定性单元测试。` : `Add deterministic unit tests covering key logic in @${data.path}.`
+              )
+          }
+        ]
+      },
+      { kind: 'separator' },
+      {
+        id: 'f-open-ext',
+        label: isZh ? '外部工具打开' : 'Open With',
+        icon: <ExternalLink className="h-3.5 w-3.5 text-slate-500" />,
+        children: [
+          { id: 'f-exp', label: isZh ? '在资源管理器中显示' : 'Reveal in Explorer', onSelect: () => void api.openLocalPath(absPath, 'explorer') },
+          { id: 'f-vs', label: 'VS Code', onSelect: () => void api.openLocalPath(absPath, 'vscode') },
+          { id: 'f-cur', label: 'Cursor', onSelect: () => void api.openLocalPath(absPath, 'cursor') },
+          { id: 'f-np', label: isZh ? '记事本' : 'Notepad', onSelect: () => void api.openLocalPath(absPath, 'notepad') },
+          { id: 'f-def', label: isZh ? '系统默认应用' : 'System Default', onSelect: () => void api.openLocalPath(absPath, 'default') }
+        ]
+      },
+      {
+        id: 'f-copy-rel',
+        label: isZh ? '复制相对路径' : 'Copy Relative Path',
+        icon: <Copy className="h-3.5 w-3.5 text-slate-500" />,
+        onSelect: () => copyVal(data.path, isZh ? '相对路径' : 'relative path')
+      },
+      {
+        id: 'f-copy-abs',
+        label: isZh ? '复制绝对路径' : 'Copy Absolute Path',
+        icon: <Copy className="h-3.5 w-3.5 text-slate-500" />,
+        onSelect: () => copyVal(absPath, isZh ? '绝对路径' : 'absolute path')
+      },
+      {
+        id: 'f-copy-name',
+        label: isZh ? '复制文件名' : 'Copy File Name',
+        icon: <Copy className="h-3.5 w-3.5 text-slate-500" />,
+        onSelect: () => copyVal(data.name, isZh ? '文件名' : 'file name')
+      },
+      { kind: 'separator' },
+      {
+        id: 'f-new-sibling',
+        label: isZh ? '同目录新建文件...' : 'New File in Folder...',
+        icon: <FilePlus2 className="h-3.5 w-3.5 text-sky-600" />,
+        onSelect: () => void handleCreateNewFile(parentDir)
+      },
+      {
+        id: 'f-rename',
+        label: isZh ? '重命名文件...' : 'Rename File...',
+        icon: <Pencil className="h-3.5 w-3.5 text-slate-500" />,
+        onSelect: () => void handleRenameWorkspaceItem(data.path)
+      },
+      {
+        id: 'f-delete',
+        label: isZh ? '删除文件' : 'Delete File',
+        icon: <Trash2 className="h-3.5 w-3.5 text-rose-500" />,
+        danger: true,
+        onSelect: () => void handleDeleteWorkspaceItem(data.path, false)
+      }
+    ];
+  }, [
+    fileCtxMenu,
+    task,
+    isZh,
+    openTabs,
+    activePath,
+    gitStatsByPath,
+    changedSet,
+    resolveWorkspaceAbsPath,
+    openFile,
+    expandAncestors,
+    insertTextIntoComposer,
+    handleCreateNewFile,
+    handleCreateNewFolder,
+    handleRenameWorkspaceItem,
+    handleDeleteWorkspaceItem
+  ]);
+
   const renderFolder = (folder: TreeFolder, depth: number) => {
     const forceExpand = Boolean(treeFilter.trim());
     const isExpanded = forceExpand || Boolean(expandedDirs[folder.path]);
@@ -1126,6 +1615,11 @@ export function WorkspaceFilesPane({
           onClick={() =>
             setExpandedDirs((prev) => ({ ...prev, [folder.path]: !prev[folder.path] }))
           }
+          onContextMenu={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            setFileCtxMenu({ x: e.clientX, y: e.clientY, data: { kind: 'folder', path: folder.path, name: folder.name } });
+          }}
           style={{ paddingLeft: `${depth * 14 + 6}px` }}
           className="flex w-full items-center gap-2 rounded-md py-1.5 pr-2 text-left text-[13px] text-slate-700 transition hover:bg-slate-100/90"
         >
@@ -1159,7 +1653,18 @@ export function WorkspaceFilesPane({
       <button
         key={file.path}
         type="button"
+        draggable
+        onDragStart={(e) => {
+          e.dataTransfer.setData('application/phasor-file-path', file.path);
+          e.dataTransfer.setData('text/plain', `@${file.path}`);
+          e.dataTransfer.effectAllowed = 'copy';
+        }}
         onClick={() => void openFile(file.path, { preferDiff: Boolean(stats) })}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          setFileCtxMenu({ x: e.clientX, y: e.clientY, data: { kind: 'file', path: file.path, name: file.name } });
+        }}
         style={{ paddingLeft: `${depth * 14 + 22}px` }}
         className={`flex w-full items-center justify-between gap-2 rounded-md py-1.5 pr-2 text-left text-[13px] transition ${
           selected
@@ -1231,6 +1736,11 @@ export function WorkspaceFilesPane({
               return (
                 <div
                   key={tabPath}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setFileCtxMenu({ x: e.clientX, y: e.clientY, data: { kind: 'tab', path: tabPath } });
+                  }}
                   onClick={() => {
                     setActivePath(tabPath);
                     setEditing(false);
@@ -2055,7 +2565,19 @@ export function WorkspaceFilesPane({
                     </table>
                   </div>
                 ) : (
-                  <div className="flex-1 overflow-auto bg-white py-2 font-mono text-[12px] leading-[1.6]">
+                  <div
+                    onContextMenu={(e) => {
+                      if (!activePath) return;
+                      e.preventDefault();
+                      const selection = window.getSelection()?.toString().trim() ?? '';
+                      setFileCtxMenu({
+                        x: e.clientX,
+                        y: e.clientY,
+                        data: { kind: 'code', path: activePath, selection }
+                      });
+                    }}
+                    className="flex-1 overflow-auto bg-white py-2 font-mono text-[12px] leading-[1.6]"
+                  >
                     <table className="w-full border-collapse">
                       <tbody>
                         {activeLines.map((line, idx) => {
@@ -2231,7 +2753,14 @@ export function WorkspaceFilesPane({
               </div>
             </div>
 
-            <div className="flex-1 overflow-y-auto px-1.5 py-1.5">
+            <div
+              onContextMenu={(e) => {
+                if (e.target !== e.currentTarget) return;
+                e.preventDefault();
+                setFileCtxMenu({ x: e.clientX, y: e.clientY, data: { kind: 'tree-root' } });
+              }}
+              className="flex-1 overflow-y-auto px-1.5 py-1.5"
+            >
               {treeRoot.folders.map((folder) => renderFolder(folder, 0))}
               {treeRoot.files.map((file) => renderFileRow(file, 0))}
               {treeRoot.folders.length === 0 && treeRoot.files.length === 0 && (
@@ -2243,6 +2772,14 @@ export function WorkspaceFilesPane({
           </div>
         </div>
       )}
+      <ContextMenu
+        open={Boolean(fileCtxMenu)}
+        x={fileCtxMenu?.x ?? 0}
+        y={fileCtxMenu?.y ?? 0}
+        items={buildFileContextMenuItems()}
+        onClose={() => setFileCtxMenu(null)}
+        minWidth={216}
+      />
     </div>
   );
 }
