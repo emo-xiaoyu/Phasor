@@ -22,7 +22,9 @@ import {
   getDetectedSystemProxy,
   getIsolatedSlotDirIfOwned,
   hasSecretEnvKey,
+  inferModelContextWindowTokens,
   inferProviderModelSpec,
+  parseTokenSpecCount,
   inspectQuotaProfileAuth,
   invalidateAntigravityProbeCache,
   normalizeAnthropicSdkBaseUrl,
@@ -1002,6 +1004,7 @@ export class PhasorRuntime {
     };
     const providers = (raw.providers ?? []).map((p) => ({
       ...p,
+      models: (p.models ?? []).map((m) => inferProviderModelSpec(m)),
       hasApiKey: Boolean(p.apiKey),
       apiKey: p.apiKey ? '••••••••' : ''
     }));
@@ -1104,6 +1107,7 @@ export class PhasorRuntime {
       const prevMap = new Map(nextProviders.map((p) => [p.id, p]));
       nextProviders = patch.providers.map((p) => ({
         ...p,
+        models: (p.models ?? []).map((m) => inferProviderModelSpec(m)),
         apiKey: p.apiKey === '••••••••' ? (prevMap.get(p.id)?.apiKey ?? '') : (p.apiKey ?? '')
       }));
     }
@@ -6456,17 +6460,26 @@ rl.on('line', async (line) => {
     const { command, rawCommandToken, args } = resolved;
     const allNodes = this.trees.list(taskId);
     const parentId = allNodes[allNodes.length - 1]?.id ?? null;
-    const allRuns = this.store.listRuns(taskId);
-    const latestTokenRun = [...allRuns].reverse().find((r) => (r.contextUsedTokens ?? 0) > 0);
-    const prevContextTokens = latestTokenRun?.contextUsedTokens ?? 0;
-    const prevContextWindow = latestTokenRun?.contextWindowSize ?? 128_000;
-
     const profileId = input.profileId !== undefined ? input.profileId : task.activeProfileId;
     const chosenProvider = profileId?.startsWith('provider:')
       ? (this.store.getSettings().providers ?? []).find((p) => `provider:${p.id}` === profileId)
       : undefined;
     const sessionSlotKey = chosenProvider ? `${agentId}@provider:${chosenProvider.id}` : agentId;
     const activeModel = input.model ?? task.activeModel ?? null;
+
+    const allRuns = this.store.listRuns(taskId);
+    const latestTokenRun = [...allRuns].reverse().find((r) => (r.contextUsedTokens ?? 0) > 0);
+    const prevContextTokens = latestTokenRun?.contextUsedTokens ?? 0;
+    const matchedProvModel = activeModel
+      ? chosenProvider?.models.find((m) => m.id === activeModel)
+      : undefined;
+    const inferredPrevWindow = inferModelContextWindowTokens(latestTokenRun?.model ?? activeModel);
+    const providerPrevWindow = matchedProvModel?.contextWindow
+      ? parseTokenSpecCount(inferProviderModelSpec(matchedProvModel).contextWindow, 0)
+      : 0;
+    const prevContextWindow =
+      latestTokenRun?.contextWindowSize ??
+      (providerPrevWindow > 0 ? Math.max(providerPrevWindow, inferredPrevWindow) : inferredPrevWindow);
 
     const resetSessionSlots = () => {
       const nextSessionIds = { ...(task.sessionIds ?? {}) };

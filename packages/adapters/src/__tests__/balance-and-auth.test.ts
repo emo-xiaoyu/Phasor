@@ -7,6 +7,8 @@ import {
   enrichBalanceWithConfiguredTier,
   extractPiEnvProviders,
   getAgentLifecycleMeta,
+  inferModelContextWindowTokens,
+  inferProviderModelSpec,
   parsePiListModelsOutput,
   probeApiBalance
 } from '../index.js';
@@ -354,5 +356,45 @@ deepseek    deepseek-v4-pro          1M       384K     yes       no
       { provider: 'minimax-cn', model: 'MiniMax-M2.7' },
       { provider: 'deepseek', model: 'deepseek-v4-pro' }
     ]);
+  });
+
+  it('infers 1M context window for GLM-5.2/5.3/5.4 and upgrades stale 128k provider specs', () => {
+    expect(inferModelContextWindowTokens('glm-5.4')).toBe(1_000_000);
+    expect(inferModelContextWindowTokens('zai/glm-5.4')).toBe(1_000_000);
+    expect(inferModelContextWindowTokens('glm-5.2')).toBe(1_000_000);
+    expect(inferModelContextWindowTokens('glm-5')).toBe(200_000);
+
+    expect(
+      inferProviderModelSpec({
+        id: 'glm-5.4',
+        label: 'GLM-5.4',
+        contextWindow: '128k',
+        maxOutput: '8k',
+        reasoningEfforts: [],
+        supportsVision: false
+      }).contextWindow
+    ).toBe('1M');
+
+    expect(
+      inferProviderModelSpec({
+        id: 'zai/glm-5.3-flash',
+        label: 'GLM-5.3 Flash',
+        contextWindow: '128k',
+        maxOutput: '8k',
+        reasoningEfforts: [],
+        supportsVision: false
+      }).contextWindow
+    ).toBe('1M');
+
+    expect(
+      inferProviderModelSpec({
+        id: 'glm-4.5',
+        label: 'GLM-4.5',
+        contextWindow: '128k',
+        maxOutput: '8k',
+        reasoningEfforts: [],
+        supportsVision: false
+      }).contextWindow
+    ).toBe('128k');
   });
 });
