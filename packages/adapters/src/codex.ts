@@ -2,6 +2,7 @@ import type { ApprovalOption } from '@phasor/protocol';
 import { normalizeAcpToolKind } from './acp-registry.js';
 import { getCachedDefaultModel } from './discovery.js';
 import { isRateLimitText, resolveCommand, spawnLineStream } from './process-helper.js';
+import { serializeToolPayloadSafely } from './provider-helper.js';
 import { runAcpSession } from './transports/acp.js';
 import { startOpenAiResponsesBridge } from './transports/openai-responses-bridge.js';
 import { JsonRpcStdioClient } from './transports/transport-jsonrpc.js';
@@ -257,7 +258,7 @@ async function runCodexAppServer(ctx: AdapterRunContext, effectiveModel: string 
                 : itemType === 'fileChange'
                   ? 'Codex File Edit'
                   : `Codex Tool: ${String(item?.tool ?? item?.name ?? 'mcp')}`,
-            content: JSON.stringify(item, null, 2).slice(0, 900),
+            content: serializeToolPayloadSafely(toolName, item, 1200),
             meta: {
               ...(toolCallId ? { toolCallId } : {}),
               toolName,

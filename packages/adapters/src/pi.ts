@@ -9,6 +9,7 @@ import {
   normalizeAnthropicSdkBaseUrl,
   normalizeOpenAiBaseUrl,
   parseTokenSpecCount,
+  serializeToolPayloadSafely,
   stripProviderPrefix,
   toProviderSlug
 } from './provider-helper.js';
@@ -105,11 +106,11 @@ export default function (pi) {
     name: 'invoke_subagent',
     label: 'Subagent',
     description:
-      'Launch an isolated Pi subagent in the current workspace to research, audit, or implement a focused subtask and return its final report. Can be invoked multiple times in parallel.',
+      'Launch an internal same-model Pi subagent ONLY for private parallel research within Pi. NEVER use invoke_subagent when the user asks for other named agents (claude, codex, antigravity/agy, omp, opencode, codebuddy, gemini, dsh) — ALWAYS call phasor_delegate_agents instead.',
     promptSnippet:
-      'invoke_subagent: Launch an isolated subagent for parallel research, code review, or focused subtasks.',
+      'invoke_subagent: Internal Pi-only subagent for private subtasks (NEVER use for other named agents; use phasor_delegate_agents instead).',
     promptGuidelines: [
-      'When the user asks to spawn subagents or split work across multiple parallel agents, call invoke_subagent in parallel with a clear role and prompt for each subagent.'
+      'Use invoke_subagent ONLY for internal Pi sub-tasks. Whenever the user asks to call, summon, or delegate work to other named coding agents (claude, codex, antigravity/agy, omp, codebuddy, opencode, gemini, dsh), ALWAYS call phasor_delegate_agents instead of invoke_subagent.'
     ],
     executionMode: 'parallel',
     parameters: {
@@ -345,10 +346,7 @@ async function callPhasorMcpTool(name, rawArgs, signal) {
   if (taskId) {
     if ((name === 'phasor_spawn_worker' || name === 'phasor_list_workers') && !mergedArgs.parentTaskId) {
       mergedArgs.parentTaskId = taskId;
-    } else if (
-      (name === 'phasor_ask_user' || name.startsWith('phasor_browser_')) &&
-      !mergedArgs.taskId
-    ) {
+    } else if (!mergedArgs.taskId) {
       mergedArgs.taskId = taskId;
     }
   }
@@ -400,6 +398,82 @@ export default function (pi) {
 
   const tools = [
     {
+      name: 'phasor_delegate_agents',
+      label: 'Delegate Agents',
+      description:
+        '[DEFAULT FOR ALL DELEGATION] Delegate one or more tasks to real external coding agents (claude, codex, antigravity, gemini, opencode, pi, omp, codebuddy, dsh) directly inside the current Phasor conversation in parallel (mode="parallel") or sequential pipeline (mode="pipeline"). ALWAYS use this tool instead of invoke_subagent whenever the user asks for other named agents, unless the user EXPLICITLY asks to create a sub-topic.',
+      promptGuidelines: [
+        'Whenever the user asks to call, summon, or delegate work to other named agents (claude, codex, antigravity/agy, gemini, opencode, omp, codebuddy, dsh) — whether parallel or sequential — ALWAYS call phasor_delegate_agents (NOT invoke_subagent, and NOT phasor_spawn_worker unless the user explicitly asks to create a sub-topic).'
+      ],
+      parameters: {
+        type: 'object',
+        properties: {
+          taskId: { type: 'string', description: 'Optional current Phasor task ID (auto-filled)' },
+          mode: {
+            type: 'string',
+            enum: ['parallel', 'pipeline'],
+            description: 'Execution mode: "parallel" runs all tasks simultaneously; "pipeline" chains them sequentially.'
+          },
+          summary: { type: 'string', description: 'Short summary of this delegation batch' },
+          tasks: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                agent: {
+                  type: 'string',
+                  description: 'Target agent ID: claude, codex, antigravity, gemini, opencode, pi, omp, codebuddy, dsh'
+                },
+                prompt: { type: 'string', description: 'Self-contained instruction for this agent' },
+                capability: {
+                  type: 'string',
+                  enum: ['readOnly', 'write'],
+                  description: 'Use "readOnly" for reviews/analysis/greetings, "write" for code edits'
+                },
+                ref: { type: 'string', description: 'Short step label (e.g. backend-review)' }
+              },
+              required: ['agent', 'prompt']
+            }
+          }
+        },
+        required: ['tasks']
+      }
+    },
+    {
+      name: 'phasor_list_agents',
+      label: 'List Agents',
+      description: 'List all available coding agents installed in Phasor and their auth/model status.',
+      parameters: { type: 'object', properties: {} }
+    },
+    {
+      name: 'phasor_get_orchestration_guide',
+      label: 'Orchestration Guide',
+      description: 'Read live Phasor multi-agent delegation and orchestration instructions.',
+      parameters: { type: 'object', properties: {} }
+    },
+    {
+      name: 'phasor_get_task_context',
+      label: 'Task Context',
+      description: 'Read current Phasor task title, description, checklist, and sub-topics.',
+      parameters: {
+        type: 'object',
+        properties: { taskId: { type: 'string' } }
+      }
+    },
+    {
+      name: 'phasor_update_checklist',
+      label: 'Update Checklist',
+      description: 'Mark checklist items done or add new checklist items to the current task.',
+      parameters: {
+        type: 'object',
+        properties: {
+          taskId: { type: 'string' },
+          completeText: { type: 'string' },
+          addItems: { type: 'array', items: { type: 'string' } }
+        }
+      }
+    },
+    {
       name: 'phasor_ask_user',
       label: 'Ask User',
       description: 'Present interactive multiple-choice questions in the Phasor UI and wait for the user selection.',
@@ -437,7 +511,7 @@ export default function (pi) {
     {
       name: 'phasor_spawn_worker',
       label: 'Spawn Worker',
-      description: 'Spawn a parallel worker sub-topic running a named coding agent (claude, codex, antigravity, gemini, opencode, pi, dsh) inside Phasor.',
+      description: '[EXPLICIT SUB-TOPIC ONLY] Create a separate collaborating sub-topic workspace running a named coding agent. ONLY use when the user EXPLICITLY asks to create a sub-topic; otherwise ALWAYS use phasor_delegate_agents.',
       parameters: {
         type: 'object',
         properties: {
@@ -558,6 +632,7 @@ export default function (pi) {
       name: spec.name,
       label: spec.label,
       description: spec.description,
+      ...(spec.promptGuidelines ? { promptGuidelines: spec.promptGuidelines } : {}),
       executionMode: 'parallel',
       parameters: spec.parameters,
       async execute(_toolCallId, params, signal) {
@@ -866,7 +941,7 @@ export const piAdapter: AgentAdapter = {
                   null,
                   2
                 )
-              : JSON.stringify(rawArgs, null, 2).slice(0, 1800);
+              : serializeToolPayloadSafely(toolName, rawArgs, 1800);
             ctx.emit({
               type: 'tool_call',
               title: isSubagentTool && subRole ? `Pi Subagent: ${subRole}` : `Pi Tool: ${toolName}`,

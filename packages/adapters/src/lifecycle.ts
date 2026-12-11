@@ -286,7 +286,7 @@ function decodeJwtPayload(jwt?: string): Record<string, unknown> | null {
   }
 }
 
-const DSH_RUNNER_VERSION = '0.8.0';
+const DSH_RUNNER_VERSION = '0.9.0';
 
 export function ensureManagedDshRunner(): void {
   const runnerPath = path.join(os.homedir(), '.phasor', 'bin', 'dsh-runner.cjs');
@@ -415,6 +415,190 @@ function buildDshTools(allowSubagent) {
       {
         type: 'function',
         function: {
+          name: 'phasor_delegate_agents',
+          description:
+            '[DEFAULT FOR ALL CROSS-AGENT DELEGATION] Dispatch real external coding agents (claude, codex, antigravity, gemini, opencode, pi, omp, codebuddy, dsh) inside the current Phasor conversation in parallel (mode="parallel") or sequential pipeline (mode="pipeline"). ALWAYS call this tool whenever the user asks to summon, call, or delegate to other named agents — NEVER simulate other agents with invoke_subagent!',
+          parameters: {
+            type: 'object',
+            properties: {
+              mode: {
+                type: 'string',
+                enum: ['parallel', 'pipeline'],
+                description: '"parallel" runs all agents simultaneously; "pipeline" chains them sequentially one by one.'
+              },
+              summary: { type: 'string', description: 'Short summary of this delegation batch' },
+              tasks: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    agent: {
+                      type: 'string',
+                      description: 'Target agent ID: claude, codex, antigravity, gemini, opencode, pi, omp, codebuddy, dsh'
+                    },
+                    prompt: { type: 'string', description: 'Self-contained instruction for this agent' },
+                    capability: { type: 'string', enum: ['readOnly', 'write'] },
+                    ref: { type: 'string', description: 'Short step label' }
+                  },
+                  required: ['agent', 'prompt']
+                }
+              }
+            },
+            required: ['tasks']
+          }
+        }
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'phasor_spawn_worker',
+          description:
+            '[EXPLICIT SUB-TOPIC ONLY] Create a separate collaborating sub-topic workspace for a named coding agent. ONLY call when the user EXPLICITLY asks to create a sub-topic; for all other delegation requests call phasor_delegate_agents.',
+          parameters: {
+            type: 'object',
+            properties: {
+              title: { type: 'string', description: 'Short worker sub-topic title' },
+              agentId: { type: 'string', description: 'Target agent ID' },
+              prompt: { type: 'string', description: 'Task instructions for the worker' },
+              worktreeMode: { type: 'string', enum: ['shared_parent', 'isolated'] }
+            },
+            required: ['title', 'agentId', 'prompt']
+          }
+        }
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'phasor_list_agents',
+          description: 'List all available coding agents installed in Phasor and their status.',
+          parameters: { type: 'object', properties: {} }
+        }
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'phasor_list_workers',
+          description: 'Inspect status and latest outputs of spawned worker sub-topics under the current task.',
+          parameters: { type: 'object', properties: {} }
+        }
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'phasor_ask_user',
+          description: 'Present interactive multiple-choice questions in the Phasor UI and wait for the user selection.',
+          parameters: {
+            type: 'object',
+            properties: {
+              title: { type: 'string' },
+              questions: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    question: { type: 'string' },
+                    multiSelect: { type: 'boolean' },
+                    options: {
+                      type: 'array',
+                      items: {
+                        type: 'object',
+                        properties: {
+                          label: { type: 'string' },
+                          description: { type: 'string' },
+                          recommended: { type: 'boolean' }
+                        },
+                        required: ['label']
+                      }
+                    }
+                  },
+                  required: ['question', 'options']
+                }
+              }
+            },
+            required: ['questions']
+          }
+        }
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'phasor_get_task_context',
+          description: 'Read current Phasor task title, description, checklist, and sub-topics.',
+          parameters: { type: 'object', properties: {} }
+        }
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'phasor_update_checklist',
+          description: 'Mark checklist items done or add new checklist items to the current task.',
+          parameters: {
+            type: 'object',
+            properties: {
+              completeText: { type: 'string' },
+              addItems: { type: 'array', items: { type: 'string' } }
+            }
+          }
+        }
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'phasor_browser_navigate',
+          description: 'Open an http:// or https:// URL in Phasor built-in preview browser.',
+          parameters: {
+            type: 'object',
+            properties: { url: { type: 'string' } },
+            required: ['url']
+          }
+        }
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'phasor_browser_snapshot',
+          description: 'Capture numbered interactive DOM/ARIA elements from Phasor preview browser.',
+          parameters: {
+            type: 'object',
+            properties: { maxElements: { type: 'number' } }
+          }
+        }
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'phasor_browser_screenshot',
+          description: 'Capture a PNG screenshot of Phasor preview browser.',
+          parameters: { type: 'object', properties: {} }
+        }
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'phasor_browser_click',
+          description: 'Click an element ref (e.g. e1) in Phasor preview browser.',
+          parameters: {
+            type: 'object',
+            properties: { ref: { type: 'string' } },
+            required: ['ref']
+          }
+        }
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'phasor_browser_type',
+          description: 'Type text into an element ref in Phasor preview browser.',
+          parameters: {
+            type: 'object',
+            properties: { ref: { type: 'string' }, text: { type: 'string' }, pressEnter: { type: 'boolean' } },
+            required: ['ref', 'text']
+          }
+        }
+      },
+      {
+        type: 'function',
+        function: {
           name: 'web_search',
           description: 'Search the live internet via Phasor unified search engine and return titles, URLs, and snippets.',
           parameters: {
@@ -448,7 +632,8 @@ function buildDshTools(allowSubagent) {
       type: 'function',
       function: {
         name: 'invoke_subagent',
-        description: 'Launch an isolated subagent to research or analyze a focused subtask in parallel and return its report.',
+        description:
+          'Launch an internal same-model subagent ONLY for private parallel research within DSH. NEVER use invoke_subagent when the user asks to call or delegate to other named agents (claude, codex, antigravity/agy, gemini, opencode, pi, omp, codebuddy) — ALWAYS call phasor_delegate_agents instead.',
         parameters: {
           type: 'object',
           properties: {
@@ -503,8 +688,57 @@ function resolveAnthropicMessagesEndpoint(rawBaseUrl) {
 
 function resolveDshContextWindow(modelName) {
   const m = String(modelName || '').toLowerCase();
-  if (/claude|kimi|glm-5|gemini/i.test(m)) return 200000;
+  if (/gemini|glm-5\\.[2-9]|glm-[6-9]|deepseek-v4|hy4|kimi-k3|gpt-4\\.1/i.test(m)) return 1000000;
+  if (/minimax-m3/i.test(m)) return 512000;
+  if (/doubao|kimi|qwen3|ark-code/i.test(m)) return 256000;
+  if (/claude|glm-5|glm-4\\.7|minimax|gpt-[56]|codex/i.test(m)) return 200000;
   return 128000;
+}
+
+let dshMcpSeq = 1;
+async function callPhasorWorkbenchMcp(toolName, argsObj) {
+  const daemonBase = String(process.env.PHASOR_DAEMON_URL || '').trim().replace(/\\/+$/, '');
+  if (!daemonBase) {
+    throw new Error('PHASOR_DAEMON_URL is not configured.');
+  }
+  const merged = { ...(argsObj && typeof argsObj === 'object' ? argsObj : {}) };
+  const taskId = String(process.env.PHASOR_TASK_ID || '').trim();
+  if (taskId) {
+    if ((toolName === 'phasor_spawn_worker' || toolName === 'phasor_list_workers') && !merged.parentTaskId) {
+      merged.parentTaskId = taskId;
+    } else if (!merged.taskId) {
+      merged.taskId = taskId;
+    }
+  }
+  const hdrs = { 'Content-Type': 'application/json' };
+  if (process.env.PHASOR_ACCESS_TOKEN) hdrs.Authorization = 'Bearer ' + process.env.PHASOR_ACCESS_TOKEN;
+  const res = await fetch(daemonBase + '/api/mcp/rpc', {
+    method: 'POST',
+    headers: hdrs,
+    body: JSON.stringify({
+      jsonrpc: '2.0',
+      id: 'dsh-mcp-' + (dshMcpSeq++),
+      method: 'tools/call',
+      params: { name: toolName, arguments: merged }
+    })
+  });
+  const text = await res.text();
+  if (!res.ok) {
+    throw new Error('Phasor MCP HTTP ' + res.status + ': ' + text.slice(0, 500));
+  }
+  const parsed = JSON.parse(text);
+  if (parsed.error) {
+    throw new Error(parsed.error.message || JSON.stringify(parsed.error));
+  }
+  const contentArr = parsed.result && Array.isArray(parsed.result.content) ? parsed.result.content : [];
+  const joined = contentArr
+    .map((c) => (c && typeof c.text === 'string' ? c.text : JSON.stringify(c)))
+    .join('\\n')
+    .trim();
+  if (parsed.result && parsed.result.isError) {
+    throw new Error(joined || 'MCP tool returned an error');
+  }
+  return joined || JSON.stringify(parsed.result || { ok: true }, null, 2);
 }
 
 async function streamAnthropic(prompt, resolvedModel, apiKey, rawBaseUrl, onThought, onMessage, onUsage) {
@@ -715,7 +949,15 @@ async function streamDeepSeek(prompt, model, onThought, onMessage, onToolEvent, 
 
   const endpoint = resolveChatCompletionsEndpoint(rawBaseUrl);
   const tools = buildDshTools(depth < MAX_SUBAGENT_DEPTH);
-  const messages = [{ role: 'user', content: depth === 0 ? buildUserMessageContent(prompt) : (prompt || 'Hello') }];
+  const messages = [];
+  if (depth === 0 && process.env.PHASOR_DAEMON_URL) {
+    messages.push({
+      role: 'system',
+      content:
+        'You are running inside Phasor Multi-Agent Workbench. Whenever the user asks to call, summon, or delegate work to other named coding agents (claude, codex, antigravity/agy, gemini, opencode, pi, omp, codebuddy), you MUST call the phasor_delegate_agents tool (mode="parallel" for simultaneous tasks or mode="pipeline" for sequential handoffs) to dispatch the REAL agents in Phasor. NEVER simulate or roleplay other agents via invoke_subagent. Only call phasor_spawn_worker if the user explicitly asks to create a sub-topic. After calling phasor_delegate_agents, briefly confirm the dispatch and stop — Phasor will run the delegated agents and wake you automatically with their real results.'
+    });
+  }
+  messages.push({ role: 'user', content: depth === 0 ? buildUserMessageContent(prompt) : (prompt || 'Hello') });
   const contextWindowSize = resolveDshContextWindow(resolvedModel);
   let cumulativeOut = 0;
 
@@ -775,7 +1017,9 @@ async function streamDeepSeek(prompt, model, onThought, onMessage, onToolEvent, 
         let output = '';
         let hasError = false;
         try {
-          if (toolName === 'web_search' && process.env.PHASOR_DAEMON_URL) {
+          if (toolName.startsWith('phasor_') && process.env.PHASOR_DAEMON_URL) {
+            output = await callPhasorWorkbenchMcp(toolName, argsObj);
+          } else if (toolName === 'web_search' && process.env.PHASOR_DAEMON_URL) {
             const daemonBase = String(process.env.PHASOR_DAEMON_URL).replace(/\\/+$/, '');
             const hdrs = { 'Content-Type': 'application/json' };
             if (process.env.PHASOR_ACCESS_TOKEN) hdrs.Authorization = 'Bearer ' + process.env.PHASOR_ACCESS_TOKEN;
