@@ -2602,6 +2602,15 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
 
   setCanvasBoardViewport(boardId, viewport) {
     const state = get();
+    const cur = state.canvasBoards.find((b) => b.id === boardId)?.viewport;
+    if (
+      cur &&
+      Math.abs(cur.x - viewport.x) < 1 &&
+      Math.abs(cur.y - viewport.y) < 1 &&
+      Math.abs(cur.zoom - viewport.zoom) < 0.005
+    ) {
+      return;
+    }
     const nextBoards = state.canvasBoards.map((b) =>
       b.id === boardId ? { ...b, viewport } : b
     );
