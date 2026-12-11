@@ -118,6 +118,36 @@ export function BotModelDropdown({
             {!model && !selectedProvider && <Check className="h-3.5 w-3.5 text-sky-600" />}
           </button>
 
+          {/* Native Agent Models */}
+          {nativeModels.length > 0 && (
+            <div className="mt-1.5 border-t border-slate-100 pt-1">
+              <div className="px-2 py-1 text-[10px] font-bold text-slate-400">
+                {isZh ? '原生模型' : 'Native Models'}
+              </div>
+              {nativeModels.map((m) => {
+                const isSel = !selectedProvider && model === m.id;
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => {
+                      onSelect(m.id, null);
+                      setOpen(false);
+                    }}
+                    className={`flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition ${
+                      isSel
+                        ? 'bg-sky-50 font-semibold text-sky-900'
+                        : 'text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    <span className="truncate">{m.label}</span>
+                    {isSel && <Check className="h-3.5 w-3.5 shrink-0 text-sky-600" />}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
           {/* Provider Models */}
           {matchingProviders.map((prov) => {
             const pModels = prov.models.filter((m) => m.id.trim().length > 0);
@@ -152,36 +182,6 @@ export function BotModelDropdown({
               </div>
             );
           })}
-
-          {/* Native Agent Models */}
-          {nativeModels.length > 0 && (
-            <div className="mt-1.5 border-t border-slate-100 pt-1">
-              <div className="px-2 py-1 text-[10px] font-bold text-slate-400">
-                {isZh ? '原生模型' : 'Native Models'}
-              </div>
-              {nativeModels.map((m) => {
-                const isSel = !selectedProvider && model === m.id;
-                return (
-                  <button
-                    key={m.id}
-                    type="button"
-                    onClick={() => {
-                      onSelect(m.id, null);
-                      setOpen(false);
-                    }}
-                    className={`flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition ${
-                      isSel
-                        ? 'bg-sky-50 font-semibold text-sky-900'
-                        : 'text-slate-700 hover:bg-slate-50'
-                    }`}
-                  >
-                    <span className="truncate">{m.label}</span>
-                    {isSel && <Check className="h-3.5 w-3.5 shrink-0 text-sky-600" />}
-                  </button>
-                );
-              })}
-            </div>
-          )}
         </div>
       )}
     </div>

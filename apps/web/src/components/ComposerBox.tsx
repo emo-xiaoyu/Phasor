@@ -1010,8 +1010,36 @@ export function ComposerBox({
               : 'left-0'
         }`}
       >
+        {agentProfiles.length > 0 && (
+          <div className={distributedProviders.length > 0 ? 'mb-1.5' : ''}>
+            {distributedProviders.length > 0 && (
+              <div className="px-2 py-1 text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
+                {t.composer.nativeAccountsGroup}
+              </div>
+            )}
+            {agentProfiles.map((p) => {
+              const selected = !selectedProvider && p.id === activeProfile?.id;
+              return (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => void handleSelectProfile(p.id)}
+                  className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left transition ${
+                    selected ? 'bg-sky-50 font-medium text-sky-900' : 'text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  <span className="truncate">{p.name}</span>
+                  <span className="ml-2 shrink-0 font-mono text-[10px] text-slate-400">
+                    {p.quotaUsedPercent}%
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+
         {distributedProviders.length > 0 && (
-          <div className="mb-1.5">
+          <div className={agentProfiles.length > 0 ? 'border-t border-slate-100 pt-1' : ''}>
             <div className="px-2 py-1 text-[10px] font-semibold tracking-wider text-sky-700 uppercase">
               {t.composer.distributedProvidersGroup}
             </div>
@@ -1038,34 +1066,6 @@ export function ComposerBox({
                   <span className="ml-2 flex shrink-0 items-center gap-1 font-mono text-[10px] text-slate-400">
                     <span>{prov.models.length} {t.composer.modelsCountSuffix}</span>
                     {selected && <Check className="h-3.5 w-3.5 text-sky-600" />}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        )}
-
-        {agentProfiles.length > 0 && (
-          <div>
-            {distributedProviders.length > 0 && (
-              <div className="border-t border-slate-100 px-2 pt-1.5 pb-0.5 text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
-                {t.composer.nativeAccountsGroup}
-              </div>
-            )}
-            {agentProfiles.map((p) => {
-              const selected = !selectedProvider && p.id === activeProfile?.id;
-              return (
-                <button
-                  key={p.id}
-                  type="button"
-                  onClick={() => void handleSelectProfile(p.id)}
-                  className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left transition ${
-                    selected ? 'bg-sky-50 font-medium text-sky-900' : 'text-slate-700 hover:bg-slate-50'
-                  }`}
-                >
-                  <span className="truncate">{p.name}</span>
-                  <span className="ml-2 shrink-0 font-mono text-[10px] text-slate-400">
-                    {p.quotaUsedPercent}%
                   </span>
                 </button>
               );
@@ -1115,6 +1115,42 @@ export function ComposerBox({
             {!currentModelId && <Check className="h-3.5 w-3.5 text-sky-600" />}
           </button>
 
+          {activeModels.length > 0 && (
+            <div className="mt-1.5 border-t border-slate-100 pt-1">
+              {orderedProviders.length > 0 && (
+                <div className="px-2.5 py-1 text-[10px] font-semibold text-slate-400">
+                  {t.composer.nativeModelsGroup}
+                </div>
+              )}
+              {activeModels.map((m) => {
+                const selected = !selectedProvider && currentModelId === m.id;
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => void handleSelectModel(m.id)}
+                    className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left transition ${
+                      selected ? 'bg-sky-50 font-medium text-sky-900' : 'text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    <div className="flex min-w-0 items-center gap-2">
+                      <ModelBrandIcon
+                        modelId={m.id}
+                        fallbackAgentId={task.activeAgentId}
+                        size={14}
+                      />
+                      <div className="min-w-0">
+                        <div className="truncate">{m.label}</div>
+                        <div className="truncate font-mono text-[10px] text-slate-400">{m.id}</div>
+                      </div>
+                    </div>
+                    {selected && <Check className="h-3.5 w-3.5 shrink-0 text-sky-600" />}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
           {orderedProviders.map((prov) => {
             const opts = toProviderModelOptions(prov);
             if (opts.length === 0) return null;
@@ -1160,42 +1196,6 @@ export function ComposerBox({
               </div>
             );
           })}
-
-          {activeModels.length > 0 && (
-            <div className={orderedProviders.length > 0 ? 'mt-1.5 border-t border-slate-100 pt-1' : ''}>
-              {orderedProviders.length > 0 && (
-                <div className="px-2.5 py-1 text-[10px] font-semibold text-slate-400">
-                  {t.composer.nativeModelsGroup}
-                </div>
-              )}
-              {activeModels.map((m) => {
-                const selected = !selectedProvider && currentModelId === m.id;
-                return (
-                  <button
-                    key={m.id}
-                    type="button"
-                    onClick={() => void handleSelectModel(m.id)}
-                    className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left transition ${
-                      selected ? 'bg-sky-50 font-medium text-sky-900' : 'text-slate-700 hover:bg-slate-50'
-                    }`}
-                  >
-                    <div className="flex min-w-0 items-center gap-2">
-                      <ModelBrandIcon
-                        modelId={m.id}
-                        fallbackAgentId={task.activeAgentId}
-                        size={14}
-                      />
-                      <div className="min-w-0">
-                        <div className="truncate">{m.label}</div>
-                        <div className="truncate font-mono text-[10px] text-slate-400">{m.id}</div>
-                      </div>
-                    </div>
-                    {selected && <Check className="h-3.5 w-3.5 shrink-0 text-sky-600" />}
-                  </button>
-                );
-              })}
-            </div>
-          )}
         </div>
 
         <div className="mt-1.5 flex items-center gap-1 border-t border-slate-100 pt-1.5">
