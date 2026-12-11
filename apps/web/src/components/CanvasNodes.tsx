@@ -4,16 +4,24 @@ import {
   ChevronDown,
   ChevronUp,
   Copy,
+  ExternalLink,
+  FileCode2,
+  FileDiff,
+  Globe,
+  Loader2,
   Maximize2,
   Pin,
   Radio,
   Send,
+  RefreshCw,
   StickyNote,
   X
 } from 'lucide-react';
-import { useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
+import { api, openExternalBrowserUrl } from '../api';
 import { useI18n } from '../i18n';
 import { getContainedTaskIdsInSection } from '../lib/canvas-geometry';
+import { parseUnifiedDiffFiles } from '../lib/diff-utils';
 import { usePhasorStore } from '../store';
 import {
   HtmlWidgetPreviewBlock,
@@ -406,6 +414,269 @@ export function SectionFrameNode({ data }: NodeProps<Node<CanvasWidgetNodeData>>
             <X className="h-3.5 w-3.5" />
           </button>
         </div>
+      </div>
+    </div>
+  );
+}
+
+export function FileDiffWidgetNode({ data }: NodeProps<Node<CanvasWidgetNodeData>>) {
+  const {
+    canvasWidgets,
+    updateCanvasWidget,
+    removeCanvasWidget,
+    selectedTaskId,
+    insertTextIntoComposer,
+    openFileInInspector,
+    setViewMode
+  } = usePhasorStore();
+  const { locale } = useI18n();
+  const isZh = locale === 'zh';
+  const widget = canvasWidgets.find((w) => w.id === data.widgetId);
+  const [loading, setLoading] = useState(false);
+  const [text, setText] = useState('');
+  const [error, setError] = useState<string | null>(null);
+
+  const taskId = widget?.sourceTaskId ?? selectedTaskId;
+  const filePath = widget?.filePath ?? '';
+  const isDiff = Boolean(widget?.diffMode);
+
+  const loadContent = useCallback(async () => {
+    if (!taskId || !filePath) return;
+    setLoading(true);
+    setError(null);
+    try {
+      if (isDiff) {
+        const diffRes = await api.getDiff(taskId);
+        const files = parseUnifiedDiffFiles(diffRes.diff || '');
+        const norm = filePath.replace(/\\/g, '/').replace(/^\.\//, '');
+        const matched = files.find(
+          (f) => f.filePath.replace(/\\/g, '/').replace(/^\.\//, '') === norm
+        );
+        const joinedPatch = matched
+          ? matched.hunks.map((h) => h.rawPatch).join('\n')
+          : '';
+        setText(joinedPatch || diffRes.diff || '');
+      } else {
+        const res = await api.readArtifact(taskId, filePath);
+        setText(res.content || '');
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setLoading(false);
+    }
+  }, [taskId, filePath, isDiff]);
+
+  useEffect(() => {
+    void loadContent();
+  }, [loadContent]);
+
+  if (!widget) return null;
+
+  return (
+    <div className="flex h-full w-full flex-col overflow-hidden rounded-2xl border border-emerald-200/90 bg-white shadow-[0_14px_34px_-12px_rgba(16,185,129,0.2)]">
+      <NodeResizer
+        minWidth={360}
+        minHeight={240}
+        lineClassName="!border-emerald-400/50"
+        handleClassName="!h-2.5 !w-2.5 !rounded-full !border-2 !border-white !bg-emerald-500"
+        onResizeEnd={(_, params) => {
+          updateCanvasWidget(widget.id, {
+            x: Math.round(params.x),
+            y: Math.round(params.y),
+            width: Math.round(params.width),
+            height: Math.round(params.height)
+          });
+        }}
+      />
+
+      <div className="phasor-canvas-drag-handle flex h-10 shrink-0 cursor-grab items-center justify-between gap-2 border-b border-emerald-200/70 bg-emerald-50/75 px-3 active:cursor-grabbing">
+        <div className="flex min-w-0 items-center gap-1.5">
+          {isDiff ? (
+            <FileDiff className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+          ) : (
+            <FileCode2 className="h-3.5 w-3.5 shrink-0 text-sky-600" />
+          )}
+          <span className="truncate font-mono text-[11.5px] font-semibold text-slate-800" title={filePath}>
+            {filePath || widget.title}
+          </span>
+        </div>
+        <div className="nodrag flex shrink-0 items-center gap-1">
+          <button
+            type="button"
+            onClick={() => updateCanvasWidget(widget.id, { diffMode: !isDiff })}
+            className="rounded-md border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-semibold text-slate-600 hover:border-emerald-300 hover:text-emerald-700"
+          >
+            {isDiff ? (isZh ? '源码' : 'Source') : 'Diff'}
+          </button>
+          <button
+            type="button"
+            onClick={() => void loadContent()}
+            title={isZh ? '刷新内容' : 'Refresh'}
+            className="flex h-6 w-6 items-center justify-center rounded-md text-slate-500 hover:bg-white/80 hover:text-slate-800"
+          >
+            <RefreshCw className={`h-3 w-3 ${loading ? 'animate-spin' : ''}`} />
+          </button>
+          {selectedTaskId && filePath && (
+            <button
+              type="button"
+              onClick={() => insertTextIntoComposer(selectedTaskId, `@${filePath} `)}
+              title={isZh ? '引用到当前选中窗口' : 'Reference in selected window'}
+              className="flex h-6 w-6 items-center justify-center rounded-md text-slate-500 hover:bg-white/80 hover:text-sky-600"
+            >
+              <Send className="h-3 w-3" />
+            </button>
+          )}
+          {taskId && filePath && (
+            <button
+              type="button"
+              onClick={() => {
+                setViewMode('chat');
+                void openFileInInspector(taskId, filePath, { preferDiff: isDiff });
+              }}
+              title={isZh ? '在文件面板打开' : 'Open in Files pane'}
+              className="flex h-6 w-6 items-center justify-center rounded-md text-slate-500 hover:bg-white/80 hover:text-emerald-700"
+            >
+              <Maximize2 className="h-3 w-3" />
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => removeCanvasWidget(widget.id)}
+            className="flex h-6 w-6 items-center justify-center rounded-md text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      </div>
+
+      <div className="nodrag nowheel min-h-0 flex-1 overflow-auto bg-[#FAFBFD] font-mono text-[11px] leading-relaxed">
+        {loading && !text ? (
+          <div className="flex items-center justify-center gap-2 py-10 text-xs text-slate-400">
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            <span>{isZh ? '加载中...' : 'Loading...'}</span>
+          </div>
+        ) : error ? (
+          <div className="p-3 text-xs text-rose-600">{error}</div>
+        ) : !text ? (
+          <div className="py-10 text-center text-xs text-slate-400">
+            {isDiff ? (isZh ? '该文件暂无未提交 Diff' : 'No uncommitted diff for this file') : isZh ? '空文件' : 'Empty file'}
+          </div>
+        ) : isDiff ? (
+          <div className="py-1">
+            {text.split(/\r?\n/).map((line, idx) => {
+              let cls = 'text-slate-700';
+              if (line.startsWith('+++') || line.startsWith('---') || line.startsWith('diff ')) {
+                cls = 'bg-slate-100 font-semibold text-slate-600';
+              } else if (line.startsWith('@@')) {
+                cls = 'bg-sky-50 text-sky-700';
+              } else if (line.startsWith('+')) {
+                cls = 'bg-emerald-50 text-emerald-800';
+              } else if (line.startsWith('-')) {
+                cls = 'bg-rose-50 text-rose-800';
+              }
+              return (
+                <div key={idx} className={`whitespace-pre px-3 py-0.5 ${cls}`}>
+                  {line || ' '}
+                </div>
+              );
+            })}
+          </div>
+        ) : (
+          <pre className="whitespace-pre p-3 text-slate-800">{text.slice(0, 60_000)}</pre>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export function BrowserWidgetNode({ data }: NodeProps<Node<CanvasWidgetNodeData>>) {
+  const { canvasWidgets, updateCanvasWidget, removeCanvasWidget } = usePhasorStore();
+  const { locale } = useI18n();
+  const isZh = locale === 'zh';
+  const widget = canvasWidgets.find((w) => w.id === data.widgetId);
+  const [urlDraft, setUrlDraft] = useState(widget?.url || 'http://localhost:5173');
+  const [nonce, setNonce] = useState(0);
+
+  useEffect(() => {
+    if (widget?.url) setUrlDraft(widget.url);
+  }, [widget?.url]);
+
+  if (!widget) return null;
+
+  const activeUrl = widget.url || 'http://localhost:5173';
+
+  const handleNavigate = (e: React.FormEvent) => {
+    e.preventDefault();
+    const raw = urlDraft.trim();
+    if (!raw) return;
+    const normalized = /^https?:\/\//i.test(raw) ? raw : `http://${raw}`;
+    updateCanvasWidget(widget.id, { url: normalized, title: normalized });
+    setNonce((n) => n + 1);
+  };
+
+  return (
+    <div className="flex h-full w-full flex-col overflow-hidden rounded-2xl border border-sky-200/90 bg-white shadow-[0_14px_34px_-12px_rgba(14,165,233,0.2)]">
+      <NodeResizer
+        minWidth={380}
+        minHeight={280}
+        lineClassName="!border-sky-400/50"
+        handleClassName="!h-2.5 !w-2.5 !rounded-full !border-2 !border-white !bg-sky-500"
+        onResizeEnd={(_, params) => {
+          updateCanvasWidget(widget.id, {
+            x: Math.round(params.x),
+            y: Math.round(params.y),
+            width: Math.round(params.width),
+            height: Math.round(params.height)
+          });
+        }}
+      />
+
+      <div className="phasor-canvas-drag-handle flex h-10 shrink-0 cursor-grab items-center justify-between gap-2 border-b border-sky-200/70 bg-sky-50/75 px-2.5 active:cursor-grabbing">
+        <Globe className="h-3.5 w-3.5 shrink-0 text-sky-600" />
+        <form onSubmit={handleNavigate} className="nodrag flex min-w-0 flex-1 items-center gap-1">
+          <input
+            value={urlDraft}
+            onChange={(e) => setUrlDraft(e.target.value)}
+            placeholder="http://localhost:5173"
+            className="w-full min-w-0 rounded-md border border-sky-200/80 bg-white px-2 py-0.5 font-mono text-[11px] text-slate-700 outline-none focus:border-sky-400"
+          />
+        </form>
+        <div className="nodrag flex shrink-0 items-center gap-1">
+          <button
+            type="button"
+            onClick={() => setNonce((n) => n + 1)}
+            title={isZh ? '刷新页面' : 'Reload'}
+            className="flex h-6 w-6 items-center justify-center rounded-md text-slate-500 hover:bg-white/80 hover:text-slate-800"
+          >
+            <RefreshCw className="h-3 w-3" />
+          </button>
+          <button
+            type="button"
+            onClick={() => void openExternalBrowserUrl(activeUrl)}
+            title={isZh ? '在外部浏览器打开' : 'Open in external browser'}
+            className="flex h-6 w-6 items-center justify-center rounded-md text-slate-500 hover:bg-white/80 hover:text-sky-700"
+          >
+            <ExternalLink className="h-3 w-3" />
+          </button>
+          <button
+            type="button"
+            onClick={() => removeCanvasWidget(widget.id)}
+            className="flex h-6 w-6 items-center justify-center rounded-md text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      </div>
+
+      <div className="nodrag nowheel min-h-0 flex-1 bg-white">
+        <iframe
+          key={`${activeUrl}-${nonce}`}
+          src={activeUrl}
+          title={widget.title || 'Canvas Browser Preview'}
+          sandbox="allow-scripts allow-same-origin allow-forms allow-popups"
+          className="h-full w-full border-0 bg-white"
+        />
       </div>
     </div>
   );

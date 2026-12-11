@@ -9,6 +9,7 @@ import {
   Edit3,
   ExternalLink,
   Eye,
+  EyeOff,
   File,
   FileCode2,
   FileDiff,
@@ -20,6 +21,7 @@ import {
   FolderOpen,
   FolderPlus,
   GitBranch,
+  History,
   Image,
   ListCollapse,
   Maximize2,
@@ -28,6 +30,7 @@ import {
   Music,
   PackageOpen,
   Pencil,
+  Pin,
   RefreshCw,
   Save,
   Search,
@@ -61,6 +64,7 @@ import {
 } from '../lib/wordHighlight';
 import { usePhasorStore } from '../store';
 import { ContextMenu, type ContextMenuEntry, type ContextMenuState } from './ContextMenu';
+import { GitFileHistoryModal } from './GitFileHistoryModal';
 import { MarkdownView } from './MarkdownView';
 import {
   CsvTablePreview,
@@ -481,6 +485,8 @@ export function WorkspaceFilesPane({
   const [activeHunkCursor, setActiveHunkCursor] = useState(0);
   const [wordAnchor, setWordAnchor] = useState<WordOccurrenceAnchor | null>(null);
   const [wordLineCursor, setWordLineCursor] = useState(0);
+  const pinFileToCanvas = usePhasorStore((s) => s.pinFileToCanvas);
+  const [historyFilePath, setHistoryFilePath] = useState<string | null>(null);
   const [fileCtxMenu, setFileCtxMenu] = useState<
     ContextMenuState<
       | { kind: 'file'; path: string; name: string }
@@ -1496,6 +1502,18 @@ export function WorkspaceFilesPane({
           ]
         : []),
       {
+        id: 'f-pin-canvas',
+        label: isZh ? '钉到空间画布（实时文件/Diff 卡）' : 'Pin to Spatial Canvas',
+        icon: <Pin className="h-3.5 w-3.5 text-emerald-600" />,
+        onSelect: () => pinFileToCanvas({ taskId: task.id, filePath: data.path, diffMode: hasDiff })
+      },
+      {
+        id: 'f-git-history',
+        label: isZh ? '查看文件 Git 历史' : 'View File Git History',
+        icon: <History className="h-3.5 w-3.5 text-sky-600" />,
+        onSelect: () => setHistoryFilePath(data.path)
+      },
+      {
         id: 'f-quote',
         label: isZh ? '引用到聊天输入框 (@file)' : 'Reference in Chat (@file)',
         icon: <MessageSquarePlus className="h-3.5 w-3.5 text-violet-600" />,
@@ -1536,6 +1554,27 @@ export function WorkspaceFilesPane({
         ]
       },
       { kind: 'separator' },
+      {
+        id: 'f-gitignore',
+        label: isZh ? '加入 .gitignore' : 'Add to .gitignore',
+        icon: <EyeOff className="h-3.5 w-3.5 text-slate-500" />,
+        onSelect: async () => {
+          try {
+            const res = await api.addToGitignore(task.id, data.path);
+            showQuickToast(
+              res.added
+                ? isZh
+                  ? `已将 ${res.pattern} 加入 .gitignore`
+                  : `Added ${res.pattern} to .gitignore`
+                : isZh
+                  ? `${res.pattern} 已在 .gitignore 中`
+                  : `${res.pattern} already in .gitignore`
+            );
+          } catch (err) {
+            showQuickToast(err instanceof Error ? err.message : String(err));
+          }
+        }
+      },
       {
         id: 'f-open-ext',
         label: isZh ? '外部工具打开' : 'Open With',
@@ -1602,7 +1641,8 @@ export function WorkspaceFilesPane({
     handleCreateNewFile,
     handleCreateNewFolder,
     handleRenameWorkspaceItem,
-    handleDeleteWorkspaceItem
+    handleDeleteWorkspaceItem,
+    pinFileToCanvas
   ]);
 
   const renderFolder = (folder: TreeFolder, depth: number) => {
@@ -2780,6 +2820,13 @@ export function WorkspaceFilesPane({
         onClose={() => setFileCtxMenu(null)}
         minWidth={216}
       />
+      {historyFilePath && task && (
+        <GitFileHistoryModal
+          taskId={task.id}
+          filePath={historyFilePath}
+          onClose={() => setHistoryFilePath(null)}
+        />
+      )}
     </div>
   );
 }

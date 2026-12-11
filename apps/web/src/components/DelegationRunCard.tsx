@@ -1,6 +1,7 @@
 import type { AgentId, EventNode, ReasoningEffort, Run } from '@phasor/protocol';
 import {
   AlertTriangle,
+  ArrowUpRight,
   ArrowDown,
   Ban,
   Bot,
@@ -34,6 +35,7 @@ import { DelegationHubIcon, type DelegationHubState } from './DelegationHubIcon'
 import { type ActiveSubagentBrief, ExecutionTraceView } from './ExecutionTraceView';
 import { LiveSubagentDeck } from './LiveSubagentDeck';
 import { MarkdownView } from './MarkdownView';
+import { ContextMenu, type ContextMenuEntry, type ContextMenuState } from './ContextMenu';
 
 type DelegatedSegment =
   | { kind: 'trace'; id: string; nodes: EventNode[] }
@@ -238,6 +240,9 @@ function DelegatedAgentCard({
   const { t, locale } = useI18n();
   const agents = usePhasorStore((s) => s.agents);
   const [actionBusy, setActionBusy] = useState<'stop' | 'retry' | 'skip' | null>(null);
+  const selectTask = usePhasorStore((s) => s.selectTask);
+  const isZh = locale === 'zh';
+  const [cardCtx, setCardCtx] = useState<ContextMenuState<null> | null>(null);
 
   const activeFollowUpRun = followUpTurns.find((ft) => ft.run?.status === 'running')?.run;
   const isRunning = run?.status === 'running' || Boolean(activeFollowUpRun);
@@ -433,6 +438,11 @@ function DelegatedAgentCard({
             onOpenDetail(delegationNode.runId);
           }
         }}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          setCardCtx({ x: e.clientX, y: e.clientY, data: null });
+        }}
         className="group relative z-10 cursor-pointer select-none bg-white px-4 py-3 transition hover:bg-slate-50/40"
       >
         <div className="flex items-center justify-between gap-2 text-[11.5px]">
@@ -598,26 +608,130 @@ function DelegatedAgentCard({
     </div>
   );
 
+  const cardContextMenu = (
+    <ContextMenu
+      open={Boolean(cardCtx)}
+      x={cardCtx?.x ?? 0}
+      y={cardCtx?.y ?? 0}
+      onClose={() => setCardCtx(null)}
+      items={(() => {
+        const items: ContextMenuEntry[] = [
+          { kind: 'label', label: `${roleLabel}${friendlyModel ? ` · ${friendlyModel}` : ''}` },
+          {
+            id: 'del-open-drawer',
+            label: isZh ? '展开右侧详情抽屉' : 'Open Detail Drawer',
+            icon: <ChevronRight className="h-3.5 w-3.5 text-amber-600" />,
+            onSelect: () => onOpenDetail(delegationNode.runId)
+          },
+          {
+            id: 'del-promote-subtopic',
+            label: isZh ? '提升为独立协作子主题' : 'Promote to Sub-Topic',
+            icon: <ArrowUpRight className="h-3.5 w-3.5 text-violet-600" />,
+            accent: 'violet',
+            onSelect: async () => {
+              try {
+                const created = await api.createSubTopic(delegationNode.taskId, {
+                  title: `${roleLabel}: ${delegationNode.content.slice(0, 36)}`,
+                  activeAgentId: delegationNode.agentId,
+                  activeModel: rawModel || undefined,
+                  worktreeMode: 'shared_parent',
+                  initialPrompt: delegationNode.content
+                });
+                selectTask(created.id);
+              } catch {
+                // Ignore subtopic creation errors
+              }
+            }
+          },
+          { kind: 'separator' }
+        ];
+        if (isRunning) {
+          items.push({
+            id: 'del-stop',
+            label: t.delegationCard.stopStep,
+            icon: <Square className="h-3.5 w-3.5 text-rose-600" />,
+            danger: true,
+            onSelect: () => void api.cancelRun(delegationNode.runId)
+          });
+        }
+        items.push({
+          id: 'del-retry',
+          label: t.delegationCard.retryStep,
+          icon: <RotateCcw className="h-3.5 w-3.5 text-sky-600" />,
+          onSelect: () => void api.retryDelegationRun(delegationNode.runId)
+        });
+        if (
+          delegationMode === 'pipeline' &&
+          (isRunning || isFailed || isCancelled || isRateLimited || isQueued)
+        ) {
+          items.push({
+            id: 'del-skip',
+            label: t.delegationCard.skipStep,
+            icon: <SkipForward className="h-3.5 w-3.5 text-amber-600" />,
+            onSelect: () => void api.skipDelegationRun(delegationNode.runId)
+          });
+        }
+        items.push(
+          { kind: 'separator' },
+          {
+            id: 'del-copy-prompt',
+            label: isZh ? '复制委派指令' : 'Copy Delegation Prompt',
+            icon: <Copy className="h-3.5 w-3.5 text-slate-500" />,
+            onSelect: () => void navigator.clipboard?.writeText(delegationNode.content)
+          },
+          {
+            id: 'del-copy-conclusion',
+            label: isZh ? '复制最新结论' : 'Copy Latest Output',
+            icon: <Copy className="h-3.5 w-3.5 text-slate-500" />,
+            onSelect: () => {
+              const finalConclusion =
+                messageNodes.length > 0
+                  ? extractFinalConclusionPreview(executionNodes) ||
+                    messageNodes[messageNodes.length - 1].content
+                  : latestPreview;
+              void navigator.clipboard?.writeText(finalConclusion);
+            }
+          },
+          {
+            id: 'del-trace',
+            label: isZh ? '在过程树中定位' : 'Locate in Process Tree',
+            icon: <GitFork className="h-3.5 w-3.5 text-slate-500" />,
+            onSelect: () => onTrace(delegationNode.id)
+          }
+        );
+        return items;
+      })()}
+    />
+  );
+
   if (isRunning) {
-    return <div className="phasor-delegation-running">{cardInner}</div>;
+    return (
+      <>
+        <div className="phasor-delegation-running">{cardInner}</div>
+        {cardContextMenu}
+      </>
+    );
   }
 
   return (
-    <div
-      className={`rounded-2xl border bg-white transition-all ${
-        isSelected
-          ? 'border-sky-400/90 ring-2 ring-sky-400/25 shadow-[0_4px_18px_-6px_rgba(14,165,233,0.22)]'
-          : isQueued
-            ? 'border-dashed border-slate-300/90 opacity-85 hover:opacity-100'
-            : isFailed
-              ? 'border-rose-200/90 shadow-[0_2px_12px_-4px_rgba(244,63,94,0.1)]'
-              : isRateLimited
-                ? 'border-amber-200/90 shadow-[0_2px_12px_-4px_rgba(245,158,11,0.12)]'
-                : 'border-slate-200/90 shadow-[0_2px_14px_-4px_rgba(15,23,42,0.07)] hover:border-slate-300/90'
-      }`}
-    >
-      {cardInner}
-    </div>
+    <>
+      <div
+        className={`rounded-2xl border bg-white transition-all ${
+          isSelected
+            ? 'border-sky-400/90 ring-2 ring-sky-400/25 shadow-[0_4px_18px_-6px_rgba(14,165,233,0.22)]'
+            : isQueued
+              ? 'border-dashed border-slate-300/90 opacity-85 hover:opacity-100'
+              : isFailed
+                ? 'border-rose-200/90 shadow-[0_2px_12px_-4px_rgba(244,63,94,0.1)]'
+                : isRateLimited
+                  ? 'border-amber-200/90 shadow-[0_2px_12px_-4px_rgba(245,158,11,0.12)]'
+                  : 'border-slate-200/90 shadow-[0_2px_14px_-4px_rgba(15,23,42,0.07)] hover:border-slate-300/90'
+        }`}
+      >
+        {cardInner}
+      </div>
+      {cardContextMenu}
+    </>
   );
 }
 

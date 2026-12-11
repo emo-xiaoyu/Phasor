@@ -13,6 +13,7 @@ import {
 import {
   AlertTriangle,
   ArrowRightLeft,
+  Copy,
   ChevronDown,
   ChevronRight,
   Clock,
@@ -35,6 +36,7 @@ import { api } from '../api';
 import { useI18n } from '../i18n';
 import { usePhasorStore } from '../store';
 import { AgentBrandIcon } from './AgentBrandIcon';
+import { ContextMenu } from './ContextMenu';
 
 interface ProcessTreeViewProps {
   embedded?: boolean;
@@ -475,7 +477,7 @@ export function ProcessTreeView({ embedded = false, isStacked = false, onClose, 
     toggleInspectorDockTab,
     inspectorPanels
   } = usePhasorStore();
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
 
   const [viewStyle, setViewStyle] = useState<TreeViewStyle>(embedded && !inspectorMaximized ? 'spine' : 'graph');
   const [filterMode, setFilterMode] = useState<TreeFilterMode>('milestones');
@@ -1152,49 +1154,59 @@ export function ProcessTreeView({ embedded = false, isStacked = false, onClose, 
         </div>
       )}
 
-      {/* Context Menu */}
-      {contextMenu && (
-        <div
-          style={{ left: contextMenu.x, top: contextMenu.y }}
-          className="fixed z-50 w-48 rounded-xl border border-slate-200 bg-white p-1.5 text-xs shadow-lg"
-        >
-          <button
-            type="button"
-            onClick={() => {
-              if (selectedTaskId) {
-                void focusNodeInChat(selectedTaskId, contextMenu.node.id, contextMenu.node.runId);
-              }
-              setContextMenu(null);
-            }}
-            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left font-medium text-slate-700 hover:bg-sky-50 hover:text-sky-700"
-          >
-            <MessageSquare className="h-3.5 w-3.5 text-sky-600" />
-            {t.tree.locateInChat}
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              openForkOrRetry(contextMenu.node, 'fork');
-              setContextMenu(null);
-            }}
-            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left font-medium text-slate-700 hover:bg-sky-50 hover:text-sky-700"
-          >
-            <GitFork className="h-3.5 w-3.5 text-violet-600" />
-            {t.tree.forkBtn}
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              openForkOrRetry(contextMenu.node, 'retry');
-              setContextMenu(null);
-            }}
-            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left font-medium text-slate-700 hover:bg-amber-50 hover:text-amber-700"
-          >
-            <RotateCcw className="h-3.5 w-3.5 text-amber-600" />
-            {t.tree.retryWithAgent}
-          </button>
-        </div>
-      )}
+      {/* Unified Context Menu */}
+      <ContextMenu
+        open={Boolean(contextMenu)}
+        x={contextMenu?.x ?? 0}
+        y={contextMenu?.y ?? 0}
+        onClose={() => setContextMenu(null)}
+        items={
+          contextMenu
+            ? [
+                { kind: 'label', label: `${contextMenu.node.type} · ${contextMenu.node.agentId}` },
+                {
+                  id: 'pt-locate',
+                  label: t.tree.locateInChat,
+                  icon: <MessageSquare className="h-3.5 w-3.5 text-sky-600" />,
+                  onSelect: () => {
+                    if (selectedTaskId) {
+                      void focusNodeInChat(selectedTaskId, contextMenu.node.id, contextMenu.node.runId);
+                    }
+                  }
+                },
+                {
+                  id: 'pt-inspect-file',
+                  label: getNodeFilePath(contextMenu.node) ? t.tree.openFile : t.tree.openDiff,
+                  icon: <FileCode2 className="h-3.5 w-3.5 text-emerald-600" />,
+                  onSelect: () => handleInspectFileOrDiff(contextMenu.node)
+                },
+                { kind: 'separator' },
+                {
+                  id: 'pt-fork',
+                  label: t.tree.forkBtn,
+                  icon: <GitFork className="h-3.5 w-3.5 text-violet-600" />,
+                  onSelect: () => openForkOrRetry(contextMenu.node, 'fork')
+                },
+                {
+                  id: 'pt-retry',
+                  label: t.tree.retryWithAgent,
+                  icon: <RotateCcw className="h-3.5 w-3.5 text-amber-600" />,
+                  onSelect: () => openForkOrRetry(contextMenu.node, 'retry')
+                },
+                { kind: 'separator' },
+                {
+                  id: 'pt-copy-content',
+                  label: locale === 'zh' ? '复制节点内容' : 'Copy Node Content',
+                  icon: <Copy className="h-3.5 w-3.5 text-slate-500" />,
+                  onSelect: () =>
+                    void navigator.clipboard?.writeText(
+                      contextMenu.node.content || contextMenu.node.title
+                    )
+                }
+              ]
+            : []
+        }
+      />
 
       {/* Selected Node Time-Machine Detail Drawer */}
       {selectedNode && (

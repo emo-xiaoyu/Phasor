@@ -669,6 +669,34 @@ export function registerTaskRoutes(
     return c.json(detail);
   });
 
+  app.get('/api/tasks/:id/git/file-history', (c) => {
+    const filePath = c.req.query('path')?.trim() ?? '';
+    const limit = Number(c.req.query('limit') ?? 40);
+    if (!filePath) return c.json({ error: 'Missing path query parameter' }, 400);
+    const history = runtime.getGitFileHistory(c.req.param('id'), filePath, limit);
+    if (!history) return c.json({ error: 'Invalid path or task not found' }, 400);
+    return c.json(history);
+  });
+
+  app.get('/api/tasks/:id/git/commit/:sha/file', (c) => {
+    const filePath = c.req.query('path')?.trim() ?? '';
+    if (!filePath) return c.json({ error: 'Missing path query parameter' }, 400);
+    const detail = runtime.getGitCommitFileDiff(c.req.param('id'), c.req.param('sha'), filePath);
+    if (!detail) return c.json({ error: 'Commit file diff not found' }, 404);
+    return c.json(detail);
+  });
+
+  app.post('/api/tasks/:id/git/gitignore', async (c) => {
+    const body = (await c.req.json()) as { pattern?: string };
+    if (!body.pattern?.trim()) return c.json({ error: 'Missing pattern' }, 400);
+    try {
+      const res = runtime.addToGitignore(c.req.param('id'), body.pattern);
+      return c.json(res);
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+    }
+  });
+
   app.post('/api/tasks/:id/git/hunk', async (c) => {
     const body = (await c.req.json()) as {
       patch?: string;

@@ -12,6 +12,8 @@ import {
   Image as ImageIcon,
   Maximize2,
   Music,
+  Pin,
+  Save,
   RefreshCw,
   Search,
   Sparkles,
@@ -26,6 +28,28 @@ import {
   parseCsvTable,
   sanitizeSvgMarkup
 } from '../lib/previewUtils';
+import { api } from '../api';
+import { usePhasorStore } from '../store';
+import { ContextMenu, type ContextMenuState } from './ContextMenu';
+
+async function savePreviewToWorkspaceFile(
+  taskId: string | null,
+  defaultFileName: string,
+  content: string,
+  isZh: boolean
+) {
+  if (!taskId) return;
+  const name = window.prompt(
+    isZh ? '保存到当前工作区文件路径（相对路径）：' : 'Save preview source to workspace path:',
+    defaultFileName
+  );
+  if (!name?.trim()) return;
+  try {
+    await api.writeTaskFile(taskId, name.trim(), content);
+  } catch (err) {
+    window.alert(err instanceof Error ? err.message : String(err));
+  }
+}
 
 let mermaidInitialized = false;
 let mermaidPromise: Promise<typeof import('mermaid')['default']> | null = null;
@@ -102,6 +126,9 @@ export function MermaidDiagramBlock({
   const [copied, setCopied] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
   const [zoom, setZoom] = useState(1);
+  const selectedTaskId = usePhasorStore((s) => s.selectedTaskId);
+  const pinPreviewToCanvas = usePhasorStore((s) => s.pinPreviewToCanvas);
+  const [ctxMenu, setCtxMenu] = useState<ContextMenuState<null> | null>(null);
 
   useEffect(() => {
     if (isStreaming || !code.trim()) return;
@@ -139,7 +166,14 @@ export function MermaidDiagramBlock({
 
   return (
     <>
-      <div className="my-2.5 overflow-hidden rounded-xl border border-slate-200/90 bg-white shadow-2xs">
+      <div
+        onContextMenu={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          setCtxMenu({ x: e.clientX, y: e.clientY, data: null });
+        }}
+        className="my-2.5 overflow-hidden rounded-xl border border-slate-200/90 bg-white shadow-2xs"
+      >
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/75 bg-slate-50/90 px-3 py-1.5 text-[11px] text-slate-500">
           <div className="flex items-center gap-2">
             <span className="font-mono font-semibold text-indigo-600 uppercase">Mermaid</span>
@@ -290,6 +324,74 @@ export function MermaidDiagramBlock({
           </div>
         </div>
       )}
+      <ContextMenu
+        open={Boolean(ctxMenu)}
+        x={ctxMenu?.x ?? 0}
+        y={ctxMenu?.y ?? 0}
+        onClose={() => setCtxMenu(null)}
+        items={[
+          { kind: 'label', label: isZh ? 'Mermaid 图表预览' : 'Mermaid Diagram' },
+          {
+            id: 'mmd-pin-canvas',
+            label: isZh ? '固定到空间画布' : 'Pin to Spatial Canvas',
+            icon: <Pin className="h-3.5 w-3.5 text-violet-600" />,
+            accent: 'violet',
+            onSelect: () =>
+              pinPreviewToCanvas({
+                title: isZh ? 'Mermaid 图表' : 'Mermaid Diagram',
+                content: code,
+                previewLang: 'mermaid',
+                sourceTaskId: selectedTaskId
+              })
+          },
+          ...(svg
+            ? [
+                {
+                  id: 'mmd-fullscreen',
+                  label: isZh ? '全屏放大查看' : 'View Fullscreen',
+                  icon: <Maximize2 className="h-3.5 w-3.5 text-sky-600" />,
+                  onSelect: () => {
+                    setZoom(1);
+                    setFullscreen(true);
+                  }
+                }
+              ]
+            : []),
+          {
+            id: 'mmd-toggle-tab',
+            label: tab === 'preview' ? (isZh ? '查看源码' : 'View Source') : isZh ? '切换预览' : 'Show Preview',
+            icon: tab === 'preview' ? <Code2 className="h-3.5 w-3.5 text-slate-500" /> : <Eye className="h-3.5 w-3.5 text-sky-600" />,
+            onSelect: () => setTab((cur) => (cur === 'preview' ? 'code' : 'preview'))
+          },
+          { kind: 'separator' },
+          {
+            id: 'mmd-copy',
+            label: isZh ? '复制 Mermaid 源码' : 'Copy Mermaid Source',
+            icon: <Copy className="h-3.5 w-3.5 text-slate-500" />,
+            onSelect: () => void handleCopy()
+          },
+          ...(svg
+            ? [
+                {
+                  id: 'mmd-download',
+                  label: isZh ? '下载为 SVG' : 'Download SVG',
+                  icon: <Download className="h-3.5 w-3.5 text-slate-500" />,
+                  onSelect: () => downloadBlobText(svg, `diagram-${Date.now()}.svg`, 'image/svg+xml')
+                }
+              ]
+            : []),
+          ...(selectedTaskId
+            ? [
+                {
+                  id: 'mmd-save-ws',
+                  label: isZh ? '保存为工作区文件...' : 'Save to Workspace File...',
+                  icon: <Save className="h-3.5 w-3.5 text-emerald-600" />,
+                  onSelect: () => void savePreviewToWorkspaceFile(selectedTaskId, 'diagram.mmd', code, isZh)
+                }
+              ]
+            : [])
+        ]}
+      />
     </>
   );
 }
@@ -304,6 +406,9 @@ export function SvgPreviewBlock({
   const [tab, setTab] = useState<'preview' | 'code'>('preview');
   const [copied, setCopied] = useState(false);
   const safeSvg = useMemo(() => sanitizeSvgMarkup(code), [code]);
+  const selectedTaskId = usePhasorStore((s) => s.selectedTaskId);
+  const pinPreviewToCanvas = usePhasorStore((s) => s.pinPreviewToCanvas);
+  const [ctxMenu, setCtxMenu] = useState<ContextMenuState<null> | null>(null);
 
   const handleCopy = async () => {
     try {
@@ -316,7 +421,14 @@ export function SvgPreviewBlock({
   };
 
   return (
-    <div className="my-2.5 overflow-hidden rounded-xl border border-slate-200/90 bg-white shadow-2xs">
+    <div
+      onContextMenu={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        setCtxMenu({ x: e.clientX, y: e.clientY, data: null });
+      }}
+      className="my-2.5 overflow-hidden rounded-xl border border-slate-200/90 bg-white shadow-2xs"
+    >
       <div className="flex items-center justify-between gap-2 border-b border-slate-200/75 bg-slate-50/90 px-3 py-1.5 text-[11px] text-slate-500">
         <div className="flex items-center gap-2">
           <span className="font-mono font-semibold text-violet-600 uppercase">SVG</span>
@@ -375,6 +487,57 @@ export function SvgPreviewBlock({
           <code>{code}</code>
         </pre>
       )}
+      <ContextMenu
+        open={Boolean(ctxMenu)}
+        x={ctxMenu?.x ?? 0}
+        y={ctxMenu?.y ?? 0}
+        onClose={() => setCtxMenu(null)}
+        items={[
+          { kind: 'label', label: isZh ? 'SVG 图形预览' : 'SVG Preview' },
+          {
+            id: 'svg-pin-canvas',
+            label: isZh ? '固定到空间画布' : 'Pin to Spatial Canvas',
+            icon: <Pin className="h-3.5 w-3.5 text-violet-600" />,
+            accent: 'violet',
+            onSelect: () =>
+              pinPreviewToCanvas({
+                title: isZh ? 'SVG 预览卡' : 'SVG Preview',
+                content: code,
+                previewLang: 'svg',
+                sourceTaskId: selectedTaskId
+              })
+          },
+          {
+            id: 'svg-toggle-tab',
+            label: tab === 'preview' ? (isZh ? '查看源码' : 'View Source') : isZh ? '切换预览' : 'Show Preview',
+            icon: tab === 'preview' ? <Code2 className="h-3.5 w-3.5 text-slate-500" /> : <Eye className="h-3.5 w-3.5 text-sky-600" />,
+            onSelect: () => setTab((cur) => (cur === 'preview' ? 'code' : 'preview'))
+          },
+          { kind: 'separator' },
+          {
+            id: 'svg-copy',
+            label: isZh ? '复制 SVG 源码' : 'Copy SVG Source',
+            icon: <Copy className="h-3.5 w-3.5 text-slate-500" />,
+            onSelect: () => void handleCopy()
+          },
+          {
+            id: 'svg-download',
+            label: isZh ? '下载 SVG 文件' : 'Download SVG',
+            icon: <Download className="h-3.5 w-3.5 text-slate-500" />,
+            onSelect: () => downloadBlobText(safeSvg, `graphic-${Date.now()}.svg`, 'image/svg+xml')
+          },
+          ...(selectedTaskId
+            ? [
+                {
+                  id: 'svg-save-ws',
+                  label: isZh ? '保存为工作区文件...' : 'Save to Workspace File...',
+                  icon: <Save className="h-3.5 w-3.5 text-emerald-600" />,
+                  onSelect: () => void savePreviewToWorkspaceFile(selectedTaskId, 'graphic.svg', code, isZh)
+                }
+              ]
+            : [])
+        ]}
+      />
     </div>
   );
 }
@@ -399,6 +562,9 @@ export function HtmlWidgetPreviewBlock({
   const [reloadNonce, setReloadNonce] = useState(0);
   const [copied, setCopied] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
+  const selectedTaskId = usePhasorStore((s) => s.selectedTaskId);
+  const pinPreviewToCanvas = usePhasorStore((s) => s.pinPreviewToCanvas);
+  const [ctxMenu, setCtxMenu] = useState<ContextMenuState<null> | null>(null);
 
   // If a streamed ```html block grows into a full self-contained widget, auto-switch to preview
   // unless the user manually toggled tabs.
@@ -437,7 +603,14 @@ export function HtmlWidgetPreviewBlock({
 
   return (
     <>
-      <div className="my-2.5 overflow-hidden rounded-xl border border-slate-200/90 bg-white shadow-2xs">
+      <div
+        onContextMenu={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          setCtxMenu({ x: e.clientX, y: e.clientY, data: null });
+        }}
+        className="my-2.5 overflow-hidden rounded-xl border border-slate-200/90 bg-white shadow-2xs"
+      >
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/75 bg-slate-50/90 px-3 py-1.5 text-[11px] text-slate-500">
           <div className="flex items-center gap-2">
             <span className="inline-flex items-center gap-1 font-mono font-semibold text-sky-600 uppercase">
@@ -559,6 +732,72 @@ export function HtmlWidgetPreviewBlock({
           </div>
         </div>
       )}
+      <ContextMenu
+        open={Boolean(ctxMenu)}
+        x={ctxMenu?.x ?? 0}
+        y={ctxMenu?.y ?? 0}
+        onClose={() => setCtxMenu(null)}
+        items={[
+          { kind: 'label', label: isZh ? '交互式 HTML 预览' : 'Interactive HTML Preview' },
+          {
+            id: 'html-pin-canvas',
+            label: isZh ? '固定到空间画布' : 'Pin to Spatial Canvas',
+            icon: <Pin className="h-3.5 w-3.5 text-violet-600" />,
+            accent: 'violet',
+            onSelect: () =>
+              pinPreviewToCanvas({
+                title: isZh ? '交互预览卡' : 'Interactive Preview',
+                content: code,
+                previewLang: 'html',
+                sourceTaskId: selectedTaskId
+              })
+          },
+          {
+            id: 'html-fullscreen',
+            label: isZh ? '全屏查看' : 'View Fullscreen',
+            icon: <Maximize2 className="h-3.5 w-3.5 text-sky-600" />,
+            onSelect: () => setFullscreen(true)
+          },
+          {
+            id: 'html-reload',
+            label: isZh ? '重新渲染沙箱' : 'Reload Sandbox',
+            icon: <RefreshCw className="h-3.5 w-3.5 text-slate-500" />,
+            onSelect: () => setReloadNonce((n) => n + 1)
+          },
+          {
+            id: 'html-toggle-tab',
+            label: tab === 'preview' ? (isZh ? '查看 HTML 源码' : 'View HTML Source') : isZh ? '切换交互预览' : 'Show Preview',
+            icon: tab === 'preview' ? <Code2 className="h-3.5 w-3.5 text-slate-500" /> : <Eye className="h-3.5 w-3.5 text-sky-600" />,
+            onSelect: () => {
+              userToggledTabRef.current = true;
+              setTab((cur) => (cur === 'preview' ? 'code' : 'preview'));
+            }
+          },
+          { kind: 'separator' },
+          {
+            id: 'html-copy',
+            label: isZh ? '复制 HTML 源码' : 'Copy HTML Source',
+            icon: <Copy className="h-3.5 w-3.5 text-slate-500" />,
+            onSelect: () => void handleCopy()
+          },
+          {
+            id: 'html-download',
+            label: isZh ? '下载 HTML 文件' : 'Download HTML',
+            icon: <Download className="h-3.5 w-3.5 text-slate-500" />,
+            onSelect: () => downloadBlobText(code, `preview-${Date.now()}.html`, 'text/html')
+          },
+          ...(selectedTaskId
+            ? [
+                {
+                  id: 'html-save-ws',
+                  label: isZh ? '保存为工作区文件...' : 'Save to Workspace File...',
+                  icon: <Save className="h-3.5 w-3.5 text-emerald-600" />,
+                  onSelect: () => void savePreviewToWorkspaceFile(selectedTaskId, 'preview.html', code, isZh)
+                }
+              ]
+            : [])
+        ]}
+      />
     </>
   );
 }

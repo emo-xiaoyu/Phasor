@@ -585,6 +585,20 @@ export const api = {
     request<{ sha: string; stat: string; diff: string }>(
       `/api/tasks/${taskId}/git/commit/${encodeURIComponent(sha)}`
     ),
+  getGitFileHistory: (taskId: string, filePath: string, limit = 40) =>
+    request<{
+      path: string;
+      commits: Array<{ sha: string; shortSha: string; author: string; date: string; message: string }>;
+    }>(`/api/tasks/${taskId}/git/file-history?path=${encodeURIComponent(filePath)}&limit=${limit}`),
+  getGitCommitFileDiff: (taskId: string, sha: string, filePath: string) =>
+    request<{ sha: string; path: string; diff: string }>(
+      `/api/tasks/${taskId}/git/commit/${encodeURIComponent(sha)}/file?path=${encodeURIComponent(filePath)}`
+    ),
+  addToGitignore: (taskId: string, pattern: string) =>
+    request<{ ok: boolean; added: boolean; pattern: string }>(`/api/tasks/${taskId}/git/gitignore`, {
+      method: 'POST',
+      body: JSON.stringify({ pattern })
+    }),
   applyGitHunk: (
     taskId: string,
     payload: { patch: string; action: 'stage' | 'unstage' | 'discard' }

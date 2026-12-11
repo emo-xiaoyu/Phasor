@@ -22,6 +22,7 @@ import {
   GitBranch,
   GitFork,
   GitMerge,
+  GripVertical,
   LayoutGrid,
   Loader2,
   MessageSquarePlus,
@@ -2887,10 +2888,29 @@ export function SessionConversationPane({
                             data: { kind: 'assistant', nodeId: lastId, text: fullText, agentId: item.agentId, selection }
                           });
                         }}
-                        className={`space-y-2.5 transition-all duration-300 ${
+                        className={`group/dragmsg relative space-y-2.5 transition-all duration-300 ${
                           focusedKey === item.id ? 'rounded-2xl ring-2 ring-sky-400/80 ring-offset-2' : ''
                         }`}
                       >
+                        {isCanvas && (
+                          <div
+                            draggable
+                            onDragStart={(e) => {
+                              const sel = window.getSelection()?.toString().trim() ?? '';
+                              const msgNodes = item.nodes.filter((n) => n.type === 'message' && n.content.trim());
+                              const raw = sel || msgNodes.map((n) => n.content).join('\n\n').slice(0, 3000);
+                              if (!raw) return;
+                              const payload = `[${task.title} · @${item.agentId}]\n${raw}\n\n`;
+                              e.dataTransfer.setData('application/phasor-message-text', payload);
+                              e.dataTransfer.effectAllowed = 'copy';
+                            }}
+                            title={isZh ? '拖拽到另一画布窗口传递上下文' : 'Drag onto another Canvas window to pass context'}
+                            className="absolute top-1 right-1 z-10 inline-flex cursor-grab items-center gap-0.5 rounded-md border border-slate-200/80 bg-white/90 px-1.5 py-0.5 text-[10px] font-medium text-slate-400 opacity-0 shadow-2xs transition group-hover/dragmsg:opacity-100 hover:border-sky-300 hover:text-sky-600 active:cursor-grabbing"
+                          >
+                            <GripVertical className="h-3 w-3" />
+                            <span>{isZh ? '拖给他窗' : 'Drag'}</span>
+                          </div>
+                        )}
                         <AssistantTurnCard
                           turn={item}
                           worktreePath={task.worktreePath}

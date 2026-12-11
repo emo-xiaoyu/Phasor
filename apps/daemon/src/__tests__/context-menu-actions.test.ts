@@ -178,4 +178,80 @@ describe('Context menu P2 backend FS & Git action routes', () => {
     });
     expect(delBrRes.status).toBe(200);
   });
+
+  it('supports adding patterns to .gitignore (deduplicated & traversal-safe) and reading file git history', async () => {
+    const repoDir = fs.mkdtempSync(path.join(os.tmpdir(), 'phasor-p2-git-'));
+    const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'phasor-p2-git-data-'));
+    cleanups.push(() => fs.rmSync(repoDir, { recursive: true, force: true }));
+    cleanups.push(() => fs.rmSync(dataDir, { recursive: true, force: true }));
+
+    const git = (args: string[]) =>
+      execFileSync('git', args, { cwd: repoDir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+    git(['init', '-b', 'main']);
+    git(['config', 'user.email', 'test@phasor.local']);
+    git(['config', 'user.name', 'Phasor Test']);
+    fs.writeFileSync(path.join(repoDir, 'app.ts'), 'export const v = 1;\n', 'utf8');
+    git(['add', '.']);
+    git(['commit', '-m', 'init app']);
+    fs.writeFileSync(path.join(repoDir, 'app.ts'), 'export const v = 2;\n', 'utf8');
+    git(['add', '.']);
+    git(['commit', '-m', 'bump v to 2']);
+
+    const runtime = new PhasorRuntime(dataDir);
+    const terminals = new TerminalManager({ enableNativeHost: false });
+    const app = createDaemonApp({ runtime, terminals, host: '127.0.0.1', port: 4323, dataDir });
+    cleanups.push(() => {
+      terminals.closeAll();
+      runtime.dispose();
+    });
+
+    const task = runtime.createTask(
+      CreateTaskInputSchema.parse({
+        title: 'Git P2 test',
+        repoPath: repoDir,
+        activeAgentId: 'simulator',
+        useWorktree: false
+      })
+    );
+
+    // Add to .gitignore twice -> second call should deduplicate
+    const ig1 = await app.request(`/api/tasks/${task.id}/git/gitignore`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pattern: './dist/output.log' })
+    });
+    expect(ig1.status).toBe(200);
+    expect(await ig1.json()).toEqual({ ok: true, added: true, pattern: 'dist/output.log' });
+
+    const ig2 = await app.request(`/api/tasks/${task.id}/git/gitignore`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pattern: 'dist/output.log' })
+    });
+    expect(ig2.status).toBe(200);
+    expect(await ig2.json()).toEqual({ ok: true, added: false, pattern: 'dist/output.log' });
+
+    // Traversal rejected
+    const badIg = await app.request(`/api/tasks/${task.id}/git/gitignore`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pattern: '../escape' })
+    });
+    expect(badIg.status).toBe(400);
+
+    // File history + commit file diff
+    const histRes = await app.request(`/api/tasks/${task.id}/git/file-history?path=app.ts`);
+    expect(histRes.status).toBe(200);
+    const hist = (await histRes.json()) as { path: string; commits: Array<{ sha: string; message: string }> };
+    expect(hist.path).toBe('app.ts');
+    expect(hist.commits.length).toBe(2);
+    expect(hist.commits[0].message).toBe('bump v to 2');
+
+    const diffRes = await app.request(
+      `/api/tasks/${task.id}/git/commit/${hist.commits[0].sha}/file?path=app.ts`
+    );
+    expect(diffRes.status).toBe(200);
+    const diffJson = (await diffRes.json()) as { diff: string };
+    expect(diffJson.diff).toContain('+export const v = 2;');
+  });
 });
