@@ -29,7 +29,7 @@ import {
   User,
   X
 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api';
 import { useI18n } from '../i18n';
 import {
@@ -2445,22 +2445,85 @@ export function SessionConversationPane({
   }, [task.id]);
 
   const scrollRef = useRef<HTMLDivElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
   const isNearBottomRef = useRef(true);
+  const isProgrammaticScrollRef = useRef(false);
+  const programmaticRafRef = useRef<number | null>(null);
+  const lastScrollTopRef = useRef(0);
+  const lastScrollHeightRef = useRef(0);
   const [showScrollDown, setShowScrollDown] = useState(false);
   const [focusedKey, setFocusedKey] = useState<string | null>(null);
 
   const lastContentLen = nodes.length > 0 ? nodes[nodes.length - 1].content.length : 0;
+  const hasConversationBody = nodes.length > 0 || Boolean(activeRun);
+
+  const pinToBottom = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    isProgrammaticScrollRef.current = true;
+    el.scrollTop = el.scrollHeight;
+    lastScrollTopRef.current = el.scrollTop;
+    lastScrollHeightRef.current = el.scrollHeight;
+    if (programmaticRafRef.current !== null) {
+      window.cancelAnimationFrame(programmaticRafRef.current);
+    }
+    programmaticRafRef.current = window.requestAnimationFrame(() => {
+      programmaticRafRef.current = null;
+      isProgrammaticScrollRef.current = false;
+      const cur = scrollRef.current;
+      if (cur) {
+        lastScrollTopRef.current = cur.scrollTop;
+        lastScrollHeightRef.current = cur.scrollHeight;
+      }
+    });
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (programmaticRafRef.current !== null) {
+        window.cancelAnimationFrame(programmaticRafRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     setShowErrorDetail(false);
   }, [lastRun?.id]);
 
+  // Reset scroll pin whenever opening or switching to a session (unless jumping to a specific node)
+  useLayoutEffect(() => {
+    if (chatFocusTarget && chatFocusTarget.taskId === task.id) return;
+    isNearBottomRef.current = true;
+    setShowScrollDown(false);
+    pinToBottom();
+    const rafId = window.requestAnimationFrame(() => {
+      if (isNearBottomRef.current) {
+        pinToBottom();
+      }
+    });
+    return () => window.cancelAnimationFrame(rafId);
+  }, [task.id, pinToBottom]);
+
   // Use container scrollTop instead of scrollIntoView so outer React Flow transforms never shift
+  useLayoutEffect(() => {
+    if (!isNearBottomRef.current) return;
+    pinToBottom();
+  }, [nodes.length, lastContentLen, activeRun?.id, task.id, pinToBottom]);
+
+  // Keep pinned to latest message while async Markdown/Mermaid/images/tables finish laying out
   useEffect(() => {
-    const el = scrollRef.current;
-    if (!el || !isNearBottomRef.current) return;
-    el.scrollTop = el.scrollHeight;
-  }, [nodes.length, lastContentLen, activeRun?.id, task.id]);
+    if (typeof ResizeObserver === 'undefined') return;
+    const containerEl = scrollRef.current;
+    const bodyEl = contentRef.current;
+    if (!containerEl && !bodyEl) return;
+    const observer = new ResizeObserver(() => {
+      if (!isNearBottomRef.current) return;
+      pinToBottom();
+    });
+    if (bodyEl) observer.observe(bodyEl);
+    if (containerEl) observer.observe(containerEl);
+    return () => observer.disconnect();
+  }, [task.id, hasConversationBody, pinToBottom]);
 
   // Smoothly locate target node/run when triggered from Process Tree
   useEffect(() => {
@@ -2495,17 +2558,29 @@ export function SessionConversationPane({
   const handleScroll = () => {
     const el = scrollRef.current;
     if (!el) return;
+    if (isProgrammaticScrollRef.current) {
+      lastScrollTopRef.current = el.scrollTop;
+      lastScrollHeightRef.current = el.scrollHeight;
+      return;
+    }
+    const prevTop = lastScrollTopRef.current;
+    const prevHeight = lastScrollHeightRef.current;
     const near = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+    // Content grew while pinned to bottom without user scrolling up -> stay pinned
+    if (isNearBottomRef.current && !near && el.scrollHeight > prevHeight && el.scrollTop >= prevTop - 2) {
+      pinToBottom();
+      return;
+    }
+    lastScrollTopRef.current = el.scrollTop;
+    lastScrollHeightRef.current = el.scrollHeight;
     isNearBottomRef.current = near;
     setShowScrollDown(!near && nodes.length > 0);
   };
 
   const scrollToBottom = () => {
-    const el = scrollRef.current;
-    if (!el) return;
-    el.scrollTop = el.scrollHeight;
     isNearBottomRef.current = true;
     setShowScrollDown(false);
+    pinToBottom();
   };
 
   const handleHandover = async (e: React.FormEvent) => {
@@ -2616,14 +2691,14 @@ export function SessionConversationPane({
               className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-slate-800 outline-none focus:border-sky-400"
             >
               <option value="">{t.chat.defaultProfile}</option>
-              {targetProviders.map((prov) => (
-                <option key={`prov-${prov.id}`} value={`provider:${prov.id}`}>
-                  ☁ {prov.name} ({prov.defaultModelId || prov.models[0]?.id || prov.protocol})
-                </option>
-              ))}
               {targetProfiles.map((p) => (
                 <option key={p.id} value={p.id}>
                   {p.name} ({p.quotaUsedPercent}{t.chat.usedSuffix})
+                </option>
+              ))}
+              {targetProviders.map((prov) => (
+                <option key={`prov-${prov.id}`} value={`provider:${prov.id}`}>
+                  ☁ {prov.name} ({prov.defaultModelId || prov.models[0]?.id || prov.protocol})
                 </option>
               ))}
             </select>
@@ -2670,6 +2745,11 @@ export function SessionConversationPane({
         <div
           ref={scrollRef}
           onScroll={handleScroll}
+          onWheel={(e) => {
+            if (e.deltaY < 0) {
+              isProgrammaticScrollRef.current = false;
+            }
+          }}
           className={`nowheel nodrag flex-1 overflow-y-auto ${
             isCanvas ? 'space-y-3 px-4 py-3.5' : 'space-y-3 px-6 py-5'
           }`}
@@ -2703,7 +2783,7 @@ export function SessionConversationPane({
               </div>
             )
           ) : (
-            <div className={isCanvas ? 'space-y-3.5' : 'mx-auto max-w-3xl space-y-4'}>
+            <div ref={contentRef} className={isCanvas ? 'space-y-3.5' : 'mx-auto max-w-3xl space-y-4'}>
               {displayItems.map((item, itemIdx) =>
                 item.kind === 'delegation_group' ? (
                   <div
