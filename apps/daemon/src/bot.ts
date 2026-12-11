@@ -574,7 +574,7 @@ export class PhasorBotController {
     let category: BotMemoryCategory = 'preference';
     if (/^(?:规范|convention)|ts|typescript|eslint|test|测试|代码风格/i.test(text)) {
       category = 'convention';
-    } else if (/^(?:分工)|agent|codex|claude|antigravity|gemini|opencode|codebuddy/i.test(text)) {
+    } else if (/^(?:分工)|agent|codex|claude|antigravity|gemini|opencode|codebuddy|omp/i.test(text)) {
       category = 'routing';
     } else if (/[a-zA-Z]:\\|\/Users\/|\/home\/|仓库|repo/i.test(content)) {
       category = 'repo';

@@ -7,6 +7,7 @@ import type { ProxySettings } from '@phasor/protocol';
 
 let cachedSystemProxy: { value: string | null; expiresAt: number } | null = null;
 let cachedNodeExe: string | null = null;
+let cachedBunExe: string | null = null;
 let customCommandPaths: Partial<Record<string, string | null>> = {};
 let runtimeProxySettings: ProxySettings = {
   mode: 'system',
@@ -33,6 +34,7 @@ export function getExtraCliBinDirs(): string[] {
       ? [
           process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'agy', 'bin') : '',
           process.env.APPDATA ? path.join(process.env.APPDATA, 'npm') : '',
+          path.join(home, '.bun', 'bin'),
           path.join(home, '.codebuddy', 'bin'),
           path.join(home, '.local', 'bin'),
           path.join(home, '.phasor', 'bin'),
@@ -40,6 +42,7 @@ export function getExtraCliBinDirs(): string[] {
         ]
       : [
           path.join(home, '.local', 'bin'),
+          path.join(home, '.bun', 'bin'),
           path.join(home, '.antigravity', 'bin'),
           path.join(home, '.opencode', 'bin'),
           path.join(home, '.codebuddy', 'bin'),
@@ -92,6 +95,16 @@ function compareSemver(a: [number, number, number], b: [number, number, number])
   return 0;
 }
 
+export function detectShimRuntimeFromCmd(shimContent: string): 'bun' | 'node' {
+  if (
+    /SET\s+"_prog=(?:%dp0%\\)?bun(?:\.exe)?"/i.test(shimContent) ||
+    /IF\s+EXIST\s+"%dp0%\\bun\.exe"/i.test(shimContent)
+  ) {
+    return 'bun';
+  }
+  return 'node';
+}
+
 function unwrapWindowsCandidate(candidatePath: string): ResolvedBinaryTarget {
   if (/\.(exe|com)$/i.test(candidatePath)) {
     return { command: candidatePath, prefixArgs: [], shell: false, displayPath: candidatePath };
@@ -99,12 +112,15 @@ function unwrapWindowsCandidate(candidatePath: string): ResolvedBinaryTarget {
   if (/\.(cmd|bat)$/i.test(candidatePath) && fs.existsSync(candidatePath)) {
     const dir = path.dirname(candidatePath);
     const shim = fs.readFileSync(candidatePath, 'utf8');
+    const shimRuntime = detectShimRuntimeFromCmd(shim);
 
-    const exeMatch = shim.match(/"%dp0%\\([^"]+\.exe)"/i);
-    if (exeMatch?.[1]) {
-      const resolvedExe = path.resolve(dir, exeMatch[1]);
-      if (fs.existsSync(resolvedExe)) {
-        return { command: resolvedExe, prefixArgs: [], shell: false, displayPath: candidatePath };
+    if (shimRuntime !== 'bun') {
+      const exeMatch = shim.match(/"%dp0%\\([^"]+\.exe)"/i);
+      if (exeMatch?.[1]) {
+        const resolvedExe = path.resolve(dir, exeMatch[1]);
+        if (fs.existsSync(resolvedExe)) {
+          return { command: resolvedExe, prefixArgs: [], shell: false, displayPath: candidatePath };
+        }
       }
     }
 
@@ -114,6 +130,19 @@ function unwrapWindowsCandidate(candidatePath: string): ResolvedBinaryTarget {
     if (jsMatch?.[1]) {
       const resolvedJs = path.resolve(dir, jsMatch[1]);
       if (fs.existsSync(resolvedJs)) {
+        if (shimRuntime === 'bun') {
+          const localBun = path.resolve(dir, 'bun.exe');
+          const bunExe = fs.existsSync(localBun) ? localBun : resolveBunExecutable();
+          if (bunExe) {
+            return {
+              command: bunExe,
+              prefixArgs: [resolvedJs],
+              shell: false,
+              displayPath: candidatePath
+            };
+          }
+          return { command: candidatePath, prefixArgs: [], shell: true, displayPath: candidatePath };
+        }
         return {
           command: resolveNodeExecutable(),
           prefixArgs: [resolvedJs],
@@ -288,6 +317,40 @@ function resolveNodeExecutable(): string {
   }
   cachedNodeExe = process.execPath;
   return cachedNodeExe;
+}
+
+function resolveBunExecutable(): string | null {
+  if (cachedBunExe !== null) return cachedBunExe || null;
+  const homeBun = path.join(
+    os.homedir(),
+    '.bun',
+    'bin',
+    process.platform === 'win32' ? 'bun.exe' : 'bun'
+  );
+  if (fs.existsSync(homeBun)) {
+    cachedBunExe = homeBun;
+    return homeBun;
+  }
+  try {
+    const finder = process.platform === 'win32' ? 'where.exe' : 'which';
+    const out = execFileSync(finder, ['bun'], {
+      encoding: 'utf8',
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'ignore']
+    });
+    const found = out
+      .split(/\r?\n/)
+      .map((s) => s.trim())
+      .find((c) => (process.platform === 'win32' ? /\.(exe|com)$/i.test(c) : Boolean(c)));
+    if (found) {
+      cachedBunExe = found;
+      return found;
+    }
+  } catch {
+    // Ignore lookup failures
+  }
+  cachedBunExe = '';
+  return null;
 }
 
 /**

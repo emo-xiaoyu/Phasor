@@ -101,12 +101,13 @@ function runQuickCommand(
   command: string,
   args: string[],
   timeoutMs = 5000,
-  envOverrides: Record<string, string> = {}
+  envOverrides: Record<string, string> = {},
+  unsetKeys: string[] = []
 ): Promise<{ code: number | null; stdout: string; stderr: string }> {
   return new Promise((resolve) => {
     const target = resolveSpawnTarget(command, args);
     const child = spawn(target.command, target.args, {
-      env: buildSubprocessEnv(envOverrides),
+      env: buildSubprocessEnv(envOverrides, unsetKeys),
       shell: target.shell,
       windowsHide: true,
       stdio: ['ignore', 'pipe', 'pipe']
@@ -162,6 +163,8 @@ function getConfigFilePath(agentId: AgentId): string | null {
       return path.join(home, '.config', 'opencode', 'opencode.json');
     case 'codebuddy':
       return path.join(home, '.codebuddy', 'settings.json');
+    case 'omp':
+      return path.join(home, '.omp', 'agent', 'config.yml');
     case 'antigravity':
       return process.platform === 'win32'
         ? path.join(home, 'AppData', 'Roaming', 'Antigravity', 'User', 'settings.json')
@@ -1819,6 +1822,313 @@ async function probeCodeBuddy(
   };
 }
 
+const OMP_VALID_EFFORTS: Record<ReasoningEffort, true> = {
+  low: true,
+  medium: true,
+  high: true,
+  xhigh: true,
+  max: true,
+  ultra: true
+};
+
+export interface ParsedOmpModelsResult {
+  models: AgentModelOption[];
+  providers: string[];
+}
+
+export function parseOmpModelsJson(rawJson: string): ParsedOmpModelsResult {
+  if (!rawJson.trim()) return { models: [], providers: [] };
+  try {
+    const parsed = JSON.parse(rawJson) as {
+      models?: Array<{
+        provider?: string;
+        kind?: string;
+        id?: string;
+        selector?: string;
+        name?: string;
+        reasoning?: boolean;
+        thinking?: unknown;
+      }>;
+    };
+    const rawList = Array.isArray(parsed?.models) ? parsed.models : [];
+    const models: AgentModelOption[] = [];
+    const seen = new Set<string>();
+    const providers = new Set<string>();
+
+    for (const item of rawList) {
+      if (!item || typeof item !== 'object') continue;
+      if (item.kind && item.kind !== 'chat') continue;
+      const provider = typeof item.provider === 'string' ? item.provider.trim() : '';
+      const shortId = typeof item.id === 'string' ? item.id.trim() : '';
+      const selector =
+        (typeof item.selector === 'string' && item.selector.trim()) ||
+        (provider && shortId ? `${provider}/${shortId}` : shortId);
+      if (!selector || seen.has(selector)) continue;
+      seen.add(selector);
+      if (provider) providers.add(provider);
+
+      const rawThinking = Array.isArray(item.thinking) ? item.thinking : [];
+      const efforts = rawThinking
+        .filter((e): e is string => typeof e === 'string')
+        .map((e) => e.trim().toLowerCase() as ReasoningEffort)
+        .filter((e) => Boolean(OMP_VALID_EFFORTS[e]));
+      const supportedEfforts =
+        efforts.length > 0
+          ? efforts
+          : item.reasoning
+            ? (['low', 'medium', 'high', 'xhigh'] as ReasoningEffort[])
+            : [];
+      const displayName =
+        typeof item.name === 'string' && item.name.trim() && item.name.trim() !== selector
+          ? provider
+            ? `${item.name.trim()} (${provider})`
+            : item.name.trim()
+          : selector;
+      models.push({
+        id: selector,
+        label: displayName,
+        isDefault: false,
+        supportedEfforts
+      });
+    }
+    return { models, providers: [...providers] };
+  } catch {
+    return { models: [], providers: [] };
+  }
+}
+
+export interface ParsedOmpUsageResult {
+  accounts: DetectedAccount[];
+  quotaWindowPrimary: QuotaWindow | null;
+  quotaWindowSecondary: QuotaWindow | null;
+  liveQuotaPercent: number | null;
+}
+
+export function parseOmpUsageJson(rawJson: string): ParsedOmpUsageResult {
+  const empty: ParsedOmpUsageResult = {
+    accounts: [],
+    quotaWindowPrimary: null,
+    quotaWindowSecondary: null,
+    liveQuotaPercent: null
+  };
+  if (!rawJson.trim()) return empty;
+  try {
+    const parsed = JSON.parse(rawJson) as {
+      reports?: Array<{
+        provider?: string;
+        account?: string;
+        email?: string;
+        plan?: string;
+        tier?: string;
+        limits?: Array<{
+          label?: string;
+          name?: string;
+          amount?: { usedPercent?: number; remainingPercent?: number; used?: number; limit?: number; unit?: string };
+          window?: { label?: string; resetAt?: string; resetsAt?: string };
+        }>;
+      }>;
+      accountsWithoutUsage?: Array<{ provider?: string; account?: string; email?: string; plan?: string }>;
+    };
+
+    const accounts: DetectedAccount[] = [];
+    const seenAcct = new Set<string>();
+    let quotaWindowPrimary: QuotaWindow | null = null;
+    let quotaWindowSecondary: QuotaWindow | null = null;
+
+    const reports = Array.isArray(parsed?.reports) ? parsed.reports : [];
+    for (const r of reports) {
+      if (!r || typeof r !== 'object') continue;
+      const provider = typeof r.provider === 'string' ? r.provider.trim() : '';
+      const email = typeof r.email === 'string' && r.email.trim() ? r.email.trim() : null;
+      const accountName = typeof r.account === 'string' && r.account.trim() ? r.account.trim() : null;
+      const plan =
+        (typeof r.plan === 'string' && r.plan.trim()) ||
+        (typeof r.tier === 'string' && r.tier.trim()) ||
+        (provider ? `OMP (${provider})` : 'OMP');
+      const key = `${provider}:${email ?? accountName ?? 'default'}`;
+      if (!seenAcct.has(key)) {
+        seenAcct.add(key);
+        accounts.push({
+          id: `acct-omp-${key.replace(/[^a-zA-Z0-9_-]/g, '_')}`,
+          agentId: 'omp',
+          label: email || accountName || (provider ? `OMP (${provider})` : 'OMP Local'),
+          email,
+          plan,
+          source: 'omp-usage',
+          isActive: accounts.length === 0,
+          envOverrides: {}
+        });
+      }
+
+      const limits = Array.isArray(r.limits) ? r.limits : [];
+      for (const lim of limits) {
+        if (!lim || typeof lim !== 'object') continue;
+        let usedPct: number | null = null;
+        if (typeof lim.amount?.usedPercent === 'number') {
+          usedPct = Math.max(0, Math.min(100, Math.round(lim.amount.usedPercent)));
+        } else if (typeof lim.amount?.remainingPercent === 'number') {
+          usedPct = Math.max(0, Math.min(100, Math.round(100 - lim.amount.remainingPercent)));
+        } else if (typeof lim.amount?.used === 'number' && typeof lim.amount?.limit === 'number' && lim.amount.limit > 0) {
+          usedPct = Math.max(0, Math.min(100, Math.round((lim.amount.used / lim.amount.limit) * 100)));
+        }
+        if (usedPct === null) continue;
+        const rawReset =
+          (typeof lim.window?.resetAt === 'string' && lim.window.resetAt) ||
+          (typeof lim.window?.resetsAt === 'string' && lim.window.resetsAt) ||
+          null;
+        const parsedResetMs = rawReset ? Date.parse(rawReset) : Number.NaN;
+        const labelText = String(lim.label ?? lim.window?.label ?? lim.name ?? 'Window');
+        const windowMins = /week|7d/i.test(labelText) ? 10080 : 300;
+        const win: QuotaWindow = {
+          usedPercent: usedPct,
+          windowMins,
+          resetsAt: Number.isFinite(parsedResetMs) ? parsedResetMs : null,
+          label: labelText,
+          unit: 'percent',
+          usedValue: typeof lim.amount?.used === 'number' ? lim.amount.used : null,
+          limitValue: typeof lim.amount?.limit === 'number' ? lim.amount.limit : null
+        };
+        if (!quotaWindowPrimary) {
+          quotaWindowPrimary = win;
+        } else if (!quotaWindowSecondary) {
+          quotaWindowSecondary = win;
+        }
+      }
+    }
+
+    const extra = Array.isArray(parsed?.accountsWithoutUsage) ? parsed.accountsWithoutUsage : [];
+    for (const a of extra) {
+      if (!a || typeof a !== 'object') continue;
+      const provider = typeof a.provider === 'string' ? a.provider.trim() : '';
+      const email = typeof a.email === 'string' && a.email.trim() ? a.email.trim() : null;
+      const accountName = typeof a.account === 'string' && a.account.trim() ? a.account.trim() : null;
+      const key = `${provider}:${email ?? accountName ?? 'default'}`;
+      if (seenAcct.has(key)) continue;
+      seenAcct.add(key);
+      accounts.push({
+        id: `acct-omp-${key.replace(/[^a-zA-Z0-9_-]/g, '_')}`,
+        agentId: 'omp',
+        label: email || accountName || (provider ? `OMP (${provider})` : 'OMP Local'),
+        email,
+        plan: (typeof a.plan === 'string' && a.plan.trim()) || (provider ? `OMP (${provider})` : 'OMP'),
+        source: 'omp-usage',
+        isActive: accounts.length === 0,
+        envOverrides: {}
+      });
+    }
+
+    const liveQuotaPercent = quotaWindowPrimary ? quotaWindowPrimary.usedPercent : null;
+    return { accounts, quotaWindowPrimary, quotaWindowSecondary, liveQuotaPercent };
+  } catch {
+    return empty;
+  }
+}
+
+async function probeOmp(
+  base: AgentDetection,
+  envOverrides: Record<string, string> = {},
+  allProfileEnvs: Array<Record<string, string>> = [],
+  forceRefresh = false
+): Promise<AgentDetection> {
+  const mergedProbeEnv: Record<string, string> = {};
+  for (const profEnv of allProfileEnvs) {
+    for (const [k, v] of Object.entries(profEnv)) {
+      if (k !== 'PHASOR_OMP_PROVIDER' && k !== 'PI_CODING_AGENT_DIR' && v?.trim()) {
+        mergedProbeEnv[k] = v;
+      }
+    }
+  }
+  for (const [k, v] of Object.entries(envOverrides)) {
+    if (v?.trim()) mergedProbeEnv[k] = v;
+  }
+
+  const unsetKeys = envOverrides.PI_CODING_AGENT_DIR ? [] : ['PI_CODING_AGENT_DIR'];
+
+  const [modelsRes, usageRes] = await Promise.all([
+    runQuickCommand('omp', ['models', '--json'], 5000, mergedProbeEnv, unsetKeys),
+    runQuickCommand('omp', ['usage', '--json'], 5000, mergedProbeEnv, unsetKeys)
+  ]);
+
+  const parsedModels = parseOmpModelsJson(modelsRes.stdout);
+  const parsedUsage = parseOmpUsageJson(usageRes.stdout);
+
+  const activeEnvProviders = extractPiEnvProviders(envOverrides);
+  const preferredProvider =
+    envOverrides.PHASOR_OMP_PROVIDER?.trim() || activeEnvProviders[0]?.providerId || undefined;
+
+  const models: AgentModelOption[] = [...parsedModels.models];
+  if (preferredProvider && models.length > 0) {
+    models.sort((a, b) => {
+      const aHit = a.id.startsWith(`${preferredProvider}/`) ? 0 : 1;
+      const bHit = b.id.startsWith(`${preferredProvider}/`) ? 0 : 1;
+      return aHit - bHit;
+    });
+  }
+  if (models.length === 0) {
+    models.push(...base.models);
+  }
+  if (models.length > 0 && !models.some((m) => m.isDefault)) {
+    models[0].isDefault = true;
+  }
+
+  const accounts: DetectedAccount[] = [...parsedUsage.accounts];
+  const seenProviders = new Set(accounts.map((a) => a.plan?.toLowerCase() ?? ''));
+  for (const prov of parsedModels.providers) {
+    const tag = `omp (${prov})`.toLowerCase();
+    if (seenProviders.has(tag)) continue;
+    if (accounts.some((a) => a.label.toLowerCase().includes(prov.toLowerCase()))) continue;
+    accounts.push({
+      id: `acct-omp-provider-${prov.replace(/[^a-zA-Z0-9_-]/g, '_')}`,
+      agentId: 'omp',
+      label: prov === 'google-ai-ultra' ? 'Google AI Ultra plan' : `OMP (${prov})`,
+      email: null,
+      plan: prov === 'google-ai-ultra' ? 'Google AI Ultra plan' : `OMP (${prov})`,
+      source: 'omp-models',
+      isActive: accounts.length === 0,
+      envOverrides: {}
+    });
+  }
+
+  let balanceInfo: AccountBalanceInfo | null = null;
+  const balanceVendor = activeEnvProviders[0];
+  if (balanceVendor) {
+    try {
+      balanceInfo = await probeApiBalance({
+        providerHint: balanceVendor.providerId,
+        apiKey: balanceVendor.apiKey,
+        baseUrl: balanceVendor.baseUrlHint,
+        forceRefresh
+      });
+    } catch {
+      balanceInfo = null;
+    }
+  }
+
+  const hasLiveModels = parsedModels.models.length > 0;
+  const hasCreds = hasLiveModels || accounts.length > 0 || activeEnvProviders.length > 0;
+  const defaultModel = models.find((m) => m.isDefault)?.id ?? models[0]?.id ?? base.defaultModel;
+  const activeLabel =
+    accounts[0]?.label ??
+    (parsedModels.providers.length > 0 ? `OMP (${parsedModels.providers.join(', ')})` : null);
+
+  return {
+    ...base,
+    authStatus: hasCreds ? 'ready' : 'unauthenticated',
+    accounts,
+    activeAccountLabel: activeLabel,
+    hasQuotaData: Boolean(parsedUsage.quotaWindowPrimary),
+    liveQuotaPercent: parsedUsage.liveQuotaPercent,
+    quotaWindowPrimary: parsedUsage.quotaWindowPrimary,
+    quotaWindowSecondary: parsedUsage.quotaWindowSecondary,
+    balanceInfo,
+    statusDetail: hasCreds
+      ? activeLabel ?? `OMP ACP Ready (${parsedModels.models.length} models)`
+      : '需通过 omp login 登录官方 OAuth 或配置 API Key',
+    models,
+    defaultModel
+  };
+}
+
 export async function discoverAgentsAsync(
   adapters: AgentAdapter[],
   opts?: {
@@ -1955,6 +2265,13 @@ export async function discoverAgentsAsync(
           return probeGemini(base, activeEnv);
         case 'codebuddy':
           return probeCodeBuddy(base, activeEnv);
+        case 'omp':
+          return probeOmp(
+            base,
+            activeEnv,
+            opts?.allProfileEnvsByAgent?.omp ?? [],
+            Boolean(opts?.forceRefresh)
+          );
         default:
           return base;
       }

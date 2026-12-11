@@ -257,6 +257,35 @@ describe('per-agent slash commands and daemon execution', () => {
     expect(cbCompactRes.ok).toBe(true);
     expect(cbCompactRes.action).toBe('compact_native');
 
+
+    // OMP native /review & /compact passthrough + .omp/commands discovery
+    fs.mkdirSync(path.join(repoDir, '.omp', 'commands'), { recursive: true });
+    fs.writeFileSync(
+      path.join(repoDir, '.omp', 'commands', 'omp-audit.md'),
+      '---\ndescription: Run OMP custom audit\n---\nAudit workspace.',
+      'utf8'
+    );
+    runtime.updateTask(task.id, { activeAgentId: 'omp' });
+    const ompTask = runtime.getTask(task.id)!;
+    ompTask.sessionIds = { ...ompTask.sessionIds, omp: 'omp-session-001' };
+
+    const ompCmds = runtime.listAgentSlashCommands('omp', task.id);
+    expect(ompCmds.find((c) => c.name === 'omp-audit')?.source).toBe('native');
+
+    const ompReviewRes = await runtime.executeSlashCommand(task.id, {
+      input: '/review focus on acp'
+    });
+    expect(ompReviewRes.ok).toBe(true);
+    expect(ompReviewRes.action).toBe('native');
+    expect(startRunSpy).toHaveBeenCalledWith(
+      task.id,
+      expect.objectContaining({ prompt: '/review focus on acp' }),
+      expect.objectContaining({ isNativeSlashCommand: true })
+    );
+
+    const ompCompactRes = await runtime.executeSlashCommand(task.id, { input: '/compact' });
+    expect(ompCompactRes.ok).toBe(true);
+    expect(ompCompactRes.action).toBe('compact_native');
     startRunSpy.mockRestore();
   });
 

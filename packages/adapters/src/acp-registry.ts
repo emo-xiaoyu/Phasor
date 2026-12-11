@@ -24,10 +24,10 @@ export function normalizeAcpToolKind(rawKind?: string | null, toolName?: string 
   }
 
   const combined = `${k} ${(toolName ?? '').trim().toLowerCase()}`;
-  if (/(^|[\s._/-])(read|view|cat|list_dir|ls|inspect|open_file|get_file)/.test(combined)) {
+  if (/(^|[\s._/-])(read|view|cat|list_dir|ls(?=$|[\s._/-])|inspect|open_file|get_file)/.test(combined)) {
     return 'read';
   }
-  if (/(^|[\s._/-])(edit|write|replace|patch|create_file|multi_replace|apply_patch|notebook)/.test(combined)) {
+  if (/(^|[\s._/-])(edit|write|replace|patch|create_file|multi_replace|apply_patch|ast_edit|notebook)/.test(combined)) {
     return 'edit';
   }
   if (/(^|[\s._/-])(delete|remove|rm|unlink)/.test(combined)) {
@@ -36,14 +36,14 @@ export function normalizeAcpToolKind(rawKind?: string | null, toolName?: string 
   if (/(^|[\s._/-])(move|rename|mv)/.test(combined)) {
     return 'move';
   }
-  if (/(^|[\s._/-])(search|grep|glob|find|ripgrep|locate|query)/.test(combined)) {
+  if (/(^|[\s._/-])(fetch|web|web_search|http|url|browse|curl)/.test(combined)) {
+    return 'fetch';
+  }
+  if (/(^|[\s._/-])(search|grep|glob|find|ripgrep|locate|query|lsp|ast_grep)/.test(combined)) {
     return 'search';
   }
-  if (/(^|[\s._/-])(exec|execute|run_command|command|bash|shell|terminal|powershell|cmd|sh)/.test(combined)) {
+  if (/(^|[\s._/-])(exec|execute|run_command|command|bash|shell|terminal|powershell|cmd|sh|eval)/.test(combined)) {
     return 'execute';
-  }
-  if (/(^|[\s._/-])(fetch|web|http|url|browse|curl)/.test(combined)) {
-    return 'fetch';
   }
   if (/(^|[\s._/-])(think|plan|reason|todo|todowrite)/.test(combined)) {
     return 'think';

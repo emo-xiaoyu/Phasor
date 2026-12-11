@@ -188,6 +188,18 @@ export function getAgentLifecycleMeta(agentId: AgentId): AgentLifecycleMeta {
         consoleKeyUrl: 'https://platform.minimaxi.com/user-center/basic-information/interface-key',
         npmPackage: '@earendil-works/pi-coding-agent'
       };
+    case 'omp':
+      return {
+        canInstall: true,
+        installCommand: 'npm install -g @oh-my-pi/pi-coding-agent',
+        supportsMirrorInstall: true,
+        supportsOAuthLogin: true,
+        supportsDeviceAuth: false,
+        supportsApiKeyInAccounts: true,
+        oauthProviders: PI_OAUTH_PROVIDERS,
+        consoleKeyUrl: 'https://platform.deepseek.com/api_keys',
+        npmPackage: '@oh-my-pi/pi-coding-agent'
+      };
     case 'dsh':
       return {
         canInstall: true,
@@ -1205,13 +1217,15 @@ export async function runAgentInstall(params: {
             ? 'opencode'
             : agentId === 'codebuddy'
               ? 'codebuddy'
-              : agentId === 'qwen'
-              ? 'qwen'
-              : agentId === 'augment'
-                ? 'auggie'
-                : agentId === 'cline'
-                  ? 'cline'
-                  : 'pi';
+              : agentId === 'omp'
+                ? 'omp'
+                : agentId === 'qwen'
+                  ? 'qwen'
+                  : agentId === 'augment'
+                    ? 'auggie'
+                    : agentId === 'cline'
+                      ? 'cline'
+                      : 'pi';
   const resolved = resolveCommand(cmdName);
   if (resolved) {
     onLog(`[${agentId}] Verified CLI binary at ${resolved}`);
@@ -1284,6 +1298,8 @@ export function provisionIsolatedAccountSlot(
       return { GEMINI_CLI_HOME: slotDir };
     }
     case 'pi':
+      return { PI_CODING_AGENT_DIR: slotDir };
+    case 'omp':
       return { PI_CODING_AGENT_DIR: slotDir };
     case 'opencode': {
       const dataHome = path.join(slotDir, 'data');
@@ -1447,6 +1463,23 @@ export function inspectQuotaProfileAuth(
           planLabel: profile.planLabel ?? 'Pi Auth'
         };
       }
+      case 'omp': {
+        const dbPath = path.join(slotDir, 'agent.db');
+        let hasDb = false;
+        try {
+          hasDb = fs.existsSync(dbPath) && fs.statSync(dbPath).size > 0;
+        } catch {
+          hasDb = false;
+        }
+        return {
+          authKind: 'oauth_isolated',
+          authenticated: hasDb || Boolean(profile.accountEmail),
+          hasEnvSecret: false,
+          isolatedSlot: true,
+          accountEmail: profile.accountEmail ?? null,
+          planLabel: profile.planLabel ?? 'OMP Auth'
+        };
+      }
       case 'opencode': {
         const dataHome = env.XDG_DATA_HOME ?? path.join(slotDir, 'data');
         const auth = readJsonSafe<Record<string, unknown>>(path.join(dataHome, 'opencode', 'auth.json'));
@@ -1520,6 +1553,17 @@ export function inspectQuotaProfileAuth(
       isolatedSlot: false,
       accountEmail: profile.accountEmail ?? null,
       planLabel: profile.planLabel ?? 'Pi Provider'
+    };
+  }
+
+  if (profile.agentId === 'omp' && env.PHASOR_OMP_PROVIDER) {
+    return {
+      authKind: 'local_default',
+      authenticated: detected?.available ? detected.authStatus === 'ready' : false,
+      hasEnvSecret: false,
+      isolatedSlot: false,
+      accountEmail: profile.accountEmail ?? null,
+      planLabel: profile.planLabel ?? 'OMP Provider'
     };
   }
 
@@ -1725,6 +1769,12 @@ export function startAgentLoginFlow(params: {
           : ['auth', 'login', prov];
       break;
     }
+    case 'omp': {
+      command = 'omp';
+      const prov = oauthProvider?.trim() || 'openai-codex';
+      args = ['login', prov];
+      break;
+    }
     case 'codebuddy': {
       command = 'codebuddy';
       args = ['--acp'];
@@ -1843,6 +1893,19 @@ export function startAgentLoginFlow(params: {
             : 'Pi OAuth';
       return {
         email: entry?.email ?? (provKey === 'google-ai-ultra' ? 'Google AI Ultra plan' : provKey),
+        plan: friendlyPlan
+      };
+    }
+    if (agentId === 'omp') {
+      const provKey = oauthProvider?.trim() || null;
+      const friendlyPlan =
+        provKey === 'google-ai-ultra'
+          ? 'Google AI Ultra plan'
+          : provKey
+            ? `OMP OAuth (${provKey})`
+            : 'OMP OAuth';
+      return {
+        email: provKey === 'google-ai-ultra' ? 'Google AI Ultra plan' : provKey,
         plan: friendlyPlan
       };
     }
