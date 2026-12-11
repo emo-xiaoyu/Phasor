@@ -116,26 +116,78 @@ jobs:
       - name: Create & Upload GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          name: Phasor ${{ github.ref_name }}
+          name: Phasor ${{ github.ref_name }} — Local-First Multi-Agent Orchestration Workbench / 本地优先多 Agent 编排工作台
           draft: false
           prerelease: false
-          generate_release_notes: true
+          generate_release_notes: false
           files: |
             release-artifacts/*
           body: |
-            ## Phasor ${{ github.ref_name }} — 跨平台多 Agent 编排工作台
+            # Phasor ${{ github.ref_name }} 首次公开发布 / Initial Public Release
 
-            ### 📦 多平台安装包下载
-            - **Windows (x64)**：`Phasor-*-win-x64-setup.exe`（NSIS 安装程序）
-            - **macOS (Apple Silicon M1/M2/M3/M4)**：`Phasor-*-mac-arm64.dmg` / `.zip`
-            - **macOS (Intel x64)**：`Phasor-*-mac-x64.dmg` / `.zip`
-            - **Linux (x64)**：`Phasor-*-linux-x64.AppImage` / `.deb`
-
-            > **macOS 首次打开提示**：由于目前为未公证构建，若提示「无法验证开发者」，在终端执行 `xattr -cr /Applications/Phasor.app` 后即可正常打开。
-            > **Linux AppImage**：赋予可执行权限 `chmod +x Phasor-*.AppImage` 后直接运行。
+            > **[中文说明](#中文发布说明)** | **[English Release Notes](#english-release-notes)**
 
             ---
-            💬 交流与反馈 QQ 群：`1077815165`（phasor交流群）
+
+            ## 中文发布说明
+
+            **Phasor** 是一款面向开发者与工程团队的 **本地优先（Local-First）、跨平台（Windows / macOS / Linux）多 Agent 编排与交付工作台**。通过独立的后台 Node.js Daemon 与 **Unified ACP v1.0** 多协议传输层，将主流 AI 编程智能体统一汇聚到同一瓷白光学工作台内并行协作、可视化验收与安全交付。
+
+            ### ✨ 首发核心亮点
+            - **10+ 主流与自定义 ACP 引擎统一接入**：原生支持 **Antigravity (`agy`)、Claude Code、Codex CLI、CodeBuddy、Kimi CLI、Gemini CLI、OpenCode、Pi CLI、DeepSeek Harness (`dsh`)** 及任意自定义 ACP 智能体；支持一键 CLI 探测、安装、更新与官方 OAuth / API Key / 第三方服务商（OpenAI / Anthropic / Responses 三协议）内存级热分发。
+            - **多 Agent 协同编排（光球委派 + 协作子主题）**：
+              - 支持手动 `@agent` 并行/流水线委派与主控 Agent 自主调度（`phasor_delegate_agents`），实时展示主会话光球连线、流光执行卡片与右侧详情抽屉（支持抽屉内直接追问），完成后自动唤醒总控汇总。
+              - 支持 `+ 新建子主题` 独立 Git Worktree 隔离分支（`phasor/sub-*`），多引擎并发改代码零冲突，完成后一键合并回主分支。
+            - **全引擎内联交互预览 + 人机协同提问（HITL）**：所有引擎均可直接在聊天流输出自包含的 `html-preview` / `html` / `mermaid` / `svg` 交互卡片与本地音视频；复杂任务自动弹出单选/多选/推荐项确认卡片，回答后无缝续跑。
+            - **三大同步主视图 + 五合一右侧联动工作台**：聊天流、任务看板 2.0、二维空间画布实时同步；右侧内置 `文件（实时翡翠绿搜索高亮 + 红绿行内 Diff）`、`Git`、`激光过程树 2.0`、`内置预览浏览器`、`多标签终端`。
+            - **统一内置 MCP（47 项工具）+ 4 大内置技能**：运行期自动挂载 `phasor-workbench` MCP，开箱共享编排、HITL 提问、统一实时联网搜索（Tavily / Brave / Exa / Serper / Bocha / SearXNG / DuckDuckGo）、内置浏览器控制与桌面 UIA 控制；支持在设置页一键或按需同步至外部 CLI 原生配置。
+            - **多账号双周期额度监控、用量费用统计与全端遥控**：实时追踪 5h / 周额度并支持限流自动交棒；内置近 12 周热力图与 CNY/USD 费用统计；支持 Phasor Bot 个人助手、关窗续跑、局域网手机 WebUI 及 Telegram / 飞书双向同步。
+
+            ### 📦 多平台安装包下载
+            | 平台 | 架构 | 文件 | 说明 |
+            | :--- | :--- | :--- | :--- |
+            | **Windows** | `x64` | `Phasor-*-win-x64-setup.exe` | 标准 NSIS 安装程序（内置独立后台 Daemon） |
+            | **macOS** | `Apple Silicon (arm64)` | `Phasor-*-mac-arm64.dmg` / `.zip` | 适用于 M1 / M2 / M3 / M4 芯片 Mac |
+            | **macOS** | `Intel (x64)` | `Phasor-*-mac-x64.dmg` / `.zip` | 适用于 Intel 芯片 Mac |
+            | **Linux** | `x64` | `Phasor-*-linux-x64.AppImage` / `.deb` | 通用 AppImage 或 Debian / Ubuntu 安装包 |
+
+            > **安装提示**：
+            > - **macOS**：当前版本暂未进行 Apple 公证，首次打开如提示「无法验证开发者 / 已损坏」，请在终端执行 `xattr -cr /Applications/Phasor.app` 后正常打开。
+            > - **Linux AppImage**：执行 `chmod +x Phasor-*.AppImage` 后双击或命令行运行。
+
+            ### 💬 社区交流群
+            欢迎加入 **phasor交流群（QQ 群号：`1077815165`）** 反馈建议、交流多 Agent 编排实践！
+
+            ---
+
+            ## English Release Notes
+
+            **Phasor** is a **local-first, cross-platform (Windows / macOS / Linux) multi-agent orchestration & delivery workbench**. Powered by a standalone background Node.js daemon and **Unified ACP v1.0**, Phasor brings your favorite AI coding agents into one porcelain workbench with parallel Git Worktree isolation, synchronized multi-view state, and zero-telemetry local privacy.
+
+            ### ✨ Highlights in ${{ github.ref_name }}
+            - **10+ Built-in & Custom ACP Coding Agents**: First-class support for **Antigravity (`agy`), Claude Code, Codex CLI, CodeBuddy, Kimi CLI, Gemini CLI, OpenCode, Pi CLI, DeepSeek Harness (`dsh`)**, plus any custom ACP agent — with one-click CLI detection/install/update, official OAuth/API key slots, and in-memory third-party provider routing (`OpenAI`, `Anthropic`, `OpenAI Responses`) without mutating native CLI configs.
+            - **Multi-Agent Orchestration (Inline Orb Delegation & Isolated Sub-Topics)**:
+              - Dispatch parallel or sequential pipelines via `@agent` mentions or MCP `phasor_delegate_agents`, featuring live optical laser orb cards, a slide-out detail drawer with direct follow-up, and automatic parent coordinator synthesis.
+              - Spawn collaborative sub-topics on isolated `phasor/sub-*` Git Worktree branches for conflict-free parallel coding and one-click merge back to `main`.
+            - **Universal Inline Interactive Previews & HITL Clarification**: Native sandboxed `html-preview` / self-contained `html` / `mermaid` / `svg` / local media rendering across **all** agents, paired with interactive Human-in-the-Loop single/multi-select question cards (`phasor_ask_user`).
+            - **3 Synchronized Views + 5-in-1 Linked Inspector**: Seamlessly switch across **Chat**, **Kanban Board 2.0**, and **Spatial Canvas**, paired with linked **Files** (real-time emerald search highlight & inline diffs), **Git**, **Laser Process Tree 2.0**, **Built-in Browser**, and **Multi-tab Terminal**.
+            - **1 Unified Built-in MCP Server (47 Tools) + 4 Built-in Skills**: Auto-mounted `phasor-workbench` MCP provides task/board CRUD, delegation, HITL questions, unified real-time web search (`phasor_web_search` / `phasor_web_fetch`), built-in browser automation, and opt-in desktop UI automation, with one-click/per-agent external CLI sync in Settings.
+            - **Quota Pools, Usage Analytics & Remote Control**: Live 5h/weekly quota tracking with auto-failover handover, local Token & USD/CNY cost analytics with 12-week activity heatmap, Phasor Bot assistant, background execution on window close, LAN mobile WebUI, and Telegram / Feishu bi-directional sync.
+
+            ### 📦 Multi-Platform Downloads
+            | Platform | Architecture | Package | Notes |
+            | :--- | :--- | :--- | :--- |
+            | **Windows** | `x64` | `Phasor-*-win-x64-setup.exe` | NSIS Installer (bundled standalone daemon) |
+            | **macOS** | `Apple Silicon (arm64)` | `Phasor-*-mac-arm64.dmg` / `.zip` | For M1 / M2 / M3 / M4 Macs |
+            | **macOS** | `Intel (x64)` | `Phasor-*-mac-x64.dmg` / `.zip` | For Intel Macs |
+            | **Linux** | `x64` | `Phasor-*-linux-x64.AppImage` / `.deb` | Universal AppImage or Debian / Ubuntu package |
+
+            > **First-Launch Notes**:
+            > - **macOS**: Unsigned build — if Gatekeeper blocks opening, run `xattr -cr /Applications/Phasor.app` in Terminal.
+            > - **Linux AppImage**: Run `chmod +x Phasor-*.AppImage` before executing.
+
+            ### 💬 Community
+            Join the **Phasor QQ Group (`1077815165`)** or open a GitHub Issue / Discussion to share feedback and workflows!
 
   relay-docker:
     name: Verify E2EE Relay Docker Image

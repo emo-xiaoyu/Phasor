@@ -93,7 +93,7 @@ function toLocalDateKey(date: Date): string {
 function getRepoName(repoPath: string): string {
   const clean = repoPath.replace(/[\\/]+$/, '');
   if (!clean) return 'Workspace';
-  return path.basename(clean) || clean;
+  return clean.split(/[\\/]/).pop() || clean;
 }
 
 function classifyToolKind(node: EventNode): string {
