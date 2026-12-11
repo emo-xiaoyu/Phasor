@@ -210,7 +210,7 @@ import { matchSpecialistMention, SPECIALIST_PRESETS } from './specialists.js';
 
 type EventListener = (evt: WsEvent) => void;
 
-const MENTION_REGEX = /^@(antigravity|agy|claude|codex|pi|dsh|gemini|opencode|codebuddy|cbc|simulator)\b\s*/i;
+const MENTION_REGEX = /^@(antigravity|agy|claude|codex|pi|dsh|gemini|opencode|codebuddy|cbc|omp|simulator)\b\s*/i;
 
 function normalizeMentionAlias(raw: string): string {
   const lower = raw.toLowerCase();
@@ -819,7 +819,7 @@ export class PhasorRuntime {
         forceRefresh
       });
     }
-    if (profile.agentId === 'pi') {
+    if (profile.agentId === 'pi' || profile.agentId === 'omp') {
       const piProvs = extractPiEnvProviders(env);
       const primary = piProvs[0];
       if (!primary?.apiKey) return null;
@@ -836,7 +836,7 @@ export class PhasorRuntime {
   async refreshApiKeyProfileBalances(forceRefresh = false): Promise<void> {
     const targets = this.store
       .listQuotaProfiles()
-      .filter((p) => p.agentId === 'dsh' || p.agentId === 'pi');
+      .filter((p) => p.agentId === 'dsh' || p.agentId === 'pi' || p.agentId === 'omp');
     await Promise.all(
       targets.map(async (profile) => {
         const balance = await this.probeSingleProfileBalance(profile, forceRefresh);
@@ -4038,7 +4038,8 @@ rl.on('line', async (line) => {
       path.resolve(this.dataDir, 'attachments'),
       path.resolve(home, '.phasor'),
       path.resolve(home, '.gemini', 'antigravity', 'brain'),
-      path.resolve(home, '.codebuddy')
+      path.resolve(home, '.codebuddy'),
+      path.resolve(home, '.omp')
     ];
 
     const tryCandidate = (resolved: string, allowAnyExt: boolean): { resolvedPath: string; mimeType: string; size: number } | null => {
@@ -4760,7 +4761,7 @@ rl.on('line', async (line) => {
     this.store.upsertQuotaProfile(profile);
     const sanitized = this.sanitizeQuotaProfile(profile);
     this.broadcast({ event: 'quota.updated', payload: sanitized });
-    if (input.isDefault || input.agentId === 'pi' || input.agentId === 'dsh') {
+    if (input.isDefault || input.agentId === 'pi' || input.agentId === 'omp' || input.agentId === 'dsh') {
       void this.detectAgents(true)
         .then((list) => this.broadcast({ event: 'agents.updated', payload: list }))
         .catch(() => {});
@@ -5175,7 +5176,8 @@ rl.on('line', async (line) => {
           const finalEnvOverrides: Record<string, string> = {
             ...envOverrides,
             ...cbRegionEnv,
-            ...(agentId === 'pi' && session.oauthProvider ? { PHASOR_PI_PROVIDER: session.oauthProvider } : {})
+            ...(agentId === 'pi' && session.oauthProvider ? { PHASOR_PI_PROVIDER: session.oauthProvider } : {}),
+            ...(agentId === 'omp' && session.oauthProvider ? { PHASOR_OMP_PROVIDER: session.oauthProvider } : {})
           };
           const labelName =
             input.labelHint?.trim() ||
@@ -5530,6 +5532,7 @@ rl.on('line', async (line) => {
         'opencode',
         'codebuddy',
         'cbc',
+        'omp',
         'simulator',
         ...detectAgents().map((a) => a.id.toLowerCase())
       ]);
@@ -6294,6 +6297,11 @@ rl.on('line', async (line) => {
       if (worktreePath) {
         dirs.push(path.join(worktreePath, '.codebuddy', 'commands'));
       }
+    } else if (agentId === 'omp') {
+      dirs.push(path.join(home, '.omp', 'agent', 'commands'));
+      if (worktreePath) {
+        dirs.push(path.join(worktreePath, '.omp', 'commands'));
+      }
     }
     const found: AgentSlashCommand[] = [];
     const seen = new Set<string>();
@@ -6547,7 +6555,11 @@ rl.on('line', async (line) => {
           this.log('warn', 'slash', `Antigravity native compact failed, falling back: ${nativeFallbackReason}`);
         } else if (
           resumeSessionId &&
-          (agentId === 'claude' || agentId === 'gemini' || agentId === 'opencode' || agentId === 'codebuddy')
+          (agentId === 'claude' ||
+            agentId === 'gemini' ||
+            agentId === 'opencode' ||
+            agentId === 'codebuddy' ||
+            agentId === 'omp')
         ) {
           const nativeToken = agentId === 'gemini' ? 'compress' : 'compact';
           const nativeCmd = `/${nativeToken}${args ? ` ${args}` : ''}`;
@@ -6558,7 +6570,9 @@ rl.on('line', async (line) => {
                 ? 'Gemini CLI'
                 : agentId === 'codebuddy'
                   ? 'CodeBuddy'
-                  : 'OpenCode';
+                  : agentId === 'omp'
+                    ? 'OMP'
+                    : 'OpenCode';
           this.appendNode({
             taskId,
             runId: `slash-${crypto.randomUUID().slice(0, 8)}`,
@@ -7394,7 +7408,10 @@ rl.on('line', async (line) => {
         preferredTransport:
           task.preferredTransport ??
           engineCfg?.preferredTransport ??
-          (run.agentId === 'antigravity' || run.agentId === 'dsh' || run.agentId === 'codebuddy'
+          (run.agentId === 'antigravity' ||
+          run.agentId === 'dsh' ||
+          run.agentId === 'codebuddy' ||
+          run.agentId === 'omp'
             ? 'acp'
             : 'native'),
         autoAcpFallback: engineCfg?.autoAcpFallback ?? true,
@@ -8203,6 +8220,7 @@ rl.on('line', async (line) => {
       allowedHandles.add('agy');
       allowedHandles.add('codebuddy');
       allowedHandles.add('cbc');
+      allowedHandles.add('omp');
 
       const parsedSteps: Array<{ rawMention: string; body: string }> = [];
       if (Array.isArray(parsed.steps)) {

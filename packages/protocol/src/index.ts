@@ -19,6 +19,7 @@ export const BuiltinAgentIdSchema = z.enum([
   'gemini',
   'opencode',
   'codebuddy',
+  'omp',
   'simulator'
 ]);
 export type BuiltinAgentId = z.infer<typeof BuiltinAgentIdSchema>;
@@ -748,7 +749,7 @@ export function classifyAgentError(rawMessage: string): AgentErrorCategory {
 
   // 4. Authentication expired / missing credentials / unauthorized
   if (
-    /\b401\b|invalid[_\s-]?api[_\s-]?key|authentication[_\s-]?(?:error|failed|required)|unauthenticated|unauthorized|token(?: has)? expired|session(?: has)? expired|invalid (?:access )?token|please (?:sign|log) ?in|login required|not logged in|credentials? (?:not found|missing|expired)|(?:DEEPSEEK|OPENAI|ANTHROPIC|GEMINI|GOOGLE)_API_KEY.*(?:not configured|missing|not set)|未登录|登录已过期|鉴权失败|认证失败|令牌无效|密钥无效/i.test(
+    /\b401\b|invalid[_\s-]?api[_\s-]?key|authentication[_\s-]?(?:error|failed|required)|unauthenticated|unauthorized|token(?: has)? expired|session(?: has)? expired|invalid (?:access )?token|please (?:sign|log) ?in|login required|not logged in|credentials? (?:not found|missing|expired)|no (?:active )?(?:provider|credentials?|api key)|provider not configured|(?:DEEPSEEK|OPENAI|ANTHROPIC|GEMINI|GOOGLE)_API_KEY.*(?:not configured|missing|not set)|未登录|登录已过期|鉴权失败|认证失败|令牌无效|密钥无效/i.test(
       text
     )
   ) {
@@ -1550,6 +1551,124 @@ export function getSlashCommandsForAgent(agentId: AgentId): AgentSlashCommand[] 
         },
         CMD_DIFF
       ];
+    case 'omp':
+      return [
+        {
+          ...CMD_COMPACT,
+          aliases: ['summarize', 'compress'],
+          source: 'native',
+          descZh: '优先调用 OMP 原生 /compact 压缩当前会话；无活跃会话时回退为 Phasor 检查点',
+          descEn: 'Invoke OMP native /compact on the active session; falls back to Phasor checkpoint otherwise'
+        },
+        { ...CMD_NEW, aliases: ['clear'], source: 'native' },
+        {
+          ...CMD_PLAN,
+          source: 'native',
+          descZh: '切换到 OMP 原生规划模式（仅分析设计并起草方案，不直接改文件）',
+          descEn: 'Switch to OMP native plan mode (analyze and draft plan without modifying files)'
+        },
+        CMD_AUTO,
+        {
+          name: 'review',
+          aliases: [],
+          category: 'workflow',
+          execution: 'native',
+          source: 'native',
+          titleZh: '代码审查（原生）',
+          titleEn: 'Code Review',
+          descZh: '原样下发 OMP 原生 /review 命令审查当前分支变更',
+          descEn: 'Run OMP native /review command directly on current branch changes',
+          argsHintZh: '[PR 或关注范围]',
+          argsHintEn: '[PR or scope]',
+          immediate: false
+        },
+        {
+          name: 'security',
+          aliases: ['sec'],
+          category: 'workflow',
+          execution: 'native',
+          source: 'native',
+          titleZh: '安全审计（原生）',
+          titleEn: 'Security Audit',
+          descZh: '原样下发 OMP 原生 /security 执行代码安全与漏洞排查',
+          descEn: 'Run OMP native /security command directly for vulnerability review',
+          argsHintZh: '[目录或文件]',
+          argsHintEn: '[path]',
+          immediate: false
+        },
+        {
+          name: 'goal',
+          aliases: [],
+          category: 'workflow',
+          execution: 'native',
+          source: 'native',
+          titleZh: '长程目标攻坚（原生）',
+          titleEn: 'Goal Mode',
+          descZh: '原样下发 OMP 原生 /goal 持续推进直至目标完整交付',
+          descEn: 'Invoke OMP native /goal mode for persistent end-to-end delivery',
+          argsHintZh: '<目标描述>',
+          argsHintEn: '<goal>',
+          immediate: false
+        },
+        {
+          name: 'commit',
+          aliases: [],
+          category: 'workflow',
+          execution: 'native',
+          source: 'native',
+          titleZh: '智能提交变更（原生）',
+          titleEn: 'Smart Commit',
+          descZh: '原样下发 OMP 原生 /commit 生成规范提交信息并提交改动',
+          descEn: 'Run OMP native /commit to generate commit messages and commit cleanly',
+          argsHintZh: '[提交说明]',
+          argsHintEn: '[message]',
+          immediate: false
+        },
+        {
+          name: 'branch',
+          aliases: ['fork'],
+          category: 'context',
+          execution: 'native',
+          source: 'native',
+          titleZh: '分叉会话（原生）',
+          titleEn: 'Fork Session Branch',
+          descZh: '原样下发 OMP 原生 /branch 从当前节点分叉独立对话分支',
+          descEn: 'Run OMP native /branch to fork a separate conversation branch from here',
+          argsHintZh: '[分支名]',
+          argsHintEn: '[name]',
+          immediate: false
+        },
+        CMD_INIT_AGENTS,
+        {
+          ...CMD_SUBAGENT,
+          aliases: ['delegate', 'agents', 'agent', 'task'],
+          titleZh: '唤出 OMP 子 Agent',
+          titleEn: 'Spawn OMP Subagent',
+          descZh: '调用 OMP 原生 task 子代理（scout / task / reviewer）或 Phasor Worker 并行处理隔离上下文子任务',
+          descEn: 'Spawn OMP native task subagents (scout/task/reviewer) or Phasor workers for isolated subtasks',
+          promptTemplate:
+            'Use OMP’s native task subagent capability (or Phasor worker orchestration if cross-agent / isolated worktree is needed) to delegate the requested subtask with clear ownership and return a verified synthesis.'
+        },
+        {
+          ...CMD_TEAMWORK,
+          aliases: ['multitask', 'swarm', 'team']
+        },
+        {
+          name: 'tree',
+          aliases: ['context'],
+          category: 'info',
+          execution: 'context',
+          source: 'workbench',
+          titleZh: '查看会话过程树与上下文',
+          titleEn: 'Session Tree & Context',
+          descZh: '打开过程树视图并输出当前会话节点与上下文占用统计',
+          descEn: 'Open Process Tree and report session node & context usage stats',
+          immediate: true
+        },
+        CMD_DIFF,
+        CMD_STATUS
+      ];
+
 
     case 'dsh':
       return [
@@ -1868,7 +1987,7 @@ export const PromptSnippetSchema = z.object({
 });
 export type PromptSnippet = z.infer<typeof PromptSnippetSchema>;
 
-export const SkillSourceSchema = z.enum(['phasor', 'agents', 'claude', 'codex', 'gemini', 'pi', 'opencode', 'codebuddy']);
+export const SkillSourceSchema = z.enum(['phasor', 'agents', 'claude', 'codex', 'gemini', 'pi', 'opencode', 'codebuddy', 'omp']);
 export type SkillSource = z.infer<typeof SkillSourceSchema>;
 
 export const DiscoveredSkillSchema = z.object({
@@ -1910,7 +2029,7 @@ export type CustomMcpServer = z.infer<typeof CustomMcpServerSchema>;
 export const DiscoveredMcpServerSchema = z.object({
   id: z.string(),
   name: z.string(),
-  source: z.enum(['phasor', 'claude', 'antigravity', 'codex', 'gemini', 'opencode', 'codebuddy']),
+  source: z.enum(['phasor', 'claude', 'antigravity', 'codex', 'gemini', 'opencode', 'codebuddy', 'omp']),
   transport: z.enum(['stdio', 'http']),
   command: z.string().nullable().default(null),
   args: z.array(z.string()).default([]),

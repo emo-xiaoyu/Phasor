@@ -302,7 +302,7 @@ export function AccountsPoolTab() {
                     >
                       <Plus className="h-3 w-3" />
                       <span>
-                        {agent.id === 'pi'
+                        {agent.id === 'pi' || agent.id === 'omp'
                           ? isZh
                             ? '添加官方厂商密钥'
                             : 'Add Vendor Key'

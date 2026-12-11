@@ -30,6 +30,7 @@ const DEFAULT_ENV_KEY: Partial<Record<AgentId, string>> = {
   opencode: 'OPENAI_API_KEY',
   codebuddy: 'CODEBUDDY_API_KEY',
   pi: 'MINIMAX_API_KEY',
+  omp: 'DEEPSEEK_API_KEY',
   dsh: 'DEEPSEEK_API_KEY'
 };
 
@@ -58,7 +59,7 @@ export function AgentAuthModal() {
 
   const supportsOAuth = Boolean(agent?.supportsOAuthLogin);
   const supportsApiKey = Boolean(agent?.supportsApiKeyInAccounts);
-  const isPi = agent?.id === 'pi';
+  const isPi = agent?.id === 'pi' || agent?.id === 'omp';
   const isAntigravity = agent?.id === 'antigravity';
 
   const [mode, setMode] = useState<'oauth' | 'apikey'>('oauth');
@@ -105,7 +106,7 @@ export function AgentAuthModal() {
     setShowManualCode(false);
     setErrorText(null);
 
-    if (agent.id === 'pi') {
+    if (agent.id === 'pi' || agent.id === 'omp') {
       const firstVendor = PI_OFFICIAL_API_PROVIDERS[0];
       setSelectedPiVendorId(firstVendor.id);
       setAcctName(firstVendor.label);
@@ -223,7 +224,11 @@ export function AgentAuthModal() {
     try {
       const envOverrides: Record<string, string> = {
         [envKey.trim()]: envValue.trim(),
-        ...(isPi ? { PHASOR_PI_PROVIDER: selectedPiVendor.id } : {})
+        ...(agent.id === 'pi'
+          ? { PHASOR_PI_PROVIDER: selectedPiVendor.id }
+          : agent.id === 'omp'
+            ? { PHASOR_OMP_PROVIDER: selectedPiVendor.id }
+            : {})
       };
       await api.createQuota({
         name: acctName.trim(),
@@ -277,8 +282,8 @@ export function AgentAuthModal() {
                     : 'Sign in via official browser OAuth. For third-party relays or Token Plans, use Providers.'
                   : isPi
                     ? isZh
-                      ? '支持 Pi 官方浏览器 OAuth 订阅登录，或按厂商配置官方 API Key 自动解锁该厂商模型。'
-                      : 'Sign in with Pi official OAuth or add a vendor API key to unlock that vendor’s models.'
+                      ? `支持 ${agent.label} 官方浏览器 OAuth 订阅登录，或按厂商配置官方 API Key 自动解锁该厂商模型。`
+                      : `Sign in with ${agent.label} official OAuth or add a vendor API key to unlock that vendor’s models.`
                     : agent.id === 'codebuddy'
                       ? isZh
                         ? '支持 CodeBuddy 官方浏览器登录（中国站微信 / 国际站 Google & GitHub / 企业 iOA），或配置官方 CODEBUDDY_API_KEY。'

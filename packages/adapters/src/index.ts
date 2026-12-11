@@ -18,8 +18,8 @@ import {
 } from './process-helper.js';
 import { simulatorAdapter } from './simulator.js';
 import { codebuddyAdapter } from './codebuddy.js';
+import { ompAdapter } from './omp.js';
 import type { AgentAdapter } from './types.js';
-
 export * from './types.js';
 export * from './acp-registry.js';
 export * from './balance-probe.js';
@@ -27,8 +27,8 @@ export * from './discovery.js';
 export * from './lifecycle.js';
 export * from './provider-helper.js';
 export * from './codebuddy.js';
+export * from './omp.js';
 export * from './transports/acp.js';
-export * from './transports/http-sse.js';
 export * from './transports/transport-jsonrpc.js';
 
 const BUILTIN_ADAPTERS: Record<BuiltinAgentId, AgentAdapter> = {
@@ -40,6 +40,7 @@ const BUILTIN_ADAPTERS: Record<BuiltinAgentId, AgentAdapter> = {
   gemini: geminiAdapter,
   opencode: opencodeAdapter,
   codebuddy: codebuddyAdapter,
+  omp: ompAdapter,
   simulator: simulatorAdapter
 };
 

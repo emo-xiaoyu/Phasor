@@ -52,6 +52,8 @@ export function getAgentBadgeColor(id: string): string {
       return 'bg-teal-50 text-teal-600 border-teal-200';
     case 'codebuddy':
       return 'bg-cyan-50 text-cyan-700 border-cyan-200';
+    case 'omp':
+      return 'bg-fuchsia-50 text-fuchsia-700 border-fuchsia-200';
     default:
       return 'bg-slate-100 text-slate-600 border-slate-200';
   }

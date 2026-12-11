@@ -1,5 +1,7 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import readline from 'node:readline';
 import type { AcpProbeResult, ApprovalOption } from '@phasor/protocol';
 import { normalizeAcpToolKind } from '../acp-registry.js';
@@ -37,6 +39,8 @@ interface PooledAcpSession {
   lastModel: string | null;
   lastEffort: string | null;
   lastMode: string | null;
+  effortConfigId: string;
+  supportsImagePrompt: boolean;
   idleTimer: ReturnType<typeof setTimeout> | null;
   sendMessage: (payload: Record<string, unknown>) => void;
   sendRequest: (method: string, params: Record<string, unknown>) => Promise<Record<string, unknown>>;
@@ -159,6 +163,7 @@ export interface AcpRunOptions {
   baseModel?: string | null;
   modeIdMap?: Partial<Record<'plan' | 'accept-edits' | 'full-auto' | 'ask', string>>;
   effortValueMap?: Partial<Record<'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultra', string>>;
+  effortConfigId?: string;
   unsetEnvKeys?: string[];
   ctx: AdapterRunContext;
 }
@@ -250,6 +255,8 @@ function spawnPooledAcpProcess(
     lastModel: null,
     lastEffort: null,
     lastMode: null,
+    effortConfigId: options.effortConfigId ?? 'thought_level',
+    supportsImagePrompt: false,
     idleTimer: null,
     sendMessage(payload) {
       if (child.stdin.destroyed) return;
@@ -535,12 +542,22 @@ function spawnPooledAcpProcess(
           );
         const payloadObj =
           payload && typeof payload === 'object' ? (payload as Record<string, unknown>) : null;
+        const ompTasks =
+          isSubagentTool && Array.isArray(payloadObj?.tasks)
+            ? (payloadObj.tasks as Array<Record<string, unknown>>)
+            : null;
         const subRole = isSubagentTool
           ? String(
               payloadObj?.role ??
                 payloadObj?.Role ??
                 payloadObj?.description ??
                 payloadObj?.subagent_type ??
+                (ompTasks && ompTasks.length > 0
+                  ? ompTasks
+                      .map((t) => String(t?.name ?? t?.agent ?? 'Subagent').trim())
+                      .filter(Boolean)
+                      .join(', ')
+                  : '') ??
                 displayTitle ??
                 ''
             ).trim()
@@ -553,12 +570,22 @@ function spawnPooledAcpProcess(
             locations
           });
         }
+        const ompPromptSummary =
+          ompTasks && ompTasks.length > 0
+            ? ompTasks
+                .map((t) => {
+                  const label = String(t?.name ?? t?.agent ?? 'task').trim();
+                  const body = String(t?.task ?? '').trim();
+                  return body ? `[${label}] ${body}` : `[${label}]`;
+                })
+                .join('\n')
+            : '';
         const safeContent =
           isSubagentTool && payloadObj
             ? JSON.stringify(
                 {
                   role: subRole || displayTitle || 'Subagent',
-                  prompt: String(payloadObj.prompt ?? payloadObj.Prompt ?? '').slice(0, 1400)
+                  prompt: String(payloadObj.prompt ?? payloadObj.Prompt ?? ompPromptSummary).slice(0, 1400)
                 },
                 null,
                 2
@@ -793,8 +820,16 @@ export async function runAcpSession(options: AcpRunOptions): Promise<void> {
         }
       });
 
-      const agentCaps = (initRes.agentCapabilities as { loadSession?: boolean } | undefined) ?? {};
+      const agentCaps =
+        (initRes.agentCapabilities as
+          | {
+              loadSession?: boolean;
+              promptCapabilities?: { image?: boolean };
+            }
+          | undefined) ?? {};
+      entry.supportsImagePrompt = Boolean(agentCaps.promptCapabilities?.image);
       let sessionId = '';
+      let sessionMetaRes: Record<string, unknown> | null = null;
 
       if (ctx.resumeSessionId && agentCaps.loadSession !== false) {
         const loaded = await entry
@@ -806,6 +841,7 @@ export async function runAcpSession(options: AcpRunOptions): Promise<void> {
           .catch(() => null);
         if (loaded) {
           sessionId = String(loaded.sessionId ?? ctx.resumeSessionId);
+          sessionMetaRes = loaded;
         }
       }
 
@@ -815,14 +851,22 @@ export async function runAcpSession(options: AcpRunOptions): Promise<void> {
           mcpServers: ctx.mcpServers ?? []
         });
         sessionId = String(sessionRes.sessionId ?? '');
+        sessionMetaRes = sessionRes;
       }
 
       if (!sessionId) {
         throw new Error(`${agentLabel} ACP did not return a sessionId`);
       }
+      if (!options.effortConfigId && Array.isArray(sessionMetaRes?.configOptions)) {
+        const thoughtOpt = (sessionMetaRes.configOptions as Array<Record<string, unknown>>).find(
+          (opt) => opt && opt.category === 'thought_level' && typeof opt.id === 'string' && opt.id.trim()
+        );
+        if (thoughtOpt && typeof thoughtOpt.id === 'string') {
+          entry.effortConfigId = thoughtOpt.id.trim();
+        }
+      }
       entry.sessionId = sessionId;
     }
-
     const sessionId = entry.sessionId;
     ctx.onSessionId?.(sessionId);
 
@@ -855,7 +899,7 @@ export async function runAcpSession(options: AcpRunOptions): Promise<void> {
       await entry
         .sendRequest('session/set_config_option', {
           sessionId,
-          configId: 'thought_level',
+          configId: entry.effortConfigId,
           value: mappedEffort
         })
         .catch(() => {});
@@ -891,11 +935,39 @@ export async function runAcpSession(options: AcpRunOptions): Promise<void> {
     }
 
     turn.acceptingUpdates = true;
+    const promptBlocks: Array<Record<string, unknown>> = [{ type: 'text', text: ctx.prompt }];
+    if (entry.supportsImagePrompt) {
+      const imgMatches = [...ctx.prompt.matchAll(/\[Attached Image:[^\]]*\]\s*([^\r\n]+)/gi)];
+      for (const m of imgMatches.slice(0, 6)) {
+        const rawPath = (m[1] ?? '').trim().replace(/^["']|["']$/g, '');
+        if (!rawPath) continue;
+        try {
+          if (!fs.existsSync(rawPath)) continue;
+          const stat = fs.statSync(rawPath);
+          if (!stat.isFile() || stat.size > 12 * 1024 * 1024) continue;
+          const ext = path.extname(rawPath).toLowerCase();
+          const mimeType =
+            ext === '.png'
+              ? 'image/png'
+              : ext === '.webp'
+                ? 'image/webp'
+                : ext === '.gif'
+                  ? 'image/gif'
+                  : 'image/jpeg';
+          promptBlocks.push({
+            type: 'image',
+            data: fs.readFileSync(rawPath).toString('base64'),
+            mimeType
+          });
+        } catch {
+          // Skip unreadable attachment
+        }
+      }
+    }
     const promptRes = await entry.sendRequest('session/prompt', {
       sessionId,
-      prompt: [{ type: 'text', text: ctx.prompt }]
+      prompt: promptBlocks
     });
-
     const usageObj = promptRes?.usage as Record<string, unknown> | undefined;
     if (usageObj) {
       const inTok =

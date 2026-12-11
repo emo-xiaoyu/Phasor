@@ -93,6 +93,12 @@ const TARGET_DIR_SPECS: SkillTargetDirSpec[] = [
     relRoot: ['.codebuddy', 'skills']
   },
   {
+    id: 'omp',
+    agentId: 'omp',
+    label: 'OMP (~/.omp/agent/skills)',
+    relRoot: ['.omp', 'agent', 'skills']
+  },
+  {
     id: 'kimi',
     agentId: 'kimi',
     label: 'Kimi CLI (~/.kimi/skills)',
