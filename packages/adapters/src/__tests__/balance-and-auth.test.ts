@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
   buildLocalTokenPlanBalance,
+  buildOpenCodeLoginArgs,
   clearBalanceProbeCache,
   detectBalanceProviderKind,
   enrichBalanceWithConfiguredTier,
@@ -284,11 +285,54 @@ describe('official auth capabilities & Pi provider unlocking', () => {
     const pi = getAgentLifecycleMeta('pi');
     expect(pi.supportsOAuthLogin).toBe(true);
     expect(pi.supportsApiKeyInAccounts).toBe(true);
-    expect(pi.oauthProviders.length).toBeGreaterThan(0);
+    expect(pi.oauthProviders.some((p) => p.id === 'google-ai-ultra')).toBe(true);
 
     const opencode = getAgentLifecycleMeta('opencode');
+    expect(opencode.oauthProviders.some((p) => p.id === 'Google AI Ultra plan' && p.method === 'google')).toBe(true);
     expect(opencode.oauthProviders.some((p) => p.id === 'openai')).toBe(true);
     expect(opencode.oauthProviders.some((p) => p.id === 'anthropic')).toBe(true);
+  });
+
+  it('builds OpenCode v2 and v1 auth login CLI arguments for Google AI Ultra plan and ChatGPT OAuth', () => {
+    expect(
+      buildOpenCodeLoginArgs({
+        oauthProvider: 'Google AI Ultra plan',
+        loginMode: 'browser_oauth',
+        useV2Cli: true
+      })
+    ).toEqual(['auth', 'login', 'Google AI Ultra plan', '--method', 'google']);
+
+    expect(
+      buildOpenCodeLoginArgs({
+        oauthProvider: 'google-ai-ultra',
+        loginMode: 'browser_oauth',
+        useV2Cli: true
+      })
+    ).toEqual(['auth', 'login', 'Google AI Ultra plan', '--method', 'google']);
+
+    expect(
+      buildOpenCodeLoginArgs({
+        oauthProvider: 'openai',
+        loginMode: 'browser_oauth',
+        useV2Cli: true
+      })
+    ).toEqual(['auth', 'login', 'openai', '--method', 'chatgpt-browser']);
+
+    expect(
+      buildOpenCodeLoginArgs({
+        oauthProvider: 'openai',
+        loginMode: 'device_auth',
+        useV2Cli: true
+      })
+    ).toEqual(['auth', 'login', 'openai', '--method', 'chatgpt-headless']);
+
+    expect(
+      buildOpenCodeLoginArgs({
+        oauthProvider: 'openai',
+        loginMode: 'browser_oauth',
+        useV2Cli: false
+      })
+    ).toEqual(['auth', 'login', '-p', 'openai', '-m', 'ChatGPT Pro/Plus (browser)']);
   });
 
   it('extracts Pi vendor providers from env overrides and parses pi --list-models output', () => {

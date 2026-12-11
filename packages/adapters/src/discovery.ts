@@ -400,7 +400,8 @@ async function probeOpenCode(
   let defaultModel: string | null = null;
   const accounts: DetectedAccount[] = [];
 
-  const [authOut] = await Promise.all([
+  const [authJsonOut, authTextOut] = await Promise.all([
+    runQuickCommand('opencode', ['auth', 'list', '--format', 'json'], 3500, envOverrides),
     runQuickCommand('opencode', ['auth', 'list'], 3500, envOverrides),
     new Promise<void>((resolve) => {
       const target = resolveSpawnTarget('opencode', ['acp']);
@@ -484,26 +485,62 @@ async function probeOpenCode(
     })
   ]);
 
-  const cleanAuth = authOut.stdout.replace(/\x1b\[[0-9;]*m/g, '');
-  for (const line of cleanAuth.split(/\r?\n/)) {
-    const m = line.match(/^•\s+(.+?)\s+(?:api|oauth|[A-Z0-9_]+)$/);
-    if (m?.[1]) {
-      const name = m[1].trim();
-      accounts.push({
-        id: `acct-opencode-${name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
-        agentId: 'opencode',
-        label: name,
-        email: null,
-        plan: 'OpenCode Credential',
-        source: 'opencode-auth',
-        isActive: accounts.length === 0,
-        envOverrides: {}
-      });
+  // Parse OpenCode v2.x structured JSON credentials first (e.g. Google AI Ultra plan, OpenCode Go, ChatGPT, Copilot)
+  let parsedJsonAuth = false;
+  if (authJsonOut.code === 0 && authJsonOut.stdout.trim().startsWith('[')) {
+    try {
+      const parsed = JSON.parse(authJsonOut.stdout.trim()) as Array<{
+        id?: string;
+        name?: string;
+        connections?: Array<{ type?: string; label?: string; method?: string }>;
+      }>;
+      if (Array.isArray(parsed)) {
+        parsedJsonAuth = true;
+        for (const item of parsed) {
+          const credConn = (item.connections ?? []).find((c) => c.type === 'credential');
+          if (!credConn) continue;
+          const displayName = (item.name || item.id || '').trim();
+          if (!displayName) continue;
+          const slug = (item.id || displayName).toLowerCase().replace(/[^a-z0-9]+/g, '-');
+          accounts.push({
+            id: `acct-opencode-${slug}`,
+            agentId: 'opencode',
+            label: displayName,
+            email: null,
+            plan: credConn.label || credConn.method || 'OpenCode Credential',
+            source: 'opencode-auth',
+            isActive: accounts.length === 0,
+            envOverrides: {}
+          });
+        }
+      }
+    } catch {
+      // Fall back to legacy text parsing below
+    }
+  }
+
+  if (!parsedJsonAuth) {
+    const cleanAuth = authTextOut.stdout.replace(/\x1b\[[0-9;]*m/g, '');
+    for (const line of cleanAuth.split(/\r?\n/)) {
+      const m = line.match(/^•\s+(.+?)\s+(?:api|oauth|[A-Z0-9_]+)$/);
+      if (m?.[1]) {
+        const name = m[1].trim();
+        accounts.push({
+          id: `acct-opencode-${name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
+          agentId: 'opencode',
+          label: name,
+          email: null,
+          plan: 'OpenCode Credential',
+          source: 'opencode-auth',
+          isActive: accounts.length === 0,
+          envOverrides: {}
+        });
+      }
     }
   }
 
   if (models.length === 0) {
-    const res = await runQuickCommand('opencode', ['models'], 3500);
+    const res = await runQuickCommand('opencode', ['models'], 3500, envOverrides);
     if (res.code === 0) {
       for (const line of res.stdout.split(/\r?\n/).slice(0, 50)) {
         const id = line.trim();
@@ -741,12 +778,13 @@ async function probePi(
 
   const accounts: DetectedAccount[] = [];
   for (const prov of authProviders) {
+    const isGoogleUltra = prov === 'google-ai-ultra';
     accounts.push({
       id: `acct-pi-${prov}`,
       agentId: 'pi',
-      label: prov,
+      label: isGoogleUltra ? 'Google AI Ultra plan' : prov,
       email: null,
-      plan: 'Pi OAuth',
+      plan: isGoogleUltra ? 'Google AI Ultra OAuth' : 'Pi OAuth',
       source: 'pi-auth',
       isActive: preferredPiProvider ? prov === preferredPiProvider : prov === settings?.defaultProvider,
       envOverrides: { PHASOR_PI_PROVIDER: prov }
