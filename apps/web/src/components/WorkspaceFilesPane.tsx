@@ -2062,7 +2062,17 @@ export function WorkspaceFilesPane({
       ) : viewMode === 'artifacts' ? (
         <div className="flex-1 space-y-2 overflow-y-auto p-3">
           {artifacts.map((art) => (
-            <div key={art.id} className="phasor-card phasor-card-hover rounded-xl p-3">
+            <div
+              key={art.id}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                const norm = art.filePath.replace(/\\/g, '/').replace(/^\.\//, '');
+                const name = norm.split('/').pop() || norm;
+                setFileCtxMenu({ x: e.clientX, y: e.clientY, data: { kind: 'file', path: norm, name } });
+              }}
+              className="phasor-card phasor-card-hover rounded-xl p-3"
+            >
               <div className="flex items-center justify-between gap-2">
                 <span className="truncate font-mono text-[11px] font-medium text-emerald-700">
                   {art.filePath}

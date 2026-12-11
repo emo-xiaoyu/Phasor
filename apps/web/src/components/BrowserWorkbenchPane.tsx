@@ -9,13 +9,14 @@ import {
   FileCode2,
   Globe,
   Loader2,
+  Pin,
   Plus,
   RefreshCw,
   Send,
   X
 } from 'lucide-react';
 import { type FormEvent, type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
-import { api } from '../api';
+import { api, openExternalBrowserUrl } from '../api';
 import { useI18n } from '../i18n';
 import {
   type ElectronWebviewElement,
@@ -36,6 +37,7 @@ import {
   type PickerConsoleEvent
 } from '../lib/browserElementPicker';
 import { usePhasorStore } from '../store';
+import { ContextMenu, type ContextMenuEntry, type ContextMenuState } from './ContextMenu';
 
 interface BrowserTabItem {
   id: string;
@@ -555,6 +557,8 @@ export function BrowserWorkbenchPane({
   const getActiveWebview = (): ElectronWebviewElement | null =>
     (webviewMapRef.current.get(activeTab.id) as unknown as ElectronWebviewElement) ?? null;
 
+  const pinBrowserToCanvas = usePhasorStore((s) => s.pinBrowserToCanvas);
+  const [browserCtx, setBrowserCtx] = useState<ContextMenuState<{ tabId: string }> | null>(null);
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden bg-white text-xs">
       {header}
@@ -574,6 +578,11 @@ export function BrowserWorkbenchPane({
                   e.preventDefault();
                   closeTab(tab.id);
                 }
+              }}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                setBrowserCtx({ x: e.clientX, y: e.clientY, data: { tabId: tab.id } });
               }}
               title={tab.currentUrl || tab.title}
               className={`group flex max-w-[180px] min-w-[92px] shrink-0 cursor-pointer items-center gap-1.5 rounded-t-lg px-2.5 py-1.5 text-[11px] transition select-none ${
@@ -859,6 +868,95 @@ export function BrowserWorkbenchPane({
           ))}
         </div>
       </div>
+      <ContextMenu
+        open={Boolean(browserCtx)}
+        x={browserCtx?.x ?? 0}
+        y={browserCtx?.y ?? 0}
+        onClose={() => setBrowserCtx(null)}
+        items={(() => {
+          if (!browserCtx) return [] as ContextMenuEntry[];
+          const targetTab = tabs.find((tItem) => tItem.id === browserCtx.data.tabId) ?? activeTab;
+          const tabUrl = targetTab.currentUrl || targetTab.srcUrl;
+          const items: ContextMenuEntry[] = [
+            { kind: 'label', label: targetTab.title },
+            ...(tabUrl
+              ? [
+                  {
+                    id: 'brw-pin-canvas',
+                    label: isZh ? '钉到空间画布（实时浏览器卡）' : 'Pin to Spatial Canvas',
+                    icon: <Pin className="h-3.5 w-3.5 text-sky-600" />,
+                    accent: 'sky',
+                    onSelect: () =>
+                      pinBrowserToCanvas({
+                        title: targetTab.title,
+                        url: tabUrl,
+                        sourceTaskId: selectedTaskId
+                      })
+                  } as ContextMenuEntry
+                ]
+              : []),
+            {
+              id: 'brw-new-tab',
+              label: isZh ? '新建标签页' : 'New Tab',
+              icon: <Plus className="h-3.5 w-3.5 text-slate-500" />,
+              onSelect: () => openNewTab('')
+            },
+            {
+              id: 'brw-reload',
+              label: isZh ? '刷新当前页' : 'Reload Tab',
+              icon: <RefreshCw className="h-3.5 w-3.5 text-slate-500" />,
+              onSelect: () => {
+                setActiveTabId(targetTab.id);
+                const wv = webviewMapRef.current.get(targetTab.id) as unknown as ElectronWebviewElement | undefined;
+                if (wv?.reload) {
+                  wv.reload();
+                } else if (tabUrl) {
+                  handleUpdateTab(targetTab.id, { reloadNonce: targetTab.reloadNonce + 1 });
+                }
+              }
+            },
+            ...(tabUrl
+              ? [
+                  { kind: 'separator' } as ContextMenuEntry,
+                  {
+                    id: 'brw-copy-url',
+                    label: isZh ? '复制 URL' : 'Copy URL',
+                    icon: <Copy className="h-3.5 w-3.5 text-slate-500" />,
+                    onSelect: () => void navigator.clipboard?.writeText(tabUrl)
+                  } as ContextMenuEntry,
+                  {
+                    id: 'brw-open-ext',
+                    label: isZh ? '在系统浏览器打开' : 'Open in External Browser',
+                    icon: <ExternalLink className="h-3.5 w-3.5 text-slate-500" />,
+                    onSelect: () => void openExternalBrowserUrl(tabUrl)
+                  } as ContextMenuEntry
+                ]
+              : []),
+            { kind: 'separator' },
+            ...(tabs.length > 1
+              ? [
+                  {
+                    id: 'brw-close-others',
+                    label: isZh ? '关闭其他标签页' : 'Close Other Tabs',
+                    onSelect: () => {
+                      for (const tItem of tabs) {
+                        if (tItem.id !== targetTab.id) closeTab(tItem.id);
+                      }
+                    }
+                  } as ContextMenuEntry
+                ]
+              : []),
+            {
+              id: 'brw-close',
+              label: isZh ? '关闭标签页' : 'Close Tab',
+              icon: <X className="h-3.5 w-3.5 text-rose-500" />,
+              danger: true,
+              onSelect: () => closeTab(targetTab.id)
+            }
+          ];
+          return items;
+        })()}
+      />
     </div>
   );
 }

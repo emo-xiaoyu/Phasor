@@ -269,6 +269,13 @@ export interface CanvasPipelineEdge {
   promptPrefix?: string;
   enabled: boolean;
   lastTriggeredRunId?: string | null;
+  lastTriggeredAt?: number | null;
+}
+
+export interface CanvasBoardViewport {
+  x: number;
+  y: number;
+  zoom: number;
 }
 
 export interface CanvasBoardWorkspace {
@@ -277,6 +284,7 @@ export interface CanvasBoardWorkspace {
   items: CanvasWindowLayout[];
   widgets: CanvasWidgetItem[];
   pipelines: CanvasPipelineEdge[];
+  viewport?: CanvasBoardViewport | null;
 }
 
 const CANVAS_BOARDS_STORAGE_KEY = 'phasor.canvas.boards.v1';
@@ -598,6 +606,12 @@ interface PhasorUiState {
   addCanvasPipeline: (sourceTaskId: string, targetTaskId: string, promptPrefix?: string) => void;
   removeCanvasPipeline: (id: string) => void;
   toggleCanvasPipeline: (id: string) => void;
+  updateCanvasPipeline: (
+    id: string,
+    patch: Partial<Pick<CanvasPipelineEdge, 'promptPrefix' | 'enabled' | 'lastTriggeredAt' | 'lastTriggeredRunId'>>
+  ) => void;
+  triggerCanvasPipelineNow: (id: string) => Promise<boolean>;
+  setCanvasBoardViewport: (boardId: string, viewport: CanvasBoardViewport) => void;
   createCanvasBoard: (name: string) => void;
   switchCanvasBoard: (boardId: string) => void;
   renameCanvasBoard: (boardId: string, name: string) => void;
@@ -1529,19 +1543,23 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
             .reverse()
             .find((n) => n.type === 'message' && n.runId === run.id && n.content.trim());
           const conclusion = (lastMsg?.content ?? '').trim().slice(0, 6000);
+          const nowTs = Date.now();
           const updatedPipes = currentState.canvasPipelines.map((p) =>
-            activePipes.some((ap) => ap.id === p.id) ? { ...p, lastTriggeredRunId: run.id } : p
+            activePipes.some((ap) => ap.id === p.id)
+              ? { ...p, lastTriggeredRunId: run.id, lastTriggeredAt: nowTs }
+              : p
           );
           set({ canvasPipelines: updatedPipes });
           for (const pipe of activePipes) {
             const targetTask = currentState.tasks.find((t) => t.id === pipe.targetTaskId);
             if (!targetTask) continue;
+            const srcTitle = srcTask?.title ?? run.taskId;
             const header = pipe.promptPrefix?.trim()
-              ? `${pipe.promptPrefix.trim()}\n\n`
-              : `[Canvas Pipeline ← ${srcTask?.title ?? run.taskId}]\n\n`;
+              ? `${pipe.promptPrefix.trim()}\n\n[Upstream: ${srcTitle}]\n\n`
+              : `[Canvas Pipeline ← ${srcTitle}]\n\n`;
             const payload = conclusion
               ? `${header}${conclusion}`
-              : `${header}Upstream task "${srcTask?.title ?? run.taskId}" completed. Please review and proceed.`;
+              : `${header}Upstream task "${srcTitle}" completed. Please review and proceed.`;
             void api.startRun(targetTask.id, {
               prompt: payload,
               profileId: targetTask.activeProfileId ?? null,
@@ -2537,6 +2555,57 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
         : b
     );
     set({ canvasPipelines: nextPipelines, canvasBoards: nextBoards });
+    savePersistedCanvasBoards({ activeBoardId: state.activeCanvasBoardId, boards: nextBoards });
+  },
+
+  updateCanvasPipeline(id, patch) {
+    const state = get();
+    const nextPipelines = state.canvasPipelines.map((p) =>
+      p.id === id ? { ...p, ...patch } : p
+    );
+    const nextBoards = state.canvasBoards.map((b) =>
+      b.id === state.activeCanvasBoardId
+        ? { ...b, items: state.canvasItems, widgets: state.canvasWidgets, pipelines: nextPipelines }
+        : b
+    );
+    set({ canvasPipelines: nextPipelines, canvasBoards: nextBoards });
+    savePersistedCanvasBoards({ activeBoardId: state.activeCanvasBoardId, boards: nextBoards });
+  },
+
+  async triggerCanvasPipelineNow(id) {
+    const state = get();
+    const pipe = state.canvasPipelines.find((p) => p.id === id);
+    if (!pipe) return false;
+    const srcTask = state.tasks.find((t) => t.id === pipe.sourceTaskId);
+    const dstTask = state.tasks.find((t) => t.id === pipe.targetTaskId);
+    if (!dstTask) return false;
+    const srcNodes = state.nodesByTask[pipe.sourceTaskId] ?? [];
+    const lastMsg = [...srcNodes].reverse().find((n) => n.type === 'message' && n.content.trim());
+    const conclusion = (lastMsg?.content ?? '').trim().slice(0, 6000);
+    const srcTitle = srcTask?.title ?? pipe.sourceTaskId;
+    const header = pipe.promptPrefix?.trim()
+      ? `${pipe.promptPrefix.trim()}\n\n[Upstream: ${srcTitle}]\n\n`
+      : `[Canvas Pipeline ← ${srcTitle}]\n\n`;
+    const payload = conclusion
+      ? `${header}${conclusion}`
+      : `${header}Upstream task "${srcTitle}" completed. Please review and proceed.`;
+    get().updateCanvasPipeline(id, { lastTriggeredAt: Date.now() });
+    await api.startRun(dstTask.id, {
+      prompt: payload,
+      profileId: dstTask.activeProfileId ?? null,
+      model: dstTask.activeModel ?? null,
+      executionMode: dstTask.executionMode ?? 'accept-edits',
+      reasoningEffort: dstTask.reasoningEffort ?? 'medium'
+    });
+    return true;
+  },
+
+  setCanvasBoardViewport(boardId, viewport) {
+    const state = get();
+    const nextBoards = state.canvasBoards.map((b) =>
+      b.id === boardId ? { ...b, viewport } : b
+    );
+    set({ canvasBoards: nextBoards });
     savePersistedCanvasBoards({ activeBoardId: state.activeCanvasBoardId, boards: nextBoards });
   },
 
