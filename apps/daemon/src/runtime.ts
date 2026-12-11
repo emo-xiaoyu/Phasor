@@ -162,6 +162,11 @@ import { PhasorBotController } from './bot.js';
 import { DaemonLogger } from './logger.js';
 import { computeUsageAnalytics } from './services/analytics.js';
 import {
+  type DelegationMode,
+  type DelegationStepInput,
+  normalizeDelegationPlan
+} from './services/delegation-plan.js';
+import {
   type BrowserCommandAction,
   type BrowserConsoleEntry,
   BrowserBridgeManager,
@@ -344,23 +349,32 @@ export class PhasorRuntime {
       taskId: string;
       masterAgentId: AgentId;
       originalPrompt: string;
-      mode: 'parallel' | 'pipeline';
+      mode: DelegationMode;
       callerRunId?: string | null;
       readyForSynthesis?: boolean;
-      remainingPipelineSteps: Array<{
+      remainingSteps: Array<{
+        stepId: string;
         rawMention: string;
         body: string;
         stepIndex: number;
-        queuedRunId?: string;
-        queuedNodeId?: string;
+        stageIndex: number;
+        dependsOnStepIds: string[];
+        dependsOnStepNumbers: number[];
+        queuedRunId: string;
+        queuedNodeId: string;
         model?: string | null;
         capability?: 'readOnly' | 'write';
         ref?: string;
       }>;
+      stepRunIdByStepId: Map<string, string>;
+      stepIdByRunId: Map<string, string>;
+      completedOrSkippedStepIds: Set<string>;
       pendingRunIds: Set<string>;
       skippedRunIds: Set<string>;
       results: Array<{
         runId: string;
+        stepId?: string;
+        stepIndex?: number;
         agentId: AgentId;
         model?: string | null;
         specialist?: unknown;
@@ -382,8 +396,8 @@ export class PhasorRuntime {
       taskId: string;
       masterAgentId: AgentId;
       originalPrompt: string;
-      fallbackMode: 'parallel' | 'pipeline';
-      fallbackSteps: Array<{ rawMention: string; body: string }>;
+      fallbackMode: DelegationMode;
+      fallbackSteps: DelegationStepInput[];
     }
   >();
   private readonly installJobs = new Map<string, { job: AgentInstallJob; controller: AbortController }>();
@@ -5600,16 +5614,14 @@ rl.on('line', async (line) => {
   cancelRun(runId: string): Run | null {
     const controller = this.activeControllers.get(runId);
     const run = this.store.getRun(runId);
-    // If cancelling a queued pipeline placeholder directly, remove it from remainingPipelineSteps
+    // If cancelling a queued pipeline/DAG placeholder directly, remove it from remainingSteps
     if (run?.status === 'queued') {
       const batchId = this.runToDelegationBatch.get(runId);
       if (batchId) {
         this.runToDelegationBatch.delete(runId);
         const batch = this.delegationBatches.get(batchId);
         if (batch) {
-          batch.remainingPipelineSteps = batch.remainingPipelineSteps.filter(
-            (st) => st.queuedRunId !== runId
-          );
+          batch.remainingSteps = batch.remainingSteps.filter((st) => st.queuedRunId !== runId);
         }
       }
     }
@@ -5706,6 +5718,10 @@ rl.on('line', async (line) => {
       existingQueuedRunId?: string;
       existingQueuedNodeId?: string;
       pipelineStepIndex?: number;
+      delegationStepId?: string;
+      delegationStage?: number;
+      dependsOnStepIds?: string[];
+      dependsOnStepNumbers?: number[];
       rawMention?: string;
       isNativeSlashCommand?: boolean;
       isDelegationFollowUp?: boolean;
@@ -5856,18 +5872,18 @@ rl.on('line', async (line) => {
             ``,
             `你现在只需要做【总控规划与任务拆解】，不要亲自代替被委派智能体去修改代码或完成全部审查（如需快速确认项目目录结构或 git 状态可做极轻量只读查看，但请保持规划阶段高效简洁）。`,
             `请完成以下两步：`,
-            `1. 用 2~4 句简洁清晰的中文向用户说明你的调度计划（串行流水线还是并行执行，以及每个智能体负责的具体范围）。`,
+            `1. 用 2~4 句简洁清晰的中文向用户说明你的调度计划（并行、串行流水线，还是先并后串/菱形汇聚的阶段式 DAG，以及每个智能体负责的具体范围）。`,
             `2. 在回复最末尾严格输出一个 JSON 规划块（使用 <phasor_delegation_plan> 标签包裹），为每个被委派智能体编写具体、可执行、带目标范围和输出要求的详细任务书（不要只写一句话）：`,
             `<phasor_delegation_plan>`,
             `{`,
-            `  "mode": "pipeline 或 parallel（凡是后一步依赖前一步结论的，如找出bug→写修复方案、审查→修改、实现→测试，必须填 pipeline；只有完全独立互不依赖的才填 parallel）",`,
+            `  "mode": "parallel | pipeline | dag（完全独立填 parallel；严格单线前后依赖填 pipeline；仅当存在先并后串、多路调研后汇聚方案，或先拆解再分模块并行后统一验收的菱形依赖时填 dag 并用 id/dependsOn 声明依赖）",`,
             `  "steps": [`,
-            `    { "agent": "目标agent或专员标识（必须来自上面列表）", "prompt": "给该智能体的具体详细任务书，包含检查范围、重点关注项、期望输出结构" }`,
+            `    { "id": "可选短标识如 backend/frontend/summary", "agent": "目标agent或专员标识（必须来自上面列表）", "dependsOn": ["可选，仅 dag 模式需要填写所依赖的上游步骤 id"], "prompt": "给该智能体的具体详细任务书，包含检查范围、重点关注项、期望输出结构" }`,
             `  ]`,
             `}`,
             `</phasor_delegation_plan>`,
             ``,
-            `注意：请务必保留用户指定的全部目标智能体；如果是 pipeline，前一步的输出结果会自动由系统传递给后一步智能体，请在后一步 prompt 中明确要求其基于前序智能体的产出继续推进。`
+            `注意：请务必保留用户指定的全部目标智能体；默认优先用最简洁的 parallel 或 pipeline，只有确实需要多路汇聚/扇出时再使用 dag；上游智能体的输出结果会自动由系统传递给依赖它的下游智能体，请在下游 prompt 中明确要求其基于前序产出继续推进。`
           ].join('\n');
 
           const planningRun = this.startRun(
@@ -6323,6 +6339,20 @@ rl.on('line', async (line) => {
                 ...(internalOpts?.delegationRef ? { ref: internalOpts.delegationRef } : {}),
                 ...(typeof internalOpts?.pipelineStepIndex === 'number'
                   ? { pipelineStepIndex: internalOpts.pipelineStepIndex }
+                  : {}),
+                ...(internalOpts?.delegationStepId
+                  ? { delegationStepId: internalOpts.delegationStepId }
+                  : {}),
+                ...(typeof internalOpts?.delegationStage === 'number'
+                  ? { delegationStage: internalOpts.delegationStage }
+                  : {}),
+                ...(Array.isArray(internalOpts?.dependsOnStepIds) &&
+                internalOpts.dependsOnStepIds.length > 0
+                  ? { dependsOnStepIds: internalOpts.dependsOnStepIds }
+                  : {}),
+                ...(Array.isArray(internalOpts?.dependsOnStepNumbers) &&
+                internalOpts.dependsOnStepNumbers.length > 0
+                  ? { dependsOnStepNumbers: internalOpts.dependsOnStepNumbers }
                   : {}),
                 ...(internalOpts?.delegationBatchId
                   ? {
@@ -8195,15 +8225,9 @@ rl.on('line', async (line) => {
     taskId: string;
     masterAgentId: AgentId;
     originalPrompt: string;
-    mode: 'parallel' | 'pipeline';
+    mode: DelegationMode;
     callerRunId?: string | null;
-    steps: Array<{
-      rawMention: string;
-      body: string;
-      model?: string | null;
-      capability?: 'readOnly' | 'write';
-      ref?: string;
-    }>;
+    steps: DelegationStepInput[];
     baseInput?: StartRunInput;
     baseOpts?: {
       isFork?: boolean;
@@ -8211,153 +8235,168 @@ rl.on('line', async (line) => {
       displayPromptOverride?: string;
       autoHopCount?: number;
     };
-  }): { batchId: string | undefined; runs: Run[] } {
+  }): {
+    batchId: string | undefined;
+    mode: DelegationMode;
+    steps: ReturnType<typeof normalizeDelegationPlan>['steps'];
+    runs: Run[];
+  } {
     const { taskId, masterAgentId, originalPrompt, mode, callerRunId, steps, baseInput, baseOpts } = params;
+    const plan = normalizeDelegationPlan(mode, steps);
+    const effectiveMode = plan.mode;
+    const normalizedSteps = plan.steps;
     const task = this.store.getTask(taskId);
-    const hasCrossAgentTarget = steps.some((seg) => {
+    const hasCrossAgentTarget = normalizedSteps.some((seg) => {
       const norm = normalizeMentionAlias(seg.rawMention);
       return norm !== masterAgentId.toLowerCase();
     });
 
     let batchId: string | undefined;
-    if (steps.length >= 2 || hasCrossAgentTarget || Boolean(callerRunId)) {
+    if (normalizedSteps.length >= 2 || hasCrossAgentTarget || Boolean(callerRunId)) {
       batchId = crypto.randomUUID();
       this.delegationBatches.set(batchId, {
         batchId,
         taskId,
         masterAgentId,
         originalPrompt,
-        mode,
+        mode: effectiveMode,
         callerRunId: callerRunId ?? null,
         readyForSynthesis: false,
-        remainingPipelineSteps: [],
+        remainingSteps: [],
+        stepRunIdByStepId: new Map<string, string>(),
+        stepIdByRunId: new Map<string, string>(),
+        completedOrSkippedStepIds: new Set<string>(),
         pendingRunIds: new Set<string>(),
         skippedRunIds: new Set<string>(),
         results: []
       });
     }
 
-    const dispatchedRuns: Run[] = [];
-    const firstRun = this.startRun(
-      taskId,
-      { ...(baseInput ?? {}), prompt: `@${steps[0].rawMention} ${steps[0].body}` },
-      {
-        ...(baseOpts ?? {}),
-        skipActiveRunConflict: true,
-        skipCoordinatorPlan: true,
-        delegationBatchId: batchId,
-        pipelineStepIndex: mode === 'pipeline' ? 0 : undefined,
-        rawMention: steps[0].rawMention,
-        delegationCapability: steps[0].capability,
-        delegationRef: steps[0].ref,
-        delegationModelOverride: steps[0].model
-      }
-    );
-    dispatchedRuns.push(firstRun);
+    const batch = batchId ? this.delegationBatches.get(batchId) : undefined;
+    const dispatchedRuns = new Array<Run>(normalizedSteps.length);
+    const isOrderedMode = effectiveMode === 'pipeline' || effectiveMode === 'dag';
 
-    if (mode === 'parallel') {
-      for (let i = 1; i < steps.length; i++) {
-        const nextRun = this.startRun(
+    // Launch all root steps (no upstream dependencies) immediately and enqueue downstream placeholders
+    for (let i = 0; i < normalizedSteps.length; i++) {
+      const step = normalizedSteps[i];
+      if (step.dependsOnStepIds.length === 0) {
+        const startedRun = this.startRun(
           taskId,
-          { prompt: `@${steps[i].rawMention} ${steps[i].body}` },
+          i === 0
+            ? { ...(baseInput ?? {}), prompt: `@${step.rawMention} ${step.body}` }
+            : { prompt: `@${step.rawMention} ${step.body}` },
           {
+            ...(i === 0 ? (baseOpts ?? {}) : {}),
             skipActiveRunConflict: true,
             skipCoordinatorPlan: true,
             delegationBatchId: batchId,
-            rawMention: steps[i].rawMention,
-            delegationCapability: steps[i].capability,
-            delegationRef: steps[i].ref,
-            delegationModelOverride: steps[i].model
+            pipelineStepIndex: isOrderedMode ? step.stepIndex : undefined,
+            delegationStepId: step.stepId,
+            delegationStage: step.stageIndex,
+            dependsOnStepIds: step.dependsOnStepIds,
+            dependsOnStepNumbers: step.dependsOnStepNumbers,
+            rawMention: step.rawMention,
+            delegationCapability: step.capability,
+            delegationRef: step.ref,
+            delegationModelOverride: step.model
           }
         );
-        dispatchedRuns.push(nextRun);
-      }
-    } else if (mode === 'pipeline' && batchId && steps.length >= 2) {
-      const batch = this.delegationBatches.get(batchId);
-      if (batch) {
-        for (let i = 1; i < steps.length; i++) {
-          const step = steps[i];
-          const preview = this.resolveDelegationStepPreview(task, step.rawMention, step.body);
-          const effectiveModel = step.model ?? preview.model;
-          const queuedRunId = crypto.randomUUID();
-          const now = new Date().toISOString();
-          const latestNodeId = this.trees.getLatestNode(taskId)?.id ?? null;
+        dispatchedRuns[i] = startedRun;
+        if (batch) {
+          batch.stepRunIdByStepId.set(step.stepId, startedRun.id);
+          batch.stepIdByRunId.set(startedRun.id, step.stepId);
+        }
+      } else if (batch && batchId) {
+        const preview = this.resolveDelegationStepPreview(task, step.rawMention, step.body);
+        const effectiveModel = step.model ?? preview.model;
+        const queuedRunId = crypto.randomUUID();
+        const now = new Date().toISOString();
+        const latestNodeId = this.trees.getLatestNode(taskId)?.id ?? null;
 
-          const queuedRun: Run = {
-            id: queuedRunId,
-            taskId,
-            agentId: preview.agentId,
+        const queuedRun: Run = {
+          id: queuedRunId,
+          taskId,
+          agentId: preview.agentId,
+          profileId: preview.profileId,
+          model: effectiveModel,
+          executionMode: 'full-auto',
+          reasoningEffort: preview.reasoningEffort,
+          transportUsed: null,
+          prompt: `@${step.rawMention} ${step.body}`,
+          parentNodeId: latestNodeId,
+          sessionId: null,
+          status: 'queued',
+          errorMessage: null,
+          inputTokens: null,
+          outputTokens: null,
+          contextUsedTokens: null,
+          contextWindowSize: null,
+          startedAt: now,
+          endedAt: null
+        };
+        this.store.upsertRun(queuedRun);
+        this.broadcast({ event: 'run.updated', payload: queuedRun });
+        dispatchedRuns[i] = queuedRun;
+
+        const queuedNode = this.appendNode({
+          taskId,
+          runId: queuedRunId,
+          parentId: latestNodeId,
+          type: 'delegation',
+          agentId: preview.agentId,
+          title: preview.specialistMeta
+            ? `${preview.specialistMeta.nameZh} (@${preview.specialistMeta.handle})`
+            : `Delegated to @${preview.agentId}`,
+          content: step.body,
+          meta: {
             profileId: preview.profileId,
             model: effectiveModel,
             executionMode: 'full-auto',
-            reasoningEffort: preview.reasoningEffort,
-            transportUsed: null,
-            prompt: `@${step.rawMention} ${step.body}`,
-            parentNodeId: latestNodeId,
-            sessionId: null,
-            status: 'queued',
-            errorMessage: null,
-            inputTokens: null,
-            outputTokens: null,
-            contextUsedTokens: null,
-            contextWindowSize: null,
-            startedAt: now,
-            endedAt: null
-          };
-          this.store.upsertRun(queuedRun);
-          this.broadcast({ event: 'run.updated', payload: queuedRun });
-          dispatchedRuns.push(queuedRun);
-
-          const queuedNode = this.appendNode({
-            taskId,
-            runId: queuedRunId,
-            parentId: latestNodeId,
-            type: 'delegation',
-            agentId: preview.agentId,
-            title: preview.specialistMeta
-              ? `${preview.specialistMeta.nameZh} (@${preview.specialistMeta.handle})`
-              : `Delegated to @${preview.agentId}`,
-            content: step.body,
-            meta: {
-              profileId: preview.profileId,
-              model: effectiveModel,
-              executionMode: 'full-auto',
-              specialist: preview.specialistMeta,
-              fromAgentId: masterAgentId,
-              fromModel: task?.activeModel ?? null,
-              delegationBatchId: batchId,
-              delegationMode: 'pipeline',
-              pipelineStepIndex: i,
-              rawMention: step.rawMention,
-              ...(step.capability ? { capability: step.capability } : {}),
-              ...(step.ref ? { ref: step.ref } : {})
-            }
-          });
-
-          this.runToDelegationBatch.set(queuedRunId, batchId);
-          batch.remainingPipelineSteps.push({
+            specialist: preview.specialistMeta,
+            fromAgentId: masterAgentId,
+            fromModel: task?.activeModel ?? null,
+            delegationBatchId: batchId,
+            delegationMode: effectiveMode,
+            pipelineStepIndex: step.stepIndex,
+            delegationStepId: step.stepId,
+            delegationStage: step.stageIndex,
+            dependsOnStepIds: step.dependsOnStepIds,
+            dependsOnStepNumbers: step.dependsOnStepNumbers,
             rawMention: step.rawMention,
-            body: step.body,
-            stepIndex: i,
-            queuedRunId,
-            queuedNodeId: queuedNode.id,
-            model: step.model,
-            capability: step.capability,
-            ref: step.ref
-          });
-        }
+            ...(step.capability ? { capability: step.capability } : {}),
+            ...(step.ref ? { ref: step.ref } : {})
+          }
+        });
+
+        this.runToDelegationBatch.set(queuedRunId, batchId);
+        batch.stepRunIdByStepId.set(step.stepId, queuedRunId);
+        batch.stepIdByRunId.set(queuedRunId, step.stepId);
+        batch.remainingSteps.push({
+          stepId: step.stepId,
+          rawMention: step.rawMention,
+          body: step.body,
+          stepIndex: step.stepIndex,
+          stageIndex: step.stageIndex,
+          dependsOnStepIds: step.dependsOnStepIds,
+          dependsOnStepNumbers: step.dependsOnStepNumbers,
+          queuedRunId,
+          queuedNodeId: queuedNode.id,
+          model: step.model,
+          capability: step.capability,
+          ref: step.ref
+        });
       }
     }
 
-    return { batchId, runs: dispatchedRuns };
+    return { batchId, mode: effectiveMode, steps: normalizedSteps, runs: dispatchedRuns };
   }
 
   private launchDelegationBatch(params: {
     taskId: string;
     masterAgentId: AgentId;
     originalPrompt: string;
-    mode: 'parallel' | 'pipeline';
-    steps: Array<{ rawMention: string; body: string }>;
+    mode: DelegationMode;
+    steps: DelegationStepInput[];
     baseInput?: StartRunInput;
     baseOpts?: {
       isFork?: boolean;
@@ -8373,7 +8412,7 @@ rl.on('line', async (line) => {
     batch: {
       batchId: string;
       taskId: string;
-      mode: 'parallel' | 'pipeline';
+      mode: DelegationMode;
     },
     result: {
       runId: string;
@@ -8419,9 +8458,9 @@ rl.on('line', async (line) => {
 
   private parseCoordinatorDelegationPlan(
     rawText: string,
-    fallbackMode: 'parallel' | 'pipeline',
-    fallbackSteps: Array<{ rawMention: string; body: string }>
-  ): { mode: 'parallel' | 'pipeline'; steps: Array<{ rawMention: string; body: string }> } {
+    fallbackMode: DelegationMode,
+    fallbackSteps: DelegationStepInput[]
+  ): { mode: DelegationMode; steps: DelegationStepInput[] } {
     const tagMatch = rawText.match(/<phasor_delegation_plan>\s*([\s\S]*?)\s*<\/phasor_delegation_plan>/i);
     if (!tagMatch) {
       return { mode: fallbackMode, steps: fallbackSteps };
@@ -8433,7 +8472,13 @@ rl.on('line', async (line) => {
         .trim();
       const parsed = JSON.parse(cleaned) as {
         mode?: string;
-        steps?: Array<{ agent?: string; prompt?: string }>;
+        steps?: Array<{
+          id?: string;
+          agent?: string;
+          prompt?: string;
+          dependsOn?: unknown;
+          depends_on?: unknown;
+        }>;
       };
       const allowedHandles = new Set(
         fallbackSteps.map((s) => normalizeMentionAlias(s.rawMention))
@@ -8446,7 +8491,7 @@ rl.on('line', async (line) => {
       allowedHandles.add('cbc');
       allowedHandles.add('omp');
 
-      const parsedSteps: Array<{ rawMention: string; body: string }> = [];
+      const parsedSteps: DelegationStepInput[] = [];
       if (Array.isArray(parsed.steps)) {
         for (const st of parsed.steps) {
           const rawAgent = String(st?.agent ?? '').replace(/^@/, '').trim();
@@ -8454,21 +8499,40 @@ rl.on('line', async (line) => {
           if (!rawAgent || !body) continue;
           const norm = normalizeMentionAlias(rawAgent);
           if (!allowedHandles.has(norm)) continue;
-          parsedSteps.push({ rawMention: rawAgent, body });
+          const rawId = typeof st?.id === 'string' && st.id.trim() ? st.id.trim() : undefined;
+          const rawDeps = Array.isArray(st?.dependsOn)
+            ? st.dependsOn
+            : Array.isArray(st?.depends_on)
+              ? st.depends_on
+              : [];
+          const dependsOn = rawDeps
+            .map((d) => String(d ?? '').trim())
+            .filter((d) => d.length > 0);
+          parsedSteps.push({
+            rawMention: rawAgent,
+            body,
+            ...(rawId ? { id: rawId } : {}),
+            ...(dependsOn.length > 0 ? { dependsOn } : {})
+          });
         }
       }
       if (parsedSteps.length === 0) {
         return { mode: fallbackMode, steps: fallbackSteps };
       }
-      const mode: 'parallel' | 'pipeline' =
+      const requestedMode: DelegationMode =
         parsedSteps.length >= 2
-          ? parsed.mode === 'parallel'
-            ? 'parallel'
+          ? parsed.mode === 'dag'
+            ? 'dag'
             : parsed.mode === 'pipeline'
               ? 'pipeline'
-              : fallbackMode
+              : parsed.mode === 'parallel'
+                ? 'parallel'
+                : parsedSteps.some((s) => s.dependsOn && s.dependsOn.length > 0)
+                  ? 'dag'
+                  : fallbackMode
           : 'parallel';
-      return { mode, steps: parsedSteps };
+      const normalized = normalizeDelegationPlan(requestedMode, parsedSteps);
+      return { mode: normalized.mode, steps: parsedSteps };
     } catch {
       return { mode: fallbackMode, steps: fallbackSteps };
     }
@@ -8519,7 +8583,9 @@ rl.on('line', async (line) => {
         mode: resolved.mode,
         summary: pendingPlan.originalPrompt,
         tasks: resolved.steps.map((st) => ({
+          ...(st.id ? { id: st.id } : {}),
           agent: normalizeMentionAlias(st.rawMention),
+          ...(st.dependsOn && st.dependsOn.length > 0 ? { dependsOn: st.dependsOn } : {}),
           prompt: st.body
         }))
       };
@@ -8610,8 +8676,17 @@ rl.on('line', async (line) => {
     const stepCount = toolCalls > 0 ? toolCalls : thoughts;
 
     const existingResultIdx = batch.results.findIndex((r) => r.runId === run.id);
+    const stepId =
+      batch.stepIdByRunId.get(run.id) ??
+      (typeof delNode?.meta?.delegationStepId === 'string' ? delNode.meta.delegationStepId : undefined);
+    const stepIndex =
+      typeof delNode?.meta?.pipelineStepIndex === 'number'
+        ? delNode.meta.pipelineStepIndex
+        : undefined;
     const resultRecord = {
       runId: run.id,
+      stepId,
+      stepIndex,
       agentId: run.agentId,
       model: run.model,
       specialist: delNode?.meta?.specialist ?? null,
@@ -8629,24 +8704,15 @@ rl.on('line', async (line) => {
       batch.results.push(resultRecord);
     }
 
+    if (stepId && (wasSkipped || finalStatus === 'completed')) {
+      batch.completedOrSkippedStepIds.add(stepId);
+    }
+
     const callerStillRunning = Boolean(
       batch.callerRunId && this.store.getRun(batch.callerRunId)?.status === 'running'
     );
     if (!callerStillRunning && finalStatus !== 'cancelled') {
       this.emitDelegationResultNode(batch, resultRecord);
-    }
-
-    if (batch.pendingRunIds.size > 0) return;
-
-    // For sequential pipelines: if a step failed / rate-limited / was stopped (and NOT skipped),
-    // pause the pipeline so the user can Retry that step or Skip & Continue to the next queued step.
-    if (
-      batch.mode === 'pipeline' &&
-      batch.remainingPipelineSteps.length > 0 &&
-      !wasSkipped &&
-      finalStatus !== 'completed'
-    ) {
-      return;
     }
 
     this.advanceDelegationBatch(batchId);
@@ -8655,7 +8721,6 @@ rl.on('line', async (line) => {
   private advanceDelegationBatch(batchId: string): boolean {
     const batch = this.delegationBatches.get(batchId);
     if (!batch) return false;
-    if (batch.pendingRunIds.size > 0) return false;
 
     const task = this.store.getTask(batch.taskId);
     if (!task) {
@@ -8665,54 +8730,95 @@ rl.on('line', async (line) => {
 
     const diffBlock = this.buildWorkspaceDiffSummaryBlock(task.worktreePath);
 
-    // Sequential pipeline: advance to the next queued agent with all prior step outputs + workspace diff stat
-    if (batch.mode === 'pipeline' && batch.remainingPipelineSteps.length > 0) {
-      const nextStep = batch.remainingPipelineSteps.shift()!;
-      const priorSummary = batch.results
-        .map(
-          (r, idx) =>
-            `### 前序步骤 ${idx + 1}（@${r.agentId}，状态：${r.status}）\n- 任务：${r.prompt}\n- 产出结果：\n${r.summary}`
-        )
-        .join('\n\n');
-      const priorContextParts = [
-        `[流水线前序智能体产出，请基于此结果继续完成你的步骤]`,
-        priorSummary
-      ];
-      if (diffBlock) {
-        priorContextParts.push(diffBlock);
-      }
-      const priorContextBlock = priorContextParts.join('\n\n');
+    // Launch any queued pipeline / DAG steps whose upstream dependencies are all completed or skipped
+    if (batch.remainingSteps.length > 0) {
+      const readySteps = batch.remainingSteps.filter((st) =>
+        st.dependsOnStepIds.every((depId) => batch.completedOrSkippedStepIds.has(depId))
+      );
 
-      setTimeout(() => {
-        try {
-          this.startRun(
-            batch.taskId,
-            { prompt: `@${nextStep.rawMention} ${nextStep.body}` },
-            {
-              skipActiveRunConflict: true,
-              skipCoordinatorPlan: true,
-              delegationBatchId: batch.batchId,
-              delegationPriorContext: priorContextBlock,
-              existingQueuedRunId: nextStep.queuedRunId,
-              existingQueuedNodeId: nextStep.queuedNodeId,
-              pipelineStepIndex: nextStep.stepIndex,
-              rawMention: nextStep.rawMention,
-              delegationCapability: nextStep.capability,
-              delegationRef: nextStep.ref,
-              delegationModelOverride: nextStep.model
+      if (readySteps.length > 0) {
+        const readyRunIds = new Set(readySteps.map((st) => st.queuedRunId));
+        batch.remainingSteps = batch.remainingSteps.filter((st) => !readyRunIds.has(st.queuedRunId));
+
+        for (const nextStep of readySteps) {
+          // Mark pending synchronously before setTimeout so concurrent completions cannot trigger premature synthesis
+          batch.pendingRunIds.add(nextStep.queuedRunId);
+          this.runToDelegationBatch.set(nextStep.queuedRunId, batch.batchId);
+
+          const upstreamResults =
+            batch.mode === 'dag'
+              ? nextStep.dependsOnStepIds
+                  .map((depId) => {
+                    const depRunId = batch.stepRunIdByStepId.get(depId);
+                    return depRunId ? batch.results.find((r) => r.runId === depRunId) : undefined;
+                  })
+                  .filter((r): r is NonNullable<typeof r> => Boolean(r))
+              : batch.results;
+
+          const effectiveUpstream = upstreamResults.length > 0 ? upstreamResults : batch.results;
+          const priorSummary = effectiveUpstream
+            .map((r, idx) => {
+              const displayStepNum = typeof r.stepIndex === 'number' ? r.stepIndex + 1 : idx + 1;
+              const prefix =
+                batch.mode === 'dag'
+                  ? `### 上游依赖 步骤 ${displayStepNum}（@${r.agentId}，状态：${r.status}）`
+                  : `### 前序步骤 ${displayStepNum}（@${r.agentId}，状态：${r.status}）`;
+              return `${prefix}\n- 任务：${r.prompt}\n- 产出结果：\n${r.summary}`;
+            })
+            .join('\n\n');
+          const headerLine =
+            batch.mode === 'dag' && effectiveUpstream.length > 1
+              ? `[前序依赖智能体产出（共 ${effectiveUpstream.length} 项汇聚），请综合以下上游结果继续完成你的步骤]`
+              : `[流水线前序智能体产出，请基于此结果继续完成你的步骤]`;
+          const priorContextParts = [headerLine, priorSummary];
+          if (diffBlock) {
+            priorContextParts.push(diffBlock);
+          }
+          const priorContextBlock = priorContextParts.join('\n\n');
+
+          setTimeout(() => {
+            try {
+              this.startRun(
+                batch.taskId,
+                { prompt: `@${nextStep.rawMention} ${nextStep.body}` },
+                {
+                  skipActiveRunConflict: true,
+                  skipCoordinatorPlan: true,
+                  delegationBatchId: batch.batchId,
+                  delegationPriorContext: priorContextBlock,
+                  existingQueuedRunId: nextStep.queuedRunId,
+                  existingQueuedNodeId: nextStep.queuedNodeId,
+                  pipelineStepIndex: nextStep.stepIndex,
+                  delegationStepId: nextStep.stepId,
+                  delegationStage: nextStep.stageIndex,
+                  dependsOnStepIds: nextStep.dependsOnStepIds,
+                  dependsOnStepNumbers: nextStep.dependsOnStepNumbers,
+                  rawMention: nextStep.rawMention,
+                  delegationCapability: nextStep.capability,
+                  delegationRef: nextStep.ref,
+                  delegationModelOverride: nextStep.model
+                }
+              );
+            } catch (err) {
+              batch.pendingRunIds.delete(nextStep.queuedRunId);
+              this.runToDelegationBatch.delete(nextStep.queuedRunId);
+              this.log(
+                'warn',
+                'delegation',
+                `Delegated step @${nextStep.rawMention} failed to start: ${err instanceof Error ? err.message : String(err)}`
+              );
             }
-          );
-        } catch (err) {
-          this.log(
-            'warn',
-            'delegation',
-            `Pipeline step @${nextStep.rawMention} failed to start: ${err instanceof Error ? err.message : String(err)}`
-          );
-          this.delegationBatches.delete(batchId);
+          }, 100).unref?.();
         }
-      }, 100).unref?.();
-      return true;
+        return true;
+      }
     }
+
+    // Still running other parallel/staged steps
+    if (batch.pendingRunIds.size > 0) return false;
+
+    // Paused because downstream steps remain blocked by a failed/stopped/rate-limited upstream step
+    if (batch.remainingSteps.length > 0) return false;
 
     // Wait for the dispatching coordinator MCP turn to conclude before waking synthesis
     if (batch.callerRunId && this.store.getRun(batch.callerRunId)?.status === 'running') {
@@ -8893,17 +8999,20 @@ rl.on('line', async (line) => {
 
   /**
    * Autonomous multi-agent inline delegation entrypoint invoked by any coordinator via MCP
-   * (`phasor_delegate_agents`). Supports single, parallel fan-out, and sequential pipeline batches.
+   * (`phasor_delegate_agents`). Supports single, parallel fan-out, sequential pipeline,
+   * and staged fan-out/fan-in diamond DAG batches.
    */
   delegateAgentsFromMcp(params: {
     taskId?: string;
     callerRunId?: string;
     viaStdioBridge?: boolean;
-    mode: 'parallel' | 'pipeline';
+    mode: DelegationMode;
     summary?: string;
     tasks: Array<{
+      id?: string;
       agent: string;
       prompt: string;
+      dependsOn?: string[];
       capability?: 'readOnly' | 'write';
       model?: string | null;
       ref?: string;
@@ -8912,9 +9021,12 @@ rl.on('line', async (line) => {
     ok: boolean;
     batchId: string | null;
     taskId: string;
-    mode: 'parallel' | 'pipeline';
+    mode: DelegationMode;
     dispatched: Array<{
       runId: string;
+      stepId: string;
+      stageIndex: number;
+      dependsOn: string[];
       agentId: AgentId;
       model: string | null;
       status: string;
@@ -8963,13 +9075,7 @@ rl.on('line', async (line) => {
     for (const a of detectAgents()) allowedHandles.add(a.id.toLowerCase());
     for (const s of this.listSpecialists()) allowedHandles.add(s.handle.toLowerCase());
 
-    const steps: Array<{
-      rawMention: string;
-      body: string;
-      model?: string | null;
-      capability?: 'readOnly' | 'write';
-      ref?: string;
-    }> = [];
+    const steps: DelegationStepInput[] = [];
     for (const item of cappedTasks) {
       const rawAgent = item.agent.replace(/^@/, '').trim();
       const norm = normalizeMentionAlias(rawAgent);
@@ -8981,29 +9087,39 @@ rl.on('line', async (line) => {
         throw new Error(`Unknown agent "${item.agent}". Available agents: ${availableList || 'simulator'}`);
       }
       steps.push({
+        id: item.id,
         rawMention: rawAgent,
         body: item.prompt.trim(),
+        dependsOn: item.dependsOn,
         model: item.model ?? null,
         capability: item.capability ?? 'write',
         ref: item.ref
       });
     }
 
-    const effectiveMode: 'parallel' | 'pipeline' =
-      steps.length >= 2 && params.mode === 'pipeline' ? 'pipeline' : 'parallel';
+    const hasExplicitDeps = steps.some((s) => Array.isArray(s.dependsOn) && s.dependsOn.length > 0);
+    const requestedMode: DelegationMode =
+      steps.length >= 2
+        ? hasExplicitDeps || params.mode === 'dag'
+          ? 'dag'
+          : params.mode === 'pipeline'
+            ? 'pipeline'
+            : 'parallel'
+        : 'parallel';
     const masterAgentId: AgentId = callerRun?.agentId ?? task.activeAgentId;
     const originalPrompt =
       params.summary?.trim() ||
       steps.map((s) => `@${s.rawMention}: ${s.body.slice(0, 120)}`).join(' | ');
 
-    const { batchId, runs } = this.launchDelegationBatchDetailed({
-      taskId,
-      masterAgentId,
-      originalPrompt,
-      mode: effectiveMode,
-      callerRunId: callerRun?.id ?? null,
-      steps
-    });
+    const { batchId, mode: effectiveMode, steps: normalizedSteps, runs } =
+      this.launchDelegationBatchDetailed({
+        taskId,
+        masterAgentId,
+        originalPrompt,
+        mode: requestedMode,
+        callerRunId: callerRun?.id ?? null,
+        steps
+      });
 
     // When an agent invokes /api/mcp/rpc directly via HTTP fallback (e.g. curl/Invoke-RestMethod)
     // instead of a native MCP tool call, synthesize a structured phasor_delegate_agents trace node
@@ -9025,9 +9141,11 @@ rl.on('line', async (line) => {
         const dispatchArgs = {
           mode: effectiveMode,
           summary: originalPrompt,
-          tasks: steps.map((st, idx) => ({
+          tasks: normalizedSteps.map((st, idx) => ({
+            id: st.stepId,
             agent: normalizeMentionAlias(st.rawMention),
             prompt: st.body,
+            ...(st.dependsOnStepIds.length > 0 ? { dependsOn: st.dependsOnStepIds } : {}),
             capability: st.capability ?? 'write',
             ...(st.ref ? { ref: st.ref } : {}),
             ...(runs[idx]?.model ? { model: runs[idx].model } : {})
@@ -9061,7 +9179,12 @@ rl.on('line', async (line) => {
               ok: true,
               batchId: batchId ?? null,
               mode: effectiveMode,
-              dispatched: runs.map((r) => ({ agentId: r.agentId, runId: r.id }))
+              dispatched: runs.map((r, idx) => ({
+                agentId: r.agentId,
+                runId: r.id,
+                stepId: normalizedSteps[idx]?.stepId,
+                stageIndex: normalizedSteps[idx]?.stageIndex ?? 0
+              }))
             },
             null,
             2
@@ -9083,11 +9206,14 @@ rl.on('line', async (line) => {
       mode: effectiveMode,
       dispatched: runs.map((r, idx) => ({
         runId: r.id,
+        stepId: normalizedSteps[idx]?.stepId ?? `step-${idx + 1}`,
+        stageIndex: normalizedSteps[idx]?.stageIndex ?? 0,
+        dependsOn: normalizedSteps[idx]?.dependsOnStepIds ?? [],
         agentId: r.agentId,
         model: r.model,
         status: r.status,
-        capability: steps[idx]?.capability ?? 'write',
-        ref: steps[idx]?.ref ?? null
+        capability: normalizedSteps[idx]?.capability ?? 'write',
+        ref: normalizedSteps[idx]?.ref ?? null
       }))
     };
   }
@@ -9116,12 +9242,14 @@ rl.on('line', async (line) => {
         ? meta.delegationBatchId.trim()
         : undefined;
     const batch = batchId ? this.delegationBatches.get(batchId) : undefined;
+    const stepId =
+      batch?.stepIdByRunId.get(runId) ??
+      (typeof meta.delegationStepId === 'string' ? meta.delegationStepId : undefined);
     if (batch) {
       batch.skippedRunIds.delete(runId);
+      if (stepId) batch.completedOrSkippedStepIds.delete(stepId);
       batch.results = batch.results.filter((r) => r.runId !== runId);
-      batch.remainingPipelineSteps = batch.remainingPipelineSteps.filter(
-        (st) => st.queuedRunId !== runId
-      );
+      batch.remainingSteps = batch.remainingSteps.filter((st) => st.queuedRunId !== runId);
     }
 
     const specialistHandle =
@@ -9158,6 +9286,14 @@ rl.on('line', async (line) => {
         existingQueuedRunId: runId,
         existingQueuedNodeId: delNode.id,
         pipelineStepIndex: stepIndex,
+        delegationStepId: stepId,
+        delegationStage: typeof meta.delegationStage === 'number' ? meta.delegationStage : undefined,
+        dependsOnStepIds: Array.isArray(meta.dependsOnStepIds)
+          ? (meta.dependsOnStepIds as string[])
+          : undefined,
+        dependsOnStepNumbers: Array.isArray(meta.dependsOnStepNumbers)
+          ? (meta.dependsOnStepNumbers as number[])
+          : undefined,
         rawMention,
         delegationCapability:
           meta.capability === 'readOnly' || meta.capability === 'write'
@@ -9200,13 +9336,19 @@ rl.on('line', async (line) => {
 
     batch.pendingRunIds.delete(runId);
     batch.skippedRunIds.add(runId);
-    batch.remainingPipelineSteps = batch.remainingPipelineSteps.filter(
-      (st) => st.queuedRunId !== runId
-    );
+    batch.remainingSteps = batch.remainingSteps.filter((st) => st.queuedRunId !== runId);
+    const skippedStepId =
+      batch.stepIdByRunId.get(runId) ??
+      (typeof meta.delegationStepId === 'string' ? meta.delegationStepId : undefined);
+    if (skippedStepId) {
+      batch.completedOrSkippedStepIds.add(skippedStepId);
+    }
 
     const existingResultIdx = batch.results.findIndex((r) => r.runId === runId);
     const skippedRecord = {
       runId,
+      stepId: skippedStepId,
+      stepIndex: typeof meta.pipelineStepIndex === 'number' ? meta.pipelineStepIndex : undefined,
       agentId: existingRun.agentId,
       prompt: delNode?.content ?? existingRun.prompt,
       status: 'skipped',

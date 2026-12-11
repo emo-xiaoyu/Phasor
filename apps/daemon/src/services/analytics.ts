@@ -111,7 +111,7 @@ function classifyToolKind(node: EventNode): string {
 interface CachedRunTreeStats {
   toolKinds: Record<string, number>;
   isDelegation: boolean;
-  delegationMode: 'pipeline' | 'parallel' | null;
+  delegationMode: 'pipeline' | 'parallel' | 'dag' | null;
 }
 
 interface CachedTaskTreeFile {
@@ -159,7 +159,7 @@ function readTaskTreeStats(treesDir: string, taskId: string): Map<string, Cached
           const st = ensure(node.runId);
           st.isDelegation = true;
           const mode = node.meta?.delegationMode;
-          if (mode === 'pipeline' || mode === 'parallel') {
+          if (mode === 'pipeline' || mode === 'parallel' || mode === 'dag') {
             st.delegationMode = mode;
           }
         } else if (node.type === 'tool_call') {
@@ -505,7 +505,7 @@ export function computeUsageAnalytics(params: {
     if (runTree) {
       if (runTree.isDelegation) {
         delegatedRunsCount += 1;
-        if (runTree.delegationMode === 'pipeline') pipelineDelegationsCount += 1;
+        if (runTree.delegationMode === 'pipeline' || runTree.delegationMode === 'dag') pipelineDelegationsCount += 1;
         else parallelDelegationsCount += 1;
       }
       for (const [kind, cnt] of Object.entries(runTree.toolKinds)) {

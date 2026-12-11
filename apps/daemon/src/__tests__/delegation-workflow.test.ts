@@ -361,4 +361,132 @@ describe('Delegation Workflow, Full Report Aggregation & Interactive Follow-Up',
     expect(synthRun?.prompt).toContain('backend-bug-review');
     expect(synthRun?.prompt).toContain('frontend-bug-review');
   }, 20_000);
+
+  it('dispatches staged fan-out/fan-in DAG ([A || B] -> C) via MCP phasor_delegate_agents and converges upstream reports', async () => {
+    const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'phasor-dag-data-'));
+    const repoDir = fs.mkdtempSync(path.join(os.tmpdir(), 'phasor-dag-repo-'));
+    fs.writeFileSync(path.join(repoDir, 'README.md'), '# DAG Test\n', 'utf8');
+
+    const runtime = new PhasorRuntime(dataDir);
+    const terminals = new TerminalManager();
+    const app = createDaemonApp({
+      runtime,
+      terminals,
+      host: '127.0.0.1',
+      port: 4318,
+      dataDir
+    });
+
+    cleanups.push(() => {
+      terminals.closeAll();
+      runtime.dispose();
+      fs.rmSync(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+      fs.rmSync(repoDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    });
+
+    const task = runtime.createTask(
+      CreateTaskInputSchema.parse({
+        title: 'DAG Convergence Task',
+        repoPath: repoDir,
+        activeAgentId: 'simulator',
+        useWorktree: false
+      })
+    );
+
+    const rpcRes = await app.request('/api/mcp/rpc', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Phasor-Task-Id': task.id
+      },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 21,
+        method: 'tools/call',
+        params: {
+          name: 'phasor_delegate_agents',
+          arguments: {
+            mode: 'dag',
+            summary: 'Parallel audit converging into unified remediation plan',
+            tasks: [
+              {
+                id: 'backend',
+                agent: 'simulator',
+                capability: 'readOnly',
+                prompt: 'Inspect backend API handlers'
+              },
+              {
+                id: 'frontend',
+                agent: 'simulator',
+                capability: 'readOnly',
+                prompt: 'Inspect frontend React state'
+              },
+              {
+                id: 'converge',
+                agent: 'simulator',
+                dependsOn: ['backend', 'frontend'],
+                prompt: 'Combine backend and frontend findings into one fix plan'
+              }
+            ]
+          }
+        }
+      })
+    });
+
+    expect(rpcRes.status).toBe(200);
+    const rpcJson = (await rpcRes.json()) as {
+      result?: { isError?: boolean; content?: Array<{ text: string }> };
+    };
+    expect(rpcJson.result?.isError).not.toBe(true);
+    const payload = JSON.parse(rpcJson.result?.content?.[0]?.text ?? '{}') as {
+      ok: boolean;
+      mode: string;
+      dispatched: Array<{
+        runId: string;
+        stepId: string;
+        stageIndex: number;
+        dependsOn: string[];
+        status: string;
+      }>;
+    };
+
+    expect(payload.ok).toBe(true);
+    expect(payload.mode).toBe('dag');
+    expect(payload.dispatched).toHaveLength(3);
+    expect(payload.dispatched.map((d) => d.stageIndex)).toEqual([0, 0, 1]);
+    expect(payload.dispatched[2].dependsOn).toEqual(['backend', 'frontend']);
+    expect(payload.dispatched[2].status).toBe('queued');
+
+    const [backendStep, frontendStep, convergeStep] = payload.dispatched;
+
+    await waitForCondition(() => {
+      const runs = runtime.listRuns(task.id);
+      const r1 = runs.find((r) => r.id === backendStep.runId);
+      const r2 = runs.find((r) => r.id === frontendStep.runId);
+      const r3 = runs.find((r) => r.id === convergeStep.runId);
+      const synthNode = runtime
+        .listTreeNodes(task.id)
+        .find((n) => n.type === 'status' && n.meta?.isDelegationSynthesis === true);
+      const synthRun = synthNode ? runs.find((r) => r.id === synthNode.runId) : null;
+      return (
+        r1?.status === 'completed' &&
+        r2?.status === 'completed' &&
+        r3?.status === 'completed' &&
+        synthRun?.status === 'completed'
+      );
+    }, 20_000);
+
+    const nodes = runtime.listTreeNodes(task.id);
+    const delNodes = nodes.filter((n) => n.type === 'delegation');
+    expect(delNodes).toHaveLength(3);
+    const convergeNode = delNodes.find((n) => n.runId === convergeStep.runId);
+    expect(convergeNode?.meta?.delegationMode).toBe('dag');
+    expect(convergeNode?.meta?.delegationStage).toBe(1);
+    expect(convergeNode?.meta?.dependsOnStepNumbers).toEqual([1, 2]);
+
+    const resultNodes = nodes.filter(
+      (n) => n.type === 'status' && n.meta?.kind === 'delegation_result'
+    );
+    expect(resultNodes).toHaveLength(3);
+  }, 25_000);
 });

@@ -135,7 +135,7 @@ interface ParsedToolStep {
   target: string;
   planSteps?: PlanStepItem[];
   delegatedTasks?: DelegatedTaskPreview[];
-  delegationMode?: 'parallel' | 'pipeline';
+  delegationMode?: 'parallel' | 'pipeline' | 'dag';
   diffSummary?: FileDiffSummary | null;
   filePathToOpen: string | null;
   lineStart?: number | null;
@@ -354,7 +354,7 @@ function buildPhasorDelegationStepFields(
   toolName: 'phasor_delegate_agents' | 'phasor_spawn_worker';
   target: string;
   delegatedTasks?: DelegatedTaskPreview[];
-  delegationMode?: 'parallel' | 'pipeline';
+  delegationMode?: 'parallel' | 'pipeline' | 'dag';
   filePathToOpen: null;
   inputPreview: string;
 } | null {
@@ -402,14 +402,28 @@ function buildPhasorDelegationStepFields(
   const labels = delegatedTasks
     .map((tk) => tk.ref || `@${tk.agentId}`)
     .filter(Boolean);
-  const delegationMode: 'parallel' | 'pipeline' =
-    effectiveParams.mode === 'pipeline' ? 'pipeline' : 'parallel';
+  const hasExplicitDeps = taskItems.some((tk) => {
+    const deps = Array.isArray(tk.dependsOn)
+      ? tk.dependsOn
+      : Array.isArray(tk.depends_on)
+        ? tk.depends_on
+        : [];
+    return deps.some((d) => typeof d === 'string' && d.trim().length > 0);
+  });
+  const delegationMode: 'parallel' | 'pipeline' | 'dag' =
+    effectiveParams.mode === 'dag' || hasExplicitDeps
+      ? 'dag'
+      : effectiveParams.mode === 'pipeline'
+        ? 'pipeline'
+        : 'parallel';
   const modeTag =
-    delegationMode === 'pipeline'
-      ? 'pipeline'
-      : delegatedTasks.length > 1
-        ? 'parallel'
-        : '';
+    delegationMode === 'dag'
+      ? 'dag'
+      : delegationMode === 'pipeline'
+        ? 'pipeline'
+        : delegatedTasks.length > 1
+          ? 'parallel'
+          : '';
   const target =
     labels.length > 0
       ? `${labels.join(', ')}${modeTag ? ` (${modeTag})` : ''}`
@@ -437,7 +451,7 @@ export function classifyToolCall(
   target: string;
   planSteps?: PlanStepItem[];
   delegatedTasks?: DelegatedTaskPreview[];
-  delegationMode?: 'parallel' | 'pipeline';
+  delegationMode?: 'parallel' | 'pipeline' | 'dag';
   diffSummary?: FileDiffSummary | null;
   filePathToOpen: string | null;
   lineStart?: number | null;
@@ -1976,9 +1990,11 @@ export function ExecutionTraceView({
                 })}
                 {step.delegatedTasks.length > 1 && step.delegationMode && (
                   <span className="shrink-0 rounded-full bg-sky-50 px-1.5 py-0 text-[10px] font-medium text-sky-700">
-                    {step.delegationMode === 'pipeline'
-                      ? t.delegationCard.pipelineMode
-                      : t.delegationCard.parallelMode}
+                    {step.delegationMode === 'dag'
+                      ? t.delegationCard.dagMode
+                      : step.delegationMode === 'pipeline'
+                        ? t.delegationCard.pipelineMode
+                        : t.delegationCard.parallelMode}
                   </span>
                 )}
               </span>

@@ -24,7 +24,7 @@ import {
   X
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api';
 import { useI18n } from '../i18n';
 import { extractSubagentWorkers } from '../lib/subagent-tracker';
@@ -205,9 +205,11 @@ export interface DelegationRunCardProps {
   onTrace: (id: string) => void;
 }
 
+export type DelegationDisplayMode = 'parallel' | 'pipeline' | 'dag';
+
 export interface DelegationGroupCardProps {
   entries: DelegationRunEntry[];
-  delegationMode?: 'parallel' | 'pipeline' | null;
+  delegationMode?: DelegationDisplayMode | null;
   mainAgentId: AgentId;
   mainModel?: string | null;
   selectedRunId?: string | null;
@@ -222,6 +224,7 @@ function DelegatedAgentCard({
   followUpTurns = [],
   delegationMode = null,
   stepNumber = null,
+  dependsOnStepNumbers = [],
   isSelected = false,
   onOpenDetail,
   onTrace
@@ -230,8 +233,9 @@ function DelegatedAgentCard({
   executionNodes: EventNode[];
   run?: Run;
   followUpTurns?: DelegationFollowUpTurn[];
-  delegationMode?: 'parallel' | 'pipeline' | null;
+  delegationMode?: DelegationDisplayMode | null;
   stepNumber?: number | null;
+  dependsOnStepNumbers?: number[];
   isSelected?: boolean;
   onOpenDetail: (runId: string) => void;
   onTrace: (id: string) => void;
@@ -462,6 +466,12 @@ function DelegatedAgentCard({
                 {stepNumber}
               </span>
             )}
+            {delegationMode === 'dag' && dependsOnStepNumbers.length > 0 && (
+              <span className="rounded-full bg-violet-50/90 px-1.5 py-0.5 text-[10px] font-medium text-violet-600">
+                {t.delegationCard.convergesFrom}
+                {dependsOnStepNumbers.join(', ')}
+              </span>
+            )}
           </span>
           <span className={`inline-flex items-center gap-1 font-medium ${statusMeta.textClass}`}>
             {statusMeta.icon}
@@ -571,7 +581,7 @@ function DelegatedAgentCard({
               </button>
             )}
 
-            {delegationMode === 'pipeline' &&
+            {(delegationMode === 'pipeline' || delegationMode === 'dag') &&
               (isRunning || isFailed || isCancelled || isRateLimited || isQueued) && (
                 <button
                   type="button"
@@ -660,7 +670,7 @@ function DelegatedAgentCard({
           onSelect: () => void api.retryDelegationRun(delegationNode.runId)
         });
         if (
-          delegationMode === 'pipeline' &&
+          (delegationMode === 'pipeline' || delegationMode === 'dag') &&
           (isRunning || isFailed || isCancelled || isRateLimited || isQueued)
         ) {
           items.push({
@@ -904,6 +914,347 @@ function PipelineRelayConnector({
   );
 }
 
+function getOpticalAnchors(count: number): number[] {
+  if (count <= 1) return [160];
+  if (count === 2) return [76, 244];
+  if (count === 3) return [48, 160, 272];
+  const span = 240;
+  const start = 40;
+  const step = span / (count - 1);
+  return Array.from({ length: count }, (_, i) => Math.round(start + i * step));
+}
+
+function StageOpticalRelayConnector({
+  fromEntries,
+  toEntries,
+  state,
+  label
+}: {
+  fromEntries: DelegationRunEntry[];
+  toEntries: DelegationRunEntry[];
+  state: PipelineRelayState;
+  label: string;
+}) {
+  const rawId = useId();
+  const uid = rawId.replace(/[^a-zA-Z0-9_-]/g, '');
+
+  // Single-to-single reuses the crisp vertical optical beam
+  if (fromEntries.length <= 1 && toEntries.length <= 1) {
+    return <PipelineRelayConnector state={state} label={label} />;
+  }
+
+  const fromAnchors = getOpticalAnchors(fromEntries.length);
+  const toAnchors = getOpticalAnchors(toEntries.length);
+  const isFanOut = fromEntries.length === 1 && toEntries.length > 1;
+  const isFanIn = fromEntries.length > 1 && toEntries.length === 1;
+
+  const paths: Array<{
+    key: string;
+    d: string;
+    branchState: PipelineRelayState;
+  }> = [];
+
+  if (isFanOut) {
+    const fx = fromAnchors[0];
+    toAnchors.forEach((tx, idx) => {
+      const targetStatus = toEntries[idx]?.run?.status;
+      const branchState: PipelineRelayState =
+        targetStatus === 'running'
+          ? 'active'
+          : state === 'charging'
+            ? 'charging'
+            : targetStatus && targetStatus !== 'queued'
+              ? 'done'
+              : state === 'blocked'
+                ? 'blocked'
+                : 'pending';
+      paths.push({
+        key: `fo-${idx}`,
+        d: `M ${fx} 3 C ${fx} 22, ${tx} 18, ${tx} 39`,
+        branchState
+      });
+    });
+  } else if (isFanIn) {
+    const tx = toAnchors[0];
+    const targetStatus = toEntries[0]?.run?.status;
+    fromAnchors.forEach((fx, idx) => {
+      const srcStatus = fromEntries[idx]?.run?.status;
+      const branchState: PipelineRelayState =
+        targetStatus === 'running'
+          ? 'active'
+          : srcStatus === 'running'
+            ? 'charging'
+            : srcStatus === 'completed'
+              ? 'done'
+              : srcStatus === 'failed' || srcStatus === 'cancelled' || srcStatus === 'rate_limited'
+                ? 'blocked'
+                : 'pending';
+      paths.push({
+        key: `fi-${idx}`,
+        d: `M ${fx} 3 C ${fx} 23, ${tx} 19, ${tx} 39`,
+        branchState
+      });
+    });
+  } else {
+    // N -> M: converge through central optical prism (160, 21) then fan out
+    fromAnchors.forEach((fx, idx) => {
+      const srcStatus = fromEntries[idx]?.run?.status;
+      const branchState: PipelineRelayState =
+        state === 'active'
+          ? 'active'
+          : srcStatus === 'running'
+            ? 'charging'
+            : srcStatus === 'completed'
+              ? 'done'
+              : srcStatus === 'failed' || srcStatus === 'cancelled' || srcStatus === 'rate_limited'
+                ? 'blocked'
+                : 'pending';
+      paths.push({
+        key: `in-${idx}`,
+        d: `M ${fx} 3 C ${fx} 14, 160 12, 160 21`,
+        branchState
+      });
+    });
+    toAnchors.forEach((tx, idx) => {
+      const targetStatus = toEntries[idx]?.run?.status;
+      const branchState: PipelineRelayState =
+        targetStatus === 'running'
+          ? 'active'
+          : state === 'charging'
+            ? 'charging'
+            : targetStatus && targetStatus !== 'queued'
+              ? 'done'
+              : state === 'blocked'
+                ? 'blocked'
+                : 'pending';
+      paths.push({
+        key: `out-${idx}`,
+        d: `M 160 21 C 160 30, ${tx} 28, ${tx} 39`,
+        branchState
+      });
+    });
+  }
+
+  return (
+    <div className="relative flex items-stretch" title={label} aria-label={label}>
+      <div className="hidden w-12 shrink-0 sm:block md:w-16" aria-hidden="true" />
+      <div className="flex flex-1 items-center justify-center px-2">
+        <svg
+          viewBox="0 0 320 42"
+          preserveAspectRatio="xMidYMid meet"
+          className="h-[42px] w-full max-w-[460px] overflow-visible"
+          aria-hidden="true"
+        >
+          <defs>
+            <linearGradient id={`${uid}-active`} x1="0%" y1="0%" x2="0%" y2="100%">
+              <stop offset="0%" stopColor="#10b981" />
+              <stop offset="52%" stopColor="#0ea5e9" />
+              <stop offset="100%" stopColor="#8b5cf6" />
+            </linearGradient>
+            <linearGradient id={`${uid}-done`} x1="0%" y1="0%" x2="0%" y2="100%">
+              <stop offset="0%" stopColor="#6ee7b7" />
+              <stop offset="55%" stopColor="#5eead4" />
+              <stop offset="100%" stopColor="#7dd3fc" />
+            </linearGradient>
+            <linearGradient id={`${uid}-charging`} x1="0%" y1="0%" x2="0%" y2="100%">
+              <stop offset="0%" stopColor="#38bdf8" stopOpacity="0.9" />
+              <stop offset="100%" stopColor="#cbd5e1" stopOpacity="0.65" />
+            </linearGradient>
+          </defs>
+
+          {paths.map(({ key, d, branchState }) => {
+            if (branchState === 'active') {
+              return (
+                <g key={key}>
+                  <path
+                    d={d}
+                    fill="none"
+                    stroke="#38bdf8"
+                    strokeOpacity="0.22"
+                    strokeWidth="6"
+                    strokeLinecap="round"
+                  />
+                  <path
+                    d={d}
+                    fill="none"
+                    stroke={`url(#${uid}-active)`}
+                    strokeWidth="2.2"
+                    strokeLinecap="round"
+                  />
+                  <path
+                    d={d}
+                    fill="none"
+                    stroke="#ffffff"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeDasharray="24 136"
+                    className="phasor-dag-beam-flow"
+                  />
+                </g>
+              );
+            }
+            if (branchState === 'charging') {
+              return (
+                <g key={key}>
+                  <path
+                    d={d}
+                    fill="none"
+                    stroke={`url(#${uid}-charging)`}
+                    strokeWidth="1.8"
+                    strokeLinecap="round"
+                  />
+                  <path
+                    d={d}
+                    fill="none"
+                    stroke="#ffffff"
+                    strokeOpacity="0.92"
+                    strokeWidth="1.6"
+                    strokeLinecap="round"
+                    strokeDasharray="18 142"
+                    className="phasor-dag-beam-flow-soft"
+                  />
+                </g>
+              );
+            }
+            if (branchState === 'done') {
+              return (
+                <path
+                  key={key}
+                  d={d}
+                  fill="none"
+                  stroke={`url(#${uid}-done)`}
+                  strokeWidth="1.9"
+                  strokeLinecap="round"
+                />
+              );
+            }
+            if (branchState === 'blocked') {
+              return (
+                <path
+                  key={key}
+                  d={d}
+                  fill="none"
+                  stroke="#fda4af"
+                  strokeWidth="1.5"
+                  strokeDasharray="4 4"
+                  strokeLinecap="round"
+                />
+              );
+            }
+            return (
+              <path
+                key={key}
+                d={d}
+                fill="none"
+                stroke="#cbd5e1"
+                strokeOpacity="0.85"
+                strokeWidth="1.45"
+                strokeDasharray="3.5 4"
+                strokeLinecap="round"
+              />
+            );
+          })}
+
+          {/* Central prism node for N -> M transitions */}
+          {!isFanOut && !isFanIn && (
+            <circle
+              cx="160"
+              cy="21"
+              r={state === 'active' ? 4 : 3}
+              fill={
+                state === 'active'
+                  ? '#0ea5e9'
+                  : state === 'done'
+                    ? '#10b981'
+                    : state === 'blocked'
+                      ? '#fb7185'
+                      : '#cbd5e1'
+              }
+              stroke="#ffffff"
+              strokeWidth="1.5"
+            />
+          )}
+
+          {/* Top emitter dots */}
+          {fromAnchors.map((fx, idx) => {
+            const st = fromEntries[idx]?.run?.status;
+            const fill =
+              st === 'completed'
+                ? '#10b981'
+                : st === 'running'
+                  ? '#38bdf8'
+                  : st === 'failed' || st === 'cancelled' || st === 'rate_limited'
+                    ? '#fb7185'
+                    : '#cbd5e1';
+            return <circle key={`top-${idx}`} cx={fx} cy={3} r={2.6} fill={fill} />;
+          })}
+
+          {/* Bottom receiver dots + directional chevron on single convergence point */}
+          {toAnchors.map((tx, idx) => {
+            const st = toEntries[idx]?.run?.status;
+            const isActiveTarget = st === 'running';
+            const fill = isActiveTarget
+              ? '#0ea5e9'
+              : st && st !== 'queued'
+                ? '#10b981'
+                : state === 'blocked'
+                  ? '#fb7185'
+                  : '#cbd5e1';
+            return (
+              <g key={`bot-${idx}`}>
+                {isActiveTarget && (
+                  <circle cx={tx} cy={39} r={6.5} fill="#38bdf8" fillOpacity="0.22" />
+                )}
+                <circle cx={tx} cy={39} r={isActiveTarget ? 3.2 : 2.6} fill={fill} />
+              </g>
+            );
+          })}
+
+          {/* Directional downward chevron cues */}
+          {isFanIn && (
+            <path
+              d="M 155 29 L 160 34.5 L 165 29"
+              fill="none"
+              stroke={
+                state === 'active'
+                  ? '#8b5cf6'
+                  : state === 'done'
+                    ? '#10b981'
+                    : state === 'charging'
+                      ? '#38bdf8'
+                      : '#cbd5e1'
+              }
+              strokeWidth="1.65"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              className={state === 'active' ? 'phasor-relay-chevron-2' : undefined}
+            />
+          )}
+          {isFanOut && (
+            <path
+              d="M 155 11 L 160 16.5 L 165 11"
+              fill="none"
+              stroke={
+                state === 'active'
+                  ? '#0ea5e9'
+                  : state === 'done'
+                    ? '#10b981'
+                    : state === 'charging'
+                      ? '#38bdf8'
+                      : '#cbd5e1'
+              }
+              strokeWidth="1.65"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              className={state === 'active' ? 'phasor-relay-chevron-1' : undefined}
+            />
+          )}
+        </svg>
+      </div>
+    </div>
+  );
+}
+
 export function DelegationGroupCard({
   entries,
   delegationMode = null,
@@ -920,6 +1271,22 @@ export function DelegationGroupCard({
   );
   const isMulti = entries.length > 1;
   const isPipelineGroup = isMulti && delegationMode === 'pipeline';
+  const dagStages = useMemo(() => {
+    if (!isMulti || delegationMode !== 'dag') return [];
+    const stageMap = new Map<number, Array<{ entry: DelegationRunEntry; originalIndex: number }>>();
+    entries.forEach((entry, idx) => {
+      const rawStage = entry.delegationNode.meta?.delegationStage;
+      const stageIdx = typeof rawStage === 'number' && Number.isFinite(rawStage) ? rawStage : 0;
+      const list = stageMap.get(stageIdx);
+      if (list) list.push({ entry, originalIndex: idx });
+      else stageMap.set(stageIdx, [{ entry, originalIndex: idx }]);
+    });
+    return Array.from(stageMap.entries())
+      .sort((a, b) => a[0] - b[0])
+      .map(([stageIndex, items]) => ({ stageIndex, items }));
+  }, [entries, isMulti, delegationMode]);
+  const isDagGroup = isMulti && delegationMode === 'dag' && dagStages.length >= 2;
+  const isOrderedFlowGroup = isPipelineGroup || isDagGroup;
   const firstEntryId = entries[0]?.runId ?? null;
   const lastEntryId = entries[entries.length - 1]?.runId ?? null;
   const stackRef = useRef<HTMLDivElement | null>(null);
@@ -964,7 +1331,7 @@ export function DelegationGroupCard({
     if (firstRowRef.current) ro.observe(firstRowRef.current);
     if (lastRowRef.current) ro.observe(lastRowRef.current);
     return () => ro.disconnect();
-  }, [isMulti, entries.length, delegationMode, firstEntryId, lastEntryId]);
+  }, [isMulti, entries.length, delegationMode, dagStages.length, firstEntryId, lastEntryId]);
 
   if (entries.length === 0) return null;
 
@@ -1030,8 +1397,9 @@ export function DelegationGroupCard({
     return spec?.handle ?? e.delegationNode.agentId;
   });
 
-  const modeLabel =
-    isPipelineGroup
+  const modeLabel = isDagGroup
+    ? t.delegationCard.dagMode
+    : isPipelineGroup
       ? t.delegationCard.pipelineMode
       : isMulti
         ? t.delegationCard.parallelMode
@@ -1179,10 +1547,10 @@ export function DelegationGroupCard({
             </div>
           </div>
 
-          {/* Fan-out or sequential pipeline stack of delegated sub-agent cards */}
+          {/* Fan-out, sequential pipeline, or staged DAG stack of delegated sub-agent cards */}
           <div
             ref={stackRef}
-            className={`relative flex min-w-0 flex-1 flex-col ${isPipelineGroup ? 'py-1.5' : ''}`}
+            className={`relative flex min-w-0 flex-1 flex-col ${isOrderedFlowGroup ? 'py-1.5' : ''}`}
           >
             {/* Continuous vertical optical spine connecting Main Session trunk to all delegated cards */}
             {spineBounds && spineBounds.height > 0 && (
@@ -1200,7 +1568,7 @@ export function DelegationGroupCard({
                 }`}
               >
                 {anyRunning &&
-                  (isPipelineGroup ? (
+                  (isOrderedFlowGroup ? (
                     <>
                       <span className="phasor-delegation-spine-pulse-down absolute inset-x-0 top-0 h-[28%] rounded-full" />
                       <span
@@ -1233,104 +1601,303 @@ export function DelegationGroupCard({
               </div>
             )}
 
-            {entries.map((entry, idx) => {
-              const isFirst = idx === 0;
-              const isLast = idx === entries.length - 1;
-              const entryStatus = entry.run?.status;
-              const entryRunning = entryStatus === 'running';
-              const entryCompleted = entryStatus === 'completed';
-              const entryFailed = entryStatus === 'failed';
-              const entryWarning = entryStatus === 'rate_limited' || entryStatus === 'cancelled';
-              const isPipeline = delegationMode === 'pipeline';
-              const nextEntry = !isLast ? entries[idx + 1] : null;
-              const nextStatus = nextEntry?.run?.status;
-              const relayState: PipelineRelayState =
-                nextStatus === 'running'
-                  ? 'active'
-                  : entryRunning && (!nextStatus || nextStatus === 'queued')
-                    ? 'charging'
-                    : entryCompleted && nextStatus && nextStatus !== 'queued'
-                      ? 'done'
-                      : (entryFailed || entryWarning) && (!nextStatus || nextStatus === 'queued')
-                        ? 'blocked'
-                        : 'pending';
+            {isDagGroup
+              ? dagStages.map((stage, stagePos) => {
+                  const isFirstStage = stagePos === 0;
+                  const isLastStage = stagePos === dagStages.length - 1;
+                  const stageEntries = stage.items.map((it) => it.entry);
+                  const stageRunning = stageEntries.some((e) => e.run?.status === 'running');
+                  const stageFailed =
+                    !stageRunning && stageEntries.some((e) => e.run?.status === 'failed');
+                  const stageWarning =
+                    !stageRunning &&
+                    !stageFailed &&
+                    stageEntries.some(
+                      (e) => e.run?.status === 'rate_limited' || e.run?.status === 'cancelled'
+                    );
+                  const stageCompleted =
+                    !stageRunning &&
+                    !stageFailed &&
+                    !stageWarning &&
+                    stageEntries.every((e) => e.run?.status === 'completed');
 
-              return (
-                <div key={entry.runId} className="flex flex-col">
-                  <div
-                    ref={isFirst ? firstRowRef : isLast ? lastRowRef : undefined}
-                    data-node-id={entry.delegationNode.id}
-                    data-run-id={entry.runId}
-                    className={`relative flex items-stretch ${isPipeline ? '' : 'py-1.5'}`}
-                  >
-                    {/* Horizontal branch rail from vertical spine to delegated card */}
-                    <div className="relative hidden w-12 shrink-0 items-center sm:flex md:w-16">
-                      {entryRunning && (
-                        <span
-                          aria-hidden="true"
-                          className="pointer-events-none absolute left-0 z-10 h-2 w-2 -translate-x-1/2 rounded-full bg-sky-400 shadow-[0_0_8px_rgba(14,165,233,0.95)]"
+                  const nextStage = !isLastStage ? dagStages[stagePos + 1] : null;
+                  const nextStageEntries = nextStage ? nextStage.items.map((it) => it.entry) : [];
+                  const nextAnyRunning = nextStageEntries.some((e) => e.run?.status === 'running');
+                  const nextAllQueued =
+                    nextStageEntries.length > 0 &&
+                    nextStageEntries.every((e) => !e.run?.status || e.run?.status === 'queued');
+                  const nextAnyStarted = nextStageEntries.some(
+                    (e) => e.run?.status && e.run?.status !== 'queued'
+                  );
+                  const stageRelayState: PipelineRelayState = nextAnyRunning
+                    ? 'active'
+                    : stageRunning && nextAllQueued
+                      ? 'charging'
+                      : stageCompleted && nextAnyStarted
+                        ? 'done'
+                        : (stageFailed || stageWarning) && nextAllQueued
+                          ? 'blocked'
+                          : 'pending';
+                  const stageRelayLabel =
+                    stageEntries.length === 1 && nextStageEntries.length > 1
+                      ? t.delegationCard.fanOutRelay
+                      : stageEntries.length > 1 && nextStageEntries.length === 1
+                        ? t.delegationCard.fanInRelay
+                        : t.delegationCard.relayHandoff;
+
+                  return (
+                    <div key={`dag-stage-${stage.stageIndex}`} className="flex flex-col">
+                      <div
+                        ref={isFirstStage ? firstRowRef : isLastStage ? lastRowRef : undefined}
+                        className="relative flex items-stretch"
+                      >
+                        {/* Horizontal branch rail from vertical spine to this stage */}
+                        <div className="relative hidden w-12 shrink-0 items-center sm:flex md:w-16">
+                          {stageRunning && (
+                            <span
+                              aria-hidden="true"
+                              className="pointer-events-none absolute left-0 z-10 h-2 w-2 -translate-x-1/2 rounded-full bg-sky-400 shadow-[0_0_8px_rgba(14,165,233,0.95)]"
+                            />
+                          )}
+                          <div
+                            className={`relative w-full overflow-hidden rounded-r-full ${
+                              stageRunning
+                                ? 'h-[2.5px] bg-gradient-to-r from-emerald-200/90 via-sky-300/95 to-violet-300/90 shadow-[0_0_8px_rgba(14,165,233,0.4)]'
+                                : stageCompleted
+                                  ? 'h-[2px] bg-gradient-to-r from-sky-200/75 to-emerald-200/80'
+                                  : stageFailed
+                                    ? 'h-[2px] bg-rose-200/85'
+                                    : stageWarning
+                                      ? 'h-[2px] bg-amber-200/85'
+                                      : 'h-[2px] bg-slate-200/85'
+                            }`}
+                          >
+                            {stageRunning && (
+                              <>
+                                <span className="phasor-delegation-wire-pulse absolute inset-y-0 left-0 w-[46%] rounded-full" />
+                                <span className="phasor-delegation-wire-pulse phasor-delegation-wire-pulse-delayed absolute inset-y-0 left-0 w-[34%] rounded-full opacity-80" />
+                              </>
+                            )}
+                          </div>
+                          <span
+                            className={`pointer-events-none absolute right-0 h-2 w-2 translate-x-1/2 rounded-full transition-all ${
+                              stageRunning
+                                ? 'bg-sky-400 shadow-[0_0_9px_rgba(14,165,233,0.95)] phasor-orb-pulse'
+                                : stageCompleted
+                                  ? 'bg-emerald-400/80'
+                                  : stageFailed
+                                    ? 'bg-rose-400/90'
+                                    : stageWarning
+                                      ? 'bg-amber-400/85'
+                                      : 'bg-slate-300/90'
+                            }`}
+                          />
+                        </div>
+
+                        <div className="min-w-0 flex-1">
+                          {stage.items.length === 1 ? (
+                            (() => {
+                              const { entry, originalIndex } = stage.items[0];
+                              const depNums = Array.isArray(entry.delegationNode.meta?.dependsOnStepNumbers)
+                                ? (entry.delegationNode.meta?.dependsOnStepNumbers as number[])
+                                : [];
+                              return (
+                                <div
+                                  data-node-id={entry.delegationNode.id}
+                                  data-run-id={entry.runId}
+                                >
+                                  <DelegatedAgentCard
+                                    delegationNode={entry.delegationNode}
+                                    executionNodes={entry.executionNodes}
+                                    run={entry.run}
+                                    followUpTurns={entry.followUpTurns}
+                                    delegationMode={delegationMode}
+                                    stepNumber={originalIndex + 1}
+                                    dependsOnStepNumbers={depNums}
+                                    isSelected={selectedRunId === entry.runId}
+                                    onOpenDetail={onOpenDetail}
+                                    onTrace={onTrace}
+                                  />
+                                </div>
+                              );
+                            })()
+                          ) : (
+                            <div
+                              className={`rounded-2xl border p-2 transition-colors ${
+                                stageRunning
+                                  ? 'border-sky-200/85 bg-sky-50/30 shadow-[0_2px_14px_-6px_rgba(14,165,233,0.16)]'
+                                  : stageCompleted
+                                    ? 'border-emerald-200/70 bg-emerald-50/20'
+                                    : 'border-slate-200/75 bg-slate-50/50'
+                              }`}
+                            >
+                              <div className="mb-1.5 flex items-center justify-between px-1 text-[10.5px] font-medium text-slate-400">
+                                <span className="inline-flex items-center gap-1.5">
+                                  <span
+                                    className={`h-1.5 w-1.5 rounded-full ${
+                                      stageRunning
+                                        ? 'bg-sky-400 phasor-orb-pulse'
+                                        : stageCompleted
+                                          ? 'bg-emerald-400'
+                                          : 'bg-slate-300'
+                                    }`}
+                                  />
+                                  <span className="text-slate-600">
+                                    {t.delegationCard.stagePrefix}
+                                    {stagePos + 1}
+                                  </span>
+                                  <span className="text-slate-300">·</span>
+                                  <span className="text-sky-600">
+                                    {stage.items.length} {t.delegationCard.parallelStageBadge}
+                                  </span>
+                                </span>
+                              </div>
+                              <div className="grid grid-cols-1 gap-2 lg:grid-cols-2">
+                                {stage.items.map(({ entry, originalIndex }) => {
+                                  const depNums = Array.isArray(
+                                    entry.delegationNode.meta?.dependsOnStepNumbers
+                                  )
+                                    ? (entry.delegationNode.meta?.dependsOnStepNumbers as number[])
+                                    : [];
+                                  return (
+                                    <div
+                                      key={entry.runId}
+                                      data-node-id={entry.delegationNode.id}
+                                      data-run-id={entry.runId}
+                                      className="min-w-0"
+                                    >
+                                      <DelegatedAgentCard
+                                        delegationNode={entry.delegationNode}
+                                        executionNodes={entry.executionNodes}
+                                        run={entry.run}
+                                        followUpTurns={entry.followUpTurns}
+                                        delegationMode={delegationMode}
+                                        stepNumber={originalIndex + 1}
+                                        dependsOnStepNumbers={depNums}
+                                        isSelected={selectedRunId === entry.runId}
+                                        onOpenDetail={onOpenDetail}
+                                        onTrace={onTrace}
+                                      />
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Staged Optical Fan-out / Fan-in / Diamond Relay Connector */}
+                      {!isLastStage && (
+                        <StageOpticalRelayConnector
+                          fromEntries={stageEntries}
+                          toEntries={nextStageEntries}
+                          state={stageRelayState}
+                          label={stageRelayLabel}
                         />
                       )}
+                    </div>
+                  );
+                })
+              : entries.map((entry, idx) => {
+                  const isFirst = idx === 0;
+                  const isLast = idx === entries.length - 1;
+                  const entryStatus = entry.run?.status;
+                  const entryRunning = entryStatus === 'running';
+                  const entryCompleted = entryStatus === 'completed';
+                  const entryFailed = entryStatus === 'failed';
+                  const entryWarning = entryStatus === 'rate_limited' || entryStatus === 'cancelled';
+                  const isPipeline = delegationMode === 'pipeline';
+                  const nextEntry = !isLast ? entries[idx + 1] : null;
+                  const nextStatus = nextEntry?.run?.status;
+                  const relayState: PipelineRelayState =
+                    nextStatus === 'running'
+                      ? 'active'
+                      : entryRunning && (!nextStatus || nextStatus === 'queued')
+                        ? 'charging'
+                        : entryCompleted && nextStatus && nextStatus !== 'queued'
+                          ? 'done'
+                          : (entryFailed || entryWarning) && (!nextStatus || nextStatus === 'queued')
+                            ? 'blocked'
+                            : 'pending';
+
+                  return (
+                    <div key={entry.runId} className="flex flex-col">
                       <div
-                        className={`relative w-full overflow-hidden rounded-r-full ${
-                          entryRunning
-                            ? 'h-[2.5px] bg-gradient-to-r from-emerald-200/90 via-sky-300/95 to-violet-300/90 shadow-[0_0_8px_rgba(14,165,233,0.4)]'
-                            : entryCompleted
-                              ? 'h-[2px] bg-gradient-to-r from-sky-200/75 to-emerald-200/80'
-                              : entryFailed
-                                ? 'h-[2px] bg-rose-200/85'
-                                : entryWarning
-                                  ? 'h-[2px] bg-amber-200/85'
-                                  : 'h-[2px] bg-slate-200/85'
-                        }`}
+                        ref={isFirst ? firstRowRef : isLast ? lastRowRef : undefined}
+                        data-node-id={entry.delegationNode.id}
+                        data-run-id={entry.runId}
+                        className={`relative flex items-stretch ${isPipeline ? '' : 'py-1.5'}`}
                       >
-                        {entryRunning && (
-                          <>
-                            <span className="phasor-delegation-wire-pulse absolute inset-y-0 left-0 w-[46%] rounded-full" />
-                            <span className="phasor-delegation-wire-pulse phasor-delegation-wire-pulse-delayed absolute inset-y-0 left-0 w-[34%] rounded-full opacity-80" />
-                          </>
-                        )}
+                        {/* Horizontal branch rail from vertical spine to delegated card */}
+                        <div className="relative hidden w-12 shrink-0 items-center sm:flex md:w-16">
+                          {entryRunning && (
+                            <span
+                              aria-hidden="true"
+                              className="pointer-events-none absolute left-0 z-10 h-2 w-2 -translate-x-1/2 rounded-full bg-sky-400 shadow-[0_0_8px_rgba(14,165,233,0.95)]"
+                            />
+                          )}
+                          <div
+                            className={`relative w-full overflow-hidden rounded-r-full ${
+                              entryRunning
+                                ? 'h-[2.5px] bg-gradient-to-r from-emerald-200/90 via-sky-300/95 to-violet-300/90 shadow-[0_0_8px_rgba(14,165,233,0.4)]'
+                                : entryCompleted
+                                  ? 'h-[2px] bg-gradient-to-r from-sky-200/75 to-emerald-200/80'
+                                  : entryFailed
+                                    ? 'h-[2px] bg-rose-200/85'
+                                    : entryWarning
+                                      ? 'h-[2px] bg-amber-200/85'
+                                      : 'h-[2px] bg-slate-200/85'
+                            }`}
+                          >
+                            {entryRunning && (
+                              <>
+                                <span className="phasor-delegation-wire-pulse absolute inset-y-0 left-0 w-[46%] rounded-full" />
+                                <span className="phasor-delegation-wire-pulse phasor-delegation-wire-pulse-delayed absolute inset-y-0 left-0 w-[34%] rounded-full opacity-80" />
+                              </>
+                            )}
+                          </div>
+                          <span
+                            className={`pointer-events-none absolute right-0 h-2 w-2 translate-x-1/2 rounded-full transition-all ${
+                              entryRunning
+                                ? 'bg-sky-400 shadow-[0_0_9px_rgba(14,165,233,0.95)] phasor-orb-pulse'
+                                : entryCompleted
+                                  ? 'bg-emerald-400/80'
+                                  : entryFailed
+                                    ? 'bg-rose-400/90'
+                                    : entryWarning
+                                      ? 'bg-amber-400/85'
+                                      : 'bg-slate-300/90'
+                            }`}
+                          />
+                        </div>
+
+                        <div className="min-w-0 flex-1">
+                          <DelegatedAgentCard
+                            delegationNode={entry.delegationNode}
+                            executionNodes={entry.executionNodes}
+                            run={entry.run}
+                            followUpTurns={entry.followUpTurns}
+                            delegationMode={delegationMode}
+                            stepNumber={isPipeline ? idx + 1 : null}
+                            isSelected={selectedRunId === entry.runId}
+                            onOpenDetail={onOpenDetail}
+                            onTrace={onTrace}
+                          />
+                        </div>
                       </div>
-                      <span
-                        className={`pointer-events-none absolute right-0 h-2 w-2 translate-x-1/2 rounded-full transition-all ${
-                          entryRunning
-                            ? 'bg-sky-400 shadow-[0_0_9px_rgba(14,165,233,0.95)] phasor-orb-pulse'
-                            : entryCompleted
-                              ? 'bg-emerald-400/80'
-                              : entryFailed
-                                ? 'bg-rose-400/90'
-                                : entryWarning
-                                  ? 'bg-amber-400/85'
-                                  : 'bg-slate-300/90'
-                        }`}
-                      />
-                    </div>
 
-                    <div className="min-w-0 flex-1">
-                      <DelegatedAgentCard
-                        delegationNode={entry.delegationNode}
-                        executionNodes={entry.executionNodes}
-                        run={entry.run}
-                        followUpTurns={entry.followUpTurns}
-                        delegationMode={delegationMode}
-                        stepNumber={isPipeline ? idx + 1 : null}
-                        isSelected={selectedRunId === entry.runId}
-                        onOpenDetail={onOpenDetail}
-                        onTrace={onTrace}
-                      />
+                      {/* Pipeline Vertical Optical Relay Effect between Step i and Step i+1 */}
+                      {isPipeline && !isLast && (
+                        <PipelineRelayConnector
+                          state={relayState}
+                          label={t.delegationCard.relayHandoff}
+                        />
+                      )}
                     </div>
-                  </div>
-
-                  {/* Pipeline Vertical Optical Relay Effect between Step i and Step i+1 */}
-                  {isPipeline && !isLast && (
-                    <PipelineRelayConnector
-                      state={relayState}
-                      label={t.delegationCard.relayHandoff}
-                    />
-                  )}
-                </div>
-              );
-            })}
+                  );
+                })}
           </div>
         </div>
       )}
@@ -1762,7 +2329,7 @@ export function DelegationDetailDrawer({
   executionNodes: EventNode[];
   run?: Run;
   followUpTurns?: DelegationFollowUpTurn[];
-  delegationMode?: 'parallel' | 'pipeline' | null;
+  delegationMode?: DelegationDisplayMode | null;
   worktreePath?: string;
   streamingNodeIds: Record<string, boolean>;
   onClose: () => void;
@@ -2223,7 +2790,7 @@ export function DelegationDetailDrawer({
                 <span>{t.delegationCard.retryStep}</span>
               </button>
             )}
-            {delegationMode === 'pipeline' &&
+            {(delegationMode === 'pipeline' || delegationMode === 'dag') &&
               (isRootRunning || isFailed || isCancelled || isRateLimited || isQueued) && (
                 <button
                   type="button"

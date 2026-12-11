@@ -70,7 +70,7 @@ type ChatDisplayItem =
       kind: 'delegation_group';
       id: string;
       batchId: string | null;
-      delegationMode: 'parallel' | 'pipeline' | null;
+      delegationMode: 'parallel' | 'pipeline' | 'dag' | null;
       entries: DelegationRunEntry[];
     }
   | {
@@ -155,12 +155,14 @@ function buildChatDisplayItems(
         typeof node.meta?.delegationBatchId === 'string' && node.meta.delegationBatchId
           ? node.meta.delegationBatchId
           : null;
-      const delegationMode: 'parallel' | 'pipeline' | null =
-        node.meta?.delegationMode === 'pipeline'
-          ? 'pipeline'
-          : node.meta?.delegationMode === 'parallel'
-            ? 'parallel'
-            : null;
+      const delegationMode: 'parallel' | 'pipeline' | 'dag' | null =
+        node.meta?.delegationMode === 'dag'
+          ? 'dag'
+          : node.meta?.delegationMode === 'pipeline'
+            ? 'pipeline'
+            : node.meta?.delegationMode === 'parallel'
+              ? 'parallel'
+              : null;
 
       if (batchId && groupByBatchId.has(batchId)) {
         const existingGroup = groupByBatchId.get(batchId)!;

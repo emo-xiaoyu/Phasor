@@ -59,6 +59,8 @@
   html[data-laser="off"] .phasor-relay-chevron-2,
   html[data-laser="off"] .phasor-relay-chevron-soft,
   html[data-laser="off"] .phasor-relay-aura,
+  html[data-laser="off"] .phasor-dag-beam-flow,
+  html[data-laser="off"] .phasor-dag-beam-flow-soft,
   html[data-laser="off"] .phasor-delegation-running,
   html[data-laser="off"] .phasor-delegation-running::before,
   html[data-laser="off"] .phasor-delegation-sheen {
@@ -71,7 +73,9 @@
   html[data-laser="off"] .phasor-delegation-spine-pulse-half-down,
   html[data-laser="off"] .phasor-delegation-spine-pulse-half-up,
   html[data-laser="off"] .phasor-relay-drop,
-  html[data-laser="off"] .phasor-relay-drop-soft {
+  html[data-laser="off"] .phasor-relay-drop-soft,
+  html[data-laser="off"] .phasor-dag-beam-flow,
+  html[data-laser="off"] .phasor-dag-beam-flow-soft {
     opacity: 0 !important;
   }
 
@@ -804,6 +808,23 @@
 
 .phasor-relay-aura {
   animation: phasor-relay-aura-pulse 1.5s ease-in-out infinite;
+}
+
+@keyframes phasor-dag-stroke-travel {
+  from {
+    stroke-dashoffset: 160;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.phasor-dag-beam-flow {
+  animation: phasor-dag-stroke-travel 1.25s linear infinite;
+}
+
+.phasor-dag-beam-flow-soft {
+  animation: phasor-dag-stroke-travel 2.1s linear infinite;
 }
 
 @keyframes phasor-card-sheen {
