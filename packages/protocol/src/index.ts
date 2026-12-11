@@ -562,7 +562,7 @@ export const TaskSchema = z.object({
   activeAgentId: AgentIdSchema,
   activeProfileId: z.string().nullable(),
   activeModel: z.string().nullable().default(null),
-  executionMode: ExecutionModeSchema.default('accept-edits'),
+  executionMode: ExecutionModeSchema.default('full-auto'),
   reasoningEffort: ReasoningEffortSchema.default('medium'),
   preferredTransport: TransportPreferenceSchema.optional(),
   previewUrl: z.string().nullable(),
@@ -591,7 +591,7 @@ export const CreateTaskInputSchema = z.object({
   activeAgentId: AgentIdSchema.default('simulator'),
   activeProfileId: z.string().nullable().default(null),
   activeModel: z.string().nullable().default(null),
-  executionMode: ExecutionModeSchema.default('accept-edits'),
+  executionMode: ExecutionModeSchema.default('full-auto'),
   reasoningEffort: ReasoningEffortSchema.default('medium'),
   preferredTransport: TransportPreferenceSchema.optional(),
   previewUrl: z.string().nullable().default(null),
@@ -676,7 +676,7 @@ export const RunSchema = z.object({
   agentId: AgentIdSchema,
   profileId: z.string().nullable(),
   model: z.string().nullable().default(null),
-  executionMode: ExecutionModeSchema.default('accept-edits'),
+  executionMode: ExecutionModeSchema.default('full-auto'),
   reasoningEffort: ReasoningEffortSchema.default('medium'),
   transportUsed: TransportKindSchema.nullable().default(null),
   prompt: z.string(),
@@ -1926,7 +1926,7 @@ export const AgentEngineConfigSchema = z.object({
   defaultProfileId: z.string().nullable().optional(),
   defaultModel: z.string().nullable().default(null),
   reasoningEffort: ReasoningEffortSchema.default('medium'),
-  defaultExecutionMode: ExecutionModeSchema.default('accept-edits'),
+  defaultExecutionMode: ExecutionModeSchema.default('full-auto'),
   preferredTransport: TransportPreferenceSchema.optional(),
   autoAcpFallback: z.boolean().optional()
 });
@@ -1948,7 +1948,8 @@ export const QuotaDisplaySettingsSchema = z.object({
 export type QuotaDisplaySettings = z.infer<typeof QuotaDisplaySettingsSchema>;
 
 export const PermissionsSettingsSchema = z.object({
-  defaultExecutionMode: ExecutionModeSchema.default('accept-edits'),
+  defaultExecutionMode: ExecutionModeSchema.default('full-auto'),
+  defaultExecutionModeVersion: z.number().int().default(2),
   requireApprovalOnDestructive: z.boolean().default(true),
   blockedCommandPatterns: z.array(z.string()).default([
     'rm\\s+-rf\\s+/',

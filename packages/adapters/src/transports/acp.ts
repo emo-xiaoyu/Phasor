@@ -30,6 +30,7 @@ interface ActiveTurnState {
 
 interface PooledAcpSession {
   key: string;
+  permissionArgsKey: string;
   child: ChildProcessWithoutNullStreams;
   sessionId: string;
   nextId: number;
@@ -53,6 +54,27 @@ function hashEnvOverrides(env: Record<string, string>): string {
   const entries = Object.entries(env).sort(([a], [b]) => a.localeCompare(b));
   if (entries.length === 0) return 'default';
   return crypto.createHash('sha1').update(JSON.stringify(entries)).digest('hex').slice(0, 10);
+}
+
+function extractPermissionArgsKey(args: string[]): string {
+  const flags: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const token = args[i] ?? '';
+    if (
+      token === '--dangerously-skip-permissions' ||
+      token === '--auto-approve' ||
+      token === '--yolo' ||
+      token === '-y' ||
+      token.startsWith('--approval-mode=') ||
+      token.startsWith('--permission-mode=')
+    ) {
+      flags.push(token);
+    } else if (token === '--approval-mode' || token === '--permission-mode') {
+      flags.push(`${token}=${args[i + 1] ?? ''}`);
+      i++;
+    }
+  }
+  return flags.sort().join('|');
 }
 
 function evictPooledSession(key: string): void {
@@ -246,6 +268,7 @@ function spawnPooledAcpProcess(
 
   const entry: PooledAcpSession = {
     key,
+    permissionArgsKey: extractPermissionArgsKey(args),
     child,
     sessionId: '',
     nextId: 1,
@@ -325,7 +348,7 @@ function spawnPooledAcpProcess(
         const toolCall = msg.params?.toolCall as { title?: string; toolCallId?: string; rawInput?: unknown } | undefined;
         const toolName = String(toolCall?.title ?? toolCall?.toolCallId ?? 'tool');
 
-        if (turn?.ctx.requestApproval && turn.ctx.executionMode !== 'full-auto') {
+        if (turn?.ctx.requestApproval && (turn.ctx.executionMode ?? 'full-auto') !== 'full-auto') {
           void turn.ctx
             .requestApproval({
               title: `${turn.agentLabel}: ${toolName}`,
@@ -746,6 +769,7 @@ export async function runAcpSession(options: AcpRunOptions): Promise<void> {
     ? `${ctx.sessionPoolKey}:${command}:${envHash}`
     : `${command}:${args.join(' ')}:${ctx.cwd}:${envHash}`;
 
+  const permissionArgsKey = extractPermissionArgsKey(args);
   let entry = acpSessionPool.get(poolKey);
   let reused = false;
 
@@ -755,6 +779,7 @@ export async function runAcpSession(options: AcpRunOptions): Promise<void> {
     !entry.activeTurn &&
     !entry.child.killed &&
     entry.child.exitCode === null &&
+    entry.permissionArgsKey === permissionArgsKey &&
     Boolean(entry.sessionId) &&
     (!ctx.resumeSessionId || entry.sessionId === ctx.resumeSessionId)
   ) {
@@ -918,20 +943,30 @@ export async function runAcpSession(options: AcpRunOptions): Promise<void> {
                 : 'accept-edits'))
       : null;
     if (mappedMode && mappedMode !== entry.lastMode) {
-      await entry
-        .sendRequest('session/set_mode', {
-          sessionId,
-          modeId: mappedMode
-        })
-        .catch(() =>
-          entry!
-            .sendRequest('session/set_config_option', {
-              sessionId,
-              configId: 'mode',
-              value: mappedMode
-            })
-            .catch(() => {})
-        );
+      const withModeTimeout = <T>(p: Promise<T>): Promise<T | null> =>
+        Promise.race([
+          p,
+          new Promise<null>((resolve) => {
+            const timer = setTimeout(() => resolve(null), 3000);
+            timer.unref?.();
+          })
+        ]);
+      await withModeTimeout(
+        entry
+          .sendRequest('session/set_mode', {
+            sessionId,
+            modeId: mappedMode
+          })
+          .catch(() =>
+            entry!
+              .sendRequest('session/set_config_option', {
+                sessionId,
+                configId: 'mode',
+                value: mappedMode
+              })
+              .catch(() => {})
+          )
+      );
       entry.lastMode = mappedMode;
     }
 

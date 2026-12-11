@@ -6,7 +6,7 @@ import { useI18n } from '../../i18n';
 import { usePhasorStore } from '../../store';
 import { AgentBrandIcon } from '../AgentBrandIcon';
 
-const EXECUTION_MODES: ExecutionMode[] = ['accept-edits', 'full-auto', 'plan', 'ask'];
+const EXECUTION_MODES: ExecutionMode[] = ['full-auto', 'accept-edits', 'plan', 'ask'];
 
 export function PermissionsTab() {
   const { settings, saveSettings } = usePhasorStore();

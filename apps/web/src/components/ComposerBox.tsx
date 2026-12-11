@@ -64,7 +64,7 @@ import {
 
 type OpenMenu = 'agent' | 'mode' | 'profile' | 'branch' | 'model' | 'effort' | null;
 
-const EXECUTION_MODES: ExecutionMode[] = ['accept-edits', 'full-auto', 'plan', 'ask'];
+const EXECUTION_MODES: ExecutionMode[] = ['full-auto', 'accept-edits', 'plan', 'ask'];
 const VALID_EFFORTS: ReasoningEffort[] = ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
 const KNOWN_REASONING_MODEL_REGEX =
   /^(glm-(4\.[6-9]|5)|deepseek-(reasoner|r1)|kimi|qwen3|doubao-seed|ark-code|minimax-m2)/i;
@@ -744,7 +744,7 @@ export function ComposerBox({
                 ? `provider:${selectedProvider.id}`
                 : (task.activeProfileId ?? null),
               model: currentModelId ?? null,
-              executionMode: task.executionMode ?? 'accept-edits',
+              executionMode: task.executionMode ?? 'full-auto',
               reasoningEffort: currentEffort
             }),
         ...(activeRun ? { activeTurnBehavior: behaviorOverride ?? 'steer' } : {})
@@ -981,7 +981,7 @@ export function ComposerBox({
         }`}
       >
         {EXECUTION_MODES.map((m) => {
-          const selected = (task.executionMode ?? 'accept-edits') === m;
+          const selected = (task.executionMode ?? 'full-auto') === m;
           return (
             <button
               key={m}
@@ -1555,7 +1555,7 @@ export function ComposerBox({
                   className="inline-flex items-center gap-1 whitespace-nowrap rounded-md px-1.5 py-0.5 text-[11px] text-slate-600 transition hover:bg-slate-100 hover:text-slate-900"
                 >
                   <Shield className="h-3 w-3 shrink-0 text-slate-400" />
-                  <span>{t.composer.modes[task.executionMode ?? 'accept-edits']}</span>
+                  <span>{t.composer.modes[task.executionMode ?? 'full-auto']}</span>
                 </button>
                 {renderModeMenu('right')}
               </div>
@@ -1811,7 +1811,7 @@ export function ComposerBox({
                   className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg px-1.5 py-1 text-slate-600 transition hover:bg-white hover:text-slate-950 hover:shadow-2xs"
                 >
                   <Shield className="h-3 w-3 shrink-0 text-slate-400" />
-                  <span className="whitespace-nowrap">{t.composer.modes[task.executionMode ?? 'accept-edits']}</span>
+                  <span className="whitespace-nowrap">{t.composer.modes[task.executionMode ?? 'full-auto']}</span>
                   <ChevronDown className="h-3 w-3 shrink-0 text-slate-400" />
                 </button>
                 {renderModeMenu('left')}

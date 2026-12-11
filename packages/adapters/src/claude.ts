@@ -50,12 +50,19 @@ export const claudeAdapter: AgentAdapter = {
         resolveCommand('claude-agent-acp');
       if (acpBridge) {
         try {
+          const effectiveMode = ctx.executionMode ?? 'full-auto';
           await runAcpSession({
             command: acpBridge,
             args: [],
             agentLabel: 'Claude Code',
             resolvedModel: ctx.model ?? null,
-            ctx
+            modeIdMap: {
+              plan: 'plan',
+              'accept-edits': 'acceptEdits',
+              'full-auto': 'bypassPermissions',
+              ask: 'default'
+            },
+            ctx: { ...ctx, executionMode: effectiveMode }
           });
           return;
         } catch (err) {
@@ -73,12 +80,13 @@ export const claudeAdapter: AgentAdapter = {
 
     ctx.onTransportUsed?.('stream-json');
 
+    const effectiveMode = ctx.executionMode ?? 'full-auto';
     const permMode =
-      ctx.executionMode === 'full-auto'
+      effectiveMode === 'full-auto'
         ? 'bypassPermissions'
-        : ctx.executionMode === 'plan'
+        : effectiveMode === 'plan'
           ? 'plan'
-          : ctx.executionMode === 'ask'
+          : effectiveMode === 'ask'
             ? 'default'
             : 'acceptEdits';
 
@@ -331,7 +339,7 @@ export const claudeAdapter: AgentAdapter = {
           const toolName = String(req.tool_name ?? req.subtype ?? 'tool');
           const input = req.input ?? req;
 
-          if (ctx.requestApproval && ctx.executionMode !== 'full-auto') {
+          if (ctx.requestApproval && effectiveMode !== 'full-auto') {
             const options: ApprovalOption[] = [
               { optionId: 'allow_once', label: 'Allow Once', kind: 'allow_once' },
               { optionId: 'allow_always', label: 'Always Allow', kind: 'allow_always' },

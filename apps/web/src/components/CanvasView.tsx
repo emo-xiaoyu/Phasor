@@ -852,6 +852,14 @@ function CanvasWorkspace() {
   const lastHandledFocusSeqRef = useRef<number>(canvasFocusSeq?.seq ?? 0);
   const sectionDragOriginRef = useRef<Record<string, { x: number; y: number; childIds: string[] }>>({});
   const lastBoardIdRef = useRef<string>(activeCanvasBoardId);
+  const rfNodesRef = useRef<Node[]>(rfNodes);
+  rfNodesRef.current = rfNodes;
+  const spotlightTaskIdRef = useRef<string | null>(spotlightTaskId);
+  spotlightTaskIdRef.current = spotlightTaskId;
+  const viewportZoomRef = useRef<number>(viewport.zoom);
+  viewportZoomRef.current = viewport.zoom;
+  const rfApiRef = useRef({ fitView, fitBounds, setViewport });
+  rfApiRef.current = { fitView, fitBounds, setViewport };
 
   // Refresh pulse visual state shortly after pipeline triggers so optical beam gracefully settles
   useEffect(() => {
@@ -893,28 +901,25 @@ function CanvasWorkspace() {
     return () => window.removeEventListener('mousedown', onPointerDown);
   }, []);
 
-  const handleSpotlightToggle = useCallback(
-    (taskId: string) => {
-      if (spotlightTaskId === taskId && viewport.zoom > 0.72) {
-        setSpotlightTaskId(null);
-        void fitView({ padding: 0.14, duration: 280 });
-        return;
-      }
-      const item = usePhasorStore.getState().canvasItems.find((i) => i.taskId === taskId);
-      if (!item) return;
-      setSpotlightTaskId(taskId);
-      void fitBounds(
-        {
-          x: item.x,
-          y: item.y,
-          width: item.width,
-          height: item.minimized ? 46 : item.height
-        },
-        { padding: 0.09, duration: 280 }
-      );
-    },
-    [spotlightTaskId, viewport.zoom, fitView, fitBounds]
-  );
+  const handleSpotlightToggle = useCallback((taskId: string) => {
+    if (spotlightTaskIdRef.current === taskId && viewportZoomRef.current > 0.72) {
+      setSpotlightTaskId(null);
+      void rfApiRef.current.fitView({ padding: 0.14, duration: 280 });
+      return;
+    }
+    const item = usePhasorStore.getState().canvasItems.find((i) => i.taskId === taskId);
+    if (!item) return;
+    setSpotlightTaskId(taskId);
+    void rfApiRef.current.fitBounds(
+      {
+        x: item.x,
+        y: item.y,
+        width: item.width,
+        height: item.minimized ? 46 : item.height
+      },
+      { padding: 0.09, duration: 280 }
+    );
+  }, []);
 
   // Keyboard shortcuts: Space+Drag Hand Pan, Ctrl+K Quick-Jump, Undo/Redo, Ctrl+0 FitView, 1-9 jump
   useEffect(() => {
@@ -982,7 +987,7 @@ function CanvasWorkspace() {
   }, [undoCanvasLayout, redoCanvasLayout, fitView, selectTask, requestCanvasFocus]);
 
   const handleHeaderContextMenu = useCallback((e: React.MouseEvent, taskId: string) => {
-    const selectedWinIds = rfNodes
+    const selectedWinIds = rfNodesRef.current
       .filter((n) => n.type === 'sessionWindow' && n.selected)
       .map((n) => n.id);
     if (selectedWinIds.length >= 2 && selectedWinIds.includes(taskId)) {
@@ -990,7 +995,7 @@ function CanvasWorkspace() {
     } else {
       setCanvasCtx({ x: e.clientX, y: e.clientY, data: { kind: 'window', taskId } });
     }
-  }, [rfNodes]);
+  }, []);
 
   const canvasTaskSignature = canvasItems
     .map((i) => `${i.taskId}:${i.accent}:${i.minimized}:${i.zIndex}`)
@@ -1000,8 +1005,9 @@ function CanvasWorkspace() {
     .join('|');
 
   useEffect(() => {
+    const { canvasItems: latestItems, canvasWidgets: latestWidgets } = usePhasorStore.getState();
     const validIds = new Set(tasks.map((item) => item.id));
-    const sectionNodes: Node<CanvasWidgetNodeData>[] = canvasWidgets
+    const sectionNodes: Node<CanvasWidgetNodeData>[] = latestWidgets
       .filter((w) => w.kind === 'section')
       .map((w) => ({
         id: w.id,
@@ -1017,7 +1023,7 @@ function CanvasWorkspace() {
         data: { widgetId: w.id }
       }));
 
-    const sessionNodes: Node<SessionWindowData>[] = canvasItems
+    const sessionNodes: Node<SessionWindowData>[] = latestItems
       .filter((item) => validIds.has(item.taskId))
       .map((item) => ({
         id: item.taskId,
@@ -1038,7 +1044,7 @@ function CanvasWorkspace() {
         }
       }));
 
-    const cardWidgets: Node<CanvasWidgetNodeData>[] = canvasWidgets
+    const cardWidgets: Node<CanvasWidgetNodeData>[] = latestWidgets
       .filter((w) => w.kind !== 'section')
       .map((w) => ({
         id: w.id,
@@ -1066,7 +1072,7 @@ function CanvasWorkspace() {
     if (!didInitialFitRef.current && nextNodes.length > 0) {
       didInitialFitRef.current = true;
       requestAnimationFrame(() => {
-        void fitView({ padding: 0.12, duration: 240 });
+        void rfApiRef.current.fitView({ padding: 0.12, duration: 240 });
       });
     }
   }, [
@@ -1074,9 +1080,6 @@ function CanvasWorkspace() {
     canvasTaskSignature,
     canvasWidgetSignature,
     tasks,
-    fitView,
-    canvasItems,
-    canvasWidgets,
     handleHeaderContextMenu,
     handleSpotlightToggle
   ]);
@@ -1211,7 +1214,7 @@ function CanvasWorkspace() {
         activeAgentId: agentId,
         activeProfileId: null,
         activeModel: preferredAgent?.defaultModel ?? null,
-        executionMode: settings.permissions.defaultExecutionMode ?? 'accept-edits',
+        executionMode: settings.permissions.defaultExecutionMode ?? 'full-auto',
         reasoningEffort: settings.engines[agentId]?.reasoningEffort ?? 'medium',
         previewUrl: null
       });
@@ -1243,7 +1246,7 @@ function CanvasWorkspace() {
           api.startRun(target.id, {
             prompt,
             model: target.activeModel ?? null,
-            executionMode: target.executionMode ?? 'accept-edits',
+            executionMode: target.executionMode ?? 'full-auto',
             reasoningEffort: target.reasoningEffort ?? 'medium'
           })
         )
@@ -1272,7 +1275,7 @@ function CanvasWorkspace() {
       prompt: `[Handover ← ${srcTask.title} (${srcTask.activeAgentId})]\n\n${body}`,
       profileId: dstTask.activeProfileId ?? null,
       model: dstTask.activeModel ?? null,
-      executionMode: dstTask.executionMode ?? 'accept-edits',
+      executionMode: dstTask.executionMode ?? 'full-auto',
       reasoningEffort: dstTask.reasoningEffort ?? 'medium'
     });
   };
@@ -2124,11 +2127,24 @@ function CanvasWorkspace() {
               others,
               12
             );
-            setSnapGuides({
-              vertical: aligned.verticalGuides,
-              horizontal: aligned.horizontalGuides
+            setSnapGuides((prev) => {
+              const sameV =
+                prev.vertical.length === aligned.verticalGuides.length &&
+                prev.vertical.every((v, i) => v === aligned.verticalGuides[i]);
+              const sameH =
+                prev.horizontal.length === aligned.horizontalGuides.length &&
+                prev.horizontal.every((v, i) => v === aligned.horizontalGuides[i]);
+              if (sameV && sameH) return prev;
+              return {
+                vertical: aligned.verticalGuides,
+                horizontal: aligned.horizontalGuides
+              };
             });
-            if (aligned.verticalGuides.length > 0 || aligned.horizontalGuides.length > 0) {
+            if (
+              (aligned.verticalGuides.length > 0 || aligned.horizontalGuides.length > 0) &&
+              (Math.round(node.position.x) !== aligned.snappedX ||
+                Math.round(node.position.y) !== aligned.snappedY)
+            ) {
               setRfNodes((prev) =>
                 prev.map((n) =>
                   n.id === node.id
@@ -2344,7 +2360,7 @@ function CanvasWorkspace() {
                         prompt: `${customPrefix}\n\n[Handover ← ${srcTask.title}]\n\n${body}`,
                         profileId: dstTask.activeProfileId ?? null,
                         model: dstTask.activeModel ?? null,
-                        executionMode: dstTask.executionMode ?? 'accept-edits',
+                        executionMode: dstTask.executionMode ?? 'full-auto',
                         reasoningEffort: dstTask.reasoningEffort ?? 'medium'
                       });
                       return;

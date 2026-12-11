@@ -19,7 +19,7 @@ export const opencodeAdapter: AgentAdapter = {
   acpCommandArgs: ['acp'],
   capabilities: {
     supportsEffort: false,
-    supportsMode: false,
+    supportsMode: true,
     supportsResume: true,
     supportsFork: false,
     supportsApproval: true,
@@ -126,13 +126,20 @@ export const opencodeAdapter: AgentAdapter = {
       };
     }
 
+    const effectiveMode = effectiveCtx.executionMode ?? 'full-auto';
     await runAcpSession({
       command: 'opencode',
       args: ['acp'],
       agentLabel: 'OpenCode',
       resolvedModel,
       baseModel: resolvedModel,
-      ctx: effectiveCtx
+      modeIdMap: {
+        plan: 'plan',
+        'accept-edits': 'build',
+        'full-auto': 'build',
+        ask: 'build'
+      },
+      ctx: { ...effectiveCtx, executionMode: effectiveMode }
     });
   }
 };

@@ -4,6 +4,7 @@ import { buildRawMediaUrl } from '../api';
 import { useI18n } from '../i18n';
 import { isLikelyCodeFileRef, parseFileReference } from '../lib/file-ref';
 import { classifyMediaUrlKind } from '../lib/previewUtils';
+import { isGfmHtmlBlockStart, sanitizeGfmHtmlSnippet } from '../lib/markdown-html';
 import { useHighlightedCode } from '../lib/syntaxHighlight';
 import { shouldAutoPreviewHtmlBlock } from '../lib/previewUtils';
 import { usePhasorStore } from '../store';
@@ -99,7 +100,7 @@ function renderInlineSegment(
   const { onOpenFile, taskId, isZh = true } = ctx;
   const tokens: React.ReactNode[] = [];
   const pattern =
-    /(`[^`]+`|\*\*[^*]+\*\*|!\[([^\]]*)\]\(([^)\s]+)\)|\[([^\]]+)\]\(([^)\s]+)\)|(?<![\\$\w])\$(?!\s)([^$\n]+?)(?<!\s)\$(?!\d))/g;
+    /(`[^`]+`|\*\*[^*]+\*\*|(?<!\*)\*(?!\s)[^*\n]+?(?<!\s)\*(?!\*)|!\[([^\]]*)\]\(([^)\s]+)\)|\[([^\]]+)\]\(([^)\s]+)\)|(?<![\\$\w])\$(?!\s)([^$\n]+?)(?<!\s)\$(?!\d))/g;
   let lastIndex = 0;
   let match: RegExpExecArray | null;
   let key = 0;
@@ -187,6 +188,12 @@ function renderInlineSegment(
         <strong key={`${keyPrefix}-${key++}`} className="font-semibold text-slate-900">
           {token.slice(2, -2)}
         </strong>
+      );
+    } else if (token.startsWith('*') && token.endsWith('*') && token.length >= 3) {
+      tokens.push(
+        <em key={`${keyPrefix}-${key++}`} className="italic text-slate-700">
+          {token.slice(1, -1)}
+        </em>
       );
     } else if (token.startsWith('![') && match[2] !== undefined && match[3] !== undefined) {
       const alt = match[2];
@@ -315,15 +322,23 @@ function renderProseBlock(
 ) {
   const lines = block.split('\n');
   const elements: React.ReactNode[] = [];
+  const containerStack: Array<{ align: 'center' | 'right' | 'left' | null; children: React.ReactNode[] }> = [];
   let ulBuffer: string[] = [];
   let olBuffer: string[] = [];
+  const pushElement = (el: React.ReactNode) => {
+    if (containerStack.length > 0) {
+      containerStack[containerStack.length - 1].children.push(el);
+    } else {
+      elements.push(el);
+    }
+  };
   let quoteBuffer: string[] = [];
 
   const flushUl = () => {
     if (ulBuffer.length === 0) return;
-    elements.push(
+    pushElement(
       <ul
-        key={`ul-${elements.length}`}
+        key={`ul-${elements.length}-${containerStack.length}`}
         className="my-1.5 list-disc space-y-1 pl-5 text-[13.5px] leading-relaxed text-slate-700"
       >
         {ulBuffer.map((item, idx) => (
@@ -336,9 +351,9 @@ function renderProseBlock(
 
   const flushOl = () => {
     if (olBuffer.length === 0) return;
-    elements.push(
+    pushElement(
       <ol
-        key={`ol-${elements.length}`}
+        key={`ol-${elements.length}-${containerStack.length}`}
         className="my-1.5 list-decimal space-y-1 pl-5 text-[13.5px] leading-relaxed text-slate-700"
       >
         {olBuffer.map((item, idx) => (
@@ -351,9 +366,9 @@ function renderProseBlock(
 
   const flushQuote = () => {
     if (quoteBuffer.length === 0) return;
-    elements.push(
+    pushElement(
       <blockquote
-        key={`bq-${elements.length}`}
+        key={`bq-${elements.length}-${containerStack.length}`}
         className="my-2 rounded-r-xl border-l-3 border-sky-300 bg-sky-50/40 py-1.5 pr-3 pl-3 text-[13px] leading-relaxed text-slate-600"
       >
         {quoteBuffer.map((q, idx) => (
@@ -381,7 +396,7 @@ function renderProseBlock(
     if (trimmed.startsWith('$$')) {
       flushAll();
       if (trimmed.length > 4 && trimmed.endsWith('$$')) {
-        elements.push(<MathFormula key={`dmath-${i}`} expr={trimmed.slice(2, -2)} displayMode />);
+        pushElement(<MathFormula key={`dmath-${i}`} expr={trimmed.slice(2, -2)} displayMode />);
         continue;
       }
       const mathLines: string[] = [];
@@ -401,7 +416,7 @@ function renderProseBlock(
         j += 1;
       }
       if (closed) {
-        elements.push(<MathFormula key={`dmath-${i}`} expr={mathLines.join('\n')} displayMode />);
+        pushElement(<MathFormula key={`dmath-${i}`} expr={mathLines.join('\n')} displayMode />);
         i = j;
         continue;
       }
@@ -420,7 +435,7 @@ function renderProseBlock(
         rows.push(splitTableRow(lines[j]));
         j += 1;
       }
-      elements.push(
+      pushElement(
         <div
           key={`tbl-${i}`}
           className="my-2.5 overflow-x-auto rounded-xl border border-slate-200/90 bg-white shadow-2xs"
@@ -480,40 +495,104 @@ function renderProseBlock(
       continue;
     }
 
+    // GFM layout wrapper: <div align="center"> ... </div>
+    const divOpenMatch = trimmed.match(/^<div(?:\s+[^>]*)?>$/i);
+    if (divOpenMatch && !trimmed.includes('</div>')) {
+      const alignMatch = trimmed.match(/\balign\s*=\s*(?:"(center|right|left)"|'(center|right|left)'|(center|right|left))/i);
+      const align = (alignMatch?.[1] ?? alignMatch?.[2] ?? alignMatch?.[3] ?? null)?.toLowerCase() as
+        | 'center'
+        | 'right'
+        | 'left'
+        | null;
+      containerStack.push({ align, children: [] });
+      continue;
+    }
+    if (/^<\/div>$/i.test(trimmed) && containerStack.length > 0) {
+      const popped = containerStack.pop()!;
+      const wrapperCls =
+        popped.align === 'center'
+          ? 'my-3 flex flex-col items-center text-center'
+          : popped.align === 'right'
+            ? 'my-2 text-right'
+            : 'my-2';
+      pushElement(
+        <div key={`gfm-div-${i}`} className={wrapperCls}>
+          {popped.children}
+        </div>
+      );
+      continue;
+    }
+
+    // GFM HTML block (e.g. <img .../>, <p>...<a ...><img .../></a></p>, <details>, <table>)
+    if (isGfmHtmlBlockStart(trimmed)) {
+      const tagMatch = trimmed.match(/^<([a-z][a-z0-9]*)\b/i);
+      const tagName = tagMatch?.[1]?.toLowerCase() ?? '';
+      const isVoid = tagName === 'img' || tagName === 'hr' || tagName === 'br' || tagName === 'source';
+      const isSelfClosed = /\/>$/.test(trimmed);
+      const closeRe = new RegExp(`</${tagName}\\s*>`, 'i');
+      const htmlLines = [line];
+      if (!isVoid && !isSelfClosed && !closeRe.test(trimmed)) {
+        let j = i + 1;
+        while (j < lines.length) {
+          htmlLines.push(lines[j]);
+          if (closeRe.test(lines[j])) {
+            break;
+          }
+          j += 1;
+        }
+        i = Math.min(j, lines.length - 1);
+      }
+      const rawSnippet = htmlLines.join('\n');
+      const sanitized = sanitizeGfmHtmlSnippet(rawSnippet, ctx.taskId, buildRawMediaUrl);
+      if (sanitized) {
+        const hasImages = /<img\b/i.test(sanitized);
+        pushElement(
+          <div
+            key={`gfm-html-${i}`}
+            className={`my-2 text-[13.5px] leading-relaxed text-slate-700 [&_a]:inline-flex [&_a]:items-center [&_img]:max-w-full ${
+              hasImages ? '[&_p]:flex [&_p]:flex-wrap [&_p]:items-center [&_p]:justify-center [&_p]:gap-1.5' : ''
+            }`}
+            dangerouslySetInnerHTML={{ __html: sanitized }}
+          />
+        );
+      }
+      continue;
+    }
+
     if (/^([-*_])\1{2,}$/.test(trimmed)) {
-      elements.push(<hr key={`hr-${i}`} className="my-3 border-slate-200/80" />);
+      pushElement(<hr key={`hr-${i}`} className="my-3 border-slate-200/80" />);
     } else if (trimmed.startsWith('#### ')) {
-      elements.push(
+      pushElement(
         <h5 key={`h5-${i}`} className="mt-2.5 mb-1 text-[13px] font-semibold text-slate-900">
           {renderInline(trimmed.slice(5), ctx)}
         </h5>
       );
     } else if (trimmed.startsWith('### ')) {
-      elements.push(
+      pushElement(
         <h4 key={`h4-${i}`} className="mt-3 mb-1 text-[13.5px] font-semibold text-slate-900">
           {renderInline(trimmed.slice(4), ctx)}
         </h4>
       );
     } else if (trimmed.startsWith('## ')) {
-      elements.push(
+      pushElement(
         <h3 key={`h3-${i}`} className="mt-3.5 mb-1.5 text-sm font-bold text-slate-950">
           {renderInline(trimmed.slice(3), ctx)}
         </h3>
       );
     } else if (trimmed.startsWith('# ')) {
-      elements.push(
+      pushElement(
         <h2 key={`h2-${i}`} className="mt-4 mb-1.5 text-[15px] font-bold text-slate-950">
           {renderInline(trimmed.slice(2), ctx)}
         </h2>
       );
     } else if (/^!\[[^\]]*\]\([^)\s]+\)$/.test(trimmed)) {
-      elements.push(
+      pushElement(
         <div key={`media-${i}`} className="my-1">
           {renderInline(trimmed, ctx)}
         </div>
       );
     } else {
-      elements.push(
+      pushElement(
         <p key={`p-${i}`} className="my-1.5 text-[13.5px] leading-relaxed text-slate-700">
           {renderInline(line, ctx)}
         </p>
@@ -522,6 +601,17 @@ function renderProseBlock(
   }
 
   flushAll();
+  while (containerStack.length > 0) {
+    const popped = containerStack.pop()!;
+    elements.push(
+      <div
+        key={`gfm-div-tail-${containerStack.length}`}
+        className={popped.align === 'center' ? 'my-3 flex flex-col items-center text-center' : 'my-2'}
+      >
+        {popped.children}
+      </div>
+    );
+  }
   return <div key={blockKey}>{elements}</div>;
 }
 

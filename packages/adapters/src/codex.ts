@@ -88,13 +88,16 @@ async function prepareCodexProvider(ctx: AdapterRunContext): Promise<{
 }
 
 function mapApprovalPolicy(mode: AdapterRunContext['executionMode']): string {
-  if (mode === 'full-auto') return 'never';
-  if (mode === 'ask') return 'untrusted';
+  const effectiveMode = mode ?? 'full-auto';
+  if (effectiveMode === 'full-auto') return 'never';
+  if (effectiveMode === 'ask') return 'untrusted';
   return 'on-request';
 }
 
 function mapSandboxPolicy(mode: AdapterRunContext['executionMode']): string {
-  if (mode === 'plan') return 'read-only';
+  const effectiveMode = mode ?? 'full-auto';
+  if (effectiveMode === 'plan') return 'read-only';
+  if (effectiveMode === 'full-auto') return 'danger-full-access';
   // On Windows, Codex's workspace-write mode triggers repeated Windows sandbox
   // setup prompts and command approval loops; use danger-full-access while
   // relying on Phasor's approvalPolicy gate for interactive command approval.
@@ -453,7 +456,7 @@ async function runCodexAppServer(ctx: AdapterRunContext, effectiveModel: string 
           : 'Codex requests permission to apply file changes in the workspace';
 
         const legacyFormat = method === 'execCommandApproval' || method === 'applyPatchApproval';
-        if (ctx.requestApproval && ctx.executionMode !== 'full-auto') {
+        if (ctx.requestApproval && (ctx.executionMode ?? 'full-auto') !== 'full-auto') {
           const options: ApprovalOption[] = [
             { optionId: 'accept', label: 'Allow Once', kind: 'allow_once' },
             { optionId: 'acceptForSession', label: 'Always Allow', kind: 'allow_always' },
@@ -560,16 +563,17 @@ async function runCodexExecFallback(ctx: AdapterRunContext, effectiveModel: stri
   const effortArgs = ctx.reasoningEffort
     ? ['-c', `model_reasoning_effort="${ctx.reasoningEffort}"`, '-c', 'model_reasoning_summary="detailed"']
     : ['-c', 'model_reasoning_summary="detailed"'];
+  const effectiveMode = ctx.executionMode ?? 'full-auto';
   const sandboxArgs =
-    ctx.executionMode === 'full-auto'
+    effectiveMode === 'full-auto'
       ? ['--dangerously-bypass-approvals-and-sandbox']
-      : ctx.executionMode === 'plan'
+      : effectiveMode === 'plan'
         ? ['-s', 'read-only']
         : process.platform === 'win32'
           ? ['-s', 'danger-full-access']
           : ['-s', 'workspace-write'];
   const resumePermArgs =
-    ctx.executionMode === 'full-auto' ? ['--dangerously-bypass-approvals-and-sandbox'] : [];
+    effectiveMode === 'full-auto' ? ['--dangerously-bypass-approvals-and-sandbox'] : [];
 
   const providerSetup = await prepareCodexProvider(ctx);
   const mcpConfigArgs = buildCodexMcpConfigArgs(ctx.mcpServers);

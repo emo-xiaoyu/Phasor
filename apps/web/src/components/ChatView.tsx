@@ -80,7 +80,7 @@ export function ChatView() {
         activeAgentId: 'simulator',
         activeProfileId: null,
         activeModel: null,
-        executionMode: 'accept-edits',
+        executionMode: 'full-auto',
         reasoningEffort: 'medium',
         previewUrl: null
       });

@@ -1,5 +1,23 @@
+import type { ExecutionMode } from '@phasor/protocol';
 import { runAcpSession } from './transports/acp.js';
 import type { AgentAdapter } from './types.js';
+
+export const GEMINI_APPROVAL_MODE_MAP: Record<ExecutionMode, string> = {
+  plan: 'plan',
+  'accept-edits': 'auto_edit',
+  'full-auto': 'yolo',
+  ask: 'default'
+};
+
+export function buildGeminiAcpArgs(model?: string | null, executionMode?: ExecutionMode): string[] {
+  const effectiveMode = executionMode ?? 'full-auto';
+  const approvalMode = GEMINI_APPROVAL_MODE_MAP[effectiveMode] ?? 'yolo';
+  const args = ['--acp', '--approval-mode', approvalMode];
+  if (model) {
+    args.push('-m', model);
+  }
+  return args;
+}
 
 export const geminiAdapter: AgentAdapter = {
   id: 'gemini',
@@ -11,7 +29,7 @@ export const geminiAdapter: AgentAdapter = {
   acpCommandArgs: ['--acp'],
   capabilities: {
     supportsEffort: false,
-    supportsMode: false,
+    supportsMode: true,
     supportsResume: true,
     supportsFork: false,
     supportsApproval: true,
@@ -33,15 +51,14 @@ export const geminiAdapter: AgentAdapter = {
       );
     }
     const effectiveModel = ctx.model || null;
-    const args = ['--acp'];
-    if (effectiveModel) {
-      args.push('-m', effectiveModel);
-    }
+    const effectiveMode = ctx.executionMode ?? 'full-auto';
+    const args = buildGeminiAcpArgs(effectiveModel, effectiveMode);
     await runAcpSession({
       command: 'gemini',
       args,
       agentLabel: 'Gemini CLI',
-      ctx
+      modeIdMap: GEMINI_APPROVAL_MODE_MAP,
+      ctx: { ...ctx, executionMode: effectiveMode }
     });
   }
 };

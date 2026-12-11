@@ -8,6 +8,26 @@ const LEGACY_MODEL_MAP: Record<string, string> = {
   'gemini-4-argon': 'gemini-pro-orchestrator-argon'
 };
 
+export const ANTIGRAVITY_ACP_MODE_MAP = {
+  plan: 'plan',
+  'accept-edits': 'accept-edits',
+  'full-auto': 'accept-edits',
+  ask: 'default'
+} as const;
+
+export function buildAntigravityAcpArgs(
+  cwd: string,
+  executionMode?: AdapterRunContext['executionMode']
+): string[] {
+  const effectiveMode = executionMode ?? 'full-auto';
+  return [
+    'acp',
+    '--add-dir',
+    cwd,
+    ...(effectiveMode === 'full-auto' ? ['--dangerously-skip-permissions'] : [])
+  ];
+}
+
 function resolveAntigravityCliModel(
   modelInput: string | null | undefined,
   effort: ReasoningEffort | undefined
@@ -135,14 +155,10 @@ export const antigravityAdapter: AgentAdapter = {
     const effectiveModel = resolveAntigravityCliModel(ctx.model, ctx.reasoningEffort);
     const baseModel = ctx.model ? (LEGACY_MODEL_MAP[ctx.model] ?? ctx.model) : 'gemini-4-neon';
 
+    const effectiveMode = ctx.executionMode ?? 'full-auto';
     // Default to ACP full-duplex mode unless native stream-json is explicitly selected
     if (ctx.preferredTransport !== 'native') {
-      const acpArgs = [
-        'acp',
-        '--add-dir',
-        ctx.cwd,
-        ...(ctx.executionMode === 'full-auto' ? ['--dangerously-skip-permissions'] : [])
-      ];
+      const acpArgs = buildAntigravityAcpArgs(ctx.cwd, effectiveMode);
       try {
         ctx.onTransportUsed?.('acp');
         await runAcpSession({
@@ -151,7 +167,8 @@ export const antigravityAdapter: AgentAdapter = {
           agentLabel: 'Antigravity',
           resolvedModel: effectiveModel,
           baseModel,
-          ctx
+          modeIdMap: ANTIGRAVITY_ACP_MODE_MAP,
+          ctx: { ...ctx, executionMode: effectiveMode }
         });
         return;
       } catch (err) {
@@ -176,7 +193,7 @@ export const antigravityAdapter: AgentAdapter = {
     let streamedResponse = false;
     let streamedThought = false;
 
-    const cliMode = ctx.executionMode === 'plan' ? 'plan' : 'accept-edits';
+    const cliMode = effectiveMode === 'plan' ? 'plan' : 'accept-edits';
 
     const args = [
       '-p',
@@ -190,7 +207,7 @@ export const antigravityAdapter: AgentAdapter = {
       '--model',
       effectiveModel
     ];
-    if (ctx.executionMode === 'full-auto') {
+    if (effectiveMode === 'full-auto') {
       args.push('--dangerously-skip-permissions');
     }
     // Note: agy model IDs already encode effort tiers (-low/-medium/-high/-xhigh);
