@@ -69,6 +69,26 @@ describe('Delegation Workflow, Full Report Aggregation & Interactive Follow-Up',
     expect(report).toContain('审查报告已完整输出，工作区保持干净。');
   });
 
+  it('collectDelegationRunReport excludes intermediate step narrations and keeps only the final conclusion', () => {
+    const nodes: EventNode[] = [
+      makeNode({ type: 'delegation', content: 'Review frontend and backend' }),
+      makeNode({ type: 'message', content: "I'll start by exploring the backend directory structure." }),
+      makeNode({ type: 'tool_call', content: '{"cmd":"ls"}' }),
+      makeNode({ type: 'message', content: 'Let me read all the models and API layer files.' }),
+      makeNode({ type: 'tool_call', content: '{"cmd":"rg router"}' }),
+      makeNode({
+        type: 'message',
+        content: '## 后端 Bug 审查报告（只读）\n1. `auth.py:42` Token 未校验过期\n2. `db.py:88` 连接池泄漏'
+      })
+    ];
+
+    const report = collectDelegationRunReport(nodes);
+    expect(report).toContain('## 后端 Bug 审查报告（只读）');
+    expect(report).toContain('Token 未校验过期');
+    expect(report).not.toContain("I'll start by exploring");
+    expect(report).not.toContain('Let me read all the models');
+  });
+
   it('collectDelegationRunReport deduplicates consecutive identical messages and preserves head+tail when capped', () => {
     const nodes: EventNode[] = [
       makeNode({ type: 'message', content: 'Repeated paragraph' }),
