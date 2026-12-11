@@ -618,6 +618,30 @@ export function registerTaskRoutes(
     return c.json({ ok: true, path: body.path });
   });
 
+  app.post('/api/tasks/:id/fs/mkdir', async (c) => {
+    const body = (await c.req.json()) as { path?: string };
+    if (!body.path?.trim()) return c.json({ error: 'Missing path' }, 400);
+    const ok = runtime.createWorkspaceDirectory(c.req.param('id'), body.path);
+    if (!ok) return c.json({ error: 'Unable to create directory' }, 403);
+    return c.json({ ok: true, path: body.path });
+  });
+
+  app.post('/api/tasks/:id/fs/rename', async (c) => {
+    const body = (await c.req.json()) as { from?: string; to?: string };
+    if (!body.from?.trim() || !body.to?.trim()) return c.json({ error: 'Missing from or to' }, 400);
+    const ok = runtime.renameWorkspacePath(c.req.param('id'), body.from, body.to);
+    if (!ok) return c.json({ error: 'Unable to rename path' }, 403);
+    return c.json({ ok: true, from: body.from, to: body.to });
+  });
+
+  app.post('/api/tasks/:id/fs/delete', async (c) => {
+    const body = (await c.req.json()) as { path?: string };
+    if (!body.path?.trim()) return c.json({ error: 'Missing path' }, 400);
+    const ok = runtime.deleteWorkspacePath(c.req.param('id'), body.path);
+    if (!ok) return c.json({ error: 'Unable to delete path' }, 403);
+    return c.json({ ok: true, path: body.path });
+  });
+
   app.get('/api/git/branches', (c) => {
     const repoPath = c.req.query('repoPath')?.trim() ?? '';
     if (!repoPath) return c.json({ isGitRepo: false, currentBranch: '', branches: [] });
@@ -666,12 +690,13 @@ export function registerTaskRoutes(
 
   app.post('/api/tasks/:id/git/action', async (c) => {
     const body = (await c.req.json()) as {
-      action?: 'checkout' | 'create-branch' | 'fetch' | 'pull' | 'push' | 'merge';
+      action?: Parameters<PhasorRuntime['runGitAction']>[1];
       branchName?: string;
+      extra?: string;
     };
     if (!body.action) return c.json({ error: 'Missing action' }, 400);
     try {
-      const res = runtime.runGitAction(c.req.param('id'), body.action, body.branchName);
+      const res = runtime.runGitAction(c.req.param('id'), body.action, body.branchName, body.extra);
       return c.json(res);
     } catch (err) {
       return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);

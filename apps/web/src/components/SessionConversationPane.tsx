@@ -22,9 +22,14 @@ import {
   GitBranch,
   GitFork,
   GitMerge,
+  LayoutGrid,
   Loader2,
+  MessageSquarePlus,
+  Pin,
   RotateCcw,
   ShieldAlert,
+  Sparkles,
+  StickyNote,
   Terminal,
   User,
   X
@@ -44,6 +49,7 @@ import { AgentBrandIcon } from './AgentBrandIcon';
 import { AskUserQuestionCard } from './AskUserQuestionCard';
 import { UserMessageWithAttachments } from './AttachmentStrip';
 import { ComposerBox } from './ComposerBox';
+import { ContextMenu, type ContextMenuEntry, type ContextMenuState } from './ContextMenu';
 import {
   DelegationDetailDrawer,
   type DelegationFollowUpTurn,
@@ -2398,7 +2404,11 @@ export function SessionConversationPane({
     chatFocusTarget,
     selectTask,
     openProcessTreeInInspector,
-    openFileInInspector
+    openFileInInspector,
+    insertTextIntoComposer,
+    pinPreviewToCanvas,
+    addCanvasWidget,
+    setViewMode
   } = usePhasorStore();
   const { t, locale } = useI18n();
   const isZh = locale === 'zh';
@@ -2436,6 +2446,23 @@ export function SessionConversationPane({
   const [handoverNote, setHandoverNote] = useState('');
   const [dismissedRunId, setDismissedRunId] = useState<string | null>(null);
   const [showErrorDetail, setShowErrorDetail] = useState(false);
+  const [chatCtx, setChatCtx] = useState<
+    ContextMenuState<
+      | { kind: 'assistant'; nodeId: string; text: string; agentId: AgentId; selection: string }
+      | { kind: 'single'; node: EventNode; selection: string }
+    > | null
+  >(null);
+
+  const extractPreviewSnippet = (
+    markdown: string
+  ): { previewLang: 'html' | 'svg' | 'mermaid'; code: string } | null => {
+    const match = markdown.match(/```(html-preview|html|svg|mermaid)\s*\r?\n([\s\S]*?)```/i);
+    if (!match?.[2]?.trim()) return null;
+    const rawLang = match[1].toLowerCase();
+    const previewLang =
+      rawLang === 'svg' ? 'svg' : rawLang === 'mermaid' ? 'mermaid' : 'html';
+    return { previewLang, code: match[2].trim() };
+  };
   const [approvalBusy, setApprovalBusy] = useState(false);
   const [retrying, setRetrying] = useState(false);
   const [selectedDelegationRunId, setSelectedDelegationRunId] = useState<string | null>(null);
@@ -2847,6 +2874,19 @@ export function SessionConversationPane({
                         key={item.id}
                         data-run-id={item.runId}
                         data-focus-key={item.id}
+                        onContextMenu={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          const msgNodes = item.nodes.filter((n) => n.type === 'message' && n.content.trim());
+                          const fullText = msgNodes.map((n) => n.content).join('\n\n');
+                          const lastId = msgNodes[msgNodes.length - 1]?.id ?? item.nodes[item.nodes.length - 1]?.id ?? '';
+                          const selection = window.getSelection()?.toString().trim() ?? '';
+                          setChatCtx({
+                            x: e.clientX,
+                            y: e.clientY,
+                            data: { kind: 'assistant', nodeId: lastId, text: fullText, agentId: item.agentId, selection }
+                          });
+                        }}
                         className={`space-y-2.5 transition-all duration-300 ${
                           focusedKey === item.id ? 'rounded-2xl ring-2 ring-sky-400/80 ring-offset-2' : ''
                         }`}
@@ -2887,6 +2927,16 @@ export function SessionConversationPane({
                     data-node-id={item.node.id}
                     data-run-id={item.node.runId}
                     data-focus-key={item.node.id}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      const selection = window.getSelection()?.toString().trim() ?? '';
+                      setChatCtx({
+                        x: e.clientX,
+                        y: e.clientY,
+                        data: { kind: 'single', node: item.node, selection }
+                      });
+                    }}
                     className={`transition-all duration-300 ${
                       focusedKey === item.node.id ? 'rounded-2xl ring-2 ring-sky-400/80 ring-offset-2' : ''
                     }`}
@@ -3083,6 +3133,165 @@ export function SessionConversationPane({
         onOpenFile={(filePath, opts) => void openFileInInspector(task.id, filePath, opts)}
       />
     )}
+    <ContextMenu
+      open={Boolean(chatCtx)}
+      x={chatCtx?.x ?? 0}
+      y={chatCtx?.y ?? 0}
+      onClose={() => setChatCtx(null)}
+      minWidth={220}
+      items={(() => {
+        if (!chatCtx) return [] as ContextMenuEntry[];
+        const { data } = chatCtx;
+        const availableAgents = agents.filter((a) => a.available);
+        if (data.kind === 'assistant') {
+          const preview = extractPreviewSnippet(data.text);
+          const copyTarget = data.selection || data.text;
+          return [
+            ...(data.selection
+              ? [
+                  {
+                    id: 'chat-copy-sel',
+                    label: isZh ? '复制选中文本' : 'Copy Selection',
+                    icon: <Copy className="h-3.5 w-3.5 text-slate-500" />,
+                    onSelect: () => void navigator.clipboard?.writeText(data.selection)
+                  } as ContextMenuEntry
+                ]
+              : []),
+            {
+              id: 'chat-copy-md',
+              label: isZh ? '复制回复 Markdown' : 'Copy Response Markdown',
+              icon: <Copy className="h-3.5 w-3.5 text-slate-500" />,
+              disabled: !data.text,
+              onSelect: () => void navigator.clipboard?.writeText(data.text)
+            },
+            {
+              id: 'chat-quote-composer',
+              label: isZh ? '引用内容到输入框追问' : 'Quote in Composer',
+              icon: <MessageSquarePlus className="h-3.5 w-3.5 text-violet-600" />,
+              disabled: !copyTarget,
+              onSelect: () =>
+                insertTextIntoComposer(
+                  task.id,
+                  `> ${copyTarget.slice(0, 600).replace(/\n/g, '\n> ')}\n\n`
+                )
+            },
+            ...(preview
+              ? [
+                  {
+                    id: 'chat-pin-preview',
+                    label: isZh ? '固定此预览卡片到空间画布' : 'Pin Preview Card to Spatial Canvas',
+                    icon: <Pin className="h-3.5 w-3.5 text-violet-600" />,
+                    accent: 'violet' as const,
+                    onSelect: () =>
+                      pinPreviewToCanvas({
+                        title: `${task.title} · ${preview.previewLang.toUpperCase()}`,
+                        content: preview.code,
+                        previewLang: preview.previewLang,
+                        sourceTaskId: task.id
+                      })
+                  } as ContextMenuEntry
+                ]
+              : []),
+            {
+              id: 'chat-sticky-canvas',
+              label: isZh ? '摘录为空间画布便签' : 'Save Excerpt as Canvas Sticky Note',
+              icon: <StickyNote className="h-3.5 w-3.5 text-amber-600" />,
+              disabled: !copyTarget,
+              onSelect: () => {
+                addCanvasWidget({
+                  kind: 'sticky',
+                  title: task.title,
+                  content: copyTarget.slice(0, 1500),
+                  x: 120,
+                  y: 120,
+                  width: 320,
+                  height: 240,
+                  accent: 'amber',
+                  sourceTaskId: task.id
+                });
+                setViewMode('canvas');
+              }
+            },
+            { kind: 'separator' },
+            ...(data.nodeId && onForkToSubTopic
+              ? [
+                  {
+                    id: 'chat-fork-subtopic',
+                    label: isZh ? '从此节点分叉为子主题' : 'Fork to New Sub-Topic',
+                    icon: <GitFork className="h-3.5 w-3.5 text-violet-600" />,
+                    onSelect: () => onForkToSubTopic(data.nodeId)
+                  } as ContextMenuEntry
+                ]
+              : []),
+            {
+              id: 'chat-handover',
+              label: isZh ? '交接给其他 Agent 继续' : 'Handover to Agent',
+              icon: <ArrowRightLeft className="h-3.5 w-3.5 text-sky-600" />,
+              children: availableAgents.slice(0, 10).map((ag) => ({
+                id: `c-ho-${ag.id}`,
+                label: ag.label,
+                active: task.activeAgentId === ag.id,
+                onSelect: () =>
+                  void api.handoverTask(task.id, {
+                    targetAgentId: ag.id,
+                    note: isZh ? `从对话回复交接至 ${ag.label}` : `Handover from turn to ${ag.label}`
+                  })
+              }))
+            },
+            ...(data.nodeId
+              ? [
+                  {
+                    id: 'chat-trace',
+                    label: isZh ? '在过程树中定位' : 'Locate in Process Tree',
+                    icon: <LayoutGrid className="h-3.5 w-3.5 text-slate-500" />,
+                    onSelect: () => handleTrace(data.nodeId)
+                  } as ContextMenuEntry
+                ]
+              : [])
+          ];
+        }
+
+        const node = data.node;
+        const rawText = data.selection || node.content;
+        return [
+          {
+            id: 'msg-copy',
+            label: data.selection
+              ? isZh
+                ? '复制选中文本'
+                : 'Copy Selection'
+              : isZh
+                ? '复制消息内容'
+                : 'Copy Message',
+            icon: <Copy className="h-3.5 w-3.5 text-slate-500" />,
+            onSelect: () => void navigator.clipboard?.writeText(rawText)
+          },
+          {
+            id: 'msg-reedit',
+            label: isZh ? '填入输入框重新编辑' : 'Edit & Resend in Composer',
+            icon: <MessageSquarePlus className="h-3.5 w-3.5 text-sky-600" />,
+            onSelect: () => insertTextIntoComposer(task.id, node.content)
+          },
+          { kind: 'separator' },
+          ...(onForkToSubTopic
+            ? [
+                {
+                  id: 'msg-fork-sub',
+                  label: isZh ? '从此节点分叉为子主题' : 'Fork to New Sub-Topic',
+                  icon: <GitFork className="h-3.5 w-3.5 text-violet-600" />,
+                  onSelect: () => onForkToSubTopic(node.id)
+                } as ContextMenuEntry
+              ]
+            : []),
+          {
+            id: 'msg-trace',
+            label: isZh ? '在过程树中定位' : 'Locate in Process Tree',
+            icon: <LayoutGrid className="h-3.5 w-3.5 text-slate-500" />,
+            onSelect: () => handleTrace(node.id)
+          }
+        ];
+      })()}
+    />
     </div>
   );
 }

@@ -1,11 +1,11 @@
-import { RotateCcw, Send, Terminal as TerminalIcon, Trash2, X } from 'lucide-react';
+import { Copy, ExternalLink, FolderOpen, GitBranch, MessageSquarePlus, RotateCcw, Send, Terminal as TerminalIcon, Trash2, X } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useEffect, useRef, useState } from 'react';
-import { getTerminalWsUrl } from '../api';
+import { api, getTerminalWsUrl } from '../api';
 import { useI18n } from '../i18n';
 import { applePanelSpring } from '../lib/motion';
 import { usePhasorStore } from '../store';
-
+import { ContextMenu, type ContextMenuState } from './ContextMenu';
 function cleanTerminalOutput(raw: string): string {
   return raw
     .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, '')
@@ -13,13 +13,14 @@ function cleanTerminalOutput(raw: string): string {
 }
 
 export function TerminalDrawer() {
-  const { showTerminal, setShowTerminal, selectedTaskId, tasks } = usePhasorStore();
-  const { t } = useI18n();
+  const { showTerminal, setShowTerminal, selectedTaskId, tasks, insertTextIntoComposer } = usePhasorStore();
+  const { t, locale } = useI18n();
+  const isZh = locale === 'zh';
   const [output, setOutput] = useState('');
   const [cmd, setCmd] = useState('');
+  const [termCtx, setTermCtx] = useState<ContextMenuState<{ selection: string }> | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
   const preRef = useRef<HTMLPreElement>(null);
-
   const task = tasks.find((item) => item.id === selectedTaskId);
 
   useEffect(() => {
@@ -72,6 +73,7 @@ export function TerminalDrawer() {
   };
 
   return (
+    <>
     <AnimatePresence initial={false}>
       {showTerminal && (
         <motion.div
@@ -138,6 +140,11 @@ export function TerminalDrawer() {
         <>
           <pre
             ref={preRef}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              const selection = window.getSelection()?.toString().trim() ?? '';
+              setTermCtx({ x: e.clientX, y: e.clientY, data: { selection } });
+            }}
             className="flex-1 overflow-y-auto bg-[#FAFBFD] px-4 py-2.5 font-mono text-[11px] leading-relaxed whitespace-pre-wrap break-words text-slate-800"
           >
             {cleanTerminalOutput(output) || '> Ready...'}
@@ -167,5 +174,94 @@ export function TerminalDrawer() {
         </motion.div>
       )}
     </AnimatePresence>
+    <ContextMenu
+      open={Boolean(termCtx)}
+      x={termCtx?.x ?? 0}
+      y={termCtx?.y ?? 0}
+      onClose={() => setTermCtx(null)}
+      items={
+        task
+          ? [
+              {
+                id: 'term-copy-sel',
+                label: termCtx?.data.selection
+                  ? isZh
+                    ? '复制选中文本'
+                    : 'Copy Selection'
+                  : isZh
+                    ? '复制全部输出'
+                    : 'Copy All Output',
+                icon: <Copy className="h-3.5 w-3.5 text-slate-500" />,
+                onSelect: () =>
+                  void navigator.clipboard?.writeText(
+                    termCtx?.data.selection || cleanTerminalOutput(output)
+                  )
+              },
+              {
+                id: 'term-send-chat',
+                label: termCtx?.data.selection
+                  ? isZh
+                    ? '将选中日志发送到聊天排查'
+                    : 'Send Selected Output to Chat'
+                  : isZh
+                    ? '将近期终端日志发送到聊天'
+                    : 'Send Recent Terminal Output to Chat',
+                icon: <MessageSquarePlus className="h-3.5 w-3.5 text-violet-600" />,
+                accent: 'violet',
+                onSelect: () => {
+                  const text = (termCtx?.data.selection || cleanTerminalOutput(output).slice(-1800)).trim();
+                  if (text) insertTextIntoComposer(task.id, `\`\`\`\n${text}\n\`\`\`\n`);
+                }
+              },
+              { kind: 'separator' },
+              {
+                id: 'term-git-status',
+                label: 'git status',
+                icon: <GitBranch className="h-3.5 w-3.5 text-sky-600" />,
+                onSelect: () => sendCommand('git status')
+              },
+              {
+                id: 'term-git-diff',
+                label: 'git diff --stat',
+                icon: <GitBranch className="h-3.5 w-3.5 text-emerald-600" />,
+                onSelect: () => sendCommand('git diff --stat')
+              },
+              { kind: 'separator' },
+              {
+                id: 'term-copy-cwd',
+                label: isZh ? '复制当前工作目录' : 'Copy Working Directory',
+                icon: <Copy className="h-3.5 w-3.5 text-slate-500" />,
+                onSelect: () => void navigator.clipboard?.writeText(task.worktreePath)
+              },
+              {
+                id: 'term-open-exp',
+                label: isZh ? '在资源管理器中打开目录' : 'Open Folder in Explorer',
+                icon: <FolderOpen className="h-3.5 w-3.5 text-amber-600" />,
+                onSelect: () => void api.openLocalPath(task.worktreePath, 'explorer')
+              },
+              {
+                id: 'term-open-vs',
+                label: isZh ? '在 VS Code 中打开目录' : 'Open Folder in VS Code',
+                icon: <ExternalLink className="h-3.5 w-3.5 text-sky-600" />,
+                onSelect: () => void api.openLocalPath(task.worktreePath, 'vscode')
+              },
+              { kind: 'separator' },
+              {
+                id: 'term-clear',
+                label: isZh ? '清空终端输出' : 'Clear Output',
+                icon: <Trash2 className="h-3.5 w-3.5 text-slate-500" />,
+                onSelect: () => setOutput('')
+              },
+              {
+                id: 'term-restart',
+                label: isZh ? '重启终端会话' : 'Restart Terminal',
+                icon: <RotateCcw className="h-3.5 w-3.5 text-amber-600" />,
+                onSelect: handleRestart
+              }
+            ]
+          : []
+      }
+    />
+    </>
   );
 }

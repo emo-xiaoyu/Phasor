@@ -494,6 +494,21 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify({ path, content })
     }),
+  createTaskDir: (taskId: string, path: string) =>
+    request<{ ok: boolean; path: string }>(`/api/tasks/${taskId}/fs/mkdir`, {
+      method: 'POST',
+      body: JSON.stringify({ path })
+    }),
+  renameTaskPath: (taskId: string, from: string, to: string) =>
+    request<{ ok: boolean; from: string; to: string }>(`/api/tasks/${taskId}/fs/rename`, {
+      method: 'POST',
+      body: JSON.stringify({ from, to })
+    }),
+  deleteTaskPath: (taskId: string, path: string) =>
+    request<{ ok: boolean; path: string }>(`/api/tasks/${taskId}/fs/delete`, {
+      method: 'POST',
+      body: JSON.stringify({ path })
+    }),
   listRepoBranches: (repoPath: string) =>
     request<{ isGitRepo: boolean; currentBranch: string; branches: string[] }>(
       `/api/git/branches?repoPath=${encodeURIComponent(repoPath)}`
@@ -583,12 +598,33 @@ export const api = {
     ),
   runGitAction: (
     taskId: string,
-    action: 'checkout' | 'create-branch' | 'fetch' | 'pull' | 'push' | 'merge',
-    branchName?: string
+    action:
+      | 'checkout'
+      | 'create-branch'
+      | 'create-branch-from'
+      | 'delete-branch'
+      | 'rename-branch'
+      | 'rebase'
+      | 'cherry-pick'
+      | 'revert'
+      | 'reset-soft'
+      | 'reset-mixed'
+      | 'reset-hard'
+      | 'stage-file'
+      | 'unstage-file'
+      | 'discard-file'
+      | 'stash-push'
+      | 'stash-pop'
+      | 'fetch'
+      | 'pull'
+      | 'push'
+      | 'merge',
+    branchName?: string,
+    extra?: string
   ) =>
     request<{ ok: boolean; output: string }>(`/api/tasks/${taskId}/git/action`, {
       method: 'POST',
-      body: JSON.stringify({ action, branchName })
+      body: JSON.stringify({ action, branchName, ...(extra !== undefined ? { extra } : {}) })
     }),
   listProviderBalances: (force = false) =>
     request<{ balances: ProviderBalanceSnapshot[] }>(

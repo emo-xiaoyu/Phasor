@@ -2,92 +2,137 @@ import type { CanvasAccent, CanvasLayoutPreset } from '@phasor/protocol';
 import {
   applyNodeChanges,
   Background,
+  Handle,
   MiniMap,
   NodeResizer,
+  Position,
   ReactFlow,
   ReactFlowProvider,
+  SelectionMode,
   useReactFlow,
   useViewport,
+  type Connection,
   type Edge,
   type Node,
   type NodeChange,
   type NodeProps
 } from '@xyflow/react';
 import {
+  AlignHorizontalJustifyCenter,
+  AlignStartHorizontal,
+  AlignStartVertical,
+  ArrowRightLeft,
   Check,
   ChevronDown,
+  CornerDownRight,
   FolderInput,
+  GitBranch,
   GitFork,
+  Grid,
+  HelpCircle,
   Layers,
   LayoutGrid,
+  Magnet,
   Map as MapIcon,
   Maximize2,
   Minus,
+  Pause,
+  Pencil,
+  Play,
   Plus,
   Radio,
   Redo2,
   Send,
+  ShieldAlert,
   Sparkles,
+  Square,
+  StickyNote,
   Trash2,
   Undo2,
+  Workflow,
   X
 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api';
 import { useI18n } from '../i18n';
+import { getContainedTaskIdsInSection } from '../lib/canvas-geometry';
 import { usePhasorStore } from '../store';
 import { AgentBrandIcon } from './AgentBrandIcon';
+import {
+  type CanvasWidgetNodeData,
+  PinnedPreviewNode,
+  SectionFrameNode,
+  StickyNoteNode
+} from './CanvasNodes';
+import { ContextMenu, type ContextMenuEntry, type ContextMenuState } from './ContextMenu';
+import { computeTaskContextUsage } from './ContextUsageRing';
 import { SessionConversationPane } from './SessionConversationPane';
 
 interface SessionWindowData extends Record<string, unknown> {
   taskId: string;
   accent: CanvasAccent;
   minimized: boolean;
+  onHeaderContextMenu?: (e: React.MouseEvent, taskId: string) => void;
+  onSpotlightToggle?: (taskId: string) => void;
 }
 
 const ACCENT_ORDER: CanvasAccent[] = ['slate', 'violet', 'sage', 'sky', 'amber', 'rose'];
 
 const ACCENT_HEADER_STYLE: Record<
   CanvasAccent,
-  { headerBg: string; border: string; dot: string; activeRing: string }
+  { headerBg: string; border: string; dot: string; activeRing: string; labelZh: string; labelEn: string }
 > = {
   slate: {
     headerBg: 'bg-slate-50/90',
     border: 'border-slate-200/90',
     dot: 'bg-slate-400',
-    activeRing: 'ring-sky-400/50 border-sky-300'
+    activeRing: 'ring-sky-400/50 border-sky-300',
+    labelZh: '石墨灰',
+    labelEn: 'Slate'
   },
   violet: {
     headerBg: 'bg-violet-50/85',
     border: 'border-violet-200/80',
     dot: 'bg-violet-400',
-    activeRing: 'ring-violet-400/50 border-violet-300'
+    activeRing: 'ring-violet-400/50 border-violet-300',
+    labelZh: '紫罗兰',
+    labelEn: 'Violet'
   },
   sage: {
     headerBg: 'bg-emerald-50/80',
     border: 'border-emerald-200/80',
     dot: 'bg-emerald-400',
-    activeRing: 'ring-emerald-400/50 border-emerald-300'
+    activeRing: 'ring-emerald-400/50 border-emerald-300',
+    labelZh: '翡翠绿',
+    labelEn: 'Sage'
   },
   sky: {
     headerBg: 'bg-sky-50/85',
     border: 'border-sky-200/80',
     dot: 'bg-sky-400',
-    activeRing: 'ring-sky-400/50 border-sky-300'
+    activeRing: 'ring-sky-400/50 border-sky-300',
+    labelZh: '天空蓝',
+    labelEn: 'Sky'
   },
   amber: {
     headerBg: 'bg-amber-50/85',
     border: 'border-amber-200/80',
     dot: 'bg-amber-400',
-    activeRing: 'ring-amber-400/50 border-amber-300'
+    activeRing: 'ring-amber-400/50 border-amber-300',
+    labelZh: '琥珀黄',
+    labelEn: 'Amber'
   },
   rose: {
     headerBg: 'bg-rose-50/85',
     border: 'border-rose-200/80',
     dot: 'bg-rose-400',
-    activeRing: 'ring-rose-400/50 border-rose-300'
+    activeRing: 'ring-rose-400/50 border-rose-300',
+    labelZh: '玫瑰红',
+    labelEn: 'Rose'
   }
 };
+
+const SEMANTIC_ZOOM_THRESHOLD = 0.55;
 
 function formatShortTime(iso?: string | null): string {
   if (!iso) return '';
@@ -96,12 +141,15 @@ function formatShortTime(iso?: string | null): string {
   return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
 }
 
-function SessionWindowNode({ data }: NodeProps<Node<SessionWindowData>>) {
+function SessionWindowNode({ data, selected: rfSelected }: NodeProps<Node<SessionWindowData>>) {
   const {
     tasks,
     runsByTask,
     nodesByTask,
+    approvals,
+    questions,
     agents,
+    settings,
     selectedTaskId,
     canvasItems,
     canvasBroadcastOpen,
@@ -111,19 +159,28 @@ function SessionWindowNode({ data }: NodeProps<Node<SessionWindowData>>) {
     openProcessTreeInInspector,
     updateCanvasWindow,
     removeTaskFromCanvas,
-    toggleCanvasBroadcastTask
+    toggleCanvasBroadcastTask,
+    insertTextIntoComposer,
+    stopRun
   } = usePhasorStore();
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const isZh = locale === 'zh';
+  const viewport = useViewport();
 
   const task = tasks.find((item) => item.id === data.taskId);
   const runs = runsByTask[data.taskId] ?? [];
   const nodes = nodesByTask[data.taskId] ?? [];
   const activeRun = runs.find((r) => r.status === 'running');
-  const isSelected = selectedTaskId === data.taskId;
+  const pendingApproval = approvals.find((a) => a.taskId === data.taskId);
+  const pendingQuestion = questions.find((q) => q.taskId === data.taskId && q.status === 'pending');
+  const isSelected = selectedTaskId === data.taskId || Boolean(rfSelected);
   const isBroadcastTarget = canvasBroadcastTaskIds.includes(data.taskId);
+  const isSemanticOverview = viewport.zoom < SEMANTIC_ZOOM_THRESHOLD;
 
   const [editingTitle, setEditingTitle] = useState(false);
   const [titleDraft, setTitleDraft] = useState(task?.title ?? '');
+  const [dropActive, setDropActive] = useState(false);
+  const [quickBusy, setQuickBusy] = useState(false);
 
   useEffect(() => {
     if (task && !editingTitle) {
@@ -140,6 +197,8 @@ function SessionWindowNode({ data }: NodeProps<Node<SessionWindowData>>) {
     runs[runs.length - 1]?.startedAt ??
     task.updatedAt;
   const timeText = formatShortTime(lastActivityIso);
+  const latestNode = nodes[nodes.length - 1];
+  const ctxUsage = computeTaskContextUsage(task, runs, settings.providers);
 
   const handleFocusWindow = () => {
     const maxZ = canvasItems.reduce((acc, item) => Math.max(acc, item.zIndex), 0);
@@ -168,17 +227,65 @@ function SessionWindowNode({ data }: NodeProps<Node<SessionWindowData>>) {
     await api.updateTask(task.id, { title: trimmed });
   };
 
+  const handleWindowDragOver = (e: React.DragEvent) => {
+    if (
+      e.dataTransfer.types.includes('application/phasor-file-path') ||
+      e.dataTransfer.types.includes('application/phasor-sticky-text')
+    ) {
+      e.preventDefault();
+      e.stopPropagation();
+      e.dataTransfer.dropEffect = 'copy';
+      if (!dropActive) setDropActive(true);
+    }
+  };
+
+  const handleWindowDrop = (e: React.DragEvent) => {
+    const filePath = e.dataTransfer.getData('application/phasor-file-path');
+    const stickyText = e.dataTransfer.getData('application/phasor-sticky-text');
+    if (!filePath && !stickyText) return;
+    e.preventDefault();
+    e.stopPropagation();
+    setDropActive(false);
+    if (filePath) {
+      insertTextIntoComposer(task.id, `@${filePath} `);
+    } else if (stickyText) {
+      insertTextIntoComposer(task.id, stickyText);
+    }
+    void selectTask(task.id);
+  };
+
   return (
     <div
       onMouseDownCapture={handleFocusWindow}
+      onDragOver={handleWindowDragOver}
+      onDragLeave={() => setDropActive(false)}
+      onDrop={handleWindowDrop}
       className={`group/win relative flex h-full w-full flex-col rounded-2xl border bg-white transition-shadow ${
-        activeRun
-          ? 'phasor-node-running border-sky-300'
-          : isSelected
-            ? `ring-2 ${palette.activeRing} shadow-[0_18px_40px_-14px_rgba(15,23,42,0.18)]`
-            : `${palette.border} shadow-[0_12px_30px_-12px_rgba(15,23,42,0.12)]`
+        dropActive
+          ? 'border-sky-500 ring-4 ring-sky-400/35'
+          : pendingApproval
+            ? 'border-amber-400 ring-2 ring-amber-400/40'
+            : activeRun
+              ? 'phasor-node-running border-sky-300'
+              : isSelected
+                ? `ring-2 ${palette.activeRing} shadow-[0_18px_40px_-14px_rgba(15,23,42,0.18)]`
+                : `${palette.border} shadow-[0_12px_30px_-12px_rgba(15,23,42,0.12)]`
       }`}
     >
+      {/* Left Target & Right Source Pipeline Handles */}
+      <Handle
+        type="target"
+        position={Position.Left}
+        className="!h-3.5 !w-3.5 !border-2 !border-white !bg-sky-500 opacity-0 shadow-sm transition-opacity group-hover/win:opacity-100"
+        title={isZh ? '接收上游交接或流水线连线' : 'Receive handover or pipeline edge'}
+      />
+      <Handle
+        type="source"
+        position={Position.Right}
+        className="!h-3.5 !w-3.5 !border-2 !border-white !bg-violet-500 opacity-0 shadow-sm transition-opacity group-hover/win:opacity-100"
+        title={isZh ? '拖拽连线到另一窗口触发交接或自动流水线' : 'Drag to another window for Handover or Auto-Pipeline'}
+      />
+
       <NodeResizer
         minWidth={420}
         minHeight={data.minimized ? 46 : 360}
@@ -203,6 +310,16 @@ function SessionWindowNode({ data }: NodeProps<Node<SessionWindowData>>) {
 
       {/* Draggable Tinted Window Header */}
       <div
+        onContextMenu={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          data.onHeaderContextMenu?.(e, task.id);
+        }}
+        onDoubleClick={(e) => {
+          const target = e.target as HTMLElement;
+          if (target.closest('button') || target.closest('input') || target.dataset.titleSpan === '1') return;
+          data.onSpotlightToggle?.(task.id);
+        }}
         className={`phasor-canvas-drag-handle flex h-11 shrink-0 cursor-grab items-center justify-between gap-2 border-b border-slate-200/70 px-3.5 active:cursor-grabbing ${
           palette.headerBg
         } ${data.minimized ? 'rounded-2xl border-b-0' : 'rounded-t-2xl'}`}
@@ -253,7 +370,11 @@ function SessionWindowNode({ data }: NodeProps<Node<SessionWindowData>>) {
             />
           ) : (
             <span
-              onDoubleClick={() => setEditingTitle(true)}
+              data-title-span="1"
+              onDoubleClick={(e) => {
+                e.stopPropagation();
+                setEditingTitle(true);
+              }}
               title={t.canvas.renameTitleTip}
               className="truncate text-[13px] font-semibold text-slate-900"
             >
@@ -329,22 +450,151 @@ function SessionWindowNode({ data }: NodeProps<Node<SessionWindowData>>) {
         </div>
       </div>
 
-      {/* Independent Live Conversation Body */}
-      {!data.minimized && (
-        <div
-          className={`nodrag nowheel flex min-h-0 flex-1 flex-col rounded-b-2xl bg-[#F9FAFC] ${
-            !isSelected && !activeRun ? 'phasor-canvas-pane-inactive' : ''
-          }`}
-        >
-          <SessionConversationPane task={task} variant="canvas" />
-        </div>
-      )}
+      {/* Semantic Zoom (LOD Summary Card when zoomed out < 55%) OR Full Live Conversation */}
+      {!data.minimized &&
+        (isSemanticOverview ? (
+          <div
+            onClick={() => data.onSpotlightToggle?.(task.id)}
+            className="nodrag flex min-h-0 flex-1 cursor-pointer flex-col justify-between gap-4 rounded-b-2xl bg-[#FAFBFD] p-6"
+          >
+            <div className="space-y-3">
+              <div className="flex items-center gap-3">
+                <span className="flex h-12 w-12 items-center justify-center rounded-2xl border border-slate-200 bg-white shadow-sm">
+                  <AgentBrandIcon agentId={task.activeAgentId} size={28} />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <div className="truncate text-xl font-bold text-slate-900">{task.title}</div>
+                  <div className="mt-0.5 flex items-center gap-2 text-sm text-slate-500">
+                    <span>{agentObj?.label ?? task.activeAgentId}</span>
+                    {task.branchName && (
+                      <span className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-0.5 font-mono text-xs text-slate-600">
+                        <GitBranch className="h-3.5 w-3.5" />
+                        {task.branchName}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-slate-200/80 bg-white p-4 text-base text-slate-700">
+                <div className="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-400">
+                  {activeRun
+                    ? isZh
+                      ? '正在执行'
+                      : 'Running'
+                    : isZh
+                      ? '最新动态'
+                      : 'Latest Activity'}
+                </div>
+                <div className="line-clamp-3 font-medium">
+                  {latestNode?.title || latestNode?.content?.slice(0, 140) || (isZh ? '点击放大查看会话详情' : 'Click to zoom in')}
+                </div>
+              </div>
+            </div>
+
+            <div className="space-y-3">
+              {pendingApproval && (
+                <div
+                  onClick={(e) => e.stopPropagation()}
+                  className="flex items-center justify-between gap-3 rounded-xl border-2 border-amber-300 bg-amber-50 p-3.5"
+                >
+                  <div className="flex min-w-0 items-center gap-2 text-sm font-bold text-amber-900">
+                    <ShieldAlert className="h-5 w-5 shrink-0 text-amber-600" />
+                    <span className="truncate">{pendingApproval.title}</span>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={quickBusy}
+                      onClick={async () => {
+                        setQuickBusy(true);
+                        try {
+                          await api.resolveApproval(pendingApproval.id, { decision: 'reject' });
+                        } finally {
+                          setQuickBusy(false);
+                        }
+                      }}
+                      className="rounded-lg border border-rose-300 bg-white px-3 py-1.5 text-sm font-semibold text-rose-700 hover:bg-rose-50"
+                    >
+                      {isZh ? '拒绝' : 'Reject'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={quickBusy}
+                      onClick={async () => {
+                        setQuickBusy(true);
+                        try {
+                          await api.resolveApproval(pendingApproval.id, { decision: 'allow_once' });
+                        } finally {
+                          setQuickBusy(false);
+                        }
+                      }}
+                      className="rounded-lg bg-emerald-600 px-3.5 py-1.5 text-sm font-semibold text-white hover:bg-emerald-700"
+                    >
+                      {isZh ? '允许' : 'Approve'}
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {pendingQuestion && (
+                <div className="flex items-center justify-between gap-2 rounded-xl border-2 border-violet-300 bg-violet-50 p-3.5 text-sm font-bold text-violet-900">
+                  <span className="flex items-center gap-2 truncate">
+                    <HelpCircle className="h-5 w-5 shrink-0 text-violet-600" />
+                    <span className="truncate">{pendingQuestion.title || (isZh ? '等待用户回答问题' : 'Waiting for answer')}</span>
+                  </span>
+                  <span className="shrink-0 rounded-lg bg-violet-600 px-3 py-1 text-xs text-white">
+                    {isZh ? '点击放大回答' : 'Zoom to Answer'}
+                  </span>
+                </div>
+              )}
+
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex flex-1 items-center gap-2">
+                  <div className="h-2 flex-1 overflow-hidden rounded-full bg-slate-200">
+                    <div
+                      className="h-full rounded-full bg-sky-500 transition-all"
+                      style={{ width: `${Math.min(100, ctxUsage?.percent ?? 0)}%` }}
+                    />
+                  </div>
+                  <span className="font-mono text-xs font-semibold text-slate-500">
+                    {ctxUsage?.percent ?? 0}%
+                  </span>
+                </div>
+                {activeRun && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      void stopRun(activeRun.id);
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-rose-700"
+                  >
+                    <Square className="h-3 w-3 fill-current" />
+                    {isZh ? '停止' : 'Stop'}
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        ) : (
+          <div
+            className={`nodrag nowheel flex min-h-0 flex-1 flex-col rounded-b-2xl bg-[#F9FAFC] ${
+              !isSelected && !activeRun ? 'phasor-canvas-pane-inactive' : ''
+            }`}
+          >
+            <SessionConversationPane task={task} variant="canvas" />
+          </div>
+        ))}
     </div>
   );
 }
 
 const nodeTypes = {
-  sessionWindow: SessionWindowNode
+  sessionWindow: SessionWindowNode,
+  stickyWidget: StickyNoteNode,
+  previewWidget: PinnedPreviewNode,
+  sectionWidget: SectionFrameNode
 };
 
 function CanvasWorkspace() {
@@ -353,8 +603,14 @@ function CanvasWorkspace() {
     agents,
     settings,
     runsByTask,
+    approvals,
+    questions,
     selectedTaskId,
     canvasItems,
+    canvasWidgets,
+    canvasPipelines,
+    canvasBoards,
+    activeCanvasBoardId,
     canvasPast,
     canvasFuture,
     canvasShowMinimap,
@@ -367,7 +623,10 @@ function CanvasWorkspace() {
     addTaskToCanvas,
     removeTaskFromCanvas,
     updateCanvasWindow,
+    commitCanvasPositions,
     applyCanvasPreset,
+    applyCanvasRepoClusterLayout,
+    batchUpdateCanvasWindows,
     populateActiveToCanvas,
     clearCanvas,
     undoCanvasLayout,
@@ -377,28 +636,55 @@ function CanvasWorkspace() {
     setCanvasBroadcastOpen,
     toggleCanvasBroadcastTask,
     setCanvasBroadcastTasks,
-    selectTask
+    addCanvasWidget,
+    updateCanvasWidget,
+    addCanvasPipeline,
+    removeCanvasPipeline,
+    toggleCanvasPipeline,
+    createCanvasBoard,
+    switchCanvasBoard,
+    renameCanvasBoard,
+    deleteCanvasBoard,
+    requestCanvasFocus,
+    selectTask,
+    setViewMode,
+    stopRun
   } = usePhasorStore();
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const isZh = locale === 'zh';
   const { fitView, fitBounds, zoomIn, zoomOut, zoomTo, screenToFlowPosition } = useReactFlow();
   const viewport = useViewport();
 
-  const [rfNodes, setRfNodes] = useState<Node<SessionWindowData>[]>([]);
+  const [rfNodes, setRfNodes] = useState<Node[]>([]);
   const [openMenu, setOpenMenu] = useState<'sessions' | 'layout' | 'layers' | null>(null);
   const [broadcastPrompt, setBroadcastPrompt] = useState('');
   const [broadcastSending, setBroadcastSending] = useState(false);
   const [creatingQuick, setCreatingQuick] = useState(false);
+  const [snapEnabled, setSnapEnabled] = useState(true);
+  const [spotlightTaskId, setSpotlightTaskId] = useState<string | null>(null);
+  const [pendingConnect, setPendingConnect] = useState<{
+    sourceTaskId: string;
+    targetTaskId: string;
+  } | null>(null);
+  const [canvasCtx, setCanvasCtx] = useState<
+    ContextMenuState<
+      | { kind: 'pane'; flowPos: { x: number; y: number } }
+      | { kind: 'window'; taskId: string }
+      | { kind: 'multi'; taskIds: string[] }
+      | { kind: 'edge'; pipelineId: string }
+      | { kind: 'board'; boardId: string; boardName: string }
+    > | null
+  >(null);
 
   const hudRef = useRef<HTMLDivElement>(null);
   const didInitialFitRef = useRef(false);
   const lastHandledFocusSeqRef = useRef<number>(canvasFocusSeq?.seq ?? 0);
+  const sectionDragOriginRef = useRef<Record<string, { x: number; y: number; childIds: string[] }>>({});
 
-  // Initialize canvas with up to 4 active sessions on first visit
   useEffect(() => {
     ensureCanvasInitialized();
   }, [tasks.length, ensureCanvasInitialized]);
 
-  // Close HUD popovers on outside click
   useEffect(() => {
     const onPointerDown = (e: MouseEvent) => {
       if (hudRef.current && !hudRef.current.contains(e.target as globalThis.Node | null)) {
@@ -409,7 +695,30 @@ function CanvasWorkspace() {
     return () => window.removeEventListener('mousedown', onPointerDown);
   }, []);
 
-  // Keyboard Undo / Redo for canvas layout when not typing
+  const handleSpotlightToggle = useCallback(
+    (taskId: string) => {
+      if (spotlightTaskId === taskId && viewport.zoom > 0.72) {
+        setSpotlightTaskId(null);
+        void fitView({ padding: 0.14, duration: 280 });
+        return;
+      }
+      const item = usePhasorStore.getState().canvasItems.find((i) => i.taskId === taskId);
+      if (!item) return;
+      setSpotlightTaskId(taskId);
+      void fitBounds(
+        {
+          x: item.x,
+          y: item.y,
+          width: item.width,
+          height: item.minimized ? 46 : item.height
+        },
+        { padding: 0.09, duration: 280 }
+      );
+    },
+    [spotlightTaskId, viewport.zoom, fitView, fitBounds]
+  );
+
+  // Keyboard shortcuts: Undo/Redo, Ctrl+0 FitView, 1-9 jump to Nth window
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -423,28 +732,66 @@ function CanvasWorkspace() {
       }
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
         e.preventDefault();
-        if (e.shiftKey) {
-          redoCanvasLayout();
-        } else {
-          undoCanvasLayout();
-        }
+        if (e.shiftKey) redoCanvasLayout();
+        else undoCanvasLayout();
       } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'y') {
         e.preventDefault();
         redoCanvasLayout();
+      } else if ((e.metaKey || e.ctrlKey) && e.key === '0') {
+        e.preventDefault();
+        setSpotlightTaskId(null);
+        void fitView({ padding: 0.12, duration: 260 });
+      } else if (!e.metaKey && !e.ctrlKey && !e.altKey && /^[1-9]$/.test(e.key)) {
+        const idx = Number(e.key) - 1;
+        const item = usePhasorStore.getState().canvasItems[idx];
+        if (item) {
+          e.preventDefault();
+          void selectTask(item.taskId);
+          requestCanvasFocus(item.taskId);
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [undoCanvasLayout, redoCanvasLayout]);
+  }, [undoCanvasLayout, redoCanvasLayout, fitView, selectTask, requestCanvasFocus]);
 
-  // Synchronize React Flow controlled nodes whenever store layout version or task membership changes
+  const handleHeaderContextMenu = useCallback((e: React.MouseEvent, taskId: string) => {
+    const selectedWinIds = rfNodes
+      .filter((n) => n.type === 'sessionWindow' && n.selected)
+      .map((n) => n.id);
+    if (selectedWinIds.length >= 2 && selectedWinIds.includes(taskId)) {
+      setCanvasCtx({ x: e.clientX, y: e.clientY, data: { kind: 'multi', taskIds: selectedWinIds } });
+    } else {
+      setCanvasCtx({ x: e.clientX, y: e.clientY, data: { kind: 'window', taskId } });
+    }
+  }, [rfNodes]);
+
   const canvasTaskSignature = canvasItems
     .map((i) => `${i.taskId}:${i.accent}:${i.minimized}:${i.zIndex}`)
+    .join('|');
+  const canvasWidgetSignature = canvasWidgets
+    .map((w) => `${w.id}:${w.kind}:${w.accent}:${w.collapsed ? 1 : 0}:${w.width}x${w.height}`)
     .join('|');
 
   useEffect(() => {
     const validIds = new Set(tasks.map((item) => item.id));
-    const nextNodes: Node<SessionWindowData>[] = canvasItems
+    const sectionNodes: Node<CanvasWidgetNodeData>[] = canvasWidgets
+      .filter((w) => w.kind === 'section')
+      .map((w) => ({
+        id: w.id,
+        type: 'sectionWidget',
+        position: { x: w.x, y: w.y },
+        dragHandle: '.phasor-canvas-drag-handle',
+        selectable: true,
+        style: {
+          width: w.width,
+          height: w.collapsed ? 46 : w.height,
+          zIndex: -5
+        },
+        data: { widgetId: w.id }
+      }));
+
+    const sessionNodes: Node<SessionWindowData>[] = canvasItems
       .filter((item) => validIds.has(item.taskId))
       .map((item) => ({
         id: item.taskId,
@@ -454,14 +801,33 @@ function CanvasWorkspace() {
         style: {
           width: item.width,
           height: item.minimized ? 46 : item.height,
-          zIndex: item.zIndex
+          zIndex: item.zIndex + 10
         },
         data: {
           taskId: item.taskId,
           accent: item.accent,
-          minimized: item.minimized
+          minimized: item.minimized,
+          onHeaderContextMenu: handleHeaderContextMenu,
+          onSpotlightToggle: handleSpotlightToggle
         }
       }));
+
+    const cardWidgets: Node<CanvasWidgetNodeData>[] = canvasWidgets
+      .filter((w) => w.kind !== 'section')
+      .map((w) => ({
+        id: w.id,
+        type: w.kind === 'preview' ? 'previewWidget' : 'stickyWidget',
+        position: { x: w.x, y: w.y },
+        dragHandle: '.phasor-canvas-drag-handle',
+        style: {
+          width: w.width,
+          height: w.height,
+          zIndex: 25
+        },
+        data: { widgetId: w.id }
+      }));
+
+    const nextNodes: Node[] = [...sectionNodes, ...sessionNodes, ...cardWidgets];
     setRfNodes(nextNodes);
 
     if (!didInitialFitRef.current && nextNodes.length > 0) {
@@ -470,9 +836,18 @@ function CanvasWorkspace() {
         void fitView({ padding: 0.12, duration: 240 });
       });
     }
-  }, [canvasLayoutVersion, canvasTaskSignature, tasks, fitView, canvasItems]);
+  }, [
+    canvasLayoutVersion,
+    canvasTaskSignature,
+    canvasWidgetSignature,
+    tasks,
+    fitView,
+    canvasItems,
+    canvasWidgets,
+    handleHeaderContextMenu,
+    handleSpotlightToggle
+  ]);
 
-  // Smooth camera focus strictly once per explicit focus request (sidebar or layer jumper)
   useEffect(() => {
     if (!canvasFocusSeq || canvasFocusSeq.seq === lastHandledFocusSeqRef.current) return;
     lastHandledFocusSeqRef.current = canvasFocusSeq.seq;
@@ -491,46 +866,75 @@ function CanvasWorkspace() {
     );
   }, [canvasFocusSeq, fitBounds]);
 
-  // Optional delegation / shared-workspace relation beams
+  // Combine live Auto-Pipeline edges + optional shared-workspace relation beams
   const edges = useMemo<Edge[]>(() => {
-    if (!canvasShowRelations || canvasItems.length < 2) return [];
-    const byRepo = new Map<string, string[]>();
-    for (const item of canvasItems) {
-      const tObj = tasks.find((x) => x.id === item.taskId);
-      if (!tObj) continue;
-      const list = byRepo.get(tObj.repoPath) ?? [];
-      list.push(tObj.id);
-      byRepo.set(tObj.repoPath, list);
+    const result: Edge[] = [];
+    const onCanvasSet = new Set(canvasItems.map((i) => i.taskId));
+
+    for (const pipe of canvasPipelines) {
+      if (!onCanvasSet.has(pipe.sourceTaskId) || !onCanvasSet.has(pipe.targetTaskId)) continue;
+      const srcRunning = (runsByTask[pipe.sourceTaskId] ?? []).some((r) => r.status === 'running');
+      result.push({
+        id: pipe.id,
+        source: pipe.sourceTaskId,
+        target: pipe.targetTaskId,
+        type: 'smoothstep',
+        animated: pipe.enabled,
+        label: pipe.enabled
+          ? isZh
+            ? '自动流水线'
+            : 'Auto-Pipe'
+          : isZh
+            ? '已暂停'
+            : 'Paused',
+        labelStyle: { fontSize: 10, fontWeight: 600, fill: pipe.enabled ? '#6d28d9' : '#94a3b8' },
+        labelBgStyle: { fill: '#ffffff', fillOpacity: 0.92 },
+        className: pipe.enabled && srcRunning ? 'phasor-laser-edge' : undefined,
+        style: {
+          stroke: pipe.enabled ? '#8b5cf6' : '#cbd5e1',
+          strokeWidth: pipe.enabled ? 2.6 : 1.6,
+          strokeDasharray: pipe.enabled ? undefined : '6 4'
+        }
+      });
     }
 
-    const result: Edge[] = [];
-    for (const group of byRepo.values()) {
-      if (group.length < 2) continue;
-      const sourceId = group[0];
-      for (let i = 1; i < group.length; i++) {
-        const targetId = group[i];
-        const targetRunning = (runsByTask[targetId] ?? []).some((r) => r.status === 'running');
-        result.push({
-          id: `rel-${sourceId}-${targetId}`,
-          source: sourceId,
-          target: targetId,
-          type: 'smoothstep',
-          className: targetRunning ? 'phasor-laser-edge' : undefined,
-          style: {
-            stroke: targetRunning ? '#0ea5e9' : '#cbd5e1',
-            strokeWidth: targetRunning ? 2.4 : 1.5
-          }
-        });
+    if (canvasShowRelations && canvasItems.length >= 2) {
+      const byRepo = new Map<string, string[]>();
+      for (const item of canvasItems) {
+        const tObj = tasks.find((x) => x.id === item.taskId);
+        if (!tObj) continue;
+        const list = byRepo.get(tObj.repoPath) ?? [];
+        list.push(tObj.id);
+        byRepo.set(tObj.repoPath, list);
+      }
+      for (const group of byRepo.values()) {
+        if (group.length < 2) continue;
+        const sourceId = group[0];
+        for (let i = 1; i < group.length; i++) {
+          const targetId = group[i];
+          const targetRunning = (runsByTask[targetId] ?? []).some((r) => r.status === 'running');
+          result.push({
+            id: `rel-${sourceId}-${targetId}`,
+            source: sourceId,
+            target: targetId,
+            type: 'smoothstep',
+            className: targetRunning ? 'phasor-laser-edge' : undefined,
+            style: {
+              stroke: targetRunning ? '#0ea5e9' : '#cbd5e1',
+              strokeWidth: targetRunning ? 2.2 : 1.4
+            }
+          });
+        }
       }
     }
     return result;
-  }, [canvasShowRelations, canvasItems, tasks, runsByTask]);
+  }, [canvasShowRelations, canvasItems, canvasPipelines, tasks, runsByTask, isZh]);
 
-  const handleNodesChange = (changes: NodeChange<Node<SessionWindowData>>[]) => {
+  const handleNodesChange = (changes: NodeChange<Node>[]) => {
     setRfNodes((nds) => applyNodeChanges(changes, nds));
   };
 
-  const handleQuickNewSession = async () => {
+  const handleQuickNewSession = async (atPos?: { x: number; y: number }) => {
     if (creatingQuick) return;
     setCreatingQuick(true);
     try {
@@ -557,7 +961,7 @@ function CanvasWorkspace() {
         previewUrl: null
       });
       await selectTask(created.id);
-      addTaskToCanvas(created.id, undefined, true);
+      addTaskToCanvas(created.id, atPos, !atPos);
     } finally {
       setCreatingQuick(false);
     }
@@ -595,6 +999,29 @@ function CanvasWorkspace() {
     }
   };
 
+  const handleConnect = useCallback((conn: Connection) => {
+    if (!conn.source || !conn.target || conn.source === conn.target) return;
+    const onCanvasSet = new Set(usePhasorStore.getState().canvasItems.map((i) => i.taskId));
+    if (!onCanvasSet.has(conn.source) || !onCanvasSet.has(conn.target)) return;
+    setPendingConnect({ sourceTaskId: conn.source, targetTaskId: conn.target });
+  }, []);
+
+  const executeOneShotHandover = async (sourceTaskId: string, targetTaskId: string) => {
+    const srcTask = tasks.find((tObj) => tObj.id === sourceTaskId);
+    const dstTask = tasks.find((tObj) => tObj.id === targetTaskId);
+    if (!srcTask || !dstTask) return;
+    const srcNodes = usePhasorStore.getState().nodesByTask[sourceTaskId] ?? [];
+    const lastMsg = [...srcNodes].reverse().find((n) => n.type === 'message' && n.content.trim());
+    const body = lastMsg?.content?.trim().slice(0, 6000) || `Upstream task "${srcTask.title}" context handover.`;
+    await api.startRun(dstTask.id, {
+      prompt: `[Handover ← ${srcTask.title} (${srcTask.activeAgentId})]\n\n${body}`,
+      profileId: dstTask.activeProfileId ?? null,
+      model: dstTask.activeModel ?? null,
+      executionMode: dstTask.executionMode ?? 'accept-edits',
+      reasoningEffort: dstTask.reasoningEffort ?? 'medium'
+    });
+  };
+
   const onDragOver = (e: React.DragEvent) => {
     if (e.dataTransfer.types.includes('application/phasor-task-id')) {
       e.preventDefault();
@@ -610,9 +1037,465 @@ function CanvasWorkspace() {
     addTaskToCanvas(taskId, pos, true);
   };
 
+  const buildCanvasContextMenuItems = (): ContextMenuEntry[] => {
+    if (!canvasCtx) return [];
+    const { data } = canvasCtx;
+
+    if (data.kind === 'board') {
+      return [
+        { kind: 'label', label: data.boardName },
+        {
+          id: 'board-rename',
+          label: isZh ? '重命名画布...' : 'Rename Board...',
+          icon: <Pencil className="h-3.5 w-3.5 text-slate-500" />,
+          onSelect: () => {
+            const next = window.prompt(isZh ? '输入画布新名称：' : 'New board name:', data.boardName);
+            if (next?.trim()) renameCanvasBoard(data.boardId, next.trim());
+          }
+        },
+        {
+          id: 'board-delete',
+          label: isZh ? '删除画布' : 'Delete Board',
+          icon: <Trash2 className="h-3.5 w-3.5 text-rose-500" />,
+          danger: true,
+          disabled: canvasBoards.length <= 1,
+          onSelect: () => {
+            if (window.confirm(isZh ? `确定删除画布 "${data.boardName}"？（不会删除会话本身）` : `Delete board "${data.boardName}"?`)) {
+              deleteCanvasBoard(data.boardId);
+            }
+          }
+        }
+      ];
+    }
+
+    if (data.kind === 'edge') {
+      const pipe = canvasPipelines.find((p) => p.id === data.pipelineId);
+      if (!pipe) return [];
+      return [
+        { kind: 'label', label: isZh ? '自动流水线连线' : 'Auto-Pipeline Edge' },
+        {
+          id: 'edge-toggle',
+          label: pipe.enabled
+            ? isZh
+              ? '暂停自动触发'
+              : 'Pause Auto-Trigger'
+            : isZh
+              ? '恢复自动触发'
+              : 'Resume Auto-Trigger',
+          icon: pipe.enabled ? (
+            <Pause className="h-3.5 w-3.5 text-amber-600" />
+          ) : (
+            <Play className="h-3.5 w-3.5 text-emerald-600" />
+          ),
+          onSelect: () => toggleCanvasPipeline(pipe.id)
+        },
+        {
+          id: 'edge-delete',
+          label: isZh ? '删除连线' : 'Delete Pipeline Edge',
+          icon: <Trash2 className="h-3.5 w-3.5 text-rose-500" />,
+          danger: true,
+          onSelect: () => removeCanvasPipeline(pipe.id)
+        }
+      ];
+    }
+
+    if (data.kind === 'pane') {
+      const { flowPos } = data;
+      const offCanvasTasks = tasks.filter((tObj) => !onCanvasIds.has(tObj.id) && !tObj.archived);
+      return [
+        {
+          id: 'pane-new-session',
+          label: isZh ? '在此处新建会话窗口' : 'New Session Here',
+          icon: <Plus className="h-3.5 w-3.5 text-sky-600" />,
+          accent: 'sky',
+          onSelect: () => void handleQuickNewSession(flowPos)
+        },
+        ...(offCanvasTasks.length > 0
+          ? [
+              {
+                id: 'pane-add-existing',
+                label: isZh ? '添加已有会话到此处' : 'Add Existing Session Here',
+                icon: <FolderInput className="h-3.5 w-3.5 text-slate-500" />,
+                children: offCanvasTasks.slice(0, 12).map((tObj) => ({
+                  id: `pane-add-${tObj.id}`,
+                  label: tObj.title,
+                  onSelect: () => addTaskToCanvas(tObj.id, flowPos, false)
+                }))
+              } as ContextMenuEntry
+            ]
+          : []),
+        { kind: 'separator' },
+        {
+          id: 'pane-new-sticky',
+          label: isZh ? '在此处新建便签' : 'Add Sticky Note Here',
+          icon: <StickyNote className="h-3.5 w-3.5 text-amber-600" />,
+          onSelect: () =>
+            addCanvasWidget({
+              kind: 'sticky',
+              title: isZh ? '架构便签' : 'Sticky Note',
+              content: '',
+              x: Math.round(flowPos.x),
+              y: Math.round(flowPos.y),
+              width: 300,
+              height: 220,
+              accent: 'amber'
+            })
+        },
+        {
+          id: 'pane-new-section',
+          label: isZh ? '在此处新建分组框 (Section)' : 'Add Section Group Here',
+          icon: <Grid className="h-3.5 w-3.5 text-violet-600" />,
+          onSelect: () =>
+            addCanvasWidget({
+              kind: 'section',
+              title: isZh ? '协作分组' : 'Group Section',
+              x: Math.round(flowPos.x),
+              y: Math.round(flowPos.y),
+              width: 1320,
+              height: 620,
+              accent: 'sky'
+            })
+        },
+        { kind: 'separator' },
+        {
+          id: 'pane-layout-sub',
+          label: isZh ? '自动排版布局' : 'Auto Layout',
+          icon: <LayoutGrid className="h-3.5 w-3.5 text-slate-500" />,
+          children: [
+            { id: 'lay-2x2', label: t.canvas.layoutGrid2x2, onSelect: () => handleApplyPreset('grid-2x2') },
+            { id: 'lay-col2', label: t.canvas.layoutCols2, onSelect: () => handleApplyPreset('columns-2') },
+            { id: 'lay-3col', label: t.canvas.layoutGrid3, onSelect: () => handleApplyPreset('grid-3col') },
+            { kind: 'separator' },
+            {
+              id: 'lay-repo',
+              label: isZh ? '按项目仓库自动聚类' : 'Cluster by Repository',
+              icon: <Sparkles className="h-3.5 w-3.5 text-violet-600" />,
+              onSelect: () => {
+                applyCanvasRepoClusterLayout();
+                requestAnimationFrame(() => void fitView({ padding: 0.12, duration: 280 }));
+              }
+            }
+          ]
+        },
+        {
+          id: 'pane-fit',
+          label: isZh ? '适应全屏视野' : 'Fit View',
+          shortcut: 'Ctrl+0',
+          icon: <Maximize2 className="h-3.5 w-3.5 text-slate-500" />,
+          onSelect: () => void fitView({ padding: 0.12, duration: 260 })
+        },
+        {
+          id: 'pane-zoom-100',
+          label: isZh ? '重置缩放 100%' : 'Reset Zoom 100%',
+          onSelect: () => void zoomTo(1, { duration: 200 })
+        },
+        { kind: 'separator' },
+        {
+          id: 'pane-snap',
+          label: isZh ? '网格磁吸对齐' : 'Snap to Grid',
+          icon: <Magnet className="h-3.5 w-3.5 text-sky-600" />,
+          active: snapEnabled,
+          onSelect: () => setSnapEnabled((v) => !v)
+        },
+        {
+          id: 'pane-rel',
+          label: isZh ? '显示同仓库连线' : 'Show Repo Relations',
+          icon: <GitFork className="h-3.5 w-3.5 text-violet-600" />,
+          active: canvasShowRelations,
+          onSelect: () => setCanvasShowRelations(!canvasShowRelations)
+        },
+        {
+          id: 'pane-minimap',
+          label: isZh ? '显示小地图' : 'Show Minimap',
+          icon: <MapIcon className="h-3.5 w-3.5 text-slate-500" />,
+          active: canvasShowMinimap,
+          onSelect: () => setCanvasShowMinimap(!canvasShowMinimap)
+        },
+        { kind: 'separator' },
+        {
+          id: 'pane-load-active',
+          label: t.canvas.loadActiveBtn,
+          onSelect: () => {
+            populateActiveToCanvas();
+            requestAnimationFrame(() => void fitView({ padding: 0.12, duration: 280 }));
+          }
+        },
+        {
+          id: 'pane-clear',
+          label: t.canvas.clearCanvasBtn,
+          icon: <Trash2 className="h-3.5 w-3.5" />,
+          danger: true,
+          disabled: canvasItems.length === 0,
+          onSelect: clearCanvas
+        }
+      ];
+    }
+
+    if (data.kind === 'multi') {
+      const selectedItems = canvasItems.filter((i) => data.taskIds.includes(i.taskId));
+      const minX = Math.min(...selectedItems.map((i) => i.x));
+      const minY = Math.min(...selectedItems.map((i) => i.y));
+      return [
+        { kind: 'label', label: isZh ? `已框选 ${selectedItems.length} 个窗口` : `${selectedItems.length} Windows Selected` },
+        {
+          id: 'm-broadcast',
+          label: isZh ? '全部加入广播队列' : 'Add Selected to Broadcast',
+          icon: <Radio className="h-3.5 w-3.5 text-sky-600" />,
+          accent: 'sky',
+          onSelect: () => {
+            setCanvasBroadcastTasks(data.taskIds);
+            setCanvasBroadcastOpen(true);
+          }
+        },
+        {
+          id: 'm-wrap-section',
+          label: isZh ? '打包为分组框 (Section)' : 'Wrap in Section Frame',
+          icon: <Grid className="h-3.5 w-3.5 text-violet-600" />,
+          onSelect: () => {
+            const maxX = Math.max(...selectedItems.map((i) => i.x + i.width));
+            const maxY = Math.max(...selectedItems.map((i) => i.y + (i.minimized ? 46 : i.height)));
+            addCanvasWidget({
+              kind: 'section',
+              title: isZh ? '协作分组' : 'Group Section',
+              x: Math.round(minX - 28),
+              y: Math.round(minY - 56),
+              width: Math.round(maxX - minX + 56),
+              height: Math.round(maxY - minY + 84),
+              accent: 'violet'
+            });
+          }
+        },
+        { kind: 'separator' },
+        {
+          id: 'm-align-left',
+          label: isZh ? '左对齐' : 'Align Left',
+          icon: <AlignStartVertical className="h-3.5 w-3.5 text-slate-500" />,
+          onSelect: () =>
+            commitCanvasPositions(
+              selectedItems.map((i) => ({ taskId: i.taskId, x: minX, y: i.y })),
+              true
+            )
+        },
+        {
+          id: 'm-align-top',
+          label: isZh ? '顶部对齐' : 'Align Top',
+          icon: <AlignStartHorizontal className="h-3.5 w-3.5 text-slate-500" />,
+          onSelect: () =>
+            commitCanvasPositions(
+              selectedItems.map((i) => ({ taskId: i.taskId, x: i.x, y: minY })),
+              true
+            )
+        },
+        {
+          id: 'm-distribute-h',
+          label: isZh ? '横向等距排列' : 'Distribute Horizontally',
+          icon: <AlignHorizontalJustifyCenter className="h-3.5 w-3.5 text-slate-500" />,
+          onSelect: () => {
+            const sorted = [...selectedItems].sort((a, b) => a.x - b.x);
+            let cursorX = minX;
+            commitCanvasPositions(
+              sorted.map((i) => {
+                const pos = { taskId: i.taskId, x: cursorX, y: minY };
+                cursorX += i.width + 32;
+                return pos;
+              }),
+              true
+            );
+          }
+        },
+        {
+          id: 'm-color-sub',
+          label: isZh ? '批量设置标题颜色' : 'Set Color for Selected',
+          children: ACCENT_ORDER.map((accent) => ({
+            id: `m-c-${accent}`,
+            label: isZh ? ACCENT_HEADER_STYLE[accent].labelZh : ACCENT_HEADER_STYLE[accent].labelEn,
+            icon: <span className={`h-2.5 w-2.5 rounded-full ${ACCENT_HEADER_STYLE[accent].dot}`} />,
+            onSelect: () => batchUpdateCanvasWindows(data.taskIds, { accent })
+          }))
+        },
+        {
+          id: 'm-min',
+          label: isZh ? '批量最小化' : 'Minimize Selected',
+          onSelect: () => batchUpdateCanvasWindows(data.taskIds, { minimized: true })
+        },
+        {
+          id: 'm-exp',
+          label: isZh ? '批量展开' : 'Expand Selected',
+          onSelect: () => batchUpdateCanvasWindows(data.taskIds, { minimized: false })
+        },
+        { kind: 'separator' },
+        {
+          id: 'm-stop-all',
+          label: isZh ? '停止选中窗口运行' : 'Stop Running Selected',
+          icon: <Square className="h-3 w-3 fill-rose-500 text-rose-500" />,
+          danger: true,
+          onSelect: () => {
+            for (const tid of data.taskIds) {
+              const r = (runsByTask[tid] ?? []).find((x) => x.status === 'running');
+              if (r) void stopRun(r.id);
+            }
+          }
+        },
+        {
+          id: 'm-remove-all',
+          label: isZh ? '批量移出画布' : 'Remove Selected from Canvas',
+          icon: <Trash2 className="h-3.5 w-3.5" />,
+          danger: true,
+          onSelect: () => {
+            for (const tid of data.taskIds) removeTaskFromCanvas(tid);
+          }
+        }
+      ];
+    }
+
+    // kind === 'window'
+    const winItem = canvasItems.find((i) => i.taskId === data.taskId);
+    const targetTask = tasks.find((x) => x.id === data.taskId);
+    if (!winItem || !targetTask) return [];
+    const activeRun = (runsByTask[targetTask.id] ?? []).find((r) => r.status === 'running');
+    const otherCanvasTasks = canvasItems
+      .filter((i) => i.taskId !== targetTask.id)
+      .map((i) => tasks.find((x) => x.id === i.taskId))
+      .filter((x): x is NonNullable<typeof x> => Boolean(x));
+
+    return [
+      { kind: 'label', label: targetTask.title },
+      {
+        id: 'w-spotlight',
+        label: isZh ? '聚光灯居中聚焦' : 'Spotlight Focus',
+        shortcut: 'DblClick',
+        icon: <Maximize2 className="h-3.5 w-3.5 text-sky-600" />,
+        onSelect: () => handleSpotlightToggle(targetTask.id)
+      },
+      {
+        id: 'w-fullchat',
+        label: isZh ? '进入全屏聊天流' : 'Open Full Chat View',
+        icon: <Maximize2 className="h-3.5 w-3.5 text-slate-500" />,
+        onSelect: () => void selectTask(targetTask.id).then(() => setViewMode('chat'))
+      },
+      {
+        id: 'w-broadcast',
+        label: canvasBroadcastTaskIds.includes(targetTask.id)
+          ? isZh
+            ? '移出广播队列'
+            : 'Remove from Broadcast'
+          : isZh
+            ? '加入广播队列'
+            : 'Add to Broadcast',
+        icon: <Radio className="h-3.5 w-3.5 text-sky-600" />,
+        onSelect: () => {
+          toggleCanvasBroadcastTask(targetTask.id);
+          setCanvasBroadcastOpen(true);
+        }
+      },
+      {
+        id: 'w-subtopic-side',
+        label: isZh ? '在右侧并排新建子主题' : 'New Sub-Topic Side-by-Side',
+        icon: <CornerDownRight className="h-3.5 w-3.5 text-violet-600" />,
+        onSelect: () => {
+          void api
+            .createSubTopic(targetTask.id, {
+              title: `${targetTask.title} · Sub`,
+              activeAgentId: targetTask.activeAgentId,
+              worktreeMode: 'shared_parent'
+            })
+            .then((child) => {
+              addTaskToCanvas(
+                child.id,
+                { x: winItem.x + winItem.width + 36, y: winItem.y },
+                false
+              );
+            });
+        }
+      },
+      ...(otherCanvasTasks.length > 0
+        ? [
+            {
+              id: 'w-handover-to',
+              label: isZh ? '交接结论给画布上另一窗口' : 'Handover to Canvas Window',
+              icon: <ArrowRightLeft className="h-3.5 w-3.5 text-violet-600" />,
+              children: otherCanvasTasks.map((dst) => ({
+                id: `w-ho-${dst.id}`,
+                label: dst.title,
+                onSelect: () => void executeOneShotHandover(targetTask.id, dst.id)
+              }))
+            } as ContextMenuEntry,
+            {
+              id: 'w-pipe-to',
+              label: isZh ? '建立自动流水线 (完成后触发)' : 'Auto-Pipe to Canvas Window',
+              icon: <Workflow className="h-3.5 w-3.5 text-emerald-600" />,
+              children: otherCanvasTasks.map((dst) => ({
+                id: `w-pp-${dst.id}`,
+                label: dst.title,
+                onSelect: () => addCanvasPipeline(targetTask.id, dst.id)
+              }))
+            } as ContextMenuEntry
+          ]
+        : []),
+      { kind: 'separator' },
+      {
+        id: 'w-color-sub',
+        label: isZh ? '标题栏配色' : 'Header Color',
+        children: ACCENT_ORDER.map((accent) => ({
+          id: `w-c-${accent}`,
+          label: isZh ? ACCENT_HEADER_STYLE[accent].labelZh : ACCENT_HEADER_STYLE[accent].labelEn,
+          icon: <span className={`h-2.5 w-2.5 rounded-full ${ACCENT_HEADER_STYLE[accent].dot}`} />,
+          active: winItem.accent === accent,
+          onSelect: () => updateCanvasWindow(targetTask.id, { accent }, true)
+        }))
+      },
+      {
+        id: 'w-minimize',
+        label: winItem.minimized
+          ? isZh
+            ? '展开窗口'
+            : 'Expand Window'
+          : isZh
+            ? '最小化窗口'
+            : 'Minimize Window',
+        icon: winItem.minimized ? <ChevronDown className="h-3.5 w-3.5" /> : <Minus className="h-3.5 w-3.5" />,
+        onSelect: () => updateCanvasWindow(targetTask.id, { minimized: !winItem.minimized }, true)
+      },
+      ...(activeRun
+        ? [
+            {
+              id: 'w-stop',
+              label: isZh ? '停止当前运行' : 'Stop Active Run',
+              icon: <Square className="h-3 w-3 fill-rose-500 text-rose-500" />,
+              danger: true,
+              onSelect: () => void stopRun(activeRun.id)
+            } as ContextMenuEntry
+          ]
+        : []),
+      { kind: 'separator' },
+      {
+        id: 'w-remove',
+        label: isZh ? '移出画布（保留会话）' : 'Remove from Canvas',
+        icon: <X className="h-3.5 w-3.5 text-slate-500" />,
+        onSelect: () => removeTaskFromCanvas(targetTask.id)
+      },
+      {
+        id: 'w-delete',
+        label: isZh ? '彻底删除会话' : 'Delete Session',
+        icon: <Trash2 className="h-3.5 w-3.5" />,
+        danger: true,
+        onSelect: () => {
+          if (window.confirm(isZh ? `确定彻底删除会话 "${targetTask.title}"？` : `Delete session "${targetTask.title}"?`)) {
+            void api.deleteTask(targetTask.id);
+          }
+        }
+      }
+    ];
+  };
+
   const zoomPercent = Math.round(viewport.zoom * 100);
   const onCanvasIds = new Set(canvasItems.map((i) => i.taskId));
   const showBroadcastBar = canvasBroadcastOpen || canvasBroadcastTaskIds.length >= 2;
+  const runningCanvasRuns = canvasItems
+    .map((i) => (runsByTask[i.taskId] ?? []).find((r) => r.status === 'running'))
+    .filter((r): r is NonNullable<typeof r> => Boolean(r));
+  const pendingCanvasApprovals = approvals.filter((a) => onCanvasIds.has(a.taskId));
+  const pendingCanvasQuestions = questions.filter((q) => q.status === 'pending' && onCanvasIds.has(q.taskId));
 
   return (
     <div
@@ -621,19 +1504,190 @@ function CanvasWorkspace() {
       onDrop={onDrop}
       className="phasor-grid-bg relative flex flex-1 flex-col overflow-hidden"
     >
+      {/* Top-Left Multi-Board Canvas Workspace Tabs */}
+      <div className="apple-glass-pill pointer-events-auto absolute top-3.5 left-4 z-20 flex max-w-[55vw] items-center gap-1 overflow-x-auto rounded-full p-1 text-[11px]">
+        {canvasBoards.map((board) => {
+          const active = board.id === activeCanvasBoardId;
+          return (
+            <button
+              key={board.id}
+              type="button"
+              onClick={() => switchCanvasBoard(board.id)}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                setCanvasCtx({
+                  x: e.clientX,
+                  y: e.clientY,
+                  data: { kind: 'board', boardId: board.id, boardName: board.name }
+                });
+              }}
+              onDoubleClick={() => {
+                const next = window.prompt(isZh ? '重命名画布：' : 'Rename board:', board.name);
+                if (next?.trim()) renameCanvasBoard(board.id, next.trim());
+              }}
+              className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-1 font-medium transition ${
+                active
+                  ? 'bg-slate-900 text-white shadow-2xs'
+                  : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+              }`}
+            >
+              <span className="max-w-28 truncate">{board.name}</span>
+              <span
+                className={`rounded-full px-1 text-[9.5px] font-mono ${
+                  active ? 'bg-white/20 text-white' : 'bg-slate-200/70 text-slate-500'
+                }`}
+              >
+                {active ? canvasItems.length : board.items.length}
+              </span>
+            </button>
+          );
+        })}
+        <button
+          type="button"
+          onClick={() => {
+            const name = window.prompt(
+              isZh ? '输入新画布名称（如「设计比稿」「Bug 排查」）：' : 'New canvas board name:',
+              isZh ? `画布 ${canvasBoards.length + 1}` : `Board ${canvasBoards.length + 1}`
+            );
+            if (name?.trim()) createCanvasBoard(name.trim());
+          }}
+          title={isZh ? '新建画布空间' : 'New Canvas Board'}
+          className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-slate-500 transition hover:bg-slate-100 hover:text-slate-900"
+        >
+          <Plus className="h-3.5 w-3.5" />
+        </button>
+      </div>
+
+      {/* Top-Right Global Canvas Status Radar HUD */}
+      <div className="pointer-events-none absolute top-3.5 right-4 z-20 flex items-center gap-1.5">
+        {viewport.zoom < SEMANTIC_ZOOM_THRESHOLD && (
+          <div className="apple-glass-pill pointer-events-auto inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium text-sky-700">
+            <Sparkles className="h-3 w-3" />
+            <span>{isZh ? '全景摘要模式' : 'Overview LOD'}</span>
+          </div>
+        )}
+        {pendingCanvasApprovals.length > 0 && (
+          <button
+            type="button"
+            onClick={() => requestCanvasFocus(pendingCanvasApprovals[0].taskId)}
+            className="pointer-events-auto inline-flex items-center gap-1.5 rounded-full border border-amber-300 bg-amber-50/95 px-2.5 py-1 text-[11px] font-semibold text-amber-800 shadow-sm hover:bg-amber-100"
+          >
+            <ShieldAlert className="h-3.5 w-3.5 text-amber-600" />
+            <span>
+              {isZh ? `待审批 ${pendingCanvasApprovals.length}` : `${pendingCanvasApprovals.length} Approvals`}
+            </span>
+          </button>
+        )}
+        {pendingCanvasQuestions.length > 0 && (
+          <button
+            type="button"
+            onClick={() => requestCanvasFocus(pendingCanvasQuestions[0].taskId)}
+            className="pointer-events-auto inline-flex items-center gap-1.5 rounded-full border border-violet-300 bg-violet-50/95 px-2.5 py-1 text-[11px] font-semibold text-violet-800 shadow-sm hover:bg-violet-100"
+          >
+            <HelpCircle className="h-3.5 w-3.5 text-violet-600" />
+            <span>
+              {isZh ? `待回答 ${pendingCanvasQuestions.length}` : `${pendingCanvasQuestions.length} Questions`}
+            </span>
+          </button>
+        )}
+        {runningCanvasRuns.length > 0 && (
+          <div className="apple-glass-pill pointer-events-auto inline-flex items-center gap-1.5 rounded-full py-1 pr-1.5 pl-2.5 text-[11px] font-semibold text-sky-800">
+            <span className="h-2 w-2 rounded-full bg-sky-500 animate-pulse" />
+            <span>
+              {isZh ? `运行中 ${runningCanvasRuns.length}` : `${runningCanvasRuns.length} Running`}
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                for (const r of runningCanvasRuns) void stopRun(r.id);
+              }}
+              className="rounded-full bg-rose-50 px-2 py-0.5 text-[10px] font-semibold text-rose-600 hover:bg-rose-100"
+            >
+              {isZh ? '全停' : 'Stop All'}
+            </button>
+          </div>
+        )}
+        <button
+          type="button"
+          onClick={() => setSnapEnabled((v) => !v)}
+          title={isZh ? '网格磁吸对齐开关' : 'Toggle Snap to Grid'}
+          className={`apple-glass-pill pointer-events-auto flex h-7 w-7 items-center justify-center rounded-full transition ${
+            snapEnabled ? 'text-sky-600 ring-1 ring-sky-300/80' : 'text-slate-400 hover:text-slate-700'
+          }`}
+        >
+          <Magnet className="h-3.5 w-3.5" />
+        </button>
+      </div>
+
       <div className="flex-1">
         <ReactFlow
           nodes={rfNodes}
           edges={edges}
           nodeTypes={nodeTypes}
           onNodesChange={handleNodesChange}
-          onNodeDragStop={(_, node) => {
-            updateCanvasWindow(
-              node.id,
-              { x: Math.round(node.position.x), y: Math.round(node.position.y) },
-              true
-            );
+          onConnect={handleConnect}
+          onNodeDragStart={(_, node) => {
+            if (node.type === 'sectionWidget') {
+              const sec = canvasWidgets.find((w) => w.id === node.id);
+              if (sec) {
+                sectionDragOriginRef.current[node.id] = {
+                  x: node.position.x,
+                  y: node.position.y,
+                  childIds: getContainedTaskIdsInSection(sec, canvasItems)
+                };
+              }
+            }
           }}
+          onNodeDragStop={(_, node) => {
+            if (node.type === 'sessionWindow') {
+              updateCanvasWindow(
+                node.id,
+                { x: Math.round(node.position.x), y: Math.round(node.position.y) },
+                true
+              );
+            } else if (node.type === 'sectionWidget') {
+              const origin = sectionDragOriginRef.current[node.id];
+              delete sectionDragOriginRef.current[node.id];
+              const dx = Math.round(node.position.x - (origin?.x ?? node.position.x));
+              const dy = Math.round(node.position.y - (origin?.y ?? node.position.y));
+              updateCanvasWidget(node.id, {
+                x: Math.round(node.position.x),
+                y: Math.round(node.position.y)
+              });
+              if (origin && (dx !== 0 || dy !== 0) && origin.childIds.length > 0) {
+                const updates = origin.childIds
+                  .map((tid) => {
+                    const item = canvasItems.find((i) => i.taskId === tid);
+                    return item ? { taskId: tid, x: item.x + dx, y: item.y + dy } : null;
+                  })
+                  .filter((u): u is { taskId: string; x: number; y: number } => Boolean(u));
+                if (updates.length > 0) {
+                  commitCanvasPositions(updates, true);
+                }
+              }
+            } else {
+              updateCanvasWidget(node.id, {
+                x: Math.round(node.position.x),
+                y: Math.round(node.position.y)
+              });
+            }
+          }}
+          onPaneContextMenu={(e) => {
+            e.preventDefault();
+            const flowPos = screenToFlowPosition({ x: e.clientX, y: e.clientY });
+            setCanvasCtx({ x: e.clientX, y: e.clientY, data: { kind: 'pane', flowPos } });
+          }}
+          onEdgeContextMenu={(e, edge) => {
+            if (!edge.id.startsWith('pipe-')) return;
+            e.preventDefault();
+            setCanvasCtx({ x: e.clientX, y: e.clientY, data: { kind: 'edge', pipelineId: edge.id } });
+          }}
+          snapToGrid={snapEnabled}
+          snapGrid={[20, 20]}
+          selectionOnDrag
+          selectionMode={SelectionMode.Partial}
+          panOnDrag={[1, 2]}
           minZoom={0.2}
           maxZoom={1.6}
           panOnScroll
@@ -652,6 +1706,9 @@ function CanvasWorkspace() {
               style={{ marginBottom: 68, marginRight: 18 }}
               className="!rounded-2xl !border !border-slate-200/90 !bg-white/95 !shadow-[0_12px_32px_-10px_rgba(15,23,42,0.16)] !backdrop-blur-md"
               nodeColor={(n) => {
+                if (n.type === 'sectionWidget') return '#ede9fe';
+                if (n.type === 'stickyWidget') return '#fef3c7';
+                if (n.type === 'previewWidget') return '#e0e7ff';
                 const isRun = (runsByTask[n.id] ?? []).some((r) => r.status === 'running');
                 if (isRun) return '#bae6fd';
                 return n.id === selectedTaskId ? '#cbd5e1' : '#e2e8f0';
@@ -664,6 +1721,71 @@ function CanvasWorkspace() {
           )}
         </ReactFlow>
       </div>
+
+      {/* Drag-Connect Modal: Choose One-Shot Handover vs Persistent Auto-Pipeline */}
+      {pendingConnect && (
+        <div className="fixed inset-0 z-[105] flex items-center justify-center bg-slate-900/25 p-4 backdrop-blur-[2px]">
+          <div className="phasor-animate-in w-full max-w-md rounded-2xl border border-slate-200 bg-white p-4 shadow-2xl">
+            <div className="mb-2 flex items-center justify-between">
+              <div className="flex items-center gap-2 text-sm font-bold text-slate-900">
+                <Workflow className="h-4 w-4 text-violet-600" />
+                <span>{isZh ? '建立跨窗口协作连线' : 'Connect Canvas Windows'}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPendingConnect(null)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <p className="mb-3 text-xs text-slate-500">
+              {tasks.find((x) => x.id === pendingConnect.sourceTaskId)?.title} →{' '}
+              {tasks.find((x) => x.id === pendingConnect.targetTaskId)?.title}
+            </p>
+            <div className="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={() => {
+                  const { sourceTaskId, targetTaskId } = pendingConnect;
+                  setPendingConnect(null);
+                  void executeOneShotHandover(sourceTaskId, targetTaskId);
+                }}
+                className="flex flex-col items-start gap-1 rounded-xl border border-sky-200 bg-sky-50/70 p-3 text-left transition hover:bg-sky-100/80"
+              >
+                <span className="inline-flex items-center gap-1.5 text-xs font-bold text-sky-900">
+                  <ArrowRightLeft className="h-3.5 w-3.5 text-sky-600" />
+                  {isZh ? '立即一次性交接' : 'One-Shot Handover'}
+                </span>
+                <span className="text-[11px] leading-snug text-sky-700/80">
+                  {isZh
+                    ? '立刻把上游最新结论发给下游窗口开始执行'
+                    : 'Immediately send upstream conclusion to downstream window'}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const { sourceTaskId, targetTaskId } = pendingConnect;
+                  setPendingConnect(null);
+                  addCanvasPipeline(sourceTaskId, targetTaskId);
+                }}
+                className="flex flex-col items-start gap-1 rounded-xl border border-violet-200 bg-violet-50/70 p-3 text-left transition hover:bg-violet-100/80"
+              >
+                <span className="inline-flex items-center gap-1.5 text-xs font-bold text-violet-900">
+                  <Workflow className="h-3.5 w-3.5 text-violet-600" />
+                  {isZh ? '持久自动流水线' : 'Persistent Auto-Pipe'}
+                </span>
+                <span className="text-[11px] leading-snug text-violet-700/80">
+                  {isZh
+                    ? '每当上游窗口一轮执行完成，自动触发下游窗口'
+                    : 'Whenever upstream finishes a run, automatically trigger downstream'}
+                </span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Empty Canvas Welcome Overlay */}
       {rfNodes.length === 0 && (
@@ -779,7 +1901,6 @@ function CanvasWorkspace() {
 
       {/* Bottom-Center Floating Dual-Pill Control Dock */}
       <div className="pointer-events-none absolute right-0 bottom-5 left-0 z-20 flex items-center justify-center gap-2.5 px-4">
-        {/* Undo / Redo Pill */}
         <div className="apple-glass-pill pointer-events-auto flex items-center gap-0.5 rounded-full p-1">
           <button
             type="button"
@@ -801,7 +1922,6 @@ function CanvasWorkspace() {
           </button>
         </div>
 
-        {/* Main Action Pill */}
         <div className="apple-glass-pill pointer-events-auto relative flex items-center gap-1 rounded-full p-1">
           <button
             type="button"
@@ -813,12 +1933,58 @@ function CanvasWorkspace() {
             <Plus className="h-4 w-4" />
           </button>
 
-          {/* Manage Sessions Popover */}
+          <button
+            type="button"
+            onClick={() => {
+              const center = screenToFlowPosition({
+                x: window.innerWidth / 2,
+                y: window.innerHeight / 2
+              });
+              addCanvasWidget({
+                kind: 'sticky',
+                title: isZh ? '架构便签' : 'Sticky Note',
+                content: '',
+                x: Math.round(center.x - 150),
+                y: Math.round(center.y - 110),
+                width: 300,
+                height: 220,
+                accent: 'amber'
+              });
+            }}
+            title={isZh ? '新建画布便签' : 'Add Sticky Note'}
+            className="flex h-8 w-8 items-center justify-center rounded-full text-amber-600 transition hover:bg-amber-50"
+          >
+            <StickyNote className="h-4 w-4" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              const center = screenToFlowPosition({
+                x: window.innerWidth / 2,
+                y: window.innerHeight / 2
+              });
+              addCanvasWidget({
+                kind: 'section',
+                title: isZh ? '协作分组' : 'Group Section',
+                x: Math.round(center.x - 420),
+                y: Math.round(center.y - 240),
+                width: 960,
+                height: 540,
+                accent: 'sky'
+              });
+            }}
+            title={isZh ? '新建分组框 (Section)' : 'Add Section Group'}
+            className="flex h-8 w-8 items-center justify-center rounded-full text-violet-600 transition hover:bg-violet-50"
+          >
+            <Grid className="h-4 w-4" />
+          </button>
+
           <div className="relative">
             <button
               type="button"
               onClick={() => setOpenMenu((m) => (m === 'sessions' ? null : 'sessions'))}
-              title={t.canvas.manageSessionsTip}
+              title={isZh ? '添加已有会话到画布' : 'Add existing sessions to canvas'}
               className={`flex h-8 w-8 items-center justify-center rounded-full transition ${
                 openMenu === 'sessions'
                   ? 'bg-slate-900 text-white'
@@ -831,8 +1997,8 @@ function CanvasWorkspace() {
             {openMenu === 'sessions' && (
               <div className="phasor-animate-in absolute bottom-full left-1/2 mb-2.5 w-72 -translate-x-1/2 rounded-2xl border border-slate-200 bg-white p-2 shadow-xl">
                 <div className="mb-1.5 flex items-center justify-between px-2 pt-1 text-[11px] font-semibold text-slate-700">
-                  <span>{t.canvas.manageSessionsTitle}</span>
-                  <span className="font-mono text-slate-400">
+                  <span>{isZh ? '画布会话列表' : 'Sessions on Canvas'}</span>
+                  <span className="text-[10px] font-normal text-slate-400">
                     {canvasItems.length}/{tasks.length}
                   </span>
                 </div>
@@ -851,11 +2017,13 @@ function CanvasWorkspace() {
                           }
                         }}
                         className={`flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left text-xs transition ${
-                          onCanvas ? 'bg-sky-50/80 text-slate-900' : 'text-slate-600 hover:bg-slate-50'
+                          onCanvas
+                            ? 'bg-sky-50/90 text-sky-900'
+                            : 'text-slate-700 hover:bg-slate-50'
                         }`}
                       >
                         <div className="flex min-w-0 items-center gap-2">
-                          <AgentBrandIcon agentId={task.activeAgentId} size={13} />
+                          <AgentBrandIcon agentId={task.activeAgentId} size={14} />
                           <span className="truncate font-medium">{task.title}</span>
                         </div>
                         {onCanvas && (
@@ -904,7 +2072,6 @@ function CanvasWorkspace() {
             <Maximize2 className="h-3.5 w-3.5" />
           </button>
 
-          {/* Auto Layout Grid */}
           <div className="relative">
             <button
               type="button"
@@ -928,7 +2095,7 @@ function CanvasWorkspace() {
             </button>
 
             {openMenu === 'layout' && (
-              <div className="phasor-animate-in absolute bottom-full left-1/2 mb-2.5 w-44 -translate-x-1/2 rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl text-xs">
+              <div className="phasor-animate-in absolute bottom-full left-1/2 mb-2.5 w-48 -translate-x-1/2 rounded-xl border border-slate-200 bg-white p-1.5 text-xs shadow-xl">
                 <button
                   type="button"
                   onClick={() => handleApplyPreset('grid-2x2')}
@@ -952,6 +2119,19 @@ function CanvasWorkspace() {
                 >
                   <LayoutGrid className="h-3.5 w-3.5 text-emerald-600" />
                   {t.canvas.layoutGrid3}
+                </button>
+                <div className="my-1 border-t border-slate-100" />
+                <button
+                  type="button"
+                  onClick={() => {
+                    applyCanvasRepoClusterLayout();
+                    setOpenMenu(null);
+                    requestAnimationFrame(() => void fitView({ padding: 0.12, duration: 280 }));
+                  }}
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left font-medium text-violet-700 hover:bg-violet-50"
+                >
+                  <Sparkles className="h-3.5 w-3.5 text-violet-600" />
+                  {isZh ? '按项目仓库聚类' : 'Cluster by Repo'}
                 </button>
               </div>
             )}
@@ -992,7 +2172,7 @@ function CanvasWorkspace() {
         </div>
       </div>
 
-      {/* Bottom-Right Viewport HUD (Layers + MiniMap Toggle + Zoom Controls) */}
+      {/* Bottom-Right Viewport HUD */}
       <div className="apple-glass-pill pointer-events-auto absolute right-4.5 bottom-5 z-20 flex items-center gap-1 rounded-full p-1">
         <div className="relative">
           <button
@@ -1014,7 +2194,7 @@ function CanvasWorkspace() {
                 {t.canvas.layersTitle} ({canvasItems.length})
               </div>
               <div className="max-h-60 space-y-0.5 overflow-y-auto">
-                {canvasItems.map((item) => {
+                {canvasItems.map((item, idx) => {
                   const task = tasks.find((x) => x.id === item.taskId);
                   if (!task) return null;
                   const isRunning = (runsByTask[task.id] ?? []).some((r) => r.status === 'running');
@@ -1041,6 +2221,11 @@ function CanvasWorkspace() {
                         <AgentBrandIcon agentId={task.activeAgentId} size={13} />
                         <span className="truncate">{task.title}</span>
                       </div>
+                      {idx < 9 && (
+                        <span className="shrink-0 rounded border border-slate-200 bg-slate-50 px-1 font-mono text-[9.5px] text-slate-400">
+                          {idx + 1}
+                        </span>
+                      )}
                     </button>
                   );
                 })}
@@ -1091,6 +2276,15 @@ function CanvasWorkspace() {
           <Plus className="h-3.5 w-3.5" />
         </button>
       </div>
+
+      <ContextMenu
+        open={Boolean(canvasCtx)}
+        x={canvasCtx?.x ?? 0}
+        y={canvasCtx?.y ?? 0}
+        items={buildCanvasContextMenuItems()}
+        onClose={() => setCanvasCtx(null)}
+        minWidth={224}
+      />
     </div>
   );
 }

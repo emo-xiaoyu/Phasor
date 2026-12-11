@@ -1,5 +1,6 @@
 import type { DiffResponse, GitCommitInfo, GitOverview } from '@phasor/protocol';
 import {
+  Archive,
   ArrowDownToLine,
   ArrowLeft,
   ArrowUpFromLine,
@@ -7,18 +8,28 @@ import {
   ChevronDown,
   ChevronRight,
   Copy,
+  ExternalLink,
   FileCode2,
+  FileDiff,
   Folder,
   FolderOpen,
   GitBranch,
+  GitBranchPlus,
   GitCommitHorizontal,
   GitMerge,
+  History,
   Loader2,
+  MessageSquarePlus,
+  Pencil,
   Plus,
   RefreshCw,
+  RotateCcw,
   Search,
   Send,
+  Sparkles,
   Star,
+  Trash2,
+  Undo2,
   X
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -29,6 +40,7 @@ import { usePhasorStore } from '../store';
 import { CodeDiffViewer } from './CodeDiffViewer';
 import { GitFileTree, type GitTreeFileEntry } from './GitFileTree';
 import { MergeWorktreeModal } from './MergeWorktreeModal';
+import { ContextMenu, type ContextMenuEntry, type ContextMenuState } from './ContextMenu';
 
 const GRAPH_COLORS = ['#0284c7', '#10b981', '#8b5cf6', '#f59e0b', '#ec4899', '#06b6d4'];
 const ROW_HEIGHT = 30;
@@ -279,14 +291,15 @@ export function GitWorkbenchPane({
   }, [taskId]);
 
   const runAction = async (
-    action: 'checkout' | 'create-branch' | 'fetch' | 'pull' | 'push' | 'merge',
-    branchName?: string
+    action: Parameters<typeof api.runGitAction>[1],
+    branchName?: string,
+    extra?: string
   ) => {
     setBusyAction(action);
     setNotice(null);
     try {
-      const res = await api.runGitAction(taskId, action, branchName);
-      setNotice({ ok: true, text: res.output });
+      const res = await api.runGitAction(taskId, action, branchName, extra);
+      setNotice({ ok: true, text: res.output || (isZh ? '操作已完成' : 'Action completed') });
       setShowNewBranch(false);
       setNewBranchName('');
       setShowMergePicker(false);
@@ -329,9 +342,429 @@ export function GitWorkbenchPane({
   const tasks = usePhasorStore((s) => s.tasks);
   const selectTask = usePhasorStore((s) => s.selectTask);
   const openFileInInspector = usePhasorStore((s) => s.openFileInInspector);
+  const insertTextIntoComposer = usePhasorStore((s) => s.insertTextIntoComposer);
   const [selectedCommitFile, setSelectedCommitFile] = useState<string | null>(null);
   const [copiedSha, setCopiedSha] = useState(false);
+  const [ctxMenu, setCtxMenu] = useState<
+    ContextMenuState<
+      | { kind: 'branch'; name: string; isRemote: boolean; isCurrent: boolean }
+      | { kind: 'commit'; commit: GitCommitInfo }
+      | { kind: 'file'; entry: GitTreeFileEntry }
+    > | null
+  >(null);
 
+  const copyToClipboard = useCallback(
+    (text: string, label: string) => {
+      void navigator.clipboard?.writeText(text);
+      setNotice({ ok: true, text: isZh ? `已复制${label}` : `Copied ${label}` });
+    },
+    [isZh]
+  );
+
+  const resolveAbsFilePath = useCallback(
+    (relPath: string) => {
+      const base = (task?.worktreePath || task?.repoPath || '').replace(/[\\/]+$/, '');
+      if (!base) return relPath;
+      const sep = base.includes('\\') ? '\\' : '/';
+      return `${base}${sep}${relPath.replace(/[\\/]+/g, sep)}`;
+    },
+    [task]
+  );
+
+  const buildContextMenuItems = useCallback((): ContextMenuEntry[] => {
+    if (!ctxMenu) return [];
+    const { data } = ctxMenu;
+    if (data.kind === 'branch') {
+      const { name, isRemote, isCurrent } = data;
+      const trackName = isRemote ? name.replace(/^[^/]+\//, '') : name;
+      const items: ContextMenuEntry[] = [
+        { kind: 'label', label: name },
+        {
+          id: 'branch-checkout',
+          label: isRemote
+            ? isZh
+              ? `检出为本地分支 (${trackName})`
+              : `Checkout as ${trackName}`
+            : isZh
+              ? '检出此分支 (Checkout)'
+              : 'Checkout Branch',
+          icon: <GitBranch className="h-3.5 w-3.5 text-sky-600" />,
+          disabled: isCurrent,
+          onSelect: () => {
+            if (isRemote) {
+              void runAction('create-branch-from', name, trackName);
+            } else {
+              void runAction('checkout', name);
+            }
+          }
+        },
+        {
+          id: 'branch-diff',
+          label: isZh ? '查看与主分支 Diff' : 'Compare Diff with Base',
+          icon: <FileDiff className="h-3.5 w-3.5 text-violet-600" />,
+          onSelect: () => {
+            void handleSelectBranch(name).then(() => setShowBranchDiffView(true));
+          }
+        },
+        {
+          id: 'branch-new-from',
+          label: isZh ? '基于此分支新建分支...' : 'New Branch from Here...',
+          icon: <GitBranchPlus className="h-3.5 w-3.5 text-emerald-600" />,
+          onSelect: () => {
+            const next = window.prompt(
+              isZh ? `基于 ${name} 创建新分支名：` : `New branch name from ${name}:`,
+              `feat/${trackName.replace(/[^a-zA-Z0-9_-]+/g, '-')}`
+            );
+            if (next?.trim()) void runAction('create-branch-from', name, next.trim());
+          }
+        },
+        {
+          id: 'branch-new-session',
+          label: isZh ? '在新会话 / Worktree 中打开' : 'Open in New Worktree Session',
+          icon: <Sparkles className="h-3.5 w-3.5 text-sky-600" />,
+          disabled: !task,
+          onSelect: () => {
+            if (!task) return;
+            void api
+              .createTask({
+                title: `${trackName}`,
+                description: '',
+                repoPath: task.repoPath,
+                useWorktree: true,
+                activeAgentId: task.activeAgentId,
+                activeProfileId: task.activeProfileId ?? null,
+                activeModel: task.activeModel ?? null,
+                executionMode: task.executionMode ?? 'accept-edits',
+                reasoningEffort: task.reasoningEffort ?? 'medium',
+                previewUrl: null
+              })
+              .then((created) => selectTask(created.id));
+          }
+        },
+        { kind: 'separator' },
+        {
+          id: 'branch-merge',
+          label: isZh
+            ? `合并到当前分支 (${overview?.currentBranch ?? ''})`
+            : `Merge into ${overview?.currentBranch ?? 'Current'}`,
+          icon: <GitMerge className="h-3.5 w-3.5 text-violet-600" />,
+          disabled: isCurrent,
+          onSelect: () => void runAction('merge', name)
+        },
+        {
+          id: 'branch-rebase',
+          label: isZh ? `将当前分支变基到此分支 (Rebase)` : `Rebase Current onto ${name}`,
+          icon: <History className="h-3.5 w-3.5 text-amber-600" />,
+          disabled: isCurrent,
+          onSelect: () => {
+            if (
+              window.confirm(
+                isZh
+                  ? `确定将当前分支 ${overview?.currentBranch ?? ''} Rebase 到 ${name} 吗？`
+                  : `Rebase ${overview?.currentBranch ?? 'current branch'} onto ${name}?`
+              )
+            ) {
+              void runAction('rebase', name);
+            }
+          }
+        },
+        {
+          id: 'branch-sync',
+          label: isZh ? '同步与暂存' : 'Sync & Stash',
+          icon: <RefreshCw className="h-3.5 w-3.5 text-slate-500" />,
+          children: [
+            {
+              id: 'git-fetch',
+              label: 'Fetch (--all --prune)',
+              icon: <RefreshCw className="h-3.5 w-3.5 text-slate-500" />,
+              onSelect: () => void runAction('fetch')
+            },
+            {
+              id: 'git-pull',
+              label: isZh ? '拉取 (Pull)' : 'Pull',
+              icon: <ArrowDownToLine className="h-3.5 w-3.5 text-emerald-600" />,
+              onSelect: () => void runAction('pull')
+            },
+            {
+              id: 'git-push',
+              label: isZh ? '推送 (Push)' : 'Push',
+              icon: <ArrowUpFromLine className="h-3.5 w-3.5 text-sky-600" />,
+              onSelect: () => void runAction('push')
+            },
+            { kind: 'separator' },
+            {
+              id: 'git-stash-push',
+              label: isZh ? '储藏当前更改 (Stash Push)' : 'Stash Changes',
+              icon: <Archive className="h-3.5 w-3.5 text-amber-600" />,
+              onSelect: () => void runAction('stash-push', `WIP on ${overview?.currentBranch ?? 'HEAD'}`)
+            },
+            {
+              id: 'git-stash-pop',
+              label: isZh ? '弹出储藏 (Stash Pop)' : 'Pop Stash',
+              icon: <Undo2 className="h-3.5 w-3.5 text-slate-500" />,
+              onSelect: () => void runAction('stash-pop')
+            }
+          ]
+        },
+        { kind: 'separator' },
+        {
+          id: 'branch-copy',
+          label: isZh ? '复制分支名' : 'Copy Branch Name',
+          icon: <Copy className="h-3.5 w-3.5 text-slate-500" />,
+          onSelect: () => copyToClipboard(name, isZh ? '分支名' : 'branch name')
+        }
+      ];
+      if (!isRemote) {
+        items.push(
+          {
+            id: 'branch-rename',
+            label: isZh ? '重命名分支...' : 'Rename Branch...',
+            icon: <Pencil className="h-3.5 w-3.5 text-slate-500" />,
+            onSelect: () => {
+              const next = window.prompt(isZh ? `重命名分支 ${name} 为：` : `Rename ${name} to:`, name);
+              if (next?.trim() && next.trim() !== name) {
+                void runAction('rename-branch', name, next.trim());
+              }
+            }
+          },
+          {
+            id: 'branch-delete',
+            label: isZh ? '删除本地分支' : 'Delete Local Branch',
+            icon: <Trash2 className="h-3.5 w-3.5 text-rose-500" />,
+            danger: true,
+            disabled: isCurrent,
+            onSelect: () => {
+              if (
+                window.confirm(
+                  isZh
+                    ? `确定删除本地分支 "${name}"？（仅允许安全删除已合并分支）`
+                    : `Delete local branch "${name}"? (Safe delete -d)`
+                )
+              ) {
+                void runAction('delete-branch', name);
+              }
+            }
+          }
+        );
+      }
+      return items;
+    }
+
+    if (data.kind === 'commit') {
+      const { commit } = data;
+      return [
+        { kind: 'label', label: `${commit.shortSha} · ${commit.author}` },
+        {
+          id: 'commit-diff',
+          label: isZh ? '查看提交 Diff 详情' : 'View Commit Diff',
+          icon: <FileDiff className="h-3.5 w-3.5 text-sky-600" />,
+          onSelect: () => void handleSelectCommit(commit.sha)
+        },
+        {
+          id: 'commit-review-ai',
+          label: isZh ? '让当前 Agent 审查此提交' : 'Ask Agent to Review Commit',
+          icon: <Sparkles className="h-3.5 w-3.5 text-violet-600" />,
+          onSelect: () =>
+            insertTextIntoComposer(
+              taskId,
+              isZh
+                ? `请审查提交 ${commit.shortSha}（${commit.message}）的改动，检查潜在 bug、边界条件和架构风险。`
+                : `Please review commit ${commit.shortSha} (${commit.message}) for potential bugs, edge cases, and architecture risks.`
+            )
+        },
+        { kind: 'separator' },
+        {
+          id: 'commit-branch',
+          label: isZh ? '从此提交新建分支...' : 'New Branch from Commit...',
+          icon: <GitBranchPlus className="h-3.5 w-3.5 text-emerald-600" />,
+          onSelect: () => {
+            const next = window.prompt(
+              isZh ? `基于提交 ${commit.shortSha} 创建分支：` : `New branch from ${commit.shortSha}:`,
+              `fix/from-${commit.shortSha}`
+            );
+            if (next?.trim()) void runAction('create-branch-from', commit.sha, next.trim());
+          }
+        },
+        {
+          id: 'commit-cherry-pick',
+          label: isZh ? 'Cherry-pick 到当前分支' : 'Cherry-pick onto Current',
+          icon: <GitCommitHorizontal className="h-3.5 w-3.5 text-sky-600" />,
+          onSelect: () => void runAction('cherry-pick', commit.sha)
+        },
+        {
+          id: 'commit-revert',
+          label: isZh ? 'Revert 撤销此提交' : 'Revert Commit',
+          icon: <Undo2 className="h-3.5 w-3.5 text-amber-600" />,
+          onSelect: () => {
+            if (
+              window.confirm(
+                isZh
+                  ? `确定创建新的 revert 提交来撤销 ${commit.shortSha} 吗？`
+                  : `Create a revert commit for ${commit.shortSha}?`
+              )
+            ) {
+              void runAction('revert', commit.sha);
+            }
+          }
+        },
+        {
+          id: 'commit-reset-sub',
+          label: isZh ? '重置当前分支到此提交 (Reset)' : 'Reset Current Branch to Here',
+          icon: <RotateCcw className="h-3.5 w-3.5 text-rose-500" />,
+          children: [
+            {
+              id: 'reset-soft',
+              label: isZh ? 'Soft（保留工作区与暂存区）' : 'Soft (Keep Staged & Worktree)',
+              onSelect: () => void runAction('reset-soft', commit.sha)
+            },
+            {
+              id: 'reset-mixed',
+              label: isZh ? 'Mixed（保留工作区，清空暂存）' : 'Mixed (Keep Worktree)',
+              onSelect: () => void runAction('reset-mixed', commit.sha)
+            },
+            { kind: 'separator' },
+            {
+              id: 'reset-hard',
+              label: isZh ? 'Hard（丢弃所有未提交更改）' : 'Hard (Discard All Changes)',
+              danger: true,
+              onSelect: () => {
+                if (
+                  window.confirm(
+                    isZh
+                      ? `警告：Hard Reset 到 ${commit.shortSha} 会永久丢弃当前工作区所有未提交改动，确认继续？`
+                      : `WARNING: Hard reset to ${commit.shortSha} permanently discards all uncommitted changes. Continue?`
+                  )
+                ) {
+                  void runAction('reset-hard', commit.sha);
+                }
+              }
+            }
+          ]
+        },
+        { kind: 'separator' },
+        {
+          id: 'commit-copy-short',
+          label: isZh ? '复制短 SHA' : 'Copy Short SHA',
+          hint: commit.shortSha,
+          icon: <Copy className="h-3.5 w-3.5 text-slate-500" />,
+          onSelect: () => copyToClipboard(commit.shortSha, 'SHA')
+        },
+        {
+          id: 'commit-copy-full',
+          label: isZh ? '复制完整 SHA' : 'Copy Full SHA',
+          icon: <Copy className="h-3.5 w-3.5 text-slate-500" />,
+          onSelect: () => copyToClipboard(commit.sha, isZh ? '完整 SHA' : 'full SHA')
+        },
+        {
+          id: 'commit-copy-msg',
+          label: isZh ? '复制提交信息' : 'Copy Commit Message',
+          icon: <Copy className="h-3.5 w-3.5 text-slate-500" />,
+          onSelect: () => copyToClipboard(commit.message, isZh ? '提交信息' : 'message')
+        }
+      ];
+    }
+
+    const { entry } = data;
+    const absPath = resolveAbsFilePath(entry.path);
+    return [
+      { kind: 'label', label: entry.path },
+      {
+        id: 'file-open',
+        label: isZh ? '在文件面板打开' : 'Open in Files Pane',
+        icon: <FileCode2 className="h-3.5 w-3.5 text-sky-600" />,
+        onSelect: () => void openFileInInspector(taskId, entry.path)
+      },
+      {
+        id: 'file-quote',
+        label: isZh ? '引用到聊天输入框 (@file)' : 'Reference in Chat (@file)',
+        icon: <MessageSquarePlus className="h-3.5 w-3.5 text-violet-600" />,
+        onSelect: () => insertTextIntoComposer(taskId, `@${entry.path}`)
+      },
+      {
+        id: 'file-review-ai',
+        label: isZh ? '让 Agent 审查此文件改动' : 'Ask Agent to Review Changes',
+        icon: <Sparkles className="h-3.5 w-3.5 text-violet-600" />,
+        onSelect: () =>
+          insertTextIntoComposer(
+            taskId,
+            isZh
+              ? `请审查 @${entry.path} 的最新 Git 改动，指出潜在问题或优化建议。`
+              : `Please review the Git changes in @${entry.path} and point out potential issues.`
+          )
+      },
+      { kind: 'separator' },
+      {
+        id: 'file-stage',
+        label: isZh ? '暂存文件 (Stage)' : 'Stage File',
+        icon: <Plus className="h-3.5 w-3.5 text-emerald-600" />,
+        onSelect: () => void runAction('stage-file', entry.path)
+      },
+      {
+        id: 'file-unstage',
+        label: isZh ? '取消暂存 (Unstage)' : 'Unstage File',
+        icon: <Undo2 className="h-3.5 w-3.5 text-slate-500" />,
+        onSelect: () => void runAction('unstage-file', entry.path)
+      },
+      {
+        id: 'file-discard',
+        label: isZh ? '放弃更改 (Discard)' : 'Discard Changes',
+        icon: <Trash2 className="h-3.5 w-3.5 text-rose-500" />,
+        danger: true,
+        onSelect: () => {
+          if (
+            window.confirm(
+              isZh
+                ? `确定放弃文件 "${entry.path}" 的所有未提交修改？（未跟踪文件将被删除）`
+                : `Discard all uncommitted changes in "${entry.path}"? (Untracked files will be removed)`
+            )
+          ) {
+            void runAction('discard-file', entry.path);
+          }
+        }
+      },
+      { kind: 'separator' },
+      {
+        id: 'file-open-ext',
+        label: isZh ? '外部工具打开' : 'Open With',
+        icon: <ExternalLink className="h-3.5 w-3.5 text-slate-500" />,
+        children: [
+          {
+            id: 'ext-explorer',
+            label: isZh ? '在资源管理器中显示' : 'Reveal in Explorer',
+            icon: <FolderOpen className="h-3.5 w-3.5 text-amber-600" />,
+            onSelect: () => void api.openLocalPath(absPath, 'explorer')
+          },
+          {
+            id: 'ext-vscode',
+            label: 'VS Code',
+            onSelect: () => void api.openLocalPath(absPath, 'vscode')
+          },
+          {
+            id: 'ext-cursor',
+            label: 'Cursor',
+            onSelect: () => void api.openLocalPath(absPath, 'cursor')
+          },
+          {
+            id: 'ext-default',
+            label: isZh ? '系统默认程序' : 'System Default',
+            onSelect: () => void api.openLocalPath(absPath, 'default')
+          }
+        ]
+      },
+      {
+        id: 'file-copy-rel',
+        label: isZh ? '复制相对路径' : 'Copy Relative Path',
+        icon: <Copy className="h-3.5 w-3.5 text-slate-500" />,
+        onSelect: () => copyToClipboard(entry.path, isZh ? '相对路径' : 'relative path')
+      },
+      {
+        id: 'file-copy-abs',
+        label: isZh ? '复制绝对路径' : 'Copy Absolute Path',
+        icon: <Copy className="h-3.5 w-3.5 text-slate-500" />,
+        onSelect: () => copyToClipboard(absPath, isZh ? '绝对路径' : 'absolute path')
+      }
+    ];
+  }, [ctxMenu, isZh, overview?.currentBranch, task, taskId, copyToClipboard, resolveAbsFilePath, openFileInInspector, insertTextIntoComposer, selectTask]);
   const projectOptions = useMemo(() => {
     const map = new Map<string, { repoPath: string; label: string; taskId: string }>();
     for (const tk of tasks) {
@@ -849,6 +1282,15 @@ export function GitWorkbenchPane({
                           <div
                             key={b.name}
                             onClick={() => void handleSelectBranch(b.name)}
+                            onContextMenu={(e) => {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              setCtxMenu({
+                                x: e.clientX,
+                                y: e.clientY,
+                                data: { kind: 'branch', name: b.name, isRemote: false, isCurrent: b.isCurrent }
+                              });
+                            }}
                             className={`group flex cursor-pointer items-center justify-between gap-1 rounded-lg px-2 py-1 font-mono text-[11.5px] ${
                               selectedBranch === b.name
                                 ? 'bg-violet-50 font-semibold text-violet-900 ring-1 ring-violet-200/80'
@@ -916,6 +1358,15 @@ export function GitWorkbenchPane({
                             <div
                               key={b.name}
                               onClick={() => void handleSelectBranch(b.name)}
+                              onContextMenu={(e) => {
+                                e.preventDefault();
+                                e.stopPropagation();
+                                setCtxMenu({
+                                  x: e.clientX,
+                                  y: e.clientY,
+                                  data: { kind: 'branch', name: b.name, isRemote: true, isCurrent: false }
+                                });
+                              }}
                               className={`group flex cursor-pointer items-center justify-between gap-1 rounded-lg px-2 py-1 font-mono text-[10.5px] ${
                                 selectedBranch === b.name
                                   ? 'bg-violet-50 font-semibold text-violet-900 ring-1 ring-violet-200/80'
@@ -1008,6 +1459,11 @@ export function GitWorkbenchPane({
                       key={commit.sha}
                       type="button"
                       onClick={() => void handleSelectCommit(commit.sha)}
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setCtxMenu({ x: e.clientX, y: e.clientY, data: { kind: 'commit', commit } });
+                      }}
                       className={`flex w-full items-center gap-1.5 pr-2.5 text-left transition ${
                         isSelected ? 'bg-sky-50/90' : 'hover:bg-slate-50'
                       }`}
@@ -1317,6 +1773,9 @@ export function GitWorkbenchPane({
                   <GitFileTree
                     entries={changedEntries.map((e) => ({ path: e.path, status: e.status }))}
                     onOpenFile={(p) => void openFileInInspector(taskId, p)}
+                    onFileContextMenu={(e, entry) =>
+                      setCtxMenu({ x: e.clientX, y: e.clientY, data: { kind: 'file', entry } })
+                    }
                     isZh={isZh}
                     showToolbar={false}
                   />
@@ -1409,6 +1868,14 @@ export function GitWorkbenchPane({
           }}
         />
       )}
+      <ContextMenu
+        open={Boolean(ctxMenu)}
+        x={ctxMenu?.x ?? 0}
+        y={ctxMenu?.y ?? 0}
+        items={buildContextMenuItems()}
+        onClose={() => setCtxMenu(null)}
+        minWidth={216}
+      />
     </div>
   );
 }

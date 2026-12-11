@@ -168,6 +168,7 @@ export function GitFileTree({
   selectedFile,
   onSelectFile,
   onOpenFile,
+  onFileContextMenu,
   isZh,
   showToolbar = true
 }: {
@@ -175,6 +176,7 @@ export function GitFileTree({
   selectedFile?: string | null;
   onSelectFile?: (path: string) => void;
   onOpenFile?: (path: string) => void;
+  onFileContextMenu?: (e: React.MouseEvent, entry: GitTreeFileEntry) => void;
   isZh: boolean;
   showToolbar?: boolean;
 }) {
@@ -242,6 +244,12 @@ export function GitFileTree({
       <div key={node.id}>
         <div
           onClick={() => onSelectFile?.(entry.path)}
+          onContextMenu={(e) => {
+            if (!onFileContextMenu) return;
+            e.preventDefault();
+            e.stopPropagation();
+            onFileContextMenu(e, entry);
+          }}
           style={{ paddingLeft: `${depth * 14 + 10}px` }}
           className={`group flex items-center justify-between gap-2 rounded-md py-1 pr-2 text-[11.5px] transition ${
             onSelectFile ? 'cursor-pointer' : ''
