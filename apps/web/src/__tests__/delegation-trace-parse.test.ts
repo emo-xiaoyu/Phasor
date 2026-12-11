@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { extractShellWrappedPhasorDelegation } from '../components/ExecutionTraceView';
+import type { EventNode } from '@phasor/protocol';
+import {
+  classifyToolCall,
+  extractResultWrappedPhasorDelegation,
+  extractShellWrappedPhasorDelegation
+} from '../components/ExecutionTraceView';
 
 describe('extractShellWrappedPhasorDelegation (OMP & shell-wrapped MCP calls)', () => {
   it('parses OMP bash invocation of mcp__phasor_workbench_phasor_delegate_agents', () => {
@@ -45,5 +50,68 @@ describe('extractShellWrappedPhasorDelegation (OMP & shell-wrapped MCP calls)', 
     expect(parsed?.toolName).toBe('phasor_spawn_worker');
     expect(parsed?.params.agentId).toBe('codex');
     expect(parsed?.params.title).toBe('backend-audit');
+  });
+
+  it('unwraps CodeBuddy DeferExecuteTool phasor_delegate_agents into subagent delegation step', () => {
+    const node: EventNode = {
+      id: 'n-cb-1',
+      taskId: 't-1',
+      runId: 'r-1',
+      parentId: null,
+      type: 'tool_call',
+      agentId: 'codebuddy',
+      title: 'CodeBuddy Tool: DeferExecuteTool',
+      content: JSON.stringify({
+        toolName: 'mcp__phasor-workbench__phasor_delegate_agents',
+        params: {
+          mode: 'pipeline',
+          summary: '7 agents serial hello',
+          tasks: [
+            { agent: 'omp', capability: 'readOnly', ref: 'omp-1', prompt: 'hi' },
+            { agent: 'pi', capability: 'readOnly', ref: 'pi-2', prompt: 'hi' },
+            { agent: 'claude', capability: 'readOnly', ref: 'claude-3', prompt: 'hi' }
+          ]
+        }
+      }),
+      meta: { toolName: 'DeferExecuteTool', acpKind: 'other' },
+      createdAt: new Date().toISOString()
+    };
+
+    const classified = classifyToolCall(node);
+    expect(classified.category).toBe('subagent');
+    expect(classified.toolName).toBe('phasor_delegate_agents');
+    expect(classified.delegationMode).toBe('pipeline');
+    expect(classified.delegatedTasks?.map((t) => t.agentId)).toEqual(['omp', 'pi', 'claude']);
+  });
+
+  it('extracts OpenCode execute tool_result metadata.toolCalls delegation payload', () => {
+    const resultJson = JSON.stringify({
+      output: {
+        metadata: {
+          toolCalls: [
+            {
+              tool: 'phasor-workbench.phasor_delegate_agents',
+              status: 'completed',
+              input: {
+                mode: 'pipeline',
+                summary: '6 agents serial hello',
+                tasks: [
+                  { agent: 'omp', capability: 'readOnly', ref: 'hello-omp', prompt: 'hi' },
+                  { agent: 'antigravity', capability: 'readOnly', ref: 'hello-agy', prompt: 'hi' }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    });
+
+    const extracted = extractResultWrappedPhasorDelegation(resultJson);
+    expect(extracted?.toolName).toBe('phasor_delegate_agents');
+    expect(extracted?.params.mode).toBe('pipeline');
+    expect((extracted?.params.tasks as Array<{ agent: string }>).map((t) => t.agent)).toEqual([
+      'omp',
+      'antigravity'
+    ]);
   });
 });

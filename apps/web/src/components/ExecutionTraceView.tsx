@@ -302,7 +302,131 @@ export function extractShellWrappedPhasorDelegation(
   return null;
 }
 
-function classifyToolCall(
+export function extractResultWrappedPhasorDelegation(
+  resultContent: string
+): { toolName: 'phasor_delegate_agents' | 'phasor_spawn_worker'; params: Record<string, unknown> } | null {
+  if (!resultContent || !/phasor_delegate_agents|phasor_spawn_worker/i.test(resultContent)) {
+    return null;
+  }
+  const parsed = tryParseJson(resultContent);
+  if (!parsed) return null;
+  const outputObj =
+    parsed.output && typeof parsed.output === 'object' ? (parsed.output as Record<string, unknown>) : parsed;
+  const metaObj =
+    outputObj.metadata && typeof outputObj.metadata === 'object'
+      ? (outputObj.metadata as Record<string, unknown>)
+      : outputObj;
+  const toolCalls = Array.isArray(metaObj.toolCalls)
+    ? (metaObj.toolCalls as Array<Record<string, unknown>>)
+    : [];
+  for (const call of toolCalls) {
+    if (!call || typeof call !== 'object') continue;
+    const rawTool = String(call.tool ?? call.toolName ?? call.name ?? '').toLowerCase();
+    const matchedTool: 'phasor_delegate_agents' | 'phasor_spawn_worker' | null = rawTool.includes(
+      'phasor_delegate_agents'
+    )
+      ? 'phasor_delegate_agents'
+      : rawTool.includes('phasor_spawn_worker')
+        ? 'phasor_spawn_worker'
+        : null;
+    if (!matchedTool) continue;
+    const rawInput =
+      call.input && typeof call.input === 'object'
+        ? (call.input as Record<string, unknown>)
+        : call.params && typeof call.params === 'object'
+          ? (call.params as Record<string, unknown>)
+          : call.arguments && typeof call.arguments === 'object'
+            ? (call.arguments as Record<string, unknown>)
+            : null;
+    if (rawInput) {
+      return { toolName: matchedTool, params: rawInput };
+    }
+  }
+  return null;
+}
+
+function buildPhasorDelegationStepFields(
+  toolName: 'phasor_delegate_agents' | 'phasor_spawn_worker',
+  effectiveParams: Record<string, unknown>
+): {
+  category: 'subagent';
+  isSearch: false;
+  toolName: 'phasor_delegate_agents' | 'phasor_spawn_worker';
+  target: string;
+  delegatedTasks?: DelegatedTaskPreview[];
+  delegationMode?: 'parallel' | 'pipeline';
+  filePathToOpen: null;
+  inputPreview: string;
+} | null {
+  if (toolName === 'phasor_spawn_worker') {
+    const workerTitle = String(effectiveParams.title ?? '').trim();
+    const workerAgent = normalizeDelegatedAgentId(
+      String(effectiveParams.agentId ?? effectiveParams.agent ?? '')
+    );
+    const workerPrompt = String(effectiveParams.prompt ?? '').trim();
+    const target = workerTitle
+      ? `${workerTitle}${workerAgent ? ` (@${workerAgent})` : ''}`
+      : workerAgent
+        ? `@${workerAgent}`
+        : 'worker';
+    return {
+      category: 'subagent',
+      isSearch: false,
+      toolName: 'phasor_spawn_worker',
+      target,
+      delegatedTasks: workerAgent
+        ? [{ agentId: workerAgent, ref: workerTitle || undefined, prompt: workerPrompt }]
+        : undefined,
+      filePathToOpen: null,
+      inputPreview: workerPrompt || JSON.stringify(effectiveParams, null, 2)
+    };
+  }
+
+  if (!Array.isArray(effectiveParams.tasks)) return null;
+  const taskItems = effectiveParams.tasks as Array<Record<string, unknown>>;
+  const delegatedTasks: DelegatedTaskPreview[] = taskItems
+    .map((tk) => {
+      const normAgent = normalizeDelegatedAgentId(String(tk.agent ?? tk.agentId ?? ''));
+      const prompt = String(tk.prompt ?? tk.instruction ?? '').trim();
+      const ref = typeof tk.ref === 'string' && tk.ref.trim() ? tk.ref.trim() : undefined;
+      const capability: 'readOnly' | 'write' | undefined =
+        tk.capability === 'readOnly' || tk.readOnly === true
+          ? 'readOnly'
+          : tk.capability === 'write'
+            ? 'write'
+            : undefined;
+      if (!normAgent) return null;
+      return { agentId: normAgent, ref, capability, prompt };
+    })
+    .filter((x): x is NonNullable<typeof x> => x !== null);
+  const labels = delegatedTasks
+    .map((tk) => tk.ref || `@${tk.agentId}`)
+    .filter(Boolean);
+  const delegationMode: 'parallel' | 'pipeline' =
+    effectiveParams.mode === 'pipeline' ? 'pipeline' : 'parallel';
+  const modeTag =
+    delegationMode === 'pipeline'
+      ? 'pipeline'
+      : delegatedTasks.length > 1
+        ? 'parallel'
+        : '';
+  const target =
+    labels.length > 0
+      ? `${labels.join(', ')}${modeTag ? ` (${modeTag})` : ''}`
+      : String(effectiveParams.summary ?? 'delegate');
+  return {
+    category: 'subagent',
+    isSearch: false,
+    toolName: 'phasor_delegate_agents',
+    target,
+    delegatedTasks: delegatedTasks.length > 0 ? delegatedTasks : undefined,
+    delegationMode,
+    filePathToOpen: null,
+    inputPreview: JSON.stringify(effectiveParams, null, 2)
+  };
+}
+
+export function classifyToolCall(
   node: EventNode,
   worktreePath?: string,
   wakeupTargetLabel?: string
@@ -361,10 +485,13 @@ function classifyToolCall(
     };
   }
 
-  // 0b. Subagent delegation / management (Antigravity, Claude Code Task/Agent, OpenCode Task, OMP shell-wrapped MCP, Phasor MCP)
+  // 0b. Subagent delegation / management (Antigravity, Claude Code Task/Agent, CodeBuddy DeferExecuteTool, OpenCode execute, OMP shell-wrapped MCP, Phasor MCP)
   const unwrappedMcpToolName =
-    lowerName === 'call_mcp_tool' || lowerName.startsWith('mcp_') || lowerName.startsWith('mcp__')
-      ? String(params.ToolName ?? params.tool ?? params.name ?? '').toLowerCase()
+    lowerName === 'call_mcp_tool' ||
+    lowerName === 'deferexecutetool' ||
+    lowerName.startsWith('mcp_') ||
+    lowerName.startsWith('mcp__')
+      ? String(params.toolName ?? params.ToolName ?? params.tool ?? params.name ?? '').toLowerCase()
       : '';
   const shellCommandCandidate =
     typeof params.command === 'string'
@@ -389,11 +516,13 @@ function classifyToolCall(
     shellWrappedDelegation?.toolName || unwrappedMcpToolName || lowerName;
   const effectiveParams: Record<string, unknown> = shellWrappedDelegation
     ? shellWrappedDelegation.params
-    : params.Arguments && typeof params.Arguments === 'object'
-      ? (params.Arguments as Record<string, unknown>)
-      : params.arguments && typeof params.arguments === 'object'
-        ? (params.arguments as Record<string, unknown>)
-        : params;
+    : params.params && typeof params.params === 'object' && !Array.isArray(params.params)
+      ? (params.params as Record<string, unknown>)
+      : params.Arguments && typeof params.Arguments === 'object'
+        ? (params.Arguments as Record<string, unknown>)
+        : params.arguments && typeof params.arguments === 'object'
+          ? (params.arguments as Record<string, unknown>)
+          : params;
 
   if (
     /^(invoke_subagent|subagent|delegate_task|manage_subagents|browser_subagent|send_message|agent|task|spawn_agent|dispatch_agent|phasor_spawn_worker|phasor_delegate_agents|swarm)$/i.test(
@@ -405,74 +534,13 @@ function classifyToolCall(
     stepType === 'subagent'
   ) {
     if (effectiveToolLower.includes('phasor_spawn_worker')) {
-      const workerTitle = String(effectiveParams.title ?? '').trim();
-      const workerAgent = normalizeDelegatedAgentId(
-        String(effectiveParams.agentId ?? effectiveParams.agent ?? '')
-      );
-      const workerPrompt = String(effectiveParams.prompt ?? '').trim();
-      const target = workerTitle
-        ? `${workerTitle}${workerAgent ? ` (@${workerAgent})` : ''}`
-        : workerAgent
-          ? `@${workerAgent}`
-          : 'worker';
-      return {
-        category: 'subagent',
-        isSearch: false,
-        toolName: 'phasor_spawn_worker',
-        target,
-        delegatedTasks: workerAgent
-          ? [{ agentId: workerAgent, ref: workerTitle || undefined, prompt: workerPrompt }]
-          : undefined,
-        filePathToOpen: null,
-        inputPreview: workerPrompt || JSON.stringify(effectiveParams, null, 2)
-      };
+      const built = buildPhasorDelegationStepFields('phasor_spawn_worker', effectiveParams);
+      if (built) return built;
     }
 
-    if (
-      effectiveToolLower.includes('phasor_delegate_agents') &&
-      Array.isArray(effectiveParams.tasks)
-    ) {
-      const taskItems = effectiveParams.tasks as Array<Record<string, unknown>>;
-      const delegatedTasks: DelegatedTaskPreview[] = taskItems
-        .map((tk) => {
-          const normAgent = normalizeDelegatedAgentId(String(tk.agent ?? tk.agentId ?? ''));
-          const prompt = String(tk.prompt ?? tk.instruction ?? '').trim();
-          const ref = typeof tk.ref === 'string' && tk.ref.trim() ? tk.ref.trim() : undefined;
-          const capability: 'readOnly' | 'write' | undefined =
-            tk.capability === 'readOnly' || tk.readOnly === true
-              ? 'readOnly'
-              : tk.capability === 'write'
-                ? 'write'
-                : undefined;
-          if (!normAgent) return null;
-          return { agentId: normAgent, ref, capability, prompt };
-        })
-        .filter((x): x is NonNullable<typeof x> => x !== null);
-      const labels = delegatedTasks
-        .map((tk) => tk.ref || `@${tk.agentId}`)
-        .filter(Boolean);
-      const delegationMode: 'parallel' | 'pipeline' =
-        effectiveParams.mode === 'pipeline' ? 'pipeline' : 'parallel';
-      const modeTag =
-        delegationMode === 'pipeline'
-          ? 'pipeline'
-          : delegatedTasks.length > 1
-            ? 'parallel'
-            : '';
-      const target =
-        labels.length > 0
-          ? `${labels.join(', ')}${modeTag ? ` (${modeTag})` : ''}`
-          : String(effectiveParams.summary ?? 'delegate');
-      return {
-        category: 'subagent',
-        isSearch: false,
-        toolName: 'phasor_delegate_agents',
-        target,
-        delegatedTasks: delegatedTasks.length > 0 ? delegatedTasks : undefined,
-        delegationMode,
-        filePathToOpen: null,
-        inputPreview: JSON.stringify(effectiveParams, null, 2)
-      };
+    if (effectiveToolLower.includes('phasor_delegate_agents')) {
+      const built = buildPhasorDelegationStepFields('phasor_delegate_agents', effectiveParams);
+      if (built) return built;
     }
     const subInfo =
       (node.meta?.subagentInfo as { subagents?: Array<Record<string, unknown>> } | undefined) ??
@@ -1205,6 +1273,25 @@ export function ExecutionTraceView({
           targetStep.endMs = nodeMs;
           targetStep.durationMs = Math.max(0, nodeMs - targetStep.startMs);
           targetStep.status = summary.hasError ? 'error' : 'done';
+          if (targetStep.category !== 'subagent' || !targetStep.delegatedTasks?.length) {
+            const resultDelegation = extractResultWrappedPhasorDelegation(node.content);
+            if (resultDelegation) {
+              const upgraded = buildPhasorDelegationStepFields(
+                resultDelegation.toolName,
+                resultDelegation.params
+              );
+              if (upgraded) {
+                targetStep.category = upgraded.category;
+                targetStep.isSearch = false;
+                targetStep.toolName = upgraded.toolName;
+                targetStep.target = upgraded.target;
+                targetStep.delegatedTasks = upgraded.delegatedTasks;
+                targetStep.delegationMode = upgraded.delegationMode;
+                targetStep.inputPreview = upgraded.inputPreview;
+                sawSubagentInSegment = true;
+              }
+            }
+          }
           const resultLocs = Array.isArray(node.meta?.locations)
             ? (node.meta?.locations as Array<{ path?: string }>)
             : [];

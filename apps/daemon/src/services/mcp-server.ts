@@ -597,7 +597,7 @@ export const PHASOR_MCP_TOOLS: McpToolDefinition[] = [
           type: 'string',
           enum: ['parallel', 'pipeline'],
           description:
-            'Dispatch mode: "parallel" runs all tasks concurrently (for independent tracks); "pipeline" chains tasks sequentially passing each step\'s full output to the next step.'
+            'Dispatch mode: "parallel" runs all tasks concurrently (for independent tracks); "pipeline" runs all tasks strictly one-by-one in order (ALWAYS use a single mode="pipeline" call with the full tasks array whenever the user asks for serial/sequential/ordered execution across multiple agents — NEVER split into N separate single-task calls).'
         },
         summary: {
           type: 'string',
