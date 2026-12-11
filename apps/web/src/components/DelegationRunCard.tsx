@@ -43,6 +43,42 @@ type DelegatedSegment =
   | { kind: 'error'; node: EventNode }
   | { kind: 'status'; node: EventNode };
 
+function looksLikeSubstantiveConclusion(text: string): boolean {
+  const trimmed = text.trim();
+  if (!trimmed) return false;
+  if (/^#{1,4}\s+\S/m.test(trimmed)) return true;
+  const listLines = trimmed.match(/^(?:\d+\.\s+|[-*]\s+)\S/gm);
+  if (listLines && listLines.length >= 2) return true;
+  if (trimmed.length >= 400) return true;
+  return false;
+}
+
+function extractFinalConclusionPreview(nodes: EventNode[]): string {
+  const indexedMsgs: Array<{ idx: number; text: string }> = [];
+  let lastToolIdx = -1;
+  for (let i = 0; i < nodes.length; i++) {
+    const n = nodes[i];
+    if (n.type === 'tool_call' || n.type === 'tool_result') {
+      lastToolIdx = i;
+    } else if (n.type === 'message' && n.content.trim()) {
+      indexedMsgs.push({ idx: i, text: n.content.trim() });
+    }
+  }
+  if (indexedMsgs.length === 0) return '';
+  if (indexedMsgs.length === 1) return indexedMsgs[0].text;
+  const postTool = indexedMsgs.filter((m) => m.idx > lastToolIdx).map((m) => m.text);
+  const preTool = indexedMsgs.filter((m) => m.idx <= lastToolIdx).map((m) => m.text);
+  if (postTool.length > 0) {
+    const tail = postTool.join(' ').trim();
+    if (tail.length < 280 && !looksLikeSubstantiveConclusion(tail) && preTool.length > 0) {
+      const prevSub = [...preTool].reverse().find((m) => looksLikeSubstantiveConclusion(m));
+      if (prevSub) return prevSub;
+    }
+    return tail;
+  }
+  return [...preTool].reverse().find((m) => looksLikeSubstantiveConclusion(m)) ?? preTool[preTool.length - 1];
+}
+
 function buildDelegatedSegments(nodes: EventNode[]): DelegatedSegment[] {
   const segments: DelegatedSegment[] = [];
   for (const node of nodes) {
@@ -333,11 +369,8 @@ function DelegatedAgentCard({
       return t.trace.processingLive;
     }
     if (messageNodes.length > 0) {
-      const combined = messageNodes
-        .map((m) => m.content.trim())
-        .filter(Boolean)
-        .join(' ');
-      return stripMarkdownPreview(combined);
+      const finalConclusion = extractFinalConclusionPreview(executionNodes);
+      return stripMarkdownPreview(finalConclusion || messageNodes[messageNodes.length - 1].content);
     }
     if (errorNodes.length > 0) {
       const lastErr = errorNodes[errorNodes.length - 1];
@@ -1242,7 +1275,7 @@ function DelegatedTurnSegments({
             <div
               key={seg.node.id}
               data-node-id={seg.node.id}
-              className="rounded-xl border border-slate-100 bg-white px-3.5 py-2.5"
+              className="px-0.5 py-0.5"
             >
               <MarkdownView
                 content={seg.node.content}

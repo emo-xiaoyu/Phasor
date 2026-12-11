@@ -74,6 +74,7 @@ function ScrollableThoughtBox({
   );
 }
 import { type OpenFileOptions, usePhasorStore } from '../store';
+import { AgentBrandIcon } from './AgentBrandIcon';
 import { MarkdownView } from './MarkdownView';
 
 type ToolCategory =
@@ -111,6 +112,13 @@ interface PlanStepItem {
   status: string;
 }
 
+interface DelegatedTaskPreview {
+  agentId: string;
+  ref?: string;
+  capability?: 'readOnly' | 'write';
+  prompt: string;
+}
+
 interface ParsedToolStep {
   kind: 'tool';
   id: string;
@@ -121,6 +129,8 @@ interface ParsedToolStep {
   toolName: string;
   target: string;
   planSteps?: PlanStepItem[];
+  delegatedTasks?: DelegatedTaskPreview[];
+  delegationMode?: 'parallel' | 'pipeline';
   diffSummary?: FileDiffSummary | null;
   filePathToOpen: string | null;
   lineStart?: number | null;
@@ -225,6 +235,8 @@ function classifyToolCall(
   toolName: string;
   target: string;
   planSteps?: PlanStepItem[];
+  delegatedTasks?: DelegatedTaskPreview[];
+  delegationMode?: 'parallel' | 'pipeline';
   diffSummary?: FileDiffSummary | null;
   filePathToOpen: string | null;
   lineStart?: number | null;
@@ -296,7 +308,10 @@ function classifyToolCall(
   ) {
     if (effectiveToolLower.includes('phasor_spawn_worker')) {
       const workerTitle = String(effectiveParams.title ?? '').trim();
-      const workerAgent = String(effectiveParams.agentId ?? effectiveParams.agent ?? '').trim();
+      const workerAgent = String(effectiveParams.agentId ?? effectiveParams.agent ?? '')
+        .replace(/^@/, '')
+        .trim()
+        .toLowerCase();
       const workerPrompt = String(effectiveParams.prompt ?? '').trim();
       const target = workerTitle
         ? `${workerTitle}${workerAgent ? ` (@${workerAgent})` : ''}`
@@ -308,6 +323,9 @@ function classifyToolCall(
         isSearch: false,
         toolName: 'phasor_spawn_worker',
         target,
+        delegatedTasks: workerAgent
+          ? [{ agentId: workerAgent, ref: workerTitle || undefined, prompt: workerPrompt }]
+          : undefined,
         filePathToOpen: null,
         inputPreview: workerPrompt || JSON.stringify(effectiveParams, null, 2)
       };
@@ -318,15 +336,37 @@ function classifyToolCall(
       Array.isArray(effectiveParams.tasks)
     ) {
       const taskItems = effectiveParams.tasks as Array<Record<string, unknown>>;
-      const labels = taskItems
+      const delegatedTasks: DelegatedTaskPreview[] = taskItems
         .map((tk) => {
-          const ref = typeof tk.ref === 'string' && tk.ref.trim() ? tk.ref.trim() : '';
-          const ag = typeof tk.agent === 'string' && tk.agent.trim() ? tk.agent.trim() : '';
-          return ref || (ag ? `@${ag}` : '');
+          const rawAgent = String(tk.agent ?? tk.agentId ?? '')
+            .replace(/^@/, '')
+            .trim()
+            .toLowerCase();
+          const normAgent =
+            rawAgent === 'agy' ? 'antigravity' : rawAgent === 'cbc' ? 'codebuddy' : rawAgent;
+          const prompt = String(tk.prompt ?? tk.instruction ?? '').trim();
+          const ref = typeof tk.ref === 'string' && tk.ref.trim() ? tk.ref.trim() : undefined;
+          const capability: 'readOnly' | 'write' | undefined =
+            tk.capability === 'readOnly' || tk.readOnly === true
+              ? 'readOnly'
+              : tk.capability === 'write'
+                ? 'write'
+                : undefined;
+          if (!normAgent) return null;
+          return { agentId: normAgent, ref, capability, prompt };
         })
+        .filter((x): x is NonNullable<typeof x> => x !== null);
+      const labels = delegatedTasks
+        .map((tk) => tk.ref || `@${tk.agentId}`)
         .filter(Boolean);
+      const delegationMode: 'parallel' | 'pipeline' =
+        effectiveParams.mode === 'pipeline' ? 'pipeline' : 'parallel';
       const modeTag =
-        effectiveParams.mode === 'pipeline' ? 'pipeline' : taskItems.length > 1 ? 'parallel' : '';
+        delegationMode === 'pipeline'
+          ? 'pipeline'
+          : delegatedTasks.length > 1
+            ? 'parallel'
+            : '';
       const target =
         labels.length > 0
           ? `${labels.join(', ')}${modeTag ? ` (${modeTag})` : ''}`
@@ -336,6 +376,8 @@ function classifyToolCall(
         isSearch: false,
         toolName: 'phasor_delegate_agents',
         target,
+        delegatedTasks: delegatedTasks.length > 0 ? delegatedTasks : undefined,
+        delegationMode,
         filePathToOpen: null,
         inputPreview: JSON.stringify(effectiveParams, null, 2)
       };
@@ -918,6 +960,7 @@ export function ExecutionTraceView({
   const [subagentTracesLoading, setSubagentTracesLoading] = useState(false);
 
   const allTasks = usePhasorStore((s) => s.tasks);
+  const agents = usePhasorStore((s) => s.agents);
   const nodesByTask = usePhasorStore((s) => s.nodesByTask);
   const diffByTask = usePhasorStore((s) => s.diffByTask);
   const selectTask = usePhasorStore((s) => s.selectTask);
@@ -1007,6 +1050,8 @@ export function ExecutionTraceView({
           toolName: info.toolName,
           target: info.target,
           planSteps: info.planSteps,
+          delegatedTasks: info.delegatedTasks,
+          delegationMode: info.delegationMode,
           diffSummary:
             info.diffSummary ??
             (info.category === 'file_write' || info.category === 'file_delete'
@@ -1101,6 +1146,8 @@ export function ExecutionTraceView({
             toolName: info.toolName,
             target: info.target,
             planSteps: info.planSteps,
+            delegatedTasks: info.delegatedTasks,
+            delegationMode: info.delegationMode,
             filePathToOpen: info.filePathToOpen,
             inputPreview: info.inputPreview,
             outputPreview: info.category === 'subagent_wakeup' ? '' : summary.text,
@@ -1720,6 +1767,34 @@ export function ExecutionTraceView({
                 {dirPrefix && <span className="text-slate-400">{dirPrefix}</span>}
                 <span className="font-medium text-slate-800">{fileLeaf}</span>
               </button>
+            ) : step.delegatedTasks && step.delegatedTasks.length > 0 ? (
+              <span className="flex min-w-0 items-center gap-1.5 truncate">
+                {step.delegatedTasks.map((dt, dtIdx) => {
+                  const agLabel =
+                    agents.find((a) => a.id === dt.agentId)?.label ?? `@${dt.agentId}`;
+                  return (
+                    <span
+                      key={`${dt.agentId}-${dt.ref ?? dtIdx}`}
+                      className="inline-flex shrink-0 items-center gap-1 rounded-md border border-slate-200/80 bg-white px-1.5 py-0 text-[11px] font-medium text-slate-700"
+                    >
+                      <AgentBrandIcon agentId={dt.agentId as never} size={12} />
+                      <span>{agLabel}</span>
+                      {dt.ref && (
+                        <span className="max-w-[140px] truncate font-mono text-[10px] font-normal text-slate-400">
+                          {dt.ref}
+                        </span>
+                      )}
+                    </span>
+                  );
+                })}
+                {step.delegatedTasks.length > 1 && step.delegationMode && (
+                  <span className="shrink-0 rounded-full bg-sky-50 px-1.5 py-0 text-[10px] font-medium text-sky-700">
+                    {step.delegationMode === 'pipeline'
+                      ? t.delegationCard.pipelineMode
+                      : t.delegationCard.parallelMode}
+                  </span>
+                )}
+              </span>
             ) : (
               <span className="truncate font-mono text-[11.5px] text-slate-500">{step.target}</span>
             )}
@@ -1833,7 +1908,42 @@ export function ExecutionTraceView({
               </div>
             </div>
 
-            {isSubagentStep && (
+            {isSubagentStep && step.delegatedTasks && step.delegatedTasks.length > 0 ? (
+              <div className="space-y-2">
+                {step.delegatedTasks.map((dt, dtIdx) => {
+                  const agLabel =
+                    agents.find((a) => a.id === dt.agentId)?.label ?? `@${dt.agentId}`;
+                  return (
+                    <div
+                      key={`${dt.agentId}-${dt.ref ?? dtIdx}`}
+                      className="rounded-xl border border-slate-200/80 bg-slate-50/60 px-3 py-2 text-[11.5px]"
+                    >
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md border border-slate-200/80 bg-white">
+                          <AgentBrandIcon agentId={dt.agentId as never} size={13} />
+                        </span>
+                        <span className="font-semibold text-slate-800">{agLabel}</span>
+                        {dt.ref && (
+                          <span className="rounded bg-white px-1.5 py-0.5 font-mono text-[10px] text-slate-500 ring-1 ring-slate-200/70">
+                            {dt.ref}
+                          </span>
+                        )}
+                        {dt.capability === 'readOnly' && (
+                          <span className="rounded bg-sky-50 px-1.5 py-0.5 text-[10px] font-medium text-sky-700">
+                            {t.delegationCard.readOnlyBadge}
+                          </span>
+                        )}
+                      </div>
+                      {dt.prompt && (
+                        <p className="mt-1.5 max-h-40 overflow-y-auto whitespace-pre-wrap break-words text-[11.5px] leading-relaxed text-slate-600">
+                          {dt.prompt}
+                        </p>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            ) : isSubagentStep ? (
               <div className="rounded-xl border border-indigo-200/75 bg-indigo-50/35 p-2.5 space-y-2">
                 <div className="flex items-center justify-between gap-2 text-[10.5px]">
                   <span className="inline-flex items-center gap-1.5 font-semibold text-indigo-900">
@@ -1908,7 +2018,7 @@ export function ExecutionTraceView({
                   </div>
                 )}
               </div>
-            )}
+            ) : null}
 
             {step.diffSummary && step.diffSummary.lines.length > 0 && (
               <div className="overflow-hidden rounded-lg border border-slate-200/80 bg-white">

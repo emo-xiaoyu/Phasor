@@ -219,27 +219,74 @@ function normalizeMentionAlias(raw: string): string {
   return lower;
 }
 
-/**
- * Collects the complete assistant text output across all message nodes of a delegated run.
- * Preserves earlier substantive sections (e.g. a full code-review report) even when the worker
- * emits a brief closing confirmation after running a final verification tool.
- */
-export function collectDelegationRunReport(runNodes: EventNode[], maxChars = 24_000): string {
-  const chunks: string[] = [];
-  for (const node of runNodes) {
-    if (node.type !== 'message') continue;
-    const text = node.content.trim();
-    if (!text) continue;
-    if (chunks.length > 0 && chunks[chunks.length - 1] === text) continue;
-    chunks.push(text);
-  }
-  const combined = chunks.join('\n\n').trim();
+function looksLikeSubstantiveReport(text: string): boolean {
+  const trimmed = text.trim();
+  if (!trimmed) return false;
+  if (/^#{1,4}\s+\S/m.test(trimmed)) return true;
+  const listLines = trimmed.match(/^(?:\d+\.\s+|[-*]\s+)\S/gm);
+  if (listLines && listLines.length >= 2) return true;
+  if (trimmed.length >= 400) return true;
+  return false;
+}
+
+function capDelegationReportText(combined: string, maxChars: number): string {
   if (!combined) return '';
   if (combined.length <= maxChars) return combined;
   const headBudget = Math.floor(maxChars * 0.72);
   const tailBudget = Math.max(800, maxChars - headBudget - 120);
   const omitted = combined.length - headBudget - tailBudget;
   return `${combined.slice(0, headBudget).trimEnd()}\n\n…(中间省略 ${omitted} 字符，可在「详情」抽屉查看完整输出)…\n\n${combined.slice(combined.length - tailBudget).trimStart()}`;
+}
+
+/**
+ * Extracts the final deliverable conclusion of a delegated run, omitting intermediate
+ * step-by-step progress narrations emitted between tool calls (e.g. "Let me read...",
+ * "我先来了解..."). If the worker emitted a full structured report right before a final
+ * verification tool call and then only wrote a brief closing confirmation afterwards,
+ * both the substantive report and closing note are preserved.
+ */
+export function collectDelegationRunReport(runNodes: EventNode[], maxChars = 24_000): string {
+  const indexedMsgs: Array<{ idx: number; text: string }> = [];
+  let lastToolIdx = -1;
+
+  for (let i = 0; i < runNodes.length; i++) {
+    const node = runNodes[i];
+    if (node.type === 'tool_call' || node.type === 'tool_result') {
+      lastToolIdx = i;
+      continue;
+    }
+    if (node.type === 'message') {
+      const text = node.content.trim();
+      if (!text) continue;
+      if (indexedMsgs.length > 0 && indexedMsgs[indexedMsgs.length - 1].text === text) continue;
+      indexedMsgs.push({ idx: i, text });
+    }
+  }
+
+  if (indexedMsgs.length === 0) return '';
+  if (indexedMsgs.length === 1) return capDelegationReportText(indexedMsgs[0].text, maxChars);
+
+  const postToolMsgs = indexedMsgs.filter((m) => m.idx > lastToolIdx).map((m) => m.text);
+  const preToolMsgs = indexedMsgs.filter((m) => m.idx <= lastToolIdx).map((m) => m.text);
+
+  if (postToolMsgs.length > 0) {
+    const finalTail = postToolMsgs.join('\n\n').trim();
+    // If post-tool reply is only a short closing confirmation (e.g. "报告已完整输出，工作区干净"),
+    // rescue the last substantive report produced right before the final verification tool call.
+    if (finalTail.length < 280 && !looksLikeSubstantiveReport(finalTail) && preToolMsgs.length > 0) {
+      const prevSubstantive = [...preToolMsgs]
+        .reverse()
+        .find((m) => looksLikeSubstantiveReport(m));
+      if (prevSubstantive && prevSubstantive !== finalTail) {
+        return capDelegationReportText(`${prevSubstantive}\n\n${finalTail}`, maxChars);
+      }
+    }
+    return capDelegationReportText(finalTail, maxChars);
+  }
+
+  // Fallback when run ended on a tool call without a trailing message: pick last substantive message or last message
+  const lastSubstantive = [...preToolMsgs].reverse().find((m) => looksLikeSubstantiveReport(m));
+  return capDelegationReportText(lastSubstantive ?? preToolMsgs[preToolMsgs.length - 1], maxChars);
 }
 
 const INLINE_PREVIEW_INTENT_RE =
@@ -8222,6 +8269,59 @@ rl.on('line', async (line) => {
               pendingPlan.fallbackSteps
             )
           : { mode: pendingPlan.fallbackMode, steps: pendingPlan.fallbackSteps };
+
+      // Record an explicit delegation dispatch step in the coordinator's trace so `@agent` flows
+      // display the same "委派智能体" step (with target icons and prompts) as MCP dispatch flows.
+      const dispatchCallId = `plan-delegate-${crypto.randomUUID().slice(0, 8)}`;
+      const dispatchArgs = {
+        mode: resolved.mode,
+        summary: pendingPlan.originalPrompt,
+        tasks: resolved.steps.map((st) => ({
+          agent: normalizeMentionAlias(st.rawMention),
+          prompt: st.body
+        }))
+      };
+      const lastPlanNode = this.trees.getLatestNode(pendingPlan.taskId);
+      const callNode = this.appendNode({
+        taskId: pendingPlan.taskId,
+        runId: run.id,
+        parentId: lastPlanNode?.id ?? null,
+        type: 'tool_call',
+        agentId: run.agentId,
+        title: 'phasor_delegate_agents',
+        content: JSON.stringify(dispatchArgs, null, 2),
+        meta: {
+          toolName: 'phasor_delegate_agents',
+          toolCallId: dispatchCallId,
+          acpKind: 'other',
+          model: run.model
+        }
+      });
+      this.appendNode({
+        taskId: pendingPlan.taskId,
+        runId: run.id,
+        parentId: callNode.id,
+        type: 'tool_result',
+        agentId: run.agentId,
+        title: 'phasor_delegate_agents',
+        content: JSON.stringify(
+          {
+            ok: true,
+            mode: resolved.mode,
+            dispatched: resolved.steps.map((st) => ({
+              agentId: normalizeMentionAlias(st.rawMention)
+            }))
+          },
+          null,
+          2
+        ),
+        meta: {
+          toolName: 'phasor_delegate_agents',
+          toolCallId: dispatchCallId,
+          acpKind: 'other',
+          model: run.model
+        }
+      });
 
       setTimeout(() => {
         try {
