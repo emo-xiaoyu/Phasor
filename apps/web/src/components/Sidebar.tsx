@@ -989,28 +989,12 @@ export function Sidebar() {
 
                       <div className="flex items-center justify-between gap-1.5">
                         <div className="flex min-w-0 items-center gap-1.5">
-                          {isChild ? (
+                          {isChild && (
                             <CornerDownRight
                               strokeWidth={1.75}
                               className="h-3 w-3 shrink-0 text-violet-400/90"
                             />
-                          ) : children.length > 0 ? (
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setCollapsedTopics((prev) => ({ ...prev, [task.id]: !topicCollapsed }));
-                              }}
-                              className="-ml-0.5 rounded p-0.5 text-slate-400 hover:bg-slate-200/60 hover:text-slate-700"
-                            >
-                              <ChevronRight
-                                strokeWidth={1.75}
-                                className={`h-3 w-3 transition-transform duration-200 ${
-                                  topicCollapsed ? '' : 'rotate-90'
-                                }`}
-                              />
-                            </button>
-                          ) : null}
+                          )}
 
                           {/* Agent Icon with Corner Status Micro-Dot */}
                           <span
@@ -1068,9 +1052,23 @@ export function Sidebar() {
 
                           {isChild && renderSubTopicTag(task.subTopicKind)}
                           {!isChild && children.length > 0 && (
-                            <span className="shrink-0 rounded-full bg-violet-50 px-1.5 py-0 text-[9.5px] font-semibold text-violet-600">
-                              {children.length}
-                            </span>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setCollapsedTopics((prev) => ({ ...prev, [task.id]: !topicCollapsed }));
+                              }}
+                              title={topicCollapsed ? t.sidebar.expandSubTopics : t.sidebar.collapseSubTopics}
+                              className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-violet-50 px-1.5 py-0.5 text-[9.5px] font-semibold text-violet-600 transition hover:bg-violet-100"
+                            >
+                              <span>{children.length}</span>
+                              <ChevronRight
+                                strokeWidth={2}
+                                className={`h-2.5 w-2.5 transition-transform duration-200 ${
+                                  topicCollapsed ? '' : 'rotate-90'
+                                }`}
+                              />
+                            </button>
                           )}
                           {!isChild && checks.length > 0 && (
                             <span className="inline-flex shrink-0 items-center gap-0.5 text-[9.5px] text-slate-400">
