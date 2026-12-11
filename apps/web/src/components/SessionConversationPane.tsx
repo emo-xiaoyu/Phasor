@@ -666,40 +666,6 @@ function AssistantTurnCard({
             </span>
           )}
         </div>
-
-        <div className="flex items-center gap-1 opacity-0 transition group-hover:opacity-100">
-          {combinedCopyText && (
-            <button
-              type="button"
-              onClick={() => void handleCopy()}
-              title={t.chat.copyTip}
-              className="rounded-md p-1 text-slate-400 hover:bg-slate-200/60 hover:text-slate-700"
-            >
-              {copied ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
-            </button>
-          )}
-          {lastTraceOrMsgId && onForkToSubTopic && (
-            <button
-              type="button"
-              onClick={() => onForkToSubTopic(lastTraceOrMsgId)}
-              title={t.sidebar.forkToSubTopic}
-              className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-medium text-violet-600 hover:bg-violet-50"
-            >
-              <GitFork className="h-3 w-3" />
-              {t.sidebar.forkBadge}
-            </button>
-          )}
-          {lastTraceOrMsgId && (
-            <button
-              type="button"
-              onClick={() => onTrace(lastTraceOrMsgId)}
-              className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-medium text-sky-600 hover:bg-sky-50"
-            >
-              <GitFork className="h-3 w-3" />
-              {t.chat.traceLink}
-            </button>
-          )}
-        </div>
       </div>
 
       {segments.map((seg, segIdx) => {
