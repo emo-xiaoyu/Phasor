@@ -9,6 +9,7 @@ import {
   ChevronRight,
   Copy,
   ExternalLink,
+  EyeOff,
   FileCode2,
   FileDiff,
   Folder,
@@ -22,6 +23,7 @@ import {
   MessageSquarePlus,
   Pencil,
   Plus,
+  Pin,
   RefreshCw,
   RotateCcw,
   Search,
@@ -41,6 +43,7 @@ import { CodeDiffViewer } from './CodeDiffViewer';
 import { GitFileTree, type GitTreeFileEntry } from './GitFileTree';
 import { MergeWorktreeModal } from './MergeWorktreeModal';
 import { ContextMenu, type ContextMenuEntry, type ContextMenuState } from './ContextMenu';
+import { GitFileHistoryModal } from './GitFileHistoryModal';
 
 const GRAPH_COLORS = ['#0284c7', '#10b981', '#8b5cf6', '#f59e0b', '#ec4899', '#06b6d4'];
 const ROW_HEIGHT = 30;
@@ -344,6 +347,8 @@ export function GitWorkbenchPane({
   const openFileInInspector = usePhasorStore((s) => s.openFileInInspector);
   const insertTextIntoComposer = usePhasorStore((s) => s.insertTextIntoComposer);
   const [selectedCommitFile, setSelectedCommitFile] = useState<string | null>(null);
+  const pinFileToCanvas = usePhasorStore((s) => s.pinFileToCanvas);
+  const [historyFilePath, setHistoryFilePath] = useState<string | null>(null);
   const [copiedSha, setCopiedSha] = useState(false);
   const [ctxMenu, setCtxMenu] = useState<
     ContextMenuState<
@@ -675,6 +680,18 @@ export function GitWorkbenchPane({
         onSelect: () => void openFileInInspector(taskId, entry.path)
       },
       {
+        id: 'file-pin-canvas',
+        label: isZh ? '钉到空间画布（实时 Diff 卡）' : 'Pin to Spatial Canvas (Live Diff)',
+        icon: <Pin className="h-3.5 w-3.5 text-emerald-600" />,
+        onSelect: () => pinFileToCanvas({ taskId, filePath: entry.path, diffMode: true })
+      },
+      {
+        id: 'file-history',
+        label: isZh ? '查看文件 Git 历史' : 'View File Git History',
+        icon: <History className="h-3.5 w-3.5 text-sky-600" />,
+        onSelect: () => setHistoryFilePath(entry.path)
+      },
+      {
         id: 'file-quote',
         label: isZh ? '引用到聊天输入框 (@file)' : 'Reference in Chat (@file)',
         icon: <MessageSquarePlus className="h-3.5 w-3.5 text-violet-600" />,
@@ -722,6 +739,29 @@ export function GitWorkbenchPane({
           }
         }
       },
+      {
+        id: 'file-gitignore',
+        label: isZh ? '加入 .gitignore' : 'Add to .gitignore',
+        icon: <EyeOff className="h-3.5 w-3.5 text-slate-500" />,
+        onSelect: async () => {
+          try {
+            const res = await api.addToGitignore(taskId, entry.path);
+            setNotice({
+              ok: true,
+              text: res.added
+                ? isZh
+                  ? `已将 ${res.pattern} 加入 .gitignore`
+                  : `Added ${res.pattern} to .gitignore`
+                : isZh
+                  ? `${res.pattern} 已在 .gitignore 中`
+                  : `${res.pattern} is already in .gitignore`
+            });
+            void loadOverview();
+          } catch (err) {
+            setNotice({ ok: false, text: err instanceof Error ? err.message : String(err) });
+          }
+        }
+      },
       { kind: 'separator' },
       {
         id: 'file-open-ext',
@@ -764,7 +804,7 @@ export function GitWorkbenchPane({
         onSelect: () => copyToClipboard(absPath, isZh ? '绝对路径' : 'absolute path')
       }
     ];
-  }, [ctxMenu, isZh, overview?.currentBranch, task, taskId, copyToClipboard, resolveAbsFilePath, openFileInInspector, insertTextIntoComposer, selectTask]);
+  }, [ctxMenu, isZh, overview?.currentBranch, task, taskId, copyToClipboard, resolveAbsFilePath, openFileInInspector, insertTextIntoComposer, selectTask, pinFileToCanvas]);
   const projectOptions = useMemo(() => {
     const map = new Map<string, { repoPath: string; label: string; taskId: string }>();
     for (const tk of tasks) {
@@ -1876,6 +1916,13 @@ export function GitWorkbenchPane({
         onClose={() => setCtxMenu(null)}
         minWidth={216}
       />
+      {historyFilePath && (
+        <GitFileHistoryModal
+          taskId={taskId}
+          filePath={historyFilePath}
+          onClose={() => setHistoryFilePath(null)}
+        />
+      )}
     </div>
   );
 }

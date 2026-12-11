@@ -236,7 +236,7 @@ export interface AgentAuthModalState {
   initialMode?: 'oauth' | 'apikey';
 }
 
-export type CanvasWidgetKind = 'sticky' | 'preview' | 'section';
+export type CanvasWidgetKind = 'sticky' | 'preview' | 'section' | 'file-diff' | 'browser';
 
 export interface CanvasWidgetItem {
   id: string;
@@ -253,6 +253,12 @@ export interface CanvasWidgetItem {
   /** Preview type when kind === 'preview' */
   previewLang?: 'html' | 'svg' | 'mermaid';
   sourceTaskId?: string | null;
+  /** Relative file path when kind === 'file-diff' */
+  filePath?: string;
+  /** Show Git diff instead of source when kind === 'file-diff' */
+  diffMode?: boolean;
+  /** Live preview URL when kind === 'browser' */
+  url?: string;
 }
 
 export interface CanvasPipelineEdge {
@@ -583,6 +589,12 @@ interface PhasorUiState {
     previewLang: 'html' | 'svg' | 'mermaid';
     sourceTaskId?: string | null;
   }) => void;
+  pinFileToCanvas: (input: {
+    taskId: string;
+    filePath: string;
+    diffMode?: boolean;
+  }) => void;
+  pinBrowserToCanvas: (input: { title?: string; url: string; sourceTaskId?: string | null }) => void;
   addCanvasPipeline: (sourceTaskId: string, targetTaskId: string, promptPrefix?: string) => void;
   removeCanvasPipeline: (id: string) => void;
   toggleCanvasPipeline: (id: string) => void;
@@ -2432,6 +2444,44 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
       width: 560,
       height: 440,
       accent: 'violet'
+    });
+    set({ viewMode: 'canvas' });
+  },
+
+  pinFileToCanvas(input) {
+    const state = get();
+    const basePos = nextCanvasSlotPosition(state.canvasItems);
+    const offset = state.canvasWidgets.filter((w) => w.kind === 'file-diff').length * 36;
+    const fileName = input.filePath.split('/').pop() || input.filePath;
+    get().addCanvasWidget({
+      kind: 'file-diff',
+      title: input.diffMode ? `Diff: ${fileName}` : fileName,
+      filePath: input.filePath,
+      diffMode: Boolean(input.diffMode),
+      sourceTaskId: input.taskId,
+      x: basePos.x + offset,
+      y: basePos.y + offset,
+      width: 580,
+      height: 460,
+      accent: input.diffMode ? 'sage' : 'sky'
+    });
+    set({ viewMode: 'canvas' });
+  },
+
+  pinBrowserToCanvas(input) {
+    const state = get();
+    const basePos = nextCanvasSlotPosition(state.canvasItems);
+    const offset = state.canvasWidgets.filter((w) => w.kind === 'browser').length * 36;
+    get().addCanvasWidget({
+      kind: 'browser',
+      title: input.title?.trim() || input.url,
+      url: input.url,
+      sourceTaskId: input.sourceTaskId ?? null,
+      x: basePos.x + offset,
+      y: basePos.y + offset,
+      width: 640,
+      height: 480,
+      accent: 'sky'
     });
     set({ viewMode: 'canvas' });
   },

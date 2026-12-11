@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { getContainedTaskIdsInSection } from '../lib/canvas-geometry';
+import { computeSnapAlignment, getContainedTaskIdsInSection } from '../lib/canvas-geometry';
 
 describe('Canvas SectionFrame containment logic', () => {
   it('detects session windows whose center point falls inside the section frame', () => {
@@ -25,5 +25,28 @@ describe('Canvas SectionFrame containment logic', () => {
       'win-inside',
       'win-minimized-inside'
     ]);
+  });
+});
+
+describe('Canvas snap alignment guide calculation', () => {
+  it('snaps moving node left/top edges to nearest sibling within threshold and emits guide lines', () => {
+    const others = [
+      { x: 100, y: 200, width: 500, height: 400 },
+      { x: 700, y: 200, width: 500, height: 400 }
+    ];
+    const res = computeSnapAlignment({ x: 106, y: 193, width: 500, height: 400 }, others, 12);
+    expect(res.snappedX).toBe(100);
+    expect(res.snappedY).toBe(200);
+    expect(res.verticalGuides).toEqual([100]);
+    expect(res.horizontalGuides).toEqual([200]);
+  });
+
+  it('does not snap when distance exceeds threshold', () => {
+    const others = [{ x: 100, y: 200, width: 500, height: 400 }];
+    const res = computeSnapAlignment({ x: 150, y: 260, width: 500, height: 400 }, others, 12);
+    expect(res.snappedX).toBe(150);
+    expect(res.snappedY).toBe(260);
+    expect(res.verticalGuides).toEqual([]);
+    expect(res.horizontalGuides).toEqual([]);
   });
 });

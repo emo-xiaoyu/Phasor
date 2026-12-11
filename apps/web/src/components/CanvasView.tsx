@@ -25,9 +25,11 @@ import {
   Check,
   ChevronDown,
   CornerDownRight,
+  FileDiff,
   FolderInput,
   GitBranch,
   GitFork,
+  Globe,
   Grid,
   HelpCircle,
   Layers,
@@ -39,9 +41,11 @@ import {
   Pause,
   Pencil,
   Play,
+  Pin,
   Plus,
   Radio,
   Redo2,
+  RefreshCw,
   Send,
   ShieldAlert,
   Sparkles,
@@ -55,11 +59,14 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api';
 import { useI18n } from '../i18n';
-import { getContainedTaskIdsInSection } from '../lib/canvas-geometry';
+import { computeSnapAlignment, getContainedTaskIdsInSection } from '../lib/canvas-geometry';
+import { parseUnifiedDiffFiles } from '../lib/diff-utils';
 import { usePhasorStore } from '../store';
 import { AgentBrandIcon } from './AgentBrandIcon';
 import {
+  BrowserWidgetNode,
   type CanvasWidgetNodeData,
+  FileDiffWidgetNode,
   PinnedPreviewNode,
   SectionFrameNode,
   StickyNoteNode
@@ -230,7 +237,8 @@ function SessionWindowNode({ data, selected: rfSelected }: NodeProps<Node<Sessio
   const handleWindowDragOver = (e: React.DragEvent) => {
     if (
       e.dataTransfer.types.includes('application/phasor-file-path') ||
-      e.dataTransfer.types.includes('application/phasor-sticky-text')
+      e.dataTransfer.types.includes('application/phasor-sticky-text') ||
+      e.dataTransfer.types.includes('application/phasor-message-text')
     ) {
       e.preventDefault();
       e.stopPropagation();
@@ -242,12 +250,15 @@ function SessionWindowNode({ data, selected: rfSelected }: NodeProps<Node<Sessio
   const handleWindowDrop = (e: React.DragEvent) => {
     const filePath = e.dataTransfer.getData('application/phasor-file-path');
     const stickyText = e.dataTransfer.getData('application/phasor-sticky-text');
-    if (!filePath && !stickyText) return;
+    const messageText = e.dataTransfer.getData('application/phasor-message-text');
+    if (!filePath && !stickyText && !messageText) return;
     e.preventDefault();
     e.stopPropagation();
     setDropActive(false);
     if (filePath) {
       insertTextIntoComposer(task.id, `@${filePath} `);
+    } else if (messageText) {
+      insertTextIntoComposer(task.id, messageText);
     } else if (stickyText) {
       insertTextIntoComposer(task.id, stickyText);
     }
@@ -594,7 +605,9 @@ const nodeTypes = {
   sessionWindow: SessionWindowNode,
   stickyWidget: StickyNoteNode,
   previewWidget: PinnedPreviewNode,
-  sectionWidget: SectionFrameNode
+  sectionWidget: SectionFrameNode,
+  fileDiffWidget: FileDiffWidgetNode,
+  browserWidget: BrowserWidgetNode
 };
 
 function CanvasWorkspace() {
@@ -603,6 +616,7 @@ function CanvasWorkspace() {
     agents,
     settings,
     runsByTask,
+    diffByTask,
     approvals,
     questions,
     selectedTaskId,
@@ -645,6 +659,8 @@ function CanvasWorkspace() {
     switchCanvasBoard,
     renameCanvasBoard,
     deleteCanvasBoard,
+    pinFileToCanvas,
+    openFileInInspector,
     requestCanvasFocus,
     selectTask,
     setViewMode,
@@ -661,6 +677,12 @@ function CanvasWorkspace() {
   const [broadcastSending, setBroadcastSending] = useState(false);
   const [creatingQuick, setCreatingQuick] = useState(false);
   const [snapEnabled, setSnapEnabled] = useState(true);
+  const [snapGuides, setSnapGuides] = useState<{ vertical: number[]; horizontal: number[] }>({
+    vertical: [],
+    horizontal: []
+  });
+  const [aggregateDiffOpen, setAggregateDiffOpen] = useState(false);
+  const [aggregateDiffLoading, setAggregateDiffLoading] = useState(false);
   const [spotlightTaskId, setSpotlightTaskId] = useState<string | null>(null);
   const [pendingConnect, setPendingConnect] = useState<{
     sourceTaskId: string;
@@ -816,7 +838,14 @@ function CanvasWorkspace() {
       .filter((w) => w.kind !== 'section')
       .map((w) => ({
         id: w.id,
-        type: w.kind === 'preview' ? 'previewWidget' : 'stickyWidget',
+        type:
+          w.kind === 'preview'
+            ? 'previewWidget'
+            : w.kind === 'file-diff'
+              ? 'fileDiffWidget'
+              : w.kind === 'browser'
+                ? 'browserWidget'
+                : 'stickyWidget',
         position: { x: w.x, y: w.y },
         dragHandle: '.phasor-canvas-drag-handle',
         style: {
@@ -1155,6 +1184,29 @@ function CanvasWorkspace() {
               height: 620,
               accent: 'sky'
             })
+        },
+        {
+          id: 'pane-new-browser',
+          label: isZh ? '在此处新建浏览器预览卡...' : 'Add Browser Preview Card...',
+          icon: <Globe className="h-3.5 w-3.5 text-sky-600" />,
+          onSelect: () => {
+            const raw = window.prompt(
+              isZh ? '输入本地或网页预览 URL：' : 'Enter preview URL:',
+              'http://localhost:5173'
+            );
+            if (!raw?.trim()) return;
+            const url = /^https?:\/\//i.test(raw.trim()) ? raw.trim() : `http://${raw.trim()}`;
+            addCanvasWidget({
+              kind: 'browser',
+              title: url,
+              url,
+              x: Math.round(flowPos.x),
+              y: Math.round(flowPos.y),
+              width: 640,
+              height: 480,
+              accent: 'sky'
+            });
+          }
         },
         { kind: 'separator' },
         {
@@ -1608,6 +1660,167 @@ function CanvasWorkspace() {
             </button>
           </div>
         )}
+        {(() => {
+          const canvasDiffEntries = canvasItems
+            .map((ci) => {
+              const tk = tasks.find((x) => x.id === ci.taskId);
+              const raw = diffByTask[ci.taskId]?.diff ?? '';
+              const files = parseUnifiedDiffFiles(raw);
+              return tk && files.length > 0 ? { task: tk, files } : null;
+            })
+            .filter((x): x is { task: (typeof tasks)[number]; files: ReturnType<typeof parseUnifiedDiffFiles> } => Boolean(x));
+          const totalFiles = canvasDiffEntries.reduce((sum, g) => sum + g.files.length, 0);
+          const totalAdd = canvasDiffEntries.reduce(
+            (sum, g) => sum + g.files.reduce((s, f) => s + f.added, 0),
+            0
+          );
+          const totalDel = canvasDiffEntries.reduce(
+            (sum, g) => sum + g.files.reduce((s, f) => s + f.removed, 0),
+            0
+          );
+          const refreshAllCanvasDiffs = async () => {
+            setAggregateDiffLoading(true);
+            try {
+              await Promise.all(
+                canvasItems.map(async (ci) => {
+                  try {
+                    const d = await api.getDiff(ci.taskId);
+                    usePhasorStore.setState((s) => ({
+                      diffByTask: { ...s.diffByTask, [ci.taskId]: d }
+                    }));
+                  } catch {
+                    // Ignore individual task diff errors
+                  }
+                })
+              );
+            } finally {
+              setAggregateDiffLoading(false);
+            }
+          };
+          return (
+            <div className="pointer-events-auto relative">
+              <button
+                type="button"
+                onClick={() => {
+                  const next = !aggregateDiffOpen;
+                  setAggregateDiffOpen(next);
+                  if (next) void refreshAllCanvasDiffs();
+                }}
+                title={isZh ? '汇总当前画布所有窗口的代码变更 Diff' : 'Aggregate Diff across all Canvas windows'}
+                className={`apple-glass-pill inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold transition ${
+                  aggregateDiffOpen
+                    ? 'text-emerald-700 ring-1 ring-emerald-300'
+                    : 'text-slate-700 hover:text-emerald-700'
+                }`}
+              >
+                <FileDiff className="h-3.5 w-3.5 text-emerald-600" />
+                <span>{isZh ? '汇总 Diff' : 'All Diffs'}</span>
+                {totalFiles > 0 && (
+                  <span className="rounded-full bg-emerald-50 px-1.5 py-0 font-mono text-[10px] text-emerald-700">
+                    {totalFiles}
+                  </span>
+                )}
+              </button>
+              {aggregateDiffOpen && (
+                <div className="phasor-animate-in absolute top-full right-0 mt-2 w-96 overflow-hidden rounded-2xl border border-slate-200 bg-white/95 shadow-2xl backdrop-blur-md">
+                  <div className="flex items-center justify-between border-b border-slate-100 bg-slate-50/80 px-3 py-2 text-xs">
+                    <div className="flex items-center gap-2 font-semibold text-slate-800">
+                      <FileDiff className="h-3.5 w-3.5 text-emerald-600" />
+                      <span>{isZh ? '画布变更汇总' : 'Canvas Aggregate Diff'}</span>
+                      {totalFiles > 0 && (
+                        <span className="font-mono text-[10.5px] font-normal">
+                          <span className="text-emerald-600">+{totalAdd}</span>{' '}
+                          <span className="text-rose-500">-{totalDel}</span>
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => void refreshAllCanvasDiffs()}
+                        className="rounded p-1 text-slate-400 hover:bg-white hover:text-slate-700"
+                        title={isZh ? '刷新全部 Diff' : 'Refresh all diffs'}
+                      >
+                        <RefreshCw className={`h-3 w-3 ${aggregateDiffLoading ? 'animate-spin' : ''}`} />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setAggregateDiffOpen(false)}
+                        className="rounded p-1 text-slate-400 hover:bg-white hover:text-slate-700"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                  <div className="max-h-80 space-y-2.5 overflow-y-auto p-2.5 text-xs">
+                    {canvasDiffEntries.length === 0 ? (
+                      <div className="py-6 text-center text-slate-400">
+                        {aggregateDiffLoading
+                          ? isZh
+                            ? '正在扫描各窗口变更...'
+                            : 'Scanning workspace diffs...'
+                          : isZh
+                            ? '当前画布窗口暂无未提交代码改动'
+                            : 'No uncommitted changes across canvas windows'}
+                      </div>
+                    ) : (
+                      canvasDiffEntries.map(({ task: tk, files }) => (
+                        <div key={tk.id} className="rounded-xl border border-slate-200/80 bg-slate-50/50 p-2">
+                          <button
+                            type="button"
+                            onClick={() => requestCanvasFocus(tk.id)}
+                            className="mb-1.5 flex w-full items-center justify-between gap-2 text-left text-[11px] font-semibold text-slate-700 hover:text-sky-700"
+                          >
+                            <span className="truncate">{tk.title}</span>
+                            <span className="shrink-0 font-mono text-[10px] text-slate-400">
+                              {files.length} {isZh ? '文件' : 'files'}
+                            </span>
+                          </button>
+                          <div className="space-y-1">
+                            {files.map((f) => (
+                              <div
+                                key={`${tk.id}:${f.filePath}`}
+                                className="flex items-center justify-between gap-2 rounded-lg bg-white px-2 py-1 text-[11px] shadow-2xs"
+                              >
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setAggregateDiffOpen(false);
+                                    setViewMode('chat');
+                                    void openFileInInspector(tk.id, f.filePath, { preferDiff: true });
+                                  }}
+                                  className="min-w-0 flex-1 truncate text-left font-mono text-slate-700 hover:text-sky-700 hover:underline"
+                                  title={f.filePath}
+                                >
+                                  {f.filePath}
+                                </button>
+                                <span className="shrink-0 font-mono text-[10px]">
+                                  <span className="text-emerald-600">+{f.added}</span>{' '}
+                                  <span className="text-rose-500">-{f.removed}</span>
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    pinFileToCanvas({ taskId: tk.id, filePath: f.filePath, diffMode: true });
+                                    setAggregateDiffOpen(false);
+                                  }}
+                                  title={isZh ? '钉到空间画布' : 'Pin Diff to Canvas'}
+                                  className="shrink-0 rounded p-0.5 text-slate-400 hover:bg-emerald-50 hover:text-emerald-600"
+                                >
+                                  <Pin className="h-3 w-3" />
+                                </button>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          );
+        })()}
         <button
           type="button"
           onClick={() => setSnapEnabled((v) => !v)}
@@ -1620,7 +1833,7 @@ function CanvasWorkspace() {
         </button>
       </div>
 
-      <div className="flex-1">
+      <div className="relative flex-1">
         <ReactFlow
           nodes={rfNodes}
           edges={edges}
@@ -1639,7 +1852,46 @@ function CanvasWorkspace() {
               }
             }
           }}
+          onNodeDrag={(_, node) => {
+            if (!snapEnabled) {
+              if (snapGuides.vertical.length > 0 || snapGuides.horizontal.length > 0) {
+                setSnapGuides({ vertical: [], horizontal: [] });
+              }
+              return;
+            }
+            const w = Number(node.style?.width ?? node.measured?.width ?? 520);
+            const h = Number(node.style?.height ?? node.measured?.height ?? 420);
+            const others = rfNodes
+              .filter((other) => other.id !== node.id && other.type !== 'sectionWidget')
+              .map((other) => ({
+                x: other.position.x,
+                y: other.position.y,
+                width: Number(other.style?.width ?? other.measured?.width ?? 520),
+                height: Number(other.style?.height ?? other.measured?.height ?? 420)
+              }));
+            const aligned = computeSnapAlignment(
+              { x: node.position.x, y: node.position.y, width: w, height: h },
+              others,
+              12
+            );
+            setSnapGuides({
+              vertical: aligned.verticalGuides,
+              horizontal: aligned.horizontalGuides
+            });
+            if (aligned.verticalGuides.length > 0 || aligned.horizontalGuides.length > 0) {
+              setRfNodes((prev) =>
+                prev.map((n) =>
+                  n.id === node.id
+                    ? { ...n, position: { x: aligned.snappedX, y: aligned.snappedY } }
+                    : n
+                )
+              );
+            }
+          }}
           onNodeDragStop={(_, node) => {
+            if (snapGuides.vertical.length > 0 || snapGuides.horizontal.length > 0) {
+              setSnapGuides({ vertical: [], horizontal: [] });
+            }
             if (node.type === 'sessionWindow') {
               updateCanvasWindow(
                 node.id,
@@ -1709,6 +1961,8 @@ function CanvasWorkspace() {
                 if (n.type === 'sectionWidget') return '#ede9fe';
                 if (n.type === 'stickyWidget') return '#fef3c7';
                 if (n.type === 'previewWidget') return '#e0e7ff';
+                if (n.type === 'fileDiffWidget') return '#d1fae5';
+                if (n.type === 'browserWidget') return '#e0f2fe';
                 const isRun = (runsByTask[n.id] ?? []).some((r) => r.status === 'running');
                 if (isRun) return '#bae6fd';
                 return n.id === selectedTaskId ? '#cbd5e1' : '#e2e8f0';
@@ -1720,6 +1974,45 @@ function CanvasWorkspace() {
             />
           )}
         </ReactFlow>
+        {(snapGuides.vertical.length > 0 || snapGuides.horizontal.length > 0) && (
+          <svg
+            className="pointer-events-none absolute inset-0 z-30 h-full w-full overflow-visible"
+            aria-hidden="true"
+          >
+            {snapGuides.vertical.map((gx) => {
+              const sx = gx * viewport.zoom + viewport.x;
+              return (
+                <line
+                  key={`v-${gx}`}
+                  x1={sx}
+                  y1={0}
+                  x2={sx}
+                  y2="100%"
+                  stroke="#0ea5e9"
+                  strokeWidth={1.25}
+                  strokeDasharray="4 4"
+                  strokeOpacity={0.85}
+                />
+              );
+            })}
+            {snapGuides.horizontal.map((gy) => {
+              const sy = gy * viewport.zoom + viewport.y;
+              return (
+                <line
+                  key={`h-${gy}`}
+                  x1={0}
+                  y1={sy}
+                  x2="100%"
+                  y2={sy}
+                  stroke="#0ea5e9"
+                  strokeWidth={1.25}
+                  strokeDasharray="4 4"
+                  strokeOpacity={0.85}
+                />
+              );
+            })}
+          </svg>
+        )}
       </div>
 
       {/* Drag-Connect Modal: Choose One-Shot Handover vs Persistent Auto-Pipeline */}

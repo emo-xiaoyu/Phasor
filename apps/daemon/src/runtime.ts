@@ -4382,6 +4382,96 @@ rl.on('line', async (line) => {
     }
   }
 
+  addToGitignore(taskId: string, rawPattern: string): { ok: true; added: boolean; pattern: string } {
+    const task = this.store.getTask(taskId);
+    if (!task) throw new Error('Task not found');
+    const cwd = fs.existsSync(task.worktreePath) ? task.worktreePath : task.repoPath;
+    const normalized = rawPattern.trim().replace(/\\/g, '/').replace(/^\.\//, '');
+    if (!normalized || /[\r\n]/.test(normalized) || normalized.includes('..') || normalized === '.git') {
+      throw new Error('Invalid .gitignore pattern');
+    }
+    const gitignorePath = path.join(cwd, '.gitignore');
+    const existing = fs.existsSync(gitignorePath) ? fs.readFileSync(gitignorePath, 'utf8') : '';
+    const lines = existing.split(/\r?\n/).map((line) => line.trim());
+    if (lines.includes(normalized)) {
+      return { ok: true, added: false, pattern: normalized };
+    }
+    const prefix = existing.length > 0 && !existing.endsWith('\n') ? '\n' : '';
+    fs.writeFileSync(gitignorePath, `${existing}${prefix}${normalized}\n`, 'utf8');
+    return { ok: true, added: true, pattern: normalized };
+  }
+
+  getGitFileHistory(
+    taskId: string,
+    relPath: string,
+    limit = 40
+  ): {
+    path: string;
+    commits: Array<{ sha: string; shortSha: string; author: string; date: string; message: string }>;
+  } | null {
+    const task = this.store.getTask(taskId);
+    if (!task) return null;
+    const cwd = fs.existsSync(task.worktreePath) ? task.worktreePath : task.repoPath;
+    const normalized = relPath.trim().replace(/\\/g, '/').replace(/^\.\//, '');
+    if (!normalized || normalized.startsWith('-') || normalized.includes('..') || path.isAbsolute(normalized)) {
+      return null;
+    }
+    const bounded = Math.max(1, Math.min(200, Math.floor(limit) || 40));
+    try {
+      const raw = execFileSync(
+        'git',
+        ['log', '--follow', '-n', String(bounded), '--format=%H%x1f%h%x1f%an%x1f%aI%x1f%s', '--', normalized],
+        {
+          cwd,
+          encoding: 'utf8',
+          stdio: ['ignore', 'pipe', 'pipe'],
+          timeout: 8000
+        }
+      );
+      const commits = raw
+        .split(/\r?\n/)
+        .filter(Boolean)
+        .map((line) => {
+          const [sha = '', shortSha = '', author = '', date = '', message = ''] = line.split('\x1f');
+          return { sha, shortSha, author, date, message };
+        })
+        .filter((item) => item.sha.length >= 6);
+      return { path: normalized, commits };
+    } catch {
+      return { path: normalized, commits: [] };
+    }
+  }
+
+  getGitCommitFileDiff(
+    taskId: string,
+    sha: string,
+    relPath: string
+  ): { sha: string; path: string; diff: string } | null {
+    const task = this.store.getTask(taskId);
+    if (!task) return null;
+    if (!/^[0-9a-f]{6,40}$/i.test(sha.trim())) return null;
+    const normalized = relPath.trim().replace(/\\/g, '/').replace(/^\.\//, '');
+    if (!normalized || normalized.startsWith('-') || normalized.includes('..') || path.isAbsolute(normalized)) {
+      return null;
+    }
+    const cwd = fs.existsSync(task.worktreePath) ? task.worktreePath : task.repoPath;
+    try {
+      const diff = execFileSync(
+        'git',
+        ['show', '-m', '--first-parent', '--patch', '--no-color', sha.trim(), '--', normalized],
+        {
+          cwd,
+          encoding: 'utf8',
+          stdio: ['ignore', 'pipe', 'pipe'],
+          timeout: 8000
+        }
+      ).slice(0, 120_000);
+      return { sha: sha.trim(), path: normalized, diff };
+    } catch {
+      return null;
+    }
+  }
+
   applyTaskGitHunk(
     taskId: string,
     patch: string,

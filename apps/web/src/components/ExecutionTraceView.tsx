@@ -6,6 +6,10 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  Copy,
+  FileDiff,
+  MessageSquarePlus,
+  Pin,
   FileCode2,
   FilePenLine,
   FileText,
@@ -31,6 +35,7 @@ import {
 } from '../lib/diff-utils';
 import { applePanelSpring } from '../lib/motion';
 import { getTraceThinkingSpineClasses, renderTraceCategoryIcon } from '../lib/trace-icons';
+import { ContextMenu, type ContextMenuEntry, type ContextMenuState } from './ContextMenu';
 
 const TRACE_ACCORDION_TRANSITION = {
   height: { duration: 0.24, ease: [0.22, 1, 0.36, 1] as const },
@@ -1051,6 +1056,9 @@ export function ExecutionTraceView({
   const nodesByTask = usePhasorStore((s) => s.nodesByTask);
   const diffByTask = usePhasorStore((s) => s.diffByTask);
   const selectTask = usePhasorStore((s) => s.selectTask);
+  const insertTextIntoComposer = usePhasorStore((s) => s.insertTextIntoComposer);
+  const pinFileToCanvas = usePhasorStore((s) => s.pinFileToCanvas);
+  const [traceCtx, setTraceCtx] = useState<ContextMenuState<ParsedToolStep> | null>(null);
   const traceIconPreset = usePhasorStore(
     (s) => s.settings.general?.traceIconPreset ?? 'porcelain-mono'
   );
@@ -1827,6 +1835,11 @@ export function ExecutionTraceView({
           onClick={() =>
             setOpenStepIds((prev) => ({ ...prev, [step.id]: !prev[step.id] }))
           }
+          onContextMenu={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            setTraceCtx({ x: e.clientX, y: e.clientY, data: step });
+          }}
           title={t.trace.inspectStepTip}
           className={`group/row flex min-h-[26px] w-full cursor-pointer items-center justify-between gap-2 rounded-md px-1.5 py-0.5 text-left text-[12px] transition-colors duration-150 ${
             isStepOpen
@@ -2555,6 +2568,101 @@ export function ExecutionTraceView({
           </motion.div>
         )}
       </AnimatePresence>
+      <ContextMenu
+        open={Boolean(traceCtx)}
+        x={traceCtx?.x ?? 0}
+        y={traceCtx?.y ?? 0}
+        onClose={() => setTraceCtx(null)}
+        items={(() => {
+          if (!traceCtx) return [] as ContextMenuEntry[];
+          const step = traceCtx.data;
+          const items: ContextMenuEntry[] = [
+            { kind: 'label', label: step.filePathToOpen || step.target || step.toolName }
+          ];
+          if (step.filePathToOpen) {
+            const fp = step.filePathToOpen;
+            const isEdited = step.category === 'file_write' || step.category === 'file_delete';
+            items.push(
+              {
+                id: 'trace-open-file',
+                label: isZh ? '打开文件' : 'Open File',
+                icon: <FileCode2 className="h-3.5 w-3.5 text-sky-600" />,
+                onSelect: () =>
+                  onOpenFile(fp, {
+                    lineStart: step.lineStart ?? null,
+                    lineEnd: step.lineEnd ?? null,
+                    preferDiff: false
+                  })
+              },
+              {
+                id: 'trace-open-diff',
+                label: isZh ? '查看文件 Diff' : 'Open File Diff',
+                icon: <FileDiff className="h-3.5 w-3.5 text-emerald-600" />,
+                onSelect: () =>
+                  onOpenFile(fp, {
+                    lineStart: step.lineStart ?? null,
+                    lineEnd: step.lineEnd ?? null,
+                    preferDiff: true,
+                    stepDiff: isEdited ? (step.diffSummary ?? null) : null
+                  })
+              }
+            );
+            if (run?.taskId) {
+              items.push(
+                {
+                  id: 'trace-pin-canvas',
+                  label: isZh ? '钉到空间画布' : 'Pin File to Canvas',
+                  icon: <Pin className="h-3.5 w-3.5 text-violet-600" />,
+                  onSelect: () =>
+                    pinFileToCanvas({ taskId: run.taskId, filePath: fp, diffMode: isEdited })
+                },
+                {
+                  id: 'trace-ref-chat',
+                  label: isZh ? '引用到聊天输入框 (@file)' : 'Reference in Chat (@file)',
+                  icon: <MessageSquarePlus className="h-3.5 w-3.5 text-violet-600" />,
+                  onSelect: () =>
+                    insertTextIntoComposer(
+                      run.taskId,
+                      step.lineStart ? `@${fp}#L${step.lineStart}` : `@${fp}`
+                    )
+                }
+              );
+            }
+            items.push({
+              id: 'trace-copy-path',
+              label: isZh ? '复制文件路径' : 'Copy File Path',
+              icon: <Copy className="h-3.5 w-3.5 text-slate-500" />,
+              onSelect: () => void navigator.clipboard?.writeText(fp)
+            });
+            items.push({ kind: 'separator' });
+          }
+          items.push(
+            {
+              id: 'trace-copy-target',
+              label: isZh ? '复制工具目标 / 命令' : 'Copy Tool Target / Command',
+              icon: <Copy className="h-3.5 w-3.5 text-slate-500" />,
+              onSelect: () => void navigator.clipboard?.writeText(step.target || step.toolName)
+            },
+            ...(step.outputPreview
+              ? [
+                  {
+                    id: 'trace-copy-output',
+                    label: isZh ? '复制工具输出' : 'Copy Tool Output',
+                    icon: <Copy className="h-3.5 w-3.5 text-slate-500" />,
+                    onSelect: () => void navigator.clipboard?.writeText(step.outputPreview || '')
+                  } as ContextMenuEntry
+                ]
+              : []),
+            {
+              id: 'trace-locate-tree',
+              label: isZh ? '在过程树中定位' : 'Locate in Process Tree',
+              icon: <GitFork className="h-3.5 w-3.5 text-slate-500" />,
+              onSelect: () => onTraceNode(step.callNode.id)
+            }
+          );
+          return items;
+        })()}
+      />
     </motion.div>
   );
 }

@@ -2,10 +2,22 @@ import type { Task } from '@phasor/protocol';
 import { FitAddon } from '@xterm/addon-fit';
 import { Terminal as XTerm } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
-import { Plus, RotateCcw, Terminal as TerminalIcon, Trash2, X } from 'lucide-react';
+import {
+  Copy,
+  ExternalLink,
+  FolderOpen,
+  GitBranch,
+  Pencil,
+  Plus,
+  RotateCcw,
+  Terminal as TerminalIcon,
+  Trash2,
+  X
+} from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
-import { getTerminalWsUrl } from '../api';
+import { api, getTerminalWsUrl } from '../api';
 import { useI18n } from '../i18n';
+import { ContextMenu, type ContextMenuEntry, type ContextMenuState } from './ContextMenu';
 
 interface TermTab {
   id: string;
@@ -241,6 +253,48 @@ export function TerminalWorkbenchPane({
   const [termTabs, setTermTabs] = useState<TermTab[]>([{ id: 'shell-1', label: 'Shell 1' }]);
   const [activeTermId, setActiveTermId] = useState<string>('shell-1');
   const handlesRef = useRef<Map<string, TerminalInstanceHandle>>(new Map());
+  const [tabCtx, setTabCtx] = useState<ContextMenuState<{ tabId: string | null }> | null>(null);
+
+  const createNewTab = () => {
+    const id = `shell-${Date.now().toString(36)}`;
+    setTermTabs((prev) => [...prev, { id, label: `Shell ${prev.length + 1}` }]);
+    setActiveTermId(id);
+  };
+
+  const closeTab = (tabId: string) => {
+    if (termTabs.length <= 1) return;
+    handlesRef.current.get(tabId)?.closeSession();
+    setTermTabs((prev) => {
+      const next = prev.filter((item) => item.id !== tabId);
+      if (activeTermId === tabId && next[0]) {
+        setActiveTermId(next[0].id);
+      }
+      return next;
+    });
+  };
+
+  const closeOtherTabs = (keepId: string) => {
+    for (const tab of termTabs) {
+      if (tab.id !== keepId) {
+        handlesRef.current.get(tab.id)?.closeSession();
+      }
+    }
+    setTermTabs((prev) => prev.filter((item) => item.id === keepId));
+    setActiveTermId(keepId);
+  };
+
+  const renameTab = (tabId: string) => {
+    const target = termTabs.find((tItem) => tItem.id === tabId);
+    if (!target) return;
+    const nextName = window.prompt(
+      isZh ? '重命名终端页签：' : 'Rename terminal tab:',
+      target.label
+    );
+    if (!nextName?.trim()) return;
+    setTermTabs((prev) =>
+      prev.map((item) => (item.id === tabId ? { ...item, label: nextName.trim() } : item))
+    );
+  };
 
   // Reset tab handles map when switching tasks cleanly
   useEffect(() => {
@@ -268,13 +322,24 @@ export function TerminalWorkbenchPane({
       {header}
 
       {/* Terminal Tab Strip & Quick Commands */}
-      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-200/80 bg-slate-50/90 px-2 py-1">
+      <div
+        onContextMenu={(e) => {
+          e.preventDefault();
+          setTabCtx({ x: e.clientX, y: e.clientY, data: { tabId: activeTermId } });
+        }}
+        className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-200/80 bg-slate-50/90 px-2 py-1"
+      >
         <div className="flex min-w-0 items-center gap-1 overflow-x-auto">
           {termTabs.map((tab) => (
             <button
               key={tab.id}
               type="button"
               onClick={() => setActiveTermId(tab.id)}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                setTabCtx({ x: e.clientX, y: e.clientY, data: { tabId: tab.id } });
+              }}
               className={`inline-flex shrink-0 items-center gap-1.5 rounded-md px-2 py-1 font-mono text-[11px] transition ${
                 tab.id === activeTermId
                   ? 'border border-slate-200/90 bg-white font-semibold text-indigo-700 shadow-2xs'
@@ -369,6 +434,112 @@ export function TerminalWorkbenchPane({
           ))}
         </div>
       )}
+      <ContextMenu
+        open={Boolean(tabCtx)}
+        x={tabCtx?.x ?? 0}
+        y={tabCtx?.y ?? 0}
+        onClose={() => setTabCtx(null)}
+        items={(() => {
+          if (!tabCtx) return [] as ContextMenuEntry[];
+          const tid = tabCtx.data.tabId || activeTermId;
+          const targetTab = termTabs.find((item) => item.id === tid);
+          const handle = handlesRef.current.get(tid) ?? activeHandle();
+          const cwd = task?.worktreePath || task?.repoPath || '';
+          const items: ContextMenuEntry[] = [
+            { kind: 'label', label: targetTab?.label || 'Shell' },
+            {
+              id: 'tt-new',
+              label: isZh ? '新建终端页签' : 'New Terminal Tab',
+              icon: <Plus className="h-3.5 w-3.5 text-sky-600" />,
+              onSelect: () => createNewTab()
+            },
+            ...(targetTab
+              ? [
+                  {
+                    id: 'tt-rename',
+                    label: isZh ? '重命名终端...' : 'Rename Terminal...',
+                    icon: <Pencil className="h-3.5 w-3.5 text-slate-500" />,
+                    onSelect: () => renameTab(targetTab.id)
+                  } as ContextMenuEntry
+                ]
+              : []),
+            { kind: 'separator' },
+            {
+              id: 'tt-clear',
+              label: isZh ? '清屏' : 'Clear Terminal',
+              icon: <Trash2 className="h-3.5 w-3.5 text-slate-500" />,
+              onSelect: () => handle?.clear()
+            },
+            {
+              id: 'tt-restart',
+              label: isZh ? '重启 Shell' : 'Restart Shell',
+              icon: <RotateCcw className="h-3.5 w-3.5 text-amber-600" />,
+              onSelect: () => handle?.restart()
+            },
+            {
+              id: 'tt-git-status',
+              label: 'git status',
+              icon: <GitBranch className="h-3.5 w-3.5 text-sky-600" />,
+              onSelect: () => {
+                handle?.sendInput('git status\r');
+                handle?.focus();
+              }
+            }
+          ];
+          if (cwd) {
+            items.push(
+              { kind: 'separator' },
+              {
+                id: 'tt-copy-cwd',
+                label: isZh ? '复制工作目录路径' : 'Copy Working Directory',
+                icon: <Copy className="h-3.5 w-3.5 text-slate-500" />,
+                onSelect: () => void navigator.clipboard?.writeText(cwd)
+              },
+              {
+                id: 'tt-open-ext',
+                label: isZh ? '外部打开工作目录' : 'Open Directory With',
+                icon: <ExternalLink className="h-3.5 w-3.5 text-slate-500" />,
+                children: [
+                  {
+                    id: 'tt-exp',
+                    label: isZh ? '资源管理器' : 'Explorer',
+                    icon: <FolderOpen className="h-3.5 w-3.5 text-amber-600" />,
+                    onSelect: () => void api.openLocalPath(cwd, 'explorer')
+                  },
+                  {
+                    id: 'tt-vs',
+                    label: 'VS Code',
+                    onSelect: () => void api.openLocalPath(cwd, 'vscode')
+                  },
+                  {
+                    id: 'tt-term',
+                    label: isZh ? '系统终端' : 'System Terminal',
+                    onSelect: () => void api.openLocalPath(cwd, 'default')
+                  }
+                ]
+              }
+            );
+          }
+          if (termTabs.length > 1 && targetTab) {
+            items.push(
+              { kind: 'separator' },
+              {
+                id: 'tt-close-others',
+                label: isZh ? '关闭其他页签' : 'Close Other Tabs',
+                onSelect: () => closeOtherTabs(targetTab.id)
+              },
+              {
+                id: 'tt-close-self',
+                label: isZh ? '关闭当前页签' : 'Close Tab',
+                icon: <X className="h-3.5 w-3.5 text-rose-500" />,
+                danger: true,
+                onSelect: () => closeTab(targetTab.id)
+              }
+            );
+          }
+          return items;
+        })()}
+      />
     </div>
   );
 }
