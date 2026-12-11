@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { normalizeDelegationPlan } from '../services/delegation-plan.js';
+import {
+  detectExplicitDelegationMode,
+  normalizeDelegationPlan
+} from '../services/delegation-plan.js';
 
 describe('normalizeDelegationPlan (parallel, pipeline, fan-out/fan-in & diamond DAG)', () => {
   it('plans fan-out -> fan-in ([A || B] -> C) into 2 stages with mode "dag"', () => {
@@ -57,5 +60,13 @@ describe('normalizeDelegationPlan (parallel, pipeline, fan-out/fan-in & diamond 
     expect(plan.steps[0].dependsOnStepIds).toEqual([]);
     expect(plan.steps[1].dependsOnStepIds).toEqual(['a']);
     expect(plan.stageCount).toBe(2);
+  });
+
+  it('detects explicit user directives without false positives on CI pipeline text', () => {
+    expect(detectExplicitDelegationMode('请全部并行让 @codex 和 @claude 检查一下')).toBe('parallel');
+    expect(detectExplicitDelegationMode('请串行依次调用 @pi @claude 打招呼')).toBe('pipeline');
+    expect(detectExplicitDelegationMode('先并后串：让 @codex 和 @claude 并行审，再汇总给 @pi')).toBe('dag');
+    expect(detectExplicitDelegationMode('用菱形汇聚方式拆解再并行实施最后验收')).toBe('dag');
+    expect(detectExplicitDelegationMode('Help fix our GitHub Actions CI pipeline error')).toBeNull();
   });
 });

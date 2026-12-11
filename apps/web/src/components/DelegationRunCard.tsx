@@ -1404,6 +1404,17 @@ export function DelegationGroupCard({
       : isMulti
         ? t.delegationCard.parallelMode
         : null;
+  const delegationRationale =
+    entries
+      .map((e) => e.delegationNode.meta?.delegationRationale)
+      .find((v): v is string => typeof v === 'string' && v.trim().length > 0)
+      ?.trim() ?? null;
+  const selectionSource: 'explicit' | 'auto' | null =
+    firstNode.meta?.delegationSelectionSource === 'explicit'
+      ? 'explicit'
+      : firstNode.meta?.delegationSelectionSource === 'auto'
+        ? 'auto'
+        : null;
 
   return (
     <div className="phasor-animate-in space-y-2 py-1">
@@ -1442,9 +1453,35 @@ export function DelegationGroupCard({
                 <span className="text-sky-600">{modeLabel}</span>
               </>
             )}
+            {!delegationRationale && selectionSource === 'explicit' && (
+              <>
+                <span className="text-slate-300">·</span>
+                <span className="text-emerald-600">{t.delegationCard.explicitDispatch}</span>
+              </>
+            )}
           </span>
         )}
       </div>
+
+      {delegationRationale && (
+        <div
+          title={delegationRationale}
+          className="flex items-start gap-1.5 rounded-xl border border-slate-200/70 bg-slate-50/75 px-2.5 py-1.5 text-[11.5px] leading-relaxed text-slate-600"
+        >
+          <span
+            className={`mt-0.5 shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-medium ${
+              selectionSource === 'explicit'
+                ? 'bg-emerald-50 text-emerald-700'
+                : 'bg-sky-50 text-sky-700'
+            }`}
+          >
+            {selectionSource === 'explicit'
+              ? t.delegationCard.explicitDispatch
+              : t.delegationCard.autoDispatch}
+          </span>
+          <span className="min-w-0 flex-1 line-clamp-2">{delegationRationale}</span>
+        </div>
+      )}
 
       {/* Single Main Session Jade Orb + Direct or Branching Optical Connector + Delegated Card(s) */}
       {!isMulti ? (

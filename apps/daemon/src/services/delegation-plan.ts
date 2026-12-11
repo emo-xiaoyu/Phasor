@@ -1,4 +1,43 @@
 export type DelegationMode = 'parallel' | 'pipeline' | 'dag';
+export type DelegationSelectionSource = 'explicit' | 'auto';
+
+/**
+ * Detects unambiguous explicit user topology directives so explicit instructions
+ * always take precedence over heuristic or autonomous coordinator guesses.
+ */
+export function detectExplicitDelegationMode(text: string): DelegationMode | null {
+  const trimmed = text.trim();
+  if (!trimmed) return null;
+
+  // 1. Explicit mixed fan-out / fan-in / diamond DAG directives (check before pure parallel/pipeline)
+  if (
+    /(先并后串|先并行.{0,24}(再|然后|最后|汇总|汇聚|合并|总结)|先串后并|先.{0,16}再并行|菱形|阶段汇聚|分阶段.{0,12}(并行|汇聚)|fan[-\s]?out.{0,20}fan[-\s]?in|diamond\s+(?:dag|workflow|convergence|pipeline))/i.test(
+      trimmed
+    )
+  ) {
+    return 'dag';
+  }
+
+  // 2. Explicit pure parallel directives
+  if (
+    /(全部并行|纯并行|并行执行|并行运行|并发执行|同时并行|一起并行|同时执行|同时运行|\bin\s+parallel\b|\brun\s+concurrently\b|\ball\s+parallel\b)/i.test(
+      trimmed
+    )
+  ) {
+    return 'parallel';
+  }
+
+  // 3. Explicit pure sequential pipeline directives (avoid false positives on "CI pipeline")
+  if (
+    /(严格串行|全部串行|纯串行|串行执行|串行运行|串行|流水线(?:执行|运行|模式|调度|委派)|依次执行|依次|逐个执行|逐个|按顺序|顺序执行|一个接一个|\bsequential(?:ly)?\b|\bin\s+sequence\b|\bone\s+by\s+one\b|\b(?:run|execute|dispatch)\s+(?:as\s+a\s+|in\s+)?pipeline\b)/i.test(
+      trimmed
+    )
+  ) {
+    return 'pipeline';
+  }
+
+  return null;
+}
 
 export interface DelegationStepInput {
   rawMention: string;

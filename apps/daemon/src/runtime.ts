@@ -163,7 +163,9 @@ import { DaemonLogger } from './logger.js';
 import { computeUsageAnalytics } from './services/analytics.js';
 import {
   type DelegationMode,
+  type DelegationSelectionSource,
   type DelegationStepInput,
+  detectExplicitDelegationMode,
   normalizeDelegationPlan
 } from './services/delegation-plan.js';
 import {
@@ -396,6 +398,7 @@ export class PhasorRuntime {
       taskId: string;
       masterAgentId: AgentId;
       originalPrompt: string;
+      explicitMode: DelegationMode | null;
       fallbackMode: DelegationMode;
       fallbackSteps: DelegationStepInput[];
     }
@@ -5722,6 +5725,8 @@ rl.on('line', async (line) => {
       delegationStage?: number;
       dependsOnStepIds?: string[];
       dependsOnStepNumbers?: number[];
+      delegationRationale?: string;
+      delegationSelectionSource?: DelegationSelectionSource;
       rawMention?: string;
       isNativeSlashCommand?: boolean;
       isDelegationFollowUp?: boolean;
@@ -5847,21 +5852,26 @@ rl.on('line', async (line) => {
           }
         }
 
-        const delegationMode: 'parallel' | 'pipeline' =
-          deduped.length >= 2 && (hasExplicitConnector || hasSequentialDependency)
+        const explicitMode = deduped.length >= 2 ? detectExplicitDelegationMode(rawTrimmed) : null;
+        const delegationMode: DelegationMode =
+          explicitMode ??
+          (deduped.length >= 2 && (hasExplicitConnector || hasSequentialDependency)
             ? 'pipeline'
-            : 'parallel';
+            : 'parallel');
 
         const hasCrossAgentTarget = deduped.some((seg) => {
           const norm = normalizeMentionAlias(seg.rawMention);
           return norm !== task.activeAgentId.toLowerCase();
         });
 
-        // Let the Main Agent act as Master Coordinator to plan mode (pipeline vs parallel) and craft rich briefs
+        // Let the Main Agent act as Master Coordinator to plan mode and craft rich briefs
         if ((deduped.length >= 2 || hasCrossAgentTarget) && task.activeAgentId !== 'simulator') {
           const targetSummary = deduped
             .map((seg, idx) => `${idx + 1}. @${seg.rawMention}: ${seg.body}`)
             .join('\n');
+          const explicitModeRule = explicitMode
+            ? `【硬性约束】用户在指令中已明确指定调度方式为 "${explicitMode}"，必须严格服从，禁止擅自改写为其他模式。`
+            : `【调度优先规则】若用户明确指定了调度方式（全部并行 / 串行依次 / 先并后串或菱形汇聚），必须无条件服从；未指定时默认从简（优先 parallel 或 pipeline，仅在存在多路汇聚/扇出时使用 dag）。`;
           const coordinatorPlanPrompt = [
             `你是当前主会话的总控调度 Agent（${task.activeAgentId}），工作区位于：${task.worktreePath}。`,
             `用户下达了委派指令：`,
@@ -5870,20 +5880,22 @@ rl.on('line', async (line) => {
             `解析出的目标委派智能体列表：`,
             targetSummary,
             ``,
+            explicitModeRule,
             `你现在只需要做【总控规划与任务拆解】，不要亲自代替被委派智能体去修改代码或完成全部审查（如需快速确认项目目录结构或 git 状态可做极轻量只读查看，但请保持规划阶段高效简洁）。`,
             `请完成以下两步：`,
-            `1. 用 2~4 句简洁清晰的中文向用户说明你的调度计划（并行、串行流水线，还是先并后串/菱形汇聚的阶段式 DAG，以及每个智能体负责的具体范围）。`,
+            `1. 用 2~4 句简洁清晰的中文向用户说明你的调度计划与选择该调度方式的原因（并行、串行流水线，还是先并后串/菱形汇聚的阶段式 DAG，以及每个智能体负责的具体范围）。`,
             `2. 在回复最末尾严格输出一个 JSON 规划块（使用 <phasor_delegation_plan> 标签包裹），为每个被委派智能体编写具体、可执行、带目标范围和输出要求的详细任务书（不要只写一句话）：`,
             `<phasor_delegation_plan>`,
             `{`,
             `  "mode": "parallel | pipeline | dag（完全独立填 parallel；严格单线前后依赖填 pipeline；仅当存在先并后串、多路调研后汇聚方案，或先拆解再分模块并行后统一验收的菱形依赖时填 dag 并用 id/dependsOn 声明依赖）",`,
+            `  "rationale": "一句简短说明选择该调度方式的理由（12~40字，如：用户显式指定串行依次执行 / 前后端只读审计独立并行，完成后汇聚出修复方案）",`,
             `  "steps": [`,
             `    { "id": "可选短标识如 backend/frontend/summary", "agent": "目标agent或专员标识（必须来自上面列表）", "dependsOn": ["可选，仅 dag 模式需要填写所依赖的上游步骤 id"], "prompt": "给该智能体的具体详细任务书，包含检查范围、重点关注项、期望输出结构" }`,
             `  ]`,
             `}`,
             `</phasor_delegation_plan>`,
             ``,
-            `注意：请务必保留用户指定的全部目标智能体；默认优先用最简洁的 parallel 或 pipeline，只有确实需要多路汇聚/扇出时再使用 dag；上游智能体的输出结果会自动由系统传递给依赖它的下游智能体，请在下游 prompt 中明确要求其基于前序产出继续推进。`
+            `注意：请务必保留用户指定的全部目标智能体；显式指令永远优先；上游智能体的输出结果会自动由系统传递给依赖它的下游智能体，请在下游 prompt 中明确要求其基于前序产出继续推进。`
           ].join('\n');
 
           const planningRun = this.startRun(
@@ -5905,6 +5917,7 @@ rl.on('line', async (line) => {
             taskId,
             masterAgentId: task.activeAgentId,
             originalPrompt: rawTrimmed,
+            explicitMode,
             fallbackMode: delegationMode,
             fallbackSteps: deduped
           });
@@ -5917,6 +5930,7 @@ rl.on('line', async (line) => {
           masterAgentId: task.activeAgentId,
           originalPrompt: rawTrimmed,
           mode: delegationMode,
+          selectionSource: explicitMode ? 'explicit' : 'auto',
           steps: deduped,
           baseInput: input,
           baseOpts: internalOpts
@@ -6353,6 +6367,12 @@ rl.on('line', async (line) => {
                 ...(Array.isArray(internalOpts?.dependsOnStepNumbers) &&
                 internalOpts.dependsOnStepNumbers.length > 0
                   ? { dependsOnStepNumbers: internalOpts.dependsOnStepNumbers }
+                  : {}),
+                ...(internalOpts?.delegationRationale
+                  ? { delegationRationale: internalOpts.delegationRationale }
+                  : {}),
+                ...(internalOpts?.delegationSelectionSource
+                  ? { delegationSelectionSource: internalOpts.delegationSelectionSource }
                   : {}),
                 ...(internalOpts?.delegationBatchId
                   ? {
@@ -8226,6 +8246,8 @@ rl.on('line', async (line) => {
     masterAgentId: AgentId;
     originalPrompt: string;
     mode: DelegationMode;
+    rationale?: string;
+    selectionSource?: DelegationSelectionSource;
     callerRunId?: string | null;
     steps: DelegationStepInput[];
     baseInput?: StartRunInput;
@@ -8241,7 +8263,19 @@ rl.on('line', async (line) => {
     steps: ReturnType<typeof normalizeDelegationPlan>['steps'];
     runs: Run[];
   } {
-    const { taskId, masterAgentId, originalPrompt, mode, callerRunId, steps, baseInput, baseOpts } = params;
+    const {
+      taskId,
+      masterAgentId,
+      originalPrompt,
+      mode,
+      rationale,
+      selectionSource,
+      callerRunId,
+      steps,
+      baseInput,
+      baseOpts
+    } = params;
+    const trimmedRationale = rationale?.trim() || undefined;
     const plan = normalizeDelegationPlan(mode, steps);
     const effectiveMode = plan.mode;
     const normalizedSteps = plan.steps;
@@ -8295,6 +8329,8 @@ rl.on('line', async (line) => {
             delegationStage: step.stageIndex,
             dependsOnStepIds: step.dependsOnStepIds,
             dependsOnStepNumbers: step.dependsOnStepNumbers,
+            delegationRationale: trimmedRationale,
+            delegationSelectionSource: selectionSource,
             rawMention: step.rawMention,
             delegationCapability: step.capability,
             delegationRef: step.ref,
@@ -8362,6 +8398,8 @@ rl.on('line', async (line) => {
             delegationStage: step.stageIndex,
             dependsOnStepIds: step.dependsOnStepIds,
             dependsOnStepNumbers: step.dependsOnStepNumbers,
+            ...(trimmedRationale ? { delegationRationale: trimmedRationale } : {}),
+            ...(selectionSource ? { delegationSelectionSource: selectionSource } : {}),
             rawMention: step.rawMention,
             ...(step.capability ? { capability: step.capability } : {}),
             ...(step.ref ? { ref: step.ref } : {})
@@ -8396,6 +8434,8 @@ rl.on('line', async (line) => {
     masterAgentId: AgentId;
     originalPrompt: string;
     mode: DelegationMode;
+    rationale?: string;
+    selectionSource?: DelegationSelectionSource;
     steps: DelegationStepInput[];
     baseInput?: StartRunInput;
     baseOpts?: {
@@ -8459,11 +8499,12 @@ rl.on('line', async (line) => {
   private parseCoordinatorDelegationPlan(
     rawText: string,
     fallbackMode: DelegationMode,
-    fallbackSteps: DelegationStepInput[]
-  ): { mode: DelegationMode; steps: DelegationStepInput[] } {
+    fallbackSteps: DelegationStepInput[],
+    explicitMode: DelegationMode | null = null
+  ): { mode: DelegationMode; steps: DelegationStepInput[]; rationale?: string } {
     const tagMatch = rawText.match(/<phasor_delegation_plan>\s*([\s\S]*?)\s*<\/phasor_delegation_plan>/i);
     if (!tagMatch) {
-      return { mode: fallbackMode, steps: fallbackSteps };
+      return { mode: explicitMode ?? fallbackMode, steps: fallbackSteps };
     }
     try {
       const cleaned = tagMatch[1]
@@ -8472,6 +8513,7 @@ rl.on('line', async (line) => {
         .trim();
       const parsed = JSON.parse(cleaned) as {
         mode?: string;
+        rationale?: string;
         steps?: Array<{
           id?: string;
           agent?: string;
@@ -8480,6 +8522,10 @@ rl.on('line', async (line) => {
           depends_on?: unknown;
         }>;
       };
+      const rationale =
+        typeof parsed.rationale === 'string' && parsed.rationale.trim()
+          ? parsed.rationale.trim().slice(0, 240)
+          : undefined;
       const allowedHandles = new Set(
         fallbackSteps.map((s) => normalizeMentionAlias(s.rawMention))
       );
@@ -8517,24 +8563,37 @@ rl.on('line', async (line) => {
         }
       }
       if (parsedSteps.length === 0) {
-        return { mode: fallbackMode, steps: fallbackSteps };
+        return { mode: explicitMode ?? fallbackMode, steps: fallbackSteps, rationale };
       }
+
+      // Explicit user directive ALWAYS takes precedence over autonomous mode selection
+      if (explicitMode === 'parallel') {
+        const strippedSteps = parsedSteps.map(({ dependsOn: _deps, ...rest }) => rest);
+        return { mode: 'parallel', steps: strippedSteps, rationale };
+      }
+      if (explicitMode === 'pipeline' && parsedSteps.length >= 2) {
+        const strippedSteps = parsedSteps.map(({ dependsOn: _deps, ...rest }) => rest);
+        return { mode: 'pipeline', steps: strippedSteps, rationale };
+      }
+
       const requestedMode: DelegationMode =
         parsedSteps.length >= 2
-          ? parsed.mode === 'dag'
+          ? explicitMode === 'dag'
             ? 'dag'
-            : parsed.mode === 'pipeline'
-              ? 'pipeline'
-              : parsed.mode === 'parallel'
-                ? 'parallel'
-                : parsedSteps.some((s) => s.dependsOn && s.dependsOn.length > 0)
-                  ? 'dag'
-                  : fallbackMode
+            : parsed.mode === 'dag'
+              ? 'dag'
+              : parsed.mode === 'pipeline'
+                ? 'pipeline'
+                : parsed.mode === 'parallel'
+                  ? 'parallel'
+                  : parsedSteps.some((s) => s.dependsOn && s.dependsOn.length > 0)
+                    ? 'dag'
+                    : fallbackMode
           : 'parallel';
       const normalized = normalizeDelegationPlan(requestedMode, parsedSteps);
-      return { mode: normalized.mode, steps: parsedSteps };
+      return { mode: normalized.mode, steps: parsedSteps, rationale };
     } catch {
-      return { mode: fallbackMode, steps: fallbackSteps };
+      return { mode: explicitMode ?? fallbackMode, steps: fallbackSteps };
     }
   }
 
@@ -8567,14 +8626,18 @@ rl.on('line', async (line) => {
         (n) => n.runId === run.id && n.type === 'message' && n.content.trim()
       );
       const fullPlanText = planNodes.map((n) => n.content).join('\n\n');
-      const resolved =
+      const resolved: { mode: DelegationMode; steps: DelegationStepInput[]; rationale?: string } =
         finalStatus === 'completed'
           ? this.parseCoordinatorDelegationPlan(
               fullPlanText,
               pendingPlan.fallbackMode,
-              pendingPlan.fallbackSteps
+              pendingPlan.fallbackSteps,
+              pendingPlan.explicitMode
             )
-          : { mode: pendingPlan.fallbackMode, steps: pendingPlan.fallbackSteps };
+          : {
+              mode: pendingPlan.explicitMode ?? pendingPlan.fallbackMode,
+              steps: pendingPlan.fallbackSteps
+            };
 
       // Record an explicit delegation dispatch step in the coordinator's trace so `@agent` flows
       // display the same "委派智能体" step (with target icons and prompts) as MCP dispatch flows.
@@ -8582,6 +8645,7 @@ rl.on('line', async (line) => {
       const dispatchArgs = {
         mode: resolved.mode,
         summary: pendingPlan.originalPrompt,
+        ...(resolved.rationale ? { rationale: resolved.rationale } : {}),
         tasks: resolved.steps.map((st) => ({
           ...(st.id ? { id: st.id } : {}),
           agent: normalizeMentionAlias(st.rawMention),
@@ -8638,6 +8702,8 @@ rl.on('line', async (line) => {
             masterAgentId: pendingPlan.masterAgentId,
             originalPrompt: pendingPlan.originalPrompt,
             mode: resolved.mode,
+            rationale: resolved.rationale,
+            selectionSource: pendingPlan.explicitMode ? 'explicit' : 'auto',
             steps: resolved.steps
           });
         } catch (err) {
@@ -9008,6 +9074,7 @@ rl.on('line', async (line) => {
     viaStdioBridge?: boolean;
     mode: DelegationMode;
     summary?: string;
+    rationale?: string;
     tasks: Array<{
       id?: string;
       agent: string;
@@ -9110,6 +9177,12 @@ rl.on('line', async (line) => {
     const originalPrompt =
       params.summary?.trim() ||
       steps.map((s) => `@${s.rawMention}: ${s.body.slice(0, 120)}`).join(' | ');
+    const callerExplicitMode = callerRun?.prompt
+      ? detectExplicitDelegationMode(callerRun.prompt)
+      : null;
+    const selectionSource: DelegationSelectionSource =
+      callerExplicitMode && callerExplicitMode === requestedMode ? 'explicit' : 'auto';
+    const rationale = params.rationale?.trim() ? params.rationale.trim().slice(0, 240) : undefined;
 
     const { batchId, mode: effectiveMode, steps: normalizedSteps, runs } =
       this.launchDelegationBatchDetailed({
@@ -9117,6 +9190,8 @@ rl.on('line', async (line) => {
         masterAgentId,
         originalPrompt,
         mode: requestedMode,
+        rationale,
+        selectionSource,
         callerRunId: callerRun?.id ?? null,
         steps
       });
@@ -9141,6 +9216,7 @@ rl.on('line', async (line) => {
         const dispatchArgs = {
           mode: effectiveMode,
           summary: originalPrompt,
+          ...(rationale ? { rationale } : {}),
           tasks: normalizedSteps.map((st, idx) => ({
             id: st.stepId,
             agent: normalizeMentionAlias(st.rawMention),

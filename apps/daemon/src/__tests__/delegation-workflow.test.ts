@@ -408,6 +408,7 @@ describe('Delegation Workflow, Full Report Aggregation & Interactive Follow-Up',
           arguments: {
             mode: 'dag',
             summary: 'Parallel audit converging into unified remediation plan',
+            rationale: '前后端只读审计独立并行，完成后汇聚产出统一修复方案',
             tasks: [
               {
                 id: 'backend',
@@ -483,6 +484,9 @@ describe('Delegation Workflow, Full Report Aggregation & Interactive Follow-Up',
     expect(convergeNode?.meta?.delegationMode).toBe('dag');
     expect(convergeNode?.meta?.delegationStage).toBe(1);
     expect(convergeNode?.meta?.dependsOnStepNumbers).toEqual([1, 2]);
+    expect(convergeNode?.meta?.delegationRationale).toBe(
+      '前后端只读审计独立并行，完成后汇聚产出统一修复方案'
+    );
 
     const resultNodes = nodes.filter(
       (n) => n.type === 'status' && n.meta?.kind === 'delegation_result'

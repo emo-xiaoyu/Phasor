@@ -597,11 +597,16 @@ export const PHASOR_MCP_TOOLS: McpToolDefinition[] = [
           type: 'string',
           enum: ['parallel', 'pipeline', 'dag'],
           description:
-            'Dispatch mode: "parallel" runs all tasks concurrently (independent tracks); "pipeline" runs tasks strictly one-by-one in order (ALWAYS use a single mode="pipeline" call for pure linear chains); "dag" supports staged fan-out/fan-in and diamond workflows (e.g. [A || B] -> C or A -> [B || C] -> D) via task id + dependsOn — prefer parallel/pipeline when simple, use "dag" only when mixed parallel + convergence stages are genuinely needed.'
+            'Dispatch mode (EXPLICIT USER DIRECTIVE ALWAYS TAKES PRECEDENCE — strictly obey if the user specifies parallel, serial/pipeline, or staged fan-out/fan-in; only decide autonomously when unspecified): "parallel" runs all tasks concurrently; "pipeline" runs tasks strictly one-by-one in a single call; "dag" supports staged fan-out/fan-in and diamond workflows ([A || B] -> C or A -> [B || C] -> D) via task id + dependsOn.'
         },
         summary: {
           type: 'string',
           description: 'Brief overview of the delegation goal for coordinator synthesis'
+        },
+        rationale: {
+          type: 'string',
+          description:
+            'Short 1-sentence explanation of why this dispatch mode/topology was chosen (e.g. "User explicitly requested serial execution" or "Independent backend/frontend audits run in parallel, then converge into one fix plan"). Rendered directly on the delegation card for transparency.'
         },
         tasks: {
           type: 'array',
@@ -1132,6 +1137,7 @@ async function executeToolCall(
           viaStdioBridge: ctx?.viaStdioBridge,
           mode,
           summary: typeof args.summary === 'string' ? args.summary.trim() : undefined,
+          rationale: typeof args.rationale === 'string' ? args.rationale.trim() : undefined,
           tasks: normalizedTasks
         });
         return toolSuccess({
