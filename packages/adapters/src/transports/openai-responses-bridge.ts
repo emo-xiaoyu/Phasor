@@ -58,7 +58,136 @@ function convertContentParts(content: unknown): string | Array<Record<string, un
   return parts;
 }
 
-export function translateResponsesRequestToChat(reqBody: Record<string, unknown>): Record<string, unknown> {
+export interface NamespaceToolTarget {
+  namespace: string;
+  name: string;
+}
+
+export interface TranslatedResponsesRequest {
+  chatBody: Record<string, unknown>;
+  namespaceMap: Map<string, NamespaceToolTarget>;
+}
+
+const MAX_FLATTENED_CHAT_TOOLS = 110;
+
+function sanitizeChatToolName(raw: string): string {
+  const cleaned = raw.replace(/[^a-zA-Z0-9_-]/g, '_');
+  return cleaned.length > 64 ? cleaned.slice(0, 64) : cleaned || 'tool';
+}
+
+function isPhasorWorkbenchNamespace(nsName: string): boolean {
+  return /^mcp__phasor[_-]workbench(?:$|_)/i.test(nsName);
+}
+
+function isCloudAppsNamespace(nsName: string): boolean {
+  return /^mcp__codex_apps(?:$|__)/i.test(nsName);
+}
+
+export function translateResponsesRequestToChatWithMap(
+  reqBody: Record<string, unknown>
+): TranslatedResponsesRequest {
+  const namespaceMap = new Map<string, NamespaceToolTarget>();
+  const reverseNamespaceMap = new Map<string, string>();
+  const fnTools: Array<Record<string, unknown>> = [];
+  const usedFlatNames = new Set<string>();
+
+  const registerTool = (
+    rawName: string,
+    fnDef: Record<string, unknown>,
+    namespace?: string
+  ): string | null => {
+    if (fnTools.length >= MAX_FLATTENED_CHAT_TOOLS) return null;
+    let candidate = sanitizeChatToolName(rawName);
+    if (usedFlatNames.has(candidate)) {
+      if (namespace && isPhasorWorkbenchNamespace(namespace)) {
+        // Deduplicate duplicate phasor-workbench namespace copies (e.g. config.toml + CLI override)
+        const existingTarget = namespaceMap.get(candidate);
+        if (existingTarget && isPhasorWorkbenchNamespace(existingTarget.namespace)) {
+          reverseNamespaceMap.set(`${namespace}\0${rawName}`, candidate);
+          return candidate;
+        }
+      }
+      const prefix = namespace ? `${sanitizeChatToolName(namespace).slice(0, 28)}__` : '';
+      candidate = sanitizeChatToolName(`${prefix}${rawName}`);
+      let seq = 2;
+      while (usedFlatNames.has(candidate)) {
+        const suffix = `_${seq++}`;
+        candidate = `${candidate.slice(0, 64 - suffix.length)}${suffix}`;
+      }
+    }
+    usedFlatNames.add(candidate);
+    if (namespace) {
+      namespaceMap.set(candidate, { namespace, name: rawName });
+      reverseNamespaceMap.set(`${namespace}\0${rawName}`, candidate);
+    }
+    fnTools.push({
+      type: 'function',
+      function: {
+        ...fnDef,
+        name: candidate
+      }
+    });
+    return candidate;
+  };
+
+  if (Array.isArray(reqBody.tools)) {
+    const directFunctions: Array<Record<string, unknown>> = [];
+    const phasorNamespaces: Array<{ name: string; tools: Array<Record<string, unknown>> }> = [];
+    const otherNamespaces: Array<{ name: string; tools: Array<Record<string, unknown>> }> = [];
+
+    for (const rawTool of reqBody.tools) {
+      if (!rawTool || typeof rawTool !== 'object') continue;
+      const tool = rawTool as Record<string, unknown>;
+      if (tool.type === 'function') {
+        directFunctions.push(tool);
+      } else if (tool.type === 'namespace' && typeof tool.name === 'string' && Array.isArray(tool.tools)) {
+        const nsName = tool.name.trim();
+        if (!nsName || isCloudAppsNamespace(nsName)) continue;
+        const subTools = tool.tools.filter((st): st is Record<string, unknown> => Boolean(st && typeof st === 'object'));
+        if (subTools.length === 0) continue;
+        if (isPhasorWorkbenchNamespace(nsName)) {
+          phasorNamespaces.push({ name: nsName, tools: subTools });
+        } else {
+          otherNamespaces.push({ name: nsName, tools: subTools });
+        }
+      }
+    }
+
+    // 1. Register direct top-level function tools first
+    for (const tool of directFunctions) {
+      const fnDef =
+        tool.function && typeof tool.function === 'object'
+          ? (tool.function as Record<string, unknown>)
+          : {
+              name: tool.name,
+              ...(typeof tool.description === 'string' ? { description: tool.description } : {}),
+              ...(tool.parameters ? { parameters: tool.parameters } : {})
+            };
+      if (typeof fnDef.name === 'string' && fnDef.name) {
+        registerTool(fnDef.name, fnDef);
+      }
+    }
+
+    // 2. Flatten Phasor workbench MCP namespace next (prefer non-hashed canonical name first)
+    phasorNamespaces.sort((a, b) => a.name.length - b.name.length);
+    for (const ns of [...phasorNamespaces, ...otherNamespaces]) {
+      for (const st of ns.tools) {
+        if (st.type !== 'function') continue;
+        const fnDef =
+          st.function && typeof st.function === 'object'
+            ? (st.function as Record<string, unknown>)
+            : {
+                name: st.name,
+                ...(typeof st.description === 'string' ? { description: st.description } : {}),
+                ...(st.parameters ? { parameters: st.parameters } : {})
+              };
+        if (typeof fnDef.name === 'string' && fnDef.name) {
+          registerTool(fnDef.name, fnDef, ns.name);
+        }
+      }
+    }
+  }
+
   const messages: ChatMessage[] = [];
 
   if (typeof reqBody.instructions === 'string' && reqBody.instructions.trim()) {
@@ -92,7 +221,9 @@ export function translateResponsesRequestToChat(reqBody: Record<string, unknown>
 
       if (itemType === 'function_call') {
         const callId = String(item.call_id ?? item.id ?? `call_${crypto.randomBytes(6).toString('hex')}`);
-        const name = String(item.name ?? '');
+        const rawName = String(item.name ?? '');
+        const rawNs = typeof item.namespace === 'string' ? item.namespace : '';
+        const name = (rawNs ? reverseNamespaceMap.get(`${rawNs}\0${rawName}`) : undefined) ?? rawName;
         const args = typeof item.arguments === 'string' ? item.arguments : JSON.stringify(item.arguments ?? {});
         const toolCall = {
           id: callId,
@@ -146,44 +277,31 @@ export function translateResponsesRequestToChat(reqBody: Record<string, unknown>
     chatBody.top_p = reqBody.top_p;
   }
 
-  if (Array.isArray(reqBody.tools)) {
-    const fnTools: Array<Record<string, unknown>> = [];
-    for (const rawTool of reqBody.tools) {
-      if (!rawTool || typeof rawTool !== 'object') continue;
-      const tool = rawTool as Record<string, unknown>;
-      if (tool.type === 'function') {
-        const fnDef =
-          tool.function && typeof tool.function === 'object'
-            ? (tool.function as Record<string, unknown>)
-            : {
-                name: tool.name,
-                ...(typeof tool.description === 'string' ? { description: tool.description } : {}),
-                ...(tool.parameters ? { parameters: tool.parameters } : {})
-              };
-        if (fnDef.name) {
-          fnTools.push({ type: 'function', function: fnDef });
-        }
-      }
+  if (fnTools.length > 0) {
+    chatBody.tools = fnTools;
+    if (typeof reqBody.parallel_tool_calls === 'boolean') {
+      chatBody.parallel_tool_calls = reqBody.parallel_tool_calls;
     }
-    if (fnTools.length > 0) {
-      chatBody.tools = fnTools;
-      if (typeof reqBody.parallel_tool_calls === 'boolean') {
-        chatBody.parallel_tool_calls = reqBody.parallel_tool_calls;
-      }
-      if (reqBody.tool_choice !== undefined) {
-        if (typeof reqBody.tool_choice === 'string') {
-          chatBody.tool_choice = reqBody.tool_choice;
-        } else if (reqBody.tool_choice && typeof reqBody.tool_choice === 'object') {
-          const tc = reqBody.tool_choice as Record<string, unknown>;
-          if (tc.type === 'function' && typeof tc.name === 'string') {
-            chatBody.tool_choice = { type: 'function', function: { name: tc.name } };
-          }
+    if (reqBody.tool_choice !== undefined) {
+      if (typeof reqBody.tool_choice === 'string') {
+        chatBody.tool_choice = reqBody.tool_choice;
+      } else if (reqBody.tool_choice && typeof reqBody.tool_choice === 'object') {
+        const tc = reqBody.tool_choice as Record<string, unknown>;
+        if (tc.type === 'function' && typeof tc.name === 'string') {
+          const tcNs = typeof tc.namespace === 'string' ? tc.namespace : '';
+          const mappedChoiceName =
+            (tcNs ? reverseNamespaceMap.get(`${tcNs}\0${tc.name}`) : undefined) ?? tc.name;
+          chatBody.tool_choice = { type: 'function', function: { name: mappedChoiceName } };
         }
       }
     }
   }
 
-  return chatBody;
+  return { chatBody, namespaceMap };
+}
+
+export function translateResponsesRequestToChat(reqBody: Record<string, unknown>): Record<string, unknown> {
+  return translateResponsesRequestToChatWithMap(reqBody).chatBody;
 }
 
 function writeSseEvent(res: http.ServerResponse, eventType: string, payload: Record<string, unknown>): void {
@@ -194,7 +312,8 @@ function writeSseEvent(res: http.ServerResponse, eventType: string, payload: Rec
 async function streamChatToResponsesSse(
   upstreamRes: Response,
   res: http.ServerResponse,
-  requestedModel: string
+  requestedModel: string,
+  namespaceMap?: Map<string, NamespaceToolTarget>
 ): Promise<void> {
   const responseId = `resp_${crypto.randomBytes(12).toString('hex')}`;
   const createdAt = Math.floor(Date.now() / 1000);
@@ -280,12 +399,13 @@ async function streamChatToResponsesSse(
         output_index: tc.outputIndex,
         arguments: tc.arguments
       });
-      const doneItem = {
+      const nsTarget = namespaceMap?.get(tc.name);
+      const doneItem: Record<string, unknown> = {
         id: tc.id,
         type: 'function_call',
         status: 'completed',
         call_id: tc.callId,
-        name: tc.name,
+        ...(nsTarget ? { namespace: nsTarget.namespace, name: nsTarget.name } : { name: tc.name }),
         arguments: tc.arguments
       };
       completedItems.push(doneItem);
@@ -365,9 +485,17 @@ async function streamChatToResponsesSse(
       const outputIndex = nextOutputIndex++;
       entry = { id, outputIndex, callId, name, arguments: '', closed: false };
       toolCalls.set(index, entry);
+      const nsTarget = namespaceMap?.get(name);
       emit('response.output_item.added', {
         output_index: outputIndex,
-        item: { id, type: 'function_call', status: 'in_progress', call_id: callId, name, arguments: '' }
+        item: {
+          id,
+          type: 'function_call',
+          status: 'in_progress',
+          call_id: callId,
+          ...(nsTarget ? { namespace: nsTarget.namespace, name: nsTarget.name } : { name }),
+          arguments: ''
+        }
       });
     } else {
       if (typeof rawTc.id === 'string' && rawTc.id) entry.callId = rawTc.id;
@@ -582,7 +710,7 @@ export async function startOpenAiResponsesBridge(
         return;
       }
 
-      const chatBody = translateResponsesRequestToChat(parsedReq);
+      const { chatBody, namespaceMap } = translateResponsesRequestToChatWithMap(parsedReq);
       const chatUrl = normalizedBase.endsWith('/chat/completions')
         ? normalizedBase
         : `${normalizedBase}/chat/completions`;
@@ -603,7 +731,7 @@ export async function startOpenAiResponsesBridge(
         return;
       }
 
-      await streamChatToResponsesSse(chatRes, res, String(parsedReq.model ?? ''));
+      await streamChatToResponsesSse(chatRes, res, String(parsedReq.model ?? ''), namespaceMap);
     } catch (err) {
       if (!res.headersSent) {
         const message = err instanceof Error ? err.message : String(err);

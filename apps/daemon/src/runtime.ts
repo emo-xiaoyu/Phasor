@@ -3275,6 +3275,7 @@ function send(obj) {
 function authHeaders(extra) {
   return {
     'Content-Type': 'application/json',
+    'X-Phasor-Mcp-Bridge': 'stdio',
     ...(ACCESS_TOKEN ? { Authorization: 'Bearer ' + ACCESS_TOKEN } : {}),
     ...(extra || {})
   };
@@ -8897,6 +8898,7 @@ rl.on('line', async (line) => {
   delegateAgentsFromMcp(params: {
     taskId?: string;
     callerRunId?: string;
+    viaStdioBridge?: boolean;
     mode: 'parallel' | 'pipeline';
     summary?: string;
     tasks: Array<{
@@ -9002,6 +9004,77 @@ rl.on('line', async (line) => {
       callerRunId: callerRun?.id ?? null,
       steps
     });
+
+    // When an agent invokes /api/mcp/rpc directly via HTTP fallback (e.g. curl/Invoke-RestMethod)
+    // instead of a native MCP tool call, synthesize a structured phasor_delegate_agents trace node
+    // so ExecutionTraceView renders the exact same "委派智能体" step with target icons and mode pill.
+    if (callerRun && !params.viaStdioBridge) {
+      const runNodes = this.trees.list(taskId).filter((n) => n.runId === callerRun.id);
+      const alreadyHasDelegationNode = runNodes.some(
+        (n) =>
+          n.type === 'tool_call' &&
+          (String(n.meta?.toolName ?? '')
+            .toLowerCase()
+            .includes('phasor_delegate_agents') ||
+            (typeof n.content === 'string' &&
+              n.content.includes('phasor_delegate_agents') &&
+              n.content.includes('"tasks"')))
+      );
+      if (!alreadyHasDelegationNode) {
+        const dispatchCallId = `http-delegate-${crypto.randomUUID().slice(0, 8)}`;
+        const dispatchArgs = {
+          mode: effectiveMode,
+          summary: originalPrompt,
+          tasks: steps.map((st, idx) => ({
+            agent: normalizeMentionAlias(st.rawMention),
+            prompt: st.body,
+            capability: st.capability ?? 'write',
+            ...(st.ref ? { ref: st.ref } : {}),
+            ...(runs[idx]?.model ? { model: runs[idx].model } : {})
+          }))
+        };
+        const lastNode = this.trees.getLatestNode(taskId);
+        const callNode = this.appendNode({
+          taskId,
+          runId: callerRun.id,
+          parentId: lastNode?.id ?? null,
+          type: 'tool_call',
+          agentId: callerRun.agentId,
+          title: 'phasor_delegate_agents',
+          content: JSON.stringify(dispatchArgs, null, 2),
+          meta: {
+            toolName: 'phasor_delegate_agents',
+            toolCallId: dispatchCallId,
+            acpKind: 'other',
+            model: callerRun.model
+          }
+        });
+        this.appendNode({
+          taskId,
+          runId: callerRun.id,
+          parentId: callNode.id,
+          type: 'tool_result',
+          agentId: callerRun.agentId,
+          title: 'phasor_delegate_agents',
+          content: JSON.stringify(
+            {
+              ok: true,
+              batchId: batchId ?? null,
+              mode: effectiveMode,
+              dispatched: runs.map((r) => ({ agentId: r.agentId, runId: r.id }))
+            },
+            null,
+            2
+          ),
+          meta: {
+            toolName: 'phasor_delegate_agents',
+            toolCallId: dispatchCallId,
+            acpKind: 'other',
+            model: callerRun.model
+          }
+        });
+      }
+    }
 
     return {
       ok: true,

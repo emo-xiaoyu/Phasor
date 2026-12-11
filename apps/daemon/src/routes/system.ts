@@ -516,7 +516,8 @@ export function registerSystemRoutes(
     const body = (await c.req.json()) as McpJsonRpcRequest | McpJsonRpcRequest[];
     const callerCtx = {
       taskId: c.req.header('x-phasor-task-id')?.trim() || undefined,
-      runId: c.req.header('x-phasor-run-id')?.trim() || undefined
+      runId: c.req.header('x-phasor-run-id')?.trim() || undefined,
+      viaStdioBridge: c.req.header('x-phasor-mcp-bridge')?.trim() === 'stdio'
     };
     if (Array.isArray(body)) {
       const results = (
