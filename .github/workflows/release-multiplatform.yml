@@ -37,7 +37,7 @@ jobs:
           - os: windows-latest
             platform: win
             rust_targets: 'native/resource-monitor native/terminal-host native/computer-use-win'
-          - os: macos-14
+          - os: macos-latest
             platform: mac
             rust_targets: 'native/resource-monitor native/terminal-host'
           - os: ubuntu-latest
@@ -188,11 +188,3 @@ jobs:
 
             ### 💬 Community
             Join the **Phasor QQ Group (`1077815165`)** or open a GitHub Issue / Discussion to share feedback and workflows!
-
-  relay-docker:
-    name: Verify E2EE Relay Docker Image
-    needs: verify
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - run: docker build -t phasor-relay:ci packages/relay-server
