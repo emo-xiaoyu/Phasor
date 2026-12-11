@@ -1,5 +1,5 @@
 import type { CanvasAccent } from '@phasor/protocol';
-import { NodeResizer, type Node, type NodeProps } from '@xyflow/react';
+import { NodeResizer, useReactFlow, type Node, type NodeProps } from '@xyflow/react';
 import {
   ChevronDown,
   ChevronUp,
@@ -12,9 +12,11 @@ import {
   Maximize2,
   Pin,
   Radio,
+  Pencil,
   Send,
   RefreshCw,
   StickyNote,
+  Trash2,
   X
 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
@@ -23,6 +25,7 @@ import { useI18n } from '../i18n';
 import { getContainedTaskIdsInSection } from '../lib/canvas-geometry';
 import { parseUnifiedDiffFiles } from '../lib/diff-utils';
 import { usePhasorStore } from '../store';
+import { ContextMenu, type ContextMenuEntry, type ContextMenuState } from './ContextMenu';
 import {
   HtmlWidgetPreviewBlock,
   MermaidDiagramBlock,
@@ -89,12 +92,14 @@ export function StickyNoteNode({ data }: NodeProps<Node<CanvasWidgetNodeData>>) 
     selectedTaskId,
     updateCanvasWidget,
     removeCanvasWidget,
+    addCanvasWidget,
     insertTextIntoComposer
   } = usePhasorStore();
   const { locale } = useI18n();
   const isZh = locale === 'zh';
   const widget = canvasWidgets.find((w) => w.id === data.widgetId);
   const [editingTitle, setEditingTitle] = useState(false);
+  const [ctxMenu, setCtxMenu] = useState<ContextMenuState<null> | null>(null);
 
   if (!widget) return null;
   const palette = WIDGET_ACCENTS[widget.accent] ?? WIDGET_ACCENTS.amber;
@@ -127,6 +132,11 @@ export function StickyNoteNode({ data }: NodeProps<Node<CanvasWidgetNodeData>>) 
         }
       />
       <div
+        onContextMenu={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          setCtxMenu({ x: e.clientX, y: e.clientY, data: null });
+        }}
         className={`phasor-canvas-drag-handle flex h-9 shrink-0 cursor-grab items-center justify-between gap-2 rounded-t-2xl border-b border-black/5 px-3 active:cursor-grabbing ${palette.header}`}
       >
         <div className="flex min-w-0 flex-1 items-center gap-1.5">
@@ -198,16 +208,73 @@ export function StickyNoteNode({ data }: NodeProps<Node<CanvasWidgetNodeData>>) 
         placeholder={isZh ? '输入需求说明、验收清单或架构备忘...' : 'Write notes, acceptance checklist, or architecture ideas...'}
         className="nodrag nowheel min-h-0 flex-1 resize-none rounded-b-2xl bg-transparent p-3 text-[12px] leading-relaxed text-slate-800 outline-none placeholder:text-slate-400"
       />
+      <ContextMenu
+        open={Boolean(ctxMenu)}
+        x={ctxMenu?.x ?? 0}
+        y={ctxMenu?.y ?? 0}
+        onClose={() => setCtxMenu(null)}
+        items={[
+          { kind: 'label', label: widget.title || (isZh ? '便签' : 'Sticky Note') },
+          {
+            id: 'sticky-rename',
+            label: isZh ? '重命名标题' : 'Rename Title',
+            icon: <Pencil className="h-3.5 w-3.5 text-slate-500" />,
+            onSelect: () => setEditingTitle(true)
+          },
+          ...(selectedTaskId && widget.content?.trim()
+            ? [
+                {
+                  id: 'sticky-send-chat',
+                  label: isZh ? '发送到选中窗口输入框' : 'Send to Selected Window',
+                  icon: <Send className="h-3.5 w-3.5 text-sky-600" />,
+                  onSelect: () => insertTextIntoComposer(selectedTaskId, widget.content ?? '')
+                } as ContextMenuEntry
+              ]
+            : []),
+          {
+            id: 'sticky-copy',
+            label: isZh ? '复制便签内容' : 'Copy Note Text',
+            icon: <Copy className="h-3.5 w-3.5 text-slate-500" />,
+            onSelect: () => void navigator.clipboard?.writeText(widget.content ?? '')
+          },
+          {
+            id: 'sticky-dup',
+            label: isZh ? '复制便签卡片' : 'Duplicate Note',
+            icon: <StickyNote className="h-3.5 w-3.5 text-amber-600" />,
+            onSelect: () =>
+              addCanvasWidget({
+                ...widget,
+                id: undefined,
+                x: widget.x + 32,
+                y: widget.y + 32
+              })
+          },
+          {
+            id: 'sticky-color',
+            label: isZh ? '切换卡片颜色' : 'Cycle Color',
+            onSelect: cycleAccent
+          },
+          { kind: 'separator' },
+          {
+            id: 'sticky-delete',
+            label: isZh ? '删除便签' : 'Delete Note',
+            icon: <Trash2 className="h-3.5 w-3.5 text-rose-500" />,
+            danger: true,
+            onSelect: () => removeCanvasWidget(widget.id)
+          }
+        ]}
+      />
     </div>
   );
 }
 
 export function PinnedPreviewNode({ data }: NodeProps<Node<CanvasWidgetNodeData>>) {
-  const { canvasWidgets, updateCanvasWidget, removeCanvasWidget } = usePhasorStore();
+  const { canvasWidgets, addCanvasWidget, updateCanvasWidget, removeCanvasWidget } = usePhasorStore();
   const { locale } = useI18n();
   const isZh = locale === 'zh';
   const widget = canvasWidgets.find((w) => w.id === data.widgetId);
   const [copied, setCopied] = useState(false);
+  const [ctxMenu, setCtxMenu] = useState<ContextMenuState<null> | null>(null);
 
   if (!widget) return null;
   const palette = WIDGET_ACCENTS[widget.accent] ?? WIDGET_ACCENTS.violet;
@@ -234,6 +301,11 @@ export function PinnedPreviewNode({ data }: NodeProps<Node<CanvasWidgetNodeData>
         }
       />
       <div
+        onContextMenu={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          setCtxMenu({ x: e.clientX, y: e.clientY, data: null });
+        }}
         className={`phasor-canvas-drag-handle flex h-10 shrink-0 cursor-grab items-center justify-between gap-2 rounded-t-2xl border-b border-slate-200/80 px-3 active:cursor-grabbing ${palette.header}`}
       >
         <div className="flex min-w-0 items-center gap-2">
@@ -294,6 +366,51 @@ export function PinnedPreviewNode({ data }: NodeProps<Node<CanvasWidgetNodeData>
           />
         )}
       </div>
+      <ContextMenu
+        open={Boolean(ctxMenu)}
+        x={ctxMenu?.x ?? 0}
+        y={ctxMenu?.y ?? 0}
+        onClose={() => setCtxMenu(null)}
+        items={[
+          { kind: 'label', label: widget.title },
+          {
+            id: 'prev-copy',
+            label: isZh ? '复制预览源码' : 'Copy Source Code',
+            icon: <Copy className="h-3.5 w-3.5 text-slate-500" />,
+            onSelect: () => void navigator.clipboard?.writeText(widget.content ?? '')
+          },
+          {
+            id: 'prev-dup',
+            label: isZh ? '复制预览卡片' : 'Duplicate Preview Card',
+            icon: <Pin className="h-3.5 w-3.5 text-violet-600" />,
+            onSelect: () =>
+              addCanvasWidget({
+                ...widget,
+                id: undefined,
+                x: widget.x + 40,
+                y: widget.y + 40
+              })
+          },
+          {
+            id: 'prev-size',
+            label: isZh ? '切换大/标准尺寸' : 'Toggle Large / Normal Size',
+            icon: <Maximize2 className="h-3.5 w-3.5 text-sky-600" />,
+            onSelect: () =>
+              updateCanvasWidget(widget.id, {
+                width: widget.width > 760 ? 560 : 880,
+                height: widget.height > 620 ? 440 : 680
+              })
+          },
+          { kind: 'separator' },
+          {
+            id: 'prev-del',
+            label: isZh ? '移除预览卡片' : 'Remove Preview Card',
+            icon: <Trash2 className="h-3.5 w-3.5 text-rose-500" />,
+            danger: true,
+            onSelect: () => removeCanvasWidget(widget.id)
+          }
+        ]}
+      />
     </div>
   );
 }
@@ -311,6 +428,8 @@ export function SectionFrameNode({ data }: NodeProps<Node<CanvasWidgetNodeData>>
   const isZh = locale === 'zh';
   const widget = canvasWidgets.find((w) => w.id === data.widgetId);
   const [editingTitle, setEditingTitle] = useState(false);
+  const { fitBounds } = useReactFlow();
+  const [ctxMenu, setCtxMenu] = useState<ContextMenuState<null> | null>(null);
 
   if (!widget) return null;
   const palette = WIDGET_ACCENTS[widget.accent] ?? WIDGET_ACCENTS.sky;
@@ -345,6 +464,22 @@ export function SectionFrameNode({ data }: NodeProps<Node<CanvasWidgetNodeData>>
       />
 
       <div
+        onDoubleClick={() =>
+          void fitBounds(
+            {
+              x: widget.x,
+              y: widget.y,
+              width: widget.width,
+              height: widget.collapsed ? 46 : widget.height
+            },
+            { padding: 0.12, duration: 280 }
+          )
+        }
+        onContextMenu={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          setCtxMenu({ x: e.clientX, y: e.clientY, data: null });
+        }}
         className={`phasor-canvas-drag-handle flex h-10 shrink-0 cursor-grab items-center justify-between gap-2 px-4 active:cursor-grabbing ${
           widget.collapsed ? 'rounded-3xl' : 'rounded-t-3xl border-b border-black/5'
         } ${palette.header}`}
@@ -415,6 +550,64 @@ export function SectionFrameNode({ data }: NodeProps<Node<CanvasWidgetNodeData>>
           </button>
         </div>
       </div>
+      <ContextMenu
+        open={Boolean(ctxMenu)}
+        x={ctxMenu?.x ?? 0}
+        y={ctxMenu?.y ?? 0}
+        onClose={() => setCtxMenu(null)}
+        items={[
+          { kind: 'label', label: `${widget.title} (${containedIds.length})` },
+          {
+            id: 'sec-fit',
+            label: isZh ? '缩放聚焦此分组' : 'Fit Section in View',
+            icon: <Maximize2 className="h-3.5 w-3.5 text-sky-600" />,
+            onSelect: () =>
+              void fitBounds(
+                {
+                  x: widget.x,
+                  y: widget.y,
+                  width: widget.width,
+                  height: widget.collapsed ? 46 : widget.height
+                },
+                { padding: 0.12, duration: 280 }
+              )
+          },
+          {
+            id: 'sec-broadcast',
+            label: isZh ? '向组内全部窗口广播' : 'Broadcast to Group',
+            icon: <Radio className="h-3.5 w-3.5 text-sky-600" />,
+            disabled: containedIds.length === 0,
+            onSelect: () => {
+              setCanvasBroadcastTasks(containedIds);
+              setCanvasBroadcastOpen(true);
+            }
+          },
+          {
+            id: 'sec-rename',
+            label: isZh ? '重命名分组' : 'Rename Section',
+            icon: <Pencil className="h-3.5 w-3.5 text-slate-500" />,
+            onSelect: () => setEditingTitle(true)
+          },
+          {
+            id: 'sec-collapse',
+            label: widget.collapsed ? (isZh ? '展开分组框' : 'Expand Section') : isZh ? '折叠为胶囊' : 'Collapse Section',
+            onSelect: () => updateCanvasWidget(widget.id, { collapsed: !widget.collapsed })
+          },
+          {
+            id: 'sec-color',
+            label: isZh ? '切换分组颜色' : 'Cycle Accent Color',
+            onSelect: cycleAccent
+          },
+          { kind: 'separator' },
+          {
+            id: 'sec-delete',
+            label: isZh ? '删除分组框（保留窗口）' : 'Remove Frame (Keep Windows)',
+            icon: <Trash2 className="h-3.5 w-3.5 text-rose-500" />,
+            danger: true,
+            onSelect: () => removeCanvasWidget(widget.id)
+          }
+        ]}
+      />
     </div>
   );
 }
@@ -436,6 +629,7 @@ export function FileDiffWidgetNode({ data }: NodeProps<Node<CanvasWidgetNodeData
   const [text, setText] = useState('');
   const [error, setError] = useState<string | null>(null);
 
+  const [ctxMenu, setCtxMenu] = useState<ContextMenuState<null> | null>(null);
   const taskId = widget?.sourceTaskId ?? selectedTaskId;
   const filePath = widget?.filePath ?? '';
   const isDiff = Boolean(widget?.diffMode);
@@ -490,7 +684,14 @@ export function FileDiffWidgetNode({ data }: NodeProps<Node<CanvasWidgetNodeData
         }}
       />
 
-      <div className="phasor-canvas-drag-handle flex h-10 shrink-0 cursor-grab items-center justify-between gap-2 border-b border-emerald-200/70 bg-emerald-50/75 px-3 active:cursor-grabbing">
+      <div
+        onContextMenu={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          setCtxMenu({ x: e.clientX, y: e.clientY, data: null });
+        }}
+        className="phasor-canvas-drag-handle flex h-10 shrink-0 cursor-grab items-center justify-between gap-2 border-b border-emerald-200/70 bg-emerald-50/75 px-3 active:cursor-grabbing"
+      >
         <div className="flex min-w-0 items-center gap-1.5">
           {isDiff ? (
             <FileDiff className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
@@ -586,17 +787,76 @@ export function FileDiffWidgetNode({ data }: NodeProps<Node<CanvasWidgetNodeData
           <pre className="whitespace-pre p-3 text-slate-800">{text.slice(0, 60_000)}</pre>
         )}
       </div>
+      <ContextMenu
+        open={Boolean(ctxMenu)}
+        x={ctxMenu?.x ?? 0}
+        y={ctxMenu?.y ?? 0}
+        onClose={() => setCtxMenu(null)}
+        items={[
+          { kind: 'label', label: filePath || widget.title },
+          {
+            id: 'fd-mode',
+            label: isDiff ? (isZh ? '切换查看完整源码' : 'Switch to Source View') : isZh ? '切换查看 Git Diff' : 'Switch to Diff View',
+            icon: isDiff ? <FileCode2 className="h-3.5 w-3.5 text-sky-600" /> : <FileDiff className="h-3.5 w-3.5 text-emerald-600" />,
+            onSelect: () => updateCanvasWidget(widget.id, { diffMode: !isDiff })
+          },
+          {
+            id: 'fd-refresh',
+            label: isZh ? '刷新内容' : 'Refresh',
+            icon: <RefreshCw className="h-3.5 w-3.5 text-slate-500" />,
+            onSelect: () => void loadContent()
+          },
+          ...(selectedTaskId && filePath
+            ? [
+                {
+                  id: 'fd-send',
+                  label: isZh ? '引用 @file 到选中窗口' : 'Reference @file in Selected Window',
+                  icon: <Send className="h-3.5 w-3.5 text-sky-600" />,
+                  onSelect: () => insertTextIntoComposer(selectedTaskId, `@${filePath} `)
+                } as ContextMenuEntry
+              ]
+            : []),
+          ...(taskId && filePath
+            ? [
+                {
+                  id: 'fd-open',
+                  label: isZh ? '在文件面板打开' : 'Open in Files Pane',
+                  icon: <Maximize2 className="h-3.5 w-3.5 text-emerald-600" />,
+                  onSelect: () => {
+                    setViewMode('chat');
+                    void openFileInInspector(taskId, filePath, { preferDiff: isDiff });
+                  }
+                } as ContextMenuEntry
+              ]
+            : []),
+          {
+            id: 'fd-copy',
+            label: isZh ? '复制文件路径' : 'Copy File Path',
+            icon: <Copy className="h-3.5 w-3.5 text-slate-500" />,
+            onSelect: () => void navigator.clipboard?.writeText(filePath)
+          },
+          { kind: 'separator' },
+          {
+            id: 'fd-del',
+            label: isZh ? '移除文件卡片' : 'Remove File Card',
+            icon: <Trash2 className="h-3.5 w-3.5 text-rose-500" />,
+            danger: true,
+            onSelect: () => removeCanvasWidget(widget.id)
+          }
+        ]}
+      />
     </div>
   );
 }
 
 export function BrowserWidgetNode({ data }: NodeProps<Node<CanvasWidgetNodeData>>) {
-  const { canvasWidgets, updateCanvasWidget, removeCanvasWidget } = usePhasorStore();
+  const { canvasWidgets, addCanvasWidget, updateCanvasWidget, removeCanvasWidget } = usePhasorStore();
   const { locale } = useI18n();
   const isZh = locale === 'zh';
   const widget = canvasWidgets.find((w) => w.id === data.widgetId);
   const [urlDraft, setUrlDraft] = useState(widget?.url || 'http://localhost:5173');
   const [nonce, setNonce] = useState(0);
+  const [ctxMenu, setCtxMenu] = useState<ContextMenuState<null> | null>(null);
 
   useEffect(() => {
     if (widget?.url) setUrlDraft(widget.url);
@@ -632,7 +892,14 @@ export function BrowserWidgetNode({ data }: NodeProps<Node<CanvasWidgetNodeData>
         }}
       />
 
-      <div className="phasor-canvas-drag-handle flex h-10 shrink-0 cursor-grab items-center justify-between gap-2 border-b border-sky-200/70 bg-sky-50/75 px-2.5 active:cursor-grabbing">
+      <div
+        onContextMenu={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          setCtxMenu({ x: e.clientX, y: e.clientY, data: null });
+        }}
+        className="phasor-canvas-drag-handle flex h-10 shrink-0 cursor-grab items-center justify-between gap-2 border-b border-sky-200/70 bg-sky-50/75 px-2.5 active:cursor-grabbing"
+      >
         <Globe className="h-3.5 w-3.5 shrink-0 text-sky-600" />
         <form onSubmit={handleNavigate} className="nodrag flex min-w-0 flex-1 items-center gap-1">
           <input
@@ -678,6 +945,53 @@ export function BrowserWidgetNode({ data }: NodeProps<Node<CanvasWidgetNodeData>
           className="h-full w-full border-0 bg-white"
         />
       </div>
+      <ContextMenu
+        open={Boolean(ctxMenu)}
+        x={ctxMenu?.x ?? 0}
+        y={ctxMenu?.y ?? 0}
+        onClose={() => setCtxMenu(null)}
+        items={[
+          { kind: 'label', label: activeUrl },
+          {
+            id: 'br-reload',
+            label: isZh ? '刷新页面' : 'Reload Page',
+            icon: <RefreshCw className="h-3.5 w-3.5 text-sky-600" />,
+            onSelect: () => setNonce((n) => n + 1)
+          },
+          {
+            id: 'br-copy',
+            label: isZh ? '复制 URL' : 'Copy URL',
+            icon: <Copy className="h-3.5 w-3.5 text-slate-500" />,
+            onSelect: () => void navigator.clipboard?.writeText(activeUrl)
+          },
+          {
+            id: 'br-ext',
+            label: isZh ? '外部浏览器打开' : 'Open in External Browser',
+            icon: <ExternalLink className="h-3.5 w-3.5 text-slate-500" />,
+            onSelect: () => void openExternalBrowserUrl(activeUrl)
+          },
+          {
+            id: 'br-dup',
+            label: isZh ? '复制浏览器卡片' : 'Duplicate Browser Card',
+            icon: <Globe className="h-3.5 w-3.5 text-sky-600" />,
+            onSelect: () =>
+              addCanvasWidget({
+                ...widget,
+                id: undefined,
+                x: widget.x + 40,
+                y: widget.y + 40
+              })
+          },
+          { kind: 'separator' },
+          {
+            id: 'br-del',
+            label: isZh ? '移除浏览器卡片' : 'Remove Browser Card',
+            icon: <Trash2 className="h-3.5 w-3.5 text-rose-500" />,
+            danger: true,
+            onSelect: () => removeCanvasWidget(widget.id)
+          }
+        ]}
+      />
     </div>
   );
 }

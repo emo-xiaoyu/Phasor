@@ -2,6 +2,9 @@ import type { CanvasAccent, CanvasLayoutPreset } from '@phasor/protocol';
 import {
   applyNodeChanges,
   Background,
+  BaseEdge,
+  EdgeLabelRenderer,
+  getSmoothStepPath,
   Handle,
   MiniMap,
   NodeResizer,
@@ -13,6 +16,7 @@ import {
   useViewport,
   type Connection,
   type Edge,
+  type EdgeProps,
   type Node,
   type NodeChange,
   type NodeProps
@@ -32,6 +36,7 @@ import {
   Globe,
   Grid,
   HelpCircle,
+  Hand,
   Layers,
   LayoutGrid,
   Magnet,
@@ -45,6 +50,7 @@ import {
   Plus,
   Radio,
   Redo2,
+  Search,
   RefreshCw,
   Send,
   ShieldAlert,
@@ -59,7 +65,12 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api';
 import { useI18n } from '../i18n';
-import { computeSnapAlignment, getContainedTaskIdsInSection } from '../lib/canvas-geometry';
+import {
+  type CanvasQuickJumpItem,
+  computeSnapAlignment,
+  filterCanvasQuickJumpItems,
+  getContainedTaskIdsInSection
+} from '../lib/canvas-geometry';
 import { parseUnifiedDiffFiles } from '../lib/diff-utils';
 import { usePhasorStore } from '../store';
 import { AgentBrandIcon } from './AgentBrandIcon';
@@ -610,6 +621,135 @@ const nodeTypes = {
   browserWidget: BrowserWidgetNode
 };
 
+interface OpticalPipelineEdgeData extends Record<string, unknown> {
+  pipelineId: string;
+  enabled: boolean;
+  pulsing: boolean;
+  promptPrefix?: string;
+  isZh: boolean;
+  onTriggerNow: (id: string) => void;
+  onEditPrompt: (id: string) => void;
+  onToggle: (id: string) => void;
+}
+
+function OpticalPipelineEdge({
+  id,
+  sourceX,
+  sourceY,
+  targetX,
+  targetY,
+  sourcePosition,
+  targetPosition,
+  data
+}: EdgeProps<Edge<OpticalPipelineEdgeData>>) {
+  const [edgePath, labelX, labelY] = getSmoothStepPath({
+    sourceX,
+    sourceY,
+    sourcePosition,
+    targetX,
+    targetY,
+    targetPosition,
+    borderRadius: 16
+  });
+  const enabled = data?.enabled ?? true;
+  const pulsing = Boolean(data?.pulsing && enabled);
+  const isZh = data?.isZh ?? true;
+  const shortPrefix = data?.promptPrefix?.trim()
+    ? data.promptPrefix.trim().slice(0, 18) + (data.promptPrefix.trim().length > 18 ? '…' : '')
+    : isZh
+      ? '自动流水线'
+      : 'Auto-Pipe';
+
+  return (
+    <>
+      {pulsing && (
+        <path
+          d={edgePath}
+          fill="none"
+          stroke="#a78bfa"
+          strokeWidth={7}
+          strokeOpacity={0.25}
+          className="pointer-events-none"
+        />
+      )}
+      <BaseEdge
+        id={id}
+        path={edgePath}
+        style={{
+          stroke: enabled ? (pulsing ? '#7c3aed' : '#8b5cf6') : '#cbd5e1',
+          strokeWidth: enabled ? (pulsing ? 3 : 2.4) : 1.6,
+          strokeDasharray: enabled ? undefined : '6 4'
+        }}
+      />
+      {pulsing && (
+        <circle r="4.5" fill="#7c3aed" stroke="#ffffff" strokeWidth="1.5" className="pointer-events-none">
+          <animateMotion dur="1.5s" repeatCount="indefinite" path={edgePath} />
+        </circle>
+      )}
+      <EdgeLabelRenderer>
+        <div
+          style={{
+            position: 'absolute',
+            transform: `translate(-50%, -50%) translate(${labelX}px,${labelY}px)`,
+            pointerEvents: 'all'
+          }}
+          className="nodrag nopan group/edge inline-flex items-center gap-1 rounded-full border border-violet-200/90 bg-white/95 px-2 py-0.5 text-[10px] font-semibold shadow-sm backdrop-blur-xs transition hover:border-violet-400"
+        >
+          <span
+            className={`h-1.5 w-1.5 rounded-full ${
+              !enabled ? 'bg-slate-300' : pulsing ? 'bg-violet-600 animate-ping' : 'bg-violet-500'
+            }`}
+          />
+          <span className={enabled ? 'text-violet-700' : 'text-slate-400'}>
+            {enabled ? shortPrefix : isZh ? '已暂停' : 'Paused'}
+          </span>
+          {data && (
+            <span className="ml-0.5 hidden items-center gap-0.5 group-hover/edge:inline-flex">
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  data.onTriggerNow(data.pipelineId);
+                }}
+                title={isZh ? '立即触发一次流转' : 'Run pipeline once now'}
+                className="rounded p-0.5 text-emerald-600 hover:bg-emerald-50"
+              >
+                <Play className="h-2.5 w-2.5 fill-current" />
+              </button>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  data.onEditPrompt(data.pipelineId);
+                }}
+                title={isZh ? '编辑流水线提示词模板' : 'Edit pipeline prompt template'}
+                className="rounded p-0.5 text-slate-500 hover:bg-slate-100 hover:text-violet-700"
+              >
+                <Pencil className="h-2.5 w-2.5" />
+              </button>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  data.onToggle(data.pipelineId);
+                }}
+                title={enabled ? (isZh ? '暂停自动触发' : 'Pause') : isZh ? '恢复自动触发' : 'Resume'}
+                className="rounded p-0.5 text-slate-500 hover:bg-slate-100 hover:text-amber-600"
+              >
+                {enabled ? <Pause className="h-2.5 w-2.5" /> : <Play className="h-2.5 w-2.5" />}
+              </button>
+            </span>
+          )}
+        </div>
+      </EdgeLabelRenderer>
+    </>
+  );
+}
+
+const edgeTypes = {
+  opticalPipeline: OpticalPipelineEdge
+};
+
 function CanvasWorkspace() {
   const {
     tasks,
@@ -655,6 +795,9 @@ function CanvasWorkspace() {
     addCanvasPipeline,
     removeCanvasPipeline,
     toggleCanvasPipeline,
+    updateCanvasPipeline,
+    triggerCanvasPipelineNow,
+    setCanvasBoardViewport,
     createCanvasBoard,
     switchCanvasBoard,
     renameCanvasBoard,
@@ -668,7 +811,7 @@ function CanvasWorkspace() {
   } = usePhasorStore();
   const { t, locale } = useI18n();
   const isZh = locale === 'zh';
-  const { fitView, fitBounds, zoomIn, zoomOut, zoomTo, screenToFlowPosition } = useReactFlow();
+  const { fitView, fitBounds, zoomIn, zoomOut, zoomTo, setViewport, screenToFlowPosition } = useReactFlow();
   const viewport = useViewport();
 
   const [rfNodes, setRfNodes] = useState<Node[]>([]);
@@ -684,6 +827,12 @@ function CanvasWorkspace() {
   const [aggregateDiffOpen, setAggregateDiffOpen] = useState(false);
   const [aggregateDiffLoading, setAggregateDiffLoading] = useState(false);
   const [spotlightTaskId, setSpotlightTaskId] = useState<string | null>(null);
+  const [spaceHeld, setSpaceHeld] = useState(false);
+  const [quickJumpOpen, setQuickJumpOpen] = useState(false);
+  const [quickJumpQuery, setQuickJumpQuery] = useState('');
+  const [quickJumpIdx, setQuickJumpIdx] = useState(0);
+  const [connectPromptDraft, setConnectPromptDraft] = useState('');
+  const [pulseClock, setPulseClock] = useState(() => Date.now());
   const [pendingConnect, setPendingConnect] = useState<{
     sourceTaskId: string;
     targetTaskId: string;
@@ -702,6 +851,33 @@ function CanvasWorkspace() {
   const didInitialFitRef = useRef(false);
   const lastHandledFocusSeqRef = useRef<number>(canvasFocusSeq?.seq ?? 0);
   const sectionDragOriginRef = useRef<Record<string, { x: number; y: number; childIds: string[] }>>({});
+  const lastBoardIdRef = useRef<string>(activeCanvasBoardId);
+
+  // Refresh pulse visual state shortly after pipeline triggers so optical beam gracefully settles
+  useEffect(() => {
+    const hasFreshPulse = canvasPipelines.some(
+      (p) => p.lastTriggeredAt && Date.now() - p.lastTriggeredAt < 12000
+    );
+    if (!hasFreshPulse) return;
+    const id = window.setInterval(() => setPulseClock(Date.now()), 2000);
+    return () => window.clearInterval(id);
+  }, [canvasPipelines]);
+
+  // Restore per-board saved viewport (pan & zoom) when switching between Multi-Boards
+  useEffect(() => {
+    if (lastBoardIdRef.current === activeCanvasBoardId) return;
+    lastBoardIdRef.current = activeCanvasBoardId;
+    const board = usePhasorStore
+      .getState()
+      .canvasBoards.find((b) => b.id === activeCanvasBoardId);
+    requestAnimationFrame(() => {
+      if (board?.viewport) {
+        void setViewport(board.viewport, { duration: 240 });
+      } else {
+        void fitView({ padding: 0.12, duration: 240 });
+      }
+    });
+  }, [activeCanvasBoardId, setViewport, fitView]);
 
   useEffect(() => {
     ensureCanvasInitialized();
@@ -740,9 +916,20 @@ function CanvasWorkspace() {
     [spotlightTaskId, viewport.zoom, fitView, fitBounds]
   );
 
-  // Keyboard shortcuts: Undo/Redo, Ctrl+0 FitView, 1-9 jump to Nth window
+  // Keyboard shortcuts: Space+Drag Hand Pan, Ctrl+K Quick-Jump, Undo/Redo, Ctrl+0 FitView, 1-9 jump
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setQuickJumpOpen((open) => {
+          if (!open) {
+            setQuickJumpQuery('');
+            setQuickJumpIdx(0);
+          }
+          return !open;
+        });
+        return;
+      }
       const target = e.target as HTMLElement | null;
       if (
         target &&
@@ -750,6 +937,11 @@ function CanvasWorkspace() {
           target.tagName === 'TEXTAREA' ||
           target.isContentEditable)
       ) {
+        return;
+      }
+      if (e.code === 'Space' && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        e.preventDefault();
+        setSpaceHeld(true);
         return;
       }
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
@@ -773,8 +965,20 @@ function CanvasWorkspace() {
         }
       }
     };
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.code === 'Space') {
+        setSpaceHeld(false);
+      }
+    };
+    const onBlur = () => setSpaceHeld(false);
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onBlur);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onBlur);
+    };
   }, [undoCanvasLayout, redoCanvasLayout, fitView, selectTask, requestCanvasFocus]);
 
   const handleHeaderContextMenu = useCallback((e: React.MouseEvent, taskId: string) => {
@@ -896,6 +1100,22 @@ function CanvasWorkspace() {
   }, [canvasFocusSeq, fitBounds]);
 
   // Combine live Auto-Pipeline edges + optional shared-workspace relation beams
+  const handleEditPipelinePrompt = useCallback(
+    (pipelineId: string) => {
+      const pipe = usePhasorStore.getState().canvasPipelines.find((p) => p.id === pipelineId);
+      if (!pipe) return;
+      const next = window.prompt(
+        isZh
+          ? '编辑自动流水线前置提示词模板（留空使用默认交接头）：'
+          : 'Edit Auto-Pipeline prompt prefix template (empty for default):',
+        pipe.promptPrefix ?? ''
+      );
+      if (next === null) return;
+      updateCanvasPipeline(pipelineId, { promptPrefix: next.trim() || undefined });
+    },
+    [isZh, updateCanvasPipeline]
+  );
+
   const edges = useMemo<Edge[]>(() => {
     const result: Edge[] = [];
     const onCanvasSet = new Set(canvasItems.map((i) => i.taskId));
@@ -903,27 +1123,22 @@ function CanvasWorkspace() {
     for (const pipe of canvasPipelines) {
       if (!onCanvasSet.has(pipe.sourceTaskId) || !onCanvasSet.has(pipe.targetTaskId)) continue;
       const srcRunning = (runsByTask[pipe.sourceTaskId] ?? []).some((r) => r.status === 'running');
+      const recentlyFired = Boolean(pipe.lastTriggeredAt && pulseClock - pipe.lastTriggeredAt < 12000);
       result.push({
         id: pipe.id,
         source: pipe.sourceTaskId,
         target: pipe.targetTaskId,
-        type: 'smoothstep',
-        animated: pipe.enabled,
-        label: pipe.enabled
-          ? isZh
-            ? '自动流水线'
-            : 'Auto-Pipe'
-          : isZh
-            ? '已暂停'
-            : 'Paused',
-        labelStyle: { fontSize: 10, fontWeight: 600, fill: pipe.enabled ? '#6d28d9' : '#94a3b8' },
-        labelBgStyle: { fill: '#ffffff', fillOpacity: 0.92 },
-        className: pipe.enabled && srcRunning ? 'phasor-laser-edge' : undefined,
-        style: {
-          stroke: pipe.enabled ? '#8b5cf6' : '#cbd5e1',
-          strokeWidth: pipe.enabled ? 2.6 : 1.6,
-          strokeDasharray: pipe.enabled ? undefined : '6 4'
-        }
+        type: 'opticalPipeline',
+        data: {
+          pipelineId: pipe.id,
+          enabled: pipe.enabled,
+          pulsing: srcRunning || recentlyFired,
+          promptPrefix: pipe.promptPrefix,
+          isZh,
+          onTriggerNow: (id: string) => void triggerCanvasPipelineNow(id),
+          onEditPrompt: handleEditPipelinePrompt,
+          onToggle: toggleCanvasPipeline
+        } satisfies OpticalPipelineEdgeData
       });
     }
 
@@ -957,7 +1172,18 @@ function CanvasWorkspace() {
       }
     }
     return result;
-  }, [canvasShowRelations, canvasItems, canvasPipelines, tasks, runsByTask, isZh]);
+  }, [
+    canvasShowRelations,
+    canvasItems,
+    canvasPipelines,
+    tasks,
+    runsByTask,
+    isZh,
+    pulseClock,
+    triggerCanvasPipelineNow,
+    handleEditPipelinePrompt,
+    toggleCanvasPipeline
+  ]);
 
   const handleNodesChange = (changes: NodeChange<Node>[]) => {
     setRfNodes((nds) => applyNodeChanges(changes, nds));
@@ -1102,6 +1328,20 @@ function CanvasWorkspace() {
       if (!pipe) return [];
       return [
         { kind: 'label', label: isZh ? '自动流水线连线' : 'Auto-Pipeline Edge' },
+        {
+          id: 'edge-run-now',
+          label: isZh ? '立即执行一次流转' : 'Run Pipeline Once Now',
+          icon: <Play className="h-3.5 w-3.5 text-emerald-600" />,
+          accent: 'sky',
+          onSelect: () => void triggerCanvasPipelineNow(pipe.id)
+        },
+        {
+          id: 'edge-edit-prompt',
+          label: isZh ? '编辑提示词模板...' : 'Edit Prompt Template...',
+          icon: <Pencil className="h-3.5 w-3.5 text-violet-600" />,
+          onSelect: () => handleEditPipelinePrompt(pipe.id)
+        },
+        { kind: 'separator' },
         {
           id: 'edge-toggle',
           label: pipe.enabled
@@ -1613,6 +1853,12 @@ function CanvasWorkspace() {
 
       {/* Top-Right Global Canvas Status Radar HUD */}
       <div className="pointer-events-none absolute top-3.5 right-4 z-20 flex items-center gap-1.5">
+        {spaceHeld && (
+          <div className="apple-glass-pill pointer-events-auto inline-flex items-center gap-1.5 rounded-full border border-sky-300 bg-sky-50/95 px-2.5 py-1 text-[11px] font-semibold text-sky-700">
+            <Hand className="h-3.5 w-3.5" />
+            <span>{isZh ? '抓手平移中 (Space)' : 'Hand Pan (Space)'}</span>
+          </div>
+        )}
         {viewport.zoom < SEMANTIC_ZOOM_THRESHOLD && (
           <div className="apple-glass-pill pointer-events-auto inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium text-sky-700">
             <Sparkles className="h-3 w-3" />
@@ -1833,13 +2079,17 @@ function CanvasWorkspace() {
         </button>
       </div>
 
-      <div className="relative flex-1">
+      <div className={`relative flex-1 ${spaceHeld ? 'cursor-grab active:cursor-grabbing' : ''}`}>
         <ReactFlow
           nodes={rfNodes}
           edges={edges}
           nodeTypes={nodeTypes}
+          edgeTypes={edgeTypes}
           onNodesChange={handleNodesChange}
           onConnect={handleConnect}
+          onMoveEnd={(_, nextVp) => {
+            setCanvasBoardViewport(activeCanvasBoardId, nextVp);
+          }}
           onNodeDragStart={(_, node) => {
             if (node.type === 'sectionWidget') {
               const sec = canvasWidgets.find((w) => w.id === node.id);
@@ -1937,9 +2187,9 @@ function CanvasWorkspace() {
           }}
           snapToGrid={snapEnabled}
           snapGrid={[20, 20]}
-          selectionOnDrag
+          selectionOnDrag={!spaceHeld}
           selectionMode={SelectionMode.Partial}
-          panOnDrag={[1, 2]}
+          panOnDrag={spaceHeld ? true : [1, 2]}
           minZoom={0.2}
           maxZoom={1.6}
           panOnScroll
@@ -2036,12 +2286,70 @@ function CanvasWorkspace() {
               {tasks.find((x) => x.id === pendingConnect.sourceTaskId)?.title} →{' '}
               {tasks.find((x) => x.id === pendingConnect.targetTaskId)?.title}
             </p>
+            <div className="mb-3 space-y-1.5">
+              <input
+                value={connectPromptDraft}
+                onChange={(e) => setConnectPromptDraft(e.target.value)}
+                placeholder={
+                  isZh
+                    ? '可选：流转前置指令（如「请审查上游方案的边界风险」）'
+                    : 'Optional prompt prefix (e.g. "Review upstream plan for edge cases")'
+                }
+                className="w-full rounded-xl border border-slate-200 bg-slate-50/80 px-3 py-1.5 text-xs text-slate-800 outline-none focus:border-violet-400 focus:bg-white"
+              />
+              <div className="flex flex-wrap gap-1">
+                {(isZh
+                  ? [
+                      '请审查上游代码改动与边界风险：',
+                      '请按上游技术方案直接实现代码：',
+                      '请为上游改动补充单元测试：'
+                    ]
+                  : [
+                      'Review upstream changes for bugs & edge cases:',
+                      'Implement the upstream design plan directly:',
+                      'Write deterministic unit tests for upstream changes:'
+                    ]
+                ).map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => setConnectPromptDraft(preset)}
+                    className="rounded-full border border-slate-200 bg-white px-2 py-0.5 text-[10px] text-slate-600 transition hover:border-violet-300 hover:text-violet-700"
+                  >
+                    {preset.slice(0, 16)}…
+                  </button>
+                ))}
+              </div>
+            </div>
             <div className="grid grid-cols-2 gap-2.5">
               <button
                 type="button"
-                onClick={() => {
+                onClick={async () => {
                   const { sourceTaskId, targetTaskId } = pendingConnect;
+                  const customPrefix = connectPromptDraft.trim();
                   setPendingConnect(null);
+                  setConnectPromptDraft('');
+                  if (customPrefix) {
+                    const srcTask = tasks.find((tObj) => tObj.id === sourceTaskId);
+                    const dstTask = tasks.find((tObj) => tObj.id === targetTaskId);
+                    if (srcTask && dstTask) {
+                      const srcNodes = usePhasorStore.getState().nodesByTask[sourceTaskId] ?? [];
+                      const lastMsg = [...srcNodes]
+                        .reverse()
+                        .find((n) => n.type === 'message' && n.content.trim());
+                      const body =
+                        lastMsg?.content?.trim().slice(0, 6000) ||
+                        `Upstream task "${srcTask.title}" context handover.`;
+                      await api.startRun(dstTask.id, {
+                        prompt: `${customPrefix}\n\n[Handover ← ${srcTask.title}]\n\n${body}`,
+                        profileId: dstTask.activeProfileId ?? null,
+                        model: dstTask.activeModel ?? null,
+                        executionMode: dstTask.executionMode ?? 'accept-edits',
+                        reasoningEffort: dstTask.reasoningEffort ?? 'medium'
+                      });
+                      return;
+                    }
+                  }
                   void executeOneShotHandover(sourceTaskId, targetTaskId);
                 }}
                 className="flex flex-col items-start gap-1 rounded-xl border border-sky-200 bg-sky-50/70 p-3 text-left transition hover:bg-sky-100/80"
@@ -2060,8 +2368,10 @@ function CanvasWorkspace() {
                 type="button"
                 onClick={() => {
                   const { sourceTaskId, targetTaskId } = pendingConnect;
+                  const customPrefix = connectPromptDraft.trim() || undefined;
                   setPendingConnect(null);
-                  addCanvasPipeline(sourceTaskId, targetTaskId);
+                  setConnectPromptDraft('');
+                  addCanvasPipeline(sourceTaskId, targetTaskId, customPrefix);
                 }}
                 className="flex flex-col items-start gap-1 rounded-xl border border-violet-200 bg-violet-50/70 p-3 text-left transition hover:bg-violet-100/80"
               >
@@ -2079,6 +2389,143 @@ function CanvasWorkspace() {
           </div>
         </div>
       )}
+
+      {/* Canvas Quick-Jump Search Palette (Ctrl+K) */}
+      {quickJumpOpen && (() => {
+        const candidates: CanvasQuickJumpItem[] = [
+          ...canvasItems.map((item) => {
+            const tk = tasks.find((x) => x.id === item.taskId);
+            return {
+              id: `win:${item.taskId}`,
+              kind: 'session' as const,
+              title: tk?.title ?? item.taskId,
+              subtitle: tk ? `@${tk.activeAgentId} · ${tk.branchName || tk.repoPath}` : undefined,
+              taskId: item.taskId,
+              bounds: { x: item.x, y: item.y, width: item.width, height: item.minimized ? 46 : item.height }
+            };
+          }),
+          ...canvasWidgets.map((w) => ({
+            id: `wid:${w.id}`,
+            kind: w.kind,
+            title: w.title,
+            subtitle: w.filePath || w.url || w.kind,
+            bounds: { x: w.x, y: w.y, width: w.width, height: w.collapsed ? 46 : w.height }
+          })),
+          ...tasks
+            .filter((tk) => !tk.archived && !onCanvasIds.has(tk.id))
+            .map((tk) => ({
+              id: `off:${tk.id}`,
+              kind: 'off-canvas-session' as const,
+              title: tk.title,
+              subtitle: isZh ? `未在画布 · 点击加入 (@${tk.activeAgentId})` : `Off canvas · click to add (@${tk.activeAgentId})`,
+              taskId: tk.id
+            }))
+        ];
+        const filtered = filterCanvasQuickJumpItems(quickJumpQuery, candidates);
+        const safeIdx = Math.min(quickJumpIdx, Math.max(0, filtered.length - 1));
+        const activate = (entry: CanvasQuickJumpItem | undefined) => {
+          if (!entry) return;
+          setQuickJumpOpen(false);
+          if (entry.kind === 'off-canvas-session' && entry.taskId) {
+            addTaskToCanvas(entry.taskId, undefined, true);
+            void selectTask(entry.taskId);
+            return;
+          }
+          if (entry.taskId) void selectTask(entry.taskId);
+          if (entry.bounds) {
+            void fitBounds(entry.bounds, { padding: 0.16, duration: 280 });
+          }
+        };
+        return (
+          <div
+            className="fixed inset-0 z-[110] flex items-start justify-center bg-slate-900/20 pt-20 backdrop-blur-[2px]"
+            onMouseDown={(e) => {
+              if (e.target === e.currentTarget) setQuickJumpOpen(false);
+            }}
+          >
+            <div className="phasor-animate-in w-full max-w-lg overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
+              <div className="flex items-center gap-2 border-b border-slate-100 px-3.5 py-2.5">
+                <Search className="h-4 w-4 shrink-0 text-sky-600" />
+                <input
+                  autoFocus
+                  value={quickJumpQuery}
+                  onChange={(e) => {
+                    setQuickJumpQuery(e.target.value);
+                    setQuickJumpIdx(0);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape') {
+                      e.preventDefault();
+                      setQuickJumpOpen(false);
+                    } else if (e.key === 'ArrowDown') {
+                      e.preventDefault();
+                      setQuickJumpIdx((i) => Math.min(filtered.length - 1, i + 1));
+                    } else if (e.key === 'ArrowUp') {
+                      e.preventDefault();
+                      setQuickJumpIdx((i) => Math.max(0, i - 1));
+                    } else if (e.key === 'Enter') {
+                      e.preventDefault();
+                      activate(filtered[safeIdx]);
+                    }
+                  }}
+                  placeholder={
+                    isZh
+                      ? '快速跳转画布会话、分组框、便签、文件/浏览器卡...'
+                      : 'Jump to canvas session, section, sticky note, file or browser card...'
+                  }
+                  className="min-w-0 flex-1 bg-transparent text-xs text-slate-900 outline-none placeholder:text-slate-400"
+                />
+                <kbd className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-400">
+                  ESC
+                </kbd>
+              </div>
+              <div className="max-h-80 overflow-y-auto p-1.5">
+                {filtered.length === 0 ? (
+                  <div className="py-8 text-center text-xs text-slate-400">
+                    {isZh ? '未找到匹配的画布节点或会话' : 'No matching canvas nodes or sessions'}
+                  </div>
+                ) : (
+                  filtered.slice(0, 20).map((entry, idx) => (
+                    <button
+                      key={entry.id}
+                      type="button"
+                      onMouseEnter={() => setQuickJumpIdx(idx)}
+                      onClick={() => activate(entry)}
+                      className={`flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-xs transition ${
+                        idx === safeIdx ? 'bg-sky-50 text-sky-900' : 'text-slate-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate font-semibold">{entry.title}</div>
+                        {entry.subtitle && (
+                          <div className="truncate font-mono text-[10.5px] text-slate-400">
+                            {entry.subtitle}
+                          </div>
+                        )}
+                      </div>
+                      <span className="shrink-0 rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-slate-500">
+                        {entry.kind === 'session'
+                          ? isZh ? '会话窗口' : 'Window'
+                          : entry.kind === 'off-canvas-session'
+                            ? isZh ? '加入画布' : 'Add'
+                            : entry.kind === 'section'
+                              ? isZh ? '分组框' : 'Section'
+                              : entry.kind === 'sticky'
+                                ? isZh ? '便签' : 'Sticky'
+                                : entry.kind === 'file-diff'
+                                  ? 'File/Diff'
+                                  : entry.kind === 'browser'
+                                    ? isZh ? '浏览器' : 'Browser'
+                                    : isZh ? '预览卡' : 'Preview'}
+                      </span>
+                    </button>
+                  ))
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Empty Canvas Welcome Overlay */}
       {rfNodes.length === 0 && (
@@ -2271,6 +2718,48 @@ function CanvasWorkspace() {
             className="flex h-8 w-8 items-center justify-center rounded-full text-violet-600 transition hover:bg-violet-50"
           >
             <Grid className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              const raw = window.prompt(
+                isZh ? '输入浏览器预览卡 URL：' : 'Enter browser preview URL:',
+                'http://localhost:5173'
+              );
+              if (!raw?.trim()) return;
+              const url = /^https?:\/\//i.test(raw.trim()) ? raw.trim() : `http://${raw.trim()}`;
+              const center = screenToFlowPosition({
+                x: window.innerWidth / 2,
+                y: window.innerHeight / 2
+              });
+              addCanvasWidget({
+                kind: 'browser',
+                title: url,
+                url,
+                x: Math.round(center.x - 320),
+                y: Math.round(center.y - 240),
+                width: 640,
+                height: 480,
+                accent: 'sky'
+              });
+            }}
+            title={isZh ? '新建浏览器预览卡' : 'Add Browser Preview Card'}
+            className="flex h-8 w-8 items-center justify-center rounded-full text-sky-600 transition hover:bg-sky-50"
+          >
+            <Globe className="h-4 w-4" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setQuickJumpQuery('');
+              setQuickJumpIdx(0);
+              setQuickJumpOpen(true);
+            }}
+            title={isZh ? '快速跳转节点 (Ctrl+K)' : 'Quick Jump (Ctrl+K)'}
+            className="flex h-8 w-8 items-center justify-center rounded-full text-slate-600 transition hover:bg-slate-100 hover:text-slate-950"
+          >
+            <Search className="h-4 w-4" />
           </button>
 
           <div className="relative">

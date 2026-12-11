@@ -101,3 +101,47 @@ export function computeSnapAlignment(
     horizontalGuides: bestGuideY !== null ? [Math.round(bestGuideY)] : []
   };
 }
+
+export function formatPipelinePrompt(
+  sourceTitle: string,
+  promptPrefix: string | undefined,
+  conclusion: string
+): string {
+  const cleanPrefix = promptPrefix?.trim();
+  const header = cleanPrefix
+    ? `${cleanPrefix}\n\n[Upstream: ${sourceTitle}]\n\n`
+    : `[Canvas Pipeline ← ${sourceTitle}]\n\n`;
+  const cleanBody = conclusion.trim().slice(0, 6000);
+  return cleanBody
+    ? `${header}${cleanBody}`
+    : `${header}Upstream task "${sourceTitle}" completed. Please review and proceed.`;
+}
+
+export interface CanvasQuickJumpItem {
+  id: string;
+  kind: 'session' | 'off-canvas-session' | 'section' | 'sticky' | 'preview' | 'file-diff' | 'browser';
+  title: string;
+  subtitle?: string;
+  bounds?: CanvasRect;
+  taskId?: string;
+}
+
+export function filterCanvasQuickJumpItems(
+  rawQuery: string,
+  items: CanvasQuickJumpItem[]
+): CanvasQuickJumpItem[] {
+  const q = rawQuery.trim().toLowerCase();
+  if (!q) return items;
+  const terms = q.split(/\s+/).filter(Boolean);
+  return items
+    .map((item) => {
+      const hay = `${item.title} ${item.subtitle ?? ''} ${item.kind}`.toLowerCase();
+      if (!terms.every((t) => hay.includes(t))) return null;
+      const titleLower = item.title.toLowerCase();
+      const score = titleLower.startsWith(q) ? 3 : titleLower.includes(q) ? 2 : 1;
+      return { item, score };
+    })
+    .filter((entry): entry is { item: CanvasQuickJumpItem; score: number } => Boolean(entry))
+    .sort((a, b) => b.score - a.score)
+    .map((entry) => entry.item);
+}
