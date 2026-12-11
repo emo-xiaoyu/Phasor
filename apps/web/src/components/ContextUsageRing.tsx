@@ -21,12 +21,14 @@ function parseWindowSpec(spec?: string | null): number | null {
 }
 
 function inferModelWindow(modelId?: string | null): number {
-  const id = (modelId ?? '').trim().toLowerCase();
-  if (!id) return 200_000;
-  if (/gemini|glm-5\.[234]|gpt-4\.1|hy4|deepseek-v4|kimi-k3|kimi-k2\.8/.test(id)) return 1_000_000;
+  const raw = (modelId ?? '').trim().toLowerCase();
+  if (!raw) return 200_000;
+  const slash = raw.lastIndexOf('/');
+  const id = slash >= 0 ? raw.slice(slash + 1) : raw;
+  if (/gemini|glm-5\.[2-9]|glm-[6-9]|gpt-4\.1|hy4|deepseek-v4|kimi-k3|kimi-k2\.8/.test(id)) return 1_000_000;
   if (/minimax-m3/.test(id)) return 512_000;
   if (/doubao|kimi|qwen3|ark-code/.test(id)) return 256_000;
-  if (/claude|sonnet|opus|haiku|glm-5|minimax|gpt-5|gpt-6|codex|hy3|o[134]/.test(id)) return 200_000;
+  if (/claude|sonnet|opus|haiku|glm-5|glm-4\.7|minimax|gpt-5|gpt-6|codex|hy3|o[134]/.test(id)) return 200_000;
   return 128_000;
 }
 
@@ -75,23 +77,33 @@ export function computeTaskContextUsage(
   if (usedTokens <= 0) return null;
 
   const modelId = targetRun.model ?? task.activeModel ?? null;
+  const inferredWindow = inferModelWindow(modelId);
+  const isNativeClaudeModel = Boolean(modelId && /(claude|sonnet|opus|haiku)/i.test(modelId));
   let windowTokens: number | null =
     typeof targetRun.contextWindowSize === 'number' && targetRun.contextWindowSize > 0
-      ? targetRun.contextWindowSize
+      ? !isNativeClaudeModel &&
+        (targetRun.contextWindowSize === 128_000 || targetRun.contextWindowSize === 200_000) &&
+        inferredWindow > targetRun.contextWindowSize
+        ? inferredWindow
+        : targetRun.contextWindowSize
       : null;
 
   if (!windowTokens && modelId && providers && providers.length > 0) {
     for (const p of providers) {
       const matched = p.models.find((m) => m.id === modelId);
       if (matched?.contextWindow) {
-        windowTokens = parseWindowSpec(matched.contextWindow);
-        if (windowTokens) break;
+        const parsed = parseWindowSpec(matched.contextWindow);
+        if (parsed) {
+          // Guard against stale '128k' default placeholders downgrading larger models (e.g. glm-5.4 -> 1M)
+          windowTokens = parsed === 128_000 && inferredWindow > 128_000 ? inferredWindow : parsed;
+          break;
+        }
       }
     }
   }
 
   if (!windowTokens) {
-    windowTokens = inferModelWindow(modelId);
+    windowTokens = inferredWindow;
   }
 
   const percent = Math.min(100, Math.max(1, Math.round((usedTokens / windowTokens) * 100)));

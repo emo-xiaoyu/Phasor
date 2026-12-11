@@ -7,7 +7,7 @@ import readline from 'node:readline';
 import type { ApprovalOption } from '@phasor/protocol';
 import { normalizeAcpToolKind } from './acp-registry.js';
 import { buildSubprocessEnv, isRateLimitText, killChildProcessTree, resolveCommand, resolveSpawnTarget } from './process-helper.js';
-import { normalizeAnthropicSdkBaseUrl } from './provider-helper.js';
+import { inferModelContextWindowTokens, normalizeAnthropicSdkBaseUrl } from './provider-helper.js';
 import { runAcpSession } from './transports/acp.js';
 import type { AgentAdapter } from './types.js';
 
@@ -273,6 +273,8 @@ export const claudeAdapter: AgentAdapter = {
         }
       };
 
+      let lastContextUsedTokens: number | null = null;
+
       const onAbort = () => {
         killChildProcessTree(child);
       };
@@ -391,7 +393,25 @@ export const claudeAdapter: AgentAdapter = {
               : undefined;
           const msg = obj.message as {
             content?: Array<{ id?: string; type?: string; text?: string; thinking?: string; name?: string; input?: unknown }>;
+            usage?: {
+              input_tokens?: number;
+              cache_creation_input_tokens?: number;
+              cache_read_input_tokens?: number;
+              output_tokens?: number;
+            };
           } | undefined;
+          if (!parentToolUseId && msg?.usage) {
+            const u = msg.usage;
+            const stepContext =
+              (typeof u.input_tokens === 'number' ? u.input_tokens : 0) +
+              (typeof u.cache_creation_input_tokens === 'number' ? u.cache_creation_input_tokens : 0) +
+              (typeof u.cache_read_input_tokens === 'number' ? u.cache_read_input_tokens : 0) +
+              (typeof u.output_tokens === 'number' ? u.output_tokens : 0);
+            if (stepContext > 0) {
+              lastContextUsedTokens = stepContext;
+              ctx.onUsage?.({ contextUsedTokens: stepContext });
+            }
+          }
           for (const block of msg?.content ?? []) {
             if (block.type === 'thinking' && block.thinking) {
               if (!parentToolUseId && streamedThought) {
@@ -464,12 +484,48 @@ export const claudeAdapter: AgentAdapter = {
         if (eventType === 'result') {
           flushStreams();
           turnFinished = true;
-          const usage = obj.usage as { input_tokens?: number; output_tokens?: number } | undefined;
-          if (usage) {
-            const inTok = typeof usage.input_tokens === 'number' ? usage.input_tokens : null;
-            const outTok = typeof usage.output_tokens === 'number' ? usage.output_tokens : null;
-            if (inTok !== null || outTok !== null) {
-              ctx.onUsage?.({ inputTokens: inTok, outputTokens: outTok });
+          const usage = obj.usage as {
+            input_tokens?: number;
+            output_tokens?: number;
+            cache_creation_input_tokens?: number;
+            cache_read_input_tokens?: number;
+          } | undefined;
+          const modelUsage = obj.modelUsage as
+            | Record<string, { contextWindow?: number }>
+            | undefined;
+          let reportedWindow: number | null = null;
+          let reportedModelKey: string | null = null;
+          if (modelUsage && typeof modelUsage === 'object') {
+            for (const [mKey, entry] of Object.entries(modelUsage)) {
+              if (typeof entry?.contextWindow === 'number' && entry.contextWindow > 0) {
+                reportedWindow = entry.contextWindow;
+                reportedModelKey = mKey;
+                break;
+              }
+            }
+          }
+          const resolvedModel = ctx.model || reportedModelKey || null;
+          const isNativeClaudeModel = Boolean(
+            resolvedModel && /(claude|sonnet|opus|haiku)/i.test(resolvedModel)
+          );
+          const inferredWindow = resolvedModel ? inferModelContextWindowTokens(resolvedModel) : null;
+          const contextWindowSize =
+            reportedWindow !== null
+              ? isNativeClaudeModel
+                ? reportedWindow
+                : Math.max(reportedWindow, inferredWindow ?? 0)
+              : inferredWindow;
+
+          if (usage || lastContextUsedTokens !== null || contextWindowSize !== null) {
+            const inTok = typeof usage?.input_tokens === 'number' ? usage.input_tokens : null;
+            const outTok = typeof usage?.output_tokens === 'number' ? usage.output_tokens : null;
+            if (inTok !== null || outTok !== null || lastContextUsedTokens !== null || contextWindowSize !== null) {
+              ctx.onUsage?.({
+                inputTokens: inTok,
+                outputTokens: outTok,
+                ...(lastContextUsedTokens !== null ? { contextUsedTokens: lastContextUsedTokens } : {}),
+                ...(contextWindowSize !== null ? { contextWindowSize } : {})
+              });
             }
           }
           if (obj.is_error && typeof obj.result === 'string') {
