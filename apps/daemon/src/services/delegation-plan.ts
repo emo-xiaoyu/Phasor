@@ -1,0 +1,192 @@
+export type DelegationMode = 'parallel' | 'pipeline' | 'dag';
+
+export interface DelegationStepInput {
+  rawMention: string;
+  body: string;
+  id?: string;
+  dependsOn?: string[];
+  model?: string | null;
+  capability?: 'readOnly' | 'write';
+  ref?: string;
+}
+
+export interface NormalizedDelegationStep extends DelegationStepInput {
+  stepId: string;
+  stepIndex: number;
+  stageIndex: number;
+  dependsOnStepIds: string[];
+  dependsOnStepNumbers: number[];
+}
+
+export interface NormalizedDelegationPlan {
+  mode: DelegationMode;
+  steps: NormalizedDelegationStep[];
+  stageCount: number;
+}
+
+/**
+ * Normalizes a delegation batch into an acyclic, stage-indexed dependency plan.
+ * Supports:
+ * - Pure parallel (all steps stage 0, no dependencies)
+ * - Pure sequential pipeline (step i depends on step i-1)
+ * - Staged fan-out / fan-in and diamond DAGs via explicit `id` + `dependsOn`
+ *
+ * Any unknown dependency references are ignored and any accidental cycle edges
+ * are deterministically broken so a batch can never deadlock.
+ */
+export function normalizeDelegationPlan(
+  requestedMode: DelegationMode | null | undefined,
+  rawSteps: DelegationStepInput[]
+): NormalizedDelegationPlan {
+  if (rawSteps.length === 0) {
+    return { mode: 'parallel', steps: [], stageCount: 0 };
+  }
+
+  // 1. Assign stable unique stepIds and build flexible alias lookup
+  const usedIds = new Set<string>();
+  const stepIds: string[] = [];
+  const aliasToIndex = new Map<string, number>();
+
+  for (let i = 0; i < rawSteps.length; i++) {
+    const step = rawSteps[i];
+    const baseCandidate = (step.id?.trim() || step.ref?.trim() || `step-${i + 1}`).replace(/\s+/g, '-');
+    let canonical = baseCandidate;
+    if (usedIds.has(canonical.toLowerCase())) {
+      canonical = `${baseCandidate}-${i + 1}`;
+    }
+    usedIds.add(canonical.toLowerCase());
+    stepIds.push(canonical);
+
+    const registerAlias = (alias?: string) => {
+      const trimmed = alias?.trim().toLowerCase();
+      if (trimmed && !aliasToIndex.has(trimmed)) {
+        aliasToIndex.set(trimmed, i);
+      }
+    };
+    registerAlias(canonical);
+    registerAlias(step.id);
+    registerAlias(step.ref);
+    registerAlias(`step-${i + 1}`);
+    registerAlias(`step_${i + 1}`);
+    registerAlias(`${i + 1}`);
+  }
+
+  const hasExplicitDeps = rawSteps.some(
+    (s) => Array.isArray(s.dependsOn) && s.dependsOn.some((d) => typeof d === 'string' && d.trim().length > 0)
+  );
+
+  // 2. Build dependency index lists
+  const depIndicesPerStep: number[][] = rawSteps.map(() => []);
+
+  if (hasExplicitDeps || requestedMode === 'dag') {
+    for (let i = 0; i < rawSteps.length; i++) {
+      const rawDeps = Array.isArray(rawSteps[i].dependsOn) ? rawSteps[i].dependsOn! : [];
+      const seen = new Set<number>();
+      for (const depToken of rawDeps) {
+        if (typeof depToken !== 'string') continue;
+        const normalized = depToken.trim().toLowerCase();
+        if (!normalized) continue;
+        const targetIdx = aliasToIndex.get(normalized);
+        if (targetIdx === undefined || targetIdx === i || seen.has(targetIdx)) continue;
+        seen.add(targetIdx);
+        depIndicesPerStep[i].push(targetIdx);
+      }
+      depIndicesPerStep[i].sort((a, b) => a - b);
+    }
+
+    // 3. Validate acyclicity via Kahn's topological sort; break any cycle deterministically
+    const inDegree = depIndicesPerStep.map((deps) => deps.length);
+    const dependents: number[][] = rawSteps.map(() => []);
+    for (let i = 0; i < depIndicesPerStep.length; i++) {
+      for (const dep of depIndicesPerStep[i]) {
+        dependents[dep].push(i);
+      }
+    }
+    const queue: number[] = [];
+    for (let i = 0; i < inDegree.length; i++) {
+      if (inDegree[i] === 0) queue.push(i);
+    }
+    let visitedCount = 0;
+    const visited = new Set<number>();
+    while (queue.length > 0) {
+      const cur = queue.shift()!;
+      visited.add(cur);
+      visitedCount++;
+      for (const next of dependents[cur]) {
+        inDegree[next]--;
+        if (inDegree[next] === 0) queue.push(next);
+      }
+    }
+
+    if (visitedCount < rawSteps.length) {
+      // Break cycles by dropping any dependency pointing to a later step index on unvisited nodes
+      for (let i = 0; i < rawSteps.length; i++) {
+        if (!visited.has(i)) {
+          depIndicesPerStep[i] = depIndicesPerStep[i].filter((depIdx) => depIdx < i);
+        }
+      }
+    }
+  } else if (requestedMode === 'pipeline' && rawSteps.length >= 2) {
+    for (let i = 1; i < rawSteps.length; i++) {
+      depIndicesPerStep[i] = [i - 1];
+    }
+  }
+
+  // 4. Compute topological stageIndex for each step (0 = root stage, 1+ = max(dep stage) + 1)
+  const stageIndexByStep = new Array<number>(rawSteps.length).fill(-1);
+  const computeStage = (idx: number, stack: Set<number>): number => {
+    if (stageIndexByStep[idx] >= 0) return stageIndexByStep[idx];
+    if (stack.has(idx)) return 0;
+    stack.add(idx);
+    const deps = depIndicesPerStep[idx];
+    let stage = 0;
+    for (const depIdx of deps) {
+      stage = Math.max(stage, computeStage(depIdx, stack) + 1);
+    }
+    stack.delete(idx);
+    stageIndexByStep[idx] = stage;
+    return stage;
+  };
+  for (let i = 0; i < rawSteps.length; i++) {
+    computeStage(i, new Set());
+  }
+
+  const normalizedSteps: NormalizedDelegationStep[] = rawSteps.map((step, i) => ({
+    ...step,
+    stepId: stepIds[i],
+    stepIndex: i,
+    stageIndex: stageIndexByStep[i],
+    dependsOnStepIds: depIndicesPerStep[i].map((depIdx) => stepIds[depIdx]),
+    dependsOnStepNumbers: depIndicesPerStep[i].map((depIdx) => depIdx + 1)
+  }));
+
+  const maxStage = normalizedSteps.reduce((acc, s) => Math.max(acc, s.stageIndex), 0);
+  const stageCount = maxStage + 1;
+
+  // 5. Canonicalize effective mode so pure parallel/pipeline stay crisp & simple
+  let effectiveMode: DelegationMode;
+  if (normalizedSteps.length <= 1) {
+    effectiveMode = 'parallel';
+  } else {
+    const anyDeps = normalizedSteps.some((s) => s.dependsOnStepIds.length > 0);
+    if (!anyDeps) {
+      effectiveMode = 'parallel';
+    } else {
+      const isStrictLinearPipeline =
+        stageCount === normalizedSteps.length &&
+        normalizedSteps.every(
+          (s, idx) =>
+            idx === 0
+              ? s.dependsOnStepIds.length === 0
+              : s.dependsOnStepIds.length === 1 && s.dependsOnStepIds[0] === normalizedSteps[idx - 1].stepId
+        );
+      effectiveMode = isStrictLinearPipeline ? 'pipeline' : 'dag';
+    }
+  }
+
+  return {
+    mode: effectiveMode,
+    steps: normalizedSteps,
+    stageCount
+  };
+}

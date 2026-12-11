@@ -585,7 +585,7 @@ export const PHASOR_MCP_TOOLS: McpToolDefinition[] = [
   {
     name: 'phasor_delegate_agents',
     description:
-      '[DEFAULT FOR ALL DELEGATION] Delegate one or more focused sub-tasks to other agents directly inside the current Phasor conversation — supporting single dispatch, parallel fan-out (mode="parallel"), or sequential chaining (mode="pipeline"). ALWAYS use this tool by default for both natural-language and @agent delegation requests unless the user EXPLICITLY asks to create a sub-topic. Renders inline delegation cards, delivers each worker\'s complete report as a collapsible result card, lets the user inspect full execution steps or continue chatting in the detail drawer, and automatically wakes you once all workers finish.',
+      '[DEFAULT FOR ALL DELEGATION] Delegate one or more focused sub-tasks to other agents directly inside the current Phasor conversation — supporting single dispatch, parallel fan-out (mode="parallel"), sequential chaining (mode="pipeline"), or staged fan-out/fan-in & diamond convergence (mode="dag" with task id + dependsOn). ALWAYS use this tool by default for both natural-language and @agent delegation requests unless the user EXPLICITLY asks to create a sub-topic. Renders inline delegation cards, delivers each worker\'s complete report as a collapsible result card, lets the user inspect full execution steps or continue chatting in the detail drawer, and automatically wakes you once all workers finish.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -595,9 +595,9 @@ export const PHASOR_MCP_TOOLS: McpToolDefinition[] = [
         },
         mode: {
           type: 'string',
-          enum: ['parallel', 'pipeline'],
+          enum: ['parallel', 'pipeline', 'dag'],
           description:
-            'Dispatch mode: "parallel" runs all tasks concurrently (for independent tracks); "pipeline" runs all tasks strictly one-by-one in order (ALWAYS use a single mode="pipeline" call with the full tasks array whenever the user asks for serial/sequential/ordered execution across multiple agents — NEVER split into N separate single-task calls).'
+            'Dispatch mode: "parallel" runs all tasks concurrently (independent tracks); "pipeline" runs tasks strictly one-by-one in order (ALWAYS use a single mode="pipeline" call for pure linear chains); "dag" supports staged fan-out/fan-in and diamond workflows (e.g. [A || B] -> C or A -> [B || C] -> D) via task id + dependsOn — prefer parallel/pipeline when simple, use "dag" only when mixed parallel + convergence stages are genuinely needed.'
         },
         summary: {
           type: 'string',
@@ -609,6 +609,11 @@ export const PHASOR_MCP_TOOLS: McpToolDefinition[] = [
           items: {
             type: 'object',
             properties: {
+              id: {
+                type: 'string',
+                description:
+                  'Optional short step identifier (e.g. "backend", "frontend", "plan") referenced by downstream tasks in dependsOn when using mode="dag".'
+              },
               agent: {
                 type: 'string',
                 description:
@@ -617,6 +622,12 @@ export const PHASOR_MCP_TOOLS: McpToolDefinition[] = [
               prompt: {
                 type: 'string',
                 description: 'Detailed, self-contained task instruction for the delegated agent'
+              },
+              dependsOn: {
+                type: 'array',
+                items: { type: 'string' },
+                description:
+                  'Optional list of upstream task id (or ref) values that must complete before this task starts (automatically enables staged fan-out/fan-in DAG scheduling and injects all listed upstream reports).'
               },
               capability: {
                 type: 'string',
@@ -1070,7 +1081,6 @@ async function executeToolCall(
       if (rawTasks.length === 0) {
         return toolError('Missing required argument: tasks (must be a non-empty array of { agent, prompt })');
       }
-      const mode: 'parallel' | 'pipeline' = args.mode === 'pipeline' ? 'pipeline' : 'parallel';
       const normalizedTasks = rawTasks
         .map((item) => {
           if (!item || typeof item !== 'object') return null;
@@ -1078,17 +1088,42 @@ async function executeToolCall(
           const agent = String(obj.agent ?? obj.agentId ?? '').replace(/^@/, '').trim();
           const prompt = String(obj.prompt ?? obj.instruction ?? '').trim();
           if (!agent || !prompt) return null;
+          const id = typeof obj.id === 'string' && obj.id.trim() ? obj.id.trim() : undefined;
+          const rawDeps = Array.isArray(obj.dependsOn)
+            ? obj.dependsOn
+            : Array.isArray(obj.depends_on)
+              ? obj.depends_on
+              : [];
+          const dependsOn = rawDeps
+            .map((d) => String(d ?? '').trim())
+            .filter((d) => d.length > 0);
           const capability: 'readOnly' | 'write' =
             obj.capability === 'readOnly' || obj.readOnly === true ? 'readOnly' : 'write';
           const model = typeof obj.model === 'string' && obj.model.trim() ? obj.model.trim() : null;
           const ref = typeof obj.ref === 'string' && obj.ref.trim() ? obj.ref.trim() : undefined;
-          return { agent, prompt, capability, model, ref };
+          return {
+            ...(id ? { id } : {}),
+            agent,
+            prompt,
+            ...(dependsOn.length > 0 ? { dependsOn } : {}),
+            capability,
+            model,
+            ref
+          };
         })
         .filter((x): x is NonNullable<typeof x> => x !== null);
 
       if (normalizedTasks.length === 0) {
         return toolError('Each item in tasks must include non-empty "agent" and "prompt" fields.');
       }
+
+      const hasDeps = normalizedTasks.some((t) => Array.isArray(t.dependsOn) && t.dependsOn.length > 0);
+      const mode: 'parallel' | 'pipeline' | 'dag' =
+        args.mode === 'dag' || hasDeps
+          ? 'dag'
+          : args.mode === 'pipeline'
+            ? 'pipeline'
+            : 'parallel';
 
       try {
         const result = runtime.delegateAgentsFromMcp({

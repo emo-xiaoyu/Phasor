@@ -1,0 +1,61 @@
+import { describe, expect, it } from 'vitest';
+import { normalizeDelegationPlan } from '../services/delegation-plan.js';
+
+describe('normalizeDelegationPlan (parallel, pipeline, fan-out/fan-in & diamond DAG)', () => {
+  it('plans fan-out -> fan-in ([A || B] -> C) into 2 stages with mode "dag"', () => {
+    const plan = normalizeDelegationPlan('dag', [
+      { id: 'backend', rawMention: 'codex', body: 'Audit backend routes' },
+      { id: 'frontend', rawMention: 'claude', body: 'Audit frontend state' },
+      {
+        id: 'plan',
+        rawMention: 'antigravity',
+        body: 'Synthesize unified fix plan',
+        dependsOn: ['backend', 'frontend']
+      }
+    ]);
+
+    expect(plan.mode).toBe('dag');
+    expect(plan.stageCount).toBe(2);
+    expect(plan.steps.map((s) => s.stageIndex)).toEqual([0, 0, 1]);
+    expect(plan.steps[2].dependsOnStepIds).toEqual(['backend', 'frontend']);
+    expect(plan.steps[2].dependsOnStepNumbers).toEqual([1, 2]);
+  });
+
+  it('plans diamond convergence (A -> [B || C] -> D) into 3 stages', () => {
+    const plan = normalizeDelegationPlan(undefined, [
+      { id: 'arch', rawMention: 'claude', body: 'Design API contract' },
+      { id: 'api', rawMention: 'codex', body: 'Implement API', dependsOn: ['arch'] },
+      { id: 'ui', rawMention: 'opencode', body: 'Implement UI', dependsOn: ['arch'] },
+      { id: 'verify', rawMention: 'pi', body: 'Run integration checks', dependsOn: ['api', 'ui'] }
+    ]);
+
+    expect(plan.mode).toBe('dag');
+    expect(plan.stageCount).toBe(3);
+    expect(plan.steps.map((s) => s.stageIndex)).toEqual([0, 1, 1, 2]);
+    expect(plan.steps[3].dependsOnStepIds).toEqual(['api', 'ui']);
+    expect(plan.steps[3].dependsOnStepNumbers).toEqual([2, 3]);
+  });
+
+  it('canonicalizes strictly linear explicit dependsOn into "pipeline"', () => {
+    const plan = normalizeDelegationPlan('dag', [
+      { id: 's1', rawMention: 'claude', body: 'Find bug' },
+      { id: 's2', rawMention: 'codex', body: 'Fix bug', dependsOn: ['s1'] },
+      { id: 's3', rawMention: 'pi', body: 'Verify fix', dependsOn: ['s2'] }
+    ]);
+
+    expect(plan.mode).toBe('pipeline');
+    expect(plan.stageCount).toBe(3);
+    expect(plan.steps.map((s) => s.stageIndex)).toEqual([0, 1, 2]);
+  });
+
+  it('breaks circular dependencies deterministically without deadlocking', () => {
+    const plan = normalizeDelegationPlan('dag', [
+      { id: 'a', rawMention: 'claude', body: 'Task A', dependsOn: ['b'] },
+      { id: 'b', rawMention: 'codex', body: 'Task B', dependsOn: ['a'] }
+    ]);
+
+    expect(plan.steps[0].dependsOnStepIds).toEqual([]);
+    expect(plan.steps[1].dependsOnStepIds).toEqual(['a']);
+    expect(plan.stageCount).toBe(2);
+  });
+});

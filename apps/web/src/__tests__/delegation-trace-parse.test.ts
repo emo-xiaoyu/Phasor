@@ -114,4 +114,32 @@ describe('extractShellWrappedPhasorDelegation (OMP & shell-wrapped MCP calls)', 
       'antigravity'
     ]);
   });
+
+  it('classifies staged fan-out/fan-in phasor_delegate_agents calls as "dag"', () => {
+    const node: EventNode = {
+      id: 'n-dag-1',
+      taskId: 't-1',
+      runId: 'r-1',
+      parentId: null,
+      type: 'tool_call',
+      agentId: 'antigravity',
+      title: 'phasor_delegate_agents',
+      content: JSON.stringify({
+        mode: 'dag',
+        summary: 'Parallel audit converging to fix plan',
+        tasks: [
+          { id: 'be', agent: 'codex', capability: 'readOnly', prompt: 'Check backend' },
+          { id: 'fe', agent: 'claude', capability: 'readOnly', prompt: 'Check frontend' },
+          { id: 'plan', agent: 'pi', dependsOn: ['be', 'fe'], prompt: 'Merge findings' }
+        ]
+      }),
+      meta: { toolName: 'phasor_delegate_agents', acpKind: 'other' },
+      createdAt: new Date().toISOString()
+    };
+
+    const classified = classifyToolCall(node);
+    expect(classified.category).toBe('subagent');
+    expect(classified.delegationMode).toBe('dag');
+    expect(classified.delegatedTasks?.map((t) => t.agentId)).toEqual(['codex', 'claude', 'pi']);
+  });
 });
