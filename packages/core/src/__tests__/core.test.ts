@@ -74,6 +74,80 @@ describe('PhasorStore', () => {
     const files = fs.readdirSync(dir);
     expect(files.some((f) => f.startsWith('state.json.corrupt.'))).toBe(true);
   });
+
+  it('migrates legacy accept-edits defaults to full-auto once while preserving explicit modes', () => {
+    const dir = makeTempDir();
+    const now = new Date().toISOString();
+    fs.writeFileSync(
+      path.join(dir, 'state.json'),
+      JSON.stringify({
+        schemaVersion: 2,
+        tasks: [
+          {
+            id: 't-legacy',
+            title: 'Legacy Default Task',
+            description: '',
+            repoPath: dir,
+            branchName: 'main',
+            worktreePath: dir,
+            useWorktree: false,
+            status: 'todo',
+            activeAgentId: 'antigravity',
+            activeProfileId: null,
+            executionMode: 'accept-edits',
+            previewUrl: null,
+            createdAt: now,
+            updatedAt: now
+          },
+          {
+            id: 't-plan',
+            title: 'Explicit Plan Task',
+            description: '',
+            repoPath: dir,
+            branchName: 'main',
+            worktreePath: dir,
+            useWorktree: false,
+            status: 'todo',
+            activeAgentId: 'claude',
+            activeProfileId: null,
+            executionMode: 'plan',
+            previewUrl: null,
+            createdAt: now,
+            updatedAt: now
+          }
+        ],
+        runs: [],
+        artifacts: [],
+        quotaProfiles: [],
+        settings: {
+          permissions: {
+            defaultExecutionMode: 'accept-edits'
+          },
+          engines: {
+            claude: {
+              agentId: 'claude',
+              defaultExecutionMode: 'accept-edits'
+            }
+          }
+        }
+      }),
+      'utf8'
+    );
+
+    const store = new PhasorStore(dir);
+    expect(store.getSettings().permissions.defaultExecutionMode).toBe('full-auto');
+    expect(store.getSettings().permissions.defaultExecutionModeVersion).toBe(2);
+    expect(store.getSettings().engines.claude?.defaultExecutionMode).toBe('full-auto');
+    expect(store.getTask('t-legacy')?.executionMode).toBe('full-auto');
+    expect(store.getTask('t-plan')?.executionMode).toBe('plan');
+
+    // Subsequent user opt-in back to accept-edits is preserved across restarts
+    const updated = store.getSettings();
+    updated.permissions.defaultExecutionMode = 'accept-edits';
+    store.saveSettings(updated);
+    const reloaded = new PhasorStore(dir);
+    expect(reloaded.getSettings().permissions.defaultExecutionMode).toBe('accept-edits');
+  });
 });
 
 describe('EventTreeStore', () => {

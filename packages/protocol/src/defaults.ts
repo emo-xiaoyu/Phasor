@@ -62,7 +62,8 @@ export const DEFAULT_SETTINGS: PhasorSettings = {
   },
   taskPlugins: [],
   permissions: {
-    defaultExecutionMode: 'accept-edits',
+    defaultExecutionMode: 'full-auto',
+    defaultExecutionModeVersion: 2,
     requireApprovalOnDestructive: true,
     blockedCommandPatterns: [
       'rm\\s+-rf\\s+/',

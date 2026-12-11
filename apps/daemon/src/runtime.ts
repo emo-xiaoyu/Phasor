@@ -596,7 +596,7 @@ export class PhasorRuntime {
         activeProviderId: providerId,
         defaultModel: claudeCfg?.defaultModel ?? null,
         reasoningEffort: claudeCfg?.reasoningEffort ?? 'medium',
-        defaultExecutionMode: claudeCfg?.defaultExecutionMode ?? 'accept-edits'
+        defaultExecutionMode: claudeCfg?.defaultExecutionMode ?? 'full-auto'
       };
       this.store.saveSettings({ ...settings, engines: nextEngines });
     } catch {
@@ -1952,7 +1952,7 @@ export class PhasorRuntime {
       activeAgentId: input.activeAgentId,
       activeProfileId: defaultProfile,
       activeModel: defaultModel,
-      executionMode: input.executionMode ?? settings.permissions.defaultExecutionMode ?? 'accept-edits',
+      executionMode: input.executionMode ?? settings.permissions.defaultExecutionMode ?? 'full-auto',
       reasoningEffort: input.reasoningEffort ?? defaults.reasoningEffort,
       preferredTransport: input.preferredTransport,
       previewUrl: input.previewUrl,
@@ -5944,7 +5944,7 @@ rl.on('line', async (line) => {
         : agentId === task.activeAgentId
           ? (task.activeModel ?? null)
           : null;
-    let executionMode: ExecutionMode = input.executionMode ?? task.executionMode ?? 'accept-edits';
+    let executionMode: ExecutionMode = input.executionMode ?? task.executionMode ?? 'full-auto';
     const reasoningEffort: ReasoningEffort =
       input.reasoningEffort ??
       task.reasoningEffort ??
@@ -6709,7 +6709,7 @@ rl.on('line', async (line) => {
         agentId,
         profileId: profileId ?? null,
         model: activeModel,
-        executionMode: task.executionMode ?? 'accept-edits',
+        executionMode: task.executionMode ?? 'full-auto',
         reasoningEffort: task.reasoningEffort ?? 'medium',
         transportUsed: null,
         prompt: label,
@@ -7065,7 +7065,7 @@ rl.on('line', async (line) => {
         const content = [
           `### 会话状态与用量 (\`/${rawCommandToken}\`)`,
           `- **Agent / 模型**：\`${detected?.label ?? agentId}\` · \`${activeModel ?? '默认'}\``,
-          `- **模式 / 推理**：\`${task.executionMode ?? 'accept-edits'}\` · \`${task.reasoningEffort ?? 'medium'}\``,
+          `- **模式 / 推理**：\`${task.executionMode ?? 'full-auto'}\` · \`${task.reasoningEffort ?? 'medium'}\``,
           `- **当前账号 / 套餐**：${accountLabel}${balanceLine ? `（${balanceLine}）` : ''}`,
           `- **累计 Token**：输入 \`${(totalIn / 1000).toFixed(1)}k\` · 输出 \`${(totalOut / 1000).toFixed(1)}k\`（共 ${allRuns.length} 次运行）`,
           `- **工作区分支**：\`${task.branchName}\``
@@ -7445,7 +7445,7 @@ rl.on('line', async (line) => {
       defaultProfileId: nextProfileId,
       defaultModel: nextModel,
       reasoningEffort: nextEffort,
-      defaultExecutionMode: existing?.defaultExecutionMode ?? 'accept-edits',
+      defaultExecutionMode: existing?.defaultExecutionMode ?? 'full-auto',
       ...(existing?.preferredTransport ? { preferredTransport: existing.preferredTransport } : {}),
       ...(existing?.autoAcpFallback !== undefined ? { autoAcpFallback: existing.autoAcpFallback } : {})
     };

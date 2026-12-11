@@ -43,7 +43,7 @@ export const simulatorAdapter: AgentAdapter = {
   ],
   async run(ctx) {
     const activeModel = ctx.model ?? 'sim-standard';
-    const activeMode = ctx.executionMode ?? 'accept-edits';
+    const activeMode = ctx.executionMode ?? 'full-auto';
     ctx.emit({
       type: 'thought',
       title: 'Execution Plan',

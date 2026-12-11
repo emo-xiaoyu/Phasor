@@ -16,6 +16,8 @@ describe('@phasor/protocol', () => {
     expect(DEFAULT_SETTINGS.channels.requireAccessToken).toBe(false);
     expect(DEFAULT_SETTINGS.accounts.autoSwitchOnExhausted).toBe(false);
     expect(DEFAULT_SETTINGS.accounts.autoSwitchPolicyVersion).toBe(2);
+    expect(DEFAULT_SETTINGS.permissions.defaultExecutionMode).toBe('full-auto');
+    expect(DEFAULT_SETTINGS.permissions.defaultExecutionModeVersion).toBe(2);
     expect(DEFAULT_SETTINGS.general.delegationHubPreset).toBe('mobius-ribbon');
     expect(DelegationHubPresetSchema.options).toEqual([
       'mobius-ribbon',
@@ -47,6 +49,7 @@ describe('@phasor/protocol', () => {
     });
     expect(parsed.title).toBe('Implement auth middleware');
     expect(parsed.useWorktree).toBe(true);
+    expect(parsed.executionMode).toBe('full-auto');
     expect(parsed.kind ?? 'task').toBe('task');
   });
 });

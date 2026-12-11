@@ -2636,7 +2636,7 @@ export function SessionConversationPane({
         prompt: cleanPrompt,
         profileId: task.activeProfileId ?? lastRun.profileId ?? null,
         model: task.activeModel ?? lastRun.model ?? null,
-        executionMode: task.executionMode ?? 'accept-edits',
+        executionMode: task.executionMode ?? 'full-auto',
         reasoningEffort: task.reasoningEffort ?? 'medium'
       });
     } finally {
@@ -2931,7 +2931,7 @@ export function SessionConversationPane({
                                   prompt: reply,
                                   profileId: task.activeProfileId ?? null,
                                   model: task.activeModel ?? null,
-                                  executionMode: task.executionMode ?? 'accept-edits',
+                                  executionMode: task.executionMode ?? 'full-auto',
                                   reasoningEffort: task.reasoningEffort ?? 'medium'
                                 });
                               }}

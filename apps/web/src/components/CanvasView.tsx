@@ -1214,7 +1214,7 @@ function CanvasWorkspace() {
         activeAgentId: agentId,
         activeProfileId: null,
         activeModel: preferredAgent?.defaultModel ?? null,
-        executionMode: settings.permissions.defaultExecutionMode ?? 'accept-edits',
+        executionMode: settings.permissions.defaultExecutionMode ?? 'full-auto',
         reasoningEffort: settings.engines[agentId]?.reasoningEffort ?? 'medium',
         previewUrl: null
       });
@@ -1246,7 +1246,7 @@ function CanvasWorkspace() {
           api.startRun(target.id, {
             prompt,
             model: target.activeModel ?? null,
-            executionMode: target.executionMode ?? 'accept-edits',
+            executionMode: target.executionMode ?? 'full-auto',
             reasoningEffort: target.reasoningEffort ?? 'medium'
           })
         )
@@ -1275,7 +1275,7 @@ function CanvasWorkspace() {
       prompt: `[Handover ← ${srcTask.title} (${srcTask.activeAgentId})]\n\n${body}`,
       profileId: dstTask.activeProfileId ?? null,
       model: dstTask.activeModel ?? null,
-      executionMode: dstTask.executionMode ?? 'accept-edits',
+      executionMode: dstTask.executionMode ?? 'full-auto',
       reasoningEffort: dstTask.reasoningEffort ?? 'medium'
     });
   };
@@ -2360,7 +2360,7 @@ function CanvasWorkspace() {
                         prompt: `${customPrefix}\n\n[Handover ← ${srcTask.title}]\n\n${body}`,
                         profileId: dstTask.activeProfileId ?? null,
                         model: dstTask.activeModel ?? null,
-                        executionMode: dstTask.executionMode ?? 'accept-edits',
+                        executionMode: dstTask.executionMode ?? 'full-auto',
                         reasoningEffort: dstTask.reasoningEffort ?? 'medium'
                       });
                       return;

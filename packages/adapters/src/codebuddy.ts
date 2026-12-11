@@ -239,7 +239,8 @@ export const codebuddyAdapter: AgentAdapter = {
     }
 
     const args = ['--acp'];
-    const permMode = ctx.executionMode ? CODEBUDDY_MODE_MAP[ctx.executionMode] : 'acceptEdits';
+    const effectiveMode = ctx.executionMode ?? 'full-auto';
+    const permMode = CODEBUDDY_MODE_MAP[effectiveMode] ?? 'bypassPermissions';
     if (permMode) {
       args.push('--permission-mode', permMode);
     }

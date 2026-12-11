@@ -129,7 +129,7 @@ export function CreateTaskModal() {
         activeAgentId: agentId,
         activeProfileId: resolved.profileId,
         activeModel: resolved.model,
-        executionMode: settings.permissions.defaultExecutionMode ?? 'accept-edits',
+        executionMode: settings.permissions.defaultExecutionMode ?? 'full-auto',
         reasoningEffort: resolved.reasoningEffort,
         previewUrl: previewUrl.trim() || null,
         priority,

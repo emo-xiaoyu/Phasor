@@ -2,7 +2,15 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { getAdapter, listAdapters } from '../index.js';
+import {
+  ANTIGRAVITY_ACP_MODE_MAP,
+  buildAntigravityAcpArgs,
+  buildGeminiAcpArgs,
+  buildOmpLaunchArgs,
+  GEMINI_APPROVAL_MODE_MAP,
+  getAdapter,
+  listAdapters
+} from '../index.js';
 import { disposeAcpSessionPool, runAcpSession } from '../transports/acp.js';
 
 describe('@phasor/adapters', () => {
@@ -37,6 +45,37 @@ describe('@phasor/adapters', () => {
 
     expect(events.length).toBeGreaterThan(0);
     expect(events).toContain('message');
+  });
+
+  it('defaults adapters to full-auto YOLO/Turbo flags and valid ACP mode mappings', () => {
+    expect(buildAntigravityAcpArgs('/repo')).toEqual([
+      'acp',
+      '--add-dir',
+      '/repo',
+      '--dangerously-skip-permissions'
+    ]);
+    expect(buildAntigravityAcpArgs('/repo', 'accept-edits')).toEqual(['acp', '--add-dir', '/repo']);
+    expect(ANTIGRAVITY_ACP_MODE_MAP['full-auto']).toBe('accept-edits');
+
+    expect(buildGeminiAcpArgs('gemini-4-neon')).toEqual([
+      '--acp',
+      '--approval-mode',
+      'yolo',
+      '-m',
+      'gemini-4-neon'
+    ]);
+    expect(buildGeminiAcpArgs(null, 'plan')).toEqual(['--acp', '--approval-mode', 'plan']);
+    expect(GEMINI_APPROVAL_MODE_MAP['full-auto']).toBe('yolo');
+
+    expect(buildOmpLaunchArgs({ cwd: '/repo' })).toEqual([
+      '--mode',
+      'acp',
+      '--no-pty',
+      '--cwd',
+      '/repo',
+      '--approval-mode=yolo',
+      '--auto-approve'
+    ]);
   });
 
   it('suppresses historical session/load replay updates before session/prompt', async () => {

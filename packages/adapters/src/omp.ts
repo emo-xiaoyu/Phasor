@@ -170,8 +170,8 @@ export function buildOmpLaunchArgs(params: {
   providerExtensionFile?: string | null;
 }): string[] {
   const args = ['--mode', 'acp', '--no-pty', '--cwd', params.cwd];
-  const mode = params.executionMode ?? 'accept-edits';
-  const approvalMode = OMP_APPROVAL_MAP[mode] ?? 'write';
+  const mode = params.executionMode ?? 'full-auto';
+  const approvalMode = OMP_APPROVAL_MAP[mode] ?? 'yolo';
   args.push(`--approval-mode=${approvalMode}`);
   if (mode === 'full-auto') {
     args.push('--auto-approve');

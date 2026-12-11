@@ -75,7 +75,7 @@ export function QuotasDisplayTab() {
           activeProviderId: null,
           defaultModel,
           reasoningEffort: 'medium',
-          defaultExecutionMode: 'accept-edits'
+          defaultExecutionMode: 'full-auto'
         };
     await saveSettings({
       engines: {

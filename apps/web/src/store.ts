@@ -875,7 +875,7 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
       activeAgentId: agentId,
       activeProfileId: resolved.profileId,
       activeModel: resolved.model,
-      executionMode: state.settings.permissions.defaultExecutionMode ?? 'accept-edits',
+      executionMode: state.settings.permissions.defaultExecutionMode ?? 'full-auto',
       reasoningEffort: resolved.reasoningEffort,
       previewUrl: null,
       kind: 'session'
@@ -1564,7 +1564,7 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
               prompt: payload,
               profileId: targetTask.activeProfileId ?? null,
               model: targetTask.activeModel ?? null,
-              executionMode: targetTask.executionMode ?? 'accept-edits',
+              executionMode: targetTask.executionMode ?? 'full-auto',
               reasoningEffort: targetTask.reasoningEffort ?? 'medium'
             });
           }
@@ -2594,7 +2594,7 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
       prompt: payload,
       profileId: dstTask.activeProfileId ?? null,
       model: dstTask.activeModel ?? null,
-      executionMode: dstTask.executionMode ?? 'accept-edits',
+      executionMode: dstTask.executionMode ?? 'full-auto',
       reasoningEffort: dstTask.reasoningEffort ?? 'medium'
     });
     return true;

@@ -137,6 +137,10 @@ function migratePersistedState(parsed: Partial<PersistedState>): {
 } {
   const incomingVersion = typeof parsed.schemaVersion === 'number' ? parsed.schemaVersion : 1;
   const migrated = incomingVersion < CURRENT_SCHEMA_VERSION;
+  const rawPermVer = (parsed.settings?.permissions as { defaultExecutionModeVersion?: number } | undefined)
+    ?.defaultExecutionModeVersion;
+  const shouldMigrateExecutionMode = rawPermVer !== 2;
+
   const state: PersistedState = {
     schemaVersion: CURRENT_SCHEMA_VERSION,
     tasks: Array.isArray(parsed.tasks)
@@ -149,7 +153,10 @@ function migratePersistedState(parsed: Partial<PersistedState>): {
           forkFromNodeId: t.forkFromNodeId ?? null,
           worktreeMode: t.worktreeMode === 'shared_parent' ? 'shared_parent' : 'isolated',
           activeModel: t.activeModel ?? null,
-          executionMode: t.executionMode ?? 'accept-edits',
+          executionMode:
+            shouldMigrateExecutionMode && (!t.executionMode || t.executionMode === 'accept-edits')
+              ? 'full-auto'
+              : (t.executionMode ?? 'full-auto'),
           reasoningEffort: t.reasoningEffort ?? 'medium',
           priority: t.priority ?? 'normal',
           tags: Array.isArray(t.tags) ? t.tags : [],
@@ -162,7 +169,7 @@ function migratePersistedState(parsed: Partial<PersistedState>): {
           ...r,
           sessionId: r.sessionId ?? null,
           model: r.model ?? null,
-          executionMode: r.executionMode ?? 'accept-edits',
+          executionMode: r.executionMode ?? 'full-auto',
           reasoningEffort: r.reasoningEffort ?? 'medium'
         }))
       : [],
@@ -185,7 +192,19 @@ function migratePersistedState(parsed: Partial<PersistedState>): {
         })
       : [],
     settings: {
-      engines: parsed.settings?.engines ?? {},
+      engines: (() => {
+        const rawEngines = parsed.settings?.engines ?? {};
+        if (!shouldMigrateExecutionMode) return rawEngines;
+        const migrated: typeof rawEngines = {};
+        for (const [key, cfg] of Object.entries(rawEngines)) {
+          if (!cfg) continue;
+          migrated[key] =
+            !cfg.defaultExecutionMode || cfg.defaultExecutionMode === 'accept-edits'
+              ? { ...cfg, defaultExecutionMode: 'full-auto' }
+              : cfg;
+        }
+        return migrated;
+      })(),
       customAcpAgents: Array.isArray(parsed.settings?.customAcpAgents)
         ? parsed.settings.customAcpAgents
         : [],
@@ -203,7 +222,20 @@ function migratePersistedState(parsed: Partial<PersistedState>): {
       providers: Array.isArray(parsed.settings?.providers) ? parsed.settings.providers : [],
       notifications: { ...DEFAULT_SETTINGS.notifications, ...(parsed.settings?.notifications ?? {}) },
       taskPlugins: Array.isArray(parsed.settings?.taskPlugins) ? parsed.settings.taskPlugins : [],
-      permissions: { ...DEFAULT_SETTINGS.permissions, ...(parsed.settings?.permissions ?? {}) },
+      permissions: (() => {
+        const merged = { ...DEFAULT_SETTINGS.permissions, ...(parsed.settings?.permissions ?? {}) };
+        if (shouldMigrateExecutionMode) {
+          return {
+            ...merged,
+            defaultExecutionMode:
+              !merged.defaultExecutionMode || merged.defaultExecutionMode === 'accept-edits'
+                ? 'full-auto'
+                : merged.defaultExecutionMode,
+            defaultExecutionModeVersion: 2
+          };
+        }
+        return merged;
+      })(),
       git: { ...DEFAULT_SETTINGS.git, ...(parsed.settings?.git ?? {}) },
       projects: Array.isArray(parsed.settings?.projects)
         ? parsed.settings.projects

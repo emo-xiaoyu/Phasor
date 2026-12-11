@@ -439,7 +439,7 @@ export function GitWorkbenchPane({
                 activeAgentId: task.activeAgentId,
                 activeProfileId: task.activeProfileId ?? null,
                 activeModel: task.activeModel ?? null,
-                executionMode: task.executionMode ?? 'accept-edits',
+                executionMode: task.executionMode ?? 'full-auto',
                 reasoningEffort: task.reasoningEffort ?? 'medium',
                 previewUrl: null
               })

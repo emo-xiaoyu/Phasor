@@ -34,7 +34,7 @@ import { FluidPillBar } from '../FluidPillBar';
 import { CustomAcpAgentModal } from './CustomAcpAgentModal';
 
 const EFFORTS: ReasoningEffort[] = ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
-const MODES: ExecutionMode[] = ['accept-edits', 'full-auto', 'plan', 'ask'];
+const MODES: ExecutionMode[] = ['full-auto', 'accept-edits', 'plan', 'ask'];
 
 function defaultEngineConfig(agentId: AgentId, defaultModel: string | null): AgentEngineConfig {
   return {
@@ -48,7 +48,7 @@ function defaultEngineConfig(agentId: AgentId, defaultModel: string | null): Age
     activeProviderId: null,
     defaultModel,
     reasoningEffort: 'medium',
-    defaultExecutionMode: 'accept-edits'
+    defaultExecutionMode: 'full-auto'
   };
 }
 
