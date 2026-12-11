@@ -92,6 +92,7 @@ interface SessionWindowData extends Record<string, unknown> {
   minimized: boolean;
   onHeaderContextMenu?: (e: React.MouseEvent, taskId: string) => void;
   onSpotlightToggle?: (taskId: string) => void;
+  onFocusCenter?: (taskId: string) => void;
 }
 
 const ACCENT_ORDER: CanvasAccent[] = ['slate', 'violet', 'sage', 'sky', 'amber', 'rose'];
@@ -279,6 +280,19 @@ function SessionWindowNode({ data, selected: rfSelected }: NodeProps<Node<Sessio
   return (
     <div
       onMouseDownCapture={handleFocusWindow}
+      onDoubleClick={(e) => {
+        const target = e.target as HTMLElement | null;
+        if (
+          target?.closest(
+            'button, a, input, textarea, select, [contenteditable="true"], [data-title-span="1"]'
+          )
+        ) {
+          return;
+        }
+        e.stopPropagation();
+        handleFocusWindow();
+        data.onFocusCenter?.(task.id);
+      }}
       onDragOver={handleWindowDragOver}
       onDragLeave={() => setDropActive(false)}
       onDrop={handleWindowDrop}
@@ -336,11 +350,6 @@ function SessionWindowNode({ data, selected: rfSelected }: NodeProps<Node<Sessio
           e.preventDefault();
           e.stopPropagation();
           data.onHeaderContextMenu?.(e, task.id);
-        }}
-        onDoubleClick={(e) => {
-          const target = e.target as HTMLElement;
-          if (target.closest('button') || target.closest('input') || target.dataset.titleSpan === '1') return;
-          data.onSpotlightToggle?.(task.id);
         }}
         className={`phasor-canvas-drag-handle flex h-11 shrink-0 cursor-grab items-center justify-between gap-2 border-b border-slate-200/70 px-3.5 active:cursor-grabbing ${
           palette.headerBg
@@ -901,25 +910,107 @@ function CanvasWorkspace() {
     return () => window.removeEventListener('mousedown', onPointerDown);
   }, []);
 
+  const handleFocusSessionWindow = useCallback(
+    (taskId: string) => {
+      const items = usePhasorStore.getState().canvasItems;
+      const item = items.find((i) => i.taskId === taskId);
+      if (!item) return;
+      const maxZ = items.reduce((acc, i) => Math.max(acc, i.zIndex), 0);
+      if (item.zIndex < maxZ) {
+        updateCanvasWindow(taskId, { zIndex: maxZ + 1 }, false);
+      }
+      void selectTask(taskId);
+      setSpotlightTaskId(taskId);
+      void rfApiRef.current.fitBounds(
+        {
+          x: item.x,
+          y: item.y,
+          width: item.width,
+          height: item.minimized ? 46 : item.height
+        },
+        { padding: 0.09, duration: 280 }
+      );
+    },
+    [selectTask, updateCanvasWindow]
+  );
+
+  const handleFocusMiniMapNode = useCallback(
+    (node: Node) => {
+      if (node.type === 'sessionWindow') {
+        handleFocusSessionWindow(node.id);
+        return;
+      }
+      const width =
+        typeof node.measured?.width === 'number'
+          ? node.measured.width
+          : typeof node.style?.width === 'number'
+            ? node.style.width
+            : 420;
+      const height =
+        typeof node.measured?.height === 'number'
+          ? node.measured.height
+          : typeof node.style?.height === 'number'
+            ? node.style.height
+            : 320;
+      void rfApiRef.current.fitBounds(
+        {
+          x: node.position.x,
+          y: node.position.y,
+          width,
+          height
+        },
+        { padding: 0.12, duration: 280 }
+      );
+    },
+    [handleFocusSessionWindow]
+  );
+
+  const handleMiniMapClick = useCallback(
+    (_event: React.MouseEvent, position: { x: number; y: number }) => {
+      const items = usePhasorStore.getState().canvasItems;
+      if (items.length === 0) return;
+      const directHit = items.find((item) => {
+        const h = item.minimized ? 46 : item.height;
+        return (
+          position.x >= item.x &&
+          position.x <= item.x + item.width &&
+          position.y >= item.y &&
+          position.y <= item.y + h
+        );
+      });
+      if (directHit) {
+        requestAnimationFrame(() => handleFocusSessionWindow(directHit.taskId));
+        return;
+      }
+      let nearest = items[0];
+      let bestDistSq = Number.POSITIVE_INFINITY;
+      for (const item of items) {
+        const h = item.minimized ? 46 : item.height;
+        const cx = item.x + item.width / 2;
+        const cy = item.y + h / 2;
+        const dx = position.x - cx;
+        const dy = position.y - cy;
+        const distSq = dx * dx + dy * dy;
+        if (distSq < bestDistSq) {
+          bestDistSq = distSq;
+          nearest = item;
+        }
+      }
+      if (nearest) {
+        requestAnimationFrame(() => handleFocusSessionWindow(nearest.taskId));
+      }
+    },
+    [handleFocusSessionWindow]
+  );
+
   const handleSpotlightToggle = useCallback((taskId: string) => {
     if (spotlightTaskIdRef.current === taskId && viewportZoomRef.current > 0.72) {
       setSpotlightTaskId(null);
       void rfApiRef.current.fitView({ padding: 0.14, duration: 280 });
       return;
     }
-    const item = usePhasorStore.getState().canvasItems.find((i) => i.taskId === taskId);
-    if (!item) return;
-    setSpotlightTaskId(taskId);
-    void rfApiRef.current.fitBounds(
-      {
-        x: item.x,
-        y: item.y,
-        width: item.width,
-        height: item.minimized ? 46 : item.height
-      },
-      { padding: 0.09, duration: 280 }
-    );
-  }, []);
+    handleFocusSessionWindow(taskId);
+  }, [handleFocusSessionWindow]);
 
   // Keyboard shortcuts: Space+Drag Hand Pan, Ctrl+K Quick-Jump, Undo/Redo, Ctrl+0 FitView, 1-9 jump
   useEffect(() => {
@@ -1040,7 +1131,8 @@ function CanvasWorkspace() {
           accent: item.accent,
           minimized: item.minimized,
           onHeaderContextMenu: handleHeaderContextMenu,
-          onSpotlightToggle: handleSpotlightToggle
+          onSpotlightToggle: handleSpotlightToggle,
+          onFocusCenter: handleFocusSessionWindow
         }
       }));
 
@@ -1081,7 +1173,8 @@ function CanvasWorkspace() {
     canvasWidgetSignature,
     tasks,
     handleHeaderContextMenu,
-    handleSpotlightToggle
+    handleSpotlightToggle,
+    handleFocusSessionWindow
   ]);
 
   useEffect(() => {
@@ -2223,6 +2316,12 @@ function CanvasWorkspace() {
               position="bottom-right"
               style={{ marginBottom: 68, marginRight: 18 }}
               className="!rounded-2xl !border !border-slate-200/90 !bg-white/95 !shadow-[0_12px_32px_-10px_rgba(15,23,42,0.16)] !backdrop-blur-md"
+              nodeClassName="cursor-pointer"
+              onNodeClick={(event, node) => {
+                event.stopPropagation();
+                requestAnimationFrame(() => handleFocusMiniMapNode(node));
+              }}
+              onClick={handleMiniMapClick}
               nodeColor={(n) => {
                 if (n.type === 'sectionWidget') return '#ede9fe';
                 if (n.type === 'stickyWidget') return '#fef3c7';

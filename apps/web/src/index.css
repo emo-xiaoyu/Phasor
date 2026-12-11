@@ -48,11 +48,31 @@
   html[data-laser="off"] .phasor-hub-jitter,
   html[data-laser="off"] .phasor-hub-err-pulse,
   html[data-laser="off"] .phasor-delegation-wire-pulse,
+  html[data-laser="off"] .phasor-delegation-spine-flow,
+  html[data-laser="off"] .phasor-delegation-spine-pulse-down,
+  html[data-laser="off"] .phasor-delegation-spine-pulse-half-down,
+  html[data-laser="off"] .phasor-delegation-spine-pulse-half-up,
+  html[data-laser="off"] .phasor-relay-stream-flow,
+  html[data-laser="off"] .phasor-relay-drop,
+  html[data-laser="off"] .phasor-relay-drop-soft,
+  html[data-laser="off"] .phasor-relay-chevron-1,
+  html[data-laser="off"] .phasor-relay-chevron-2,
+  html[data-laser="off"] .phasor-relay-chevron-soft,
+  html[data-laser="off"] .phasor-relay-aura,
   html[data-laser="off"] .phasor-delegation-running,
   html[data-laser="off"] .phasor-delegation-running::before,
   html[data-laser="off"] .phasor-delegation-sheen {
     animation: none !important;
     filter: none !important;
+  }
+
+  html[data-laser="off"] .phasor-delegation-wire-pulse,
+  html[data-laser="off"] .phasor-delegation-spine-pulse-down,
+  html[data-laser="off"] .phasor-delegation-spine-pulse-half-down,
+  html[data-laser="off"] .phasor-delegation-spine-pulse-half-up,
+  html[data-laser="off"] .phasor-relay-drop,
+  html[data-laser="off"] .phasor-relay-drop-soft {
+    opacity: 0 !important;
   }
 
   html[data-laser="off"] .phasor-shimmer-text {
@@ -557,6 +577,233 @@
 
 .phasor-delegation-wire-pulse-delayed {
   animation-delay: 0.68s;
+}
+
+/* Main-session vertical optical spine & serial pipeline relay stream animations */
+@keyframes phasor-spine-gradient-flow {
+  0% {
+    background-position: 50% 200%;
+  }
+  100% {
+    background-position: 50% 0%;
+  }
+}
+
+@keyframes phasor-spine-travel-down {
+  0% {
+    transform: translateY(-115%);
+    opacity: 0;
+  }
+  12% {
+    opacity: 1;
+  }
+  84% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(390%);
+    opacity: 0;
+  }
+}
+
+@keyframes phasor-spine-travel-half-down {
+  0% {
+    transform: translateY(-110%);
+    opacity: 0;
+  }
+  14% {
+    opacity: 1;
+  }
+  84% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(250%);
+    opacity: 0;
+  }
+}
+
+@keyframes phasor-spine-travel-half-up {
+  0% {
+    transform: translateY(110%);
+    opacity: 0;
+  }
+  14% {
+    opacity: 1;
+  }
+  84% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(-250%);
+    opacity: 0;
+  }
+}
+
+@keyframes phasor-relay-drop-travel {
+  0% {
+    transform: translateY(-110%);
+    opacity: 0;
+  }
+  16% {
+    opacity: 1;
+  }
+  82% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(250%);
+    opacity: 0;
+  }
+}
+
+@keyframes phasor-relay-chevron-cascade {
+  0%, 100% {
+    opacity: 0.25;
+    transform: translateY(-1.5px);
+  }
+  45% {
+    opacity: 1;
+    transform: translateY(1.5px);
+  }
+  75% {
+    opacity: 0.45;
+    transform: translateY(2.2px);
+  }
+}
+
+@keyframes phasor-relay-aura-pulse {
+  0%, 100% {
+    opacity: 0.42;
+    transform: scaleX(0.92);
+  }
+  50% {
+    opacity: 0.92;
+    transform: scaleX(1.18);
+  }
+}
+
+.phasor-delegation-spine-flow {
+  background: linear-gradient(
+    180deg,
+    rgba(16, 185, 129, 0.62) 0%,
+    rgba(56, 189, 248, 0.94) 26%,
+    rgba(139, 92, 246, 0.88) 52%,
+    rgba(56, 189, 248, 0.94) 76%,
+    rgba(16, 185, 129, 0.62) 100%
+  );
+  background-size: 100% 200%;
+  box-shadow:
+    0 0 8px rgba(14, 165, 233, 0.42),
+    0 0 14px rgba(139, 92, 246, 0.22);
+  animation: phasor-spine-gradient-flow 2.2s linear infinite;
+}
+
+.phasor-delegation-spine-pulse-down {
+  background: linear-gradient(
+    180deg,
+    transparent 0%,
+    rgba(16, 185, 129, 0.72) 24%,
+    rgba(14, 165, 233, 0.98) 64%,
+    rgba(255, 255, 255, 0.98) 88%,
+    transparent 100%
+  );
+  box-shadow:
+    0 0 8px rgba(14, 165, 233, 0.85),
+    0 0 14px rgba(16, 185, 129, 0.52);
+  animation: phasor-spine-travel-down 2.1s cubic-bezier(0.35, 0, 0.25, 1) infinite;
+}
+
+.phasor-delegation-spine-pulse-half-down {
+  background: linear-gradient(
+    180deg,
+    transparent 0%,
+    rgba(139, 92, 246, 0.76) 24%,
+    rgba(14, 165, 233, 0.98) 64%,
+    rgba(255, 255, 255, 0.98) 88%,
+    transparent 100%
+  );
+  box-shadow:
+    0 0 8px rgba(14, 165, 233, 0.85),
+    0 0 14px rgba(139, 92, 246, 0.48);
+  animation: phasor-spine-travel-half-down 1.55s cubic-bezier(0.35, 0, 0.25, 1) infinite;
+}
+
+.phasor-delegation-spine-pulse-half-up {
+  background: linear-gradient(
+    0deg,
+    transparent 0%,
+    rgba(139, 92, 246, 0.76) 24%,
+    rgba(14, 165, 233, 0.98) 64%,
+    rgba(255, 255, 255, 0.98) 88%,
+    transparent 100%
+  );
+  box-shadow:
+    0 0 8px rgba(14, 165, 233, 0.85),
+    0 0 14px rgba(16, 185, 129, 0.48);
+  animation: phasor-spine-travel-half-up 1.55s cubic-bezier(0.35, 0, 0.25, 1) infinite;
+}
+
+.phasor-relay-stream-flow {
+  background: linear-gradient(
+    180deg,
+    rgba(16, 185, 129, 0.85) 0%,
+    rgba(14, 165, 233, 0.96) 50%,
+    rgba(139, 92, 246, 0.88) 78%,
+    rgba(16, 185, 129, 0.85) 100%
+  );
+  background-size: 100% 200%;
+  box-shadow:
+    0 0 8px rgba(14, 165, 233, 0.55),
+    0 0 14px rgba(16, 185, 129, 0.3);
+  animation: phasor-spine-gradient-flow 1.4s linear infinite;
+}
+
+.phasor-relay-drop {
+  background: linear-gradient(
+    180deg,
+    transparent 0%,
+    rgba(16, 185, 129, 0.78) 22%,
+    rgba(56, 189, 248, 0.98) 62%,
+    rgba(255, 255, 255, 1) 88%,
+    transparent 100%
+  );
+  box-shadow:
+    0 0 8px rgba(14, 165, 233, 0.95),
+    0 0 14px rgba(16, 185, 129, 0.6);
+  animation: phasor-relay-drop-travel 1.05s cubic-bezier(0.32, 0, 0.24, 1) infinite;
+}
+
+.phasor-relay-drop-delayed {
+  animation-delay: 0.52s;
+}
+
+.phasor-relay-drop-soft {
+  background: linear-gradient(
+    180deg,
+    transparent 0%,
+    rgba(56, 189, 248, 0.68) 45%,
+    rgba(255, 255, 255, 0.95) 85%,
+    transparent 100%
+  );
+  box-shadow: 0 0 6px rgba(56, 189, 248, 0.65);
+  animation: phasor-relay-drop-travel 1.7s cubic-bezier(0.35, 0, 0.25, 1) infinite;
+}
+
+.phasor-relay-chevron-1 {
+  animation: phasor-relay-chevron-cascade 1.15s ease-in-out infinite;
+}
+
+.phasor-relay-chevron-2 {
+  animation: phasor-relay-chevron-cascade 1.15s ease-in-out 0.28s infinite;
+}
+
+.phasor-relay-chevron-soft {
+  animation: phasor-relay-chevron-cascade 1.85s ease-in-out infinite;
+}
+
+.phasor-relay-aura {
+  animation: phasor-relay-aura-pulse 1.5s ease-in-out infinite;
 }
 
 @keyframes phasor-card-sheen {
