@@ -31,10 +31,16 @@ export interface AgentLifecycleMeta {
 
 const OPENCODE_OAUTH_PROVIDERS: OAuthProviderOption[] = [
   {
+    id: 'Google AI Ultra plan',
+    label: 'Google AI Ultra plan (OAuth)',
+    description: 'Google AI Ultra subscription OAuth (Gemini 4 Neon / Carbon / Hydrogen)',
+    method: 'google'
+  },
+  {
     id: 'openai',
     label: 'ChatGPT Plus/Pro (OAuth)',
     description: 'OpenAI ChatGPT subscription browser OAuth',
-    method: 'ChatGPT Pro/Plus (browser)'
+    method: 'chatgpt-browser'
   },
   {
     id: 'anthropic',
@@ -44,16 +50,23 @@ const OPENCODE_OAUTH_PROVIDERS: OAuthProviderOption[] = [
   {
     id: 'github-copilot',
     label: 'GitHub Copilot (OAuth)',
-    description: 'GitHub Copilot browser/device login'
+    description: 'GitHub Copilot browser/device login',
+    method: 'device'
   },
   {
     id: 'opencode',
     label: 'OpenCode Zen / Go',
-    description: 'OpenCode official account login'
+    description: 'OpenCode official account login',
+    method: 'device'
   }
 ];
 
 const PI_OAUTH_PROVIDERS: OAuthProviderOption[] = [
+  {
+    id: 'google-ai-ultra',
+    label: 'Google AI Ultra plan (OAuth)',
+    description: 'Google AI Ultra subscription OAuth (Gemini 4 Neon / Carbon / Hydrogen)'
+  },
   { id: 'openai-codex', label: 'ChatGPT Plus/Pro (Codex OAuth)', description: 'OpenAI ChatGPT Plus/Pro subscription' },
   { id: 'anthropic', label: 'Claude Pro/Max (OAuth)', description: 'Anthropic Claude Pro/Max subscription' },
   { id: 'github-copilot', label: 'GitHub Copilot (OAuth)', description: 'GitHub Copilot subscription' },
@@ -1545,6 +1558,70 @@ function extractDeviceCode(text: string): string | null {
   return match?.[1] ?? null;
 }
 
+let cachedOpenCodeUsesV2AuthCli: boolean | null = null;
+
+function detectOpenCodeUsesV2AuthCli(subEnv: NodeJS.ProcessEnv): boolean {
+  if (cachedOpenCodeUsesV2AuthCli !== null) return cachedOpenCodeUsesV2AuthCli;
+  try {
+    const target = resolveSpawnTarget('opencode', ['auth', 'login', '--help']);
+    const helpOut = execFileSync(target.command, target.args, {
+      encoding: 'utf8',
+      timeout: 3500,
+      windowsHide: true,
+      shell: target.shell,
+      env: subEnv
+    });
+    // OpenCode v2.x uses positional `<target>` + `--method <id>`, whereas v1.x used `-p`/`-m`.
+    cachedOpenCodeUsesV2AuthCli = /--method\b/.test(helpOut) && !/\B-p\b.*provider/i.test(helpOut);
+  } catch {
+    cachedOpenCodeUsesV2AuthCli = true;
+  }
+  return cachedOpenCodeUsesV2AuthCli;
+}
+
+export function buildOpenCodeLoginArgs(params: {
+  oauthProvider?: string | null;
+  oauthMethod?: string | null;
+  loginMode?: AgentLoginMode;
+  useV2Cli: boolean;
+}): string[] {
+  const rawProv = params.oauthProvider?.trim() || 'openai';
+  const normalizedProv =
+    rawProv.toLowerCase() === 'google-ai-ultra' || rawProv.toLowerCase() === 'google-ai-ultra-plan'
+      ? 'Google AI Ultra plan'
+      : rawProv;
+  const defaultMethod = OPENCODE_OAUTH_PROVIDERS.find(
+    (p) => p.id.toLowerCase() === normalizedProv.toLowerCase()
+  )?.method;
+  let method = params.oauthMethod?.trim() || defaultMethod;
+
+  if (params.useV2Cli) {
+    if (normalizedProv.toLowerCase() === 'openai') {
+      if (params.loginMode === 'device_auth') {
+        method = 'chatgpt-headless';
+      } else if (!method || /chatgpt pro\/plus/i.test(method)) {
+        method = 'chatgpt-browser';
+      }
+    }
+    const res = ['auth', 'login', normalizedProv];
+    if (method) {
+      res.push('--method', method);
+    }
+    return res;
+  }
+
+  // Legacy OpenCode v1 fallback (`-p <provider> -m <method>`)
+  const legacyMethod =
+    normalizedProv.toLowerCase() === 'openai' && method === 'chatgpt-browser'
+      ? 'ChatGPT Pro/Plus (browser)'
+      : method;
+  const res = ['auth', 'login', '-p', normalizedProv];
+  if (legacyMethod) {
+    res.push('-m', legacyMethod);
+  }
+  return res;
+}
+
 export interface AgentLoginController {
   submitCode: (code: string) => boolean;
   cancel: () => void;
@@ -1630,14 +1707,13 @@ export function startAgentLoginFlow(params: {
       break;
     case 'opencode': {
       command = 'opencode';
-      args = ['auth', 'login'];
-      const prov = oauthProvider?.trim() || 'openai';
-      args.push('-p', prov);
-      const defaultMethod = OPENCODE_OAUTH_PROVIDERS.find((p) => p.id === prov)?.method;
-      const method = oauthMethod?.trim() || defaultMethod;
-      if (method) {
-        args.push('-m', method);
-      }
+      const useV2Cli = detectOpenCodeUsesV2AuthCli(subEnv);
+      args = buildOpenCodeLoginArgs({
+        oauthProvider,
+        oauthMethod,
+        loginMode,
+        useV2Cli
+      });
       break;
     }
     case 'pi': {
@@ -1759,18 +1835,32 @@ export function startAgentLoginFlow(params: {
       );
       const provKey = oauthProvider?.trim() || Object.keys(auth ?? {})[0] || null;
       const entry = provKey && auth ? auth[provKey] : undefined;
+      const friendlyPlan =
+        provKey === 'google-ai-ultra'
+          ? 'Google AI Ultra plan'
+          : provKey
+            ? `Pi OAuth (${provKey})`
+            : 'Pi OAuth';
       return {
-        email: entry?.email ?? provKey,
-        plan: provKey ? `Pi OAuth (${provKey})` : 'Pi OAuth'
+        email: entry?.email ?? (provKey === 'google-ai-ultra' ? 'Google AI Ultra plan' : provKey),
+        plan: friendlyPlan
       };
     }
     if (agentId === 'opencode') {
       const dataHome = envOverrides.XDG_DATA_HOME || path.join(home, '.local', 'share');
       const auth = readJsonSafe<Record<string, unknown>>(path.join(dataHome, 'opencode', 'auth.json'));
       const provKey = oauthProvider?.trim() || Object.keys(auth ?? {})[0] || null;
+      const isUltra =
+        provKey !== null &&
+        (provKey.toLowerCase() === 'google ai ultra plan' ||
+          provKey.toLowerCase() === 'google-ai-ultra');
       return {
-        email: provKey,
-        plan: provKey ? `OpenCode OAuth (${provKey})` : 'OpenCode OAuth'
+        email: isUltra ? 'Google AI Ultra plan' : provKey,
+        plan: isUltra
+          ? 'Google AI Ultra OAuth'
+          : provKey
+            ? `OpenCode OAuth (${provKey})`
+            : 'OpenCode OAuth'
       };
     }
     if (agentId === 'codebuddy') {
