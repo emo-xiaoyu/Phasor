@@ -659,7 +659,7 @@ function spawnPooledAcpProcess(
           turn.ctx.emit({
             type: 'tool_result',
             title: `${turn.agentLabel} Result (${status})`,
-            content: JSON.stringify({ output: extractedOutput }, null, 2).slice(0, 2400),
+            content: serializeToolPayloadSafely(toolName, { output: extractedOutput }, 2400),
             meta: {
               ...(toolCallId ? { toolCallId } : {}),
               toolName,
