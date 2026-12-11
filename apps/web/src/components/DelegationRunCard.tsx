@@ -2,7 +2,6 @@ import type { AgentId, EventNode, ReasoningEffort, Run } from '@phasor/protocol'
 import {
   AlertTriangle,
   ArrowUpRight,
-  ArrowDown,
   Ban,
   Bot,
   Check,
@@ -25,7 +24,7 @@ import {
   X
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api';
 import { useI18n } from '../i18n';
 import { extractSubagentWorkers } from '../lib/subagent-tracker';
@@ -735,6 +734,176 @@ function DelegatedAgentCard({
   );
 }
 
+type PipelineRelayState = 'active' | 'charging' | 'done' | 'blocked' | 'pending';
+
+function PipelineRelayConnector({
+  state,
+  label
+}: {
+  state: PipelineRelayState;
+  label: string;
+}) {
+  return (
+    <div className="relative flex items-stretch" title={label} aria-label={label}>
+      <div className="hidden w-12 shrink-0 sm:block md:w-16" aria-hidden="true" />
+      <div className="flex flex-1 items-center justify-center">
+        <div className="relative flex h-8 w-10 items-center justify-center">
+          {state === 'active' && (
+            <>
+              <span
+                aria-hidden="true"
+                className="phasor-relay-aura pointer-events-none absolute inset-y-0.5 w-4 rounded-full bg-gradient-to-b from-emerald-400/20 via-sky-400/32 to-violet-400/22 blur-[3px]"
+              />
+              <div className="phasor-relay-stream-flow relative h-full w-[2.5px] overflow-hidden rounded-full">
+                <span className="phasor-relay-drop absolute inset-x-0 top-0 h-[52%] rounded-full" />
+                <span className="phasor-relay-drop phasor-relay-drop-delayed absolute inset-x-0 top-0 h-[44%] rounded-full opacity-85" />
+              </div>
+              <svg
+                viewBox="0 0 22 28"
+                width={22}
+                height={28}
+                aria-hidden="true"
+                className="pointer-events-none absolute overflow-visible"
+              >
+                <path
+                  d="M5.5 7.5 L11 13 L16.5 7.5"
+                  fill="none"
+                  stroke="#0ea5e9"
+                  strokeWidth="1.75"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  className="phasor-relay-chevron-1"
+                />
+                <path
+                  d="M5.5 15 L11 20.5 L16.5 15"
+                  fill="none"
+                  stroke="#8b5cf6"
+                  strokeWidth="1.75"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  className="phasor-relay-chevron-2"
+                />
+              </svg>
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute -top-[2px] h-1.5 w-1.5 rounded-full bg-emerald-400 shadow-[0_0_7px_rgba(16,185,129,0.95)]"
+              />
+              <span
+                aria-hidden="true"
+                className="phasor-orb-pulse pointer-events-none absolute -bottom-[2.5px] h-2 w-2 rounded-full bg-sky-400 shadow-[0_0_9px_rgba(14,165,233,0.95)]"
+              />
+            </>
+          )}
+
+          {state === 'charging' && (
+            <>
+              <div className="relative h-full w-[2px] overflow-hidden rounded-full bg-gradient-to-b from-sky-300/85 via-sky-200/55 to-slate-200/50">
+                <span className="phasor-relay-drop-soft absolute inset-x-0 top-0 h-[46%] rounded-full" />
+              </div>
+              <svg
+                viewBox="0 0 22 28"
+                width={22}
+                height={28}
+                aria-hidden="true"
+                className="pointer-events-none absolute overflow-visible"
+              >
+                <path
+                  d="M6 11 L11 16 L16 11"
+                  fill="none"
+                  stroke="#38bdf8"
+                  strokeWidth="1.5"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  className="phasor-relay-chevron-soft"
+                />
+              </svg>
+              <span
+                aria-hidden="true"
+                className="phasor-orb-pulse pointer-events-none absolute -top-[2px] h-1.5 w-1.5 rounded-full bg-sky-400 shadow-[0_0_6px_rgba(56,189,248,0.85)]"
+              />
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute -bottom-[2px] h-1.5 w-1.5 rounded-full bg-slate-300/85"
+              />
+            </>
+          )}
+
+          {state === 'done' && (
+            <>
+              <div className="h-full w-[2px] rounded-full bg-gradient-to-b from-emerald-300/85 via-teal-300/80 to-sky-300/80" />
+              <svg
+                viewBox="0 0 22 28"
+                width={22}
+                height={28}
+                aria-hidden="true"
+                className="pointer-events-none absolute overflow-visible"
+              >
+                <path
+                  d="M6.5 11.5 L11 16 L15.5 11.5"
+                  fill="none"
+                  stroke="#10b981"
+                  strokeOpacity="0.85"
+                  strokeWidth="1.6"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute -top-[2px] h-1.5 w-1.5 rounded-full bg-emerald-400/85"
+              />
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute -bottom-[2px] h-1.5 w-1.5 rounded-full bg-sky-400/75"
+              />
+            </>
+          )}
+
+          {state === 'blocked' && (
+            <>
+              <div className="h-full border-l-[1.5px] border-dashed border-rose-300/85" />
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute h-2 w-2 rounded-full bg-rose-400/85 ring-2 ring-white"
+              />
+            </>
+          )}
+
+          {state === 'pending' && (
+            <>
+              <div className="h-full border-l-[1.5px] border-dashed border-slate-300/75" />
+              <svg
+                viewBox="0 0 22 28"
+                width={22}
+                height={28}
+                aria-hidden="true"
+                className="pointer-events-none absolute overflow-visible"
+              >
+                <path
+                  d="M6.5 11.5 L11 16 L15.5 11.5"
+                  fill="none"
+                  stroke="#cbd5e1"
+                  strokeWidth="1.45"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute -top-[1.5px] h-1 w-1 rounded-full bg-slate-300/80"
+              />
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute -bottom-[1.5px] h-1 w-1 rounded-full bg-slate-300/80"
+              />
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function DelegationGroupCard({
   entries,
   delegationMode = null,
@@ -749,6 +918,53 @@ export function DelegationGroupCard({
   const delegationHubPreset = usePhasorStore(
     (s) => s.settings.general?.delegationHubPreset ?? 'mobius-ribbon'
   );
+  const isMulti = entries.length > 1;
+  const isPipelineGroup = isMulti && delegationMode === 'pipeline';
+  const firstEntryId = entries[0]?.runId ?? null;
+  const lastEntryId = entries[entries.length - 1]?.runId ?? null;
+  const stackRef = useRef<HTMLDivElement | null>(null);
+  const firstRowRef = useRef<HTMLDivElement | null>(null);
+  const lastRowRef = useRef<HTMLDivElement | null>(null);
+  const [spineBounds, setSpineBounds] = useState<{ top: number; height: number } | null>(null);
+
+  useLayoutEffect(() => {
+    if (!isMulti) {
+      setSpineBounds(null);
+      return;
+    }
+
+    const updateBounds = () => {
+      const stack = stackRef.current;
+      const firstRow = firstRowRef.current;
+      const lastRow = lastRowRef.current;
+      if (!stack || !firstRow || !lastRow) return;
+      const stackRect = stack.getBoundingClientRect();
+      const firstRect = firstRow.getBoundingClientRect();
+      const lastRect = lastRow.getBoundingClientRect();
+      const scale = stack.offsetHeight > 0 ? stackRect.height / stack.offsetHeight : 1;
+      const safeScale = scale > 0.01 ? scale : 1;
+      const top = Math.max(0, (firstRect.top - stackRect.top + firstRect.height / 2) / safeScale);
+      const bottom = Math.max(
+        top,
+        (lastRect.top - stackRect.top + lastRect.height / 2) / safeScale
+      );
+      const height = Math.max(0, bottom - top);
+      setSpineBounds((prev) =>
+        prev && Math.abs(prev.top - top) < 0.5 && Math.abs(prev.height - height) < 0.5
+          ? prev
+          : { top, height }
+      );
+    };
+
+    updateBounds();
+
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => updateBounds());
+    if (stackRef.current) ro.observe(stackRef.current);
+    if (firstRowRef.current) ro.observe(firstRowRef.current);
+    if (lastRowRef.current) ro.observe(lastRowRef.current);
+    return () => ro.disconnect();
+  }, [isMulti, entries.length, delegationMode, firstEntryId, lastEntryId]);
 
   if (entries.length === 0) return null;
 
@@ -814,9 +1030,8 @@ export function DelegationGroupCard({
     return spec?.handle ?? e.delegationNode.agentId;
   });
 
-  const isMulti = entries.length > 1;
   const modeLabel =
-    isMulti && delegationMode === 'pipeline'
+    isPipelineGroup
       ? t.delegationCard.pipelineMode
       : isMulti
         ? t.delegationCard.parallelMode
@@ -884,7 +1099,13 @@ export function DelegationGroupCard({
 
           {/* Wide Optical Pulse Laser Bridge (aligned with Hub center) */}
           <div className="relative mt-[32px] hidden h-5 w-20 shrink-0 items-center sm:flex md:w-28">
-            <div className={`relative h-[2px] w-full overflow-hidden rounded-full ${wireClass}`}>
+            <div
+              className={`relative w-full overflow-hidden rounded-full ${
+                anyRunning
+                  ? 'h-[2.5px] shadow-[0_0_8px_rgba(14,165,233,0.42)]'
+                  : 'h-[2px]'
+              } ${wireClass}`}
+            >
               {anyRunning && (
                 <>
                   <span className="phasor-delegation-wire-pulse absolute inset-y-0 left-0 w-[46%] rounded-full" />
@@ -933,9 +1154,18 @@ export function DelegationGroupCard({
 
             {/* Horizontal trunk rail from Hub equator to vertical fan-out spine */}
             <div className="relative mb-[38px] flex h-5 w-8 shrink-0 items-center md:w-12">
-              <div className={`relative h-[2px] w-full overflow-hidden rounded-full ${wireClass}`}>
+              <div
+                className={`relative w-full overflow-hidden rounded-full ${
+                  anyRunning
+                    ? 'h-[2.5px] shadow-[0_0_8px_rgba(14,165,233,0.42)]'
+                    : 'h-[2px]'
+                } ${wireClass}`}
+              >
                 {anyRunning && (
-                  <span className="phasor-delegation-wire-pulse absolute inset-y-0 left-0 w-[55%] rounded-full" />
+                  <>
+                    <span className="phasor-delegation-wire-pulse absolute inset-y-0 left-0 w-[55%] rounded-full" />
+                    <span className="phasor-delegation-wire-pulse phasor-delegation-wire-pulse-delayed absolute inset-y-0 left-0 w-[38%] rounded-full opacity-80" />
+                  </>
                 )}
               </div>
 
@@ -950,48 +1180,108 @@ export function DelegationGroupCard({
           </div>
 
           {/* Fan-out or sequential pipeline stack of delegated sub-agent cards */}
-          <div className="flex min-w-0 flex-1 flex-col">
+          <div
+            ref={stackRef}
+            className={`relative flex min-w-0 flex-1 flex-col ${isPipelineGroup ? 'py-1.5' : ''}`}
+          >
+            {/* Continuous vertical optical spine connecting Main Session trunk to all delegated cards */}
+            {spineBounds && spineBounds.height > 0 && (
+              <div
+                aria-hidden="true"
+                style={{ top: spineBounds.top, height: spineBounds.height }}
+                className={`pointer-events-none absolute left-0 hidden -translate-x-1/2 overflow-hidden rounded-full sm:block ${
+                  anyRunning
+                    ? 'w-[2.5px] phasor-delegation-spine-flow'
+                    : hubState === 'failed'
+                      ? 'w-[2px] bg-gradient-to-b from-rose-200/85 via-rose-300/80 to-slate-200/85'
+                      : hubState === 'warning'
+                        ? 'w-[2px] bg-gradient-to-b from-amber-200/85 via-amber-200/75 to-slate-200/85'
+                        : 'w-[2px] bg-gradient-to-b from-indigo-200/70 via-sky-200/70 to-emerald-200/75'
+                }`}
+              >
+                {anyRunning &&
+                  (isPipelineGroup ? (
+                    <>
+                      <span className="phasor-delegation-spine-pulse-down absolute inset-x-0 top-0 h-[28%] rounded-full" />
+                      <span
+                        style={{ animationDelay: '0.7s' }}
+                        className="phasor-delegation-spine-pulse-down absolute inset-x-0 top-0 h-[26%] rounded-full opacity-90"
+                      />
+                      <span
+                        style={{ animationDelay: '1.4s' }}
+                        className="phasor-delegation-spine-pulse-down absolute inset-x-0 top-0 h-[24%] rounded-full opacity-80"
+                      />
+                    </>
+                  ) : (
+                    <>
+                      <div className="absolute inset-x-0 top-0 h-1/2 overflow-hidden">
+                        <span className="phasor-delegation-spine-pulse-half-up absolute inset-x-0 bottom-0 h-[44%] rounded-full" />
+                        <span
+                          style={{ animationDelay: '0.78s' }}
+                          className="phasor-delegation-spine-pulse-half-up absolute inset-x-0 bottom-0 h-[36%] rounded-full opacity-80"
+                        />
+                      </div>
+                      <div className="absolute inset-x-0 bottom-0 h-1/2 overflow-hidden">
+                        <span className="phasor-delegation-spine-pulse-half-down absolute inset-x-0 top-0 h-[44%] rounded-full" />
+                        <span
+                          style={{ animationDelay: '0.78s' }}
+                          className="phasor-delegation-spine-pulse-half-down absolute inset-x-0 top-0 h-[36%] rounded-full opacity-80"
+                        />
+                      </div>
+                    </>
+                  ))}
+              </div>
+            )}
+
             {entries.map((entry, idx) => {
               const isFirst = idx === 0;
               const isLast = idx === entries.length - 1;
-              const entryRunning = entry.run?.status === 'running';
+              const entryStatus = entry.run?.status;
+              const entryRunning = entryStatus === 'running';
+              const entryCompleted = entryStatus === 'completed';
+              const entryFailed = entryStatus === 'failed';
+              const entryWarning = entryStatus === 'rate_limited' || entryStatus === 'cancelled';
               const isPipeline = delegationMode === 'pipeline';
               const nextEntry = !isLast ? entries[idx + 1] : null;
-              const relayActive =
-                isPipeline &&
-                entry.run?.status === 'completed' &&
-                nextEntry?.run?.status === 'running';
-              const relayDone =
-                isPipeline &&
-                entry.run?.status === 'completed' &&
-                nextEntry?.run?.status === 'completed';
+              const nextStatus = nextEntry?.run?.status;
+              const relayState: PipelineRelayState =
+                nextStatus === 'running'
+                  ? 'active'
+                  : entryRunning && (!nextStatus || nextStatus === 'queued')
+                    ? 'charging'
+                    : entryCompleted && nextStatus && nextStatus !== 'queued'
+                      ? 'done'
+                      : (entryFailed || entryWarning) && (!nextStatus || nextStatus === 'queued')
+                        ? 'blocked'
+                        : 'pending';
 
               return (
                 <div key={entry.runId} className="flex flex-col">
                   <div
+                    ref={isFirst ? firstRowRef : isLast ? lastRowRef : undefined}
                     data-node-id={entry.delegationNode.id}
                     data-run-id={entry.runId}
-                    className="relative flex items-stretch py-1.5"
+                    className={`relative flex items-stretch ${isPipeline ? '' : 'py-1.5'}`}
                   >
-                    {/* Vertical spine segment + horizontal branch rail */}
+                    {/* Horizontal branch rail from vertical spine to delegated card */}
                     <div className="relative hidden w-12 shrink-0 items-center sm:flex md:w-16">
-                      <span
-                        aria-hidden="true"
-                        className={`pointer-events-none absolute left-0 w-[2px] -translate-x-1/2 ${
-                          anyRunning ? 'bg-sky-200/90' : 'bg-slate-200/90'
-                        } ${
-                          isFirst
-                            ? 'top-1/2 bottom-0'
-                            : isLast
-                              ? 'top-0 bottom-1/2'
-                              : 'top-0 bottom-0'
-                        }`}
-                      />
+                      {entryRunning && (
+                        <span
+                          aria-hidden="true"
+                          className="pointer-events-none absolute left-0 z-10 h-2 w-2 -translate-x-1/2 rounded-full bg-sky-400 shadow-[0_0_8px_rgba(14,165,233,0.95)]"
+                        />
+                      )}
                       <div
-                        className={`relative h-[2px] w-full overflow-hidden rounded-r-full ${
+                        className={`relative w-full overflow-hidden rounded-r-full ${
                           entryRunning
-                            ? 'bg-gradient-to-r from-sky-200/90 via-sky-300/90 to-violet-200/90'
-                            : 'bg-slate-200/90'
+                            ? 'h-[2.5px] bg-gradient-to-r from-emerald-200/90 via-sky-300/95 to-violet-300/90 shadow-[0_0_8px_rgba(14,165,233,0.4)]'
+                            : entryCompleted
+                              ? 'h-[2px] bg-gradient-to-r from-sky-200/75 to-emerald-200/80'
+                              : entryFailed
+                                ? 'h-[2px] bg-rose-200/85'
+                                : entryWarning
+                                  ? 'h-[2px] bg-amber-200/85'
+                                  : 'h-[2px] bg-slate-200/85'
                         }`}
                       >
                         {entryRunning && (
@@ -1005,7 +1295,13 @@ export function DelegationGroupCard({
                         className={`pointer-events-none absolute right-0 h-2 w-2 translate-x-1/2 rounded-full transition-all ${
                           entryRunning
                             ? 'bg-sky-400 shadow-[0_0_9px_rgba(14,165,233,0.95)] phasor-orb-pulse'
-                            : 'bg-slate-300/90'
+                            : entryCompleted
+                              ? 'bg-emerald-400/80'
+                              : entryFailed
+                                ? 'bg-rose-400/90'
+                                : entryWarning
+                                  ? 'bg-amber-400/85'
+                                  : 'bg-slate-300/90'
                         }`}
                       />
                     </div>
@@ -1025,34 +1321,12 @@ export function DelegationGroupCard({
                     </div>
                   </div>
 
-                  {/* Pipeline Vertical Relay Connector between Step i and Step i+1 */}
+                  {/* Pipeline Vertical Optical Relay Effect between Step i and Step i+1 */}
                   {isPipeline && !isLast && (
-                    <div className="relative flex items-center">
-                      <div className="relative hidden w-12 shrink-0 sm:block md:w-16">
-                        <span
-                          aria-hidden="true"
-                          className={`pointer-events-none absolute left-0 top-[-6px] bottom-[-6px] w-[2px] -translate-x-1/2 ${
-                            anyRunning ? 'bg-sky-200/90' : 'bg-slate-200/90'
-                          }`}
-                        />
-                      </div>
-                      <div className="flex flex-1 items-center justify-center py-0.5">
-                        <div
-                          className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium transition ${
-                            relayActive
-                              ? 'border-sky-200 bg-sky-50 text-sky-700 shadow-2xs'
-                              : relayDone
-                                ? 'border-emerald-200 bg-emerald-50/70 text-emerald-700'
-                                : 'border-slate-200/80 bg-slate-50/80 text-slate-400'
-                          }`}
-                        >
-                          <ArrowDown
-                            className={`h-2.5 w-2.5 ${relayActive ? 'animate-bounce text-sky-500' : ''}`}
-                          />
-                          <span>{t.delegationCard.relayHandoff}</span>
-                        </div>
-                      </div>
-                    </div>
+                    <PipelineRelayConnector
+                      state={relayState}
+                      label={t.delegationCard.relayHandoff}
+                    />
                   )}
                 </div>
               );
