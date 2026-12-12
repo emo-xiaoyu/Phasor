@@ -1739,7 +1739,7 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
       set((state) => ({
         installJobs: { ...state.installJobs, [job.agentId]: job }
       }));
-      if (job.status === 'completed') {
+      if (job.status === 'completed' && job.agentId === 'antigravity') {
         void get().refreshAgents();
       }
     } else if (evt.event === 'agent.login.updated') {
@@ -1752,7 +1752,7 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
           void openExternalBrowserUrl(session.authUrl);
         }
       }
-      if (session.status === 'completed') {
+      if (session.status === 'completed' && session.agentId === 'antigravity') {
         void get().refreshAgents();
       }
     } else if (evt.event === 'bot.status') {

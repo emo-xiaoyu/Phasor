@@ -1,4 +1,9 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { beforeEach, describe, expect, it } from 'vitest';
+import { discoverAgentsAsync } from '../discovery.js';
+import { antigravityAdapter } from '../antigravity.js';
 import {
   buildLocalTokenPlanBalance,
   buildOpenCodeLoginArgs,
@@ -11,7 +16,8 @@ import {
   inferProviderModelSpec,
   parsePiListModelsOutput,
   probeApiBalance,
-  serializeToolPayloadSafely
+  serializeToolPayloadSafely,
+  setDiscoveryCacheFile
 } from '../index.js';
 
 function mockFetchJson(
@@ -426,5 +432,89 @@ deepseek    deepseek-v4-pro          1M       384K     yes       no
       'opencode',
       'codebuddy'
     ]);
+  });
+
+  it('skips spawning agy CLI during background discovery refreshes and preserves cached Antigravity state', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'phasor-agy-passive-'));
+    const cacheFile = path.join(tmpDir, 'agents-cache.json');
+    try {
+      fs.writeFileSync(
+        cacheFile,
+        JSON.stringify({
+          updatedAt: new Date().toISOString(),
+          agents: [
+            {
+              id: 'antigravity',
+              label: 'Antigravity (agy)',
+              available: true,
+              commandPath: 'agy',
+              mode: 'cli',
+              transport: 'acp',
+              tier: 'tier1',
+              version: '1.99.0-cached',
+              authStatus: 'ready',
+              statusDetail: 'cached@example.com · 5h 已用 18%',
+              configFilePath: null,
+              accounts: [
+                {
+                  id: 'acct-agy-local',
+                  agentId: 'antigravity',
+                  label: 'cached@example.com',
+                  email: 'cached@example.com',
+                  plan: 'Google Account',
+                  source: 'agy-cli',
+                  isActive: true,
+                  envOverrides: {}
+                }
+              ],
+              activeAccountLabel: 'cached@example.com',
+              hasQuotaData: true,
+              liveQuotaPercent: 18,
+              quotaWindowPrimary: { usedPercent: 18, windowMins: 300, resetsAt: null },
+              quotaWindowSecondary: null,
+              balanceInfo: null,
+              models: antigravityAdapter.models ?? [],
+              defaultModel: 'gemini-4-neon',
+              capabilities: antigravityAdapter.capabilities,
+              canInstall: false,
+              installCommand: null,
+              supportsMirrorInstall: false,
+              supportsOAuthLogin: true,
+              supportsDeviceAuth: false,
+              supportsApiKeyInAccounts: false,
+              oauthProviders: [],
+              consoleKeyUrl: null,
+              latestVersion: null,
+              updateAvailable: false,
+              updateCheckedAt: null,
+              isCustomAcp: false,
+              acpProtocolMode: 'native_acp',
+              acpCommandArgs: ['acp'],
+              description: null
+            }
+          ]
+        }),
+        'utf8'
+      );
+
+      setDiscoveryCacheFile(cacheFile);
+      const t0 = Date.now();
+      const [result] = await discoverAgentsAsync([antigravityAdapter], {
+        forceRefresh: true,
+        allowAntigravityCliProbe: false
+      });
+      const elapsedMs = Date.now() - t0;
+
+      expect(result.id).toBe('antigravity');
+      if (result.available) {
+        expect(result.activeAccountLabel).toBe('cached@example.com');
+        expect(result.liveQuotaPercent).toBe(18);
+        expect(result.version).toBe('1.99.0-cached');
+        // Passive discovery must never boot agy CLI (which takes ~5-9s)
+        expect(elapsedMs).toBeLessThan(1500);
+      }
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 });

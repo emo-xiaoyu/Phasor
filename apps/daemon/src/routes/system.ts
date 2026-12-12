@@ -100,7 +100,7 @@ export function registerSystemRoutes(
 
   app.get('/api/agents', async (c) => {
     const refresh = c.req.query('refresh') === '1';
-    return c.json(await runtime.detectAgents(refresh));
+    return c.json(await runtime.detectAgents(refresh, { allowAntigravityCliProbe: refresh }));
   });
 
   app.get('/api/agents/:id/commands', (c) => {
