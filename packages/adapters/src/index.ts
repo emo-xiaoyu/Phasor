@@ -157,6 +157,7 @@ export function detectAgents(): AgentDetection[] {
 
 export async function detectAgentsLive(opts?: {
   forceRefresh?: boolean;
+  allowAntigravityCliProbe?: boolean;
   activeEnvByAgent?: Partial<Record<AgentId, Record<string, string>>>;
   allProfileEnvsByAgent?: Partial<Record<AgentId, Array<Record<string, string>>>>;
 }): Promise<AgentDetection[]> {

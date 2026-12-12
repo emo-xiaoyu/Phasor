@@ -445,8 +445,9 @@ export class PhasorRuntime {
     this.log('info', 'daemon', `Phasor runtime initialized (dataDir=${dataDir})`);
 
     // Pre-warm live agent & quota discovery asynchronously after startup
+    // (never spawn agy CLI in background timers so it cannot contend with Antigravity Desktop auth)
     this.startupTimer = setTimeout(() => {
-      void this.detectAgents(true)
+      void this.detectAgents(true, { allowAntigravityCliProbe: false })
         .then((list) => {
           this.log('info', 'discovery', `Probed ${list.filter((a) => a.available).length} available agents`);
           this.broadcast({ event: 'agents.updated', payload: list });
@@ -461,7 +462,7 @@ export class PhasorRuntime {
     this.startupTimer.unref?.();
 
     this.refreshTimer = setInterval(() => {
-      void this.detectAgents(true)
+      void this.detectAgents(true, { allowAntigravityCliProbe: false })
         .then((list) => this.broadcast({ event: 'agents.updated', payload: list }))
         .catch(() => {});
     }, 300_000);
@@ -641,7 +642,10 @@ export class PhasorRuntime {
     }
   }
 
-  async detectAgents(forceRefresh = false): Promise<AgentDetection[]> {
+  async detectAgents(
+    forceRefresh = false,
+    opts?: { allowAntigravityCliProbe?: boolean }
+  ): Promise<AgentDetection[]> {
     const customPaths: Partial<Record<string, string | null>> = {};
     for (const [id, cfg] of Object.entries(this.store.getSettings().engines)) {
       if (cfg.customCommandPath) {
@@ -664,7 +668,12 @@ export class PhasorRuntime {
       }
     }
 
-    const live = await detectAgentsLive({ forceRefresh, activeEnvByAgent, allProfileEnvsByAgent });
+    const live = await detectAgentsLive({
+      forceRefresh,
+      allowAntigravityCliProbe: Boolean(opts?.allowAntigravityCliProbe),
+      activeEnvByAgent,
+      allProfileEnvsByAgent
+    });
     const genericDefaults = new Set([
       'Antigravity Local Auth',
       'Claude Local Auth',
@@ -4994,7 +5003,7 @@ rl.on('line', async (line) => {
     const sanitized = this.sanitizeQuotaProfile(profile);
     this.broadcast({ event: 'quota.updated', payload: sanitized });
     if (input.isDefault || input.agentId === 'pi' || input.agentId === 'omp' || input.agentId === 'dsh') {
-      void this.detectAgents(true)
+      void this.detectAgents(true, { allowAntigravityCliProbe: input.agentId === 'antigravity' })
         .then((list) => this.broadcast({ event: 'agents.updated', payload: list }))
         .catch(() => {});
     }
@@ -5023,7 +5032,7 @@ rl.on('line', async (line) => {
         this.updateTask(task.id, { activeProfileId: target.id });
       }
     }
-    void this.detectAgents(true)
+    void this.detectAgents(true, { allowAntigravityCliProbe: target.agentId === 'antigravity' })
       .then((list) => this.broadcast({ event: 'agents.updated', payload: list }))
       .catch(() => {});
     return updated;
@@ -5112,7 +5121,7 @@ rl.on('line', async (line) => {
     await Promise.all(
       targets.map((a) => checkAgentLatestVersion(a.id, a.version, { force }).catch(() => null))
     );
-    const refreshed = await this.detectAgents(true);
+    const refreshed = await this.detectAgents(true, { allowAntigravityCliProbe: false });
     const updatable = refreshed.filter((a) => a.available && a.updateAvailable);
     if (updatable.length > 0) {
       this.log(
@@ -5202,7 +5211,9 @@ rl.on('line', async (line) => {
         job.endedAt = new Date().toISOString();
         emitJob(true);
         this.log('info', 'install', `Installation completed for ${agentId}`);
-        const list = await this.detectAgents(true);
+        const list = await this.detectAgents(true, {
+          allowAntigravityCliProbe: agentId === 'antigravity'
+        });
         this.broadcast({ event: 'agents.updated', payload: list });
       })
       .catch((err) => {
@@ -5478,7 +5489,7 @@ rl.on('line', async (line) => {
             this.broadcast({ event: 'quota.updated', payload: this.sanitizeQuotaProfile(savedProfile) });
           }
           // Always trigger an immediate fresh agent & quota probe after OAuth binding so UI reflects live windows/balance automatically
-          void this.detectAgents(true)
+          void this.detectAgents(true, { allowAntigravityCliProbe: agentId === 'antigravity' })
             .then((list) => {
               this.broadcast({ event: 'agents.updated', payload: list });
               const refreshedProfile = this.store.getQuotaProfile(savedProfile.id);

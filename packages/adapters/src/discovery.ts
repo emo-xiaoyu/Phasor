@@ -1099,20 +1099,77 @@ function groupAntigravityModels(rawModels: Array<{ id: string; label: string }>)
 }
 
 let agyProbeCache: { result: AgentDetection; expiresAt: number } | null = null;
-const AGY_PROBE_TTL_MS = 3 * 60_000;
+let agyProbeInFlight: Promise<AgentDetection> | null = null;
+const AGY_PROBE_TTL_MS = 10 * 60_000;
+
+function buildPassiveAntigravityDetection(base: AgentDetection): AgentDetection {
+  const cached =
+    agyProbeCache?.result ??
+    discoveryCache?.agents.find((a) => a.id === 'antigravity') ??
+    null;
+  if (cached) {
+    return {
+      ...cached,
+      ...pickLifecycleFields(base),
+      version: base.version ?? cached.version
+    };
+  }
+  const home = os.homedir();
+  const meta = readJsonSafe<{
+    verified?: { email?: string };
+    emailHint?: string;
+  }>(path.join(home, '.gemini', 'antigravity-acp-meta.json'));
+  const email = meta?.verified?.email || meta?.emailHint || null;
+  const accounts: DetectedAccount[] = email
+    ? [
+        {
+          id: 'acct-agy-local',
+          agentId: 'antigravity',
+          label: email,
+          email,
+          plan: 'Google Account',
+          source: 'agy-cli',
+          isActive: true,
+          envOverrides: {}
+        }
+      ]
+    : [];
+  return {
+    ...base,
+    authStatus: 'ready',
+    accounts,
+    activeAccountLabel: email,
+    statusDetail: email ?? 'Antigravity CLI Ready'
+  };
+}
 
 async function probeAntigravity(
   base: AgentDetection,
-  envOverrides: Record<string, string> = {}
+  envOverrides: Record<string, string> = {},
+  allowCliProbe = false
 ): Promise<AgentDetection> {
   // Every agy invocation boots a language server and touches the shared OS keyring login;
-  // throttle background probes so they never fight the local Antigravity desktop app.
+  // never spawn agy from background timers or unrelated refreshes so it never fights or
+  // switches the local Antigravity desktop app's active Google account.
+  if (!allowCliProbe) {
+    return buildPassiveAntigravityDetection(base);
+  }
   if (agyProbeCache && Date.now() < agyProbeCache.expiresAt) {
     return { ...agyProbeCache.result, ...pickLifecycleFields(base) };
   }
-  const probed = await probeAntigravityUncached(base, envOverrides);
-  agyProbeCache = { result: probed, expiresAt: Date.now() + AGY_PROBE_TTL_MS };
-  return probed;
+  if (agyProbeInFlight) {
+    const shared = await agyProbeInFlight;
+    return { ...shared, ...pickLifecycleFields(base) };
+  }
+  agyProbeInFlight = probeAntigravityUncached(base, envOverrides)
+    .then((probed) => {
+      agyProbeCache = { result: probed, expiresAt: Date.now() + AGY_PROBE_TTL_MS };
+      return probed;
+    })
+    .finally(() => {
+      agyProbeInFlight = null;
+    });
+  return agyProbeInFlight;
 }
 
 function pickLifecycleFields(base: AgentDetection): Partial<AgentDetection> {
@@ -1137,14 +1194,22 @@ async function probeAntigravityUncached(
   envOverrides: Record<string, string> = {}
 ): Promise<AgentDetection> {
   const home = os.homedir();
-  const [modelsRes, usageRes] = await Promise.all([
-    runQuickCommand('agy', ['models'], 9000, envOverrides),
-    runQuickCommand('agy', ['usage'], 9000, envOverrides)
-  ]);
-
-  const combined = `${modelsRes.stdout}\n${modelsRes.stderr}`;
-  const needsLogin = /please sign in|not logged into antigravity|interactive oauth/i.test(combined) &&
+  // Run sequentially rather than concurrently so two agy language servers never contend
+  // over ~/.gemini/antigravity-cli state files or shared OS keyring tokens.
+  const modelsRes = await runQuickCommand('agy', ['models'], 9000, envOverrides);
+  const modelsCombined = `${modelsRes.stdout}\n${modelsRes.stderr}`;
+  const modelsNeedsLogin =
+    /please sign in|not logged into antigravity|interactive oauth/i.test(modelsCombined) &&
     !/^[a-z0-9][a-z0-9._-]+\t/im.test(modelsRes.stdout);
+  const usageRes = modelsNeedsLogin
+    ? { code: modelsRes.code, stdout: '', stderr: '' }
+    : await runQuickCommand('agy', ['usage'], 9000, envOverrides);
+
+  const combined = `${modelsRes.stdout}\n${modelsRes.stderr}\n${usageRes.stdout}\n${usageRes.stderr}`;
+  const needsLogin =
+    modelsNeedsLogin ||
+    (/please sign in|not logged into antigravity|interactive oauth/i.test(combined) &&
+      !/^[a-z0-9][a-z0-9._-]+\t/im.test(modelsRes.stdout));
 
   const rawModels: Array<{ id: string; label: string }> = [];
   if (!needsLogin && modelsRes.stdout.trim()) {
@@ -1191,7 +1256,7 @@ async function probeAntigravityUncached(
   }>(path.join(home, '.gemini', 'antigravity-acp-meta.json'));
   const email = meta?.verified?.email || meta?.emailHint || null;
   const accounts: DetectedAccount[] = [];
-  if (email || !needsLogin) {
+  if (!needsLogin) {
     accounts.push({
       id: 'acct-agy-local',
       agentId: 'antigravity',
@@ -2133,6 +2198,7 @@ export async function discoverAgentsAsync(
   adapters: AgentAdapter[],
   opts?: {
     forceRefresh?: boolean;
+    allowAntigravityCliProbe?: boolean;
     activeEnvByAgent?: Partial<Record<AgentId, Record<string, string>>>;
     allProfileEnvsByAgent?: Partial<Record<AgentId, Array<Record<string, string>>>>;
   }
@@ -2213,7 +2279,19 @@ export async function discoverAgentsAsync(
       }
 
       const found = adapter.commandName ? resolveCommand(adapter.commandName) : null;
-      const version = found && adapter.commandName ? await probeCliVersion(adapter.commandName) : null;
+      const allowAgyProbe = Boolean(opts?.allowAntigravityCliProbe);
+      const cachedAgyVersion =
+        adapter.id === 'antigravity'
+          ? (agyProbeCache?.result.version ??
+            discoveryCache?.agents.find((a) => a.id === 'antigravity')?.version ??
+            null)
+          : null;
+      const version =
+        found && adapter.commandName
+          ? adapter.id === 'antigravity' && !allowAgyProbe && cachedAgyVersion
+            ? cachedAgyVersion
+            : await probeCliVersion(adapter.commandName)
+          : null;
       const base: AgentDetection = {
         id: adapter.id,
         label: adapter.label,
@@ -2260,7 +2338,7 @@ export async function discoverAgentsAsync(
         case 'claude':
           return probeClaude(base, activeEnv);
         case 'antigravity':
-          return probeAntigravity(base, activeEnv);
+          return probeAntigravity(base, activeEnv, allowAgyProbe);
         case 'gemini':
           return probeGemini(base, activeEnv);
         case 'codebuddy':
