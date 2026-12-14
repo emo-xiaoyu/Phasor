@@ -95,6 +95,7 @@ interface SessionWindowData extends Record<string, unknown> {
   onHeaderContextMenu?: (e: React.MouseEvent, taskId: string) => void;
   onSpotlightToggle?: (taskId: string) => void;
   onFocusCenter?: (taskId: string) => void;
+  onRevealRelatedTasks?: (anchorTaskId: string, relatedTaskIds: string[]) => void;
 }
 
 const ACCENT_ORDER: CanvasAccent[] = ['slate', 'violet', 'sage', 'sky', 'amber', 'rose'];
@@ -263,6 +264,26 @@ const SessionWindowNode = memo(function SessionWindowNode({
   const isZh = locale === 'zh';
   const isSemanticOverview = useRfStore(selectSemanticOverview);
 
+  const tasks = usePhasorStore((s) => s.tasks);
+  const selectedTaskId = usePhasorStore((s) => s.selectedTaskId);
+  const parentTask = task?.parentTaskId
+    ? tasks.find((item) => item.id === task.parentTaskId)
+    : undefined;
+  const childSubTopics = useMemo(
+    () => (task ? tasks.filter((item) => item.parentTaskId === task.id && !item.archived) : []),
+    [tasks, task]
+  );
+  const selectedTaskObj = selectedTaskId
+    ? tasks.find((item) => item.id === selectedTaskId)
+    : undefined;
+  const isRelatedFamilyMember = Boolean(
+    task &&
+      selectedTaskId &&
+      selectedTaskId !== task.id &&
+      (task.parentTaskId === selectedTaskId ||
+        selectedTaskObj?.parentTaskId === task.id ||
+        (task.parentTaskId && task.parentTaskId === selectedTaskObj?.parentTaskId))
+  );
   const activeRun = runs.find((r) => r.status === 'running');
   const isSelected = isStoreSelected || Boolean(rfSelected);
 
@@ -433,7 +454,9 @@ const SessionWindowNode = memo(function SessionWindowNode({
               ? 'phasor-node-running border-sky-300'
               : isSelected
                 ? `ring-2 ${palette.activeRing} shadow-[0_18px_40px_-14px_rgba(15,23,42,0.18)]`
-                : `${palette.border} shadow-[0_12px_30px_-12px_rgba(15,23,42,0.12)]`
+                : isRelatedFamilyMember
+                  ? 'border-indigo-300 ring-2 ring-indigo-300/45 shadow-[0_16px_36px_-14px_rgba(79,70,229,0.22)]'
+                  : `${palette.border} shadow-[0_12px_30px_-12px_rgba(15,23,42,0.12)]`
       }`}
     >
       {/* Left Target & Right Source Pipeline Handles */}
@@ -539,6 +562,41 @@ const SessionWindowNode = memo(function SessionWindowNode({
             >
               {task.title}
             </span>
+          )}
+
+          {parentTask && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                data.onRevealRelatedTasks?.(task.id, [parentTask.id]);
+              }}
+              title={`${t.canvas.jumpToParentTip}: ${parentTask.title}`}
+              className="nodrag inline-flex max-w-[140px] shrink-0 items-center gap-1 rounded-full border border-indigo-200/90 bg-indigo-50/90 px-2 py-0.5 text-[10px] font-medium text-indigo-700 transition hover:border-indigo-300 hover:bg-indigo-100"
+            >
+              <CornerDownRight className="h-2.5 w-2.5 shrink-0" />
+              <span className="truncate">{parentTask.title}</span>
+            </button>
+          )}
+
+          {!parentTask && childSubTopics.length > 0 && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                data.onRevealRelatedTasks?.(
+                  task.id,
+                  childSubTopics.map((c) => c.id)
+                );
+              }}
+              title={t.canvas.revealSubTopicsTip}
+              className="nodrag inline-flex shrink-0 items-center gap-1 rounded-full border border-indigo-200/90 bg-indigo-50/90 px-2 py-0.5 text-[10px] font-semibold text-indigo-700 transition hover:border-indigo-300 hover:bg-indigo-100"
+            >
+              <GitFork className="h-2.5 w-2.5 shrink-0" />
+              <span>
+                {t.canvas.parentTopicBadge} · {childSubTopics.length}
+              </span>
+            </button>
           )}
 
           {activeRun ? (
@@ -883,8 +941,99 @@ function OpticalPipelineEdge({
   );
 }
 
+interface SubtopicRelationEdgeData extends Record<string, unknown> {
+  parentTaskId: string;
+  childTaskId: string;
+  kindLabel: string;
+  running: boolean;
+  highlighted: boolean;
+  focusTip: string;
+  onFocusChild: (taskId: string) => void;
+}
+
+function SubtopicRelationEdge({
+  id,
+  sourceX,
+  sourceY,
+  targetX,
+  targetY,
+  sourcePosition,
+  targetPosition,
+  data
+}: EdgeProps<Edge<SubtopicRelationEdgeData>>) {
+  const [edgePath, labelX, labelY] = getSmoothStepPath({
+    sourceX,
+    sourceY,
+    sourcePosition,
+    targetX,
+    targetY,
+    targetPosition,
+    borderRadius: 18
+  });
+  const running = Boolean(data?.running);
+  const highlighted = Boolean(data?.highlighted);
+  const stroke = running ? '#0ea5e9' : highlighted ? '#4f46e5' : '#818cf8';
+
+  return (
+    <>
+      {(running || highlighted) && (
+        <path
+          d={edgePath}
+          fill="none"
+          stroke={running ? '#38bdf8' : '#a5b4fc'}
+          strokeWidth={6}
+          strokeOpacity={0.25}
+          className="pointer-events-none"
+        />
+      )}
+      <BaseEdge
+        id={id}
+        path={edgePath}
+        style={{
+          stroke,
+          strokeWidth: running || highlighted ? 2.4 : 1.8,
+          strokeDasharray: running ? undefined : '5 3'
+        }}
+      />
+      {running && (
+        <circle r="4" fill="#0ea5e9" stroke="#ffffff" strokeWidth="1.5" className="pointer-events-none">
+          <animateMotion dur="1.6s" repeatCount="indefinite" path={edgePath} />
+        </circle>
+      )}
+      {data && (
+        <EdgeLabelRenderer>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              data.onFocusChild(data.childTaskId);
+            }}
+            title={data.focusTip}
+            style={{
+              position: 'absolute',
+              transform: `translate(-50%, -50%) translate(${labelX}px,${labelY}px)`,
+              pointerEvents: 'all'
+            }}
+            className={`nodrag nopan inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold shadow-2xs backdrop-blur-xs transition ${
+              running
+                ? 'border-sky-300 bg-sky-50/95 text-sky-700 hover:border-sky-400'
+                : highlighted
+                  ? 'border-indigo-300 bg-indigo-50/95 text-indigo-700 hover:border-indigo-400'
+                  : 'border-indigo-200/80 bg-white/95 text-indigo-600 hover:border-indigo-300 hover:bg-indigo-50'
+            }`}
+          >
+            <GitBranch className="h-2.5 w-2.5 shrink-0" />
+            <span>{data.kindLabel}</span>
+          </button>
+        </EdgeLabelRenderer>
+      )}
+    </>
+  );
+}
+
 const edgeTypes = {
-  opticalPipeline: OpticalPipelineEdge
+  opticalPipeline: OpticalPipelineEdge,
+  subtopicRelation: SubtopicRelationEdge
 };
 
 function CanvasWorkspace() {
@@ -1216,6 +1365,30 @@ function CanvasWorkspace() {
     handleFocusSessionWindow(taskId);
   }, [handleFocusSessionWindow]);
 
+  const handleRevealRelatedTasks = useCallback(
+    (anchorTaskId: string, relatedTaskIds: string[]) => {
+      if (relatedTaskIds.length === 0) return;
+      const currentItems = usePhasorStore.getState().canvasItems;
+      const anchor = currentItems.find((i) => i.taskId === anchorTaskId);
+      const onCanvasSet = new Set(currentItems.map((i) => i.taskId));
+      const missingIds = relatedTaskIds.filter((id) => !onCanvasSet.has(id));
+
+      if (missingIds.length > 0) {
+        const baseX = anchor ? anchor.x + anchor.width + 90 : 120;
+        const baseY = anchor ? anchor.y : 80;
+        missingIds.forEach((relId, idx) => {
+          addTaskToCanvas(relId, { x: baseX, y: baseY + idx * 460 }, false);
+        });
+      }
+
+      const targetId = missingIds[0] ?? relatedTaskIds[0];
+      if (targetId) {
+        requestAnimationFrame(() => handleFocusSessionWindow(targetId));
+      }
+    },
+    [addTaskToCanvas, handleFocusSessionWindow]
+  );
+
   // Keyboard shortcuts: Space+Drag Hand Pan, Ctrl+K Quick-Jump, Undo/Redo, Ctrl+0 FitView, 1-9 jump
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -1336,7 +1509,8 @@ function CanvasWorkspace() {
           minimized: item.minimized,
           onHeaderContextMenu: handleHeaderContextMenu,
           onSpotlightToggle: handleSpotlightToggle,
-          onFocusCenter: handleFocusSessionWindow
+          onFocusCenter: handleFocusSessionWindow,
+          onRevealRelatedTasks: handleRevealRelatedTasks
         }
       }));
 
@@ -1442,6 +1616,39 @@ function CanvasWorkspace() {
       });
     }
 
+    const subtopicPairs = new Set<string>();
+    const onCanvasTaskIds = new Set(canvasItems.map((i) => i.taskId));
+    for (const item of canvasItems) {
+      const childTask = tasks.find((x) => x.id === item.taskId);
+      if (!childTask?.parentTaskId || !onCanvasTaskIds.has(childTask.parentTaskId)) continue;
+      const parentId = childTask.parentTaskId;
+      subtopicPairs.add(`${parentId}->${childTask.id}`);
+      subtopicPairs.add(`${childTask.id}->${parentId}`);
+      const childRunning = (runsByTask[childTask.id] ?? []).some((r) => r.status === 'running');
+      const highlighted = selectedTaskId === parentId || selectedTaskId === childTask.id;
+      const kindSuffix =
+        childTask.subTopicKind === 'fork'
+          ? t.canvas.subTopicKindFork
+          : childTask.subTopicKind === 'delegate'
+            ? t.canvas.subTopicKindDelegate
+            : t.canvas.subTopicKindBranch;
+      result.push({
+        id: `subtopic-${parentId}-${childTask.id}`,
+        source: parentId,
+        target: childTask.id,
+        type: 'subtopicRelation',
+        data: {
+          parentTaskId: parentId,
+          childTaskId: childTask.id,
+          kindLabel: `${t.canvas.subTopicLinkPrefix} · ${kindSuffix}`,
+          running: childRunning,
+          highlighted,
+          focusTip: t.canvas.focusSubTopicTip,
+          onFocusChild: handleFocusSessionWindow
+        } satisfies SubtopicRelationEdgeData
+      });
+    }
+
     if (canvasShowRelations && canvasItems.length >= 2) {
       const byRepo = new Map<string, string[]>();
       for (const item of canvasItems) {
@@ -1456,6 +1663,7 @@ function CanvasWorkspace() {
         const sourceId = group[0];
         for (let i = 1; i < group.length; i++) {
           const targetId = group[i];
+          if (subtopicPairs.has(`${sourceId}->${targetId}`)) continue;
           const targetRunning = (runsByTask[targetId] ?? []).some((r) => r.status === 'running');
           result.push({
             id: `rel-${sourceId}-${targetId}`,
@@ -1478,8 +1686,15 @@ function CanvasWorkspace() {
     canvasPipelines,
     tasks,
     runsByTask,
+    selectedTaskId,
     isZh,
+    t.canvas.subTopicLinkPrefix,
+    t.canvas.subTopicKindFork,
+    t.canvas.subTopicKindDelegate,
+    t.canvas.subTopicKindBranch,
+    t.canvas.focusSubTopicTip,
     pulseClock,
+    handleFocusSessionWindow,
     triggerCanvasPipelineNow,
     handleEditPipelinePrompt,
     toggleCanvasPipeline
