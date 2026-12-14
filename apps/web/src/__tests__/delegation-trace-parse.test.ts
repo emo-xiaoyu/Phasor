@@ -33,7 +33,7 @@ describe('extractShellWrappedPhasorDelegation (OMP & shell-wrapped MCP calls)', 
     expect(parsed?.toolName).toBe('phasor_delegate_agents');
     expect(parsed?.params.mode).toBe('parallel');
     expect(Array.isArray(parsed?.params.tasks)).toBe(true);
-    expect((parsed?.params.tasks as Array<{ agent: string }>).map((t) => t.agent)).toEqual([
+    expect(((parsed?.params.tasks ?? []) as Array<{ agent: string }>).map((t) => t.agent)).toEqual([
       'pi',
       'claude'
     ]);
@@ -55,7 +55,7 @@ EOF`;
     expect(parsed).not.toBeNull();
     expect(parsed?.toolName).toBe('phasor_delegate_agents');
     expect(parsed?.params.mode).toBe('pipeline');
-    expect((parsed?.params.tasks as Array<{ agent: string }>).map((t) => t.agent)).toEqual([
+    expect(((parsed?.params.tasks ?? []) as Array<{ agent: string }>).map((t) => t.agent)).toEqual([
       'codebuddy',
       'pi',
       'claude'
@@ -152,7 +152,7 @@ EOF`;
     const extracted = extractResultWrappedPhasorDelegation(resultJson);
     expect(extracted?.toolName).toBe('phasor_delegate_agents');
     expect(extracted?.params.mode).toBe('pipeline');
-    expect((extracted?.params.tasks as Array<{ agent: string }>).map((t) => t.agent)).toEqual([
+    expect(((extracted?.params.tasks ?? []) as Array<{ agent: string }>).map((t) => t.agent)).toEqual([
       'omp',
       'antigravity'
     ]);
