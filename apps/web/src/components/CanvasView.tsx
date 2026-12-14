@@ -13,6 +13,7 @@ import {
   ReactFlowProvider,
   SelectionMode,
   useReactFlow,
+  useStore as useRfStore,
   useViewport,
   type Connection,
   type Edge,
@@ -62,7 +63,7 @@ import {
   Workflow,
   X
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api';
 import { useI18n } from '../i18n';
 import {
@@ -161,41 +162,109 @@ function formatShortTime(iso?: string | null): string {
   return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
 }
 
-function SessionWindowNode({ data, selected: rfSelected }: NodeProps<Node<SessionWindowData>>) {
-  const {
-    tasks,
-    runsByTask,
-    nodesByTask,
-    approvals,
-    questions,
-    agents,
-    settings,
-    selectedTaskId,
-    canvasItems,
-    canvasBroadcastOpen,
-    canvasBroadcastTaskIds,
-    selectTask,
-    setViewMode,
-    openProcessTreeInInspector,
-    updateCanvasWindow,
-    removeTaskFromCanvas,
-    toggleCanvasBroadcastTask,
-    insertTextIntoComposer,
-    stopRun
-  } = usePhasorStore();
+const EMPTY_RUNS: ReturnType<typeof usePhasorStore.getState>['runsByTask'][string] = [];
+const EMPTY_NODES: ReturnType<typeof usePhasorStore.getState>['nodesByTask'][string] = [];
+
+const selectSemanticOverview = (s: { transform: [number, number, number] }) =>
+  s.transform[2] < SEMANTIC_ZOOM_THRESHOLD;
+const selectZoomPercent = (s: { transform: [number, number, number] }) =>
+  Math.round(s.transform[2] * 100);
+
+const CanvasZoomPercentText = memo(function CanvasZoomPercentText() {
+  const zoomPercent = useRfStore(selectZoomPercent);
+  return <>{zoomPercent}%</>;
+});
+
+const CanvasSemanticOverviewBadge = memo(function CanvasSemanticOverviewBadge({ isZh }: { isZh: boolean }) {
+  const isSemanticOverview = useRfStore(selectSemanticOverview);
+  if (!isSemanticOverview) return null;
+  return (
+    <div className="apple-glass-pill pointer-events-auto inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium text-sky-700">
+      <Sparkles className="h-3 w-3" />
+      <span>{isZh ? '全景摘要模式' : 'Overview LOD'}</span>
+    </div>
+  );
+});
+
+const CanvasSnapGuidesOverlay = memo(function CanvasSnapGuidesOverlay({
+  guides
+}: {
+  guides: { vertical: number[]; horizontal: number[] };
+}) {
+  const viewport = useViewport();
+  return (
+    <svg
+      className="pointer-events-none absolute inset-0 z-30 h-full w-full overflow-visible"
+      aria-hidden="true"
+    >
+      {guides.vertical.map((gx) => {
+        const sx = gx * viewport.zoom + viewport.x;
+        return (
+          <line
+            key={`v-${gx}`}
+            x1={sx}
+            y1={0}
+            x2={sx}
+            y2="100%"
+            stroke="#0ea5e9"
+            strokeWidth={1.25}
+            strokeDasharray="4 4"
+            strokeOpacity={0.85}
+          />
+        );
+      })}
+      {guides.horizontal.map((gy) => {
+        const sy = gy * viewport.zoom + viewport.y;
+        return (
+          <line
+            key={`h-${gy}`}
+            x1={0}
+            y1={sy}
+            x2="100%"
+            y2={sy}
+            stroke="#0ea5e9"
+            strokeWidth={1.25}
+            strokeDasharray="4 4"
+            strokeOpacity={0.85}
+          />
+        );
+      })}
+    </svg>
+  );
+});
+
+const SessionWindowNode = memo(function SessionWindowNode({
+  data,
+  selected: rfSelected
+}: NodeProps<Node<SessionWindowData>>) {
+  const taskId = data.taskId;
+  const task = usePhasorStore((s) => s.tasks.find((item) => item.id === taskId));
+  const runs = usePhasorStore((s) => s.runsByTask[taskId] ?? EMPTY_RUNS);
+  const nodes = usePhasorStore((s) => s.nodesByTask[taskId] ?? EMPTY_NODES);
+  const pendingApproval = usePhasorStore((s) => s.approvals.find((a) => a.taskId === taskId));
+  const pendingQuestion = usePhasorStore((s) =>
+    s.questions.find((q) => q.taskId === taskId && q.status === 'pending')
+  );
+  const agents = usePhasorStore((s) => s.agents);
+  const providers = usePhasorStore((s) => s.settings.providers);
+  const isStoreSelected = usePhasorStore((s) => s.selectedTaskId === taskId);
+  const canvasBroadcastOpen = usePhasorStore((s) => s.canvasBroadcastOpen);
+  const isBroadcastTarget = usePhasorStore((s) => s.canvasBroadcastTaskIds.includes(taskId));
+  const selectTask = usePhasorStore((s) => s.selectTask);
+  const setViewMode = usePhasorStore((s) => s.setViewMode);
+  const openProcessTreeInInspector = usePhasorStore((s) => s.openProcessTreeInInspector);
+  const updateCanvasWindow = usePhasorStore((s) => s.updateCanvasWindow);
+  const removeTaskFromCanvas = usePhasorStore((s) => s.removeTaskFromCanvas);
+  const toggleCanvasBroadcastTask = usePhasorStore((s) => s.toggleCanvasBroadcastTask);
+  const insertTextIntoComposer = usePhasorStore((s) => s.insertTextIntoComposer);
+  const stopRun = usePhasorStore((s) => s.stopRun);
+
   const { t, locale } = useI18n();
   const isZh = locale === 'zh';
-  const viewport = useViewport();
+  const isSemanticOverview = useRfStore(selectSemanticOverview);
 
-  const task = tasks.find((item) => item.id === data.taskId);
-  const runs = runsByTask[data.taskId] ?? [];
-  const nodes = nodesByTask[data.taskId] ?? [];
   const activeRun = runs.find((r) => r.status === 'running');
-  const pendingApproval = approvals.find((a) => a.taskId === data.taskId);
-  const pendingQuestion = questions.find((q) => q.taskId === data.taskId && q.status === 'pending');
-  const isSelected = selectedTaskId === data.taskId || Boolean(rfSelected);
-  const isBroadcastTarget = canvasBroadcastTaskIds.includes(data.taskId);
-  const isSemanticOverview = viewport.zoom < SEMANTIC_ZOOM_THRESHOLD;
+  const isSelected = isStoreSelected || Boolean(rfSelected);
 
   const [editingTitle, setEditingTitle] = useState(false);
   const [titleDraft, setTitleDraft] = useState(task?.title ?? '');
@@ -221,15 +290,17 @@ function SessionWindowNode({ data, selected: rfSelected }: NodeProps<Node<Sessio
     task.updatedAt;
   const timeText = formatShortTime(lastActivityIso);
   const latestNode = nodes[nodes.length - 1];
-  const ctxUsage = computeTaskContextUsage(task, runs, settings.providers);
+  const ctxUsage = computeTaskContextUsage(task, runs, providers);
 
   const handleFocusWindow = () => {
-    const maxZ = canvasItems.reduce((acc, item) => Math.max(acc, item.zIndex), 0);
-    const currentItem = canvasItems.find((item) => item.taskId === task.id);
+    const { canvasItems: latestCanvasItems, selectedTaskId: currentSelectedId } =
+      usePhasorStore.getState();
+    const maxZ = latestCanvasItems.reduce((acc, item) => Math.max(acc, item.zIndex), 0);
+    const currentItem = latestCanvasItems.find((item) => item.taskId === task.id);
     if (currentItem && currentItem.zIndex < maxZ) {
       updateCanvasWindow(task.id, { zIndex: maxZ + 1 }, false);
     }
-    if (selectedTaskId !== task.id) {
+    if (currentSelectedId !== task.id) {
       void selectTask(task.id);
     }
   };
@@ -299,6 +370,7 @@ function SessionWindowNode({ data, selected: rfSelected }: NodeProps<Node<Sessio
   return (
     <div
       ref={windowRef}
+      style={{ contain: 'layout style' }}
       onMouseDownCapture={(e) => {
         handleFocusWindow();
         const target = e.target as HTMLElement | null;
@@ -675,7 +747,7 @@ function SessionWindowNode({ data, selected: rfSelected }: NodeProps<Node<Sessio
         ))}
     </div>
   );
-}
+});
 
 const nodeTypes = {
   sessionWindow: SessionWindowNode,
@@ -878,7 +950,6 @@ function CanvasWorkspace() {
   const isZh = locale === 'zh';
   const { fitView, fitBounds, zoomIn, zoomOut, zoomTo, setViewport, getViewport, screenToFlowPosition } =
     useReactFlow();
-  const viewport = useViewport();
 
   const [rfNodes, setRfNodes] = useState<Node[]>([]);
   const [openMenu, setOpenMenu] = useState<'sessions' | 'layout' | 'layers' | null>(null);
@@ -923,35 +994,31 @@ function CanvasWorkspace() {
   rfNodesRef.current = rfNodes;
   const spotlightTaskIdRef = useRef<string | null>(spotlightTaskId);
   spotlightTaskIdRef.current = spotlightTaskId;
-  const viewportZoomRef = useRef<number>(viewport.zoom);
-  viewportZoomRef.current = viewport.zoom;
   const rfApiRef = useRef({ fitView, fitBounds, setViewport, getViewport });
   rfApiRef.current = { fitView, fitBounds, setViewport, getViewport };
 
   // Allow Ctrl/Cmd + mouse wheel (and trackpad pinch) to zoom the canvas viewport even when
   // the pointer is hovering inside a `.nowheel` scrollable area (such as a session card or composer).
+  // Coalesce high-frequency wheel events into a single animation frame and debounce viewport persistence.
   useEffect(() => {
     const container = canvasContainerRef.current;
     if (!container) return;
-    const onWheel = (e: WheelEvent) => {
-      if (e.defaultPrevented || (!e.ctrlKey && !e.metaKey) || e.deltaY === 0) return;
-      const target = e.target instanceof Element ? e.target : null;
-      if (!target?.closest('.nowheel')) return;
+    let rafId: number | null = null;
+    let persistTimer: number | null = null;
+    let pendingDelta = 0;
+    let lastClientX = 0;
+    let lastClientY = 0;
 
-      e.preventDefault();
-      e.stopPropagation();
+    const flushZoom = () => {
+      rafId = null;
+      if (pendingDelta === 0) return;
+      const clampedDelta = Math.max(-300, Math.min(300, pendingDelta));
+      pendingDelta = 0;
 
       const rect = container.getBoundingClientRect();
-      const pointerX = e.clientX - rect.left;
-      const pointerY = e.clientY - rect.top;
+      const pointerX = lastClientX - rect.left;
+      const pointerY = lastClientY - rect.top;
       const vp = rfApiRef.current.getViewport();
-      const rawDelta =
-        e.deltaMode === 1
-          ? e.deltaY * 16
-          : e.deltaMode === 2
-            ? e.deltaY * rect.height
-            : e.deltaY;
-      const clampedDelta = Math.max(-300, Math.min(300, rawDelta));
       const factor = Math.pow(2, -clampedDelta * 0.002);
       const nextZoom = Math.min(1.6, Math.max(0.2, vp.zoom * factor));
       if (Math.abs(nextZoom - vp.zoom) < 1e-4) return;
@@ -963,11 +1030,48 @@ function CanvasWorkspace() {
         zoom: nextZoom
       };
       void rfApiRef.current.setViewport(nextViewport, { duration: 0 });
-      setCanvasBoardViewport(usePhasorStore.getState().activeCanvasBoardId, nextViewport);
+
+      if (persistTimer !== null) {
+        window.clearTimeout(persistTimer);
+      }
+      persistTimer = window.setTimeout(() => {
+        persistTimer = null;
+        setCanvasBoardViewport(
+          usePhasorStore.getState().activeCanvasBoardId,
+          rfApiRef.current.getViewport()
+        );
+      }, 200);
+    };
+
+    const onWheel = (e: WheelEvent) => {
+      if (e.defaultPrevented || (!e.ctrlKey && !e.metaKey) || e.deltaY === 0) return;
+      const target = e.target instanceof Element ? e.target : null;
+      if (!target?.closest('.nowheel')) return;
+
+      e.preventDefault();
+      e.stopPropagation();
+
+      const rawDelta =
+        e.deltaMode === 1
+          ? e.deltaY * 16
+          : e.deltaMode === 2
+            ? e.deltaY * container.clientHeight
+            : e.deltaY;
+      pendingDelta += rawDelta;
+      lastClientX = e.clientX;
+      lastClientY = e.clientY;
+
+      if (rafId === null) {
+        rafId = window.requestAnimationFrame(flushZoom);
+      }
     };
 
     container.addEventListener('wheel', onWheel, { passive: false });
-    return () => container.removeEventListener('wheel', onWheel);
+    return () => {
+      container.removeEventListener('wheel', onWheel);
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      if (persistTimer !== null) window.clearTimeout(persistTimer);
+    };
   }, [setCanvasBoardViewport]);
 
   // Refresh pulse visual state shortly after pipeline triggers so optical beam gracefully settles
@@ -1104,7 +1208,7 @@ function CanvasWorkspace() {
   );
 
   const handleSpotlightToggle = useCallback((taskId: string) => {
-    if (spotlightTaskIdRef.current === taskId && viewportZoomRef.current > 0.72) {
+    if (spotlightTaskIdRef.current === taskId && rfApiRef.current.getViewport().zoom > 0.72) {
       setSpotlightTaskId(null);
       void rfApiRef.current.fitView({ padding: 0.14, duration: 280 });
       return;
@@ -1972,7 +2076,6 @@ function CanvasWorkspace() {
     ];
   };
 
-  const zoomPercent = Math.round(viewport.zoom * 100);
   const onCanvasIds = new Set(canvasItems.map((i) => i.taskId));
   const showBroadcastBar = canvasBroadcastOpen || canvasBroadcastTaskIds.length >= 2;
   const runningCanvasRuns = canvasItems
@@ -2051,12 +2154,7 @@ function CanvasWorkspace() {
             <span>{isZh ? '抓手平移中 (Space)' : 'Hand Pan (Space)'}</span>
           </div>
         )}
-        {viewport.zoom < SEMANTIC_ZOOM_THRESHOLD && (
-          <div className="apple-glass-pill pointer-events-auto inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium text-sky-700">
-            <Sparkles className="h-3 w-3" />
-            <span>{isZh ? '全景摘要模式' : 'Overview LOD'}</span>
-          </div>
-        )}
+        <CanvasSemanticOverviewBadge isZh={isZh} />
         {pendingCanvasApprovals.length > 0 && (
           <button
             type="button"
@@ -2439,43 +2537,7 @@ function CanvasWorkspace() {
           )}
         </ReactFlow>
         {(snapGuides.vertical.length > 0 || snapGuides.horizontal.length > 0) && (
-          <svg
-            className="pointer-events-none absolute inset-0 z-30 h-full w-full overflow-visible"
-            aria-hidden="true"
-          >
-            {snapGuides.vertical.map((gx) => {
-              const sx = gx * viewport.zoom + viewport.x;
-              return (
-                <line
-                  key={`v-${gx}`}
-                  x1={sx}
-                  y1={0}
-                  x2={sx}
-                  y2="100%"
-                  stroke="#0ea5e9"
-                  strokeWidth={1.25}
-                  strokeDasharray="4 4"
-                  strokeOpacity={0.85}
-                />
-              );
-            })}
-            {snapGuides.horizontal.map((gy) => {
-              const sy = gy * viewport.zoom + viewport.y;
-              return (
-                <line
-                  key={`h-${gy}`}
-                  x1={0}
-                  y1={sy}
-                  x2="100%"
-                  y2={sy}
-                  stroke="#0ea5e9"
-                  strokeWidth={1.25}
-                  strokeDasharray="4 4"
-                  strokeOpacity={0.85}
-                />
-              );
-            })}
-          </svg>
+          <CanvasSnapGuidesOverlay guides={snapGuides} />
         )}
       </div>
 
@@ -3260,7 +3322,7 @@ function CanvasWorkspace() {
           title={t.canvas.zoomResetTip}
           className="min-w-10 rounded-full px-1.5 py-1 text-center font-mono text-[11px] font-medium text-slate-700 transition hover:bg-slate-100"
         >
-          {zoomPercent}%
+          <CanvasZoomPercentText />
         </button>
 
         <button
