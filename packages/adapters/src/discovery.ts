@@ -409,7 +409,8 @@ async function probeCodex(
 
 async function probeOpenCode(
   base: AgentDetection,
-  envOverrides: Record<string, string> = {}
+  envOverrides: Record<string, string> = {},
+  dismissedAccountIds: ReadonlySet<string> = new Set()
 ): Promise<AgentDetection> {
   const models: AgentModelOption[] = [];
   let defaultModel: string | null = null;
@@ -567,18 +568,47 @@ async function probeOpenCode(
     }
   }
 
-  const finalModels = models.length > 0 ? models : base.models;
-  const finalDefault = defaultModel ?? finalModels[0]?.id ?? base.defaultModel;
-  const activeLabel = accounts[0]?.label ?? null;
+  const dismissedOpenCodeSlugs = [...dismissedAccountIds]
+    .filter((id) => id.startsWith('acct-opencode-'))
+    .map((id) => id.slice('acct-opencode-'.length).replace(/-+$/g, ''))
+    .filter(Boolean);
+
+  const isOpenCodeModelDismissed = (modelId: string): boolean => {
+    if (dismissedOpenCodeSlugs.length === 0) return false;
+    const provider = modelId.includes('/') ? modelId.split('/')[0].toLowerCase() : '';
+    if (!provider) return false;
+    const provSlug = provider.replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+    return dismissedOpenCodeSlugs.some(
+      (slug) =>
+        slug === provSlug ||
+        slug.startsWith(`${provSlug}-`) ||
+        provSlug.startsWith(`${slug}-`)
+    );
+  };
+
+  const filteredAccounts = accounts.filter((a) => !dismissedAccountIds.has(a.id));
+  if (filteredAccounts.length > 0 && !filteredAccounts.some((a) => a.isActive)) {
+    filteredAccounts[0].isActive = true;
+  }
+
+  const filteredModels = models.filter((m) => !isOpenCodeModelDismissed(m.id));
+  const finalModels = filteredModels.length > 0 ? filteredModels : base.models;
+  const finalDefault =
+    (defaultModel && finalModels.some((m) => m.id === defaultModel) ? defaultModel : null) ??
+    finalModels[0]?.id ??
+    base.defaultModel;
+  const activeLabel = filteredAccounts[0]?.label ?? null;
 
   return {
     ...base,
-    authStatus: 'ready',
-    accounts,
+    authStatus: filteredAccounts.length > 0 || dismissedOpenCodeSlugs.length === 0 ? 'ready' : 'unauthenticated',
+    accounts: filteredAccounts,
     activeAccountLabel: activeLabel,
     statusDetail: activeLabel
       ? `${activeLabel} · ${finalModels.length} 个可用模型`
-      : `${finalModels.length} 个可用模型`,
+      : filteredAccounts.length === 0 && dismissedOpenCodeSlugs.length > 0
+        ? '未登录账号'
+        : `${finalModels.length} 个可用模型`,
     models: finalModels,
     defaultModel: finalDefault
   };
@@ -655,7 +685,8 @@ async function probePi(
   base: AgentDetection,
   envOverrides: Record<string, string> = {},
   allProfileEnvs: Array<Record<string, string>> = [],
-  forceRefresh = false
+  forceRefresh = false,
+  dismissedAccountIds: ReadonlySet<string> = new Set()
 ): Promise<AgentDetection> {
   const piDir = envOverrides.PI_CODING_AGENT_DIR || path.join(os.homedir(), '.pi', 'agent');
   const settings = readJsonSafe<{ defaultProvider?: string; defaultModel?: string }>(
@@ -681,17 +712,24 @@ async function probePi(
     if (v?.trim()) mergedProbeEnv[k] = v;
   }
 
-  const activeEnvProviders = extractPiEnvProviders(envOverrides);
+  const isDismissedPiProvider = (prov: string): boolean => dismissedAccountIds.has(`acct-pi-${prov}`);
+  const activeEnvProviders = extractPiEnvProviders(envOverrides).filter(
+    (p) => !isDismissedPiProvider(p.providerId)
+  );
   const allEnvProviders = extractPiEnvProviders({
     ...(process.env as Record<string, string | undefined>),
     ...mergedProbeEnv
-  });
-  const preferredPiProvider =
+  }).filter((p) => !isDismissedPiProvider(p.providerId));
+  const rawPreferredPiProvider =
     envOverrides.PHASOR_PI_PROVIDER?.trim() ||
     activeEnvProviders[0]?.providerId ||
     undefined;
+  const preferredPiProvider =
+    rawPreferredPiProvider && !isDismissedPiProvider(rawPreferredPiProvider)
+      ? rawPreferredPiProvider
+      : undefined;
 
-  const authProviders = Object.keys(auth);
+  const authProviders = Object.keys(auth).filter((prov) => !isDismissedPiProvider(prov));
   const activeKeyProviderSet = new Set(allEnvProviders.map((p) => p.providerId));
   const preferredSpec = preferredPiProvider
     ? PI_OFFICIAL_API_PROVIDERS.find((p) => p.id === preferredPiProvider)
@@ -740,7 +778,9 @@ async function probePi(
 
   // 2. Include default configured Pi model from settings.json
   const defaultFull =
-    settings?.defaultProvider && settings?.defaultModel
+    settings?.defaultProvider &&
+    settings?.defaultModel &&
+    !isDismissedPiProvider(settings.defaultProvider)
       ? `${settings.defaultProvider}/${settings.defaultModel}`
       : null;
   if (defaultFull && !preferredPiProvider) {
@@ -769,6 +809,7 @@ async function probePi(
 
   // 4. Include models from custom models.json and cached models-store.json
   for (const [prov, data] of Object.entries(customModels?.providers ?? {})) {
+    if (isDismissedPiProvider(prov)) continue;
     for (const m of data.models ?? []) {
       addModel(prov, m.id, m.name, false);
       if (models.length >= 90) break;
@@ -808,6 +849,7 @@ async function probePi(
     });
   }
   for (const prov of Object.keys(customModels?.providers ?? {})) {
+    if (isDismissedPiProvider(prov)) continue;
     if (!authProviders.includes(prov)) {
       accounts.push({
         id: `acct-pi-${prov}`,
@@ -834,8 +876,8 @@ async function probePi(
     accounts[0]?.label ??
     null;
 
-  const totalReadyProviders = new Set([...authProviders, ...allEnvProviders.map((p) => p.providerId)]).size;
-  const hasAuth = authProviders.length > 0 || allEnvProviders.length > 0 || Boolean(customModels);
+  const effectiveProviderCount = Math.max(accounts.length, activeEnvProviders.length);
+  const hasAuth = effectiveProviderCount > 0;
 
   const primaryWin = balanceInfo?.quotaWindowPrimary ?? null;
   const secondaryWin = balanceInfo?.quotaWindowSecondary ?? null;
@@ -852,7 +894,11 @@ async function probePi(
     balanceInfo,
     statusDetail: balanceInfo?.summaryText
       ? `${activeLabel ? `${activeLabel} · ` : ''}${balanceInfo.summaryText}`
-      : `${finalModels.length} 个模型 · ${totalReadyProviders} 个已认证 Provider`,
+      : !hasAuth
+        ? '未登录账号'
+        : effectiveProviderCount === 1 && activeLabel
+          ? `${activeLabel} · ${finalModels.length} 个模型`
+          : `${finalModels.length} 个模型 · ${effectiveProviderCount} 个已认证 Provider`,
     models: finalModels,
     defaultModel: finalDefault
   };
@@ -2446,9 +2492,11 @@ export async function discoverAgentsAsync(
     allowAntigravityCliProbe?: boolean;
     activeEnvByAgent?: Partial<Record<AgentId, Record<string, string>>>;
     allProfileEnvsByAgent?: Partial<Record<AgentId, Array<Record<string, string>>>>;
+    dismissedAccountIds?: string[];
   }
 ): Promise<AgentDetection[]> {
   const now = Date.now();
+  const dismissedAccountSet = new Set(opts?.dismissedAccountIds ?? []);
   if (!opts?.forceRefresh && discoveryCache && now < discoveryCache.expiresAt) {
     return discoveryCache.agents;
   }
@@ -2577,13 +2625,14 @@ export async function discoverAgentsAsync(
         case 'codex':
           return probeCodex(base, activeEnv);
         case 'opencode':
-          return probeOpenCode(base, activeEnv);
+          return probeOpenCode(base, activeEnv, dismissedAccountSet);
         case 'pi':
           return probePi(
             base,
             activeEnv,
             opts?.allProfileEnvsByAgent?.pi ?? [],
-            Boolean(opts?.forceRefresh)
+            Boolean(opts?.forceRefresh),
+            dismissedAccountSet
           );
         case 'dsh':
           return probeDsh(base, activeEnv, Boolean(opts?.forceRefresh));

@@ -729,11 +729,13 @@ export class PhasorRuntime {
       }
     }
 
+    const dismissedIds = this.store.getSettings().accounts?.dismissedAccountIds ?? [];
     const live = await detectAgentsLive({
       forceRefresh,
       allowAntigravityCliProbe: Boolean(opts?.allowAntigravityCliProbe),
       activeEnvByAgent,
-      allProfileEnvsByAgent
+      allProfileEnvsByAgent,
+      dismissedAccountIds: dismissedIds
     });
     const genericDefaults = new Set([
       'Antigravity Local Auth',
@@ -5452,6 +5454,10 @@ rl.on('line', async (line) => {
           this.setDefaultQuotaProfile(nextDefault.id);
         }
       }
+      // Immediately refresh live agent discovery so status bar, models, and provider counts reflect the deletion
+      void this.detectAgents(true, { allowAntigravityCliProbe: existing.agentId === 'antigravity' })
+        .then((list) => this.broadcast({ event: 'agents.updated', payload: list }))
+        .catch(() => {});
     }
     return ok;
   }

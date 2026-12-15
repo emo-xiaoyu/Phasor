@@ -168,6 +168,7 @@ export async function detectAgentsLive(opts?: {
   allowAntigravityCliProbe?: boolean;
   activeEnvByAgent?: Partial<Record<AgentId, Record<string, string>>>;
   allProfileEnvsByAgent?: Partial<Record<AgentId, Array<Record<string, string>>>>;
+  dismissedAccountIds?: string[];
 }): Promise<AgentDetection[]> {
   return discoverAgentsAsync(listAdapters(), opts);
 }
