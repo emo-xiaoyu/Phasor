@@ -231,13 +231,31 @@ import { matchSpecialistMention, SPECIALIST_PRESETS } from './specialists.js';
 
 type EventListener = (evt: WsEvent) => void;
 
-const MENTION_REGEX = /^@(antigravity|agy|claude|codex|pi|dsh|gemini|opencode|codebuddy|cbc|omp|simulator)\b\s*/i;
+const GENERIC_LEADING_MENTION_REGEX = /^@([a-z0-9][a-z0-9_-]*)\b\s*/i;
 
 function normalizeMentionAlias(raw: string): string {
   const lower = raw.toLowerCase();
   if (lower === 'agy') return 'antigravity';
   if (lower === 'cbc') return 'codebuddy';
   return lower;
+}
+
+function matchLeadingAgentMention(
+  text: string,
+  knownAgentIds: Set<string>
+): { rawMention: string; agentId: AgentId; remainder: string } | null {
+  const m = text.match(GENERIC_LEADING_MENTION_REGEX);
+  if (!m) return null;
+  const rawMention = m[1].toLowerCase();
+  const normalized = normalizeMentionAlias(rawMention);
+  if (!knownAgentIds.has(normalized) && !knownAgentIds.has(rawMention)) {
+    return null;
+  }
+  return {
+    rawMention,
+    agentId: normalized as AgentId,
+    remainder: text.slice(m[0].length).trim()
+  };
 }
 
 function looksLikeSubstantiveReport(text: string): boolean {
@@ -6402,16 +6420,22 @@ rl.on('line', async (line) => {
         nameEn: preset.nameEn
       };
     } else if (!internalOpts?.isDelegationFollowUp) {
-      const mentionMatch = displayPrompt.match(MENTION_REGEX);
+      const knownAgentIds = new Set<string>(['agy', 'cbc']);
+      for (const a of detectAgents()) knownAgentIds.add(a.id.toLowerCase());
+      if (internalOpts?.rawMention) {
+        knownAgentIds.add(normalizeMentionAlias(internalOpts.rawMention));
+        knownAgentIds.add(internalOpts.rawMention.toLowerCase());
+      }
+      const mentionMatch = matchLeadingAgentMention(displayPrompt, knownAgentIds);
       if (mentionMatch) {
-        const rawMention = mentionMatch[1].toLowerCase();
-        agentId = normalizeMentionAlias(rawMention) as AgentId;
-        const remainder = displayPrompt.slice(mentionMatch[0].length).trim();
-        if (!remainder) {
-          throw new Error(`Please provide an instruction after @${rawMention}.`);
+        agentId = mentionMatch.agentId;
+        if (!mentionMatch.remainder) {
+          throw new Error(`Please provide an instruction after @${mentionMatch.rawMention}.`);
         }
-        displayPrompt = remainder;
-        adapterPrompt = remainder;
+        displayPrompt = mentionMatch.remainder;
+        adapterPrompt = mentionMatch.remainder;
+        isDelegation = true;
+      } else if (internalOpts?.delegationBatchId) {
         isDelegation = true;
       }
     }
@@ -10173,7 +10197,9 @@ rl.on('line', async (line) => {
       (typeof meta.rawMention === 'string' && meta.rawMention.trim()) ||
       specialistHandle ||
       existingRun.agentId;
-    const body = delNode.content.trim() || existingRun.prompt.replace(MENTION_REGEX, '').trim();
+    const body =
+      delNode.content.trim() ||
+      existingRun.prompt.replace(GENERIC_LEADING_MENTION_REGEX, '').trim();
     const priorContext = this.delegationPriorContextByRunId.get(runId);
     const stepIndex = typeof meta.pipelineStepIndex === 'number' ? meta.pipelineStepIndex : undefined;
 
