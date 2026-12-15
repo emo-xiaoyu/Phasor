@@ -44,7 +44,8 @@ import {
   UserMessageWithAttachments,
   type UploadedAttachment
 } from './AttachmentStrip';
-import { BotAvatarBadge, BotGroupAvatar } from './BotAvatarBadge';
+import { BotAvatarBadge, BotGroupAvatar, type BotAvatarMood } from './BotAvatarBadge';
+import { BotHomePanel } from './BotHomePanel';
 import { BotConnectorGalleryModal } from './BotModals';
 import { BotModelDropdown } from './BotModelDropdown';
 import { BotSkillsModal } from './BotSkillsModal';
@@ -73,6 +74,10 @@ export function BotFleetWorkspace() {
     deleteBotProfile,
     retryBotBootstrap,
     runBotAutomation,
+    retryBotJob,
+    cancelBotJob,
+    resolveBotInboxItem,
+    dismissBotInboxItem,
     updateBotGroup,
     deleteBotGroup,
     generateBotBriefing,
@@ -377,6 +382,39 @@ export function BotFleetWorkspace() {
     }
   };
 
+  const activeBotMood: BotAvatarMood = useMemo(() => {
+    if (!activeBot) return 'idle';
+    if (!activeBot.enabled) return 'sleeping';
+    const runningJobs = (botState.jobs ?? []).filter(
+      (j) => j.botId === activeBot.id && j.status === 'running'
+    );
+    if (runningJobs.some((j) => j.policy?.workMode === 'look_around')) return 'patrol';
+    if (runningJobs.some((j) => j.policy?.workMode === 'memory_upkeep')) return 'memory';
+    if (runningJobs.some((j) => Boolean(j.linkedTaskId))) return 'delegating';
+    if (
+      runningJobs.length > 0 ||
+      botState.status.busyBotIds.includes(activeBot.id) ||
+      sending ||
+      runningAutoId !== null
+    ) {
+      return 'working';
+    }
+    const pendingInbox = (botState.inbox ?? []).filter(
+      (i) => i.status === 'pending' && (i.botId === activeBot.id || i.kind === 'approval')
+    );
+    if (pendingInbox.length > 0) return 'needs';
+    const latestJob = (botState.jobs ?? []).find((j) => j.botId === activeBot.id);
+    if (latestJob?.status === 'failed' || latestJob?.status === 'recoverable_failed') return 'failed';
+    return 'idle';
+  }, [activeBot, botState.jobs, botState.status.busyBotIds, botState.inbox, sending, runningAutoId]);
+
+  const latestAssistantMsgId = useMemo(() => {
+    for (let i = channelMessages.length - 1; i >= 0; i -= 1) {
+      if (channelMessages[i].role !== 'user') return channelMessages[i].id;
+    }
+    return null;
+  }, [channelMessages]);
+
   const renderMessage = (msg: BotMessage) => {
     const isUser = msg.role === 'user';
     const senderBot = msg.senderBotId
@@ -415,8 +453,16 @@ export function BotFleetWorkspace() {
   );
 
   return (
-      <div key={msg.id} className={`flex gap-2.5 ${isUser ? 'justify-end' : 'justify-start'}`}>
-        {!isUser && <BotAvatarBadge bot={senderBot} size="sm" />}
+      <div key={msg.id} className={`flex items-start gap-3 ${isUser ? 'justify-end' : 'justify-start'}`}>
+        {!isUser && (
+          <BotAvatarBadge
+            bot={senderBot}
+            size="lg"
+            interactive={msg.id === latestAssistantMsgId}
+            playBoot={msg.id === latestAssistantMsgId}
+            mood={msg.streaming ? 'working' : msg.id === latestAssistantMsgId ? activeBotMood : 'idle'}
+          />
+        )}
         <div className={`flex max-w-[78%] flex-col ${isUser ? 'items-end' : 'items-start'}`}>
           {!isUser && (
             <div className="mb-1 flex items-center gap-1.5 px-0.5 text-[11px] font-semibold text-slate-600">
@@ -664,7 +710,14 @@ export function BotFleetWorkspace() {
               </>
             ) : activeBot ? (
               <>
-                <BotAvatarBadge bot={activeBot} size="sm" />
+                <BotAvatarBadge
+                  key={`hdr-${activeBot.id}-${activeBot.avatar?.preset ?? 'default'}`}
+                  bot={activeBot}
+                  size="lg"
+                  interactive
+                  playBoot
+                  mood={activeBotMood}
+                />
                 <div className="min-w-0">
                   <div className="flex items-center gap-1.5">
                     <span className="truncate text-sm font-bold text-slate-900">{activeBot.name}</span>
@@ -715,7 +768,14 @@ export function BotFleetWorkspace() {
               ) : activeBot ? (
                 <>
                   <div className="mx-auto mb-3 flex justify-center">
-                    <BotAvatarBadge bot={activeBot} size="lg" />
+                    <BotAvatarBadge
+                      key={`empty-${activeBot.id}-${activeBot.avatar?.preset ?? 'default'}`}
+                      bot={activeBot}
+                      size="2xl"
+                      interactive
+                      playBoot
+                      mood={activeBotMood}
+                    />
                   </div>
                   <div className="text-sm font-bold text-slate-900">{activeBot.name}</div>
                   <p className="mt-1 text-xs text-slate-400">{activeBot.roleSummary || t.botFleet.direct.inputPlaceholder}</p>
@@ -1410,8 +1470,15 @@ export function BotFleetWorkspace() {
               {/* Bot Profile Card */}
               <div className="rounded-xl border border-slate-200/80 bg-white p-3">
                 <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2.5">
-                    <BotAvatarBadge bot={activeBot} size="md" />
+                  <div className="flex items-center gap-3">
+                    <BotAvatarBadge
+                      key={`home-${activeBot.id}-${activeBot.avatar?.preset ?? 'default'}`}
+                      bot={activeBot}
+                      size="xl"
+                      interactive
+                      playBoot
+                      mood={activeBotMood}
+                    />
                     <div>
                       <div className="font-bold text-slate-900">{activeBot.name}</div>
                       <div className="text-[11px] text-slate-400">
@@ -1477,83 +1544,38 @@ export function BotFleetWorkspace() {
                 </div>
               </div>
 
-              {/* Work Items */}
-              <div>
-                <div className="mb-2 text-[11px] font-bold text-slate-600">
-                  {isZh ? '事项' : 'Items'}
-                </div>
-                {scopedWorkItems.length === 0 ? (
-                  <div className="rounded-xl border border-dashed border-slate-200 bg-white/70 px-3 py-5 text-center">
-                    <div className="text-[11px] font-semibold text-slate-600">{t.botFleet.noItems}</div>
-                    <p className="mt-1 text-[10px] leading-relaxed text-slate-400">
-                      {t.botFleet.noItemsHint}
-                    </p>
-                  </div>
-                ) : (
-                  <div className="space-y-1.5">
-                    {scopedWorkItems.slice(0, 10).map((wi) => (
-                      <div key={wi.id} className="rounded-xl border border-slate-200/80 bg-white p-2.5">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="truncate font-semibold text-slate-800">{wi.title}</span>
-                          <span className="text-[9px] font-semibold text-slate-400">{wi.status}</span>
-                        </div>
-                        {wi.detail && <div className="mt-0.5 text-[10px] text-slate-400">{wi.detail}</div>}
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              {/* Built-in Automations: 巡视 & 整理记忆 */}
-              <div>
-                <div className="mb-2 text-[11px] font-bold text-slate-600">
-                  {t.botFleet.automationsTitle}
-                </div>
-                <div className="space-y-1.5">
-                  {activeBot.automations.map((rule) => (
-                    <div
-                      key={rule.id}
-                      className="flex items-center justify-between gap-2 rounded-xl border border-slate-200/80 bg-white px-3 py-2"
-                    >
-                      <div className="flex min-w-0 items-center gap-2">
-                        {rule.kind === 'patrol' ? (
-                          <Eye className="h-3.5 w-3.5 shrink-0 text-sky-600" />
-                        ) : rule.kind === 'memory_tidy' ? (
-                          <Brain className="h-3.5 w-3.5 shrink-0 text-violet-600" />
-                        ) : (
-                          <Clock className="h-3.5 w-3.5 shrink-0 text-slate-500" />
-                        )}
-                        <div className="min-w-0">
-                          <div className="truncate font-semibold text-slate-800">{rule.name}</div>
-                          <div className="text-[10px] text-slate-400">
-                            {rule.intervalSec
-                              ? rule.intervalSec >= 3600
-                                ? `${Math.round(rule.intervalSec / 3600)}${isZh ? '小时' : 'h'}`
-                                : `${Math.round(rule.intervalSec / 60)}${isZh ? '分钟' : 'm'}`
-                              : 'Manual'}
-                          </div>
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        disabled={runningAutoId === rule.id}
-                        onClick={() => void handleRunAutomation(activeBot.id, rule.id)}
-                        className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-[10px] font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50"
-                      >
-                        {runningAutoId === rule.id ? (
-                          <Loader2 className="h-3 w-3 animate-spin" />
-                        ) : (
-                          <Play className="h-3 w-3" />
-                        )}
-                        <span>{t.botFleet.runNow}</span>
-                      </button>
-                    </div>
-                  ))}
-                </div>
-                <p className="mt-2 text-[10px] leading-relaxed text-slate-400">
-                  {t.botFleet.automationsHint}
-                </p>
-              </div>
+              {/* Phase 1 Bot Home: Needs You / Working / Automations / History */}
+              <BotHomePanel
+                bot={activeBot}
+                jobs={botState.jobs ?? []}
+                runs={botState.runs ?? []}
+                inbox={botState.inbox ?? []}
+                triggers={botState.triggers ?? []}
+                runningAutoId={runningAutoId}
+                onRunAutomation={async (botId, autoId) => {
+                  await handleRunAutomation(botId, autoId);
+                }}
+                onGenerateBriefing={async () => {
+                  await generateBotBriefing();
+                }}
+                onResolveInbox={async (id, decision) => {
+                  await resolveBotInboxItem(id, { decision });
+                }}
+                onDismissInbox={async (id) => {
+                  await dismissBotInboxItem(id);
+                }}
+                onRetryJob={async (jobId) => {
+                  await retryBotJob(jobId);
+                }}
+                onCancelJob={async (jobId) => {
+                  await cancelBotJob(jobId);
+                }}
+                onOpenTask={(taskId) => {
+                  selectTask(taskId);
+                  setSidebarTab('tasks');
+                  setViewMode('chat');
+                }}
+              />
             </div>
           ) : activeBot && rightTab === 'connectors' ? (
             <div className="space-y-3">

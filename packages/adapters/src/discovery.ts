@@ -15,6 +15,14 @@ import {
 } from '@phasor/protocol';
 import { probeApiBalance } from './balance-probe.js';
 import {
+  fetchWorkBuddyResourceSummary,
+  findAnyCodeBuddySlotAuth,
+  findAnyWorkBuddySlotAuth,
+  readWorkBuddyLocalCatalog,
+  resolveWorkBuddyCliPath,
+  resolveWorkBuddyVersion
+} from './workbuddy.js';
+import {
   buildSubprocessEnv,
   clearResolvedBinaryCache,
   killChildProcessTree,
@@ -164,6 +172,8 @@ function getConfigFilePath(agentId: AgentId): string | null {
       return path.join(home, '.config', 'opencode', 'opencode.json');
     case 'codebuddy':
       return path.join(home, '.codebuddy', 'settings.json');
+    case 'workbuddy':
+      return path.join(home, '.workbuddy', 'settings.json');
     case 'omp':
       return path.join(home, '.omp', 'agent', 'config.yml');
     case 'antigravity':
@@ -1104,7 +1114,7 @@ function groupAntigravityModels(rawModels: Array<{ id: string; label: string }>)
 
 let agyProbeCache: { result: AgentDetection; expiresAt: number } | null = null;
 let agyProbeInFlight: Promise<AgentDetection> | null = null;
-const AGY_PROBE_TTL_MS = 10 * 60_000;
+const AGY_PROBE_TTL_MS = 2 * 60_000;
 
 function buildPassiveAntigravityDetection(base: AgentDetection): AgentDetection {
   const cached =
@@ -1150,15 +1160,13 @@ function buildPassiveAntigravityDetection(base: AgentDetection): AgentDetection 
 async function probeAntigravity(
   base: AgentDetection,
   envOverrides: Record<string, string> = {},
-  allowCliProbe = false
+  allowCliProbe = false,
+  bypassCache = false
 ): Promise<AgentDetection> {
-  // Every agy invocation boots a language server and touches the shared OS keyring login;
-  // never spawn agy from background timers or unrelated refreshes so it never fights or
-  // switches the local Antigravity desktop app's active Google account.
   if (!allowCliProbe) {
     return buildPassiveAntigravityDetection(base);
   }
-  if (agyProbeCache && Date.now() < agyProbeCache.expiresAt) {
+  if (!bypassCache && agyProbeCache && Date.now() < agyProbeCache.expiresAt) {
     return { ...agyProbeCache.result, ...pickLifecycleFields(base) };
   }
   if (agyProbeInFlight) {
@@ -1638,6 +1646,172 @@ export function readCodeBuddyLocalCreditUsage(
   };
 }
 
+async function probeWorkBuddy(
+  base: AgentDetection,
+  activeEnv?: Record<string, string>
+): Promise<AgentDetection> {
+  const cliPath = resolveWorkBuddyCliPath();
+  if (!cliPath) {
+    return {
+      ...base,
+      available: false,
+      authStatus: 'unauthenticated',
+      version: null,
+      commandPath: null,
+      statusDetail: '未检测到 WorkBuddy 桌面端（请先安装 WorkBuddy）'
+    };
+  }
+
+  const wbDir = path.join(os.homedir(), '.workbuddy');
+  const version = resolveWorkBuddyVersion();
+  const catalog = readWorkBuddyLocalCatalog(wbDir);
+  const slotFound = findAnyWorkBuddySlotAuth(activeEnv?.PHASOR_WORKBUDDY_AUTH_DIR);
+  const slotAuth =
+    slotFound?.auth ??
+    (activeEnv?.CODEBUDDY_AUTH_TOKEN?.trim()
+      ? { accessToken: activeEnv.CODEBUDDY_AUTH_TOKEN.trim(), domain: 'https://www.workbuddy.cn' }
+      : null);
+  const slotAuthDir = slotFound?.slotDir ?? activeEnv?.PHASOR_WORKBUDDY_AUTH_DIR;
+  const hasApiKey = Boolean(activeEnv?.CODEBUDDY_API_KEY?.trim() || process.env.CODEBUDDY_API_KEY?.trim());
+  const hasKeyblob = fs.existsSync(path.join(wbDir, 'keyblob'));
+  const authenticated = Boolean(slotAuth?.accessToken || hasApiKey || hasKeyblob);
+
+  let resourceSummary = null as Awaited<ReturnType<typeof fetchWorkBuddyResourceSummary>>;
+  if (slotAuth?.accessToken) {
+    resourceSummary = await fetchWorkBuddyResourceSummary(slotAuth).catch(() => null);
+  }
+
+  const accounts: DetectedAccount[] = [];
+  if (slotAuth?.accessToken) {
+    const shortUid = slotAuth.uid ? slotAuth.uid.replace(/-/g, '').slice(0, 8) : catalog.shortUserId;
+    const label = slotAuth.nickname || slotAuth.email || (shortUid ? `账号 ${shortUid}` : 'WorkBuddy');
+    accounts.push({
+      id: shortUid ? `acct-workbuddy-${shortUid}` : 'acct-workbuddy-oauth',
+      agentId: 'workbuddy',
+      label,
+      email: slotAuth.email ?? null,
+      plan: resourceSummary?.tierLabel ?? 'WorkBuddy',
+      source: 'workbuddy-oauth',
+      isActive: true,
+      envOverrides: slotAuthDir ? { PHASOR_WORKBUDDY_AUTH_DIR: slotAuthDir } : {}
+    });
+  } else if (hasApiKey) {
+    accounts.push({
+      id: 'acct-workbuddy-apikey',
+      agentId: 'workbuddy',
+      label: 'WorkBuddy API Key',
+      email: null,
+      plan: 'API Key',
+      source: 'workbuddy-env',
+      isActive: true,
+      envOverrides: {}
+    });
+  } else if (hasKeyblob) {
+    accounts.push({
+      id: catalog.shortUserId ? `acct-workbuddy-local-${catalog.shortUserId}` : 'acct-workbuddy-desktop',
+      agentId: 'workbuddy',
+      label: catalog.shortUserId ? `本机账号 ${catalog.shortUserId}` : 'WorkBuddy Desktop',
+      email: null,
+      plan: '本机桌面端',
+      source: 'workbuddy-desktop',
+      isActive: true,
+      envOverrides: {}
+    });
+  }
+
+  const localCreditUsage = !resourceSummary && authenticated ? readCodeBuddyLocalCreditUsage(wbDir) : null;
+  let hasQuotaData = false;
+  let liveQuotaPercent: number | null = null;
+  let quotaWindowPrimary: QuotaWindow | null = null;
+  let balanceInfo: AccountBalanceInfo | null = null;
+
+  if (resourceSummary) {
+    hasQuotaData = true;
+    liveQuotaPercent = resourceSummary.usedPercent;
+    const resetsAtSec = resourceSummary.resetAt ? Math.floor(Date.parse(resourceSummary.resetAt) / 1000) : null;
+    quotaWindowPrimary = {
+      usedPercent: resourceSummary.usedPercent,
+      windowMins: 43200,
+      resetsAt: Number.isFinite(resetsAtSec) ? resetsAtSec : null,
+      label: '本月',
+      usedValue: resourceSummary.usedCredits,
+      remainingValue: resourceSummary.remainCredits,
+      limitValue: resourceSummary.totalCredits,
+      unit: 'credits'
+    };
+    balanceInfo = {
+      kind: 'credit',
+      source: 'live_api',
+      tierLabel: resourceSummary.tierLabel,
+      currency: 'credits',
+      totalBalance: resourceSummary.remainCredits,
+      grantedBalance: resourceSummary.totalCredits,
+      toppedUpBalance: null,
+      usedAmount: resourceSummary.usedCredits,
+      isAvailable: true,
+      planName: resourceSummary.planName,
+      summaryText: resourceSummary.summaryText,
+      quotaWindowPrimary,
+      quotaWindowSecondary: null,
+      quotaWindowMonthly: quotaWindowPrimary,
+      checkedAt: new Date().toISOString(),
+      error: null
+    };
+  } else if (localCreditUsage && (localCreditUsage.monthCredits > 0 || localCreditUsage.todayCredits > 0)) {
+    balanceInfo = {
+      kind: 'credit',
+      source: 'local_estimate',
+      tierLabel: 'WorkBuddy 本机',
+      currency: 'credits',
+      totalBalance: null,
+      grantedBalance: null,
+      toppedUpBalance: null,
+      usedAmount: localCreditUsage.monthCredits,
+      isAvailable: true,
+      planName: 'WorkBuddy · 积分',
+      summaryText: `本月已用 ${localCreditUsage.monthCredits} 积分 · 今日 ${localCreditUsage.todayCredits} 积分`,
+      quotaWindowPrimary: null,
+      quotaWindowSecondary: null,
+      quotaWindowMonthly: null,
+      checkedAt: new Date().toISOString(),
+      error: null
+    };
+  }
+
+  const models: AgentModelOption[] = catalog.models.map((m) => ({
+    id: m.id,
+    label: m.label,
+    description: m.description,
+    isDefault: Boolean(m.isDefault),
+    supportedEfforts: m.supportedEfforts
+  }));
+
+  const statusDetail = resourceSummary
+    ? `${accounts[0]?.label ?? 'WorkBuddy'} · ${resourceSummary.tierLabel} · ${resourceSummary.summaryText}`
+    : hasApiKey
+      ? 'Authenticated via CODEBUDDY_API_KEY'
+      : hasKeyblob
+        ? `本机账号${catalog.shortUserId ? ` (${catalog.shortUserId})` : ''} · 在「账号」中浏览器登录可实时查看积分余额`
+        : '需在 WorkBuddy 桌面端登录或通过浏览器 OAuth 登录';
+
+  return {
+    ...base,
+    available: true,
+    version,
+    commandPath: cliPath,
+    authStatus: authenticated ? 'ready' : 'unauthenticated',
+    activeAccountLabel: accounts[0]?.label ?? null,
+    statusDetail,
+    hasQuotaData,
+    liveQuotaPercent,
+    quotaWindowPrimary,
+    balanceInfo,
+    accounts,
+    models,
+    defaultModel: catalog.defaultModel ?? 'auto'
+  };
+}
+
 async function probeCodeBuddy(
   base: AgentDetection,
   envOverrides: Record<string, string> = {}
@@ -1752,7 +1926,11 @@ async function probeCodeBuddy(
                 const efforts = (item._meta?.effortOptions ?? [])
                   .map((o) => o.value ?? '')
                   .filter((e): e is ReasoningEffort => EFFORT_ORDER.includes(e as ReasoningEffort));
-                const creditHint = item._meta?.credits ? ` · ${item._meta.credits}` : '';
+                const rawCredit = item._meta?.credits?.trim() ?? '';
+                const localizedCredit = rawCredit
+                  ? rawCredit.replace(/\bcredits?\b/gi, '积分').replace(/\s+/g, ' ').trim()
+                  : '';
+                const creditHint = localizedCredit ? ` · ${localizedCredit}` : '';
                 liveModels.push({
                   id,
                   label: `${item.name?.trim() || id}${creditHint}`,
@@ -1802,31 +1980,85 @@ async function probeCodeBuddy(
         ? 'iOA'
         : 'CN';
 
-  const creditUsage = unauth ? null : readCodeBuddyLocalCreditUsage(configDir);
-  const balanceInfo =
-    !unauth && creditUsage
+  const cbSlotFound = findAnyCodeBuddySlotAuth(configDir);
+  const cbSlotAuth =
+    cbSlotFound?.auth ??
+    (envOverrides.CODEBUDDY_AUTH_TOKEN?.trim()
       ? {
-          kind: 'credit' as const,
-          source: 'local_estimate' as const,
-          tierLabel: `CodeBuddy ${regionTag}`,
-          currency: 'credits',
-          totalBalance: null,
-          grantedBalance: null,
-          toppedUpBalance: null,
-          usedAmount: creditUsage.monthCredits,
-          isAvailable: true,
-          planName: `CodeBuddy ${regionTag} · Credits`,
-          summaryText:
-            creditUsage.monthCredits > 0
-              ? `今日 ${creditUsage.todayCredits} · 近30天 ${creditUsage.monthCredits} credits`
-              : `近30天已耗 0 credits`,
-          quotaWindowPrimary: null,
-          quotaWindowSecondary: null,
-          quotaWindowMonthly: null,
-          checkedAt: new Date().toISOString(),
-          error: null
+          accessToken: envOverrides.CODEBUDDY_AUTH_TOKEN.trim(),
+          domain: isInternational ? 'https://www.codebuddy.ai' : 'https://www.codebuddy.cn'
         }
-      : null;
+      : null);
+
+  let cbResourceSummary = null as Awaited<ReturnType<typeof fetchWorkBuddyResourceSummary>>;
+  if (cbSlotAuth?.accessToken) {
+    cbResourceSummary = await fetchWorkBuddyResourceSummary({
+      ...cbSlotAuth,
+      domain: cbSlotAuth.domain || (isInternational ? 'https://www.codebuddy.ai' : 'https://www.codebuddy.cn')
+    }).catch(() => null);
+  }
+
+  const creditUsage = unauth || cbResourceSummary ? null : readCodeBuddyLocalCreditUsage(configDir);
+  let hasQuotaData = false;
+  let liveQuotaPercent: number | null = null;
+  let quotaWindowPrimary: QuotaWindow | null = null;
+  let balanceInfo: AccountBalanceInfo | null = null;
+
+  if (cbResourceSummary) {
+    hasQuotaData = true;
+    liveQuotaPercent = cbResourceSummary.usedPercent;
+    const resetsAtSec = cbResourceSummary.resetAt ? Math.floor(Date.parse(cbResourceSummary.resetAt) / 1000) : null;
+    quotaWindowPrimary = {
+      usedPercent: cbResourceSummary.usedPercent,
+      windowMins: 43200,
+      resetsAt: Number.isFinite(resetsAtSec) ? resetsAtSec : null,
+      label: '本月',
+      usedValue: cbResourceSummary.usedCredits,
+      remainingValue: cbResourceSummary.remainCredits,
+      limitValue: cbResourceSummary.totalCredits,
+      unit: 'credits'
+    };
+    balanceInfo = {
+      kind: 'credit',
+      source: 'live_api',
+      tierLabel: cbResourceSummary.tierLabel,
+      currency: 'credits',
+      totalBalance: cbResourceSummary.remainCredits,
+      grantedBalance: cbResourceSummary.totalCredits,
+      toppedUpBalance: null,
+      usedAmount: cbResourceSummary.usedCredits,
+      isAvailable: true,
+      planName: `CodeBuddy ${regionTag} · ${cbResourceSummary.tierLabel}`,
+      summaryText: cbResourceSummary.summaryText,
+      quotaWindowPrimary,
+      quotaWindowSecondary: null,
+      quotaWindowMonthly: quotaWindowPrimary,
+      checkedAt: new Date().toISOString(),
+      error: null
+    };
+  } else if (!unauth && creditUsage) {
+    balanceInfo = {
+      kind: 'credit',
+      source: 'local_estimate',
+      tierLabel: `CodeBuddy ${regionTag}`,
+      currency: 'credits',
+      totalBalance: null,
+      grantedBalance: null,
+      toppedUpBalance: null,
+      usedAmount: creditUsage.monthCredits,
+      isAvailable: true,
+      planName: `CodeBuddy ${regionTag} · 积分`,
+      summaryText:
+        creditUsage.monthCredits > 0
+          ? `今日 ${creditUsage.todayCredits} · 近30天 ${creditUsage.monthCredits} 积分`
+          : `近30天已耗 0 积分`,
+      quotaWindowPrimary: null,
+      quotaWindowSecondary: null,
+      quotaWindowMonthly: null,
+      checkedAt: new Date().toISOString(),
+      error: null
+    };
+  }
 
   if (hasApiKey) {
     accounts.push({
@@ -1879,12 +2111,18 @@ async function probeCodeBuddy(
 
   return {
     ...base,
-    authStatus: unauth ? 'unauthenticated' : 'ready',
+    authStatus: unauth && !cbSlotAuth?.accessToken ? 'unauthenticated' : 'ready',
     accounts,
     activeAccountLabel: activeLabel,
-    statusDetail: unauth
-      ? '需通过 CodeBuddy 官方浏览器登录或配置 CODEBUDDY_API_KEY'
-      : activeLabel ?? 'CodeBuddy ACP Ready',
+    statusDetail:
+      unauth && !cbSlotAuth?.accessToken
+        ? '需通过 CodeBuddy 官方浏览器登录或配置 CODEBUDDY_API_KEY'
+        : cbResourceSummary
+          ? `${activeLabel ?? 'CodeBuddy'} · ${cbResourceSummary.tierLabel} · ${cbResourceSummary.summaryText}`
+          : `${activeLabel ?? 'CodeBuddy'} · 在「账号」中浏览器登录可实时查看剩余积分`,
+    hasQuotaData,
+    liveQuotaPercent,
+    quotaWindowPrimary,
     balanceInfo,
     consoleKeyUrl: isInternational
       ? 'https://www.codebuddy.ai/profile/plan'
@@ -2285,7 +2523,12 @@ export async function discoverAgentsAsync(
         };
       }
 
-      const found = adapter.commandName ? resolveCommand(adapter.commandName) : null;
+      const found =
+        adapter.id === 'workbuddy'
+          ? resolveWorkBuddyCliPath()
+          : adapter.commandName
+            ? resolveCommand(adapter.commandName)
+            : null;
       const allowAgyProbe = Boolean(opts?.allowAntigravityCliProbe);
       const cachedAgyVersion =
         adapter.id === 'antigravity'
@@ -2294,11 +2537,13 @@ export async function discoverAgentsAsync(
             null)
           : null;
       const version =
-        found && adapter.commandName
-          ? adapter.id === 'antigravity' && !allowAgyProbe && cachedAgyVersion
-            ? cachedAgyVersion
-            : await probeCliVersion(adapter.commandName)
-          : null;
+        found && adapter.id === 'workbuddy'
+          ? resolveWorkBuddyVersion()
+          : found && adapter.commandName
+            ? adapter.id === 'antigravity' && !allowAgyProbe && cachedAgyVersion
+              ? cachedAgyVersion
+              : await probeCliVersion(adapter.commandName)
+            : null;
       const base: AgentDetection = {
         id: adapter.id,
         label: adapter.label,
@@ -2345,11 +2590,13 @@ export async function discoverAgentsAsync(
         case 'claude':
           return probeClaude(base, activeEnv);
         case 'antigravity':
-          return probeAntigravity(base, activeEnv, allowAgyProbe);
+          return probeAntigravity(base, activeEnv, allowAgyProbe, Boolean(opts?.forceRefresh && allowAgyProbe));
         case 'gemini':
           return probeGemini(base, activeEnv);
         case 'codebuddy':
           return probeCodeBuddy(base, activeEnv);
+        case 'workbuddy':
+          return probeWorkBuddy(base, activeEnv);
         case 'omp':
           return probeOmp(
             base,

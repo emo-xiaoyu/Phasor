@@ -49,6 +49,20 @@ import type { FileDiffSummary } from './lib/diff-utils';
 import { parseFileReference } from './lib/file-ref';
 import { speakPhasorNotice } from './lib/voice';
 
+let liveQuotaRefreshTimer: ReturnType<typeof setTimeout> | null = null;
+let lastLiveQuotaRefreshAt = 0;
+
+function scheduleLiveQuotaRefresh(refreshFn: () => Promise<void>): void {
+  const now = Date.now();
+  if (now - lastLiveQuotaRefreshAt < 15_000) return;
+  if (liveQuotaRefreshTimer) clearTimeout(liveQuotaRefreshTimer);
+  liveQuotaRefreshTimer = setTimeout(() => {
+    liveQuotaRefreshTimer = null;
+    lastLiveQuotaRefreshAt = Date.now();
+    void refreshFn().catch(() => {});
+  }, 2500);
+}
+
 export interface PreviewFileState {
   path: string;
   content: string;
@@ -645,6 +659,10 @@ interface PhasorUiState {
   deleteBotProfile: (id: string) => Promise<void>;
   retryBotBootstrap: (id: string) => Promise<void>;
   runBotAutomation: (botId: string, automationId: string) => Promise<{ ok: boolean; summary: string }>;
+  retryBotJob: (jobId: string) => Promise<void>;
+  cancelBotJob: (jobId: string) => Promise<void>;
+  resolveBotInboxItem: (id: string, input: { optionId?: string; decision?: string; note?: string }) => Promise<void>;
+  dismissBotInboxItem: (id: string) => Promise<void>;
   createBotGroup: (input: CreateBotGroupInput) => Promise<BotGroup>;
   updateBotGroup: (id: string, patch: UpdateBotGroupInput) => Promise<BotGroup>;
   deleteBotGroup: (id: string) => Promise<void>;
@@ -818,6 +836,10 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
     profiles: [],
     groups: [],
     workItems: [],
+    jobs: [],
+    runs: [],
+    inbox: [],
+    triggers: [],
     messages: [],
     memories: [],
     playbooks: []
@@ -1047,11 +1069,16 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
     }),
   requestDeleteTask: (taskId) => set({ pendingDeleteTaskId: taskId }),
   closeDeleteTaskDialog: () => set({ pendingDeleteTaskId: null }),
-  openSettings: (tab) =>
+  openSettings: (tab) => {
     set((state) => ({
       showSettingsModal: true,
       settingsTab: tab ?? state.settingsTab
-    })),
+    }));
+    const target = tab ?? get().settingsTab;
+    if (target === 'accounts' || target === 'providers' || target === 'usage') {
+      scheduleLiveQuotaRefresh(() => get().refreshAgents());
+    }
+  },
   closeSettings: () => set({ showSettingsModal: false }),
   openAuthModal: (opts) =>
     set((state) => {
@@ -1568,6 +1595,9 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
       if (run.status === 'completed' || run.status === 'rate_limited') {
         void get().refreshDiff(run.taskId);
       }
+      if (run.status === 'completed' || run.status === 'failed' || run.status === 'rate_limited') {
+        scheduleLiveQuotaRefresh(() => get().refreshAgents());
+      }
       if (run.status === 'completed') {
         const currentState = get();
         const activePipes = currentState.canvasPipelines.filter(
@@ -1771,6 +1801,7 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
     } else if (evt.event === 'agents.updated') {
       set({ agents: evt.payload });
       void api.listQuotas().then((quotas) => set({ quotas })).catch(() => {});
+      void get().refreshProviderBalances(true);
     } else if (evt.event === 'agent.install.updated') {
       const job = evt.payload;
       set((state) => ({
@@ -1807,6 +1838,9 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
           botState: { ...state.botState, messages }
         };
       });
+      if (msg.role === 'assistant' && !msg.streaming) {
+        scheduleLiveQuotaRefresh(() => get().refreshAgents());
+      }
       if (msg.role === 'alert' && get().settings.notifications.danmakuEnabled) {
         get().pushDanmaku({
           badge: 'Bot 巡检',
@@ -1892,6 +1926,46 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
           : [item, ...state.botState.workItems.slice(0, 199)];
         return { botState: { ...state.botState, workItems } };
       });
+    } else if (evt.event === 'bot.job.updated') {
+      const job = evt.payload;
+      set((state) => {
+        const prev = state.botState.jobs ?? [];
+        const exists = prev.some((j) => j.id === job.id);
+        const jobs = exists
+          ? prev.map((j) => (j.id === job.id ? job : j))
+          : [job, ...prev.slice(0, 199)];
+        return { botState: { ...state.botState, jobs } };
+      });
+    } else if (evt.event === 'bot.run.updated') {
+      const run = evt.payload;
+      set((state) => {
+        const prev = state.botState.runs ?? [];
+        const exists = prev.some((r) => r.id === run.id);
+        const runs = exists
+          ? prev.map((r) => (r.id === run.id ? run : r))
+          : [run, ...prev.slice(0, 199)];
+        return { botState: { ...state.botState, runs } };
+      });
+    } else if (evt.event === 'bot.inbox.updated') {
+      const item = evt.payload;
+      set((state) => {
+        const prev = state.botState.inbox ?? [];
+        const exists = prev.some((i) => i.id === item.id);
+        const inbox = exists
+          ? prev.map((i) => (i.id === item.id ? item : i))
+          : [item, ...prev.slice(0, 199)];
+        return { botState: { ...state.botState, inbox } };
+      });
+    } else if (evt.event === 'bot.trigger.updated') {
+      const trigger = evt.payload;
+      set((state) => {
+        const prev = state.botState.triggers ?? [];
+        const exists = prev.some((t) => t.id === trigger.id);
+        const triggers = exists
+          ? prev.map((t) => (t.id === trigger.id ? trigger : t))
+          : [...prev, trigger];
+        return { botState: { ...state.botState, triggers } };
+      });
     }
   },
 
@@ -1958,6 +2032,22 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
     const res = await api.runBotAutomation(botId, automationId);
     await get().refreshBotState();
     return res;
+  },
+  async retryBotJob(jobId) {
+    await api.retryBotJob(jobId);
+    await get().refreshBotState();
+  },
+  async cancelBotJob(jobId) {
+    await api.cancelBotJob(jobId);
+    await get().refreshBotState();
+  },
+  async resolveBotInboxItem(id, input) {
+    await api.resolveBotInboxItem(id, input);
+    await get().refreshBotState();
+  },
+  async dismissBotInboxItem(id) {
+    await api.dismissBotInboxItem(id);
+    await get().refreshBotState();
   },
   async createBotGroup(input) {
     const created = await api.createBotGroup(input);

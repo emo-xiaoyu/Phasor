@@ -18,6 +18,7 @@ import {
 } from './process-helper.js';
 import { simulatorAdapter } from './simulator.js';
 import { codebuddyAdapter } from './codebuddy.js';
+import { resolveWorkBuddyCliPath, workbuddyAdapter } from './workbuddy.js';
 import { ompAdapter } from './omp.js';
 import type { AgentAdapter } from './types.js';
 export * from './types.js';
@@ -28,6 +29,7 @@ export * from './lifecycle.js';
 export * from './provider-helper.js';
 export * from './antigravity.js';
 export * from './codebuddy.js';
+export * from './workbuddy.js';
 export * from './gemini.js';
 export * from './omp.js';
 export * from './transports/acp.js';
@@ -42,6 +44,7 @@ const BUILTIN_ADAPTERS: Record<BuiltinAgentId, AgentAdapter> = {
   gemini: geminiAdapter,
   opencode: opencodeAdapter,
   codebuddy: codebuddyAdapter,
+  workbuddy: workbuddyAdapter,
   omp: ompAdapter,
   simulator: simulatorAdapter
 };
@@ -127,7 +130,12 @@ export function detectAgents(): AgentDetection[] {
         ...lifecycleFields
       };
     }
-    const found = adapter.commandName ? resolveCommand(adapter.commandName) : null;
+    const found =
+      adapter.id === 'workbuddy'
+        ? resolveWorkBuddyCliPath()
+        : adapter.commandName
+          ? resolveCommand(adapter.commandName)
+          : null;
     return {
       id: adapter.id,
       label: adapter.label,

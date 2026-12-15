@@ -83,16 +83,24 @@ import type {
   BotActionKind,
   BotChatInput,
   BotGroup,
+  BotInboundEvent,
+  BotInboundEventSource,
+  BotInboxItem,
+  BotJob,
   BotMemoryItem,
   BotMessage,
   BotMessageSource,
   BotPlaybook,
   BotProfile,
+  BotRun,
   BotSkill,
   BotStateSnapshot,
+  BotTrigger,
   BotWorkspaceFile,
   CreateBotGroupInput,
+  CreateBotJobInput,
   CreateBotProfileInput,
+  ResolveBotInboxItemInput,
   UpdateBotGroupInput,
   UpdateBotProfileInput,
   UpsertBotSkillInput,
@@ -472,9 +480,8 @@ export class PhasorRuntime {
     this.log('info', 'daemon', `Phasor runtime initialized (dataDir=${dataDir})`);
 
     // Pre-warm live agent & quota discovery asynchronously after startup
-    // (never spawn agy CLI in background timers so it cannot contend with Antigravity Desktop auth)
     this.startupTimer = setTimeout(() => {
-      void this.detectAgents(true, { allowAntigravityCliProbe: false })
+      void this.detectAgents(true, { allowAntigravityCliProbe: true })
         .then((list) => {
           this.log('info', 'discovery', `Probed ${list.filter((a) => a.available).length} available agents`);
           this.broadcast({ event: 'agents.updated', payload: list });
@@ -489,10 +496,11 @@ export class PhasorRuntime {
     this.startupTimer.unref?.();
 
     this.refreshTimer = setInterval(() => {
-      void this.detectAgents(true, { allowAntigravityCliProbe: false })
+      // Refresh all live quotas every 60s (Antigravity probe is serialized by agyProbeInFlight)
+      void this.detectAgents(true, { allowAntigravityCliProbe: true })
         .then((list) => this.broadcast({ event: 'agents.updated', payload: list }))
         .catch(() => {});
-    }, 300_000);
+    }, 60_000);
     this.refreshTimer.unref?.();
 
     // Periodically check CLI updates in background every 6 hours when enabled
@@ -1595,12 +1603,83 @@ export class PhasorRuntime {
   }
 
   executeBotAction(input: {
+    botId?: string;
     messageId?: string;
     actionId?: string;
     kind: BotActionKind;
     payload: Record<string, unknown>;
-  }): Promise<{ ok: boolean; resultText: string; taskId?: string }> {
+  }): Promise<{ ok: boolean; resultText: string; taskId?: string; jobId?: string; runId?: string }> {
     return this.bot.executeAction(input);
+  }
+
+  listBotJobs(botId?: string): BotJob[] {
+    return this.bot.listJobs(botId);
+  }
+
+  createBotJob(input: CreateBotJobInput): { job: BotJob; deduplicated: boolean } {
+    return this.bot.createJob(input);
+  }
+
+  retryBotJob(jobId: string): Promise<BotJob | undefined> {
+    return this.bot.retryJob(jobId);
+  }
+
+  cancelBotJob(jobId: string): boolean {
+    return this.bot.cancelJob(jobId);
+  }
+
+  listBotRuns(options?: { botId?: string; jobId?: string; limit?: number }): BotRun[] {
+    return this.bot.listRuns(options);
+  }
+
+  listBotInbox(options?: { botId?: string; status?: BotInboxItem['status'] }): BotInboxItem[] {
+    return this.bot.listInbox(options);
+  }
+
+  resolveBotInboxItem(id: string, input: ResolveBotInboxItemInput): Promise<BotInboxItem | undefined> {
+    return this.bot.resolveInboxItem(id, input);
+  }
+
+  dismissBotInboxItem(id: string): BotInboxItem | undefined {
+    return this.bot.dismissInboxItem(id);
+  }
+
+  listBotTriggers(botId?: string): BotTrigger[] {
+    return this.bot.listTriggers(botId);
+  }
+
+  listBotEvents(options?: {
+    botId?: string;
+    source?: BotInboundEventSource;
+    limit?: number;
+  }): BotInboundEvent[] {
+    return this.bot.listEvents(options);
+  }
+
+  replayBotEvent(eventId: string) {
+    return this.bot.replayEvent(eventId);
+  }
+
+  handleBotGitHubWebhook(input: {
+    rawBody: string;
+    signatureHeader?: string;
+    eventType: string;
+    deliveryId?: string | null;
+    botId?: string;
+    secretOverride?: string;
+  }) {
+    return this.bot.handleGitHubWebhook(input);
+  }
+
+  handleBotGenericWebhook(input: {
+    rawBody: string;
+    signatureHeader?: string;
+    eventType?: string;
+    deliveryId?: string | null;
+    botId?: string;
+    secretOverride?: string;
+  }) {
+    return this.bot.handleGenericWebhook(input);
   }
 
   runBotPatrol(manual = true): Promise<{ alertsCreated: number; summary: string }> {

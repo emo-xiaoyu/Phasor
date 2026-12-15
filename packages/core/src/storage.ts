@@ -3,10 +3,13 @@ import path from 'node:path';
 import {
   type Artifact,
   type BotGroup,
+  type BotInboxItem,
+  type BotJob,
   type BotMemoryItem,
   type BotMessage,
   type BotPlaybook,
   type BotProfile,
+  type BotTrigger,
   type BotWorkItem,
   createDefaultSettings,
   DEFAULT_SETTINGS,
@@ -16,6 +19,8 @@ import {
   type SpecialistPreset,
   type Task
 } from '@phasor/protocol';
+import { expireStaleBotInboxItems } from './bot-inbox.js';
+import { findIdempotentBotJob, migrateWorkItemToBotJob } from './bot-jobs.js';
 import { LocalSecretVault } from './secrets.js';
 
 export const CURRENT_SCHEMA_VERSION = 2;
@@ -32,6 +37,9 @@ interface PersistedState {
   botProfiles: BotProfile[];
   botGroups: BotGroup[];
   botWorkItems: BotWorkItem[];
+  botJobs: BotJob[];
+  botInboxItems: BotInboxItem[];
+  botTriggers: BotTrigger[];
   botMessages: BotMessage[];
   botMemories: BotMemoryItem[];
   botPlaybooks: BotPlaybook[];
@@ -50,6 +58,9 @@ function createDefaultState(): PersistedState {
     botProfiles: [],
     botGroups: [],
     botWorkItems: [],
+    botJobs: [],
+    botInboxItems: [],
+    botTriggers: [],
     botMessages: [],
     botMemories: [],
     botPlaybooks: []
@@ -421,6 +432,18 @@ function migratePersistedState(parsed: Partial<PersistedState>): {
       : [],
     botGroups: Array.isArray(parsed.botGroups) ? parsed.botGroups : [],
     botWorkItems: Array.isArray(parsed.botWorkItems) ? parsed.botWorkItems : [],
+    botJobs: (() => {
+      if (Array.isArray(parsed.botJobs)) return parsed.botJobs;
+      if (Array.isArray(parsed.botWorkItems) && parsed.botWorkItems.length > 0) {
+        return parsed.botWorkItems.map((item) => migrateWorkItemToBotJob(item));
+      }
+      return [];
+    })(),
+    botInboxItems: (() => {
+      const rawInbox = Array.isArray(parsed.botInboxItems) ? parsed.botInboxItems : [];
+      return expireStaleBotInboxItems(rawInbox).items;
+    })(),
+    botTriggers: Array.isArray(parsed.botTriggers) ? parsed.botTriggers : [],
     botMessages: Array.isArray(parsed.botMessages)
       ? parsed.botMessages.slice(-400).map((m) => ({
           ...m,
@@ -953,6 +976,9 @@ export class PhasorStore {
       this.state.botWorkItems = this.state.botWorkItems.filter(
         (w) => !(w.scopeKind === 'bot' && w.scopeId === id)
       );
+      this.state.botJobs = this.state.botJobs.filter((j) => j.botId !== id);
+      this.state.botInboxItems = this.state.botInboxItems.filter((item) => item.botId !== id);
+      this.state.botTriggers = this.state.botTriggers.filter((t) => t.botId !== id);
       this.state.botGroups = this.state.botGroups
         .map((g) => {
           const members = g.memberBotIds.filter((mid) => mid !== id);
@@ -1020,6 +1046,97 @@ export class PhasorStore {
     }
     this.save();
     return item;
+  }
+
+  listBotJobs(botId?: string): BotJob[] {
+    if (!botId) return [...this.state.botJobs];
+    return this.state.botJobs.filter((j) => j.botId === botId);
+  }
+
+  getBotJob(id: string): BotJob | undefined {
+    return this.state.botJobs.find((j) => j.id === id);
+  }
+
+  findIdempotentBotJob(botId: string, idempotencyKey: string | null | undefined): BotJob | undefined {
+    return findIdempotentBotJob(this.state.botJobs, botId, idempotencyKey);
+  }
+
+  upsertBotJob(job: BotJob): BotJob {
+    const idx = this.state.botJobs.findIndex((j) => j.id === job.id);
+    if (idx >= 0) {
+      this.state.botJobs[idx] = job;
+    } else {
+      this.state.botJobs.unshift(job);
+      if (this.state.botJobs.length > 500) {
+        this.state.botJobs = this.state.botJobs.slice(0, 500);
+      }
+    }
+    this.save();
+    return job;
+  }
+
+  deleteBotJob(id: string): boolean {
+    const before = this.state.botJobs.length;
+    this.state.botJobs = this.state.botJobs.filter((j) => j.id !== id);
+    const changed = this.state.botJobs.length !== before;
+    if (changed) this.save();
+    return changed;
+  }
+
+  listBotInboxItems(botId?: string): BotInboxItem[] {
+    const { items, changed } = expireStaleBotInboxItems(this.state.botInboxItems);
+    if (changed) {
+      this.state.botInboxItems = items;
+      this.save();
+    }
+    if (!botId) return [...this.state.botInboxItems];
+    return this.state.botInboxItems.filter((item) => item.botId === botId);
+  }
+
+  getBotInboxItem(id: string): BotInboxItem | undefined {
+    return this.state.botInboxItems.find((item) => item.id === id);
+  }
+
+  upsertBotInboxItem(item: BotInboxItem): BotInboxItem {
+    const idx = this.state.botInboxItems.findIndex((i) => i.id === item.id);
+    if (idx >= 0) {
+      this.state.botInboxItems[idx] = item;
+    } else {
+      this.state.botInboxItems.unshift(item);
+      if (this.state.botInboxItems.length > 300) {
+        this.state.botInboxItems = this.state.botInboxItems.slice(0, 300);
+      }
+    }
+    this.save();
+    return item;
+  }
+
+  listBotTriggers(botId?: string): BotTrigger[] {
+    if (!botId) return [...this.state.botTriggers];
+    return this.state.botTriggers.filter((t) => t.botId === botId);
+  }
+
+  getBotTrigger(id: string): BotTrigger | undefined {
+    return this.state.botTriggers.find((t) => t.id === id);
+  }
+
+  upsertBotTrigger(trigger: BotTrigger): BotTrigger {
+    const idx = this.state.botTriggers.findIndex((t) => t.id === trigger.id);
+    if (idx >= 0) {
+      this.state.botTriggers[idx] = trigger;
+    } else {
+      this.state.botTriggers.push(trigger);
+    }
+    this.save();
+    return trigger;
+  }
+
+  deleteBotTrigger(id: string): boolean {
+    const before = this.state.botTriggers.length;
+    this.state.botTriggers = this.state.botTriggers.filter((t) => t.id !== id);
+    const changed = this.state.botTriggers.length !== before;
+    if (changed) this.save();
+    return changed;
   }
 
   listBotMessages(channelKind?: 'direct' | 'group', channelId?: string): BotMessage[] {

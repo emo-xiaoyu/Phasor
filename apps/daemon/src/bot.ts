@@ -10,23 +10,31 @@ import type {
   BotActionCard,
   BotActionKind,
   BotGroup,
+  BotInboundEvent,
+  BotInboundEventSource,
+  BotInboxItem,
+  BotJob,
   BotMemoryCategory,
   BotMemoryItem,
   BotMessage,
   BotMessageSource,
   BotPlaybook,
   BotProfile,
+  BotRun,
   BotRuntimeStatus,
   BotSkill,
   BotStateSnapshot,
+  BotTrigger,
   BotWorkspaceFile,
   CreateBotGroupInput,
+  CreateBotJobInput,
   CreateBotProfileInput,
   CreateTaskInput,
   DiffResponse,
   HandoverInput,
   QuotaProfile,
   ResolveApprovalInput,
+  ResolveBotInboxItemInput,
   Run,
   StartRunInput,
   Task,
@@ -39,6 +47,9 @@ import type {
 } from '@phasor/protocol';
 import { BotFleetService } from './bot-fleet.js';
 import { timingSafeTokenEqual } from './routes/middleware.js';
+import { BotEventBus, verifyHmacSha256Signature } from './services/bot-event-bus.js';
+import { BotInboxService } from './services/bot-inbox-service.js';
+import { BotJobQueue } from './services/bot-job-queue.js';
 import { FeishuLongConnectionClient } from './services/feishu-ws.js';
 import {
   buildFeishuApprovalCard,
@@ -90,6 +101,9 @@ export class PhasorBotController {
   private readonly autoHealedTasks = new Set<string>();
   private readonly seenFeishuEventIds = new Set<string>();
   readonly fleet: BotFleetService;
+  readonly inbox: BotInboxService;
+  readonly jobQueue: BotJobQueue;
+  readonly eventBus: BotEventBus;
 
   constructor(
     private readonly host: BotRuntimeHost,
@@ -98,18 +112,31 @@ export class PhasorBotController {
     private readonly broadcast: (evt: WsEvent) => void
   ) {
     this.botWorkspaceDir = path.join(dataDir, 'bot-workspace');
+    this.inbox = new BotInboxService(store, host, broadcast);
+    this.jobQueue = new BotJobQueue(store, dataDir, this.inbox, broadcast);
+    this.eventBus = new BotEventBus(dataDir, this.jobQueue, this.inbox, broadcast);
     this.fleet = new BotFleetService(
       host,
       store,
       dataDir,
       broadcast,
       () => this.emitStatus(),
-      (raw) => this.extractActionCards(raw)
+      (raw) => this.extractActionCards(raw),
+      this.jobQueue,
+      this.inbox
     );
+    this.eventBus.setNotifyCallback(async (evt, job) => {
+      if (evt.source === 'github' && job) {
+        const text = `${evt.title}\n${evt.summary}${evt.deepLink ? `\nPhasor 深链：${evt.deepLink}` : ''}`;
+        void this.pushImOutbound(text).catch(() => {});
+      }
+    });
+    this.jobQueue.recoverOnStartup();
     this.syncLifecycle();
   }
 
   dispose(): void {
+    this.jobQueue.dispose();
     this.fleet.dispose();
     this.stopBackgroundWorkers();
     if (this.activeChatController) {
@@ -231,10 +258,166 @@ export class PhasorBotController {
       profiles: this.fleet.listProfiles(),
       groups: this.fleet.listGroups(),
       workItems: this.fleet.listWorkItems(),
+      jobs: this.jobQueue.listJobs(),
+      runs: this.jobQueue.listRuns({ limit: 100 }),
+      inbox: this.inbox.list(),
+      triggers: this.jobQueue.listTriggers(),
       messages: this.store.listBotMessages(),
       memories: this.store.listBotMemories(),
       playbooks: this.store.listBotPlaybooks()
     };
+  }
+
+  /**
+   * Resolves the canonical BotProfile for execution so global settings and multi-bot
+   * profiles share one source of truth without cross-bot configuration drift.
+   */
+  resolveExecutionProfile(botId?: string): BotProfile {
+    const profiles = this.fleet.listProfiles();
+    if (botId) {
+      const exact = profiles.find((p) => p.id === botId);
+      if (exact) return exact;
+    }
+    const defaultProfile = profiles.find((p) => p.id === 'default-bot') ?? profiles[0];
+    if (defaultProfile) return defaultProfile;
+    throw new Error('No BotProfile available');
+  }
+
+  listJobs(botId?: string): BotJob[] {
+    return this.jobQueue.listJobs(botId);
+  }
+
+  createJob(input: CreateBotJobInput): { job: BotJob; deduplicated: boolean } {
+    const profile = this.resolveExecutionProfile(input.botId);
+    const { job, deduplicated } = this.jobQueue.enqueue({
+      ...input,
+      botId: profile.id
+    });
+    return { job, deduplicated };
+  }
+
+  retryJob(jobId: string): Promise<BotJob | undefined> {
+    return this.jobQueue.retryJob(jobId);
+  }
+
+  cancelJob(jobId: string): boolean {
+    return this.jobQueue.cancelJob(jobId);
+  }
+
+  listRuns(options?: { botId?: string; jobId?: string; limit?: number }): BotRun[] {
+    return this.jobQueue.listRuns(options);
+  }
+
+  listInbox(options?: { botId?: string; status?: BotInboxItem['status'] }): BotInboxItem[] {
+    return this.inbox.list(options);
+  }
+
+  resolveInboxItem(id: string, input: ResolveBotInboxItemInput): Promise<BotInboxItem | undefined> {
+    return this.inbox.resolve(id, input);
+  }
+
+  dismissInboxItem(id: string): BotInboxItem | undefined {
+    return this.inbox.dismiss(id);
+  }
+
+  listTriggers(botId?: string): BotTrigger[] {
+    return this.jobQueue.listTriggers(botId);
+  }
+
+  listEvents(options?: {
+    botId?: string;
+    source?: BotInboundEventSource;
+    limit?: number;
+  }): BotInboundEvent[] {
+    return this.eventBus.listEvents(options);
+  }
+
+  replayEvent(eventId: string) {
+    return this.eventBus.replayEvent(eventId);
+  }
+
+  private resolveWebhookSecret(source: 'github' | 'generic'): string {
+    const webhooks = this.store.getSettings().channels?.webhooks ?? [];
+    const matched = webhooks.find(
+      (w) =>
+        w.enabled &&
+        Boolean(w.secret?.trim()) &&
+        (source === 'github' ? /github/i.test(w.name || w.url) : true)
+    );
+    if (matched?.secret?.trim()) return matched.secret.trim();
+    if (source === 'github' && process.env.PHASOR_GITHUB_WEBHOOK_SECRET?.trim()) {
+      return process.env.PHASOR_GITHUB_WEBHOOK_SECRET.trim();
+    }
+    return process.env.PHASOR_WEBHOOK_SECRET?.trim() ?? '';
+  }
+
+  async handleGitHubWebhook(input: {
+    rawBody: string;
+    signatureHeader?: string;
+    eventType: string;
+    deliveryId?: string | null;
+    botId?: string;
+    secretOverride?: string;
+  }): Promise<
+    | { ok: true; event: BotInboundEvent; job: BotJob | null; deduplicated: boolean; ignored: boolean }
+    | { ok: false; status: 400 | 401; error: string }
+  > {
+    const secret = input.secretOverride ?? this.resolveWebhookSecret('github');
+    if (secret && !verifyHmacSha256Signature(input.rawBody, input.signatureHeader, secret)) {
+      return { ok: false, status: 401, error: 'Invalid GitHub webhook signature' };
+    }
+    let payload: Record<string, unknown>;
+    try {
+      payload = JSON.parse(input.rawBody || '{}') as Record<string, unknown>;
+    } catch {
+      return { ok: false, status: 400, error: 'Invalid JSON payload' };
+    }
+    const profile = this.resolveExecutionProfile(input.botId);
+    const res = await this.eventBus.ingestGitHubWebhook({
+      eventType: input.eventType || 'unknown',
+      deliveryId: input.deliveryId,
+      botId: profile.id,
+      payload
+    });
+    return { ok: true, ...res };
+  }
+
+  async handleGenericWebhook(input: {
+    rawBody: string;
+    signatureHeader?: string;
+    eventType?: string;
+    deliveryId?: string | null;
+    botId?: string;
+    secretOverride?: string;
+  }): Promise<
+    | { ok: true; event: BotInboundEvent; job: BotJob | null; deduplicated: boolean; ignored: boolean }
+    | { ok: false; status: 400 | 401; error: string }
+  > {
+    const secret = input.secretOverride ?? this.resolveWebhookSecret('generic');
+    if (secret && !verifyHmacSha256Signature(input.rawBody, input.signatureHeader, secret)) {
+      return { ok: false, status: 401, error: 'Invalid webhook signature' };
+    }
+    let body: Record<string, unknown>;
+    try {
+      body = JSON.parse(input.rawBody || '{}') as Record<string, unknown>;
+    } catch {
+      return { ok: false, status: 400, error: 'Invalid JSON payload' };
+    }
+    const profile = this.resolveExecutionProfile(
+      input.botId ?? (typeof body.botId === 'string' ? body.botId : undefined)
+    );
+    const res = await this.eventBus.ingestGenericWebhook({
+      eventType: input.eventType || (typeof body.eventType === 'string' ? body.eventType : 'webhook.event'),
+      deliveryId: input.deliveryId ?? (typeof body.deliveryId === 'string' ? body.deliveryId : null),
+      botId: profile.id,
+      actor: typeof body.actor === 'string' ? body.actor : 'webhook',
+      title: typeof body.title === 'string' ? body.title : undefined,
+      summary: typeof body.summary === 'string' ? body.summary : undefined,
+      repoPath: typeof body.repoPath === 'string' ? body.repoPath : undefined,
+      requestWorkerApproval: Boolean(body.requestWorkerApproval),
+      payload: body
+    });
+    return { ok: true, ...res };
   }
 
   private extractActionCards(raw: string): { cleanText: string; actions: BotActionCard[] } {
@@ -745,102 +928,144 @@ export class PhasorBotController {
   }
 
   async executeAction(input: {
+    botId?: string;
     messageId?: string;
     actionId?: string;
     kind: BotActionKind;
     payload: Record<string, unknown>;
-  }): Promise<{ ok: boolean; resultText: string; taskId?: string }> {
-    let resultText = '';
-    let relatedTaskId: string | undefined;
+  }): Promise<{ ok: boolean; resultText: string; taskId?: string; jobId?: string; runId?: string }> {
+    const msgBotId = input.messageId
+      ? this.store.getBotMessage(input.messageId)?.senderBotId ?? undefined
+      : undefined;
+    const profile = this.resolveExecutionProfile(input.botId ?? msgBotId);
+    const idempotencyKey = input.actionId ? `action:${input.actionId}` : null;
 
     try {
-      if (input.kind === 'create_task') {
-        const title = String(input.payload.title ?? 'Bot Task').trim();
-        const prompt = String(input.payload.prompt ?? input.payload.description ?? title).trim();
-        const repoPath = this.resolveTargetRepo(
-          typeof input.payload.repoPath === 'string' ? input.payload.repoPath : undefined
-        );
-        const requestedAgent = typeof input.payload.agentId === 'string' ? (input.payload.agentId as AgentId) : null;
-        const smart = requestedAgent
-          ? { agentId: requestedAgent, profileId: null }
-          : this.pickSmartAgent(undefined, `${title} ${prompt}`);
-        const settings = this.store.getSettings();
-        const task = this.host.createTask({
-          title,
-          description: prompt,
-          repoPath,
-          useWorktree: input.payload.useWorktree !== false && settings.git.defaultUseWorktree,
-          activeAgentId: smart.agentId,
-          activeProfileId: smart.profileId,
-          activeModel: null,
-          executionMode: settings.permissions.defaultExecutionMode,
-          reasoningEffort: 'medium',
-          previewUrl: null,
-          tags: ['bot-orchestrated']
-        });
-        relatedTaskId = task.id;
-        if (input.payload.autoStart !== false) {
-          this.host.startRun(task.id, {
-            prompt: `${prompt}${this.getConventionAppendix()}`,
-            agentId: smart.agentId,
-            profileId: smart.profileId
-          });
-          resultText = `已创建并启动任务「${task.title}」(${smart.agentId})`;
-        } else {
-          resultText = `已创建任务「${task.title}」(${smart.agentId})`;
+      const outcome = await this.jobQueue.runImmediate(
+        {
+          botId: profile.id,
+          title: `动作执行：${input.kind}`,
+          description: typeof input.payload.title === 'string' ? input.payload.title : input.kind,
+          source: 'action_card',
+          sourceRef: input.actionId ?? input.messageId ?? null,
+          idempotencyKey,
+          policy: {
+            workMode: input.kind === 'generate_briefing' || input.kind === 'open_task' ? 'look_around' : 'execute',
+            requireApprovalForWrites: true
+          },
+          payload: input.payload
+        },
+        async (ctx) => {
+          let resultText = '';
+          let relatedTaskId: string | undefined;
+
+          if (input.kind === 'create_task') {
+            const title = String(input.payload.title ?? 'Bot Task').trim();
+            const prompt = String(input.payload.prompt ?? input.payload.description ?? title).trim();
+            const repoPath = this.resolveTargetRepo(
+              typeof input.payload.repoPath === 'string'
+                ? input.payload.repoPath
+                : profile.boundProjectPath ?? undefined
+            );
+            const requestedAgent =
+              typeof input.payload.agentId === 'string' ? (input.payload.agentId as AgentId) : null;
+            const smart = requestedAgent
+              ? { agentId: requestedAgent, profileId: null }
+              : this.pickSmartAgent(undefined, `${title} ${prompt}`);
+            const settings = this.store.getSettings();
+            const task = this.host.createTask({
+              title,
+              description: prompt,
+              repoPath,
+              useWorktree: input.payload.useWorktree !== false && settings.git.defaultUseWorktree,
+              activeAgentId: smart.agentId,
+              activeProfileId: smart.profileId,
+              activeModel: null,
+              executionMode: settings.permissions.defaultExecutionMode,
+              reasoningEffort: 'medium',
+              previewUrl: null,
+              tags: ['bot-orchestrated']
+            });
+            relatedTaskId = task.id;
+            if (input.payload.autoStart !== false) {
+              this.host.startRun(task.id, {
+                prompt: `${prompt}${this.getConventionAppendix()}`,
+                agentId: smart.agentId,
+                profileId: smart.profileId
+              });
+              resultText = `已创建并启动任务「${task.title}」(${smart.agentId})`;
+            } else {
+              resultText = `已创建任务「${task.title}」(${smart.agentId})`;
+            }
+          } else if (input.kind === 'start_run') {
+            const taskId = String(input.payload.taskId ?? '');
+            const prompt = String(input.payload.prompt ?? '继续推进当前任务').trim();
+            const run = this.host.startRun(taskId, {
+              prompt,
+              agentId: typeof input.payload.agentId === 'string' ? (input.payload.agentId as AgentId) : undefined
+            });
+            relatedTaskId = taskId;
+            resultText = `已启动执行 (${run.agentId})`;
+          } else if (input.kind === 'handover_task') {
+            const taskId = String(input.payload.taskId ?? '');
+            const targetAgentId = (input.payload.targetAgentId as AgentId) ?? this.pickSmartAgent().agentId;
+            const targetProfileId =
+              typeof input.payload.targetProfileId === 'string' ? input.payload.targetProfileId : null;
+            const note = String(input.payload.note ?? 'Phasor Bot 调度交棒续跑');
+            const run = this.host.handoverTask(taskId, {
+              targetAgentId,
+              targetProfileId,
+              note
+            });
+            relatedTaskId = taskId;
+            resultText = `已交棒至 ${run.agentId} 续跑`;
+          } else if (input.kind === 'retry_failed') {
+            const taskId = String(input.payload.taskId ?? '');
+            const task = this.host.getTask(taskId);
+            if (!task) throw new Error('Task not found');
+            const lastRun = this.host.listRuns(taskId).slice(-1)[0];
+            const run = this.host.startRun(taskId, {
+              prompt: lastRun?.prompt || task.description || 'Retry failed task and fix the root cause.'
+            });
+            relatedTaskId = taskId;
+            resultText = `已使用 ${run.agentId} 重新启动`;
+          } else if (input.kind === 'resolve_approval') {
+            const approvalId = String(input.payload.approvalId ?? '');
+            const decision = (input.payload.decision as ResolveApprovalInput['decision']) ?? 'allow_once';
+            const resolved = this.host.resolveApproval(approvalId, { decision });
+            if (!resolved) throw new Error('Approval already resolved or expired');
+            relatedTaskId = resolved.taskId;
+            resultText = resolved.status === 'approved' ? '已批准放行' : '已拒绝操作';
+          } else if (input.kind === 'run_playbook') {
+            const playbookId = String(input.payload.playbookId ?? '');
+            const topic = typeof input.payload.topic === 'string' ? input.payload.topic : undefined;
+            const res = await this.runPlaybook(playbookId, topic);
+            relatedTaskId = res.tasks[0]?.id;
+            resultText = `已启动剧本 ${res.playbook.name} (${res.tasks.length} 个任务)`;
+          } else if (input.kind === 'generate_briefing') {
+            this.generateBriefing('desktop');
+            resultText = '已生成最新简报';
+          } else if (input.kind === 'open_task') {
+            relatedTaskId = String(input.payload.taskId ?? '');
+            resultText = '已在工作台定位任务';
+          }
+
+          ctx.saveCheckpoint(
+            { kind: input.kind, relatedTaskId: relatedTaskId ?? null },
+            { cursor: 'executed', summary: resultText }
+          );
+          return {
+            summary: resultText,
+            status: 'succeeded',
+            linkedTaskId: relatedTaskId ?? null,
+            data: { resultText, taskId: relatedTaskId }
+          };
         }
-      } else if (input.kind === 'start_run') {
-        const taskId = String(input.payload.taskId ?? '');
-        const prompt = String(input.payload.prompt ?? '继续推进当前任务').trim();
-        const run = this.host.startRun(taskId, {
-          prompt,
-          agentId: typeof input.payload.agentId === 'string' ? (input.payload.agentId as AgentId) : undefined
-        });
-        relatedTaskId = taskId;
-        resultText = `已启动执行 (${run.agentId})`;
-      } else if (input.kind === 'handover_task') {
-        const taskId = String(input.payload.taskId ?? '');
-        const targetAgentId = (input.payload.targetAgentId as AgentId) ?? this.pickSmartAgent().agentId;
-        const targetProfileId =
-          typeof input.payload.targetProfileId === 'string' ? input.payload.targetProfileId : null;
-        const note = String(input.payload.note ?? 'Phasor Bot 调度交棒续跑');
-        const run = this.host.handoverTask(taskId, {
-          targetAgentId,
-          targetProfileId,
-          note
-        });
-        relatedTaskId = taskId;
-        resultText = `已交棒至 ${run.agentId} 续跑`;
-      } else if (input.kind === 'retry_failed') {
-        const taskId = String(input.payload.taskId ?? '');
-        const task = this.host.getTask(taskId);
-        if (!task) throw new Error('Task not found');
-        const lastRun = this.host.listRuns(taskId).slice(-1)[0];
-        const run = this.host.startRun(taskId, {
-          prompt: lastRun?.prompt || task.description || 'Retry failed task and fix the root cause.'
-        });
-        relatedTaskId = taskId;
-        resultText = `已使用 ${run.agentId} 重新启动`;
-      } else if (input.kind === 'resolve_approval') {
-        const approvalId = String(input.payload.approvalId ?? '');
-        const decision = (input.payload.decision as ResolveApprovalInput['decision']) ?? 'allow_once';
-        const resolved = this.host.resolveApproval(approvalId, { decision });
-        if (!resolved) throw new Error('Approval already resolved or expired');
-        relatedTaskId = resolved.taskId;
-        resultText = resolved.status === 'approved' ? '已批准放行' : '已拒绝操作';
-      } else if (input.kind === 'run_playbook') {
-        const playbookId = String(input.payload.playbookId ?? '');
-        const topic = typeof input.payload.topic === 'string' ? input.payload.topic : undefined;
-        const res = await this.runPlaybook(playbookId, topic);
-        relatedTaskId = res.tasks[0]?.id;
-        resultText = `已启动剧本 ${res.playbook.name} (${res.tasks.length} 个任务)`;
-      } else if (input.kind === 'generate_briefing') {
-        this.generateBriefing('desktop');
-        resultText = '已生成最新简报';
-      } else if (input.kind === 'open_task') {
-        relatedTaskId = String(input.payload.taskId ?? '');
-        resultText = '已在工作台定位任务';
-      }
+      );
+
+      const data = (outcome.data as { resultText?: string; taskId?: string } | undefined) ?? {};
+      const resultText = data.resultText ?? outcome.run?.summary ?? '已执行';
+      const relatedTaskId = data.taskId ?? outcome.job.linkedTaskId ?? undefined;
 
       if (input.messageId && input.actionId) {
         const msg = this.store.getBotMessage(input.messageId);
@@ -855,7 +1080,13 @@ export class PhasorBotController {
         }
       }
 
-      return { ok: true, resultText, taskId: relatedTaskId };
+      return {
+        ok: true,
+        resultText,
+        taskId: relatedTaskId,
+        jobId: outcome.job.id,
+        runId: outcome.run?.id
+      };
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       return { ok: false, resultText: msg };

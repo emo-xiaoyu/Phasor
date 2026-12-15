@@ -439,6 +439,8 @@ export function CreateBotModal({
               <BotAvatarBadge
                 bot={{ name: name || 'Bot', avatar: { preset, accent, customUrl: null } }}
                 size="xl"
+                interactive
+                playBoot
               />
               <span className="absolute -bottom-1 -right-1 flex h-6 w-6 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-500 shadow-xs transition group-hover:border-sky-300 group-hover:text-sky-600">
                 <Pencil className="h-3 w-3" />
@@ -469,7 +471,7 @@ export function CreateBotModal({
           {/* Expandable Cute Avatar Picker */}
           {showAvatarPicker && (
             <div className="rounded-xl border border-slate-200/80 bg-slate-50/80 p-3">
-              <div className="grid grid-cols-4 gap-2">
+              <div className="grid grid-cols-3 gap-2">
                 {BOT_AVATAR_PRESETS.map((item) => (
                   <button
                     key={item.id}

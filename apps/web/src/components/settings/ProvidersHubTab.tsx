@@ -216,6 +216,7 @@ const DISTRIBUTABLE_AGENTS: Array<{ id: AgentId; label: string }> = [
   { id: 'codex', label: 'Codex' },
   { id: 'opencode', label: 'OpenCode' },
   { id: 'codebuddy', label: 'CodeBuddy' },
+  { id: 'workbuddy', label: 'WorkBuddy' },
   { id: 'pi', label: 'Pi' },
   { id: 'omp', label: 'OMP' },
   { id: 'antigravity', label: 'Antigravity' },

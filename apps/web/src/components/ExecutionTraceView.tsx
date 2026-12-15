@@ -681,11 +681,16 @@ export function classifyToolCall(
   const acpLoc = acpLocations.find((l) => typeof l?.path === 'string' && l.path);
   const acpLocPath = acpLoc?.path ?? '';
   const acpLocLine = typeof acpLoc?.line === 'number' && acpLoc.line > 0 ? acpLoc.line : null;
+  const metaRawInput =
+    node.meta?.rawInput && typeof node.meta.rawInput === 'object'
+      ? (node.meta.rawInput as Record<string, unknown>)
+      : undefined;
   const params =
     (parsed?.parameters as Record<string, unknown> | undefined) ??
     (parsed?.input as Record<string, unknown> | undefined) ??
     (parsed?.rawInput as Record<string, unknown> | undefined) ??
     parsed ??
+    metaRawInput ??
     {};
 
   // 0. Subagent wakeup notification

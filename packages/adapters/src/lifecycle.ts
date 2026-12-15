@@ -16,6 +16,11 @@ import {
   resolveCommand,
   resolveSpawnTarget
 } from './process-helper.js';
+import {
+  fetchWorkBuddyResourceSummary,
+  readCodeBuddySlotAuth,
+  readWorkBuddySlotAuth
+} from './workbuddy.js';
 
 export interface AgentLifecycleMeta {
   canInstall: boolean;
@@ -73,6 +78,14 @@ const PI_OAUTH_PROVIDERS: OAuthProviderOption[] = [
   { id: 'google-gemini-cli', label: 'Google Gemini CLI (OAuth)', description: 'Google Cloud Code Assist OAuth' },
   { id: 'google-antigravity', label: 'Antigravity (OAuth)', description: 'Antigravity Google OAuth' },
   { id: 'kimi-coding', label: 'Kimi For Coding (OAuth)', description: 'Moonshot Kimi For Coding OAuth' }
+];
+
+const WORKBUDDY_OAUTH_PROVIDERS: OAuthProviderOption[] = [
+  {
+    id: 'internal',
+    label: 'WorkBuddy 账号登录 (workbuddy.cn)',
+    description: '微信扫码 / 腾讯云账号登录，登录后可实时同步积分余额与本月剩余额度'
+  }
 ];
 
 const CODEBUDDY_OAUTH_PROVIDERS: OAuthProviderOption[] = [
@@ -175,6 +188,17 @@ export function getAgentLifecycleMeta(agentId: AgentId): AgentLifecycleMeta {
         oauthProviders: CODEBUDDY_OAUTH_PROVIDERS,
         consoleKeyUrl: 'https://www.codebuddy.cn/profile/plan',
         npmPackage: '@tencent-ai/codebuddy-code'
+      };
+    case 'workbuddy':
+      return {
+        canInstall: false,
+        installCommand: 'https://www.workbuddy.cn',
+        supportsMirrorInstall: false,
+        supportsOAuthLogin: true,
+        supportsDeviceAuth: false,
+        supportsApiKeyInAccounts: true,
+        oauthProviders: WORKBUDDY_OAUTH_PROVIDERS,
+        consoleKeyUrl: 'https://www.workbuddy.cn'
       };
     case 'pi':
       return {
@@ -1609,6 +1633,8 @@ export function provisionIsolatedAccountSlot(
     }
     case 'codebuddy':
       return { CODEBUDDY_CONFIG_DIR: slotDir };
+    case 'workbuddy':
+      return { PHASOR_WORKBUDDY_AUTH_DIR: slotDir };
     case 'antigravity':
       return { PHASOR_AGY_SLOT_DIR: slotDir };
     default:
@@ -1793,6 +1819,7 @@ export function inspectQuotaProfileAuth(
         };
       }
       case 'codebuddy': {
+        const cbAuth = readCodeBuddySlotAuth(slotDir);
         const localStorageDir = path.join(slotDir, 'local_storage');
         let hasLocalState = false;
         try {
@@ -1802,13 +1829,28 @@ export function inspectQuotaProfileAuth(
         } catch {
           hasLocalState = false;
         }
+        const shortUid = cbAuth?.uid ? cbAuth.uid.replace(/-/g, '').slice(0, 8) : null;
+        const identity = cbAuth?.nickname || cbAuth?.email || (shortUid ? `账号 ${shortUid}` : null);
         return {
           authKind: 'oauth_isolated',
-          authenticated: hasLocalState || Boolean(profile.accountEmail),
+          authenticated: Boolean(cbAuth?.accessToken) || hasLocalState || Boolean(profile.accountEmail),
           hasEnvSecret: false,
           isolatedSlot: true,
-          accountEmail: profile.accountEmail ?? null,
+          accountEmail: identity || profile.accountEmail || null,
           planLabel: profile.planLabel ?? 'CodeBuddy'
+        };
+      }
+      case 'workbuddy': {
+        const auth = readWorkBuddySlotAuth(slotDir);
+        const shortUid = auth?.uid ? auth.uid.replace(/-/g, '').slice(0, 8) : null;
+        const identity = auth?.nickname || auth?.email || (shortUid ? `账号 ${shortUid}` : null);
+        return {
+          authKind: 'oauth_isolated',
+          authenticated: Boolean(auth?.accessToken),
+          hasEnvSecret: false,
+          isolatedSlot: true,
+          accountEmail: identity || profile.accountEmail || null,
+          planLabel: profile.planLabel ?? 'WorkBuddy'
         };
       }
       case 'antigravity': {
@@ -2086,10 +2128,271 @@ export function startAgentLoginFlow(params: {
       break;
     }
     case 'codebuddy': {
-      command = 'codebuddy';
-      args = ['--acp'];
-      isAcpAuth = true;
-      break;
+      const prov = (oauthProvider?.trim() || 'internal').toLowerCase();
+      if (prov === 'ioa' || prov === 'selfhosted') {
+        command = 'codebuddy';
+        args = ['--acp'];
+        isAcpAuth = true;
+        break;
+      }
+      // Native CodeBuddy web OAuth flow (codebuddy.cn / codebuddy.ai) capturing bearer token for live credit balance
+      const slotDir =
+        envOverrides.CODEBUDDY_CONFIG_DIR || path.join(dataDir, 'accounts', 'codebuddy', 'default');
+      fs.mkdirSync(slotDir, { recursive: true });
+      const baseDomain = prov === 'external' ? 'https://www.codebuddy.ai' : 'https://www.codebuddy.cn';
+      const abortCtrl = new AbortController();
+      let cancelled = false;
+
+      onUpdate({ status: 'starting', logLine: `正在向 ${baseDomain} 请求 CodeBuddy 登录授权链接...` });
+      void (async () => {
+        try {
+          const stateRes = await fetch(`${baseDomain}/v2/plugin/auth/state?platform=ide`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'X-No-Authorization': 'true',
+              'X-No-User-Id': 'true',
+              'X-No-Enterprise-Id': 'true',
+              'X-No-Department-Info': 'true'
+            },
+            body: '{}',
+            signal: abortCtrl.signal
+          });
+          if (!stateRes.ok) {
+            throw new Error(`CodeBuddy OAuth state request failed (HTTP ${stateRes.status})`);
+          }
+          const stateJson = (await stateRes.json()) as {
+            data?: { state?: string; authUrl?: string };
+            msg?: string;
+          };
+          const stateToken = stateJson?.data?.state?.trim();
+          const authUrl = stateJson?.data?.authUrl?.trim();
+          if (!stateToken || !authUrl) {
+            throw new Error(stateJson?.msg || 'CodeBuddy did not return an OAuth login URL.');
+          }
+          onUpdate({
+            status: 'waiting_browser',
+            authUrl,
+            logLine: '请在浏览器中完成 CodeBuddy 扫码或账号登录...'
+          });
+
+          const deadline = Date.now() + 5 * 60 * 1000;
+          while (!cancelled && Date.now() < deadline) {
+            await new Promise((r) => setTimeout(r, 2000));
+            if (cancelled || abortCtrl.signal.aborted) return;
+            try {
+              const pollRes = await fetch(
+                `${baseDomain}/v2/plugin/auth/token?state=${encodeURIComponent(stateToken)}`,
+                {
+                  headers: {
+                    'X-No-Authorization': 'true',
+                    'X-No-User-Id': 'true',
+                    'X-No-Enterprise-Id': 'true',
+                    'X-No-Department-Info': 'true'
+                  },
+                  signal: abortCtrl.signal
+                }
+              );
+              if (!pollRes.ok) continue;
+              const pollJson = (await pollRes.json()) as {
+                data?: {
+                  accessToken?: string;
+                  token?: string;
+                  refreshToken?: string;
+                  uid?: string;
+                  userId?: string;
+                  nickname?: string;
+                  userName?: string;
+                  email?: string;
+                  expiresIn?: number;
+                  account?: { uid?: string; nickname?: string; email?: string };
+                };
+              };
+              const d = pollJson?.data;
+              const accessToken = (d?.accessToken || d?.token || '').trim();
+              if (!accessToken) continue;
+
+              const uid = (d?.uid || d?.userId || d?.account?.uid || '').trim() || undefined;
+              const nickname = (d?.nickname || d?.userName || d?.account?.nickname || '').trim() || undefined;
+              const email = (d?.email || d?.account?.email || '').trim() || undefined;
+              const record = {
+                accessToken,
+                refreshToken: d?.refreshToken?.trim() || undefined,
+                uid,
+                nickname,
+                email,
+                domain: baseDomain,
+                savedAt: Date.now(),
+                expiresAt: typeof d?.expiresIn === 'number' ? Date.now() + d.expiresIn * 1000 : undefined
+              };
+              fs.writeFileSync(path.join(slotDir, 'codebuddy-auth.json'), JSON.stringify(record, null, 2), 'utf8');
+
+              const summary = await fetchWorkBuddyResourceSummary(record).catch(() => null);
+              const shortUid = uid ? uid.replace(/-/g, '').slice(0, 8) : null;
+              const displayIdentity = nickname || email || (shortUid ? `账号 ${shortUid}` : 'CodeBuddy');
+              onUpdate({
+                status: 'completed',
+                detectedEmail: displayIdentity,
+                detectedPlan: summary?.tierLabel || (prov === 'external' ? 'CodeBuddy Global' : 'CodeBuddy CN'),
+                logLine: summary
+                  ? `CodeBuddy 登录成功（${summary.tierLabel} · ${summary.summaryText}）`
+                  : `CodeBuddy 登录成功（${displayIdentity}）`
+              });
+              return;
+            } catch {
+              if (cancelled || abortCtrl.signal.aborted) return;
+            }
+          }
+          if (!cancelled) {
+            onUpdate({ status: 'failed', errorMessage: 'CodeBuddy 登录超时，请重试。' });
+          }
+        } catch (err) {
+          if (cancelled || abortCtrl.signal.aborted) return;
+          onUpdate({
+            status: 'failed',
+            errorMessage: err instanceof Error ? err.message : String(err)
+          });
+        }
+      })();
+
+      return {
+        submitCode: () => false,
+        cancel: () => {
+          cancelled = true;
+          abortCtrl.abort();
+          onUpdate({ status: 'cancelled' });
+        }
+      };
+    }
+    case 'workbuddy': {
+      // Native WorkBuddy web OAuth flow (POST /v2/plugin/auth/state -> poll /v2/plugin/auth/token)
+      const slotDir =
+        envOverrides.PHASOR_WORKBUDDY_AUTH_DIR || path.join(dataDir, 'accounts', 'workbuddy', 'default');
+      fs.mkdirSync(slotDir, { recursive: true });
+      const baseDomain = 'https://www.workbuddy.cn';
+      const abortCtrl = new AbortController();
+      let cancelled = false;
+
+      onUpdate({ status: 'starting', logLine: '正在向 workbuddy.cn 请求登录授权链接...' });
+      void (async () => {
+        try {
+          const stateRes = await fetch(`${baseDomain}/v2/plugin/auth/state?platform=ide`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'X-No-Authorization': 'true',
+              'X-No-User-Id': 'true',
+              'X-No-Enterprise-Id': 'true',
+              'X-No-Department-Info': 'true'
+            },
+            body: '{}',
+            signal: abortCtrl.signal
+          });
+          if (!stateRes.ok) {
+            throw new Error(`WorkBuddy OAuth state request failed (HTTP ${stateRes.status})`);
+          }
+          const stateJson = (await stateRes.json()) as {
+            data?: { state?: string; authUrl?: string };
+            msg?: string;
+          };
+          const stateToken = stateJson?.data?.state?.trim();
+          const authUrl = stateJson?.data?.authUrl?.trim();
+          if (!stateToken || !authUrl) {
+            throw new Error(stateJson?.msg || 'WorkBuddy did not return an OAuth login URL.');
+          }
+          onUpdate({
+            status: 'waiting_browser',
+            authUrl,
+            logLine: '请在浏览器中完成 WorkBuddy 扫码或账号登录...'
+          });
+
+          const deadline = Date.now() + 5 * 60 * 1000;
+          while (!cancelled && Date.now() < deadline) {
+            await new Promise((r) => setTimeout(r, 2000));
+            if (cancelled || abortCtrl.signal.aborted) return;
+            try {
+              const pollRes = await fetch(
+                `${baseDomain}/v2/plugin/auth/token?state=${encodeURIComponent(stateToken)}`,
+                {
+                  headers: {
+                    'X-No-Authorization': 'true',
+                    'X-No-User-Id': 'true',
+                    'X-No-Enterprise-Id': 'true',
+                    'X-No-Department-Info': 'true'
+                  },
+                  signal: abortCtrl.signal
+                }
+              );
+              if (!pollRes.ok) continue;
+              const pollJson = (await pollRes.json()) as {
+                data?: {
+                  accessToken?: string;
+                  token?: string;
+                  refreshToken?: string;
+                  uid?: string;
+                  userId?: string;
+                  nickname?: string;
+                  userName?: string;
+                  email?: string;
+                  expiresIn?: number;
+                  account?: { uid?: string; nickname?: string; email?: string };
+                };
+              };
+              const d = pollJson?.data;
+              const accessToken = (d?.accessToken || d?.token || '').trim();
+              if (!accessToken) continue;
+
+              const uid = (d?.uid || d?.userId || d?.account?.uid || '').trim() || undefined;
+              const nickname = (d?.nickname || d?.userName || d?.account?.nickname || '').trim() || undefined;
+              const email = (d?.email || d?.account?.email || '').trim() || undefined;
+              const record = {
+                accessToken,
+                refreshToken: d?.refreshToken?.trim() || undefined,
+                uid,
+                nickname,
+                email,
+                domain: baseDomain,
+                savedAt: Date.now(),
+                expiresAt: typeof d?.expiresIn === 'number' ? Date.now() + d.expiresIn * 1000 : undefined
+              };
+              fs.writeFileSync(path.join(slotDir, 'workbuddy-auth.json'), JSON.stringify(record, null, 2), 'utf8');
+
+              const summary = await fetchWorkBuddyResourceSummary(record).catch(() => null);
+              const shortUid = uid ? uid.replace(/-/g, '').slice(0, 8) : null;
+              const displayIdentity = nickname || email || (shortUid ? `账号 ${shortUid}` : 'WorkBuddy');
+              onUpdate({
+                status: 'completed',
+                detectedEmail: displayIdentity,
+                detectedPlan: summary?.tierLabel || 'WorkBuddy',
+                logLine: summary
+                  ? `WorkBuddy 登录成功（${summary.tierLabel} · ${summary.summaryText}）`
+                  : `WorkBuddy 登录成功（${displayIdentity}）`
+              });
+              return;
+            } catch {
+              if (cancelled || abortCtrl.signal.aborted) return;
+            }
+          }
+          if (!cancelled) {
+            onUpdate({ status: 'failed', errorMessage: 'WorkBuddy 登录超时，请重试。' });
+          }
+        } catch (err) {
+          if (cancelled || abortCtrl.signal.aborted) return;
+          onUpdate({
+            status: 'failed',
+            errorMessage: err instanceof Error ? err.message : String(err)
+          });
+        }
+      })();
+
+      return {
+        submitCode: () => false,
+        cancel: () => {
+          cancelled = true;
+          abortCtrl.abort();
+          onUpdate({ status: 'cancelled' });
+        }
+      };
     }
     case 'antigravity': {
       command = 'agy';

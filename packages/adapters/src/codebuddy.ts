@@ -10,6 +10,7 @@ import {
   toProviderSlug
 } from './provider-helper.js';
 import { runAcpSession } from './transports/acp.js';
+import { findAnyCodeBuddySlotAuth } from './workbuddy.js';
 import type { AdapterRunContext, AgentAdapter } from './types.js';
 
 const CODEBUDDY_MODE_MAP = {
@@ -204,9 +205,10 @@ export const codebuddyAdapter: AgentAdapter = {
         }
       };
     } else {
+      const slotAuth = findAnyCodeBuddySlotAuth(ctx.envOverrides.CODEBUDDY_CONFIG_DIR)?.auth ?? null;
       // Environment hygiene: prevent stale host third-party provider vars from hijacking CodeBuddy official OAuth
       unsetEnvKeys = [...CONFLICTING_THIRD_PARTY_ENV_KEYS];
-      if (!ctx.envOverrides.CODEBUDDY_API_KEY) {
+      if (!ctx.envOverrides.CODEBUDDY_API_KEY && !ctx.envOverrides.CODEBUDDY_AUTH_TOKEN && !slotAuth?.accessToken) {
         unsetEnvKeys.push('CODEBUDDY_API_KEY', 'CODEBUDDY_AUTH_TOKEN');
       }
       // Route CN (internal/ioa) accounts explicitly to https://www.codebuddy.cn/v2 and bypass
@@ -225,6 +227,7 @@ export const codebuddyAdapter: AgentAdapter = {
         ...ctx,
         envOverrides: {
           ...ctx.envOverrides,
+          ...(slotAuth?.accessToken ? { CODEBUDDY_AUTH_TOKEN: slotAuth.accessToken } : {}),
           CODEBUDDY_INTERNET_ENVIRONMENT: internetEnv,
           CODEBUDDY_BASE_URL: baseUrl,
           ...(!isInternational

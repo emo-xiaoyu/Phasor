@@ -325,6 +325,29 @@ export function App() {
   }, [authState, computerUseEnabled]);
 
   useEffect(() => {
+    if (authState !== 'authenticated') return;
+    let lastAutoRefreshAt = Date.now();
+    const runRefresh = () => {
+      if (document.visibilityState !== 'visible') return;
+      lastAutoRefreshAt = Date.now();
+      void usePhasorStore.getState().refreshProviderBalances(true);
+      void api.listQuotas().then((quotas) => usePhasorStore.setState({ quotas })).catch(() => {});
+    };
+    const timer = setInterval(runRefresh, 60_000);
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible' && Date.now() - lastAutoRefreshAt > 30_000) {
+        lastAutoRefreshAt = Date.now();
+        void usePhasorStore.getState().refreshAgents();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [authState]);
+
+  useEffect(() => {
     void selectedTaskId;
     setMobileSidebarOpen(false);
   }, [selectedTaskId]);
@@ -1031,7 +1054,7 @@ export function App() {
                   agent.balanceInfo?.currency === 'credits' &&
                   agent.balanceInfo.usedAmount != null ? (
                     <span className="font-mono text-[10px] text-emerald-700">
-                      {agent.balanceInfo.usedAmount} cr
+                      {agent.balanceInfo.usedAmount} {locale === 'zh' ? '积分' : 'pts'}
                     </span>
                   ) : (
                     <>

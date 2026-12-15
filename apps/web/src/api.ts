@@ -14,18 +14,23 @@ import type {
   BotActionKind,
   BotChatInput,
   BotGroup,
+  BotInboxItem,
+  BotJob,
   BotMemoryItem,
   BotMessage,
   BotMessageSource,
   BotPlaybook,
   BotProfile,
+  BotRun,
   BotSkill,
   BotStateSnapshot,
+  BotTrigger,
   BotWorkspaceFile,
   ChannelWebhook,
   ComputerActionAuditRecord,
   ConnectRuntimeTargetInput,
   CreateBotGroupInput,
+  CreateBotJobInput,
   CreateBotProfileInput,
   CreateQuotaProfileInput,
   CreateSkillInput,
@@ -994,15 +999,56 @@ export const api = {
       body: JSON.stringify(input)
     }),
   executeBotAction: (input: {
+    botId?: string;
     messageId?: string;
     actionId?: string;
     kind: BotActionKind;
     payload: Record<string, unknown>;
   }) =>
-    request<{ ok: boolean; resultText: string; taskId?: string }>('/api/bot/actions/execute', {
+    request<{ ok: boolean; resultText: string; taskId?: string; jobId?: string; runId?: string }>(
+      '/api/bot/actions/execute',
+      {
+        method: 'POST',
+        body: JSON.stringify(input)
+      }
+    ),
+  listBotJobs: (botId?: string) =>
+    request<BotJob[]>(botId ? `/api/bot/jobs?botId=${encodeURIComponent(botId)}` : '/api/bot/jobs'),
+  createBotJob: (input: CreateBotJobInput) =>
+    request<{ job: BotJob; deduplicated: boolean }>('/api/bot/jobs', {
       method: 'POST',
       body: JSON.stringify(input)
     }),
+  retryBotJob: (jobId: string) =>
+    request<BotJob>(`/api/bot/jobs/${encodeURIComponent(jobId)}/retry`, { method: 'POST' }),
+  cancelBotJob: (jobId: string) =>
+    request<{ ok: boolean }>(`/api/bot/jobs/${encodeURIComponent(jobId)}/cancel`, { method: 'POST' }),
+  listBotRuns: (options?: { botId?: string; jobId?: string; limit?: number }) => {
+    const params = new URLSearchParams();
+    if (options?.botId) params.set('botId', options.botId);
+    if (options?.jobId) params.set('jobId', options.jobId);
+    if (options?.limit) params.set('limit', String(options.limit));
+    const qs = params.toString() ? `?${params.toString()}` : '';
+    return request<BotRun[]>(`/api/bot/runs${qs}`);
+  },
+  listBotInbox: (options?: { botId?: string; status?: BotInboxItem['status'] }) => {
+    const params = new URLSearchParams();
+    if (options?.botId) params.set('botId', options.botId);
+    if (options?.status) params.set('status', options.status);
+    const qs = params.toString() ? `?${params.toString()}` : '';
+    return request<BotInboxItem[]>(`/api/bot/inbox${qs}`);
+  },
+  resolveBotInboxItem: (id: string, input: { optionId?: string; decision?: string; note?: string }) =>
+    request<BotInboxItem>(`/api/bot/inbox/${encodeURIComponent(id)}/resolve`, {
+      method: 'POST',
+      body: JSON.stringify(input)
+    }),
+  dismissBotInboxItem: (id: string) =>
+    request<BotInboxItem>(`/api/bot/inbox/${encodeURIComponent(id)}/dismiss`, { method: 'POST' }),
+  listBotTriggers: (botId?: string) =>
+    request<BotTrigger[]>(
+      botId ? `/api/bot/triggers?botId=${encodeURIComponent(botId)}` : '/api/bot/triggers'
+    ),
   runBotPatrol: () => request<{ alertsCreated: number; summary: string }>('/api/bot/patrol', { method: 'POST' }),
   generateBotBriefing: () => request<BotMessage>('/api/bot/briefing', { method: 'POST' }),
   upsertBotMemory: (input: UpsertBotMemoryInput) =>

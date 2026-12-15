@@ -29,6 +29,7 @@ const DEFAULT_ENV_KEY: Partial<Record<AgentId, string>> = {
   antigravity: 'GEMINI_API_KEY',
   opencode: 'OPENAI_API_KEY',
   codebuddy: 'CODEBUDDY_API_KEY',
+  workbuddy: 'CODEBUDDY_API_KEY',
   pi: 'MINIMAX_API_KEY',
   omp: 'DEEPSEEK_API_KEY',
   dsh: 'DEEPSEEK_API_KEY'
@@ -118,6 +119,10 @@ export function AgentAuthModal() {
       setEnvKey('DEEPSEEK_API_KEY');
     } else if (agent.id === 'codebuddy') {
       setAcctName('CodeBuddy API Key');
+      setPlanLabel('CODEBUDDY_API_KEY');
+      setEnvKey('CODEBUDDY_API_KEY');
+    } else if (agent.id === 'workbuddy') {
+      setAcctName('WorkBuddy API Key');
       setPlanLabel('CODEBUDDY_API_KEY');
       setEnvKey('CODEBUDDY_API_KEY');
     } else {

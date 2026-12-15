@@ -99,6 +99,12 @@ const TARGET_DIR_SPECS: SkillTargetDirSpec[] = [
     relRoot: ['.codebuddy', 'skills']
   },
   {
+    id: 'workbuddy',
+    agentId: 'workbuddy',
+    label: 'WorkBuddy (~/.workbuddy/skills)',
+    relRoot: ['.workbuddy', 'skills']
+  },
+  {
     id: 'omp',
     agentId: 'omp',
     label: 'OMP (~/.omp/agent/skills)',

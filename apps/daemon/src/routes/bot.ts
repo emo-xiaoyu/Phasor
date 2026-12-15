@@ -4,7 +4,9 @@ import {
   BotChatInputSchema,
   BotExecuteActionInputSchema,
   CreateBotGroupInputSchema,
+  CreateBotJobInputSchema,
   CreateBotProfileInputSchema,
+  ResolveBotInboxItemInputSchema,
   UpdateBotGroupInputSchema,
   UpdateBotProfileInputSchema,
   UpsertBotMemoryInputSchema,
@@ -299,6 +301,140 @@ export function registerBotRoutes(app: Hono, runtime: PhasorRuntime): void {
       return c.json({ error: parsed.error.flatten() }, 400);
     }
     return c.json(await runtime.executeBotAction(parsed.data));
+  });
+
+  app.get('/api/bot/jobs', (c) => {
+    const botId = c.req.query('botId') || undefined;
+    return c.json(runtime.listBotJobs(botId));
+  });
+
+  app.post('/api/bot/jobs', async (c) => {
+    const body = await c.req.json();
+    const parsed = CreateBotJobInputSchema.safeParse(body);
+    if (!parsed.success) {
+      return c.json({ error: parsed.error.flatten() }, 400);
+    }
+    const result = runtime.createBotJob(parsed.data);
+    return c.json(result, result.deduplicated ? 200 : 201);
+  });
+
+  app.post('/api/bot/jobs/:id/retry', async (c) => {
+    const updated = await runtime.retryBotJob(c.req.param('id'));
+    if (!updated) return c.json({ error: 'Bot job not found' }, 404);
+    return c.json(updated);
+  });
+
+  app.post('/api/bot/jobs/:id/cancel', (c) => {
+    const ok = runtime.cancelBotJob(c.req.param('id'));
+    if (!ok) return c.json({ error: 'Bot job not found or already finished' }, 404);
+    return c.json({ ok: true });
+  });
+
+  app.get('/api/bot/runs', (c) => {
+    const botId = c.req.query('botId') || undefined;
+    const jobId = c.req.query('jobId') || undefined;
+    const limitRaw = c.req.query('limit');
+    const limit = limitRaw ? Number(limitRaw) : undefined;
+    return c.json(
+      runtime.listBotRuns({
+        botId,
+        jobId,
+        limit: Number.isFinite(limit) ? limit : undefined
+      })
+    );
+  });
+
+  app.get('/api/bot/inbox', (c) => {
+    const botId = c.req.query('botId') || undefined;
+    const statusRaw = c.req.query('status');
+    const status =
+      statusRaw === 'pending' ||
+      statusRaw === 'resolved' ||
+      statusRaw === 'dismissed' ||
+      statusRaw === 'expired'
+        ? statusRaw
+        : undefined;
+    return c.json(runtime.listBotInbox({ botId, status }));
+  });
+
+  app.post('/api/bot/inbox/:id/resolve', async (c) => {
+    const body = await c.req.json();
+    const parsed = ResolveBotInboxItemInputSchema.safeParse(body);
+    if (!parsed.success) {
+      return c.json({ error: parsed.error.flatten() }, 400);
+    }
+    const updated = await runtime.resolveBotInboxItem(c.req.param('id'), parsed.data);
+    if (!updated) return c.json({ error: 'Inbox item not found' }, 404);
+    return c.json(updated);
+  });
+
+  app.post('/api/bot/inbox/:id/dismiss', (c) => {
+    const updated = runtime.dismissBotInboxItem(c.req.param('id'));
+    if (!updated) return c.json({ error: 'Inbox item not found' }, 404);
+    return c.json(updated);
+  });
+
+  app.get('/api/bot/triggers', (c) => {
+    const botId = c.req.query('botId') || undefined;
+    return c.json(runtime.listBotTriggers(botId));
+  });
+
+  app.get('/api/bot/events', (c) => {
+    const botId = c.req.query('botId') || undefined;
+    const sourceRaw = c.req.query('source');
+    const source =
+      sourceRaw === 'github' ||
+      sourceRaw === 'feishu' ||
+      sourceRaw === 'telegram' ||
+      sourceRaw === 'webhook' ||
+      sourceRaw === 'task_event'
+        ? sourceRaw
+        : undefined;
+    const limitRaw = c.req.query('limit');
+    const limit = limitRaw ? Number(limitRaw) : undefined;
+    return c.json(
+      runtime.listBotEvents({
+        botId,
+        source,
+        limit: Number.isFinite(limit) ? limit : undefined
+      })
+    );
+  });
+
+  app.post('/api/bot/events/:id/replay', async (c) => {
+    const res = await runtime.replayBotEvent(c.req.param('id'));
+    if (!res) return c.json({ error: 'Bot event not found' }, 404);
+    return c.json(res, 201);
+  });
+
+  app.post('/api/bot/webhooks/github', async (c) => {
+    const rawBody = await c.req.text();
+    const result = await runtime.handleBotGitHubWebhook({
+      rawBody,
+      signatureHeader: c.req.header('x-hub-signature-256'),
+      eventType: c.req.header('x-github-event') ?? 'unknown',
+      deliveryId: c.req.header('x-github-delivery') ?? null,
+      botId: c.req.query('botId') || undefined
+    });
+    if (!result.ok) {
+      return c.json({ error: result.error }, result.status);
+    }
+    return c.json(result, result.deduplicated || result.ignored ? 200 : 201);
+  });
+
+  app.post('/api/bot/webhooks/generic', async (c) => {
+    const rawBody = await c.req.text();
+    const result = await runtime.handleBotGenericWebhook({
+      rawBody,
+      signatureHeader: c.req.header('x-phasor-signature') ?? c.req.header('x-hub-signature-256'),
+      eventType: c.req.header('x-phasor-event') ?? undefined,
+      deliveryId: c.req.header('x-phasor-delivery') ?? null,
+      botId: c.req.query('botId') || undefined
+    });
+    if (!result.ok) {
+      return c.json({ error: result.error }, result.status);
+    }
+    return c.json(result, result.deduplicated || result.ignored ? 200 : 201);
   });
 
   app.post('/api/bot/patrol', async (c) => {

@@ -76,6 +76,17 @@ export function StatusBarQuotaPopover({
   const [refreshing, setRefreshing] = useState(false);
   const [switchingId, setSwitchingId] = useState<string | null>(null);
 
+  useEffect(() => {
+    let active = true;
+    setRefreshing(true);
+    void refreshAgents().finally(() => {
+      if (active) setRefreshing(false);
+    });
+    return () => {
+      active = false;
+    };
+  }, [agent.id, refreshAgents]);
+
   const currentTask = tasks.find((item) => item.id === selectedTaskId);
   const currentTaskMatchesAgent = currentTask?.activeAgentId === agent.id;
   const distributedProviders = (settings.providers ?? []).filter(
@@ -163,7 +174,9 @@ export function StatusBarQuotaPopover({
   if (agent.quotaWindowPrimary) {
     windows.push({
       key: 'primary',
-      title: formatWindowTitle(agent.quotaWindowPrimary.windowMins, qText.primaryWindow, isZh),
+      title:
+        agent.quotaWindowPrimary.label?.trim() ||
+        formatWindowTitle(agent.quotaWindowPrimary.windowMins, qText.primaryWindow, isZh),
       data: agent.quotaWindowPrimary
     });
   }
@@ -232,6 +245,19 @@ export function StatusBarQuotaPopover({
 
       {/* Quota Windows */}
       <div className="space-y-3 p-3.5">
+        {windows.length > 0 &&
+          agent.balanceInfo?.totalBalance !== null &&
+          agent.balanceInfo?.totalBalance !== undefined && (
+            <div className="flex items-center justify-between gap-2 rounded-xl border border-emerald-200/80 bg-emerald-50/60 px-2.5 py-2">
+              <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-900">
+                <Wallet className="h-3.5 w-3.5 text-emerald-600" />
+                {agent.balanceInfo.planName || (isZh ? '积分余额' : 'Credit Balance')}
+              </span>
+              <span className="font-mono text-[12px] font-bold text-emerald-700">
+                {agent.balanceInfo.totalBalance}
+              </span>
+            </div>
+          )}
         {windows.length > 0 ? (
           windows.map(({ key, title, data }) => {
             const used = Math.min(100, Math.max(0, Math.round(data.usedPercent)));
@@ -393,8 +419,12 @@ export function StatusBarQuotaPopover({
                           </span>
                         )
                       )}
-                      <span className="font-mono text-[10px] text-slate-500">
-                        {p.balanceInfo?.summaryText ?? `${pct}%`}
+                      <span className="max-w-[116px] truncate font-mono text-[10px] text-slate-500">
+                        {p.balanceInfo?.currency === 'credits' && p.balanceInfo.totalBalance != null
+                          ? `${p.balanceInfo.totalBalance} ${isZh ? '积分' : 'pts'}`
+                          : p.balanceInfo?.currency === 'credits' && p.balanceInfo.usedAmount != null
+                            ? `${p.balanceInfo.usedAmount} ${isZh ? '积分' : 'pts'}`
+                            : (p.balanceInfo?.summaryText ?? `${pct}%`)}
                       </span>
                     </div>
                   </button>

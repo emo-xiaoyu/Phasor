@@ -78,6 +78,12 @@ const SKILL_TARGET_SPECS: SkillTargetSpec[] = [
     relPath: ['.codebuddy', 'skills', ORCHESTRATION_SKILL_NAME, 'SKILL.md']
   },
   {
+    id: 'workbuddy',
+    agentId: 'workbuddy',
+    label: 'WorkBuddy (~/.workbuddy/skills)',
+    relPath: ['.workbuddy', 'skills', ORCHESTRATION_SKILL_NAME, 'SKILL.md']
+  },
+  {
     id: 'omp',
     agentId: 'omp',
     label: 'OMP (~/.omp/agent/skills)',

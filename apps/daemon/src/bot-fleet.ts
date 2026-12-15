@@ -24,7 +24,9 @@ import type {
   BotMessageSource,
   BotProfile,
   BotSkill,
+  BotTrigger,
   BotWorkItem,
+  BotWorkMode,
   BotWorkspaceFile,
   CreateBotGroupInput,
   CreateBotProfileInput,
@@ -34,6 +36,8 @@ import type {
   WsEvent
 } from '@phasor/protocol';
 import type { BotRuntimeHost } from './bot.js';
+import type { BotInboxService } from './services/bot-inbox-service.js';
+import type { BotJobQueue } from './services/bot-job-queue.js';
 
 const SILENT_TAG = /<phasor-silent\s*\/>/i;
 const ACTION_TAG_REGEX = /<phasor-actions>([\s\S]*?)<\/phasor-actions>/gi;
@@ -93,10 +97,92 @@ export class BotFleetService {
     private readonly dataDir: string,
     private readonly broadcast: (evt: WsEvent) => void,
     private readonly onStatusChanged: () => void,
-    private readonly parseAndAttachActions: (text: string) => { cleanText: string; actions: BotActionCard[] }
+    private readonly parseAndAttachActions: (text: string) => { cleanText: string; actions: BotActionCard[] },
+    private readonly jobQueue?: BotJobQueue,
+    private readonly inbox?: BotInboxService
   ) {
     this.ensureInitialProfiles();
+    if (this.inbox) {
+      this.inbox.bindDecisionHandler((item, decision) => this.handleInboxDecision(item, decision));
+    }
     this.startAutomationTicker();
+  }
+
+  private async handleInboxDecision(
+    item: import('@phasor/protocol').BotInboxItem,
+    decision: string
+  ): Promise<{ relatedTaskId?: string | null; note?: string } | void> {
+    const bot = this.store.getBotProfile(item.botId);
+    const meta = item.metadata ?? {};
+
+    if (decision === 'apply_memory') {
+      if (!bot) return { note: 'Bot 不存在，跳过写入' };
+      const relPath = typeof meta.targetRelPath === 'string' ? meta.targetRelPath : '';
+      const content = typeof meta.appendedContent === 'string' ? meta.appendedContent : '';
+      if (!relPath || !content) return { note: '缺少记忆提案内容' };
+      appendBotMemoryBullet(bot.workspaceDir, content, relPath);
+      return { note: `已写入 ${relPath}` };
+    }
+
+    if (decision === 'discard_memory') {
+      return { note: '已忽略本次记忆更新提案' };
+    }
+
+    if (decision === 'spawn_worker') {
+      const failedTaskId =
+        typeof meta.failedTaskId === 'string' ? meta.failedTaskId : item.relatedTaskId;
+      const failedTask = failedTaskId ? this.host.getTask(failedTaskId) : undefined;
+      const repoPath =
+        (typeof meta.repoPath === 'string' && meta.repoPath) ||
+        failedTask?.repoPath ||
+        bot?.boundProjectPath ||
+        process.cwd();
+      const diagnosis = typeof meta.diagnosis === 'string' ? meta.diagnosis : item.detail;
+      const settings = this.store.getSettings();
+      const workerTitle = failedTask
+        ? `修复失败任务：${failedTask.title}`
+        : `隔离 Worker 修复：${item.title}`;
+      const workerPrompt = [
+        `请针对以下异常在独立 Worktree 中进行根因定位、修复并运行验证测试：`,
+        diagnosis,
+        failedTask?.description ? `\n原任务描述：${failedTask.description}` : ''
+      ]
+        .filter(Boolean)
+        .join('\n');
+
+      const created = this.host.createTask({
+        title: workerTitle,
+        description: workerPrompt,
+        repoPath,
+        useWorktree: true,
+        activeAgentId: bot?.agentId ?? settings.bot.agentId,
+        activeProfileId: bot?.profileId ?? null,
+        activeModel: bot?.model ?? null,
+        executionMode: settings.permissions.defaultExecutionMode,
+        reasoningEffort: bot?.reasoningEffort ?? 'medium',
+        previewUrl: null,
+        tags: ['bot-worker', 'auto-remediation']
+      });
+      this.host.startRun(created.id, {
+        prompt: workerPrompt,
+        agentId: created.activeAgentId,
+        profileId: created.activeProfileId
+      });
+      return { relatedTaskId: created.id, note: `已创建隔离 Worktree Worker (${created.id})` };
+    }
+
+    if (decision === 'retry_task') {
+      const failedTaskId =
+        typeof meta.failedTaskId === 'string' ? meta.failedTaskId : item.relatedTaskId;
+      if (!failedTaskId) return { note: '未关联待重试任务' };
+      const task = this.host.getTask(failedTaskId);
+      if (!task) return { note: '原任务不存在' };
+      const lastRun = this.host.listRuns(failedTaskId).slice(-1)[0];
+      this.host.startRun(failedTaskId, {
+        prompt: lastRun?.prompt || task.description || 'Retry failed task and fix the root cause.'
+      });
+      return { relatedTaskId: failedTaskId, note: `已重新启动任务「${task.title}」` };
+    }
   }
 
   dispose(): void {
@@ -1187,71 +1273,232 @@ export class BotFleetService {
     return { ok: true, message: finalMsg };
   }
 
+  private ensureTriggerForAutomation(bot: BotProfile, rule: BotAutomationRule): BotTrigger {
+    const existing = this.store.getBotTrigger(rule.id);
+    const workMode: BotWorkMode =
+      rule.kind === 'patrol'
+        ? 'look_around'
+        : rule.kind === 'memory_tidy'
+          ? 'memory_upkeep'
+          : 'execute';
+    const triggerKind: BotTrigger['kind'] =
+      rule.kind === 'patrol'
+        ? 'patrol'
+        : rule.kind === 'memory_tidy'
+          ? 'memory_tidy'
+          : rule.kind === 'event_trigger'
+            ? 'task_event'
+            : 'schedule';
+    const now = new Date().toISOString();
+    if (existing) {
+      return existing;
+    }
+    const created: BotTrigger = {
+      id: rule.id,
+      botId: bot.id,
+      kind: triggerKind,
+      name: rule.name,
+      workMode,
+      config: {
+        intervalSec: rule.intervalSec,
+        cronExpr: rule.cronExpr,
+        prompt: rule.prompt
+      },
+      enabled: rule.enabled,
+      cooldownSec: Math.min(60, rule.intervalSec ?? 60),
+      maxRunsPerDay: rule.maxRunsPerDay || 24,
+      runsToday: 0,
+      runsTodayDate: null,
+      consecutiveFailures: 0,
+      maxConsecutiveFailures: 3,
+      pausedReason: null,
+      lastTriggeredAt: rule.lastRunAt,
+      nextRunAt: null,
+      createdAt: now,
+      updatedAt: now
+    };
+    return this.jobQueue ? this.jobQueue.upsertTrigger(created) : this.store.upsertBotTrigger(created);
+  }
+
   // --- Built-in Automations: 巡视 (patrol) & 整理记忆 (memory_tidy) ---
-  async runBotAutomation(botId: string, automationId: string): Promise<{ ok: boolean; summary: string }> {
+  async runBotAutomation(botId: string, automationId: string): Promise<{ ok: boolean; summary: string; jobId?: string }> {
     const bot = this.store.getBotProfile(botId);
     if (!bot) throw new Error('Bot not found');
     const rule = bot.automations.find((a) => a.id === automationId);
     if (!rule) throw new Error('Automation rule not found');
 
-    const now = new Date().toISOString();
-    const updatedRules = bot.automations.map((a) => (a.id === automationId ? { ...a, lastRunAt: now } : a));
-    this.updateProfile(bot.id, { automations: updatedRules });
+    const trigger = this.ensureTriggerForAutomation(bot, rule);
+    if (this.jobQueue) {
+      const guard = this.jobQueue.evaluateTriggerGuard(trigger.id);
+      if (!guard.allowed) {
+        return { ok: false, summary: `已跳过自动化「${rule.name}」：${guard.reason}` };
+      }
+    }
 
-    if (rule.kind === 'memory_tidy') {
-      const msgs = this.store.listBotMessages('direct', bot.id).slice(-20);
-      const userNotes = msgs
-        .filter((m) => m.role === 'user' && m.content.length >= 6 && m.content.length <= 180)
-        .slice(-5);
+    const executeAutomation = async (): Promise<{ ok: boolean; summary: string }> => {
+      const now = new Date().toISOString();
+      const updatedRules = bot.automations.map((a) => (a.id === automationId ? { ...a, lastRunAt: now } : a));
+      this.updateProfile(bot.id, { automations: updatedRules });
 
-      const journalRel = `memory/journal-${now.slice(0, 7)}.md`;
-      const summaryLines = [
-        `## ${now.slice(0, 16).replace('T', ' ')} 自动记忆整理`,
-        userNotes.length > 0
-          ? userNotes.map((m) => `- 对话要点：${m.content.replace(/\s+/g, ' ').slice(0, 120)}`).join('\n')
-          : '- 近期无新增重点对话记录。'
-      ].join('\n');
+      if (rule.kind === 'memory_tidy') {
+        const msgs = this.store.listBotMessages('direct', bot.id).slice(-20);
+        const userNotes = msgs
+          .filter((m) => m.role === 'user' && m.content.length >= 6 && m.content.length <= 180)
+          .slice(-5);
 
-      appendBotMemoryBullet(bot.workspaceDir, summaryLines, journalRel);
-      const summary = `🧠 **记忆整理完成**：已归档 ${userNotes.length} 条近期要点至 \`${journalRel}\`，并保持 \`MEMORY.md\` 精炼。`;
-      this.upsertWorkItem({
-        id: `wi-tidy-${crypto.randomUUID().slice(0, 6)}`,
-        scopeKind: 'bot',
-        scopeId: bot.id,
-        botId: bot.id,
-        title: '整理记忆完成',
-        detail: `归档 ${userNotes.length} 条要点至 ${journalRel}`,
-        status: 'done',
-        linkedTaskId: null,
-        linkedApprovalId: null,
-        createdAt: now,
-        updatedAt: now
-      });
+        const journalRel = `memory/journal-${now.slice(0, 7)}.md`;
+        if (userNotes.length === 0) {
+          const summary = `🧠 **记忆整理完成**：近期无新增重点对话记录，无需修改 \`${journalRel}\`。`;
+          return { ok: true, summary };
+        }
+
+        const summaryLines = [
+          `## ${now.slice(0, 16).replace('T', ' ')} 自动记忆整理`,
+          userNotes.map((m) => `- 对话要点：${m.content.replace(/\s+/g, ' ').slice(0, 120)}`).join('\n')
+        ].join('\n');
+
+        const diffPreview = [
+          `--- a/${journalRel}`,
+          `+++ b/${journalRel}`,
+          ...summaryLines.split('\n').map((line) => `+ ${line}`)
+        ].join('\n');
+
+        if (this.inbox) {
+          // Memory Upkeep: no direct file mutation until user approves the diff proposal
+          this.inbox.create({
+            botId: bot.id,
+            kind: 'decision',
+            title: `记忆更新提案：${userNotes.length} 条要点待确认写入`,
+            detail: diffPreview,
+            metadata: {
+              proposalKind: 'memory_upkeep',
+              targetRelPath: journalRel,
+              appendedContent: summaryLines,
+              diffPreview
+            },
+            options: [
+              { id: 'apply_memory', label: '接受并写入', description: `追加写入 ${journalRel}`, recommended: true, action: 'apply_memory' },
+              { id: 'discard_memory', label: '忽略', description: '放弃本次记忆变更', recommended: false, action: 'discard_memory' }
+            ]
+          });
+          const summary = `🧠 **记忆更新提案已生成**：共 ${userNotes.length} 条要点待确认写入 \`${journalRel}\`（已进入「需要我处理」）。`;
+          this.upsertWorkItem({
+            id: `wi-tidy-${crypto.randomUUID().slice(0, 6)}`,
+            scopeKind: 'bot',
+            scopeId: bot.id,
+            botId: bot.id,
+            title: '记忆更新待确认',
+            detail: `待写入 ${userNotes.length} 条要点至 ${journalRel}`,
+            status: 'needs_user',
+            linkedTaskId: null,
+            linkedApprovalId: null,
+            createdAt: now,
+            updatedAt: now
+          });
+          return { ok: true, summary };
+        }
+
+        appendBotMemoryBullet(bot.workspaceDir, summaryLines, journalRel);
+        const summary = `🧠 **记忆整理完成**：已归档 ${userNotes.length} 条近期要点至 \`${journalRel}\`，并保持 \`MEMORY.md\` 精炼。`;
+        this.upsertWorkItem({
+          id: `wi-tidy-${crypto.randomUUID().slice(0, 6)}`,
+          scopeKind: 'bot',
+          scopeId: bot.id,
+          botId: bot.id,
+          title: '整理记忆完成',
+          detail: `归档 ${userNotes.length} 条要点至 ${journalRel}`,
+          status: 'done',
+          linkedTaskId: null,
+          linkedApprovalId: null,
+          createdAt: now,
+          updatedAt: now
+        });
+        return { ok: true, summary };
+      }
+
+      // patrol / cron_prompt (Look Around: read-only scan, no file mutations or external sends)
+      const approvals = this.host.listApprovals();
+      const failedTasks = this.host.listTasks().filter((t) => !t.archived && t.status === 'failed');
+      const runningTasks = this.host.listTasks().filter((t) => !t.archived && t.status === 'running');
+      const primaryFailed = failedTasks[0];
+      const latestFailedRun = primaryFailed ? this.host.listRuns(primaryFailed.id).slice(-1)[0] : undefined;
+      const diagnosis = primaryFailed
+        ? `失败任务「${primaryFailed.title}」：${latestFailedRun?.errorMessage || '执行异常退出，建议在隔离 Worktree 中排查修复。'}`
+        : '';
+      const summary = `👁️ **${bot.name} 巡视完成**：运行中 ${runningTasks.length} 个任务 · 待审批 ${approvals.length} 项 · 异常 ${failedTasks.length} 项。${diagnosis ? `\n${diagnosis}` : ''}`;
+
+      if (approvals.length > 0 || failedTasks.length > 0) {
+        this.upsertWorkItem({
+          id: `wi-patrol-${crypto.randomUUID().slice(0, 6)}`,
+          scopeKind: 'bot',
+          scopeId: bot.id,
+          botId: bot.id,
+          title: `巡视发现 ${approvals.length + failedTasks.length} 项需关注`,
+          detail: summary,
+          status: 'needs_user',
+          linkedTaskId: primaryFailed?.id ?? null,
+          linkedApprovalId: approvals[0]?.id ?? null,
+          createdAt: now,
+          updatedAt: now
+        });
+
+        if (this.inbox && primaryFailed) {
+          this.inbox.create({
+            botId: bot.id,
+            kind: 'decision',
+            title: `巡视诊断：${primaryFailed.title}`,
+            detail: diagnosis,
+            relatedTaskId: primaryFailed.id,
+            metadata: {
+              proposalKind: 'failure_diagnosis',
+              failedTaskId: primaryFailed.id,
+              repoPath: primaryFailed.repoPath,
+              diagnosis
+            },
+            options: [
+              { id: 'spawn_worker', label: '创建隔离 Worker 修复', description: '新建独立 Worktree 修复并跑测试', recommended: true, action: 'spawn_worker' },
+              { id: 'retry_task', label: '直接重试任务', description: '在原任务上重新运行一次', recommended: false, action: 'retry_task' },
+              { id: 'ack', label: '仅知晓', description: '关闭此提示暂不处理', recommended: false, action: 'ack' }
+            ]
+          });
+        }
+      }
       return { ok: true, summary };
+    };
+
+    if (!this.jobQueue) {
+      return executeAutomation();
     }
 
-    // patrol / cron_prompt
-    const approvals = this.host.listApprovals();
-    const failedTasks = this.host.listTasks().filter((t) => !t.archived && t.status === 'failed');
-    const runningTasks = this.host.listTasks().filter((t) => !t.archived && t.status === 'running');
-    const summary = `👁️ **${bot.name} 巡视完成**：运行中 ${runningTasks.length} 个任务 · 待审批 ${approvals.length} 项 · 异常 ${failedTasks.length} 项。`;
-
-    if (approvals.length > 0 || failedTasks.length > 0) {
-      this.upsertWorkItem({
-        id: `wi-patrol-${crypto.randomUUID().slice(0, 6)}`,
-        scopeKind: 'bot',
-        scopeId: bot.id,
+    const res = await this.jobQueue.runImmediate(
+      {
         botId: bot.id,
-        title: `巡视发现 ${approvals.length + failedTasks.length} 项需关注`,
-        detail: summary,
-        status: 'needs_user',
-        linkedTaskId: failedTasks[0]?.id ?? null,
-        linkedApprovalId: approvals[0]?.id ?? null,
-        createdAt: now,
-        updatedAt: now
-      });
-    }
-    return { ok: true, summary };
+        title: `自动化：${rule.name}`,
+        description: rule.prompt || rule.name,
+        source: rule.kind === 'patrol' ? 'patrol' : 'automation',
+        sourceRef: rule.id,
+        triggerId: trigger.id,
+        policy: {
+          workMode: trigger.workMode,
+          requireApprovalForWrites: true
+        }
+      },
+      async (ctx) => {
+        ctx.saveCheckpoint({ automationId: rule.id, kind: rule.kind }, { cursor: 'running', summary: rule.name });
+        const out = await executeAutomation();
+        return {
+          summary: out.summary,
+          status: 'succeeded',
+          data: out
+        };
+      }
+    );
+
+    const out = (res.data as { ok: boolean; summary: string } | undefined) ?? {
+      ok: true,
+      summary: res.run?.summary || '自动化执行完成'
+    };
+    return { ...out, jobId: res.job.id };
   }
 }
 
