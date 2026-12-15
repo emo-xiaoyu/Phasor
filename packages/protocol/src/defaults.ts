@@ -209,7 +209,25 @@ export const DEFAULT_SETTINGS: PhasorSettings = {
     desktopNotifications: true,
     soundEffects: false,
     autoCheckAgentUpdates: true,
-    launchAtLogin: false
+    launchAtLogin: false,
+    multiCursorStage: {
+      enabled: false,
+      mode: 'swarm',
+      showInProcess: true,
+      showInBrowserPreview: true,
+      showInInlinePreview: true,
+      opticalLinksAndNotes: false,
+      cursorChatBubbles: false,
+      previewRedlines: false
+    },
+    experimentalLab: {
+      previewMarkupSummon: false,
+      previewHeatmapReplay: false,
+      previewSplitCurtain: false,
+      fileTreeHeatRadar: false,
+      codeLaserScanDiff: false,
+      topologySynapseFlow: false
+    }
   },
   bot: {
     enabled: false,

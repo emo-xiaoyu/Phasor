@@ -2294,6 +2294,40 @@ export const ChatTurnNavStyleSchema = z.enum([
 ]);
 export type ChatTurnNavStyle = z.infer<typeof ChatTurnNavStyleSchema>;
 
+export const MultiCursorModeSchema = z.enum(['swarm', 'real']);
+export type MultiCursorMode = z.infer<typeof MultiCursorModeSchema>;
+
+export const MultiCursorStageSettingsSchema = z.object({
+  enabled: z.boolean().default(false),
+  mode: MultiCursorModeSchema.default('swarm'),
+  showInProcess: z.boolean().default(true),
+  showInBrowserPreview: z.boolean().default(true),
+  showInInlinePreview: z.boolean().default(true),
+  /** Phase 1 — #1 Optical collaboration links & ephemeral sticky notes */
+  opticalLinksAndNotes: z.boolean().default(false),
+  /** Phase 1 — #7 Figma-style cursor micro-chat bubbles */
+  cursorChatBubbles: z.boolean().default(false),
+  /** Phase 1 — #8 Preview optical design redlines & spacing rulers */
+  previewRedlines: z.boolean().default(false)
+});
+export type MultiCursorStageSettings = z.infer<typeof MultiCursorStageSettingsSchema>;
+
+export const ExperimentalLabSettingsSchema = z.object({
+  /** Phase 2 — #9 Direct canvas circle/pin markup that summons agent cursors */
+  previewMarkupSummon: z.boolean().default(false),
+  /** Phase 2 — #2 Preview heatmap trail & 2x action replay */
+  previewHeatmapReplay: z.boolean().default(false),
+  /** Phase 2 — #10 Parallel universe split-curtain comparison */
+  previewSplitCurtain: z.boolean().default(false),
+  /** Phase 3 — #11 File tree residual heat radar */
+  fileTreeHeatRadar: z.boolean().default(false),
+  /** Phase 3 — #3 Code laser scanline & ghost diff pulse */
+  codeLaserScanDiff: z.boolean().default(false),
+  /** Phase 3 — #5 Optical neural topology particle flow */
+  topologySynapseFlow: z.boolean().default(false)
+});
+export type ExperimentalLabSettings = z.infer<typeof ExperimentalLabSettingsSchema>;
+
 export const GeneralSettingsSchema = z.object({
   surfaceTheme: z.enum(['porcelain', 'frost', 'slate']).default('porcelain'),
   uiDensity: z.enum(['comfortable', 'compact']).default('comfortable'),
@@ -2310,7 +2344,9 @@ export const GeneralSettingsSchema = z.object({
   desktopNotifications: z.boolean().default(true),
   soundEffects: z.boolean().default(false),
   autoCheckAgentUpdates: z.boolean().default(true),
-  launchAtLogin: z.boolean().default(false)
+  launchAtLogin: z.boolean().default(false),
+  multiCursorStage: MultiCursorStageSettingsSchema.default({}),
+  experimentalLab: ExperimentalLabSettingsSchema.default({})
 });
 export type GeneralSettings = z.infer<typeof GeneralSettingsSchema>;
 
