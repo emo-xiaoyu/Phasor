@@ -363,7 +363,8 @@ function layoutTree(
   eventNodes: EventNode[],
   runningRunIds: Set<string>,
   highlightedNodeId: string | null,
-  collapseNoise: boolean
+  collapseNoise: boolean,
+  synapseFlow = false
 ): { nodes: Node<GraphNodeData>[]; edges: Edge[] } {
   const entries = buildCollapsedGraphEntries(eventNodes, collapseNoise);
   const childrenMap = new Map<string | null, GraphEntry[]>();
@@ -434,7 +435,12 @@ function layoutTree(
         source: entry.parentId,
         target: entry.id,
         type: 'smoothstep',
-        className: isLaser ? 'phasor-laser-edge' : undefined,
+        animated: synapseFlow,
+        className: synapseFlow
+          ? 'phasor-synapse-edge'
+          : isLaser
+            ? 'phasor-laser-edge'
+            : undefined,
         style: {
           stroke: isHighlightedEdge
             ? '#10b981'
@@ -444,10 +450,10 @@ function layoutTree(
                 ? '#7c3aed'
                 : entry.type === 'artifact'
                   ? '#10b981'
-                  : isRunning
+                  : isRunning || synapseFlow
                     ? '#0ea5e9'
                     : '#cbd5e1',
-          strokeWidth: isLaser ? 2.5 : 1.75
+          strokeWidth: isLaser || synapseFlow ? 2.5 : 1.75
         }
       });
     }
@@ -577,9 +583,20 @@ export function ProcessTreeView({ embedded = false, isStacked = false, onClose, 
     return groups;
   }, [filteredNodes, runsById, filterMode, searchQuery]);
 
+  const topologySynapseFlow = usePhasorStore((s) =>
+    Boolean(s.settings.general?.experimentalLab?.topologySynapseFlow)
+  );
+
   const { nodes, edges } = useMemo(
-    () => layoutTree(filteredNodes, runningRunIds, highlightedNodeId, filterMode === 'milestones'),
-    [filteredNodes, runningRunIds, highlightedNodeId, filterMode]
+    () =>
+      layoutTree(
+        filteredNodes,
+        runningRunIds,
+        highlightedNodeId,
+        filterMode === 'milestones',
+        topologySynapseFlow
+      ),
+    [filteredNodes, runningRunIds, highlightedNodeId, filterMode, topologySynapseFlow]
   );
 
   const distinctAgents = useMemo(() => {

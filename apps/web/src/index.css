@@ -1356,3 +1356,64 @@
   background: linear-gradient(90deg, transparent, #38bdf8, #4f46e5, transparent);
   animation: phasor-scan-slide 1.7s cubic-bezier(0.4, 0, 0.2, 1) infinite;
 }
+
+/* Experimental Lab — Phase 3 (#3, #5, #11) Optical Keyframes */
+@keyframes phasor-code-scan-y {
+  0% {
+    transform: translateY(-100%);
+    opacity: 0;
+  }
+  12% {
+    opacity: 0.9;
+  }
+  88% {
+    opacity: 0.9;
+  }
+  100% {
+    transform: translateY(1000%);
+    opacity: 0;
+  }
+}
+
+.phasor-code-laser-scan {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 28px;
+  pointer-events: none;
+  background: linear-gradient(
+    180deg,
+    rgba(16, 185, 129, 0) 0%,
+    rgba(16, 185, 129, 0.14) 55%,
+    rgba(56, 189, 248, 0.55) 95%,
+    rgba(16, 185, 129, 0) 100%
+  );
+  animation: phasor-code-scan-y 3.2s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+@keyframes phasor-synapse-dash {
+  to {
+    stroke-dashoffset: -32;
+  }
+}
+
+.phasor-synapse-edge path.react-flow__edge-path {
+  stroke-dasharray: 6 10;
+  animation: phasor-synapse-dash 0.95s linear infinite;
+  filter: drop-shadow(0 0 4px rgba(124, 58, 237, 0.45));
+}
+
+@keyframes phasor-heat-breathe {
+  0%,
+  100% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+.phasor-heat-bar {
+  animation: phasor-heat-breathe 2.2s ease-in-out infinite;
+}

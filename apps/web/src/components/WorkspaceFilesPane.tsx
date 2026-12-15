@@ -517,6 +517,38 @@ export function WorkspaceFilesPane({
   const mdMarksRef = useRef<HTMLElement[]>([]);
 
   const changedSet = useMemo(() => new Set(changedFiles.map((f) => f.replace(/\\/g, '/'))), [changedFiles]);
+  const fileTreeHeatRadar = usePhasorStore((s) =>
+    Boolean(s.settings.general?.experimentalLab?.fileTreeHeatRadar)
+  );
+  const taskNodes = usePhasorStore((s) => (task?.id ? s.nodesByTask[task.id] : undefined));
+  const fileHeatByPath = useMemo(() => {
+    const map: Record<string, { kind: 'read' | 'edit'; hits: number }> = {};
+    if (!fileTreeHeatRadar) return map;
+    for (const p of changedSet) {
+      map[p] = { kind: 'edit', hits: 3 };
+    }
+    if (!taskNodes || taskNodes.length === 0) return map;
+    for (const node of taskNodes.slice(-120)) {
+      if (node.type !== 'tool_call') continue;
+      const meta = (node.meta ?? {}) as Record<string, unknown>;
+      const acpKind = String(meta.acpKind ?? '').toLowerCase();
+      const rawTitle = `${node.title ?? ''} ${node.content ?? ''}`;
+      for (const f of workspaceFiles) {
+        const norm = f.replace(/\\/g, '/');
+        const base = norm.split('/').pop() || norm;
+        if (rawTitle.includes(norm) || (base.length > 4 && rawTitle.includes(base))) {
+          const isEdit =
+            acpKind === 'edit' || acpKind === 'delete' || /edit|write|patch|replace/i.test(node.title ?? '');
+          const prev = map[norm];
+          map[norm] = {
+            kind: isEdit || prev?.kind === 'edit' ? 'edit' : 'read',
+            hits: Math.min(6, (prev?.hits ?? 0) + 1)
+          };
+        }
+      }
+    }
+    return map;
+  }, [fileTreeHeatRadar, changedSet, taskNodes, workspaceFiles]);
   const parsedGitFiles = useMemo(() => parseUnifiedDiffFiles(rawDiff), [rawDiff]);
   const gitStatsByPath = useMemo(() => {
     const map: Record<string, { added: number; removed: number }> = {};
@@ -1712,6 +1744,13 @@ export function WorkspaceFilesPane({
     const selected = activePath === file.path;
     const isChanged = changedSet.has(file.path);
     const stats = gitStatsByPath[file.path];
+    const heat = fileTreeHeatRadar ? fileHeatByPath[file.path] : undefined;
+    const heatBg =
+      heat && !selected
+        ? heat.kind === 'edit'
+          ? 'bg-amber-50/75 ring-1 ring-inset ring-amber-200/70'
+          : 'bg-cyan-50/70 ring-1 ring-inset ring-cyan-200/60'
+        : '';
     return (
       <button
         key={file.path}
@@ -1729,12 +1768,20 @@ export function WorkspaceFilesPane({
           setFileCtxMenu({ x: e.clientX, y: e.clientY, data: { kind: 'file', path: file.path, name: file.name } });
         }}
         style={{ paddingLeft: `${depth * 14 + 22}px` }}
-        className={`flex w-full items-center justify-between gap-2 rounded-md py-1.5 pr-2 text-left text-[13px] transition ${
+        className={`relative flex w-full items-center justify-between gap-2 rounded-md py-1.5 pr-2 text-left text-[13px] transition ${
           selected
             ? 'bg-sky-100/80 font-medium text-sky-950'
-            : 'text-slate-700 hover:bg-slate-100/80'
+            : `${heatBg} text-slate-700 hover:bg-slate-100/80`
         }`}
       >
+        {heat && (
+          <span
+            aria-hidden="true"
+            className={`phasor-heat-bar absolute top-1 bottom-1 left-0.5 w-[2.5px] rounded-full ${
+              heat.kind === 'edit' ? 'bg-amber-500' : 'bg-cyan-500'
+            }`}
+          />
+        )}
         <span className="flex min-w-0 items-center gap-2">
           {renderFileBadge(file.name)}
           <span className="truncate">{file.name}</span>

@@ -43,6 +43,29 @@ import {
 import { api } from '../api';
 import { usePhasorStore } from '../store';
 import { ContextMenu, type ContextMenuState } from './ContextMenu';
+import { MultiCursorOverlay } from './MultiCursorOverlay';
+
+export function InlinePreviewCursorLayer({
+  isStreaming = false,
+  code
+}: {
+  isStreaming?: boolean;
+  code?: string;
+}) {
+  const selectedTaskId = usePhasorStore((s) => s.selectedTaskId);
+  const taskRuns = usePhasorStore((s) => (selectedTaskId ? s.runsByTask[selectedTaskId] : undefined));
+  const activeRun = taskRuns?.find((r) => r.status === 'running') ?? null;
+  return (
+    <MultiCursorOverlay
+      surface="inline-preview"
+      active={Boolean(isStreaming)}
+      primaryAgentId={activeRun?.agentId}
+      taskId={selectedTaskId}
+      runId={activeRun?.id}
+      streamingCode={code}
+    />
+  );
+}
 
 async function savePreviewToWorkspaceFile(
   taskId: string | null,
@@ -402,6 +425,7 @@ export function MermaidDiagramBlock({
             </pre>
           </div>
         )}
+        <InlinePreviewCursorLayer isStreaming={isStreaming} code={code} />
       </div>
 
       <PreviewModalPortal
@@ -732,6 +756,7 @@ export function SvgPreviewBlock({
             <code>{code}</code>
           </pre>
         )}
+        <InlinePreviewCursorLayer />
       </div>
 
       <PreviewModalPortal
@@ -1139,15 +1164,17 @@ export function HtmlWidgetPreviewBlock({
                 isZh={isZh}
               />
             )}
+            <InlinePreviewCursorLayer isStreaming={isStreaming} code={code} />
           </div>
         ) : (
-          <div className={fillHeight ? 'flex min-h-0 flex-1 flex-col bg-slate-50/70' : 'bg-slate-50/70'}>
+          <div className={fillHeight ? 'relative flex min-h-0 flex-1 flex-col bg-slate-50/70' : 'relative bg-slate-50/70'}>
             {tab === 'preview' && isStreaming && (
               <div className="flex items-center gap-1.5 border-b border-slate-200/70 bg-slate-50 px-3 py-1.5 pr-28 text-[10.5px] text-slate-500">
                 <Sparkles className="h-3 w-3 animate-pulse text-indigo-500" />
                 <span>{isZh ? '交互组件生成中，完成后自动渲染...' : 'Generating interactive preview...'}</span>
               </div>
             )}
+            {isStreaming && <InlinePreviewCursorLayer isStreaming={isStreaming} code={code} />}
             <pre
               className={`overflow-auto p-3 font-mono text-[12px] leading-relaxed text-slate-800 ${
                 fillHeight ? 'min-h-0 flex-1' : 'max-h-[460px] pt-10'

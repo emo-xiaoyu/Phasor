@@ -37,7 +37,16 @@ import {
   type PickerConsoleEvent
 } from '../lib/browserElementPicker';
 import { usePhasorStore } from '../store';
+import { extractRealRunActivity } from '../lib/multiCursorBus';
+import {
+  BrowserHeatmapReplayLayer,
+  BrowserLabToolbarPills,
+  BrowserMarkupSummonLayer,
+  BrowserSplitCurtainHandle,
+  type HeatmapPoint
+} from './BrowserLabOverlays';
 import { ContextMenu, type ContextMenuEntry, type ContextMenuState } from './ContextMenu';
+import { MultiCursorOverlay } from './MultiCursorOverlay';
 
 interface BrowserTabItem {
   id: string;
@@ -103,6 +112,7 @@ function isSameOriginUrl(url: string): boolean {
 interface BrowserTabSurfaceProps {
   tab: BrowserTabItem;
   isActive: boolean;
+  curtainClipPct?: number | null;
   isElectron: boolean;
   selectedTaskId: string | null;
   isZh: boolean;
@@ -116,6 +126,7 @@ interface BrowserTabSurfaceProps {
 function BrowserTabSurface({
   tab,
   isActive,
+  curtainClipPct,
   isElectron,
   selectedTaskId,
   isZh,
@@ -223,10 +234,16 @@ function BrowserTabSurface({
     };
   }, [isElectron, isZh, onPickerEvent, onUpdateTab, selectedTaskId, tab.id, tab.srcUrl]);
 
+  const isCurtainVisible = typeof curtainClipPct === 'number';
   return (
     <div
+      style={isCurtainVisible ? { clipPath: `inset(0 0 0 ${curtainClipPct}%)` } : undefined}
       className={`absolute inset-0 h-full w-full ${
-        isActive ? 'z-10 visible opacity-100 pointer-events-auto' : 'z-0 invisible opacity-0 pointer-events-none'
+        isCurtainVisible
+          ? 'z-20 visible opacity-100 pointer-events-auto'
+          : isActive
+            ? 'z-10 visible opacity-100 pointer-events-auto'
+            : 'z-0 invisible opacity-0 pointer-events-none'
       }`}
     >
       {tab.srcUrl ? (
@@ -310,13 +327,68 @@ export function BrowserWorkbenchPane({
   const [attachedPicked, setAttachedPicked] = useState(false);
 
   const attachPickedBrowserElement = usePhasorStore((s) => s.attachPickedBrowserElement);
+  const insertTextIntoComposer = usePhasorStore((s) => s.insertTextIntoComposer);
   const openFileInInspector = usePhasorStore((s) => s.openFileInInspector);
+  const taskRuns = usePhasorStore((s) => (selectedTaskId ? s.runsByTask[selectedTaskId] : undefined));
+  const taskNodes = usePhasorStore((s) => (selectedTaskId ? s.nodesByTask[selectedTaskId] : undefined));
+  const activeRun = taskRuns?.find((r) => r.status === 'running') ?? null;
+  const hasRealBrowserActivity = Boolean(
+    activeRun && extractRealRunActivity(taskNodes, activeRun.id, locale).hasBrowserActivity
+  );
+  const experimentalLab = usePhasorStore((s) => s.settings.general?.experimentalLab);
+  const [markupDrawing, setMarkupDrawing] = useState(false);
+  const [heatmapPoints, setHeatmapPoints] = useState<HeatmapPoint[]>([]);
+  const [replayingHeatmap, setReplayingHeatmap] = useState(false);
+  const [curtainActive, setCurtainActive] = useState(false);
+  const [curtainSplitPct, setCurtainSplitPct] = useState(50);
 
   const webviewMapRef = useRef<Map<string, HTMLElement | null>>(new Map());
   const activeTabIdRef = useRef(activeTabId);
   activeTabIdRef.current = activeTabId;
 
   const activeTab = tabs.find((item) => item.id === activeTabId) ?? tabs[0];
+
+  const handleRecordHeatmapPoint = useCallback((pt: HeatmapPoint) => {
+    setHeatmapPoints((prev) => [...prev.slice(-23), pt]);
+  }, []);
+
+  const handleTriggerReplay = useCallback(() => {
+    setHeatmapPoints((prev) => {
+      if (prev.length > 0) return prev;
+      const now = Date.now();
+      return [
+        { id: `demo-1-${now}`, x: 110, y: 74, action: 'inspect', label: isZh ? '检查导航栏' : 'Inspect nav', timestamp: now },
+        { id: `demo-2-${now}`, x: 240, y: 165, action: 'click', label: isZh ? '点击主卡片' : 'Click card', timestamp: now + 1 },
+        { id: `demo-3-${now}`, x: 180, y: 260, action: 'type', label: isZh ? '输入测试数据' : 'Type input', timestamp: now + 2 },
+        { id: `demo-4-${now}`, x: 310, y: 315, action: 'click', label: isZh ? '点击提交按钮' : 'Click submit', timestamp: now + 3 }
+      ];
+    });
+    setReplayingHeatmap(true);
+  }, [isZh]);
+
+  const handleToggleCurtain = useCallback(() => {
+    setCurtainActive((prev) => {
+      const next = !prev;
+      if (next && tabs.length < 2) {
+        const cloneId = createTabId();
+        const url = activeTab.currentUrl || activeTab.srcUrl || QUICK_PORTS[0]!;
+        setTabs((old) => [
+          ...old,
+          {
+            id: cloneId,
+            srcUrl: url,
+            currentUrl: url,
+            title: `${deriveTabTitle(url, isZh)} (B)`,
+            loading: false,
+            reloadNonce: 0
+          }
+        ]);
+      }
+      return next;
+    });
+  }, [tabs.length, activeTab.currentUrl, activeTab.srcUrl, isZh]);
+
+  const compareTab = curtainActive ? (tabs.find((item) => item.id !== activeTab.id) ?? null) : null;
 
   const stopElementPicker = useCallback(async () => {
     setIsPicking(false);
@@ -765,6 +837,20 @@ export function BrowserWorkbenchPane({
               {u.replace('http://localhost', '')}
             </button>
           ))}
+          <BrowserLabToolbarPills
+            isZh={isZh}
+            markupEnabled={Boolean(experimentalLab?.previewMarkupSummon)}
+            markupDrawing={markupDrawing}
+            onToggleMarkupDrawing={() => setMarkupDrawing((v) => !v)}
+            heatmapEnabled={Boolean(experimentalLab?.previewHeatmapReplay)}
+            heatmapCount={heatmapPoints.length}
+            replaying={replayingHeatmap}
+            onTriggerReplay={handleTriggerReplay}
+            onClearHeatmap={() => setHeatmapPoints([])}
+            curtainEnabled={Boolean(experimentalLab?.previewSplitCurtain)}
+            curtainActive={curtainActive}
+            onToggleCurtain={handleToggleCurtain}
+          />
         </div>
 
         {isPicking && (
@@ -888,6 +974,7 @@ export function BrowserWorkbenchPane({
               key={tab.id}
               tab={tab}
               isActive={tab.id === activeTab.id}
+              curtainClipPct={compareTab?.id === tab.id ? curtainSplitPct : null}
               isElectron={isElectron}
               selectedTaskId={selectedTaskId}
               isZh={isZh}
@@ -898,6 +985,43 @@ export function BrowserWorkbenchPane({
               onPickerEvent={handlePickerEvent}
             />
           ))}
+          <BrowserHeatmapReplayLayer
+            enabled={Boolean(experimentalLab?.previewHeatmapReplay)}
+            taskId={selectedTaskId}
+            replaying={replayingHeatmap}
+            onReplayEnd={() => setReplayingHeatmap(false)}
+            points={heatmapPoints}
+            onRecordPoint={handleRecordHeatmapPoint}
+          />
+          <BrowserMarkupSummonLayer
+            drawingActive={markupDrawing}
+            isZh={isZh}
+            taskId={selectedTaskId}
+            currentUrl={activeTab.currentUrl || activeTab.srcUrl}
+            onCloseDrawing={() => setMarkupDrawing(false)}
+            onSubmitMarkup={(promptText) => {
+              if (selectedTaskId) {
+                insertTextIntoComposer(selectedTaskId, promptText);
+              }
+            }}
+          />
+          {curtainActive && compareTab && (
+            <BrowserSplitCurtainHandle
+              splitPct={curtainSplitPct}
+              onChangeSplitPct={setCurtainSplitPct}
+              leftLabel={activeTab.title}
+              rightLabel={compareTab.title}
+              isZh={isZh}
+              onClose={() => setCurtainActive(false)}
+            />
+          )}
+          <MultiCursorOverlay
+            surface="browser"
+            active={Boolean(hasRealBrowserActivity && activeTab.srcUrl && !replayingHeatmap)}
+            primaryAgentId={activeRun?.agentId ?? task?.activeAgentId}
+            taskId={selectedTaskId}
+            runId={activeRun?.id}
+          />
         </div>
       </div>
       <ContextMenu

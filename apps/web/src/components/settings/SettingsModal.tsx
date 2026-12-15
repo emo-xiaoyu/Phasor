@@ -3,6 +3,7 @@ import {
   Bell,
   Bot,
   Cloud,
+  FlaskConical,
   FolderGit2,
   Gauge,
   GitBranch,
@@ -32,6 +33,7 @@ import { AgentAuthModal } from './AgentAuthModal';
 import { AgentEnginesTab } from './AgentEnginesTab';
 import { ChannelsMobileTab } from './ChannelsMobileTab';
 import { DeviceControlTab } from './DeviceControlTab';
+import { ExperimentalLabTab } from './ExperimentalLabTab';
 import { GeneralSystemTab } from './GeneralSystemTab';
 import { GitWorktreeTab } from './GitWorktreeTab';
 import { McpServersTab } from './McpServersTab';
@@ -119,7 +121,8 @@ export function SettingsModal() {
       items: [
         { id: 'notifications', icon: Bell, ready: true },
         { id: 'voice', icon: Mic, ready: true },
-        { id: 'general', icon: Settings2, ready: true }
+        { id: 'general', icon: Settings2, ready: true },
+        { id: 'experimental', icon: FlaskConical, ready: true }
       ]
     }
   ];
@@ -288,6 +291,7 @@ export function SettingsModal() {
                 {settingsTab === 'channels' && <ChannelsMobileTab />}
                 {settingsTab === 'remote' && <RemoteHostsTab />}
                 {settingsTab === 'general' && <GeneralSystemTab />}
+                {settingsTab === 'experimental' && <ExperimentalLabTab />}
               </motion.div>
             </AnimatePresence>
           </div>

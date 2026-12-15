@@ -1,5 +1,6 @@
 import { getBrowserBridgeWsUrl } from '../api';
 import { buildElementInspectScript } from './browserElementPicker';
+import { type BrowserCursorRect, emitBrowserCursorSignal } from './multiCursorBus';
 
 export interface ElectronWebviewElement extends HTMLElement {
   getWebContentsId?: () => number;
@@ -346,6 +347,7 @@ async function handleCommand(action: string, params: Record<string, unknown>): P
     let x = typeof params.x === 'number' ? params.x : NaN;
     let y = typeof params.y === 'number' ? params.y : NaN;
     let targetSummary = '';
+    let targetRect: BrowserCursorRect | undefined;
 
     if (ref || selector) {
       const locateCode = `(() => {
@@ -356,21 +358,42 @@ async function handleCommand(action: string, params: Record<string, unknown>): P
         return {
           x: Math.round(rect.left + rect.width / 2),
           y: Math.round(rect.top + rect.height / 2),
+          rect: {
+            left: Math.round(rect.left),
+            top: Math.round(rect.top),
+            width: Math.round(rect.width),
+            height: Math.round(rect.height)
+          },
           summary: el.tagName.toLowerCase() + ' ' + ((el.innerText || el.getAttribute('aria-label') || '').trim().slice(0, 60))
         };
       })()`;
-      const found = await wv.executeJavaScript!<{ x: number; y: number; summary: string } | null>(locateCode);
+      const found = await wv.executeJavaScript!<{
+        x: number;
+        y: number;
+        rect?: BrowserCursorRect;
+        summary: string;
+      } | null>(locateCode);
       if (!found) {
         throw new Error(`Element not found for ${ref ? `ref="${ref}"` : `selector="${selector}"`}`);
       }
       x = found.x;
       y = found.y;
       targetSummary = found.summary;
+      targetRect = found.rect;
     }
 
     if (!Number.isFinite(x) || !Number.isFinite(y)) {
       throw new Error('Provide ref, selector, or numeric (x, y) coordinates to click.');
     }
+
+    emitBrowserCursorSignal({
+      taskId: activeHandlers?.getTaskId() ?? null,
+      action: 'click',
+      x,
+      y,
+      rect: targetRect,
+      label: targetSummary ? `Click ${targetSummary.slice(0, 28)}` : 'Click'
+    });
 
     const wcId = wv.getWebContentsId?.();
     if (typeof wcId === 'number' && window.phasorDesktop?.sendWebviewInput) {
@@ -421,12 +444,37 @@ async function handleCommand(action: string, params: Record<string, unknown>): P
         el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true }));
         el.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', code: 'Enter', bubbles: true }));
       }
-      return { ok: true };
+      const rect = el.getBoundingClientRect();
+      return {
+        ok: true,
+        x: Math.round(rect.left + rect.width / 2),
+        y: Math.round(rect.top + rect.height / 2),
+        rect: {
+          left: Math.round(rect.left),
+          top: Math.round(rect.top),
+          width: Math.round(rect.width),
+          height: Math.round(rect.height)
+        }
+      };
     })()`;
-    const res = await wv.executeJavaScript!<{ ok: boolean; error?: string }>(typeCode, true);
+    const res = await wv.executeJavaScript!<{
+      ok: boolean;
+      error?: string;
+      x?: number;
+      y?: number;
+      rect?: BrowserCursorRect;
+    }>(typeCode, true);
     if (!res?.ok) {
       throw new Error(res?.error || 'Failed to type into target element');
     }
+    emitBrowserCursorSignal({
+      taskId: activeHandlers?.getTaskId() ?? null,
+      action: 'type',
+      x: res.x,
+      y: res.y,
+      rect: res.rect,
+      label: text.trim() ? `Type "${text.trim().slice(0, 18)}"` : 'Type'
+    });
     return { ok: true };
   }
 
@@ -719,6 +767,13 @@ async function handleCommand(action: string, params: Record<string, unknown>): P
     if (typeof wcId === 'number' && window.phasorDesktop?.sendWebviewInput) {
       await window.phasorDesktop.sendWebviewInput(wcId, { type: 'mouseMove', x, y });
     }
+    emitBrowserCursorSignal({
+      taskId: activeHandlers?.getTaskId() ?? null,
+      action: 'hover',
+      x,
+      y,
+      label: 'Hover'
+    });
     return { ok: true, x, y };
   }
 
@@ -834,6 +889,28 @@ async function handleCommand(action: string, params: Record<string, unknown>): P
     if (!inspected) {
       throw new Error(`Element not found for ${ref ? `ref="${ref}"` : `selector="${selector}"`}`);
     }
+    const bbox = inspected.boundingBox as
+      | { x?: number; y?: number; width?: number; height?: number }
+      | undefined;
+    emitBrowserCursorSignal({
+      taskId: activeHandlers?.getTaskId() ?? null,
+      action: 'inspect',
+      x: typeof bbox?.x === 'number' && typeof bbox?.width === 'number' ? Math.round(bbox.x + bbox.width / 2) : undefined,
+      y: typeof bbox?.y === 'number' && typeof bbox?.height === 'number' ? Math.round(bbox.y + bbox.height / 2) : undefined,
+      rect:
+        typeof bbox?.x === 'number' &&
+        typeof bbox?.y === 'number' &&
+        typeof bbox?.width === 'number' &&
+        typeof bbox?.height === 'number'
+          ? {
+              left: Math.round(bbox.x),
+              top: Math.round(bbox.y),
+              width: Math.round(bbox.width),
+              height: Math.round(bbox.height)
+            }
+          : undefined,
+      label: `Inspect ${String(inspected.tagName || 'node').toLowerCase()}`
+    });
     return inspected;
   }
 
@@ -845,6 +922,11 @@ async function handleCommand(action: string, params: Record<string, unknown>): P
       ? `(() => { const el = document.querySelector('[data-phasor-ref=${JSON.stringify(ref)}]'); if (!el) return { ok: false }; el.scrollIntoView({ block: 'center', behavior: 'instant' }); return { ok: true, scrollY: window.scrollY }; })()`
       : `(() => { window.scrollBy(${deltaX}, ${deltaY}); return { ok: true, scrollY: window.scrollY }; })()`;
     const res = await wv.executeJavaScript!<Record<string, unknown>>(scrollCode);
+    emitBrowserCursorSignal({
+      taskId: activeHandlers?.getTaskId() ?? null,
+      action: 'scroll',
+      label: deltaY >= 0 ? 'Scroll down' : 'Scroll up'
+    });
     return res ?? { ok: true };
   }
 

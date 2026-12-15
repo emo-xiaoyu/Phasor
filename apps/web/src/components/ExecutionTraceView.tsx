@@ -81,6 +81,7 @@ function ScrollableThoughtBox({
 import { type OpenFileOptions, usePhasorStore } from '../store';
 import { AgentBrandIcon } from './AgentBrandIcon';
 import { MarkdownView } from './MarkdownView';
+import { MultiCursorOverlay } from './MultiCursorOverlay';
 
 type ToolCategory =
   | 'plan'
@@ -2754,7 +2755,7 @@ export function ExecutionTraceView({
             animate={{ height: 'auto', opacity: 1 }}
             exit={{ height: 0, opacity: 0 }}
             transition={TRACE_ACCORDION_TRANSITION}
-            className="overflow-hidden"
+            className="relative overflow-hidden"
           >
             <div
               className={`relative mt-1.5 ml-1.5 space-y-1 pl-7 ${
@@ -3021,6 +3022,26 @@ export function ExecutionTraceView({
             </div>
           )}
             </div>
+            <MultiCursorOverlay
+              surface="process"
+              active={Boolean(
+                isActive &&
+                  entries.some(
+                    (e) =>
+                      (e.kind === 'thinking' && e.isStreaming) ||
+                      (e.kind === 'tool_batch' && e.hasRunning)
+                  )
+              )}
+              primaryAgentId={run?.agentId}
+              taskId={run?.taskId}
+              runId={run?.id}
+              recentActionLabel={activePlanTitle || undefined}
+              activeSubagents={activeSubagents?.map((sub) => ({
+                id: sub.id,
+                role: sub.role || sub.typeName || 'Subagent'
+              }))}
+              targetSelector=".phasor-step-in, button"
+            />
           </motion.div>
         )}
       </AnimatePresence>

@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { useI18n } from '../i18n';
+import { usePhasorStore } from '../store';
 import {
   type InlineDiffSegment,
   type ParsedDiffHunk,
@@ -418,8 +419,19 @@ export function CodeDiffViewer({
   const { locale } = useI18n();
   const isZh = locale === 'zh';
   const [mode, setMode] = useState<'unified' | 'split'>(defaultMode);
+  const codeLaserScanDiff = usePhasorStore((s) =>
+    Boolean(s.settings.general?.experimentalLab?.codeLaserScanDiff)
+  );
 
   const files = useMemo(() => parseUnifiedDiffFiles(patch), [patch]);
+  const totalStats = useMemo(
+    () =>
+      files.reduce(
+        (acc, f) => ({ added: acc.added + f.added, removed: acc.removed + f.removed }),
+        { added: 0, removed: 0 }
+      ),
+    [files]
+  );
 
   if (!patch.trim()) return null;
 
@@ -432,11 +444,21 @@ export function CodeDiffViewer({
   }
 
   return (
-    <div className="px-2 py-1.5">
+    <div className="relative overflow-hidden px-2 py-1.5">
+      {codeLaserScanDiff && <div aria-hidden="true" className="phasor-code-laser-scan z-10" />}
       <div className="mb-2 flex items-center justify-between gap-2">
-        <span className="text-[10.5px] font-medium text-slate-500">
-          {isZh ? `${files.length} 个变更文件` : `${files.length} changed file(s)`}
-        </span>
+        <div className="flex items-center gap-2">
+          <span className="text-[10.5px] font-medium text-slate-500">
+            {isZh ? `${files.length} 个变更文件` : `${files.length} changed file(s)`}
+          </span>
+          {codeLaserScanDiff && (totalStats.added > 0 || totalStats.removed > 0) && (
+            <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50/90 px-2 py-0.5 font-mono text-[10px] font-semibold text-emerald-700 shadow-2xs">
+              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500" />
+              <span>+{totalStats.added}</span>
+              <span className="text-rose-600">-{totalStats.removed}</span>
+            </span>
+          )}
+        </div>
         <div className="inline-flex rounded-lg border border-slate-200 bg-slate-100/80 p-0.5 text-[10.5px]">
           <button
             type="button"

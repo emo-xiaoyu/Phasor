@@ -756,7 +756,8 @@ export const MESSAGES = {
         mcp: 'MCP 服务管理',
         channels: '消息渠道与手机端',
         remote: '远程连接 (WSL/SSH)',
-        general: '常规、外观与日志'
+        general: '常规、外观与日志',
+        experimental: '实验性功能'
       },
       engines: {
         enabled: '启用',
@@ -1106,6 +1107,21 @@ export const MESSAGES = {
           slate: '极简灰岩'
         },
         densityLabel: '界面密度',
+        experimentalBadge: '实验性',
+        multiCursorTitle: '多鼠标协同舞台（Figma 群游模式）',
+        multiCursorDesc:
+          '在中间执行过程与预览页面上渲染多个彩色 Agent / 角色鼠标、目标高亮框与点击波纹，默认关闭。',
+        multiCursorModeLabel: '驱动密度',
+        multiCursorModes: {
+          swarm: '高密度群游（推荐）',
+          real: '真实精准'
+        },
+        multiCursorSurfacesLabel: '生效区域',
+        multiCursorSurfaces: {
+          process: '中间执行过程',
+          browser: '内置浏览器预览页',
+          inlinePreview: '对话内嵌预览卡片'
+        },
         densities: {
           comfortable: '舒适',
           compact: '紧凑'
@@ -2158,7 +2174,8 @@ export const MESSAGES = {
         mcp: 'MCP Servers',
         channels: 'IM Channels & Mobile',
         remote: 'Remote (WSL / SSH)',
-        general: 'General, Theme & Logs'
+        general: 'General, Theme & Logs',
+        experimental: 'Experimental Lab'
       },
       engines: {
         enabled: 'Enabled',
@@ -2508,6 +2525,21 @@ export const MESSAGES = {
           slate: 'Slate'
         },
         densityLabel: 'UI Density',
+        experimentalBadge: 'Experimental',
+        multiCursorTitle: 'Multi-Cursor Collaboration Stage',
+        multiCursorDesc:
+          'Render Figma-style colored agent & role cursors, target outlines, and click ripples across execution steps and preview pages. Off by default.',
+        multiCursorModeLabel: 'Cursor Density',
+        multiCursorModes: {
+          swarm: 'High-Density Swarm',
+          real: 'Real Agents Only'
+        },
+        multiCursorSurfacesLabel: 'Active Surfaces',
+        multiCursorSurfaces: {
+          process: 'Execution Process',
+          browser: 'Built-in Browser Preview',
+          inlinePreview: 'Inline Preview Cards'
+        },
         densities: {
           comfortable: 'Comfortable',
           compact: 'Compact'

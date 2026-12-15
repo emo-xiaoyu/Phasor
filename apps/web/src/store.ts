@@ -107,7 +107,8 @@ export type SettingsTab =
   | 'mcp'
   | 'channels'
   | 'remote'
-  | 'general';
+  | 'general'
+  | 'experimental';
 
 export type OpticalSkin = 'prism' | 'cyber' | 'aurora' | 'solar';
 export type OpticalMode = 'island' | 'stream' | 'stack';

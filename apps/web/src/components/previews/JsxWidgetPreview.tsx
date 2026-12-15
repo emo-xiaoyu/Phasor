@@ -15,6 +15,7 @@ import {
 import { useEffect, useId, useState } from 'react';
 import {
   FloatingPreviewCapsule,
+  InlinePreviewCursorLayer,
   PreviewModalPortal,
   PreviewResizeHandle
 } from '../RichMediaBlocks';
@@ -623,6 +624,7 @@ ${
             )}
           </div>
         )}
+        <InlinePreviewCursorLayer isStreaming={isStreaming} code={code} />
       </div>
 
       <PreviewModalPortal
