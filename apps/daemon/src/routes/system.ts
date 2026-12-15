@@ -37,7 +37,13 @@ import { generateAccessToken, type PairingManager } from '../services/pairing.js
 import type { RemoteBridgeManager } from '../services/remote-bridge.js';
 import type { ResourceMonitorService } from '../services/resource-monitor.js';
 import { generateRelayCredentials, inspectRemoteAccessOverview } from '../services/tunnel.js';
-import { checkForUpdates } from '../services/updater.js';
+import {
+  cancelAppUpdateDownload,
+  checkForUpdates,
+  getAppUpdateDownloadState,
+  installDownloadedAppUpdate,
+  startAppUpdateDownload
+} from '../services/updater.js';
 import {
   applyVoiceHotwords,
   collectProjectHotwords,
@@ -1122,6 +1128,42 @@ export function registerSystemRoutes(
   app.get('/api/system/update-check', async (c) => {
     const currentVersion = c.req.query('currentVersion') || undefined;
     return c.json(await checkForUpdates(currentVersion));
+  });
+
+  app.get('/api/system/update-status', (c) => {
+    return c.json(getAppUpdateDownloadState());
+  });
+
+  app.post('/api/system/update-download', async (c) => {
+    const body = (await c.req.json().catch(() => ({}))) as {
+      downloadUrl?: string;
+      version?: string;
+      fileName?: string;
+      useMirror?: boolean;
+    };
+    if (!body.downloadUrl || !body.version) {
+      return c.json({ error: 'downloadUrl and version are required' }, 400);
+    }
+    return c.json(
+      startAppUpdateDownload({
+        downloadUrl: body.downloadUrl,
+        version: body.version,
+        fileName: body.fileName,
+        useMirror: Boolean(body.useMirror)
+      }),
+      201
+    );
+  });
+
+  app.post('/api/system/update-cancel', (c) => {
+    return c.json(cancelAppUpdateDownload());
+  });
+
+  app.post('/api/system/update-install', (c) => {
+    const res = installDownloadedAppUpdate(() => {
+      runtime.dispose();
+    });
+    return c.json(res, res.ok ? 200 : 400);
   });
 
   app.post('/api/system/clear-cache', (c) => {

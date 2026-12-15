@@ -1,4 +1,30 @@
 import { appendQueryToken, buildPhasorWsUrl, PhasorClient, PhasorWsClient } from '@phasor/client-sdk';
+
+export interface AppUpdateCheckInfo {
+  currentVersion: string;
+  latestVersion: string | null;
+  updateAvailable: boolean;
+  releaseUrl: string;
+  downloadUrl: string | null;
+  assetName?: string | null;
+  assetSize?: number | null;
+  releaseNotes: string | null;
+  checkedAt: string;
+  error: string | null;
+}
+
+export interface AppUpdateDownloadInfo {
+  status: 'idle' | 'downloading' | 'downloaded' | 'installing' | 'error' | 'cancelled';
+  version: string | null;
+  fileName: string | null;
+  filePath: string | null;
+  downloadedBytes: number;
+  totalBytes: number | null;
+  percent: number;
+  speedBytesPerSec: number;
+  error: string | null;
+  updatedAt: string;
+}
 import type {
   AcpProbeResult,
   AgentDetection,
@@ -868,18 +894,26 @@ export const api = {
     ),
   getSystemDiagnostics: () => request<SystemDiagnostics>('/api/system/diagnostics'),
   checkForUpdates: (currentVersion?: string) =>
-    request<{
-      currentVersion: string;
-      latestVersion: string | null;
-      updateAvailable: boolean;
-      releaseUrl: string;
-      downloadUrl: string | null;
-      releaseNotes: string | null;
-      checkedAt: string;
-      error: string | null;
-    }>(
+    request<AppUpdateCheckInfo>(
       `/api/system/update-check${currentVersion ? `?currentVersion=${encodeURIComponent(currentVersion)}` : ''}`
     ),
+  getAppUpdateStatus: () => request<AppUpdateDownloadInfo>('/api/system/update-status'),
+  startAppUpdateDownload: (payload: {
+    downloadUrl: string;
+    version: string;
+    fileName?: string;
+    useMirror?: boolean;
+  }) =>
+    request<AppUpdateDownloadInfo>('/api/system/update-download', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    }),
+  cancelAppUpdateDownload: () =>
+    request<AppUpdateDownloadInfo>('/api/system/update-cancel', { method: 'POST' }),
+  installAppUpdate: () =>
+    request<{ ok: boolean; message: string; filePath?: string }>('/api/system/update-install', {
+      method: 'POST'
+    }),
   clearSystemCache: () => request<{ ok: boolean }>('/api/system/clear-cache', { method: 'POST' }),
   exportSettings: () => request<PhasorSettings>('/api/system/export'),
   importSettings: (patch: Partial<PhasorSettings>) =>

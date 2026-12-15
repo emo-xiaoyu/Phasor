@@ -225,3 +225,27 @@ Before marking a new agent integration complete (in addition to `pnpm build`, `p
 - Phasor does not collect, upload, or log API keys, tokens, or account credentials.
 - Multi-account `QuotaProfile.envOverrides` remain local and are injected in-memory only when spawning the targeted child process; never echo `envOverrides` values to logs, JSONL event trees, or WebSocket broadcasts.
 - File-reading endpoints (such as deliverable previews) must strictly validate resolved paths stay inside the task's `worktreePath` to prevent path traversal.
+
+## Release & Multi-Platform Publishing Workflow (Explicit Trigger Only)
+
+- **Never Auto-Release on Commit/Push**: Regular commits or pushes to `main` MUST NOT create a tag or publish a GitHub Release. Only execute the release workflow below when the user **explicitly asks to cut a release** (e.g. "发版" / "发布新版本" / "发一个 release").
+- **Step-by-Step Release Procedure**:
+  1. **Collect Changes Since Previous Tag**:
+     - Identify the previous release tag (`git describe --tags --abbrev=0`).
+     - Inspect all commits since that tag (`git log <prevTag>..HEAD --oneline`) and organize a clear, user-facing Release Notes summary grouped into:
+       - **新增 (Added)** — New features, integrations, and capabilities
+       - **修复 (Fixed)** — Bug fixes and stability improvements
+       - **改动与优化 (Changed)** — UX refinements, performance, and protocol updates
+     - Strictly follow Rule #6 (Originality & Clean Comments): keep release notes focused exclusively on Phasor's own features and fixes.
+  2. **Bump Version Uniformly**:
+     - Update `"version"` across the root `package.json`, `apps/*/package.json`, and `packages/*/package.json` to the new SemVer `X.Y.Z`.
+     - Run `pnpm build`, `pnpm typecheck`, and `pnpm test` and verify 0 errors.
+     - Commit the version bump on `main`: `chore(release): bump version to vX.Y.Z` and push `main` to `origin`.
+  3. **Tag & Trigger Multi-Platform Release Build**:
+     - Create an annotated tag `vX.Y.Z` and push it (`git tag -a vX.Y.Z -m "Release vX.Y.Z"` and `git push origin vX.Y.Z`).
+     - Pushing `v*` triggers `.github/workflows/release-multiplatform.yml`, which builds and attaches all platform installers to the GitHub Release:
+       - **Windows**: `Phasor-X.Y.Z-win-x64-setup.exe`
+       - **macOS**: `Phasor-X.Y.Z-mac-arm64.dmg`, `Phasor-X.Y.Z-mac-x64.dmg` (and `.zip`)
+       - **Linux**: `Phasor-X.Y.Z-linux-x86_64.AppImage` / `.deb`
+  4. **Publish Structured Release Notes & Verify In-App Update Notification**:
+     - Write the structured changelog (**新增 / 修复 / 改动与优化**) into the GitHub Release body (via `gh release edit vX.Y.Z --notes-file ...` or GitHub Releases API) so existing Phasor users automatically see the top-bar **「新版 vX.Y.Z」** badge, read the changelog inside `AppUpdateModal`, and click **「立即下载更新 → 立即安装并重启」** to upgrade directly.

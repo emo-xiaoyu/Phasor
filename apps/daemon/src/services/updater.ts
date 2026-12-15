@@ -1,15 +1,57 @@
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
 export interface UpdateCheckResult {
   currentVersion: string;
   latestVersion: string | null;
   updateAvailable: boolean;
   releaseUrl: string;
   downloadUrl: string | null;
+  assetName: string | null;
+  assetSize: number | null;
   releaseNotes: string | null;
   checkedAt: string;
   error: string | null;
 }
 
-export const PHASOR_CURRENT_VERSION = '0.2.1';
+export interface AppUpdateDownloadState {
+  status: 'idle' | 'downloading' | 'downloaded' | 'installing' | 'error' | 'cancelled';
+  version: string | null;
+  fileName: string | null;
+  filePath: string | null;
+  downloadedBytes: number;
+  totalBytes: number | null;
+  percent: number;
+  speedBytesPerSec: number;
+  error: string | null;
+  updatedAt: string;
+}
+
+function resolveCurrentVersion(): string {
+  const fromEnv = process.env.PHASOR_APP_VERSION?.trim();
+  if (fromEnv) return fromEnv.replace(/^v/i, '');
+  const candidates = [
+    path.resolve(process.cwd(), 'package.json'),
+    path.resolve(process.cwd(), 'apps', 'desktop', 'package.json')
+  ];
+  for (const pkgPath of candidates) {
+    try {
+      if (fs.existsSync(pkgPath)) {
+        const parsed = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as { name?: string; version?: string };
+        if (parsed.version && (parsed.name === 'phasor' || parsed.name?.startsWith('@phasor/'))) {
+          return parsed.version.trim();
+        }
+      }
+    } catch {
+      // Ignore read errors
+    }
+  }
+  return '0.2.1';
+}
+
+export const PHASOR_CURRENT_VERSION = resolveCurrentVersion();
 const RELEASES_API_URL = 'https://api.github.com/repos/emo-xiaoyu/Phasor/releases/latest';
 const RELEASES_PAGE_URL = 'https://github.com/emo-xiaoyu/Phasor/releases';
 
@@ -36,6 +78,38 @@ export function compareSemver(a: string, b: string): -1 | 0 | 1 {
   return 0;
 }
 
+function pickPlatformAsset(
+  assets: Array<{ name?: string; browser_download_url?: string; size?: number }>
+): { name: string; browser_download_url: string; size: number | null } | null {
+  const valid = assets.filter(
+    (a): a is { name: string; browser_download_url: string; size?: number } =>
+      typeof a.name === 'string' && typeof a.browser_download_url === 'string'
+  );
+  if (valid.length === 0) return null;
+
+  const arch = process.arch; // 'x64' | 'arm64'
+  if (process.platform === 'win32') {
+    const exe =
+      valid.find((a) => a.name.toLowerCase().endsWith('.exe') && a.name.toLowerCase().includes('setup')) ??
+      valid.find((a) => a.name.toLowerCase().endsWith('.exe'));
+    return exe ? { name: exe.name, browser_download_url: exe.browser_download_url, size: exe.size ?? null } : null;
+  }
+  if (process.platform === 'darwin') {
+    const dmgs = valid.filter((a) => a.name.toLowerCase().endsWith('.dmg'));
+    const archMatch = dmgs.find((a) => a.name.toLowerCase().includes(arch));
+    const chosen = archMatch ?? dmgs[0];
+    return chosen
+      ? { name: chosen.name, browser_download_url: chosen.browser_download_url, size: chosen.size ?? null }
+      : null;
+  }
+  const appImages = valid.filter((a) => a.name.toLowerCase().endsWith('.appimage'));
+  const deb = valid.find((a) => a.name.toLowerCase().endsWith('.deb'));
+  const chosen = appImages[0] ?? deb;
+  return chosen
+    ? { name: chosen.name, browser_download_url: chosen.browser_download_url, size: chosen.size ?? null }
+    : null;
+}
+
 export async function checkForUpdates(
   currentVersion = PHASOR_CURRENT_VERSION
 ): Promise<UpdateCheckResult> {
@@ -46,7 +120,7 @@ export async function checkForUpdates(
         Accept: 'application/vnd.github+json',
         'User-Agent': `Phasor/${currentVersion}`
       },
-      signal: AbortSignal.timeout(5000)
+      signal: AbortSignal.timeout(8000)
     });
     if (!res.ok) {
       return {
@@ -55,6 +129,8 @@ export async function checkForUpdates(
         updateAvailable: false,
         releaseUrl: RELEASES_PAGE_URL,
         downloadUrl: null,
+        assetName: null,
+        assetSize: null,
         releaseNotes: null,
         checkedAt,
         error: `GitHub Releases API returned HTTP ${res.status}`
@@ -64,30 +140,20 @@ export async function checkForUpdates(
       tag_name?: string;
       html_url?: string;
       body?: string;
-      assets?: Array<{ name?: string; browser_download_url?: string }>;
+      assets?: Array<{ name?: string; browser_download_url?: string; size?: number }>;
     };
     const latest = (data.tag_name ?? '').replace(/^v/i, '').trim() || null;
     const updateAvailable = Boolean(latest && compareSemver(latest, currentVersion) > 0);
-    const assets = Array.isArray(data.assets) ? data.assets : [];
-    const ext =
-      process.platform === 'win32'
-        ? '.exe'
-        : process.platform === 'darwin'
-          ? '.dmg'
-          : '.AppImage';
-    const matchedAsset = assets.find(
-      (a) =>
-        typeof a.name === 'string' &&
-        a.name.toLowerCase().endsWith(ext.toLowerCase()) &&
-        typeof a.browser_download_url === 'string'
-    );
+    const matchedAsset = pickPlatformAsset(Array.isArray(data.assets) ? data.assets : []);
     return {
       currentVersion,
       latestVersion: latest,
       updateAvailable,
       releaseUrl: data.html_url || RELEASES_PAGE_URL,
       downloadUrl: matchedAsset?.browser_download_url ?? null,
-      releaseNotes: typeof data.body === 'string' ? data.body.slice(0, 1200) : null,
+      assetName: matchedAsset?.name ?? null,
+      assetSize: matchedAsset?.size ?? null,
+      releaseNotes: typeof data.body === 'string' ? data.body.slice(0, 4000) : null,
       checkedAt,
       error: null
     };
@@ -98,9 +164,296 @@ export async function checkForUpdates(
       updateAvailable: false,
       releaseUrl: RELEASES_PAGE_URL,
       downloadUrl: null,
+      assetName: null,
+      assetSize: null,
       releaseNotes: null,
       checkedAt,
       error: err instanceof Error ? err.message : String(err)
     };
+  }
+}
+
+let downloadState: AppUpdateDownloadState = {
+  status: 'idle',
+  version: null,
+  fileName: null,
+  filePath: null,
+  downloadedBytes: 0,
+  totalBytes: null,
+  percent: 0,
+  speedBytesPerSec: 0,
+  error: null,
+  updatedAt: new Date().toISOString()
+};
+
+let activeDownloadAbort: AbortController | null = null;
+
+export function getAppUpdateDownloadState(): AppUpdateDownloadState {
+  return { ...downloadState };
+}
+
+function updateDownloadState(patch: Partial<AppUpdateDownloadState>): AppUpdateDownloadState {
+  downloadState = {
+    ...downloadState,
+    ...patch,
+    updatedAt: new Date().toISOString()
+  };
+  return { ...downloadState };
+}
+
+function sanitizeFileName(raw: string): string {
+  return path.basename(raw).replace(/[^a-zA-Z0-9._-]/g, '_') || 'Phasor-update.bin';
+}
+
+export function startAppUpdateDownload(opts: {
+  downloadUrl: string;
+  version: string;
+  fileName?: string | null;
+  dataDir?: string;
+  useMirror?: boolean;
+}): AppUpdateDownloadState {
+  const safeVersion = opts.version.trim().replace(/^v/i, '').replace(/[^a-zA-Z0-9._-]/g, '') || 'latest';
+  const rawName =
+    opts.fileName?.trim() ||
+    (() => {
+      try {
+        return path.basename(new URL(opts.downloadUrl).pathname);
+      } catch {
+        return `Phasor-${safeVersion}-setup.exe`;
+      }
+    })();
+  const fileName = sanitizeFileName(rawName);
+  const baseDir = opts.dataDir || path.join(os.homedir(), '.phasor');
+  const updatesDir = path.join(baseDir, 'updates', safeVersion);
+  fs.mkdirSync(updatesDir, { recursive: true });
+  const targetPath = path.join(updatesDir, fileName);
+  const partPath = `${targetPath}.part`;
+
+  if (downloadState.status === 'downloading' && activeDownloadAbort) {
+    return getAppUpdateDownloadState();
+  }
+
+  activeDownloadAbort = new AbortController();
+  const signal = activeDownloadAbort.signal;
+
+  updateDownloadState({
+    status: 'downloading',
+    version: safeVersion,
+    fileName,
+    filePath: targetPath,
+    downloadedBytes: 0,
+    totalBytes: null,
+    percent: 0,
+    speedBytesPerSec: 0,
+    error: null
+  });
+
+  const candidateUrls = opts.useMirror
+    ? [`https://gh-proxy.com/${opts.downloadUrl}`, opts.downloadUrl]
+    : [opts.downloadUrl, `https://gh-proxy.com/${opts.downloadUrl}`];
+
+  void (async () => {
+    let lastError = 'Download failed';
+    for (const url of candidateUrls) {
+      if (signal.aborted) return;
+      try {
+        const res = await fetch(url, {
+          headers: { 'User-Agent': `Phasor/${PHASOR_CURRENT_VERSION}` },
+          redirect: 'follow',
+          signal
+        });
+        if (!res.ok || !res.body) {
+          lastError = `HTTP ${res.status} (${url})`;
+          continue;
+        }
+        const totalHeader = Number(res.headers.get('content-length') ?? 0);
+        const totalBytes = Number.isFinite(totalHeader) && totalHeader > 0 ? totalHeader : null;
+
+        // Reuse already downloaded complete file if size matches
+        if (totalBytes && fs.existsSync(targetPath)) {
+          try {
+            if (fs.statSync(targetPath).size === totalBytes) {
+              updateDownloadState({
+                status: 'downloaded',
+                downloadedBytes: totalBytes,
+                totalBytes,
+                percent: 100,
+                speedBytesPerSec: 0,
+                error: null
+              });
+              activeDownloadAbort = null;
+              return;
+            }
+          } catch {
+            // Ignore stat error and re-download
+          }
+        }
+
+        const ws = fs.createWriteStream(partPath);
+        const reader = res.body.getReader();
+        let downloaded = 0;
+        let lastTickTime = Date.now();
+        let lastTickBytes = 0;
+
+        try {
+          for (;;) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            if (signal.aborted) {
+              ws.destroy();
+              try {
+                fs.rmSync(partPath, { force: true });
+              } catch {
+                // Ignore
+              }
+              return;
+            }
+            const buf = Buffer.from(value);
+            if (!ws.write(buf)) {
+              await new Promise<void>((resolve) => ws.once('drain', resolve));
+            }
+            downloaded += buf.length;
+            const now = Date.now();
+            if (now - lastTickTime >= 250) {
+              const dtSec = Math.max(0.05, (now - lastTickTime) / 1000);
+              const speed = Math.round((downloaded - lastTickBytes) / dtSec);
+              const percent = totalBytes ? Math.min(99, Math.round((downloaded / totalBytes) * 100)) : 0;
+              updateDownloadState({
+                downloadedBytes: downloaded,
+                totalBytes,
+                percent,
+                speedBytesPerSec: speed
+              });
+              lastTickTime = now;
+              lastTickBytes = downloaded;
+            }
+          }
+          await new Promise<void>((resolve, reject) => {
+            ws.end(() => resolve());
+            ws.on('error', reject);
+          });
+        } catch (streamErr) {
+          ws.destroy();
+          try {
+            fs.rmSync(partPath, { force: true });
+          } catch {
+            // Ignore
+          }
+          throw streamErr;
+        }
+
+        if (fs.existsSync(targetPath)) {
+          fs.rmSync(targetPath, { force: true });
+        }
+        fs.renameSync(partPath, targetPath);
+
+        updateDownloadState({
+          status: 'downloaded',
+          downloadedBytes: downloaded,
+          totalBytes: totalBytes ?? downloaded,
+          percent: 100,
+          speedBytesPerSec: 0,
+          error: null
+        });
+        activeDownloadAbort = null;
+        return;
+      } catch (err) {
+        if (signal.aborted) return;
+        lastError = err instanceof Error ? err.message : String(err);
+      }
+    }
+
+    if (!signal.aborted) {
+      updateDownloadState({
+        status: 'error',
+        speedBytesPerSec: 0,
+        error: lastError
+      });
+    }
+    activeDownloadAbort = null;
+  })();
+
+  return getAppUpdateDownloadState();
+}
+
+export function cancelAppUpdateDownload(): AppUpdateDownloadState {
+  if (activeDownloadAbort) {
+    activeDownloadAbort.abort();
+    activeDownloadAbort = null;
+  }
+  return updateDownloadState({
+    status: 'cancelled',
+    speedBytesPerSec: 0,
+    error: null
+  });
+}
+
+export function installDownloadedAppUpdate(onBeforeDaemonExit?: () => void): {
+  ok: boolean;
+  message: string;
+  filePath?: string;
+} {
+  const filePath = downloadState.filePath;
+  if (downloadState.status !== 'downloaded' || !filePath || !fs.existsSync(filePath)) {
+    return { ok: false, message: '尚未下载完成安装包，请先下载最新版本。' };
+  }
+
+  updateDownloadState({ status: 'installing', error: null });
+
+  try {
+    if (process.platform === 'win32') {
+      const child = spawn(filePath, [], {
+        detached: true,
+        stdio: 'ignore',
+        windowsHide: false
+      });
+      child.unref();
+      // Gracefully stop daemon shortly after launching NSIS installer so no binary files remain locked
+      setTimeout(() => {
+        try {
+          onBeforeDaemonExit?.();
+        } catch {
+          // Ignore shutdown hook error
+        }
+        process.exit(0);
+      }, 800);
+      return {
+        ok: true,
+        filePath,
+        message: '已启动新版安装向导，Phasor 后台服务将自动退出以完成覆盖安装。'
+      };
+    }
+
+    if (process.platform === 'darwin') {
+      const child = spawn('open', [filePath], { detached: true, stdio: 'ignore' });
+      child.unref();
+      return {
+        ok: true,
+        filePath,
+        message: '已打开新版 DMG 安装镜像，请将 Phasor 拖入 Applications 替换旧版。'
+      };
+    }
+
+    if (filePath.toLowerCase().endsWith('.appimage')) {
+      try {
+        fs.chmodSync(filePath, 0o755);
+      } catch {
+        // Ignore chmod error
+      }
+      const child = spawn(filePath, [], { detached: true, stdio: 'ignore' });
+      child.unref();
+    } else {
+      const child = spawn('xdg-open', [path.dirname(filePath)], { detached: true, stdio: 'ignore' });
+      child.unref();
+    }
+    return {
+      ok: true,
+      filePath,
+      message: '已启动新版安装包。'
+    };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    updateDownloadState({ status: 'error', error: msg });
+    return { ok: false, message: `启动安装程序失败：${msg}` };
   }
 }

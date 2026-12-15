@@ -21,17 +21,19 @@ import {
   Server,
   Settings,
   ShieldAlert,
+  Sparkles,
   Terminal,
   X
 } from 'lucide-react';
 import { AnimatePresence, motion, MotionConfig } from 'motion/react';
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
-import { api, connectWs, setStoredAccessToken } from './api';
+import { api, connectWs, setStoredAccessToken, type AppUpdateCheckInfo } from './api';
 import { registerBrowserPanelOpener, startBrowserBridgeClient } from './lib/browserBridge';
 import { applePanelSpring, viewTransitionVariants } from './lib/motion';
 import { AgentBrandIcon } from './components/AgentBrandIcon';
 import { ApprovalDock } from './components/ApprovalDock';
+import { AppUpdateModal } from './components/AppUpdateModal';
 import { ChatView } from './components/ChatView';
 import { DanmakuOverlay } from './components/DanmakuOverlay';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -200,6 +202,28 @@ export function App() {
   const [authState, setAuthState] = useState<'checking' | 'authenticated' | 'required'>('checking');
   const [authAllowLan, setAuthAllowLan] = useState(true);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [appUpdateInfo, setAppUpdateInfo] = useState<AppUpdateCheckInfo | null>(null);
+  const [showUpdateModal, setShowUpdateModal] = useState(false);
+
+  useEffect(() => {
+    if (authState !== 'authenticated') return;
+    let active = true;
+    const runCheck = async () => {
+      try {
+        const res = await api.checkForUpdates();
+        if (active) setAppUpdateInfo(res);
+      } catch {
+        // Ignore offline/network check errors
+      }
+    };
+    const startupTimer = window.setTimeout(() => void runCheck(), 3500);
+    const interval = window.setInterval(() => void runCheck(), 6 * 60 * 60 * 1000);
+    return () => {
+      active = false;
+      window.clearTimeout(startupTimer);
+      window.clearInterval(interval);
+    };
+  }, [authState]);
 
   const activeTargetEntry = useMemo(
     () => runtimeTargets.find((entry) => entry.target.id === activeTargetId) ?? null,
@@ -738,6 +762,24 @@ export function App() {
             </span>
           </button>
 
+          {appUpdateInfo?.updateAvailable && appUpdateInfo.latestVersion && (
+            <button
+              type="button"
+              onClick={() => setShowUpdateModal(true)}
+              title={`${t.app.updateModalTitle} (v${appUpdateInfo.latestVersion})`}
+              className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-emerald-200/90 bg-emerald-50/90 px-2.5 py-1.5 text-[11.5px] font-semibold text-emerald-700 shadow-2xs transition hover:border-emerald-300 hover:bg-emerald-100/80"
+            >
+              <span className="relative flex h-2 w-2 shrink-0">
+                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
+                <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-500" />
+              </span>
+              <Sparkles className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+              <span>
+                {t.app.updateAvailableBadge} v{appUpdateInfo.latestVersion}
+              </span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() => openSettings()}
@@ -1148,6 +1190,14 @@ export function App() {
           </button>
         </div>
       </footer>
+
+      {showUpdateModal && appUpdateInfo && (
+        <AppUpdateModal
+          updateInfo={appUpdateInfo}
+          onClose={() => setShowUpdateModal(false)}
+          onRechecked={(fresh) => setAppUpdateInfo(fresh)}
+        />
+      )}
 
       {closePromptOpen && (
         <div
