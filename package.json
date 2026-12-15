@@ -1,8 +1,8 @@
 {
   "name": "phasor",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "private": true,
-  "description": "Phasor — Local-first multi-agent orchestration workbench with process tree, deliverable lineage, and continuous handover.",
+  "description": "Phasor 鈥?Local-first multi-agent orchestration workbench with process tree, deliverable lineage, and continuous handover.",
   "scripts": {
     "dev:daemon": "pnpm --filter @phasor/daemon dev",
     "dev:web": "pnpm --filter @phasor/web dev",
