@@ -795,8 +795,8 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
   viewMode: 'chat',
   sidebarTab: 'tasks',
   inspectorTab: 'files',
-  inspectorPanels: ['files'],
-  showInspector: true,
+  inspectorPanels: [],
+  showInspector: false,
   showTerminal: false,
   highlightedNodeId: null,
   chatFocusTarget: null,
@@ -956,12 +956,22 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
   },
   setInspectorTab: (tab) =>
     set((state) => {
+      if (!state.showInspector) {
+        return { showInspector: true, inspectorTab: tab, inspectorPanels: [tab] };
+      }
       const next = state.inspectorPanels.includes(tab)
         ? state.inspectorPanels
         : INSPECTOR_PANEL_ORDER.filter((p) => p === tab || state.inspectorPanels.includes(p));
       return { showInspector: true, inspectorTab: tab, inspectorPanels: next };
     }),
-  setShowInspector: (showInspector) => set({ showInspector }),
+  setShowInspector: (showInspector) =>
+    set((state) => {
+      if (showInspector && state.inspectorPanels.length === 0) {
+        const fallbackTab = state.inspectorTab || 'files';
+        return { showInspector: true, inspectorPanels: [fallbackTab], inspectorTab: fallbackTab };
+      }
+      return { showInspector };
+    }),
   setInspectorWidth: (inspectorWidth) => set({ inspectorWidth: Math.max(380, Math.min(1120, inspectorWidth)) }),
   setInspectorMaximized: (inspectorMaximized) => set({ inspectorMaximized }),
   toggleInspectorDockTab: (tab) =>
@@ -1020,6 +1030,14 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
   setHighlightedNodeId: (highlightedNodeId) => set({ highlightedNodeId }),
   openProcessTreeInInspector: (nodeId = null) =>
     set((state) => {
+      if (!state.showInspector) {
+        return {
+          showInspector: true,
+          inspectorTab: 'tree',
+          inspectorPanels: ['tree'],
+          highlightedNodeId: nodeId
+        };
+      }
       const next = state.inspectorPanels.includes('tree')
         ? state.inspectorPanels
         : INSPECTOR_PANEL_ORDER.filter((p) => p === 'tree' || state.inspectorPanels.includes(p));
@@ -1052,6 +1070,13 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
       void get().refreshDiff(taskId);
     }
     set((state) => {
+      if (!state.showInspector) {
+        return {
+          showInspector: true,
+          inspectorTab: 'diff',
+          inspectorPanels: ['diff']
+        };
+      }
       const next = INSPECTOR_PANEL_ORDER.filter(
         (p) => p === 'diff' || p === 'tree' || state.inspectorPanels.includes(p)
       );
@@ -1233,6 +1258,9 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
     const jumpNonce = Date.now();
 
     set((state) => {
+      if (!state.showInspector) {
+        return { showInspector: true, inspectorTab: 'files', inspectorPanels: ['files'] };
+      }
       const next = state.inspectorPanels.includes('files')
         ? state.inspectorPanels
         : INSPECTOR_PANEL_ORDER.filter((p) => p === 'files' || state.inspectorPanels.includes(p));
@@ -1420,7 +1448,19 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
   },
 
   async selectTask(taskId) {
-    set({ selectedTaskId: taskId, highlightedNodeId: null });
+    const isSwitchingTask = taskId !== get().selectedTaskId;
+    set({
+      selectedTaskId: taskId,
+      highlightedNodeId: null,
+      ...(isSwitchingTask
+        ? {
+            showInspector: false,
+            inspectorPanels: [],
+            inspectorMaximized: false,
+            previewFile: null
+          }
+        : {})
+    });
     if (!taskId) return;
     const [runs, nodes, artifacts, diff, files] = await Promise.all([
       api.listRuns(taskId),

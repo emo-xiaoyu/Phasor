@@ -842,18 +842,19 @@ export function WorkspaceFilesPane({
     setJumpSeq((s) => s + 1);
   }, [previewFile, expandAncestors]);
 
-  // Auto-open an initial file when task files load
+  // Reset open file viewer tabs when switching to a different task unless an explicit previewFile was requested
+  const prevTaskIdRef = useRef<string | null>(task?.id ?? null);
   useEffect(() => {
-    if (!task || workspaceFiles.length === 0 || activePath) return;
-    const preferred =
-      workspaceFiles.find((f) => /^readme\.md$/i.test(f)) ??
-      workspaceFiles.find((f) => /^agents\.md$/i.test(f)) ??
-      workspaceFiles.find((f) => /^package\.json$/i.test(f)) ??
-      workspaceFiles[0];
-    if (preferred) {
-      void openFile(preferred);
+    const nextId = task?.id ?? null;
+    if (prevTaskIdRef.current === nextId) return;
+    prevTaskIdRef.current = nextId;
+    if (!previewFile?.path) {
+      setActivePath('');
+      setOpenTabs([]);
+      setDraft('');
+      setEditing(false);
     }
-  }, [task, workspaceFiles, activePath, openFile]);
+  }, [task?.id, previewFile?.path]);
 
   const activeFileKind = useMemo(() => classifyPreviewFileKind(activePath), [activePath]);
   const activeIsBinary = isBinaryPreviewKind(activeFileKind);

@@ -5,13 +5,16 @@ import {
   ArrowUpRight,
   ChevronRight,
   Columns2,
+  CornerDownLeft,
+  GitBranch,
   GitMerge,
   LayoutGrid,
+  Loader2,
   Merge,
+  MoreHorizontal,
   Pencil,
   Play,
   Plus,
-  Sparkles,
   Square,
   Trash2
 } from 'lucide-react';
@@ -32,6 +35,7 @@ export function ChatView() {
     runsByTask,
     agents,
     selectTask,
+    createQuickSession,
     hydrateTasks,
     openProcessTreeInInspector,
     setShowCreateModal,
@@ -68,10 +72,28 @@ export function ChatView() {
   const activeRun = runs.find((r) => r.status === 'running');
 
   const [bootingQuick, setBootingQuick] = useState(false);
+  const [welcomePrompt, setWelcomePrompt] = useState('');
   const [showHandover, setShowHandover] = useState(false);
+  const [showMoreMenu, setShowMoreMenu] = useState(false);
   const [subTopicModalOpen, setSubTopicModalOpen] = useState(false);
   const [forkFromNodeId, setForkFromNodeId] = useState<string | null>(null);
   const [mergingBack, setMergingBack] = useState(false);
+
+  const handleWelcomeQuickStart = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = welcomePrompt.trim();
+    if (!trimmed || bootingQuick) return;
+    setBootingQuick(true);
+    try {
+      const created = await createQuickSession();
+      if (created?.id) {
+        setWelcomePrompt('');
+        await api.startRun(created.id, { prompt: trimmed });
+      }
+    } finally {
+      setBootingQuick(false);
+    }
+  };
 
   const launchQuickDemo = async (mode: 'tree' | 'quota') => {
     setBootingQuick(true);
@@ -101,59 +123,88 @@ export function ChatView() {
   };
 
   if (!task) {
+    const readyAgents = agents.filter((a) => a.id !== 'simulator' && a.available);
     return (
-      <div className="phasor-grid-bg flex flex-1 flex-col items-center justify-center overflow-y-auto p-8">
-        <div className="phasor-animate-in w-full max-w-2xl space-y-6">
+      <div className="phasor-grid-bg flex flex-1 flex-col items-center justify-center overflow-y-auto px-6 py-12">
+        <div className="phasor-animate-in w-full max-w-xl space-y-7">
           <div className="text-center">
-            <div className="mx-auto mb-3 flex justify-center">
-              <PhasorLogo size={52} />
+            <div className="mx-auto mb-4 flex justify-center">
+              <PhasorLogo size={42} />
             </div>
-            <div className="mx-auto mb-3 inline-flex items-center gap-1.5 rounded-full border border-sky-200 bg-white/90 px-3 py-1 text-[11px] font-medium text-sky-700 shadow-xs">
-              <Sparkles className="h-3.5 w-3.5 text-sky-500" />
-              {t.chat.welcomeBadge}
-            </div>
-            <h1 className="text-2xl font-bold tracking-tight text-slate-900">
+            <h1 className="text-[22px] font-semibold tracking-tight text-slate-900">
               {t.chat.welcomeTitle}
             </h1>
-            <p className="mt-1.5 text-sm text-slate-500">
+            <p className="mx-auto mt-1.5 max-w-md text-[13px] leading-relaxed text-slate-500">
               {t.chat.welcomeDesc}
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center justify-center gap-2">
-            {agents.map((a) => (
-              <div
-                key={a.id}
-                className="inline-flex items-center gap-2 rounded-full border border-slate-200/90 bg-white/90 px-3 py-1.5 text-xs shadow-2xs"
-              >
-                <AgentBrandIcon agentId={a.id} size={14} />
-                <span className="font-medium text-slate-700">{a.label}</span>
-                <span
-                  className={`rounded-full px-1.5 py-0.5 text-[10px] font-medium ${
-                    a.authStatus === 'ready'
-                      ? 'bg-emerald-50 text-emerald-700'
-                      : a.authStatus === 'not_installed'
-                        ? 'bg-slate-100 text-slate-400'
-                        : 'bg-amber-50 text-amber-700'
-                  }`}
-                >
-                  {t.composer.authBadges[a.authStatus]}
-                </span>
+          {/* Direct Quick-Session Floating Input */}
+          <form
+            onSubmit={(e) => void handleWelcomeQuickStart(e)}
+            className="rounded-2xl border border-slate-200/90 bg-white p-3.5 shadow-[0_2px_8px_rgba(15,23,42,0.04),0_16px_36px_-12px_rgba(15,23,42,0.08)] transition focus-within:border-slate-300 focus-within:shadow-[0_4px_14px_rgba(15,23,42,0.06),0_20px_42px_-12px_rgba(15,23,42,0.12)]"
+          >
+            <textarea
+              value={welcomePrompt}
+              onChange={(e) => setWelcomePrompt(e.target.value)}
+              onKeyDown={(e) => {
+                if (
+                  e.key === 'Enter' &&
+                  !e.shiftKey &&
+                  !e.nativeEvent.isComposing &&
+                  e.keyCode !== 229
+                ) {
+                  e.preventDefault();
+                  void handleWelcomeQuickStart(e);
+                }
+              }}
+              rows={2}
+              placeholder={t.chat.inputPlaceholder}
+              className="w-full resize-none bg-transparent text-[13.5px] leading-relaxed text-slate-800 outline-none placeholder:text-slate-400"
+            />
+            <div className="mt-2 flex items-center justify-between gap-2">
+              <div className="flex min-w-0 items-center gap-1.5 overflow-hidden">
+                {readyAgents.slice(0, 6).map((a) => (
+                  <span
+                    key={a.id}
+                    title={`${a.label} · ${t.composer.authBadges[a.authStatus]}`}
+                    className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-slate-50 ring-[0.5px] ring-slate-200/80"
+                  >
+                    <AgentBrandIcon agentId={a.id} size={13} />
+                  </span>
+                ))}
+                {readyAgents.length > 6 && (
+                  <span className="font-mono text-[11px] text-slate-400">
+                    +{readyAgents.length - 6}
+                  </span>
+                )}
               </div>
-            ))}
-          </div>
+              <button
+                type="submit"
+                disabled={bootingQuick || !welcomePrompt.trim()}
+                className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-slate-900 text-white shadow-2xs transition hover:bg-slate-800 active:scale-95 disabled:bg-slate-100 disabled:text-slate-300 disabled:shadow-none"
+              >
+                {bootingQuick ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <CornerDownLeft className="h-3.5 w-3.5" />
+                )}
+              </button>
+            </div>
+          </form>
 
-          <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-3">
+          {/* Quiet Quick Actions */}
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
             <button
               disabled={bootingQuick}
               onClick={() => void launchQuickDemo('tree')}
-              className="phasor-card phasor-card-hover flex flex-col items-start rounded-2xl p-4 text-left disabled:opacity-50"
+              className="group flex flex-col items-start rounded-xl border border-slate-200/75 bg-white/85 p-3.5 text-left transition hover:border-slate-300 hover:bg-white hover:shadow-xs disabled:opacity-50"
             >
-              <span className="mb-3 flex h-9 w-9 items-center justify-center rounded-xl bg-sky-50 text-sky-600">
-                <Play className="h-4 w-4" />
+              <span className="mb-2 flex h-7 w-7 items-center justify-center rounded-lg bg-slate-100 text-slate-600 transition group-hover:bg-slate-900 group-hover:text-white">
+                <Play className="h-3.5 w-3.5" />
               </span>
-              <div className="text-sm font-semibold text-slate-900">{t.chat.demoTreeTitle}</div>
-              <p className="mt-1 text-xs leading-relaxed text-slate-500">
+              <div className="text-[12.5px] font-semibold text-slate-800">{t.chat.demoTreeTitle}</div>
+              <p className="mt-0.5 line-clamp-2 text-[11.5px] leading-relaxed text-slate-400">
                 {t.chat.demoTreeDesc}
               </p>
             </button>
@@ -161,26 +212,26 @@ export function ChatView() {
             <button
               disabled={bootingQuick}
               onClick={() => void launchQuickDemo('quota')}
-              className="phasor-card phasor-card-hover flex flex-col items-start rounded-2xl p-4 text-left disabled:opacity-50"
+              className="group flex flex-col items-start rounded-xl border border-slate-200/75 bg-white/85 p-3.5 text-left transition hover:border-slate-300 hover:bg-white hover:shadow-xs disabled:opacity-50"
             >
-              <span className="mb-3 flex h-9 w-9 items-center justify-center rounded-xl bg-amber-50 text-amber-600">
-                <ArrowRightLeft className="h-4 w-4" />
+              <span className="mb-2 flex h-7 w-7 items-center justify-center rounded-lg bg-slate-100 text-slate-600 transition group-hover:bg-slate-900 group-hover:text-white">
+                <ArrowRightLeft className="h-3.5 w-3.5" />
               </span>
-              <div className="text-sm font-semibold text-slate-900">{t.chat.demoQuotaTitle}</div>
-              <p className="mt-1 text-xs leading-relaxed text-slate-500">
+              <div className="text-[12.5px] font-semibold text-slate-800">{t.chat.demoQuotaTitle}</div>
+              <p className="mt-0.5 line-clamp-2 text-[11.5px] leading-relaxed text-slate-400">
                 {t.chat.demoQuotaDesc}
               </p>
             </button>
 
             <button
               onClick={() => setShowCreateModal(true)}
-              className="phasor-card phasor-card-hover flex flex-col items-start rounded-2xl p-4 text-left"
+              className="group flex flex-col items-start rounded-xl border border-slate-200/75 bg-white/85 p-3.5 text-left transition hover:border-slate-300 hover:bg-white hover:shadow-xs"
             >
-              <span className="mb-3 flex h-9 w-9 items-center justify-center rounded-xl bg-violet-50 text-violet-600">
-                <Plus className="h-4 w-4" />
+              <span className="mb-2 flex h-7 w-7 items-center justify-center rounded-lg bg-slate-100 text-slate-600 transition group-hover:bg-slate-900 group-hover:text-white">
+                <Plus className="h-3.5 w-3.5" />
               </span>
-              <div className="text-sm font-semibold text-slate-900">{t.chat.demoCustomTitle}</div>
-              <p className="mt-1 text-xs leading-relaxed text-slate-500">
+              <div className="text-[12.5px] font-semibold text-slate-800">{t.chat.demoCustomTitle}</div>
+              <p className="mt-0.5 line-clamp-2 text-[11.5px] leading-relaxed text-slate-400">
                 {t.chat.demoCustomDesc}
               </p>
             </button>
@@ -190,19 +241,26 @@ export function ChatView() {
     );
   }
 
+  const hasSecondaryMenuActions =
+    task.kind === 'session' ||
+    (!parentTask && childSubTopics.length > 0) ||
+    (!parentTask && task.useWorktree) ||
+    !task.archived;
+
   return (
     <div className="flex flex-1 flex-col overflow-hidden bg-white">
-      <div className="relative flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 bg-white/90 px-3.5 py-2 text-xs backdrop-blur-md sm:px-5 sm:py-2.5">
-        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+      <div className="relative flex items-center justify-between gap-2 border-b border-slate-100 bg-white/92 px-4 py-2 text-xs backdrop-blur-md sm:px-5">
+        {/* Left: Breadcrumb + Title + Quiet De-badged Metadata */}
+        <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
           {parentTask && (
             <button
               type="button"
               onClick={() => void selectTask(parentTask.id)}
               title={t.sidebar.backToParent}
-              className="inline-flex max-w-[160px] items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-slate-600 transition hover:border-sky-300 hover:bg-sky-50 hover:text-sky-700"
+              className="inline-flex max-w-[140px] shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-[12px] font-medium text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
             >
               <span className="truncate">{parentTask.title}</span>
-              <ChevronRight className="h-3 w-3 shrink-0 text-slate-400" />
+              <ChevronRight className="h-3 w-3 shrink-0 text-slate-300" />
             </button>
           )}
           {editingTitle ? (
@@ -230,7 +288,7 @@ export function ChatView() {
                   setTitleDraft(task.title);
                 }
               }}
-              className="w-56 rounded-lg border border-sky-400 bg-white px-2 py-0.5 text-sm font-semibold text-slate-900 outline-none ring-2 ring-sky-500/15"
+              className="w-56 rounded-lg border border-slate-300 bg-white px-2 py-0.5 text-[13.5px] font-semibold text-slate-900 outline-none ring-2 ring-slate-900/5"
             />
           ) : (
             <button
@@ -240,42 +298,55 @@ export function ChatView() {
                 setEditingTitle(true);
               }}
               title={locale === 'zh' ? '点击修改标题' : 'Click to rename'}
-              className="group/title inline-flex max-w-[260px] items-center gap-1 rounded-lg px-1.5 py-0.5 text-left transition hover:bg-slate-100"
+              className="group/title inline-flex max-w-[280px] items-center gap-1 rounded-md px-1.5 py-0.5 text-left transition hover:bg-slate-100/80"
             >
-              <span className="truncate text-sm font-semibold text-slate-900">{task.title}</span>
+              <span className="truncate text-[13.5px] font-semibold tracking-tight text-slate-900">
+                {task.title}
+              </span>
               <Pencil className="h-3 w-3 shrink-0 text-slate-400 opacity-0 transition group-hover/title:opacity-100" />
             </button>
           )}
-          {task.parentTaskId && (
-            <span className="inline-flex shrink-0 items-center rounded-md border border-violet-200/80 bg-violet-50 px-1.5 py-0.5 text-[10px] font-semibold text-violet-700">
-              {task.subTopicKind === 'fork'
-                ? t.sidebar.forkBadge
-                : task.subTopicKind === 'delegate'
-                  ? t.sidebar.delegateBadge
-                  : t.sidebar.subTopicBadge}
+
+          {/* Subtle Editorial Metadata Trail (No Colorful Pill Boxes) */}
+          <div className="hidden min-w-0 items-center gap-1.5 text-[11.5px] text-slate-400 sm:flex">
+            {task.parentTaskId && (
+              <>
+                <span className="text-slate-300">·</span>
+                <span className="shrink-0 text-slate-500">
+                  {task.subTopicKind === 'fork'
+                    ? t.sidebar.forkBadge
+                    : task.subTopicKind === 'delegate'
+                      ? t.sidebar.delegateBadge
+                      : t.sidebar.subTopicBadge}
+                </span>
+              </>
+            )}
+            <span className="text-slate-300">·</span>
+            {task.kind === 'session' ? (
+              <span className="shrink-0">{t.sidebar.sessionBadge}</span>
+            ) : (
+              <span className="inline-flex max-w-[150px] items-center gap-1 truncate font-mono text-[11px] text-slate-400">
+                <GitBranch className="h-3 w-3 shrink-0 text-slate-350" />
+                <span className="truncate">{task.branchName}</span>
+              </span>
+            )}
+            <span className="text-slate-300">·</span>
+            <span className="inline-flex shrink-0 items-center gap-1 text-slate-500">
+              <AgentBrandIcon agentId={task.activeAgentId} size={12} />
+              <span>{agents.find((a) => a.id === task.activeAgentId)?.label ?? task.activeAgentId}</span>
             </span>
-          )}
-          {task.kind === 'session' ? (
-            <span className="inline-flex shrink-0 items-center gap-1 rounded-md border border-sky-200/80 bg-sky-50 px-2 py-0.5 text-[11px] font-medium text-sky-700">
-              {t.sidebar.sessionBadge}
-            </span>
-          ) : (
-            <span className="max-w-[160px] truncate rounded-md border border-violet-200/80 bg-violet-50 px-2 py-0.5 font-mono text-[11px] font-medium text-violet-700">
-              {task.branchName}
-            </span>
-          )}
-          <span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-sky-200/80 bg-sky-50 px-2 py-0.5 text-[11px] font-medium text-sky-700">
-            <AgentBrandIcon agentId={task.activeAgentId} size={13} />
-            {task.activeAgentId}
-          </span>
+          </div>
+
           {activeRun && (
-            <span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-sky-200 bg-sky-50/90 px-2 py-0.5 text-[10px] font-semibold text-sky-700">
+            <span className="ml-1 inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-sky-500/8 px-2 py-0.5 text-[10.5px] font-medium text-sky-700">
               <span className="h-1.5 w-1.5 rounded-full bg-sky-500 phasor-orb-pulse" />
               <span className="phasor-shimmer-text">{t.trace.runningNow}</span>
             </span>
           )}
         </div>
-        <div className="flex shrink-0 items-center gap-2">
+
+        {/* Right: Quiet Ghost Actions + Overflow Menu */}
+        <div className="flex shrink-0 items-center gap-1">
           {parentTask ? (
             (() => {
               const hasIsolatedSubBranch = Boolean(
@@ -303,7 +374,7 @@ export function ChatView() {
                       setMergingBack(false);
                     }
                   }}
-                  className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 font-medium text-emerald-700 transition hover:bg-emerald-100 disabled:opacity-50"
+                  className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg bg-slate-900 px-2.5 py-1 text-[11.5px] font-medium text-white shadow-2xs transition hover:bg-slate-800 disabled:opacity-50"
                 >
                   <Merge className="h-3.5 w-3.5" />
                   {hasIsolatedSubBranch ? t.sidebar.mergeBranchToParent : t.sidebar.mergeToParent}
@@ -318,78 +389,135 @@ export function ChatView() {
                   setForkFromNodeId(null);
                   setSubTopicModalOpen(true);
                 }}
-                className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-medium text-slate-700 transition hover:border-sky-300 hover:bg-sky-50 hover:text-sky-700"
+                className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2 py-1 text-[11.5px] font-medium text-slate-600 transition hover:bg-slate-100 hover:text-slate-900"
               >
-                <Plus className="h-3.5 w-3.5" />
-                {t.sidebar.newSubTopic}
+                <Plus className="h-3.5 w-3.5 text-slate-400" />
+                <span>{t.sidebar.newSubTopic}</span>
               </button>
               {childSubTopics.length > 0 && (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => setSplitMode((v) => !v)}
-                    title={locale === 'zh' ? '同工作区分屏并排查看主控与协作 Agent' : 'Split view coordinator & workers'}
-                    className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border px-2.5 py-1.5 font-medium transition ${
-                      splitMode
-                        ? 'border-sky-400 bg-sky-600 text-white shadow-2xs'
-                        : 'border-sky-200 bg-sky-50 text-sky-700 hover:bg-sky-100'
-                    }`}
-                  >
-                    <Columns2 className="h-3.5 w-3.5" />
-                    <span>{locale === 'zh' ? `分屏协作 (${childSubTopics.length + 1})` : `Split (${childSubTopics.length + 1})`}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => openTopicTreeOnCanvas(rootTopic!.id)}
-                    title={t.sidebar.openTreeOnCanvas}
-                    className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1.5 font-medium text-indigo-700 transition hover:bg-indigo-100"
-                  >
-                    <LayoutGrid className="h-3.5 w-3.5" />
-                    {t.sidebar.openTreeOnCanvas}
-                  </button>
-                </>
+                <button
+                  type="button"
+                  onClick={() => setSplitMode((v) => !v)}
+                  title={locale === 'zh' ? '同工作区分屏并排查看主控与协作 Agent' : 'Split view coordinator & workers'}
+                  className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2 py-1 text-[11.5px] font-medium transition ${
+                    splitMode
+                      ? 'bg-slate-900 text-white shadow-2xs'
+                      : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                  }`}
+                >
+                  <Columns2 className="h-3.5 w-3.5" />
+                  <span>
+                    {locale === 'zh'
+                      ? `分屏 (${childSubTopics.length + 1})`
+                      : `Split (${childSubTopics.length + 1})`}
+                  </span>
+                </button>
               )}
             </>
           )}
-          {task.kind === 'session' && (
-            <button
-              type="button"
-              onClick={() => void promoteSessionToTask(task.id)}
-              className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-violet-200 bg-violet-50 px-2.5 py-1.5 font-medium text-violet-700 transition hover:bg-violet-100"
-            >
-              <ArrowUpRight className="h-3.5 w-3.5" />
-              {t.sidebar.promoteToTask}
-            </button>
-          )}
-          {!parentTask && task.useWorktree && (
-            <button
-              type="button"
-              onClick={() => setMergeWorktreeOpen(true)}
-              className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 font-medium text-emerald-700 transition hover:bg-emerald-100"
-            >
-              <GitMerge className="h-3.5 w-3.5" />
-              <span>{locale === 'zh' ? '合并回主分支' : 'Merge to Main'}</span>
-            </button>
-          )}
+
           <button
+            type="button"
             onClick={() => setShowHandover((v) => !v)}
-            className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-200/90 bg-white px-3 py-1.5 font-medium text-slate-700 transition hover:border-sky-300 hover:bg-sky-50/50 hover:text-sky-800"
+            className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2 py-1 text-[11.5px] font-medium transition ${
+              showHandover
+                ? 'bg-slate-100 text-slate-900'
+                : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+            }`}
           >
-            <ArrowRightLeft className="h-3.5 w-3.5 text-sky-600" />
-            {t.chat.handoverBtn}
+            <ArrowRightLeft className="h-3.5 w-3.5 text-slate-400" />
+            <span className="hidden sm:inline">{t.chat.handoverBtn}</span>
           </button>
+
+          {hasSecondaryMenuActions && (
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setShowMoreMenu((v) => !v)}
+                title={locale === 'zh' ? '更多操作' : 'More actions'}
+                className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-slate-500 transition hover:bg-slate-100 hover:text-slate-900"
+              >
+                <MoreHorizontal className="h-4 w-4" />
+              </button>
+              {showMoreMenu && (
+                <>
+                  <button
+                    type="button"
+                    aria-label="Close actions menu"
+                    onClick={() => setShowMoreMenu(false)}
+                    className="fixed inset-0 z-40 cursor-default"
+                  />
+                  <div className="phasor-animate-in absolute top-full right-0 z-50 mt-1 w-48 rounded-xl border border-slate-200/90 bg-white p-1 shadow-xl">
+                    {task.kind === 'session' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowMoreMenu(false);
+                          void promoteSessionToTask(task.id);
+                        }}
+                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12px] text-slate-700 transition hover:bg-slate-50"
+                      >
+                        <ArrowUpRight className="h-3.5 w-3.5 text-slate-400" />
+                        <span>{t.sidebar.promoteToTask}</span>
+                      </button>
+                    )}
+                    {!parentTask && childSubTopics.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowMoreMenu(false);
+                          openTopicTreeOnCanvas(rootTopic!.id);
+                        }}
+                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12px] text-slate-700 transition hover:bg-slate-50"
+                      >
+                        <LayoutGrid className="h-3.5 w-3.5 text-slate-400" />
+                        <span>{t.sidebar.openTreeOnCanvas}</span>
+                      </button>
+                    )}
+                    {!parentTask && task.useWorktree && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowMoreMenu(false);
+                          setMergeWorktreeOpen(true);
+                        }}
+                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12px] text-slate-700 transition hover:bg-slate-50"
+                      >
+                        <GitMerge className="h-3.5 w-3.5 text-emerald-600" />
+                        <span>{locale === 'zh' ? '合并回主分支' : 'Merge to Main'}</span>
+                      </button>
+                    )}
+                    {!task.archived && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowMoreMenu(false);
+                          void api.updateTask(task.id, { archived: true });
+                        }}
+                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12px] text-slate-700 transition hover:bg-slate-50"
+                      >
+                        <Archive className="h-3.5 w-3.5 text-slate-400" />
+                        <span>{locale === 'zh' ? '归档此会话' : 'Archive'}</span>
+                      </button>
+                    )}
+                  </div>
+                </>
+              )}
+            </div>
+          )}
+
           {activeRun && (
             <button
               onClick={() => void stopRun(activeRun.id, task.id)}
-              className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 font-medium text-rose-700 transition hover:bg-rose-100"
+              className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-rose-200/80 bg-rose-50/80 px-2.5 py-1 text-[11.5px] font-medium text-rose-700 transition hover:bg-rose-100"
             >
               <Square className="h-3 w-3" />
-              {t.chat.stopBtn}
+              <span>{t.chat.stopBtn}</span>
             </button>
           )}
         </div>
         {activeRun && (
-          <div className="pointer-events-none absolute right-0 bottom-0 left-0 h-[2px] phasor-header-laser" />
+          <div className="pointer-events-none absolute right-0 bottom-0 left-0 h-[1.5px] phasor-header-laser" />
         )}
       </div>
 

@@ -100,45 +100,15 @@ function repoBasename(repoPath: string): string {
   return parts[parts.length - 1] || repoPath;
 }
 
-const PROJECT_COLOR_PALETTE: Array<{ badge: string; icon: string }> = [
-  { badge: 'border-sky-200/80 bg-sky-50/80 text-sky-800', icon: 'text-sky-500' },
-  { badge: 'border-emerald-200/80 bg-emerald-50/80 text-emerald-800', icon: 'text-emerald-500' },
-  { badge: 'border-amber-200/80 bg-amber-50/80 text-amber-800', icon: 'text-amber-500' },
-  { badge: 'border-violet-200/80 bg-violet-50/80 text-violet-800', icon: 'text-violet-500' },
-  { badge: 'border-rose-200/80 bg-rose-50/80 text-rose-800', icon: 'text-rose-500' },
-  { badge: 'border-teal-200/80 bg-teal-50/80 text-teal-800', icon: 'text-teal-500' },
-  { badge: 'border-indigo-200/80 bg-indigo-50/80 text-indigo-800', icon: 'text-indigo-500' }
-];
-
-function getProjectBadgeStyle(name: string): { badge: string; icon: string } {
-  let hash = 0;
-  for (let i = 0; i < name.length; i += 1) {
-    hash = (hash * 31 + name.charCodeAt(i)) >>> 0;
-  }
-  return PROJECT_COLOR_PALETTE[hash % PROJECT_COLOR_PALETTE.length];
+function getProjectBadgeStyle(_name: string): { badge: string; icon: string } {
+  return {
+    badge: 'border-transparent bg-slate-100/85 text-slate-600',
+    icon: 'text-slate-400'
+  };
 }
 
-function getBranchBadgeStyle(branchName: string): string {
-  const lower = (branchName || '').toLowerCase();
-  if (lower === 'main' || lower === 'master' || lower === 'head') {
-    return 'bg-emerald-50 text-emerald-700 border-emerald-200/80';
-  }
-  if (lower.startsWith('feat/') || lower.startsWith('feature/')) {
-    return 'bg-sky-50 text-sky-700 border-sky-200/80';
-  }
-  if (lower.startsWith('fix/') || lower.startsWith('hotfix/')) {
-    return 'bg-rose-50 text-rose-700 border-rose-200/80';
-  }
-  if (lower.startsWith('task/')) {
-    return 'bg-violet-50 text-violet-700 border-violet-200/80';
-  }
-  if (lower.startsWith('phasor/')) {
-    return 'bg-indigo-50 text-indigo-700 border-indigo-200/80';
-  }
-  if (lower.startsWith('docs/') || lower.startsWith('chore/') || lower.startsWith('refactor/')) {
-    return 'bg-amber-50 text-amber-800 border-amber-200/80';
-  }
-  return 'bg-teal-50 text-teal-700 border-teal-200/80';
+function getBranchBadgeStyle(_branchName: string): string {
+  return 'border-transparent bg-slate-100/70 text-slate-500';
 }
 
 interface BoardTaskCardProps {
@@ -650,14 +620,14 @@ function BoardTaskCard({
         activeRun
           ? 'phasor-node-running border-sky-300'
           : isDrawerActive
-            ? 'border-sky-400 bg-sky-50/25 shadow-[0_4px_16px_-6px_rgba(14,165,233,0.28)] ring-2 ring-sky-400/50'
+            ? 'border-slate-300 bg-slate-50/40 shadow-[0_4px_16px_-6px_rgba(15,23,42,0.14)] ring-1 ring-slate-900/10'
             : pendingApproval
               ? 'border-amber-300 bg-amber-50/30'
               : isFailed
                 ? 'border-rose-300 bg-rose-50/30'
-                : 'border-slate-200/90'
-      } ${parentTopic ? 'border-l-[3px] border-l-violet-400' : ''} ${
-        selected && !isDrawerActive ? 'ring-2 ring-sky-400/70' : ''
+                : 'border-slate-200/80'
+      } ${parentTopic ? 'border-l-[2.5px] border-l-slate-300' : ''} ${
+        selected && !isDrawerActive ? 'ring-2 ring-slate-900/20' : ''
       } ${isDragging ? 'opacity-50' : ''} ${
         task.archived ? 'opacity-70' : ''
       }`}
@@ -727,11 +697,11 @@ function BoardTaskCard({
                   onOpenChat(parentTopic.id);
                 }}
                 title={isZh ? `打开父主题：${parentTopic.title}` : `Open parent: ${parentTopic.title}`}
-                className="mt-1 inline-flex max-w-full items-center gap-1 truncate rounded-md bg-violet-50/90 px-1.5 py-0.5 text-[9.5px] font-medium text-violet-700 ring-1 ring-violet-200/80 transition hover:bg-violet-100"
+                className="mt-1 inline-flex max-w-full items-center gap-1 truncate rounded-md bg-slate-100/80 px-1.5 py-0.5 text-[9.5px] font-medium text-slate-600 transition hover:bg-slate-200/70"
               >
-                <CornerDownRight className="h-2.5 w-2.5 shrink-0 text-violet-500" />
-                <span className="shrink-0 text-violet-500">{isZh ? '属于' : 'In'}</span>
-                <span className="truncate font-semibold">{parentTopic.title}</span>
+                <CornerDownRight className="h-2.5 w-2.5 shrink-0 text-slate-400" />
+                <span className="shrink-0 text-slate-400">{isZh ? '属于' : 'In'}</span>
+                <span className="truncate font-semibold text-slate-700">{parentTopic.title}</span>
               </button>
             )}
             <div className="mt-1 line-clamp-2 text-xs font-semibold text-slate-900">{task.title}</div>
@@ -795,9 +765,9 @@ function BoardTaskCard({
 
       {/* Linked Child Sub-topics Strip for Parent Topics */}
       {childTopics.length > 0 && (
-        <div className="mt-2 space-y-1 rounded-lg border border-violet-100 bg-violet-50/40 px-2 py-1.5 text-[10px]">
-          <div className="flex items-center gap-1 font-semibold text-violet-700">
-            <GitFork className="h-2.5 w-2.5" />
+        <div className="mt-2 space-y-1 rounded-lg border border-slate-200/70 bg-slate-50/65 px-2 py-1.5 text-[10px]">
+          <div className="flex items-center gap-1 font-semibold text-slate-600">
+            <GitFork className="h-2.5 w-2.5 text-slate-400" />
             <span>
               {isZh ? `关联子主题 (${childTopics.length})` : `Sub-topics (${childTopics.length})`}
             </span>
@@ -814,7 +784,7 @@ function BoardTaskCard({
                 className="flex w-full items-center justify-between gap-1.5 rounded-md px-1.5 py-0.5 text-left text-slate-700 transition hover:bg-white"
               >
                 <span className="flex min-w-0 items-center gap-1">
-                  <CornerDownRight className="h-2.5 w-2.5 shrink-0 text-violet-400" />
+                  <CornerDownRight className="h-2.5 w-2.5 shrink-0 text-slate-400" />
                   <AgentBrandIcon agentId={child.activeAgentId} size={11} />
                   <span className="truncate font-medium">{child.title}</span>
                 </span>
@@ -826,7 +796,7 @@ function BoardTaskCard({
                         ? 'bg-emerald-100 text-emerald-700'
                         : child.status === 'failed'
                           ? 'bg-rose-100 text-rose-700'
-                          : 'bg-slate-100 text-slate-500'
+                          : 'bg-slate-200/70 text-slate-500'
                   }`}
                 >
                   {t.board.cols[
@@ -840,7 +810,7 @@ function BoardTaskCard({
               </button>
             ))}
             {childTopics.length > 3 && (
-              <div className="pl-4 text-[9.5px] text-violet-500">
+              <div className="pl-4 text-[9.5px] text-slate-400">
                 +{childTopics.length - 3} {isZh ? '更多子主题' : 'more'}
               </div>
             )}
@@ -1394,18 +1364,18 @@ export function BoardView() {
 
         <div className="flex flex-wrap items-center gap-2">
           {/* Column Automation Pills */}
-          <div className="flex flex-wrap items-center gap-1 rounded-xl border border-slate-200/90 bg-white/90 px-2 py-1 text-[10px] shadow-2xs">
-            <span className="inline-flex items-center gap-1 px-1 font-semibold text-slate-500">
-              <Sparkles className="h-3 w-3 text-sky-600" />
-              {t.board.automation.title}:
+          <div className="flex flex-wrap items-center gap-1 rounded-xl border border-slate-200/80 bg-white/90 px-2 py-1 text-[10.5px] shadow-2xs">
+            <span className="inline-flex items-center gap-1 px-1 font-medium text-slate-400">
+              <Sparkles className="h-3 w-3 text-slate-400" />
+              {t.board.automation.title}
             </span>
             <button
               type="button"
               onClick={() => toggleAutomation({ autoStartOnRunning: !boardCfg.autoStartOnRunning })}
               className={`rounded-lg px-2 py-0.5 font-medium transition ${
                 boardCfg.autoStartOnRunning
-                  ? 'bg-sky-50 text-sky-700 ring-1 ring-sky-200'
-                  : 'text-slate-500 hover:bg-slate-100'
+                  ? 'bg-slate-900/[0.07] text-slate-900'
+                  : 'text-slate-400 hover:bg-slate-100 hover:text-slate-700'
               }`}
             >
               {t.board.automation.autoStart}
@@ -1415,8 +1385,8 @@ export function BoardView() {
               onClick={() => toggleAutomation({ autoReviewOnReview: !boardCfg.autoReviewOnReview })}
               className={`rounded-lg px-2 py-0.5 font-medium transition ${
                 boardCfg.autoReviewOnReview
-                  ? 'bg-violet-50 text-violet-700 ring-1 ring-violet-200'
-                  : 'text-slate-500 hover:bg-slate-100'
+                  ? 'bg-slate-900/[0.07] text-slate-900'
+                  : 'text-slate-400 hover:bg-slate-100 hover:text-slate-700'
               }`}
             >
               {t.board.automation.autoReview}
@@ -1426,8 +1396,8 @@ export function BoardView() {
               onClick={() => toggleAutomation({ pinBlockedFirst: !boardCfg.pinBlockedFirst })}
               className={`rounded-lg px-2 py-0.5 font-medium transition ${
                 boardCfg.pinBlockedFirst
-                  ? 'bg-amber-50 text-amber-800 ring-1 ring-amber-200'
-                  : 'text-slate-500 hover:bg-slate-100'
+                  ? 'bg-slate-900/[0.07] text-slate-900'
+                  : 'text-slate-400 hover:bg-slate-100 hover:text-slate-700'
               }`}
             >
               {t.board.automation.pinBlocked}

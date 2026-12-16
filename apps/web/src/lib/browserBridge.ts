@@ -304,6 +304,10 @@ async function handleCommand(action: string, params: Record<string, unknown>): P
     };
   }
 
+  if (!activeHandlers && openBrowserPanelCallback) {
+    openBrowserPanelCallback('', true);
+  }
+
   const wv = await waitForWebviewReady(5000);
 
   if (action === 'reload') {
