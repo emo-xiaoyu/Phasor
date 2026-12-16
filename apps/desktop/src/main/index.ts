@@ -18,13 +18,53 @@ import {
 } from 'electron';
 import { ensureDaemonRunning } from './daemon-manager';
 
+const TRAY_IDLE_RECLAIM_MS = 60_000;
+
 let mainWindow: BrowserWindow | null = null;
+let pendingWindowPromise: Promise<BrowserWindow> | null = null;
+let trayReclaimTimer: ReturnType<typeof setTimeout> | null = null;
 let tray: Tray | null = null;
 let activeDaemonUrl: string | null = null;
 let isQuitting = false;
 let osKeychainActive = false;
 let protocolRegistered = false;
 let activeVoiceHotkey: string | null = null;
+
+function cancelTrayReclaimTimer(): void {
+  if (trayReclaimTimer) {
+    clearTimeout(trayReclaimTimer);
+    trayReclaimTimer = null;
+  }
+}
+
+function hasAttachedGuestWebviews(win: BrowserWindow): boolean {
+  if (win.isDestroyed() || win.webContents.isDestroyed()) return false;
+  const hostId = win.webContents.id;
+  return webContents
+    .getAllWebContents()
+    .some(
+      (wc) =>
+        !wc.isDestroyed() &&
+        wc.getType() === 'webview' &&
+        wc.hostWebContents?.id === hostId
+    );
+}
+
+function scheduleTrayWindowReclaim(): void {
+  cancelTrayReclaimTimer();
+  if (!tray || isQuitting) return;
+  trayReclaimTimer = setTimeout(() => {
+    trayReclaimTimer = null;
+    if (isQuitting || !tray || !mainWindow || mainWindow.isDestroyed()) return;
+    if (mainWindow.isVisible()) return;
+    // Keep window resident if a live built-in Browser <webview> guest is currently mounted
+    if (hasAttachedGuestWebviews(mainWindow)) return;
+    const target = mainWindow;
+    mainWindow = null;
+    target.destroy();
+  }, TRAY_IDLE_RECLAIM_MS);
+  trayReclaimTimer.unref?.();
+}
 
 if (process.platform === 'win32') {
   app.setAppUserModelId('dev.phasor.workbench');
@@ -437,7 +477,16 @@ async function createMainWindow(daemonUrl: string): Promise<BrowserWindow> {
     }
   });
 
+  win.on('hide', () => {
+    scheduleTrayWindowReclaim();
+  });
+
+  win.on('show', () => {
+    cancelTrayReclaimTimer();
+  });
+
   win.on('closed', () => {
+    cancelTrayReclaimTimer();
     if (mainWindow === win) {
       mainWindow = null;
     }
@@ -458,6 +507,7 @@ async function createMainWindow(daemonUrl: string): Promise<BrowserWindow> {
 }
 
 async function showMainWindow(): Promise<void> {
+  cancelTrayReclaimTimer();
   if (mainWindow && !mainWindow.isDestroyed()) {
     if (!mainWindow.isVisible()) {
       mainWindow.show();
@@ -468,9 +518,14 @@ async function showMainWindow(): Promise<void> {
     mainWindow.focus();
     return;
   }
-  if (activeDaemonUrl) {
-    mainWindow = await createMainWindow(activeDaemonUrl);
+  if (!activeDaemonUrl) return;
+  if (!pendingWindowPromise) {
+    const targetUrl = activeDaemonUrl;
+    pendingWindowPromise = createMainWindow(targetUrl).finally(() => {
+      pendingWindowPromise = null;
+    });
   }
+  mainWindow = await pendingWindowPromise;
 }
 
 function createSystemTray(): void {
@@ -655,6 +710,7 @@ if (!gotSingleInstanceLock) {
 
   app.on('before-quit', () => {
     isQuitting = true;
+    cancelTrayReclaimTimer();
   });
 
   app.on('will-quit', () => {
