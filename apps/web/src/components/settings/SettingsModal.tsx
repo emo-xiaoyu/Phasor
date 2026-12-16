@@ -161,22 +161,22 @@ export function SettingsModal() {
             className="apple-glass-panel flex h-[88vh] w-full max-w-6xl overflow-hidden rounded-2xl border border-slate-200/90 !bg-[#F7F8FA]"
           >
         {/* Left Navigation Sidebar */}
-        <aside className="flex w-64 shrink-0 flex-col border-r border-slate-200/80 bg-white">
-          <div className="flex h-[52px] shrink-0 items-center gap-2 border-b border-slate-200/75 px-4">
-            <Settings2 className="h-4 w-4 shrink-0 text-slate-600" />
-            <span className="text-sm font-bold tracking-tight text-slate-900">
+        <aside className="flex w-60 shrink-0 flex-col border-r border-slate-200/70 bg-[#F4F5F7]">
+          <div className="flex h-[52px] shrink-0 items-center gap-2 border-b border-black/[0.05] px-4">
+            <Settings2 className="h-4 w-4 shrink-0 text-slate-500" />
+            <span className="text-[13.5px] font-semibold tracking-tight text-slate-900">
               {t.settings.title}
             </span>
           </div>
 
-          <div className="flex flex-1 flex-col overflow-hidden p-3">
+          <div className="flex flex-1 flex-col overflow-hidden p-2.5">
             <div className="relative mb-3 shrink-0">
               <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
               <input
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder={t.settings.searchPlaceholder}
-                className="w-full rounded-xl border border-slate-200 bg-slate-50 py-1.5 pr-2.5 pl-8 text-xs text-slate-800 outline-none transition focus:border-sky-400 focus:bg-white"
+                className="w-full rounded-lg bg-black/[0.045] py-1.5 pr-2.5 pl-8 text-xs text-slate-800 outline-none transition focus:bg-white focus:ring-1 focus:ring-slate-900/15"
               />
             </div>
 
@@ -205,21 +205,21 @@ export function SettingsModal() {
                             key={item.id}
                             type="button"
                             onClick={() => openSettings(item.id)}
-                            className={`relative flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left font-medium transition-colors ${
+                            className={`relative flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left font-medium transition-colors ${
                               active
-                                ? 'text-sky-900'
-                                : 'text-slate-600 hover:bg-slate-100/70 hover:text-slate-900'
+                                ? 'text-slate-950'
+                                : 'text-slate-600 hover:bg-black/[0.04] hover:text-slate-900'
                             }`}
                           >
                             {active && (
                               <motion.span
                                 layoutId="settings-nav-active-pill"
                                 transition={appleSpring}
-                                className="pointer-events-none absolute inset-0 rounded-xl bg-sky-50/95 ring-[0.5px] ring-sky-200/80"
+                                className="pointer-events-none absolute inset-0 rounded-lg bg-white shadow-[0_1px_3px_rgba(15,23,42,0.06)] ring-[0.5px] ring-slate-900/[0.08]"
                               />
                             )}
                             <span className="relative z-10 flex min-w-0 items-center gap-2">
-                              <Icon className={`h-3.5 w-3.5 shrink-0 ${active ? 'text-sky-600' : 'text-slate-400'}`} />
+                              <Icon className={`h-3.5 w-3.5 shrink-0 ${active ? 'text-slate-900' : 'text-slate-400'}`} />
                               <span className="truncate">{t.settings.tabs[item.id]}</span>
                             </span>
                             {!item.ready && (
@@ -239,13 +239,13 @@ export function SettingsModal() {
         </aside>
 
         {/* Right Content Column with Aligned Sticky Header */}
-        <div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-[#F7F8FA]">
-          <header className="flex h-[52px] shrink-0 items-center justify-between gap-3 border-b border-slate-200/75 bg-white/90 px-6 backdrop-blur-md">
+        <div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-white">
+          <header className="flex h-[52px] shrink-0 items-center justify-between gap-3 border-b border-slate-100 bg-white/92 px-6 backdrop-blur-md">
             <div className="flex min-w-0 items-center gap-2 text-xs">
               <span className="shrink-0 font-medium text-slate-400">{activeMeta.groupTitle}</span>
               <span className="text-slate-300">/</span>
               <span className="inline-flex min-w-0 items-center gap-1.5 font-semibold text-slate-900">
-                <ActiveTabIcon className="h-3.5 w-3.5 shrink-0 text-sky-600" />
+                <ActiveTabIcon className="h-3.5 w-3.5 shrink-0 text-slate-700" />
                 <span className="truncate">{t.settings.tabs[settingsTab]}</span>
               </span>
             </div>

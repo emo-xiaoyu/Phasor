@@ -3,19 +3,19 @@
 
 @layer base {
   :root {
-    --surface-bg: #f5f6f8;
-    --surface-panel: rgba(255, 255, 255, 0.86);
+    --surface-bg: #f3f4f6;
+    --surface-panel: rgba(255, 255, 255, 0.88);
     --surface-card: #ffffff;
-    --border-subtle: rgba(15, 23, 42, 0.08);
-    --border-strong: rgba(15, 23, 42, 0.14);
+    --border-subtle: rgba(15, 23, 42, 0.07);
+    --border-strong: rgba(15, 23, 42, 0.12);
   }
 
   html[data-theme="frost"] {
-    --surface-bg: #eef4fa;
+    --surface-bg: #edf2f8;
   }
 
   html[data-theme="slate"] {
-    --surface-bg: #eaedf2;
+    --surface-bg: #e8ebf0;
   }
 
   html[data-density="compact"] {
@@ -116,6 +116,13 @@
     background-color: var(--surface-bg);
     color: #0f172a;
     overflow: hidden;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+  }
+
+  .font-mono {
+    font-variant-numeric: tabular-nums;
   }
 }
 
@@ -186,6 +193,15 @@
     -webkit-app-region: no-drag;
   }
 
+  /* Inset architectural porcelain sheet for main workspace */
+  .phasor-inset-canvas {
+    background: #ffffff;
+    box-shadow:
+      0 0 0 0.5px rgba(15, 23, 42, 0.08),
+      0 2px 8px -2px rgba(15, 23, 42, 0.04),
+      0 14px 32px -12px rgba(15, 23, 42, 0.07);
+  }
+
   /* 120Hz ProMotion canvas culling for inactive session windows */
   .phasor-canvas-pane-inactive {
     content-visibility: auto;
@@ -193,14 +209,13 @@
   }
 }
 
-/* Subtle architectural grid background */
+/* Subtle architectural micro-dot paper background */
 .phasor-grid-bg {
-  background-color: #f6f7fa;
+  background-color: #fafbfc;
   background-image:
-    radial-gradient(circle at 15% 15%, rgba(14, 165, 233, 0.07), transparent 40%),
-    radial-gradient(circle at 85% 80%, rgba(124, 58, 237, 0.06), transparent 42%),
-    radial-gradient(rgba(15, 23, 42, 0.07) 1px, transparent 1px);
-  background-size: 100% 100%, 100% 100%, 22px 22px;
+    radial-gradient(circle at 50% 0%, rgba(15, 23, 42, 0.02), transparent 55%),
+    radial-gradient(rgba(15, 23, 42, 0.05) 1px, transparent 1px);
+  background-size: 100% 100%, 24px 24px;
 }
 
 /* Crisp optical laser beam animation on light canvas */
@@ -216,15 +231,13 @@
 @keyframes phasor-node-beam {
   0%, 100% {
     box-shadow:
-      0 0 0 1.5px rgba(14, 165, 233, 0.65),
-      0 6px 22px -4px rgba(14, 165, 233, 0.32),
-      0 0 14px rgba(124, 58, 237, 0.16);
+      0 0 0 1px rgba(14, 165, 233, 0.42),
+      0 6px 20px -6px rgba(14, 165, 233, 0.18);
   }
   50% {
     box-shadow:
-      0 0 0 2px rgba(124, 58, 237, 0.78),
-      0 8px 28px -4px rgba(124, 58, 237, 0.36),
-      0 0 18px rgba(14, 165, 233, 0.25);
+      0 0 0 1.5px rgba(2, 132, 199, 0.65),
+      0 10px 26px -6px rgba(14, 165, 233, 0.26);
   }
 }
 
@@ -381,59 +394,47 @@
 @keyframes phasor-orb-halo {
   0%, 100% {
     box-shadow:
-      0 0 0 0 rgba(14, 165, 233, 0.48),
-      0 0 10px rgba(56, 189, 248, 0.45);
+      0 0 0 0 rgba(14, 165, 233, 0.38),
+      0 0 8px rgba(56, 189, 248, 0.32);
   }
   50% {
     box-shadow:
-      0 0 0 5px rgba(124, 58, 237, 0.14),
-      0 0 16px rgba(124, 58, 237, 0.45);
-  }
-}
-
-@keyframes phasor-composer-aura {
-  0%, 100% {
-    border-color: rgba(56, 189, 248, 0.65);
-    box-shadow:
-      0 4px 20px -6px rgba(14, 165, 233, 0.22),
-      0 0 0 2px rgba(56, 189, 248, 0.12);
-  }
-  50% {
-    border-color: rgba(139, 92, 246, 0.72);
-    box-shadow:
-      0 6px 26px -6px rgba(124, 58, 237, 0.26),
-      0 0 0 3px rgba(139, 92, 246, 0.14);
+      0 0 0 4px rgba(14, 165, 233, 0.12),
+      0 0 12px rgba(14, 165, 233, 0.36);
   }
 }
 
 .phasor-header-laser {
-  background: linear-gradient(90deg, rgba(56, 189, 248, 0.15) 0%, #38bdf8 30%, #6366f1 50%, #c084fc 70%, rgba(56, 189, 248, 0.15) 100%);
+  background: linear-gradient(90deg, rgba(14, 165, 233, 0.06) 0%, rgba(56, 189, 248, 0.72) 45%, rgba(2, 132, 199, 0.85) 55%, rgba(14, 165, 233, 0.06) 100%);
   background-size: 200% 100%;
-  animation: phasor-header-sweep 2.1s linear infinite;
-  box-shadow: 0 1px 10px rgba(14, 165, 233, 0.45);
+  animation: phasor-header-sweep 2.8s linear infinite;
+  box-shadow: 0 1px 6px rgba(14, 165, 233, 0.24);
 }
 
 .phasor-shimmer-text {
-  background: linear-gradient(90deg, #0284c7 0%, #6366f1 35%, #38bdf8 50%, #7c3aed 65%, #0284c7 100%);
+  background: linear-gradient(90deg, #334155 0%, #0369a1 36%, #38bdf8 50%, #0369a1 64%, #334155 100%);
   background-size: 220% 100%;
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
-  animation: phasor-shimmer-sweep 2.4s linear infinite;
+  animation: phasor-shimmer-sweep 2.8s linear infinite;
 }
 
 .phasor-spine-laser {
-  background: linear-gradient(180deg, rgba(14, 165, 233, 0.25) 0%, #38bdf8 40%, #8b5cf6 70%, rgba(14, 165, 233, 0.25) 100%);
+  background: linear-gradient(180deg, rgba(14, 165, 233, 0.16) 0%, rgba(56, 189, 248, 0.82) 50%, rgba(14, 165, 233, 0.16) 100%);
   background-size: 100% 200%;
-  animation: phasor-spine-flow 1.8s linear infinite;
+  animation: phasor-spine-flow 2.3s linear infinite;
 }
 
 .phasor-orb-pulse {
-  animation: phasor-orb-halo 1.6s ease-in-out infinite;
+  animation: phasor-orb-halo 2s ease-in-out infinite;
 }
 
 .phasor-composer-running {
-  animation: phasor-composer-aura 2.2s ease-in-out infinite;
+  border-color: rgba(14, 165, 233, 0.28);
+  box-shadow:
+    0 10px 30px -10px rgba(15, 23, 42, 0.09),
+    0 0 0 1px rgba(14, 165, 233, 0.08);
 }
 
 /* Infinite Session Canvas Resizer & MiniMap */
@@ -1193,24 +1194,24 @@
   pointer-events: none;
 }
 
-/* Luminous breathing highlight wrap for actively running items in the Sidebar */
+/* Clean breathing card highlight for actively running items in the Sidebar */
 @keyframes phasor-sidebar-pulse {
   0%, 100% {
-    background-color: rgba(224, 242, 254, 0.86);
+    background-color: #ffffff;
     box-shadow:
-      inset 0 0 0 1px rgba(14, 165, 233, 0.5),
-      0 2px 12px -4px rgba(14, 165, 233, 0.26);
+      inset 0 0 0 1px rgba(14, 165, 233, 0.26),
+      0 1px 4px rgba(15, 23, 42, 0.05);
   }
   50% {
-    background-color: rgba(238, 242, 255, 0.96);
+    background-color: #ffffff;
     box-shadow:
-      inset 0 0 0 1.5px rgba(99, 102, 241, 0.58),
-      0 4px 16px -4px rgba(99, 102, 241, 0.34);
+      inset 0 0 0 1px rgba(14, 165, 233, 0.48),
+      0 4px 12px -4px rgba(14, 165, 233, 0.16);
   }
 }
 
 .phasor-sidebar-running {
-  animation: phasor-sidebar-pulse 2s ease-in-out infinite;
+  animation: phasor-sidebar-pulse 2.4s ease-in-out infinite;
 }
 
 /* Sub-topic Scheme 5: laser-bordered porcelain capsules & vertical optical pulse timeline */

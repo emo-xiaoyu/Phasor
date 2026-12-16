@@ -215,7 +215,7 @@ export function InspectorPanel() {
     title: string,
     extraRight?: React.ReactNode
   ) => (
-    <div className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-200/80 bg-slate-50/90 px-3 py-1.5 text-[11px]">
+    <div className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-100 bg-slate-50/55 px-3 py-1.5 text-[11px]">
       <div className="flex min-w-0 items-center gap-1.5 font-semibold text-slate-800">
         {icon}
         <span className="truncate">{title}</span>
@@ -567,7 +567,7 @@ export function InspectorPanel() {
         isStacked
           ? renderSectionHeader(
               'preview',
-              <Globe className="h-3.5 w-3.5 text-violet-600" />,
+              <Globe className="h-3.5 w-3.5 text-slate-500" />,
               isZh ? '浏览器' : 'Browser'
             )
           : null
@@ -583,7 +583,7 @@ export function InspectorPanel() {
         isStacked
           ? renderSectionHeader(
               'terminal',
-              <TerminalIcon className="h-3.5 w-3.5 text-indigo-600" />,
+              <TerminalIcon className="h-3.5 w-3.5 text-slate-500" />,
               isZh ? '终端' : 'Terminal'
             )
           : null
@@ -598,7 +598,7 @@ export function InspectorPanel() {
           ? { width: '70vw' }
           : { width: `${inspectorWidth}px`, maxWidth: 'calc(100vw - 640px)', minWidth: '320px' }
       }
-      className="relative flex shrink-0 flex-col border-l border-slate-200/80 bg-white/95 backdrop-blur-xl transition-[width] duration-75"
+      className="relative flex shrink-0 flex-col border-l border-slate-100 bg-white transition-[width] duration-75"
     >
       {/* Left Horizontal Resize Handle */}
       {!inspectorMaximized && (
@@ -638,7 +638,7 @@ export function InspectorPanel() {
                     document.body.style.userSelect = 'none';
                   }}
                   title={isZh ? '上下拖拽调整面板比例' : 'Drag to resize stacked panels'}
-                  className="h-1.5 shrink-0 cursor-row-resize border-y border-slate-200/90 bg-slate-100/90 transition hover:bg-sky-400/40"
+                  className="h-1 shrink-0 cursor-row-resize border-y border-slate-100 bg-slate-50 transition hover:bg-slate-200"
                 />
               )}
 
@@ -661,7 +661,7 @@ export function InspectorPanel() {
                     {isStacked &&
                       renderSectionHeader(
                         'diff',
-                        <GitBranch className="h-3.5 w-3.5 text-sky-600" />,
+                        <GitBranch className="h-3.5 w-3.5 text-slate-500" />,
                         'Git'
                       )}
                     {selectedTaskId ? (

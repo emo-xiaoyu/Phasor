@@ -601,29 +601,26 @@ export function App() {
         isMacElectron ? 'bg-transparent' : 'bg-[var(--surface-bg)]'
       }`}
     >
-      {/* Frosted Light Top Bar */}
+      {/* Minimal Porcelain Frame Top Bar */}
       <header
-        className={`apple-drag-region flex h-13 shrink-0 items-center justify-between gap-2 border-b border-slate-200/75 bg-white/78 pr-2.5 backdrop-blur-2xl backdrop-saturate-150 sm:pr-3 xl:pr-4 ${
-          isMacElectron ? 'pl-[82px]' : 'pl-2.5 sm:pl-3 xl:pl-4'
+        className={`apple-drag-region flex h-11 shrink-0 items-center justify-between gap-2 pr-2.5 sm:pr-3.5 ${
+          isMacElectron ? 'pl-[82px]' : 'pl-2.5 sm:pl-3.5'
         }`}
       >
-        <div className="apple-no-drag flex shrink-0 items-center gap-2 sm:gap-3">
+        <div className="apple-no-drag flex shrink-0 items-center gap-2 sm:gap-2.5">
           <button
             type="button"
             onClick={() => setMobileSidebarOpen((v) => !v)}
             aria-label="Toggle navigation sidebar"
-            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 md:hidden"
+            className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-slate-600 hover:bg-black/[0.05] md:hidden"
           >
             {mobileSidebarOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
           </button>
-          <div className="flex items-center gap-2.5">
-            <PhasorLogo size={32} />
-            <div className="leading-tight">
-              <div className="text-sm font-bold tracking-tight text-slate-900">Phasor</div>
-              <div className="hidden text-[10px] font-medium text-slate-400 xl:block">
-                {t.app.subtitle}
-              </div>
-            </div>
+          <div className="flex items-center gap-2">
+            <PhasorLogo size={24} />
+            <span className="text-[13.5px] font-semibold tracking-tight text-slate-900">
+              Phasor
+            </span>
           </div>
 
           {/* RuntimeTarget Switcher Pill */}
@@ -631,26 +628,26 @@ export function App() {
             <button
               type="button"
               onClick={() => setShowTargetMenu((v) => !v)}
-              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium transition ${
+              className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium transition ${
                 activeTargetId !== 'local'
-                  ? 'border-violet-200 bg-violet-50 text-violet-800 hover:bg-violet-100/80'
-                  : 'border-slate-200/90 bg-slate-50/80 text-slate-700 hover:bg-slate-100'
+                  ? 'bg-violet-500/10 text-violet-800 ring-[0.5px] ring-violet-500/20 hover:bg-violet-500/15'
+                  : 'bg-black/[0.035] text-slate-600 hover:bg-black/[0.06] hover:text-slate-900'
               }`}
               title={t.settings.remoteTab.targetsTitle}
             >
               {switchingTargetId ? (
-                <Loader2 className="h-3 w-3 animate-spin text-sky-600" />
+                <Loader2 className="h-3 w-3 animate-spin text-slate-600" />
               ) : activeTargetId !== 'local' ? (
                 <Server className="h-3 w-3 text-violet-600" />
               ) : (
-                <Cpu className="h-3 w-3 text-sky-600" />
+                <Cpu className="h-3 w-3 text-slate-400" />
               )}
               <span className="max-w-32 truncate">
                 {activeTargetEntry && activeTargetEntry.target.kind !== 'local'
                   ? activeTargetEntry.target.label
                   : t.settings.remoteTab.localLabel}
               </span>
-              <ChevronDown className="h-3 w-3 opacity-60" />
+              <ChevronDown className="h-3 w-3 opacity-50" />
             </button>
 
             {showTargetMenu && (
@@ -748,6 +745,7 @@ export function App() {
             variant="header"
             value={viewMode}
             onChange={(id) => setViewMode(id)}
+            buttonClassName="px-3 py-1 text-[12px]"
             options={viewTabs.map((tab) => {
               const Icon = tab.icon;
               const active = viewMode === tab.id;
@@ -755,7 +753,10 @@ export function App() {
                 id: tab.id,
                 label: (
                   <>
-                    <Icon className={`h-3.5 w-3.5 ${active ? 'text-sky-600' : 'text-slate-400'}`} />
+                    <Icon
+                      strokeWidth={1.75}
+                      className={`h-3.5 w-3.5 ${active ? 'text-slate-900' : 'text-slate-400'}`}
+                    />
                     <span>{tab.label}</span>
                   </>
                 )
@@ -764,10 +765,20 @@ export function App() {
           />
         </nav>
 
-        {/* Right Controls */}
-        <div className="apple-no-drag flex min-w-0 shrink-0 items-center gap-1.5 text-xs xl:gap-2">
+        {/* Right Controls — Quiet Ghost Actions */}
+        <div className="apple-no-drag flex min-w-0 shrink-0 items-center gap-1 text-xs">
+          {!connected && (
+            <div
+              title={t.app.offline}
+              className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-rose-200/90 bg-rose-50 px-2.5 py-0.5 text-[11px] font-medium text-rose-700"
+            >
+              <Radio className="h-3 w-3 shrink-0" />
+              <span className="hidden sm:inline">{t.app.offline}</span>
+            </div>
+          )}
+
           {approvalsCount > 0 && (
-            <div className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-amber-300 bg-amber-50 px-2.5 py-1 text-[11px] font-semibold text-amber-800">
+            <div className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-amber-300/90 bg-amber-50 px-2.5 py-0.5 text-[11px] font-semibold text-amber-800">
               <ShieldAlert className="h-3.5 w-3.5 shrink-0 animate-pulse text-amber-600" />
               <span>
                 {t.app.pendingApprovals} ({approvalsCount})
@@ -775,30 +786,45 @@ export function App() {
             </div>
           )}
 
+          {appUpdateInfo?.updateAvailable && appUpdateInfo.latestVersion && (
+            <button
+              type="button"
+              onClick={() => setShowUpdateModal(true)}
+              title={`${t.app.updateModalTitle} (v${appUpdateInfo.latestVersion})`}
+              className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-emerald-500/10 px-2.5 py-1 text-[11px] font-medium text-emerald-800 ring-[0.5px] ring-emerald-500/25 transition hover:bg-emerald-500/15"
+            >
+              <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500" />
+              <span>v{appUpdateInfo.latestVersion}</span>
+            </button>
+          )}
+
           <div
-            className={`inline-flex shrink-0 items-center overflow-hidden rounded-lg border transition ${
+            className={`inline-flex shrink-0 items-center overflow-hidden rounded-lg transition ${
               botEnabled
-                ? 'border-emerald-300 bg-emerald-50/90 text-emerald-800'
-                : 'border-slate-200 bg-white text-slate-700'
+                ? 'bg-emerald-500/10 text-emerald-800 ring-[0.5px] ring-emerald-500/20'
+                : 'text-slate-600 hover:bg-black/[0.04]'
             }`}
           >
             <button
               type="button"
               onClick={() => setShowBotDock(!showBotDock)}
               title={t.app.openBotDock}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 font-medium transition hover:bg-black/5"
+              className="inline-flex items-center gap-1.5 px-2 py-1 text-[12px] font-medium transition hover:text-slate-950"
             >
               <span className="relative flex items-center">
-                <Bot className={`h-3.5 w-3.5 ${botEnabled ? 'text-emerald-600' : 'text-slate-500'}`} />
+                <Bot
+                  strokeWidth={1.75}
+                  className={`h-3.5 w-3.5 ${botEnabled ? 'text-emerald-600' : 'text-slate-500'}`}
+                />
                 {botEnabled && (
-                  <span className="absolute -top-0.5 -right-0.5 h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500" />
+                  <span className="absolute -top-0.5 -right-0.5 h-1.5 w-1.5 rounded-full bg-emerald-500" />
                 )}
               </span>
-              <span className="hidden min-[1100px]:inline">
+              <span className="hidden min-[1180px]:inline">
                 {botEnabled ? t.app.botOn : t.app.bot}
               </span>
               {botActiveAlertsCount > 0 && (
-                <span className="rounded-full bg-emerald-600 px-1.5 py-0 text-[9px] font-bold text-white">
+                <span className="rounded-full bg-emerald-600 px-1.5 py-0 font-mono text-[9.5px] font-bold text-white">
                   {botActiveAlertsCount}
                 </span>
               )}
@@ -807,10 +833,10 @@ export function App() {
               type="button"
               onClick={() => void toggleBot(!botEnabled)}
               title={botEnabled ? t.botDock.disableBtn : t.botDock.enableBtn}
-              className={`border-l px-1.5 py-1.5 transition ${
+              className={`border-l px-1.5 py-1 transition ${
                 botEnabled
-                  ? 'border-emerald-200 text-emerald-700 hover:bg-emerald-100'
-                  : 'border-slate-200 text-slate-400 hover:bg-slate-100 hover:text-sky-600'
+                  ? 'border-emerald-500/20 text-emerald-700 hover:bg-emerald-500/10'
+                  : 'border-black/[0.06] text-slate-400 hover:text-slate-700'
               }`}
             >
               <Power className="h-3 w-3" />
@@ -819,99 +845,58 @@ export function App() {
 
           <button
             type="button"
-            onClick={() => setShowTerminal(!showTerminal)}
-            title={`${t.app.terminal} (Ctrl + \`)`}
-            className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border px-2.5 py-1.5 font-medium transition ${
-              showTerminal
-                ? 'border-sky-300 bg-sky-50 text-sky-700'
-                : 'border-slate-200 bg-white text-slate-700 hover:border-sky-300 hover:text-sky-700'
+            onClick={() => openSettings('quotas')}
+            title={t.app.quotas}
+            className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2 py-1 text-[12px] font-medium transition ${
+              exhaustedCount > 0
+                ? 'bg-rose-500/10 text-rose-700 ring-[0.5px] ring-rose-500/20 hover:bg-rose-500/15'
+                : 'text-slate-600 hover:bg-black/[0.045] hover:text-slate-950'
             }`}
           >
-            <Terminal className="h-3.5 w-3.5 shrink-0" />
-            <span className="hidden min-[1180px]:inline">{t.app.terminal}</span>
+            <Gauge strokeWidth={1.75} className="h-3.5 w-3.5 shrink-0 text-slate-500" />
+            <span className="hidden min-[1240px]:inline">{t.app.quotas}</span>
+            <span className="font-mono text-[11px] text-slate-400">{quotas.length}</span>
           </button>
 
           <button
             type="button"
             onClick={toggleLocale}
             title="Switch Language / 切换语言"
-            className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-medium text-slate-700 transition hover:border-sky-300 hover:text-sky-700"
+            className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2 text-[11.5px] font-medium text-slate-500 transition hover:bg-black/[0.045] hover:text-slate-900"
           >
-            <Languages className="h-3.5 w-3.5 shrink-0 text-slate-500" />
+            <Languages strokeWidth={1.75} className="h-3.5 w-3.5 shrink-0" />
             <span>{t.app.langSwitch}</span>
           </button>
 
           <button
             type="button"
-            onClick={() => openSettings('quotas')}
-            className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 py-1.5 font-medium transition ${
-              exhaustedCount > 0
-                ? 'border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100'
-                : 'border-slate-200 bg-white text-slate-700 hover:border-sky-300 hover:text-sky-700'
-            }`}
-          >
-            <Gauge className="h-3.5 w-3.5 shrink-0 text-sky-600" />
-            <span>
-              {t.app.quotas} ({quotas.length})
-            </span>
-          </button>
-
-          {appUpdateInfo?.updateAvailable && appUpdateInfo.latestVersion && (
-            <button
-              type="button"
-              onClick={() => setShowUpdateModal(true)}
-              title={`${t.app.updateModalTitle} (v${appUpdateInfo.latestVersion})`}
-              className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-emerald-200/90 bg-emerald-50/90 px-2.5 py-1.5 text-[11.5px] font-semibold text-emerald-700 shadow-2xs transition hover:border-emerald-300 hover:bg-emerald-100/80"
-            >
-              <span className="relative flex h-2 w-2 shrink-0">
-                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
-                <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-500" />
-              </span>
-              <Sparkles className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
-              <span>
-                {t.app.updateAvailableBadge} v{appUpdateInfo.latestVersion}
-              </span>
-            </button>
-          )}
-
-          <button
-            type="button"
             onClick={() => openSettings()}
             title={`${t.app.settings} (Ctrl + ,)`}
-            className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-medium text-slate-700 transition hover:border-sky-300 hover:text-sky-700"
+            className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-slate-500 transition hover:bg-black/[0.045] hover:text-slate-900"
           >
-            <Settings className="h-3.5 w-3.5 shrink-0 text-slate-500" />
-            <span className="hidden min-[1180px]:inline">{t.app.settings}</span>
+            <Settings strokeWidth={1.75} className="h-4 w-4 shrink-0" />
           </button>
-
-          <div
-            title={connected ? t.app.live : t.app.offline}
-            className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-1 text-[11px] font-medium ${
-              connected
-                ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
-                : 'border-rose-200 bg-rose-50 text-rose-700'
-            }`}
-          >
-            <Radio className={`h-3 w-3 shrink-0 ${connected ? 'animate-pulse text-emerald-500' : ''}`} />
-            <span className="hidden min-[1180px]:inline">{connected ? t.app.live : t.app.offline}</span>
-          </div>
 
           <button
             type="button"
             onClick={() => setShowInspector(!showInspector)}
             title={showInspector ? t.app.hideInspector : t.app.showInspector}
-            className="shrink-0 rounded-lg border border-slate-200 bg-white p-1.5 text-slate-500 transition hover:bg-slate-50 hover:text-slate-900"
+            className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition ${
+              showInspector
+                ? 'bg-black/[0.06] text-slate-900'
+                : 'text-slate-500 hover:bg-black/[0.045] hover:text-slate-900'
+            }`}
           >
             {showInspector ? (
-              <PanelRightClose className="h-4 w-4" />
+              <PanelRightClose strokeWidth={1.75} className="h-4 w-4" />
             ) : (
-              <PanelRightOpen className="h-4 w-4" />
+              <PanelRightOpen strokeWidth={1.75} className="h-4 w-4" />
             )}
           </button>
         </div>
       </header>
 
-      {/* Main 3-Pane Workspace */}
+      {/* Main 3-Pane Workspace: Seamless Shell Sidebar + Inset Rounded Porcelain Canvas */}
       <div className="relative flex flex-1 overflow-hidden">
         <div className="hidden h-full md:flex">
           <Sidebar
@@ -931,7 +916,7 @@ export function App() {
               onClick={() => setMobileSidebarOpen(false)}
               className="fixed inset-0 bg-slate-900/35 backdrop-blur-[1px]"
             />
-            <div className="relative z-10 flex h-full max-w-[85vw] shadow-2xl">
+            <div className="relative z-10 flex h-full max-w-[85vw] bg-[var(--surface-bg)] shadow-2xl">
               <Sidebar
                 milestoneSummary={milestoneSummary}
                 updateAvailable={Boolean(appUpdateInfo?.updateAvailable)}
@@ -952,95 +937,95 @@ export function App() {
             </div>
           </div>
         )}
-        <div
-          className={`flex min-w-0 flex-1 flex-col overflow-hidden ${
-            isMacElectron ? 'bg-[var(--surface-bg)]' : ''
-          }`}
-        >
-          <main className="relative flex flex-1 overflow-hidden">
-            <ErrorBoundary scope="pane" resetKey={mainPaneResetKey}>
-              <Suspense fallback={<ViewFallback label={t.app.loadingView} />}>
-                <AnimatePresence mode="wait" initial={false}>
-                  {viewMode === 'chat' && (
-                    <motion.div
-                      key={
-                        sidebarTab === 'bot'
-                          ? botDockTab === 'chat'
-                            ? 'view-bot-fleet'
-                            : 'view-bot'
-                          : 'view-chat'
-                      }
-                      variants={viewTransitionVariants}
-                      initial="initial"
-                      animate="animate"
-                      exit="exit"
-                      className="flex flex-1 overflow-hidden"
-                    >
-                      {sidebarTab === 'bot' ? (
-                        botDockTab === 'chat' ? (
-                          <BotFleetWorkspace />
-                        ) : (
-                          <BotWorkspaceView />
-                        )
-                      ) : (
-                        <ChatView />
-                      )}
-                    </motion.div>
-                  )}
-                  {viewMode === 'board' && (
-                    <motion.div
-                      key="view-board"
-                      variants={viewTransitionVariants}
-                      initial="initial"
-                      animate="animate"
-                      exit="exit"
-                      className="flex flex-1 overflow-hidden"
-                    >
-                      <BoardView />
-                    </motion.div>
-                  )}
-                  {viewMode === 'canvas' && (
-                    <motion.div
-                      key="view-canvas"
-                      variants={viewTransitionVariants}
-                      initial="initial"
-                      animate="animate"
-                      exit="exit"
-                      className="flex flex-1 overflow-hidden"
-                    >
-                      <CanvasView />
-                    </motion.div>
-                  )}
-                </AnimatePresence>
-              </Suspense>
-            </ErrorBoundary>
-          </main>
-          {showTerminal && (
-            <ErrorBoundary scope="pane">
-              <Suspense fallback={null}>
-                <TerminalDrawer />
-              </Suspense>
-            </ErrorBoundary>
-          )}
-        </div>
-        <AnimatePresence initial={false}>
-          {showInspector && (
-            <motion.div
-              key="inspector-panel-wrap"
-              initial={{ opacity: 0, x: 24 }}
-              animate={{ opacity: 1, x: 0 }}
-              exit={{ opacity: 0, x: 20 }}
-              transition={applePanelSpring}
-              className="fixed inset-0 z-40 flex shrink-0 overflow-hidden bg-white md:static md:inset-auto md:z-auto md:bg-transparent"
-            >
-              <ErrorBoundary scope="pane">
+
+        {/* Inset White Porcelain Sheet */}
+        <div className="phasor-inset-canvas flex min-w-0 flex-1 overflow-hidden bg-white md:mr-2 md:rounded-2xl">
+          <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+            <main className="relative flex flex-1 overflow-hidden">
+              <ErrorBoundary scope="pane" resetKey={mainPaneResetKey}>
                 <Suspense fallback={<ViewFallback label={t.app.loadingView} />}>
-                  <InspectorPanel />
+                  <AnimatePresence mode="wait" initial={false}>
+                    {viewMode === 'chat' && (
+                      <motion.div
+                        key={
+                          sidebarTab === 'bot'
+                            ? botDockTab === 'chat'
+                              ? 'view-bot-fleet'
+                              : 'view-bot'
+                            : 'view-chat'
+                        }
+                        variants={viewTransitionVariants}
+                        initial="initial"
+                        animate="animate"
+                        exit="exit"
+                        className="flex flex-1 overflow-hidden"
+                      >
+                        {sidebarTab === 'bot' ? (
+                          botDockTab === 'chat' ? (
+                            <BotFleetWorkspace />
+                          ) : (
+                            <BotWorkspaceView />
+                          )
+                        ) : (
+                          <ChatView />
+                        )}
+                      </motion.div>
+                    )}
+                    {viewMode === 'board' && (
+                      <motion.div
+                        key="view-board"
+                        variants={viewTransitionVariants}
+                        initial="initial"
+                        animate="animate"
+                        exit="exit"
+                        className="flex flex-1 overflow-hidden"
+                      >
+                        <BoardView />
+                      </motion.div>
+                    )}
+                    {viewMode === 'canvas' && (
+                      <motion.div
+                        key="view-canvas"
+                        variants={viewTransitionVariants}
+                        initial="initial"
+                        animate="animate"
+                        exit="exit"
+                        className="flex flex-1 overflow-hidden"
+                      >
+                        <CanvasView />
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
                 </Suspense>
               </ErrorBoundary>
-            </motion.div>
-          )}
-        </AnimatePresence>
+            </main>
+            {showTerminal && (
+              <ErrorBoundary scope="pane">
+                <Suspense fallback={null}>
+                  <TerminalDrawer />
+                </Suspense>
+              </ErrorBoundary>
+            )}
+          </div>
+          <AnimatePresence initial={false}>
+            {showInspector && (
+              <motion.div
+                key="inspector-panel-wrap"
+                initial={{ opacity: 0, x: 24 }}
+                animate={{ opacity: 1, x: 0 }}
+                exit={{ opacity: 0, x: 20 }}
+                transition={applePanelSpring}
+                className="fixed inset-0 z-40 flex shrink-0 overflow-hidden bg-white md:static md:inset-auto md:z-auto md:bg-transparent"
+              >
+                <ErrorBoundary scope="pane">
+                  <Suspense fallback={<ViewFallback label={t.app.loadingView} />}>
+                    <InspectorPanel />
+                  </Suspense>
+                </ErrorBoundary>
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </div>
       </div>
 
       <DanmakuOverlay />
@@ -1132,9 +1117,9 @@ export function App() {
         </Suspense>
       )}
 
-      {/* Bottom Quota & 5-in-1 Right Workbench Dock Status Bar */}
-      <footer className="flex h-9 shrink-0 items-center justify-between gap-2 border-t border-slate-200/80 bg-white/95 px-2.5 text-[11px] text-slate-500 sm:h-8 sm:px-3">
-        <div className="hidden items-center gap-2.5 overflow-x-auto md:flex">
+      {/* Seamless Shell Bottom Status & Workbench Dock Bar */}
+      <footer className="flex h-8 shrink-0 items-center justify-between gap-2 px-3 text-[11px] text-slate-500">
+        <div className="hidden items-center gap-2 overflow-x-auto md:flex">
           {showResourceStatusBar && resourceSnapshot && (
             <button
               type="button"
@@ -1145,24 +1130,24 @@ export function App() {
                   ? '查看宿主机资源、工作区磁盘与任务进程树归因'
                   : 'Inspect host resources, workspace disk, and task process tree'
               }
-              className={`inline-flex shrink-0 items-center gap-1.5 rounded-md border px-2 py-0.5 font-mono text-[10px] transition ${
+              className={`inline-flex shrink-0 items-center gap-1.5 rounded-md px-2 py-0.5 font-mono text-[10.5px] transition ${
                 resourceSnapshot.alerts.some((a) => a.level === 'critical')
-                  ? 'border-rose-200 bg-rose-50 text-rose-700'
+                  ? 'bg-rose-500/10 text-rose-700 ring-[0.5px] ring-rose-500/20'
                   : resourceSnapshot.alerts.length > 0
-                    ? 'border-amber-200 bg-amber-50 text-amber-800'
+                    ? 'bg-amber-500/10 text-amber-800 ring-[0.5px] ring-amber-500/20'
                     : showResourcePopover
-                      ? 'border-sky-200 bg-sky-50 text-sky-800'
-                      : 'border-slate-200/80 bg-slate-50/70 text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                      ? 'bg-white text-slate-900 shadow-2xs ring-[0.5px] ring-slate-900/10'
+                      : 'text-slate-500 hover:bg-black/[0.04] hover:text-slate-900'
               }`}
             >
-              <Cpu className="h-3 w-3 shrink-0 text-sky-600" />
+              <Cpu className="h-3 w-3 shrink-0 text-slate-400" />
               <span>CPU {Math.round(resourceSnapshot.cpuPercent)}%</span>
               <span className="text-slate-300">·</span>
               <span>RAM {Math.round(resourceSnapshot.memoryPercent)}%</span>
               {resourceSnapshot.tasks.length > 0 && (
                 <>
                   <span className="text-slate-300">·</span>
-                  <span className="text-sky-700">
+                  <span className="text-slate-700">
                     {resourceSnapshot.tasks.length} {isZh ? '任务' : 'tasks'}
                   </span>
                 </>
@@ -1173,9 +1158,9 @@ export function App() {
             <button
               type="button"
               onClick={() => setShowBotDock(!showBotDock)}
-              className="inline-flex shrink-0 items-center gap-1.5 rounded bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 ring-1 ring-emerald-200/80 hover:bg-emerald-100"
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-md px-2 py-0.5 text-[10.5px] font-medium text-slate-600 transition hover:bg-black/[0.04] hover:text-slate-900"
             >
-              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500" />
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
               <span>{settingsBotName || 'Phasor Bot'}</span>
             </button>
           )}
@@ -1191,7 +1176,7 @@ export function App() {
                   ? 'bg-rose-500'
                   : usedPct >= settingsQuotaDisplay.warnThresholdPercent
                     ? 'bg-amber-500'
-                    : 'bg-sky-500';
+                    : 'bg-slate-600';
               const isSelected = openQuotaAgentId === agent.id;
               return (
                 <button
@@ -1201,10 +1186,10 @@ export function App() {
                   onClick={() =>
                     setOpenQuotaAgentId((cur) => (cur === agent.id ? null : agent.id))
                   }
-                  className={`inline-flex shrink-0 items-center gap-1.5 rounded px-1.5 py-0.5 transition ${
+                  className={`inline-flex shrink-0 items-center gap-1.5 rounded-md px-1.5 py-0.5 transition ${
                     isSelected
-                      ? 'bg-sky-50 text-sky-900 ring-1 ring-sky-200/90'
-                      : 'hover:bg-slate-100 hover:text-slate-900'
+                      ? 'bg-white text-slate-900 shadow-2xs ring-[0.5px] ring-slate-900/10'
+                      : 'hover:bg-black/[0.04] hover:text-slate-900'
                   }`}
                 >
                   <AgentBrandIcon agentId={agent.id} size={12} />
@@ -1212,12 +1197,12 @@ export function App() {
                   {agent.liveQuotaPercent == null &&
                   agent.balanceInfo?.currency === 'credits' &&
                   agent.balanceInfo.usedAmount != null ? (
-                    <span className="font-mono text-[10px] text-emerald-700">
+                    <span className="font-mono text-[10px] text-slate-500">
                       {agent.balanceInfo.usedAmount} {locale === 'zh' ? '积分' : 'pts'}
                     </span>
                   ) : (
                     <>
-                      <span className="h-1.5 w-8 overflow-hidden rounded-full bg-slate-200">
+                      <span className="h-1 w-7 overflow-hidden rounded-full bg-black/[0.08]">
                         <span className={`block h-full ${barColor}`} style={{ width: `${usedPct}%` }} />
                       </span>
                       <span className="font-mono text-[10px] text-slate-400">{displayPct}%</span>
@@ -1228,83 +1213,76 @@ export function App() {
             })}
         </div>
 
-        {/* Right-Side Built-in Workbench Dock Toggles */}
-        <div className="flex shrink-0 items-center gap-1">
-          <button
-            type="button"
-            onClick={() => toggleInspectorDockTab('files')}
-            className={`inline-flex items-center gap-1 rounded-md px-2 py-1 font-medium transition ${
-              showInspector && inspectorPanels.includes('files')
-                ? 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200/80'
-                : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-            }`}
-          >
-            <FileCode2 className="h-3.5 w-3.5" />
-            <span>{isZh ? '文件' : 'Files'}</span>
-            {workspaceFileCount > 0 && (
-              <span className="rounded-full bg-slate-200/70 px-1.5 py-0 text-[9px] font-semibold text-slate-600">
-                {workspaceFileCount}
-              </span>
-            )}
-          </button>
-          <button
-            type="button"
-            onClick={() => toggleInspectorDockTab('diff')}
-            className={`inline-flex items-center gap-1 rounded-md px-2 py-1 font-medium transition ${
-              showInspector && inspectorPanels.includes('diff')
-                ? 'bg-sky-50 text-sky-700 ring-1 ring-sky-200/80'
-                : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-            }`}
-          >
-            <GitBranch className="h-3.5 w-3.5" />
-            <span>Git</span>
-            {changedCount > 0 && (
-              <span className="rounded-full bg-sky-100 px-1.5 py-0 text-[9px] font-bold text-sky-700">
-                {changedCount}
-              </span>
-            )}
-          </button>
-          <button
-            type="button"
-            onClick={() => toggleInspectorDockTab('tree')}
-            className={`inline-flex items-center gap-1 rounded-md px-2 py-1 font-medium transition ${
-              showInspector && inspectorPanels.includes('tree')
-                ? 'bg-cyan-50 text-cyan-700 ring-1 ring-cyan-200/80'
-                : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-            }`}
-          >
-            <GitFork className="h-3.5 w-3.5" />
-            <span>{t.app.tabs.tree}</span>
-            {treeNodeCount > 0 && (
-              <span className="rounded-full bg-cyan-100 px-1.5 py-0 text-[9px] font-bold text-cyan-700">
-                {treeNodeCount}
-              </span>
-            )}
-          </button>
-          <button
-            type="button"
-            onClick={() => toggleInspectorDockTab('preview')}
-            className={`inline-flex items-center gap-1 rounded-md px-2 py-1 font-medium transition ${
-              showInspector && inspectorPanels.includes('preview')
-                ? 'bg-violet-50 text-violet-700 ring-1 ring-violet-200/80'
-                : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-            }`}
-          >
-            <Globe className="h-3.5 w-3.5" />
-            <span>{isZh ? '浏览器' : 'Browser'}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => toggleInspectorDockTab('terminal')}
-            className={`inline-flex items-center gap-1 rounded-md px-2 py-1 font-medium transition ${
-              showInspector && inspectorPanels.includes('terminal')
-                ? 'bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200/80'
-                : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-            }`}
-          >
-            <Terminal className="h-3.5 w-3.5" />
-            <span>{isZh ? '终端' : 'Terminal'}</span>
-          </button>
+        {/* Right-Side Built-in Workbench Dock Toggles — Unified Neutral Porcelain Pills */}
+        <div className="ml-auto flex shrink-0 items-center gap-0.5">
+          {(
+            [
+              {
+                id: 'files' as const,
+                icon: FileCode2,
+                label: isZh ? '文件' : 'Files',
+                count: workspaceFileCount,
+                highlightCount: false
+              },
+              {
+                id: 'diff' as const,
+                icon: GitBranch,
+                label: 'Git',
+                count: changedCount,
+                highlightCount: changedCount > 0
+              },
+              {
+                id: 'tree' as const,
+                icon: GitFork,
+                label: t.app.tabs.tree,
+                count: treeNodeCount,
+                highlightCount: false
+              },
+              {
+                id: 'preview' as const,
+                icon: Globe,
+                label: isZh ? '浏览器' : 'Browser',
+                count: 0,
+                highlightCount: false
+              },
+              {
+                id: 'terminal' as const,
+                icon: Terminal,
+                label: isZh ? '终端' : 'Terminal',
+                count: 0,
+                highlightCount: false
+              }
+            ]
+          ).map((item) => {
+            const Icon = item.icon;
+            const active = showInspector && inspectorPanels.includes(item.id);
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => toggleInspectorDockTab(item.id)}
+                className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium transition ${
+                  active
+                    ? 'bg-white text-slate-950 shadow-[0_1px_2px_rgba(15,23,42,0.08)] ring-[0.5px] ring-slate-900/10'
+                    : 'text-slate-500 hover:bg-black/[0.045] hover:text-slate-900'
+                }`}
+              >
+                <Icon strokeWidth={1.75} className="h-3.5 w-3.5" />
+                <span>{item.label}</span>
+                {item.count > 0 && (
+                  <span
+                    className={`rounded-full px-1.5 py-0 font-mono text-[9.5px] font-semibold ${
+                      item.highlightCount
+                        ? 'bg-sky-500/12 text-sky-700'
+                        : 'bg-black/[0.05] text-slate-500'
+                    }`}
+                  >
+                    {item.count}
+                  </span>
+                )}
+              </button>
+            );
+          })}
         </div>
       </footer>
 

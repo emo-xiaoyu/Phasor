@@ -457,7 +457,7 @@ export function BotFleetWorkspace() {
         {!isUser && (
           <BotAvatarBadge
             bot={senderBot}
-            size="lg"
+            size="xl"
             interactive={msg.id === latestAssistantMsgId}
             playBoot={msg.id === latestAssistantMsgId}
             mood={msg.streaming ? 'working' : msg.id === latestAssistantMsgId ? activeBotMood : 'idle'}
