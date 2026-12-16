@@ -207,6 +207,12 @@
     content-visibility: auto;
     contain-intrinsic-size: 520px 560px;
   }
+
+  /* Viewport layout & paint culling for finished off-screen conversation turns */
+  .phasor-turn-cull {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 160px;
+  }
 }
 
 /* Subtle architectural micro-dot paper background */

@@ -8,8 +8,10 @@ export interface HighlightToken {
 }
 
 const SHIKI_THEME = 'github-light';
-const MAX_CACHE_ENTRIES = 120;
-const highlightCache = new Map<string, HighlightToken[][]>();
+const MAX_CACHE_ENTRIES = 64;
+const MAX_CACHE_CHARS = 400_000;
+const highlightCache = new Map<string, { tokens: HighlightToken[][]; chars: number }>();
+let highlightCacheChars = 0;
 
 const EXT_TO_LANG: Record<string, BundledLanguage> = {
   ts: 'typescript',
@@ -144,14 +146,33 @@ async function getHighlighterInstance(): Promise<Highlighter> {
   return highlighterPromise;
 }
 
-function setCache(key: string, value: HighlightToken[][]): void {
-  if (highlightCache.size >= MAX_CACHE_ENTRIES) {
-    const firstKey = highlightCache.keys().next().value;
-    if (firstKey !== undefined) {
-      highlightCache.delete(firstKey);
-    }
+function setCache(key: string, value: HighlightToken[][], chars: number): void {
+  const prev = highlightCache.get(key);
+  if (prev) {
+    highlightCacheChars -= prev.chars;
+    highlightCache.delete(key);
   }
-  highlightCache.set(key, value);
+  while (
+    highlightCache.size > 0 &&
+    (highlightCache.size >= MAX_CACHE_ENTRIES || highlightCacheChars + chars > MAX_CACHE_CHARS)
+  ) {
+    const firstKey = highlightCache.keys().next().value;
+    if (firstKey === undefined) break;
+    const evicted = highlightCache.get(firstKey);
+    if (evicted) highlightCacheChars -= evicted.chars;
+    highlightCache.delete(firstKey);
+  }
+  highlightCache.set(key, { tokens: value, chars });
+  highlightCacheChars += chars;
+}
+
+function getCached(key: string): HighlightToken[][] | undefined {
+  const hit = highlightCache.get(key);
+  if (!hit) return undefined;
+  // Refresh LRU order
+  highlightCache.delete(key);
+  highlightCache.set(key, hit);
+  return hit.tokens;
 }
 
 export async function highlightCodeLines(
@@ -164,7 +185,7 @@ export async function highlightCodeLines(
   if (code.length > 200_000) return null;
 
   const cacheKey = `${lang}:${code.length}:${code.slice(0, 64)}:${code.slice(-64)}`;
-  const cached = highlightCache.get(cacheKey);
+  const cached = getCached(cacheKey);
   if (cached) return cached;
 
   try {
@@ -184,7 +205,7 @@ export async function highlightCodeLines(
         fontStyle: tok.fontStyle
       }))
     );
-    setCache(cacheKey, tokenLines);
+    setCache(cacheKey, tokenLines, code.length);
     return tokenLines;
   } catch {
     return null;
@@ -206,7 +227,7 @@ export function useHighlightedCode(
     }
 
     const cacheKey = `${lang}:${code.length}:${code.slice(0, 64)}:${code.slice(-64)}`;
-    const cached = highlightCache.get(cacheKey);
+    const cached = getCached(cacheKey);
     if (cached) {
       setTokenLines(cached);
       return;

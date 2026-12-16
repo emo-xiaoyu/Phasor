@@ -39,7 +39,8 @@ export function InspectorPanel() {
     soloInspectorPanel,
     setInspectorWidth,
     openProcessTreeInInspector,
-    refreshDiff
+    refreshDiff,
+    refreshTaskFiles
   } = usePhasorStore();
   const { locale, t } = useI18n();
   const isZh = locale === 'zh';
@@ -49,6 +50,14 @@ export function InspectorPanel() {
   const diff = selectedTaskId ? diffByTask[selectedTaskId] : undefined;
   const workspaceFiles = selectedTaskId ? (filesByTask[selectedTaskId] ?? []) : [];
   const isStacked = inspectorPanels.length > 1;
+  const hasFilesPanel = inspectorPanels.includes('files');
+
+  useEffect(() => {
+    if (!selectedTaskId || !hasFilesPanel) return;
+    if (!filesByTask[selectedTaskId]) {
+      void refreshTaskFiles(selectedTaskId);
+    }
+  }, [selectedTaskId, hasFilesPanel, filesByTask, refreshTaskFiles]);
 
   // Vertical flex weights for stacked panels
   const [panelWeights, setPanelWeights] = useState<Record<InspectorTab, number>>({

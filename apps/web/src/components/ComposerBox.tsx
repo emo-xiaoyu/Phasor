@@ -123,6 +123,7 @@ export function ComposerBox({
     setInspectorTab,
     setShowTerminal,
     refreshAgents,
+    refreshTaskFiles,
     stopRun
   } = usePhasorStore();
   const { t, locale } = useI18n();
@@ -495,6 +496,11 @@ export function ComposerBox({
   const changedFiles = diffByTask[task.id]?.changedFiles ?? [];
 
   useEffect(() => {
+    if (!mentionOpen || filesByTask[task.id]) return;
+    void refreshTaskFiles(task.id);
+  }, [mentionOpen, task.id, filesByTask, refreshTaskFiles]);
+
+  useEffect(() => {
     let cancelled = false;
     setAgentSlashCommands(getSlashCommandsForAgent(task.activeAgentId));
     void api
@@ -510,7 +516,7 @@ export function ComposerBox({
     return () => {
       cancelled = true;
     };
-  }, [task.activeAgentId, task.id, mentionOpen]);
+  }, [task.activeAgentId, task.id]);
 
   const { commandItems, agentItems, fileItems, snippetItems } = useMemo(
     () =>

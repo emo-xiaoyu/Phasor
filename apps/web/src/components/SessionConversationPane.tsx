@@ -3303,6 +3303,10 @@ export function SessionConversationPane({
                     key={item.id}
                     data-focus-key={item.id}
                     className={`transition-all duration-300 ${
+                      !item.entries.some((e) => e.run?.status === 'running') && focusedKey !== item.id
+                        ? 'phasor-turn-cull '
+                        : ''
+                    }${
                       focusedKey === item.id ? 'rounded-2xl ring-2 ring-sky-400/80 ring-offset-2' : ''
                     }`}
                   >
@@ -3323,6 +3327,8 @@ export function SessionConversationPane({
                     key={item.id}
                     data-focus-key={item.id}
                     className={`transition-all duration-300 ${
+                      focusedKey !== item.id ? 'phasor-turn-cull ' : ''
+                    }${
                       focusedKey === item.id ? 'rounded-2xl ring-2 ring-sky-400/80 ring-offset-2' : ''
                     }`}
                   >
@@ -3338,6 +3344,8 @@ export function SessionConversationPane({
                     key={item.id}
                     data-focus-key={item.id}
                     className={`transition-all duration-300 ${
+                      focusedKey !== item.id ? 'phasor-turn-cull ' : ''
+                    }${
                       focusedKey === item.id ? 'rounded-2xl ring-2 ring-sky-400/80 ring-offset-2' : ''
                     }`}
                   >
@@ -3376,6 +3384,10 @@ export function SessionConversationPane({
                           });
                         }}
                         className={`group/dragmsg relative space-y-2.5 transition-all duration-300 ${
+                          isFinishedTurn && turnQuestions.length === 0 && focusedKey !== item.id
+                            ? 'phasor-turn-cull '
+                            : ''
+                        }${
                           focusedKey === item.id ? 'rounded-2xl ring-2 ring-sky-400/80 ring-offset-2' : ''
                         }`}
                       >

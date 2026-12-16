@@ -1,4 +1,3 @@
-import 'katex/dist/katex.min.css';
 import {
   ArrowDown,
   ArrowUp,
@@ -128,7 +127,9 @@ async function loadMermaid() {
 let katexPromise: Promise<typeof import('katex')['default']> | null = null;
 function loadKatex() {
   if (!katexPromise) {
-    katexPromise = import('katex').then((mod) => mod.default);
+    katexPromise = Promise.all([import('katex'), import('katex/dist/katex.min.css')]).then(
+      ([mod]) => mod.default
+    );
   }
   return katexPromise;
 }

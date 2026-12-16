@@ -446,6 +446,39 @@ function renderHighlightedLine(
   return parts;
 }
 
+const MAX_FILE_CACHE_ENTRIES = 20;
+const MAX_FILE_CACHE_CHARS = 1_500_000;
+
+function putBoundedContentCache(
+  prev: Record<string, string>,
+  key: string,
+  value: string,
+  keepKeys: string[] = []
+): Record<string, string> {
+  const next: Record<string, string> = {};
+  for (const [k, v] of Object.entries(prev)) {
+    if (k !== key) next[k] = v;
+  }
+  next[key] = value;
+
+  const protectedKeys = new Set([key, ...keepKeys.filter(Boolean)]);
+  let entries = Object.entries(next);
+  let totalChars = entries.reduce((sum, [, v]) => sum + v.length, 0);
+
+  if (entries.length <= MAX_FILE_CACHE_ENTRIES && totalChars <= MAX_FILE_CACHE_CHARS) {
+    return next;
+  }
+
+  for (const [k, v] of entries) {
+    if (entries.length <= MAX_FILE_CACHE_ENTRIES && totalChars <= MAX_FILE_CACHE_CHARS) break;
+    if (protectedKeys.has(k)) continue;
+    delete next[k];
+    totalChars -= v.length;
+    entries = Object.entries(next);
+  }
+  return next;
+}
+
 export function WorkspaceFilesPane({
   task,
   workspaceFiles,
@@ -464,6 +497,7 @@ export function WorkspaceFilesPane({
     setPreviewFile,
     openFileInInspector,
     refreshDiff,
+    refreshTaskFiles,
     selectTask,
     insertTextIntoComposer,
     setViewMode: setMainViewMode,
@@ -629,12 +663,12 @@ export function WorkspaceFilesPane({
       setLoadingPath(normalized);
       try {
         const res = await api.readArtifact(task.id, normalized);
-        setContentCache((prev) => ({ ...prev, [normalized]: res.content }));
+        setContentCache((prev) => putBoundedContentCache(prev, normalized, res.content));
         setDraft(res.content);
         setPreviewFile({ path: normalized, content: res.content });
       } catch {
         const fallback = t.inspector.readFailed;
-        setContentCache((prev) => ({ ...prev, [normalized]: fallback }));
+        setContentCache((prev) => putBoundedContentCache(prev, normalized, fallback));
         setDraft('');
       } finally {
         setLoadingPath((curr) => (curr === normalized ? null : curr));
@@ -751,7 +785,7 @@ export function WorkspaceFilesPane({
     setLoadingPath(activePath);
     try {
       const res = await api.readArtifact(task.id, activePath);
-      setContentCache((prev) => ({ ...prev, [activePath]: res.content }));
+      setContentCache((prev) => putBoundedContentCache(prev, activePath, res.content));
       setDraft(res.content);
       setPreviewFile({ path: activePath, content: res.content });
       showQuickToast(isZh ? '已从磁盘重新加载' : 'Reloaded from disk', 'ok');
@@ -766,11 +800,11 @@ export function WorkspaceFilesPane({
     if (!task || refreshingTree) return;
     setRefreshingTree(true);
     try {
-      await selectTask(task.id);
+      await Promise.all([selectTask(task.id), refreshTaskFiles(task.id, true)]);
     } finally {
       setRefreshingTree(false);
     }
-  }, [refreshingTree, selectTask, task]);
+  }, [refreshingTree, refreshTaskFiles, selectTask, task]);
 
   const handleCopyPath = useCallback(
     async (text: string, label?: string) => {
@@ -814,7 +848,7 @@ export function WorkspaceFilesPane({
     if (!previewFile?.path) return;
     const normalized = previewFile.path.replace(/\\/g, '/');
     setViewMode('explorer');
-    setContentCache((prev) => ({ ...prev, [normalized]: previewFile.content }));
+    setContentCache((prev) => putBoundedContentCache(prev, normalized, previewFile.content));
     setOpenTabs((prev) => (prev.includes(normalized) ? prev : [...prev, normalized]));
     setActivePath(normalized);
     setDraft(previewFile.content);
@@ -1152,7 +1186,7 @@ export function WorkspaceFilesPane({
     setSaving(true);
     try {
       await api.writeTaskFile(task.id, activePath, draft);
-      setContentCache((prev) => ({ ...prev, [activePath]: draft }));
+      setContentCache((prev) => putBoundedContentCache(prev, activePath, draft));
       setPreviewFile({ path: activePath, content: draft });
       setEditing(false);
       showQuickToast(isZh ? '已保存' : 'Saved', 'ok');

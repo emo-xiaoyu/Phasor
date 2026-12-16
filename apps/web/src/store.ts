@@ -249,7 +249,125 @@ const CANVAS_STORAGE_KEY = 'phasor.canvas.v1';
 const CANVAS_MAX_UNDO = 30;
 const CANVAS_DEFAULT_ACCENTS: CanvasAccent[] = ['slate', 'slate', 'violet', 'sage', 'sky', 'amber'];
 const inFlightHydrations = new Set<string>();
+const inFlightFileFetches = new Map<string, Promise<string[]>>();
+const TASK_PAYLOAD_LRU_LIMIT = 6;
 const openedAuthUrls = new Set<string>();
+
+function evictInactiveTaskPayloads(params: {
+  accessOrder: string[];
+  touchedIds: string[];
+  selectedTaskId: string | null;
+  viewMode: MainViewMode;
+  tasks: Task[];
+  runsByTask: Record<string, Run[]>;
+  canvasItems: CanvasWindowLayout[];
+  nodesByTask: Record<string, EventNode[]>;
+  artifactsByTask: Record<string, Artifact[]>;
+  diffByTask: Record<string, DiffResponse>;
+  filesByTask: Record<string, string[]>;
+  hydratedTaskIds: Record<string, boolean>;
+}): {
+  taskAccessOrder: string[];
+  nodesByTask: Record<string, EventNode[]>;
+  artifactsByTask: Record<string, Artifact[]>;
+  diffByTask: Record<string, DiffResponse>;
+  filesByTask: Record<string, string[]>;
+  hydratedTaskIds: Record<string, boolean>;
+} {
+  const {
+    accessOrder,
+    touchedIds,
+    selectedTaskId,
+    viewMode,
+    tasks,
+    runsByTask,
+    canvasItems
+  } = params;
+
+  const nextOrder = [
+    ...touchedIds.filter(Boolean),
+    ...accessOrder.filter((id) => id && !touchedIds.includes(id))
+  ].slice(0, 32);
+
+  const pinned = new Set<string>();
+  if (selectedTaskId) {
+    pinned.add(selectedTaskId);
+    const sel = tasks.find((t) => t.id === selectedTaskId);
+    const rootId = sel?.parentTaskId ?? selectedTaskId;
+    pinned.add(rootId);
+    for (const t of tasks) {
+      if (t.parentTaskId === rootId && !t.archived) {
+        pinned.add(t.id);
+      }
+    }
+  }
+  if (viewMode === 'canvas') {
+    for (const item of canvasItems) {
+      pinned.add(item.taskId);
+    }
+  }
+  for (const t of tasks) {
+    if (
+      t.status === 'running' ||
+      (runsByTask[t.id] ?? []).some((r) => r.status === 'running')
+    ) {
+      pinned.add(t.id);
+    }
+  }
+
+  let lruKept = 0;
+  for (const id of nextOrder) {
+    if (pinned.has(id)) continue;
+    if (lruKept < TASK_PAYLOAD_LRU_LIMIT) {
+      pinned.add(id);
+      lruKept += 1;
+    }
+  }
+
+  let evictedAny = false;
+  for (const key of Object.keys(params.hydratedTaskIds)) {
+    if (!pinned.has(key)) {
+      evictedAny = true;
+      break;
+    }
+  }
+  if (!evictedAny) {
+    for (const key of Object.keys(params.filesByTask)) {
+      if (!pinned.has(key)) {
+        evictedAny = true;
+        break;
+      }
+    }
+  }
+
+  if (!evictedAny) {
+    return {
+      taskAccessOrder: nextOrder,
+      nodesByTask: params.nodesByTask,
+      artifactsByTask: params.artifactsByTask,
+      diffByTask: params.diffByTask,
+      filesByTask: params.filesByTask,
+      hydratedTaskIds: params.hydratedTaskIds
+    };
+  }
+
+  const filterRecord = <T>(rec: Record<string, T>): Record<string, T> => {
+    const out: Record<string, T> = {};
+    for (const [k, v] of Object.entries(rec)) {
+      if (pinned.has(k)) out[k] = v;
+    }
+    return out;
+  };
+
+  return {
+    taskAccessOrder: nextOrder,
+    nodesByTask: filterRecord(params.nodesByTask),
+    artifactsByTask: filterRecord(params.artifactsByTask),
+    diffByTask: filterRecord(params.diffByTask),
+    filesByTask: filterRecord(params.filesByTask),
+    hydratedTaskIds: filterRecord(params.hydratedTaskIds)
+  };
+}
 
 export interface AgentAuthModalState {
   open: boolean;
@@ -464,6 +582,7 @@ interface PhasorUiState {
   diffByTask: Record<string, DiffResponse>;
   filesByTask: Record<string, string[]>;
   hydratedTaskIds: Record<string, boolean>;
+  taskAccessOrder: string[];
   quotas: QuotaProfile[];
   settings: PhasorSettings;
   systemProxy: string | null;
@@ -594,6 +713,7 @@ interface PhasorUiState {
   selectTask: (taskId: string | null) => Promise<void>;
   hydrateTasks: (taskIds: string[]) => Promise<void>;
   refreshDiff: (taskId: string) => Promise<void>;
+  refreshTaskFiles: (taskId: string, force?: boolean) => Promise<string[]>;
   applyWsEvent: (evt: WsEvent) => void;
 
   ensureCanvasInitialized: () => void;
@@ -781,6 +901,7 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
   diffByTask: {},
   filesByTask: {},
   hydratedTaskIds: {},
+  taskAccessOrder: [],
   quotas: [],
   settings: DEFAULT_SETTINGS,
   systemProxy: null,
@@ -1242,7 +1363,8 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
   async openFileInInspector(taskId, filePath, options) {
     const stateNow = get();
     const task = stateNow.tasks.find((t) => t.id === taskId);
-    const workspaceFiles = stateNow.filesByTask[taskId] ?? [];
+    const workspaceFiles =
+      stateNow.filesByTask[taskId] ?? (await get().refreshTaskFiles(taskId));
     const parsed = parseFileReference(filePath, {
       worktreePath: task?.worktreePath,
       repoPath: task?.repoPath,
@@ -1335,7 +1457,7 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
         showRelations: get().canvasShowRelations
       });
     }
-    if (validCanvasItems.length > 0) {
+    if (validCanvasItems.length > 0 && get().viewMode === 'canvas') {
       void get().hydrateTasks(validCanvasItems.map((i) => i.taskId));
     }
     void get().refreshRuntimeTargets();
@@ -1462,21 +1584,37 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
         : {})
     });
     if (!taskId) return;
-    const [runs, nodes, artifacts, diff, files] = await Promise.all([
+    const [runs, nodes, artifacts, diff] = await Promise.all([
       api.listRuns(taskId),
       api.listTree(taskId),
       api.listArtifacts(taskId),
-      api.getDiff(taskId),
-      api.listTaskFiles(taskId)
+      api.getDiff(taskId)
     ]);
-    set((state) => ({
-      runsByTask: { ...state.runsByTask, [taskId]: runs },
-      nodesByTask: { ...state.nodesByTask, [taskId]: nodes },
-      artifactsByTask: { ...state.artifactsByTask, [taskId]: artifacts },
-      diffByTask: { ...state.diffByTask, [taskId]: diff },
-      filesByTask: { ...state.filesByTask, [taskId]: files },
-      hydratedTaskIds: { ...state.hydratedTaskIds, [taskId]: true }
-    }));
+    set((state) => {
+      const mergedNodes = { ...state.nodesByTask, [taskId]: nodes };
+      const mergedArtifacts = { ...state.artifactsByTask, [taskId]: artifacts };
+      const mergedDiff = { ...state.diffByTask, [taskId]: diff };
+      const mergedHydrated = { ...state.hydratedTaskIds, [taskId]: true };
+      const mergedRuns = { ...state.runsByTask, [taskId]: runs };
+      const evicted = evictInactiveTaskPayloads({
+        accessOrder: state.taskAccessOrder,
+        touchedIds: [taskId],
+        selectedTaskId: state.selectedTaskId,
+        viewMode: state.viewMode,
+        tasks: state.tasks,
+        runsByTask: mergedRuns,
+        canvasItems: state.canvasItems,
+        nodesByTask: mergedNodes,
+        artifactsByTask: mergedArtifacts,
+        diffByTask: mergedDiff,
+        filesByTask: state.filesByTask,
+        hydratedTaskIds: mergedHydrated
+      });
+      return {
+        runsByTask: mergedRuns,
+        ...evicted
+      };
+    });
   },
 
   async hydrateTasks(taskIds) {
@@ -1491,14 +1629,13 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
       const results = await Promise.all(
         toFetch.map(async (id) => {
           try {
-            const [runs, nodes, artifacts, diff, files] = await Promise.all([
+            const [runs, nodes, artifacts, diff] = await Promise.all([
               api.listRuns(id),
               api.listTree(id),
               api.listArtifacts(id),
-              api.getDiff(id),
-              api.listTaskFiles(id)
+              api.getDiff(id)
             ]);
-            return { id, runs, nodes, artifacts, diff, files, ok: true as const };
+            return { id, runs, nodes, artifacts, diff, ok: true as const };
           } catch {
             return { id, ok: false as const };
           }
@@ -1510,8 +1647,8 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
         const nextNodes = { ...prev.nodesByTask };
         const nextArtifacts = { ...prev.artifactsByTask };
         const nextDiff = { ...prev.diffByTask };
-        const nextFiles = { ...prev.filesByTask };
         const nextHydrated = { ...prev.hydratedTaskIds };
+        const hydratedNow: string[] = [];
 
         for (const res of results) {
           if (!res.ok) continue;
@@ -1519,22 +1656,56 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
           nextNodes[res.id] = res.nodes;
           nextArtifacts[res.id] = res.artifacts;
           nextDiff[res.id] = res.diff;
-          nextFiles[res.id] = res.files;
           nextHydrated[res.id] = true;
+          hydratedNow.push(res.id);
         }
 
-        return {
+        const evicted = evictInactiveTaskPayloads({
+          accessOrder: prev.taskAccessOrder,
+          touchedIds: hydratedNow,
+          selectedTaskId: prev.selectedTaskId,
+          viewMode: prev.viewMode,
+          tasks: prev.tasks,
           runsByTask: nextRuns,
+          canvasItems: prev.canvasItems,
           nodesByTask: nextNodes,
           artifactsByTask: nextArtifacts,
           diffByTask: nextDiff,
-          filesByTask: nextFiles,
+          filesByTask: prev.filesByTask,
           hydratedTaskIds: nextHydrated
+        });
+
+        return {
+          runsByTask: nextRuns,
+          ...evicted
         };
       });
     } finally {
       toFetch.forEach((id) => inFlightHydrations.delete(id));
     }
+  },
+
+  async refreshTaskFiles(taskId, force = false) {
+    if (!taskId) return [];
+    const existing = get().filesByTask[taskId];
+    if (!force && existing) return existing;
+    const inflight = inFlightFileFetches.get(taskId);
+    if (inflight) return inflight;
+
+    const req = api
+      .listTaskFiles(taskId)
+      .then((files) => {
+        set((state) => ({
+          filesByTask: { ...state.filesByTask, [taskId]: files }
+        }));
+        return files;
+      })
+      .catch(() => get().filesByTask[taskId] ?? [])
+      .finally(() => {
+        inFlightFileFetches.delete(taskId);
+      });
+    inFlightFileFetches.set(taskId, req);
+    return req;
   },
 
   async refreshDiff(taskId) {
