@@ -177,7 +177,9 @@ export function attributeProcessesToTasks(params: {
     }
   >();
 
-  const processes: ProcessResourceSample[] = rawProcesses.map((proc) => {
+  const processes: ProcessResourceSample[] = [];
+  for (let i = 0; i < rawProcesses.length; i += 1) {
+    const proc = rawProcesses[i];
     const owner = pidOwner.get(proc.pid) ?? null;
     const isSelfMonitor = proc.name.toLowerCase().includes('phasor-resource-monitor');
     const isKillable =
@@ -206,19 +208,21 @@ export function attributeProcessesToTasks(params: {
       taskAgg.set(owner.id, agg);
     }
 
-    return {
-      pid: proc.pid,
-      parentPid: proc.parentPid,
-      name: proc.name,
-      cpuPercent: round1(proc.cpuPercent),
-      memoryBytes: proc.memoryBytes,
-      command: proc.command,
-      taskId: owner?.id ?? null,
-      runId: null,
-      agentId: owner?.activeAgentId ?? null,
-      killable: isKillable
-    };
-  });
+    if (i < 24 || isKillable || owner !== null) {
+      processes.push({
+        pid: proc.pid,
+        parentPid: proc.parentPid,
+        name: proc.name,
+        cpuPercent: round1(proc.cpuPercent),
+        memoryBytes: proc.memoryBytes,
+        command: proc.command,
+        taskId: owner?.id ?? null,
+        runId: null,
+        agentId: owner?.activeAgentId ?? null,
+        killable: isKillable
+      });
+    }
+  }
 
   const taskUsages: TaskResourceUsage[] = [...taskAgg.values()]
     .map((agg) => ({
@@ -473,7 +477,7 @@ export class ResourceMonitorService {
       cpuPercent: clampPct(report.cpuPercent),
       memoryPercent,
       memoryUsedBytes: report.memoryUsedBytes,
-      activeProcessCount: processes.filter((p) => p.killable).length
+      activeProcessCount: killablePids.size
     };
     this.pushHistory(historyPoint);
 
