@@ -776,6 +776,19 @@ export class PhasorStore {
         updatedAt: now
       },
       {
+        id: 'profile-workbuddy-main',
+        name: 'WorkBuddy Local Auth',
+        agentId: 'workbuddy',
+        envOverrides: {},
+        quotaUsedPercent: 0,
+        status: 'healthy',
+        isDefault: true,
+        autoFallback: true,
+        fallbackAgentId: null,
+        fallbackProfileId: null,
+        updatedAt: now
+      },
+      {
         id: 'profile-grok-main',
         name: 'Grok ACP Local Auth',
         agentId: 'grok',
@@ -804,34 +817,6 @@ export class PhasorStore {
     ];
 
     let changed = false;
-
-    // Migrate any legacy 'workbuddy' persisted records to canonical 'codebuddy'
-    for (const p of this.state.quotaProfiles) {
-      if (p.agentId === 'workbuddy') {
-        p.agentId = 'codebuddy';
-        if (p.id === 'profile-workbuddy-main') p.id = 'profile-codebuddy-main';
-        if (p.name.includes('WorkBuddy')) p.name = p.name.replace(/WorkBuddy/g, 'CodeBuddy');
-        if (p.planLabel?.includes('WorkBuddy')) p.planLabel = p.planLabel.replace(/WorkBuddy/g, 'CodeBuddy');
-        changed = true;
-      }
-    }
-    for (const t of this.state.tasks) {
-      if (t.activeAgentId === 'workbuddy') {
-        t.activeAgentId = 'codebuddy';
-        changed = true;
-      }
-      if (t.sessionIds && 'workbuddy' in t.sessionIds) {
-        t.sessionIds.codebuddy = t.sessionIds.workbuddy;
-        delete t.sessionIds.workbuddy;
-        changed = true;
-      }
-    }
-    for (const prov of this.state.settings.providers ?? []) {
-      if (prov.targetAgents.includes('workbuddy')) {
-        prov.targetAgents = [...new Set(prov.targetAgents.map((a) => (a === 'workbuddy' ? 'codebuddy' : a)))];
-        changed = true;
-      }
-    }
 
     for (const def of defaults) {
       if (!this.state.quotaProfiles.some((p) => p.agentId === def.agentId)) {

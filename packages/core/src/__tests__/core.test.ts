@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { EventNode, Task } from '@phasor/protocol';
+import { UnifiedProviderSchema, type EventNode, type Task } from '@phasor/protocol';
 import {
   buildAgentSwitchContextPrompt,
   captureGitDiff,
@@ -149,6 +149,64 @@ describe('PhasorStore', () => {
     store.saveSettings(updated);
     const reloaded = new PhasorStore(dir);
     expect(reloaded.getSettings().permissions.defaultExecutionMode).toBe('accept-edits');
+  });
+
+  it('preserves workbuddy tasks, sessionIds, profiles, and provider targets across restarts', () => {
+    const dir = makeTempDir();
+    const now = new Date().toISOString();
+    const store = new PhasorStore(dir);
+
+    store.upsertTask({
+      id: 'task-wb-1',
+      title: 'WorkBuddy Session',
+      description: '',
+      repoPath: dir,
+      branchName: 'main',
+      worktreePath: dir,
+      useWorktree: false,
+      status: 'review',
+      activeAgentId: 'workbuddy',
+      activeProfileId: 'profile-workbuddy-main',
+      activeModel: 'hy4-flash',
+      executionMode: 'full-auto',
+      reasoningEffort: 'high',
+      previewUrl: null,
+      sessionIds: { workbuddy: 'wb-session-123' },
+      kind: 'task',
+      parentTaskId: null,
+      subTopicKind: null,
+      forkFromNodeId: null,
+      worktreeMode: 'isolated',
+      priority: 'normal',
+      tags: [],
+      checklist: [],
+      archived: false,
+      pinned: false,
+      createdAt: now,
+      updatedAt: now
+    });
+
+    const settings = store.getSettings();
+    settings.providers = [
+      UnifiedProviderSchema.parse({
+        id: 'prov-wb',
+        name: 'Custom WorkBuddy Provider',
+        protocol: 'openai',
+        baseUrl: 'https://example.com/v1',
+        apiKey: 'sk-test-wb',
+        targetAgents: ['workbuddy']
+      })
+    ];
+    store.saveSettings(settings);
+    store.flushSync();
+
+    const reloaded = new PhasorStore(dir);
+    const task = reloaded.getTask('task-wb-1');
+    expect(task?.activeAgentId).toBe('workbuddy');
+    expect(task?.sessionIds?.workbuddy).toBe('wb-session-123');
+    expect(task?.sessionIds?.codebuddy).toBeUndefined();
+    expect(reloaded.listQuotaProfiles().some((p) => p.agentId === 'workbuddy')).toBe(true);
+    expect(reloaded.getSettings().providers[0]?.targetAgents).toEqual(['workbuddy']);
   });
 });
 
