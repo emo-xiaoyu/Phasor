@@ -174,4 +174,39 @@ describe('subagent-tracker', () => {
     expect(workers[0].status).toBe('completed');
     expect(workers[0].resultPreview).toContain('0 issues');
   });
+
+  it('expands OMP batch task({ tasks: [...] }) into individual subagent worker cards', () => {
+    const nodes: EventNode[] = [
+      mkNode({
+        id: 'omp-1',
+        agentId: 'omp',
+        type: 'tool_call',
+        title: 'OMP Subagent: Greeter1, Greeter2, Greeter3, Greeter4',
+        meta: { toolCallId: 'omp-call-1', toolName: 'task', stepType: 'subagent' },
+        content: JSON.stringify({
+          agent: 'task',
+          tasks: [
+            { name: 'Greeter1', task: 'Say hi as Greeter1' },
+            { name: 'Greeter2', task: 'Say hi as Greeter2' },
+            { name: 'Greeter3', task: 'Say hi as Greeter3' },
+            { name: 'Greeter4', task: 'Say hi as Greeter4' }
+          ]
+        })
+      }),
+      mkNode({
+        id: 'omp-2',
+        agentId: 'omp',
+        type: 'tool_result',
+        title: 'OMP Tool Result: task',
+        meta: { toolCallId: 'omp-call-1', toolName: 'task' },
+        content: 'All 4 greeters replied.',
+        createdAt: '2026-12-07T12:00:17.000Z'
+      })
+    ];
+
+    const workers = extractSubagentWorkers(nodes, false);
+    expect(workers).toHaveLength(4);
+    expect(workers.map((w) => w.role)).toEqual(['Greeter1', 'Greeter2', 'Greeter3', 'Greeter4']);
+    expect(workers.every((w) => w.status === 'completed')).toBe(true);
+  });
 });

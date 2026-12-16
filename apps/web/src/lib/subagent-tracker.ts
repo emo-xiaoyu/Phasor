@@ -148,6 +148,35 @@ export function extractSubagentWorkers(
           (parsed?.input as Record<string, unknown> | undefined) ??
           parsed ??
           {};
+        const batchTasks = Array.isArray(params.tasks)
+          ? (params.tasks as Array<Record<string, unknown>>).filter(
+              (item): item is Record<string, unknown> => Boolean(item && typeof item === 'object')
+            )
+          : [];
+        if (batchTasks.length > 1) {
+          const parentAgent = String(params.agent ?? params.subagent_type ?? '').trim();
+          batchTasks.forEach((item, idx) => {
+            const itemRole = String(
+              item.name ?? item.id ?? item.role ?? item.description ?? item.title ?? `Subagent ${idx + 1}`
+            ).trim();
+            const itemType = String(item.agent ?? item.type_name ?? parentAgent).trim();
+            const itemPrompt = String(
+              item.task ?? item.assignment ?? item.prompt ?? item.initial_prompt ?? item.description ?? ''
+            ).trim();
+            const worker: SubagentWorkerState = {
+              id: `${baseKey}-task-${idx}`,
+              callId: callId || undefined,
+              role: itemRole || itemType || `Subagent ${idx + 1}`,
+              typeName: itemType,
+              prompt: itemPrompt,
+              status: runIsFinished ? 'completed' : 'running',
+              startedAtMs: tsMs
+            };
+            workers.push(worker);
+            registerWorkerCallId(callId, worker);
+          });
+          continue;
+        }
         const metaRole =
           typeof node.meta?.subagentRole === 'string' ? node.meta.subagentRole.trim() : '';
         const metaType =
