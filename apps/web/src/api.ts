@@ -174,6 +174,7 @@ declare global {
       ) => Promise<{ ok: boolean; filePath?: string; error?: string }>;
       onCloseRequested?: (callback: () => void) => () => void;
       confirmClose?: (action: 'minimize' | 'quit') => Promise<boolean>;
+      restartApp?: () => Promise<boolean>;
     };
   }
 }

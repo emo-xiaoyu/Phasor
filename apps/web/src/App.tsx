@@ -30,6 +30,13 @@ import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { api, connectWs, setStoredAccessToken, type AppUpdateCheckInfo } from './api';
 import { registerBrowserPanelOpener, startBrowserBridgeClient } from './lib/browserBridge';
+import {
+  computeMilestones,
+  isOnboardingCompleted,
+  type MilestoneLocalFlags,
+  patchMilestoneFlags,
+  readMilestoneFlags
+} from './lib/milestones';
 import { applePanelSpring, viewTransitionVariants } from './lib/motion';
 import { AgentBrandIcon } from './components/AgentBrandIcon';
 import { ApprovalDock } from './components/ApprovalDock';
@@ -82,6 +89,15 @@ const StatusBarQuotaPopover = lazy(() =>
 );
 const ResourceMonitorPopover = lazy(() =>
   import('./components/ResourceMonitorPopover').then((m) => ({ default: m.ResourceMonitorPopover }))
+);
+const OnboardingModal = lazy(() =>
+  import('./components/OnboardingModal').then((m) => ({ default: m.OnboardingModal }))
+);
+const MilestonesModal = lazy(() =>
+  import('./components/MilestonesModal').then((m) => ({ default: m.MilestonesModal }))
+);
+const FeedbackModal = lazy(() =>
+  import('./components/FeedbackModal').then((m) => ({ default: m.FeedbackModal }))
 );
 
 function ViewFallback({ label }: { label: string }) {
@@ -194,6 +210,18 @@ export function App() {
   const showResourceStatusBar = usePhasorStore((s) => s.settings.resources?.showStatusBar !== false);
   const [showResourcePopover, setShowResourcePopover] = useState(false);
 
+  const { tasks, runsByTask, canvasItemsCount, botState, settingsProjects, settingsProviders } =
+    usePhasorStore(
+      useShallow((s) => ({
+        tasks: s.tasks,
+        runsByTask: s.runsByTask,
+        canvasItemsCount: s.canvasItems.length,
+        botState: s.botState,
+        settingsProjects: s.settings.projects,
+        settingsProviders: s.settings.providers
+      }))
+    );
+
   const { locale, t, toggleLocale } = useI18n();
   const isZh = locale === 'zh';
   const [openQuotaAgentId, setOpenQuotaAgentId] = useState<AgentId | null>(null);
@@ -204,6 +232,72 @@ export function App() {
   const [authError, setAuthError] = useState<string | null>(null);
   const [appUpdateInfo, setAppUpdateInfo] = useState<AppUpdateCheckInfo | null>(null);
   const [showUpdateModal, setShowUpdateModal] = useState(false);
+  const [showOnboardingModal, setShowOnboardingModal] = useState(false);
+  const [showMilestonesModal, setShowMilestonesModal] = useState(false);
+  const [showFeedbackModal, setShowFeedbackModal] = useState(false);
+  const [milestoneFlags, setMilestoneFlags] = useState<MilestoneLocalFlags>(() =>
+    readMilestoneFlags()
+  );
+  const [onboardingDone, setOnboardingDone] = useState<boolean>(() => isOnboardingCompleted());
+
+  useEffect(() => {
+    if (authState !== 'authenticated') return;
+    if (!isOnboardingCompleted()) {
+      setShowOnboardingModal(true);
+    }
+  }, [authState]);
+
+  useEffect(() => {
+    if (viewMode === 'board' || viewMode === 'canvas') {
+      if (!milestoneFlags.visitedBoardOrCanvas) {
+        setMilestoneFlags(patchMilestoneFlags({ visitedBoardOrCanvas: true }));
+      }
+    }
+  }, [viewMode, milestoneFlags.visitedBoardOrCanvas]);
+
+  useEffect(() => {
+    if (showInspector && !milestoneFlags.openedInspector) {
+      setMilestoneFlags(patchMilestoneFlags({ openedInspector: true }));
+    }
+  }, [showInspector, milestoneFlags.openedInspector]);
+
+  const milestoneSummary = useMemo(
+    () =>
+      computeMilestones({
+        agents,
+        tasks,
+        runsByTask,
+        canvasItemsCount,
+        botState,
+        settings: {
+          projects: settingsProjects,
+          providers: settingsProviders
+        },
+        flags: milestoneFlags,
+        onboardingCompleted: onboardingDone
+      }),
+    [
+      agents,
+      tasks,
+      runsByTask,
+      canvasItemsCount,
+      botState,
+      settingsProjects,
+      settingsProviders,
+      milestoneFlags,
+      onboardingDone
+    ]
+  );
+
+  const handleUpdateCheckedFromMenu = (
+    info: AppUpdateCheckInfo,
+    openModalIfAvailable: boolean
+  ) => {
+    setAppUpdateInfo(info);
+    if (openModalIfAvailable && info.updateAvailable) {
+      setShowUpdateModal(true);
+    }
+  };
 
   useEffect(() => {
     if (authState !== 'authenticated') return;
@@ -820,7 +914,14 @@ export function App() {
       {/* Main 3-Pane Workspace */}
       <div className="relative flex flex-1 overflow-hidden">
         <div className="hidden h-full md:flex">
-          <Sidebar />
+          <Sidebar
+            milestoneSummary={milestoneSummary}
+            updateAvailable={Boolean(appUpdateInfo?.updateAvailable)}
+            onOpenMilestones={() => setShowMilestonesModal(true)}
+            onOpenFeedback={() => setShowFeedbackModal(true)}
+            onOpenOnboarding={() => setShowOnboardingModal(true)}
+            onUpdateChecked={handleUpdateCheckedFromMenu}
+          />
         </div>
         {mobileSidebarOpen && (
           <div className="fixed inset-0 z-50 flex md:hidden">
@@ -831,7 +932,23 @@ export function App() {
               className="fixed inset-0 bg-slate-900/35 backdrop-blur-[1px]"
             />
             <div className="relative z-10 flex h-full max-w-[85vw] shadow-2xl">
-              <Sidebar />
+              <Sidebar
+                milestoneSummary={milestoneSummary}
+                updateAvailable={Boolean(appUpdateInfo?.updateAvailable)}
+                onOpenMilestones={() => {
+                  setMobileSidebarOpen(false);
+                  setShowMilestonesModal(true);
+                }}
+                onOpenFeedback={() => {
+                  setMobileSidebarOpen(false);
+                  setShowFeedbackModal(true);
+                }}
+                onOpenOnboarding={() => {
+                  setMobileSidebarOpen(false);
+                  setShowOnboardingModal(true);
+                }}
+                onUpdateChecked={handleUpdateCheckedFromMenu}
+              />
             </div>
           </div>
         )}
@@ -1197,6 +1314,37 @@ export function App() {
           onClose={() => setShowUpdateModal(false)}
           onRechecked={(fresh) => setAppUpdateInfo(fresh)}
         />
+      )}
+
+      {showOnboardingModal && (
+        <Suspense fallback={null}>
+          <OnboardingModal
+            onClose={() => {
+              setShowOnboardingModal(false);
+              setOnboardingDone(true);
+              setMilestoneFlags(readMilestoneFlags());
+            }}
+          />
+        </Suspense>
+      )}
+
+      {showMilestonesModal && (
+        <Suspense fallback={null}>
+          <MilestonesModal
+            summary={milestoneSummary}
+            onClose={() => setShowMilestonesModal(false)}
+            onOpenOnboarding={() => setShowOnboardingModal(true)}
+          />
+        </Suspense>
+      )}
+
+      {showFeedbackModal && (
+        <Suspense fallback={null}>
+          <FeedbackModal
+            appVersion={appUpdateInfo?.currentVersion}
+            onClose={() => setShowFeedbackModal(false)}
+          />
+        </Suspense>
       )}
 
       {closePromptOpen && (

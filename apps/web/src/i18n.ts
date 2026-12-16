@@ -1419,6 +1419,129 @@ export const MESSAGES = {
         statusCancelled: '已取消',
         statusPaused: '已暂停'
       }
+    },
+    quickMenu: {
+      triggerTitle: '菜单与帮助',
+      milestones: '里程碑',
+      settings: '设置',
+      sendFeedback: '发送反馈',
+      onboarding: '入门引导',
+      docs: '文档',
+      changelog: '变更日志',
+      github: 'GitHub',
+      checkUpdates: '检查更新',
+      checkingUpdates: '正在检查更新...',
+      upToDate: '已是最新版本',
+      updateFound: '发现新版本',
+      updateCheckFailed: '检查更新失败',
+      restartPhasor: '重启 Phasor',
+      restarting: '正在重启...'
+    },
+    onboarding: {
+      stepIndicator: '第 {current} / {total} 步',
+      skip: '跳过引导',
+      prev: '上一步',
+      next: '下一步',
+      finish: '开始使用 Phasor',
+      welcomeBadge: '首次开启 · 入门引导',
+      welcomeTitle: '欢迎来到 Phasor',
+      welcomeSubtitle: '本地优先的多 Agent 编排与交付工作台。统一调度多引擎、隔离 Git Worktree、实时掌控每一步执行。',
+      languageLabel: '界面语言',
+      feature1Title: '多引擎统一接入',
+      feature1Desc: '原生 ACP 与混合桥接并存，一键管理 Antigravity、Claude Code、Codex、Gemini 等引擎与账号池。',
+      feature2Title: '并行编排与协作子主题',
+      feature2Desc: '用 @agent 发起并行/串行/DAG 委派，或一键派生隔离 Git Worktree 子主题分屏协同。',
+      feature3Title: '全链路可观测工作台',
+      feature3Desc: '聊天流、任务看板、空间画布三视图同步，右下角 5 合 1 检查器集成文件、Git、过程树、浏览器与终端。',
+      enginesTitle: '检测你的 Agent 引擎',
+      enginesSubtitle: 'Phasor 已自动扫描本机可用的 Agent CLI。你可以直接继续，或随时前往设置安装与登录更多引擎。',
+      enginesReadyCount: '已就绪 {count} 个引擎',
+      enginesNoneReady: '暂未检测到已登录的外部引擎，可先体验设置安装或配置服务商 API Key',
+      engineStatusReady: '已就绪',
+      engineStatusNeedAuth: '已安装 · 待登录',
+      engineStatusNotInstalled: '未安装',
+      openEnginesSettings: '前往引擎设置',
+      openProvidersSettings: '配置 API 服务商',
+      workflowsTitle: '核心工作流速览',
+      workflowsSubtitle: '掌握以下 4 个高频能力，即可高效驾驭多 Agent 协同开发。',
+      wf1Title: '轻量会话 vs 工程任务',
+      wf1Desc: '「会话」适合随时提问与轻量调试；「任务」自动创建隔离 Git Worktree 分支，安全修改代码并一键合并。',
+      wf2Title: '@agent 委派与分屏子主题',
+      wf2Desc: '在输入框中 @claude @codex 同时委派多引擎并查看详情抽屉；复杂改动可「+ 新建子主题」并行交付。',
+      wf3Title: '三视图与 5 合 1 检查器',
+      wf3Desc: '顶部切换聊天流 / 看板 / 空间画布，底部状态栏随时呼出文件、Git Diff、过程树、内置浏览器与终端。',
+      wf4Title: '个人助手 Bot 与内置生态',
+      wf4Desc: '内置 47 项 MCP 工具与自动同步 Skills，开启 Bot 即可定时巡检、生成日报并联动桌面/移动端。',
+      readyTitle: '一切就绪，开启首次任务',
+      readySubtitle: '选择一个快捷入口立即开始，或直接进入工作台。随时可从左下角菜单重温「入门引导」与查看「里程碑」。',
+      actionNewSessionTitle: '新建轻量会话',
+      actionNewSessionDesc: '立刻和 Agent 开始对话、探索代码或委派分析。',
+      actionNewTaskTitle: '新建工程任务',
+      actionNewTaskDesc: '绑定本地仓库并自动分配独立 Worktree 分支。',
+      actionConfigureAgentsTitle: '管理引擎与账号',
+      actionConfigureAgentsDesc: '安装 CLI、登录官方账号或分发自定义服务商。',
+      footerTip: '提示：点击左下角菜单图标可随时重新打开入门引导。'
+    },
+    milestones: {
+      title: 'Phasor 里程碑',
+      subtitle: '逐步解锁多 Agent 编排工作台的核心能力',
+      progressLabel: '已完成 {done} / {total}',
+      allCompletedBanner: '恭喜！你已解锁全部 Phasor 核心里程碑。',
+      doneBadge: '已完成',
+      todoBadge: '待解锁',
+      goAction: '去体验',
+      close: '关闭',
+      items: {
+        onboarding: {
+          title: '完成入门引导',
+          desc: '浏览 Phasor 首次引导，了解多引擎编排与工作台布局。'
+        },
+        connect_engine: {
+          title: '连接首个 Agent 引擎',
+          desc: '登录至少一个本机 Agent CLI，或配置第三方 API 服务商。'
+        },
+        first_session: {
+          title: '创建第一个会话或任务',
+          desc: '新建一个轻量对话会话或绑定仓库的工程任务。'
+        },
+        first_run: {
+          title: '发起首次 Agent 执行',
+          desc: '向 Agent 发送一条指令并观察实时思考流与工具调用。'
+        },
+        multi_agent: {
+          title: '体验多 Agent 协同',
+          desc: '使用两个及以上不同引擎，或派生协作子主题并行处理。'
+        },
+        project_setup: {
+          title: '绑定本地项目工作区',
+          desc: '在设置中添加常用项目，或为任务指定本地 Git 仓库路径。'
+        },
+        spatial_view: {
+          title: '探索多视图与检查器',
+          desc: '切换看板 / 空间画布，或展开右下角 5 合 1 工作台检查器。'
+        },
+        personal_bot: {
+          title: '启用个人助手 Bot',
+          desc: '开启 Phasor Bot，体验巡检、日报与自动化编排。'
+        }
+      }
+    },
+    feedback: {
+      title: '发送反馈',
+      subtitle: '遇到问题或有功能建议？直接提交至 GitHub Issues 或复制诊断报告。',
+      categoryLabel: '反馈类型',
+      catBug: '问题反馈',
+      catFeature: '功能建议',
+      catOther: '使用体验',
+      titleLabel: '简短标题',
+      titlePlaceholder: '例如：Windows 下重启后界面状态未恢复 / 希望支持...',
+      detailLabel: '详细描述',
+      detailPlaceholder: '请描述复现步骤、预期行为或你的使用场景...',
+      includeDiag: '附带本机环境诊断信息（版本、系统平台、已连接引擎数量，不含密钥与代码）',
+      copyReport: '复制反馈内容',
+      copied: '已复制',
+      submitGithub: '前往 GitHub 提交',
+      cancel: '取消'
     }
   },
   en: {
@@ -2837,6 +2960,129 @@ export const MESSAGES = {
         statusCancelled: 'Cancelled',
         statusPaused: 'Paused'
       }
+    },
+    quickMenu: {
+      triggerTitle: 'Menu & Help',
+      milestones: 'Milestones',
+      settings: 'Settings',
+      sendFeedback: 'Send Feedback',
+      onboarding: 'Getting Started',
+      docs: 'Documentation',
+      changelog: 'Changelog',
+      github: 'GitHub',
+      checkUpdates: 'Check for Updates',
+      checkingUpdates: 'Checking for updates...',
+      upToDate: 'Up to date',
+      updateFound: 'Update available',
+      updateCheckFailed: 'Update check failed',
+      restartPhasor: 'Restart Phasor',
+      restarting: 'Restarting...'
+    },
+    onboarding: {
+      stepIndicator: 'Step {current} of {total}',
+      skip: 'Skip',
+      prev: 'Back',
+      next: 'Next',
+      finish: 'Start Using Phasor',
+      welcomeBadge: 'First Launch · Getting Started',
+      welcomeTitle: 'Welcome to Phasor',
+      welcomeSubtitle: 'A local-first multi-agent orchestration workbench. Unify engines, isolate Git worktrees, and observe every step in real time.',
+      languageLabel: 'Language',
+      feature1Title: 'Unified Multi-Engine Access',
+      feature1Desc: 'Native ACP and hybrid bridges for Antigravity, Claude Code, Codex, Gemini, and more with isolated account pools.',
+      feature2Title: 'Parallel Delegation & Sub-Topics',
+      feature2Desc: 'Orchestrate parallel, sequential, or DAG runs via @agent mentions, or spawn isolated Git worktree sub-topics.',
+      feature3Title: 'Synchronized Workbench Views',
+      feature3Desc: 'Switch seamlessly across Chat, Board, and Spatial Canvas with the 5-in-1 Files, Git, Tree, Browser & Terminal inspector.',
+      enginesTitle: 'Detect Your Agent Engines',
+      enginesSubtitle: 'Phasor scanned your local machine for Agent CLIs. You can continue right away or configure engines and providers anytime.',
+      enginesReadyCount: '{count} engine(s) ready',
+      enginesNoneReady: 'No authenticated external engine detected yet. You can install CLIs or add API providers in Settings.',
+      engineStatusReady: 'Ready',
+      engineStatusNeedAuth: 'Installed · Sign in needed',
+      engineStatusNotInstalled: 'Not installed',
+      openEnginesSettings: 'Open Engine Settings',
+      openProvidersSettings: 'Configure API Providers',
+      workflowsTitle: 'Core Workflows at a Glance',
+      workflowsSubtitle: 'Master these four workflows to get the most out of multi-agent collaboration.',
+      wf1Title: 'Sessions vs Engineering Tasks',
+      wf1Desc: 'Use Sessions for fast Q&A and exploration; use Tasks to provision isolated Git worktree branches with safe merge-back.',
+      wf2Title: '@agent Delegation & Split Sub-Topics',
+      wf2Desc: 'Mention @claude @codex inline to run agents in parallel with live drawers, or create sub-topics for split-screen delivery.',
+      wf3Title: 'Three Views & 5-in-1 Inspector',
+      wf3Desc: 'Jump between Chat, Board, and Canvas up top, and toggle Files, Git Diff, Process Tree, Browser, and Terminal below.',
+      wf4Title: 'Personal Bot & Built-in MCP/Skills',
+      wf4Desc: '47 built-in MCP tools and auto-synced skills out of the box. Enable Bot for patrols, briefings, and scheduled automation.',
+      readyTitle: 'You Are Ready to Launch',
+      readySubtitle: 'Pick a quick action below or jump straight into the workspace. You can revisit Getting Started and Milestones anytime from the bottom-left menu.',
+      actionNewSessionTitle: 'Start a Quick Session',
+      actionNewSessionDesc: 'Chat with an agent immediately to explore code or delegate tasks.',
+      actionNewTaskTitle: 'Create an Engineering Task',
+      actionNewTaskDesc: 'Bind a local repository with an isolated Git worktree branch.',
+      actionConfigureAgentsTitle: 'Manage Engines & Accounts',
+      actionConfigureAgentsDesc: 'Install CLIs, sign in to official accounts, or configure custom providers.',
+      footerTip: 'Tip: Click the bottom-left menu icon anytime to reopen Getting Started.'
+    },
+    milestones: {
+      title: 'Phasor Milestones',
+      subtitle: 'Unlock the core capabilities of your multi-agent workbench',
+      progressLabel: '{done} / {total} completed',
+      allCompletedBanner: 'Awesome! You have unlocked every Phasor core milestone.',
+      doneBadge: 'Done',
+      todoBadge: 'To Do',
+      goAction: 'Try Now',
+      close: 'Close',
+      items: {
+        onboarding: {
+          title: 'Complete Getting Started',
+          desc: 'Walk through the onboarding guide to learn the workspace layout.'
+        },
+        connect_engine: {
+          title: 'Connect Your First Engine',
+          desc: 'Sign in to at least one local Agent CLI or enable a third-party provider.'
+        },
+        first_session: {
+          title: 'Create Your First Session or Task',
+          desc: 'Start a quick session or create a repository-backed engineering task.'
+        },
+        first_run: {
+          title: 'Run Your First Agent Turn',
+          desc: 'Send a prompt and observe live streaming thoughts and tool calls.'
+        },
+        multi_agent: {
+          title: 'Collaborate Across Agents',
+          desc: 'Use two or more different engines, or spawn a collaborative sub-topic.'
+        },
+        project_setup: {
+          title: 'Bind a Local Workspace',
+          desc: 'Register a project in Settings or attach a local Git repo to a task.'
+        },
+        spatial_view: {
+          title: 'Explore Views & Inspector',
+          desc: 'Try Board or Spatial Canvas, or open the 5-in-1 bottom-right Inspector.'
+        },
+        personal_bot: {
+          title: 'Activate Personal Bot',
+          desc: 'Enable Phasor Bot for proactive patrols, briefings, and automations.'
+        }
+      }
+    },
+    feedback: {
+      title: 'Send Feedback',
+      subtitle: 'Found a bug or have a feature idea? Open a pre-filled GitHub Issue or copy a diagnostic report.',
+      categoryLabel: 'Category',
+      catBug: 'Bug Report',
+      catFeature: 'Feature Request',
+      catOther: 'General Feedback',
+      titleLabel: 'Summary',
+      titlePlaceholder: 'e.g. Support custom keyboard shortcut for...',
+      detailLabel: 'Details',
+      detailPlaceholder: 'Describe reproduction steps, expected behavior, or your workflow...',
+      includeDiag: 'Include environment diagnostics (version, OS platform, ready engines count — no keys or code)',
+      copyReport: 'Copy Report',
+      copied: 'Copied',
+      submitGithub: 'Open GitHub Issue',
+      cancel: 'Cancel'
     }
   }
 } as const;

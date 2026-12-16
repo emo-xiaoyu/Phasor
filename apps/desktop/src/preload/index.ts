@@ -76,5 +76,6 @@ contextBridge.exposeInMainWorld('phasorDesktop', {
     };
   },
   confirmClose: (action: 'minimize' | 'quit'): Promise<boolean> =>
-    ipcRenderer.invoke('phasor:confirm-close', action)
+    ipcRenderer.invoke('phasor:confirm-close', action),
+  restartApp: (): Promise<boolean> => ipcRenderer.invoke('phasor:restart-app')
 });

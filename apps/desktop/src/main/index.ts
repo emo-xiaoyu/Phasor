@@ -148,6 +148,13 @@ function registerIpcHandlers(): void {
     return false;
   });
 
+  ipcMain.handle('phasor:restart-app', () => {
+    isQuitting = true;
+    app.relaunch();
+    app.exit(0);
+    return true;
+  });
+
   ipcMain.handle('phasor:get-system-integration', () => {
     let launchAtLogin = false;
     try {
