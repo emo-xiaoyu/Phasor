@@ -239,6 +239,8 @@ function normalizeMentionAlias(raw: string): string {
   const lower = raw.toLowerCase();
   if (lower === 'agy') return 'antigravity';
   if (lower === 'cbc') return 'codebuddy';
+  if (lower === 'wb' || lower === 'workbuddy-desktop') return 'workbuddy';
+  if (lower === 'grok-cli' || lower === 'xai') return 'grok';
   return lower;
 }
 
@@ -4525,7 +4527,9 @@ rl.on('line', async (line) => {
       path.resolve(home, '.phasor'),
       path.resolve(home, '.gemini', 'antigravity', 'brain'),
       path.resolve(home, '.codebuddy'),
-      path.resolve(home, '.omp')
+      path.resolve(home, '.workbuddy'),
+      path.resolve(home, '.omp'),
+      path.resolve(home, '.grok')
     ];
 
     const tryCandidate = (resolved: string, allowAnyExt: boolean): { resolvedPath: string; mimeType: string; size: number } | null => {
@@ -6298,6 +6302,8 @@ rl.on('line', async (line) => {
         'opencode',
         'codebuddy',
         'cbc',
+        'workbuddy',
+        'wb',
         'omp',
         'grok',
         'simulator',
@@ -7148,6 +7154,11 @@ rl.on('line', async (line) => {
       if (worktreePath) {
         dirs.push(path.join(worktreePath, '.codebuddy', 'commands'));
       }
+    } else if (agentId === 'workbuddy') {
+      dirs.push(path.join(home, '.workbuddy', 'commands'));
+      if (worktreePath) {
+        dirs.push(path.join(worktreePath, '.workbuddy', 'commands'));
+      }
     } else if (agentId === 'omp') {
       dirs.push(path.join(home, '.omp', 'agent', 'commands'));
       if (worktreePath) {
@@ -7425,6 +7436,7 @@ rl.on('line', async (line) => {
             agentId === 'gemini' ||
             agentId === 'opencode' ||
             agentId === 'codebuddy' ||
+            agentId === 'workbuddy' ||
             agentId === 'omp' ||
             agentId === 'grok')
         ) {
@@ -7437,11 +7449,13 @@ rl.on('line', async (line) => {
                 ? 'Gemini CLI'
                 : agentId === 'codebuddy'
                   ? 'CodeBuddy'
-                  : agentId === 'omp'
-                    ? 'OMP'
-                    : agentId === 'grok'
-                      ? 'Grok'
-                      : 'OpenCode';
+                  : agentId === 'workbuddy'
+                    ? 'WorkBuddy'
+                    : agentId === 'omp'
+                      ? 'OMP'
+                      : agentId === 'grok'
+                        ? 'Grok'
+                        : 'OpenCode';
           this.appendNode({
             taskId,
             runId: `slash-${crypto.randomUUID().slice(0, 8)}`,
@@ -8187,7 +8201,7 @@ rl.on('line', async (line) => {
           if (run.agentId === 'claude') engineEnv.ANTHROPIC_API_KEY = engineCfg.apiKey;
           else if (run.agentId === 'codex') engineEnv.OPENAI_API_KEY = engineCfg.apiKey;
           else if (run.agentId === 'gemini') engineEnv.GEMINI_API_KEY = engineCfg.apiKey;
-          else if (run.agentId === 'codebuddy') engineEnv.CODEBUDDY_API_KEY = engineCfg.apiKey;
+          else if (run.agentId === 'codebuddy' || run.agentId === 'workbuddy') engineEnv.CODEBUDDY_API_KEY = engineCfg.apiKey;
           else if (run.agentId === 'grok') engineEnv.XAI_API_KEY = engineCfg.apiKey;
         } else if (engineCfg.authMode === 'provider') {
           const provider =
@@ -9239,6 +9253,8 @@ rl.on('line', async (line) => {
       allowedHandles.add('agy');
       allowedHandles.add('codebuddy');
       allowedHandles.add('cbc');
+      allowedHandles.add('workbuddy');
+      allowedHandles.add('wb');
       allowedHandles.add('omp');
       allowedHandles.add('grok');
 

@@ -21,6 +21,7 @@ const AGENT_DOT_COLORS: Record<string, string> = {
   gemini: '#2563EB',
   opencode: '#334155',
   codebuddy: '#10B981',
+  workbuddy: '#059669',
   dsh: '#0EA5E9',
   simulator: '#64748B'
 };

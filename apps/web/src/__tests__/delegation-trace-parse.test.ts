@@ -265,4 +265,69 @@ mcp__phasor_workbench_phasor_spawn_worker \\
     expect(all.map((c) => c.params.title)).toEqual(['agy-greeting', 'pi-greeting']);
     expect(all.map((c) => c.params.agentId)).toEqual(['antigravity', 'pi']);
   });
+
+  it('unwraps Grok ACP use_tool calls for both phasor_delegate_agents and phasor_spawn_worker', () => {
+    const delegateNode: EventNode = {
+      id: 'n-grok-del-1',
+      taskId: 't-1',
+      runId: 'r-1',
+      parentId: null,
+      type: 'tool_call',
+      agentId: 'grok',
+      title: 'Grok Tool: use_tool',
+      content: JSON.stringify({
+        tool_name: 'phasor-workbench__phasor_delegate_agents',
+        tool_input: {
+          mode: 'loop',
+          maxRounds: 2,
+          summary: 'Pi 撰写 Slogan，dsh 严审，未通过由 Claude 修改',
+          tasks: [
+            { agent: 'pi', prompt: '写一句 50 字以内 Slogan' },
+            { agent: 'claude', prompt: '根据审查意见修改' },
+            { agent: 'dsh', prompt: '严格审查并给出 VERDICT' }
+          ]
+        }
+      }),
+      meta: { toolCallId: 'call-grok-1', toolName: 'use_tool', acpKind: 'other' },
+      createdAt: new Date().toISOString()
+    };
+
+    const delegateClassified = classifyToolCall(delegateNode);
+    expect(delegateClassified.category).toBe('subagent');
+    expect(delegateClassified.toolName).toBe('phasor_delegate_agents');
+    expect(delegateClassified.delegationMode).toBe('loop');
+    expect(delegateClassified.delegatedTasks?.map((t) => t.agentId)).toEqual([
+      'pi',
+      'claude',
+      'dsh'
+    ]);
+
+    const workerNode: EventNode = {
+      id: 'n-grok-worker-1',
+      taskId: 't-1',
+      runId: 'r-1',
+      parentId: null,
+      type: 'tool_call',
+      agentId: 'grok',
+      title: 'Grok Tool: use_tool',
+      content: JSON.stringify({
+        tool_name: 'phasor-workbench__phasor_spawn_worker',
+        tool_input: {
+          parentTaskId: 't-1',
+          title: 'Claude 向 Grok 打招呼',
+          agentId: 'claude',
+          worktreeMode: 'shared_parent',
+          prompt: '向 Grok 打个招呼'
+        }
+      }),
+      meta: { toolCallId: 'call-grok-2', toolName: 'use_tool', acpKind: 'other' },
+      createdAt: new Date().toISOString()
+    };
+
+    const workerClassified = classifyToolCall(workerNode);
+    expect(workerClassified.category).toBe('subagent');
+    expect(workerClassified.toolName).toBe('phasor_spawn_worker');
+    expect(workerClassified.delegatedTasks?.[0]?.agentId).toBe('claude');
+    expect(workerClassified.delegatedTasks?.[0]?.ref).toBe('Claude 向 Grok 打招呼');
+  });
 });

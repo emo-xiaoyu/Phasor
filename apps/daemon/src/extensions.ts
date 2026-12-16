@@ -27,6 +27,7 @@ function getSkillRoots(dataDir: string, extraDirs: string[]): Array<{ source: Sk
     { source: 'pi', dir: path.join(home, '.pi', 'agent', 'skills') },
     { source: 'opencode', dir: path.join(home, '.config', 'opencode', 'skills') },
     { source: 'codebuddy', dir: path.join(home, '.codebuddy', 'skills') },
+    { source: 'workbuddy', dir: path.join(home, '.workbuddy', 'skills') },
     { source: 'omp', dir: path.join(home, '.omp', 'agent', 'skills') },
     { source: 'grok', dir: path.join(home, '.grok', 'skills') }
   ];
@@ -234,6 +235,8 @@ export function discoverLocalMcpServers(customServers: CustomMcpServer[]): Disco
     { source: 'opencode', filePath: path.join(home, '.config', 'opencode', 'opencode.json'), rootKey: 'mcp' },
     { source: 'codebuddy', filePath: path.join(home, '.codebuddy', 'mcp.json'), rootKey: 'mcpServers' },
     { source: 'codebuddy', filePath: path.join(home, '.codebuddy.json'), rootKey: 'mcpServers' },
+    { source: 'workbuddy', filePath: path.join(home, '.workbuddy', 'mcp.json'), rootKey: 'mcpServers' },
+    { source: 'workbuddy', filePath: path.join(home, '.workbuddy.json'), rootKey: 'mcpServers' },
     { source: 'omp', filePath: path.join(home, '.omp', 'agent', 'mcp.json'), rootKey: 'mcpServers' }
   ];
 
@@ -560,6 +563,13 @@ const BUILTIN_MCP_TARGET_SPECS: BuiltinMcpTargetSpec[] = [
     agentId: 'codebuddy',
     label: 'CodeBuddy (~/.codebuddy/mcp.json)',
     relPath: ['.codebuddy', 'mcp.json'],
+    format: 'json-mcpServers'
+  },
+  {
+    id: 'workbuddy',
+    agentId: 'workbuddy',
+    label: 'WorkBuddy (~/.workbuddy/mcp.json)',
+    relPath: ['.workbuddy', 'mcp.json'],
     format: 'json-mcpServers'
   },
   {

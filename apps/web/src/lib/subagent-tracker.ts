@@ -92,9 +92,12 @@ export function extractSubagentWorkers(
       continue;
     }
 
+    const unwrappedToolName = String(
+      parsed?.tool_name ?? parsed?.toolName ?? parsed?.ToolName ?? ''
+    ).toLowerCase();
     const isPhasorOrchestrationTool =
       /phasor_spawn_worker|phasor_spawn_subtopic|phasor_delegate_agents|subagent_supervisor|manage_subagents/i.test(
-        toolName
+        `${toolName} ${unwrappedToolName}`
       );
     if (isPhasorOrchestrationTool) continue;
 
