@@ -197,6 +197,29 @@ export function registerSystemRoutes(
     return c.json(await runtime.updateAllOutdatedAgents(useMirror), 201);
   });
 
+  app.post('/api/agents/:id/quota-reset', async (c) => {
+    const agentParsed = AgentIdSchema.safeParse(c.req.param('id'));
+    if (!agentParsed.success) {
+      return c.json({ error: 'Invalid agent id' }, 400);
+    }
+    try {
+      const result = await runtime.redeemAgentQuotaResetCard(agentParsed.data);
+      return c.json(result);
+    } catch (err) {
+      return c.json(
+        {
+          ok: false,
+          agentId: agentParsed.data,
+          message: err instanceof Error ? err.message : String(err),
+          remainingCount: null,
+          requiresWebConsole: false,
+          manageUrl: null
+        },
+        500
+      );
+    }
+  });
+
   app.post('/api/agents/:id/install', async (c) => {
     const agentParsed = AgentIdSchema.safeParse(c.req.param('id'));
     if (!agentParsed.success) {

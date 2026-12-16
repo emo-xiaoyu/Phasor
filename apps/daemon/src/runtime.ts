@@ -32,6 +32,7 @@ import {
   probeAcpAgent,
   probeApiBalance,
   provisionIsolatedAccountSlot,
+  redeemOfficialQuotaResetCard,
   runAgentInstall,
   setCustomCommandPaths,
   setDiscoveryCacheFile,
@@ -719,6 +720,21 @@ export class PhasorRuntime {
     if (evt.event === 'run.updated' || evt.event === 'approval.requested') {
       this.bot?.onRuntimeEvent(evt);
     }
+  }
+
+  async redeemAgentQuotaResetCard(agentId: AgentId) {
+    const profiles = this.store.listQuotaProfiles().filter((p) => p.agentId === agentId);
+    const activeProfile = profiles.find((p) => p.isDefault) ?? profiles[0];
+    const envOverrides = activeProfile?.envOverrides ?? {};
+    const result = await redeemOfficialQuotaResetCard(agentId, envOverrides);
+    if (result.ok) {
+      try {
+        await this.detectAgents(true);
+      } catch {
+        // Best-effort refresh after successful reset
+      }
+    }
+    return result;
   }
 
   async detectAgents(
@@ -6175,6 +6191,7 @@ rl.on('line', async (line) => {
         'codebuddy',
         'cbc',
         'omp',
+        'grok',
         'simulator',
         ...detectAgents().map((a) => a.id.toLowerCase())
       ]);
@@ -7011,6 +7028,11 @@ rl.on('line', async (line) => {
       if (worktreePath) {
         dirs.push(path.join(worktreePath, '.omp', 'commands'));
       }
+    } else if (agentId === 'grok') {
+      dirs.push(path.join(home, '.grok', 'commands'));
+      if (worktreePath) {
+        dirs.push(path.join(worktreePath, '.grok', 'commands'));
+      }
     }
     const found: AgentSlashCommand[] = [];
     const seen = new Set<string>();
@@ -7278,7 +7300,8 @@ rl.on('line', async (line) => {
             agentId === 'gemini' ||
             agentId === 'opencode' ||
             agentId === 'codebuddy' ||
-            agentId === 'omp')
+            agentId === 'omp' ||
+            agentId === 'grok')
         ) {
           const nativeToken = agentId === 'gemini' ? 'compress' : 'compact';
           const nativeCmd = `/${nativeToken}${args ? ` ${args}` : ''}`;
@@ -7291,7 +7314,9 @@ rl.on('line', async (line) => {
                   ? 'CodeBuddy'
                   : agentId === 'omp'
                     ? 'OMP'
-                    : 'OpenCode';
+                    : agentId === 'grok'
+                      ? 'Grok'
+                      : 'OpenCode';
           this.appendNode({
             taskId,
             runId: `slash-${crypto.randomUUID().slice(0, 8)}`,
@@ -8038,6 +8063,7 @@ rl.on('line', async (line) => {
           else if (run.agentId === 'codex') engineEnv.OPENAI_API_KEY = engineCfg.apiKey;
           else if (run.agentId === 'gemini') engineEnv.GEMINI_API_KEY = engineCfg.apiKey;
           else if (run.agentId === 'codebuddy') engineEnv.CODEBUDDY_API_KEY = engineCfg.apiKey;
+          else if (run.agentId === 'grok') engineEnv.XAI_API_KEY = engineCfg.apiKey;
         } else if (engineCfg.authMode === 'provider') {
           const provider =
             engineCfg.providers.find((p) => p.id === engineCfg.activeProviderId && p.enabled) ??
@@ -8140,7 +8166,8 @@ rl.on('line', async (line) => {
           (run.agentId === 'antigravity' ||
           run.agentId === 'dsh' ||
           run.agentId === 'codebuddy' ||
-          run.agentId === 'omp'
+          run.agentId === 'omp' ||
+          run.agentId === 'grok'
             ? 'acp'
             : 'native'),
         autoAcpFallback: engineCfg?.autoAcpFallback ?? true,
@@ -9087,6 +9114,7 @@ rl.on('line', async (line) => {
       allowedHandles.add('codebuddy');
       allowedHandles.add('cbc');
       allowedHandles.add('omp');
+      allowedHandles.add('grok');
 
       const parsedSteps: DelegationStepInput[] = [];
       if (Array.isArray(parsed.steps)) {

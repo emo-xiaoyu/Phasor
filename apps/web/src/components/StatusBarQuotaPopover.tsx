@@ -5,9 +5,9 @@ import {
   resolveProviderEndpointForAgent,
   type UnifiedProvider
 } from '@phasor/protocol';
-import { Check, Clock, Cloud, ExternalLink, Loader2, RefreshCw, SlidersHorizontal, UserCheck, Wallet, X } from 'lucide-react';
+import { Check, Clock, Cloud, ExternalLink, Loader2, RefreshCw, RotateCcw, SlidersHorizontal, UserCheck, Wallet, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { api } from '../api';
+import { api, openExternalBrowserUrl } from '../api';
 import { useI18n } from '../i18n';
 import { usePhasorStore } from '../store';
 import { AgentBrandIcon } from './AgentBrandIcon';
@@ -75,6 +75,17 @@ export function StatusBarQuotaPopover({
   const popoverRef = useRef<HTMLDivElement>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [switchingId, setSwitchingId] = useState<string | null>(null);
+  const [confirmingReset, setConfirmingReset] = useState(false);
+  const [redeemingReset, setRedeemingReset] = useState(false);
+  const [resetFeedback, setResetFeedback] = useState<{
+    ok: boolean;
+    message: string;
+  } | null>(null);
+
+  useEffect(() => {
+    setConfirmingReset(false);
+    setResetFeedback(null);
+  }, [agent.id]);
 
   useEffect(() => {
     let active = true;
@@ -195,6 +206,29 @@ export function StatusBarQuotaPopover({
       await refreshAgents();
     } finally {
       setRefreshing(false);
+    }
+  };
+
+  const handleRedeemResetCard = async () => {
+    if (redeemingReset) return;
+    setRedeemingReset(true);
+    setConfirmingReset(false);
+    setResetFeedback(null);
+    try {
+      const res = await api.redeemQuotaResetCard(agent.id);
+      if (res.ok) {
+        setResetFeedback({ ok: true, message: qText.resetCardSuccess });
+        await refreshAgents();
+      } else {
+        setResetFeedback({ ok: false, message: res.message });
+      }
+    } catch (err) {
+      setResetFeedback({
+        ok: false,
+        message: err instanceof Error ? err.message : String(err)
+      });
+    } finally {
+      setRedeemingReset(false);
     }
   };
 
@@ -346,6 +380,108 @@ export function StatusBarQuotaPopover({
               />
             </div>
             <div className="mt-1.5 text-[10px] text-slate-400">{qText.noWindowDetail}</div>
+          </div>
+        )}
+
+        {/* Official Subscription Quota Reset Card */}
+        {agent.quotaResetCards?.supported && (
+          <div className="rounded-xl border border-slate-200/80 bg-slate-50/75 px-3 py-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex min-w-0 items-center gap-1.5">
+                <RotateCcw className="h-3.5 w-3.5 shrink-0 text-sky-600" />
+                <span className="truncate text-[11px] font-semibold text-slate-800">
+                  {qText.resetCardTitle}
+                </span>
+                {agent.quotaResetCards.mode === 'direct_rpc' ? (
+                  <span
+                    className={`shrink-0 rounded-full px-1.5 py-0.2 text-[9.5px] font-semibold ${
+                      agent.quotaResetCards.availableCount > 0
+                        ? 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200/80'
+                        : 'bg-slate-200/70 text-slate-500'
+                    }`}
+                  >
+                    {agent.quotaResetCards.availableCount > 0
+                      ? qText.resetCardAvailable.replace(
+                          '{count}',
+                          String(agent.quotaResetCards.availableCount)
+                        )
+                      : qText.resetCardNone}
+                  </span>
+                ) : (
+                  <span className="shrink-0 rounded-full bg-sky-50 px-1.5 py-0.2 text-[9.5px] font-medium text-sky-700 ring-1 ring-sky-200/80">
+                    {qText.resetCardCliReady}
+                  </span>
+                )}
+              </div>
+
+              <div className="flex shrink-0 items-center gap-1">
+                {agent.quotaResetCards.manageUrl && (
+                  <button
+                    type="button"
+                    onClick={() => void openExternalBrowserUrl(agent.quotaResetCards!.manageUrl!)}
+                    title={qText.resetCardOpenConsole}
+                    className="rounded-md p-1 text-slate-400 transition hover:bg-slate-200/70 hover:text-sky-600"
+                  >
+                    <ExternalLink className="h-3 w-3" />
+                  </button>
+                )}
+
+                {confirmingReset ? (
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      disabled={redeemingReset}
+                      onClick={() => void handleRedeemResetCard()}
+                      className="rounded-md bg-sky-600 px-2 py-0.5 text-[10px] font-semibold text-white transition hover:bg-sky-700 disabled:opacity-60"
+                    >
+                      {qText.resetCardConfirm}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={redeemingReset}
+                      onClick={() => setConfirmingReset(false)}
+                      className="rounded-md border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-medium text-slate-600 transition hover:bg-slate-100"
+                    >
+                      {qText.resetCardCancel}
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={redeemingReset || !agent.quotaResetCards.canRedeemNow}
+                    onClick={() => setConfirmingReset(true)}
+                    className="inline-flex items-center gap-1 rounded-md border border-sky-200 bg-white px-2 py-0.5 text-[10.5px] font-semibold text-sky-700 transition hover:bg-sky-50 disabled:cursor-not-allowed disabled:border-slate-200 disabled:text-slate-400 disabled:hover:bg-white"
+                  >
+                    {redeemingReset && <Loader2 className="h-2.5 w-2.5 animate-spin" />}
+                    <span>
+                      {redeemingReset ? qText.resetCardRedeeming : qText.resetCardAction}
+                    </span>
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {agent.quotaResetCards.nextExpiresAt && (
+              <div className="mt-1 flex items-center gap-1 text-[10px] text-slate-400">
+                <Clock className="h-2.5 w-2.5 shrink-0" />
+                <span>
+                  {qText.resetCardExpiresPrefix}
+                  {formatResetTimestamp(agent.quotaResetCards.nextExpiresAt, locale)}
+                </span>
+              </div>
+            )}
+
+            {resetFeedback && (
+              <div
+                className={`mt-1.5 rounded-lg border px-2 py-1 text-[10.5px] leading-snug ${
+                  resetFeedback.ok
+                    ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                    : 'border-rose-200 bg-rose-50 text-rose-700'
+                }`}
+              >
+                {resetFeedback.message}
+              </div>
+            )}
           </div>
         )}
 

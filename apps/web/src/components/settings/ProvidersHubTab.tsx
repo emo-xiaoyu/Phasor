@@ -219,6 +219,7 @@ const DISTRIBUTABLE_AGENTS: Array<{ id: AgentId; label: string }> = [
   { id: 'workbuddy', label: 'WorkBuddy' },
   { id: 'pi', label: 'Pi' },
   { id: 'omp', label: 'OMP' },
+  { id: 'grok', label: 'Grok' },
   { id: 'antigravity', label: 'Antigravity' },
   { id: 'gemini', label: 'Gemini CLI' },
   { id: 'dsh', label: 'DeepSeek Harness' }

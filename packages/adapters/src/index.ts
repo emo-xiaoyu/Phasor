@@ -20,6 +20,7 @@ import { simulatorAdapter } from './simulator.js';
 import { codebuddyAdapter } from './codebuddy.js';
 import { resolveWorkBuddyCliPath, workbuddyAdapter } from './workbuddy.js';
 import { ompAdapter } from './omp.js';
+import { grokAdapter } from './grok.js';
 import type { AgentAdapter } from './types.js';
 export * from './types.js';
 export * from './acp-registry.js';
@@ -32,6 +33,7 @@ export * from './codebuddy.js';
 export * from './workbuddy.js';
 export * from './gemini.js';
 export * from './omp.js';
+export * from './grok.js';
 export * from './transports/acp.js';
 export * from './transports/transport-jsonrpc.js';
 
@@ -46,6 +48,7 @@ const BUILTIN_ADAPTERS: Record<BuiltinAgentId, AgentAdapter> = {
   codebuddy: codebuddyAdapter,
   workbuddy: workbuddyAdapter,
   omp: ompAdapter,
+  grok: grokAdapter,
   simulator: simulatorAdapter
 };
 
@@ -124,6 +127,7 @@ export function detectAgents(): AgentDetection[] {
         liveQuotaPercent: null,
         quotaWindowPrimary: null,
         quotaWindowSecondary: null,
+        quotaResetCards: null,
         balanceInfo: null,
         models: adapter.models ?? [],
         defaultModel: adapter.defaultModel ?? null,
@@ -155,6 +159,7 @@ export function detectAgents(): AgentDetection[] {
       liveQuotaPercent: null,
       quotaWindowPrimary: null,
       quotaWindowSecondary: null,
+      quotaResetCards: null,
       balanceInfo: null,
       models: adapter.models ?? [],
       defaultModel: adapter.defaultModel ?? null,

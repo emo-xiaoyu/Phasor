@@ -32,6 +32,7 @@ const DEFAULT_ENV_KEY: Partial<Record<AgentId, string>> = {
   workbuddy: 'CODEBUDDY_API_KEY',
   pi: 'MINIMAX_API_KEY',
   omp: 'DEEPSEEK_API_KEY',
+  grok: 'XAI_API_KEY',
   dsh: 'DEEPSEEK_API_KEY'
 };
 

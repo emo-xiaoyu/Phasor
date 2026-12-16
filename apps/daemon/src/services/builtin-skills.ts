@@ -111,6 +111,12 @@ const TARGET_DIR_SPECS: SkillTargetDirSpec[] = [
     relRoot: ['.omp', 'agent', 'skills']
   },
   {
+    id: 'grok',
+    agentId: 'grok',
+    label: 'Grok (~/.grok/skills)',
+    relRoot: ['.grok', 'skills']
+  },
+  {
     id: 'kimi',
     agentId: 'kimi',
     label: 'Kimi CLI (~/.kimi/skills)',

@@ -95,6 +95,7 @@ export function getExtraCliBinDirs(): string[] {
           path.join(home, 'scoop', 'shims'),
           path.join(home, '.cargo', 'bin'),
           path.join(home, '.codebuddy', 'bin'),
+          path.join(home, '.grok', 'bin'),
           path.join(home, '.local', 'bin'),
           path.join(home, '.phasor', 'bin')
         ]
@@ -118,6 +119,7 @@ export function getExtraCliBinDirs(): string[] {
           path.join(home, '.antigravity', 'bin'),
           path.join(home, '.opencode', 'bin'),
           path.join(home, '.codebuddy', 'bin'),
+          path.join(home, '.grok', 'bin'),
           path.join(home, '.phasor', 'bin'),
           '/opt/homebrew/bin',
           '/opt/homebrew/sbin',

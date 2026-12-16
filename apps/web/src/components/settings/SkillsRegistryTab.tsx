@@ -18,7 +18,7 @@ import { useI18n } from '../../i18n';
 import { usePhasorStore } from '../../store';
 import { AgentBrandIcon } from '../AgentBrandIcon';
 
-const SOURCES: Array<SkillSource | 'all'> = ['all', 'phasor', 'agents', 'claude', 'codex', 'gemini', 'pi', 'opencode', 'codebuddy', 'workbuddy', 'omp'];
+const SOURCES: Array<SkillSource | 'all'> = ['all', 'phasor', 'agents', 'claude', 'codex', 'gemini', 'pi', 'opencode', 'codebuddy', 'workbuddy', 'omp', 'grok'];
 
 export function SkillsRegistryTab() {
   const { settings, saveSettings } = usePhasorStore();

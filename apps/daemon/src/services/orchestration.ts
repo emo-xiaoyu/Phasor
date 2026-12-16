@@ -90,6 +90,12 @@ const SKILL_TARGET_SPECS: SkillTargetSpec[] = [
     relPath: ['.omp', 'agent', 'skills', ORCHESTRATION_SKILL_NAME, 'SKILL.md']
   },
   {
+    id: 'grok',
+    agentId: 'grok',
+    label: 'Grok (~/.grok/skills)',
+    relPath: ['.grok', 'skills', ORCHESTRATION_SKILL_NAME, 'SKILL.md']
+  },
+  {
     id: 'kimi',
     agentId: 'kimi',
     label: 'Kimi (~/.kimi/skills)',

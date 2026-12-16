@@ -39,6 +39,7 @@ const AGENT_SVG_MAP: Record<string, string> = {
   gemini: geminiIcon,
   pi: piIcon,
   omp: ompIcon,
+  grok: grokIcon,
   dsh: deepseekIcon,
   opencode: opencodeIcon,
   codebuddy: codebuddyIcon,

@@ -352,6 +352,7 @@ function formatAgentShortName(agentId?: string, fallback?: string): string {
     codebuddy: 'CodeBuddy',
     pi: 'Pi',
     omp: 'OMP',
+    grok: 'Grok',
     dsh: 'DSH',
     kimi: 'Kimi',
     simulator: 'Simulator'

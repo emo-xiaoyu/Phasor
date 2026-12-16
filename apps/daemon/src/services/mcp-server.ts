@@ -81,7 +81,7 @@ export const PHASOR_MCP_TOOLS: McpToolDefinition[] = [
         repoPath: { type: 'string' },
         agentId: {
           type: 'string',
-          enum: ['antigravity', 'claude', 'codex', 'pi', 'dsh', 'gemini', 'opencode', 'codebuddy', 'omp', 'simulator']
+          enum: ['antigravity', 'claude', 'codex', 'pi', 'dsh', 'gemini', 'opencode', 'codebuddy', 'omp', 'grok', 'simulator']
         },
         model: { type: 'string' },
         priority: { type: 'string', enum: ['low', 'medium', 'high', 'urgent'] },
@@ -117,7 +117,7 @@ export const PHASOR_MCP_TOOLS: McpToolDefinition[] = [
         prompt: { type: 'string' },
         agentId: {
           type: 'string',
-          enum: ['antigravity', 'claude', 'codex', 'pi', 'dsh', 'gemini', 'opencode', 'codebuddy', 'omp', 'simulator']
+          enum: ['antigravity', 'claude', 'codex', 'pi', 'dsh', 'gemini', 'opencode', 'codebuddy', 'omp', 'grok', 'simulator']
         },
         model: { type: 'string' }
       },
@@ -134,7 +134,7 @@ export const PHASOR_MCP_TOOLS: McpToolDefinition[] = [
         taskId: { type: 'string' },
         targetAgentId: {
           type: 'string',
-          enum: ['antigravity', 'claude', 'codex', 'pi', 'dsh', 'gemini', 'opencode', 'codebuddy', 'omp', 'simulator']
+          enum: ['antigravity', 'claude', 'codex', 'pi', 'dsh', 'gemini', 'opencode', 'codebuddy', 'omp', 'grok', 'simulator']
         },
         reason: { type: 'string' },
         additionalInstruction: { type: 'string' }
@@ -627,7 +627,7 @@ export const PHASOR_MCP_TOOLS: McpToolDefinition[] = [
               agent: {
                 type: 'string',
                 description:
-                  'Target agent ID or alias (e.g. "omp", "codebuddy", "codex", "claude", "antigravity", "gemini", "opencode", "pi", "dsh", "simulator")'
+                  'Target agent ID or alias (e.g. "omp", "grok", "codebuddy", "codex", "claude", "antigravity", "gemini", "opencode", "pi", "dsh", "simulator")'
               },
               prompt: {
                 type: 'string',
@@ -672,7 +672,7 @@ export const PHASOR_MCP_TOOLS: McpToolDefinition[] = [
         title: { type: 'string', description: 'Short worker role name (e.g. tax-rules, promo-tests)' },
         agentId: {
           type: 'string',
-          enum: ['antigravity', 'claude', 'codex', 'pi', 'dsh', 'gemini', 'opencode', 'codebuddy', 'omp', 'simulator']
+          enum: ['antigravity', 'claude', 'codex', 'pi', 'dsh', 'gemini', 'opencode', 'codebuddy', 'omp', 'grok', 'simulator']
         },
         prompt: { type: 'string', description: 'Focused instruction for the worker agent' },
         worktreeMode: {

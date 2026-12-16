@@ -16,6 +16,7 @@ const AGENT_DOT_COLORS: Record<string, string> = {
   codex: '#0F172A',
   pi: '#7C3AED',
   omp: '#4F46E5',
+  grok: '#111827',
   antigravity: '#0284C7',
   gemini: '#2563EB',
   opencode: '#334155',
