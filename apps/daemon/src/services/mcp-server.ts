@@ -81,7 +81,7 @@ export const PHASOR_MCP_TOOLS: McpToolDefinition[] = [
         repoPath: { type: 'string' },
         agentId: {
           type: 'string',
-          enum: ['antigravity', 'claude', 'codex', 'pi', 'dsh', 'gemini', 'opencode', 'codebuddy', 'omp', 'grok', 'simulator']
+          enum: ['antigravity', 'claude', 'codex', 'pi', 'dsh', 'gemini', 'opencode', 'codebuddy', 'workbuddy', 'omp', 'grok', 'simulator']
         },
         model: { type: 'string' },
         priority: { type: 'string', enum: ['low', 'medium', 'high', 'urgent'] },
@@ -117,7 +117,7 @@ export const PHASOR_MCP_TOOLS: McpToolDefinition[] = [
         prompt: { type: 'string' },
         agentId: {
           type: 'string',
-          enum: ['antigravity', 'claude', 'codex', 'pi', 'dsh', 'gemini', 'opencode', 'codebuddy', 'omp', 'grok', 'simulator']
+          enum: ['antigravity', 'claude', 'codex', 'pi', 'dsh', 'gemini', 'opencode', 'codebuddy', 'workbuddy', 'omp', 'grok', 'simulator']
         },
         model: { type: 'string' }
       },
@@ -134,7 +134,7 @@ export const PHASOR_MCP_TOOLS: McpToolDefinition[] = [
         taskId: { type: 'string' },
         targetAgentId: {
           type: 'string',
-          enum: ['antigravity', 'claude', 'codex', 'pi', 'dsh', 'gemini', 'opencode', 'codebuddy', 'omp', 'grok', 'simulator']
+          enum: ['antigravity', 'claude', 'codex', 'pi', 'dsh', 'gemini', 'opencode', 'codebuddy', 'workbuddy', 'omp', 'grok', 'simulator']
         },
         reason: { type: 'string' },
         additionalInstruction: { type: 'string' }
@@ -585,7 +585,7 @@ export const PHASOR_MCP_TOOLS: McpToolDefinition[] = [
   {
     name: 'phasor_delegate_agents',
     description:
-      '[CROSS-ENGINE DELEGATION ONLY — SINGLE-CALL DISPATCH RULE] Delegate sub-tasks to OTHER named Phasor engines (e.g. claude, codex, dsh, pi, omp, workbuddy, codebuddy, antigravity, gemini, opencode) inside the current conversation in ONE single call: parallel (mode="parallel"), sequential (mode="pipeline"), staged fan-out/fan-in DAG (mode="dag" with id + dependsOn), or bounded critic revision loop (mode="loop"). BOUNDARY RULE: (1) Whenever the user names other Phasor engines or uses @agent, ALWAYS call phasor_delegate_agents — NEVER roleplay/simulate them with native subagent tools (Agent/Task/invoke_subagent). (2) When the user only asks for generic subagents (e.g. "开启四个子代理", "spawn 3 subagents") WITHOUT naming other external engines, use your own native subagent tool instead — do NOT call phasor_delegate_agents. (3) NEVER split multi-stage workflows across multiple turns.',
+      '[CROSS-ENGINE DELEGATION ONLY — SINGLE-CALL DISPATCH RULE] Delegate sub-tasks to OTHER named Phasor engines (e.g. claude, codex, dsh, pi, omp, grok, workbuddy, codebuddy, antigravity, gemini, opencode) inside the current conversation in ONE single call: parallel (mode="parallel"), sequential (mode="pipeline"), staged fan-out/fan-in DAG (mode="dag" with id + dependsOn), or bounded critic revision loop (mode="loop"). BOUNDARY RULE: (1) Whenever the user names other Phasor engines or uses @agent, ALWAYS call phasor_delegate_agents — NEVER roleplay/simulate them with native subagent tools (Agent/Task/invoke_subagent). (2) When the user only asks for generic subagents (e.g. "开启四个子代理", "spawn 3 subagents") WITHOUT naming other external engines, use your own native subagent tool instead — do NOT call phasor_delegate_agents. (3) NEVER split multi-stage workflows across multiple turns.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -627,7 +627,7 @@ export const PHASOR_MCP_TOOLS: McpToolDefinition[] = [
               agent: {
                 type: 'string',
                 description:
-                  'Target agent ID or alias (e.g. "omp", "grok", "codebuddy", "codex", "claude", "antigravity", "gemini", "opencode", "pi", "dsh", "simulator")'
+                  'Target agent ID or alias (e.g. "omp", "grok", "codebuddy", "workbuddy", "codex", "claude", "antigravity", "gemini", "opencode", "pi", "dsh", "simulator")'
               },
               prompt: {
                 type: 'string',
@@ -672,7 +672,7 @@ export const PHASOR_MCP_TOOLS: McpToolDefinition[] = [
         title: { type: 'string', description: 'Short worker role name (e.g. tax-rules, promo-tests)' },
         agentId: {
           type: 'string',
-          enum: ['antigravity', 'claude', 'codex', 'pi', 'dsh', 'gemini', 'opencode', 'codebuddy', 'omp', 'grok', 'simulator']
+          enum: ['antigravity', 'claude', 'codex', 'pi', 'dsh', 'gemini', 'opencode', 'codebuddy', 'workbuddy', 'omp', 'grok', 'simulator']
         },
         prompt: { type: 'string', description: 'Focused instruction for the worker agent' },
         worktreeMode: {

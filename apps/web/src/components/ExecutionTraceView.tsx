@@ -236,6 +236,7 @@ function normalizeDelegatedAgentId(raw: string): string {
   if (!cleaned) return '';
   if (cleaned === 'agy' || cleaned === 'antigravity-cli') return 'antigravity';
   if (cleaned === 'cbc' || cleaned === 'codebuddy-code') return 'codebuddy';
+  if (cleaned === 'wb' || cleaned === 'workbuddy-desktop') return 'workbuddy';
   if (cleaned === 'deepseek' || cleaned === 'deepseek-harness') return 'dsh';
   if (cleaned === 'oh-my-pi') return 'omp';
   if (cleaned === 'grok-cli' || cleaned === 'xai') return 'grok';
@@ -672,6 +673,7 @@ export function classifyToolCall(
         .replace(/^Antigravity(?: \(ACP(?: Fallback)?\))? Tool(?: Done| Error)?:\s*/i, '')
         .replace(/^Claude Tool:\s*/i, '')
         .replace(/^Codex (?:Command|Tool|File Edit):\s*/i, '')
+        .replace(/^(?:Grok|WorkBuddy) Tool:\s*/i, '')
         .replace(/^Tool:\s*/i, '')
   ).trim();
   const lowerName = rawName.toLowerCase();
@@ -708,13 +710,16 @@ export function classifyToolCall(
     };
   }
 
-  // 0b. Subagent delegation / management (Antigravity, Claude Code Task/Agent, CodeBuddy DeferExecuteTool, OpenCode execute, OMP shell-wrapped MCP, Phasor MCP)
+  // 0b. Subagent delegation / management (Antigravity, Claude Code Task/Agent, CodeBuddy DeferExecuteTool, Grok use_tool, OpenCode execute, OMP shell-wrapped MCP, Phasor MCP)
   const unwrappedMcpToolName =
     lowerName === 'call_mcp_tool' ||
     lowerName === 'deferexecutetool' ||
+    lowerName === 'use_tool' ||
     lowerName.startsWith('mcp_') ||
     lowerName.startsWith('mcp__')
-      ? String(params.toolName ?? params.ToolName ?? params.tool ?? params.name ?? '').toLowerCase()
+      ? String(
+          params.toolName ?? params.ToolName ?? params.tool_name ?? params.tool ?? params.name ?? ''
+        ).toLowerCase()
       : '';
   const shellCommandCandidate =
     typeof params.command === 'string'
@@ -740,13 +745,15 @@ export function classifyToolCall(
     shellWrappedDelegation?.toolName || unwrappedMcpToolName || lowerName;
   const effectiveParams: Record<string, unknown> = shellWrappedDelegation
     ? shellWrappedDelegation.params
-    : params.params && typeof params.params === 'object' && !Array.isArray(params.params)
-      ? (params.params as Record<string, unknown>)
-      : params.Arguments && typeof params.Arguments === 'object'
-        ? (params.Arguments as Record<string, unknown>)
-        : params.arguments && typeof params.arguments === 'object'
-          ? (params.arguments as Record<string, unknown>)
-          : params;
+    : params.tool_input && typeof params.tool_input === 'object' && !Array.isArray(params.tool_input)
+      ? (params.tool_input as Record<string, unknown>)
+      : params.params && typeof params.params === 'object' && !Array.isArray(params.params)
+        ? (params.params as Record<string, unknown>)
+        : params.Arguments && typeof params.Arguments === 'object'
+          ? (params.Arguments as Record<string, unknown>)
+          : params.arguments && typeof params.arguments === 'object'
+            ? (params.arguments as Record<string, unknown>)
+            : params;
 
   if (
     /^(invoke_subagent|subagent|delegate_task|manage_subagents|browser_subagent|send_message|agent|task|spawn_agent|dispatch_agent|phasor_spawn_worker|phasor_spawn_subtopic|phasor_delegate_agents|swarm)$/i.test(
