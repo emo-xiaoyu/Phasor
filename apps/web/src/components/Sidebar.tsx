@@ -40,8 +40,9 @@ import {
 } from 'lucide-react';
 import { motion } from 'motion/react';
 import { useEffect, useState } from 'react';
-import { api } from '../api';
+import { api, type AppUpdateCheckInfo } from '../api';
 import { useI18n } from '../i18n';
+import type { MilestoneSummary } from '../lib/milestones';
 import { applePanelSpring } from '../lib/motion';
 import { type BotSectionTab, type SidebarTab, usePhasorStore } from '../store';
 import { AgentBrandIcon } from './AgentBrandIcon';
@@ -52,6 +53,7 @@ import { BotTemplateGalleryModal, CreateBotGroupModal, CreateBotModal } from './
 import type { BotTemplateSpec } from './bot-catalog';
 import { FluidPillBar } from './FluidPillBar';
 import { FolderPickerModal } from './FolderPickerModal';
+import { PhasorMenuPopover } from './PhasorMenuPopover';
 import { SubTopicCreateModal } from './SubTopicCreateModal';
 
 const STATUS_DOT: Record<string, string> = {
@@ -77,7 +79,23 @@ function formatShortTime(iso: string): string {
   return new Date(ts).toLocaleDateString(undefined, { month: 'numeric', day: 'numeric' });
 }
 
-export function Sidebar() {
+export interface SidebarProps {
+  milestoneSummary?: MilestoneSummary;
+  updateAvailable?: boolean;
+  onOpenMilestones?: () => void;
+  onOpenFeedback?: () => void;
+  onOpenOnboarding?: () => void;
+  onUpdateChecked?: (info: AppUpdateCheckInfo, openModalIfAvailable: boolean) => void;
+}
+
+export function Sidebar({
+  milestoneSummary,
+  updateAvailable,
+  onOpenMilestones,
+  onOpenFeedback,
+  onOpenOnboarding,
+  onUpdateChecked
+}: SidebarProps = {}) {
   const {
     tasks,
     selectedTaskId,
@@ -1578,6 +1596,35 @@ export function Sidebar() {
           )}
         </div>
       )}
+
+      {milestoneSummary &&
+        onOpenMilestones &&
+        onOpenFeedback &&
+        onOpenOnboarding &&
+        onUpdateChecked && (
+          <div className="flex shrink-0 items-center justify-between border-t border-slate-200/75 bg-[#ECEFF4]/90 px-2.5 py-2">
+            <PhasorMenuPopover
+              milestoneSummary={milestoneSummary}
+              updateAvailable={updateAvailable}
+              onOpenMilestones={onOpenMilestones}
+              onOpenSettings={() => openSettings()}
+              onOpenFeedback={onOpenFeedback}
+              onOpenOnboarding={onOpenOnboarding}
+              onUpdateChecked={onUpdateChecked}
+            />
+            <button
+              type="button"
+              onClick={onOpenMilestones}
+              title={t.quickMenu.milestones}
+              className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-[11px] font-medium text-slate-500 transition hover:bg-white hover:text-slate-800"
+            >
+              <span>{t.quickMenu.milestones}</span>
+              <span className="rounded-full bg-white/90 px-1.5 py-0 font-mono text-[10px] font-semibold text-slate-600 ring-1 ring-slate-200/80">
+                {milestoneSummary.completedCount}/{milestoneSummary.totalCount}
+              </span>
+            </button>
+          </div>
+        )}
 
       <SubTopicCreateModal
         open={Boolean(subTopicParent)}
