@@ -1,4 +1,4 @@
-# Phasor v0.2.2 — 光学实验室、应用内热更新与多 Agent 协同增强
+# Phasor v3.0.0 — 极简瓷白工作台 3.0、全链路内存性能优化与 Grok / WorkBuddy 深度协同
 
 > **[中文发布说明](#中文发布说明)** | **[English Release Notes](#english-release-notes)**
 
@@ -7,32 +7,37 @@
 ## 中文发布说明
 
 ### ✨ 新增（Added）
-- **Phasor 光学实验室（独立「实验性功能」设置页，默认关闭）**：
-  - **多鼠标协同舞台 2.0**：支持在中间执行过程、内置浏览器预览页与对话内嵌预览卡片上渲染由真实运行事件驱动的多彩色 Agent 光标、点击波纹、光学协同连线与瞬时便签、真实思考气泡以及预览页像素红线标尺，内置设置页实时双栏演示台。
-  - **内置预览页深度互动**：新增「圈画批注召唤鼠标群」（在预览页直接框选批注并驱动光标聚焦）、操作轨迹热力图与一键 `2x` 回放、以及「平行宇宙对比拉帘」（发光可拖拽分屏实时对比两个标签页）。
-  - **代码与拓扑全景增强**：新增文件树余温热力雷达（感知读写热度）、代码 Diff 光学激光扫描线，以及执行树（Process Tree）光学神经拓扑粒子流。
-- **应用内一键更新体验**：顶栏新增「新版」检测徽标与更新弹窗（`AppUpdateModal`），支持流式下载对应平台安装包、实时进度展示及一键安装重启。
-- **数字员工内核、动态 Bot 头像与 WorkBuddy 集成**：新增个人助手（Bot）数字员工内核、生动状态头像，集成 WorkBuddy 引擎并支持实时积分/额度刷新。
-- **空间画布父子主题关系可视化**：新增主会话与子主题的层级连线、关系徽标与家族聚焦高亮。
+- **极简瓷白视觉体系 3.0 与按需右侧检视区**：
+  - 全面重构全局外框为内嵌圆角画布，收敛顶栏、底栏、看板卡片与设置中心导航的色彩噪点与视觉层级；精修聊天页二级 Header、空状态首页与悬浮一体化输入框。
+  - 右侧「文件 / Git / 过程树 / 浏览器 / 终端」面板改为**默认收起、按需呼出**，仅在触发内置浏览器任务或点击会话内文件链接时自动展开，让多 Agent 对话与编排视图更专注清爽。
+- **Grok 原生 ACP 智能体与官方额度重置卡**：
+  - 完整接入 xAI **Grok** 原生 ACP 引擎，支持动态模型与推理深度映射、官方登录与服务商分发、原生斜杠命令及跨引擎委派协作。
+  - 新增官方额度重置卡兑换与状态展示能力。
+- **首次启动引导与左下角快捷菜单**：新增首启工作台引导流程与左下角快捷入口菜单，优化新用户上手体验。
+- **应用内更新弹窗排版升级**：重构 `AppUpdateModal` 更新说明解析与展示样式，支持更清晰的中英双语分组呈现。
+- **GNU GPL-3.0 开源协议**：正式添加 `LICENSE`（GNU GPL-3.0）。
 
 ### 🐛 修复（Fixed）
-- **修复自定义 ACP / 新增内置 Agent 委派渲染异常**：将 `@agent` 委派前缀解析改为动态匹配所有已注册的内置与自定义 ACP Agent，修复委派 `@workbuddy` 等 Agent 时误渲染为普通用户消息气泡的问题。
-- **修复账号与服务商删除后自动回流**：在 Pi / OpenCode 自动发现中过滤用户已手动移除的账号与 Provider，并在删除后立即刷新状态。
-- **修复空间画布内缩放手势**：支持指针位于会话卡片内部时使用 `Ctrl / Cmd + 滚轮` 平滑缩放画布。
+- **修复 Grok 内联委派与子主题过程不显示**：支持解包 Grok ACP 的 `use_tool` 包装格式（`tool_name` + `tool_input`），在执行过程中准确渲染「委派智能体」与「委派 Agent 建子主题」步骤，并过滤重复的原生子代理卡片。
+- **修复重启后 WorkBuddy 会话与账号被改写为 CodeBuddy**：移除 `PhasorStore` 启动初始化中的遗留迁移逻辑并补齐独立 `profile-workbuddy-main` 配置，确保重启后 WorkBuddy 任务、`sessionIds`、账号与服务商分发目标完整保留。
+- **补齐 WorkBuddy 与 Grok 全仓生态注册**：补齐 MCP 工具枚举、跨引擎委派白名单与别名归一化、原生 `/compact`、本地 Skills/MCP 自动发现与一键同步、Bot 意图路由及轮次导航配色。
+- **修复跨引擎委派与原生子代理边界混淆**：严格隔离 Phasor 跨引擎编排与原生内部子代理追踪，并支持 OMP 批量任务全量展开。
 
 ### ⚡ 改动与优化（Changed）
-- **空间画布平移与缩放性能优化**：消除拖拽平移与滚轮缩放过程中的冗余重渲染，并对视口持久化进行防抖优化。
-- **协议与设置扩展**：在 `@phasor/protocol` 中新增 `multiCursorStage` 与 `experimentalLab` 配置模型，向后兼容现有本地配置。
+- **全链路内存占用与性能大幅优化**：
+  - **前端渲染与状态层**：文件树与非画布态卡片改为按需懒加载；引入非活跃任务载荷 LRU 自动回收（保护当前任务树、运行中任务与画布可见项）；为文件预览与 Shiki 语法高亮 AST 缓存增加条目与字符总量上限；拆出富媒体组件与 `katex.css` 懒加载；为历史对话轮次启用 `content-visibility: auto` 视口裁剪。
+  - **守护进程与核心存储层**：移除 `state.json` 保存时的全量 `structuredClone` 深拷贝，引入密文缓存与 60ms 防抖合并落盘；为 JSONL 事件树增加内存 LRU 缓存；新增轻量 `git status --porcelain` 变更检测替代高频全量 `git diff`，并为工作区文件列表与 Worktree 列表加入缓存与路径去重；减少资源监控采样中的无效进程对象分配。
+  - **桌面端渲染进程回收**：窗口最小化隐藏到系统托盘闲置 60 秒且无活跃内置浏览器 `<webview>` 时自动销毁隐藏窗口释放渲染进程与 GPU 内存，点击托盘或通知唤醒时秒级防重入恢复。
 
 ---
 
 ### 📦 多平台安装包下载
 | 平台 | 架构 | 文件 | 说明 |
 | :--- | :--- | :--- | :--- |
-| **macOS** | `Apple Silicon (arm64)` | `Phasor-0.2.2-mac-arm64.dmg` / `.zip` | 适用于 M1 / M2 / M3 / M4 芯片 Mac |
-| **macOS** | `Intel (x64)` | `Phasor-0.2.2-mac-x64.dmg` / `.zip` | 适用于 Intel 芯片 Mac |
-| **Windows** | `x64` | `Phasor-0.2.2-win-x64-setup.exe` | 标准 NSIS 安装程序（内置独立后台 Daemon 与原生辅助工具） |
-| **Linux** | `x64` | `Phasor-0.2.2-linux-x64.AppImage` / `.deb` | 通用 AppImage 或 Debian / Ubuntu 安装包 |
+| **macOS** | `Apple Silicon (arm64)` | `Phasor-3.0.0-mac-arm64.dmg` / `.zip` | 适用于 M1 / M2 / M3 / M4 芯片 Mac |
+| **macOS** | `Intel (x64)` | `Phasor-3.0.0-mac-x64.dmg` / `.zip` | 适用于 Intel 芯片 Mac |
+| **Windows** | `x64` | `Phasor-3.0.0-win-x64-setup.exe` | 标准 NSIS 安装程序（内置独立后台 Daemon 与原生辅助工具） |
+| **Linux** | `x64` | `Phasor-3.0.0-linux-x64.AppImage` / `.deb` | 通用 AppImage 或 Debian / Ubuntu 安装包 |
 
 > **安装提示**：
 > - **macOS**：当前版本暂未进行 Apple 公证，首次打开如提示「无法验证开发者 / 已损坏」，请在终端执行 `xattr -cr /Applications/Phasor.app` 后正常打开。
@@ -46,27 +51,32 @@
 ## English Release Notes
 
 ### ✨ Added
-- **Phasor Optical Lab (Dedicated "Experimental Lab" Settings Tab, Off by Default)**:
-  - **Multi-Cursor Collaboration Stage 2.0**: Live event-driven colored agent cursors, click ripples, optical bezier collaboration links & ephemeral sticky notes, real thought micro-bubbles, and preview pixel redlines across execution traces, built-in browser previews, and streaming inline preview cards — complete with a live dual-pane preview stage in Settings.
-  - **Preview Page Deep Interactions**: Direct canvas circle/box markup to summon agent cursors, browser action heatmap trail with one-click `2x` replay, and a glowing draggable Parallel Universe Split-Curtain to compare two preview tabs side by side.
-  - **Code & Topology Panorama**: File tree residual heat radar, optical laser scanline for code diffs, and animated neural synapse particle flow in Process Tree.
-- **In-App Update Badge & Streaming Installer**: Added top-bar update detection badge and `AppUpdateModal` with streaming installer download progress and one-click install/restart.
-- **Digital Employee Bot Kernel, Living Avatars & WorkBuddy Integration**: Introduced the digital employee bot kernel, animated bot avatars, WorkBuddy engine support, and live credit/quota refresh.
-- **Spatial Canvas Hierarchy Visualization**: Added parent-subtopic hierarchy edges, badges, and family focus mode on the Spatial Canvas.
+- **Minimal Porcelain Workbench 3.0 & On-Demand Inspector**:
+  - Redesigned global chrome with an inset rounded canvas, lower visual noise across top/bottom bars, Kanban cards, and Settings navigation, plus refined Chat headers, empty home state, and floating unified composer.
+  - Changed the right-side Inspector (`Files / Git / Process Tree / Browser / Terminal`) to stay **closed by default** and open on demand when a built-in browser task runs or when clicking a file link in chat.
+- **Native Grok ACP Agent & Official Quota Reset Cards**:
+  - Integrated xAI **Grok** as a first-class native ACP agent with dynamic model & reasoning effort mapping, provider distribution, native slash commands, and cross-engine delegation.
+  - Added official quota reset card redemption and telemetry support.
+- **First-Launch Onboarding & Quick Menu**: Added a guided first-launch onboarding flow and bottom-left quick menu.
+- **Streamlined In-App Release Notes**: Improved `AppUpdateModal` release notes parsing and bilingual formatting.
+- **GNU GPL-3.0 License**: Added the official GNU GPL-3.0 `LICENSE`.
 
 ### 🐛 Fixed
-- **Fixed Custom ACP & New Built-in Agent Delegation Rendering**: Replaced the hardcoded `@agent` mention regex with dynamic matching across all detected built-in and custom ACP agents, fixing cases where delegating to agents like `@workbuddy` rendered as a user prompt bubble.
-- **Fixed Dismissed Accounts & Providers Reappearing**: Filtered dismissed accounts/providers from Pi and OpenCode auto-discovery with immediate refresh on deletion.
-- **Fixed Canvas Ctrl/Cmd+Wheel Zoom**: Enabled smooth zoom when the pointer is hovering inside session cards.
+- **Fixed Grok Inline Delegation & Sub-Topic Trace Display**: Unwrapped Grok ACP's `use_tool` wrapper (`tool_name` + `tool_input`) in `ExecutionTraceView` and `subagent-tracker` so inline delegations and spawned sub-topics render cleanly inside the execution trace without duplicate native subagent decks.
+- **Fixed WorkBuddy Sessions Rewriting to CodeBuddy on Restart**: Removed the legacy `workbuddy → codebuddy` startup migration in `PhasorStore` and added an independent `profile-workbuddy-main` default profile so WorkBuddy tasks, `sessionIds`, profiles, and provider targets persist intact across restarts.
+- **Completed Grok & WorkBuddy Ecosystem Parity**: Added missing MCP schema enums, `@mention` aliases, native `/compact` routing, local Skills/MCP discovery & one-click sync, Bot intent routing, and turn navigator colors.
+- **Separated Cross-Engine Delegation from Native Subagents**: Strictly isolated Phasor orchestration calls from native internal subagent tracking and expanded OMP batched task traces.
 
 ### ⚡ Changed
-- **Spatial Canvas Pan & Zoom Performance**: Eliminated redundant re-renders during pan/zoom and debounced viewport persistence.
-- **Protocol & Settings Schema**: Added backwards-compatible `multiCursorStage` and `experimentalLab` configuration schemas in `@phasor/protocol`.
+- **Full-Stack Memory & Performance Overhaul**:
+  - **Web Frontend**: Lazy-loaded task files and non-canvas items; added LRU eviction for inactive task payloads; bounded file viewer and Shiki syntax-highlight AST caches by count and total characters; code-split rich media & `katex.css`; enabled `content-visibility: auto` culling for completed conversation turns.
+  - **Daemon & Core Storage**: Eliminated full-state `structuredClone` on save with targeted shallow cloning, ciphertext memoization, and 60ms debounced writes; added bounded LRU caching for JSONL event trees; replaced heavy full `git diff` scans with lightweight `git status --porcelain` plus TTL/path caching; reduced unnecessary process object allocations in the resource monitor.
+  - **Desktop Shell**: Automatically reclaims hidden `BrowserWindow` renderer/GPU memory after 60s idle in the system tray (when no live `<webview>` is attached) and restores cleanly with single-flight locking on wake.
 
 ### 📦 Multi-Platform Downloads
 | Platform | Architecture | Package | Notes |
 | :--- | :--- | :--- | :--- |
-| **macOS** | `Apple Silicon (arm64)` | `Phasor-0.2.2-mac-arm64.dmg` / `.zip` | For M1 / M2 / M3 / M4 Macs |
-| **macOS** | `Intel (x64)` | `Phasor-0.2.2-mac-x64.dmg` / `.zip` | For Intel Macs |
-| **Windows** | `x64` | `Phasor-0.2.2-win-x64-setup.exe` | NSIS Installer (bundled standalone daemon & native helpers) |
-| **Linux** | `x64` | `Phasor-0.2.2-linux-x64.AppImage` / `.deb` | Universal AppImage or Debian/Ubuntu package |
+| **macOS** | `Apple Silicon (arm64)` | `Phasor-3.0.0-mac-arm64.dmg` / `.zip` | For M1 / M2 / M3 / M4 Macs |
+| **macOS** | `Intel (x64)` | `Phasor-3.0.0-mac-x64.dmg` / `.zip` | For Intel Macs |
+| **Windows** | `x64` | `Phasor-3.0.0-win-x64-setup.exe` | NSIS Installer (bundled standalone daemon & native helpers) |
+| **Linux** | `x64` | `Phasor-3.0.0-linux-x64.AppImage` / `.deb` | Universal AppImage or Debian/Ubuntu package |
