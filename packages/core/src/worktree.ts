@@ -239,6 +239,16 @@ export function removeWorktree(repoPath: string, worktreePath: string): void {
   }
 }
 
+export function listGitChangedFiles(worktreePath: string): string[] {
+  if (!worktreePath || !fs.existsSync(worktreePath)) return [];
+  try {
+    const statusOut = runGitRaw(['-c', 'core.quotepath=false', 'status', '--porcelain'], worktreePath);
+    return parsePorcelainStatusFiles(statusOut);
+  } catch {
+    return [];
+  }
+}
+
 export function captureGitDiff(worktreePath: string): GitDiffSnapshot {
   if (!isGitRepository(worktreePath)) {
     return {

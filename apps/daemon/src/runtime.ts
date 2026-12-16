@@ -52,6 +52,7 @@ import {
   commitWorktreeChanges,
   commitWorktreeChangesAsync,
   EventTreeStore,
+  listGitChangedFiles,
   listRepoGitBranches,
   mergeWorktreeIntoBranch,
   PhasorStore,
@@ -509,6 +510,10 @@ export class PhasorRuntime {
     { session: AgentLoginSession; controller: AgentLoginController }
   >();
   private readonly nativeCommandsByAgent = new Map<AgentId, AdapterNativeCommand[]>();
+  private readonly workspaceFilesCache = new Map<
+    string,
+    { rootDir: string; files: string[]; expiresAt: number }
+  >();
   private readonly logger: DaemonLogger;
   private readonly startedAtMs = Date.now();
   private readonly bot: PhasorBotController;
@@ -625,6 +630,8 @@ export class PhasorRuntime {
     this.browserBridge.dispose();
     this.computerUse.dispose();
     this.bot.dispose();
+    this.workspaceFilesCache.clear();
+    this.store.dispose();
   }
 
   getActiveRunCount(): number {
@@ -2042,19 +2049,60 @@ export class PhasorRuntime {
     return { ok: spawnDetached('xdg-open', [isFile ? path.dirname(resolved) : target]) };
   }
 
+  private invalidateWorkspaceFilesCache(taskId?: string): void {
+    if (!taskId) {
+      this.workspaceFilesCache.clear();
+      return;
+    }
+    const task = this.store.getTask(taskId);
+    this.workspaceFilesCache.delete(taskId);
+    if (!task) return;
+    const targetDirs = new Set(
+      [task.worktreePath, task.repoPath]
+        .filter(Boolean)
+        .map((dir) => path.resolve(dir))
+    );
+    for (const [cachedId, entry] of this.workspaceFilesCache.entries()) {
+      if (targetDirs.has(entry.rootDir)) {
+        this.workspaceFilesCache.delete(cachedId);
+      }
+    }
+  }
+
   listWorkspaceFiles(taskId: string): string[] {
     const task = this.store.getTask(taskId);
     const rootDir =
       task && fs.existsSync(task.worktreePath)
-        ? task.worktreePath
+        ? path.resolve(task.worktreePath)
         : task && task.repoPath && fs.existsSync(task.repoPath)
-          ? task.repoPath
+          ? path.resolve(task.repoPath)
           : '';
     if (!task || !rootDir) return [];
 
+    const now = Date.now();
+    const cached = this.workspaceFilesCache.get(taskId);
+    if (cached && cached.rootDir === rootDir && cached.expiresAt > now) {
+      return cached.files;
+    }
+
+    const storeCachedFiles = (result: string[]): string[] => {
+      if (this.workspaceFilesCache.size >= 16 && !this.workspaceFilesCache.has(taskId)) {
+        const oldestKey = this.workspaceFilesCache.keys().next().value;
+        if (oldestKey !== undefined) {
+          this.workspaceFilesCache.delete(oldestKey);
+        }
+      }
+      this.workspaceFilesCache.set(taskId, {
+        rootDir,
+        files: result,
+        expiresAt: now + 8000
+      });
+      return result;
+    };
+
     const maxFiles = 4000;
     const isGitRoot = fs.existsSync(path.join(rootDir, '.git'));
-    const changed = isGitRoot ? captureGitDiff(rootDir).changedFiles : [];
+    const changed = isGitRoot ? listGitChangedFiles(rootDir) : [];
     const files: string[] = [];
     const seen = new Set<string>();
     const IGNORED_DIRS = new Set([
@@ -2088,6 +2136,7 @@ export class PhasorRuntime {
           {
             cwd: rootDir,
             encoding: 'utf8',
+            windowsHide: true,
             maxBuffer: 12 * 1024 * 1024,
             stdio: ['ignore', 'pipe', 'ignore']
           }
@@ -2100,7 +2149,7 @@ export class PhasorRuntime {
           if (files.length >= maxFiles) break;
         }
         if (files.length > 0) {
-          return files;
+          return storeCachedFiles(files);
         }
       } catch {
         // Fall back to directory walk when git ls-files is unavailable
@@ -2144,7 +2193,7 @@ export class PhasorRuntime {
       }
     };
     walk(rootDir, '', 0);
-    return files;
+    return storeCachedFiles(files);
   }
 
   listTasks(): Task[] {
@@ -3128,7 +3177,7 @@ export class PhasorRuntime {
 
     let workerChangedFiles: string[] = [];
     try {
-      workerChangedFiles = captureGitDiff(worker.worktreePath).changedFiles;
+      workerChangedFiles = listGitChangedFiles(worker.worktreePath);
     } catch {
       // Non-git workspace
     }
@@ -3792,10 +3841,21 @@ rl.on('line', async (line) => {
   }
 
   listWorktrees(): WorktreeInfo[] {
+    const changedCountByDir = new Map<string, number>();
     return this.store.listTasks().map((task) => {
-      const isolated = path.resolve(task.worktreePath) !== path.resolve(task.repoPath);
-      const exists = fs.existsSync(task.worktreePath);
-      const changedFilesCount = exists ? captureGitDiff(task.worktreePath).changedFiles.length : 0;
+      const resolvedWorktree = path.resolve(task.worktreePath);
+      const isolated = resolvedWorktree !== path.resolve(task.repoPath);
+      const exists = fs.existsSync(resolvedWorktree);
+      let changedFilesCount = 0;
+      if (exists) {
+        const cachedCount = changedCountByDir.get(resolvedWorktree);
+        if (cachedCount !== undefined) {
+          changedFilesCount = cachedCount;
+        } else {
+          changedFilesCount = listGitChangedFiles(resolvedWorktree).length;
+          changedCountByDir.set(resolvedWorktree, changedFilesCount);
+        }
+      }
       return {
         taskId: task.id,
         taskTitle: task.title,
@@ -4138,6 +4198,7 @@ rl.on('line', async (line) => {
       this.store.upsertTask(promoted);
       this.broadcast({ event: 'task.updated', payload: promoted });
     }
+    this.invalidateWorkspaceFilesCache(id);
     this.trees.remove(id);
     const ok = this.store.deleteTask(id);
     if (ok) {
@@ -4524,6 +4585,7 @@ rl.on('line', async (line) => {
     if (!target) return false;
     fs.mkdirSync(path.dirname(target.resolved), { recursive: true });
     fs.writeFileSync(target.resolved, content, 'utf8');
+    this.invalidateWorkspaceFilesCache(taskId);
     return true;
   }
 
@@ -6681,7 +6743,7 @@ rl.on('line', async (line) => {
         if (switchContext.shouldInject) {
           let changedFiles: string[] = [];
           try {
-            changedFiles = captureGitDiff(task.worktreePath).changedFiles;
+            changedFiles = listGitChangedFiles(task.worktreePath);
           } catch {
             // Worktree may not be a git repository; continue with trajectory summary only
           }
@@ -7446,7 +7508,7 @@ rl.on('line', async (line) => {
           });
         let changedFiles: string[] = [];
         try {
-          changedFiles = captureGitDiff(task.worktreePath).changedFiles;
+          changedFiles = listGitChangedFiles(task.worktreePath);
         } catch {
           // Ignore non-git worktree
         }
@@ -7597,7 +7659,7 @@ rl.on('line', async (line) => {
       case 'context': {
         let changedFiles: string[] = [];
         try {
-          changedFiles = captureGitDiff(task.worktreePath).changedFiles;
+          changedFiles = listGitChangedFiles(task.worktreePath);
         } catch {
           // Ignore non-git worktree
         }
@@ -7677,7 +7739,7 @@ rl.on('line', async (line) => {
       case 'diff': {
         let changedFiles: string[] = [];
         try {
-          changedFiles = captureGitDiff(task.worktreePath).changedFiles;
+          changedFiles = listGitChangedFiles(task.worktreePath);
         } catch {
           // Ignore non-git worktree
         }
@@ -8149,7 +8211,7 @@ rl.on('line', async (line) => {
     const controller = new AbortController();
     this.activeControllers.set(run.id, controller);
 
-    const beforeFiles = new Set(captureGitDiff(task.worktreePath).changedFiles);
+    const beforeFiles = new Set(listGitChangedFiles(task.worktreePath));
     let currentParentId = parentNodeId;
     let sawRateLimit = false;
     let capturedSessionId: string | null = run.sessionId ?? resumeSessionId;
@@ -8575,7 +8637,8 @@ rl.on('line', async (line) => {
       }
 
       // Scan worktree for newly modified files not explicitly emitted
-      const afterFiles = captureGitDiff(task.worktreePath).changedFiles;
+      this.invalidateWorkspaceFilesCache(task.id);
+      const afterFiles = listGitChangedFiles(task.worktreePath);
       const existingArtifacts = new Set(
         this.store.listArtifacts(task.id).filter((a) => a.runId === run.id).map((a) => a.filePath)
       );

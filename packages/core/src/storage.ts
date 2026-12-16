@@ -67,98 +67,159 @@ function createDefaultState(): PersistedState {
   };
 }
 
-function encryptSecretsForDisk(state: PersistedState, vault: LocalSecretVault): PersistedState {
-  const cloned = structuredClone(state);
-  cloned.quotaProfiles = cloned.quotaProfiles.map((p) => ({
-    ...p,
-    envOverrides: vault.encryptRecord(p.envOverrides ?? {})
-  }));
-  cloned.settings.providers = cloned.settings.providers.map((prov) => ({
-    ...prov,
-    apiKey: vault.encrypt(prov.apiKey ?? '')
-  }));
-  cloned.settings.channels = {
-    ...cloned.settings.channels,
-    accessToken: vault.encrypt(cloned.settings.channels.accessToken ?? ''),
-    webhooks: cloned.settings.channels.webhooks.map((w) => ({
-      ...w,
-      secret: w.secret ? vault.encrypt(w.secret) : w.secret
-    }))
-  };
-  cloned.settings.bot = {
-    ...cloned.settings.bot,
-    im: {
-      ...cloned.settings.bot.im,
-      telegramBotToken: vault.encrypt(cloned.settings.bot.im.telegramBotToken ?? ''),
-      feishuAppSecret: vault.encrypt(cloned.settings.bot.im.feishuAppSecret ?? ''),
-      feishuVerificationToken: vault.encrypt(cloned.settings.bot.im.feishuVerificationToken ?? '')
+const MAX_CIPHER_CACHE_ENTRIES = 256;
+const vaultCipherCache = new WeakMap<LocalSecretVault, Map<string, string>>();
+const activeStoresByFile = new Map<string, PhasorStore>();
+let exitFlushHookRegistered = false;
+
+function registerStoreExitFlushHook(): void {
+  if (exitFlushHookRegistered) return;
+  exitFlushHookRegistered = true;
+  process.once('exit', () => {
+    for (const store of activeStoresByFile.values()) {
+      try {
+        store.flushSync();
+      } catch {
+        // Ignore best-effort exit flush failure
+      }
     }
-  };
-  if (cloned.settings.webSearch) {
-    cloned.settings.webSearch = {
-      ...cloned.settings.webSearch,
-      tavilyApiKey: vault.encrypt(cloned.settings.webSearch.tavilyApiKey ?? ''),
-      bochaApiKey: vault.encrypt(cloned.settings.webSearch.bochaApiKey ?? ''),
-      braveApiKey: vault.encrypt(cloned.settings.webSearch.braveApiKey ?? '')
-    };
+  });
+}
+
+function encryptCached(vault: LocalSecretVault, plaintext: string): string {
+  if (!plaintext) return '';
+  if (vault.isEncrypted(plaintext)) return plaintext;
+  let cache = vaultCipherCache.get(vault);
+  if (!cache) {
+    cache = new Map<string, string>();
+    vaultCipherCache.set(vault, cache);
   }
-  if (cloned.settings.engines) {
-    for (const key of Object.keys(cloned.settings.engines)) {
-      const eng = cloned.settings.engines[key];
+  const existing = cache.get(plaintext);
+  if (existing !== undefined) {
+    return existing;
+  }
+  const cipher = vault.encrypt(plaintext);
+  if (cache.size >= MAX_CIPHER_CACHE_ENTRIES) {
+    const oldest = cache.keys().next().value;
+    if (oldest !== undefined) cache.delete(oldest);
+  }
+  cache.set(plaintext, cipher);
+  return cipher;
+}
+
+function encryptRecordCached(
+  vault: LocalSecretVault,
+  record: Record<string, string>
+): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(record)) {
+    out[k] = encryptCached(vault, v);
+  }
+  return out;
+}
+
+function encryptSecretsForDisk(state: PersistedState, vault: LocalSecretVault): PersistedState {
+  const srcSettings = state.settings;
+  let encryptedEngines = srcSettings.engines;
+  if (srcSettings.engines) {
+    const nextEngines: typeof srcSettings.engines = {};
+    for (const key of Object.keys(srcSettings.engines)) {
+      const eng = srcSettings.engines[key];
       if (!eng) continue;
-      cloned.settings.engines[key] = {
+      nextEngines[key] = {
         ...eng,
-        apiKey: vault.encrypt(eng.apiKey ?? ''),
+        apiKey: encryptCached(vault, eng.apiKey ?? ''),
         providers: (eng.providers ?? []).map((p) => ({
           ...p,
-          apiKey: vault.encrypt(p.apiKey ?? '')
+          apiKey: encryptCached(vault, p.apiKey ?? '')
         }))
       };
     }
+    encryptedEngines = nextEngines;
   }
-  if (cloned.settings.remote?.relay) {
-    cloned.settings.remote = {
-      ...cloned.settings.remote,
-      relay: {
-        ...cloned.settings.remote.relay,
-        sharedSecret: vault.encrypt(cloned.settings.remote.relay.sharedSecret ?? '')
-      }
-    };
-  }
-  if (cloned.settings.voice) {
-    cloned.settings.voice = {
-      ...cloned.settings.voice,
-      customSttApiKey: vault.encrypt(cloned.settings.voice.customSttApiKey ?? '')
-    };
-  }
-  if (Array.isArray(cloned.settings.taskPlugins)) {
-    cloned.settings.taskPlugins = cloned.settings.taskPlugins.map((pl) => ({
-      ...pl,
-      config: vault.encryptRecord(pl.config ?? {})
-    }));
-  }
-  if (Array.isArray(cloned.settings.customAcpAgents)) {
-    cloned.settings.customAcpAgents = cloned.settings.customAcpAgents.map((agent) => ({
-      ...agent,
-      env: vault.encryptRecord(agent.env ?? {})
-    }));
-  }
-  if (Array.isArray(cloned.botProfiles)) {
-    cloned.botProfiles = cloned.botProfiles.map((bp) =>
-      bp.im
+
+  return {
+    ...state,
+    quotaProfiles: state.quotaProfiles.map((p) => ({
+      ...p,
+      envOverrides: encryptRecordCached(vault, p.envOverrides ?? {})
+    })),
+    settings: {
+      ...srcSettings,
+      engines: encryptedEngines,
+      providers: srcSettings.providers.map((prov) => ({
+        ...prov,
+        apiKey: encryptCached(vault, prov.apiKey ?? '')
+      })),
+      channels: {
+        ...srcSettings.channels,
+        accessToken: encryptCached(vault, srcSettings.channels.accessToken ?? ''),
+        webhooks: srcSettings.channels.webhooks.map((w) => ({
+          ...w,
+          secret: w.secret ? encryptCached(vault, w.secret) : w.secret
+        }))
+      },
+      bot: {
+        ...srcSettings.bot,
+        im: {
+          ...srcSettings.bot.im,
+          telegramBotToken: encryptCached(vault, srcSettings.bot.im.telegramBotToken ?? ''),
+          feishuAppSecret: encryptCached(vault, srcSettings.bot.im.feishuAppSecret ?? ''),
+          feishuVerificationToken: encryptCached(vault, srcSettings.bot.im.feishuVerificationToken ?? '')
+        }
+      },
+      webSearch: srcSettings.webSearch
         ? {
-            ...bp,
-            im: {
-              ...bp.im,
-              telegramBotToken: vault.encrypt(bp.im.telegramBotToken ?? ''),
-              feishuAppSecret: vault.encrypt(bp.im.feishuAppSecret ?? ''),
-              feishuVerificationToken: vault.encrypt(bp.im.feishuVerificationToken ?? '')
+            ...srcSettings.webSearch,
+            tavilyApiKey: encryptCached(vault, srcSettings.webSearch.tavilyApiKey ?? ''),
+            bochaApiKey: encryptCached(vault, srcSettings.webSearch.bochaApiKey ?? ''),
+            braveApiKey: encryptCached(vault, srcSettings.webSearch.braveApiKey ?? '')
+          }
+        : srcSettings.webSearch,
+      remote: srcSettings.remote?.relay
+        ? {
+            ...srcSettings.remote,
+            relay: {
+              ...srcSettings.remote.relay,
+              sharedSecret: encryptCached(vault, srcSettings.remote.relay.sharedSecret ?? '')
             }
           }
-        : bp
-    );
-  }
-  return cloned;
+        : srcSettings.remote,
+      voice: srcSettings.voice
+        ? {
+            ...srcSettings.voice,
+            customSttApiKey: encryptCached(vault, srcSettings.voice.customSttApiKey ?? '')
+          }
+        : srcSettings.voice,
+      taskPlugins: Array.isArray(srcSettings.taskPlugins)
+        ? srcSettings.taskPlugins.map((pl) => ({
+            ...pl,
+            config: encryptRecordCached(vault, pl.config ?? {})
+          }))
+        : srcSettings.taskPlugins,
+      customAcpAgents: Array.isArray(srcSettings.customAcpAgents)
+        ? srcSettings.customAcpAgents.map((agent) => ({
+            ...agent,
+            env: encryptRecordCached(vault, agent.env ?? {})
+          }))
+        : srcSettings.customAcpAgents
+    },
+    botProfiles: Array.isArray(state.botProfiles)
+      ? state.botProfiles.map((bp) =>
+          bp.im
+            ? {
+                ...bp,
+                im: {
+                  ...bp.im,
+                  telegramBotToken: encryptCached(vault, bp.im.telegramBotToken ?? ''),
+                  feishuAppSecret: encryptCached(vault, bp.im.feishuAppSecret ?? ''),
+                  feishuVerificationToken: encryptCached(vault, bp.im.feishuVerificationToken ?? '')
+                }
+              }
+            : bp
+        )
+      : state.botProfiles
+  };
 }
 
 function decryptSecretsFromDisk(state: PersistedState, vault: LocalSecretVault): PersistedState {
@@ -468,10 +529,16 @@ export class PhasorStore {
   private readonly stateFile: string;
   private readonly vault: LocalSecretVault;
   private state: PersistedState;
+  private saveTimer: ReturnType<typeof setTimeout> | null = null;
+  private dirty = false;
 
   constructor(dataDir: string) {
     fs.mkdirSync(dataDir, { recursive: true });
-    this.stateFile = path.join(dataDir, 'state.json');
+    this.stateFile = path.resolve(dataDir, 'state.json');
+    const prevInstance = activeStoresByFile.get(this.stateFile);
+    if (prevInstance) {
+      prevInstance.flushSync();
+    }
     this.vault = new LocalSecretVault(dataDir);
     const { state, shouldPersist } = this.load();
     this.state = state;
@@ -479,6 +546,8 @@ export class PhasorStore {
     if (shouldPersist) {
       this.save();
     }
+    activeStoresByFile.set(this.stateFile, this);
+    registerStoreExitFlushHook();
   }
 
   private backupCorruptStateFile(): void {
@@ -510,7 +579,62 @@ export class PhasorStore {
     }
   }
 
+  private scheduleSave(delayMs = 60): void {
+    this.dirty = true;
+    if (this.saveTimer) return;
+    this.saveTimer = setTimeout(() => {
+      this.saveTimer = null;
+      if (!fs.existsSync(path.dirname(this.stateFile))) {
+        this.dirty = false;
+        if (activeStoresByFile.get(this.stateFile) === this) {
+          activeStoresByFile.delete(this.stateFile);
+        }
+        return;
+      }
+      try {
+        this.flushSync();
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException | undefined)?.code !== 'ENOENT') {
+          throw err;
+        }
+      }
+    }, delayMs);
+    this.saveTimer.unref?.();
+  }
+
+  flushSync(): void {
+    if (this.saveTimer) {
+      clearTimeout(this.saveTimer);
+      this.saveTimer = null;
+    }
+    if (!this.dirty) return;
+    this.dirty = false;
+    if (!fs.existsSync(path.dirname(this.stateFile))) {
+      if (activeStoresByFile.get(this.stateFile) === this) {
+        activeStoresByFile.delete(this.stateFile);
+      }
+      return;
+    }
+    this.writeToDisk();
+  }
+
+  dispose(): void {
+    this.flushSync();
+    if (activeStoresByFile.get(this.stateFile) === this) {
+      activeStoresByFile.delete(this.stateFile);
+    }
+  }
+
   private save(): void {
+    if (this.saveTimer) {
+      clearTimeout(this.saveTimer);
+      this.saveTimer = null;
+    }
+    this.dirty = false;
+    this.writeToDisk();
+  }
+
+  private writeToDisk(): void {
     const tmpFile = `${this.stateFile}.${process.pid}.${Date.now()}.tmp`;
     const payload = JSON.stringify(encryptSecretsForDisk(this.state, this.vault), null, 2);
     fs.writeFileSync(tmpFile, payload, 'utf8');
@@ -805,7 +929,7 @@ export class PhasorStore {
     } else {
       this.state.tasks.unshift(task);
     }
-    this.save();
+    this.scheduleSave();
     return task;
   }
 
@@ -837,7 +961,7 @@ export class PhasorStore {
     } else {
       this.state.runs.push(run);
     }
-    this.save();
+    this.scheduleSave();
     return run;
   }
 
@@ -861,7 +985,7 @@ export class PhasorStore {
 
   addArtifact(artifact: Artifact): Artifact {
     this.state.artifacts.push(artifact);
-    this.save();
+    this.scheduleSave();
     return artifact;
   }
 
@@ -1057,7 +1181,7 @@ export class PhasorStore {
         this.state.botWorkItems = this.state.botWorkItems.slice(0, 200);
       }
     }
-    this.save();
+    this.scheduleSave();
     return item;
   }
 
@@ -1084,7 +1208,7 @@ export class PhasorStore {
         this.state.botJobs = this.state.botJobs.slice(0, 500);
       }
     }
-    this.save();
+    this.scheduleSave();
     return job;
   }
 
@@ -1120,7 +1244,7 @@ export class PhasorStore {
         this.state.botInboxItems = this.state.botInboxItems.slice(0, 300);
       }
     }
-    this.save();
+    this.scheduleSave();
     return item;
   }
 
@@ -1173,7 +1297,7 @@ export class PhasorStore {
         this.state.botMessages = this.state.botMessages.slice(-500);
       }
     }
-    this.save();
+    this.scheduleSave();
     return msg;
   }
 
