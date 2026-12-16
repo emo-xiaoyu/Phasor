@@ -12,16 +12,31 @@ import {
 import { isGfmHtmlBlockStart, sanitizeGfmHtmlSnippet } from '../lib/markdown-html';
 import { useHighlightedCode } from '../lib/syntaxHighlight';
 import { usePhasorStore } from '../store';
-import {
-  HtmlWidgetPreviewBlock,
-  InlineAudioCard,
-  InlineDocumentPreviewCard,
-  InlineImageCard,
-  InlineVideoCard,
-  MathFormula,
-  MermaidDiagramBlock,
-  SvgPreviewBlock
-} from './RichMediaBlocks';
+
+const LazyHtmlWidgetPreviewBlock = lazy(() =>
+  import('./RichMediaBlocks').then((m) => ({ default: m.HtmlWidgetPreviewBlock }))
+);
+const LazyInlineAudioCard = lazy(() =>
+  import('./RichMediaBlocks').then((m) => ({ default: m.InlineAudioCard }))
+);
+const LazyInlineDocumentPreviewCard = lazy(() =>
+  import('./RichMediaBlocks').then((m) => ({ default: m.InlineDocumentPreviewCard }))
+);
+const LazyInlineImageCard = lazy(() =>
+  import('./RichMediaBlocks').then((m) => ({ default: m.InlineImageCard }))
+);
+const LazyInlineVideoCard = lazy(() =>
+  import('./RichMediaBlocks').then((m) => ({ default: m.InlineVideoCard }))
+);
+const LazyMathFormula = lazy(() =>
+  import('./RichMediaBlocks').then((m) => ({ default: m.MathFormula }))
+);
+const LazyMermaidDiagramBlock = lazy(() =>
+  import('./RichMediaBlocks').then((m) => ({ default: m.MermaidDiagramBlock }))
+);
+const LazySvgPreviewBlock = lazy(() =>
+  import('./RichMediaBlocks').then((m) => ({ default: m.SvgPreviewBlock }))
+);
 
 const LazyJsxWidgetPreview = lazy(() =>
   import('./previews/JsxWidgetPreview').then((m) => ({ default: m.JsxWidgetPreview }))
@@ -220,44 +235,48 @@ function renderInlineSegment(
       const mediaKind = classifyMediaUrlKind(resolvedHref);
       if (mediaKind === 'video') {
         tokens.push(
-          <InlineVideoCard
-            key={`${keyPrefix}-vid-${key++}`}
-            src={mediaSrc}
-            label={alt || resolvedHref.split(/[/\\]/).pop()}
-            isZh={isZh}
-          />
+          <Suspense key={`${keyPrefix}-vid-${key++}`} fallback={null}>
+            <LazyInlineVideoCard
+              src={mediaSrc}
+              label={alt || resolvedHref.split(/[/\\]/).pop()}
+              isZh={isZh}
+            />
+          </Suspense>
         );
       } else if (mediaKind === 'audio') {
         tokens.push(
-          <InlineAudioCard
-            key={`${keyPrefix}-aud-${key++}`}
-            src={mediaSrc}
-            label={alt || resolvedHref.split(/[/\\]/).pop()}
-            isZh={isZh}
-          />
+          <Suspense key={`${keyPrefix}-aud-${key++}`} fallback={null}>
+            <LazyInlineAudioCard
+              src={mediaSrc}
+              label={alt || resolvedHref.split(/[/\\]/).pop()}
+              isZh={isZh}
+            />
+          </Suspense>
         );
       } else if (isInlineDocumentKind(mediaKind)) {
         tokens.push(
-          <InlineDocumentPreviewCard
-            key={`${keyPrefix}-doc-${key++}`}
-            src={mediaSrc}
-            kind={mediaKind}
-            label={alt}
-            rawPath={resolvedHref}
-            onOpenFile={onOpenFile}
-            isZh={isZh}
-          />
+          <Suspense key={`${keyPrefix}-doc-${key++}`} fallback={null}>
+            <LazyInlineDocumentPreviewCard
+              src={mediaSrc}
+              kind={mediaKind}
+              label={alt}
+              rawPath={resolvedHref}
+              onOpenFile={onOpenFile}
+              isZh={isZh}
+            />
+          </Suspense>
         );
       } else {
         tokens.push(
-          <InlineImageCard
-            key={`${keyPrefix}-img-${key++}`}
-            src={mediaSrc}
-            alt={alt}
-            rawPath={resolvedHref}
-            onOpenFile={onOpenFile}
-            isZh={isZh}
-          />
+          <Suspense key={`${keyPrefix}-img-${key++}`} fallback={null}>
+            <LazyInlineImageCard
+              src={mediaSrc}
+              alt={alt}
+              rawPath={resolvedHref}
+              onOpenFile={onOpenFile}
+              isZh={isZh}
+            />
+          </Suspense>
         );
       }
     } else if (match[4] !== undefined && match[5] !== undefined) {
@@ -307,7 +326,14 @@ function renderInlineSegment(
       if (/^\d+(?:[.,]\d+)?$/.test(mathExpr)) {
         tokens.push(token);
       } else {
-        tokens.push(<MathFormula key={`${keyPrefix}-math-${key++}`} expr={mathExpr} />);
+        tokens.push(
+          <Suspense
+            key={`${keyPrefix}-math-${key++}`}
+            fallback={<code className="font-mono text-[12px] text-slate-600">{mathExpr}</code>}
+          >
+            <LazyMathFormula expr={mathExpr} />
+          </Suspense>
+        );
       }
     }
     lastIndex = pattern.lastIndex;
@@ -426,7 +452,15 @@ function renderProseBlock(
     if (trimmed.startsWith('$$')) {
       flushAll();
       if (trimmed.length > 4 && trimmed.endsWith('$$')) {
-        pushElement(<MathFormula key={`dmath-${i}`} expr={trimmed.slice(2, -2)} displayMode />);
+        const expr = trimmed.slice(2, -2);
+        pushElement(
+          <Suspense
+            key={`dmath-${i}`}
+            fallback={<pre className="my-2 font-mono text-xs text-slate-500">{expr}</pre>}
+          >
+            <LazyMathFormula expr={expr} displayMode />
+          </Suspense>
+        );
         continue;
       }
       const mathLines: string[] = [];
@@ -446,7 +480,15 @@ function renderProseBlock(
         j += 1;
       }
       if (closed) {
-        pushElement(<MathFormula key={`dmath-${i}`} expr={mathLines.join('\n')} displayMode />);
+        const expr = mathLines.join('\n');
+        pushElement(
+          <Suspense
+            key={`dmath-${i}`}
+            fallback={<pre className="my-2 font-mono text-xs text-slate-500">{expr}</pre>}
+          >
+            <LazyMathFormula expr={expr} displayMode />
+          </Suspense>
+        );
         i = j;
         continue;
       }
@@ -781,16 +823,29 @@ export function MarkdownView({
         const lowerLang = rawLang.toLowerCase();
         if (lowerLang === 'mermaid') {
           return (
-            <MermaidDiagramBlock
+            <Suspense
               key={idx}
-              code={seg.body}
-              isStreaming={Boolean(seg.unclosed)}
-              isZh={isZh}
-            />
+              fallback={
+                <div className="my-2 flex items-center gap-2 rounded-xl border border-slate-200/80 bg-slate-50/70 px-3.5 py-3 text-xs text-slate-400">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  <span>{isZh ? '正在渲染图表…' : 'Rendering diagram…'}</span>
+                </div>
+              }
+            >
+              <LazyMermaidDiagramBlock
+                code={seg.body}
+                isStreaming={Boolean(seg.unclosed)}
+                isZh={isZh}
+              />
+            </Suspense>
           );
         }
         if (lowerLang === 'svg') {
-          return <SvgPreviewBlock key={idx} code={seg.body} isZh={isZh} />;
+          return (
+            <Suspense key={idx} fallback={null}>
+              <LazySvgPreviewBlock code={seg.body} isZh={isZh} />
+            </Suspense>
+          );
         }
         if (
           lowerLang === 'html-preview' ||
@@ -800,14 +855,23 @@ export function MarkdownView({
           lowerLang === 'html-widget'
         ) {
           return (
-            <HtmlWidgetPreviewBlock
+            <Suspense
               key={idx}
-              code={seg.body}
-              lang={rawLang}
-              defaultPreview
-              isStreaming={Boolean(seg.unclosed)}
-              isZh={isZh}
-            />
+              fallback={
+                <div className="my-2 flex items-center gap-2 rounded-xl border border-slate-200/80 bg-slate-50/70 px-3.5 py-3 text-xs text-slate-400">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  <span>{isZh ? '正在加载交互预览…' : 'Loading preview…'}</span>
+                </div>
+              }
+            >
+              <LazyHtmlWidgetPreviewBlock
+                code={seg.body}
+                lang={rawLang}
+                defaultPreview
+                isStreaming={Boolean(seg.unclosed)}
+                isZh={isZh}
+              />
+            </Suspense>
           );
         }
         if (
@@ -853,14 +917,15 @@ export function MarkdownView({
         }
         if (lowerLang === 'html') {
           return (
-            <HtmlWidgetPreviewBlock
-              key={idx}
-              code={seg.body}
-              lang="html"
-              defaultPreview={shouldAutoPreviewHtmlBlock(seg.body)}
-              isStreaming={Boolean(seg.unclosed)}
-              isZh={isZh}
-            />
+            <Suspense key={idx} fallback={<CodeBlock lang="html" code={seg.body} />}>
+              <LazyHtmlWidgetPreviewBlock
+                code={seg.body}
+                lang="html"
+                defaultPreview={shouldAutoPreviewHtmlBlock(seg.body)}
+                isStreaming={Boolean(seg.unclosed)}
+                isZh={isZh}
+              />
+            </Suspense>
           );
         }
         return <CodeBlock key={idx} lang={rawLang} code={seg.body} />;
@@ -871,15 +936,16 @@ export function MarkdownView({
           const resolvedPath =
             parseFileReference(ref.rawPath, { workspaceFiles }).path || ref.rawPath;
           return (
-            <InlineDocumentPreviewCard
-              key={`auto-doc-${ref.kind}-${resolvedPath}`}
-              src={buildRawMediaUrl(resolvedPath, resolvedTaskId, mediaCacheVersion)}
-              kind={ref.kind}
-              rawPath={resolvedPath}
-              onOpenFile={onOpenFile}
-              silentOnNotFound
-              isZh={isZh}
-            />
+            <Suspense key={`auto-doc-${ref.kind}-${resolvedPath}`} fallback={null}>
+              <LazyInlineDocumentPreviewCard
+                src={buildRawMediaUrl(resolvedPath, resolvedTaskId, mediaCacheVersion)}
+                kind={ref.kind}
+                rawPath={resolvedPath}
+                onOpenFile={onOpenFile}
+                silentOnNotFound
+                isZh={isZh}
+              />
+            </Suspense>
           );
         })}
       {isStreaming && (
