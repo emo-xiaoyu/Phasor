@@ -351,6 +351,52 @@ export function shouldInjectInlinePreviewHint(prompt: string): boolean {
   return INLINE_PREVIEW_INTENT_RE.test(trimmed);
 }
 
+const NAMED_ENGINE_PATTERNS: Array<{ id: string; re: RegExp }> = [
+  { id: 'claude', re: /(?<![a-zA-Z0-9_-])claude(?:\s*code)?(?![a-zA-Z0-9_-])/i },
+  { id: 'codex', re: /(?<![a-zA-Z0-9_-])codex(?:\s*cli)?(?![a-zA-Z0-9_-])/i },
+  { id: 'dsh', re: /(?<![a-zA-Z0-9_-])dsh(?![a-zA-Z0-9_-])/i },
+  { id: 'omp', re: /(?<![a-zA-Z0-9_-])omp(?![a-zA-Z0-9_-])/i },
+  { id: 'workbuddy', re: /(?<![a-zA-Z0-9_-])workbuddy(?![a-zA-Z0-9_-])/i },
+  { id: 'codebuddy', re: /(?<![a-zA-Z0-9_-])codebuddy(?![a-zA-Z0-9_-])/i },
+  { id: 'antigravity', re: /(?<![a-zA-Z0-9_-])(?:antigravity|agy)(?![a-zA-Z0-9_-])/i },
+  { id: 'gemini', re: /(?<![a-zA-Z0-9_-])gemini(?:\s*cli)?(?![a-zA-Z0-9_-])/i },
+  { id: 'opencode', re: /(?<![a-zA-Z0-9_-])opencode(?![a-zA-Z0-9_-])/i },
+  { id: 'grok', re: /(?<![a-zA-Z0-9_-])grok(?:\s*cli)?(?![a-zA-Z0-9_-])/i },
+  {
+    id: 'pi',
+    re: /(?:@pi(?![a-zA-Z0-9_-])|(?:让|交给|派|调用|委派|叫|请|和|跟|与)\s*pi(?![a-zA-Z0-9_-])|(?<![a-zA-Z0-9_-])pi\s*(?:cli|审|写|查|改|跑|看|来|做|汇总|审查|复审))/i
+  }
+];
+
+const GENERIC_SUBAGENT_INTENT_RE = /(子代理|子智能体|\bsub-?agents?\b)/i;
+const EXPLICIT_SUBTOPIC_INTENT_RE = /(子主题|\bsub-?topics?\b)/i;
+
+export function buildDelegationRoutingHint(prompt: string, currentAgentId: AgentId): string | null {
+  const trimmed = prompt.trim();
+  if (!trimmed || trimmed.startsWith('/')) return null;
+  if (EXPLICIT_SUBTOPIC_INTENT_RE.test(trimmed)) return null;
+
+  const mentionedOtherAgents: string[] = [];
+  for (const entry of NAMED_ENGINE_PATTERNS) {
+    if (entry.id === currentAgentId) continue;
+    if (entry.re.test(trimmed)) {
+      mentionedOtherAgents.push(entry.id);
+    }
+  }
+
+  if (mentionedOtherAgents.length > 0) {
+    return `[Phasor Routing Rule — Cross-Engine Inline Delegation]
+The user explicitly named other Phasor agents (${mentionedOtherAgents.join(', ')}). You MUST dispatch them via MCP \`phasor_delegate_agents\` in ONE single call (choose \`mode: "parallel" | "pipeline" | "dag" | "loop"\` to match the user's instruction). NEVER simulate or roleplay named external agents using your native internal subagent tools (\`Agent\`, \`Task\`, \`invoke_subagent\`).`;
+  }
+
+  if (GENERIC_SUBAGENT_INTENT_RE.test(trimmed)) {
+    return `[Phasor Routing Rule — Native Internal Subagents]
+The user asked for generic subagents without naming any other external Phasor engine. Use your own native internal subagent tool (\`Task\`, \`Agent\`, \`invoke_subagent\`, etc.) directly — do NOT call \`phasor_delegate_agents\` to summon other external engines.`;
+  }
+
+  return null;
+}
+
 interface PendingApprovalEntry {
   request: ApprovalRequest;
   resolve: (result: { approved: boolean; optionId?: string; rememberAlways?: boolean }) => void;
@@ -6681,6 +6727,23 @@ rl.on('line', async (line) => {
       !adapterPrompt.includes('[Phasor Inline Preview]')
     ) {
       adapterPrompt = `${PHASOR_INLINE_PREVIEW_HINT}\n\n${adapterPrompt}`;
+    }
+
+    // Inject crisp cross-engine delegation vs native subagent routing boundary hint
+    if (
+      !isDelegation &&
+      !internalOpts?.isDelegationFollowUp &&
+      !internalOpts?.isHandover &&
+      !internalOpts?.isFork &&
+      !internalOpts?.isDelegationSynthesis &&
+      !internalOpts?.isNativeSlashCommand &&
+      !task.parentTaskId &&
+      !adapterPrompt.includes('[Phasor Routing Rule')
+    ) {
+      const routingHint = buildDelegationRoutingHint(input.prompt, agentId);
+      if (routingHint) {
+        adapterPrompt = `${routingHint}\n\n${adapterPrompt}`;
+      }
     }
 
     const runId = internalOpts?.existingQueuedRunId ?? crypto.randomUUID();
