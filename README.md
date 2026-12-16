@@ -9,6 +9,7 @@
 
 <p>
   <a href="https://github.com/emo-xiaoyu/Phasor/releases"><img src="https://img.shields.io/github/v/release/emo-xiaoyu/Phasor?include_prereleases&style=flat-square&color=10B981&label=Release" alt="GitHub Release" /></a>
+  <a href="./LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0-blue?style=flat-square" alt="License: GPL-3.0" /></a>
   <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux-0EA5E9?style=flat-square" alt="Platforms" />
   <img src="https://img.shields.io/badge/TypeScript-5.8-3178C6?style=flat-square&logo=typescript&logoColor=white" alt="TypeScript" />
   <img src="https://img.shields.io/badge/React-19-0EA5E9?style=flat-square&logo=react&logoColor=white" alt="React 19" />
@@ -303,3 +304,9 @@ pnpm dist:win
 *手机 QQ 扫一扫二维码，或直接搜索群号加入*
 
 </div>
+
+---
+
+## 📄 开源协议（License）
+
+本项目基于 **GNU General Public License v3.0 (GPL-3.0)** 开源发布，详见 [LICENSE](./LICENSE) 文件。
