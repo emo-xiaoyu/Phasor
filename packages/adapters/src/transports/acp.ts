@@ -67,6 +67,7 @@ function extractPermissionArgsKey(args: string[]): string {
     if (
       token === '--dangerously-skip-permissions' ||
       token === '--auto-approve' ||
+      token === '--always-approve' ||
       token === '--yolo' ||
       token === '-y' ||
       token.startsWith('--approval-mode=') ||
@@ -629,6 +630,20 @@ function spawnPooledAcpProcess(
                 2
               )
             : serializeToolPayloadSafely(toolName, payload, 3000);
+        const ompSubagents =
+          ompTasks && ompTasks.length > 1
+            ? ompTasks.map((t, idx) => ({
+                role:
+                  String(t?.name ?? t?.id ?? t?.description ?? t?.agent ?? `Subagent ${idx + 1}`).trim() ||
+                  `Subagent ${idx + 1}`,
+                type_name: String(t?.agent ?? payloadObj?.agent ?? 'task').trim(),
+                initial_prompt: String(
+                  t?.task ?? t?.assignment ?? t?.prompt ?? t?.description ?? ''
+                )
+                  .trim()
+                  .slice(0, 800)
+              }))
+            : null;
         turn.ctx.emit({
           type: 'tool_call',
           title: isSubagentTool && subRole ? `${turn.agentLabel} Subagent: ${subRole}` : `${turn.agentLabel} Tool: ${toolName}`,
@@ -639,7 +654,8 @@ function spawnPooledAcpProcess(
             ...(isSubagentTool
               ? {
                   stepType: 'subagent',
-                  ...(subRole ? { subagentRole: subRole } : {})
+                  ...(subRole ? { subagentRole: subRole } : {}),
+                  ...(ompSubagents ? { subagentInfo: { subagents: ompSubagents } } : {})
                 }
               : {}),
             acpKind,

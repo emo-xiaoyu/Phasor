@@ -27,7 +27,8 @@ function getSkillRoots(dataDir: string, extraDirs: string[]): Array<{ source: Sk
     { source: 'pi', dir: path.join(home, '.pi', 'agent', 'skills') },
     { source: 'opencode', dir: path.join(home, '.config', 'opencode', 'skills') },
     { source: 'codebuddy', dir: path.join(home, '.codebuddy', 'skills') },
-    { source: 'omp', dir: path.join(home, '.omp', 'agent', 'skills') }
+    { source: 'omp', dir: path.join(home, '.omp', 'agent', 'skills') },
+    { source: 'grok', dir: path.join(home, '.grok', 'skills') }
   ];
   for (const extra of extraDirs) {
     if (extra.trim()) {
@@ -269,11 +270,15 @@ export function discoverLocalMcpServers(customServers: CustomMcpServer[]): Disco
     }
   }
 
-  // Parse [mcp_servers.<name>] sections from ~/.codex/config.toml
-  const codexTomlPath = path.join(home, '.codex', 'config.toml');
-  if (fs.existsSync(codexTomlPath)) {
+  // Parse [mcp_servers.<name>] sections from TOML configs (~/.codex/config.toml, ~/.grok/config.toml)
+  const tomlSources: Array<{ source: DiscoveredMcpServer['source']; filePath: string }> = [
+    { source: 'codex', filePath: path.join(home, '.codex', 'config.toml') },
+    { source: 'grok', filePath: path.join(home, '.grok', 'config.toml') }
+  ];
+  for (const tomlSrc of tomlSources) {
+    if (!fs.existsSync(tomlSrc.filePath)) continue;
     try {
-      const lines = fs.readFileSync(codexTomlPath, 'utf8').split(/\r?\n/);
+      const lines = fs.readFileSync(tomlSrc.filePath, 'utf8').split(/\r?\n/);
       let currentName: string | null = null;
       let currentSub: string | null = null;
       const buckets = new Map<
@@ -324,16 +329,16 @@ export function discoverLocalMcpServers(customServers: CustomMcpServer[]): Disco
 
       for (const [name, data] of buckets.entries()) {
         list.push({
-          id: `codex:${name}`,
+          id: `${tomlSrc.source}:${name}`,
           name,
-          source: 'codex',
+          source: tomlSrc.source,
           transport: data.url ? 'http' : 'stdio',
           command: data.command,
           args: data.args,
           url: data.url,
           envKeys: data.envKeys,
           enabled: data.enabled,
-          configPath: codexTomlPath
+          configPath: tomlSrc.filePath
         });
       }
     } catch {
@@ -563,6 +568,13 @@ const BUILTIN_MCP_TARGET_SPECS: BuiltinMcpTargetSpec[] = [
     label: 'OMP (~/.omp/agent/mcp.json)',
     relPath: ['.omp', 'agent', 'mcp.json'],
     format: 'json-mcpServers'
+  },
+  {
+    id: 'grok',
+    agentId: 'grok',
+    label: 'Grok (~/.grok/config.toml)',
+    relPath: ['.grok', 'config.toml'],
+    format: 'toml-codex'
   },
   {
     id: 'kimi',

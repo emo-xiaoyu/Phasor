@@ -652,6 +652,19 @@ export class PhasorStore {
         updatedAt: now
       },
       {
+        id: 'profile-grok-main',
+        name: 'Grok ACP Local Auth',
+        agentId: 'grok',
+        envOverrides: {},
+        quotaUsedPercent: 0,
+        status: 'healthy',
+        isDefault: true,
+        autoFallback: true,
+        fallbackAgentId: null,
+        fallbackProfileId: null,
+        updatedAt: now
+      },
+      {
         id: 'profile-sim-default',
         name: 'Simulator Primary',
         agentId: 'simulator',

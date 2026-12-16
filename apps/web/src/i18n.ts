@@ -63,7 +63,18 @@ export const MESSAGES = {
         statusHealthy: '充裕',
         statusWarning: '偏高',
         statusExhausted: '已耗尽',
-        noWindowDetail: '当前仅返回综合额度百分比'
+        noWindowDetail: '当前仅返回综合额度百分比',
+        resetCardTitle: '官方订阅重置卡',
+        resetCardAvailable: '可用 {count} 张',
+        resetCardNone: '暂无可用卡',
+        resetCardCliReady: '支持 /limit-reset',
+        resetCardExpiresPrefix: '最近到期：',
+        resetCardAction: '使用重置卡',
+        resetCardConfirm: '确认使用',
+        resetCardCancel: '取消',
+        resetCardRedeeming: '正在重置...',
+        resetCardSuccess: '额度重置卡已生效，进度已刷新。',
+        resetCardOpenConsole: '打开官方用量页'
       }
     },
     sidebar: {
@@ -990,7 +1001,7 @@ export const MESSAGES = {
       },
       skillsTab: {
         title: '技能管理 (Skills)',
-        subtitle: '自动扫描本机 ~/.agents、~/.claude、~/.codex、~/.gemini、~/.pi、~/.codebuddy、~/.omp 与 Phasor 自定义技能包，支持预览与一键转为 /快捷指令。',
+        subtitle: '自动扫描本机 ~/.agents、~/.claude、~/.codex、~/.gemini、~/.pi、~/.codebuddy、~/.omp、~/.grok 与 Phasor 自定义技能包，支持预览与一键转为 /快捷指令。',
         searchPlaceholder: '搜索技能名称或描述...',
         allSources: '全部来源',
         newSkill: '新建自定义 Skill',
@@ -1604,7 +1615,18 @@ export const MESSAGES = {
         statusHealthy: 'Healthy',
         statusWarning: 'Warning',
         statusExhausted: 'Exhausted',
-        noWindowDetail: 'Only aggregate quota percentage is reported'
+        noWindowDetail: 'Only aggregate quota percentage is reported',
+        resetCardTitle: 'Official Reset Card',
+        resetCardAvailable: '{count} available',
+        resetCardNone: '0 available',
+        resetCardCliReady: 'Supports /limit-reset',
+        resetCardExpiresPrefix: 'Next expires: ',
+        resetCardAction: 'Reset Now',
+        resetCardConfirm: 'Confirm Reset',
+        resetCardCancel: 'Cancel',
+        resetCardRedeeming: 'Resetting...',
+        resetCardSuccess: 'Quota reset card redeemed and usage refreshed.',
+        resetCardOpenConsole: 'Open Official Usage Page'
       }
     },
     sidebar: {
@@ -2531,7 +2553,7 @@ export const MESSAGES = {
       },
       skillsTab: {
         title: 'Skills Registry',
-        subtitle: 'Discover local skills across ~/.agents, ~/.claude, ~/.codex, ~/.gemini, ~/.pi, ~/.codebuddy, ~/.omp, and Phasor custom skills.',
+        subtitle: 'Discover local skills across ~/.agents, ~/.claude, ~/.codex, ~/.gemini, ~/.pi, ~/.codebuddy, ~/.omp, ~/.grok, and Phasor custom skills.',
         searchPlaceholder: 'Search skill name or description...',
         allSources: 'All Sources',
         newSkill: 'Create Custom Skill',

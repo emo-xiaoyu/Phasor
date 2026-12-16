@@ -90,6 +90,7 @@ import type {
   ProviderBalanceSnapshot,
   ProviderModelSpec,
   QuotaProfile,
+  QuotaResetRedeemResult,
   RemoteAccessOverview,
   ResolveApprovalInput,
   ResolveUserQuestionInput,
@@ -916,6 +917,10 @@ export const api = {
       method: 'POST'
     }),
   clearSystemCache: () => request<{ ok: boolean }>('/api/system/clear-cache', { method: 'POST' }),
+  redeemQuotaResetCard: (agentId: AgentId) =>
+    request<QuotaResetRedeemResult>(`/api/agents/${encodeURIComponent(agentId)}/quota-reset`, {
+      method: 'POST'
+    }),
   exportSettings: () => request<PhasorSettings>('/api/system/export'),
   importSettings: (patch: Partial<PhasorSettings>) =>
     request<{ settings: PhasorSettings }>('/api/system/import', {

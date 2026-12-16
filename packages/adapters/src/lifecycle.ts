@@ -224,6 +224,20 @@ export function getAgentLifecycleMeta(agentId: AgentId): AgentLifecycleMeta {
         consoleKeyUrl: 'https://platform.deepseek.com/api_keys',
         npmPackage: '@oh-my-pi/pi-coding-agent'
       };
+    case 'grok':
+      return {
+        canInstall: true,
+        installCommand:
+          process.platform === 'win32'
+            ? 'irm https://x.ai/cli/install.ps1 | iex'
+            : 'curl -fsSL https://x.ai/cli/install.sh | bash',
+        supportsMirrorInstall: false,
+        supportsOAuthLogin: true,
+        supportsDeviceAuth: true,
+        supportsApiKeyInAccounts: true,
+        oauthProviders: [],
+        consoleKeyUrl: 'https://console.x.ai'
+      };
     case 'dsh':
       return {
         canInstall: true,
@@ -441,7 +455,7 @@ function buildDshTools(allowSubagent) {
         function: {
           name: 'phasor_delegate_agents',
           description:
-            '[DEFAULT FOR ALL CROSS-AGENT DELEGATION — SINGLE-CALL DISPATCH RULE] Dispatch real external coding agents (claude, codex, antigravity, gemini, opencode, pi, omp, codebuddy, dsh) inside the current Phasor conversation in ONE single call: parallel (mode="parallel"), sequential pipeline (mode="pipeline"), staged fan-out/fan-in & diamond DAG (mode="dag" with task id + dependsOn), or bounded critic revision loop (mode="loop" with maxRounds). CRITICAL: NEVER split a multi-step or multi-stage request (e.g. parallel-then-serial [A||B]->C, serial-then-parallel A->[B||C], serial A->B->C, or implement<->review loop) across multiple turns! Put ALL upstream and downstream agents together in ONE phasor_delegate_agents call — NEVER simulate other agents with invoke_subagent!',
+            '[DEFAULT FOR ALL CROSS-AGENT DELEGATION — SINGLE-CALL DISPATCH RULE] Dispatch real external coding agents (claude, codex, antigravity, gemini, opencode, pi, omp, codebuddy, grok, dsh) inside the current Phasor conversation in ONE single call: parallel (mode="parallel"), sequential pipeline (mode="pipeline"), staged fan-out/fan-in & diamond DAG (mode="dag" with task id + dependsOn), or bounded critic revision loop (mode="loop" with maxRounds). CRITICAL: NEVER split a multi-step or multi-stage request (e.g. parallel-then-serial [A||B]->C, serial-then-parallel A->[B||C], serial A->B->C, or implement<->review loop) across multiple turns! Put ALL upstream and downstream agents together in ONE phasor_delegate_agents call — NEVER simulate other agents with invoke_subagent!',
           parameters: {
             type: 'object',
             properties: {
@@ -471,7 +485,7 @@ function buildDshTools(allowSubagent) {
                     },
                     agent: {
                       type: 'string',
-                      description: 'Target agent ID: claude, codex, antigravity, gemini, opencode, pi, omp, codebuddy, dsh'
+                      description: 'Target agent ID: claude, codex, antigravity, gemini, opencode, pi, omp, codebuddy, grok, dsh'
                     },
                     prompt: { type: 'string', description: 'Self-contained instruction for this agent' },
                     dependsOn: {
@@ -675,7 +689,7 @@ function buildDshTools(allowSubagent) {
       function: {
         name: 'invoke_subagent',
         description:
-          'Launch an internal same-model subagent ONLY for private parallel research within DSH. NEVER use invoke_subagent when the user asks to call or delegate to other named agents (claude, codex, antigravity/agy, gemini, opencode, pi, omp, codebuddy) — ALWAYS call phasor_delegate_agents instead.',
+          'Launch an internal same-model subagent ONLY for private parallel research within DSH. NEVER use invoke_subagent when the user asks to call or delegate to other named agents (claude, codex, antigravity/agy, gemini, opencode, pi, omp, codebuddy, grok) — ALWAYS call phasor_delegate_agents instead.',
         parameters: {
           type: 'object',
           properties: {
@@ -996,7 +1010,7 @@ async function streamDeepSeek(prompt, model, onThought, onMessage, onToolEvent, 
     messages.push({
       role: 'system',
       content:
-        'You are running inside Phasor Multi-Agent Workbench. Whenever the user asks to call, summon, or delegate work to other named coding agents (claude, codex, antigravity/agy, gemini, opencode, pi, omp, codebuddy), you MUST call the phasor_delegate_agents tool (mode="parallel" for simultaneous tasks or mode="pipeline" for sequential handoffs) to dispatch the REAL agents in Phasor. NEVER simulate or roleplay other agents via invoke_subagent. Only call phasor_spawn_worker if the user explicitly asks to create a sub-topic. After calling phasor_delegate_agents, briefly confirm the dispatch and stop — Phasor will run the delegated agents and wake you automatically with their real results.'
+        'You are running inside Phasor Multi-Agent Workbench. Whenever the user asks to call, summon, or delegate work to other named coding agents (claude, codex, antigravity/agy, gemini, opencode, pi, omp, codebuddy, grok), you MUST call the phasor_delegate_agents tool (mode="parallel" for simultaneous tasks or mode="pipeline" for sequential handoffs) to dispatch the REAL agents in Phasor. NEVER simulate or roleplay other agents via invoke_subagent. Only call phasor_spawn_worker if the user explicitly asks to create a sub-topic. After calling phasor_delegate_agents, briefly confirm the dispatch and stop — Phasor will run the delegated agents and wake you automatically with their real results.'
     });
   }
   messages.push({ role: 'user', content: depth === 0 ? buildUserMessageContent(prompt) : (prompt || 'Hello') });
@@ -1508,6 +1522,57 @@ export async function runAgentInstall(params: {
     return { commandPath: resolved };
   }
 
+  if (agentId === 'grok') {
+    const existingGrok = resolveCommand('grok');
+    if (existingGrok) {
+      onLog('> grok update');
+      const code = await runStreamingShellCommand({
+        command: existingGrok,
+        args: ['update'],
+        shell: false,
+        signal,
+        onLog
+      });
+      if (code !== 0) {
+        throw new Error(`grok update exited with code ${code}`);
+      }
+    } else if (process.platform === 'win32') {
+      const cmd = 'irm https://x.ai/cli/install.ps1 | iex';
+      onLog(`> powershell -NoProfile -ExecutionPolicy Bypass -Command "${cmd}"`);
+      const code = await runStreamingShellCommand({
+        command: 'powershell.exe',
+        args: ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', cmd],
+        shell: false,
+        signal,
+        onLog
+      });
+      if (code !== 0) {
+        throw new Error(`Grok installer exited with code ${code}`);
+      }
+    } else {
+      const cmd = 'curl -fsSL https://x.ai/cli/install.sh | bash';
+      onLog(`> ${cmd}`);
+      const code = await runStreamingShellCommand({
+        command: 'bash',
+        args: ['-lc', cmd],
+        shell: false,
+        signal,
+        onLog
+      });
+      if (code !== 0) {
+        throw new Error(`Grok installer exited with code ${code}`);
+      }
+    }
+
+    clearResolvedBinaryCache();
+    const resolved = resolveCommand('grok');
+    if (!resolved) {
+      throw new Error('Grok installer completed, but grok binary was not detected on disk.');
+    }
+    onLog(`[grok] Verified CLI binary at ${resolved}`);
+    return { commandPath: resolved };
+  }
+
   if (!meta.npmPackage) {
     throw new Error(`No installer configured for ${agentId}`);
   }
@@ -1563,6 +1628,7 @@ function getSlotDirFromEnv(envOverrides: Record<string, string>): string | null 
     envOverrides.GEMINI_CLI_HOME ||
     envOverrides.PI_CODING_AGENT_DIR ||
     envOverrides.CODEBUDDY_CONFIG_DIR ||
+    envOverrides.GROK_HOME ||
     envOverrides.PHASOR_AGY_SLOT_DIR ||
     (envOverrides.XDG_DATA_HOME ? path.dirname(envOverrides.XDG_DATA_HOME) : null) ||
     null
@@ -1624,6 +1690,18 @@ export function provisionIsolatedAccountSlot(
       return { PI_CODING_AGENT_DIR: slotDir };
     case 'omp':
       return { PI_CODING_AGENT_DIR: slotDir };
+    case 'grok': {
+      const baseCfg = path.join(os.homedir(), '.grok', 'config.toml');
+      const slotCfg = path.join(slotDir, 'config.toml');
+      if (fs.existsSync(baseCfg) && !fs.existsSync(slotCfg)) {
+        try {
+          fs.copyFileSync(baseCfg, slotCfg);
+        } catch {
+          // Ignore non-critical config copy
+        }
+      }
+      return { GROK_HOME: slotDir };
+    }
     case 'opencode': {
       const dataHome = path.join(slotDir, 'data');
       const configHome = path.join(slotDir, 'config');
@@ -1803,6 +1881,18 @@ export function inspectQuotaProfileAuth(
           isolatedSlot: true,
           accountEmail: profile.accountEmail ?? null,
           planLabel: profile.planLabel ?? 'OMP Auth'
+        };
+      }
+      case 'grok': {
+        const auth = readJsonSafe<Record<string, unknown>>(path.join(slotDir, 'auth.json'));
+        const authenticated = Boolean(auth && Object.keys(auth).length > 0);
+        return {
+          authKind: 'oauth_isolated',
+          authenticated: authenticated || Boolean(profile.accountEmail),
+          hasEnvSecret: false,
+          isolatedSlot: true,
+          accountEmail: profile.accountEmail ?? null,
+          planLabel: profile.planLabel ?? 'Grok Account'
         };
       }
       case 'opencode': {
@@ -2127,6 +2217,10 @@ export function startAgentLoginFlow(params: {
       args = ['login', prov];
       break;
     }
+    case 'grok':
+      command = 'grok';
+      args = loginMode === 'device_auth' ? ['login', '--device-auth'] : ['login', '--oauth'];
+      break;
     case 'codebuddy': {
       const prov = (oauthProvider?.trim() || 'internal').toLowerCase();
       if (prov === 'ioa' || prov === 'selfhosted') {
@@ -2950,6 +3044,24 @@ export async function checkAgentLatestVersion(
     );
     if (typeof manifest?.version === 'string' && manifest.version.trim()) {
       latestVersion = manifest.version.trim();
+    }
+  } else if (agentId === 'grok') {
+    const grokBin = resolveCommand('grok');
+    if (grokBin) {
+      try {
+        const out = execFileSync(grokBin, ['update', '--check', '--json'], {
+          encoding: 'utf8',
+          timeout: 6000,
+          windowsHide: true,
+          env: buildSubprocessEnv({})
+        });
+        const parsed = JSON.parse(out.trim()) as { latestVersion?: unknown };
+        if (typeof parsed?.latestVersion === 'string' && parsed.latestVersion.trim()) {
+          latestVersion = parsed.latestVersion.trim();
+        }
+      } catch {
+        // Ignore version check errors when offline
+      }
     }
   } else if (meta.npmPackage) {
     const encoded = encodeURIComponent(meta.npmPackage);

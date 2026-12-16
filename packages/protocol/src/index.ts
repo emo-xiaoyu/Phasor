@@ -21,6 +21,7 @@ export const BuiltinAgentIdSchema = z.enum([
   'codebuddy',
   'workbuddy',
   'omp',
+  'grok',
   'simulator'
 ]);
 export type BuiltinAgentId = z.infer<typeof BuiltinAgentIdSchema>;
@@ -1671,6 +1672,124 @@ export function getSlashCommandsForAgent(agentId: AgentId): AgentSlashCommand[] 
         CMD_STATUS
       ];
 
+    case 'grok':
+      return [
+        {
+          ...CMD_COMPACT,
+          aliases: ['summarize', 'compress'],
+          source: 'native',
+          descZh: '优先调用 Grok 原生 /compact 压缩当前会话；无活跃会话时回退为 Phasor 检查点',
+          descEn: 'Invoke Grok native /compact on the active session; falls back to Phasor checkpoint otherwise'
+        },
+        { ...CMD_NEW, aliases: ['clear'], source: 'native' },
+        {
+          ...CMD_PLAN,
+          source: 'native',
+          descZh: '切换到 Grok 规划模式（仅分析方案，不直接改文件）',
+          descEn: 'Switch to Grok plan mode (analyze and draft plan without modifying files)'
+        },
+        CMD_AUTO,
+        {
+          name: 'deep-research',
+          aliases: ['research'],
+          category: 'workflow',
+          execution: 'native',
+          source: 'native',
+          titleZh: '深度研究（原生）',
+          titleEn: 'Deep Research',
+          descZh: '原样下发 Grok 原生 /deep-research，并行代理交叉验证证据并撰写带引用的报告',
+          descEn: 'Run Grok native /deep-research with parallel agents and cited report synthesis',
+          argsHintZh: '<研究主题>',
+          argsHintEn: '<query>',
+          immediate: false
+        },
+        {
+          name: 'goal',
+          aliases: [],
+          category: 'workflow',
+          execution: 'native',
+          source: 'native',
+          titleZh: '自主目标模式（原生）',
+          titleEn: 'Autonomous Goal',
+          descZh: '原样下发 Grok 原生 /goal 设置、查看或管理自主执行目标',
+          descEn: 'Run Grok native /goal to set, check, or manage an autonomous objective',
+          argsHintZh: '<目标 | status | pause | resume | clear>',
+          argsHintEn: '<objective | status | pause | resume | clear>',
+          immediate: false
+        },
+        {
+          name: 'workflow',
+          aliases: [],
+          category: 'workflow',
+          execution: 'native',
+          source: 'native',
+          titleZh: '运行工作流（原生）',
+          titleEn: 'Grok Workflow',
+          descZh: '原样下发 Grok 原生 /workflow 启动或管理已保存的工作流',
+          descEn: 'Run Grok native /workflow to launch or manage saved workflow runs',
+          argsHintZh: '<工作流名 | runs | pause | resume | stop>',
+          argsHintEn: '<name | runs | pause | resume | stop>',
+          immediate: false
+        },
+        {
+          name: 'rewind',
+          aliases: [],
+          category: 'context',
+          execution: 'native',
+          source: 'native',
+          titleZh: '回退到历史节点（原生）',
+          titleEn: 'Rewind Session',
+          descZh: '原样下发 Grok 原生 /rewind 回退到之前的提示并恢复文件状态',
+          descEn: 'Run Grok native /rewind to restore an earlier prompt and file snapshot',
+          argsHintZh: '[提示关键词]',
+          argsHintEn: '[prompt]',
+          immediate: false
+        },
+        {
+          name: 'remember',
+          aliases: ['memory'],
+          category: 'context',
+          execution: 'native',
+          source: 'native',
+          titleZh: '写入跨会话记忆（原生）',
+          titleEn: 'Remember Note',
+          descZh: '原样下发 Grok 原生 /remember 将长期偏好或项目要点写入全局记忆',
+          descEn: 'Run Grok native /remember to persist a note into Grok global memory',
+          argsHintZh: '<记忆内容>',
+          argsHintEn: '<note>',
+          immediate: false
+        },
+        CMD_INIT_AGENTS,
+        {
+          ...CMD_SUBAGENT,
+          aliases: ['delegate', 'agents', 'agent', 'task'],
+          titleZh: '唤出 Grok 子 Agent',
+          titleEn: 'Spawn Grok Subagent',
+          descZh: '调用 Grok 原生子代理或 Phasor Worker 并行处理隔离上下文子任务',
+          descEn: 'Spawn Grok native subagents or Phasor workers for isolated subtasks',
+          promptTemplate:
+            'Use Grok’s native subagent capability (or Phasor worker orchestration if cross-agent / isolated worktree is needed) to delegate the requested subtask with clear ownership and return a verified synthesis.'
+        },
+        {
+          ...CMD_TEAMWORK,
+          aliases: ['multitask', 'swarm', 'team']
+        },
+        {
+          name: 'context',
+          aliases: ['session-info'],
+          category: 'info',
+          execution: 'context',
+          source: 'native',
+          titleZh: '查看上下文与会话统计',
+          titleEn: 'Context & Session Info',
+          descZh: '查看当前 Grok 会话的上下文窗口占用与 Token 统计',
+          descEn: 'Show current Grok context window usage and session stats',
+          immediate: true
+        },
+        CMD_DIFF,
+        CMD_STATUS
+      ];
+
 
     case 'dsh':
       return [
@@ -1763,6 +1882,27 @@ export const HandoverInputSchema = z.object({
 });
 export type HandoverInput = z.infer<typeof HandoverInputSchema>;
 
+export const QuotaResetCardInfoSchema = z.object({
+  supported: z.boolean().default(false),
+  availableCount: z.number().int().min(0).default(0),
+  nextExpiresAt: z.number().nullable().default(null),
+  canRedeemNow: z.boolean().default(false),
+  reason: z.string().nullable().default(null),
+  manageUrl: z.string().nullable().default(null),
+  mode: z.enum(['direct_rpc', 'cli_command', 'web_console']).default('web_console')
+});
+export type QuotaResetCardInfo = z.infer<typeof QuotaResetCardInfoSchema>;
+
+export const QuotaResetRedeemResultSchema = z.object({
+  ok: z.boolean(),
+  agentId: AgentIdSchema,
+  message: z.string(),
+  remainingCount: z.number().int().min(0).nullable().default(null),
+  requiresWebConsole: z.boolean().default(false),
+  manageUrl: z.string().nullable().default(null)
+});
+export type QuotaResetRedeemResult = z.infer<typeof QuotaResetRedeemResultSchema>;
+
 export const AgentDetectionSchema = z.object({
   id: AgentIdSchema,
   label: z.string(),
@@ -1782,6 +1922,7 @@ export const AgentDetectionSchema = z.object({
   liveQuotaPercent: z.number().min(0).max(100).nullable().default(null),
   quotaWindowPrimary: QuotaWindowSchema.nullable().default(null),
   quotaWindowSecondary: QuotaWindowSchema.nullable().default(null),
+  quotaResetCards: QuotaResetCardInfoSchema.nullable().default(null),
   balanceInfo: AccountBalanceInfoSchema.nullable().default(null),
   models: z.array(AgentModelOptionSchema).default([]),
   defaultModel: z.string().nullable().default(null),
@@ -1990,7 +2131,7 @@ export const PromptSnippetSchema = z.object({
 });
 export type PromptSnippet = z.infer<typeof PromptSnippetSchema>;
 
-export const SkillSourceSchema = z.enum(['phasor', 'agents', 'claude', 'codex', 'gemini', 'pi', 'opencode', 'codebuddy', 'workbuddy', 'omp']);
+export const SkillSourceSchema = z.enum(['phasor', 'agents', 'claude', 'codex', 'gemini', 'pi', 'opencode', 'codebuddy', 'workbuddy', 'omp', 'grok']);
 export type SkillSource = z.infer<typeof SkillSourceSchema>;
 
 export const DiscoveredSkillSchema = z.object({
@@ -2032,7 +2173,7 @@ export type CustomMcpServer = z.infer<typeof CustomMcpServerSchema>;
 export const DiscoveredMcpServerSchema = z.object({
   id: z.string(),
   name: z.string(),
-  source: z.enum(['phasor', 'claude', 'antigravity', 'codex', 'gemini', 'opencode', 'codebuddy', 'workbuddy', 'omp']),
+  source: z.enum(['phasor', 'claude', 'antigravity', 'codex', 'gemini', 'opencode', 'codebuddy', 'workbuddy', 'omp', 'grok']),
   transport: z.enum(['stdio', 'http']),
   command: z.string().nullable().default(null),
   args: z.array(z.string()).default([]),
@@ -2496,7 +2637,7 @@ export function resolveProviderEndpointForAgent(
   if (agentId === 'dsh') {
     return pick(['openai', 'anthropic', 'openai-responses']);
   }
-  if (agentId === 'codebuddy' || agentId === 'workbuddy') {
+  if (agentId === 'codebuddy' || agentId === 'workbuddy' || agentId === 'grok') {
     return pick(['openai', 'openai-responses']);
   }
   return pick([provider.protocol, 'anthropic', 'openai', 'openai-responses']);

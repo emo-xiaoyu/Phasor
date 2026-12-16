@@ -238,6 +238,7 @@ function normalizeDelegatedAgentId(raw: string): string {
   if (cleaned === 'cbc' || cleaned === 'codebuddy-code') return 'codebuddy';
   if (cleaned === 'deepseek' || cleaned === 'deepseek-harness') return 'dsh';
   if (cleaned === 'oh-my-pi') return 'omp';
+  if (cleaned === 'grok-cli' || cleaned === 'xai') return 'grok';
   if (cleaned === 'claude-code') return 'claude';
   if (cleaned === 'gemini-cli') return 'gemini';
   return cleaned;

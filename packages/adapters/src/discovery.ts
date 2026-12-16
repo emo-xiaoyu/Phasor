@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
@@ -10,6 +11,8 @@ import {
   type AgentId,
   type AgentModelOption,
   type DetectedAccount,
+  type QuotaResetCardInfo,
+  type QuotaResetRedeemResult,
   type QuotaWindow,
   type ReasoningEffort
 } from '@phasor/protocol';
@@ -176,6 +179,8 @@ function getConfigFilePath(agentId: AgentId): string | null {
       return path.join(home, '.workbuddy', 'settings.json');
     case 'omp':
       return path.join(home, '.omp', 'agent', 'config.yml');
+    case 'grok':
+      return path.join(home, '.grok', 'config.toml');
     case 'antigravity':
       return process.platform === 'win32'
         ? path.join(home, 'AppData', 'Roaming', 'Antigravity', 'User', 'settings.json')
@@ -195,6 +200,67 @@ async function probeCliVersion(command: string): Promise<string | null> {
   return line ? line.slice(0, 48) : null;
 }
 
+export const OFFICIAL_QUOTA_MANAGE_URLS: Partial<Record<AgentId, string>> = {
+  codex: 'https://chatgpt.com/codex/settings/usage',
+  claude: 'https://claude.ai/settings/usage',
+  antigravity: 'https://one.google.com/ai',
+  gemini: 'https://aistudio.google.com/app/plan_information',
+  grok: 'https://console.x.ai'
+};
+
+export function parseCodexResetCredits(raw: unknown): QuotaResetCardInfo {
+  const manageUrl = OFFICIAL_QUOTA_MANAGE_URLS.codex ?? null;
+  if (!raw || typeof raw !== 'object') {
+    return {
+      supported: true,
+      availableCount: 0,
+      nextExpiresAt: null,
+      canRedeemNow: false,
+      reason: null,
+      manageUrl,
+      mode: 'direct_rpc'
+    };
+  }
+  const obj = raw as {
+    availableCount?: unknown;
+    credits?: Array<Record<string, unknown>>;
+  };
+  const creditsList = Array.isArray(obj.credits) ? obj.credits : [];
+  const rawCount =
+    typeof obj.availableCount === 'number' && Number.isFinite(obj.availableCount)
+      ? Math.max(0, Math.floor(obj.availableCount))
+      : creditsList.length;
+
+  let earliestExpSec: number | null = null;
+  for (const entry of creditsList) {
+    if (!entry || typeof entry !== 'object') continue;
+    const rawExp =
+      entry.expiresAt ?? entry.expires_at ?? entry.expirationTime ?? entry.expiry ?? null;
+    let sec: number | null = null;
+    if (typeof rawExp === 'number' && Number.isFinite(rawExp) && rawExp > 0) {
+      sec = rawExp > 1e12 ? Math.floor(rawExp / 1000) : Math.floor(rawExp);
+    } else if (typeof rawExp === 'string' && rawExp.trim()) {
+      const parsed = Date.parse(rawExp);
+      if (Number.isFinite(parsed) && parsed > 0) {
+        sec = Math.floor(parsed / 1000);
+      }
+    }
+    if (sec !== null && (earliestExpSec === null || sec < earliestExpSec)) {
+      earliestExpSec = sec;
+    }
+  }
+
+  return {
+    supported: true,
+    availableCount: rawCount,
+    nextExpiresAt: earliestExpSec,
+    canRedeemNow: rawCount > 0,
+    reason: null,
+    manageUrl,
+    mode: 'direct_rpc'
+  };
+}
+
 async function probeCodex(
   base: AgentDetection,
   envOverrides: Record<string, string> = {}
@@ -205,6 +271,7 @@ async function probeCodex(
   let liveQuotaPercent: number | null = null;
   let quotaWindowPrimary: QuotaWindow | null = null;
   let quotaWindowSecondary: QuotaWindow | null = null;
+  let quotaResetCards: QuotaResetCardInfo | null = null;
   let planType: string | null = null;
 
   await new Promise<void>((resolve) => {
@@ -312,6 +379,11 @@ async function probeCodex(
             if (typeof rateLimits?.planType === 'string') {
               planType = rateLimits.planType;
             }
+            if ('rateLimitResetCredits' in (msg.result ?? {})) {
+              quotaResetCards = parseCodexResetCredits(msg.result?.rateLimitResetCredits);
+            } else {
+              quotaResetCards = parseCodexResetCredits(null);
+            }
             gotLimits = true;
             if (gotModels) finish();
           }
@@ -401,6 +473,7 @@ async function probeCodex(
     liveQuotaPercent,
     quotaWindowPrimary,
     quotaWindowSecondary,
+    quotaResetCards: quotaResetCards ?? parseCodexResetCredits(null),
     statusDetail: detailParts.join(' · ') || 'Codex CLI Ready',
     models: finalModels,
     defaultModel: finalDefault
@@ -1082,6 +1155,17 @@ async function probeClaude(
     authStatus,
     accounts,
     activeAccountLabel: activeLabel,
+    quotaResetCards: loggedIn
+      ? {
+          supported: true,
+          availableCount: 0,
+          nextExpiresAt: null,
+          canRedeemNow: true,
+          reason: null,
+          manageUrl: OFFICIAL_QUOTA_MANAGE_URLS.claude ?? null,
+          mode: 'cli_command'
+        }
+      : null,
     statusDetail,
     models,
     defaultModel: models[0]?.id ?? base.defaultModel
@@ -2485,6 +2569,134 @@ async function probeOmp(
   };
 }
 
+function formatGrokModelLabel(modelId: string): string {
+  const clean = modelId.trim();
+  if (/^grok-\d/i.test(clean)) {
+    return `Grok ${clean.slice(5)}`;
+  }
+  return clean;
+}
+
+export function parseGrokModelsOutput(stdout: string): {
+  unauthenticated: boolean;
+  defaultModel: string | null;
+  models: AgentModelOption[];
+} {
+  const text = stdout || '';
+  const unauthenticated = /not authenticated/i.test(text);
+  let defaultModel: string | null = null;
+  const models: AgentModelOption[] = [];
+  const seen = new Set<string>();
+
+  for (const rawLine of text.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    const defMatch = line.match(/^Default model:\s*(\S+)/i);
+    if (defMatch?.[1]) {
+      defaultModel = defMatch[1].trim();
+      continue;
+    }
+    const itemMatch = line.match(/^([*-])\s+([^\s(]+)(?:\s*\(([^)]+)\))?/);
+    if (itemMatch?.[2]) {
+      const id = itemMatch[2].trim();
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      const isDef = itemMatch[1] === '*' || /default/i.test(itemMatch[3] ?? '') || id === defaultModel;
+      if (isDef && !defaultModel) defaultModel = id;
+      const supportsXhigh = /4\.6|heavy|reasoning|build/i.test(id);
+      models.push({
+        id,
+        label: formatGrokModelLabel(id),
+        isDefault: isDef,
+        supportedEfforts: supportsXhigh ? ['low', 'medium', 'high', 'xhigh'] : ['low', 'medium', 'high']
+      });
+    }
+  }
+
+  if (models.length > 0 && !models.some((m) => m.isDefault)) {
+    models[0].isDefault = true;
+    defaultModel = defaultModel ?? models[0].id;
+  }
+
+  return { unauthenticated, defaultModel, models };
+}
+
+async function probeGrok(
+  base: AgentDetection,
+  envOverrides: Record<string, string>
+): Promise<AgentDetection> {
+  const grokHome = envOverrides.GROK_HOME || path.join(os.homedir(), '.grok');
+  const authPath = path.join(grokHome, 'auth.json');
+  const authData = readJsonSafe<Record<string, unknown>>(authPath);
+  const hasAuthFile = Boolean(
+    authData &&
+      typeof authData === 'object' &&
+      Object.values(authData).some((entry) => {
+        if (typeof entry === 'string') return entry.trim().length > 0;
+        if (entry && typeof entry === 'object') {
+          const rec = entry as Record<string, unknown>;
+          return Boolean(rec.key || rec.access_token || rec.token || rec.accessToken);
+        }
+        return false;
+      })
+  );
+  const hasApiKey = Boolean(envOverrides.XAI_API_KEY?.trim());
+
+  const probeEnv: Record<string, string> = {};
+  for (const [k, v] of Object.entries(envOverrides)) {
+    if (v?.trim()) probeEnv[k] = v;
+  }
+  const unsetKeys = hasApiKey ? [] : ['XAI_API_KEY'];
+
+  const modelsRes = await runQuickCommand('grok', ['models'], 3500, probeEnv, unsetKeys);
+  const parsed = parseGrokModelsOutput(`${modelsRes.stdout}\n${modelsRes.stderr}`);
+
+  const models = parsed.models.length > 0 ? parsed.models : base.models;
+  const defaultModel =
+    parsed.defaultModel ?? models.find((m) => m.isDefault)?.id ?? models[0]?.id ?? base.defaultModel;
+
+  const accounts: DetectedAccount[] = [];
+  if (hasApiKey) {
+    accounts.push({
+      id: 'acct-grok-apikey',
+      agentId: 'grok',
+      label: 'xAI API Key',
+      email: null,
+      plan: 'xAI API',
+      source: 'grok-env',
+      isActive: true,
+      envOverrides: {}
+    });
+  }
+  if (hasAuthFile) {
+    accounts.push({
+      id: 'acct-grok-local',
+      agentId: 'grok',
+      label: 'Grok (grok.com)',
+      email: null,
+      plan: 'Grok Account',
+      source: 'grok-auth',
+      isActive: accounts.length === 0,
+      envOverrides: {}
+    });
+  }
+
+  const authenticated = hasApiKey || hasAuthFile || (!parsed.unauthenticated && modelsRes.code === 0 && parsed.models.length > 0);
+  const activeLabel = accounts[0]?.label ?? (authenticated ? 'Grok (grok.com)' : null);
+
+  return {
+    ...base,
+    authStatus: authenticated ? 'ready' : 'unauthenticated',
+    accounts,
+    activeAccountLabel: activeLabel,
+    statusDetail: authenticated
+      ? activeLabel ?? `Grok ACP Ready (${models.length} models)`
+      : '需通过 grok login 登录 grok.com 或配置 XAI_API_KEY',
+    models,
+    defaultModel
+  };
+}
+
 export async function discoverAgentsAsync(
   adapters: AgentAdapter[],
   opts?: {
@@ -2564,6 +2776,7 @@ export async function discoverAgentsAsync(
           liveQuotaPercent: null,
           quotaWindowPrimary: null,
           quotaWindowSecondary: null,
+          quotaResetCards: null,
           balanceInfo: null,
           models: adapter.models ?? [],
           defaultModel: adapter.defaultModel ?? null,
@@ -2611,6 +2824,7 @@ export async function discoverAgentsAsync(
         liveQuotaPercent: null,
         quotaWindowPrimary: null,
         quotaWindowSecondary: null,
+        quotaResetCards: null,
         balanceInfo: null,
         models: adapter.models ?? [],
         defaultModel: adapter.defaultModel ?? null,
@@ -2653,6 +2867,8 @@ export async function discoverAgentsAsync(
             opts?.allProfileEnvsByAgent?.omp ?? [],
             Boolean(opts?.forceRefresh)
           );
+        case 'grok':
+          return probeGrok(base, activeEnv);
         default:
           return base;
       }
@@ -2671,4 +2887,186 @@ export async function discoverAgentsAsync(
     }
   }
   return results;
+}
+
+export async function redeemOfficialQuotaResetCard(
+  agentId: AgentId,
+  envOverrides: Record<string, string> = {}
+): Promise<QuotaResetRedeemResult> {
+  const manageUrl = OFFICIAL_QUOTA_MANAGE_URLS[agentId] ?? null;
+
+  if (agentId === 'codex') {
+    const idempotencyKey = crypto.randomUUID();
+    return new Promise<QuotaResetRedeemResult>((resolve) => {
+      const target = resolveSpawnTarget('codex', ['-c', 'mcp_servers={}', 'app-server']);
+      const child = spawn(target.command, target.args, {
+        env: buildSubprocessEnv(envOverrides),
+        shell: target.shell,
+        windowsHide: true,
+        stdio: ['pipe', 'pipe', 'pipe']
+      });
+      child.stdin.on('error', () => {});
+      let buf = '';
+      let stderrBuf = '';
+      let settled = false;
+
+      const finish = (result: QuotaResetRedeemResult) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        try {
+          killChildProcessTree(child);
+        } catch {
+          // Ignore kill error
+        }
+        if (result.ok) {
+          discoveryCache = null;
+        }
+        resolve(result);
+      };
+
+      const timer = setTimeout(() => {
+        finish({
+          ok: false,
+          agentId,
+          message: 'Codex app-server timed out while redeeming reset card.',
+          remainingCount: null,
+          requiresWebConsole: false,
+          manageUrl
+        });
+      }, 12_000);
+
+      child.on('error', (err) => {
+        finish({
+          ok: false,
+          agentId,
+          message: err.message || 'Failed to launch Codex CLI.',
+          remainingCount: null,
+          requiresWebConsole: false,
+          manageUrl
+        });
+      });
+
+      child.stderr.on('data', (chunk: Buffer) => {
+        stderrBuf += chunk.toString('utf8');
+      });
+
+      child.stdout.on('data', (chunk: Buffer) => {
+        buf += chunk.toString('utf8');
+        const lines = buf.split(/\r?\n/);
+        buf = lines.pop() ?? '';
+        for (const line of lines) {
+          if (!line.trim()) continue;
+          try {
+            const msg = JSON.parse(line) as {
+              id?: number;
+              result?: Record<string, unknown>;
+              error?: { code?: number; message?: string; data?: unknown };
+            };
+            if (msg.id === 1) {
+              child.stdin.write(
+                `${JSON.stringify({ jsonrpc: '2.0', method: 'initialized', params: {} })}\n`
+              );
+              child.stdin.write(
+                `${JSON.stringify({
+                  jsonrpc: '2.0',
+                  id: 2,
+                  method: 'account/rateLimitResetCredit/consume',
+                  params: { idempotencyKey }
+                })}\n`
+              );
+            } else if (msg.id === 2) {
+              if (msg.error) {
+                finish({
+                  ok: false,
+                  agentId,
+                  message: msg.error.message || 'Codex rejected the reset card request.',
+                  remainingCount: null,
+                  requiresWebConsole: false,
+                  manageUrl
+                });
+                return;
+              }
+              const parsedCards =
+                msg.result && 'rateLimitResetCredits' in msg.result
+                  ? parseCodexResetCredits(msg.result.rateLimitResetCredits)
+                  : null;
+              const remaining =
+                parsedCards !== null
+                  ? parsedCards.availableCount
+                  : typeof msg.result?.remainingCount === 'number'
+                    ? msg.result.remainingCount
+                    : null;
+              finish({
+                ok: true,
+                agentId,
+                message: 'Codex official quota reset card redeemed.',
+                remainingCount: remaining,
+                requiresWebConsole: false,
+                manageUrl
+              });
+            }
+          } catch {
+            // Ignore malformed JSON line
+          }
+        }
+      });
+
+      child.on('close', () => {
+        if (!settled) {
+          finish({
+            ok: false,
+            agentId,
+            message: stderrBuf.trim() || 'Codex app-server closed before responding.',
+            remainingCount: null,
+            requiresWebConsole: false,
+            manageUrl
+          });
+        }
+      });
+
+      child.stdin.write(
+        `${JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'initialize',
+          params: { clientInfo: { name: 'phasor', version: '0.2.2' } }
+        })}\n`
+      );
+    });
+  }
+
+  if (agentId === 'claude') {
+    const res = await runQuickCommand('claude', ['-p', '/limit-reset'], 15_000, envOverrides);
+    const out = `${res.stdout}\n${res.stderr}`.trim();
+    const looksFailed =
+      res.code !== 0 ||
+      /no\s+(available|remaining)?\s*limit\s*reset|not\s+eligible|unknown\s+command|cannot\s+reset|error|failed|unable\s+to/i.test(
+        out
+      );
+    if (!looksFailed) {
+      discoveryCache = null;
+    }
+    return {
+      ok: !looksFailed,
+      agentId,
+      message:
+        out.slice(0, 280) ||
+        (looksFailed
+          ? 'Claude CLI could not redeem a limit reset card.'
+          : 'Claude limit reset command completed.'),
+      remainingCount: null,
+      requiresWebConsole: looksFailed && /unknown\s+command/i.test(out),
+      manageUrl
+    };
+  }
+
+  return {
+    ok: false,
+    agentId,
+    message: 'This agent does not expose a direct quota reset card API.',
+    remainingCount: null,
+    requiresWebConsole: true,
+    manageUrl
+  };
 }
