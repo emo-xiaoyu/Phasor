@@ -330,4 +330,63 @@ mcp__phasor_workbench_phasor_spawn_worker \\
     expect(workerClassified.delegatedTasks?.[0]?.agentId).toBe('claude');
     expect(workerClassified.delegatedTasks?.[0]?.ref).toBe('Claude 向 Grok 打招呼');
   });
+
+  it('classifies Phasor computer control skill reads, wrapped MCP calls, and browser actions distinctly', () => {
+    const skillReadNode: EventNode = {
+      id: 'n-cu-skill-1',
+      taskId: 't-1',
+      runId: 'r-1',
+      parentId: null,
+      type: 'tool_call',
+      agentId: 'antigravity',
+      title: 'read_file',
+      content: JSON.stringify({
+        Path: 'C:/Users/laofeng/.gemini/config/skills/phasor-computer/SKILL.md'
+      }),
+      meta: { toolName: 'read_file', acpKind: 'read' },
+      createdAt: new Date().toISOString()
+    };
+    const skillClassified = classifyToolCall(skillReadNode);
+    expect(skillClassified.category).toBe('computer');
+    expect(skillClassified.target).toContain('加载电脑控制能力');
+
+    const wrappedMcpNode: EventNode = {
+      id: 'n-cu-mcp-1',
+      taskId: 't-1',
+      runId: 'r-1',
+      parentId: null,
+      type: 'tool_call',
+      agentId: 'grok',
+      title: 'Grok Tool: use_tool',
+      content: JSON.stringify({
+        tool_name: 'phasor-workbench__phasor_computer_ui_tree',
+        tool_input: { hwnd: 12345 }
+      }),
+      meta: { toolName: 'use_tool', acpKind: 'other' },
+      createdAt: new Date().toISOString()
+    };
+    const mcpClassified = classifyToolCall(wrappedMcpNode);
+    expect(mcpClassified.category).toBe('computer');
+    expect(mcpClassified.target).toContain('读取界面控件树');
+
+    const browserNode: EventNode = {
+      id: 'n-br-mcp-1',
+      taskId: 't-1',
+      runId: 'r-1',
+      parentId: null,
+      type: 'tool_call',
+      agentId: 'antigravity',
+      title: 'call_mcp_tool',
+      content: JSON.stringify({
+        ServerName: 'phasor-workbench',
+        ToolName: 'phasor_browser_navigate',
+        Arguments: { url: 'http://localhost:5173' }
+      }),
+      meta: { toolName: 'call_mcp_tool', acpKind: 'other' },
+      createdAt: new Date().toISOString()
+    };
+    const browserClassified = classifyToolCall(browserNode);
+    expect(browserClassified.category).toBe('browser');
+    expect(browserClassified.target).toBe('http://localhost:5173');
+  });
 });
