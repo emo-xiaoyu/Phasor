@@ -657,6 +657,7 @@ interface PhasorUiState {
 
   botState: BotStateSnapshot;
   showBotDock: boolean;
+  showBotInspector: boolean;
   botDockTab: BotSectionTab;
   activeBotTarget: BotTargetSelection;
 
@@ -801,13 +802,15 @@ interface PhasorUiState {
   batchUpdateCanvasWindows: (taskIds: string[], patch: Partial<CanvasWindowLayout>) => void;
 
   setShowBotDock: (open: boolean) => void;
+  setShowBotInspector: (open: boolean) => void;
   setBotDockTab: (tab: BotSectionTab) => void;
   toggleBot: (enabled: boolean) => Promise<void>;
   refreshBotState: () => Promise<void>;
   selectBotTarget: (target: BotTargetSelection) => void;
   sendBotMessage: (message: string, repoPath?: string) => Promise<void>;
   sendBotChannelMessage: (input: BotChatInput) => Promise<void>;
-  cancelBotChat: (botId?: string) => Promise<void>;
+  cancelBotChat: (botId?: string, groupId?: string) => Promise<void>;
+  retryBotMessage: (messageId: string) => Promise<void>;
   clearBotMessages: (channelKind?: 'direct' | 'group', channelId?: string) => Promise<void>;
   createBotProfile: (input: CreateBotProfileInput) => Promise<BotProfile>;
   updateBotProfile: (id: string, patch: UpdateBotProfileInput) => Promise<BotProfile>;
@@ -1001,6 +1004,8 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
     playbooks: []
   },
   showBotDock: false,
+  showBotInspector:
+    typeof window !== 'undefined' && window.localStorage.getItem('phasor_bot_inspector_open') === '1',
   botDockTab: 'chat',
   activeBotTarget: { kind: 'bot', id: 'default-bot' },
 
@@ -2095,15 +2100,38 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
         });
       }
     } else if (evt.event === 'bot.delta') {
-      const { messageId, delta, done } = evt.payload;
+      const { messageId, delta, channel, done } = evt.payload;
       set((state) => ({
         botState: {
           ...state.botState,
-          messages: state.botState.messages.map((m) =>
-            m.id === messageId
-              ? { ...m, content: m.content + delta, streaming: done ? false : m.streaming }
-              : m
-          )
+          messages: state.botState.messages.map((m) => {
+            if (m.id !== messageId) return m;
+            if (channel === 'thought') {
+              return { ...m, thinking: (m.thinking ?? '') + delta };
+            }
+            return {
+              ...m,
+              content: m.content + delta,
+              streaming: done ? false : m.streaming
+            };
+          })
+        }
+      }));
+    } else if (evt.event === 'bot.trace') {
+      const { messageId, step } = evt.payload;
+      set((state) => ({
+        botState: {
+          ...state.botState,
+          messages: state.botState.messages.map((m) => {
+            if (m.id !== messageId) return m;
+            const prevTrace = m.trace ?? [];
+            const idx = prevTrace.findIndex((s) => s.id === step.id);
+            const nextTrace =
+              idx >= 0
+                ? prevTrace.map((s, i) => (i === idx ? step : s))
+                : [...prevTrace.slice(-59), step];
+            return { ...m, trace: nextTrace };
+          })
         }
       }));
     } else if (evt.event === 'bot.cleared') {
@@ -2231,11 +2259,20 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
   async sendBotMessage(message, repoPath) {
     await api.chatWithBot(message, 'desktop', repoPath);
   },
+  setShowBotInspector(open) {
+    if (typeof window !== 'undefined') {
+      window.localStorage.setItem('phasor_bot_inspector_open', open ? '1' : '0');
+    }
+    set({ showBotInspector: open });
+  },
   async sendBotChannelMessage(input) {
     await api.sendBotChannelMessage(input);
   },
-  async cancelBotChat(botId) {
-    await api.cancelBotChat(botId);
+  async cancelBotChat(botId, groupId) {
+    await api.cancelBotChat(botId, groupId);
+  },
+  async retryBotMessage(messageId) {
+    await api.retryBotMessage(messageId);
   },
   async clearBotMessages(channelKind, channelId) {
     await api.clearBotMessages(channelKind, channelId);

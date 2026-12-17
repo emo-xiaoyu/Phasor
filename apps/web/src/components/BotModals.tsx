@@ -855,16 +855,35 @@ export function BotConnectorGalleryModal({
 }
 
 export function CreateBotGroupModal({ onClose }: { onClose: () => void }) {
-  const { botState, createBotGroup } = usePhasorStore();
+  const { botState, settings, tasks, createBotGroup } = usePhasorStore();
   const { t, locale } = useI18n();
   const isZh = locale === 'zh';
 
   const activeBots = botState.profiles.filter((b) => !b.archived);
+  const mergedProjects = (() => {
+    const map = new Map<string, { name: string; repoPath: string }>();
+    for (const p of settings.projects) {
+      if (p.repoPath) map.set(p.repoPath.toLowerCase(), { name: p.name, repoPath: p.repoPath });
+    }
+    for (const tk of tasks) {
+      if (!tk.repoPath) continue;
+      const key = tk.repoPath.toLowerCase();
+      if (!map.has(key)) {
+        const base = tk.repoPath.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || tk.repoPath;
+        map.set(key, { name: base, repoPath: tk.repoPath });
+      }
+    }
+    return Array.from(map.values());
+  })();
+
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [memberIds, setMemberIds] = useState<string[]>(activeBots.slice(0, 2).map((b) => b.id));
   const [defaultReplyBotId, setDefaultReplyBotId] = useState<string>(activeBots[0]?.id ?? '');
-  const [turnPolicy, setTurnPolicy] = useState<BotGroupTurnPolicy>('mention_or_default');
+  const [turnPolicy, setTurnPolicy] = useState<BotGroupTurnPolicy>('coordinator');
+  const [boundProjectPath, setBoundProjectPath] = useState('');
+  const [systemPrompt, setSystemPrompt] = useState('');
+  const [autoSynthesize, setAutoSynthesize] = useState(true);
   const [submitting, setSubmitting] = useState(false);
 
   const toggleMember = (id: string) => {
@@ -888,7 +907,10 @@ export function CreateBotGroupModal({ onClose }: { onClose: () => void }) {
         memberBotIds: memberIds,
         defaultReplyBotId: defaultReplyBotId || memberIds[0],
         turnPolicy,
-        maxBotHops: 2
+        maxBotHops: 2,
+        boundProjectPath: boundProjectPath || null,
+        systemPrompt: systemPrompt.trim(),
+        autoSynthesize
       });
       onClose();
     } finally {
@@ -904,9 +926,9 @@ export function CreateBotGroupModal({ onClose }: { onClose: () => void }) {
       <form
         onClick={(e) => e.stopPropagation()}
         onSubmit={handleSubmit}
-        className="w-full max-w-[480px] overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-2xl"
+        className="flex max-h-[88vh] w-full max-w-[520px] flex-col overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-2xl"
       >
-        <div className="flex items-center justify-between bg-gradient-to-b from-sky-50/90 to-white px-5 pb-3 pt-4">
+        <div className="flex shrink-0 items-center justify-between bg-gradient-to-b from-sky-50/90 to-white px-5 pb-3 pt-4">
           <div className="flex items-center gap-2 text-sm font-bold text-slate-900">
             <Users className="h-4 w-4 text-sky-600" />
             <span>{t.botFleet.createGroupModal.title}</span>
@@ -920,19 +942,39 @@ export function CreateBotGroupModal({ onClose }: { onClose: () => void }) {
           </button>
         </div>
 
-        <div className="space-y-4 px-5 pb-5 pt-2 text-xs">
-          <div>
-            <label className="mb-1 block font-semibold text-slate-700">
-              {t.botFleet.createGroupModal.nameLabel}
-            </label>
-            <input
-              autoFocus
-              required
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder={t.botFleet.createGroupModal.namePlaceholder}
-              className="w-full rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2 text-slate-900 outline-none focus:border-sky-400 focus:bg-white"
-            />
+        <div className="space-y-4 overflow-y-auto px-5 pb-5 pt-2 text-xs">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label className="mb-1 block font-semibold text-slate-700">
+                {t.botFleet.createGroupModal.nameLabel}
+              </label>
+              <input
+                autoFocus
+                required
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder={t.botFleet.createGroupModal.namePlaceholder}
+                className="w-full rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2 text-slate-900 outline-none focus:border-sky-400 focus:bg-white"
+              />
+            </div>
+
+            <div>
+              <label className="mb-1 block font-semibold text-slate-700">
+                {t.botFleet.group.boundProject}
+              </label>
+              <select
+                value={boundProjectPath}
+                onChange={(e) => setBoundProjectPath(e.target.value)}
+                className="w-full rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-slate-900 outline-none focus:border-sky-400"
+              >
+                <option value="">{isZh ? '跟随各 Bot 绑定项目' : 'Inherit each bot project'}</option>
+                {mergedProjects.map((p) => (
+                  <option key={p.repoPath} value={p.repoPath}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+            </div>
           </div>
 
           <div>
@@ -951,7 +993,7 @@ export function CreateBotGroupModal({ onClose }: { onClose: () => void }) {
             <label className="mb-1.5 block font-semibold text-slate-700">
               {t.botFleet.createGroupModal.membersLabel}
             </label>
-            <div className="max-h-44 space-y-1.5 overflow-y-auto rounded-xl border border-slate-200 bg-slate-50/50 p-2">
+            <div className="max-h-40 space-y-1.5 overflow-y-auto rounded-xl border border-slate-200 bg-slate-50/50 p-2">
               {activeBots.map((bot) => {
                 const checked = memberIds.includes(bot.id);
                 return (
@@ -966,7 +1008,7 @@ export function CreateBotGroupModal({ onClose }: { onClose: () => void }) {
                     }`}
                   >
                     <span className="flex items-center gap-2">
-                      <BotAvatarBadge bot={bot} size="sm" />
+                      <BotAvatarBadge bot={bot} size="xs" />
                       <span>
                         <span className="block font-bold">{bot.name}</span>
                         <span className="text-[10px] text-slate-400">@{bot.handle}</span>
@@ -1011,14 +1053,42 @@ export function CreateBotGroupModal({ onClose }: { onClose: () => void }) {
                   onChange={(e) => setTurnPolicy(e.target.value as BotGroupTurnPolicy)}
                   className="w-full rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-slate-900 outline-none focus:border-sky-400"
                 >
-                  <option value="mention_or_default">{t.botFleet.group.policyMention}</option>
+                  <option value="coordinator">{t.botFleet.group.policyCoordinator}</option>
+                  <option value="parallel_broadcast">{t.botFleet.group.policyParallel}</option>
                   <option value="ordered_pipeline">{t.botFleet.group.policyPipeline}</option>
+                  <option value="mention_or_default">{t.botFleet.group.policyMention}</option>
                 </select>
               </div>
             </div>
           )}
 
-          <div className="flex items-center justify-end gap-2 pt-2">
+          <div>
+            <label className="mb-1 block font-semibold text-slate-700">
+              {t.botFleet.group.systemPrompt}
+            </label>
+            <textarea
+              rows={2}
+              value={systemPrompt}
+              onChange={(e) => setSystemPrompt(e.target.value)}
+              placeholder={t.botFleet.group.systemPromptPlaceholder}
+              className="w-full resize-none rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2 text-slate-900 outline-none focus:border-sky-400 focus:bg-white"
+            />
+          </div>
+
+          <label className="flex cursor-pointer items-center justify-between gap-2 rounded-xl border border-slate-200/80 bg-slate-50/60 px-3 py-2">
+            <div>
+              <div className="font-semibold text-slate-700">{t.botFleet.group.autoSynthesize}</div>
+              <div className="text-[10px] text-slate-400">{t.botFleet.group.autoSynthesizeHint}</div>
+            </div>
+            <input
+              type="checkbox"
+              checked={autoSynthesize}
+              onChange={(e) => setAutoSynthesize(e.target.checked)}
+              className="h-4 w-4 accent-slate-900"
+            />
+          </label>
+
+          <div className="flex items-center justify-end gap-2 pt-1">
             <button
               type="button"
               onClick={onClose}

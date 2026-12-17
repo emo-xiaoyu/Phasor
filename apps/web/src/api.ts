@@ -954,10 +954,17 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(input)
     }),
-  cancelBotChat: (botId?: string) =>
+  cancelBotChat: (botId?: string, groupId?: string) =>
     request<{ ok: boolean }>('/api/bot/cancel', {
       method: 'POST',
-      body: JSON.stringify(botId ? { botId } : {})
+      body: JSON.stringify({
+        ...(botId ? { botId } : {}),
+        ...(groupId ? { groupId } : {})
+      })
+    }),
+  retryBotMessage: (messageId: string) =>
+    request<BotMessage | BotMessage[]>(`/api/bot/messages/${encodeURIComponent(messageId)}/retry`, {
+      method: 'POST'
     }),
   clearBotMessages: (channelKind?: 'direct' | 'group', channelId?: string) => {
     const qs =

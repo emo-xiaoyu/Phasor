@@ -4,7 +4,6 @@ import {
   Archive,
   ArchiveRestore,
   ArrowUpRight,
-  Bot,
   Brain,
   CheckSquare,
   ChevronRight,
@@ -26,7 +25,6 @@ import {
   Pin,
   PinOff,
   Plus,
-  Power,
   Radar,
   Search,
   Settings2,
@@ -329,23 +327,23 @@ export function Sidebar({
         isMacElectron ? 'bg-transparent' : 'bg-transparent'
       }`}
     >
-      {/* 3-Mode Top Switcher: Minimal Thin-Stroke Navigation */}
+      {/* 3-Mode Top Switcher: Crisp Single-Line Segmented Navigation */}
       <div className="px-2.5 pt-1 pb-2">
         <FluidPillBar<SidebarTab>
           groupId="sidebar-tabs"
           value={sidebarTab}
           onChange={(tab) => setSidebarTab(tab)}
-          className="grid w-full grid-cols-3 bg-black/[0.04] p-0.5"
-          buttonClassName="justify-center gap-1.5 rounded-lg px-2 py-1.5 text-[12px] font-medium"
+          className="flex w-full items-center gap-0.5 bg-black/[0.045] p-0.5"
+          buttonClassName="min-w-0 flex-1 justify-center whitespace-nowrap gap-1 rounded-[8px] px-1.5 py-1.5 text-[11.5px] font-medium"
           options={[
             {
               id: 'bot',
               label: (
-                <span className="inline-flex items-center gap-1.5">
-                  <span className="relative flex items-center">
+                <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                  <span className="relative flex shrink-0 items-center">
                     <Sparkles
                       strokeWidth={1.75}
-                      className={`h-3.5 w-3.5 ${botState.status.enabled ? 'text-emerald-600' : 'text-slate-500'}`}
+                      className={`h-3 w-3 ${botState.status.enabled ? 'text-emerald-600' : 'text-slate-500'}`}
                     />
                     {botState.status.enabled && (
                       <span className="absolute -top-0.5 -right-0.5 h-1.5 w-1.5 rounded-full bg-emerald-500" />
@@ -356,36 +354,36 @@ export function Sidebar({
               ),
               badge:
                 alertCount > 0 ? (
-                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                  <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500" />
                 ) : undefined
             },
             {
               id: 'sessions',
               label: (
-                <span className="inline-flex items-center gap-1.5">
-                  <MessageCircle strokeWidth={1.75} className="h-3.5 w-3.5" />
+                <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                  <MessageCircle strokeWidth={1.75} className="h-3 w-3 shrink-0" />
                   <span>{t.sidebar.tabs.sessions}</span>
                 </span>
               ),
               badge:
                 standaloneSessions.length > 0 ? (
-                  <span className="font-mono text-[10.5px] font-normal text-slate-400">
-                    {standaloneSessions.length}
+                  <span className="shrink-0 font-mono text-[10px] font-normal tabular-nums text-slate-400">
+                    {standaloneSessions.length > 99 ? '99+' : standaloneSessions.length}
                   </span>
                 ) : undefined
             },
             {
               id: 'tasks',
               label: (
-                <span className="inline-flex items-center gap-1.5">
-                  <Layers strokeWidth={1.75} className="h-3.5 w-3.5" />
+                <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                  <Layers strokeWidth={1.75} className="h-3 w-3 shrink-0" />
                   <span>{t.sidebar.tabs.tasks}</span>
                 </span>
               ),
               badge:
                 activeTaskCount > 0 ? (
-                  <span className="font-mono text-[10.5px] font-normal text-slate-400">
-                    {activeTaskCount}
+                  <span className="shrink-0 font-mono text-[10px] font-normal tabular-nums text-slate-400">
+                    {activeTaskCount > 99 ? '99+' : activeTaskCount}
                   </span>
                 ) : undefined
             }
@@ -393,170 +391,172 @@ export function Sidebar({
         />
       </div>
 
-      {/* MODE 1: BOT */}
+      {/* MODE 1: BOT — Clean Porcelain Navigation */}
       {sidebarTab === 'bot' && (
         <div className="flex flex-1 flex-col overflow-hidden">
-          <div className="space-y-2.5 border-b border-slate-200/70 p-3">
-            <div className="rounded-2xl border border-slate-200/90 bg-slate-50/70 p-3">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex min-w-0 items-center gap-2">
-                  <div
-                    className={`relative flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border ${
-                      botState.status.enabled
-                        ? 'border-emerald-200 bg-emerald-50 text-emerald-600'
-                        : 'border-slate-200 bg-white text-slate-400'
-                    }`}
-                  >
-                    <Bot className="h-4 w-4" />
-                    {botState.status.enabled && (
-                      <span className="absolute -top-0.5 -right-0.5 h-2 w-2 animate-pulse rounded-full bg-emerald-500" />
-                    )}
-                  </div>
-                  <div className="min-w-0">
-                    <div className="truncate text-xs font-bold text-slate-900">
-                      {settings.bot.name || 'Phasor Bot'}
-                    </div>
-                    <div className="truncate text-[10px] text-slate-500">
-                      {botState.status.enabled
-                        ? t.settings.botTab.onlineBadge
-                        : t.settings.botTab.offlineBadge}{' '}
-                      · {settings.bot.agentId}
-                    </div>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => void toggleBot(!botState.status.enabled)}
-                  className={`inline-flex shrink-0 items-center gap-1 rounded-lg border px-2 py-1 text-[10px] font-semibold transition ${
-                    botState.status.enabled
-                      ? 'border-emerald-300 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
-                      : 'border-sky-300 bg-sky-600 text-white hover:bg-sky-700'
-                  }`}
-                >
-                  <Power className="h-3 w-3" />
-                  {botState.status.enabled ? t.botDock.disableBtn : t.botDock.enableBtn}
-                </button>
-              </div>
+          {/* Compact Service Status & Create Actions Bar */}
+          <div className="flex items-center justify-between gap-1.5 px-2.5 pb-2">
+            <button
+              type="button"
+              onClick={() => void toggleBot(!botState.status.enabled)}
+              title={botState.status.enabled ? t.botDock.disableBtn : t.botDock.enableBtn}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-[11px] font-medium transition ${
+                botState.status.enabled
+                  ? 'bg-emerald-500/10 text-emerald-800 hover:bg-emerald-500/15'
+                  : 'bg-black/[0.04] text-slate-500 hover:bg-black/[0.07] hover:text-slate-800'
+              }`}
+            >
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${
+                  botState.status.enabled ? 'animate-pulse bg-emerald-500' : 'bg-slate-400'
+                }`}
+              />
+              <span>
+                {botState.status.enabled ? t.botFleet.serviceOnline : t.botFleet.serviceDormant}
+              </span>
+            </button>
 
-              <div className="mt-2.5 grid grid-cols-2 gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setBotDockTab('briefings');
-                    setViewMode('chat');
-                    void generateBotBriefing();
-                  }}
-                  className="inline-flex items-center justify-center gap-1 rounded-lg border border-slate-200 bg-white py-1 text-[10px] font-medium text-slate-700 hover:border-sky-300 hover:text-sky-700"
-                >
-                  <ClipboardList className="h-3 w-3 text-emerald-600" />
-                  {t.botDock.briefingBtn}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setBotDockTab('alerts');
-                    setViewMode('chat');
-                    void runBotPatrol();
-                  }}
-                  className="inline-flex items-center justify-center gap-1 rounded-lg border border-slate-200 bg-white py-1 text-[10px] font-medium text-slate-700 hover:border-sky-300 hover:text-sky-700"
-                >
-                  <Radar className="h-3 w-3 text-sky-600" />
-                  {t.botDock.patrolBtn}
-                </button>
-              </div>
+            <div className="flex items-center gap-0.5">
+              <button
+                type="button"
+                onClick={() => setShowTemplateGallery(true)}
+                title={t.botFleet.templates}
+                className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-slate-500 transition hover:bg-black/[0.05] hover:text-slate-900"
+              >
+                <Sparkles strokeWidth={1.7} className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowCreateGroupModal(true)}
+                title={t.botFleet.newGroup}
+                className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-slate-500 transition hover:bg-black/[0.05] hover:text-slate-900"
+              >
+                <Users strokeWidth={1.7} className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedTemplate(null);
+                  setShowCreateBotModal(true);
+                }}
+                title={t.botFleet.newBot}
+                className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-slate-900 text-white shadow-2xs transition hover:bg-slate-800 active:scale-95"
+              >
+                <Plus strokeWidth={2} className="h-3.5 w-3.5" />
+              </button>
             </div>
           </div>
 
-          <div className="flex-1 space-y-3 overflow-y-auto p-2.5">
-            {/* Multi-Bot & Group Chat List */}
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between px-1">
-                <span className="text-[10px] font-bold tracking-wider text-slate-400 uppercase">
-                  {t.botFleet.sectionTitle}
-                </span>
-                <div className="flex items-center gap-1">
-                  <button
-                    type="button"
-                    onClick={() => setShowTemplateGallery(true)}
-                    title="Bot 模板"
-                    className="inline-flex items-center gap-0.5 rounded-md border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-semibold text-slate-600 hover:border-sky-300 hover:text-sky-700"
-                  >
-                    <Sparkles className="h-3 w-3 text-emerald-500" />
-                  </button>
+          <div className="flex-1 space-y-4 overflow-y-auto px-2 py-1">
+            {/* Bot Groups Section */}
+            {botState.groups.filter((g) => !g.archived).length > 0 && (
+              <div className="space-y-0.5">
+                <div className="flex items-center justify-between px-2 pb-1">
+                  <span className="text-[10.5px] font-semibold tracking-wide text-slate-400">
+                    {t.botFleet.groupsSection}
+                  </span>
                   <button
                     type="button"
                     onClick={() => setShowCreateGroupModal(true)}
                     title={t.botFleet.newGroup}
-                    className="inline-flex items-center gap-0.5 rounded-md border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-semibold text-slate-600 hover:border-sky-300 hover:text-sky-700"
-                  >
-                    <Users className="h-3 w-3" />
-                    <span>+</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSelectedTemplate(null);
-                      setShowCreateBotModal(true);
-                    }}
-                    title={t.botFleet.newBot}
-                    className="inline-flex items-center gap-0.5 rounded-md bg-slate-900 px-1.5 py-0.5 text-[10px] font-semibold text-white hover:bg-slate-800"
+                    className="rounded p-0.5 text-slate-400 transition hover:bg-black/[0.05] hover:text-slate-700"
                   >
                     <Plus className="h-3 w-3" />
-                    <span>Bot</span>
                   </button>
                 </div>
+
+                {botState.groups
+                  .filter((g) => !g.archived)
+                  .map((group) => {
+                    const members = group.memberBotIds
+                      .map((id) => botState.profiles.find((p) => p.id === id))
+                      .filter((p): p is NonNullable<typeof p> => Boolean(p));
+                    const working = members.filter((m) =>
+                      (botState.status.busyBotIds ?? []).includes(m.id)
+                    ).length;
+                    const active =
+                      botDockTab === 'chat' &&
+                      viewMode === 'chat' &&
+                      activeBotTarget.kind === 'group' &&
+                      activeBotTarget.id === group.id;
+                    const policyTag =
+                      group.turnPolicy === 'coordinator'
+                        ? isZh
+                          ? '协调'
+                          : 'Lead'
+                        : group.turnPolicy === 'parallel_broadcast'
+                          ? isZh
+                            ? '并行'
+                            : 'All'
+                          : group.turnPolicy === 'ordered_pipeline'
+                            ? isZh
+                              ? '接力'
+                              : 'Pipe'
+                            : '@';
+                    return (
+                      <button
+                        key={group.id}
+                        type="button"
+                        onClick={() => {
+                          setBotDockTab('chat');
+                          selectBotTarget({ kind: 'group', id: group.id });
+                        }}
+                        className={`flex w-full items-center gap-2.5 rounded-xl px-2 py-1.5 text-left transition ${
+                          active
+                            ? 'bg-white text-slate-950 shadow-[0_1px_4px_rgba(15,23,42,0.06)] ring-[0.5px] ring-slate-900/[0.07]'
+                            : 'text-slate-700 hover:bg-black/[0.04]'
+                        }`}
+                      >
+                        <BotGroupAvatar members={members} size="sm" />
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="truncate text-[12.5px] font-medium text-slate-900">
+                              {group.name}
+                            </span>
+                            {working > 0 ? (
+                              <span className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-sky-500" />
+                            ) : (
+                              <span className="shrink-0 rounded bg-black/[0.045] px-1 py-0 text-[9.5px] font-medium text-slate-500">
+                                {policyTag}
+                              </span>
+                            )}
+                          </div>
+                          <div className="truncate text-[10.5px] text-slate-400">
+                            {members.map((m) => m.name).join(' · ')}
+                          </div>
+                        </div>
+                      </button>
+                    );
+                  })}
+              </div>
+            )}
+
+            {/* Individual Bots Section */}
+            <div className="space-y-0.5">
+              <div className="flex items-center justify-between px-2 pb-1">
+                <span className="text-[10.5px] font-semibold tracking-wide text-slate-400">
+                  {t.botFleet.botsSection}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedTemplate(null);
+                    setShowCreateBotModal(true);
+                  }}
+                  title={t.botFleet.newBot}
+                  className="rounded p-0.5 text-slate-400 transition hover:bg-black/[0.05] hover:text-slate-700"
+                >
+                  <Plus className="h-3 w-3" />
+                </button>
               </div>
 
-              {/* Group Rooms */}
-              {botState.groups
-                .filter((g) => !g.archived)
-                .map((group) => {
-                  const members = group.memberBotIds
-                    .map((id) => botState.profiles.find((p) => p.id === id))
-                    .filter((p): p is NonNullable<typeof p> => Boolean(p));
-                  const working = members.filter((m) =>
-                    (botState.status.busyBotIds ?? []).includes(m.id)
-                  ).length;
-                  const active =
-                    botDockTab === 'chat' &&
-                    viewMode === 'chat' &&
-                    activeBotTarget.kind === 'group' &&
-                    activeBotTarget.id === group.id;
-                  return (
-                    <button
-                      key={group.id}
-                      type="button"
-                      onClick={() => {
-                        setBotDockTab('chat');
-                        selectBotTarget({ kind: 'group', id: group.id });
-                      }}
-                      className={`flex w-full items-center gap-2.5 rounded-xl border p-2 text-left transition ${
-                        active
-                          ? 'border-sky-300 bg-sky-50/80 shadow-xs'
-                          : 'border-transparent bg-white hover:border-slate-200 hover:bg-slate-50/70'
-                      }`}
-                    >
-                      <BotGroupAvatar members={members} size="sm" />
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center justify-between gap-1">
-                          <span className="truncate text-xs font-bold text-slate-900">{group.name}</span>
-                          {working > 0 && (
-                            <span className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-amber-400" />
-                          )}
-                        </div>
-                        <div className="truncate text-[10px] text-slate-400">
-                          {members.map((m) => m.name).join(', ')}
-                        </div>
-                      </div>
-                    </button>
-                  );
-                })}
-
-              {/* Individual Bots */}
               {botState.profiles
                 .filter((b) => !b.archived)
                 .map((bot) => {
                   const isBusy = (botState.status.busyBotIds ?? []).includes(bot.id);
+                  const pendingForBot = (botState.inbox ?? []).filter(
+                    (i) => i.status === 'pending' && i.botId === bot.id
+                  ).length;
                   const active =
                     botDockTab === 'chat' &&
                     viewMode === 'chat' &&
@@ -570,26 +570,30 @@ export function Sidebar({
                         setBotDockTab('chat');
                         selectBotTarget({ kind: 'bot', id: bot.id });
                       }}
-                      className={`flex w-full items-center gap-2.5 rounded-xl border p-2 text-left transition ${
+                      className={`flex w-full items-center gap-2.5 rounded-xl px-2 py-1.5 text-left transition ${
                         active
-                          ? 'border-sky-300 bg-sky-50/80 shadow-xs'
-                          : 'border-transparent bg-white hover:border-slate-200 hover:bg-slate-50/70'
+                          ? 'bg-white text-slate-950 shadow-[0_1px_4px_rgba(15,23,42,0.06)] ring-[0.5px] ring-slate-900/[0.07]'
+                          : 'text-slate-700 hover:bg-black/[0.04]'
                       }`}
                     >
-                      <BotAvatarBadge bot={bot} size="sm" />
+                      <BotAvatarBadge bot={bot} size="xs" />
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center justify-between gap-1">
-                          <span className="truncate text-xs font-bold text-slate-900">{bot.name}</span>
+                          <span className="truncate text-[12.5px] font-medium text-slate-900">
+                            {bot.name}
+                          </span>
                           {isBusy ? (
-                            <span className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-sky-500" />
+                            <span className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-sky-500" />
                           ) : bot.bootstrapState === 'failed' ? (
-                            <span className="text-[9px] font-semibold text-rose-500">{t.botFleet.failed}</span>
+                            <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-rose-500" />
+                          ) : pendingForBot > 0 ? (
+                            <span className="shrink-0 rounded-full bg-amber-100 px-1.5 py-0 font-mono text-[9.5px] font-semibold text-amber-700">
+                              {pendingForBot}
+                            </span>
                           ) : null}
                         </div>
-                        <div className="truncate text-[10px] text-slate-400">
-                          {isBusy
-                            ? t.botFleet.replying
-                            : `${t.botFleet.mainChat} · ${bot.agentId}`}
+                        <div className="truncate text-[10.5px] text-slate-400">
+                          {isBusy ? t.botFleet.replying : bot.agentId}
                         </div>
                       </div>
                     </button>
@@ -597,7 +601,40 @@ export function Sidebar({
                 })}
             </div>
 
-            <div className="border-t border-slate-200/70 pt-2">
+            {/* Compact Workspace Tools Section */}
+            <div className="space-y-0.5 border-t border-black/[0.06] pt-2.5">
+              <div className="flex items-center justify-between px-2 pb-1">
+                <span className="text-[10.5px] font-semibold tracking-wide text-slate-400">
+                  {t.botFleet.workspaceTools}
+                </span>
+                <div className="flex items-center gap-0.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBotDockTab('briefings');
+                      setViewMode('chat');
+                      void generateBotBriefing();
+                    }}
+                    title={t.botDock.briefingBtn}
+                    className="rounded p-1 text-slate-400 transition hover:bg-black/[0.05] hover:text-emerald-600"
+                  >
+                    <ClipboardList className="h-3 w-3" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBotDockTab('alerts');
+                      setViewMode('chat');
+                      void runBotPatrol();
+                    }}
+                    title={t.botDock.patrolBtn}
+                    className="rounded p-1 text-slate-400 transition hover:bg-black/[0.05] hover:text-sky-600"
+                  >
+                    <Radar className="h-3 w-3" />
+                  </button>
+                </div>
+              </div>
+
               {botChannels
                 .filter((ch) => ch.id !== 'chat')
                 .map((ch) => {
@@ -611,44 +648,37 @@ export function Sidebar({
                         setBotDockTab(ch.id);
                         setViewMode('chat');
                       }}
-                      className={`mb-1 flex w-full items-start justify-between gap-2 rounded-xl border p-2.5 text-left transition ${
-                    active
-                      ? 'border-sky-300 bg-white shadow-[0_2px_12px_-3px_rgba(14,165,233,0.18)] ring-1 ring-sky-500/15'
-                      : 'border-transparent hover:border-slate-200/80 hover:bg-white/90'
-                  }`}
-                >
-                  <div className="flex min-w-0 items-start gap-2.5">
-                    <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-slate-100/80">
-                      <Icon className={`h-3.5 w-3.5 ${ch.color}`} />
-                    </span>
-                    <div className="min-w-0">
-                      <div className="truncate text-xs font-semibold text-slate-900">
-                        {t.sidebar.botChannels[ch.id]}
-                      </div>
-                      <div className="mt-0.5 truncate text-[10px] text-slate-500">
-                        {t.sidebar.botDesc[ch.id]}
-                      </div>
-                    </div>
-                  </div>
-                  {typeof ch.badge === 'number' && ch.badge > 0 && (
-                    <span className="shrink-0 rounded-full bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">
-                      {ch.badge}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
+                      className={`flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left transition ${
+                        active
+                          ? 'bg-white text-slate-950 shadow-[0_1px_3px_rgba(15,23,42,0.06)] ring-[0.5px] ring-slate-900/[0.07]'
+                          : 'text-slate-600 hover:bg-black/[0.04] hover:text-slate-900'
+                      }`}
+                    >
+                      <span className="flex min-w-0 items-center gap-2">
+                        <Icon strokeWidth={1.75} className={`h-3.5 w-3.5 shrink-0 ${ch.color}`} />
+                        <span className="truncate text-[12px] font-medium">
+                          {t.sidebar.botChannels[ch.id]}
+                        </span>
+                      </span>
+                      {typeof ch.badge === 'number' && ch.badge > 0 && (
+                        <span className="shrink-0 font-mono text-[10px] tabular-nums text-slate-400">
+                          {ch.badge}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
             </div>
           </div>
 
-          <div className="border-t border-slate-200/70 p-2.5">
+          <div className="border-t border-black/[0.06] px-2.5 py-2">
             <button
               type="button"
               onClick={() => openSettings('bot')}
-              className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white py-2 text-[11px] font-medium text-slate-700 transition hover:border-sky-300 hover:text-sky-700"
+              className="flex w-full items-center justify-center gap-1.5 rounded-xl px-2.5 py-1.5 text-[11.5px] font-medium text-slate-600 transition hover:bg-black/[0.05] hover:text-slate-900"
             >
-              <Settings2 className="h-3.5 w-3.5 text-slate-500" />
-              {t.sidebar.botConfigBtn}
+              <Settings2 strokeWidth={1.7} className="h-3.5 w-3.5 text-slate-400" />
+              <span>{t.sidebar.botConfigBtn}</span>
             </button>
           </div>
         </div>

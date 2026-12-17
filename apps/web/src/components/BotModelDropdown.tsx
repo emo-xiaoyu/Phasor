@@ -17,6 +17,8 @@ export function BotModelDropdown({
   onSelect,
   placement = 'top',
   showAgentBadge = true,
+  ghost = false,
+  align = 'left',
   isZh = true
 }: {
   agentId: AgentId;
@@ -27,6 +29,8 @@ export function BotModelDropdown({
   onSelect: (nextModel: string | null, nextProfileId: string | null) => void;
   placement?: 'top' | 'bottom';
   showAgentBadge?: boolean;
+  ghost?: boolean;
+  align?: 'left' | 'right';
   isZh?: boolean;
 }) {
   const [open, setOpen] = useState(false);
@@ -75,7 +79,11 @@ export function BotModelDropdown({
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className="inline-flex max-w-[260px] items-center gap-1.5 rounded-xl border border-slate-200/90 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 transition hover:border-sky-300 hover:text-slate-900"
+        className={
+          ghost
+            ? 'inline-flex max-w-[240px] items-center gap-1.5 rounded-lg px-2 py-1 text-[11.5px] font-medium text-slate-600 transition hover:bg-slate-100 hover:text-slate-900'
+            : 'inline-flex max-w-[260px] items-center gap-1.5 rounded-xl border border-slate-200/90 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 transition hover:border-sky-300 hover:text-slate-900'
+        }
       >
         {showAgentBadge && <AgentBrandIcon agentId={agentId} size={14} />}
         {selectedProvider && <Cloud className="h-3 w-3 shrink-0 text-sky-600" />}
@@ -85,7 +93,7 @@ export function BotModelDropdown({
 
       {open && (
         <div
-          className={`absolute left-0 z-50 max-h-72 w-64 overflow-y-auto rounded-xl border border-slate-200/90 bg-white p-1.5 shadow-xl ${
+          className={`absolute ${align === 'right' ? 'right-0' : 'left-0'} z-50 max-h-72 w-64 overflow-y-auto rounded-xl border border-slate-200/90 bg-white p-1.5 shadow-xl ${
             placement === 'top' ? 'bottom-full mb-1.5' : 'top-full mt-1.5'
           }`}
         >
