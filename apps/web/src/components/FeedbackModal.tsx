@@ -53,7 +53,7 @@ export function FeedbackModal({ appVersion, onClose }: FeedbackModalProps) {
         '',
         '---',
         '**Environment**',
-        `- Phasor Version: ${appVersion || '3.0.0'}`,
+        `- Phasor Version: ${appVersion || '3.0.1'}`,
         `- Runtime: ${runtime}`,
         `- Platform: ${platform}`,
         `- Ready Engines: ${readyEngines}`
