@@ -28,7 +28,10 @@ export function expireStaleBotInboxItems(items: BotInboxItem[], nowMs = Date.now
 
 export function findDuplicatePendingInboxItem(
   items: BotInboxItem[],
-  candidate: Pick<BotInboxItem, 'botId' | 'kind' | 'linkedApprovalId' | 'relatedJobId'>
+  candidate: Pick<
+    BotInboxItem,
+    'botId' | 'kind' | 'linkedApprovalId' | 'relatedJobId'
+  > & { relatedTaskId?: string | null; title?: string }
 ): BotInboxItem | undefined {
   return items.find((item) => {
     if (item.status !== 'pending') return false;
@@ -40,6 +43,25 @@ export function findDuplicatePendingInboxItem(
       item.relatedJobId === candidate.relatedJobId &&
       item.botId === candidate.botId &&
       item.kind === candidate.kind
+    ) {
+      return true;
+    }
+    if (
+      candidate.relatedTaskId &&
+      item.relatedTaskId === candidate.relatedTaskId &&
+      item.botId === candidate.botId &&
+      item.kind === candidate.kind
+    ) {
+      return true;
+    }
+    if (
+      candidate.title &&
+      !candidate.linkedApprovalId &&
+      !candidate.relatedJobId &&
+      !candidate.relatedTaskId &&
+      item.botId === candidate.botId &&
+      item.kind === candidate.kind &&
+      item.title === candidate.title
     ) {
       return true;
     }

@@ -3462,7 +3462,18 @@ export const WsEventSchema = z.discriminatedUnion('event', [
     payload: z.object({
       messageId: z.string(),
       delta: z.string(),
+      channel: z.enum(['message', 'thought']).optional(),
       done: z.boolean().optional(),
+      channelKind: z.enum(['direct', 'group']).optional(),
+      channelId: z.string().optional(),
+      senderBotId: z.string().nullable().optional()
+    })
+  }),
+  z.object({
+    event: z.literal('bot.trace'),
+    payload: z.object({
+      messageId: z.string(),
+      step: z.lazy(() => BotMessageTraceStepSchema),
       channelKind: z.enum(['direct', 'group']).optional(),
       channelId: z.string().optional(),
       senderBotId: z.string().nullable().optional()
@@ -3634,6 +3645,32 @@ export const BotMessageSourceSchema = z.enum([
 ]);
 export type BotMessageSource = z.infer<typeof BotMessageSourceSchema>;
 
+export const BotErrorCategorySchema = z.enum([
+  'auth_expired',
+  'rate_limited',
+  'model_unavailable',
+  'context_overflow',
+  'permission_denied',
+  'timeout',
+  'process_lost',
+  'validation',
+  'unknown'
+]);
+export type BotErrorCategory = z.infer<typeof BotErrorCategorySchema>;
+
+export const BotMessageStatusSchema = z.enum(['streaming', 'done', 'failed', 'aborted']);
+export type BotMessageStatus = z.infer<typeof BotMessageStatusSchema>;
+
+export const BotMessageTraceStepSchema = z.object({
+  id: z.string(),
+  kind: z.enum(['thought', 'tool_call', 'tool_result', 'status', 'handoff', 'error']),
+  title: z.string(),
+  detail: z.string().default(''),
+  status: z.enum(['running', 'done', 'failed']).default('done'),
+  timestamp: z.string()
+});
+export type BotMessageTraceStep = z.infer<typeof BotMessageTraceStepSchema>;
+
 export const BotMessageSchema = z.object({
   id: z.string(),
   channelKind: z.enum(['direct', 'group']).default('direct'),
@@ -3647,6 +3684,16 @@ export const BotMessageSchema = z.object({
   source: BotMessageSourceSchema.default('desktop'),
   content: z.string(),
   streaming: z.boolean().default(false),
+  status: BotMessageStatusSchema.default('done'),
+  engineId: AgentIdSchema.nullable().default(null),
+  modelId: z.string().nullable().default(null),
+  durationMs: z.number().int().min(0).nullable().default(null),
+  errorSummary: z.string().nullable().default(null),
+  errorDetail: z.string().nullable().default(null),
+  errorCategory: BotErrorCategorySchema.nullable().default(null),
+  thinking: z.string().default(''),
+  trace: z.array(BotMessageTraceStepSchema).default([]),
+  replyToMessageId: z.string().nullable().default(null),
   actions: z.array(BotActionCardSchema).default([]),
   relatedTaskIds: z.array(z.string()).default([]),
   createdAt: z.string()
@@ -3788,7 +3835,12 @@ export const UpdateBotProfileInputSchema = z.object({
 });
 export type UpdateBotProfileInput = z.infer<typeof UpdateBotProfileInputSchema>;
 
-export const BotGroupTurnPolicySchema = z.enum(['mention_or_default', 'ordered_pipeline']);
+export const BotGroupTurnPolicySchema = z.enum([
+  'mention_or_default',
+  'coordinator',
+  'parallel_broadcast',
+  'ordered_pipeline'
+]);
 export type BotGroupTurnPolicy = z.infer<typeof BotGroupTurnPolicySchema>;
 
 export const BotGroupSchema = z.object({
@@ -3797,8 +3849,11 @@ export const BotGroupSchema = z.object({
   description: z.string().default(''),
   memberBotIds: z.array(z.string()).min(1),
   defaultReplyBotId: z.string().nullable().default(null),
-  turnPolicy: BotGroupTurnPolicySchema.default('mention_or_default'),
+  turnPolicy: BotGroupTurnPolicySchema.default('coordinator'),
   maxBotHops: z.number().int().min(0).max(6).default(2),
+  boundProjectPath: z.string().nullable().default(null),
+  systemPrompt: z.string().default(''),
+  autoSynthesize: z.boolean().default(false),
   readCursors: z.record(z.string(), z.string()).default({}),
   archived: z.boolean().default(false),
   createdAt: z.string(),
@@ -3812,7 +3867,10 @@ export const CreateBotGroupInputSchema = z.object({
   memberBotIds: z.array(z.string()).min(1),
   defaultReplyBotId: z.string().nullable().optional(),
   turnPolicy: BotGroupTurnPolicySchema.optional(),
-  maxBotHops: z.number().int().min(0).max(6).optional()
+  maxBotHops: z.number().int().min(0).max(6).optional(),
+  boundProjectPath: z.string().nullable().optional(),
+  systemPrompt: z.string().optional(),
+  autoSynthesize: z.boolean().optional()
 });
 export type CreateBotGroupInput = z.infer<typeof CreateBotGroupInputSchema>;
 
@@ -3823,6 +3881,9 @@ export const UpdateBotGroupInputSchema = z.object({
   defaultReplyBotId: z.string().nullable().optional(),
   turnPolicy: BotGroupTurnPolicySchema.optional(),
   maxBotHops: z.number().int().min(0).max(6).optional(),
+  boundProjectPath: z.string().nullable().optional(),
+  systemPrompt: z.string().optional(),
+  autoSynthesize: z.boolean().optional(),
   archived: z.boolean().optional()
 });
 export type UpdateBotGroupInput = z.infer<typeof UpdateBotGroupInputSchema>;
@@ -3874,19 +3935,6 @@ export type BotJobSource = z.infer<typeof BotJobSourceSchema>;
 
 export const BotJobPrioritySchema = z.enum(['low', 'normal', 'high', 'urgent']);
 export type BotJobPriority = z.infer<typeof BotJobPrioritySchema>;
-
-export const BotErrorCategorySchema = z.enum([
-  'auth_expired',
-  'rate_limited',
-  'model_unavailable',
-  'context_overflow',
-  'permission_denied',
-  'timeout',
-  'process_lost',
-  'validation',
-  'unknown'
-]);
-export type BotErrorCategory = z.infer<typeof BotErrorCategorySchema>;
 
 export const BotJobPolicySchema = z.object({
   workMode: BotWorkModeSchema.default('execute'),

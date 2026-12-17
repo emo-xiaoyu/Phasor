@@ -320,7 +320,7 @@ function migratePersistedState(parsed: Partial<PersistedState>): {
   migrated: boolean;
 } {
   const incomingVersion = typeof parsed.schemaVersion === 'number' ? parsed.schemaVersion : 1;
-  const migrated = incomingVersion < CURRENT_SCHEMA_VERSION;
+  let migrated = incomingVersion < CURRENT_SCHEMA_VERSION;
   const rawPermVer = (parsed.settings?.permissions as { defaultExecutionModeVersion?: number } | undefined)
     ?.defaultExecutionModeVersion;
   const shouldMigrateExecutionMode = rawPermVer !== 2;
@@ -491,14 +491,40 @@ function migratePersistedState(parsed: Partial<PersistedState>): {
           }
         }))
       : [],
-    botGroups: Array.isArray(parsed.botGroups) ? parsed.botGroups : [],
+    botGroups: Array.isArray(parsed.botGroups)
+      ? parsed.botGroups.map((g) => ({
+          ...g,
+          boundProjectPath: g.boundProjectPath ?? null,
+          systemPrompt: typeof g.systemPrompt === 'string' ? g.systemPrompt : '',
+          autoSynthesize: Boolean(g.autoSynthesize),
+          readCursors: g.readCursors && typeof g.readCursors === 'object' ? g.readCursors : {}
+        }))
+      : [],
     botWorkItems: Array.isArray(parsed.botWorkItems) ? parsed.botWorkItems : [],
     botJobs: (() => {
-      if (Array.isArray(parsed.botJobs)) return parsed.botJobs;
-      if (Array.isArray(parsed.botWorkItems) && parsed.botWorkItems.length > 0) {
-        return parsed.botWorkItems.map((item) => migrateWorkItemToBotJob(item));
+      const rawJobs = Array.isArray(parsed.botJobs)
+        ? parsed.botJobs
+        : Array.isArray(parsed.botWorkItems) && parsed.botWorkItems.length > 0
+          ? parsed.botWorkItems.map((item) => migrateWorkItemToBotJob(item))
+          : [];
+      // Collapse historical duplicate migrated patrol work items (wi-patrol-*) stuck in waiting_user
+      const seenPatrolWaitingByBot = new Set<string>();
+      const cleaned: BotJob[] = [];
+      for (const job of rawJobs) {
+        const isLegacyPatrolWaiting =
+          job.status === 'waiting_user' &&
+          (job.id.startsWith('wi-patrol-') ||
+            (Boolean(job.payload?.migratedFromWorkItem) && /^巡视发现/.test(job.title)));
+        if (isLegacyPatrolWaiting) {
+          if (seenPatrolWaitingByBot.has(job.botId)) {
+            migrated = true;
+            continue;
+          }
+          seenPatrolWaitingByBot.add(job.botId);
+        }
+        cleaned.push(job);
       }
-      return [];
+      return cleaned;
     })(),
     botInboxItems: (() => {
       const rawInbox = Array.isArray(parsed.botInboxItems) ? parsed.botInboxItems : [];
@@ -516,7 +542,17 @@ function migratePersistedState(parsed: Partial<PersistedState>): {
           senderBotId: m.senderBotId ?? (m.role === 'assistant' ? 'default-bot' : null),
           senderName: m.senderName ?? null,
           mentionedBotIds: Array.isArray(m.mentionedBotIds) ? m.mentionedBotIds : [],
-          hopDepth: typeof m.hopDepth === 'number' ? m.hopDepth : 0
+          hopDepth: typeof m.hopDepth === 'number' ? m.hopDepth : 0,
+          status: m.status ?? (m.streaming ? 'streaming' : 'done'),
+          engineId: m.engineId ?? null,
+          modelId: m.modelId ?? null,
+          durationMs: typeof m.durationMs === 'number' ? m.durationMs : null,
+          errorSummary: m.errorSummary ?? null,
+          errorDetail: m.errorDetail ?? null,
+          errorCategory: m.errorCategory ?? null,
+          thinking: typeof m.thinking === 'string' ? m.thinking : '',
+          trace: Array.isArray(m.trace) ? m.trace : [],
+          replyToMessageId: m.replyToMessageId ?? null
         }))
       : [],
     botMemories: Array.isArray(parsed.botMemories) ? parsed.botMemories : [],
