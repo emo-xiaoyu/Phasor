@@ -2897,7 +2897,96 @@ export class PhasorRuntime {
         url: result.url ?? null
       };
     }
+    if (
+      params.includeSnapshot === true &&
+      action !== 'snapshot' &&
+      action !== 'screenshot' &&
+      action !== 'inspect'
+    ) {
+      try {
+        const maxElements = typeof params.maxElements === 'number' ? params.maxElements : 100;
+        const snapshot = await this.browserBridge.sendCommand('snapshot', {
+          ...(typeof params.taskId === 'string' ? { taskId: params.taskId } : {}),
+          maxElements
+        });
+        return { ...result, snapshot };
+      } catch {
+        // Return primary action result even if follow-up snapshot fails
+      }
+    }
     return result;
+  }
+
+  async executeBrowserBatch(params: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
+    const rawActions = Array.isArray(params.actions) ? params.actions : [];
+    if (rawActions.length === 0) {
+      throw new Error('actions must be a non-empty array of browser actions.');
+    }
+    const allowedBatchActions = new Set<BrowserCommandAction>([
+      'navigate',
+      'click',
+      'type',
+      'select',
+      'hover',
+      'press_key',
+      'wait',
+      'scroll',
+      'snapshot',
+      'screenshot'
+    ]);
+    const stopOnError = params.stopOnError !== false;
+    const taskId = typeof params.taskId === 'string' ? params.taskId : undefined;
+    const capped = rawActions.slice(0, 15);
+    const results: Array<{ index: number; action: string; ok: boolean; result?: Record<string, unknown>; error?: string }> = [];
+
+    for (let i = 0; i < capped.length; i += 1) {
+      const item = capped[i];
+      if (!item || typeof item !== 'object') continue;
+      const stepObj = item as Record<string, unknown>;
+      const action = String(stepObj.action ?? '').trim() as BrowserCommandAction;
+      if (!allowedBatchActions.has(action)) {
+        const errMsg = `Unsupported batch browser action: "${action}"`;
+        results.push({ index: i, action, ok: false, error: errMsg });
+        if (stopOnError) {
+          return { ok: false, executedCount: results.length, results, error: errMsg };
+        }
+        continue;
+      }
+      const { action: _ignored, ...stepParams } = stepObj;
+      try {
+        const stepRes = await this.executeBrowserAction(action, {
+          ...(taskId ? { taskId } : {}),
+          ...stepParams
+        });
+        results.push({ index: i, action, ok: true, result: stepRes });
+      } catch (err) {
+        const errMsg = err instanceof Error ? err.message : String(err);
+        results.push({ index: i, action, ok: false, error: errMsg });
+        if (stopOnError) {
+          return { ok: false, executedCount: results.length, results, error: errMsg };
+        }
+      }
+    }
+
+    let finalSnapshot: Record<string, unknown> | undefined;
+    if (params.includeFinalSnapshot === true) {
+      try {
+        const maxElements = typeof params.maxElements === 'number' ? params.maxElements : 100;
+        finalSnapshot = await this.executeBrowserAction('snapshot', {
+          ...(taskId ? { taskId } : {}),
+          maxElements
+        });
+      } catch {
+        // Ignore follow-up snapshot failure
+      }
+    }
+
+    return {
+      ok: results.every((r) => r.ok),
+      executedCount: results.length,
+      results,
+      ...(finalSnapshot ? { finalSnapshot } : {})
+    };
   }
 
   async executeWebSearch(input: {

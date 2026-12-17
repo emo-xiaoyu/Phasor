@@ -274,8 +274,10 @@ async function handleCommand(action: string, params: Record<string, unknown>): P
     }
 
     const wv = await waitForWebviewMounted(5000);
-    await new Promise((r) => setTimeout(r, 80));
-    await waitForWebviewDomReady(wv, 8000);
+    if (!domReadyWebviews.has(wv)) {
+      await new Promise((r) => setTimeout(r, 20));
+      await waitForWebviewDomReady(wv, 8000);
+    }
 
     const currentUrl = safeGetUrl(wv);
     const srcAttr = wv.getAttribute('src') || '';
@@ -286,9 +288,9 @@ async function handleCommand(action: string, params: Record<string, unknown>): P
       normalizeUrlForCompare(srcAttr) === normalizeUrlForCompare(url);
 
     if (alreadyLoadingTarget) {
-      await waitForWebviewLoadSettle(wv, 5000);
+      await waitForWebviewLoadSettle(wv, 2500);
     } else if (!alreadyMatchesTarget && typeof wv.loadURL === 'function') {
-      const settlePromise = waitForWebviewLoadSettle(wv, 5000);
+      const settlePromise = waitForWebviewLoadSettle(wv, 3500);
       try {
         await wv.loadURL(url);
       } catch {
@@ -401,9 +403,11 @@ async function handleCommand(action: string, params: Record<string, unknown>): P
 
     const wcId = wv.getWebContentsId?.();
     if (typeof wcId === 'number' && window.phasorDesktop?.sendWebviewInput) {
-      await window.phasorDesktop.sendWebviewInput(wcId, { type: 'mouseMove', x, y });
-      await window.phasorDesktop.sendWebviewInput(wcId, { type: 'mouseDown', x, y, button: 'left', clickCount: 1 });
-      await window.phasorDesktop.sendWebviewInput(wcId, { type: 'mouseUp', x, y, button: 'left', clickCount: 1 });
+      await Promise.all([
+        window.phasorDesktop.sendWebviewInput(wcId, { type: 'mouseMove', x, y }),
+        window.phasorDesktop.sendWebviewInput(wcId, { type: 'mouseDown', x, y, button: 'left', clickCount: 1 }),
+        window.phasorDesktop.sendWebviewInput(wcId, { type: 'mouseUp', x, y, button: 'left', clickCount: 1 })
+      ]);
     } else if (ref || selector) {
       await wv.executeJavaScript!(
         `(() => { const el = ${ref ? `document.querySelector('[data-phasor-ref=${JSON.stringify(ref)}]')` : `document.querySelector(${JSON.stringify(selector)})`}; el?.click(); })()`,
@@ -871,7 +875,7 @@ async function handleCommand(action: string, params: Record<string, unknown>): P
       if (matched) {
         return { ok: true, matched: true, waitedMs: Date.now() - startedAt };
       }
-      await new Promise((r) => setTimeout(r, 180));
+      await new Promise((r) => setTimeout(r, 80));
     }
     throw new Error(
       `Timed out after ${timeoutMs}ms waiting for ${selector ? `selector="${selector}"` : `text="${text}"`}`

@@ -125,6 +125,11 @@ export class ComputerUseManager {
   private readonly capturesDir: string;
   private readonly uiRefCache = new Map<number, Map<string, ComputerUiNodeRef>>();
   private readonly auditRecords: ComputerActionAuditRecord[] = [];
+  private windowListCache: {
+    driver: ComputerDriver;
+    windows: DesktopWindowInfo[];
+    expiresAt: number;
+  } | null = null;
   private emergencyStopped = false;
   private lastActionAt: number | null = null;
 
@@ -219,6 +224,7 @@ export class ComputerUseManager {
 
   triggerEmergencyStop(): void {
     this.emergencyStopped = true;
+    this.windowListCache = null;
     this.customDriver?.dispose();
     this.nativeDriver.dispose();
     this.fallbackDriver.dispose();
@@ -248,13 +254,31 @@ export class ComputerUseManager {
     return driver;
   }
 
+  private async getCachedAllWindows(driver: ComputerDriver): Promise<DesktopWindowInfo[]> {
+    const now = Date.now();
+    if (
+      this.windowListCache &&
+      this.windowListCache.driver === driver &&
+      this.windowListCache.expiresAt > now
+    ) {
+      return this.windowListCache.windows;
+    }
+    const windows = await driver.listWindows(true);
+    this.windowListCache = {
+      driver,
+      windows,
+      expiresAt: now + 2000
+    };
+    return windows;
+  }
+
   async resolveWindowMeta(
     settings: ComputerUseSettings,
     hwnd: number
   ): Promise<DesktopWindowInfo | null> {
     const driver = this.resolveDriver(settings);
     if (!driver.supported) return null;
-    const windows = await driver.listWindows(true);
+    const windows = await this.getCachedAllWindows(driver);
     return windows.find((w) => w.hwnd === hwnd) ?? null;
   }
 
@@ -263,7 +287,7 @@ export class ComputerUseManager {
     hwnd: number,
     settings: ComputerUseSettings
   ): Promise<DesktopWindowInfo | null> {
-    const windows = await driver.listWindows(true);
+    const windows = await this.getCachedAllWindows(driver);
     const match = windows.find((w) => w.hwnd === hwnd) ?? null;
     if (match && !isProcessAllowed(match.processName, settings)) {
       throw new Error(
@@ -277,6 +301,13 @@ export class ComputerUseManager {
     const driver = this.assertReady(settings);
     this.lastActionAt = Date.now();
     const windows = await driver.listWindows(includeMinimized);
+    if (includeMinimized) {
+      this.windowListCache = {
+        driver,
+        windows,
+        expiresAt: Date.now() + 2000
+      };
+    }
     return windows.filter((w) => isProcessAllowed(w.processName, settings));
   }
 
@@ -481,6 +512,7 @@ export class ComputerUseManager {
   }
 
   dispose(): void {
+    this.windowListCache = null;
     this.customDriver?.dispose();
     this.nativeDriver.dispose();
     this.fallbackDriver.dispose();
