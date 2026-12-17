@@ -115,7 +115,9 @@ export class BotInboxService {
       botId: input.botId,
       kind: input.kind,
       linkedApprovalId: input.linkedApprovalId ?? null,
-      relatedJobId: input.relatedJobId ?? null
+      relatedJobId: input.relatedJobId ?? null,
+      relatedTaskId: input.relatedTaskId ?? null,
+      title: input.title
     });
     if (existing) {
       return existing;

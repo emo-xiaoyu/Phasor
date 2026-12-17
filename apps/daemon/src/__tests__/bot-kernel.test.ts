@@ -4,7 +4,11 @@ import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PhasorStore } from '@phasor/core';
 import type { ApprovalRequest, BotTrigger, Task, WsEvent } from '@phasor/protocol';
-import { BotFleetService } from '../bot-fleet.js';
+import {
+  BotFleetService,
+  mapAutonomyToExecutionMode,
+  parseMentionedBots
+} from '../bot-fleet.js';
 import type { BotRuntimeHost } from '../bot.js';
 import { classifyBotError } from '../services/bot-error-classifier.js';
 import { BotInboxService } from '../services/bot-inbox-service.js';
@@ -388,6 +392,16 @@ describe('Phase 0 Bot Runtime Kernel', () => {
       source: 'desktop',
       content: '记住：以后所有代码修复必须先建隔离 Worktree 并跑单测',
       streaming: false,
+      status: 'done',
+      engineId: null,
+      modelId: null,
+      durationMs: null,
+      errorSummary: null,
+      errorDetail: null,
+      errorCategory: null,
+      thinking: '',
+      trace: [],
+      replyToMessageId: null,
       actions: [],
       relatedTaskIds: [],
       createdAt: now
@@ -538,5 +552,171 @@ describe('Phase 0 Bot Runtime Kernel', () => {
 
     fleet.dispose();
     queue.dispose();
+  });
+
+  it('parses Chinese inline mentions, multi-word names, @everyone, and ignores email addresses', () => {
+    const candidates = [
+      { id: 'default-bot', handle: 'phasor-bot', name: 'Phasor Bot' },
+      { id: 'bot-ergou', handle: 'ergou', name: '二狗' },
+      { id: 'bot-ergou-2', handle: 'ergou-2', name: '二狗助手' }
+    ];
+
+    // Chinese mention with no spaces before or after
+    const r1 = parseMentionedBots('请@二狗帮我检查这个接口', candidates);
+    expect(r1).toEqual({ mentionedIds: ['bot-ergou'], everyone: false });
+
+    // Longest-token-first prevents @二狗 from matching inside @二狗助手
+    const r2 = parseMentionedBots('让@二狗助手和@Phasor Bot一起评审', candidates);
+    expect(r2).toEqual({ mentionedIds: ['bot-ergou-2', 'default-bot'], everyone: false });
+
+    // Email addresses must NOT trigger false mentions
+    const r3 = parseMentionedBots('联系 dev@ergou.com 获取权限', candidates);
+    expect(r3).toEqual({ mentionedIds: [], everyone: false });
+
+    // @所有人 triggers everyone broadcast
+    const r4 = parseMentionedBots('请@所有人看下这个方案', candidates);
+    expect(r4.everyone).toBe(true);
+    expect(r4.mentionedIds).toHaveLength(3);
+  });
+
+  it('maps Bot autonomyLevel to real Adapter executionMode instead of read-only plan', () => {
+    expect(mapAutonomyToExecutionMode('suggest')).toBe('plan');
+    expect(mapAutonomyToExecutionMode('assist')).toBe('accept-edits');
+    expect(mapAutonomyToExecutionMode('autopilot')).toBe('full-auto');
+  });
+
+  it('supports upgraded BotGroup policies (parallel_broadcast, ordered_pipeline, boundProjectPath, resetChannelSessions)', async () => {
+    const dir = createTempDir();
+    const store = new PhasorStore(dir);
+    const events: WsEvent[] = [];
+    const mockHost = {
+      log: () => {},
+      detectAgents: async () => [],
+      listTasks: () => [],
+      getTask: () => undefined,
+      createTask: vi.fn(),
+      listRuns: () => [],
+      startRun: vi.fn(),
+      handoverTask: vi.fn(),
+      listApprovals: () => [],
+      resolveApproval: () => null,
+      listQuotaProfiles: () => [],
+      getDiff: () => null
+    } as unknown as BotRuntimeHost;
+
+    const inbox = new BotInboxService(store, mockHost, (e) => events.push(e));
+    const queue = new BotJobQueue(store, dir, inbox, (e) => events.push(e));
+    const fleet = new BotFleetService(
+      mockHost,
+      store,
+      dir,
+      (e) => events.push(e),
+      () => {},
+      (text) => ({ cleanText: text, actions: [] }),
+      queue,
+      inbox
+    );
+
+    const botA = fleet.listProfiles()[0];
+    const botB = fleet.createProfile({
+      name: '二狗',
+      handle: 'ergou',
+      agentId: 'simulator',
+      runBootstrap: false
+    });
+
+    const group = fleet.createGroup({
+      name: '架构冲刺群',
+      description: '多 Bot 并行评审与协同',
+      memberBotIds: [botA.id, botB.id],
+      defaultReplyBotId: botA.id,
+      turnPolicy: 'parallel_broadcast',
+      boundProjectPath: dir,
+      systemPrompt: '结论先行并指出风险',
+      autoSynthesize: true
+    });
+
+    expect(group.turnPolicy).toBe('parallel_broadcast');
+    expect(group.boundProjectPath).toBe(dir);
+    expect(group.systemPrompt).toBe('结论先行并指出风险');
+    expect(group.autoSynthesize).toBe(true);
+
+    // Parallel broadcast invokes both members + autoSynthesize lead summary (3 replies total)
+    const replies = await fleet.sendGroupMessage(group.id, '请评估微服务拆分风险');
+    expect(replies).toHaveLength(3);
+    expect(replies.every((m) => m.status === 'done')).toBe(true);
+    expect(replies.every((m) => typeof m.durationMs === 'number' && m.durationMs >= 1)).toBe(true);
+
+    // Resetting channel sessions clears readCursors and stored CLI sessionIds
+    const freshBotA = store.getBotProfile(botA.id)!;
+    store.upsertBotProfile({
+      ...freshBotA,
+      sessionIds: { [`group:${group.id}`]: 'sess-old-1' }
+    });
+    fleet.resetChannelSessions('group', group.id);
+    expect(store.getBotProfile(botA.id)?.sessionIds[`group:${group.id}`]).toBeUndefined();
+    expect(store.getBotGroup(group.id)?.readCursors).toEqual({});
+
+    fleet.dispose();
+    queue.dispose();
+  });
+
+  it('deduplicates legacy migrated patrol waiting_user jobs on store load and repeated inbox alerts', () => {
+    const dir = createTempDir();
+    const now = new Date().toISOString();
+    fs.writeFileSync(
+      path.join(dir, 'state.json'),
+      JSON.stringify({
+        schemaVersion: 2,
+        botJobs: Array.from({ length: 5 }, (_, idx) => ({
+          id: `wi-patrol-dup-${idx}`,
+          botId: 'bot-a',
+          title: '巡视发现 4 项需关注',
+          description: '重复巡视记录',
+          source: 'manual',
+          sourceRef: null,
+          idempotencyKey: null,
+          status: 'waiting_user',
+          priority: 'normal',
+          policy: { workMode: 'execute', maxRetries: 2, maxTokenBudget: null, requireApprovalForWrites: true },
+          triggerId: null,
+          linkedTaskId: 'task-1',
+          linkedApprovalId: null,
+          lastRunId: null,
+          lastErrorCategory: null,
+          lastError: null,
+          retryCount: 0,
+          payload: { migratedFromWorkItem: true },
+          createdAt: now,
+          updatedAt: now
+        }))
+      }),
+      'utf8'
+    );
+
+    const store = new PhasorStore(dir);
+    expect(store.listBotJobs('bot-a')).toHaveLength(1);
+
+    const inbox = new BotInboxService(
+      store,
+      { listApprovals: () => [], resolveApproval: () => null },
+      () => {}
+    );
+    const first = inbox.create({
+      botId: 'bot-a',
+      kind: 'decision',
+      title: '巡视诊断：任务失败',
+      detail: 'error',
+      relatedTaskId: 'task-1'
+    });
+    const second = inbox.create({
+      botId: 'bot-a',
+      kind: 'decision',
+      title: '巡视诊断：任务失败',
+      detail: 'error',
+      relatedTaskId: 'task-1'
+    });
+    expect(second.id).toBe(first.id);
+    expect(inbox.list({ botId: 'bot-a', status: 'pending' })).toHaveLength(1);
   });
 });

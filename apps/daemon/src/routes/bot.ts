@@ -54,13 +54,25 @@ export function registerBotRoutes(app: Hono, runtime: PhasorRuntime): void {
 
   app.post('/api/bot/cancel', async (c) => {
     let botId: string | undefined;
+    let groupId: string | undefined;
     try {
-      const body = (await c.req.json()) as { botId?: string };
+      const body = (await c.req.json()) as { botId?: string; groupId?: string };
       botId = body?.botId;
+      groupId = body?.groupId;
     } catch {
       // Optional JSON body
     }
-    return c.json({ ok: runtime.cancelBotChat(botId) });
+    return c.json({ ok: runtime.cancelBotChat(botId, groupId) });
+  });
+
+  app.post('/api/bot/messages/:id/retry', async (c) => {
+    try {
+      const res = await runtime.retryBotMessage(c.req.param('id'));
+      if (!res) return c.json({ error: 'Message not found or cannot be retried' }, 404);
+      return c.json(res, 201);
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+    }
   });
 
   app.delete('/api/bot/messages', (c) => {

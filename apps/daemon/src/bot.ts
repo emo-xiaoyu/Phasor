@@ -72,6 +72,21 @@ export interface BotRuntimeHost {
   resolveApproval(id: string, input: ResolveApprovalInput): ApprovalRequest | null;
   getDiff(taskId: string): DiffResponse | null;
   listQuotaProfiles(): QuotaProfile[];
+  getWorkbenchMcpConfig?: (ctx: {
+    botId: string;
+    channelKind: 'direct' | 'group';
+    channelId: string;
+    groupId?: string;
+    workspaceDir?: string;
+  }) => {
+    mcpServers: Array<{
+      name: string;
+      command: string;
+      args: string[];
+      env: Array<{ name: string; value: string }>;
+    }>;
+    envOverrides: Record<string, string>;
+  };
 }
 
 interface ParsedActionDirective {
@@ -123,7 +138,12 @@ export class PhasorBotController {
       () => this.emitStatus(),
       (raw) => this.extractActionCards(raw),
       this.jobQueue,
-      this.inbox
+      this.inbox,
+      {
+        generateBriefing: (source) => this.generateBriefing(source),
+        runPatrol: (manual) => this.runPatrol(manual),
+        executeAction: (input) => this.executeAction(input)
+      }
     );
     this.eventBus.setNotifyCallback(async (evt, job) => {
       if (evt.source === 'github' && job) {
@@ -463,7 +483,23 @@ export class PhasorBotController {
   }
 
   updateProfile(id: string, patch: UpdateBotProfileInput): BotProfile | null {
-    return this.fleet.updateProfile(id, patch);
+    const updated = this.fleet.updateProfile(id, patch);
+    if (updated && id === 'default-bot') {
+      const cur = this.store.getSettings();
+      this.store.saveSettings({
+        ...cur,
+        bot: {
+          ...cur.bot,
+          name: updated.name,
+          agentId: updated.agentId,
+          model: updated.model,
+          autonomyLevel: updated.autonomyLevel,
+          personaStyle: updated.personaStyle,
+          customInstruction: updated.customInstruction
+        }
+      });
+    }
+    return updated;
   }
 
   deleteProfile(id: string): boolean {
@@ -538,14 +574,16 @@ export class PhasorBotController {
       if (!gid) throw new Error('Missing groupId');
       return this.fleet.sendGroupMessage(gid, input.message, source, input.defaultReplyBotId, input.repoPath);
     }
-    const targetBotId = input.botId || (input.channelKind === 'direct' ? input.channelId : undefined);
-    if (targetBotId && targetBotId !== 'default-bot') {
+    const targetBotId =
+      input.botId || (input.channelKind === 'direct' ? input.channelId : undefined) || 'default-bot';
+    if (this.fleet.getProfile(targetBotId)) {
       return this.fleet.sendDirectMessage(targetBotId, input.message, source, input.repoPath);
     }
-    if (targetBotId === 'default-bot' && this.fleet.getProfile('default-bot')) {
-      return this.handleChatMessage(input.message, source, input.repoPath);
-    }
     return this.handleChatMessage(input.message, source, input.repoPath);
+  }
+
+  retryMessage(messageId: string): Promise<BotMessage | BotMessage[] | null> {
+    return this.fleet.retryMessage(messageId);
   }
 
   private emitStatus(): void {
@@ -578,6 +616,16 @@ export class PhasorBotController {
       source: input.source,
       content: input.content,
       streaming: Boolean(input.streaming),
+      status: input.streaming ? 'streaming' : 'done',
+      engineId: null,
+      modelId: null,
+      durationMs: null,
+      errorSummary: null,
+      errorDetail: null,
+      errorCategory: null,
+      thinking: '',
+      trace: [],
+      replyToMessageId: null,
       actions: input.actions ?? [],
       relatedTaskIds: input.relatedTaskIds ?? [],
       createdAt: new Date().toISOString()
@@ -597,11 +645,13 @@ export class PhasorBotController {
 
   clearMessages(channelKind?: 'direct' | 'group', channelId?: string): void {
     this.store.clearBotMessages(channelKind, channelId);
+    this.fleet.resetChannelSessions(channelKind, channelId);
     this.broadcast({ event: 'bot.cleared', payload: { ok: true, channelKind, channelId } });
     this.emitStatus();
   }
 
-  cancelActiveChat(botId?: string): boolean {
+  cancelActiveChat(botId?: string, groupId?: string): boolean {
+    if (groupId && this.fleet.cancelGroup(groupId)) return true;
     if (botId && this.fleet.cancelBot(botId)) return true;
     if (!this.activeChatController) return false;
     this.activeChatController.abort();

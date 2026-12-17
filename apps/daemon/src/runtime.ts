@@ -1559,8 +1559,64 @@ export class PhasorRuntime {
     return this.bot.sendChannelMessage(messageOrInput);
   }
 
-  cancelBotChat(botId?: string): boolean {
-    return this.bot.cancelActiveChat(botId);
+  getWorkbenchMcpConfig(ctx: {
+    botId: string;
+    channelKind: 'direct' | 'group';
+    channelId: string;
+    groupId?: string;
+    workspaceDir?: string;
+  }): {
+    mcpServers: Array<{
+      name: string;
+      command: string;
+      args: string[];
+      env: Array<{ name: string; value: string }>;
+    }>;
+    envOverrides: Record<string, string>;
+  } {
+    const activePort = this.boundPort ?? Number(process.env.PHASOR_PORT || 4318);
+    const daemonUrl = `http://127.0.0.1:${activePort}`;
+    const accessToken = this.getAccessControlConfig().accessToken?.trim() ?? '';
+    const envOverrides: Record<string, string> = {
+      PHASOR_DAEMON_URL: daemonUrl,
+      PHASOR_BOT_ID: ctx.botId,
+      PHASOR_BOT_CHANNEL_KIND: ctx.channelKind,
+      PHASOR_BOT_CHANNEL_ID: ctx.channelId,
+      ...(ctx.groupId ? { PHASOR_BOT_GROUP_ID: ctx.groupId } : {}),
+      ...(ctx.workspaceDir ? { PHASOR_BOT_WORKSPACE_DIR: ctx.workspaceDir } : {}),
+      ...(accessToken ? { PHASOR_ACCESS_TOKEN: accessToken } : {})
+    };
+    const mcpScriptPath = this.getWorkbenchMcpScriptPath();
+    const mcpServers = fs.existsSync(mcpScriptPath)
+      ? [
+          {
+            name: 'phasor-workbench',
+            command: process.execPath,
+            args: [mcpScriptPath],
+            env: [
+              { name: 'ELECTRON_RUN_AS_NODE', value: '1' },
+              { name: 'PHASOR_DAEMON_URL', value: daemonUrl },
+              { name: 'PHASOR_BOT_ID', value: ctx.botId },
+              { name: 'PHASOR_BOT_CHANNEL_KIND', value: ctx.channelKind },
+              { name: 'PHASOR_BOT_CHANNEL_ID', value: ctx.channelId },
+              ...(ctx.groupId ? [{ name: 'PHASOR_BOT_GROUP_ID', value: ctx.groupId }] : []),
+              ...(ctx.workspaceDir
+                ? [{ name: 'PHASOR_BOT_WORKSPACE_DIR', value: ctx.workspaceDir }]
+                : []),
+              ...(accessToken ? [{ name: 'PHASOR_ACCESS_TOKEN', value: accessToken }] : [])
+            ]
+          }
+        ]
+      : [];
+    return { mcpServers, envOverrides };
+  }
+
+  cancelBotChat(botId?: string, groupId?: string): boolean {
+    return this.bot.cancelActiveChat(botId, groupId);
+  }
+
+  retryBotMessage(messageId: string): Promise<BotMessage | BotMessage[] | null> {
+    return this.bot.retryMessage(messageId);
   }
 
   clearBotMessages(channelKind?: 'direct' | 'group', channelId?: string): void {
