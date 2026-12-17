@@ -2,7 +2,7 @@
   "name": "@phasor/desktop",
   "version": "3.0.0",
   "license": "GPL-3.0-or-later",
-  "description": "Phasor 閳?Local-first cross-platform multi-agent orchestration workbench",
+  "description": "Phasor - Local-first cross-platform multi-agent orchestration workbench",
   "author": "Phasor Contributors <dev@phasor.app>",
   "homepage": "https://github.com/emo-xiaoyu/Phasor",
   "main": "./dist/main/index.js",
@@ -109,6 +109,13 @@
       "icon": "assets/icon.png",
       "category": "Development",
       "maintainer": "Phasor Contributors <dev@phasor.app>",
+      "desktop": {
+        "entry": {
+          "Name": "Phasor",
+          "Comment": "Local-first cross-platform multi-agent orchestration workbench",
+          "Categories": "Development;IDE;"
+        }
+      },
       "artifactName": "${productName}-${version}-linux-${arch}.${ext}",
       "target": [
         {
