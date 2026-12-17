@@ -170,7 +170,7 @@ export const PHASOR_MCP_TOOLS: McpToolDefinition[] = [
   {
     name: 'phasor_browser_navigate',
     description:
-      'Navigate the Phasor built-in preview browser to an http:// or https:// URL and optionally auto-open the Inspector Browser tab.',
+      'Navigate the Phasor built-in preview browser to an http:// or https:// URL and auto-open the Inspector Browser tab. Prefer for local dev previews and user-visible web interaction inside Phasor; allow CLI-native browsers for background scraping, external authenticated websites, or deep DevTools debugging.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -417,7 +417,7 @@ export const PHASOR_MCP_TOOLS: McpToolDefinition[] = [
   {
     name: 'phasor_computer_list_windows',
     description:
-      'List visible local desktop application windows (filtered by Phasor computer-use process policy). Requires Computer Control to be enabled in Settings.',
+      'List visible local desktop application windows (filtered by Phasor computer-use process policy). Requires Computer Control to be enabled in Settings. NEVER prefer for web pages (use phasor-browser for local/visible previews, or a CLI-native browser for background/authenticated/DevTools web tasks).',
     inputSchema: {
       type: 'object',
       properties: {

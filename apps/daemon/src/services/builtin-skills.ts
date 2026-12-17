@@ -22,10 +22,10 @@ export const WORKBENCH_SKILL_NAME = 'phasor-workbench';
 export const WORKBENCH_SKILL_VERSION = 'phasor-workbench-v4';
 
 export const BROWSER_SKILL_NAME = 'phasor-browser';
-export const BROWSER_SKILL_VERSION = 'phasor-browser-v3';
+export const BROWSER_SKILL_VERSION = 'phasor-browser-v4';
 
 export const COMPUTER_SKILL_NAME = 'phasor-computer';
-export const COMPUTER_SKILL_VERSION = 'phasor-computer-v1';
+export const COMPUTER_SKILL_VERSION = 'phasor-computer-v2';
 
 interface SkillTargetDirSpec {
   id: string;
@@ -186,6 +186,11 @@ When running inside Phasor, these environment variables are injected automatical
 
 > **Important**: Do **NOT** search the workspace or repository for a \`phasor\` CLI or browser source files. Call the MCP tools or the local Daemon HTTP API below directly.
 
+## Web & Desktop Automation Routing Policy
+- **Never prefer \`phasor-computer\` for web pages**: Always automate websites through browser tools rather than desktop mouse/keyboard control.
+- **Local preview / user-visible interactive verification → Prefer \`phasor-browser\`**: Use \`phasor_browser_*\` for \`localhost\` dev servers, UI previews, or any page the user wants to watch and interact with directly in Phasor's right-side Inspector panel.
+- **Background scraping / external authenticated sites / deep frontend debugging → Allow CLI-native browser**: When the task requires headless background fetching, reusing an external logged-in browser session, or deep DevTools profiling/network inspection, you may use your CLI's built-in browser tool (e.g., native browser subagent, \`agent-browser\`, Playwright, or Chrome DevTools MCP).
+
 ## Method 1 (Preferred): Native MCP Tools (\`phasor-workbench\`)
 - \`phasor_browser_navigate({ url })\` — Open an \`http://\` or \`https://\` URL in Phasor's built-in Inspector Browser tab (auto-opens the panel).
 - \`phasor_browser_snapshot()\` — Capture a compact numbered interactive DOM/ARIA tree (\`e1\`, \`e2\`, ...) including buttons, inputs, dropdown options, and draggable targets.
@@ -238,6 +243,7 @@ When running inside Phasor:
 2. **Fallback (HTTP)**: \`GET $PHASOR_DAEMON_URL/api/skills/builtin/phasor-computer/guide\`.
 
 ## Policy Reminder
+- **Never prefer \`phasor-computer\` for web pages**: Use \`phasor-browser\` for local previews or user-visible web interaction, and allow the CLI's native browser for background scraping, external authenticated websites, or deep frontend DevTools debugging. Reserve \`phasor-computer\` strictly for native desktop GUI applications.
 - Computer control is disabled by default and requires explicit user opt-in in Phasor Settings.
 - Prefer UI Automation tree inspection (\`phasor_computer_ui_tree\`) before raw coordinate clicks.
 - Respect user process denylist/allowlist and stop immediately if Emergency Stop is triggered.
@@ -257,6 +263,11 @@ export function buildBrowserGuide(params: {
 - Desktop browser bridge connected: \`${params.bridgeConnected}\`
 - JS eval allowed: \`${params.settings.allowEval}\`
 - Auto-open Inspector Browser tab on navigate: \`${params.settings.autoOpenInspector}\`
+
+## Routing Policy (Browser vs CLI Browser vs Computer Control)
+- **Never prefer \`phasor-computer\` for web pages**: Always operate web pages via browser tools instead of desktop GUI control.
+- **Local preview / user-visible interaction → Prefer \`phasor-browser\`**: Use \`phasor_browser_*\` when opening local dev servers, visually verifying UI changes, or collaborating live in Phasor's Inspector panel.
+- **Background scraping / external logged-in sites / deep DevTools debugging → Allow CLI-native browser**: Use the CLI's own browser tool (built-in browser subagent, \`agent-browser\`, Playwright, or Chrome DevTools MCP) when headless execution, external browser cookies/auth, or DevTools profiling is needed.
 
 ## Recommended Verification Loop
 1. **Open target page**:
@@ -295,6 +306,10 @@ export function buildComputerGuide(params: {
 - Access mode: \`${params.settings.accessMode}\`
 - Denied processes: ${params.settings.deniedProcesses.map((p) => `\`${p}\``).join(', ') || 'none'}
 - Allowed processes: ${params.settings.allowedProcesses.map((p) => `\`${p}\``).join(', ') || 'all (denylist mode)'}
+
+## Routing Boundary (Strict)
+- **Never prefer \`phasor-computer\` for web pages**: Route local previews and user-visible web interaction to \`phasor-browser\`, and allow CLI-native browsers for background scraping, external authenticated websites, or deep frontend DevTools debugging.
+- Reserve \`phasor-computer\` strictly for native desktop GUI applications that CLI, filesystem, git, HTTP, or browser tools cannot control.
 
 ## Recommended Desktop Control Workflow
 1. List visible windows with \`phasor_computer_list_windows\`.
