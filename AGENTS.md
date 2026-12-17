@@ -100,8 +100,8 @@ Whenever integrating a new built-in or first-class Agent into Phasor, complete *
     - Verify the agent works seamlessly with all 4 Phasor built-in Skills:
       - `phasor-workbench` (auto-synced on startup: task context/checklist/board + inline `html-preview` interactive UI cards)
       - `phasor-orchestration` (multi-agent inline delegation & collaborative sub-topic orchestration)
-      - `phasor-browser` (built-in preview browser automation)
-      - `phasor-computer` (Windows UI Automation desktop control, opt-in with safety guardrails)
+      - `phasor-browser` (built-in preview browser automation; preferred for local previews and user-visible web interaction, while allowing CLI-native browsers for background scraping, external authenticated sites, or deep DevTools debugging)
+      - `phasor-computer` (Windows UI Automation / macOS Accessibility desktop control, opt-in with safety guardrails; ALWAYS preferred over any CLI-native desktop-control tool when `PHASOR_TASK_ID` is set so approval gates, trace icons, and global `Ctrl+Shift+X` emergency stop apply; never preferred for web pages)
 20. **Multimodal Attachments, Live Steering & Clean Process-Tree Termination**:
     - Pass uploaded image/file attachments cleanly; support mid-turn `steer` / `queue` / `replace`; and ensure `AbortSignal` / Stop reliably terminates the full child process tree (Windows `taskkill /T /F`) with zero orphan processes.
 21. **Automated Tests & Smoke Verification**:

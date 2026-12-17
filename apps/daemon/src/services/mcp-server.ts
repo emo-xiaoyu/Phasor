@@ -417,7 +417,7 @@ export const PHASOR_MCP_TOOLS: McpToolDefinition[] = [
   {
     name: 'phasor_computer_list_windows',
     description:
-      'List visible local desktop application windows (filtered by Phasor computer-use process policy). Requires Computer Control to be enabled in Settings. NEVER prefer for web pages (use phasor-browser for local/visible previews, or a CLI-native browser for background/authenticated/DevTools web tasks).',
+      'List visible local desktop application windows (filtered by Phasor computer-use process policy). Requires Computer Control to be enabled in Settings. When inside Phasor (PHASOR_TASK_ID set), ALWAYS prefer Phasor unified phasor_computer_* over any CLI-native desktop control so approval gates and Ctrl+Shift+X emergency stop apply. NEVER prefer for web pages (use phasor-browser for local/visible previews, or a CLI-native browser for background/authenticated/DevTools web tasks).',
     inputSchema: {
       type: 'object',
       properties: {

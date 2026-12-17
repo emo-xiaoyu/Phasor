@@ -632,6 +632,122 @@ export default function (pi) {
       }
     },
     {
+      name: 'phasor_computer_list_windows',
+      label: 'Computer List Windows',
+      description: 'List visible local desktop application windows via Phasor Computer Control (preferred over any CLI-native desktop control; never prefer for web pages).',
+      parameters: {
+        type: 'object',
+        properties: { includeMinimized: { type: 'boolean' } }
+      }
+    },
+    {
+      name: 'phasor_computer_focus_window',
+      label: 'Computer Focus Window',
+      description: 'Bring a desktop window to the foreground by numeric HWND.',
+      parameters: {
+        type: 'object',
+        properties: { hwnd: { type: 'number' } },
+        required: ['hwnd']
+      }
+    },
+    {
+      name: 'phasor_computer_ui_tree',
+      label: 'Computer UI Tree',
+      description: 'Inspect native UI Automation controls of a desktop window by HWND and return ref IDs (u1, u2...).',
+      parameters: {
+        type: 'object',
+        properties: { hwnd: { type: 'number' }, maxDepth: { type: 'number' }, maxNodes: { type: 'number' } },
+        required: ['hwnd']
+      }
+    },
+    {
+      name: 'phasor_computer_act_ref',
+      label: 'Computer Act Ref',
+      description: 'Click or type into a native desktop UI control by ref ID from phasor_computer_ui_tree.',
+      parameters: {
+        type: 'object',
+        properties: { ref: { type: 'string' }, mode: { type: 'string', enum: ['click', 'type'] }, text: { type: 'string' }, pressEnter: { type: 'boolean' } },
+        required: ['ref']
+      }
+    },
+    {
+      name: 'phasor_computer_screenshot',
+      label: 'Computer Screenshot',
+      description: 'Capture a PNG screenshot of a desktop window (by HWND) or the full desktop.',
+      parameters: {
+        type: 'object',
+        properties: { hwnd: { type: 'number' } }
+      }
+    },
+    {
+      name: 'phasor_computer_click',
+      label: 'Computer Click',
+      description: 'Click a screen coordinate (x, y) on the desktop.',
+      parameters: {
+        type: 'object',
+        properties: { x: { type: 'number' }, y: { type: 'number' }, button: { type: 'string' }, double: { type: 'boolean' } },
+        required: ['x', 'y']
+      }
+    },
+    {
+      name: 'phasor_computer_type',
+      label: 'Computer Type',
+      description: 'Type text into the currently focused desktop window.',
+      parameters: {
+        type: 'object',
+        properties: { text: { type: 'string' }, pressEnter: { type: 'boolean' } },
+        required: ['text']
+      }
+    },
+    {
+      name: 'phasor_computer_hotkey',
+      label: 'Computer Hotkey',
+      description: 'Send a keyboard shortcut (e.g. ["Ctrl","S"]) to the focused desktop window.',
+      parameters: {
+        type: 'object',
+        properties: { keys: { type: 'array', items: { type: 'string' } } },
+        required: ['keys']
+      }
+    },
+    {
+      name: 'phasor_computer_scroll',
+      label: 'Computer Scroll',
+      description: 'Scroll the focused desktop window vertically or horizontally.',
+      parameters: {
+        type: 'object',
+        properties: { deltaY: { type: 'number' }, deltaX: { type: 'number' } }
+      }
+    },
+    {
+      name: 'phasor_computer_drag',
+      label: 'Computer Drag',
+      description: 'Drag from (fromX, fromY) to (toX, toY) on the desktop.',
+      parameters: {
+        type: 'object',
+        properties: { fromX: { type: 'number' }, fromY: { type: 'number' }, toX: { type: 'number' }, toY: { type: 'number' } },
+        required: ['fromX', 'fromY', 'toX', 'toY']
+      }
+    },
+    {
+      name: 'phasor_computer_clipboard',
+      label: 'Computer Clipboard',
+      description: 'Read or write plain text on the local clipboard.',
+      parameters: {
+        type: 'object',
+        properties: { mode: { type: 'string', enum: ['get', 'set'] }, text: { type: 'string' } },
+        required: ['mode']
+      }
+    },
+    {
+      name: 'phasor_computer_route_hint',
+      label: 'Computer Route Hint',
+      description: 'Recommend the safest automation layer (L1_browser vs L2_accessibility vs L3_vision) before invoking desktop automation.',
+      parameters: {
+        type: 'object',
+        properties: { targetUrl: { type: 'string' }, processName: { type: 'string' }, hasUiRefs: { type: 'boolean' } }
+      }
+    },
+    {
       name: 'phasor_get_skill_guide',
       label: 'Skill Guide',
       description: 'Read live runtime instructions for phasor-orchestration, phasor-browser, or phasor-computer.',

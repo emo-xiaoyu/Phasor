@@ -25,7 +25,7 @@ export const BROWSER_SKILL_NAME = 'phasor-browser';
 export const BROWSER_SKILL_VERSION = 'phasor-browser-v4';
 
 export const COMPUTER_SKILL_NAME = 'phasor-computer';
-export const COMPUTER_SKILL_VERSION = 'phasor-computer-v2';
+export const COMPUTER_SKILL_VERSION = 'phasor-computer-v3';
 
 interface SkillTargetDirSpec {
   id: string;
@@ -243,6 +243,7 @@ When running inside Phasor:
 2. **Fallback (HTTP)**: \`GET $PHASOR_DAEMON_URL/api/skills/builtin/phasor-computer/guide\`.
 
 ## Policy Reminder
+- **\`PHASOR_TASK_ID\` Priority — Always prefer Phasor unified \`phasor-computer\`**: Whenever running inside Phasor (\`PHASOR_TASK_ID\` / \`PHASOR_DAEMON_URL\` is set), ALWAYS use Phasor's unified \`phasor_computer_*\` tools for native desktop GUI control instead of any CLI-native or third-party computer-use tool so Phasor's approval gates, process allowlist/denylist, execution trace badges, and global \`Ctrl+Shift+X\` Emergency Stop remain enforced.
 - **Never prefer \`phasor-computer\` for web pages**: Use \`phasor-browser\` for local previews or user-visible web interaction, and allow the CLI's native browser for background scraping, external authenticated websites, or deep frontend DevTools debugging. Reserve \`phasor-computer\` strictly for native desktop GUI applications.
 - Computer control is disabled by default and requires explicit user opt-in in Phasor Settings.
 - Prefer UI Automation tree inspection (\`phasor_computer_ui_tree\`) before raw coordinate clicks.
@@ -308,6 +309,7 @@ export function buildComputerGuide(params: {
 - Allowed processes: ${params.settings.allowedProcesses.map((p) => `\`${p}\``).join(', ') || 'all (denylist mode)'}
 
 ## Routing Boundary (Strict)
+- **\`PHASOR_TASK_ID\` Priority — Always prefer Phasor unified \`phasor-computer\`**: When \`PHASOR_TASK_ID\` / \`PHASOR_DAEMON_URL\` is set, ALWAYS route native desktop GUI automation through Phasor's \`phasor_computer_*\` tools rather than any CLI-native desktop-control tool so approval gates, process policies, trace indicators, and global \`Ctrl+Shift+X\` Emergency Stop are consistently enforced.
 - **Never prefer \`phasor-computer\` for web pages**: Route local previews and user-visible web interaction to \`phasor-browser\`, and allow CLI-native browsers for background scraping, external authenticated websites, or deep frontend DevTools debugging.
 - Reserve \`phasor-computer\` strictly for native desktop GUI applications that CLI, filesystem, git, HTTP, or browser tools cannot control.
 

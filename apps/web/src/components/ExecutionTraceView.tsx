@@ -994,7 +994,7 @@ export function classifyToolCall(
       lowerName === 'shell' ||
       lowerName === 'terminal' ||
       acpKind === 'execute') &&
-      /\/api\/computer\//i.test(shellCommandCandidate));
+      /\/api\/computer\/|phasor_computer_/i.test(shellCommandCandidate));
 
   if (isPhasorComputerAction) {
     const computerActionKey =
@@ -1050,7 +1050,7 @@ export function classifyToolCall(
       lowerName === 'shell' ||
       lowerName === 'terminal' ||
       acpKind === 'execute') &&
-      /\/api\/browser\//i.test(shellCommandCandidate));
+      /\/api\/browser\/|phasor_browser_/i.test(shellCommandCandidate));
 
   if (isPhasorBrowserAction) {
     const browserTarget = String(
