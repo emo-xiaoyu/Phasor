@@ -324,7 +324,7 @@ function decodeJwtPayload(jwt?: string): Record<string, unknown> | null {
   }
 }
 
-const DSH_RUNNER_VERSION = '0.9.1';
+const DSH_RUNNER_VERSION = '0.9.2';
 
 export function ensureManagedDshRunner(): void {
   const runnerPath = path.join(os.homedir(), '.phasor', 'bin', 'dsh-runner.cjs');
@@ -649,6 +649,146 @@ function buildDshTools(allowSubagent) {
             type: 'object',
             properties: { ref: { type: 'string' }, text: { type: 'string' }, pressEnter: { type: 'boolean' } },
             required: ['ref', 'text']
+          }
+        }
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'phasor_computer_list_windows',
+          description: 'List visible local desktop application windows via Phasor Computer Control (preferred over any CLI-native desktop control; never prefer for web pages).',
+          parameters: {
+            type: 'object',
+            properties: { includeMinimized: { type: 'boolean' } }
+          }
+        }
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'phasor_computer_focus_window',
+          description: 'Bring a desktop window to the foreground by numeric HWND.',
+          parameters: {
+            type: 'object',
+            properties: { hwnd: { type: 'number' } },
+            required: ['hwnd']
+          }
+        }
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'phasor_computer_ui_tree',
+          description: 'Inspect native UI Automation controls of a desktop window by HWND and return ref IDs.',
+          parameters: {
+            type: 'object',
+            properties: { hwnd: { type: 'number' }, maxDepth: { type: 'number' }, maxNodes: { type: 'number' } },
+            required: ['hwnd']
+          }
+        }
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'phasor_computer_act_ref',
+          description: 'Click or type into a native desktop UI control by ref ID from phasor_computer_ui_tree.',
+          parameters: {
+            type: 'object',
+            properties: { ref: { type: 'string' }, mode: { type: 'string', enum: ['click', 'type'] }, text: { type: 'string' }, pressEnter: { type: 'boolean' } },
+            required: ['ref']
+          }
+        }
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'phasor_computer_screenshot',
+          description: 'Capture a PNG screenshot of a desktop window (by HWND) or the full desktop.',
+          parameters: {
+            type: 'object',
+            properties: { hwnd: { type: 'number' } }
+          }
+        }
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'phasor_computer_click',
+          description: 'Click a screen coordinate (x, y) on the desktop.',
+          parameters: {
+            type: 'object',
+            properties: { x: { type: 'number' }, y: { type: 'number' }, button: { type: 'string' }, double: { type: 'boolean' } },
+            required: ['x', 'y']
+          }
+        }
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'phasor_computer_type',
+          description: 'Type text into the currently focused desktop window.',
+          parameters: {
+            type: 'object',
+            properties: { text: { type: 'string' }, pressEnter: { type: 'boolean' } },
+            required: ['text']
+          }
+        }
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'phasor_computer_hotkey',
+          description: 'Send a keyboard shortcut (e.g. ["Ctrl","S"]) to the focused desktop window.',
+          parameters: {
+            type: 'object',
+            properties: { keys: { type: 'array', items: { type: 'string' } } },
+            required: ['keys']
+          }
+        }
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'phasor_computer_scroll',
+          description: 'Scroll the focused desktop window vertically or horizontally.',
+          parameters: {
+            type: 'object',
+            properties: { deltaY: { type: 'number' }, deltaX: { type: 'number' } }
+          }
+        }
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'phasor_computer_drag',
+          description: 'Drag from (fromX, fromY) to (toX, toY) on the desktop.',
+          parameters: {
+            type: 'object',
+            properties: { fromX: { type: 'number' }, fromY: { type: 'number' }, toX: { type: 'number' }, toY: { type: 'number' } },
+            required: ['fromX', 'fromY', 'toX', 'toY']
+          }
+        }
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'phasor_computer_clipboard',
+          description: 'Read or write plain text on the local clipboard.',
+          parameters: {
+            type: 'object',
+            properties: { mode: { type: 'string', enum: ['get', 'set'] }, text: { type: 'string' } },
+            required: ['mode']
+          }
+        }
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'phasor_computer_route_hint',
+          description: 'Recommend the safest automation layer (L1_browser vs L2_accessibility vs L3_vision) before invoking desktop automation.',
+          parameters: {
+            type: 'object',
+            properties: { targetUrl: { type: 'string' }, processName: { type: 'string' }, hasUiRefs: { type: 'boolean' } }
           }
         }
       },
