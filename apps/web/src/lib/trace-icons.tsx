@@ -1,5 +1,6 @@
 import type { TraceIconPreset } from '@phasor/protocol';
 import {
+  AppWindow,
   ArrowRightLeft,
   BookOpen,
   Bot,
@@ -43,6 +44,7 @@ export type TraceIconCategory =
   | 'web_search'
   | 'web_fetch'
   | 'browser'
+  | 'computer'
   | 'media'
   | 'approval'
   | 'ask_user'
@@ -85,7 +87,8 @@ export const ALL_TRACE_ICON_ITEMS: TraceIconCatalogItem[] = [
   { key: 'subagent_wakeup', cat: 'subagent_wakeup', labelZh: '唤醒子代理', labelEn: 'Wake Subagent' },
   { key: 'web_search', cat: 'web_search', labelZh: '实时联网搜索', labelEn: 'Web Search' },
   { key: 'web_fetch', cat: 'web_fetch', labelZh: '抓取网页', labelEn: 'Web Fetch' },
-  { key: 'browser', cat: 'browser', labelZh: '浏览器控制', labelEn: 'Browser' },
+  { key: 'browser', cat: 'browser', labelZh: 'Phasor 浏览器', labelEn: 'Phasor Browser' },
+  { key: 'computer', cat: 'computer', labelZh: 'Phasor 电脑控制', labelEn: 'Phasor Computer Control' },
   { key: 'media', cat: 'media', labelZh: '媒体 / 图像', labelEn: 'Media' },
   { key: 'approval', cat: 'approval', labelZh: '权限审批', labelEn: 'Approval' },
   { key: 'ask_user', cat: 'ask_user', labelZh: '交互提问', labelEn: 'Ask User' },
@@ -163,6 +166,8 @@ function getSemanticColorClass(category: TraceIconCategory, isSearch?: boolean):
       return 'text-cyan-600';
     case 'browser':
       return 'text-blue-600';
+    case 'computer':
+      return 'text-indigo-600';
     case 'media':
       return 'text-pink-500';
     case 'approval':
@@ -206,6 +211,8 @@ function getPrismBadgeBgClass(category: TraceIconCategory, isSearch?: boolean): 
       return 'bg-cyan-50 ring-cyan-200/70';
     case 'browser':
       return 'bg-blue-50 ring-blue-200/70';
+    case 'computer':
+      return 'bg-indigo-50 ring-indigo-200/75';
     case 'media':
       return 'bg-pink-50 ring-pink-200/70';
     default:
@@ -292,6 +299,9 @@ export function renderTraceCategoryIcon(
       iconEl = <Link2 className={cls} />;
       break;
     case 'browser':
+      iconEl = <AppWindow className={cls} />;
+      break;
+    case 'computer':
       iconEl = <Monitor className={cls} />;
       break;
     case 'media':

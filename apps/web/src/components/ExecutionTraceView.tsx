@@ -99,6 +99,7 @@ type ToolCategory =
   | 'web_search'
   | 'web_fetch'
   | 'browser'
+  | 'computer'
   | 'media'
   | 'approval'
   | 'ask_user'
@@ -976,6 +977,101 @@ export function classifyToolCall(
         ? ` L${lineStartNum}-${lineEndNum}`
         : ` L${lineStartNum}`
       : '';
+
+  // 0d. Phasor Computer Control & Built-in Browser (MCP, wrapped MCP, skill/guide loads, or direct HTTP)
+  const guideSkillId =
+    effectiveToolLower.includes('phasor_get_skill_guide') || lowerName.includes('phasor_get_skill_guide')
+      ? String(effectiveParams.skillId ?? params.skillId ?? '').trim().toLowerCase()
+      : '';
+  const isPhasorComputerAction =
+    effectiveToolLower.includes('phasor_computer_') ||
+    lowerName.includes('phasor_computer_') ||
+    guideSkillId === 'phasor-computer' ||
+    relPath.toLowerCase().includes('phasor-computer') ||
+    ((lowerName === 'bash' ||
+      lowerName === 'execute' ||
+      lowerName === 'run_command' ||
+      lowerName === 'shell' ||
+      lowerName === 'terminal' ||
+      acpKind === 'execute') &&
+      /\/api\/computer\//i.test(shellCommandCandidate));
+
+  if (isPhasorComputerAction) {
+    const computerActionKey =
+      effectiveToolLower.match(/phasor_computer_([a-z0-9_]+)/)?.[1] ??
+      lowerName.match(/phasor_computer_([a-z0-9_]+)/)?.[1] ??
+      shellCommandCandidate.match(/\/api\/computer\/([a-z0-9-]+)/i)?.[1]?.replace(/-/g, '_') ??
+      '';
+    const actionLabelMap: Record<string, string> = {
+      list_windows: '枚举桌面窗口',
+      focus_window: '聚焦窗口',
+      ui_tree: '读取界面控件树',
+      screenshot: '截取桌面画面',
+      click: '点击界面',
+      act_ref: '点击界面控件',
+      type: '键盘输入',
+      hotkey: '发送快捷键',
+      scroll: '滚动窗口',
+      drag: '拖拽操作',
+      clipboard: '读写剪贴板',
+      route_hint: '评估控制层级'
+    };
+    const detailArg = String(
+      effectiveParams.ref ??
+        effectiveParams.text ??
+        effectiveParams.keys ??
+        effectiveParams.processName ??
+        (typeof effectiveParams.hwnd === 'number' ? `HWND ${effectiveParams.hwnd}` : '')
+    ).trim();
+    const baseLabel =
+      actionLabelMap[computerActionKey] ??
+      (guideSkillId === 'phasor-computer' || relPath.toLowerCase().includes('phasor-computer')
+        ? '加载电脑控制能力'
+        : computerActionKey || rawName || 'phasor-computer');
+    const target = detailArg ? `${baseLabel} · ${detailArg}` : baseLabel;
+    return {
+      category: 'computer',
+      isSearch: false,
+      toolName: effectiveToolLower || rawName || 'phasor_computer',
+      target: target.length > 80 ? `${target.slice(0, 77)}...` : target,
+      filePathToOpen: relPath || null,
+      inputPreview: JSON.stringify(effectiveParams, null, 2)
+    };
+  }
+
+  const isPhasorBrowserAction =
+    effectiveToolLower.includes('phasor_browser_') ||
+    lowerName.includes('phasor_browser_') ||
+    guideSkillId === 'phasor-browser' ||
+    relPath.toLowerCase().includes('phasor-browser') ||
+    ((lowerName === 'bash' ||
+      lowerName === 'execute' ||
+      lowerName === 'run_command' ||
+      lowerName === 'shell' ||
+      lowerName === 'terminal' ||
+      acpKind === 'execute') &&
+      /\/api\/browser\//i.test(shellCommandCandidate));
+
+  if (isPhasorBrowserAction) {
+    const browserTarget = String(
+      effectiveParams.url ??
+        effectiveParams.Url ??
+        effectiveParams.ref ??
+        effectiveParams.selector ??
+        effectiveParams.text ??
+        (guideSkillId === 'phasor-browser' || relPath.toLowerCase().includes('phasor-browser')
+          ? '加载内置浏览器能力'
+          : effectiveToolLower.replace(/^.*phasor_browser_/, '') || rawName)
+    ).trim();
+    return {
+      category: 'browser',
+      isSearch: false,
+      toolName: effectiveToolLower || rawName || 'phasor_browser',
+      target: browserTarget.length > 80 ? `${browserTarget.slice(0, 77)}...` : browserTarget,
+      filePathToOpen: relPath || null,
+      inputPreview: JSON.stringify(effectiveParams, null, 2)
+    };
+  }
 
   // 1. Skill read vs skill execution
   if (
@@ -1888,6 +1984,8 @@ export function ExecutionTraceView({
           return t.trace.webFetch;
         case 'browser':
           return t.trace.browserAction;
+        case 'computer':
+          return t.trace.computerAction;
         case 'media':
           return t.trace.generateMedia;
         case 'approval':
@@ -1928,6 +2026,7 @@ export function ExecutionTraceView({
         mcp: steps.filter((s) => s.category === 'mcp_read' || s.category === 'mcp_call').length,
         web: steps.filter((s) => s.category === 'web_search' || s.category === 'web_fetch').length,
         browser: steps.filter((s) => s.category === 'browser').length,
+        computer: steps.filter((s) => s.category === 'computer').length,
         media: steps.filter((s) => s.category === 'media').length,
         approval: steps.filter((s) => s.category === 'approval' || s.category === 'ask_user').length,
         compact: steps.filter((s) => s.category === 'compact').length,
@@ -1950,7 +2049,20 @@ export function ExecutionTraceView({
       if (c.del > 0) segs.push(t.trace.batchDelete.replace('{n}', String(c.del)));
       if (c.move > 0) segs.push(t.trace.batchMove.replace('{n}', String(c.move)));
       if (c.web > 0) segs.push(t.trace.batchWeb.replace('{n}', String(c.web)));
-      if (c.browser > 0) segs.push(t.trace.batchBrowser.replace('{n}', String(c.browser)));
+      if (c.computer > 0) {
+        segs.push(
+          c.computer === 1
+            ? t.trace.batchComputerSingle
+            : t.trace.batchComputer.replace('{n}', String(c.computer))
+        );
+      }
+      if (c.browser > 0) {
+        segs.push(
+          c.browser === 1
+            ? t.trace.batchBrowserSingle
+            : t.trace.batchBrowser.replace('{n}', String(c.browser))
+        );
+      }
       if (c.media > 0) segs.push(t.trace.batchMedia.replace('{n}', String(c.media)));
       if (c.skill > 0) segs.push(t.trace.batchSkill.replace('{n}', String(c.skill)));
       if (c.mcp > 0) segs.push(t.trace.batchMcp.replace('{n}', String(c.mcp)));
@@ -2056,6 +2168,7 @@ export function ExecutionTraceView({
       mcp: steps.filter((s) => s.category === 'mcp_read' || s.category === 'mcp_call').length,
       web: steps.filter((s) => s.category === 'web_search' || s.category === 'web_fetch').length,
       browser: steps.filter((s) => s.category === 'browser').length,
+      computer: steps.filter((s) => s.category === 'computer').length,
       media: steps.filter((s) => s.category === 'media').length,
       approval: steps.filter((s) => s.category === 'approval' || s.category === 'ask_user').length,
       compact: steps.filter((s) => s.category === 'compact').length,
@@ -2078,7 +2191,20 @@ export function ExecutionTraceView({
     if (c.del > 0) segs.push(t.trace.batchDelete.replace('{n}', String(c.del)));
     if (c.move > 0) segs.push(t.trace.batchMove.replace('{n}', String(c.move)));
     if (c.web > 0) segs.push(t.trace.batchWeb.replace('{n}', String(c.web)));
-    if (c.browser > 0) segs.push(t.trace.batchBrowser.replace('{n}', String(c.browser)));
+    if (c.computer > 0) {
+      segs.push(
+        c.computer === 1
+          ? t.trace.batchComputerSingle
+          : t.trace.batchComputer.replace('{n}', String(c.computer))
+      );
+    }
+    if (c.browser > 0) {
+      segs.push(
+        c.browser === 1
+          ? t.trace.batchBrowserSingle
+          : t.trace.batchBrowser.replace('{n}', String(c.browser))
+      );
+    }
     if (c.media > 0) segs.push(t.trace.batchMedia.replace('{n}', String(c.media)));
     if (c.skill > 0) segs.push(t.trace.batchSkill.replace('{n}', String(c.skill)));
     if (c.mcp > 0) segs.push(t.trace.batchMcp.replace('{n}', String(c.mcp)));
@@ -2138,6 +2264,8 @@ export function ExecutionTraceView({
         return t.trace.webFetch;
       case 'browser':
         return t.trace.browserAction;
+      case 'computer':
+        return t.trace.computerAction;
       case 'media':
         return t.trace.generateMedia;
       case 'approval':
@@ -2938,7 +3066,9 @@ export function ExecutionTraceView({
             }
 
             const batchPrimaryStep =
-              [...entry.steps].reverse().find((s) => s.status === 'running') ?? entry.steps[0];
+              [...entry.steps].reverse().find((s) => s.status === 'running') ??
+              entry.steps.find((s) => s.category === 'computer' || s.category === 'browser') ??
+              entry.steps[0];
             const batchRunningStep = [...entry.steps].reverse().find((s) => s.status === 'running');
             const batchDiffAdded = entry.steps.reduce((acc, s) => acc + (s.diffSummary?.added ?? 0), 0);
             const batchDiffRemoved = entry.steps.reduce((acc, s) => acc + (s.diffSummary?.removed ?? 0), 0);
