@@ -559,14 +559,48 @@ function nextCanvasSlotPosition(items: CanvasWindowLayout[]): { x: number; y: nu
   };
 }
 
+export function detectSystemLocale(languages?: readonly string[], primaryLang?: string): Locale {
+  const candidates: string[] = [];
+  if (Array.isArray(languages)) {
+    candidates.push(...languages);
+  }
+  if (primaryLang) {
+    candidates.push(primaryLang);
+  }
+  const first = candidates
+    .find((l) => typeof l === 'string' && l.trim().length > 0)
+    ?.trim()
+    .toLowerCase();
+  if (!first) return 'en';
+  return first.startsWith('zh') ? 'zh' : 'en';
+}
+
 function loadInitialLocale(): Locale {
+  let resolved: Locale = 'en';
   try {
     const saved = window.localStorage.getItem('phasor.locale');
-    if (saved === 'en' || saved === 'zh') return saved;
+    if (saved === 'en' || saved === 'zh') {
+      resolved = saved;
+    } else if (typeof navigator !== 'undefined') {
+      resolved = detectSystemLocale(navigator.languages, navigator.language);
+    }
   } catch {
-    // Ignore storage access errors
+    if (typeof navigator !== 'undefined') {
+      resolved = detectSystemLocale(navigator.languages, navigator.language);
+    }
   }
-  return 'zh';
+  try {
+    if (typeof document !== 'undefined') {
+      document.documentElement.lang = resolved === 'zh' ? 'zh-CN' : 'en';
+      document.title =
+        resolved === 'zh'
+          ? 'Phasor — 多 Agent 编排工作台'
+          : 'Phasor — Multi-Agent Orchestration Workbench';
+    }
+  } catch {
+    // Ignore non-DOM environments
+  }
+  return resolved;
 }
 
 interface PhasorUiState {

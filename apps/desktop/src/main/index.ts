@@ -528,25 +528,46 @@ async function showMainWindow(): Promise<void> {
   mainWindow = await pendingWindowPromise;
 }
 
+function isChineseDesktopLocale(): boolean {
+  try {
+    const envLocale = (
+      process.env.LC_ALL ||
+      process.env.LC_MESSAGES ||
+      process.env.LANG ||
+      ''
+    )
+      .trim()
+      .toLowerCase();
+    if (envLocale && envLocale !== 'c' && envLocale !== 'posix') {
+      return envLocale.startsWith('zh');
+    }
+    const appLocale = (app.getLocale() || '').trim().toLowerCase();
+    return appLocale.startsWith('zh');
+  } catch {
+    return false;
+  }
+}
+
 function createSystemTray(): void {
   if (tray) return;
   const iconPath = resolveAppIconPath();
   if (!iconPath) return;
 
+  const isZh = isChineseDesktopLocale();
   const icon = nativeImage.createFromPath(iconPath);
   tray = new Tray(process.platform === 'darwin' ? icon.resize({ width: 18, height: 18 }) : icon);
   tray.setToolTip('Phasor — Multi-Agent Orchestration Workbench');
 
   const contextMenu = Menu.buildFromTemplate([
     {
-      label: '打开 Phasor',
+      label: isZh ? '打开 Phasor' : 'Open Phasor',
       click: () => {
         void showMainWindow();
       }
     },
     { type: 'separator' },
     {
-      label: '退出 Phasor',
+      label: isZh ? '退出 Phasor' : 'Quit Phasor',
       click: () => {
         isQuitting = true;
         app.quit();
@@ -565,36 +586,37 @@ function createSystemTray(): void {
 
 function attachNativeContextMenu(contents: Electron.WebContents): void {
   contents.on('context-menu', (_event, params) => {
+    const isZh = isChineseDesktopLocale();
     const template: Electron.MenuItemConstructorOptions[] = [];
     if (params.isEditable) {
       template.push(
-        { role: 'undo', label: '撤销' },
-        { role: 'redo', label: '重做' },
+        { role: 'undo', label: isZh ? '撤销' : 'Undo' },
+        { role: 'redo', label: isZh ? '重做' : 'Redo' },
         { type: 'separator' },
-        { role: 'cut', label: '剪切' },
-        { role: 'copy', label: '复制' },
-        { role: 'paste', label: '粘贴' },
-        { role: 'selectAll', label: '全选' }
+        { role: 'cut', label: isZh ? '剪切' : 'Cut' },
+        { role: 'copy', label: isZh ? '复制' : 'Copy' },
+        { role: 'paste', label: isZh ? '粘贴' : 'Paste' },
+        { role: 'selectAll', label: isZh ? '全选' : 'Select All' }
       );
     } else {
       if (params.selectionText.trim().length > 0) {
-        template.push({ role: 'copy', label: '复制' });
+        template.push({ role: 'copy', label: isZh ? '复制' : 'Copy' });
       }
       if (params.linkURL && /^https?:\/\//i.test(params.linkURL)) {
         template.push({
-          label: '在外部浏览器打开链接',
+          label: isZh ? '在外部浏览器打开链接' : 'Open Link in External Browser',
           click: () => {
             void shell.openExternal(params.linkURL);
           }
         });
       }
-      template.push({ role: 'selectAll', label: '全选' });
+      template.push({ role: 'selectAll', label: isZh ? '全选' : 'Select All' });
     }
     if (contents.getType() === 'webview') {
       template.push(
         { type: 'separator' },
         {
-          label: '重新加载页面',
+          label: isZh ? '重新加载页面' : 'Reload Page',
           click: () => contents.reload()
         }
       );
