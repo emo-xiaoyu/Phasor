@@ -34,6 +34,12 @@ import {
   type FileDiffSummary
 } from '../lib/diff-utils';
 import { applePanelSpring } from '../lib/motion';
+import {
+  extractPhasorBrowserActionKey,
+  extractPhasorComputerActionKey,
+  formatPhasorBrowserTarget,
+  formatPhasorComputerTarget
+} from '../lib/phasor-device-trace';
 import { getTraceThinkingSpineClasses, renderTraceCategoryIcon } from '../lib/trace-icons';
 import { ContextMenu, type ContextMenuEntry, type ContextMenuState } from './ContextMenu';
 
@@ -725,20 +731,21 @@ export function classifyToolCall(
   const shellCommandCandidate =
     typeof params.command === 'string'
       ? params.command
-      : typeof params.cmd === 'string'
-        ? params.cmd
-        : acpDisplayTitle.replace(/^\$\s*/, '');
+      : typeof params.CommandLine === 'string'
+        ? params.CommandLine
+        : typeof params.cmd === 'string'
+          ? params.cmd
+          : acpDisplayTitle.replace(/^\$\s*/, '');
+  const isShellLikeTool =
+    /^(bash|execute|exec|exec_command|local_shell|run_command|shell|terminal|powershell|cmd)$/i.test(
+      lowerName
+    ) || acpKind === 'execute';
   const shellWrappedDelegation =
     !unwrappedMcpToolName &&
     !lowerName.includes('phasor_delegate_agents') &&
     !lowerName.includes('phasor_spawn_worker') &&
     !lowerName.includes('phasor_spawn_subtopic') &&
-    (lowerName === 'bash' ||
-      lowerName === 'execute' ||
-      lowerName === 'run_command' ||
-      lowerName === 'shell' ||
-      lowerName === 'terminal' ||
-      acpKind === 'execute')
+    isShellLikeTool
       ? extractShellWrappedPhasorDelegation(shellCommandCandidate)
       : null;
 
@@ -983,57 +990,34 @@ export function classifyToolCall(
     effectiveToolLower.includes('phasor_get_skill_guide') || lowerName.includes('phasor_get_skill_guide')
       ? String(effectiveParams.skillId ?? params.skillId ?? '').trim().toLowerCase()
       : '';
+  const acpDisplayLower = acpDisplayTitle.toLowerCase();
   const isPhasorComputerAction =
     effectiveToolLower.includes('phasor_computer_') ||
     lowerName.includes('phasor_computer_') ||
+    acpDisplayLower.includes('phasor_computer_') ||
     guideSkillId === 'phasor-computer' ||
     relPath.toLowerCase().includes('phasor-computer') ||
-    ((lowerName === 'bash' ||
-      lowerName === 'execute' ||
-      lowerName === 'run_command' ||
-      lowerName === 'shell' ||
-      lowerName === 'terminal' ||
-      acpKind === 'execute') &&
-      /\/api\/computer\/|phasor_computer_/i.test(shellCommandCandidate));
+    (isShellLikeTool && /\/api\/computer\/|phasor_computer_/i.test(shellCommandCandidate));
 
   if (isPhasorComputerAction) {
-    const computerActionKey =
-      effectiveToolLower.match(/phasor_computer_([a-z0-9_]+)/)?.[1] ??
-      lowerName.match(/phasor_computer_([a-z0-9_]+)/)?.[1] ??
-      shellCommandCandidate.match(/\/api\/computer\/([a-z0-9-]+)/i)?.[1]?.replace(/-/g, '_') ??
-      '';
-    const actionLabelMap: Record<string, string> = {
-      list_windows: '枚举桌面窗口',
-      focus_window: '聚焦窗口',
-      ui_tree: '读取界面控件树',
-      screenshot: '截取桌面画面',
-      click: '点击界面',
-      act_ref: '点击界面控件',
-      type: '键盘输入',
-      hotkey: '发送快捷键',
-      scroll: '滚动窗口',
-      drag: '拖拽操作',
-      clipboard: '读写剪贴板',
-      route_hint: '评估控制层级'
-    };
-    const detailArg = String(
-      effectiveParams.ref ??
-        effectiveParams.text ??
-        effectiveParams.keys ??
-        effectiveParams.processName ??
-        (typeof effectiveParams.hwnd === 'number' ? `HWND ${effectiveParams.hwnd}` : '')
-    ).trim();
-    const baseLabel =
-      actionLabelMap[computerActionKey] ??
-      (guideSkillId === 'phasor-computer' || relPath.toLowerCase().includes('phasor-computer')
-        ? '加载电脑控制能力'
-        : computerActionKey || rawName || 'phasor-computer');
-    const target = detailArg ? `${baseLabel} · ${detailArg}` : baseLabel;
+    const computerActionKey = extractPhasorComputerActionKey(
+      effectiveToolLower,
+      lowerName,
+      shellCommandCandidate,
+      acpDisplayTitle
+    );
+    const target = formatPhasorComputerTarget({
+      actionKey: computerActionKey,
+      params: effectiveParams,
+      isSkillGuide: guideSkillId === 'phasor-computer' || relPath.toLowerCase().includes('phasor-computer'),
+      fallbackName: rawName,
+      isZh: true
+    });
     return {
       category: 'computer',
       isSearch: false,
       toolName: effectiveToolLower || rawName || 'phasor_computer',
-      target: target.length > 80 ? `${target.slice(0, 77)}...` : target,
+      target,
       filePathToOpen: relPath || null,
       inputPreview: JSON.stringify(effectiveParams, null, 2)
     };
@@ -1042,32 +1026,30 @@ export function classifyToolCall(
   const isPhasorBrowserAction =
     effectiveToolLower.includes('phasor_browser_') ||
     lowerName.includes('phasor_browser_') ||
+    acpDisplayLower.includes('phasor_browser_') ||
     guideSkillId === 'phasor-browser' ||
     relPath.toLowerCase().includes('phasor-browser') ||
-    ((lowerName === 'bash' ||
-      lowerName === 'execute' ||
-      lowerName === 'run_command' ||
-      lowerName === 'shell' ||
-      lowerName === 'terminal' ||
-      acpKind === 'execute') &&
-      /\/api\/browser\/|phasor_browser_/i.test(shellCommandCandidate));
+    (isShellLikeTool && /\/api\/browser\/|phasor_browser_/i.test(shellCommandCandidate));
 
   if (isPhasorBrowserAction) {
-    const browserTarget = String(
-      effectiveParams.url ??
-        effectiveParams.Url ??
-        effectiveParams.ref ??
-        effectiveParams.selector ??
-        effectiveParams.text ??
-        (guideSkillId === 'phasor-browser' || relPath.toLowerCase().includes('phasor-browser')
-          ? '加载内置浏览器能力'
-          : effectiveToolLower.replace(/^.*phasor_browser_/, '') || rawName)
-    ).trim();
+    const browserActionKey = extractPhasorBrowserActionKey(
+      effectiveToolLower,
+      lowerName,
+      shellCommandCandidate,
+      acpDisplayTitle
+    );
+    const target = formatPhasorBrowserTarget({
+      actionKey: browserActionKey,
+      params: effectiveParams,
+      isSkillGuide: guideSkillId === 'phasor-browser' || relPath.toLowerCase().includes('phasor-browser'),
+      fallbackName: rawName,
+      isZh: true
+    });
     return {
       category: 'browser',
       isSearch: false,
       toolName: effectiveToolLower || rawName || 'phasor_browser',
-      target: browserTarget.length > 80 ? `${browserTarget.slice(0, 77)}...` : browserTarget,
+      target,
       filePathToOpen: relPath || null,
       inputPreview: JSON.stringify(effectiveParams, null, 2)
     };

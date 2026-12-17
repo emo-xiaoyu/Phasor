@@ -7,6 +7,7 @@ import {
   extractResultWrappedPhasorDelegation,
   extractShellWrappedPhasorDelegation
 } from '../components/ExecutionTraceView';
+import { classifyBotTraceStepDisplay } from '../lib/phasor-device-trace';
 
 describe('extractShellWrappedPhasorDelegation (OMP & shell-wrapped MCP calls)', () => {
   it('parses OMP bash invocation of mcp__phasor_workbench_phasor_delegate_agents', () => {
@@ -387,6 +388,71 @@ mcp__phasor_workbench_phasor_spawn_worker \\
     };
     const browserClassified = classifyToolCall(browserNode);
     expect(browserClassified.category).toBe('browser');
-    expect(browserClassified.target).toBe('http://localhost:5173');
+    expect(browserClassified.target).toBe('打开网页 · http://localhost:5173');
+
+    const claudeBrowserSnapshot: EventNode = {
+      id: 'n-br-claude-1',
+      taskId: 't-1',
+      runId: 'r-1',
+      parentId: null,
+      type: 'tool_call',
+      agentId: 'claude',
+      title: 'Claude Tool: mcp__phasor-workbench__phasor_browser_snapshot',
+      content: JSON.stringify({}),
+      meta: { toolName: 'mcp__phasor-workbench__phasor_browser_snapshot', acpKind: 'other' },
+      createdAt: new Date().toISOString()
+    };
+    const snapClassified = classifyToolCall(claudeBrowserSnapshot);
+    expect(snapClassified.category).toBe('browser');
+    expect(snapClassified.target).toBe('读取页面元素快照');
+
+    const codexBrowserClick: EventNode = {
+      id: 'n-br-codex-1',
+      taskId: 't-1',
+      runId: 'r-1',
+      parentId: null,
+      type: 'tool_call',
+      agentId: 'codex',
+      title: 'Codex Tool: phasor_browser_click',
+      content: JSON.stringify({ ref: 'e12' }),
+      meta: { toolName: 'phasor_browser_click', acpKind: 'other' },
+      createdAt: new Date().toISOString()
+    };
+    const clickClassified = classifyToolCall(codexBrowserClick);
+    expect(clickClassified.category).toBe('browser');
+    expect(clickClassified.target).toBe('点击页面元素 · e12');
+
+    const shellBrowserScreenshot: EventNode = {
+      id: 'n-br-shell-1',
+      taskId: 't-1',
+      runId: 'r-1',
+      parentId: null,
+      type: 'tool_call',
+      agentId: 'antigravity',
+      title: 'run_command',
+      content: JSON.stringify({
+        CommandLine: 'curl -s http://127.0.0.1:4318/api/browser/screenshot'
+      }),
+      meta: { toolName: 'run_command', acpKind: 'execute' },
+      createdAt: new Date().toISOString()
+    };
+    const shellClassified = classifyToolCall(shellBrowserScreenshot);
+    expect(shellClassified.category).toBe('browser');
+    expect(shellClassified.target).toBe('截取页面画面');
+
+    const botBrowserStep = classifyBotTraceStepDisplay(
+      {
+        id: 's1',
+        kind: 'tool_call',
+        title: 'phasor_browser_type',
+        detail: JSON.stringify({ ref: 'e5', text: 'Phasor' }),
+        status: 'done',
+        timestamp: new Date().toISOString()
+      },
+      true
+    );
+    expect(botBrowserStep.category).toBe('browser');
+    expect(botBrowserStep.prefix).toBe('Phasor 浏览器');
+    expect(botBrowserStep.label).toBe('输入文本 · Phasor');
   });
 });
