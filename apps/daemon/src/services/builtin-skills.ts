@@ -22,10 +22,10 @@ export const WORKBENCH_SKILL_NAME = 'phasor-workbench';
 export const WORKBENCH_SKILL_VERSION = 'phasor-workbench-v4';
 
 export const BROWSER_SKILL_NAME = 'phasor-browser';
-export const BROWSER_SKILL_VERSION = 'phasor-browser-v4';
+export const BROWSER_SKILL_VERSION = 'phasor-browser-v5';
 
 export const COMPUTER_SKILL_NAME = 'phasor-computer';
-export const COMPUTER_SKILL_VERSION = 'phasor-computer-v3';
+export const COMPUTER_SKILL_VERSION = 'phasor-computer-v4';
 
 interface SkillTargetDirSpec {
   id: string;
@@ -191,17 +191,21 @@ When running inside Phasor, these environment variables are injected automatical
 - **Local preview / user-visible interactive verification → Prefer \`phasor-browser\`**: Use \`phasor_browser_*\` for \`localhost\` dev servers, UI previews, or any page the user wants to watch and interact with directly in Phasor's right-side Inspector panel.
 - **Background scraping / external authenticated sites / deep frontend debugging → Allow CLI-native browser**: When the task requires headless background fetching, reusing an external logged-in browser session, or deep DevTools profiling/network inspection, you may use your CLI's built-in browser tool (e.g., native browser subagent, \`agent-browser\`, Playwright, or Chrome DevTools MCP).
 
-## Method 1 (Preferred): Native MCP Tools (\`phasor-workbench\`)
-- \`phasor_browser_navigate({ url })\` — Open an \`http://\` or \`https://\` URL in Phasor's built-in Inspector Browser tab (auto-opens the panel).
+## Method 1 (Preferred & Fastest): Native MCP Tools (\`phasor-workbench\`)
+- **Fast path (minimize round-trips)**: Call \`phasor_browser_*\` directly — do **NOT** call \`phasor_get_skill_guide\` first unless troubleshooting an error.
+  - Pass \`includeSnapshot: true\` on \`phasor_browser_navigate\` / \`click\` / \`type\` / \`select\` to receive the updated DOM/ARIA \`ref\` tree in the same turn.
+  - Use \`phasor_browser_batch({ actions: [...], includeFinalSnapshot: true })\` to execute multi-step flows (e.g. navigate → type → click → wait → snapshot) in **one single tool call**.
+- \`phasor_browser_navigate({ url, includeSnapshot })\` — Open an \`http://\` or \`https://\` URL in Phasor's built-in Inspector Browser tab (auto-opens the panel).
+- \`phasor_browser_batch({ actions, includeFinalSnapshot })\` — Run up to 15 sequential browser actions (\`navigate\`, \`click\`, \`type\`, \`select\`, \`hover\`, \`press_key\`, \`wait\`, \`scroll\`, \`snapshot\`, \`screenshot\`) in a single call.
 - \`phasor_browser_snapshot()\` — Capture a compact numbered interactive DOM/ARIA tree (\`e1\`, \`e2\`, ...) including buttons, inputs, dropdown options, and draggable targets.
-- \`phasor_browser_click({ ref })\` / \`phasor_browser_type({ ref, text, pressEnter })\` / \`phasor_browser_scroll({ deltaY })\`.
-- \`phasor_browser_select({ ref, value, label, index })\` — Choose an option in a native \`<select>\` or custom ARIA combobox/dropdown.
+- \`phasor_browser_click({ ref, includeSnapshot })\` / \`phasor_browser_type({ ref, text, pressEnter, includeSnapshot })\` / \`phasor_browser_scroll({ deltaY })\`.
+- \`phasor_browser_select({ ref, value, label, index, includeSnapshot })\` — Choose an option in a native \`<select>\` or custom ARIA combobox/dropdown.
 - \`phasor_browser_drag({ sourceRef, targetRef, steps })\` — Drag and drop elements (supports both pointer/mouse dragging and HTML5 Drag-and-Drop).
 - \`phasor_browser_hover({ ref })\` / \`phasor_browser_press_key({ key, modifiers })\` / \`phasor_browser_wait({ selector, text, ms })\`.
 - \`phasor_browser_inspect({ ref, selector })\` — Read exact HTML, computed styles, bounding box, and framework source file/line (React/Vue/Svelte).
 - \`phasor_browser_screenshot()\` — Save a PNG screenshot and return its local \`filePath\`.
 - \`phasor_browser_console_logs()\` — Inspect browser console errors and warnings.
-- \`phasor_get_skill_guide({ skillId: "phasor-browser" })\` — Read live runtime status and policy settings.
+- \`phasor_get_skill_guide({ skillId: "phasor-browser" })\` — Only needed when checking live policy flags or diagnosing errors.
 
 ## Method 2 (Direct HTTP Fallback — works from any shell)
 If the MCP tools above are not available in your tool list, call the local Phasor daemon directly:
@@ -238,9 +242,14 @@ description: >-
 When running inside Phasor:
 - \`PHASOR_DAEMON_URL\`: Local Phasor daemon base URL (default \`http://127.0.0.1:4318\`)
 
-## Load the Live Version-Matched Guide First
-1. **Preferred (MCP)**: Call \`phasor_get_skill_guide({ skillId: "phasor-computer" })\`.
-2. **Fallback (HTTP)**: \`GET $PHASOR_DAEMON_URL/api/skills/builtin/phasor-computer/guide\`.
+## Fast Direct-Call MCP Tools (\`phasor-workbench\`)
+Call \`phasor_computer_*\` tools **directly** — do **NOT** call \`phasor_get_skill_guide\` first unless you hit a policy/permission error:
+- \`phasor_computer_list_windows({ includeMinimized })\` — Enumerate visible desktop windows and get \`hwnd\`.
+- \`phasor_computer_ui_tree({ hwnd })\` — Inspect native UI Automation controls (\`u1\`, \`u2\`, ...) before raw coordinate clicks.
+- \`phasor_computer_act_ref({ hwnd, ref, action, text })\` — Preferred L2 click/type by element \`ref\` (background UIA when supported).
+- \`phasor_computer_focus_window({ hwnd })\` / \`phasor_computer_screenshot({ hwnd })\` — Focus a window or capture PNG screenshot.
+- \`phasor_computer_click({ x, y, hwnd })\` / \`phasor_computer_type({ text, hwnd })\` / \`phasor_computer_hotkey({ keys })\` / \`phasor_computer_scroll({ x, y, deltaY })\` / \`phasor_computer_drag({ fromX, fromY, toX, toY })\` / \`phasor_computer_clipboard({ mode, text })\`.
+- Only call \`phasor_get_skill_guide({ skillId: "phasor-computer" })\` (or \`GET $PHASOR_DAEMON_URL/api/skills/builtin/phasor-computer/guide\`) when checking policy/emergency-stop status.
 
 ## Policy Reminder
 - **\`PHASOR_TASK_ID\` Priority — Always prefer Phasor unified \`phasor-computer\`**: Whenever running inside Phasor (\`PHASOR_TASK_ID\` / \`PHASOR_DAEMON_URL\` is set), ALWAYS use Phasor's unified \`phasor_computer_*\` tools for native desktop GUI control instead of any CLI-native or third-party computer-use tool so Phasor's approval gates, process allowlist/denylist, execution trace badges, and global \`Ctrl+Shift+X\` Emergency Stop remain enforced.

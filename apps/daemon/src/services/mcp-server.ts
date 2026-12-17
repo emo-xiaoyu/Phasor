@@ -170,14 +170,84 @@ export const PHASOR_MCP_TOOLS: McpToolDefinition[] = [
   {
     name: 'phasor_browser_navigate',
     description:
-      'Navigate the Phasor built-in preview browser to an http:// or https:// URL and auto-open the Inspector Browser tab. Prefer for local dev previews and user-visible web interaction inside Phasor; allow CLI-native browsers for background scraping, external authenticated websites, or deep DevTools debugging.',
+      'Navigate the Phasor built-in preview browser to an http:// or https:// URL and auto-open the Inspector Browser tab. Set includeSnapshot=true to return interactive DOM/ARIA refs in the same call (saves a round-trip). Prefer for local dev previews and user-visible web interaction inside Phasor; allow CLI-native browsers for background scraping, external authenticated websites, or deep DevTools debugging.',
     inputSchema: {
       type: 'object',
       properties: {
         url: { type: 'string', description: 'Target URL (http:// or https://)' },
-        taskId: { type: 'string', description: 'Optional task ID to bind the preview URL' }
+        taskId: { type: 'string', description: 'Optional task ID to bind the preview URL' },
+        includeSnapshot: {
+          type: 'boolean',
+          description: 'When true, also return a compact interactive DOM/ARIA snapshot immediately after navigation'
+        },
+        maxElements: {
+          type: 'number',
+          description: 'Optional maxElements when includeSnapshot=true (default 100)'
+        }
       },
       required: ['url']
+    }
+  },
+  {
+    name: 'phasor_browser_batch',
+    description:
+      'Execute a sequence of up to 15 Phasor built-in browser actions (navigate, click, type, select, hover, press_key, wait, scroll, snapshot, screenshot) in ONE single round-trip to minimize latency.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        actions: {
+          type: 'array',
+          description: 'Ordered list of browser actions to execute sequentially',
+          items: {
+            type: 'object',
+            properties: {
+              action: {
+                type: 'string',
+                enum: [
+                  'navigate',
+                  'click',
+                  'type',
+                  'select',
+                  'hover',
+                  'press_key',
+                  'wait',
+                  'scroll',
+                  'snapshot',
+                  'screenshot'
+                ]
+              },
+              url: { type: 'string' },
+              ref: { type: 'string' },
+              selector: { type: 'string' },
+              text: { type: 'string' },
+              value: { type: 'string' },
+              label: { type: 'string' },
+              index: { type: 'number' },
+              key: { type: 'string' },
+              modifiers: { type: 'array', items: { type: 'string' } },
+              clear: { type: 'boolean' },
+              pressEnter: { type: 'boolean' },
+              deltaY: { type: 'number' },
+              deltaX: { type: 'number' },
+              ms: { type: 'number' },
+              timeoutMs: { type: 'number' },
+              maxElements: { type: 'number' }
+            },
+            required: ['action']
+          }
+        },
+        stopOnError: {
+          type: 'boolean',
+          description: 'Stop executing remaining steps on first failure (default true)'
+        },
+        includeFinalSnapshot: {
+          type: 'boolean',
+          description: 'When true, append a final interactive DOM/ARIA snapshot after the last action'
+        },
+        maxElements: { type: 'number', description: 'Max elements for includeFinalSnapshot (default 100)' },
+        taskId: { type: 'string', description: 'Optional task ID' }
+      },
+      required: ['actions']
     }
   },
   {
@@ -930,6 +1000,15 @@ async function executeToolCall(
       } as const;
       try {
         const result = await runtime.executeBrowserAction(actionMap[name], args);
+        return toolSuccess(result);
+      } catch (err) {
+        return toolError(err instanceof Error ? err.message : String(err));
+      }
+    }
+
+    case 'phasor_browser_batch': {
+      try {
+        const result = await runtime.executeBrowserBatch(args);
         return toolSuccess(result);
       } catch (err) {
         return toolError(err instanceof Error ? err.message : String(err));

@@ -601,11 +601,26 @@ function buildDshTools(allowSubagent) {
         type: 'function',
         function: {
           name: 'phasor_browser_navigate',
-          description: 'Open an http:// or https:// URL in Phasor built-in preview browser.',
+          description: 'Open an http:// or https:// URL in Phasor built-in preview browser. Pass includeSnapshot=true to also receive DOM refs in one call.',
           parameters: {
             type: 'object',
-            properties: { url: { type: 'string' } },
+            properties: { url: { type: 'string' }, includeSnapshot: { type: 'boolean' } },
             required: ['url']
+          }
+        }
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'phasor_browser_batch',
+          description: 'Execute up to 15 sequential Phasor browser actions (navigate, click, type, select, wait, scroll, snapshot, screenshot) in ONE round-trip.',
+          parameters: {
+            type: 'object',
+            properties: {
+              actions: { type: 'array', items: { type: 'object' } },
+              includeFinalSnapshot: { type: 'boolean' }
+            },
+            required: ['actions']
           }
         }
       },

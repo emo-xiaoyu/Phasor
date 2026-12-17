@@ -62,6 +62,7 @@ export class BrowserBridgeManager {
   private pending = new Map<string, PendingCommand>();
   private consoleLogs: BrowserConsoleEntry[] = [];
   private readonly capturesDir: string;
+  private lastPruneAt = 0;
 
   constructor(dataDir: string) {
     this.capturesDir = path.join(dataDir, 'browser-captures');
@@ -198,7 +199,14 @@ export class BrowserBridgeManager {
     const filePath = path.join(dir, fileName);
     const buffer = Buffer.from(params.base64, 'base64');
     fs.writeFileSync(filePath, buffer);
-    this.pruneOldScreenshots(params.retentionHours ?? 24);
+    const now = Date.now();
+    if (now - this.lastPruneAt > 10 * 60 * 1000) {
+      this.lastPruneAt = now;
+      const retentionHours = params.retentionHours ?? 24;
+      setTimeout(() => {
+        this.pruneOldScreenshots(retentionHours);
+      }, 0).unref?.();
+    }
     return { filePath, bytes: buffer.length };
   }
 
