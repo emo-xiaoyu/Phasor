@@ -31,7 +31,7 @@ function classifySectionKind(heading: string): ReleaseSectionKind {
 function cleanHeadingLabel(heading: string, kind: ReleaseSectionKind, locale: 'zh' | 'en'): string {
   const stripped = heading
     .replace(/^#+\s*/, '')
-    .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\uFE0F]/gu, '')
+    .replace(/(?:[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]|\uFE0F)/gu, '')
     .trim();
   if (kind === 'added') return locale === 'zh' ? '新增功能' : 'Added';
   if (kind === 'fixed') return locale === 'zh' ? '问题修复' : 'Fixed';

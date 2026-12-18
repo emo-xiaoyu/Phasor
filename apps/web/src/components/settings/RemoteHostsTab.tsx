@@ -26,6 +26,7 @@ export function RemoteHostsTab() {
   const {
     settings,
     saveSettings,
+    openSettings,
     runtimeTargets,
     activeTargetId,
     switchingTargetId,
@@ -225,6 +226,22 @@ export function RemoteHostsTab() {
       <div>
         <h3 className="text-base font-bold text-slate-900">{t.settings.remoteTab.title}</h3>
         <p className="mt-0.5 text-[11px] text-slate-500">{t.settings.remoteTab.subtitle}</p>
+      </div>
+
+      {/* Direction Helper: Phone -> Desktop Access moved to unified Mobile & Remote Access tab */}
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-sky-200/80 bg-sky-50/50 px-4 py-3">
+        <div className="text-[11px] text-slate-700">
+          {isZh
+            ? '想用手机扫码查看并操控当前桌面端会话（局域网 / Cloudflare / Tailscale HTTPS）？请前往「手机与远程访问」一站式开启。'
+            : 'Want to access this desktop workbench from your phone (LAN / Cloudflare / Tailscale HTTPS)? Manage tunnels and QR pairing in Mobile & Remote Access.'}
+        </div>
+        <button
+          type="button"
+          onClick={() => openSettings('channels')}
+          className="shrink-0 rounded-xl bg-slate-900 px-3 py-1.5 text-[11px] font-medium text-white hover:bg-slate-800"
+        >
+          {isZh ? '前往手机与远程访问' : 'Open Mobile Access'}
+        </button>
       </div>
 
       {/* RuntimeTarget Bridge & Switcher */}

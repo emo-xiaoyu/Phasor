@@ -508,7 +508,7 @@ function DynamicIslandHub({
           animate={{ opacity: 1, y: 0, scale: 1 }}
           exit={{ opacity: 0, y: -12, scale: 0.88 }}
           transition={applePanelSpring}
-          className="pointer-events-auto fixed top-[58px] left-1/2 z-40 -translate-x-1/2"
+          className="pointer-events-auto fixed top-[58px] left-1/2 z-40 hidden -translate-x-1/2 md:block"
         >
           <motion.div
             layout

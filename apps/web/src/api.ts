@@ -84,6 +84,7 @@ import type {
   BuiltinSkillsStatusResponse,
   OrchestrationStatusResponse,
   PairExchangeResponse,
+  PairedSession,
   PairingCodeInfo,
   PhasorSettings,
   PickFolderResponse,
@@ -92,6 +93,7 @@ import type {
   QuotaProfile,
   QuotaResetRedeemResult,
   RemoteAccessOverview,
+  RemoteTunnelToolStatus,
   ResolveApprovalInput,
   ResolveUserQuestionInput,
   ResourceSnapshot,
@@ -129,6 +131,7 @@ import type {
   WorkflowTemplate,
   WorktreeInfo,
   WsEvent,
+  WsTicketResponse,
   WslDistroInfo
 } from '@phasor/protocol';
 
@@ -321,15 +324,17 @@ export function getAttachmentUrl(fileName: string): string {
   return appendQueryToken(url, getStoredAccessToken());
 }
 
-async function requestFromBase<T>(base: string, path: string, init?: RequestInit): Promise<T> {
+type ApiRequestInit = RequestInit & { timeoutMs?: number };
+
+async function requestFromBase<T>(base: string, path: string, init?: ApiRequestInit): Promise<T> {
   return phasorClient.http.request<T>(path, { ...init, baseUrlOverride: base });
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+async function request<T>(path: string, init?: ApiRequestInit): Promise<T> {
   return requestFromBase<T>(getApiBase(), path, init);
 }
 
-async function controlRequest<T>(path: string, init?: RequestInit): Promise<T> {
+async function controlRequest<T>(path: string, init?: ApiRequestInit): Promise<T> {
   return requestFromBase<T>(getControlApiBase(), path, init);
 }
 
@@ -838,20 +843,34 @@ export const api = {
     request<WorkflowRun>(`/api/workflows/runs/${encodeURIComponent(id)}/cancel`, {
       method: 'POST'
     }),
-  getChannelsInfo: () => request<LanAccessInfo>('/api/channels/info'),
+  getChannelsInfo: () => controlRequest<LanAccessInfo>('/api/channels/info'),
+  rebindLanListener: () =>
+    controlRequest<{ ok: boolean; desiredHost: string; currentBoundHost: string }>(
+      '/api/channels/rebind',
+      { method: 'POST' }
+    ),
   getAuthStatus: () => request<AuthStatusResponse>('/api/auth/status'),
-  createPairingCode: (ttlSec?: number) =>
-    request<PairingCodeInfo>('/api/auth/pair/create', {
+  createWsTicket: () => request<WsTicketResponse>('/api/auth/ws-ticket', { method: 'POST' }),
+  createPairingCode: (ttlSec?: number, enableLan?: boolean) =>
+    controlRequest<PairingCodeInfo>('/api/auth/pair/create', {
       method: 'POST',
-      body: JSON.stringify(ttlSec ? { ttlSec } : {})
+      body: JSON.stringify({
+        ...(ttlSec ? { ttlSec } : {}),
+        ...(enableLan !== undefined ? { enableLan } : {})
+      })
     }),
   exchangePairingCode: (code: string, deviceName?: string) =>
     request<PairExchangeResponse>('/api/auth/pair/exchange', {
       method: 'POST',
       body: JSON.stringify({ code, ...(deviceName ? { deviceName } : {}) })
     }),
+  listPairedSessions: () => controlRequest<{ sessions: PairedSession[] }>('/api/auth/sessions'),
+  revokePairedSession: (id: string) =>
+    controlRequest<{ ok: boolean }>(`/api/auth/sessions/${encodeURIComponent(id)}`, {
+      method: 'DELETE'
+    }),
   rotateAccessToken: () =>
-    request<{ ok: boolean; requireAccessToken: boolean }>('/api/auth/token/rotate', {
+    controlRequest<{ ok: boolean; requireAccessToken: boolean }>('/api/auth/token/rotate', {
       method: 'POST'
     }),
   testWebhook: (webhook: ChannelWebhook) =>
@@ -1119,6 +1138,39 @@ export const api = {
   getSystemResources: () => phasorClient.getResources(),
   killSystemProcess: (pid: number) => phasorClient.killResourceProcess(pid),
   getRemoteTunnels: () => controlRequest<RemoteAccessOverview>('/api/remote/tunnels'),
+  installCloudflared: () =>
+    controlRequest<{ status: RemoteTunnelToolStatus; overview: RemoteAccessOverview }>(
+      '/api/remote/tunnels/cloudflared/install',
+      { method: 'POST', timeoutMs: 240_000 }
+    ),
+  startCloudflaredTunnel: (options?: {
+    mode?: 'quick' | 'named';
+    token?: string;
+    publicUrl?: string;
+  }) =>
+    controlRequest<{ status: RemoteTunnelToolStatus; overview: RemoteAccessOverview }>(
+      '/api/remote/tunnels/cloudflared/start',
+      {
+        method: 'POST',
+        body: JSON.stringify(options ?? {}),
+        timeoutMs: 55_000
+      }
+    ),
+  stopCloudflaredTunnel: () =>
+    controlRequest<{ status: RemoteTunnelToolStatus; overview: RemoteAccessOverview }>(
+      '/api/remote/tunnels/cloudflared/stop',
+      { method: 'POST' }
+    ),
+  startTailscaleServe: (httpsPort?: number) =>
+    controlRequest<{ status: RemoteTunnelToolStatus; overview: RemoteAccessOverview }>(
+      '/api/remote/tunnels/tailscale/start',
+      { method: 'POST', body: JSON.stringify(httpsPort ? { httpsPort } : {}) }
+    ),
+  stopTailscaleServe: () =>
+    controlRequest<{ status: RemoteTunnelToolStatus; overview: RemoteAccessOverview }>(
+      '/api/remote/tunnels/tailscale/stop',
+      { method: 'POST' }
+    ),
   generateRelaySecret: () =>
     controlRequest<{ deviceId: string; sharedSecret: string }>(
       '/api/remote/relay/generate-secret',
@@ -1194,6 +1246,7 @@ export function connectWs(
 ): () => void {
   const wsClient = new PhasorWsClient({
     getUrl: () => getWsUrl(),
+    resolveUrl: () => phasorClient.getWsUrlWithTicket('/ws'),
     minReconnectDelayMs: 1000,
     maxReconnectDelayMs: 12_000,
     onEvent,
@@ -1202,7 +1255,25 @@ export function connectWs(
   });
 
   wsClient.start();
+
+  const handleWake = () => {
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+    wsClient.reconnectNow();
+  };
+  if (typeof window !== 'undefined') {
+    window.addEventListener('online', handleWake);
+  }
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', handleWake);
+  }
+
   return () => {
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('online', handleWake);
+    }
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', handleWake);
+    }
     wsClient.stop();
   };
 }

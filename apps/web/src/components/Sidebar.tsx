@@ -34,7 +34,8 @@ import {
   Terminal,
   Trash2,
   Users,
-  Workflow
+  Workflow,
+  X
 } from 'lucide-react';
 import { motion } from 'motion/react';
 import { useEffect, useState } from 'react';
@@ -78,6 +79,8 @@ function formatShortTime(iso: string): string {
 }
 
 export interface SidebarProps {
+  mobileDrawer?: boolean;
+  onCloseDrawer?: () => void;
   milestoneSummary?: MilestoneSummary;
   updateAvailable?: boolean;
   onOpenMilestones?: () => void;
@@ -87,6 +90,8 @@ export interface SidebarProps {
 }
 
 export function Sidebar({
+  mobileDrawer = false,
+  onCloseDrawer,
   milestoneSummary,
   updateAvailable,
   onOpenMilestones,
@@ -323,10 +328,25 @@ export function Sidebar({
 
   return (
     <aside
-      className={`flex w-60 shrink-0 flex-col xl:w-64 ${
-        isMacElectron ? 'bg-transparent' : 'bg-transparent'
-      }`}
+      className={`flex shrink-0 flex-col ${
+        mobileDrawer
+          ? 'h-full w-[84vw] max-w-[300px] pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]'
+          : 'w-60 xl:w-64'
+      } ${isMacElectron ? 'bg-transparent' : 'bg-transparent'}`}
     >
+      {mobileDrawer && (
+        <div className="flex shrink-0 items-center justify-between border-b border-black/[0.06] px-3 py-2.5">
+          <span className="text-[13.5px] font-semibold tracking-tight text-slate-900">Phasor</span>
+          <button
+            type="button"
+            onClick={onCloseDrawer}
+            aria-label="Close navigation"
+            className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 hover:bg-black/[0.06] hover:text-slate-900"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      )}
       {/* 3-Mode Top Switcher: Crisp Single-Line Segmented Navigation */}
       <div className="px-2.5 pt-1 pb-2">
         <FluidPillBar<SidebarTab>

@@ -81,40 +81,45 @@ export function FolderPickerModal({ open, initialPath, onClose, onSelect }: Fold
     }
   };
 
+  const isElectronDesktop =
+    typeof window !== 'undefined' && Boolean(window.phasorDesktop?.isElectron);
+
   return (
     <div
-      className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-900/35 p-4 backdrop-blur-xs"
+      className="fixed inset-0 z-[60] flex items-end justify-center bg-slate-900/35 p-0 backdrop-blur-xs sm:items-center sm:p-4"
       onClick={onClose}
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="phasor-animate-in flex max-h-[82vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-[0_24px_60px_-15px_rgba(15,23,42,0.28)]"
+        className="phasor-animate-in flex max-h-[88dvh] w-full max-w-2xl flex-col overflow-hidden rounded-t-3xl border border-slate-200 bg-white shadow-[0_24px_60px_-15px_rgba(15,23,42,0.28)] sm:max-h-[82vh] sm:rounded-2xl"
       >
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-slate-100 bg-slate-50/80 px-5 py-3.5">
-          <div className="flex items-center gap-2.5">
-            <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-sky-50 text-sky-600 ring-1 ring-sky-200/70">
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-100 bg-slate-50/80 px-4 py-3.5 sm:px-5">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-sky-50 text-sky-600 ring-1 ring-sky-200/70">
               <FolderOpen className="h-4 w-4" />
             </span>
-            <div>
-              <h3 className="text-sm font-semibold text-slate-900">{t.folderPicker.modalTitle}</h3>
-              <p className="text-[11px] text-slate-500">{t.folderPicker.modalSubtitle}</p>
+            <div className="min-w-0">
+              <h3 className="truncate text-sm font-semibold text-slate-900">{t.folderPicker.modalTitle}</h3>
+              <p className="truncate text-[11px] text-slate-500">{t.folderPicker.modalSubtitle}</p>
             </div>
           </div>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              disabled={pickingNative}
-              onClick={() => void handleOpenSystemDialog()}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-medium text-slate-700 transition hover:bg-slate-50 disabled:opacity-50"
-            >
-              <FolderOpen className="h-3.5 w-3.5 text-sky-600" />
-              {pickingNative ? t.folderPicker.browsingFolder : t.folderPicker.systemDialogBtn}
-            </button>
+          <div className="flex shrink-0 items-center gap-2">
+            {isElectronDesktop && (
+              <button
+                type="button"
+                disabled={pickingNative}
+                onClick={() => void handleOpenSystemDialog()}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-medium text-slate-700 transition hover:bg-slate-50 disabled:opacity-50"
+              >
+                <FolderOpen className="h-3.5 w-3.5 text-sky-600" />
+                {pickingNative ? t.folderPicker.browsingFolder : t.folderPicker.systemDialogBtn}
+              </button>
+            )}
             <button
               type="button"
               onClick={onClose}
-              className="rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-200/70 hover:text-slate-700"
+              className="inline-flex h-8 w-8 items-center justify-center rounded-xl text-slate-400 transition hover:bg-slate-200/70 hover:text-slate-700"
             >
               <X className="h-4 w-4" />
             </button>

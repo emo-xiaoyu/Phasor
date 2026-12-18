@@ -115,14 +115,14 @@ export function SubTopicCreateModal({
   return createPortal(
     <div
       onClick={onClose}
-      className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-900/30 p-4 backdrop-blur-[2px]"
+      className="fixed inset-0 z-[100] flex items-end justify-center bg-slate-900/35 p-0 backdrop-blur-[2px] sm:items-center sm:p-4"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-[440px] rounded-2xl border border-slate-200/90 bg-white p-5 shadow-[0_24px_60px_-16px_rgba(15,23,42,0.28)]"
+        className="flex max-h-[90dvh] w-full max-w-[440px] flex-col overflow-hidden rounded-t-3xl border border-slate-200/90 bg-white shadow-[0_24px_60px_-16px_rgba(15,23,42,0.28)] sm:rounded-2xl"
       >
         {/* Header */}
-        <div className="flex items-start justify-between gap-3">
+        <div className="flex shrink-0 items-start justify-between gap-3 border-b border-slate-100 px-4 py-3.5 sm:px-5 sm:py-4">
           <div className="flex min-w-0 items-center gap-2.5">
             <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-slate-100 text-slate-700">
               {forkFromNodeId ? <GitFork className="h-4 w-4 text-violet-600" /> : <Layers className="h-4 w-4 text-sky-600" />}
@@ -139,13 +139,14 @@ export function SubTopicCreateModal({
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg p-1 text-slate-400 transition hover:bg-slate-100 hover:text-slate-600"
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-slate-400 transition hover:bg-slate-100 hover:text-slate-600"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="mt-4 space-y-3.5 text-xs">
+        <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col overflow-hidden text-xs">
+          <div className="flex-1 space-y-3.5 overflow-y-auto overscroll-contain px-4 py-4 sm:px-5">
           {/* Workspace Segmented Toggle */}
           <div className="space-y-2">
             <div className="text-[11px] font-medium text-slate-500">
@@ -193,7 +194,7 @@ export function SubTopicCreateModal({
             <div className="text-[11px] font-medium text-slate-500">
               {isZh ? '执行智能体与模型' : 'Coding Agent & Model'}
             </div>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               <div className="relative flex items-center rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 focus-within:border-sky-400">
                 <AgentBrandIcon agentId={agentId} size={15} className="mr-1.5 shrink-0" />
                 <select
@@ -248,19 +249,21 @@ export function SubTopicCreateModal({
             />
           </div>
 
+          </div>
+
           {/* Actions */}
-          <div className="flex items-center justify-end gap-2 pt-1">
+          <div className="flex shrink-0 items-center justify-end gap-2 border-t border-slate-100 bg-white/95 px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-5">
             <button
               type="button"
               onClick={onClose}
-              className="rounded-xl border border-slate-200 bg-white px-3.5 py-1.5 text-xs font-medium text-slate-600 transition hover:bg-slate-50"
+              className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-medium text-slate-600 transition hover:bg-slate-50"
             >
               {t.settings.engines.customAcpCancelBtn}
             </button>
             <button
               type="submit"
               disabled={submitting}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-4 py-1.5 text-xs font-semibold text-white shadow-xs transition hover:bg-slate-800 disabled:opacity-50"
+              className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-slate-900 px-4 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-slate-800 disabled:opacity-50 sm:flex-none"
             >
               {submitting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
               <span>{t.sidebar.subTopicCreateBtn}</span>

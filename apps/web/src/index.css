@@ -1424,3 +1424,22 @@
 .phasor-heat-bar {
   animation: phasor-heat-breathe 2.2s ease-in-out infinite;
 }
+
+/* Mobile touch ergonomics: prevent iOS Safari auto-zoom on < 16px inputs and bounce overscroll */
+html,
+body,
+#root {
+  overscroll-behavior: none;
+}
+
+@media (max-width: 767px) {
+  body {
+    -webkit-tap-highlight-color: transparent;
+    touch-action: manipulation;
+  }
+
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]),
+  textarea {
+    font-size: 16px !important;
+  }
+}
