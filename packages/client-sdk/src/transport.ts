@@ -26,30 +26,41 @@ export function normalizeBaseUrl(raw?: string | null): string {
   return raw.trim().replace(/\/+$/, '');
 }
 
-export function appendQueryToken(url: string, token?: string | null): string {
-  const clean = token?.trim();
+export function appendQueryParam(url: string, key: string, value?: string | null): string {
+  const clean = value?.trim();
   if (!clean) return url;
   const sep = url.includes('?') ? '&' : '?';
-  return `${url}${sep}token=${encodeURIComponent(clean)}`;
+  return `${url}${sep}${encodeURIComponent(key)}=${encodeURIComponent(clean)}`;
+}
+
+export function appendQueryToken(url: string, token?: string | null): string {
+  return appendQueryParam(url, 'token', token);
 }
 
 export function buildPhasorWsUrl(opts: {
   baseUrl?: string | null;
   path: string;
   token?: string | null;
+  ticket?: string | null;
   fallbackOrigin?: { protocol: string; host: string } | null;
 }): string {
   const cleanPath = opts.path.startsWith('/') ? opts.path : `/${opts.path}`;
   const base = normalizeBaseUrl(opts.baseUrl);
+  const attachAuth = (rawUrl: string): string => {
+    if (opts.ticket?.trim()) {
+      return appendQueryParam(rawUrl, 'ticket', opts.ticket);
+    }
+    return appendQueryToken(rawUrl, opts.token);
+  };
   if (base) {
     const wsBase = base.replace(/^http/i, 'ws');
-    return appendQueryToken(`${wsBase}${cleanPath}`, opts.token);
+    return attachAuth(`${wsBase}${cleanPath}`);
   }
   if (opts.fallbackOrigin) {
     const proto = opts.fallbackOrigin.protocol === 'https:' ? 'wss:' : 'ws:';
-    return appendQueryToken(`${proto}//${opts.fallbackOrigin.host}${cleanPath}`, opts.token);
+    return attachAuth(`${proto}//${opts.fallbackOrigin.host}${cleanPath}`);
   }
-  return appendQueryToken(`ws://127.0.0.1:4318${cleanPath}`, opts.token);
+  return attachAuth(`ws://127.0.0.1:4318${cleanPath}`);
 }
 
 export interface PhasorHttpTransportOptions {
@@ -80,10 +91,12 @@ export class PhasorHttpTransport {
     const token = this.getAccessToken().trim();
     const timeoutMs = init?.timeoutMs ?? this.defaultTimeoutMs;
     const controller = typeof AbortController !== 'undefined' && !init?.signal ? new AbortController() : null;
+    let timedOut = false;
     const timer =
       controller && timeoutMs > 0
         ? setTimeout(() => {
-            controller.abort();
+            timedOut = true;
+            controller.abort(new Error(`Request timed out after ${Math.round(timeoutMs / 1000)}s (${path})`));
           }, timeoutMs)
         : null;
 
@@ -102,6 +115,11 @@ export class PhasorHttpTransport {
         throw new PhasorApiError(res.status, text, path);
       }
       return (await res.json()) as T;
+    } catch (err) {
+      if (timedOut) {
+        throw new Error(`Request timed out after ${Math.round(timeoutMs / 1000)}s (${path})`);
+      }
+      throw err;
     } finally {
       if (timer) clearTimeout(timer);
     }

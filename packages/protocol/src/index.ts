@@ -2228,30 +2228,90 @@ export const ChannelsSettingsSchema = z.object({
   allowLanAccess: z.boolean().default(false),
   requireAccessToken: z.boolean().default(false),
   accessToken: z.string().default(''),
+  allowedOrigins: z.array(z.string()).optional(),
+  cloudflareNamedToken: z.string().optional(),
+  hasCloudflareNamedToken: z.boolean().optional(),
+  cloudflarePublicUrl: z.string().optional(),
+  autoStartNamedTunnel: z.boolean().optional(),
   webhooks: z.array(ChannelWebhookSchema).default([])
 });
 export type ChannelsSettings = z.infer<typeof ChannelsSettingsSchema>;
 
+export const LanInterfaceInfoSchema = z.object({
+  name: z.string(),
+  address: z.string(),
+  url: z.string(),
+  kind: z.enum(['physical', 'tailscale', 'virtual']),
+  recommended: z.boolean()
+});
+export type LanInterfaceInfo = z.infer<typeof LanInterfaceInfoSchema>;
+
 export const LanAccessInfoSchema = z.object({
   host: z.string(),
+  boundHost: z.string().optional(),
   port: z.number(),
   lanUrls: z.array(z.string()),
-  allowLanAccess: z.boolean()
+  lanInterfaces: z.array(LanInterfaceInfoSchema).optional(),
+  allowLanAccess: z.boolean(),
+  needsRebind: z.boolean().optional(),
+  rebindError: z.string().nullable().optional(),
+  platform: z.string().optional()
 });
 export type LanAccessInfo = z.infer<typeof LanAccessInfoSchema>;
+
+export const PairEndpointChannelSchema = z.enum([
+  'cloudflare',
+  'tailscale',
+  'lan',
+  'loopback'
+]);
+export type PairEndpointChannel = z.infer<typeof PairEndpointChannelSchema>;
+
+export const PairEndpointSchema = z.object({
+  url: z.string(),
+  baseUrl: z.string(),
+  mobileDeepLink: z.string().optional(),
+  channel: PairEndpointChannelSchema,
+  label: z.string(),
+  isHttps: z.boolean(),
+  recommended: z.boolean()
+});
+export type PairEndpoint = z.infer<typeof PairEndpointSchema>;
 
 export const PairingCodeInfoSchema = z.object({
   code: z.string(),
   expiresAt: z.string(),
   ttlSec: z.number().int(),
   pairUrls: z.array(z.string()),
+  pairEndpoints: z.array(PairEndpointSchema).optional(),
   requireAccessToken: z.boolean()
 });
 export type PairingCodeInfo = z.infer<typeof PairingCodeInfoSchema>;
 
+export const PairedSessionChannelSchema = z.enum([
+  'lan',
+  'tailscale',
+  'cloudflare',
+  'proxy',
+  'local'
+]);
+export type PairedSessionChannel = z.infer<typeof PairedSessionChannelSchema>;
+
+export const PairedSessionSchema = z.object({
+  id: z.string(),
+  deviceName: z.string(),
+  userAgent: z.string().default(''),
+  channel: PairedSessionChannelSchema.default('lan'),
+  createdAt: z.string(),
+  lastSeenAt: z.string(),
+  lastIp: z.string().default('')
+});
+export type PairedSession = z.infer<typeof PairedSessionSchema>;
+
 export const PairExchangeResponseSchema = z.object({
   ok: z.boolean(),
   accessToken: z.string(),
+  sessionId: z.string().optional(),
   deviceName: z.string().optional(),
   pairedAt: z.string()
 });
@@ -2261,9 +2321,20 @@ export const AuthStatusResponseSchema = z.object({
   authenticated: z.boolean(),
   requireAccessToken: z.boolean(),
   allowLanAccess: z.boolean(),
-  isLoopback: z.boolean()
+  remoteAccessAvailable: z.boolean().optional(),
+  isLoopback: z.boolean(),
+  isProxied: z.boolean().optional(),
+  sessionId: z.string().nullable().optional(),
+  deviceName: z.string().nullable().optional()
 });
 export type AuthStatusResponse = z.infer<typeof AuthStatusResponseSchema>;
+
+export const WsTicketResponseSchema = z.object({
+  ticket: z.string(),
+  expiresAt: z.string(),
+  ttlSec: z.number().int()
+});
+export type WsTicketResponse = z.infer<typeof WsTicketResponseSchema>;
 
 export const WslDistroInfoSchema = z.object({
   name: z.string(),
@@ -2371,13 +2442,23 @@ export const RemoteTunnelToolStatusSchema = z.object({
   hostname: z.string().nullable().default(null),
   addresses: z.array(z.string()).default([]),
   accessUrls: z.array(z.string()).default([]),
-  detail: z.string().default('')
+  detail: z.string().default(''),
+  managed: z.boolean().optional(),
+  mode: z.enum(['quick', 'named']).optional(),
+  publicUrl: z.string().nullable().optional(),
+  canInstall: z.boolean().optional(),
+  installing: z.boolean().optional(),
+  error: z.string().nullable().optional(),
+  startedAt: z.string().nullable().optional()
 });
 export type RemoteTunnelToolStatus = z.infer<typeof RemoteTunnelToolStatusSchema>;
 
 export const RemoteAccessOverviewSchema = z.object({
   tailscale: RemoteTunnelToolStatusSchema,
+  tailscaleServe: RemoteTunnelToolStatusSchema.optional(),
   cloudflared: RemoteTunnelToolStatusSchema,
+  boundHost: z.string().optional(),
+  allowLanAccess: z.boolean().optional(),
   relay: z.object({
     enabled: z.boolean().default(false),
     configured: z.boolean().default(false),

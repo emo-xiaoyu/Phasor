@@ -1,5 +1,6 @@
 import type {
   AuthStatusResponse,
+  PairedSession,
   RemoteAccessOverview,
   ResourceSnapshot,
   Task,
@@ -8,7 +9,8 @@ import type {
   VoiceStatusResponse,
   VoiceTranscribeInput,
   VoiceTranscribeResult,
-  WsEvent
+  WsEvent,
+  WsTicketResponse
 } from '@phasor/protocol';
 import {
   buildPhasorWsUrl,
@@ -73,13 +75,28 @@ export class PhasorClient {
     this.accessToken = token?.trim() ?? '';
   }
 
-  getWsUrl(path = '/ws'): string {
+  getWsUrl(path = '/ws', ticket?: string | null): string {
     return buildPhasorWsUrl({
       baseUrl: this.getBaseUrl(),
       path,
-      token: this.getAccessToken(),
+      token: ticket ? undefined : this.getAccessToken(),
+      ticket,
       fallbackOrigin: this.fallbackOrigin?.() ?? null
     });
+  }
+
+  async getWsUrlWithTicket(path = '/ws'): Promise<string> {
+    if (this.getAccessToken()) {
+      try {
+        const res = await this.createWsTicket();
+        if (res.ticket) {
+          return this.getWsUrl(path, res.ticket);
+        }
+      } catch {
+        // Fall back to direct URL if ticket endpoint is unavailable
+      }
+    }
+    return this.getWsUrl(path);
   }
 
   createEventStream(handlers: {
@@ -88,9 +105,12 @@ export class PhasorClient {
     onReconnect?: (attempt: number) => void;
     minReconnectDelayMs?: number;
     maxReconnectDelayMs?: number;
+    useWsTicket?: boolean;
   }): PhasorWsClient {
+    const useTicket = handlers.useWsTicket !== false;
     return new PhasorWsClient({
       getUrl: () => this.getWsUrl('/ws'),
+      ...(useTicket ? { resolveUrl: () => this.getWsUrlWithTicket('/ws') } : {}),
       createWebSocket: this.createWebSocket,
       ...handlers
     });
@@ -112,6 +132,21 @@ export class PhasorClient {
 
   getAuthStatus() {
     return this.http.request<AuthStatusResponse>('/api/auth/status');
+  }
+
+  createWsTicket() {
+    return this.http.request<WsTicketResponse>('/api/auth/ws-ticket', { method: 'POST' });
+  }
+
+  listPairedSessions() {
+    return this.http.request<{ sessions: PairedSession[] }>('/api/auth/sessions');
+  }
+
+  revokePairedSession(sessionId: string) {
+    return this.http.request<{ ok: boolean }>(
+      `/api/auth/sessions/${encodeURIComponent(sessionId)}`,
+      { method: 'DELETE' }
+    );
   }
 
   listTasks() {

@@ -216,7 +216,7 @@ import {
   discoverLocalMcpServers,
   discoverLocalSkills,
   dispatchWebhookPayload,
-  getLanUrls,
+  getLanInterfaces,
   inspectBuiltinMcpTargets,
   listWslDistros,
   probeMcpServer,
@@ -1145,12 +1145,14 @@ export class PhasorRuntime {
     allowLanAccess: boolean;
     requireAccessToken: boolean;
     accessToken: string;
+    allowedOrigins: string[];
   } {
     const channels = this.store.getSettings().channels;
     return {
       allowLanAccess: Boolean(channels.allowLanAccess),
       requireAccessToken: Boolean(channels.requireAccessToken),
-      accessToken: channels.accessToken ?? ''
+      accessToken: channels.accessToken ?? '',
+      allowedOrigins: channels.allowedOrigins ?? []
     };
   }
 
@@ -1175,6 +1177,8 @@ export class PhasorRuntime {
     const channels = {
       ...raw.channels,
       accessToken: raw.channels.accessToken ? '••••••••' : '',
+      hasCloudflareNamedToken: Boolean(raw.channels.cloudflareNamedToken),
+      cloudflareNamedToken: raw.channels.cloudflareNamedToken ? '••••••••' : '',
       webhooks: raw.channels.webhooks.map((w) => ({
         ...w,
         secret: w.secret ? '••••••••' : ''
@@ -1280,6 +1284,10 @@ export class PhasorRuntime {
           patch.channels.accessToken === '••••••••'
             ? cur.channels.accessToken
             : (patch.channels.accessToken ?? cur.channels.accessToken),
+        cloudflareNamedToken:
+          patch.channels.cloudflareNamedToken === '••••••••'
+            ? (cur.channels.cloudflareNamedToken ?? '')
+            : (patch.channels.cloudflareNamedToken ?? cur.channels.cloudflareNamedToken ?? ''),
         webhooks: (patch.channels.webhooks ?? cur.channels.webhooks).map((w) => ({
           ...w,
           secret: w.secret === '••••••••' ? (prevWhMap.get(w.id)?.secret ?? '') : (w.secret ?? '')
@@ -4192,12 +4200,30 @@ rl.on('line', async (line) => {
     return res;
   }
 
-  getLanAccessInfo(host: string, port: number): LanAccessInfo {
+  getLanAccessInfo(
+    host: string,
+    port: number,
+    extra?: { boundHost?: string; rebindError?: string | null }
+  ): LanAccessInfo {
+    const allowLanAccess = this.store.getSettings().channels.allowLanAccess;
+    const boundHost = extra?.boundHost ?? host;
+    const lanInterfaces = getLanInterfaces(port);
+    const nonVirtual = lanInterfaces.filter((item) => item.kind !== 'virtual');
+    const ordered =
+      nonVirtual.length > 0
+        ? [...nonVirtual, ...lanInterfaces.filter((item) => item.kind === 'virtual')]
+        : lanInterfaces;
+    const desiredHost = allowLanAccess ? '0.0.0.0' : '127.0.0.1';
     return {
-      host,
+      host: boundHost,
+      boundHost,
       port,
-      lanUrls: getLanUrls(port),
-      allowLanAccess: this.store.getSettings().channels.allowLanAccess
+      lanUrls: ordered.map((item) => item.url),
+      lanInterfaces,
+      allowLanAccess,
+      needsRebind: boundHost !== desiredHost,
+      rebindError: extra?.rebindError ?? null,
+      platform: process.platform
     };
   }
 

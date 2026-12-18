@@ -178,7 +178,7 @@ export async function detectAgentsLive(opts?: {
   return discoverAgentsAsync(listAdapters(), opts);
 }
 
-export { killChildProcessTree, resolveSpawnTarget } from './process-helper.js';
+export { buildSubprocessEnv, killChildProcessTree, resolveSpawnTarget } from './process-helper.js';
 export {
   clearResolvedBinaryCache,
   getCachedAgents,

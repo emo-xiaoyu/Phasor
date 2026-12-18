@@ -25,6 +25,15 @@ describe('@phasor/client-sdk', () => {
         fallbackOrigin: { protocol: 'https:', host: 'phasor.example.com' }
       })
     ).toBe('wss://phasor.example.com/ws/terminal?taskId=t1&token=secret');
+
+    expect(
+      buildPhasorWsUrl({
+        baseUrl: 'https://demo.trycloudflare.com',
+        path: '/ws',
+        token: 'long-lived-secret',
+        ticket: 'wst_short_123'
+      })
+    ).toBe('wss://demo.trycloudflare.com/ws?ticket=wst_short_123');
   });
 
   it('sends Bearer authorization headers and wraps non-2xx responses in PhasorApiError', async () => {
@@ -150,5 +159,52 @@ describe('@phasor/client-sdk', () => {
     expect(wsClient.getTelemetry().status).toBe('connected');
 
     wsClient.stop();
+  });
+
+  it('supports async resolveUrl for short-lived WS tickets and immediate reconnectNow()', async () => {
+    vi.useFakeTimers();
+    const openedUrls: string[] = [];
+    const sockets: WebSocketLike[] = [];
+    let counter = 0;
+
+    const wsClient = new PhasorWsClient({
+      getUrl: () => 'ws://127.0.0.1:4318/ws?token=fallback',
+      resolveUrl: async () => {
+        counter += 1;
+        return `ws://127.0.0.1:4318/ws?ticket=wst_${counter}`;
+      },
+      minReconnectDelayMs: 5000,
+      maxReconnectDelayMs: 15_000,
+      createWebSocket: (url) => {
+        openedUrls.push(url);
+        const sock: WebSocketLike = {
+          onopen: null,
+          onclose: null,
+          onerror: null,
+          onmessage: null,
+          close() {}
+        };
+        sockets.push(sock);
+        return sock;
+      }
+    });
+
+    wsClient.start();
+    await Promise.resolve();
+    expect(openedUrls).toEqual(['ws://127.0.0.1:4318/ws?ticket=wst_1']);
+    sockets[0]!.onopen?.();
+
+    // Simulate network drop and immediate foreground wake before 5s backoff elapses
+    sockets[0]!.onclose?.();
+    expect(wsClient.getTelemetry().status).toBe('reconnecting');
+    wsClient.reconnectNow();
+    await Promise.resolve();
+    expect(openedUrls).toEqual([
+      'ws://127.0.0.1:4318/ws?ticket=wst_1',
+      'ws://127.0.0.1:4318/ws?ticket=wst_2'
+    ]);
+
+    wsClient.stop();
+    vi.useRealTimers();
   });
 });

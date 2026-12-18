@@ -94,6 +94,10 @@ export const DEFAULT_SETTINGS: PhasorSettings = {
     allowLanAccess: false,
     requireAccessToken: false,
     accessToken: '',
+    allowedOrigins: [],
+    cloudflareNamedToken: '',
+    cloudflarePublicUrl: '',
+    autoStartNamedTunnel: false,
     webhooks: []
   },
   remote: {

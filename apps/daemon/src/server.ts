@@ -1,12 +1,15 @@
 import fs from 'node:fs';
+import type { IncomingMessage } from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
+import type { Duplex } from 'node:stream';
 import { fileURLToPath } from 'node:url';
-import { serve } from '@hono/node-server';
+import { type ServerType, serve } from '@hono/node-server';
 import { Hono } from 'hono';
 import { WebSocketServer } from 'ws';
 import { registerBotRoutes } from './routes/bot.js';
 import {
+  type AccessControlConfig,
   createAuthMiddleware,
   createCorsMiddleware,
   handleDaemonError,
@@ -16,9 +19,10 @@ import { registerSystemRoutes } from './routes/system.js';
 import { registerTaskRoutes } from './routes/tasks.js';
 import { PhasorRuntime } from './runtime.js';
 import { HeartbeatScheduler } from './services/heartbeat.js';
-import { PairingManager } from './services/pairing.js';
+import { generateAccessToken, PairingManager } from './services/pairing.js';
 import { RemoteBridgeManager } from './services/remote-bridge.js';
 import { ResourceMonitorService } from './services/resource-monitor.js';
+import { TunnelManager } from './services/tunnel.js';
 import { WorkflowEngine } from './services/workflow-engine.js';
 import { TerminalManager } from './terminal.js';
 
@@ -36,6 +40,7 @@ const MIME_TYPES: Record<string, string> = {
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
   '.json': 'application/json; charset=utf-8',
+  '.webmanifest': 'application/manifest+json; charset=utf-8',
   '.ico': 'image/x-icon'
 };
 
@@ -68,6 +73,21 @@ function resolveDefaultWebDist(): string | null {
   return null;
 }
 
+function buildEffectiveAccessControl(
+  runtime: PhasorRuntime,
+  pairingManager: PairingManager,
+  tunnelManager: TunnelManager
+): AccessControlConfig {
+  const base = runtime.getAccessControlConfig();
+  return {
+    ...base,
+    remoteTunnelActive: tunnelManager.hasActiveTunnel(),
+    allowedOrigins: [...(base.allowedOrigins ?? []), ...tunnelManager.getAllowedTunnelOrigins()],
+    verifySessionToken: (token, clientIp) => pairingManager.verifySessionToken(token, clientIp),
+    redeemWsTicket: (ticket) => pairingManager.redeemWsTicket(ticket)
+  };
+}
+
 export function createDaemonApp(params: {
   runtime: PhasorRuntime;
   terminals: TerminalManager;
@@ -78,9 +98,13 @@ export function createDaemonApp(params: {
   webDistDir?: string | null;
   remoteBridge?: RemoteBridgeManager;
   pairingManager?: PairingManager;
+  tunnelManager?: TunnelManager;
   heartbeatScheduler?: HeartbeatScheduler;
   workflowEngine?: WorkflowEngine;
   resourceMonitor?: ResourceMonitorService;
+  getBoundHost?: () => string;
+  getRebindError?: () => string | null;
+  onRebindHost?: (nextHost: '127.0.0.1' | '0.0.0.0') => void;
   onShutdown?: () => void;
 }): Hono {
   const {
@@ -92,7 +116,12 @@ export function createDaemonApp(params: {
     bundleMtimeMs = null,
     webDistDir = null,
     remoteBridge,
-    pairingManager = new PairingManager(),
+    pairingManager = new PairingManager(dataDir),
+    tunnelManager = new TunnelManager({
+      dataDir,
+      port,
+      onLog: (level, msg) => runtime.log(level, 'tunnel', msg)
+    }),
     heartbeatScheduler = new HeartbeatScheduler(runtime),
     workflowEngine = new WorkflowEngine(runtime),
     resourceMonitor = new ResourceMonitorService({
@@ -102,13 +131,18 @@ export function createDaemonApp(params: {
       getTerminalTaskPids: () => terminals.getTaskPids(),
       onLog: (level, msg) => runtime.log(level, 'resources', msg)
     }),
+    getBoundHost,
+    getRebindError,
+    onRebindHost,
     onShutdown
   } = params;
   const app = new Hono();
+  const getAccessControl = () =>
+    buildEffectiveAccessControl(runtime, pairingManager, tunnelManager);
 
   app.onError(handleDaemonError);
-  app.use('/api/*', createCorsMiddleware(() => runtime.getAccessControlConfig()));
-  app.use('/api/*', createAuthMiddleware(() => runtime.getAccessControlConfig()));
+  app.use('/api/*', createCorsMiddleware(getAccessControl));
+  app.use('/api/*', createAuthMiddleware(getAccessControl));
 
   registerSystemRoutes(app, runtime, {
     host,
@@ -117,9 +151,14 @@ export function createDaemonApp(params: {
     bundleMtimeMs,
     remoteBridge,
     pairingManager,
+    tunnelManager,
     heartbeatScheduler,
     workflowEngine,
     resourceMonitor,
+    getAccessControl,
+    getBoundHost,
+    getRebindError,
+    onRebindHost,
     onShutdown
   });
   registerTaskRoutes(app, runtime, terminals);
@@ -158,7 +197,10 @@ export function startDaemon(options: DaemonOptions = {}) {
   const runtime = new PhasorRuntime(dataDir);
   runtime.setBoundPort(port);
   const configuredLan = runtime.getAccessControlConfig().allowLanAccess;
-  const host = options.host ?? process.env.PHASOR_HOST ?? (configuredLan ? '0.0.0.0' : '127.0.0.1');
+  const explicitEnvHost = process.env.PHASOR_HOST?.trim() || undefined;
+  const initialHost = options.host ?? explicitEnvHost ?? (configuredLan ? '0.0.0.0' : '127.0.0.1');
+  let boundHost = initialHost;
+  let rebindError: string | null = null;
   const terminals = new TerminalManager();
 
   const bundleEntry = process.argv[1] || '';
@@ -171,7 +213,7 @@ export function startDaemon(options: DaemonOptions = {}) {
     bundleMtimeMs = null;
   }
 
-  const clientHost = host === '0.0.0.0' ? '127.0.0.1' : host;
+  const clientHost = initialHost === '0.0.0.0' ? '127.0.0.1' : initialHost;
   const remoteBridge = new RemoteBridgeManager(
     {
       host: clientHost,
@@ -182,7 +224,12 @@ export function startDaemon(options: DaemonOptions = {}) {
     (level, msg) => runtime.log(level, 'remote', msg)
   );
 
-  const pairingManager = new PairingManager();
+  const pairingManager = new PairingManager(dataDir);
+  const tunnelManager = new TunnelManager({
+    dataDir,
+    port,
+    onLog: (level, msg) => runtime.log(level, 'tunnel', msg)
+  });
   const heartbeatScheduler = new HeartbeatScheduler(runtime);
   heartbeatScheduler.start();
   const workflowEngine = new WorkflowEngine(runtime);
@@ -209,32 +256,60 @@ export function startDaemon(options: DaemonOptions = {}) {
   });
   resourceMonitor.start();
 
+  const lockFile = path.join(dataDir, 'daemon.json');
+  const writeLockFile = (activeHost: string) => {
+    const localClientHost = activeHost === '0.0.0.0' ? '127.0.0.1' : activeHost;
+    try {
+      fs.writeFileSync(
+        lockFile,
+        JSON.stringify(
+          {
+            pid: process.pid,
+            host: activeHost,
+            port,
+            url: `http://${localClientHost}:${port}`,
+            startedAt: new Date().toISOString()
+          },
+          null,
+          2
+        ),
+        'utf8'
+      );
+    } catch {
+      // Ignore lock file write errors
+    }
+  };
+
   let triggerShutdown: (() => void) | undefined;
+  let scheduleRebind: ((nextHost: '127.0.0.1' | '0.0.0.0') => void) | undefined;
+
   const app = createDaemonApp({
     runtime,
     terminals,
-    host,
+    host: initialHost,
     port,
     dataDir,
     bundleMtimeMs,
     webDistDir,
     remoteBridge,
     pairingManager,
+    tunnelManager,
     heartbeatScheduler,
     workflowEngine,
     resourceMonitor,
+    getBoundHost: () => boundHost,
+    getRebindError: () => rebindError,
+    onRebindHost: (nextHost) => scheduleRebind?.(nextHost),
     onShutdown: () => triggerShutdown?.()
   });
 
-  const server = serve({
-    fetch: app.fetch,
-    port,
-    hostname: host
-  });
-
-  server.on('upgrade', (request, socket, head) => {
-    const url = new URL(request.url ?? '/', `http://${host}:${port}`);
-    const authResult = verifyWsUpgrade(request, url, runtime.getAccessControlConfig());
+  const handleUpgrade = (request: IncomingMessage, socket: Duplex, head: Buffer) => {
+    const url = new URL(request.url ?? '/', `http://${boundHost}:${port}`);
+    const authResult = verifyWsUpgrade(
+      request,
+      url,
+      buildEffectiveAccessControl(runtime, pairingManager, tunnelManager)
+    );
     if (!authResult.ok) {
       socket.write(
         `HTTP/1.1 ${authResult.statusCode} ${authResult.reason}\r\nConnection: close\r\n\r\n`
@@ -264,7 +339,125 @@ export function startDaemon(options: DaemonOptions = {}) {
     } else {
       socket.destroy();
     }
-  });
+  };
+
+  const bindServer = (targetHost: string): ServerType => {
+    const srv = serve({
+      fetch: app.fetch,
+      port,
+      hostname: targetHost
+    });
+    srv.on('upgrade', handleUpgrade);
+    return srv;
+  };
+
+  const closeServerGracefully = async (srv: ServerType): Promise<void> => {
+    // Close active WS clients cleanly so server.close() finishes promptly without hanging
+    for (const client of wss.clients) {
+      try {
+        client.close(1012, 'Rebinding daemon network listener');
+      } catch {
+        // Ignore
+      }
+    }
+    for (const client of browserWss.clients) {
+      try {
+        client.close(1012, 'Rebinding daemon network listener');
+      } catch {
+        // Ignore
+      }
+    }
+    await new Promise<void>((resolve) => {
+      let settled = false;
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(fallbackTimer);
+        resolve();
+      };
+      const fallbackTimer = setTimeout(done, 1500);
+      try {
+        srv.close(() => done());
+        const closable = srv as unknown as {
+          closeIdleConnections?: () => void;
+          closeAllConnections?: () => void;
+        };
+        closable.closeIdleConnections?.();
+        closable.closeAllConnections?.();
+      } catch {
+        done();
+      }
+    });
+  };
+
+  const bindServerAndWait = async (targetHost: string): Promise<ServerType> => {
+    return new Promise<ServerType>((resolve, reject) => {
+      let settled = false;
+      const srv = serve(
+        {
+          fetch: app.fetch,
+          port,
+          hostname: targetHost
+        },
+        () => {
+          if (settled) return;
+          settled = true;
+          resolve(srv);
+        }
+      );
+      srv.on('upgrade', handleUpgrade);
+      srv.once('error', (err) => {
+        if (settled) return;
+        settled = true;
+        reject(err);
+      });
+    });
+  };
+
+  let activeServer: ServerType = bindServer(boundHost);
+  let rebindChain: Promise<void> = Promise.resolve();
+
+  const performRebind = async (nextHost: '127.0.0.1' | '0.0.0.0'): Promise<void> => {
+    if (explicitEnvHost && explicitEnvHost !== nextHost) {
+      rebindError = `Host is locked by PHASOR_HOST=${explicitEnvHost}`;
+      return;
+    }
+    if (boundHost === nextHost && !rebindError) {
+      return;
+    }
+    const prevHost = boundHost;
+    runtime.log('info', 'network', `Hot-rebinding daemon listener from ${prevHost}:${port} to ${nextHost}:${port}`);
+    await closeServerGracefully(activeServer);
+    try {
+      activeServer = await bindServerAndWait(nextHost);
+      boundHost = nextHost;
+      rebindError = null;
+      writeLockFile(boundHost);
+      runtime.log('info', 'network', `Daemon listener rebound to http://${boundHost}:${port}`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      rebindError = `Failed to bind ${nextHost}:${port}: ${msg}`;
+      runtime.log('error', 'network', rebindError);
+      try {
+        activeServer = await bindServerAndWait('127.0.0.1');
+        boundHost = '127.0.0.1';
+        writeLockFile(boundHost);
+      } catch (fallbackErr) {
+        runtime.log(
+          'error',
+          'network',
+          `Fallback bind to 127.0.0.1:${port} also failed: ${fallbackErr instanceof Error ? fallbackErr.message : String(fallbackErr)}`
+        );
+      }
+    }
+  };
+
+  scheduleRebind = (nextHost: '127.0.0.1' | '0.0.0.0') => {
+    // Allow the in-flight HTTP response to flush before swapping the listener socket
+    setTimeout(() => {
+      rebindChain = rebindChain.then(() => performRebind(nextHost)).catch(() => {});
+    }, 80).unref?.();
+  };
 
   const unsubscribe = runtime.subscribe((evt) => {
     const serialized = JSON.stringify(evt);
@@ -275,25 +468,36 @@ export function startDaemon(options: DaemonOptions = {}) {
     }
   });
 
-  const lockFile = path.join(dataDir, 'daemon.json');
-  fs.writeFileSync(
-    lockFile,
-    JSON.stringify(
-      {
-        pid: process.pid,
-        host,
-        port,
-        url: `http://${clientHost}:${port}`,
-        startedAt: new Date().toISOString()
-      },
-      null,
-      2
-    ),
-    'utf8'
-  );
+  writeLockFile(boundHost);
+
+  // Auto-start persistent Cloudflare Named Tunnel on daemon boot when configured
+  const bootChannels = runtime.getRawSettings().channels;
+  if (
+    bootChannels.autoStartNamedTunnel &&
+    bootChannels.cloudflareNamedToken?.trim() &&
+    bootChannels.cloudflarePublicUrl?.trim()
+  ) {
+    if (!bootChannels.requireAccessToken || !bootChannels.accessToken) {
+      runtime.updateSettings({
+        channels: {
+          ...runtime.getSanitizedSettings().channels,
+          requireAccessToken: true,
+          accessToken: bootChannels.accessToken || generateAccessToken()
+        }
+      });
+    }
+    void tunnelManager
+      .startCloudflared({
+        mode: 'named',
+        token: bootChannels.cloudflareNamedToken,
+        publicUrl: bootChannels.cloudflarePublicUrl
+      })
+      .catch(() => {});
+  }
 
   const cleanup = () => {
     unsubscribe();
+    tunnelManager.dispose();
     resourceMonitor.stop();
     heartbeatScheduler.stop();
     remoteBridge.disposeAll();
@@ -313,7 +517,7 @@ export function startDaemon(options: DaemonOptions = {}) {
 
   triggerShutdown = () => {
     cleanup();
-    server.close();
+    activeServer.close();
     process.exit(0);
   };
 
@@ -336,6 +540,6 @@ export function startDaemon(options: DaemonOptions = {}) {
     process.exit(0);
   });
 
-  console.log(`[phasor-daemon] listening on http://${host}:${port} (data: ${dataDir})`);
-  return { server, wss, runtime, cleanup };
+  console.log(`[phasor-daemon] listening on http://${boundHost}:${port} (data: ${dataDir})`);
+  return { server: activeServer, wss, runtime, cleanup };
 }

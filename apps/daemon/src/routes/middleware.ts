@@ -3,10 +3,19 @@ import type { IncomingMessage } from 'node:http';
 import type { Context, MiddlewareHandler } from 'hono';
 import { cors } from 'hono/cors';
 
+export interface VerifiedSessionInfo {
+  id: string;
+  deviceName: string;
+}
+
 export interface AccessControlConfig {
   allowLanAccess: boolean;
   requireAccessToken: boolean;
   accessToken: string;
+  remoteTunnelActive?: boolean;
+  allowedOrigins?: string[];
+  verifySessionToken?: (token: string, clientIp?: string) => VerifiedSessionInfo | null;
+  redeemWsTicket?: (ticket: string) => { ok: true; sessionId: string | null } | { ok: false };
 }
 
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1']);
@@ -23,6 +32,112 @@ export function getRequestRemoteAddress(c: { env?: unknown }): string | undefine
   return incoming?.socket?.remoteAddress;
 }
 
+function normalizeHostHeaderHostname(hostHeader: string | undefined): string {
+  if (!hostHeader) return '';
+  const trimmed = hostHeader.trim().toLowerCase();
+  if (!trimmed) return '';
+  if (trimmed.startsWith('[')) {
+    const endIdx = trimmed.indexOf(']');
+    return endIdx > 0 ? trimmed.slice(0, endIdx + 1) : trimmed;
+  }
+  return trimmed.split(':')[0] ?? '';
+}
+
+function getHeaderValue(
+  headers:
+    | Record<string, string | string[] | undefined>
+    | ((name: string) => string | undefined),
+  name: string
+): string | undefined {
+  if (typeof headers === 'function') {
+    return headers(name);
+  }
+  const raw = headers[name.toLowerCase()] ?? headers[name];
+  return Array.isArray(raw) ? raw[0] : raw;
+}
+
+/**
+ * Detects requests arriving through a local reverse proxy or tunnel (e.g. cloudflared, tailscale serve, nginx).
+ * Such requests have socket.remoteAddress === 127.0.0.1, but MUST be treated as remote and authenticated.
+ */
+export function isProxiedRequestHeaders(
+  headers:
+    | Record<string, string | string[] | undefined>
+    | ((name: string) => string | undefined)
+): boolean {
+  if (
+    getHeaderValue(headers, 'cf-connecting-ip') ||
+    getHeaderValue(headers, 'tailscale-user-login') ||
+    getHeaderValue(headers, 'x-forwarded-for') ||
+    getHeaderValue(headers, 'x-forwarded-host') ||
+    getHeaderValue(headers, 'forwarded')
+  ) {
+    return true;
+  }
+  const hostHeader = getHeaderValue(headers, 'host');
+  const hostname = normalizeHostHeaderHostname(hostHeader);
+  if (hostname && !LOOPBACK_HOSTS.has(hostname)) {
+    return true;
+  }
+  return false;
+}
+
+export function extractClientIp(
+  remoteAddress: string | undefined,
+  headers:
+    | Record<string, string | string[] | undefined>
+    | ((name: string) => string | undefined)
+): string {
+  const cfIp = getHeaderValue(headers, 'cf-connecting-ip')?.trim();
+  if (cfIp) return cfIp;
+  const xff = getHeaderValue(headers, 'x-forwarded-for')?.trim();
+  if (xff) {
+    const first = xff.split(',')[0]?.trim();
+    if (first) return first;
+  }
+  return remoteAddress ?? '';
+}
+
+export function detectRequestChannel(
+  headers:
+    | Record<string, string | string[] | undefined>
+    | ((name: string) => string | undefined),
+  remoteAddress: string | undefined
+): 'lan' | 'tailscale' | 'cloudflare' | 'proxy' | 'local' {
+  const host = normalizeHostHeaderHostname(
+    getHeaderValue(headers, 'x-forwarded-host') || getHeaderValue(headers, 'host')
+  );
+  if (getHeaderValue(headers, 'cf-connecting-ip') || host.endsWith('.trycloudflare.com')) {
+    return 'cloudflare';
+  }
+  if (
+    getHeaderValue(headers, 'tailscale-user-login') ||
+    isTailscaleHostname(host) ||
+    (remoteAddress && isTailscaleHostname(remoteAddress.replace(/^::ffff:/i, '')))
+  ) {
+    return 'tailscale';
+  }
+  if (isProxiedRequestHeaders(headers)) {
+    return 'proxy';
+  }
+  if (!remoteAddress || isLoopbackRemoteAddress(remoteAddress)) {
+    return 'local';
+  }
+  return 'lan';
+}
+
+export function isTailscaleHostname(hostname: string): boolean {
+  const host = hostname.trim().toLowerCase();
+  if (!host) return false;
+  if (host.endsWith('.ts.net')) return true;
+  const m100 = host.match(/^100\.(\d{1,3})\.\d{1,3}\.\d{1,3}$/);
+  if (m100) {
+    const second = Number(m100[1]);
+    return second >= 64 && second <= 127;
+  }
+  return false;
+}
+
 function isPrivateLanHostname(hostname: string): boolean {
   const host = hostname.toLowerCase();
   if (host.endsWith('.local')) return true;
@@ -36,7 +151,26 @@ function isPrivateLanHostname(hostname: string): boolean {
   return false;
 }
 
-export function isAllowedOrigin(origin: string | undefined, allowLanAccess: boolean): boolean {
+function normalizeOrigin(raw: string): string | null {
+  try {
+    const parsed = new URL(raw.trim());
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return null;
+    }
+    return parsed.origin.toLowerCase();
+  } catch {
+    return null;
+  }
+}
+
+export function isAllowedOrigin(
+  origin: string | undefined,
+  allowLanAccess: boolean,
+  extra?: {
+    remoteTunnelActive?: boolean;
+    allowedOrigins?: string[];
+  }
+): boolean {
   if (!origin) return true;
   if (origin === 'null') return false;
   try {
@@ -44,11 +178,22 @@ export function isAllowedOrigin(origin: string | undefined, allowLanAccess: bool
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
       return false;
     }
-    if (LOOPBACK_HOSTS.has(parsed.hostname.toLowerCase())) {
+    const hostname = parsed.hostname.toLowerCase();
+    if (LOOPBACK_HOSTS.has(hostname)) {
       return true;
     }
-    if (allowLanAccess && isPrivateLanHostname(parsed.hostname)) {
+    if (allowLanAccess && (isPrivateLanHostname(hostname) || isTailscaleHostname(hostname))) {
       return true;
+    }
+    if (extra?.remoteTunnelActive && isTailscaleHostname(hostname)) {
+      return true;
+    }
+    const normalizedIncoming = parsed.origin.toLowerCase();
+    for (const candidate of extra?.allowedOrigins ?? []) {
+      const normalizedAllowed = normalizeOrigin(candidate);
+      if (normalizedAllowed && normalizedAllowed === normalizedIncoming) {
+        return true;
+      }
     }
     return false;
   } catch {
@@ -64,9 +209,26 @@ export function timingSafeTokenEqual(provided: string, expected: string): boolea
   return crypto.timingSafeEqual(a, b);
 }
 
-function extractBearerToken(authHeader: string | undefined): string {
+export function extractBearerToken(authHeader: string | undefined): string {
   if (!authHeader) return '';
   return authHeader.toLowerCase().startsWith('bearer ') ? authHeader.slice(7).trim() : '';
+}
+
+export function verifyAccessCredential(
+  providedToken: string,
+  cfg: AccessControlConfig,
+  clientIp?: string
+): { ok: true; session: VerifiedSessionInfo | null } | { ok: false } {
+  const clean = providedToken.trim();
+  if (!clean) return { ok: false };
+  const session = cfg.verifySessionToken?.(clean, clientIp) ?? null;
+  if (session) {
+    return { ok: true, session };
+  }
+  if (cfg.accessToken && timingSafeTokenEqual(clean, cfg.accessToken)) {
+    return { ok: true, session: null };
+  }
+  return { ok: false };
 }
 
 export function createCorsMiddleware(
@@ -75,9 +237,14 @@ export function createCorsMiddleware(
   return cors({
     origin: (origin) => {
       const cfg = getAccessControl();
-      return isAllowedOrigin(origin, cfg.allowLanAccess) ? origin : '';
+      return isAllowedOrigin(origin, cfg.allowLanAccess, {
+        remoteTunnelActive: cfg.remoteTunnelActive,
+        allowedOrigins: cfg.allowedOrigins
+      })
+        ? origin
+        : '';
     },
-    allowHeaders: ['Content-Type', 'Authorization'],
+    allowHeaders: ['Content-Type', 'Authorization', 'X-Phasor-Device-Id'],
     allowMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']
   });
 }
@@ -103,26 +270,35 @@ export function createAuthMiddleware(
 
     const cfg = getAccessControl();
     const origin = c.req.header('origin');
-    if (origin && !isAllowedOrigin(origin, cfg.allowLanAccess)) {
+    if (
+      origin &&
+      !isAllowedOrigin(origin, cfg.allowLanAccess, {
+        remoteTunnelActive: cfg.remoteTunnelActive,
+        allowedOrigins: cfg.allowedOrigins
+      })
+    ) {
       return c.json({ error: 'Origin not allowed' }, 403);
     }
 
     const remoteAddress = getRequestRemoteAddress(c);
+    const isProxied = isProxiedRequestHeaders((name) => c.req.header(name));
     // In unit tests using app.request() without a Node socket, remoteAddress is undefined.
-    const isLoopback = !remoteAddress || isLoopbackRemoteAddress(remoteAddress);
+    const isDirectLoopback = (!remoteAddress || isLoopbackRemoteAddress(remoteAddress)) && !isProxied;
 
-    if (!isLoopback) {
-      if (!cfg.allowLanAccess) {
+    if (!isDirectLoopback) {
+      const remoteAllowed = cfg.allowLanAccess || Boolean(cfg.remoteTunnelActive);
+      if (!remoteAllowed) {
         return c.json({ error: 'LAN access is disabled' }, 403);
       }
-      if (cfg.requireAccessToken) {
-        if (!cfg.accessToken) {
-          return c.json({ error: 'Unauthorized' }, 401);
-        }
+      // Proxied traffic (Cloudflare Tunnel / Tailscale Serve / custom reverse proxy) always requires auth.
+      const requireToken = cfg.requireAccessToken || isProxied;
+      if (requireToken) {
         const bearer = extractBearerToken(c.req.header('authorization'));
         const queryToken = c.req.query('token') ?? '';
         const provided = bearer || queryToken;
-        if (!timingSafeTokenEqual(provided, cfg.accessToken)) {
+        const clientIp = extractClientIp(remoteAddress, (name) => c.req.header(name));
+        const verified = verifyAccessCredential(provided, cfg, clientIp);
+        if (!verified.ok) {
           return c.json({ error: 'Unauthorized' }, 401);
         }
       }
@@ -139,25 +315,37 @@ export function verifyWsUpgrade(
 ): { ok: true } | { ok: false; statusCode: number; reason: string } {
   const originHeader = request.headers.origin;
   const origin = Array.isArray(originHeader) ? originHeader[0] : originHeader;
-  if (origin && !isAllowedOrigin(origin, cfg.allowLanAccess)) {
+  if (
+    origin &&
+    !isAllowedOrigin(origin, cfg.allowLanAccess, {
+      remoteTunnelActive: cfg.remoteTunnelActive,
+      allowedOrigins: cfg.allowedOrigins
+    })
+  ) {
     return { ok: false, statusCode: 403, reason: 'Forbidden origin' };
   }
 
   const remoteAddress = request.socket?.remoteAddress;
-  const isLoopback = !remoteAddress || isLoopbackRemoteAddress(remoteAddress);
-  if (!isLoopback) {
-    if (!cfg.allowLanAccess) {
+  const isProxied = isProxiedRequestHeaders(request.headers);
+  const isDirectLoopback = (!remoteAddress || isLoopbackRemoteAddress(remoteAddress)) && !isProxied;
+  if (!isDirectLoopback) {
+    const remoteAllowed = cfg.allowLanAccess || Boolean(cfg.remoteTunnelActive);
+    if (!remoteAllowed) {
       return { ok: false, statusCode: 403, reason: 'LAN access is disabled' };
     }
-    if (cfg.requireAccessToken) {
-      if (!cfg.accessToken) {
-        return { ok: false, statusCode: 401, reason: 'Unauthorized' };
+    const requireToken = cfg.requireAccessToken || isProxied;
+    if (requireToken) {
+      const ticket = url.searchParams.get('ticket') ?? '';
+      if (ticket && cfg.redeemWsTicket?.(ticket).ok) {
+        return { ok: true };
       }
       const authHeader = request.headers.authorization;
       const bearer = extractBearerToken(Array.isArray(authHeader) ? authHeader[0] : authHeader);
       const queryToken = url.searchParams.get('token') ?? '';
       const provided = bearer || queryToken;
-      if (!timingSafeTokenEqual(provided, cfg.accessToken)) {
+      const clientIp = extractClientIp(remoteAddress, request.headers);
+      const verified = verifyAccessCredential(provided, cfg, clientIp);
+      if (!verified.ok) {
         return { ok: false, statusCode: 401, reason: 'Unauthorized' };
       }
     }
