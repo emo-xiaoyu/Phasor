@@ -15,13 +15,17 @@ import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.phasor.mobile.BuildConfig
+import dev.phasor.mobile.data.AppUpdateInfo
 import dev.phasor.mobile.model.*
 import dev.phasor.mobile.ui.theme.PhasorColors
 
@@ -181,10 +185,18 @@ fun HostsSettingsScreen(
     health: HealthResponse?,
     connectionState: ConnectionState,
     biometricLockEnabled: Boolean,
+    availableUpdate: AppUpdateInfo? = null,
+    checkingUpdate: Boolean = false,
+    downloadingUpdate: Boolean = false,
+    downloadProgress: Float = 0f,
+    downloadedReady: Boolean = false,
+    updateStatusMessage: String? = null,
     onSelectHost: (DesktopHostProfile) -> Unit,
     onRemoveHost: (String) -> Unit,
     onAddNewHost: () -> Unit,
-    onToggleBiometric: (Boolean) -> Unit
+    onToggleBiometric: (Boolean) -> Unit,
+    onCheckUpdates: () -> Unit = {},
+    onInstallUpdate: () -> Unit = {}
 ) {
     LazyColumn(
         modifier = Modifier
@@ -258,6 +270,106 @@ fun HostsSettingsScreen(
                         }
                     }
                     Switch(checked = biometricLockEnabled, onCheckedChange = onToggleBiometric)
+                }
+            }
+        }
+
+        // App Version & Direct In-App Update Card
+        item {
+            Surface(
+                color = PhasorColors.CardWhite,
+                shape = RoundedCornerShape(18.dp),
+                border = BorderStroke(
+                    1.dp,
+                    if (availableUpdate != null) PhasorColors.M3Primary.copy(alpha = 0.35f) else PhasorColors.HairlineBorder
+                ),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                Icons.Rounded.SystemUpdate,
+                                contentDescription = null,
+                                tint = PhasorColors.M3Primary
+                            )
+                            Column {
+                                Text(
+                                    text = "应用版本 v${BuildConfig.VERSION_NAME}",
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = updateStatusMessage ?: if (availableUpdate != null) {
+                                        "可更新至 v${availableUpdate.version}"
+                                    } else {
+                                        "支持应用内一键下载并覆盖升级"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (availableUpdate != null) PhasorColors.M3Primary else PhasorColors.InkSecondary
+                                )
+                            }
+                        }
+
+                        if (availableUpdate != null) {
+                            Button(
+                                onClick = onInstallUpdate,
+                                enabled = !downloadingUpdate,
+                                shape = RoundedCornerShape(999.dp),
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
+                            ) {
+                                Text(
+                                    when {
+                                        downloadingUpdate -> "${(downloadProgress * 100).toInt()}%"
+                                        downloadedReady -> "立即安装"
+                                        else -> "立即更新"
+                                    }
+                                )
+                            }
+                        } else {
+                            FilledTonalButton(
+                                onClick = onCheckUpdates,
+                                enabled = !checkingUpdate,
+                                shape = RoundedCornerShape(999.dp),
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
+                            ) {
+                                Text(if (checkingUpdate) "检查中..." else "检查更新")
+                            }
+                        }
+                    }
+
+                    if (downloadingUpdate) {
+                        LinearProgressIndicator(
+                            progress = { downloadProgress.coerceIn(0f, 1f) },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+
+                    if (availableUpdate != null && availableUpdate.releaseNotes.isNotBlank()) {
+                        Surface(
+                            color = PhasorColors.PorcelainCanvas,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = availableUpdate.releaseNotes,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = PhasorColors.InkSecondary,
+                                maxLines = 5,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(10.dp)
+                            )
+                        }
+                    }
                 }
             }
         }

@@ -1,0 +1,40 @@
+{
+  "name": "Phasor Official iOS Source",
+  "identifier": "dev.phasor.mobile.source",
+  "subtitle": "Local-first multi-agent orchestration workbench companion app for iPhone & iPad",
+  "website": "https://github.com/emo-xiaoyu/Phasor",
+  "iconURL": "https://raw.githubusercontent.com/emo-xiaoyu/Phasor/main/apps/desktop/assets/icon.png",
+  "tintColor": "#007AFF",
+  "apps": [
+    {
+      "name": "Phasor",
+      "bundleIdentifier": "dev.phasor.mobile",
+      "developerName": "Phasor Open Source",
+      "subtitle": "Control your desktop AI coding agents remotely from iPhone.",
+      "localizedDescription": "Phasor is a local-first multi-agent orchestration workbench. Pair securely with your desktop Phasor daemon via LAN, Cloudflare Tunnel, or Tailscale to monitor live sessions, approve tool actions, answer clarification questions, follow up on inline delegations, manage collaborative sub-topics, and dispatch new desktop tasks from anywhere.",
+      "iconURL": "https://raw.githubusercontent.com/emo-xiaoyu/Phasor/main/apps/desktop/assets/icon.png",
+      "tintColor": "#007AFF",
+      "category": "developer",
+      "versions": [
+        {
+          "version": "4.0.0",
+          "buildVersion": "4",
+          "date": "2026-12-18",
+          "localizedDescription": "Phasor v4.0.0: Native SwiftUI Liquid Glass companion app with official multi-color Agent & LLM logos, SF Symbols process traces, inline delegation follow-up, collaborative sub-topic merging, and real-time remote desktop control.",
+          "downloadURL": "https://github.com/emo-xiaoyu/Phasor/releases/download/v4.0.0/Phasor-4.0.0-ios-unsigned.ipa",
+          "size": 4697620,
+          "minOSVersion": "17.0"
+        }
+      ],
+      "appPermissions": {
+        "entitlements": [],
+        "privacy": {
+          "NSCameraUsageDescription": "Scan the Phasor desktop pairing QR code.",
+          "NSFaceIDUsageDescription": "Protect saved desktop host tokens with Face ID.",
+          "NSLocalNetworkUsageDescription": "Connect to your Phasor desktop daemon on the local Wi-Fi network."
+        }
+      }
+    }
+  ],
+  "news": []
+}

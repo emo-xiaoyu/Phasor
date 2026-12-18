@@ -229,23 +229,54 @@ Before marking a new agent integration complete (in addition to `pnpm build`, `p
 ## Release & Multi-Platform Publishing Workflow (Explicit Trigger Only)
 
 - **Never Auto-Release on Commit/Push**: Regular commits or pushes to `main` MUST NOT create a tag or publish a GitHub Release. Only execute the release workflow below when the user **explicitly asks to cut a release** (e.g. "发版" / "发布新版本" / "发一个 release").
-- **Step-by-Step Release Procedure**:
-  1. **Collect Changes Since Previous Tag**:
+- **Step-by-Step Standard Release Procedure**:
+  1. **Collect Changes Since Previous Tag & Author Bilingual Release Notes**:
      - Identify the previous release tag (`git describe --tags --abbrev=0`).
-     - Inspect all commits since that tag (`git log <prevTag>..HEAD --oneline`) and organize a clear, user-facing Release Notes summary grouped into:
-       - **新增 (Added)** — New features, integrations, and capabilities
-       - **修复 (Fixed)** — Bug fixes and stability improvements
-       - **改动与优化 (Changed)** — UX refinements, performance, and protocol updates
+     - Inspect all commits since that tag (`git log <prevTag>..HEAD --oneline`) and update `docs/RELEASE_NOTES.md` in **both English and Simplified Chinese**, grouped into **新增 (Added)**, **修复 (Fixed)**, and **改动与优化 (Changed)**, plus the 5-platform download table (**Windows / macOS arm64 & x64 / Linux AppImage & deb / Android APK / iOS IPA**).
+     - Keep the mandatory SignPath Foundation attribution notice in `docs/RELEASE_NOTES.md` / GitHub Release body:
+       `Free code signing provided by SignPath.io, certificate by SignPath Foundation.`
      - Strictly follow Rule #6 (Originality & Clean Comments): keep release notes focused exclusively on Phasor's own features and fixes.
-  2. **Bump Version Uniformly**:
-     - Update `"version"` across the root `package.json`, `apps/*/package.json`, and `packages/*/package.json` to the new SemVer `X.Y.Z`.
-     - Run `pnpm build`, `pnpm typecheck`, and `pnpm test` and verify 0 errors.
-     - Commit the version bump on `main`: `chore(release): bump version to vX.Y.Z` and push `main` to `origin`.
-  3. **Tag & Trigger Multi-Platform Release Build**:
-     - Create an annotated tag `vX.Y.Z` and push it (`git tag -a vX.Y.Z -m "Release vX.Y.Z"` and `git push origin vX.Y.Z`).
-     - Pushing `v*` triggers `.github/workflows/release-multiplatform.yml`, which builds and attaches all platform installers to the GitHub Release:
-       - **Windows**: `Phasor-X.Y.Z-win-x64-setup.exe`
-       - **macOS**: `Phasor-X.Y.Z-mac-arm64.dmg`, `Phasor-X.Y.Z-mac-x64.dmg` (and `.zip`)
-       - **Linux**: `Phasor-X.Y.Z-linux-x86_64.AppImage` / `.deb`
-  4. **Publish Structured Release Notes & Verify In-App Update Notification**:
-     - Write the structured changelog (**新增 / 修复 / 改动与优化**) into the GitHub Release body (via `gh release edit vX.Y.Z --notes-file ...` or GitHub Releases API) so existing Phasor users automatically see the top-bar **「新版 vX.Y.Z」** badge, read the changelog inside `AppUpdateModal`, and click **「立即下载更新 → 立即安装并重启」** to upgrade directly.
+  2. **Bump Version Uniformly Across ALL 5 Platforms (Mandatory Checklist)**:
+     - Create a `release/vX.Y.Z` branch from `main`.
+     - Update `"version"` to `X.Y.Z` in all 10 workspace manifests: root `package.json`, `apps/*/package.json`, and `packages/*/package.json`.
+     - Update fallback version strings in `apps/web/src/components/FeedbackModal.tsx` and `packages/adapters/src/discovery.ts`.
+     - **Android (`apps/mobile/android/app/build.gradle.kts`)**:
+       - Update `versionName = "X.Y.Z"`.
+       - **Strictly increment `versionCode` by +1** (e.g. `4 -> 5`) on EVERY release — Android rejects in-place upgrades if `versionCode` does not strictly increase.
+     - **iOS (`apps/mobile/ios/project.yml` & `docs/altstore-source.json`)**:
+       - Update `MARKETING_VERSION: "X.Y.Z"` and strictly increment `CURRENT_PROJECT_VERSION` by +1.
+       - Run `node scripts/update-altstore-source.mjs --version X.Y.Z --build <N> --notes "..."` to prepend the new version entry to `docs/altstore-source.json` so AltStore / SideStore iOS users receive one-tap update prompts.
+  3. **Run Full Pre-Release Verification**:
+     - Run `pnpm install --frozen-lockfile`, `pnpm build`, `pnpm typecheck`, `pnpm lint`, and `pnpm test` and verify **0 errors**.
+     - Verify Android unit tests (`gradle testDebugUnitTest --no-daemon`) and release packaging if Android sources changed.
+     - Commit on `release/vX.Y.Z` (`chore(release): bump version to vX.Y.Z`), merge into `main` with `--no-ff`, and push `main` and `release/vX.Y.Z` to `origin`.
+  4. **Tag, Trigger 5-Platform CI & Approve SignPath Signing**:
+     - Create an annotated tag `vX.Y.Z` and push it (`git tag -a vX.Y.Z -m "Phasor vX.Y.Z"` and `git push origin vX.Y.Z`).
+     - Pushing `v*` triggers `.github/workflows/release-multiplatform.yml`, which executes exclusively on **GitHub-hosted runners** and builds/attaches all 5 platforms:
+       - **Windows**: `Phasor-X.Y.Z-win-x64-setup.exe` + `latest.yml` (submitted to SignPath Foundation HSM when `SIGNPATH_API_TOKEN` & `SIGNPATH_ORG_ID` are configured; approver clicks **Approve** in SignPath to complete signing and resume publishing).
+       - **macOS**: `Phasor-X.Y.Z-mac-arm64.dmg` / `.zip`, `Phasor-X.Y.Z-mac-x64.dmg` / `.zip`, `latest-mac.yml`.
+       - **Linux**: `Phasor-X.Y.Z-linux-x86_64.AppImage`, `Phasor-X.Y.Z-linux-amd64.deb`, `latest-linux.yml`.
+       - **Android**: `Phasor-X.Y.Z-android.apk` (signed R8 Release APK when `ANDROID_KEYSTORE_BASE64` + password/alias secrets are configured) and `Phasor-X.Y.Z-android.aab` (Google Play bundle).
+       - **iOS**: `Phasor-X.Y.Z-ios-unsigned.ipa` (built on `macos-15` via XcodeGen + `xcodebuild`).
+  5. **Verify GitHub Release Assets & Cross-Platform In-App Update Notifications**:
+     - Confirm all expected assets are attached on `https://github.com/emo-xiaoyu/Phasor/releases/tag/vX.Y.Z`.
+     - Existing **Desktop** users automatically see the top-bar **「新版 vX.Y.Z」** badge (`AppUpdateModal`) and upgrade via `latest*.yml`.
+     - Existing **Android** users automatically see the in-app update banner (`AppUpdateManager.kt`), download the signed `Phasor-X.Y.Z-android.apk` with progress bar, and trigger `FileProvider` in-place installation preserving all paired hosts.
+     - Existing **iOS** users automatically see the in-app update banner (`AppUpdateChecker.swift`) linking to the release / App Store / TestFlight / `docs/altstore-source.json`.
+
+### Mandatory Packaging & Code-Signing Invariants (Do Not Break)
+
+1. **Preserve Exact Windows Installer Filename Format (`Phasor-X.Y.Z-win-x64-setup.exe`)**:
+   - Never rename the Windows NSIS `artifactName` in `apps/desktop/package.json` (`Phasor-${version}-win-${arch}-setup.${ext}`) without simultaneously updating `docs/signpath-artifact-configuration.xml` (`<pe-file path="Phasor-*-win-x64-setup.exe">`), `.github/workflows/release-multiplatform.yml`, and SignPath's dashboard Artifact Configuration.
+2. **Keep SignPath Intermediate Artifact Out of `phasor-*` Glob & Refresh `latest.yml`**:
+   - In `.github/workflows/release-multiplatform.yml`, the unsigned Windows installer artifact submitted to SignPath MUST remain named `signpath-unsigned-win` (never `phasor-*`), so `publish-release`'s `pattern: phasor-*` download never overwrites the signed `.exe` with the unsigned build.
+   - Always keep the post-signing Node step that removes the stale `.blockmap` and recalculates `sha512` and `size` in `release/latest.yml` for the signed `.exe`; otherwise `electron-updater` rejects the signed installer with a checksum mismatch.
+3. **Maintain SignPath Foundation OSS Compliance**:
+   - Never remove or obscure the `Code signing policy` section and mandatory attribution (`Free code signing provided by SignPath.io, certificate by SignPath Foundation.`) in `README.md`, `README.zh-CN.md`, and `docs/CODE_SIGNING_POLICY.md`.
+   - Keep all release workflow jobs on GitHub-hosted runners (`windows-latest`, `macos-latest`, `macos-15`, `ubuntu-latest`) and keep `main` branch protection active.
+4. **Protect Android Release Keystore & Never Change Signing Keys**:
+   - Never commit `apps/mobile/android/keystore.properties`, `*.jks`, or `*.keystore` (enforced in `.gitignore`). Keep an offline encrypted backup of the release keystore; losing it breaks in-place upgrades for all existing Android installations.
+   - Keep R8/ProGuard keep rules in `apps/mobile/android/app/proguard-rules.pro` synchronized with `dev.phasor.mobile.model.**`, `FileProvider`, `PhasorMonitorService`, and `PhasorStatusWidgetProvider`.
+5. **Preserve iOS Asset Catalog & IPA Output Path**:
+   - Never delete `apps/mobile/ios/App/Assets.xcassets/AppIcon.appiconset` (1024×1024 opaque PNG required by Xcode 16 release builds) or the 10 official SVG `.imageset`s.
+   - Always write the packaged iOS IPA to `"$GITHUB_WORKSPACE/release-mobile/Phasor-${VERSION}-ios-unsigned.ipa"` rather than fragile relative `../` paths.

@@ -20,6 +20,7 @@ import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -31,6 +32,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.phasor.mobile.data.AppUpdateInfo
 import dev.phasor.mobile.model.*
 import dev.phasor.mobile.ui.components.AgentBrandIcon
 import dev.phasor.mobile.ui.components.ModelBrandIcon
@@ -50,9 +52,16 @@ fun TasksScreen(
     questions: List<UserQuestionRequest>,
     diffByTask: Map<String, DiffResponse>,
     loading: Boolean,
+    availableUpdate: AppUpdateInfo? = null,
+    downloadingUpdate: Boolean = false,
+    downloadProgress: Float = 0f,
+    downloadedReady: Boolean = false,
+    updateStatusMessage: String? = null,
     onRefresh: () -> Unit,
     onSelectTask: (String) -> Unit,
     onOpenApprovals: () -> Unit,
+    onTriggerUpdate: () -> Unit = {},
+    onDismissUpdate: () -> Unit = {},
     onCreateTask: (
         title: String,
         repoPath: String,
@@ -255,6 +264,102 @@ fun TasksScreen(
                                 contentDescription = "清除",
                                 tint = PhasorColors.InkSecondary,
                                 modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            // In-App Release Update Banner (direct APK download & install)
+            if (availableUpdate != null) {
+                Surface(
+                    color = PhasorColors.SkySoft,
+                    shape = RoundedCornerShape(18.dp),
+                    border = BorderStroke(1.dp, PhasorColors.M3Primary.copy(alpha = 0.25f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 10.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(30.dp)
+                                    .clip(CircleShape)
+                                    .background(PhasorColors.M3Primary.copy(alpha = 0.14f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    Icons.Rounded.SystemUpdate,
+                                    contentDescription = null,
+                                    tint = PhasorColors.M3Primary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "发现新版 Phasor v${availableUpdate.version}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = PhasorColors.M3OnPrimaryContainer
+                                )
+                                Text(
+                                    text = updateStatusMessage ?: "点击一键下载并覆盖更新，保留全部配对记录",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = PhasorColors.InkSecondary,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            FilledTonalButton(
+                                onClick = onTriggerUpdate,
+                                enabled = !downloadingUpdate,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                                modifier = Modifier.height(32.dp),
+                                shape = RoundedCornerShape(999.dp),
+                                colors = ButtonDefaults.filledTonalButtonColors(
+                                    containerColor = PhasorColors.M3Primary,
+                                    contentColor = Color.White
+                                )
+                            ) {
+                                Text(
+                                    text = when {
+                                        downloadingUpdate -> "${(downloadProgress * 100).toInt()}%"
+                                        downloadedReady -> "立即安装"
+                                        else -> "立即更新"
+                                    },
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                            if (!downloadingUpdate) {
+                                IconButton(
+                                    onClick = onDismissUpdate,
+                                    modifier = Modifier.size(26.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Close,
+                                        contentDescription = "稍后提醒",
+                                        tint = PhasorColors.InkSecondary,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                }
+                            }
+                        }
+                        if (downloadingUpdate) {
+                            LinearProgressIndicator(
+                                progress = { downloadProgress.coerceIn(0f, 1f) },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(4.dp)
+                                    .clip(RoundedCornerShape(999.dp)),
+                                color = PhasorColors.M3Primary,
+                                trackColor = PhasorColors.M3PrimaryContainer
                             )
                         }
                     }

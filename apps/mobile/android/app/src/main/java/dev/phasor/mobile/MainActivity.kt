@@ -292,9 +292,16 @@ private fun PhasorAndroidApp(
                     questions = state.questions,
                     diffByTask = state.diffByTask,
                     loading = state.loadingTasks,
+                    availableUpdate = if (state.updateBannerDismissed) null else state.availableUpdate,
+                    downloadingUpdate = state.downloadingUpdate,
+                    downloadProgress = state.downloadProgress,
+                    downloadedReady = !state.downloadedApkPath.isNullOrBlank(),
+                    updateStatusMessage = state.updateStatusMessage,
                     onRefresh = { viewModel.refreshWorkspace() },
                     onSelectTask = { viewModel.selectTask(it) },
                     onOpenApprovals = { showApprovalsSheet = true },
+                    onTriggerUpdate = { viewModel.downloadAndInstallUpdate() },
+                    onDismissUpdate = { viewModel.dismissUpdateBanner() },
                     onCreateTask = { title, repo, agent, prompt, desc, useWorktree ->
                         viewModel.createTask(title, repo, agent, prompt, desc, useWorktree)
                     }
@@ -313,10 +320,18 @@ private fun PhasorAndroidApp(
                     health = state.hostHealth,
                     connectionState = state.connectionState,
                     biometricLockEnabled = state.biometricLockEnabled,
+                    availableUpdate = state.availableUpdate,
+                    checkingUpdate = state.checkingUpdate,
+                    downloadingUpdate = state.downloadingUpdate,
+                    downloadProgress = state.downloadProgress,
+                    downloadedReady = !state.downloadedApkPath.isNullOrBlank(),
+                    updateStatusMessage = state.updateStatusMessage,
                     onSelectHost = { viewModel.selectHost(it) },
                     onRemoveHost = { viewModel.removeHost(it) },
                     onAddNewHost = { addingHost = true },
-                    onToggleBiometric = { viewModel.setBiometricLock(it) }
+                    onToggleBiometric = { viewModel.setBiometricLock(it) },
+                    onCheckUpdates = { viewModel.checkForUpdates(manual = true) },
+                    onInstallUpdate = { viewModel.downloadAndInstallUpdate() }
                 )
             }
         }

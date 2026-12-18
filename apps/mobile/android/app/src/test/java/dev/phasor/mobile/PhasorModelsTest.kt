@@ -1,5 +1,6 @@
 package dev.phasor.mobile
 
+import dev.phasor.mobile.data.AppVersionComparator
 import dev.phasor.mobile.data.PairingUriParser
 import dev.phasor.mobile.model.TaskItem
 import dev.phasor.mobile.model.WsEnvelope
@@ -97,5 +98,23 @@ class PhasorModelsTest {
         val node = json.decodeFromString<dev.phasor.mobile.model.EventNode>(rawNode)
         assertEquals("delegation", node.type)
         assertEquals("run_child_2", node.meta["delegatedRunId"]?.toString()?.trim('"'))
+    }
+
+    @Test
+    fun comparesSemVerAndSelectsAndroidReleaseApk() {
+        assertTrue(AppVersionComparator.isNewerVersion("v4.0.1", "4.0.0"))
+        assertTrue(AppVersionComparator.isNewerVersion("4.1.0", "4.0.9"))
+        assertTrue(AppVersionComparator.isNewerVersion("5.0.0", "4.9.9"))
+        assertEquals(false, AppVersionComparator.isNewerVersion("4.0.0", "4.0.0"))
+        assertEquals(false, AppVersionComparator.isNewerVersion("v3.0.1", "4.0.0"))
+
+        val picked = AppVersionComparator.pickAndroidApkUrl(
+            listOf(
+                "Phasor-4.0.1-win-x64-setup.exe" to "https://example.com/win.exe",
+                "Phasor-4.0.1-android.apk" to "https://example.com/android.apk",
+                "Phasor-4.0.1-ios-unsigned.ipa" to "https://example.com/ios.ipa"
+            )
+        )
+        assertEquals("https://example.com/android.apk", picked)
     }
 }

@@ -66,4 +66,12 @@ final class PhasorMobileTests: XCTestCase {
         let opt = try JSONDecoder().decode(ApprovalOption.self, from: optJson)
         XCTAssertEqual(opt.id, "allow_once")
     }
+
+    func testSemVerUpdateComparison() {
+        XCTAssertTrue(AppUpdateChecker.isNewerVersion("v4.0.1", than: "4.0.0"))
+        XCTAssertTrue(AppUpdateChecker.isNewerVersion("4.1.0", than: "4.0.9"))
+        XCTAssertTrue(AppUpdateChecker.isNewerVersion("5.0.0", than: "4.9.9"))
+        XCTAssertFalse(AppUpdateChecker.isNewerVersion("4.0.0", than: "4.0.0"))
+        XCTAssertFalse(AppUpdateChecker.isNewerVersion("v3.0.1", than: "4.0.0"))
+    }
 }

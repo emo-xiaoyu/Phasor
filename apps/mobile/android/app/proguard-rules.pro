@@ -1,11 +1,12 @@
-# Keep Kotlin & kotlinx.serialization metadata for daemon REST/WS JSON payloads
+# Keep Kotlin & kotlinx.serialization metadata for daemon REST/WS & update JSON payloads
 -keepattributes *Annotation*, Signature, InnerClasses, EnclosingMethod, RuntimeVisibleAnnotations, RuntimeInvisibleAnnotations
 -keep class dev.phasor.mobile.model.** { *; }
--keepclassmembers class dev.phasor.mobile.model.** {
+-keepclassmembers class dev.phasor.mobile.** {
     *** Companion;
     kotlinx.serialization.KSerializer serializer(...);
 }
--keep,includedescriptorclasses class dev.phasor.mobile.model.**$$serializer { *; }
+-keep,includedescriptorclasses class dev.phasor.mobile.**$$serializer { *; }
+-keep @kotlinx.serialization.Serializable class dev.phasor.mobile.** { *; }
 -dontwarn kotlinx.serialization.**
 
 # Keep Android app components (Activity, Service, AppWidgetProvider)
