@@ -1,40 +1,324 @@
 package dev.phasor.mobile
 
-import android.Manifest
-import android.content.pm.PackageManager
-import android.os.Build
+import android.content.Intent
 import android.os.Bundle
-import androidx.core.app.ActivityCompat
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
+import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricPrompt
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ChatBubbleOutline
+import androidx.compose.material.icons.rounded.Fingerprint
+import androidx.compose.material.icons.rounded.LaptopMac
+import androidx.compose.material.icons.rounded.SmartToy
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
-import com.getcapacitor.BridgeActivity
-import dev.phasor.mobile.plugins.PhasorAudioPlugin
-import dev.phasor.mobile.plugins.PhasorBiometricPlugin
-import dev.phasor.mobile.plugins.PhasorPushPlugin
+import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.phasor.mobile.ui.PhasorViewModel
+import dev.phasor.mobile.ui.screens.*
+import dev.phasor.mobile.ui.theme.PhasorColors
+import dev.phasor.mobile.ui.theme.PhasorTheme
 
-class MainActivity : BridgeActivity() {
+class MainActivity : FragmentActivity() {
+    private val viewModel: PhasorViewModel by viewModels()
+
     override fun onCreate(savedInstanceState: Bundle?) {
-        registerPlugin(PhasorAudioPlugin::class.java)
-        registerPlugin(PhasorBiometricPlugin::class.java)
-        registerPlugin(PhasorPushPlugin::class.java)
         super.onCreate(savedInstanceState)
-        requestRuntimePermissionsIfNeeded()
+        enableEdgeToEdge()
+        intent?.dataString?.let { viewModel.handleIncomingDeepLink(it) }
+
+        setContent {
+            PhasorTheme {
+                PhasorAndroidApp(
+                    viewModel = viewModel,
+                    onRequestBiometricUnlock = { promptBiometricUnlock() }
+                )
+            }
+        }
     }
 
-    private fun requestRuntimePermissionsIfNeeded() {
-        val needed = mutableListOf<String>()
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
-            != PackageManager.PERMISSION_GRANTED
-        ) {
-            needed.add(Manifest.permission.RECORD_AUDIO)
+    override fun onStart() {
+        super.onStart()
+        viewModel.onAppForeground()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        intent.dataString?.let { viewModel.handleIncomingDeepLink(it) }
+    }
+
+    private fun promptBiometricUnlock() {
+        val manager = BiometricManager.from(this)
+        val authenticators = BiometricManager.Authenticators.BIOMETRIC_STRONG or
+            BiometricManager.Authenticators.DEVICE_CREDENTIAL
+        if (manager.canAuthenticate(authenticators) != BiometricManager.BIOMETRIC_SUCCESS) {
+            viewModel.markUnlocked()
+            return
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
-            != PackageManager.PERMISSION_GRANTED
-        ) {
-            needed.add(Manifest.permission.POST_NOTIFICATIONS)
+        val executor = ContextCompat.getMainExecutor(this)
+        val prompt = BiometricPrompt(
+            this,
+            executor,
+            object : BiometricPrompt.AuthenticationCallback() {
+                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                    viewModel.markUnlocked()
+                }
+            }
+        )
+        val info = BiometricPrompt.PromptInfo.Builder()
+            .setTitle("解锁 Phasor 工作台")
+            .setSubtitle("验证身份以访问已配对的桌面主机")
+            .setAllowedAuthenticators(authenticators)
+            .build()
+        prompt.authenticate(info)
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PhasorAndroidApp(
+    viewModel: PhasorViewModel,
+    onRequestBiometricUnlock: () -> Unit
+) {
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    var bottomTab by remember { mutableIntStateOf(0) } // 0=任务, 1=助手, 2=主机
+    var addingHost by remember { mutableStateOf(false) }
+    var showApprovalsSheet by remember { mutableStateOf(false) }
+
+    LaunchedEffect(state.unlocked, state.biometricLockEnabled) {
+        if (!state.unlocked && state.biometricLockEnabled) {
+            onRequestBiometricUnlock()
         }
-        if (needed.isNotEmpty()) {
-            ActivityCompat.requestPermissions(this, needed.toTypedArray(), 1042)
+    }
+
+    if (!state.unlocked) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(PhasorColors.PorcelainCanvas),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Icon(
+                    Icons.Rounded.Fingerprint,
+                    contentDescription = null,
+                    tint = PhasorColors.M3Primary,
+                    modifier = Modifier.size(48.dp)
+                )
+                Text("Phasor 已锁定", style = MaterialTheme.typography.titleLarge)
+                Button(onClick = onRequestBiometricUnlock) {
+                    Text("验证指纹 / 面容解锁")
+                }
+            }
+        }
+        return
+    }
+
+    val activeHost = state.activeHost
+    if (activeHost == null || addingHost) {
+        HostConnectScreen(
+            hosts = state.hosts,
+            pairingBusy = state.pairingBusy,
+            errorBanner = state.errorBanner,
+            onScanQr = { raw ->
+                addingHost = false
+                viewModel.pairFromScannedText(raw)
+            },
+            onPairManual = { url, code, token, name ->
+                addingHost = false
+                viewModel.pairAndConnect(url, code, token, name)
+            },
+            onSelectHost = { host ->
+                addingHost = false
+                viewModel.selectHost(host)
+            },
+            onRemoveHost = { viewModel.removeHost(it) }
+        )
+        return
+    }
+
+    val selectedTask = state.tasks.firstOrNull { it.id == state.selectedTaskId }
+    if (selectedTask != null) {
+        TaskDetailScreen(
+            task = selectedTask,
+            allTasks = state.tasks,
+            agents = state.agents,
+            runs = state.runsByTask[selectedTask.id].orEmpty(),
+            nodes = state.nodesByTask[selectedTask.id].orEmpty(),
+            diff = state.diffByTask[selectedTask.id],
+            approvals = state.approvals.filter { it.taskId == selectedTask.id },
+            questions = state.questions.filter { it.taskId == selectedTask.id },
+            sendingPrompt = state.sendingPrompt,
+            onBack = { viewModel.selectTask(null) },
+            onRefresh = { viewModel.loadTaskDetails(selectedTask.id) },
+            onSelectTask = { viewModel.selectTask(it) },
+            onSendPrompt = { prompt -> viewModel.sendTaskPrompt(selectedTask.id, prompt) },
+            onCancelRun = { viewModel.cancelActiveRun(selectedTask.id) },
+            onResolveApproval = { id, decision -> viewModel.resolveApproval(id, decision) },
+            onAnswerQuestion = { id, answers, cancelled ->
+                viewModel.answerQuestion(id, answers, cancelled)
+            },
+            onUpdateTaskSettings = { agentId, model, mode ->
+                viewModel.updateTaskSettings(
+                    taskId = selectedTask.id,
+                    activeAgentId = agentId,
+                    activeModel = model,
+                    executionMode = mode
+                )
+            },
+            onFollowUpDelegation = { runId, prompt ->
+                viewModel.followUpDelegation(selectedTask.id, runId, prompt)
+            },
+            onCreateSubTopic = { parentId, title, agentId, worktreeMode, prompt ->
+                viewModel.createSubTopic(parentId, title, agentId, worktreeMode, prompt)
+            },
+            onMergeSubTopic = {
+                viewModel.mergeSubTopicToParent(selectedTask.id, autoContinueParent = true)
+            }
+        )
+        return
+    }
+
+    val pendingCount = state.approvals.size + state.questions.size
+
+    if (showApprovalsSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showApprovalsSheet = false },
+            containerColor = PhasorColors.PorcelainCanvas
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 280.dp, max = 580.dp)
+            ) {
+                ApprovalsInboxScreen(
+                    approvals = state.approvals,
+                    questions = state.questions,
+                    onResolveApproval = { id, decision -> viewModel.resolveApproval(id, decision) },
+                    onAnswerQuestion = { id, answers, cancelled ->
+                        viewModel.answerQuestion(id, answers, cancelled)
+                    }
+                )
+            }
+        }
+    }
+
+    Scaffold(
+        containerColor = PhasorColors.PorcelainCanvas,
+        bottomBar = {
+            NavigationBar(
+                containerColor = PhasorColors.M3SurfaceContainer,
+                tonalElevation = 0.dp
+            ) {
+                NavigationBarItem(
+                    selected = bottomTab == 0,
+                    onClick = { bottomTab = 0 },
+                    colors = NavigationBarItemDefaults.colors(
+                        selectedIconColor = PhasorColors.M3OnPrimaryContainer,
+                        selectedTextColor = PhasorColors.M3OnPrimaryContainer,
+                        indicatorColor = PhasorColors.M3SecondaryContainer,
+                        unselectedIconColor = PhasorColors.InkSecondary,
+                        unselectedTextColor = PhasorColors.InkSecondary
+                    ),
+                    icon = {
+                        BadgedBox(
+                            badge = {
+                                if (pendingCount > 0) {
+                                    Badge(
+                                        containerColor = PhasorColors.Amber,
+                                        contentColor = Color.White
+                                    ) { Text("$pendingCount") }
+                                }
+                            }
+                        ) {
+                            Icon(Icons.Rounded.ChatBubbleOutline, contentDescription = "任务")
+                        }
+                    },
+                    label = { Text("任务") }
+                )
+                NavigationBarItem(
+                    selected = bottomTab == 1,
+                    onClick = { bottomTab = 1 },
+                    colors = NavigationBarItemDefaults.colors(
+                        selectedIconColor = PhasorColors.M3OnPrimaryContainer,
+                        selectedTextColor = PhasorColors.M3OnPrimaryContainer,
+                        indicatorColor = PhasorColors.M3SecondaryContainer,
+                        unselectedIconColor = PhasorColors.InkSecondary,
+                        unselectedTextColor = PhasorColors.InkSecondary
+                    ),
+                    icon = { Icon(Icons.Rounded.SmartToy, contentDescription = "助手") },
+                    label = { Text("助手") }
+                )
+                NavigationBarItem(
+                    selected = bottomTab == 2,
+                    onClick = { bottomTab = 2 },
+                    colors = NavigationBarItemDefaults.colors(
+                        selectedIconColor = PhasorColors.M3OnPrimaryContainer,
+                        selectedTextColor = PhasorColors.M3OnPrimaryContainer,
+                        indicatorColor = PhasorColors.M3SecondaryContainer,
+                        unselectedIconColor = PhasorColors.InkSecondary,
+                        unselectedTextColor = PhasorColors.InkSecondary
+                    ),
+                    icon = { Icon(Icons.Rounded.LaptopMac, contentDescription = "主机") },
+                    label = { Text("主机") }
+                )
+            }
+        }
+    ) { padding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+        ) {
+            when (bottomTab) {
+                0 -> TasksScreen(
+                    hostName = activeHost.name,
+                    connectionState = state.connectionState,
+                    tasks = state.tasks,
+                    agents = state.agents,
+                    approvals = state.approvals,
+                    questions = state.questions,
+                    diffByTask = state.diffByTask,
+                    loading = state.loadingTasks,
+                    onRefresh = { viewModel.refreshWorkspace() },
+                    onSelectTask = { viewModel.selectTask(it) },
+                    onOpenApprovals = { showApprovalsSheet = true },
+                    onCreateTask = { title, repo, agent, prompt, desc, useWorktree ->
+                        viewModel.createTask(title, repo, agent, prompt, desc, useWorktree)
+                    }
+                )
+
+                1 -> BotScreen(
+                    botState = state.botState,
+                    sending = state.sendingBot,
+                    onSend = { viewModel.sendBotMessage(it) },
+                    onCancel = { viewModel.cancelBot() }
+                )
+
+                2 -> HostsSettingsScreen(
+                    hosts = state.hosts,
+                    activeHost = activeHost,
+                    health = state.hostHealth,
+                    connectionState = state.connectionState,
+                    biometricLockEnabled = state.biometricLockEnabled,
+                    onSelectHost = { viewModel.selectHost(it) },
+                    onRemoveHost = { viewModel.removeHost(it) },
+                    onAddNewHost = { addingHost = true },
+                    onToggleBiometric = { viewModel.setBiometricLock(it) }
+                )
+            }
         }
     }
 }

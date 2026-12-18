@@ -1,0 +1,77 @@
+name: Mobile Native Builds (Android & iOS)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'apps/mobile/android/**'
+      - 'apps/mobile/ios/**'
+      - '.github/workflows/mobile-native.yml'
+  pull_request:
+    paths:
+      - 'apps/mobile/android/**'
+      - 'apps/mobile/ios/**'
+      - '.github/workflows/mobile-native.yml'
+  workflow_dispatch:
+
+jobs:
+  android:
+    name: Android Native (Kotlin + Compose)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Gradle 8.9
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Run Android unit tests & assemble Debug APK
+        working-directory: apps/mobile/android
+        run: gradle testDebugUnitTest assembleDebug --no-daemon
+
+      - name: Upload Android Debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Phasor-Android-debug-apk
+          path: apps/mobile/android/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 14
+
+  ios:
+    name: iOS Native (SwiftUI)
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        working-directory: apps/mobile/ios
+        run: xcodegen generate
+
+      - name: Build & test iOS Simulator target
+        working-directory: apps/mobile/ios
+        run: |
+          SIM_ID=$(xcrun simctl list devices available iPhone --json | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; devs=[x for r in sorted(d.keys(), reverse=True) for x in d[r] if 'iPhone' in x.get('name','') and x.get('isAvailable')]; print(devs[0]['udid'] if devs else '')")
+          if [ -n "$SIM_ID" ]; then
+            xcodebuild test \
+              -project PhasorMobile.xcodeproj \
+              -scheme PhasorMobile \
+              -destination "platform=iOS Simulator,id=$SIM_ID" \
+              CODE_SIGNING_ALLOWED=NO
+          else
+            xcodebuild build \
+              -project PhasorMobile.xcodeproj \
+              -scheme PhasorMobile \
+              -destination "generic/platform=iOS Simulator" \
+              CODE_SIGNING_ALLOWED=NO
+          fi
