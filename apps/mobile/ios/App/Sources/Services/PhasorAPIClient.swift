@@ -195,6 +195,21 @@ final class PhasorAPIClient {
         try await requestVoid(baseUrl: baseUrl, token: token, path: "/api/bot/cancel", method: "POST")
     }
 
+    func correctVoiceText(
+        baseUrl: String,
+        token: String,
+        text: String,
+        taskId: String? = nil
+    ) async throws -> VoiceCorrectResponse {
+        try await request(
+            baseUrl: baseUrl,
+            token: token,
+            path: "/api/voice/correct",
+            method: "POST",
+            body: VoiceCorrectRequest(text: text, taskId: taskId)
+        )
+    }
+
     private func buildRequest(
         baseUrl: String,
         token: String,

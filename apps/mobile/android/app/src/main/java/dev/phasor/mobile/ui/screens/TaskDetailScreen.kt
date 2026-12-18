@@ -1,5 +1,9 @@
 package dev.phasor.mobile.ui.screens
 
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -26,11 +30,15 @@ import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Hub
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.MicOff
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Timeline
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VerifiedUser
+import androidx.compose.material.icons.rounded.VolumeOff
+import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -38,11 +46,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import dev.phasor.mobile.data.VoiceUiState
 import dev.phasor.mobile.model.*
 import dev.phasor.mobile.ui.components.AgentBrandIcon
 import dev.phasor.mobile.ui.components.ModelBrandIcon
@@ -151,11 +162,17 @@ fun TaskDetailScreen(
     approvals: List<ApprovalRequest>,
     questions: List<UserQuestionRequest>,
     sendingPrompt: Boolean,
+    autoSubmitVoice: Boolean = false,
+    voiceState: VoiceUiState = VoiceUiState(),
     onBack: () -> Unit,
     onRefresh: () -> Unit,
     onSelectTask: (String) -> Unit,
     onSendPrompt: (String) -> Unit,
     onCancelRun: () -> Unit,
+    onToggleVoice: ((String) -> Unit) -> Unit = {},
+    onStopVoice: () -> Unit = {},
+    onToggleAutoSubmitVoice: (Boolean) -> Unit = {},
+    onToggleSpeak: (messageId: String, text: String) -> Unit = { _, _ -> },
     onResolveApproval: (String, String) -> Unit,
     onAnswerQuestion: (String, Map<String, List<String>>, Boolean) -> Unit,
     onUpdateTaskSettings: (agentId: String?, model: String?, executionMode: String?) -> Unit,
@@ -166,10 +183,31 @@ fun TaskDetailScreen(
     var promptText by remember { mutableStateOf("") }
     var sheetMode by remember { mutableStateOf<WorkbenchSheetMode?>(null) }
     var activeDelegation by remember { mutableStateOf<ConversationBlock.DelegationItem?>(null) }
-
+    val context = LocalContext.current
     val isRunning = remember(runs) {
         runs.any { it.status == "running" || it.status == "queued" }
     }
+
+    val startVoiceCapture: () -> Unit = {
+        onToggleVoice { recognized ->
+            val merged = if (promptText.isBlank()) recognized else "${promptText.trim()} $recognized"
+            if (autoSubmitVoice && !isRunning && !sendingPrompt && merged.isNotBlank()) {
+                promptText = ""
+                onSendPrompt(merged)
+            } else {
+                promptText = merged
+            }
+        }
+    }
+
+    val micPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            startVoiceCapture()
+        }
+    }
+
     val chatListState = rememberLazyListState()
     val blocks = remember(nodes) { groupConversationBlocks(nodes) }
 
@@ -220,6 +258,8 @@ fun TaskDetailScreen(
             diff = diff,
             approvals = approvals,
             questions = questions,
+            autoSubmitVoice = autoSubmitVoice,
+            onToggleAutoSubmitVoice = onToggleAutoSubmitVoice,
             onUpdateTaskSettings = onUpdateTaskSettings,
             onResolveApproval = onResolveApproval,
             onAnswerQuestion = onAnswerQuestion,
@@ -407,15 +447,78 @@ fun TaskDetailScreen(
             }
         },
         bottomBar = {
-            // Single-Row Floating Material 3 Tonal Capsule Composer
-            Box(
+            // Single-Row Floating Material 3 Tonal Capsule Composer + Voice Feedback Strip
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(PhasorColors.PorcelainCanvas)
                     .navigationBarsPadding()
                     .imePadding()
-                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
+                if (voiceState.listening || voiceState.transcribing || !voiceState.error.isNullOrBlank() || !voiceState.toast.isNullOrBlank()) {
+                    val (bg, fg, label) = when {
+                        !voiceState.error.isNullOrBlank() -> Triple(PhasorColors.RoseSoft, PhasorColors.Rose, voiceState.error)
+                        voiceState.listening -> Triple(
+                            PhasorColors.RoseSoft,
+                            PhasorColors.Rose,
+                            voiceState.interimText.ifBlank { "正在聆听，说完点麦克风填入输入框..." }
+                        )
+                        voiceState.transcribing -> Triple(PhasorColors.SkySoft, PhasorColors.M3Primary, "正在转写并纠偏项目术语...")
+                        else -> Triple(PhasorColors.EmeraldSoft, PhasorColors.Emerald, voiceState.toast.orEmpty())
+                    }
+                    Surface(
+                        color = bg,
+                        shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(1.dp, fg.copy(alpha = 0.25f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                        ) {
+                            if (voiceState.transcribing) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(13.dp),
+                                    strokeWidth = 1.8.dp,
+                                    color = fg
+                                )
+                            } else if (voiceState.listening) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(8.dp)
+                                        .clip(CircleShape)
+                                        .background(fg)
+                                )
+                            }
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = fg,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (voiceState.listening) {
+                                Surface(
+                                    onClick = onStopVoice,
+                                    color = PhasorColors.Rose,
+                                    shape = RoundedCornerShape(999.dp)
+                                ) {
+                                    Text(
+                                        text = "完成",
+                                        color = Color.White,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
                 Surface(
                     color = PhasorColors.CardWhite,
                     shape = RoundedCornerShape(28.dp),
@@ -461,6 +564,39 @@ fun TaskDetailScreen(
                             ),
                             modifier = Modifier.weight(1f)
                         )
+
+                        // Native Voice-to-Text Mic Button
+                        IconButton(
+                            onClick = {
+                                if (voiceState.listening) {
+                                    onStopVoice()
+                                } else {
+                                    val granted = ContextCompat.checkSelfPermission(
+                                        context,
+                                        Manifest.permission.RECORD_AUDIO
+                                    ) == PackageManager.PERMISSION_GRANTED
+                                    if (granted) {
+                                        startVoiceCapture()
+                                    } else {
+                                        micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                    }
+                                }
+                            },
+                            enabled = !voiceState.transcribing,
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (voiceState.listening) PhasorColors.RoseSoft else Color.Transparent
+                                )
+                        ) {
+                            Icon(
+                                imageVector = if (voiceState.listening) Icons.Rounded.MicOff else Icons.Rounded.Mic,
+                                contentDescription = if (voiceState.listening) "停止语音输入" else "语音转文字",
+                                tint = if (voiceState.listening) PhasorColors.Rose else PhasorColors.InkSecondary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
 
                         if (isRunning) {
                             FilledIconButton(
@@ -605,7 +741,14 @@ fun TaskDetailScreen(
                                 AssistantMessageCard(
                                     node = block.node,
                                     fallbackAgentId = task.activeAgentId,
-                                    fallbackModel = task.activeModel
+                                    fallbackModel = task.activeModel,
+                                    isSpeaking = voiceState.speakingMessageId == block.node.id,
+                                    onToggleSpeak = {
+                                        onToggleSpeak(
+                                            block.node.id,
+                                            block.node.content.ifBlank { block.node.title }
+                                        )
+                                    }
                                 )
                             }
 
@@ -919,7 +1062,9 @@ private fun InlineDelegationCard(
 private fun AssistantMessageCard(
     node: EventNode,
     fallbackAgentId: String,
-    fallbackModel: String?
+    fallbackModel: String?,
+    isSpeaking: Boolean = false,
+    onToggleSpeak: () -> Unit = {}
 ) {
     val agentId = node.agentId.ifBlank { fallbackAgentId }
     val modelName = node.meta["model"]?.jsonPrimitive?.contentOrNull ?: fallbackModel
@@ -935,41 +1080,59 @@ private fun AssistantMessageCard(
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            // Clean single-line brand header
+            // Clean single-line brand header + lightweight TTS read-aloud toggle
             Row(
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                AgentBrandIcon(agentId = agentId, size = 16.dp)
-                Text(
-                    text = agentDisplayName(agentId),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = PhasorColors.InkPrimary
-                )
-                if (modelShort.isNotBlank()) {
-                    Surface(
-                        color = PhasorColors.M3SurfaceContainer,
-                        shape = RoundedCornerShape(999.dp)
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    AgentBrandIcon(agentId = agentId, size = 16.dp)
+                    Text(
+                        text = agentDisplayName(agentId),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = PhasorColors.InkPrimary
+                    )
+                    if (modelShort.isNotBlank()) {
+                        Surface(
+                            color = PhasorColors.M3SurfaceContainer,
+                            shape = RoundedCornerShape(999.dp)
                         ) {
-                            ModelBrandIcon(
-                                modelName = modelName,
-                                fallbackAgentId = agentId,
-                                size = 11.dp
-                            )
-                            Text(
-                                text = modelShort,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = PhasorColors.InkSecondary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                            ) {
+                                ModelBrandIcon(
+                                    modelName = modelName,
+                                    fallbackAgentId = agentId,
+                                    size = 11.dp
+                                )
+                                Text(
+                                    text = modelShort,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = PhasorColors.InkSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                     }
+                }
+                IconButton(
+                    onClick = onToggleSpeak,
+                    modifier = Modifier.size(28.dp)
+                ) {
+                    Icon(
+                        imageVector = if (isSpeaking) Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp,
+                        contentDescription = if (isSpeaking) "停止朗读" else "语音朗读",
+                        tint = if (isSpeaking) PhasorColors.M3Primary else PhasorColors.InkMuted,
+                        modifier = Modifier.size(16.dp)
+                    )
                 }
             }
 
@@ -1132,6 +1295,8 @@ private fun WorkbenchAndControlSheet(
     diff: DiffResponse?,
     approvals: List<ApprovalRequest>,
     questions: List<UserQuestionRequest>,
+    autoSubmitVoice: Boolean = false,
+    onToggleAutoSubmitVoice: (Boolean) -> Unit = {},
     onUpdateTaskSettings: (agentId: String?, model: String?, executionMode: String?) -> Unit,
     onResolveApproval: (String, String) -> Unit,
     onAnswerQuestion: (String, Map<String, List<String>>, Boolean) -> Unit,
@@ -1353,6 +1518,44 @@ private fun WorkbenchAndControlSheet(
                                         }
                                     }
                                 }
+                            }
+                        }
+                        // Voice Auto-Send Quick Toggle
+                        Surface(
+                            color = PhasorColors.PorcelainCanvas,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Mic,
+                                        contentDescription = null,
+                                        tint = PhasorColors.M3Primary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Column {
+                                        Text("语音说完自动发送", style = MaterialTheme.typography.labelMedium)
+                                        Text(
+                                            "关闭时默认先填入输入框供微调",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = PhasorColors.InkMuted
+                                        )
+                                    }
+                                }
+                                Switch(
+                                    checked = autoSubmitVoice,
+                                    onCheckedChange = onToggleAutoSubmitVoice
+                                )
                             }
                         }
                     }

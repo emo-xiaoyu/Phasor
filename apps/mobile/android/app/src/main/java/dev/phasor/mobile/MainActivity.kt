@@ -161,11 +161,17 @@ private fun PhasorAndroidApp(
             approvals = state.approvals.filter { it.taskId == selectedTask.id },
             questions = state.questions.filter { it.taskId == selectedTask.id },
             sendingPrompt = state.sendingPrompt,
+            autoSubmitVoice = state.autoSubmitVoice,
+            voiceState = state.voiceState,
             onBack = { viewModel.selectTask(null) },
             onRefresh = { viewModel.loadTaskDetails(selectedTask.id) },
             onSelectTask = { viewModel.selectTask(it) },
             onSendPrompt = { prompt -> viewModel.sendTaskPrompt(selectedTask.id, prompt) },
             onCancelRun = { viewModel.cancelActiveRun(selectedTask.id) },
+            onToggleVoice = { onText -> viewModel.toggleVoiceInput(selectedTask.id, onText) },
+            onStopVoice = { viewModel.stopVoiceListening() },
+            onToggleAutoSubmitVoice = { viewModel.setAutoSubmitVoice(it) },
+            onToggleSpeak = { msgId, text -> viewModel.toggleSpeakMessage(msgId, text) },
             onResolveApproval = { id, decision -> viewModel.resolveApproval(id, decision) },
             onAnswerQuestion = { id, answers, cancelled ->
                 viewModel.answerQuestion(id, answers, cancelled)
@@ -310,8 +316,13 @@ private fun PhasorAndroidApp(
                 1 -> BotScreen(
                     botState = state.botState,
                     sending = state.sendingBot,
+                    autoSubmitVoice = state.autoSubmitVoice,
+                    voiceState = state.voiceState,
                     onSend = { viewModel.sendBotMessage(it) },
-                    onCancel = { viewModel.cancelBot() }
+                    onCancel = { viewModel.cancelBot() },
+                    onToggleVoice = { onText -> viewModel.toggleVoiceInput(null, onText) },
+                    onStopVoice = { viewModel.stopVoiceListening() },
+                    onToggleSpeak = { msgId, text -> viewModel.toggleSpeakMessage(msgId, text) }
                 )
 
                 2 -> HostsSettingsScreen(
@@ -320,6 +331,7 @@ private fun PhasorAndroidApp(
                     health = state.hostHealth,
                     connectionState = state.connectionState,
                     biometricLockEnabled = state.biometricLockEnabled,
+                    autoSubmitVoice = state.autoSubmitVoice,
                     availableUpdate = state.availableUpdate,
                     checkingUpdate = state.checkingUpdate,
                     downloadingUpdate = state.downloadingUpdate,
@@ -330,6 +342,7 @@ private fun PhasorAndroidApp(
                     onRemoveHost = { viewModel.removeHost(it) },
                     onAddNewHost = { addingHost = true },
                     onToggleBiometric = { viewModel.setBiometricLock(it) },
+                    onToggleAutoSubmitVoice = { viewModel.setAutoSubmitVoice(it) },
                     onCheckUpdates = { viewModel.checkForUpdates(manual = true) },
                     onInstallUpdate = { viewModel.downloadAndInstallUpdate() }
                 )

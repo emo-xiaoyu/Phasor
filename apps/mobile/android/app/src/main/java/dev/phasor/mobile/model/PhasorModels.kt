@@ -302,6 +302,34 @@ data class WsEnvelope(
     val payload: JsonElement
 )
 
+@Serializable
+data class VoiceCorrectRequest(
+    val text: String,
+    val taskId: String? = null
+)
+
+@Serializable
+data class VoiceCorrectResponse(
+    val text: String = "",
+    val appliedHotwords: List<String> = emptyList()
+)
+
+@Serializable
+data class VoiceTranscribeRequest(
+    val audioBase64: String,
+    val mimeType: String = "audio/mp4",
+    val language: String = "zh-CN",
+    val taskId: String? = null
+)
+
+@Serializable
+data class VoiceTranscribeResponse(
+    val text: String = "",
+    val rawText: String = "",
+    val engine: String = "",
+    val appliedHotwords: List<String> = emptyList()
+)
+
 enum class ConnectionState {
     DISCONNECTED,
     CONNECTING,

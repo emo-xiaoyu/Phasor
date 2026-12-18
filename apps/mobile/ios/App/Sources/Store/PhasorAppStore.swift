@@ -8,11 +8,13 @@ final class PhasorAppStore {
     let vault = KeychainHostVault()
     let api = PhasorAPIClient()
     let ws: PhasorWebSocketClient
+    let voice = VoiceAssistantService()
 
     var hosts: [DesktopHostProfile] = []
     var activeHost: DesktopHostProfile?
     var connectionState: ConnectionState = .disconnected
     var biometricLockEnabled: Bool = false
+    var autoSubmitVoice: Bool = false
     var unlocked: Bool = true
     var pairingBusy: Bool = false
     var errorBanner: String?
@@ -46,6 +48,7 @@ final class PhasorAppStore {
         let savedActiveId = vault.activeHostId()
         self.activeHost = hosts.first(where: { $0.id == savedActiveId }) ?? hosts.first
         self.biometricLockEnabled = vault.isBiometricLockEnabled()
+        self.autoSubmitVoice = vault.isAutoSubmitVoiceEnabled()
         self.unlocked = !biometricLockEnabled || activeHost == nil
 
         ws.onStateChange = { [weak self] state in
@@ -120,6 +123,61 @@ final class PhasorAppStore {
     func setBiometricLock(_ enabled: Bool) {
         vault.setBiometricLockEnabled(enabled)
         biometricLockEnabled = enabled
+    }
+
+    func setAutoSubmitVoice(_ enabled: Bool) {
+        vault.setAutoSubmitVoiceEnabled(enabled)
+        autoSubmitVoice = enabled
+    }
+
+    func toggleVoiceInput(taskId: String?, onTranscriptReady: @escaping (String) -> Void) {
+        if voice.isListening {
+            voice.stopListening()
+            return
+        }
+        voice.startListening { [weak self] rawText in
+            guard let self else { return }
+            let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return }
+            guard let host = self.activeHost else {
+                onTranscriptReady(trimmed)
+                return
+            }
+            let token = self.vault.token(for: host.id)
+            self.voice.isTranscribing = true
+            Task { [weak self] in
+                guard let self else { return }
+                var finalText = trimmed
+                do {
+                    let corrected = try await self.api.correctVoiceText(
+                        baseUrl: host.baseUrl,
+                        token: token,
+                        text: trimmed,
+                        taskId: taskId
+                    )
+                    if let candidate = corrected.text?.trimmingCharacters(in: .whitespacesAndNewlines),
+                       !candidate.isEmpty {
+                        finalText = candidate
+                    }
+                    if let words = corrected.appliedHotwords, !words.isEmpty {
+                        let preview = words.prefix(3).joined(separator: " / ")
+                        self.voice.showToast("已校正术语：\(preview)")
+                    }
+                } catch {
+                    // Fallback gracefully to the raw device transcript if the desktop endpoint is unreachable.
+                }
+                self.voice.isTranscribing = false
+                onTranscriptReady(finalText)
+            }
+        }
+    }
+
+    func stopVoiceListening() {
+        voice.stopListening()
+    }
+
+    func toggleSpeakMessage(id: String, text: String) {
+        voice.toggleSpeak(messageId: id, rawText: text)
     }
 
     func onForeground() {

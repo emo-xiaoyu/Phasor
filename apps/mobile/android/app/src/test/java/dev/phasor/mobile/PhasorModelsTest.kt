@@ -2,6 +2,7 @@ package dev.phasor.mobile
 
 import dev.phasor.mobile.data.AppVersionComparator
 import dev.phasor.mobile.data.PairingUriParser
+import dev.phasor.mobile.data.VoiceTextSanitizer
 import dev.phasor.mobile.model.TaskItem
 import dev.phasor.mobile.model.WsEnvelope
 import kotlinx.serialization.json.Json
@@ -116,5 +117,15 @@ class PhasorModelsTest {
             )
         )
         assertEquals("https://example.com/android.apk", picked)
+    }
+
+    @Test
+    fun stripsMarkdownForTtsReadAloud() {
+        val raw = "## 总结\n已修复 `AuthGuard` 并将 **v4.0.0** 推送至 [GitHub](https://github.com/emo-xiaoyu/Phasor)\n```kotlin\nval x = 1\n```"
+        val clean = VoiceTextSanitizer.stripMarkdown(raw)
+        assertTrue(clean.contains("总结"))
+        assertTrue(clean.contains("AuthGuard"))
+        assertTrue(clean.contains("代码块已省略"))
+        assertEquals(false, clean.contains("https://"))
     }
 }

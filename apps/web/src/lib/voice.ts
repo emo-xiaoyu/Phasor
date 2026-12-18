@@ -473,3 +473,71 @@ export function useVoiceInput(options: UseVoiceInputOptions): UseVoiceInputState
     stop
   };
 }
+
+let activeReadAloudId: string | null = null;
+
+export function stripMarkdownForSpeech(raw: string): string {
+  return raw
+    .replace(/```[\s\S]*?```/g, ' 代码块已省略 ')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/!\[([^\]]*)\]\([^)]+\)/g, '$1')
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .replace(/https?:\/\/\S+/g, '')
+    .replace(/^#{1,6}\s+/gm, '')
+    .replace(/[*_~>-]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function stopReadAloud(): void {
+  activeReadAloudId = null;
+  if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+    try {
+      window.speechSynthesis.cancel();
+    } catch {
+      // ignore
+    }
+  }
+}
+
+export function toggleReadAloud(
+  id: string,
+  text: string,
+  lang = 'zh-CN',
+  onFinished?: () => void
+): boolean {
+  if (!isBrowserTtsSupported()) return false;
+  const synth = window.speechSynthesis;
+  if (activeReadAloudId === id && synth.speaking) {
+    stopReadAloud();
+    return false;
+  }
+
+  const clean = stripMarkdownForSpeech(text).slice(0, 1800);
+  if (!clean) return false;
+
+  try {
+    synth.cancel();
+    const utterance = new SpeechSynthesisUtterance(clean);
+    utterance.lang = lang;
+    utterance.rate = 1.05;
+    activeReadAloudId = id;
+    utterance.onend = () => {
+      if (activeReadAloudId === id) {
+        activeReadAloudId = null;
+        onFinished?.();
+      }
+    };
+    utterance.onerror = () => {
+      if (activeReadAloudId === id) {
+        activeReadAloudId = null;
+        onFinished?.();
+      }
+    };
+    synth.speak(utterance);
+    return true;
+  } catch {
+    activeReadAloudId = null;
+    return false;
+  }
+}

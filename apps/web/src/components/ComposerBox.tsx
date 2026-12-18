@@ -113,6 +113,7 @@ export function ComposerBox({
     specialists,
     quotas,
     settings,
+    saveSettings,
     nodesByTask,
     runsByTask,
     filesByTask,
@@ -178,6 +179,7 @@ export function ComposerBox({
   const [currentGitBranch, setCurrentGitBranch] = useState<string | null>(null);
   const [switchingBranch, setSwitchingBranch] = useState(false);
   const [voiceToast, setVoiceToast] = useState<string | null>(null);
+  const [pendingVoiceAutoSubmit, setPendingVoiceAutoSubmit] = useState(false);
   const [agentSlashCommands, setAgentSlashCommands] = useState<AgentSlashCommand[]>(() =>
     getSlashCommandsForAgent(task.activeAgentId)
   );
@@ -196,8 +198,34 @@ export function ComposerBox({
         );
         setTimeout(() => setVoiceToast(null), 3200);
       }
+      if (settings.voice?.autoSubmitAfterVoice && text.trim()) {
+        setPendingVoiceAutoSubmit(true);
+      }
     }
   });
+
+  useEffect(() => {
+    if (!pendingVoiceAutoSubmit) return;
+    setPendingVoiceAutoSubmit(false);
+    if (prompt.trim() && !sending) {
+      void handleSend();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingVoiceAutoSubmit]);
+
+  const handleToggleAutoSubmitAfterVoice = async () => {
+    const nextValue = !settings.voice?.autoSubmitAfterVoice;
+    try {
+      await saveSettings({
+        voice: {
+          ...settings.voice,
+          autoSubmitAfterVoice: nextValue
+        }
+      });
+    } catch {
+      // Ignore update errors
+    }
+  };
 
   useEffect(() => {
     if (!settings.voice?.enabled || variant !== 'full') return;
@@ -1698,6 +1726,62 @@ export function ComposerBox({
             </div>
           )}
 
+          {/* Mobile Voice Live Waveform / Interim Transcript / Status Strip */}
+          {(voice.listening || voice.transcribing || voiceToast || voice.error) && (
+            <div
+              className={`mb-2 flex items-center gap-2 rounded-2xl border px-3 py-1.5 text-[11.5px] ${
+                voice.error
+                  ? 'border-rose-200 bg-rose-50 text-rose-700'
+                  : voice.listening
+                    ? 'border-rose-200/90 bg-rose-50/90 text-rose-700'
+                    : voice.transcribing
+                      ? 'border-sky-200 bg-sky-50 text-sky-700'
+                      : 'border-emerald-200 bg-emerald-50 text-emerald-700'
+              }`}
+            >
+              {voice.listening && (
+                <span className="flex h-3.5 items-end gap-0.5">
+                  <span
+                    className="w-0.5 rounded-full bg-rose-500 transition-all"
+                    style={{ height: `${Math.max(25, Math.round(voice.audioLevel * 100))}%` }}
+                  />
+                  <span
+                    className="w-0.5 rounded-full bg-rose-500 transition-all"
+                    style={{ height: `${Math.max(40, Math.round(voice.audioLevel * 95))}%` }}
+                  />
+                  <span
+                    className="w-0.5 rounded-full bg-rose-500 transition-all"
+                    style={{ height: `${Math.max(25, Math.round(voice.audioLevel * 80))}%` }}
+                  />
+                </span>
+              )}
+              {voice.transcribing && <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />}
+              <span className="min-w-0 flex-1 truncate font-medium">
+                {voice.error
+                  ? voice.error
+                  : voice.transcribing
+                    ? locale === 'zh'
+                      ? '正在转写并纠偏项目术语...'
+                      : 'Transcribing & correcting terms...'
+                    : voice.listening
+                      ? voice.interimText ||
+                        (locale === 'zh'
+                          ? '正在聆听，说完点右侧麦克风填入输入框...'
+                          : 'Listening… tap mic to finish')
+                      : voiceToast}
+              </span>
+              {voice.listening && (
+                <button
+                  type="button"
+                  onClick={() => voice.stop()}
+                  className="shrink-0 rounded-full bg-rose-600 px-2 py-0.5 text-[10.5px] font-semibold text-white"
+                >
+                  {locale === 'zh' ? '完成' : 'Done'}
+                </button>
+              )}
+            </div>
+          )}
+
           <div
             className={`flex items-end gap-1.5 rounded-[26px] border border-slate-200/90 bg-slate-100/85 p-1.5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.08)] transition focus-within:border-slate-300 focus-within:bg-white ${
               activeRun ? 'phasor-composer-running' : ''
@@ -2001,6 +2085,30 @@ export function ComposerBox({
                           </span>
                         </button>
                       )}
+
+                      <button
+                        type="button"
+                        onClick={() => void handleToggleAutoSubmitAfterVoice()}
+                        className="flex w-full items-center justify-between px-3.5 py-3 text-left active:bg-slate-100"
+                      >
+                        <span className="flex items-center gap-1.5 text-slate-600">
+                          <Mic className="h-3.5 w-3.5 text-sky-600" />
+                          <span>
+                            {locale === 'zh' ? '语音说完自动发送' : 'Auto-send after voice'}
+                          </span>
+                        </span>
+                        <span
+                          className={`inline-flex h-5 w-9 items-center rounded-full p-0.5 transition ${
+                            settings.voice?.autoSubmitAfterVoice ? 'bg-sky-600' : 'bg-slate-300'
+                          }`}
+                        >
+                          <span
+                            className={`h-4 w-4 rounded-full bg-white shadow-2xs transition ${
+                              settings.voice?.autoSubmitAfterVoice ? 'translate-x-4' : 'translate-x-0'
+                            }`}
+                          />
+                        </span>
+                      </button>
 
                       <div className="flex items-center justify-between px-3.5 py-2.5">
                         <ContextUsageRing usage={contextUsage} variant="composer" />

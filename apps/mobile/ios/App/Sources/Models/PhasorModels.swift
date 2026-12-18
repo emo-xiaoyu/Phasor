@@ -382,6 +382,21 @@ public struct BotDeltaPayload: Codable {
     public let done: Bool?
 }
 
+public struct VoiceCorrectRequest: Encodable {
+    public let text: String
+    public let taskId: String?
+
+    public init(text: String, taskId: String? = nil) {
+        self.text = text
+        self.taskId = taskId
+    }
+}
+
+public struct VoiceCorrectResponse: Decodable {
+    public let text: String?
+    public let appliedHotwords: [String]?
+}
+
 public enum ConnectionState: String {
     case disconnected
     case connecting

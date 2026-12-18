@@ -13,6 +13,8 @@ import dev.phasor.mobile.data.PairingUriParser
 import dev.phasor.mobile.data.PhasorApiClient
 import dev.phasor.mobile.data.PhasorApiException
 import dev.phasor.mobile.data.PhasorWebSocketManager
+import dev.phasor.mobile.data.VoiceAssistantController
+import dev.phasor.mobile.data.VoiceUiState
 import java.io.File
 import dev.phasor.mobile.model.*
 import dev.phasor.mobile.widgets.PhasorStatusWidgetProvider
@@ -54,7 +56,9 @@ data class PhasorUiState(
     val downloadingUpdate: Boolean = false,
     val downloadProgress: Float = 0f,
     val downloadedApkPath: String? = null,
-    val updateStatusMessage: String? = null
+    val updateStatusMessage: String? = null,
+    val autoSubmitVoice: Boolean = false,
+    val voiceState: VoiceUiState = VoiceUiState()
 )
 
 class PhasorViewModel(application: Application) : AndroidViewModel(application) {
@@ -62,6 +66,7 @@ class PhasorViewModel(application: Application) : AndroidViewModel(application) 
     private val api = PhasorApiClient()
     private val ws = PhasorWebSocketManager(api, viewModelScope)
     private val updater = AppUpdateManager(api.httpClient())
+    private val voice = VoiceAssistantController(application)
 
     private val _uiState = MutableStateFlow(PhasorUiState())
     val uiState: StateFlow<PhasorUiState> = _uiState.asStateFlow()
@@ -71,14 +76,22 @@ class PhasorViewModel(application: Application) : AndroidViewModel(application) 
         val activeId = vault.getActiveHostId()
         val active = savedHosts.firstOrNull { it.id == activeId } ?: savedHosts.firstOrNull()
         val lockEnabled = vault.isBiometricLockEnabled()
+        val autoVoice = vault.isAutoSubmitVoiceEnabled()
 
         _uiState.update {
             it.copy(
                 hosts = savedHosts,
                 activeHost = active,
                 biometricLockEnabled = lockEnabled,
-                unlocked = !lockEnabled || active == null
+                unlocked = !lockEnabled || active == null,
+                autoSubmitVoice = autoVoice
             )
+        }
+
+        viewModelScope.launch {
+            voice.state.collect { vs ->
+                _uiState.update { it.copy(voiceState = vs) }
+            }
         }
 
         observeWebSocket()
@@ -226,6 +239,75 @@ class PhasorViewModel(application: Application) : AndroidViewModel(application) 
     fun setBiometricLock(enabled: Boolean) {
         vault.setBiometricLockEnabled(enabled)
         _uiState.update { it.copy(biometricLockEnabled = enabled) }
+    }
+
+    fun setAutoSubmitVoice(enabled: Boolean) {
+        vault.setAutoSubmitVoiceEnabled(enabled)
+        _uiState.update { it.copy(autoSubmitVoice = enabled) }
+    }
+
+    fun toggleVoiceInput(taskId: String?, onTranscriptReady: (String) -> Unit) {
+        if (_uiState.value.voiceState.listening) {
+            voice.stopListening()
+            return
+        }
+        voice.startListening(
+            onFinalText = { raw ->
+                val clean = raw.trim()
+                if (clean.isBlank()) return@startListening
+                val host = _uiState.value.activeHost
+                if (host == null) {
+                    onTranscriptReady(clean)
+                    return@startListening
+                }
+                viewModelScope.launch {
+                    voice.setTranscribing(true)
+                    val corrected = runCatching {
+                        api.correctVoiceText(host.baseUrl, host.accessToken, clean, taskId)
+                    }.getOrNull()
+                    voice.setTranscribing(false)
+                    val finalText = corrected?.text?.takeIf { it.isNotBlank() } ?: clean
+                    if (!corrected?.appliedHotwords.isNullOrEmpty()) {
+                        voice.showToast("已纠偏术语：${corrected!!.appliedHotwords.joinToString("、")}")
+                    }
+                    onTranscriptReady(finalText)
+                }
+            },
+            onAudioFallback = { audioBase64, mimeType ->
+                val host = _uiState.value.activeHost
+                if (host == null) {
+                    voice.showError("未连接桌面主机，无法执行云端/桌面语音转写")
+                    return@startListening
+                }
+                viewModelScope.launch {
+                    voice.setTranscribing(true)
+                    runCatching {
+                        api.transcribeVoiceAudio(host.baseUrl, host.accessToken, audioBase64, mimeType, taskId)
+                    }.onSuccess { res ->
+                        voice.setTranscribing(false)
+                        val text = res.text.trim()
+                        if (text.isNotBlank()) {
+                            if (res.appliedHotwords.isNotEmpty()) {
+                                voice.showToast("已纠偏术语：${res.appliedHotwords.joinToString("、")}")
+                            }
+                            onTranscriptReady(text)
+                        } else {
+                            voice.showError("未识别到有效语音内容")
+                        }
+                    }.onFailure { err ->
+                        voice.showError(err.message ?: "桌面端转写失败，请在桌面设置中检查语音引擎")
+                    }
+                }
+            }
+        )
+    }
+
+    fun stopVoiceListening() {
+        voice.stopListening()
+    }
+
+    fun toggleSpeakMessage(messageId: String, text: String) {
+        voice.toggleSpeak(messageId, text)
     }
 
     fun onAppForeground() {
@@ -868,6 +950,7 @@ class PhasorViewModel(application: Application) : AndroidViewModel(application) 
 
     override fun onCleared() {
         super.onCleared()
+        voice.release()
         ws.disconnect()
     }
 }
