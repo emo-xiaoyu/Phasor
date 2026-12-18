@@ -9,6 +9,7 @@ import {
   CreateSkillInputSchema,
   CustomAcpAgentConfigSchema,
   HeartbeatJobSchema,
+  type PairEndpoint,
   type PhasorSettings,
   PhasorSettingsSchema,
   RegisterMobileDeviceInputSchema,
@@ -36,7 +37,11 @@ import {
 import { generateAccessToken, type PairingManager } from '../services/pairing.js';
 import type { RemoteBridgeManager } from '../services/remote-bridge.js';
 import type { ResourceMonitorService } from '../services/resource-monitor.js';
-import { generateRelayCredentials, inspectRemoteAccessOverview } from '../services/tunnel.js';
+import {
+  generateRelayCredentials,
+  inspectRemoteAccessOverview,
+  type TunnelManager
+} from '../services/tunnel.js';
 import {
   cancelAppUpdateDownload,
   checkForUpdates,
@@ -52,9 +57,14 @@ import {
 } from '../services/voice.js';
 import type { WorkflowEngine } from '../services/workflow-engine.js';
 import {
+  type AccessControlConfig,
+  detectRequestChannel,
+  extractBearerToken,
+  extractClientIp,
   getRequestRemoteAddress,
   isLoopbackRemoteAddress,
-  timingSafeTokenEqual
+  isProxiedRequestHeaders,
+  verifyAccessCredential
 } from './middleware.js';
 
 export interface SystemRouteContext {
@@ -64,9 +74,14 @@ export interface SystemRouteContext {
   bundleMtimeMs: number | null;
   remoteBridge?: RemoteBridgeManager;
   pairingManager?: PairingManager;
+  tunnelManager?: TunnelManager;
   heartbeatScheduler?: HeartbeatScheduler;
   workflowEngine?: WorkflowEngine;
   resourceMonitor?: ResourceMonitorService;
+  getAccessControl?: () => AccessControlConfig;
+  getBoundHost?: () => string;
+  getRebindError?: () => string | null;
+  onRebindHost?: (nextHost: '127.0.0.1' | '0.0.0.0') => void;
   onShutdown?: () => void;
 }
 
@@ -75,13 +90,49 @@ export function registerSystemRoutes(
   runtime: PhasorRuntime,
   ctx: SystemRouteContext
 ): void {
+  const getBoundHost = () => ctx.getBoundHost?.() ?? ctx.host;
+  const getEffectiveAccessControl = (): AccessControlConfig => {
+    if (ctx.getAccessControl) {
+      return ctx.getAccessControl();
+    }
+    const base = runtime.getAccessControlConfig();
+    return {
+      ...base,
+      remoteTunnelActive: ctx.tunnelManager?.hasActiveTunnel() ?? false,
+      allowedOrigins: [
+        ...(base.allowedOrigins ?? []),
+        ...(ctx.tunnelManager?.getAllowedTunnelOrigins() ?? [])
+      ],
+      verifySessionToken: ctx.pairingManager
+        ? (token, clientIp) => ctx.pairingManager!.verifySessionToken(token, clientIp)
+        : undefined,
+      redeemWsTicket: ctx.pairingManager
+        ? (ticket) => ctx.pairingManager!.redeemWsTicket(ticket)
+        : undefined
+    };
+  };
+
+  const ensureRemoteTokenGuard = () => {
+    const cfg = runtime.getAccessControlConfig();
+    const settings = runtime.getSanitizedSettings();
+    if (!cfg.accessToken || !cfg.requireAccessToken) {
+      runtime.updateSettings({
+        channels: {
+          ...settings.channels,
+          requireAccessToken: true,
+          accessToken: cfg.accessToken || generateAccessToken()
+        }
+      });
+    }
+  };
+
   app.get('/api/health', (c) => {
     return c.json({
       ok: true,
       service: 'phasor-daemon',
       pid: process.pid,
       port: ctx.port,
-      host: ctx.host,
+      host: getBoundHost(),
       platform: process.platform,
       arch: process.arch,
       hostname: os.hostname(),
@@ -94,7 +145,8 @@ export function registerSystemRoutes(
 
   app.post('/api/daemon/shutdown', (c) => {
     const remoteAddress = getRequestRemoteAddress(c);
-    if (remoteAddress && !isLoopbackRemoteAddress(remoteAddress)) {
+    const isProxied = isProxiedRequestHeaders((name) => c.req.header(name));
+    if (isProxied || (remoteAddress && !isLoopbackRemoteAddress(remoteAddress))) {
       return c.json({ error: 'Forbidden' }, 403);
     }
     if (ctx.onShutdown) {
@@ -349,7 +401,13 @@ export function registerSystemRoutes(
         patchedSections[key] = (parsed.data as Record<string, unknown>)[key];
       }
     }
+    const prevAllowLan = runtime.getAccessControlConfig().allowLanAccess;
     const updated = runtime.updateSettings(patchedSections as Partial<PhasorSettings>);
+    const nextAllowLan = Boolean(updated.channels.allowLanAccess);
+    const desiredHost = nextAllowLan ? '0.0.0.0' : '127.0.0.1';
+    if (prevAllowLan !== nextAllowLan || (nextAllowLan && getBoundHost() !== '0.0.0.0')) {
+      ctx.onRebindHost?.(desiredHost);
+    }
     return c.json({
       settings: updated,
       systemProxy: runtime.getSystemProxyInfo().systemProxy
@@ -687,55 +745,84 @@ export function registerSystemRoutes(
   });
 
   app.get('/api/channels/info', (c) => {
-    return c.json(runtime.getLanAccessInfo(ctx.host, ctx.port));
+    return c.json(
+      runtime.getLanAccessInfo(ctx.host, ctx.port, {
+        boundHost: getBoundHost(),
+        rebindError: ctx.getRebindError?.() ?? null
+      })
+    );
+  });
+
+  app.post('/api/channels/rebind', (c) => {
+    const cfg = runtime.getAccessControlConfig();
+    const desiredHost = cfg.allowLanAccess ? '0.0.0.0' : '127.0.0.1';
+    ctx.onRebindHost?.(desiredHost);
+    return c.json({
+      ok: true,
+      desiredHost,
+      currentBoundHost: getBoundHost()
+    });
   });
 
   app.get('/api/auth/status', (c) => {
-    const cfg = runtime.getAccessControlConfig();
+    const cfg = getEffectiveAccessControl();
     const remoteAddress = getRequestRemoteAddress(c);
-    const isLoopback = !remoteAddress || isLoopbackRemoteAddress(remoteAddress);
-    if (isLoopback) {
+    const isProxied = isProxiedRequestHeaders((name) => c.req.header(name));
+    const isDirectLoopback = (!remoteAddress || isLoopbackRemoteAddress(remoteAddress)) && !isProxied;
+    const remoteAccessAvailable = cfg.allowLanAccess || Boolean(cfg.remoteTunnelActive);
+
+    if (isDirectLoopback) {
       return c.json({
         authenticated: true,
         requireAccessToken: cfg.requireAccessToken,
         allowLanAccess: cfg.allowLanAccess,
-        isLoopback: true
+        remoteAccessAvailable,
+        isLoopback: true,
+        isProxied: false,
+        sessionId: null,
+        deviceName: null
       });
     }
-    if (!cfg.allowLanAccess) {
+    if (!remoteAccessAvailable) {
       return c.json({
         authenticated: false,
         requireAccessToken: cfg.requireAccessToken,
         allowLanAccess: false,
-        isLoopback: false
+        remoteAccessAvailable: false,
+        isLoopback: false,
+        isProxied,
+        sessionId: null,
+        deviceName: null
       });
     }
-    if (!cfg.requireAccessToken) {
+    const requireToken = cfg.requireAccessToken || isProxied;
+    if (!requireToken) {
       return c.json({
         authenticated: true,
         requireAccessToken: false,
-        allowLanAccess: true,
-        isLoopback: false
+        allowLanAccess: cfg.allowLanAccess,
+        remoteAccessAvailable: true,
+        isLoopback: false,
+        isProxied,
+        sessionId: null,
+        deviceName: null
       });
     }
 
-    if (!cfg.accessToken) {
-      return c.json({
-        authenticated: false,
-        requireAccessToken: true,
-        allowLanAccess: true,
-        isLoopback: false
-      });
-    }
-    const authHeader = c.req.header('authorization') ?? '';
-    const bearer = authHeader.toLowerCase().startsWith('bearer ') ? authHeader.slice(7).trim() : '';
+    const bearer = extractBearerToken(c.req.header('authorization'));
     const queryToken = c.req.query('token') ?? '';
     const provided = bearer || queryToken;
+    const clientIp = extractClientIp(remoteAddress, (name) => c.req.header(name));
+    const verified = verifyAccessCredential(provided, cfg, clientIp);
     return c.json({
-      authenticated: timingSafeTokenEqual(provided, cfg.accessToken),
-      requireAccessToken: cfg.requireAccessToken,
+      authenticated: verified.ok,
+      requireAccessToken: true,
       allowLanAccess: cfg.allowLanAccess,
-      isLoopback: false
+      remoteAccessAvailable: true,
+      isLoopback: false,
+      isProxied,
+      sessionId: verified.ok ? (verified.session?.id ?? null) : null,
+      deviceName: verified.ok ? (verified.session?.deviceName ?? null) : null
     });
   });
 
@@ -745,10 +832,14 @@ export function registerSystemRoutes(
       return c.json({ error: 'Pairing manager unavailable' }, 503);
     }
     let ttlSec = 300;
+    let enableLanOpt: boolean | undefined;
     try {
-      const body = (await c.req.json()) as { ttlSec?: number };
+      const body = (await c.req.json()) as { ttlSec?: number; enableLan?: boolean };
       if (typeof body?.ttlSec === 'number' && Number.isFinite(body.ttlSec)) {
         ttlSec = body.ttlSec;
+      }
+      if (typeof body?.enableLan === 'boolean') {
+        enableLanOpt = body.enableLan;
       }
     } catch {
       // Optional JSON body
@@ -756,39 +847,114 @@ export function registerSystemRoutes(
 
     const cfg = runtime.getAccessControlConfig();
     const settings = runtime.getSanitizedSettings();
+    const hasActiveTunnel = ctx.tunnelManager?.hasActiveTunnel() ?? false;
+    const shouldEnableLan = enableLanOpt !== undefined ? enableLanOpt : !hasActiveTunnel || cfg.allowLanAccess;
+    const nextAllowLan = shouldEnableLan ? true : cfg.allowLanAccess;
+
     let token = cfg.accessToken;
-    if (!token) {
-      token = generateAccessToken();
+    if (!token || !cfg.requireAccessToken || cfg.allowLanAccess !== nextAllowLan) {
+      token = token || generateAccessToken();
       runtime.updateSettings({
         channels: {
           ...settings.channels,
-          allowLanAccess: true,
+          allowLanAccess: nextAllowLan,
           requireAccessToken: true,
           accessToken: token
         }
       });
-    } else if (!cfg.requireAccessToken || !cfg.allowLanAccess) {
-      runtime.updateSettings({
-        channels: {
-          ...settings.channels,
-          allowLanAccess: true,
-          requireAccessToken: true
-        }
-      });
+    }
+    if (nextAllowLan && getBoundHost() !== '0.0.0.0') {
+      ctx.onRebindHost?.('0.0.0.0');
     }
 
     const created = pairing.createPairingCode(ttlSec);
-    const lanInfo = runtime.getLanAccessInfo(ctx.host, ctx.port);
-    const baseUrls =
-      lanInfo.lanUrls.length > 0 ? lanInfo.lanUrls : [`http://127.0.0.1:${ctx.port}`];
-    const pairUrls = baseUrls.map((u) => `${u.replace(/\/+$/, '')}/?pair=${created.rawCode}`);
+    const lanInfo = runtime.getLanAccessInfo(ctx.host, ctx.port, {
+      boundHost: getBoundHost(),
+      rebindError: ctx.getRebindError?.() ?? null
+    });
 
-    runtime.log('info', 'auth', `Generated one-time mobile pairing code (ttl=${created.ttlSec}s)`);
+    const pairEndpoints: PairEndpoint[] = [];
+    const seenBase = new Set<string>();
+    const pushEndpoint = (ep: Omit<PairEndpoint, 'url' | 'mobileDeepLink'>) => {
+      const cleanBase = ep.baseUrl.replace(/\/+$/, '');
+      if (seenBase.has(cleanBase)) return;
+      seenBase.add(cleanBase);
+      pairEndpoints.push({
+        ...ep,
+        baseUrl: cleanBase,
+        url: `${cleanBase}/?pair=${created.rawCode}`,
+        mobileDeepLink: `phasor://pair?url=${encodeURIComponent(cleanBase)}&code=${created.rawCode}`
+      });
+    };
+
+    const tunnelEndpoints = ctx.tunnelManager?.getActiveTunnelEndpoints() ?? [];
+    for (const ep of tunnelEndpoints) {
+      pushEndpoint({
+        baseUrl: ep.url,
+        channel: ep.channel,
+        label: ep.label,
+        isHttps: ep.isHttps,
+        recommended: pairEndpoints.length === 0
+      });
+    }
+
+    if (nextAllowLan) {
+      const ifaces = lanInfo.lanInterfaces ?? [];
+      if (ifaces.length > 0) {
+        for (const iface of ifaces) {
+          if (iface.kind === 'virtual' && ifaces.some((i) => i.kind !== 'virtual')) {
+            continue;
+          }
+          pushEndpoint({
+            baseUrl: iface.url,
+            channel: iface.kind === 'tailscale' ? 'tailscale' : 'lan',
+            label:
+              iface.kind === 'tailscale'
+                ? `Tailscale (${iface.address})`
+                : `${iface.name} (${iface.address})`,
+            isHttps: false,
+            recommended: pairEndpoints.length === 0 && iface.recommended
+          });
+        }
+      } else {
+        for (const lanUrl of lanInfo.lanUrls) {
+          pushEndpoint({
+            baseUrl: lanUrl,
+            channel: 'lan',
+            label: lanUrl.replace(/^https?:\/\//, ''),
+            isHttps: false,
+            recommended: pairEndpoints.length === 0
+          });
+        }
+      }
+    }
+
+    if (pairEndpoints.length === 0) {
+      pushEndpoint({
+        baseUrl: `http://127.0.0.1:${ctx.port}`,
+        channel: 'loopback',
+        label: `127.0.0.1:${ctx.port}`,
+        isHttps: false,
+        recommended: true
+      });
+    }
+
+    if (!pairEndpoints.some((ep) => ep.recommended) && pairEndpoints[0]) {
+      pairEndpoints[0].recommended = true;
+    }
+
+    const pairUrls = pairEndpoints.map((ep) => ep.url);
+    runtime.log(
+      'info',
+      'auth',
+      `Generated one-time mobile pairing code (ttl=${created.ttlSec}s, endpoints=${pairEndpoints.length})`
+    );
     return c.json({
       code: created.code,
       expiresAt: created.expiresAt,
       ttlSec: created.ttlSec,
       pairUrls,
+      pairEndpoints,
       requireAccessToken: true
     });
   });
@@ -798,10 +964,12 @@ export function registerSystemRoutes(
     if (!pairing) {
       return c.json({ error: 'Pairing manager unavailable' }, 503);
     }
-    const cfg = runtime.getAccessControlConfig();
+    const cfg = getEffectiveAccessControl();
     const remoteAddress = getRequestRemoteAddress(c);
-    const isLoopback = !remoteAddress || isLoopbackRemoteAddress(remoteAddress);
-    if (!isLoopback && !cfg.allowLanAccess) {
+    const isProxied = isProxiedRequestHeaders((name) => c.req.header(name));
+    const isDirectLoopback = (!remoteAddress || isLoopbackRemoteAddress(remoteAddress)) && !isProxied;
+    const remoteAllowed = cfg.allowLanAccess || Boolean(cfg.remoteTunnelActive);
+    if (!isDirectLoopback && !remoteAllowed) {
       return c.json({ error: 'LAN access is disabled' }, 403);
     }
 
@@ -816,27 +984,65 @@ export function registerSystemRoutes(
       return c.json({ error: redeemed.reason }, 401);
     }
 
-    let token = cfg.accessToken;
-    if (!token) {
-      token = generateAccessToken();
-      const settings = runtime.getSanitizedSettings();
-      runtime.updateSettings({
-        channels: {
-          ...settings.channels,
-          requireAccessToken: true,
-          accessToken: token
-        }
-      });
-    }
+    ensureRemoteTokenGuard();
 
-    const deviceName = typeof body.deviceName === 'string' ? body.deviceName.slice(0, 80) : undefined;
-    runtime.log('info', 'auth', `Mobile device paired successfully${deviceName ? ` (${deviceName})` : ''}`);
+    const userAgent = c.req.header('user-agent') ?? '';
+    const clientIp = extractClientIp(remoteAddress, (name) => c.req.header(name));
+    const channel = detectRequestChannel((name) => c.req.header(name), remoteAddress);
+    const createdSession = pairing.createDeviceSession({
+      deviceName: typeof body.deviceName === 'string' ? body.deviceName.slice(0, 240) : undefined,
+      userAgent,
+      channel,
+      ip: clientIp
+    });
+
+    runtime.log(
+      'info',
+      'auth',
+      `Mobile device paired successfully (${createdSession.session.deviceName}, channel=${channel})`
+    );
     return c.json({
       ok: true,
-      accessToken: token,
-      ...(deviceName ? { deviceName } : {}),
-      pairedAt: new Date().toISOString()
+      accessToken: createdSession.accessToken,
+      sessionId: createdSession.session.id,
+      deviceName: createdSession.session.deviceName,
+      pairedAt: createdSession.session.createdAt
     });
+  });
+
+  app.post('/api/auth/ws-ticket', (c) => {
+    const pairing = ctx.pairingManager;
+    if (!pairing) {
+      return c.json({ error: 'Pairing manager unavailable' }, 503);
+    }
+    const cfg = getEffectiveAccessControl();
+    const bearer = extractBearerToken(c.req.header('authorization'));
+    const queryToken = c.req.query('token') ?? '';
+    const provided = bearer || queryToken;
+    const clientIp = extractClientIp(getRequestRemoteAddress(c), (name) => c.req.header(name));
+    const verified = provided ? verifyAccessCredential(provided, cfg, clientIp) : { ok: false as const };
+    const ticket = pairing.createWsTicket({
+      sessionId: verified.ok ? (verified.session?.id ?? null) : null
+    });
+    return c.json(ticket);
+  });
+
+  app.get('/api/auth/sessions', (c) => {
+    return c.json({ sessions: ctx.pairingManager?.listSessions() ?? [] });
+  });
+
+  app.delete('/api/auth/sessions/:id', (c) => {
+    const pairing = ctx.pairingManager;
+    if (!pairing) {
+      return c.json({ error: 'Pairing manager unavailable' }, 503);
+    }
+    const id = c.req.param('id');
+    const ok = pairing.revokeSession(id);
+    if (!ok) {
+      return c.json({ error: 'Paired session not found' }, 404);
+    }
+    runtime.log('info', 'auth', `Revoked paired device session (${id})`);
+    return c.json({ ok: true });
   });
 
   app.post('/api/auth/token/rotate', (c) => {
@@ -850,7 +1056,8 @@ export function registerSystemRoutes(
       }
     });
     ctx.pairingManager?.clearAll();
-    runtime.log('info', 'auth', 'Rotated LAN access token and cleared active pairing codes');
+    ctx.pairingManager?.revokeAllSessions();
+    runtime.log('info', 'auth', 'Rotated access token and revoked all paired device sessions');
     return c.json({ ok: true, requireAccessToken: true });
   });
 
@@ -1005,8 +1212,110 @@ export function registerSystemRoutes(
 
   app.get('/api/remote/tunnels', async (c) => {
     const rawSettings = runtime.getRawSettings();
+    if (ctx.tunnelManager) {
+      const overview = await ctx.tunnelManager.inspectOverview(rawSettings.remote?.relay, {
+        boundHost: getBoundHost(),
+        allowLanAccess: Boolean(rawSettings.channels?.allowLanAccess)
+      });
+      return c.json(overview);
+    }
     const overview = await inspectRemoteAccessOverview(ctx.port, rawSettings.remote?.relay);
     return c.json(overview);
+  });
+
+  app.post('/api/remote/tunnels/cloudflared/install', async (c) => {
+    if (!ctx.tunnelManager) {
+      return c.json({ error: 'Tunnel manager unavailable' }, 503);
+    }
+    const status = await ctx.tunnelManager.installCloudflared();
+    const rawSettings = runtime.getRawSettings();
+    const overview = await ctx.tunnelManager.inspectOverview(rawSettings.remote?.relay, {
+      boundHost: getBoundHost(),
+      allowLanAccess: Boolean(rawSettings.channels?.allowLanAccess)
+    });
+    return c.json({ status, overview }, status.installed ? 200 : 500);
+  });
+
+  app.post('/api/remote/tunnels/cloudflared/start', async (c) => {
+    if (!ctx.tunnelManager) {
+      return c.json({ error: 'Tunnel manager unavailable' }, 503);
+    }
+    let body: { mode?: 'quick' | 'named'; token?: string; publicUrl?: string } = {};
+    try {
+      body = (await c.req.json()) as {
+        mode?: 'quick' | 'named';
+        token?: string;
+        publicUrl?: string;
+      };
+    } catch {
+      body = {};
+    }
+    ensureRemoteTokenGuard();
+    const rawChannels = runtime.getRawSettings().channels;
+    const mode: 'quick' | 'named' = body.mode === 'named' ? 'named' : 'quick';
+    const token =
+      mode === 'named'
+        ? (body.token && body.token !== '••••••••' ? body.token : rawChannels.cloudflareNamedToken) ?? ''
+        : undefined;
+    const publicUrl =
+      mode === 'named' ? (body.publicUrl?.trim() || rawChannels.cloudflarePublicUrl || '') : undefined;
+
+    const status = await ctx.tunnelManager.startCloudflared({ mode, token, publicUrl });
+    const rawSettings = runtime.getRawSettings();
+    const overview = await ctx.tunnelManager.inspectOverview(rawSettings.remote?.relay, {
+      boundHost: getBoundHost(),
+      allowLanAccess: Boolean(rawSettings.channels?.allowLanAccess)
+    });
+    return c.json({ status, overview }, status.running ? 200 : 502);
+  });
+
+  app.post('/api/remote/tunnels/cloudflared/stop', async (c) => {
+    if (!ctx.tunnelManager) {
+      return c.json({ error: 'Tunnel manager unavailable' }, 503);
+    }
+    const status = await ctx.tunnelManager.stopCloudflared();
+    const rawSettings = runtime.getRawSettings();
+    const overview = await ctx.tunnelManager.inspectOverview(rawSettings.remote?.relay, {
+      boundHost: getBoundHost(),
+      allowLanAccess: Boolean(rawSettings.channels?.allowLanAccess)
+    });
+    return c.json({ status, overview });
+  });
+
+  app.post('/api/remote/tunnels/tailscale/start', async (c) => {
+    if (!ctx.tunnelManager) {
+      return c.json({ error: 'Tunnel manager unavailable' }, 503);
+    }
+    let httpsPort = 443;
+    try {
+      const body = (await c.req.json()) as { httpsPort?: number };
+      if (typeof body?.httpsPort === 'number' && Number.isInteger(body.httpsPort)) {
+        httpsPort = body.httpsPort;
+      }
+    } catch {
+      // Optional JSON body
+    }
+    ensureRemoteTokenGuard();
+    const status = await ctx.tunnelManager.startTailscaleServe(httpsPort);
+    const rawSettings = runtime.getRawSettings();
+    const overview = await ctx.tunnelManager.inspectOverview(rawSettings.remote?.relay, {
+      boundHost: getBoundHost(),
+      allowLanAccess: Boolean(rawSettings.channels?.allowLanAccess)
+    });
+    return c.json({ status, overview }, status.running ? 200 : 502);
+  });
+
+  app.post('/api/remote/tunnels/tailscale/stop', async (c) => {
+    if (!ctx.tunnelManager) {
+      return c.json({ error: 'Tunnel manager unavailable' }, 503);
+    }
+    const status = await ctx.tunnelManager.stopTailscaleServe();
+    const rawSettings = runtime.getRawSettings();
+    const overview = await ctx.tunnelManager.inspectOverview(rawSettings.remote?.relay, {
+      boundHost: getBoundHost(),
+      allowLanAccess: Boolean(rawSettings.channels?.allowLanAccess)
+    });
+    return c.json({ status, overview });
   });
 
   app.post('/api/remote/relay/generate-secret', (c) => {

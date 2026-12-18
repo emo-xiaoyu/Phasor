@@ -952,15 +952,83 @@ export async function dispatchWebhookPayload(
   }
 }
 
-export function getLanUrls(port: number): string[] {
-  const urls: string[] = [];
+function isTailscaleIpv4(ip: string): boolean {
+  const m = ip.match(/^100\.(\d{1,3})\.\d{1,3}\.\d{1,3}$/);
+  if (!m) return false;
+  const second = Number(m[1]);
+  return second >= 64 && second <= 127;
+}
+
+function isVirtualInterface(name: string, address: string): boolean {
+  if (/^169\.254\./.test(address)) return true;
+  if (/^198\.1[89]\./.test(address)) return true;
+  return /vethernet|wsl|docker|hyper-v|vmware|virtualbox|vbox|loopback|virbr|br-|veth|hamachi|zerotier|clash|mihomo|sing-box|utun|tun\d|tap\d|wg\d|\bmeta\b/i.test(
+    name
+  );
+}
+
+function scoreLanInterface(item: {
+  name: string;
+  address: string;
+  kind: 'physical' | 'tailscale' | 'virtual';
+}): number {
+  if (item.kind === 'physical') {
+    if (/^192\.168\./.test(item.address)) return 0;
+    if (/^10\./.test(item.address)) return 1;
+    if (/^172\.(1[6-9]|2\d|3[01])\./.test(item.address)) return 2;
+    return 3;
+  }
+  if (item.kind === 'tailscale') return 4;
+  return 5;
+}
+
+export function getLanInterfaces(port: number): Array<{
+  name: string;
+  address: string;
+  url: string;
+  kind: 'physical' | 'tailscale' | 'virtual';
+  recommended: boolean;
+}> {
+  const raw: Array<{
+    name: string;
+    address: string;
+    url: string;
+    kind: 'physical' | 'tailscale' | 'virtual';
+    recommended: boolean;
+  }> = [];
+  const seen = new Set<string>();
   const ifaces = os.networkInterfaces();
-  for (const list of Object.values(ifaces)) {
+  for (const [name, list] of Object.entries(ifaces)) {
     for (const addr of list ?? []) {
-      if (addr.family === 'IPv4' && !addr.internal) {
-        urls.push(`http://${addr.address}:${port}`);
-      }
+      if (addr.family !== 'IPv4' || addr.internal) continue;
+      if (seen.has(addr.address)) continue;
+      seen.add(addr.address);
+      const kind: 'physical' | 'tailscale' | 'virtual' =
+        isTailscaleIpv4(addr.address) || /tailscale/i.test(name)
+          ? 'tailscale'
+          : isVirtualInterface(name, addr.address)
+            ? 'virtual'
+            : 'physical';
+      raw.push({
+        name,
+        address: addr.address,
+        url: `http://${addr.address}:${port}`,
+        kind,
+        recommended: false
+      });
     }
   }
-  return urls;
+  raw.sort((a, b) => scoreLanInterface(a) - scoreLanInterface(b) || a.name.localeCompare(b.name));
+  const best = raw.find((item) => item.kind === 'physical') ?? raw.find((item) => item.kind !== 'virtual') ?? raw[0];
+  if (best) {
+    best.recommended = true;
+  }
+  return raw;
+}
+
+export function getLanUrls(port: number): string[] {
+  const ifaces = getLanInterfaces(port);
+  const nonVirtual = ifaces.filter((item) => item.kind !== 'virtual');
+  const ordered = nonVirtual.length > 0 ? [...nonVirtual, ...ifaces.filter((item) => item.kind === 'virtual')] : ifaces;
+  return ordered.map((item) => item.url);
 }

@@ -15,6 +15,7 @@ export type WebSocketFactory = (url: string) => WebSocketLike;
 
 export interface PhasorWsClientOptions {
   getUrl: () => string;
+  resolveUrl?: () => Promise<string>;
   createWebSocket?: WebSocketFactory;
   minReconnectDelayMs?: number;
   maxReconnectDelayMs?: number;
@@ -33,6 +34,7 @@ export interface PhasorWsTelemetry {
 
 export class PhasorWsClient {
   private readonly getUrl: () => string;
+  private readonly resolveUrl?: () => Promise<string>;
   private readonly createWebSocket: WebSocketFactory;
   private readonly minReconnectDelayMs: number;
   private readonly maxReconnectDelayMs: number;
@@ -45,6 +47,7 @@ export class PhasorWsClient {
   private closed = false;
   private hasConnectedOnce = false;
   private attempt = 0;
+  private connectGen = 0;
 
   private status: PhasorConnectionStatus = 'disconnected';
   private reconnectCount = 0;
@@ -54,6 +57,7 @@ export class PhasorWsClient {
 
   constructor(options: PhasorWsClientOptions) {
     this.getUrl = options.getUrl;
+    this.resolveUrl = options.resolveUrl;
     this.createWebSocket =
       options.createWebSocket ??
       ((url: string) => new WebSocket(url) as unknown as WebSocketLike);
@@ -98,6 +102,7 @@ export class PhasorWsClient {
 
   start(): void {
     this.closed = false;
+    this.connectGen += 1;
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
@@ -114,8 +119,21 @@ export class PhasorWsClient {
     this.openSocket();
   }
 
+  reconnectNow(): void {
+    if (this.closed) return;
+    if (this.status === 'connected') return;
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    this.attempt = 0;
+    this.connectGen += 1;
+    this.openSocket();
+  }
+
   stop(): void {
     this.closed = true;
+    this.connectGen += 1;
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
@@ -151,11 +169,30 @@ export class PhasorWsClient {
 
   private openSocket(): void {
     if (this.closed) return;
+    const gen = this.connectGen;
     this.setStatus(this.hasConnectedOnce ? 'reconnecting' : 'connecting');
 
+    if (this.resolveUrl) {
+      void this.resolveUrl()
+        .then((url) => {
+          if (this.closed || this.connectGen !== gen) return;
+          this.attachSocket(url);
+        })
+        .catch(() => {
+          if (this.closed || this.connectGen !== gen) return;
+          this.attachSocket(this.getUrl());
+        });
+      return;
+    }
+
+    this.attachSocket(this.getUrl());
+  }
+
+  private attachSocket(url: string): void {
+    if (this.closed) return;
     let socket: WebSocketLike;
     try {
-      socket = this.createWebSocket(this.getUrl());
+      socket = this.createWebSocket(url);
     } catch {
       this.scheduleReconnect();
       return;

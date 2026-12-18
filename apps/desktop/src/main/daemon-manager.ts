@@ -158,19 +158,27 @@ export async function ensureDaemonRunning(options?: {
   const webDist = resolveWebDist();
 
   // Launch standalone background Node daemon using Electron's bundled Node runtime
+  // Only forward PHASOR_HOST when explicitly overridden in the parent environment;
+  // otherwise let the daemon bind 0.0.0.0 or 127.0.0.1 based on persisted LAN settings.
+  const childEnv: NodeJS.ProcessEnv = {
+    ...process.env,
+    ELECTRON_RUN_AS_NODE: '1',
+    PHASOR_PORT: String(selectedPort),
+    PHASOR_DATA_DIR: DATA_DIR,
+    ...(options?.masterKeyHex ? { PHASOR_MASTER_KEY_HEX: options.masterKeyHex } : {}),
+    ...(webDist ? { PHASOR_WEB_DIST: webDist } : {})
+  };
+  if (process.env.PHASOR_HOST?.trim()) {
+    childEnv.PHASOR_HOST = process.env.PHASOR_HOST.trim();
+  } else {
+    delete childEnv.PHASOR_HOST;
+  }
+
   const child = spawn(process.execPath, [daemonEntry], {
     detached: true,
     windowsHide: true,
     stdio: 'ignore',
-    env: {
-      ...process.env,
-      ELECTRON_RUN_AS_NODE: '1',
-      PHASOR_PORT: String(selectedPort),
-      PHASOR_HOST: DEFAULT_HOST,
-      PHASOR_DATA_DIR: DATA_DIR,
-      ...(options?.masterKeyHex ? { PHASOR_MASTER_KEY_HEX: options.masterKeyHex } : {}),
-      ...(webDist ? { PHASOR_WEB_DIST: webDist } : {})
-    }
+    env: childEnv
   });
   child.unref();
 
