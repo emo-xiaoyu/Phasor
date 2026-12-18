@@ -4,11 +4,16 @@ import android.app.Application
 import android.os.Build
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import dev.phasor.mobile.BuildConfig
+import dev.phasor.mobile.data.ApkInstallOutcome
+import dev.phasor.mobile.data.AppUpdateInfo
+import dev.phasor.mobile.data.AppUpdateManager
 import dev.phasor.mobile.data.HostVault
 import dev.phasor.mobile.data.PairingUriParser
 import dev.phasor.mobile.data.PhasorApiClient
 import dev.phasor.mobile.data.PhasorApiException
 import dev.phasor.mobile.data.PhasorWebSocketManager
+import java.io.File
 import dev.phasor.mobile.model.*
 import dev.phasor.mobile.widgets.PhasorStatusWidgetProvider
 import kotlinx.coroutines.async
@@ -42,13 +47,21 @@ data class PhasorUiState(
     val loadingTasks: Boolean = false,
     val loadingTaskDetail: Boolean = false,
     val sendingPrompt: Boolean = false,
-    val sendingBot: Boolean = false
+    val sendingBot: Boolean = false,
+    val availableUpdate: AppUpdateInfo? = null,
+    val updateBannerDismissed: Boolean = false,
+    val checkingUpdate: Boolean = false,
+    val downloadingUpdate: Boolean = false,
+    val downloadProgress: Float = 0f,
+    val downloadedApkPath: String? = null,
+    val updateStatusMessage: String? = null
 )
 
 class PhasorViewModel(application: Application) : AndroidViewModel(application) {
     private val vault = HostVault(application)
     private val api = PhasorApiClient()
     private val ws = PhasorWebSocketManager(api, viewModelScope)
+    private val updater = AppUpdateManager(api.httpClient())
 
     private val _uiState = MutableStateFlow(PhasorUiState())
     val uiState: StateFlow<PhasorUiState> = _uiState.asStateFlow()
@@ -71,6 +84,117 @@ class PhasorViewModel(application: Application) : AndroidViewModel(application) 
         observeWebSocket()
         if (active != null && (!lockEnabled)) {
             connectHost(active)
+        }
+        checkForUpdates(manual = false)
+    }
+
+    fun checkForUpdates(manual: Boolean = true) {
+        if (_uiState.value.checkingUpdate || _uiState.value.downloadingUpdate) return
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    checkingUpdate = true,
+                    updateStatusMessage = if (manual) "正在检查最新版本..." else it.updateStatusMessage
+                )
+            }
+            runCatching {
+                updater.checkLatestRelease(BuildConfig.VERSION_NAME)
+            }.onSuccess { info ->
+                _uiState.update { cur ->
+                    cur.copy(
+                        checkingUpdate = false,
+                        availableUpdate = info,
+                        updateBannerDismissed = if (info != null && manual) false else cur.updateBannerDismissed,
+                        updateStatusMessage = when {
+                            info != null -> "发现新版本 v${info.version}"
+                            manual -> "当前已是最新版本 (v${BuildConfig.VERSION_NAME})"
+                            else -> cur.updateStatusMessage
+                        }
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update { cur ->
+                    cur.copy(
+                        checkingUpdate = false,
+                        updateStatusMessage = if (manual) (err.message ?: "检查更新失败，请稍后重试") else cur.updateStatusMessage
+                    )
+                }
+            }
+        }
+    }
+
+    fun dismissUpdateBanner() {
+        _uiState.update { it.copy(updateBannerDismissed = true) }
+    }
+
+    fun downloadAndInstallUpdate() {
+        val info = _uiState.value.availableUpdate ?: return
+        if (_uiState.value.downloadingUpdate) return
+        val appContext = getApplication<Application>()
+
+        // If already downloaded earlier (e.g. returning from Unknown Sources permission settings), install directly.
+        val existingPath = _uiState.value.downloadedApkPath
+        if (!existingPath.isNullOrBlank()) {
+            val file = File(existingPath)
+            if (file.isFile && file.length() > 0L && file.name.contains(info.version)) {
+                val outcome = updater.installApk(appContext, file)
+                _uiState.update {
+                    it.copy(
+                        updateStatusMessage = when (outcome) {
+                            ApkInstallOutcome.LAUNCHED -> "已拉起系统安装界面，请确认覆盖更新"
+                            ApkInstallOutcome.NEEDS_UNKNOWN_SOURCES_PERMISSION -> "请允许安装未知来源应用，返回后再点一次即可安装"
+                        }
+                    )
+                }
+                return
+            }
+        }
+
+        if (info.apkDownloadUrl.isNullOrBlank()) {
+            runCatching {
+                val intent = android.content.Intent(
+                    android.content.Intent.ACTION_VIEW,
+                    android.net.Uri.parse(info.releaseUrl)
+                ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                appContext.startActivity(intent)
+            }
+            return
+        }
+
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    downloadingUpdate = true,
+                    downloadProgress = 0f,
+                    updateStatusMessage = "正在下载 v${info.version} 安装包..."
+                )
+            }
+            runCatching {
+                updater.downloadApk(appContext, info) { progress ->
+                    _uiState.update { it.copy(downloadProgress = progress) }
+                }
+            }.onSuccess { apkFile ->
+                val outcome = updater.installApk(appContext, apkFile)
+                _uiState.update {
+                    it.copy(
+                        downloadingUpdate = false,
+                        downloadProgress = 1f,
+                        downloadedApkPath = apkFile.absolutePath,
+                        updateStatusMessage = when (outcome) {
+                            ApkInstallOutcome.LAUNCHED -> "下载完成，已拉起系统安装器"
+                            ApkInstallOutcome.NEEDS_UNKNOWN_SOURCES_PERMISSION -> "下载完成，请允许安装未知来源应用后再次点击安装"
+                        }
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        downloadingUpdate = false,
+                        downloadProgress = 0f,
+                        updateStatusMessage = err.message ?: "下载安装包失败，可前往 GitHub Release 下载"
+                    )
+                }
+            }
         }
     }
 

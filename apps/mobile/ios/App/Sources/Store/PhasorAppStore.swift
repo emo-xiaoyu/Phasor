@@ -32,6 +32,11 @@ final class PhasorAppStore {
     var sendingPrompt: Bool = false
     var sendingBot: Bool = false
 
+    var availableUpdate: AppUpdateInfo?
+    var updateBannerDismissed: Bool = false
+    var checkingUpdate: Bool = false
+    var updateStatusMessage: String?
+
     private let decoder = JSONDecoder()
     private var hadConnectedOnce = false
 
@@ -60,6 +65,39 @@ final class PhasorAppStore {
         if let activeHost, unlocked {
             connect(host: activeHost)
         }
+        checkForUpdates(manual: false)
+    }
+
+    func checkForUpdates(manual: Bool = true) {
+        guard !checkingUpdate else { return }
+        checkingUpdate = true
+        if manual {
+            updateStatusMessage = "正在检查最新版本..."
+        }
+        Task {
+            do {
+                let info = try await AppUpdateChecker.checkLatestRelease()
+                checkingUpdate = false
+                availableUpdate = info
+                if info != nil && manual {
+                    updateBannerDismissed = false
+                }
+                if let info {
+                    updateStatusMessage = "发现新版本 v\(info.version)"
+                } else if manual {
+                    updateStatusMessage = "当前已是最新版本 (v\(AppUpdateChecker.currentAppVersion))"
+                }
+            } catch {
+                checkingUpdate = false
+                if manual {
+                    updateStatusMessage = error.localizedDescription
+                }
+            }
+        }
+    }
+
+    func dismissUpdateBanner() {
+        updateBannerDismissed = true
     }
 
     func activeToken() -> String {

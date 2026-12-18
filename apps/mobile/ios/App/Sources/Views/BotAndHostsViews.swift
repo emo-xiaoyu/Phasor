@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct ApprovalsInboxView: View {
     @Bindable var store: PhasorAppStore
@@ -119,7 +120,9 @@ struct BotChatView: View {
 
 struct HostSettingsView: View {
     @Bindable var store: PhasorAppStore
+    @Environment(\.openURL) private var openURL
     @State private var showAddHost = false
+    @State private var copiedAltStoreSource = false
 
     var body: some View {
         NavigationStack {
@@ -148,6 +151,48 @@ struct HostSettingsView: View {
                             set: { store.setBiometricLock($0) }
                         )
                     )
+                }
+
+                Section("应用版本与更新") {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("当前版本 v\(AppUpdateChecker.currentAppVersion)")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(PhasorPorcelain.inkPrimary)
+                            Text(store.updateStatusMessage ?? "检查 GitHub Releases 最新版本")
+                                .font(.caption)
+                                .foregroundStyle(store.availableUpdate != nil ? PhasorPorcelain.appleBlue : PhasorPorcelain.inkSecondary)
+                        }
+                        Spacer()
+                        if let update = store.availableUpdate, let url = URL(string: update.releaseUrl) {
+                            Button("前往 v\(update.version)") {
+                                openURL(url)
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .tint(PhasorPorcelain.appleBlue)
+                            .controlSize(.small)
+                        } else {
+                            Button(store.checkingUpdate ? "检查中..." : "检查更新") {
+                                store.checkForUpdates(manual: true)
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            .disabled(store.checkingUpdate)
+                        }
+                    }
+
+                    Button {
+                        UIPasteboard.general.string = AppUpdateChecker.altStoreSourceURL
+                        copiedAltStoreSource = true
+                    } label: {
+                        HStack {
+                            Image(systemName: copiedAltStoreSource ? "checkmark.circle.fill" : "doc.on.doc")
+                                .foregroundStyle(copiedAltStoreSource ? PhasorPorcelain.emerald : PhasorPorcelain.appleBlue)
+                            Text(copiedAltStoreSource ? "已复制 AltStore / SideStore 自动更新源地址" : "复制 AltStore / SideStore 自动更新源")
+                                .font(.caption)
+                                .foregroundStyle(PhasorPorcelain.inkPrimary)
+                        }
+                    }
                 }
 
                 Section("已保存桌面主机") {
@@ -200,5 +245,82 @@ struct HostSettingsView: View {
                 }
             }
         }
+    }
+}
+
+struct AppUpdateDetailSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
+    let update: AppUpdateInfo
+    @State private var copiedSource = false
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    HStack(spacing: 12) {
+                        PhasorLogoView(size: 44)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("Phasor v\(update.version)")
+                                .font(.title3.bold())
+                                .foregroundStyle(PhasorPorcelain.inkPrimary)
+                            Text("当前版本 v\(AppUpdateChecker.currentAppVersion)")
+                                .font(.caption)
+                                .foregroundStyle(PhasorPorcelain.inkSecondary)
+                        }
+                    }
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("更新内容")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(PhasorPorcelain.inkSecondary)
+                        Text(update.releaseNotes)
+                            .font(.footnote)
+                            .foregroundStyle(PhasorPorcelain.inkPrimary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .padding(14)
+                    .background(PhasorPorcelain.canvas, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+
+                    if let url = URL(string: update.releaseUrl) {
+                        Button {
+                            openURL(url)
+                        } label: {
+                            Label("前往下载 / 更新页面", systemImage: "arrow.up.right.square")
+                                .font(.subheadline.weight(.semibold))
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 12)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(PhasorPorcelain.appleBlue)
+                    }
+
+                    Button {
+                        UIPasteboard.general.string = AppUpdateChecker.altStoreSourceURL
+                        copiedSource = true
+                    } label: {
+                        Label(
+                            copiedSource ? "已复制 AltStore / SideStore 源地址" : "复制 AltStore / SideStore 自动更新源",
+                            systemImage: copiedSource ? "checkmark.circle.fill" : "link"
+                        )
+                        .font(.footnote.weight(.medium))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 10)
+                    }
+                    .buttonStyle(.bordered)
+                }
+                .padding(18)
+            }
+            .background(PhasorPorcelain.card.ignoresSafeArea())
+            .navigationTitle("发现新版本")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("稍后") { dismiss() }
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
     }
 }

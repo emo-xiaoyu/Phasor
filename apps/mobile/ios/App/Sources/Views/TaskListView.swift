@@ -6,6 +6,7 @@ struct TaskListView: View {
     @State private var searchText = ""
     @State private var showCreateSheet = false
     @State private var showApprovalsSheet = false
+    @State private var showUpdateSheet = false
 
     private var pendingCount: Int {
         store.approvals.count + store.questions.count
@@ -122,6 +123,53 @@ struct TaskListView: View {
                     .padding(.vertical, 9)
                     .background(PhasorPorcelain.surfaceMuted, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
 
+                    // In-App Release Update Banner
+                    if let update = store.availableUpdate, !store.updateBannerDismissed {
+                        HStack(spacing: 10) {
+                            Image(systemName: "arrow.down.app.fill")
+                                .font(.system(size: 16, weight: .semibold))
+                                .symbolRenderingMode(.hierarchical)
+                                .foregroundStyle(PhasorPorcelain.appleBlue)
+                                .frame(width: 30, height: 30)
+                                .background(PhasorPorcelain.appleBlueSoft, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("发现新版 Phasor v\(update.version)")
+                                    .font(.footnote.weight(.semibold))
+                                    .foregroundStyle(PhasorPorcelain.inkPrimary)
+                                Text("轻触查看更新说明并一键前往更新")
+                                    .font(.caption2)
+                                    .foregroundStyle(PhasorPorcelain.inkSecondary)
+                            }
+
+                            Spacer()
+
+                            Button("查看") {
+                                showUpdateSheet = true
+                            }
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 6)
+                            .background(PhasorPorcelain.appleBlue, in: Capsule())
+
+                            Button {
+                                store.dismissUpdateBanner()
+                            } label: {
+                                Image(systemName: "xmark")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(PhasorPorcelain.inkMuted)
+                            }
+                        }
+                        .padding(.horizontal, 13)
+                        .padding(.vertical, 10)
+                        .background(PhasorPorcelain.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                .stroke(PhasorPorcelain.appleBlue.opacity(0.28), lineWidth: 1)
+                        )
+                    }
+
                     // Pending Approvals Banner
                     if pendingCount > 0 {
                         Button {
@@ -209,6 +257,11 @@ struct TaskListView: View {
             }
             .sheet(isPresented: $showApprovalsSheet) {
                 ApprovalsInboxView(store: store)
+            }
+            .sheet(isPresented: $showUpdateSheet) {
+                if let update = store.availableUpdate {
+                    AppUpdateDetailSheet(update: update)
+                }
             }
         }
     }
