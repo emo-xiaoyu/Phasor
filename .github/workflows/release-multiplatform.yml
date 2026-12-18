@@ -152,10 +152,10 @@ jobs:
             CODE_SIGN_IDENTITY=""
           APP_PATH=$(find build/DerivedData/Build/Products/Release-iphoneos -maxdepth 2 -name "*.app" | head -n 1)
           echo "Built iOS app bundle: $APP_PATH"
-          mkdir -p build/ipa/Payload ../../../release-mobile
+          mkdir -p build/ipa/Payload "$GITHUB_WORKSPACE/release-mobile"
           cp -R "$APP_PATH" build/ipa/Payload/
-          (cd build/ipa && zip -qry "../../../../release-mobile/Phasor-${VERSION}-ios-unsigned.ipa" Payload)
-          ls -lh ../../../release-mobile/
+          (cd build/ipa && zip -qry "$GITHUB_WORKSPACE/release-mobile/Phasor-${VERSION}-ios-unsigned.ipa" Payload)
+          ls -lh "$GITHUB_WORKSPACE/release-mobile/"
 
       - uses: actions/upload-artifact@v4
         with:
