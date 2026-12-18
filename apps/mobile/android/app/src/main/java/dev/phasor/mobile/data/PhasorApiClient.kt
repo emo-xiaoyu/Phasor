@@ -191,6 +191,35 @@ class PhasorApiClient(
         postEmpty<Unit>(baseUrl, token, "/api/bot/cancel", ignoreBody = true)
     }
 
+    suspend fun correctVoiceText(
+        baseUrl: String,
+        token: String,
+        text: String,
+        taskId: String? = null
+    ): VoiceCorrectResponse = post(
+        baseUrl = baseUrl,
+        token = token,
+        path = "/api/voice/correct",
+        body = VoiceCorrectRequest(text = text, taskId = taskId)
+    )
+
+    suspend fun transcribeVoiceAudio(
+        baseUrl: String,
+        token: String,
+        audioBase64: String,
+        mimeType: String = "audio/mp4",
+        taskId: String? = null
+    ): VoiceTranscribeResponse = post(
+        baseUrl = baseUrl,
+        token = token,
+        path = "/api/voice/transcribe",
+        body = VoiceTranscribeRequest(
+            audioBase64 = audioBase64,
+            mimeType = mimeType,
+            taskId = taskId
+        )
+    )
+
     private suspend inline fun <reified T> get(
         baseUrl: String,
         token: String,

@@ -74,4 +74,22 @@ final class PhasorMobileTests: XCTestCase {
         XCTAssertFalse(AppUpdateChecker.isNewerVersion("4.0.0", than: "4.0.0"))
         XCTAssertFalse(AppUpdateChecker.isNewerVersion("v3.0.1", than: "4.0.0"))
     }
+
+    func testVoiceMarkdownSanitizer() {
+        let raw = """
+        ## 完成修复
+        已更新 `ComposerBox.tsx` 和 [语音文档](https://example.com/docs)。
+        ```ts
+        const secret = 123
+        ```
+        请查看 **全部变更**。
+        """
+        let clean = VoiceTextSanitizer.stripMarkdown(raw)
+        XCTAssertTrue(clean.contains("完成修复"))
+        XCTAssertTrue(clean.contains("ComposerBox.tsx"))
+        XCTAssertTrue(clean.contains("语音文档"))
+        XCTAssertTrue(clean.contains("代码块已省略"))
+        XCTAssertFalse(clean.contains("```"))
+        XCTAssertFalse(clean.contains("https://"))
+    }
 }

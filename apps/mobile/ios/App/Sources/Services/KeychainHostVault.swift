@@ -7,6 +7,7 @@ final class KeychainHostVault {
     private let hostsKey = "phasor_desktop_hosts_v1"
     private let activeHostKey = "phasor_active_host_id"
     private let biometricKey = "phasor_biometric_lock_enabled"
+    private let autoSubmitVoiceKey = "phasor_auto_submit_voice_enabled"
 
     func listHosts() -> [DesktopHostProfile] {
         guard let data = UserDefaults.standard.data(forKey: hostsKey),
@@ -84,6 +85,14 @@ final class KeychainHostVault {
 
     func setBiometricLockEnabled(_ enabled: Bool) {
         UserDefaults.standard.set(enabled, forKey: biometricKey)
+    }
+
+    func isAutoSubmitVoiceEnabled() -> Bool {
+        UserDefaults.standard.bool(forKey: autoSubmitVoiceKey)
+    }
+
+    func setAutoSubmitVoiceEnabled(_ enabled: Bool) {
+        UserDefaults.standard.set(enabled, forKey: autoSubmitVoiceKey)
     }
 
     private func saveHosts(_ hosts: [DesktopHostProfile]) {

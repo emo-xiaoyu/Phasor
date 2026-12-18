@@ -34,11 +34,14 @@ import {
   Terminal,
   Undo2,
   User,
+  Volume2,
+  VolumeX,
   X
 } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api';
 import { useI18n } from '../i18n';
+import { isBrowserTtsSupported, stopReadAloud, toggleReadAloud } from '../lib/voice';
 import {
   extractEditStepDiff,
   lookupFileGitDiff,
@@ -654,6 +657,25 @@ function AssistantTurnCard({
       ? Math.max(1, Math.round((turn.run.contextUsedTokens / turn.run.contextWindowSize) * 100))
       : null;
 
+  const [speaking, setSpeaking] = useState(false);
+
+  useEffect(() => {
+    return () => {
+      if (speaking) stopReadAloud();
+    };
+  }, [speaking]);
+
+  const handleToggleSpeak = () => {
+    if (!combinedCopyText) return;
+    const started = toggleReadAloud(
+      turn.id,
+      combinedCopyText,
+      locale === 'zh' ? 'zh-CN' : 'en-US',
+      () => setSpeaking(false)
+    );
+    setSpeaking(started);
+  };
+
   const handleCopy = async () => {
     if (!combinedCopyText) return;
     try {
@@ -1076,7 +1098,29 @@ function AssistantTurnCard({
             )}
           </div>
 
-          <div className="flex items-center gap-1 opacity-0 transition group-hover:opacity-100">
+          <div className="flex items-center gap-1 opacity-100 sm:opacity-0 sm:transition sm:group-hover:opacity-100">
+            {combinedCopyText && isBrowserTtsSupported() && (
+              <button
+                type="button"
+                onClick={handleToggleSpeak}
+                title={
+                  speaking
+                    ? locale === 'zh'
+                      ? '停止朗读'
+                      : 'Stop reading'
+                    : locale === 'zh'
+                      ? '语音朗读'
+                      : 'Read aloud'
+                }
+                className={`rounded-md p-1 transition ${
+                  speaking
+                    ? 'bg-sky-50 text-sky-600'
+                    : 'text-slate-400 hover:bg-slate-200/60 hover:text-slate-700'
+                }`}
+              >
+                {speaking ? <VolumeX className="h-3 w-3" /> : <Volume2 className="h-3 w-3" />}
+              </button>
+            )}
             {combinedCopyText && (
               <button
                 type="button"

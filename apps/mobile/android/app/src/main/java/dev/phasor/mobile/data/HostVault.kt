@@ -71,6 +71,12 @@ class HostVault(context: Context) {
         prefs.edit().putBoolean(KEY_BIOMETRIC_LOCK, enabled).apply()
     }
 
+    fun isAutoSubmitVoiceEnabled(): Boolean = prefs.getBoolean(KEY_AUTO_SUBMIT_VOICE, false)
+
+    fun setAutoSubmitVoiceEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_AUTO_SUBMIT_VOICE, enabled).apply()
+    }
+
     private fun saveHosts(hosts: List<DesktopHostProfile>) {
         prefs.edit().putString(KEY_HOSTS, json.encodeToString(hosts)).apply()
     }
@@ -80,5 +86,6 @@ class HostVault(context: Context) {
         private const val KEY_HOSTS = "desktop_hosts_v1"
         private const val KEY_ACTIVE_HOST_ID = "active_host_id"
         private const val KEY_BIOMETRIC_LOCK = "biometric_lock_enabled"
+        private const val KEY_AUTO_SUBMIT_VOICE = "auto_submit_voice_enabled"
     }
 }

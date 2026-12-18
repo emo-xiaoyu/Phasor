@@ -492,7 +492,12 @@ struct TaskDetailView: View {
             AssistantMessageCard(
                 node: node,
                 fallbackAgentId: task?.activeAgentId ?? "antigravity",
-                fallbackModel: task?.activeModel
+                fallbackModel: task?.activeModel,
+                isSpeaking: store.voice.speakingMessageId == node.id,
+                onToggleSpeak: {
+                    let spoken = node.content.isEmpty ? (node.title ?? "") : node.content
+                    store.toggleSpeakMessage(id: node.id, text: spoken)
+                }
             )
 
         case .errorNotice(let node):
@@ -510,66 +515,153 @@ struct TaskDetailView: View {
 
     // MARK: - Single-Row Liquid Glass Floating Capsule Composer
 
-    private var liquidGlassCapsuleComposer: some View {
-        let canSend = !store.sendingPrompt && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        return HStack(alignment: .bottom, spacing: 6) {
-            Button {
-                sheetPage = .control
-                showControlSheet = true
-            } label: {
-                Image(systemName: "plus")
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(PhasorPorcelain.inkPrimary)
-                    .frame(width: 36, height: 36)
-                    .background(PhasorPorcelain.surfaceMuted, in: Circle())
-            }
+    private var showVoiceBanner: Bool {
+        store.voice.isListening
+            || store.voice.isTranscribing
+            || store.voice.toastMessage != nil
+            || store.voice.errorMessage != nil
+    }
 
-            TextField(
-                "发指令给 \(PhasorBrandResolver.displayName(for: task?.activeAgentId ?? "antigravity"))...",
-                text: $draft,
-                axis: .vertical
-            )
-            .font(.subheadline)
-            .lineLimit(1...4)
-            .padding(.vertical, 8)
-            .padding(.horizontal, 4)
+    private var voiceFeedbackBanner: some View {
+        let isError = store.voice.errorMessage != nil
+        let isListening = store.voice.isListening
+        let bannerText: String = {
+            if let err = store.voice.errorMessage { return err }
+            if isListening && !store.voice.interimText.isEmpty { return store.voice.interimText }
+            if isListening { return "正在聆听…说完点「完成」即可填入输入框" }
+            if store.voice.isTranscribing { return "正在校正项目热词…" }
+            return store.voice.toastMessage ?? ""
+        }()
 
-            if isRunning {
+        return HStack(spacing: 8) {
+            Image(systemName: isListening ? "waveform" : (isError ? "exclamationmark.triangle.fill" : "sparkles"))
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle((isListening || isError) ? PhasorPorcelain.rose : PhasorPorcelain.appleBlue)
+
+            Text(bannerText)
+                .font(.caption)
+                .foregroundStyle(isError ? PhasorPorcelain.rose : PhasorPorcelain.inkPrimary)
+                .lineLimit(2)
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+            if isListening {
                 Button {
-                    store.cancelActiveRun(taskId: taskId)
+                    store.stopVoiceListening()
                 } label: {
-                    Image(systemName: "stop.fill")
-                        .font(.system(size: 14, weight: .bold))
-                        .foregroundStyle(PhasorPorcelain.rose)
-                        .frame(width: 36, height: 36)
-                        .background(PhasorPorcelain.roseSoft, in: Circle())
-                }
-            } else {
-                Button {
-                    let clean = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-                    guard !clean.isEmpty else { return }
-                    draft = ""
-                    store.sendTaskPrompt(taskId: taskId, prompt: clean)
-                } label: {
-                    Image(systemName: "arrow.up")
-                        .font(.system(size: 15, weight: .bold))
+                    Text("完成")
+                        .font(.caption2.weight(.semibold))
                         .foregroundStyle(.white)
-                        .frame(width: 36, height: 36)
-                        .background(canSend ? PhasorPorcelain.appleBlue : PhasorPorcelain.inkMuted, in: Circle())
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(PhasorPorcelain.rose, in: Capsule())
                 }
-                .disabled(!canSend)
+                .buttonStyle(.plain)
             }
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 6)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 26, style: .continuous)
-                .stroke(PhasorPorcelain.hairline, lineWidth: 0.9)
-        )
-        .shadow(color: Color.black.opacity(0.06), radius: 10, x: 0, y: 3)
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
+        .background(
+            (isListening || isError) ? PhasorPorcelain.roseSoft : PhasorPorcelain.card,
+            in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke((isListening || isError) ? PhasorPorcelain.rose.opacity(0.35) : PhasorPorcelain.hairline, lineWidth: 0.9)
+        )
+        .padding(.horizontal, 12)
+        .padding(.top, 4)
+    }
+
+    private var liquidGlassCapsuleComposer: some View {
+        let canSend = !store.sendingPrompt && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return VStack(spacing: 6) {
+            if showVoiceBanner {
+                voiceFeedbackBanner
+            }
+
+            HStack(alignment: .bottom, spacing: 6) {
+                Button {
+                    sheetPage = .control
+                    showControlSheet = true
+                } label: {
+                    Image(systemName: "plus")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(PhasorPorcelain.inkPrimary)
+                        .frame(width: 36, height: 36)
+                        .background(PhasorPorcelain.surfaceMuted, in: Circle())
+                }
+
+                Button {
+                    store.toggleVoiceInput(taskId: taskId) { spoken in
+                        let clean = spoken.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !clean.isEmpty else { return }
+                        if store.autoSubmitVoice && !isRunning && !store.sendingPrompt {
+                            store.sendTaskPrompt(taskId: taskId, prompt: clean)
+                        } else {
+                            let existing = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+                            draft = existing.isEmpty ? clean : "\(draft) \(clean)"
+                        }
+                    }
+                } label: {
+                    Image(systemName: store.voice.isListening ? "mic.slash.fill" : "mic")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(store.voice.isListening ? .white : PhasorPorcelain.inkPrimary)
+                        .frame(width: 36, height: 36)
+                        .background(
+                            store.voice.isListening ? PhasorPorcelain.rose : PhasorPorcelain.surfaceMuted,
+                            in: Circle()
+                        )
+                }
+                .accessibilityLabel(store.voice.isListening ? "停止语音输入" : "语音转文字")
+
+                TextField(
+                    "发指令给 \(PhasorBrandResolver.displayName(for: task?.activeAgentId ?? "antigravity"))...",
+                    text: $draft,
+                    axis: .vertical
+                )
+                .font(.subheadline)
+                .lineLimit(1...4)
+                .padding(.vertical, 8)
+                .padding(.horizontal, 4)
+
+                if isRunning {
+                    Button {
+                        store.cancelActiveRun(taskId: taskId)
+                    } label: {
+                        Image(systemName: "stop.fill")
+                            .font(.system(size: 14, weight: .bold))
+                            .foregroundStyle(PhasorPorcelain.rose)
+                            .frame(width: 36, height: 36)
+                            .background(PhasorPorcelain.roseSoft, in: Circle())
+                    }
+                } else {
+                    Button {
+                        let clean = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !clean.isEmpty else { return }
+                        draft = ""
+                        store.sendTaskPrompt(taskId: taskId, prompt: clean)
+                    } label: {
+                        Image(systemName: "arrow.up")
+                            .font(.system(size: 15, weight: .bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 36, height: 36)
+                            .background(canSend ? PhasorPorcelain.appleBlue : PhasorPorcelain.inkMuted, in: Circle())
+                    }
+                    .disabled(!canSend)
+                }
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 26, style: .continuous)
+                    .stroke(PhasorPorcelain.hairline, lineWidth: 0.9)
+            )
+            .shadow(color: Color.black.opacity(0.06), radius: 10, x: 0, y: 3)
+            .padding(.horizontal, 12)
+            .padding(.bottom, 8)
+            .padding(.top, showVoiceBanner ? 0 : 8)
+        }
     }
 }
 
@@ -716,11 +808,14 @@ private struct AssistantMessageCard: View {
     let node: EventNode
     let fallbackAgentId: String
     let fallbackModel: String?
+    let isSpeaking: Bool
+    let onToggleSpeak: () -> Void
 
     var body: some View {
         let agentId = (node.agentId?.isEmpty == false ? node.agentId! : fallbackAgentId)
         let model = node.metaStrings["model"] ?? fallbackModel
         let modelShort = PhasorBrandResolver.shortModelLabel(model)
+        let messageText = node.content.isEmpty ? (node.title ?? "") : node.content
 
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
@@ -740,9 +835,24 @@ private struct AssistantMessageCard: View {
                     .padding(.vertical, 2)
                     .background(PhasorPorcelain.surfaceMuted, in: Capsule())
                 }
+                Spacer(minLength: 4)
+                if !messageText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    Button(action: onToggleSpeak) {
+                        Image(systemName: isSpeaking ? "speaker.slash.fill" : "speaker.wave.2")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(isSpeaking ? PhasorPorcelain.appleBlue : PhasorPorcelain.inkMuted)
+                            .frame(width: 26, height: 26)
+                            .background(
+                                isSpeaking ? PhasorPorcelain.appleBlueSoft : PhasorPorcelain.surfaceMuted,
+                                in: Circle()
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(isSpeaking ? "停止朗读" : "朗读回复")
+                }
             }
 
-            Text(node.content.isEmpty ? (node.title ?? "") : node.content)
+            Text(messageText)
                 .font(.subheadline)
                 .foregroundStyle(PhasorPorcelain.inkPrimary)
                 .textSelection(.enabled)
@@ -1058,6 +1168,32 @@ private struct WorkbenchControlSheet: View {
                         }
                     }
                 }
+
+                // Voice input behavior toggle
+                VStack(alignment: .leading, spacing: 4) {
+                    Toggle(
+                        isOn: Binding(
+                            get: { store.autoSubmitVoice },
+                            set: { store.setAutoSubmitVoice($0) }
+                        )
+                    ) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("语音说完自动发送")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(PhasorPorcelain.inkPrimary)
+                            Text("关闭时识别结果先填入输入框，方便二次修改")
+                                .font(.caption2)
+                                .foregroundStyle(PhasorPorcelain.inkMuted)
+                        }
+                    }
+                    .tint(PhasorPorcelain.appleBlue)
+                }
+                .padding(12)
+                .background(PhasorPorcelain.canvas, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .stroke(PhasorPorcelain.hairline, lineWidth: 0.8)
+                )
             }
             .padding(18)
         }
