@@ -81,6 +81,80 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: pnpm --filter @phasor/desktop exec electron-builder --${{ matrix.platform }} --publish never
 
+      - name: Check SignPath Credentials (Windows)
+        if: matrix.platform == 'win'
+        id: signpath_cfg
+        shell: bash
+        env:
+          SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
+          SIGNPATH_ORG_ID: ${{ secrets.SIGNPATH_ORG_ID }}
+        run: |
+          if [ -n "$SIGNPATH_API_TOKEN" ] && [ -n "$SIGNPATH_ORG_ID" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+            echo "SignPath Windows code signing is enabled."
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "SignPath secrets not configured yet; publishing unsigned Windows installer."
+          fi
+
+      - name: Upload Unsigned Windows Installer for SignPath
+        if: matrix.platform == 'win' && steps.signpath_cfg.outputs.enabled == 'true'
+        id: upload_unsigned_win
+        uses: actions/upload-artifact@v4
+        with:
+          name: signpath-unsigned-win
+          path: release/Phasor-*-win-x64-setup.exe
+          retention-days: 1
+
+      - name: Sign Windows Installer via SignPath Foundation
+        if: matrix.platform == 'win' && steps.signpath_cfg.outputs.enabled == 'true'
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ secrets.SIGNPATH_ORG_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'phasor' }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG || 'release-signing' }}
+          github-artifact-id: ${{ steps.upload_unsigned_win.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: release-signed
+
+      - name: Apply Signed Windows Installer & Refresh Update Metadata
+        if: matrix.platform == 'win' && steps.signpath_cfg.outputs.enabled == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          SIGNED_ZIP=$(find release-signed -maxdepth 2 -name "*.zip" | head -n 1 || true)
+          if [ -n "$SIGNED_ZIP" ]; then
+            unzip -o "$SIGNED_ZIP" -d release-signed/unpacked
+          fi
+          SIGNED_EXE=$(find release-signed -name "Phasor-*-win-x64-setup.exe" | head -n 1 || true)
+          if [ -z "$SIGNED_EXE" ]; then
+            SIGNED_EXE=$(find release-signed -name "*.exe" | head -n 1 || true)
+          fi
+          TARGET_EXE=$(find release -maxdepth 1 -name "Phasor-*-win-x64-setup.exe" | head -n 1)
+          if [ -z "$SIGNED_EXE" ] || [ -z "$TARGET_EXE" ]; then
+            echo "Expected signed and target Windows installer executables" >&2
+            exit 1
+          fi
+          cp -f "$SIGNED_EXE" "$TARGET_EXE"
+          # Remove unsigned blockmap and refresh sha512/size in latest.yml for electron-updater
+          rm -f release/*.blockmap
+          node -e '
+            const fs = require("node:fs");
+            const crypto = require("node:crypto");
+            const target = process.argv[1];
+            const ymlPath = "release/latest.yml";
+            if (!fs.existsSync(ymlPath)) process.exit(0);
+            const buf = fs.readFileSync(target);
+            const sha512 = crypto.createHash("sha512").update(buf).digest("base64");
+            const size = buf.length;
+            let yml = fs.readFileSync(ymlPath, "utf8");
+            yml = yml.replace(/sha512:\s*.+/g, `sha512: ${sha512}`);
+            yml = yml.replace(/size:\s*\d+/g, `size: ${size}`);
+            fs.writeFileSync(ymlPath, yml, "utf8");
+            console.log("Updated latest.yml for signed Windows installer:", { target, size });
+          ' "$TARGET_EXE"
+
       - uses: actions/upload-artifact@v4
         with:
           name: phasor-desktop-${{ matrix.platform }}
@@ -95,7 +169,7 @@ jobs:
           if-no-files-found: ignore
 
   android:
-    name: Build Android APK
+    name: Build Android APK & Play AAB
     needs: verify
     runs-on: ubuntu-latest
     steps:
@@ -112,19 +186,43 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Run Android Unit Tests & Build Installable APK
+      - name: Run Android Unit Tests & Build Signed Release / Debug Packages
         working-directory: apps/mobile/android
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          gradle testDebugUnitTest assembleDebug --no-daemon
+          set -euo pipefail
           VERSION=$(node -p "require('../../../package.json').version")
-          mkdir -p ../../../release-mobile
-          cp app/build/outputs/apk/debug/app-debug.apk "../../../release-mobile/Phasor-${VERSION}-android.apk"
-          ls -lh ../../../release-mobile/
+          mkdir -p "$GITHUB_WORKSPACE/release-mobile"
+
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_STORE_PASSWORD" ] && [ -n "$ANDROID_KEY_ALIAS" ] && [ -n "$ANDROID_KEY_PASSWORD" ]; then
+            KEYSTORE_FILE="$RUNNER_TEMP/phasor-android-release.jks"
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$KEYSTORE_FILE"
+            trap 'rm -f "$KEYSTORE_FILE"' EXIT
+
+            export PHASOR_ANDROID_KEYSTORE_PATH="$KEYSTORE_FILE"
+            export PHASOR_ANDROID_STORE_PASSWORD="$ANDROID_STORE_PASSWORD"
+            export PHASOR_ANDROID_KEY_ALIAS="$ANDROID_KEY_ALIAS"
+            export PHASOR_ANDROID_KEY_PASSWORD="$ANDROID_KEY_PASSWORD"
+
+            echo "Building officially signed Android Release APK & Google Play AAB..."
+            gradle testDebugUnitTest assembleRelease bundleRelease --no-daemon
+            cp app/build/outputs/apk/release/app-release.apk "$GITHUB_WORKSPACE/release-mobile/Phasor-${VERSION}-android.apk"
+            cp app/build/outputs/bundle/release/app-release.aab "$GITHUB_WORKSPACE/release-mobile/Phasor-${VERSION}-android.aab"
+          else
+            echo "Android Release signing secrets not configured; falling back to debug APK."
+            gradle testDebugUnitTest assembleDebug --no-daemon
+            cp app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/release-mobile/Phasor-${VERSION}-android.apk"
+          fi
+          ls -lh "$GITHUB_WORKSPACE/release-mobile/"
 
       - uses: actions/upload-artifact@v4
         with:
           name: phasor-mobile-android
-          path: release-mobile/Phasor-*-android.apk
+          path: release-mobile/Phasor-*-android.*
 
   ios:
     name: Build iOS Unsigned IPA

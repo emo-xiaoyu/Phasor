@@ -287,6 +287,14 @@ pnpm dist:desktop
 
 ---
 
+## Code signing policy
+
+Free code signing provided by [SignPath.io](https://signpath.io), certificate by [SignPath Foundation](https://signpath.org).
+
+See our full [Code signing policy](./docs/CODE_SIGNING_POLICY.md) for team roles, build provenance guarantees, and privacy boundaries.
+
+---
+
 ## 💬 Community
 
 - **GitHub Issues & Discussions**: [emo-xiaoyu/Phasor/issues](https://github.com/emo-xiaoyu/Phasor/issues)

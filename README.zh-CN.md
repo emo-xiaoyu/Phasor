@@ -296,6 +296,14 @@ pnpm dist:win
 
 ---
 
+## Code signing policy（代码签名策略）
+
+Free code signing provided by [SignPath.io](https://signpath.io), certificate by [SignPath Foundation](https://signpath.org).
+
+免费 Windows 开源代码签名由 [SignPath.io](https://signpath.io) 提供，证书由 [SignPath Foundation](https://signpath.org) 颁发。完整角色分工、构建溯源与隐私政策详见 [Code signing policy](./docs/CODE_SIGNING_POLICY.md)。
+
+---
+
 ## 💬 加入 Phasor 交流群
 
 欢迎扫码加入 **Phasor 官方 QQ 交流群**，一起交流多 Agent 编排工作流、反馈 Bug / 功能建议、获取最新多平台测试包与实践经验：
