@@ -189,6 +189,11 @@ import {
   validateBrowserUrl
 } from './services/browser-bridge.js';
 import {
+  BrowserRecipeStore,
+  generateRecipeScriptFromTrace
+} from './services/browser-recipes.js';
+import { runBrowserScript } from './services/browser-script-runner.js';
+import {
   buildBuiltinSkillGuide,
   buildWorkbenchSkillStub,
   inspectAllBuiltinSkills,
@@ -523,6 +528,7 @@ export class PhasorRuntime {
   private startupTimer: ReturnType<typeof setTimeout> | null = null;
   private updateCheckTimer: ReturnType<typeof setInterval> | null = null;
   readonly browserBridge: BrowserBridgeManager;
+  readonly browserRecipes: BrowserRecipeStore;
   readonly computerUse: ComputerUseManager;
   readonly mobileDevices: MobileDeviceRegistry;
   readonly mobilePush: MobilePushDispatcher;
@@ -533,6 +539,10 @@ export class PhasorRuntime {
     this.store = new PhasorStore(dataDir);
     this.trees = new EventTreeStore(dataDir);
     this.browserBridge = new BrowserBridgeManager(dataDir);
+    this.browserBridge.onControlChanged = (state) => {
+      this.broadcast({ event: 'browser.control_changed', payload: state });
+    };
+    this.browserRecipes = new BrowserRecipeStore(dataDir);
     this.computerUse = new ComputerUseManager(dataDir);
     this.mobileDevices = new MobileDeviceRegistry(dataDir);
     this.mobilePush = new MobilePushDispatcher(this.mobileDevices);
@@ -2910,6 +2920,60 @@ export class PhasorRuntime {
     return result;
   }
 
+  private resolveBrowserPartition(
+    profileIdRaw: unknown,
+    settings: ReturnType<PhasorStore['getSettings']>['browserSkill']
+  ): { profileId: string; partition: string } {
+    const profiles = Array.isArray(settings.profiles) ? settings.profiles : [];
+    const wantId =
+      typeof profileIdRaw === 'string' && profileIdRaw.trim()
+        ? profileIdRaw.trim()
+        : settings.defaultProfileId || 'default';
+    const found = profiles.find((p) => p.id === wantId) ?? profiles[0];
+    const rawPartition = found?.partition ?? 'persist:phasor-default';
+    const safePartition = /^persist:phasor-[a-z0-9_-]{1,48}$/i.test(rawPartition)
+      ? rawPartition
+      : 'persist:phasor-default';
+    return {
+      profileId: found?.id ?? wantId,
+      partition: safePartition
+    };
+  }
+
+  private validateBrowserUploadFiles(filesRaw: unknown, taskId?: string): string[] {
+    if (!Array.isArray(filesRaw) || filesRaw.length === 0) {
+      throw new Error('BROWSER_FILES_REQUIRED: files must be a non-empty array of absolute file paths.');
+    }
+    const allowedRoots = [path.resolve(this.dataDir), path.resolve(os.tmpdir())];
+    if (taskId) {
+      const task = this.store.getTask(taskId);
+      if (task?.worktreePath) allowedRoots.push(path.resolve(task.worktreePath));
+      if (task?.repoPath) allowedRoots.push(path.resolve(task.repoPath));
+    }
+    const validated: string[] = [];
+    for (const raw of filesRaw) {
+      if (typeof raw !== 'string' || !raw.trim()) {
+        throw new Error('BROWSER_INVALID_FILE: Each upload path must be a non-empty string.');
+      }
+      const resolved = path.resolve(raw.trim());
+      if (!fs.existsSync(resolved) || !fs.statSync(resolved).isFile()) {
+        throw new Error(`BROWSER_FILE_NOT_FOUND: File does not exist: "${resolved}"`);
+      }
+      const normalized = process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+      const inAllowedRoot = allowedRoots.some((root) => {
+        const normRoot = process.platform === 'win32' ? root.toLowerCase() : root;
+        return normalized === normRoot || normalized.startsWith(normRoot + path.sep);
+      });
+      if (!inAllowedRoot) {
+        throw new Error(
+          `BROWSER_FILE_ACCESS_DENIED: Upload file "${resolved}" is outside allowed task workspace and Phasor data directories.`
+        );
+      }
+      validated.push(resolved);
+    }
+    return validated;
+  }
+
   async executeBrowserAction(
     action: BrowserCommandAction,
     params: Record<string, unknown> = {}
@@ -2926,16 +2990,24 @@ export class PhasorRuntime {
       );
     }
 
+    const taskId = typeof params.taskId === 'string' && params.taskId.trim() ? params.taskId.trim() : undefined;
+    this.browserBridge.assertAgentControl(taskId, action);
+
+    const { profileId, partition } = this.resolveBrowserPartition(params.profileId, settings);
     const payload: Record<string, unknown> = {
       ...params,
-      autoOpenInspector: settings.autoOpenInspector
+      ...(taskId ? { taskId } : {}),
+      profileId,
+      partition,
+      autoOpenInspector: settings.autoOpenInspector,
+      backgroundTaskTabs: settings.backgroundTaskTabs
     };
 
     if (action === 'navigate') {
       const normalizedUrl = validateBrowserUrl(String(params.url ?? ''));
       payload.url = normalizedUrl;
-      if (typeof params.taskId === 'string' && params.taskId.trim()) {
-        const task = this.store.getTask(params.taskId.trim());
+      if (taskId) {
+        const task = this.store.getTask(taskId);
         if (task) {
           this.store.upsertTask({
             ...task,
@@ -2944,12 +3016,43 @@ export class PhasorRuntime {
           });
         }
       }
+    } else if (action === 'new_tab' && typeof params.url === 'string' && params.url.trim()) {
+      payload.url = validateBrowserUrl(params.url);
+    } else if (action === 'fetch') {
+      const rawFetchUrl = String(params.url ?? '').trim();
+      if (!rawFetchUrl) throw new Error('url is required for browser fetch.');
+      if (!rawFetchUrl.startsWith('/')) {
+        payload.url = validateBrowserUrl(rawFetchUrl);
+      }
+    } else if (action === 'set_files') {
+      payload.files = this.validateBrowserUploadFiles(params.files, taskId);
     }
 
-    const result = await this.browserBridge.sendCommand(action, payload);
+    const timeoutMs =
+      action === 'wait' && typeof params.timeoutMs === 'number'
+        ? Math.max(15000, Math.min(35000, params.timeoutMs + 5000))
+        : 15000;
+    const result = await this.browserBridge.sendCommand(action, payload, timeoutMs);
+
+    if (
+      action === 'navigate' ||
+      action === 'click' ||
+      action === 'type' ||
+      action === 'select' ||
+      action === 'wait' ||
+      action === 'press_key'
+    ) {
+      this.browserBridge.recordAction(taskId, {
+        action,
+        params: { ...params },
+        ...(typeof result.url === 'string' ? { url: result.url } : {}),
+        timestamp: new Date().toISOString()
+      });
+    }
+
     if (action === 'screenshot' && typeof result.base64 === 'string' && result.base64.length > 0) {
       const saved = this.browserBridge.saveScreenshot({
-        taskId: typeof params.taskId === 'string' ? params.taskId : undefined,
+        taskId,
         base64: result.base64,
         retentionHours: settings.screenshotRetentionHours
       });
@@ -2958,19 +3061,27 @@ export class PhasorRuntime {
         bytes: saved.bytes,
         width: result.width ?? null,
         height: result.height ?? null,
-        url: result.url ?? null
+        url: result.url ?? null,
+        ...(typeof result.tabId === 'string' ? { tabId: result.tabId } : {})
       };
     }
     if (
       params.includeSnapshot === true &&
       action !== 'snapshot' &&
       action !== 'screenshot' &&
-      action !== 'inspect'
+      action !== 'inspect' &&
+      action !== 'list_tabs'
     ) {
       try {
         const maxElements = typeof params.maxElements === 'number' ? params.maxElements : 100;
         const snapshot = await this.browserBridge.sendCommand('snapshot', {
-          ...(typeof params.taskId === 'string' ? { taskId: params.taskId } : {}),
+          ...(taskId ? { taskId } : {}),
+          ...(typeof result.tabId === 'string'
+            ? { tabId: result.tabId }
+            : typeof params.tabId === 'string'
+              ? { tabId: params.tabId }
+              : {}),
+          ...(typeof params.scope === 'string' ? { scope: params.scope } : {}),
           maxElements
         });
         return { ...result, snapshot };
@@ -2982,74 +3093,335 @@ export class PhasorRuntime {
   }
 
   async executeBrowserBatch(params: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
+    const settings = this.store.getSettings().browserSkill;
+    if (!settings.enabled) {
+      throw new Error(
+        'BROWSER_SKILL_DISABLED: Built-in browser control is disabled in Phasor Settings.'
+      );
+    }
+
     const rawActions = Array.isArray(params.actions) ? params.actions : [];
     if (rawActions.length === 0) {
       throw new Error('actions must be a non-empty array of browser actions.');
     }
+
+    const taskId = typeof params.taskId === 'string' && params.taskId.trim() ? params.taskId.trim() : undefined;
+    this.browserBridge.assertAgentControl(taskId, 'batch');
+
     const allowedBatchActions = new Set<BrowserCommandAction>([
       'navigate',
       'click',
       'type',
       'select',
+      'drag',
       'hover',
       'press_key',
       'wait',
       'scroll',
       'snapshot',
-      'screenshot'
+      'screenshot',
+      'eval',
+      'set_files',
+      'handle_dialog',
+      'fetch',
+      'focus_tab',
+      'new_tab',
+      'close_tab'
     ]);
     const stopOnError = params.stopOnError !== false;
-    const taskId = typeof params.taskId === 'string' ? params.taskId : undefined;
-    const capped = rawActions.slice(0, 15);
-    const results: Array<{ index: number; action: string; ok: boolean; result?: Record<string, unknown>; error?: string }> = [];
+    const capped = rawActions.slice(0, 20);
+    const { profileId, partition } = this.resolveBrowserPartition(params.profileId, settings);
 
+    // Pre-validate every step in Daemon before dispatching the entire batch in ONE bridge frame
+    const sanitizedActions: Array<Record<string, unknown>> = [];
+    let lastNavigateUrl: string | null = null;
     for (let i = 0; i < capped.length; i += 1) {
       const item = capped[i];
       if (!item || typeof item !== 'object') continue;
       const stepObj = item as Record<string, unknown>;
       const action = String(stepObj.action ?? '').trim() as BrowserCommandAction;
       if (!allowedBatchActions.has(action)) {
-        const errMsg = `Unsupported batch browser action: "${action}"`;
-        results.push({ index: i, action, ok: false, error: errMsg });
-        if (stopOnError) {
-          return { ok: false, executedCount: results.length, results, error: errMsg };
-        }
-        continue;
+        throw new Error(`Unsupported batch browser action at index ${i}: "${action}"`);
       }
-      const { action: _ignored, ...stepParams } = stepObj;
-      try {
-        const stepRes = await this.executeBrowserAction(action, {
-          ...(taskId ? { taskId } : {}),
-          ...stepParams
+      if (action === 'eval' && !settings.allowEval) {
+        throw new Error(
+          'BROWSER_EVAL_DISABLED: Executing JavaScript via browser_eval is disabled in Phasor Settings.'
+        );
+      }
+      const nextStep: Record<string, unknown> = { ...stepObj, action };
+      if (action === 'navigate') {
+        const normalizedUrl = validateBrowserUrl(String(stepObj.url ?? ''));
+        nextStep.url = normalizedUrl;
+        lastNavigateUrl = normalizedUrl;
+      } else if (action === 'new_tab' && typeof stepObj.url === 'string' && stepObj.url.trim()) {
+        nextStep.url = validateBrowserUrl(stepObj.url);
+      } else if (action === 'fetch') {
+        const rawUrl = String(stepObj.url ?? '').trim();
+        if (!rawUrl) throw new Error(`Batch step ${i} fetch requires url.`);
+        if (!rawUrl.startsWith('/')) nextStep.url = validateBrowserUrl(rawUrl);
+      } else if (action === 'set_files') {
+        nextStep.files = this.validateBrowserUploadFiles(stepObj.files, taskId);
+      }
+      sanitizedActions.push(nextStep);
+    }
+
+    if (lastNavigateUrl && taskId) {
+      const task = this.store.getTask(taskId);
+      if (task) {
+        this.store.upsertTask({
+          ...task,
+          previewUrl: lastNavigateUrl,
+          updatedAt: new Date().toISOString()
         });
-        results.push({ index: i, action, ok: true, result: stepRes });
-      } catch (err) {
-        const errMsg = err instanceof Error ? err.message : String(err);
-        results.push({ index: i, action, ok: false, error: errMsg });
-        if (stopOnError) {
-          return { ok: false, executedCount: results.length, results, error: errMsg };
+      }
+    }
+
+    const batchRes = await this.browserBridge.sendCommand(
+      'batch',
+      {
+        ...(taskId ? { taskId } : {}),
+        ...(typeof params.tabId === 'string' ? { tabId: params.tabId } : {}),
+        profileId,
+        partition,
+        autoOpenInspector: settings.autoOpenInspector,
+        backgroundTaskTabs: settings.backgroundTaskTabs,
+        stopOnError,
+        includeFinalSnapshot: params.includeFinalSnapshot === true,
+        ...(typeof params.scope === 'string' ? { scope: params.scope } : {}),
+        ...(typeof params.maxElements === 'number' ? { maxElements: params.maxElements } : {}),
+        actions: sanitizedActions
+      },
+      45_000
+    );
+
+    // Persist any raw screenshot base64 payloads returned inside batch steps
+    if (Array.isArray(batchRes.results)) {
+      for (const entry of batchRes.results as Array<{
+        action?: string;
+        ok?: boolean;
+        result?: Record<string, unknown>;
+      }>) {
+        if (
+          entry?.action === 'screenshot' &&
+          entry.ok &&
+          entry.result &&
+          typeof entry.result.base64 === 'string' &&
+          entry.result.base64.length > 0
+        ) {
+          const saved = this.browserBridge.saveScreenshot({
+            taskId,
+            base64: entry.result.base64,
+            retentionHours: settings.screenshotRetentionHours
+          });
+          entry.result = {
+            filePath: saved.filePath,
+            bytes: saved.bytes,
+            width: entry.result.width ?? null,
+            height: entry.result.height ?? null,
+            url: entry.result.url ?? null
+          };
         }
       }
     }
 
-    let finalSnapshot: Record<string, unknown> | undefined;
-    if (params.includeFinalSnapshot === true) {
-      try {
-        const maxElements = typeof params.maxElements === 'number' ? params.maxElements : 100;
-        finalSnapshot = await this.executeBrowserAction('snapshot', {
-          ...(taskId ? { taskId } : {}),
-          maxElements
+    // Record successful batch actions for recipe export
+    for (const step of sanitizedActions) {
+      const act = step.action as BrowserCommandAction;
+      if (
+        act === 'navigate' ||
+        act === 'click' ||
+        act === 'type' ||
+        act === 'select' ||
+        act === 'wait' ||
+        act === 'press_key'
+      ) {
+        const { action: _ignored, ...rest } = step;
+        this.browserBridge.recordAction(taskId, {
+          action: act,
+          params: rest,
+          timestamp: new Date().toISOString()
         });
+      }
+    }
+
+    return batchRes;
+  }
+
+  async executeBrowserScript(params: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
+    const settings = this.store.getSettings().browserSkill;
+    if (!settings.enabled) {
+      throw new Error(
+        'BROWSER_SKILL_DISABLED: Built-in browser control is disabled in Phasor Settings.'
+      );
+    }
+    if (!settings.allowScriptRunner) {
+      throw new Error(
+        'BROWSER_SCRIPT_DISABLED: Programmable browser scripts (phasor_browser_run) are disabled in Phasor Settings.'
+      );
+    }
+    const taskId = typeof params.taskId === 'string' && params.taskId.trim() ? params.taskId.trim() : undefined;
+    this.browserBridge.assertAgentControl(taskId, 'eval');
+
+    const result = await runBrowserScript(
+      {
+        executeAction: (action, actionParams) => this.executeBrowserAction(action, actionParams),
+        requestHandoff: (handoffParams) => this.requestBrowserHandoff(handoffParams),
+        getConsoleLogs: (filter) =>
+          this.browserBridge.getConsoleLogs(filter) as unknown as Array<Record<string, unknown>>
+      },
+      {
+        code: String(params.code ?? ''),
+        taskId,
+        tabId: typeof params.tabId === 'string' ? params.tabId : undefined,
+        vars:
+          params.vars && typeof params.vars === 'object'
+            ? (params.vars as Record<string, unknown>)
+            : undefined,
+        timeoutMs: typeof params.timeoutMs === 'number' ? params.timeoutMs : undefined,
+        maxOps: typeof params.maxOps === 'number' ? params.maxOps : undefined
+      }
+    );
+    return result as unknown as Record<string, unknown>;
+  }
+
+  async requestBrowserHandoff(params: {
+    taskId?: string;
+    tabId?: string;
+    reason?: string;
+    waitForResume?: boolean;
+    timeoutMs?: number;
+  }): Promise<Record<string, unknown>> {
+    const taskId = typeof params.taskId === 'string' && params.taskId.trim() ? params.taskId.trim() : undefined;
+    // Focus target tab in UI best-effort so the user immediately sees the page needing action
+    if (this.browserBridge.isConnected()) {
+      void this.browserBridge
+        .sendCommand(
+          'focus_tab',
+          {
+            ...(taskId ? { taskId } : {}),
+            ...(typeof params.tabId === 'string' ? { tabId: params.tabId } : {}),
+            autoOpenInspector: true
+          },
+          4000
+        )
+        .catch(() => {});
+    }
+
+    const res = await this.browserBridge.requestHandoff({
+      taskId,
+      tabId: params.tabId,
+      reason: params.reason?.trim() || 'Manual action required in browser',
+      waitForResume: params.waitForResume !== false,
+      timeoutMs: params.timeoutMs
+    });
+
+    if (res.resumed && this.browserBridge.isConnected()) {
+      try {
+        const snapshot = await this.browserBridge.sendCommand(
+          'snapshot',
+          {
+            ...(taskId ? { taskId } : {}),
+            ...(res.state.tabId ? { tabId: res.state.tabId } : {}),
+            scope: 'viewport',
+            maxElements: 100
+          },
+          8000
+        );
+        return { ...res, snapshot };
       } catch {
-        // Ignore follow-up snapshot failure
+        // Return handoff outcome even if post-resume snapshot fails
       }
     }
+    return res;
+  }
 
+  takeBrowserUserControl(params: { taskId?: string; tabId?: string; reason?: string }) {
+    return this.browserBridge.takeUserControl(params);
+  }
+
+  resumeBrowserAgentControl(params: { taskId?: string; tabId?: string }) {
+    return this.browserBridge.resumeAgentControl(params);
+  }
+
+  getBrowserControlStates(taskId?: string) {
     return {
-      ok: results.every((r) => r.ok),
-      executedCount: results.length,
-      results,
-      ...(finalSnapshot ? { finalSnapshot } : {})
+      active: taskId ? this.browserBridge.getControlState(taskId) : null,
+      states: this.browserBridge.listControlStates(),
+      bridge: this.browserBridge.getConnectionInfo()
+    };
+  }
+
+  private resolveTaskWorktree(taskId?: string): string | null {
+    if (!taskId) return null;
+    const task = this.store.getTask(taskId);
+    return task?.worktreePath || task?.repoPath || null;
+  }
+
+  listBrowserRecipes(taskId?: string) {
+    const worktreePath = this.resolveTaskWorktree(taskId);
+    return {
+      recipes: this.browserRecipes.listRecipes(worktreePath),
+      recentTraceCount: this.browserBridge.getRecordedTrace(taskId).length
+    };
+  }
+
+  saveBrowserRecipe(params: {
+    name: string;
+    description?: string;
+    code?: string;
+    variables?: string[];
+    fromTrace?: boolean;
+    taskId?: string;
+  }) {
+    const worktreePath = this.resolveTaskWorktree(params.taskId);
+    let code = typeof params.code === 'string' ? params.code.trim() : '';
+    let variables = Array.isArray(params.variables) ? params.variables : [];
+    if (!code && params.fromTrace !== false) {
+      const steps = this.browserBridge.getRecordedTrace(params.taskId);
+      if (steps.length === 0) {
+        throw new Error(
+          'BROWSER_TRACE_EMPTY: No recent browser actions recorded for this task. Provide explicit code or run browser actions first.'
+        );
+      }
+      const generated = generateRecipeScriptFromTrace({
+        name: params.name,
+        description: params.description,
+        steps
+      });
+      code = generated.code;
+      variables = Array.from(new Set([...variables, ...generated.variables]));
+    }
+    if (!code) {
+      throw new Error('code is required to save a browser recipe.');
+    }
+    return this.browserRecipes.saveRecipe({
+      name: params.name,
+      description: params.description,
+      code,
+      variables,
+      worktreePath
+    });
+  }
+
+  async runBrowserRecipe(params: {
+    name: string;
+    taskId?: string;
+    tabId?: string;
+    vars?: Record<string, unknown>;
+    timeoutMs?: number;
+  }) {
+    const worktreePath = this.resolveTaskWorktree(params.taskId);
+    const loaded = this.browserRecipes.readRecipe(params.name, worktreePath);
+    const runResult = await this.executeBrowserScript({
+      code: loaded.code,
+      taskId: params.taskId,
+      tabId: params.tabId,
+      vars: params.vars,
+      timeoutMs: params.timeoutMs
+    });
+    return {
+      recipe: loaded.summary,
+      ...runResult
     };
   }
 

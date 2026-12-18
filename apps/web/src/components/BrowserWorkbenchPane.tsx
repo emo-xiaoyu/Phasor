@@ -1,18 +1,23 @@
-import type { Task } from '@phasor/protocol';
+import type { BrowserProfile, BrowserTabSummary, Task } from '@phasor/protocol';
 import {
   ArrowLeft,
   ArrowRight,
+  BookmarkPlus,
+  Bot,
   Check,
   Copy,
   Crosshair,
   ExternalLink,
   FileCode2,
   Globe,
+  Hand,
   Loader2,
   Pin,
+  Play,
   Plus,
   RefreshCw,
   Send,
+  Shield,
   X
 } from 'lucide-react';
 import { type FormEvent, type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
@@ -57,7 +62,17 @@ interface BrowserTabItem {
   title: string;
   loading: boolean;
   reloadNonce: number;
+  taskId: string | null;
+  owner: 'user' | 'agent';
+  profileId: string;
+  partition: string;
+  openerTabId: string | null;
 }
+
+const FALLBACK_PROFILES: BrowserProfile[] = [
+  { id: 'default', name: 'Default', partition: 'persist:phasor-default' },
+  { id: 'clean', name: 'Clean Sandbox', partition: 'persist:phasor-clean' }
+];
 
 const QUICK_PORTS = ['http://localhost:3000', 'http://localhost:5173', 'http://localhost:8080'];
 
@@ -249,8 +264,10 @@ function BrowserTabSurface({
       {tab.srcUrl ? (
         isElectron ? (
           <webview
+            key={`${tab.id}-${tab.partition}`}
             ref={setRef as unknown as React.RefObject<HTMLElement>}
             src={tab.srcUrl}
+            {...({ partition: tab.partition } as Record<string, unknown>)}
             className="h-full w-full"
           />
         ) : (
@@ -305,6 +322,17 @@ export function BrowserWorkbenchPane({
   const isZh = locale === 'zh';
   const isElectron = Boolean(window.phasorDesktop?.isElectron);
 
+  const browserSkillSettings = usePhasorStore((s) => s.settings.browserSkill);
+  const profiles =
+    browserSkillSettings?.profiles && browserSkillSettings.profiles.length > 0
+      ? browserSkillSettings.profiles
+      : FALLBACK_PROFILES;
+  const defaultProfile =
+    profiles.find((p) => p.id === browserSkillSettings?.defaultProfileId) ?? profiles[0]!;
+  const [selectedProfileId, setSelectedProfileId] = useState<string>(defaultProfile.id);
+  const activeProfile =
+    profiles.find((p) => p.id === selectedProfileId) ?? defaultProfile;
+
   const [tabs, setTabs] = useState<BrowserTabItem[]>(() => {
     const initialUrl = normalizeInputUrl(getPendingBrowserUrl() || task?.previewUrl || '');
     return [
@@ -314,7 +342,12 @@ export function BrowserWorkbenchPane({
         currentUrl: initialUrl,
         title: deriveTabTitle(initialUrl, isZh),
         loading: false,
-        reloadNonce: 0
+        reloadNonce: 0,
+        taskId: selectedTaskId ?? null,
+        owner: 'user',
+        profileId: defaultProfile.id,
+        partition: defaultProfile.partition,
+        openerTabId: null
       }
     ];
   });
@@ -325,6 +358,14 @@ export function BrowserWorkbenchPane({
   const [pickerNotice, setPickerNotice] = useState<string | null>(null);
   const [copiedPicked, setCopiedPicked] = useState(false);
   const [attachedPicked, setAttachedPicked] = useState(false);
+  const [recipeStatus, setRecipeStatus] = useState<string | null>(null);
+  const [savingRecipe, setSavingRecipe] = useState(false);
+  const [controlBusy, setControlBusy] = useState(false);
+
+  const browserControlByTask = usePhasorStore((s) => s.browserControlByTask);
+  const controlKey = selectedTaskId || 'global';
+  const currentControl = browserControlByTask[controlKey] ?? browserControlByTask.global ?? null;
+  const isUserInControl = Boolean(currentControl && currentControl.owner !== 'agent');
 
   const attachPickedBrowserElement = usePhasorStore((s) => s.attachPickedBrowserElement);
   const insertTextIntoComposer = usePhasorStore((s) => s.insertTextIntoComposer);
@@ -343,10 +384,92 @@ export function BrowserWorkbenchPane({
   const [curtainSplitPct, setCurtainSplitPct] = useState(50);
 
   const webviewMapRef = useRef<Map<string, HTMLElement | null>>(new Map());
+  const tabsRef = useRef<BrowserTabItem[]>(tabs);
+  tabsRef.current = tabs;
+  const taskTabMapRef = useRef<Map<string, string>>(new Map());
   const activeTabIdRef = useRef(activeTabId);
   activeTabIdRef.current = activeTabId;
 
   const activeTab = tabs.find((item) => item.id === activeTabId) ?? tabs[0];
+
+  // Hydrate initial browser control state from daemon on mount/task switch
+  useEffect(() => {
+    void api
+      .getBrowserControl(selectedTaskId ?? undefined)
+      .then((res) => {
+        if (res.active) {
+          usePhasorStore.setState((s) => ({
+            browserControlByTask: {
+              ...s.browserControlByTask,
+              [res.active!.taskId]: res.active!
+            }
+          }));
+        }
+      })
+      .catch(() => {});
+  }, [selectedTaskId]);
+
+  const handleToggleUserControl = useCallback(async () => {
+    setControlBusy(true);
+    try {
+      const next = isUserInControl
+        ? await api.resumeBrowserControl({
+            taskId: selectedTaskId ?? undefined,
+            tabId: activeTab?.id
+          })
+        : await api.takeBrowserControl({
+            taskId: selectedTaskId ?? undefined,
+            tabId: activeTab?.id,
+            reason: isZh ? '用户在浏览器面板手动接管页面' : 'User manually took control in browser pane'
+          });
+      usePhasorStore.setState((s) => ({
+        browserControlByTask: {
+          ...s.browserControlByTask,
+          [next.taskId]: next
+        }
+      }));
+    } catch {
+      // Ignore transient API error
+    } finally {
+      setControlBusy(false);
+    }
+  }, [activeTab?.id, isUserInControl, isZh, selectedTaskId]);
+
+  const handleSaveTraceAsRecipe = useCallback(async () => {
+    if (savingRecipe) return;
+    setSavingRecipe(true);
+    setRecipeStatus(null);
+    try {
+      const slug = `qa-${(activeTab?.title || 'flow')
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-|-$/g, '')
+        .slice(0, 24) || 'flow'}-${Date.now().toString(36).slice(-4)}`;
+      const saved = await api.saveBrowserRecipe({
+        name: slug,
+        description: `${activeTab?.title || 'Browser flow'} (${activeTab?.currentUrl || ''})`.trim(),
+        fromTrace: true,
+        taskId: selectedTaskId ?? undefined
+      });
+      setRecipeStatus(`${t.inspector.browserSaveRecipeSaved}: ${saved.name}`);
+      setTimeout(() => setRecipeStatus(null), 3500);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      setRecipeStatus(
+        msg.includes('BROWSER_TRACE_EMPTY') ? t.inspector.browserSaveRecipeEmpty : msg || 'Failed'
+      );
+      setTimeout(() => setRecipeStatus(null), 3500);
+    } finally {
+      setSavingRecipe(false);
+    }
+  }, [
+    activeTab?.currentUrl,
+    activeTab?.title,
+    savingRecipe,
+    selectedTaskId,
+    t.inspector.browserSaveRecipeEmpty,
+    t.inspector.browserSaveRecipeSaved
+  ]);
 
   const handleRecordHeatmapPoint = useCallback((pt: HeatmapPoint) => {
     setHeatmapPoints((prev) => [...prev.slice(-23), pt]);
@@ -380,7 +503,12 @@ export function BrowserWorkbenchPane({
             currentUrl: url,
             title: `${deriveTabTitle(url, isZh)} (B)`,
             loading: false,
-            reloadNonce: 0
+            reloadNonce: 0,
+            taskId: selectedTaskId ?? null,
+            owner: 'user',
+            profileId: activeProfile.id,
+            partition: activeProfile.partition,
+            openerTabId: activeTab.id
           }
         ]);
       }
@@ -496,25 +624,49 @@ export function BrowserWorkbenchPane({
   }, []);
 
   const openNewTab = useCallback(
-    (rawUrl = '') => {
+    (
+      rawUrl = '',
+      opts?: {
+        taskId?: string | null;
+        owner?: 'user' | 'agent';
+        profileId?: string;
+        partition?: string;
+        openerTabId?: string | null;
+        focus?: boolean;
+      }
+    ): string => {
       const url = rawUrl ? normalizeInputUrl(rawUrl) : '';
       const id = createTabId();
+      const chosenProfile =
+        (opts?.profileId ? profiles.find((p) => p.id === opts.profileId) : null) ?? activeProfile;
+      const partition = opts?.partition || chosenProfile.partition;
       const nextTab: BrowserTabItem = {
         id,
         srcUrl: url,
         currentUrl: url,
         title: deriveTabTitle(url, isZh),
         loading: Boolean(url),
-        reloadNonce: 0
+        reloadNonce: 0,
+        taskId: opts?.taskId !== undefined ? opts.taskId : (selectedTaskId ?? null),
+        owner: opts?.owner ?? 'user',
+        profileId: chosenProfile.id,
+        partition,
+        openerTabId: opts?.openerTabId ?? null
       };
       setTabs((prev) => [...prev, nextTab]);
-      setActiveTabId(id);
-      setUrlDraft(url);
-      if (url && selectedTaskId) {
+      if (nextTab.taskId && nextTab.owner === 'agent') {
+        taskTabMapRef.current.set(nextTab.taskId, id);
+      }
+      if (opts?.focus !== false) {
+        setActiveTabId(id);
+        setUrlDraft(url);
+      }
+      if (url && selectedTaskId && opts?.focus !== false) {
         void api.updateTask(selectedTaskId, { previewUrl: url }).catch(() => {});
       }
+      return id;
     },
-    [isZh, selectedTaskId]
+    [activeProfile, isZh, profiles, selectedTaskId]
   );
 
   const navigateTab = useCallback(
@@ -562,6 +714,9 @@ export function BrowserWorkbenchPane({
   const closeTab = useCallback(
     (tabId: string) => {
       webviewMapRef.current.delete(tabId);
+      for (const [tId, mappedTabId] of taskTabMapRef.current.entries()) {
+        if (mappedTabId === tabId) taskTabMapRef.current.delete(tId);
+      }
       setTabs((prev) => {
         const idx = prev.findIndex((item) => item.id === tabId);
         if (idx === -1) return prev;
@@ -572,7 +727,12 @@ export function BrowserWorkbenchPane({
             currentUrl: '',
             title: deriveTabTitle('', isZh),
             loading: false,
-            reloadNonce: 0
+            reloadNonce: 0,
+            taskId: selectedTaskId ?? null,
+            owner: 'user',
+            profileId: activeProfile.id,
+            partition: activeProfile.partition,
+            openerTabId: null
           };
           setActiveTabId(blank.id);
           setUrlDraft('');
@@ -587,7 +747,7 @@ export function BrowserWorkbenchPane({
         return next;
       });
     },
-    [isZh]
+    [activeProfile.id, activeProfile.partition, isZh, selectedTaskId]
   );
 
   // Sync task.previewUrl into the initial blank tab when switching tasks
@@ -609,34 +769,111 @@ export function BrowserWorkbenchPane({
     });
   }, [task?.id, task?.previewUrl, isZh]);
 
-  // Open target="_blank" webview links in a new built-in tab
+  // Open target="_blank" webview links in a new built-in tab, preserving opener task attribution
   useEffect(() => {
     if (!window.phasorDesktop?.onWebviewOpenTab) return;
-    return window.phasorDesktop.onWebviewOpenTab((url) => {
-      openNewTab(url);
+    return window.phasorDesktop.onWebviewOpenTab((payload) => {
+      const url = typeof payload === 'string' ? payload : payload.url;
+      const openerWcId = typeof payload === 'string' ? undefined : payload.openerWebContentsId;
+      let openerTab: BrowserTabItem | undefined;
+      if (typeof openerWcId === 'number') {
+        for (const [tid, el] of webviewMapRef.current.entries()) {
+          const wv = el as unknown as ElectronWebviewElement | null;
+          try {
+            if (wv?.getWebContentsId?.() === openerWcId) {
+              openerTab = tabsRef.current.find((tItem) => tItem.id === tid);
+              break;
+            }
+          } catch {
+            // Ignore unmounted webview
+          }
+        }
+      }
+      const isBackgroundAgentPopup =
+        openerTab?.owner === 'agent' &&
+        openerTab.id !== activeTabIdRef.current &&
+        browserSkillSettings?.backgroundTaskTabs !== false;
+      openNewTab(url, {
+        taskId: openerTab?.taskId ?? selectedTaskId ?? null,
+        owner: openerTab?.owner ?? 'user',
+        profileId: openerTab?.profileId,
+        partition: openerTab?.partition,
+        openerTabId: openerTab?.id ?? null,
+        focus: !isBackgroundAgentPopup
+      });
     });
-  }, [openNewTab]);
+  }, [browserSkillSettings?.backgroundTaskTabs, openNewTab, selectedTaskId]);
 
-  // Register bridge handlers against the active tab's <webview>
+  // Register bridge handlers with Task-Scoped Tab routing & background silent execution
   useEffect(() => {
     const pending = getPendingBrowserUrl();
     if (pending) {
       navigateTab(activeTabIdRef.current, pending);
       clearPendingBrowserUrl();
     }
-    registerBrowserBridgeHandlers({
-      getWebview: () =>
-        (webviewMapRef.current.get(activeTabIdRef.current) as unknown as ElectronWebviewElement) ??
-        null,
-      getTaskId: () => selectedTaskId,
-      onNavigate: (url, autoOpenInspector, options) => {
-        if (options?.newTab) {
-          openNewTab(url);
-        } else {
-          navigateTab(activeTabIdRef.current, url);
+
+    const resolveTabIdForTarget = (target?: { taskId?: string; tabId?: string }): string => {
+      if (target?.tabId && tabsRef.current.some((item) => item.id === target.tabId)) {
+        return target.tabId;
+      }
+      if (target?.taskId) {
+        const mapped = taskTabMapRef.current.get(target.taskId);
+        if (mapped && tabsRef.current.some((item) => item.id === mapped)) {
+          return mapped;
         }
-        clearPendingBrowserUrl();
-        if (autoOpenInspector) {
+        const owned = tabsRef.current.find((item) => item.taskId === target.taskId);
+        if (owned) {
+          taskTabMapRef.current.set(target.taskId, owned.id);
+          return owned.id;
+        }
+      }
+      return activeTabIdRef.current;
+    };
+
+    registerBrowserBridgeHandlers({
+      getWebview: (target) => {
+        const tid = resolveTabIdForTarget(target);
+        const wv =
+          (webviewMapRef.current.get(tid) as unknown as ElectronWebviewElement | undefined) ?? null;
+        return { tabId: tid, webview: wv };
+      },
+      getTaskId: () => selectedTaskId,
+      listTabs: (filterTaskId) => {
+        const curActive = activeTabIdRef.current;
+        return tabsRef.current
+          .filter((item) => !filterTaskId || item.taskId === filterTaskId)
+          .map(
+            (item): BrowserTabSummary => ({
+              tabId: item.id,
+              taskId: item.taskId,
+              owner: item.owner,
+              profileId: item.profileId,
+              url: item.currentUrl || item.srcUrl,
+              title: item.title,
+              active: item.id === curActive,
+              loading: item.loading,
+              openerTabId: item.openerTabId
+            })
+          );
+      },
+      newTab: (opts) =>
+        openNewTab(opts.url ?? '', {
+          taskId: opts.taskId ?? selectedTaskId ?? null,
+          owner: 'agent',
+          profileId: opts.profileId,
+          partition: opts.partition,
+          focus: opts.focus
+        }),
+      closeTab: (tid) => {
+        if (!tabsRef.current.some((item) => item.id === tid)) return false;
+        closeTab(tid);
+        return true;
+      },
+      focusTab: (target, autoOpenInspector) => {
+        const tid = resolveTabIdForTarget(target);
+        if (!tabsRef.current.some((item) => item.id === tid)) return null;
+        setActiveTabId(tid);
+        if (autoOpenInspector !== false) {
           const state = usePhasorStore.getState();
           if (!state.showInspector) {
             state.soloInspectorPanel('preview');
@@ -644,12 +881,80 @@ export function BrowserWorkbenchPane({
             state.setInspectorTab('preview');
           }
         }
+        return tid;
+      },
+      onNavigate: (url, autoOpenInspector, options) => {
+        const taskId = options?.taskId;
+        const backgroundMode = options?.backgroundTaskTabs !== false;
+        let targetTabId: string;
+
+        if (options?.newTab) {
+          targetTabId = openNewTab(url, {
+            taskId: taskId ?? selectedTaskId ?? null,
+            owner: 'agent',
+            profileId: options?.profileId,
+            partition: options?.partition,
+            focus: !backgroundMode
+          });
+        } else if (options?.tabId && tabsRef.current.some((tItem) => tItem.id === options.tabId)) {
+          targetTabId = options.tabId;
+          navigateTab(targetTabId, url);
+        } else if (taskId) {
+          const existingBound = taskTabMapRef.current.get(taskId);
+          const boundValid =
+            existingBound && tabsRef.current.some((tItem) => tItem.id === existingBound)
+              ? existingBound
+              : null;
+          if (boundValid) {
+            targetTabId = boundValid;
+            navigateTab(targetTabId, url);
+          } else {
+            const currentActiveTab = tabsRef.current.find((tItem) => tItem.id === activeTabIdRef.current);
+            // Reuse an empty initial tab; otherwise open a dedicated task-scoped tab without stealing focus
+            if (currentActiveTab && !currentActiveTab.srcUrl && currentActiveTab.owner === 'user') {
+              targetTabId = currentActiveTab.id;
+              taskTabMapRef.current.set(taskId, targetTabId);
+              handleUpdateTab(targetTabId, {
+                taskId,
+                owner: 'agent',
+                ...(options?.profileId ? { profileId: options.profileId } : {}),
+                ...(options?.partition ? { partition: options.partition } : {})
+              });
+              navigateTab(targetTabId, url);
+            } else {
+              const shouldFocus = !backgroundMode || taskId === selectedTaskId;
+              targetTabId = openNewTab(url, {
+                taskId,
+                owner: 'agent',
+                profileId: options?.profileId,
+                partition: options?.partition,
+                focus: shouldFocus
+              });
+            }
+          }
+        } else {
+          targetTabId = activeTabIdRef.current;
+          navigateTab(targetTabId, url);
+        }
+
+        clearPendingBrowserUrl();
+        const shouldAutoOpen =
+          autoOpenInspector && (!backgroundMode || !taskId || taskId === selectedTaskId);
+        if (shouldAutoOpen) {
+          const state = usePhasorStore.getState();
+          if (!state.showInspector) {
+            state.soloInspectorPanel('preview');
+          } else if (!state.inspectorPanels.includes('preview')) {
+            state.setInspectorTab('preview');
+          }
+        }
+        return targetTabId;
       }
     });
     return () => {
       registerBrowserBridgeHandlers(null);
     };
-  }, [navigateTab, openNewTab, selectedTaskId]);
+  }, [closeTab, handleUpdateTab, navigateTab, openNewTab, selectedTaskId]);
 
   const handleLoadUrl = (e: FormEvent) => {
     e.preventDefault();
@@ -697,12 +1002,21 @@ export function BrowserWorkbenchPane({
             >
               {tab.loading ? (
                 <Loader2 className="h-3 w-3 shrink-0 animate-spin text-violet-500" />
+              ) : tab.owner === 'agent' ? (
+                <Bot
+                  className={`h-3 w-3 shrink-0 ${isActive ? 'text-indigo-600' : 'text-indigo-500'}`}
+                />
               ) : (
                 <Globe
                   className={`h-3 w-3 shrink-0 ${isActive ? 'text-violet-600' : 'text-slate-400'}`}
                 />
               )}
               <span className="min-w-0 flex-1 truncate">{tab.title}</span>
+              {tab.owner === 'agent' && (
+                <span className="shrink-0 rounded bg-indigo-50 px-1 py-0.25 text-[9px] font-semibold text-indigo-600 ring-1 ring-indigo-200/70">
+                  {t.inspector.browserAgentTabBadge}
+                </span>
+              )}
               <button
                 type="button"
                 onClick={(e) => {
@@ -795,6 +1109,28 @@ export function BrowserWorkbenchPane({
           </button>
           <button
             type="button"
+            disabled={controlBusy}
+            onClick={() => void handleToggleUserControl()}
+            title={t.inspector.browserTakeControlTip}
+            className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1.5 font-medium transition disabled:opacity-50 ${
+              isUserInControl
+                ? 'border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100'
+                : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900'
+            }`}
+          >
+            {isUserInControl ? (
+              <Play className="h-3.5 w-3.5 text-emerald-600" />
+            ) : (
+              <Hand className="h-3.5 w-3.5" />
+            )}
+            <span className="hidden xl:inline">
+              {isUserInControl
+                ? t.inspector.browserResumeAgentBtn
+                : t.inspector.browserTakeControlBtn}
+            </span>
+          </button>
+          <button
+            type="button"
             disabled={!activeTab.srcUrl}
             onClick={toggleElementPicker}
             title={t.inspector.pickElementTip}
@@ -837,6 +1173,41 @@ export function BrowserWorkbenchPane({
               {u.replace('http://localhost', '')}
             </button>
           ))}
+          {profiles.length > 1 && (
+            <label className="ml-1 inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-1.5 py-0.5 text-slate-600">
+              <Shield className="h-2.5 w-2.5 text-slate-400" />
+              <span className="text-slate-400">{t.inspector.browserProfileLabel}:</span>
+              <select
+                value={activeTab.profileId}
+                onChange={(e) => {
+                  const chosen = profiles.find((p) => p.id === e.target.value);
+                  if (!chosen) return;
+                  setSelectedProfileId(chosen.id);
+                  handleUpdateTab(activeTab.id, {
+                    profileId: chosen.id,
+                    partition: chosen.partition
+                  });
+                }}
+                className="bg-transparent text-[10px] font-medium text-slate-700 outline-none"
+              >
+                {profiles.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          <button
+            type="button"
+            disabled={savingRecipe}
+            onClick={() => void handleSaveTraceAsRecipe()}
+            title={t.inspector.browserSaveRecipeTip}
+            className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-0.5 text-slate-600 transition hover:border-violet-300 hover:bg-violet-50 hover:text-violet-700 disabled:opacity-50"
+          >
+            <BookmarkPlus className="h-2.5 w-2.5" />
+            <span>{t.inspector.browserSaveRecipeBtn}</span>
+          </button>
           <BrowserLabToolbarPills
             isZh={isZh}
             markupEnabled={Boolean(experimentalLab?.previewMarkupSummon)}
@@ -852,6 +1223,34 @@ export function BrowserWorkbenchPane({
             onToggleCurtain={handleToggleCurtain}
           />
         </div>
+
+        {isUserInControl && (
+          <div className="mb-2 flex items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50/95 px-2.5 py-1.5 text-[11px] text-amber-900 shadow-2xs">
+            <span className="flex min-w-0 items-center gap-1.5 font-medium">
+              <Hand className="h-3.5 w-3.5 shrink-0 text-amber-600" />
+              <span className="truncate">
+                {currentControl?.owner === 'user_requested_handoff'
+                  ? currentControl.reason || t.inspector.browserHandoffDefaultReason
+                  : t.inspector.browserUserControlNotice}
+              </span>
+            </span>
+            <button
+              type="button"
+              disabled={controlBusy}
+              onClick={() => void handleToggleUserControl()}
+              className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-slate-900 px-2.5 py-1 text-[10.5px] font-semibold text-white transition hover:bg-slate-800 disabled:opacity-50"
+            >
+              <Play className="h-3 w-3" />
+              <span>{t.inspector.browserResumeAgentBtn}</span>
+            </button>
+          </div>
+        )}
+
+        {recipeStatus && (
+          <div className="mb-2 rounded-xl border border-violet-200 bg-violet-50 px-2.5 py-1.5 text-[11px] text-violet-800">
+            {recipeStatus}
+          </div>
+        )}
 
         {isPicking && (
           <div className="mb-2 flex items-center justify-between gap-2 rounded-xl border border-indigo-200 bg-indigo-50/90 px-2.5 py-1.5 text-[11px] text-indigo-900">

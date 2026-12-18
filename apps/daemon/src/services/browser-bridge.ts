@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import type { BrowserControlOwner, BrowserControlState } from '@phasor/protocol';
 import type { WebSocket } from 'ws';
 
 export type BrowserCommandAction =
@@ -19,7 +20,18 @@ export type BrowserCommandAction =
   | 'eval'
   | 'reload'
   | 'back'
-  | 'forward';
+  | 'forward'
+  | 'batch'
+  | 'list_tabs'
+  | 'new_tab'
+  | 'close_tab'
+  | 'focus_tab'
+  | 'set_files'
+  | 'handle_dialog'
+  | 'fetch'
+  | 'get_state';
+
+export type BrowserBridgeClientRole = 'renderer' | 'desktop-host';
 
 export interface BrowserConsoleEntry {
   taskId: string;
@@ -30,11 +42,25 @@ export interface BrowserConsoleEntry {
   timestamp: string;
 }
 
+export interface RecordedBrowserStep {
+  action: BrowserCommandAction;
+  params: Record<string, unknown>;
+  url?: string;
+  timestamp: string;
+}
+
 interface PendingCommand {
   resolve: (value: Record<string, unknown>) => void;
   reject: (err: Error) => void;
   timer: NodeJS.Timeout;
 }
+
+interface HandoffWaiter {
+  resolve: (result: { resumed: boolean; timedOut: boolean; state: BrowserControlState }) => void;
+  timer: NodeJS.Timeout;
+}
+
+const READ_ONLY_ACTIONS = new Set<BrowserCommandAction>(['list_tabs', 'get_state']);
 
 export function validateBrowserUrl(rawUrl: string): string {
   const trimmed = rawUrl.trim();
@@ -58,25 +84,49 @@ export function validateBrowserUrl(rawUrl: string): string {
 }
 
 export class BrowserBridgeManager {
-  private clients = new Set<WebSocket>();
+  private clients = new Map<WebSocket, BrowserBridgeClientRole>();
   private pending = new Map<string, PendingCommand>();
   private consoleLogs: BrowserConsoleEntry[] = [];
+  private controlStates = new Map<string, BrowserControlState>();
+  private handoffWaiters = new Map<string, HandoffWaiter[]>();
+  private actionTraces = new Map<string, RecordedBrowserStep[]>();
   private readonly capturesDir: string;
   private lastPruneAt = 0;
+
+  onControlChanged?: (state: BrowserControlState) => void;
 
   constructor(dataDir: string) {
     this.capturesDir = path.join(dataDir, 'browser-captures');
   }
 
   isConnected(): boolean {
-    for (const ws of this.clients) {
+    for (const ws of this.clients.keys()) {
       if (ws.readyState === 1) return true;
     }
     return false;
   }
 
-  attachClient(ws: WebSocket): void {
-    this.clients.add(ws);
+  getConnectionInfo(): {
+    connected: boolean;
+    rendererConnected: boolean;
+    desktopHostConnected: boolean;
+  } {
+    let rendererConnected = false;
+    let desktopHostConnected = false;
+    for (const [ws, role] of this.clients.entries()) {
+      if (ws.readyState !== 1) continue;
+      if (role === 'desktop-host') desktopHostConnected = true;
+      else rendererConnected = true;
+    }
+    return {
+      connected: rendererConnected || desktopHostConnected,
+      rendererConnected,
+      desktopHostConnected
+    };
+  }
+
+  attachClient(ws: WebSocket, role: BrowserBridgeClientRole = 'renderer'): void {
+    this.clients.set(ws, role);
 
     ws.on('message', (raw) => {
       try {
@@ -128,6 +178,148 @@ export class BrowserBridgeManager {
     });
   }
 
+  private normalizeControlKey(taskId?: string | null): string {
+    return typeof taskId === 'string' && taskId.trim() ? taskId.trim() : 'global';
+  }
+
+  getControlState(taskId?: string | null): BrowserControlState {
+    const key = this.normalizeControlKey(taskId);
+    const existing = this.controlStates.get(key);
+    if (existing) return existing;
+    return {
+      taskId: key,
+      tabId: null,
+      owner: 'agent',
+      reason: null,
+      updatedAt: new Date().toISOString()
+    };
+  }
+
+  listControlStates(): BrowserControlState[] {
+    return Array.from(this.controlStates.values());
+  }
+
+  private setControlState(
+    taskId: string | null | undefined,
+    owner: BrowserControlOwner,
+    opts?: { tabId?: string | null; reason?: string | null }
+  ): BrowserControlState {
+    const key = this.normalizeControlKey(taskId);
+    const prev = this.controlStates.get(key);
+    const next: BrowserControlState = {
+      taskId: key,
+      tabId: opts?.tabId !== undefined ? opts.tabId : (prev?.tabId ?? null),
+      owner,
+      reason: opts?.reason !== undefined ? opts.reason : null,
+      updatedAt: new Date().toISOString()
+    };
+    this.controlStates.set(key, next);
+    this.onControlChanged?.(next);
+
+    if (owner === 'agent') {
+      const waiters = this.handoffWaiters.get(key);
+      if (waiters && waiters.length > 0) {
+        this.handoffWaiters.delete(key);
+        for (const w of waiters) {
+          clearTimeout(w.timer);
+          w.resolve({ resumed: true, timedOut: false, state: next });
+        }
+      }
+    }
+
+    return next;
+  }
+
+  assertAgentControl(taskId: string | null | undefined, action: BrowserCommandAction): void {
+    if (READ_ONLY_ACTIONS.has(action)) return;
+    const key = this.normalizeControlKey(taskId);
+    const state = this.controlStates.get(key);
+    if (state && state.owner !== 'agent') {
+      const detail = state.reason ? ` (${state.reason})` : '';
+      const err = new Error(
+        `BROWSER_USER_IN_CONTROL: Browser control for task "${key}" is currently held by the user [${state.owner}]${detail}. Stop issuing mutating browser actions until the user hands control back.`
+      );
+      err.name = 'BrowserUserInControlError';
+      throw err;
+    }
+  }
+
+  async requestHandoff(params: {
+    taskId?: string | null;
+    tabId?: string | null;
+    reason: string;
+    waitForResume?: boolean;
+    timeoutMs?: number;
+  }): Promise<{ resumed: boolean; timedOut: boolean; state: BrowserControlState }> {
+    const state = this.setControlState(params.taskId, 'user_requested_handoff', {
+      tabId: params.tabId ?? null,
+      reason: params.reason.trim() || 'Manual user action required'
+    });
+
+    if (params.waitForResume === false) {
+      return { resumed: false, timedOut: false, state };
+    }
+
+    const key = state.taskId;
+    const timeoutMs = Math.max(2000, Math.min(600_000, params.timeoutMs ?? 300_000));
+    return await new Promise((resolve) => {
+      const list = this.handoffWaiters.get(key) ?? [];
+      const waiter: HandoffWaiter = {
+        resolve,
+        timer: setTimeout(() => {
+          const current = this.handoffWaiters.get(key) ?? [];
+          this.handoffWaiters.set(
+            key,
+            current.filter((w) => w !== waiter)
+          );
+          resolve({
+            resumed: false,
+            timedOut: true,
+            state: this.getControlState(key)
+          });
+        }, timeoutMs)
+      };
+      list.push(waiter);
+      this.handoffWaiters.set(key, list);
+    });
+  }
+
+  takeUserControl(params: {
+    taskId?: string | null;
+    tabId?: string | null;
+    reason?: string;
+  }): BrowserControlState {
+    return this.setControlState(params.taskId, 'user_taken_over', {
+      tabId: params.tabId ?? null,
+      reason: params.reason?.trim() || 'User took manual control of the browser'
+    });
+  }
+
+  resumeAgentControl(params: {
+    taskId?: string | null;
+    tabId?: string | null;
+  }): BrowserControlState {
+    return this.setControlState(params.taskId, 'agent', {
+      tabId: params.tabId ?? null,
+      reason: null
+    });
+  }
+
+  recordAction(taskId: string | null | undefined, step: RecordedBrowserStep): void {
+    const key = this.normalizeControlKey(taskId);
+    const list = this.actionTraces.get(key) ?? [];
+    list.push(step);
+    if (list.length > 40) {
+      list.splice(0, list.length - 40);
+    }
+    this.actionTraces.set(key, list);
+  }
+
+  getRecordedTrace(taskId?: string | null): RecordedBrowserStep[] {
+    const key = this.normalizeControlKey(taskId);
+    return [...(this.actionTraces.get(key) ?? [])];
+  }
+
   getConsoleLogs(filter?: { taskId?: string; level?: string; limit?: number }): BrowserConsoleEntry[] {
     let items = this.consoleLogs;
     if (filter?.taskId) {
@@ -148,20 +340,24 @@ export class BrowserBridgeManager {
     this.consoleLogs = this.consoleLogs.filter((e) => e.taskId !== taskId);
   }
 
-  async sendCommand(
-    action: BrowserCommandAction,
-    params: Record<string, unknown> = {},
-    timeoutMs = 15000
-  ): Promise<Record<string, unknown>> {
-    const activeClient = [...this.clients].reverse().find((ws) => ws.readyState === 1);
-    if (!activeClient) {
-      const err = new Error(
-        'BROWSER_BRIDGE_OFFLINE: No Phasor desktop browser bridge is connected. Open the Phasor desktop app to use built-in browser control.'
-      );
-      err.name = 'BrowserBridgeOfflineError';
-      throw err;
+  private pickClient(role?: BrowserBridgeClientRole): WebSocket | null {
+    const entries = Array.from(this.clients.entries()).reverse();
+    if (role) {
+      const hit = entries.find(([ws, r]) => ws.readyState === 1 && r === role);
+      return hit ? hit[0] : null;
     }
+    const renderer = entries.find(([ws, r]) => ws.readyState === 1 && r === 'renderer');
+    if (renderer) return renderer[0];
+    const desktopHost = entries.find(([ws, r]) => ws.readyState === 1 && r === 'desktop-host');
+    return desktopHost ? desktopHost[0] : null;
+  }
 
+  private async dispatchToClient(
+    client: WebSocket,
+    action: BrowserCommandAction,
+    params: Record<string, unknown>,
+    timeoutMs: number
+  ): Promise<Record<string, unknown>> {
     const requestId = `br_${crypto.randomUUID().slice(0, 12)}`;
     return await new Promise<Record<string, unknown>>((resolve, reject) => {
       const timer = setTimeout(() => {
@@ -171,7 +367,7 @@ export class BrowserBridgeManager {
 
       this.pending.set(requestId, { resolve, reject, timer });
       try {
-        activeClient.send(
+        client.send(
           JSON.stringify({
             type: 'browser.command',
             requestId,
@@ -185,6 +381,43 @@ export class BrowserBridgeManager {
         reject(err instanceof Error ? err : new Error(String(err)));
       }
     });
+  }
+
+  async sendCommand(
+    action: BrowserCommandAction,
+    params: Record<string, unknown> = {},
+    timeoutMs = 15000,
+    options?: { preferHost?: boolean }
+  ): Promise<Record<string, unknown>> {
+    const primaryRole: BrowserBridgeClientRole | undefined = options?.preferHost
+      ? 'desktop-host'
+      : undefined;
+    const activeClient = this.pickClient(primaryRole) ?? this.pickClient();
+    if (!activeClient) {
+      const err = new Error(
+        'BROWSER_BRIDGE_OFFLINE: No Phasor desktop browser bridge is connected. Open the Phasor desktop app to use built-in browser control.'
+      );
+      err.name = 'BrowserBridgeOfflineError';
+      throw err;
+    }
+
+    const chosenRole = this.clients.get(activeClient);
+    try {
+      return await this.dispatchToClient(activeClient, action, params, timeoutMs);
+    } catch (err) {
+      // Automatic fallback from foreground Renderer to Main DesktopBrowserHost when panel/webview is unmounted
+      const msg = err instanceof Error ? err.message : String(err);
+      const isRendererUnmounted =
+        chosenRole === 'renderer' &&
+        /not mounted|No active Phasor workspace renderer|WEBVIEW_NOT_MOUNTED/i.test(msg);
+      if (isRendererUnmounted) {
+        const hostClient = this.pickClient('desktop-host');
+        if (hostClient) {
+          return await this.dispatchToClient(hostClient, action, params, timeoutMs);
+        }
+      }
+      throw err;
+    }
   }
 
   saveScreenshot(params: {
@@ -239,7 +472,13 @@ export class BrowserBridgeManager {
       item.reject(new Error('BrowserBridgeManager disposed'));
       this.pending.delete(id);
     }
-    for (const ws of this.clients) {
+    for (const waiters of this.handoffWaiters.values()) {
+      for (const w of waiters) {
+        clearTimeout(w.timer);
+      }
+    }
+    this.handoffWaiters.clear();
+    for (const ws of this.clients.keys()) {
       try {
         ws.close();
       } catch {

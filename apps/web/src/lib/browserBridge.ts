@@ -1,3 +1,4 @@
+import type { BrowserSnapshotScope, BrowserTabSummary } from '@phasor/protocol';
 import { getBrowserBridgeWsUrl } from '../api';
 import { buildElementInspectScript } from './browserElementPicker';
 import { type BrowserCursorRect, emitBrowserCursorSignal } from './multiCursorBus';
@@ -15,9 +16,33 @@ export interface ElectronWebviewElement extends HTMLElement {
 }
 
 export interface BrowserBridgeHandlers {
-  getWebview: () => ElectronWebviewElement | null;
+  getWebview: (target?: {
+    taskId?: string;
+    tabId?: string;
+  }) => { tabId: string; webview: ElectronWebviewElement | null } | null;
   getTaskId: () => string | null;
-  onNavigate: (url: string, autoOpenInspector: boolean, options?: { newTab?: boolean }) => void;
+  listTabs: (taskId?: string | null) => BrowserTabSummary[];
+  newTab: (opts: {
+    url?: string;
+    taskId?: string | null;
+    profileId?: string;
+    partition?: string;
+    focus?: boolean;
+  }) => string;
+  closeTab: (tabId: string) => boolean;
+  focusTab: (target: { taskId?: string; tabId?: string }, autoOpenInspector?: boolean) => string | null;
+  onNavigate: (
+    url: string,
+    autoOpenInspector: boolean,
+    options?: {
+      taskId?: string;
+      tabId?: string;
+      newTab?: boolean;
+      profileId?: string;
+      partition?: string;
+      backgroundTaskTabs?: boolean;
+    }
+  ) => string;
 }
 
 let activeHandlers: BrowserBridgeHandlers | null = null;
@@ -72,11 +97,14 @@ export function emitBrowserConsoleEntry(entry: {
   }
 }
 
-function buildSnapshotScript(maxElements: number): string {
+function buildSnapshotScript(maxElements: number, viewportOnly: boolean): string {
   return `(() => {
     const MAX = ${Math.max(10, Math.min(300, maxElements))};
+    const VIEWPORT_ONLY = ${viewportOnly};
+    const vpW = window.innerWidth || 1280;
+    const vpH = window.innerHeight || 800;
     document.querySelectorAll('[data-phasor-ref]').forEach((el) => el.removeAttribute('data-phasor-ref'));
-    const selector = 'a,button,input,textarea,select,[role="button"],[role="link"],[role="textbox"],[role="combobox"],[role="listbox"],[role="option"],[role="tab"],[role="checkbox"],[role="switch"],[role="slider"],[role="menuitem"],[contenteditable="true"],[draggable="true"],h1,h2,h3';
+    const selector = 'a,button,input,textarea,select,[role="button"],[role="link"],[role="textbox"],[role="combobox"],[role="listbox"],[role="option"],[role="tab"],[role="checkbox"],[role="switch"],[role="slider"],[role="menuitem"],[contenteditable="true"],[draggable="true"],h1,h2,h3,iframe';
     const nodes = Array.from(document.querySelectorAll(selector));
     const lines = [];
     let count = 0;
@@ -84,6 +112,7 @@ function buildSnapshotScript(maxElements: number): string {
       if (count >= MAX) break;
       const rect = el.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0) continue;
+      if (VIEWPORT_ONLY && (rect.bottom < 0 || rect.top > vpH || rect.right < 0 || rect.left > vpW)) continue;
       const style = window.getComputedStyle(el);
       if (style.visibility === 'hidden' || style.display === 'none' || style.opacity === '0') continue;
       count += 1;
@@ -109,6 +138,8 @@ function buildSnapshotScript(maxElements: number): string {
     return {
       url: location.href,
       title: document.title,
+      scope: VIEWPORT_ONLY ? 'viewport' : 'full_page',
+      engine: 'dom-fallback',
       elementCount: count,
       treeText: 'URL: ' + location.href + '\\nTitle: ' + document.title + '\\n' + lines.join('\\n')
     };
@@ -147,16 +178,28 @@ function safeGetTitle(wv: ElectronWebviewElement): string {
   }
 }
 
-async function waitForWebviewMounted(timeoutMs = 5000): Promise<ElectronWebviewElement> {
+function safeGetWebContentsId(wv: ElectronWebviewElement): number | null {
+  try {
+    const id = wv.getWebContentsId?.();
+    return typeof id === 'number' && id > 0 ? id : null;
+  } catch {
+    return null;
+  }
+}
+
+async function waitForWebviewMounted(
+  target?: { taskId?: string; tabId?: string },
+  timeoutMs = 5000
+): Promise<{ tabId: string; webview: ElectronWebviewElement }> {
   const start = Date.now();
   while (Date.now() - start < timeoutMs) {
-    const wv = activeHandlers?.getWebview() ?? null;
-    if (wv && typeof wv.executeJavaScript === 'function') {
-      return wv;
+    const resolved = activeHandlers?.getWebview(target) ?? null;
+    if (resolved?.webview && typeof resolved.webview.executeJavaScript === 'function') {
+      return { tabId: resolved.tabId, webview: resolved.webview };
     }
-    await new Promise((r) => setTimeout(r, 100));
+    await new Promise((r) => setTimeout(r, 80));
   }
-  throw new Error('Built-in browser webview is not mounted yet. Open the Inspector Browser tab first.');
+  throw new Error('WEBVIEW_NOT_MOUNTED: Built-in browser webview is not mounted yet. Open the Inspector Browser tab first.');
 }
 
 async function waitForWebviewDomReady(wv: ElectronWebviewElement, timeoutMs = 8000): Promise<void> {
@@ -209,10 +252,13 @@ async function waitForWebviewLoadSettle(wv: ElectronWebviewElement, timeoutMs = 
   });
 }
 
-async function waitForWebviewReady(timeoutMs = 5000): Promise<ElectronWebviewElement> {
-  const wv = await waitForWebviewMounted(timeoutMs);
-  await waitForWebviewDomReady(wv, timeoutMs);
-  return wv;
+async function waitForWebviewReady(
+  target?: { taskId?: string; tabId?: string },
+  timeoutMs = 5000
+): Promise<{ tabId: string; webview: ElectronWebviewElement }> {
+  const mounted = await waitForWebviewMounted(target, timeoutMs);
+  await waitForWebviewDomReady(mounted.webview, timeoutMs);
+  return mounted;
 }
 
 function normalizeUrlForCompare(raw: string): string {
@@ -249,31 +295,227 @@ function assertSafeBrowserNavigationUrl(rawUrl: string): string {
   return parsed.toString();
 }
 
+function normalizeRefInput(raw: unknown): string {
+  return typeof raw === 'string' ? raw.trim().replace(/^@/, '') : '';
+}
+
+async function tryCdpAction(
+  wv: ElectronWebviewElement,
+  action: string,
+  params: Record<string, unknown>
+): Promise<{ handled: true; result: Record<string, unknown> } | { handled: false }> {
+  const wcId = safeGetWebContentsId(wv);
+  if (wcId === null || !window.phasorDesktop?.cdpAction) {
+    return { handled: false };
+  }
+  const res = await window.phasorDesktop.cdpAction({
+    webContentsId: wcId,
+    action,
+    params
+  });
+  if (res?.fallbackRequired) {
+    return { handled: false };
+  }
+  if (res?.ok === false && typeof res.error === 'string') {
+    throw new Error(res.error);
+  }
+  return { handled: true, result: res };
+}
+
+function attachTabSummary(
+  res: Record<string, unknown>,
+  tabId: string | null,
+  taskId?: string
+): Record<string, unknown> {
+  const tabs = activeHandlers?.listTabs(taskId ?? null);
+  return {
+    ...res,
+    ...(tabId ? { tabId } : {}),
+    ...(tabs ? { tabs } : {})
+  };
+}
+
 async function handleCommand(action: string, params: Record<string, unknown>): Promise<Record<string, unknown>> {
+  const taskId = typeof params.taskId === 'string' && params.taskId.trim() ? params.taskId.trim() : undefined;
+  const tabIdParam = typeof params.tabId === 'string' && params.tabId.trim() ? params.tabId.trim() : undefined;
+
+  if (action === 'batch') {
+    const rawActions = Array.isArray(params.actions) ? params.actions : [];
+    const stopOnError = params.stopOnError !== false;
+    let currentTabId = tabIdParam;
+    const results: Array<{
+      index: number;
+      action: string;
+      ok: boolean;
+      result?: Record<string, unknown>;
+      error?: string;
+    }> = [];
+
+    for (let i = 0; i < rawActions.length; i += 1) {
+      const item = rawActions[i];
+      if (!item || typeof item !== 'object') continue;
+      const stepObj = item as Record<string, unknown>;
+      const stepAction = String(stepObj.action ?? '').trim();
+      const { action: _ignored, ...stepParams } = stepObj;
+      try {
+        const stepRes = await handleCommand(stepAction, {
+          ...(taskId ? { taskId } : {}),
+          ...(currentTabId ? { tabId: currentTabId } : {}),
+          ...(typeof params.profileId === 'string' ? { profileId: params.profileId } : {}),
+          ...(typeof params.partition === 'string' ? { partition: params.partition } : {}),
+          autoOpenInspector: params.autoOpenInspector,
+          backgroundTaskTabs: params.backgroundTaskTabs,
+          ...stepParams
+        });
+        if (typeof stepRes.tabId === 'string' && stepRes.tabId) {
+          currentTabId = stepRes.tabId;
+        }
+        results.push({ index: i, action: stepAction, ok: true, result: stepRes });
+      } catch (err) {
+        const errMsg = err instanceof Error ? err.message : String(err);
+        results.push({ index: i, action: stepAction, ok: false, error: errMsg });
+        if (stopOnError) {
+          return attachTabSummary(
+            { ok: false, executedCount: results.length, results, error: errMsg },
+            currentTabId ?? null,
+            taskId
+          );
+        }
+      }
+    }
+
+    let finalSnapshot: Record<string, unknown> | undefined;
+    if (params.includeFinalSnapshot === true) {
+      try {
+        finalSnapshot = await handleCommand('snapshot', {
+          ...(taskId ? { taskId } : {}),
+          ...(currentTabId ? { tabId: currentTabId } : {}),
+          ...(typeof params.scope === 'string' ? { scope: params.scope } : {}),
+          ...(typeof params.maxElements === 'number' ? { maxElements: params.maxElements } : {})
+        });
+      } catch {
+        // Non-fatal follow-up snapshot error
+      }
+    }
+
+    return attachTabSummary(
+      {
+        ok: results.every((r) => r.ok),
+        executedCount: results.length,
+        results,
+        ...(finalSnapshot ? { finalSnapshot } : {})
+      },
+      currentTabId ?? null,
+      taskId
+    );
+  }
+
+  if (action === 'list_tabs') {
+    if (!activeHandlers) {
+      throw new Error('WEBVIEW_NOT_MOUNTED: Browser panel is not currently mounted.');
+    }
+    const tabs = activeHandlers.listTabs(params.allTasks ? null : (taskId ?? null));
+    return { ok: true, tabs };
+  }
+
+  if (action === 'new_tab') {
+    if (!activeHandlers && openBrowserPanelCallback) {
+      openBrowserPanelCallback(typeof params.url === 'string' ? params.url : '', params.autoOpenInspector !== false);
+      await waitForWebviewMounted(undefined, 3000).catch(() => {});
+    }
+    if (!activeHandlers) {
+      throw new Error('WEBVIEW_NOT_MOUNTED: Browser panel is not currently mounted.');
+    }
+    const url = typeof params.url === 'string' && params.url.trim()
+      ? assertSafeBrowserNavigationUrl(params.url)
+      : '';
+    const createdTabId = activeHandlers.newTab({
+      url,
+      taskId: taskId ?? null,
+      profileId: typeof params.profileId === 'string' ? params.profileId : undefined,
+      partition: typeof params.partition === 'string' ? params.partition : undefined,
+      focus: params.backgroundTaskTabs === false || params.focus === true
+    });
+    if (url && window.phasorDesktop?.isElectron) {
+      const mounted = await waitForWebviewMounted({ tabId: createdTabId }, 5000);
+      await waitForWebviewDomReady(mounted.webview, 8000);
+      await waitForWebviewLoadSettle(mounted.webview, 3000);
+      return attachTabSummary(
+        {
+          ok: true,
+          url: safeGetUrl(mounted.webview, url),
+          title: safeGetTitle(mounted.webview)
+        },
+        createdTabId,
+        taskId
+      );
+    }
+    return attachTabSummary({ ok: true, url }, createdTabId, taskId);
+  }
+
+  if (action === 'close_tab') {
+    if (!activeHandlers) {
+      throw new Error('WEBVIEW_NOT_MOUNTED: Browser panel is not currently mounted.');
+    }
+    const targetId = tabIdParam ?? activeHandlers.getWebview({ taskId })?.tabId ?? '';
+    if (!targetId) throw new Error('No tab found to close.');
+    const closed = activeHandlers.closeTab(targetId);
+    return attachTabSummary({ ok: closed, closedTabId: targetId }, null, taskId);
+  }
+
+  if (action === 'focus_tab') {
+    if (!activeHandlers && openBrowserPanelCallback) {
+      openBrowserPanelCallback('', true);
+    }
+    if (!activeHandlers) {
+      throw new Error('WEBVIEW_NOT_MOUNTED: Browser panel is not currently mounted.');
+    }
+    const focused = activeHandlers.focusTab(
+      { taskId, tabId: tabIdParam },
+      params.autoOpenInspector !== false
+    );
+    return attachTabSummary({ ok: Boolean(focused), focusedTabId: focused }, focused, taskId);
+  }
+
   if (action === 'navigate') {
     const url = assertSafeBrowserNavigationUrl(String(params.url ?? ''));
     const autoOpen = params.autoOpenInspector !== false;
+    const backgroundTaskTabs = params.backgroundTaskTabs !== false;
     const newTab = Boolean(params.newTab);
     pendingNavigateUrl = url;
+    let targetTabId: string | undefined = tabIdParam;
     if (activeHandlers) {
-      activeHandlers.onNavigate(url, autoOpen, { newTab });
-    } else if (openBrowserPanelCallback) {
+      targetTabId = activeHandlers.onNavigate(url, autoOpen, {
+        taskId,
+        tabId: tabIdParam,
+        newTab,
+        profileId: typeof params.profileId === 'string' ? params.profileId : undefined,
+        partition: typeof params.partition === 'string' ? params.partition : undefined,
+        backgroundTaskTabs
+      });
+    } else if (openBrowserPanelCallback && autoOpen) {
       openBrowserPanelCallback(url, autoOpen);
     } else {
-      throw new Error('No active Phasor workspace renderer is ready to handle browser commands.');
+      throw new Error('WEBVIEW_NOT_MOUNTED: Built-in browser panel is not open and autoOpenInspector is disabled.');
     }
 
     if (!window.phasorDesktop?.isElectron) {
       await new Promise((r) => setTimeout(r, 150));
-      return {
-        url,
-        title: '',
-        status: 'navigated',
-        mode: 'iframe'
-      };
+      return attachTabSummary(
+        {
+          url,
+          title: '',
+          status: 'navigated',
+          mode: 'iframe'
+        },
+        targetTabId ?? null,
+        taskId
+      );
     }
 
-    const wv = await waitForWebviewMounted(5000);
+    const mounted = await waitForWebviewMounted({ taskId, tabId: targetTabId }, 5000);
+    const wv = mounted.webview;
+    targetTabId = mounted.tabId;
     if (!domReadyWebviews.has(wv)) {
       await new Promise((r) => setTimeout(r, 20));
       await waitForWebviewDomReady(wv, 8000);
@@ -299,56 +541,149 @@ async function handleCommand(action: string, params: Record<string, unknown>): P
       await settlePromise;
     }
 
-    return {
-      url: safeGetUrl(wv, url),
-      title: safeGetTitle(wv),
-      status: 'navigated'
-    };
+    return attachTabSummary(
+      {
+        url: safeGetUrl(wv, url),
+        title: safeGetTitle(wv),
+        status: 'navigated'
+      },
+      targetTabId,
+      taskId
+    );
   }
 
-  if (!activeHandlers && openBrowserPanelCallback) {
-    openBrowserPanelCallback('', true);
+  if (!activeHandlers) {
+    if (openBrowserPanelCallback && params.autoOpenInspector !== false) {
+      openBrowserPanelCallback('', true);
+    } else {
+      throw new Error('WEBVIEW_NOT_MOUNTED: Built-in browser panel is not mounted.');
+    }
   }
 
-  const wv = await waitForWebviewReady(5000);
+  const mounted = await waitForWebviewReady({ taskId, tabId: tabIdParam }, 5000);
+  const wv = mounted.webview;
+  const resolvedTabId = mounted.tabId;
+  const signalTaskId = taskId ?? activeHandlers?.getTaskId() ?? null;
 
   if (action === 'reload') {
     wv.reload?.();
-    return { ok: true, url: safeGetUrl(wv) };
+    return attachTabSummary({ ok: true, url: safeGetUrl(wv) }, resolvedTabId, taskId);
   }
 
   if (action === 'back') {
     wv.goBack?.();
-    return { ok: true, url: safeGetUrl(wv) };
+    return attachTabSummary({ ok: true, url: safeGetUrl(wv) }, resolvedTabId, taskId);
   }
 
   if (action === 'forward') {
     wv.goForward?.();
-    return { ok: true, url: safeGetUrl(wv) };
+    return attachTabSummary({ ok: true, url: safeGetUrl(wv) }, resolvedTabId, taskId);
   }
 
   if (action === 'snapshot') {
-    const maxElements = typeof params.maxElements === 'number' ? params.maxElements : 120;
-    const res = await wv.executeJavaScript!<Record<string, unknown>>(buildSnapshotScript(maxElements));
-    return res ?? {};
+    const scope: BrowserSnapshotScope =
+      params.scope === 'full_page' || params.scope === 'subtree' ? params.scope : 'viewport';
+    const maxElements = typeof params.maxElements === 'number' ? params.maxElements : 140;
+    const rootRef = normalizeRefInput(params.root);
+
+    const wcId = safeGetWebContentsId(wv);
+    if (wcId !== null && window.phasorDesktop?.cdpSnapshot) {
+      const cdpRes = await window.phasorDesktop.cdpSnapshot({
+        webContentsId: wcId,
+        scope,
+        ...(rootRef ? { rootRef } : {}),
+        maxElements,
+        tabId: resolvedTabId
+      });
+      if (!cdpRes?.fallbackRequired) {
+        return attachTabSummary(cdpRes, resolvedTabId, taskId);
+      }
+    }
+
+    const res = await wv.executeJavaScript!<Record<string, unknown>>(
+      buildSnapshotScript(maxElements, scope === 'viewport')
+    );
+    return attachTabSummary(res ?? {}, resolvedTabId, taskId);
   }
 
   if (action === 'screenshot') {
-    const wcId = wv.getWebContentsId?.();
-    if (typeof wcId === 'number' && window.phasorDesktop?.captureWebview) {
+    const wcId = safeGetWebContentsId(wv);
+    if (wcId !== null && window.phasorDesktop?.captureWebview) {
       const captured = await window.phasorDesktop.captureWebview(wcId);
       if (captured) {
-        return {
-          ...captured,
-          url: safeGetUrl(wv)
-        };
+        return attachTabSummary(
+          {
+            ...captured,
+            url: safeGetUrl(wv)
+          },
+          resolvedTabId,
+          taskId
+        );
       }
     }
     throw new Error('Screenshot capture is only available inside the Phasor Electron desktop app.');
   }
 
+  if (action === 'get_state' || action === 'handle_dialog' || action === 'set_files') {
+    const cdp = await tryCdpAction(wv, action, params);
+    if (cdp.handled) {
+      return attachTabSummary(cdp.result, resolvedTabId, taskId);
+    }
+    if (action === 'get_state') {
+      return attachTabSummary(
+        { ok: true, url: safeGetUrl(wv), title: safeGetTitle(wv) },
+        resolvedTabId,
+        taskId
+      );
+    }
+    throw new Error(`Action "${action}" requires Electron CDP bridge support.`);
+  }
+
+  if (action === 'fetch') {
+    const cdp = await tryCdpAction(wv, 'fetch', params);
+    if (cdp.handled) {
+      return attachTabSummary(cdp.result, resolvedTabId, taskId);
+    }
+    const targetUrl = String(params.url ?? '').trim();
+    const method = typeof params.method === 'string' ? params.method.toUpperCase() : 'GET';
+    const headers = params.headers && typeof params.headers === 'object' ? params.headers : undefined;
+    const body = typeof params.body === 'string' ? params.body : undefined;
+    const res = await wv.executeJavaScript!<Record<string, unknown>>(
+      `(async () => {
+        const res = await window.fetch(${JSON.stringify(targetUrl)}, {
+          method: ${JSON.stringify(method)},
+          ${headers ? `headers: ${JSON.stringify(headers)},` : ''}
+          ${body !== undefined ? `body: ${JSON.stringify(body)},` : ''}
+          credentials: 'include'
+        });
+        const hdrs = {};
+        res.headers.forEach((v, k) => { hdrs[k] = v; });
+        const text = await res.text();
+        return { ok: res.ok, status: res.status, statusText: res.statusText, url: res.url, headers: hdrs, body: text.slice(0, 65536), truncated: text.length > 65536 };
+      })()`,
+      true
+    );
+    return attachTabSummary(res ?? { ok: false }, resolvedTabId, taskId);
+  }
+
   if (action === 'click') {
-    const ref = typeof params.ref === 'string' ? params.ref.trim() : '';
+    const cdp = await tryCdpAction(wv, 'click', params);
+    if (cdp.handled) {
+      emitBrowserCursorSignal({
+        taskId: signalTaskId,
+        action: 'click',
+        x: typeof cdp.result.x === 'number' ? cdp.result.x : undefined,
+        y: typeof cdp.result.y === 'number' ? cdp.result.y : undefined,
+        rect: cdp.result.rect as BrowserCursorRect | undefined,
+        label:
+          typeof cdp.result.targetSummary === 'string' && cdp.result.targetSummary
+            ? `Click ${cdp.result.targetSummary.slice(0, 28)}`
+            : 'Click'
+      });
+      return attachTabSummary(cdp.result, resolvedTabId, taskId);
+    }
+
+    const ref = normalizeRefInput(params.ref);
     const selector = typeof params.selector === 'string' ? params.selector.trim() : '';
     let x = typeof params.x === 'number' ? params.x : NaN;
     let y = typeof params.y === 'number' ? params.y : NaN;
@@ -359,6 +694,9 @@ async function handleCommand(action: string, params: Record<string, unknown>): P
       const locateCode = `(() => {
         const el = ${ref ? `document.querySelector('[data-phasor-ref=${JSON.stringify(ref)}]')` : `document.querySelector(${JSON.stringify(selector)})`};
         if (!el) return null;
+        if (el.disabled || el.getAttribute?.('aria-disabled') === 'true') {
+          return { disabled: true };
+        }
         el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
         const rect = el.getBoundingClientRect();
         return {
@@ -374,17 +712,21 @@ async function handleCommand(action: string, params: Record<string, unknown>): P
         };
       })()`;
       const found = await wv.executeJavaScript!<{
-        x: number;
-        y: number;
+        disabled?: boolean;
+        x?: number;
+        y?: number;
         rect?: BrowserCursorRect;
-        summary: string;
+        summary?: string;
       } | null>(locateCode);
       if (!found) {
         throw new Error(`Element not found for ${ref ? `ref="${ref}"` : `selector="${selector}"`}`);
       }
-      x = found.x;
-      y = found.y;
-      targetSummary = found.summary;
+      if (found.disabled && !params.force) {
+        throw new Error(`ELEMENT_DISABLED: Target ${ref || selector} is disabled.`);
+      }
+      x = found.x ?? NaN;
+      y = found.y ?? NaN;
+      targetSummary = found.summary ?? '';
       targetRect = found.rect;
     }
 
@@ -393,7 +735,7 @@ async function handleCommand(action: string, params: Record<string, unknown>): P
     }
 
     emitBrowserCursorSignal({
-      taskId: activeHandlers?.getTaskId() ?? null,
+      taskId: signalTaskId,
       action: 'click',
       x,
       y,
@@ -401,26 +743,50 @@ async function handleCommand(action: string, params: Record<string, unknown>): P
       label: targetSummary ? `Click ${targetSummary.slice(0, 28)}` : 'Click'
     });
 
-    const wcId = wv.getWebContentsId?.();
-    if (typeof wcId === 'number' && window.phasorDesktop?.sendWebviewInput) {
-      await Promise.all([
-        window.phasorDesktop.sendWebviewInput(wcId, { type: 'mouseMove', x, y }),
-        window.phasorDesktop.sendWebviewInput(wcId, { type: 'mouseDown', x, y, button: 'left', clickCount: 1 }),
-        window.phasorDesktop.sendWebviewInput(wcId, { type: 'mouseUp', x, y, button: 'left', clickCount: 1 })
-      ]);
+    const wcId = safeGetWebContentsId(wv);
+    if (wcId !== null && window.phasorDesktop?.sendWebviewInput) {
+      // Strictly serial input dispatch so pointer sequence never reorders
+      await window.phasorDesktop.sendWebviewInput(wcId, { type: 'mouseMove', x, y });
+      await window.phasorDesktop.sendWebviewInput(wcId, {
+        type: 'mouseDown',
+        x,
+        y,
+        button: 'left',
+        clickCount: 1
+      });
+      await window.phasorDesktop.sendWebviewInput(wcId, {
+        type: 'mouseUp',
+        x,
+        y,
+        button: 'left',
+        clickCount: 1
+      });
     } else if (ref || selector) {
       await wv.executeJavaScript!(
         `(() => { const el = ${ref ? `document.querySelector('[data-phasor-ref=${JSON.stringify(ref)}]')` : `document.querySelector(${JSON.stringify(selector)})`}; el?.click(); })()`,
         true
       );
     }
-    return { ok: true, x, y, targetSummary };
+    return attachTabSummary({ ok: true, x, y, targetSummary }, resolvedTabId, taskId);
   }
 
   if (action === 'type') {
-    const ref = typeof params.ref === 'string' ? params.ref.trim() : '';
-    const selector = typeof params.selector === 'string' ? params.selector.trim() : '';
     const text = String(params.text ?? '');
+    const cdp = await tryCdpAction(wv, 'type', params);
+    if (cdp.handled) {
+      emitBrowserCursorSignal({
+        taskId: signalTaskId,
+        action: 'type',
+        x: typeof cdp.result.x === 'number' ? cdp.result.x : undefined,
+        y: typeof cdp.result.y === 'number' ? cdp.result.y : undefined,
+        rect: cdp.result.rect as BrowserCursorRect | undefined,
+        label: text.trim() ? `Type "${text.trim().slice(0, 18)}"` : 'Type'
+      });
+      return attachTabSummary(cdp.result, resolvedTabId, taskId);
+    }
+
+    const ref = normalizeRefInput(params.ref);
+    const selector = typeof params.selector === 'string' ? params.selector.trim() : '';
     const clear = params.clear !== false;
     const pressEnter = Boolean(params.pressEnter);
 
@@ -476,18 +842,18 @@ async function handleCommand(action: string, params: Record<string, unknown>): P
       throw new Error(res?.error || 'Failed to type into target element');
     }
     emitBrowserCursorSignal({
-      taskId: activeHandlers?.getTaskId() ?? null,
+      taskId: signalTaskId,
       action: 'type',
       x: res.x,
       y: res.y,
       rect: res.rect,
       label: text.trim() ? `Type "${text.trim().slice(0, 18)}"` : 'Type'
     });
-    return { ok: true };
+    return attachTabSummary({ ok: true }, resolvedTabId, taskId);
   }
 
   if (action === 'select') {
-    const ref = typeof params.ref === 'string' ? params.ref.trim() : '';
+    const ref = normalizeRefInput(params.ref);
     const selector = typeof params.selector === 'string' ? params.selector.trim() : '';
     const value = typeof params.value === 'string' ? params.value : undefined;
     const label = typeof params.label === 'string' ? params.label : undefined;
@@ -542,7 +908,6 @@ async function handleCommand(action: string, params: Record<string, unknown>): P
           selectedLabel: (chosen.textContent || '').trim()
         };
       }
-      // Custom ARIA combobox / dropdown trigger: click to open, then pick option
       el.focus();
       el.click();
       return { ok: true, mode: 'custom-trigger-opened' };
@@ -597,16 +962,16 @@ async function handleCommand(action: string, params: Record<string, unknown>): P
       if (!customRes?.ok) {
         throw new Error(customRes?.error || 'Failed to pick custom dropdown option');
       }
-      return customRes as unknown as Record<string, unknown>;
+      return attachTabSummary(customRes as unknown as Record<string, unknown>, resolvedTabId, taskId);
     }
 
-    return initialRes as unknown as Record<string, unknown>;
+    return attachTabSummary(initialRes as unknown as Record<string, unknown>, resolvedTabId, taskId);
   }
 
   if (action === 'drag') {
-    const sourceRef = typeof params.sourceRef === 'string' ? params.sourceRef.trim() : '';
+    const sourceRef = normalizeRefInput(params.sourceRef);
     const sourceSelector = typeof params.sourceSelector === 'string' ? params.sourceSelector.trim() : '';
-    const targetRef = typeof params.targetRef === 'string' ? params.targetRef.trim() : '';
+    const targetRef = normalizeRefInput(params.targetRef);
     const targetSelector = typeof params.targetSelector === 'string' ? params.targetSelector.trim() : '';
     let fromX = typeof params.fromX === 'number' ? params.fromX : NaN;
     let fromY = typeof params.fromY === 'number' ? params.fromY : NaN;
@@ -701,8 +1066,8 @@ async function handleCommand(action: string, params: Record<string, unknown>): P
       );
     }
 
-    const wcId = wv.getWebContentsId?.();
-    if (mode !== 'html5' && typeof wcId === 'number' && window.phasorDesktop?.sendWebviewInput) {
+    const wcId = safeGetWebContentsId(wv);
+    if (mode !== 'html5' && wcId !== null && window.phasorDesktop?.sendWebviewInput) {
       await window.phasorDesktop.sendWebviewInput(wcId, { type: 'mouseMove', x: fromX, y: fromY });
       await window.phasorDesktop.sendWebviewInput(wcId, {
         type: 'mouseDown',
@@ -733,16 +1098,32 @@ async function handleCommand(action: string, params: Record<string, unknown>): P
       });
     }
 
-    return {
-      ok: true,
-      from: { x: fromX, y: fromY },
-      to: { x: toX, y: toY },
-      strategy: useHtml5 ? 'html5+pointer' : 'pointer'
-    };
+    return attachTabSummary(
+      {
+        ok: true,
+        from: { x: fromX, y: fromY },
+        to: { x: toX, y: toY },
+        strategy: useHtml5 ? 'html5+pointer' : 'pointer'
+      },
+      resolvedTabId,
+      taskId
+    );
   }
 
   if (action === 'hover') {
-    const ref = typeof params.ref === 'string' ? params.ref.trim() : '';
+    const cdp = await tryCdpAction(wv, 'hover', params);
+    if (cdp.handled) {
+      emitBrowserCursorSignal({
+        taskId: signalTaskId,
+        action: 'hover',
+        x: typeof cdp.result.x === 'number' ? cdp.result.x : undefined,
+        y: typeof cdp.result.y === 'number' ? cdp.result.y : undefined,
+        label: 'Hover'
+      });
+      return attachTabSummary(cdp.result, resolvedTabId, taskId);
+    }
+
+    const ref = normalizeRefInput(params.ref);
     const selector = typeof params.selector === 'string' ? params.selector.trim() : '';
     let x = typeof params.x === 'number' ? params.x : NaN;
     let y = typeof params.y === 'number' ? params.y : NaN;
@@ -771,21 +1152,26 @@ async function handleCommand(action: string, params: Record<string, unknown>): P
       throw new Error('Provide ref, selector, or numeric (x, y) coordinates to hover.');
     }
 
-    const wcId = wv.getWebContentsId?.();
-    if (typeof wcId === 'number' && window.phasorDesktop?.sendWebviewInput) {
+    const wcId = safeGetWebContentsId(wv);
+    if (wcId !== null && window.phasorDesktop?.sendWebviewInput) {
       await window.phasorDesktop.sendWebviewInput(wcId, { type: 'mouseMove', x, y });
     }
     emitBrowserCursorSignal({
-      taskId: activeHandlers?.getTaskId() ?? null,
+      taskId: signalTaskId,
       action: 'hover',
       x,
       y,
       label: 'Hover'
     });
-    return { ok: true, x, y };
+    return attachTabSummary({ ok: true, x, y }, resolvedTabId, taskId);
   }
 
   if (action === 'press_key') {
+    const cdp = await tryCdpAction(wv, 'press_key', params);
+    if (cdp.handled) {
+      return attachTabSummary(cdp.result, resolvedTabId, taskId);
+    }
+
     const key = typeof params.key === 'string' ? params.key.trim() : '';
     if (!key) {
       throw new Error('key is required for press_key');
@@ -793,7 +1179,7 @@ async function handleCommand(action: string, params: Record<string, unknown>): P
     const modifiers = Array.isArray(params.modifiers)
       ? params.modifiers.filter((m): m is string => typeof m === 'string')
       : [];
-    const ref = typeof params.ref === 'string' ? params.ref.trim() : '';
+    const ref = normalizeRefInput(params.ref);
     const selector = typeof params.selector === 'string' ? params.selector.trim() : '';
 
     if (ref || selector) {
@@ -803,8 +1189,8 @@ async function handleCommand(action: string, params: Record<string, unknown>): P
       await wv.executeJavaScript!(`(() => { const el = ${expr}; el?.focus?.(); })()`, true);
     }
 
-    const wcId = wv.getWebContentsId?.();
-    if (typeof wcId === 'number' && window.phasorDesktop?.sendWebviewInput) {
+    const wcId = safeGetWebContentsId(wv);
+    if (wcId !== null && window.phasorDesktop?.sendWebviewInput) {
       await window.phasorDesktop.sendWebviewInput(wcId, {
         type: 'keyDown',
         keyCode: key,
@@ -841,49 +1227,80 @@ async function handleCommand(action: string, params: Record<string, unknown>): P
         true
       );
     }
-    return { ok: true, key, modifiers };
+    return attachTabSummary({ ok: true, key, modifiers }, resolvedTabId, taskId);
   }
 
   if (action === 'wait') {
+    const cdp = await tryCdpAction(wv, 'wait', params);
+    if (cdp.handled) {
+      return attachTabSummary(cdp.result, resolvedTabId, taskId);
+    }
+
     const selector = typeof params.selector === 'string' ? params.selector.trim() : '';
     const text = typeof params.text === 'string' ? params.text.trim() : '';
+    const urlIncludes =
+      typeof params.url === 'string' && params.url.trim()
+        ? params.url.trim()
+        : typeof params.urlIncludes === 'string' && params.urlIncludes.trim()
+          ? params.urlIncludes.trim()
+          : '';
+    const state: 'visible' | 'hidden' = params.state === 'hidden' ? 'hidden' : 'visible';
     const ms = typeof params.ms === 'number' ? Math.max(0, Math.min(10000, params.ms)) : 0;
-    const timeoutMs = Math.max(500, Math.min(12000, typeof params.timeoutMs === 'number' ? params.timeoutMs : 8000));
+    const timeoutMs = Math.max(500, Math.min(20000, typeof params.timeoutMs === 'number' ? params.timeoutMs : 8000));
 
-    if (!selector && !text) {
+    if (!selector && !text && !urlIncludes) {
       const delay = ms > 0 ? ms : 500;
       await new Promise((r) => setTimeout(r, delay));
-      return { ok: true, waitedMs: delay };
+      return attachTabSummary({ ok: true, waitedMs: delay }, resolvedTabId, taskId);
     }
 
     const startedAt = Date.now();
     while (Date.now() - startedAt < timeoutMs) {
-      const matched = await wv.executeJavaScript!<boolean>(`(() => {
-        if (${Boolean(selector)}) {
-          const el = document.querySelector(${JSON.stringify(selector)});
-          if (el) {
-            const rect = el.getBoundingClientRect();
-            if (rect.width > 0 || rect.height > 0) return true;
+      if (urlIncludes) {
+        const curUrl = safeGetUrl(wv);
+        if (curUrl.includes(urlIncludes)) {
+          return attachTabSummary({ ok: true, matched: 'url', url: curUrl, waitedMs: Date.now() - startedAt }, resolvedTabId, taskId);
+        }
+      }
+      if (selector || text) {
+        const matched = await wv.executeJavaScript!<boolean>(`(() => {
+          const wantHidden = ${state === 'hidden'};
+          let found = false;
+          if (${Boolean(selector)}) {
+            const el = document.querySelector(${JSON.stringify(selector)});
+            if (el) {
+              const rect = el.getBoundingClientRect();
+              const st = window.getComputedStyle(el);
+              if ((rect.width > 0 || rect.height > 0) && st.display !== 'none' && st.visibility !== 'hidden') {
+                found = true;
+              }
+            }
           }
+          if (!found && ${Boolean(text)}) {
+            const bodyText = (document.body?.innerText || '').toLowerCase();
+            if (bodyText.includes(${JSON.stringify(text.toLowerCase())})) found = true;
+          }
+          return wantHidden ? !found : found;
+        })()`);
+        if (matched) {
+          return attachTabSummary({ ok: true, matched: true, state, waitedMs: Date.now() - startedAt }, resolvedTabId, taskId);
         }
-        if (${Boolean(text)}) {
-          const bodyText = (document.body?.innerText || '').toLowerCase();
-          if (bodyText.includes(${JSON.stringify(text.toLowerCase())})) return true;
-        }
-        return false;
-      })()`);
-      if (matched) {
-        return { ok: true, matched: true, waitedMs: Date.now() - startedAt };
       }
       await new Promise((r) => setTimeout(r, 80));
     }
     throw new Error(
-      `Timed out after ${timeoutMs}ms waiting for ${selector ? `selector="${selector}"` : `text="${text}"`}`
+      `Timed out after ${timeoutMs}ms waiting for ${
+        urlIncludes
+          ? `url="${urlIncludes}"`
+          : selector
+            ? `selector="${selector}" (${state})`
+            : `text="${text}" (${state})`
+      }`
     );
   }
 
   if (action === 'inspect') {
-    const ref = typeof params.ref === 'string' ? params.ref.trim() : '';
+    const ref = normalizeRefInput(params.ref);
     const selector = typeof params.selector === 'string' ? params.selector.trim() : '';
     if (!ref && !selector) {
       throw new Error('Provide ref or selector to inspect an element.');
@@ -901,7 +1318,7 @@ async function handleCommand(action: string, params: Record<string, unknown>): P
       | { x?: number; y?: number; width?: number; height?: number }
       | undefined;
     emitBrowserCursorSignal({
-      taskId: activeHandlers?.getTaskId() ?? null,
+      taskId: signalTaskId,
       action: 'inspect',
       x: typeof bbox?.x === 'number' && typeof bbox?.width === 'number' ? Math.round(bbox.x + bbox.width / 2) : undefined,
       y: typeof bbox?.y === 'number' && typeof bbox?.height === 'number' ? Math.round(bbox.y + bbox.height / 2) : undefined,
@@ -919,11 +1336,11 @@ async function handleCommand(action: string, params: Record<string, unknown>): P
           : undefined,
       label: `Inspect ${String(inspected.tagName || 'node').toLowerCase()}`
     });
-    return inspected;
+    return attachTabSummary(inspected, resolvedTabId, taskId);
   }
 
   if (action === 'scroll') {
-    const ref = typeof params.ref === 'string' ? params.ref.trim() : '';
+    const ref = normalizeRefInput(params.ref);
     const deltaY = typeof params.deltaY === 'number' ? params.deltaY : 400;
     const deltaX = typeof params.deltaX === 'number' ? params.deltaX : 0;
     const scrollCode = ref
@@ -931,11 +1348,11 @@ async function handleCommand(action: string, params: Record<string, unknown>): P
       : `(() => { window.scrollBy(${deltaX}, ${deltaY}); return { ok: true, scrollY: window.scrollY }; })()`;
     const res = await wv.executeJavaScript!<Record<string, unknown>>(scrollCode);
     emitBrowserCursorSignal({
-      taskId: activeHandlers?.getTaskId() ?? null,
+      taskId: signalTaskId,
       action: 'scroll',
       label: deltaY >= 0 ? 'Scroll down' : 'Scroll up'
     });
-    return res ?? { ok: true };
+    return attachTabSummary(res ?? { ok: true }, resolvedTabId, taskId);
   }
 
   if (action === 'eval') {
@@ -944,7 +1361,7 @@ async function handleCommand(action: string, params: Record<string, unknown>): P
       throw new Error('expression is required');
     }
     const value = await wv.executeJavaScript!(expression, true);
-    return { value: value ?? null };
+    return attachTabSummary({ value: value ?? null }, resolvedTabId, taskId);
   }
 
   throw new Error(`Unsupported browser command: ${action}`);

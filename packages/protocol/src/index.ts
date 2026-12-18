@@ -2967,10 +2967,68 @@ export const OrchestrationStatusResponseSchema = z.object({
 });
 export type OrchestrationStatusResponse = z.infer<typeof OrchestrationStatusResponseSchema>;
 
+export const BrowserProfileSchema = z.object({
+  id: z.string().min(1).max(48),
+  name: z.string().min(1).max(64),
+  partition: z.string().min(1).max(96)
+});
+export type BrowserProfile = z.infer<typeof BrowserProfileSchema>;
+
+export const DEFAULT_BROWSER_PROFILES: BrowserProfile[] = [
+  { id: 'default', name: 'Default', partition: 'persist:phasor-default' },
+  { id: 'clean', name: 'Clean Sandbox', partition: 'persist:phasor-clean' }
+];
+
+export const BrowserSnapshotScopeSchema = z.enum(['viewport', 'full_page', 'subtree']);
+export type BrowserSnapshotScope = z.infer<typeof BrowserSnapshotScopeSchema>;
+
+export const BrowserTabSummarySchema = z.object({
+  tabId: z.string(),
+  taskId: z.string().nullable().default(null),
+  owner: z.enum(['user', 'agent']).default('user'),
+  profileId: z.string().default('default'),
+  url: z.string().default(''),
+  title: z.string().default(''),
+  active: z.boolean().default(false),
+  loading: z.boolean().default(false),
+  openerTabId: z.string().nullable().default(null)
+});
+export type BrowserTabSummary = z.infer<typeof BrowserTabSummarySchema>;
+
+export const BrowserControlOwnerSchema = z.enum([
+  'agent',
+  'user_requested_handoff',
+  'user_taken_over'
+]);
+export type BrowserControlOwner = z.infer<typeof BrowserControlOwnerSchema>;
+
+export const BrowserControlStateSchema = z.object({
+  taskId: z.string(),
+  tabId: z.string().nullable().default(null),
+  owner: BrowserControlOwnerSchema.default('agent'),
+  reason: z.string().nullable().default(null),
+  updatedAt: z.string()
+});
+export type BrowserControlState = z.infer<typeof BrowserControlStateSchema>;
+
+export const BrowserRecipeSummarySchema = z.object({
+  name: z.string(),
+  description: z.string().default(''),
+  filePath: z.string(),
+  variables: z.array(z.string()).default([]),
+  createdAt: z.string(),
+  updatedAt: z.string()
+});
+export type BrowserRecipeSummary = z.infer<typeof BrowserRecipeSummarySchema>;
+
 export const BrowserSkillSettingsSchema = z.object({
   enabled: z.boolean().default(true),
   allowEval: z.boolean().default(true),
+  allowScriptRunner: z.boolean().default(true),
   autoOpenInspector: z.boolean().default(true),
+  backgroundTaskTabs: z.boolean().default(true),
+  defaultProfileId: z.string().default('default'),
+  profiles: z.array(BrowserProfileSchema).default(DEFAULT_BROWSER_PROFILES),
   screenshotRetentionHours: z.number().int().min(1).max(168).default(24)
 });
 export type BrowserSkillSettings = z.infer<typeof BrowserSkillSettingsSchema>;
@@ -3619,6 +3677,10 @@ export const WsEventSchema = z.discriminatedUnion('event', [
   z.object({
     event: z.literal('computer.action'),
     payload: ComputerActionAuditRecordSchema
+  }),
+  z.object({
+    event: z.literal('browser.control_changed'),
+    payload: BrowserControlStateSchema
   })
 ]);
 export type WsEvent = z.infer<typeof WsEventSchema>;

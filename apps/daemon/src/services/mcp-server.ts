@@ -170,15 +170,23 @@ export const PHASOR_MCP_TOOLS: McpToolDefinition[] = [
   {
     name: 'phasor_browser_navigate',
     description:
-      'Navigate the Phasor built-in preview browser to an http:// or https:// URL and auto-open the Inspector Browser tab. Set includeSnapshot=true to return interactive DOM/ARIA refs in the same call (saves a round-trip). Prefer for local dev previews and user-visible web interaction inside Phasor; allow CLI-native browsers for background scraping, external authenticated websites, or deep DevTools debugging.',
+      'Navigate the Phasor built-in preview browser to an http:// or https:// URL inside this task\'s isolated tab. Set includeSnapshot=true to return a compact CDP Accessibility/DOM ref tree in the same call (saves a round-trip). Prefer for local dev previews and user-visible web interaction inside Phasor; allow CLI-native browsers for external headless scraping or deep DevTools profiling.',
     inputSchema: {
       type: 'object',
       properties: {
         url: { type: 'string', description: 'Target URL (http:// or https://)' },
-        taskId: { type: 'string', description: 'Optional task ID to bind the preview URL' },
+        taskId: { type: 'string', description: 'Optional task ID to bind/route to a task-scoped tab' },
+        tabId: { type: 'string', description: 'Optional specific tab ID to navigate' },
+        newTab: { type: 'boolean', description: 'When true, open in a new tab instead of reusing the task tab' },
+        profileId: { type: 'string', description: 'Optional persistent browser profile ID (e.g. "default" or "clean")' },
         includeSnapshot: {
           type: 'boolean',
-          description: 'When true, also return a compact interactive DOM/ARIA snapshot immediately after navigation'
+          description: 'When true, also return a compact viewport DOM/ARIA snapshot immediately after navigation'
+        },
+        scope: {
+          type: 'string',
+          enum: ['viewport', 'full_page', 'subtree'],
+          description: 'Snapshot scope when includeSnapshot=true (default "viewport")'
         },
         maxElements: {
           type: 'number',
@@ -191,7 +199,7 @@ export const PHASOR_MCP_TOOLS: McpToolDefinition[] = [
   {
     name: 'phasor_browser_batch',
     description:
-      'Execute a sequence of up to 15 Phasor built-in browser actions (navigate, click, type, select, hover, press_key, wait, scroll, snapshot, screenshot) in ONE single round-trip to minimize latency.',
+      'Execute up to 20 sequential Phasor built-in browser actions in ONE single bridge round-trip (executed locally next to the webview). Supports navigate, click, type, select, drag, hover, press_key, wait, scroll, snapshot, screenshot, eval, set_files, handle_dialog, fetch, focus_tab, new_tab, close_tab.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -208,15 +216,24 @@ export const PHASOR_MCP_TOOLS: McpToolDefinition[] = [
                   'click',
                   'type',
                   'select',
+                  'drag',
                   'hover',
                   'press_key',
                   'wait',
                   'scroll',
                   'snapshot',
-                  'screenshot'
+                  'screenshot',
+                  'eval',
+                  'set_files',
+                  'handle_dialog',
+                  'fetch',
+                  'focus_tab',
+                  'new_tab',
+                  'close_tab'
                 ]
               },
               url: { type: 'string' },
+              tabId: { type: 'string' },
               ref: { type: 'string' },
               selector: { type: 'string' },
               text: { type: 'string' },
@@ -227,11 +244,19 @@ export const PHASOR_MCP_TOOLS: McpToolDefinition[] = [
               modifiers: { type: 'array', items: { type: 'string' } },
               clear: { type: 'boolean' },
               pressEnter: { type: 'boolean' },
+              state: { type: 'string', enum: ['visible', 'hidden'] },
+              networkIdleMs: { type: 'number' },
+              scope: { type: 'string', enum: ['viewport', 'full_page', 'subtree'] },
+              root: { type: 'string' },
               deltaY: { type: 'number' },
               deltaX: { type: 'number' },
               ms: { type: 'number' },
               timeoutMs: { type: 'number' },
-              maxElements: { type: 'number' }
+              maxElements: { type: 'number' },
+              expression: { type: 'string' },
+              files: { type: 'array', items: { type: 'string' } },
+              accept: { type: 'boolean' },
+              promptText: { type: 'string' }
             },
             required: ['action']
           }
@@ -242,23 +267,59 @@ export const PHASOR_MCP_TOOLS: McpToolDefinition[] = [
         },
         includeFinalSnapshot: {
           type: 'boolean',
-          description: 'When true, append a final interactive DOM/ARIA snapshot after the last action'
+          description: 'When true, append a final compact interactive snapshot after the last action'
+        },
+        scope: {
+          type: 'string',
+          enum: ['viewport', 'full_page', 'subtree'],
+          description: 'Final snapshot scope when includeFinalSnapshot=true (default "viewport")'
         },
         maxElements: { type: 'number', description: 'Max elements for includeFinalSnapshot (default 100)' },
-        taskId: { type: 'string', description: 'Optional task ID' }
+        taskId: { type: 'string', description: 'Optional task ID' },
+        tabId: { type: 'string', description: 'Optional tab ID' }
       },
       required: ['actions']
     }
   },
   {
+    name: 'phasor_browser_run',
+    description:
+      'Execute a programmable async JavaScript workflow inside an isolated VM sandbox against Phasor\'s built-in browser in ONE turn. Ideal for conditional branches, loops, dynamic data extraction, in-page fetch(), and parallel multi-tab workflows (Promise.all). Preloaded globals: `page` (goto, snapshot, click, fill, select, waitForSelector, waitForText, waitForURL, waitForNetworkIdle, evaluate, fetch, setFiles, handleDialog, screenshot), `task` (listTabs, newTab, tab, closeTab, focusTab, handoff), `vars`, `console`, `sleep`.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        code: {
+          type: 'string',
+          description: 'Async JavaScript snippet body (top-level await supported). Return a JSON-serializable summary.'
+        },
+        taskId: { type: 'string', description: 'Optional task ID' },
+        tabId: { type: 'string', description: 'Optional target tab ID' },
+        vars: { type: 'object', description: 'Optional read-only input variables accessible via `vars`' },
+        timeoutMs: { type: 'number', description: 'Hard timeout in ms (default 30000, max 60000)' },
+        maxOps: { type: 'number', description: 'Maximum browser operations in this script (default 40, max 80)' }
+      },
+      required: ['code']
+    }
+  },
+  {
     name: 'phasor_browser_snapshot',
     description:
-      'Capture a compact numbered interactive DOM/ARIA tree ([e1], [e2], ...) from the Phasor built-in browser for reliable element targeting.',
+      'Capture a compact CDP Accessibility/DOM semantic tree with persistent refs ([e1], [e2], ...) and unique stable locators (loc=role:...), piercing same-origin iframes and cross-origin OOPIFs. Defaults to viewport scope to minimize token usage.',
     inputSchema: {
       type: 'object',
       properties: {
         taskId: { type: 'string', description: 'Optional task ID' },
-        maxElements: { type: 'number', description: 'Maximum interactive elements to return (default 120)' }
+        tabId: { type: 'string', description: 'Optional specific tab ID' },
+        scope: {
+          type: 'string',
+          enum: ['viewport', 'full_page', 'subtree'],
+          description: 'Capture scope: "viewport" (default), "full_page", or "subtree" (requires root ref)'
+        },
+        root: {
+          type: 'string',
+          description: 'Existing element/iframe ref (e.g. "e7" or "@e7") to scope capture when scope="subtree"'
+        },
+        maxElements: { type: 'number', description: 'Maximum interactive refs to return (default 140)' }
       }
     }
   },
@@ -421,15 +482,26 @@ export const PHASOR_MCP_TOOLS: McpToolDefinition[] = [
   {
     name: 'phasor_browser_wait',
     description:
-      'Wait for a CSS selector or visible text to appear in the Phasor built-in browser, or wait for a short duration in milliseconds.',
+      'Wait for a CSS selector or text to appear/disappear (state="visible"|"hidden"), wait for a URL match, wait for CDP networkIdle, or wait a fixed duration in milliseconds.',
     inputSchema: {
       type: 'object',
       properties: {
         selector: { type: 'string', description: 'CSS selector to wait for' },
         text: { type: 'string', description: 'Substring of visible page text to wait for' },
-        ms: { type: 'number', description: 'Fixed delay in milliseconds (max 10000)' },
-        timeoutMs: { type: 'number', description: 'Maximum wait timeout in milliseconds (default 8000, max 12000)' },
-        taskId: { type: 'string', description: 'Optional task ID' }
+        state: {
+          type: 'string',
+          enum: ['visible', 'hidden'],
+          description: 'Wait until selector/text becomes visible (default) or hidden/gone'
+        },
+        url: { type: 'string', description: 'Wait until page URL includes this substring' },
+        networkIdleMs: {
+          type: 'number',
+          description: 'Wait until zero in-flight network requests persist for this many ms (e.g. 500)'
+        },
+        ms: { type: 'number', description: 'Fixed delay in milliseconds (max 15000)' },
+        timeoutMs: { type: 'number', description: 'Maximum wait timeout in milliseconds (default 10000, max 30000)' },
+        taskId: { type: 'string', description: 'Optional task ID' },
+        tabId: { type: 'string', description: 'Optional specific tab ID' }
       }
     }
   },
@@ -482,6 +554,125 @@ export const PHASOR_MCP_TOOLS: McpToolDefinition[] = [
         level: { type: 'string', enum: ['log', 'info', 'warn', 'error'], description: 'Optional log level filter' },
         limit: { type: 'number', description: 'Maximum entries (default 50)' }
       }
+    }
+  },
+  {
+    name: 'phasor_browser_tabs',
+    description:
+      'Manage isolated task-scoped browser tabs in Phasor (list tabs, open a new tab with optional profile, close a tab, or focus a tab).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        action: {
+          type: 'string',
+          enum: ['list', 'new', 'close', 'focus'],
+          description: 'Tab operation to perform'
+        },
+        url: { type: 'string', description: 'Initial URL when action="new"' },
+        tabId: { type: 'string', description: 'Target tab ID when action="close" or "focus"' },
+        profileId: { type: 'string', description: 'Optional persistent profile ID when action="new"' },
+        allTasks: { type: 'boolean', description: 'List tabs across all tasks when action="list"' },
+        taskId: { type: 'string', description: 'Optional task ID' }
+      },
+      required: ['action']
+    }
+  },
+  {
+    name: 'phasor_browser_handoff',
+    description:
+      'Hand browser control over to the human user for steps requiring manual action (login, 2FA, CAPTCHA, payment approval). Locks agent mutating actions until the user clicks Resume Agent, then returns the updated page snapshot.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        reason: {
+          type: 'string',
+          description: 'Clear human-readable explanation of what the user should complete in the browser'
+        },
+        waitForResume: {
+          type: 'boolean',
+          description: 'Wait until the user finishes and hands control back (default true)'
+        },
+        timeoutMs: { type: 'number', description: 'Maximum wait time in ms (default 300000)' },
+        taskId: { type: 'string', description: 'Optional task ID' },
+        tabId: { type: 'string', description: 'Optional specific tab ID to bring into view' }
+      },
+      required: ['reason']
+    }
+  },
+  {
+    name: 'phasor_browser_set_files',
+    description:
+      'Attach one or more local workspace files to an <input type="file"> element or active file chooser via native CDP DOM.setFileInputFiles.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        ref: { type: 'string', description: 'File input ref from phasor_browser_snapshot' },
+        selector: { type: 'string', description: 'CSS selector for the file input' },
+        files: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Absolute paths to files inside the task workspace or Phasor data directory'
+        },
+        taskId: { type: 'string', description: 'Optional task ID' },
+        tabId: { type: 'string', description: 'Optional tab ID' }
+      },
+      required: ['files']
+    }
+  },
+  {
+    name: 'phasor_browser_handle_dialog',
+    description:
+      'Accept or dismiss a JavaScript alert/confirm/prompt dialog reported by the Phasor built-in browser.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        accept: { type: 'boolean', description: 'True to accept/OK (default), false to dismiss/Cancel' },
+        promptText: { type: 'string', description: 'Optional text to enter for window.prompt() dialogs' },
+        taskId: { type: 'string', description: 'Optional task ID' },
+        tabId: { type: 'string', description: 'Optional tab ID' }
+      }
+    }
+  },
+  {
+    name: 'phasor_browser_fetch',
+    description:
+      'Run window.fetch() inside the active browser page context so relative URLs, cookies, and Service Workers are preserved automatically.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        url: { type: 'string', description: 'Relative path (e.g. "/api/items") or http(s) URL' },
+        method: { type: 'string', description: 'HTTP method (default GET)' },
+        headers: { type: 'object', description: 'Optional HTTP request headers' },
+        body: { type: 'string', description: 'Optional request body string' },
+        timeoutMs: { type: 'number', description: 'Timeout in ms (default 10000)' },
+        taskId: { type: 'string', description: 'Optional task ID' },
+        tabId: { type: 'string', description: 'Optional tab ID' }
+      },
+      required: ['url']
+    }
+  },
+  {
+    name: 'phasor_browser_recipes',
+    description:
+      'List, save, or replay reusable project-level browser QA/automation recipes (.phasor/browser-recipes/*.mjs) to run recurring web verification flows in a single turn.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        action: {
+          type: 'string',
+          enum: ['list', 'save', 'run'],
+          description: 'Recipe operation: list saved recipes, save a recipe (explicit code or fromTrace), or run a recipe'
+        },
+        name: { type: 'string', description: 'Recipe slug name (required for save/run)' },
+        description: { type: 'string', description: 'Human-readable description when action="save"' },
+        code: { type: 'string', description: 'Explicit script body when action="save" (omit with fromTrace=true to export recent recorded steps)' },
+        fromTrace: { type: 'boolean', description: 'Generate recipe from recent recorded browser steps when code is omitted' },
+        variables: { type: 'array', items: { type: 'string' }, description: 'Declared variable names when action="save"' },
+        vars: { type: 'object', description: 'Runtime variables injected into `vars` when action="run"' },
+        taskId: { type: 'string', description: 'Optional task ID' },
+        tabId: { type: 'string', description: 'Optional tab ID' }
+      },
+      required: ['action']
     }
   },
   {
@@ -982,7 +1173,10 @@ async function executeToolCall(
     case 'phasor_browser_wait':
     case 'phasor_browser_inspect':
     case 'phasor_browser_scroll':
-    case 'phasor_browser_eval': {
+    case 'phasor_browser_eval':
+    case 'phasor_browser_set_files':
+    case 'phasor_browser_handle_dialog':
+    case 'phasor_browser_fetch': {
       const actionMap = {
         phasor_browser_navigate: 'navigate',
         phasor_browser_snapshot: 'snapshot',
@@ -996,7 +1190,10 @@ async function executeToolCall(
         phasor_browser_wait: 'wait',
         phasor_browser_inspect: 'inspect',
         phasor_browser_scroll: 'scroll',
-        phasor_browser_eval: 'eval'
+        phasor_browser_eval: 'eval',
+        phasor_browser_set_files: 'set_files',
+        phasor_browser_handle_dialog: 'handle_dialog',
+        phasor_browser_fetch: 'fetch'
       } as const;
       try {
         const result = await runtime.executeBrowserAction(actionMap[name], args);
@@ -1010,6 +1207,90 @@ async function executeToolCall(
       try {
         const result = await runtime.executeBrowserBatch(args);
         return toolSuccess(result);
+      } catch (err) {
+        return toolError(err instanceof Error ? err.message : String(err));
+      }
+    }
+
+    case 'phasor_browser_run': {
+      try {
+        const result = await runtime.executeBrowserScript(args);
+        return toolSuccess(result);
+      } catch (err) {
+        return toolError(err instanceof Error ? err.message : String(err));
+      }
+    }
+
+    case 'phasor_browser_tabs': {
+      const op = String(args.action ?? 'list').trim();
+      const opMap: Record<string, 'list_tabs' | 'new_tab' | 'close_tab' | 'focus_tab'> = {
+        list: 'list_tabs',
+        new: 'new_tab',
+        close: 'close_tab',
+        focus: 'focus_tab'
+      };
+      const mapped = opMap[op];
+      if (!mapped) {
+        return toolError(`Unsupported tab action "${op}". Use list, new, close, or focus.`);
+      }
+      try {
+        const result = await runtime.executeBrowserAction(mapped, args);
+        return toolSuccess(result);
+      } catch (err) {
+        return toolError(err instanceof Error ? err.message : String(err));
+      }
+    }
+
+    case 'phasor_browser_handoff': {
+      try {
+        const result = await runtime.requestBrowserHandoff({
+          taskId: typeof args.taskId === 'string' ? args.taskId : undefined,
+          tabId: typeof args.tabId === 'string' ? args.tabId : undefined,
+          reason: typeof args.reason === 'string' ? args.reason : undefined,
+          waitForResume: args.waitForResume !== false,
+          timeoutMs: typeof args.timeoutMs === 'number' ? args.timeoutMs : undefined
+        });
+        return toolSuccess(result);
+      } catch (err) {
+        return toolError(err instanceof Error ? err.message : String(err));
+      }
+    }
+
+    case 'phasor_browser_recipes': {
+      const op = String(args.action ?? 'list').trim();
+      try {
+        if (op === 'list') {
+          return toolSuccess(
+            runtime.listBrowserRecipes(typeof args.taskId === 'string' ? args.taskId : undefined)
+          );
+        }
+        if (op === 'save') {
+          const saved = runtime.saveBrowserRecipe({
+            name: String(args.name ?? ''),
+            description: typeof args.description === 'string' ? args.description : undefined,
+            code: typeof args.code === 'string' ? args.code : undefined,
+            variables: Array.isArray(args.variables)
+              ? args.variables.filter((v): v is string => typeof v === 'string')
+              : undefined,
+            fromTrace: args.fromTrace !== false,
+            taskId: typeof args.taskId === 'string' ? args.taskId : undefined
+          });
+          return toolSuccess(saved);
+        }
+        if (op === 'run') {
+          const res = await runtime.runBrowserRecipe({
+            name: String(args.name ?? ''),
+            taskId: typeof args.taskId === 'string' ? args.taskId : undefined,
+            tabId: typeof args.tabId === 'string' ? args.tabId : undefined,
+            vars:
+              args.vars && typeof args.vars === 'object'
+                ? (args.vars as Record<string, unknown>)
+                : undefined,
+            timeoutMs: typeof args.timeoutMs === 'number' ? args.timeoutMs : undefined
+          });
+          return toolSuccess(res);
+        }
+        return toolError(`Unsupported recipe action "${op}". Use list, save, or run.`);
       } catch (err) {
         return toolError(err instanceof Error ? err.message : String(err));
       }

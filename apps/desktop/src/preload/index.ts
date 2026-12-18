@@ -24,9 +24,39 @@ contextBridge.exposeInMainWorld('phasorDesktop', {
     inputEvent: Record<string, unknown>
   ): Promise<boolean> =>
     ipcRenderer.invoke('phasor:webview-input', { webContentsId, inputEvent }),
-  onWebviewOpenTab: (callback: (url: string) => void): (() => void) => {
-    const listener = (_event: Electron.IpcRendererEvent, url: unknown) => {
-      if (typeof url === 'string' && url) callback(url);
+  cdpSnapshot: (payload: {
+    webContentsId: number;
+    scope?: 'viewport' | 'full_page' | 'subtree';
+    rootRef?: string;
+    maxElements?: number;
+    tabId?: string;
+  }): Promise<Record<string, unknown>> =>
+    ipcRenderer.invoke('phasor:webview-cdp-snapshot', payload),
+  cdpAction: (payload: {
+    webContentsId: number;
+    action: string;
+    params?: Record<string, unknown>;
+  }): Promise<Record<string, unknown>> =>
+    ipcRenderer.invoke('phasor:webview-cdp-action', payload),
+  clearBrowserPartition: (
+    partition: string
+  ): Promise<{ ok: boolean; partition: string; error?: string }> =>
+    ipcRenderer.invoke('phasor:webview-clear-partition', partition),
+  getBrowserDownloads: (limit?: number): Promise<Array<Record<string, unknown>>> =>
+    ipcRenderer.invoke('phasor:webview-downloads', limit),
+  onWebviewOpenTab: (
+    callback: (payload: string | { url: string; openerWebContentsId?: number }) => void
+  ): (() => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, payload: unknown) => {
+      if (typeof payload === 'string' && payload) {
+        callback(payload);
+      } else if (
+        payload &&
+        typeof payload === 'object' &&
+        typeof (payload as { url?: unknown }).url === 'string'
+      ) {
+        callback(payload as { url: string; openerWebContentsId?: number });
+      }
     };
     ipcRenderer.on('phasor:webview-open-tab', listener);
     return () => {
