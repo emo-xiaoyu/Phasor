@@ -1,0 +1,25 @@
+{
+  "name": "phasor-promo",
+  "version": "1.0.0",
+  "private": true,
+  "description": "100% pure-code Remotion promotional video for Phasor (9:16 Douyin flagship cut).",
+  "scripts": {
+    "studio": "remotion studio src/index.ts",
+    "render:story": "remotion render src/index.ts PhasorVibeStory ../docs/assets/phasor-vibe-story-no-vo-9x16.mp4 --codec=h264 --crf=18 --pixel-format=yuv420p",
+    "render": "remotion render src/index.ts PhasorVibeAppreciation ../docs/assets/phasor-vibe-appreciation-9x16.mp4 --codec=h264 --crf=18 --pixel-format=yuv420p",
+    "render:pure": "remotion render src/index.ts PhasorDouyin ../docs/assets/phasor-promo-douyin-9x16.mp4 --codec=h264 --crf=18 --pixel-format=yuv420p",
+    "render:pure16x9": "remotion render src/index.ts PhasorPureCodePromo ../docs/assets/phasor-promo-pure-code-16x9.mp4 --codec=h264 --crf=18 --pixel-format=yuv420p",
+    "render:cinema": "remotion render src/index.ts PhasorCinematicPromo ../docs/assets/phasor-promo-cinematic-16x9.mp4 --codec=h264 --crf=18 --pixel-format=yuv420p",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@remotion/cli": "^4.0.290",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "remotion": "^4.0.290"
+  },
+  "devDependencies": {
+    "@types/react": "^19.0.0",
+    "typescript": "^5.8.2"
+  }
+}
