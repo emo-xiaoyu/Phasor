@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   verify:
-    name: Verify TypeScript & Tests
+    name: Verify TypeScript, Lint & Tests
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -25,6 +25,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
       - run: pnpm typecheck
+      - run: pnpm lint
       - run: pnpm test
 
   desktop:
@@ -93,9 +94,77 @@ jobs:
             release/latest*.yml
           if-no-files-found: ignore
 
+  android:
+    name: Build Android APK
+    needs: verify
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Gradle 8.9
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Run Android Unit Tests & Build Installable APK
+        working-directory: apps/mobile/android
+        run: |
+          gradle testDebugUnitTest assembleDebug --no-daemon
+          VERSION=$(node -p "require('../../../package.json').version")
+          mkdir -p ../../../release-mobile
+          cp app/build/outputs/apk/debug/app-debug.apk "../../../release-mobile/Phasor-${VERSION}-android.apk"
+          ls -lh ../../../release-mobile/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: phasor-mobile-android
+          path: release-mobile/Phasor-*-android.apk
+
+  ios:
+    name: Build iOS Unsigned IPA
+    needs: verify
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode Project & Build Unsigned iOS IPA
+        working-directory: apps/mobile/ios
+        run: |
+          xcodegen generate
+          VERSION=$(node -p "require('../../../package.json').version")
+          xcodebuild build \
+            -project PhasorMobile.xcodeproj \
+            -scheme PhasorMobile \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY=""
+          APP_PATH=$(find build/DerivedData/Build/Products/Release-iphoneos -maxdepth 2 -name "*.app" | head -n 1)
+          echo "Built iOS app bundle: $APP_PATH"
+          mkdir -p build/ipa/Payload ../../../release-mobile
+          cp -R "$APP_PATH" build/ipa/Payload/
+          (cd build/ipa && zip -qry "../../../../release-mobile/Phasor-${VERSION}-ios-unsigned.ipa" Payload)
+          ls -lh ../../../release-mobile/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: phasor-mobile-ios
+          path: release-mobile/Phasor-*-ios-unsigned.ipa
+
   publish-release:
-    name: Publish GitHub Release (Win / macOS / Linux)
-    needs: desktop
+    name: Publish GitHub Release (Desktop + Android + iOS)
+    needs: [desktop, android, ios]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
@@ -107,7 +176,7 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           path: release-artifacts
-          pattern: phasor-desktop-*
+          pattern: phasor-*
           merge-multiple: true
 
       - name: List Release Assets
