@@ -1,0 +1,101 @@
+package dev.phasor.mobile
+
+import dev.phasor.mobile.data.PairingUriParser
+import dev.phasor.mobile.model.TaskItem
+import dev.phasor.mobile.model.WsEnvelope
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.decodeFromJsonElement
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class PhasorModelsTest {
+    private val json = Json { ignoreUnknownKeys = true }
+
+    @Test
+    fun parsesHttpsLanAndDeepLinkPairingUris() {
+        val cf = PairingUriParser.parse("https://phasor.example.com/?pair=482910")
+        assertNotNull(cf)
+        assertEquals("https://phasor.example.com", cf?.baseUrl)
+        assertEquals("482910", cf?.pairingCode)
+
+        val lan = PairingUriParser.parse("http://192.168.8.27:4318/?pair=123-456")
+        assertNotNull(lan)
+        assertEquals("http://192.168.8.27:4318", lan?.baseUrl)
+        assertEquals("123456", lan?.pairingCode)
+
+        val deep = PairingUriParser.parse(
+            "phasor://pair?url=https%3A%2F%2Fpc.tail123.ts.net&code=998-112"
+        )
+        assertNotNull(deep)
+        assertEquals("https://pc.tail123.ts.net", deep?.baseUrl)
+        assertEquals("998112", deep?.pairingCode)
+
+        assertNull(PairingUriParser.parse("not-a-uri"))
+        assertTrue(PairingUriParser.isValidPairingCode("123-456"))
+    }
+
+    @Test
+    fun decodesDaemonTaskAndWsEnvelopeIgnoringUnknownFields() {
+        val raw = """
+            {
+              "event": "task.updated",
+              "payload": {
+                "id": "task_1",
+                "title": "Fix OAuth",
+                "status": "running",
+                "activeAgentId": "claude",
+                "branchName": "phasor/fix-oauth",
+                "futureField": 123
+              }
+            }
+        """.trimIndent()
+
+        val env = json.decodeFromString<WsEnvelope>(raw)
+        assertEquals("task.updated", env.event)
+        val task = json.decodeFromJsonElement<TaskItem>(env.payload)
+        assertEquals("task_1", task.id)
+        assertEquals("running", task.status)
+        assertEquals("claude", task.activeAgentId)
+    }
+
+    @Test
+    fun decodesSubTopicAndDelegationEventMetadata() {
+        val rawTask = """
+            {
+              "id": "sub_1",
+              "title": "样式审查",
+              "status": "running",
+              "activeAgentId": "antigravity",
+              "activeModel": "gemini-3-pro",
+              "parentTaskId": "task_1",
+              "subTopicKind": "worker"
+            }
+        """.trimIndent()
+        val task = json.decodeFromString<TaskItem>(rawTask)
+        assertEquals("task_1", task.parentTaskId)
+        assertEquals("worker", task.subTopicKind)
+
+        val rawNode = """
+            {
+              "id": "node_9",
+              "taskId": "task_1",
+              "runId": "run_1",
+              "type": "delegation",
+              "agentId": "claude",
+              "title": "委派给 Codex",
+              "content": "正在分析 Diff",
+              "meta": {
+                "delegatedRunId": "run_child_2",
+                "targetAgentId": "codex",
+                "status": "running"
+              }
+            }
+        """.trimIndent()
+        val node = json.decodeFromString<dev.phasor.mobile.model.EventNode>(rawNode)
+        assertEquals("delegation", node.type)
+        assertEquals("run_child_2", node.meta["delegatedRunId"]?.toString()?.trim('"'))
+    }
+}

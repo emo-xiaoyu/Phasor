@@ -1,0 +1,1759 @@
+package dev.phasor.mobile.ui.screens
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.CallMerge
+import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.AccountTree
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Hub
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.Timeline
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.VerifiedUser
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import dev.phasor.mobile.model.*
+import dev.phasor.mobile.ui.components.AgentBrandIcon
+import dev.phasor.mobile.ui.components.ModelBrandIcon
+import dev.phasor.mobile.ui.components.ProcessTraceIcon
+import dev.phasor.mobile.ui.components.ProcessTraceKind
+import dev.phasor.mobile.ui.components.agentDisplayName
+import dev.phasor.mobile.ui.components.classifyTraceKind
+import dev.phasor.mobile.ui.components.shortModelLabel
+import dev.phasor.mobile.ui.theme.PhasorColors
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonPrimitive
+
+private sealed interface ConversationBlock {
+    val key: String
+
+    data class UserPrompt(val node: EventNode) : ConversationBlock {
+        override val key: String = "prompt_${node.id}"
+    }
+
+    data class ProcessGroup(val nodes: List<EventNode>) : ConversationBlock {
+        override val key: String = "proc_${nodes.first().id}"
+    }
+
+    data class DelegationItem(val node: EventNode, val delegatedRunId: String?, val targetAgentId: String) : ConversationBlock {
+        override val key: String = "del_${node.id}"
+    }
+
+    data class AssistantMessage(val node: EventNode) : ConversationBlock {
+        override val key: String = "msg_${node.id}"
+    }
+
+    data class ErrorNotice(val node: EventNode) : ConversationBlock {
+        override val key: String = "err_${node.id}"
+    }
+}
+
+private enum class WorkbenchSheetMode {
+    CONTROL,
+    APPROVALS,
+    DIFF,
+    TRACE,
+    NEW_SUBTOPIC
+}
+
+private fun groupConversationBlocks(nodes: List<EventNode>): List<ConversationBlock> {
+    val result = mutableListOf<ConversationBlock>()
+    val pendingProcess = mutableListOf<EventNode>()
+
+    fun flushProcess() {
+        if (pendingProcess.isNotEmpty()) {
+            result.add(ConversationBlock.ProcessGroup(pendingProcess.toList()))
+            pendingProcess.clear()
+        }
+    }
+
+    for (node in nodes) {
+        // Skip internal subagent children from top-level conversation (shown inside trace sheet)
+        val hasParentToolUse = !node.meta["parentToolUseId"]?.jsonPrimitive?.contentOrNull.isNullOrBlank()
+        if (hasParentToolUse) continue
+
+        when (node.type) {
+            "prompt" -> {
+                flushProcess()
+                result.add(ConversationBlock.UserPrompt(node))
+            }
+
+            "delegation" -> {
+                flushProcess()
+                val delRunId = node.meta["delegatedRunId"]?.jsonPrimitive?.contentOrNull
+                    ?: node.meta["childRunId"]?.jsonPrimitive?.contentOrNull
+                    ?: node.meta["runId"]?.jsonPrimitive?.contentOrNull
+                val targetAgent = node.meta["targetAgentId"]?.jsonPrimitive?.contentOrNull
+                    ?: node.meta["agentId"]?.jsonPrimitive?.contentOrNull
+                    ?: node.agentId.ifBlank { "claude" }
+                result.add(ConversationBlock.DelegationItem(node, delRunId, targetAgent))
+            }
+
+            "thought", "tool_call", "tool_result", "status", "handover" -> {
+                pendingProcess.add(node)
+            }
+
+            "error" -> {
+                flushProcess()
+                result.add(ConversationBlock.ErrorNotice(node))
+            }
+
+            "message" -> {
+                flushProcess()
+                result.add(ConversationBlock.AssistantMessage(node))
+            }
+        }
+    }
+    flushProcess()
+    return result
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun TaskDetailScreen(
+    task: TaskItem,
+    allTasks: List<TaskItem>,
+    agents: List<AgentDetection>,
+    runs: List<RunItem>,
+    nodes: List<EventNode>,
+    diff: DiffResponse?,
+    approvals: List<ApprovalRequest>,
+    questions: List<UserQuestionRequest>,
+    sendingPrompt: Boolean,
+    onBack: () -> Unit,
+    onRefresh: () -> Unit,
+    onSelectTask: (String) -> Unit,
+    onSendPrompt: (String) -> Unit,
+    onCancelRun: () -> Unit,
+    onResolveApproval: (String, String) -> Unit,
+    onAnswerQuestion: (String, Map<String, List<String>>, Boolean) -> Unit,
+    onUpdateTaskSettings: (agentId: String?, model: String?, executionMode: String?) -> Unit,
+    onFollowUpDelegation: (runId: String, prompt: String) -> Unit,
+    onCreateSubTopic: (parentTaskId: String, title: String, agentId: String, worktreeMode: String, initialPrompt: String) -> Unit,
+    onMergeSubTopic: () -> Unit
+) {
+    var promptText by remember { mutableStateOf("") }
+    var sheetMode by remember { mutableStateOf<WorkbenchSheetMode?>(null) }
+    var activeDelegation by remember { mutableStateOf<ConversationBlock.DelegationItem?>(null) }
+
+    val isRunning = remember(runs) {
+        runs.any { it.status == "running" || it.status == "queued" }
+    }
+    val chatListState = rememberLazyListState()
+    val blocks = remember(nodes) { groupConversationBlocks(nodes) }
+
+    // Sub-topic hierarchy resolution
+    val rootTaskId = task.parentTaskId ?: task.id
+    val rootTask = remember(allTasks, rootTaskId) {
+        allTasks.firstOrNull { it.id == rootTaskId } ?: task
+    }
+    val subTopics = remember(allTasks, rootTaskId) {
+        allTasks.filter { it.parentTaskId == rootTaskId }
+    }
+    val showSubTopicStrip = task.parentTaskId != null || subTopics.isNotEmpty()
+    val pendingBadgeCount = approvals.size + questions.size
+    val changedFileCount = diff?.changedFiles?.size ?: 0
+    val workbenchBadge = pendingBadgeCount + changedFileCount
+    val modelShort = remember(task.activeModel) { shortModelLabel(task.activeModel) }
+
+    LaunchedEffect(blocks.size) {
+        if (blocks.isNotEmpty()) {
+            chatListState.animateScrollToItem(blocks.lastIndex)
+        }
+    }
+
+    // Inline Delegation Detail & Follow-up ModalBottomSheet
+    activeDelegation?.let { del ->
+        DelegationDetailSheet(
+            delegation = del,
+            allNodes = nodes,
+            runs = runs,
+            sending = sendingPrompt,
+            onDismiss = { activeDelegation = null },
+            onFollowUp = { runId, followUpText ->
+                onFollowUpDelegation(runId, followUpText)
+            }
+        )
+    }
+
+    // Control & Workbench ModalBottomSheet
+    sheetMode?.let { mode ->
+        WorkbenchAndControlSheet(
+            mode = mode,
+            onChangeMode = { sheetMode = it },
+            onDismiss = { sheetMode = null },
+            task = task,
+            rootTaskId = rootTaskId,
+            agents = agents,
+            nodes = nodes,
+            diff = diff,
+            approvals = approvals,
+            questions = questions,
+            onUpdateTaskSettings = onUpdateTaskSettings,
+            onResolveApproval = onResolveApproval,
+            onAnswerQuestion = onAnswerQuestion,
+            onCreateSubTopic = { title, agentId, worktreeMode, initPrompt ->
+                sheetMode = null
+                onCreateSubTopic(rootTaskId, title, agentId, worktreeMode, initPrompt)
+            }
+        )
+    }
+
+    Scaffold(
+        containerColor = PhasorColors.PorcelainCanvas,
+        topBar = {
+            Surface(
+                color = PhasorColors.CardWhite,
+                tonalElevation = 0.dp
+            ) {
+                Column(modifier = Modifier.statusBarsPadding()) {
+                    // Single-row clean App Header
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(56.dp)
+                            .padding(horizontal = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        IconButton(onClick = onBack) {
+                            Icon(
+                                Icons.AutoMirrored.Rounded.ArrowBack,
+                                contentDescription = "返回",
+                                tint = PhasorColors.InkPrimary
+                            )
+                        }
+
+                        // Title + Authentic Brand & Model Icons
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clickable { sheetMode = WorkbenchSheetMode.CONTROL }
+                        ) {
+                            Text(
+                                text = task.title,
+                                style = MaterialTheme.typography.titleMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                AgentBrandIcon(agentId = task.activeAgentId, size = 13.dp)
+                                Text(
+                                    text = agentDisplayName(task.activeAgentId),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontSize = 11.5.sp,
+                                    color = PhasorColors.InkSecondary
+                                )
+                                if (modelShort.isNotBlank()) {
+                                    Text("·", color = PhasorColors.InkMuted, fontSize = 11.sp)
+                                    ModelBrandIcon(
+                                        modelName = task.activeModel,
+                                        fallbackAgentId = task.activeAgentId,
+                                        size = 11.dp
+                                    )
+                                    Text(
+                                        text = modelShort,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = PhasorColors.InkMuted,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+
+                        // Merge button when viewing a worker sub-topic
+                        if (task.parentTaskId != null) {
+                            FilledTonalButton(
+                                onClick = onMergeSubTopic,
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                                modifier = Modifier.height(34.dp),
+                                shape = RoundedCornerShape(999.dp),
+                                colors = ButtonDefaults.filledTonalButtonColors(
+                                    containerColor = PhasorColors.EmeraldSoft,
+                                    contentColor = PhasorColors.Emerald
+                                )
+                            ) {
+                                Icon(
+                                    Icons.AutoMirrored.Rounded.CallMerge,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text("合并", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+
+                        // Workbench / Settings Trigger with live badge
+                        BadgedBox(
+                            badge = {
+                                if (workbenchBadge > 0) {
+                                    Badge(
+                                        containerColor = if (pendingBadgeCount > 0) PhasorColors.Amber else PhasorColors.M3Primary,
+                                        contentColor = Color.White
+                                    ) { Text("$workbenchBadge") }
+                                }
+                            }
+                        ) {
+                            FilledTonalIconButton(
+                                onClick = { sheetMode = WorkbenchSheetMode.CONTROL },
+                                modifier = Modifier.size(36.dp),
+                                colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                    containerColor = PhasorColors.M3SurfaceContainer,
+                                    contentColor = PhasorColors.InkPrimary
+                                )
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Tune,
+                                    contentDescription = "工作台与模型配置",
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    // Conditional Single-Row Horizontal Sub-Topic Strip
+                    if (showSubTopicStrip) {
+                        HorizontalDivider(color = PhasorColors.HairlineBorder, thickness = 0.6.dp)
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                        ) {
+                            item(key = "root_${rootTask.id}") {
+                                val selected = task.id == rootTask.id
+                                SubTopicChip(
+                                    label = "主控",
+                                    agentId = rootTask.activeAgentId,
+                                    selected = selected,
+                                    running = rootTask.status == "running",
+                                    onClick = { onSelectTask(rootTask.id) }
+                                )
+                            }
+                            items(subTopics, key = { it.id }) { sub ->
+                                val selected = task.id == sub.id
+                                SubTopicChip(
+                                    label = sub.title.take(14),
+                                    agentId = sub.activeAgentId,
+                                    selected = selected,
+                                    running = sub.status == "running",
+                                    onClick = { onSelectTask(sub.id) }
+                                )
+                            }
+                            item(key = "add_subtopic") {
+                                Surface(
+                                    onClick = { sheetMode = WorkbenchSheetMode.NEW_SUBTOPIC },
+                                    color = PhasorColors.PorcelainCanvas,
+                                    shape = RoundedCornerShape(999.dp),
+                                    border = BorderStroke(1.dp, PhasorColors.M3OutlineSoft)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.Add,
+                                            contentDescription = null,
+                                            tint = PhasorColors.M3Primary,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Text(
+                                            text = "协作",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = PhasorColors.M3Primary
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    HorizontalDivider(color = PhasorColors.HairlineBorder, thickness = 0.7.dp)
+                }
+            }
+        },
+        bottomBar = {
+            // Single-Row Floating Material 3 Tonal Capsule Composer
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(PhasorColors.PorcelainCanvas)
+                    .navigationBarsPadding()
+                    .imePadding()
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
+            ) {
+                Surface(
+                    color = PhasorColors.CardWhite,
+                    shape = RoundedCornerShape(28.dp),
+                    border = BorderStroke(1.dp, PhasorColors.M3OutlineSoft),
+                    shadowElevation = 2.dp,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 6.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.Bottom,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        // `+` Control & Workbench Sheet trigger
+                        FilledTonalIconButton(
+                            onClick = { sheetMode = WorkbenchSheetMode.CONTROL },
+                            modifier = Modifier.size(40.dp),
+                            colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                containerColor = PhasorColors.M3SurfaceContainer,
+                                contentColor = PhasorColors.InkPrimary
+                            )
+                        ) {
+                            Icon(Icons.Rounded.Add, contentDescription = "控制与工作台")
+                        }
+
+                        TextField(
+                            value = promptText,
+                            onValueChange = { promptText = it },
+                            placeholder = {
+                                Text(
+                                    "发指令给 ${agentDisplayName(task.activeAgentId)}...",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = PhasorColors.InkMuted
+                                )
+                            },
+                            maxLines = 4,
+                            colors = TextFieldDefaults.colors(
+                                focusedContainerColor = Color.Transparent,
+                                unfocusedContainerColor = Color.Transparent,
+                                focusedIndicatorColor = Color.Transparent,
+                                unfocusedIndicatorColor = Color.Transparent
+                            ),
+                            modifier = Modifier.weight(1f)
+                        )
+
+                        if (isRunning) {
+                            FilledIconButton(
+                                onClick = onCancelRun,
+                                modifier = Modifier.size(40.dp),
+                                colors = IconButtonDefaults.filledIconButtonColors(
+                                    containerColor = PhasorColors.RoseSoft,
+                                    contentColor = PhasorColors.Rose
+                                )
+                            ) {
+                                Icon(Icons.Rounded.Stop, contentDescription = "停止", modifier = Modifier.size(20.dp))
+                            }
+                        } else {
+                            val canSend = !sendingPrompt && promptText.isNotBlank()
+                            FilledIconButton(
+                                onClick = {
+                                    val text = promptText.trim()
+                                    if (text.isNotEmpty()) {
+                                        promptText = ""
+                                        onSendPrompt(text)
+                                    }
+                                },
+                                enabled = canSend,
+                                modifier = Modifier.size(40.dp),
+                                colors = IconButtonDefaults.filledIconButtonColors(
+                                    containerColor = PhasorColors.M3Primary,
+                                    contentColor = Color.White,
+                                    disabledContainerColor = PhasorColors.M3SurfaceContainer,
+                                    disabledContentColor = PhasorColors.InkMuted
+                                )
+                            ) {
+                                Icon(
+                                    Icons.AutoMirrored.Rounded.Send,
+                                    contentDescription = "发送",
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+        ) {
+            // Inline Pending Approvals & HITL Questions (always top-visible when waiting)
+            approvals.firstOrNull()?.let { approval ->
+                InlineApprovalCard(
+                    approval = approval,
+                    onResolve = { decision -> onResolveApproval(approval.id, decision) }
+                )
+            }
+            questions.firstOrNull()?.let { questionReq ->
+                InlineQuestionCard(
+                    request = questionReq,
+                    onSubmit = { answers, cancelled ->
+                        onAnswerQuestion(questionReq.id, answers, cancelled)
+                    }
+                )
+            }
+
+            if (blocks.isEmpty() && !isRunning) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 28.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(52.dp)
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(PhasorColors.CardWhite),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            AgentBrandIcon(agentId = task.activeAgentId, size = 30.dp)
+                        }
+                        Text(
+                            text = "${agentDisplayName(task.activeAgentId)} 已就绪",
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                        Text(
+                            text = "指令将在桌面端执行，手机实时同步过程与代码变更",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = PhasorColors.InkMuted
+                        )
+                    }
+                }
+            } else {
+                LazyColumn(
+                    state = chatListState,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 14.dp),
+                    contentPadding = PaddingValues(top = 12.dp, bottom = 18.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    items(blocks, key = { it.key }) { block ->
+                        when (block) {
+                            is ConversationBlock.UserPrompt -> {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.End
+                                ) {
+                                    Surface(
+                                        color = PhasorColors.InkPrimary,
+                                        shape = RoundedCornerShape(20.dp, 20.dp, 6.dp, 20.dp),
+                                        modifier = Modifier.widthIn(max = 310.dp)
+                                    ) {
+                                        Text(
+                                            text = block.node.content,
+                                            color = Color.White,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            modifier = Modifier.padding(horizontal = 15.dp, vertical = 10.dp)
+                                        )
+                                    }
+                                }
+                            }
+
+                            is ConversationBlock.ProcessGroup -> {
+                                CollapsibleProcessGroupCard(
+                                    nodes = block.nodes,
+                                    isLiveRunning = isRunning && block == blocks.lastOrNull()
+                                )
+                            }
+
+                            is ConversationBlock.DelegationItem -> {
+                                InlineDelegationCard(
+                                    item = block,
+                                    onClick = { activeDelegation = block }
+                                )
+                            }
+
+                            is ConversationBlock.AssistantMessage -> {
+                                AssistantMessageCard(
+                                    node = block.node,
+                                    fallbackAgentId = task.activeAgentId,
+                                    fallbackModel = task.activeModel
+                                )
+                            }
+
+                            is ConversationBlock.ErrorNotice -> {
+                                Surface(
+                                    color = PhasorColors.RoseSoft,
+                                    shape = RoundedCornerShape(16.dp),
+                                    border = BorderStroke(1.dp, PhasorColors.Rose.copy(alpha = 0.25f)),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.Top,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        modifier = Modifier.padding(12.dp)
+                                    ) {
+                                        ProcessTraceIcon(kind = ProcessTraceKind.ERROR, containerSize = 26.dp)
+                                        Text(
+                                            text = block.node.content.ifBlank { block.node.title },
+                                            color = PhasorColors.Rose,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Modified Files Summary Card (opens Diff sheet)
+                    if (changedFileCount > 0) {
+                        item(key = "changed_files_summary") {
+                            Surface(
+                                onClick = { sheetMode = WorkbenchSheetMode.DIFF },
+                                color = PhasorColors.CardWhite,
+                                shape = RoundedCornerShape(18.dp),
+                                border = BorderStroke(1.dp, PhasorColors.M3OutlineSoft),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)
+                                ) {
+                                    ProcessTraceIcon(kind = ProcessTraceKind.EDIT, containerSize = 30.dp)
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "已修改 $changedFileCount 个文件",
+                                            style = MaterialTheme.typography.labelMedium
+                                        )
+                                        Text(
+                                            text = diff?.changedFiles?.take(2)?.joinToString(" · ").orEmpty(),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = PhasorColors.InkMuted,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Text(
+                                        text = "查看 Diff",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = PhasorColors.M3Primary
+                                    )
+                                    Icon(
+                                        Icons.Rounded.ChevronRight,
+                                        contentDescription = null,
+                                        tint = PhasorColors.M3Primary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (isRunning) {
+                        item(key = "running_indicator") {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.padding(vertical = 4.dp, horizontal = 4.dp)
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(14.dp),
+                                    strokeWidth = 2.dp,
+                                    color = PhasorColors.M3Primary
+                                )
+                                Text(
+                                    text = "桌面端正在实时执行...",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = PhasorColors.M3Primary
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SubTopicChip(
+    label: String,
+    agentId: String,
+    selected: Boolean,
+    running: Boolean,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        color = if (selected) PhasorColors.M3PrimaryContainer else PhasorColors.M3SurfaceContainer,
+        shape = RoundedCornerShape(999.dp),
+        border = if (selected) BorderStroke(1.dp, PhasorColors.M3Primary.copy(alpha = 0.45f)) else null
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+        ) {
+            AgentBrandIcon(agentId = agentId, size = 14.dp)
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = if (selected) PhasorColors.M3OnPrimaryContainer else PhasorColors.InkPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (running) {
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(PhasorColors.M3Primary)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CollapsibleProcessGroupCard(
+    nodes: List<EventNode>,
+    isLiveRunning: Boolean
+) {
+    var expanded by remember(nodes.first().id) { mutableStateOf(false) }
+    val leadKind = remember(nodes) { classifyTraceKind(nodes.last()) }
+    val latestSummary = remember(nodes) {
+        val last = nodes.last()
+        last.title.ifBlank {
+            if (last.type == "thought") "推理思考" else last.content.take(40)
+        }
+    }
+
+    Surface(
+        onClick = { expanded = !expanded },
+        color = PhasorColors.CardWhite,
+        shape = RoundedCornerShape(18.dp),
+        border = BorderStroke(1.dp, PhasorColors.M3OutlineSoft),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                ProcessTraceIcon(kind = leadKind, containerSize = 28.dp)
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = if (isLiveRunning) "正在执行 · ${nodes.size} 步" else "思考与执行 · ${nodes.size} 步",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = PhasorColors.InkPrimary
+                        )
+                        if (isLiveRunning) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(11.dp),
+                                strokeWidth = 1.6.dp,
+                                color = PhasorColors.M3Primary
+                            )
+                        }
+                    }
+                    Text(
+                        text = latestSummary,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = PhasorColors.InkMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Icon(
+                    imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                    contentDescription = null,
+                    tint = PhasorColors.InkSecondary
+                )
+            }
+
+            if (expanded) {
+                Spacer(Modifier.height(10.dp))
+                HorizontalDivider(color = PhasorColors.HairlineBorder, thickness = 0.6.dp)
+                Spacer(Modifier.height(8.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    nodes.forEach { step ->
+                        val kind = classifyTraceKind(step)
+                        Row(
+                            verticalAlignment = Alignment.Top,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            ProcessTraceIcon(kind = kind, containerSize = 24.dp)
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = step.title.ifBlank {
+                                        if (step.type == "thought") "推理思考" else step.type
+                                    },
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = PhasorColors.InkPrimary
+                                )
+                                if (step.content.isNotBlank()) {
+                                    Text(
+                                        text = step.content.take(360),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = PhasorColors.InkSecondary,
+                                        maxLines = 5,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun InlineDelegationCard(
+    item: ConversationBlock.DelegationItem,
+    onClick: () -> Unit
+) {
+    val status = item.node.meta["status"]?.jsonPrimitive?.contentOrNull ?: "completed"
+    val (pillBg, pillFg, statusLabel) = when (status) {
+        "running", "queued" -> Triple(PhasorColors.M3PrimaryContainer, PhasorColors.M3Primary, "执行中")
+        "failed" -> Triple(PhasorColors.RoseSoft, PhasorColors.Rose, "失败")
+        else -> Triple(PhasorColors.EmeraldSoft, PhasorColors.Emerald, "已完成")
+    }
+
+    Surface(
+        onClick = onClick,
+        color = PhasorColors.CardWhite,
+        shape = RoundedCornerShape(20.dp),
+        border = BorderStroke(1.dp, PhasorColors.M3Primary.copy(alpha = 0.25f)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .background(PhasorColors.M3SurfaceContainer),
+                contentAlignment = Alignment.Center
+            ) {
+                AgentBrandIcon(agentId = item.targetAgentId, size = 20.dp)
+            }
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = item.node.title.ifBlank { "内联委派 · ${agentDisplayName(item.targetAgentId)}" },
+                        style = MaterialTheme.typography.labelMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    Surface(color = pillBg, shape = RoundedCornerShape(999.dp)) {
+                        Text(
+                            text = statusLabel,
+                            color = pillFg,
+                            style = MaterialTheme.typography.labelSmall,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+                Text(
+                    text = item.node.content.ifBlank { "轻触查看委派过程或继续向该专家追问" },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = PhasorColors.InkSecondary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Icon(
+                Icons.Rounded.ChevronRight,
+                contentDescription = null,
+                tint = PhasorColors.M3Primary
+            )
+        }
+    }
+}
+
+@Composable
+private fun AssistantMessageCard(
+    node: EventNode,
+    fallbackAgentId: String,
+    fallbackModel: String?
+) {
+    val agentId = node.agentId.ifBlank { fallbackAgentId }
+    val modelName = node.meta["model"]?.jsonPrimitive?.contentOrNull ?: fallbackModel
+    val modelShort = remember(modelName) { shortModelLabel(modelName) }
+
+    Surface(
+        color = PhasorColors.CardWhite,
+        shape = RoundedCornerShape(20.dp, 20.dp, 20.dp, 6.dp),
+        border = BorderStroke(1.dp, PhasorColors.M3OutlineSoft),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            // Clean single-line brand header
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                AgentBrandIcon(agentId = agentId, size = 16.dp)
+                Text(
+                    text = agentDisplayName(agentId),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = PhasorColors.InkPrimary
+                )
+                if (modelShort.isNotBlank()) {
+                    Surface(
+                        color = PhasorColors.M3SurfaceContainer,
+                        shape = RoundedCornerShape(999.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                        ) {
+                            ModelBrandIcon(
+                                modelName = modelName,
+                                fallbackAgentId = agentId,
+                                size = 11.dp
+                            )
+                            Text(
+                                text = modelShort,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = PhasorColors.InkSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+
+            Text(
+                text = node.content.ifBlank { node.title },
+                style = MaterialTheme.typography.bodyMedium,
+                color = PhasorColors.InkPrimary
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DelegationDetailSheet(
+    delegation: ConversationBlock.DelegationItem,
+    allNodes: List<EventNode>,
+    runs: List<RunItem>,
+    sending: Boolean,
+    onDismiss: () -> Unit,
+    onFollowUp: (runId: String, prompt: String) -> Unit
+) {
+    var followUpText by remember { mutableStateOf("") }
+    val runId = delegation.delegatedRunId ?: delegation.node.runId
+    val relatedNodes = remember(allNodes, runId) {
+        allNodes.filter { it.runId == runId && it.id != delegation.node.id }
+    }
+    val runInfo = remember(runs, runId) { runs.firstOrNull { it.id == runId } }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = PhasorColors.CardWhite,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 340.dp, max = 640.dp)
+                .navigationBarsPadding()
+                .imePadding()
+                .padding(horizontal = 18.dp)
+                .padding(bottom = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(PhasorColors.M3SurfaceContainer),
+                    contentAlignment = Alignment.Center
+                ) {
+                    AgentBrandIcon(agentId = delegation.targetAgentId, size = 20.dp)
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = delegation.node.title.ifBlank { agentDisplayName(delegation.targetAgentId) },
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "委派专家详情 · ${runInfo?.status ?: "completed"}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = PhasorColors.InkMuted
+                    )
+                }
+                IconButton(onClick = onDismiss) {
+                    Icon(Icons.Rounded.Close, contentDescription = "关闭")
+                }
+            }
+
+            HorizontalDivider(color = PhasorColors.HairlineBorder)
+
+            LazyColumn(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (delegation.node.content.isNotBlank()) {
+                    item(key = "del_summary") {
+                        Surface(
+                            color = PhasorColors.PorcelainCanvas,
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = delegation.node.content,
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.padding(12.dp)
+                            )
+                        }
+                    }
+                }
+                items(relatedNodes, key = { it.id }) { step ->
+                    TraceRowCard(node = step)
+                }
+            }
+
+            // Direct interactive follow-up to delegated specialist
+            if (runId.isNotBlank()) {
+                Surface(
+                    color = PhasorColors.M3SurfaceContainer,
+                    shape = RoundedCornerShape(24.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    ) {
+                        TextField(
+                            value = followUpText,
+                            onValueChange = { followUpText = it },
+                            placeholder = { Text("继续向该委派专家追问...", style = MaterialTheme.typography.bodySmall) },
+                            singleLine = true,
+                            colors = TextFieldDefaults.colors(
+                                focusedContainerColor = Color.Transparent,
+                                unfocusedContainerColor = Color.Transparent,
+                                focusedIndicatorColor = Color.Transparent,
+                                unfocusedIndicatorColor = Color.Transparent
+                            ),
+                            modifier = Modifier.weight(1f)
+                        )
+                        FilledIconButton(
+                            onClick = {
+                                val text = followUpText.trim()
+                                if (text.isNotEmpty()) {
+                                    followUpText = ""
+                                    onFollowUp(runId, text)
+                                }
+                            },
+                            enabled = !sending && followUpText.isNotBlank(),
+                            modifier = Modifier.size(36.dp),
+                            colors = IconButtonDefaults.filledIconButtonColors(
+                                containerColor = PhasorColors.M3Primary,
+                                contentColor = Color.White
+                            )
+                        ) {
+                            Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = "追问", modifier = Modifier.size(16.dp))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun WorkbenchAndControlSheet(
+    mode: WorkbenchSheetMode,
+    onChangeMode: (WorkbenchSheetMode) -> Unit,
+    onDismiss: () -> Unit,
+    task: TaskItem,
+    rootTaskId: String,
+    agents: List<AgentDetection>,
+    nodes: List<EventNode>,
+    diff: DiffResponse?,
+    approvals: List<ApprovalRequest>,
+    questions: List<UserQuestionRequest>,
+    onUpdateTaskSettings: (agentId: String?, model: String?, executionMode: String?) -> Unit,
+    onResolveApproval: (String, String) -> Unit,
+    onAnswerQuestion: (String, Map<String, List<String>>, Boolean) -> Unit,
+    onCreateSubTopic: (title: String, agentId: String, worktreeMode: String, initialPrompt: String) -> Unit
+) {
+    val availableAgents = remember(agents) {
+        agents.filter { it.available }.ifEmpty {
+            listOf(
+                AgentDetection("antigravity", "Antigravity", true),
+                AgentDetection("claude", "Claude Code", true),
+                AgentDetection("codex", "Codex", true),
+                AgentDetection("gemini", "Gemini", true)
+            )
+        }
+    }
+    val currentAgent = remember(availableAgents, task.activeAgentId) {
+        availableAgents.firstOrNull { it.id == task.activeAgentId }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = PhasorColors.CardWhite,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 340.dp, max = 660.dp)
+                .navigationBarsPadding()
+                .imePadding()
+                .padding(horizontal = 18.dp)
+                .padding(bottom = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            if (mode != WorkbenchSheetMode.CONTROL) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    IconButton(
+                        onClick = { onChangeMode(WorkbenchSheetMode.CONTROL) },
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回面板")
+                    }
+                    Text(
+                        text = when (mode) {
+                            WorkbenchSheetMode.APPROVALS -> "审批与提问"
+                            WorkbenchSheetMode.DIFF -> "代码变更 Diff"
+                            WorkbenchSheetMode.TRACE -> "完整过程树 (${nodes.size})"
+                            WorkbenchSheetMode.NEW_SUBTOPIC -> "新建协作子主题"
+                            WorkbenchSheetMode.CONTROL -> ""
+                        },
+                        style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(onClick = onDismiss, modifier = Modifier.size(34.dp)) {
+                        Icon(Icons.Rounded.Close, contentDescription = "关闭")
+                    }
+                }
+                HorizontalDivider(color = PhasorColors.HairlineBorder)
+            }
+
+            when (mode) {
+                WorkbenchSheetMode.CONTROL -> {
+                    Column(
+                        modifier = Modifier.verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(16.dp)
+                    ) {
+                        Text("工作台与执行控制", style = MaterialTheme.typography.titleMedium)
+
+                        // 4 Material 3 Tonal Workbench Tiles
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            WorkbenchTile(
+                                title = "审批 (${approvals.size + questions.size})",
+                                icon = Icons.Rounded.VerifiedUser,
+                                accent = PhasorColors.Amber,
+                                bg = PhasorColors.AmberSoft,
+                                modifier = Modifier.weight(1f),
+                                onClick = { onChangeMode(WorkbenchSheetMode.APPROVALS) }
+                            )
+                            WorkbenchTile(
+                                title = "Diff (${diff?.changedFiles?.size ?: 0})",
+                                icon = Icons.Rounded.Code,
+                                accent = PhasorColors.Emerald,
+                                bg = PhasorColors.EmeraldSoft,
+                                modifier = Modifier.weight(1f),
+                                onClick = { onChangeMode(WorkbenchSheetMode.DIFF) }
+                            )
+                            WorkbenchTile(
+                                title = "过程树",
+                                icon = Icons.Rounded.Timeline,
+                                accent = PhasorColors.M3Primary,
+                                bg = PhasorColors.M3SurfaceContainer,
+                                modifier = Modifier.weight(1f),
+                                onClick = { onChangeMode(WorkbenchSheetMode.TRACE) }
+                            )
+                            WorkbenchTile(
+                                title = "+ 协作",
+                                icon = Icons.Rounded.AccountTree,
+                                accent = PhasorColors.Violet,
+                                bg = PhasorColors.VioletSoft,
+                                modifier = Modifier.weight(1f),
+                                onClick = { onChangeMode(WorkbenchSheetMode.NEW_SUBTOPIC) }
+                            )
+                        }
+
+                        // Switch Agent (with real official brand icons)
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("切换主力 Agent", style = MaterialTheme.typography.labelMedium, color = PhasorColors.InkSecondary)
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                items(availableAgents, key = { it.id }) { agent ->
+                                    val active = agent.id == task.activeAgentId
+                                    Surface(
+                                        onClick = {
+                                            if (!active) {
+                                                onUpdateTaskSettings(agent.id, agent.defaultModel, null)
+                                            }
+                                        },
+                                        color = if (active) PhasorColors.M3PrimaryContainer else PhasorColors.M3SurfaceContainer,
+                                        shape = RoundedCornerShape(14.dp),
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (active) PhasorColors.M3Primary else PhasorColors.M3OutlineSoft
+                                        )
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 8.dp)
+                                        ) {
+                                            AgentBrandIcon(agentId = agent.id, size = 16.dp)
+                                            Text(
+                                                text = agentDisplayName(agent.id),
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = if (active) PhasorColors.M3OnPrimaryContainer else PhasorColors.InkPrimary
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Switch Model (with real model brand icons)
+                        val models = currentAgent?.models.orEmpty()
+                        if (models.isNotEmpty()) {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("切换模型", style = MaterialTheme.typography.labelMedium, color = PhasorColors.InkSecondary)
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    items(models, key = { it.id }) { opt ->
+                                        val active = (task.activeModel ?: currentAgent?.defaultModel) == opt.id
+                                        Surface(
+                                            onClick = { onUpdateTaskSettings(null, opt.id, null) },
+                                            color = if (active) PhasorColors.M3SecondaryContainer else PhasorColors.PorcelainCanvas,
+                                            shape = RoundedCornerShape(14.dp),
+                                            border = BorderStroke(
+                                                1.dp,
+                                                if (active) PhasorColors.M3Primary else PhasorColors.M3OutlineSoft
+                                            )
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                                            ) {
+                                                ModelBrandIcon(
+                                                    modelName = opt.id,
+                                                    fallbackAgentId = task.activeAgentId,
+                                                    size = 13.dp
+                                                )
+                                                Text(
+                                                    text = opt.label.ifBlank { shortModelLabel(opt.id) },
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    color = PhasorColors.InkPrimary
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Execution Mode Selector
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("执行权限模式", style = MaterialTheme.typography.labelMedium, color = PhasorColors.InkSecondary)
+                            val modes = listOf(
+                                "plan" to "规划只读",
+                                "accept-edits" to "命令需审批",
+                                "full-auto" to "全自动执行"
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                modes.forEach { (key, label) ->
+                                    val active = task.executionMode == key
+                                    Surface(
+                                        onClick = { onUpdateTaskSettings(null, null, key) },
+                                        color = if (active) PhasorColors.M3PrimaryContainer else PhasorColors.PorcelainCanvas,
+                                        shape = RoundedCornerShape(14.dp),
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (active) PhasorColors.M3Primary else PhasorColors.M3OutlineSoft
+                                        ),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier.padding(vertical = 10.dp)
+                                        ) {
+                                            Text(
+                                                text = label,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = if (active) PhasorColors.M3OnPrimaryContainer else PhasorColors.InkSecondary
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                WorkbenchSheetMode.APPROVALS -> {
+                    Box(modifier = Modifier.weight(1f)) {
+                        ApprovalsInboxScreen(
+                            approvals = approvals,
+                            questions = questions,
+                            onResolveApproval = onResolveApproval,
+                            onAnswerQuestion = onAnswerQuestion
+                        )
+                    }
+                }
+
+                WorkbenchSheetMode.DIFF -> {
+                    Box(modifier = Modifier.weight(1f)) {
+                        DiffViewerPane(diff = diff)
+                    }
+                }
+
+                WorkbenchSheetMode.TRACE -> {
+                    LazyColumn(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(nodes, key = { it.id }) { node ->
+                            TraceRowCard(node = node)
+                        }
+                    }
+                }
+
+                WorkbenchSheetMode.NEW_SUBTOPIC -> {
+                    var subTitle by remember { mutableStateOf("") }
+                    var subPrompt by remember { mutableStateOf("") }
+                    var subAgent by remember { mutableStateOf(task.activeAgentId) }
+                    var isolatedWorktree by remember { mutableStateOf(false) }
+
+                    Column(
+                        modifier = Modifier.verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = subTitle,
+                            onValueChange = { subTitle = it },
+                            label = { Text("子主题名称") },
+                            placeholder = { Text("例如：前端样式审查 / 补齐单元测试") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(availableAgents, key = { it.id }) { agent ->
+                                val active = subAgent == agent.id
+                                Surface(
+                                    onClick = { subAgent = agent.id },
+                                    color = if (active) PhasorColors.M3PrimaryContainer else PhasorColors.M3SurfaceContainer,
+                                    shape = RoundedCornerShape(14.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                                    ) {
+                                        AgentBrandIcon(agentId = agent.id, size = 16.dp)
+                                        Text(agentDisplayName(agent.id), style = MaterialTheme.typography.labelMedium)
+                                    }
+                                }
+                            }
+                        }
+
+                        OutlinedTextField(
+                            value = subPrompt,
+                            onValueChange = { subPrompt = it },
+                            label = { Text("委派任务说明（可选）") },
+                            minLines = 2,
+                            maxLines = 4,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("独立 Git Worktree 分支", style = MaterialTheme.typography.bodyMedium)
+                                Text("关闭则与父任务共享当前工作目录", style = MaterialTheme.typography.bodySmall)
+                            }
+                            Switch(checked = isolatedWorktree, onCheckedChange = { isolatedWorktree = it })
+                        }
+
+                        Button(
+                            onClick = {
+                                onCreateSubTopic(
+                                    subTitle,
+                                    subAgent,
+                                    if (isolatedWorktree) "isolated_worktree" else "shared_parent",
+                                    subPrompt
+                                )
+                            },
+                            enabled = subTitle.isNotBlank() || subPrompt.isNotBlank(),
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                        ) {
+                            Icon(Icons.Rounded.Hub, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("启动协作子主题")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun WorkbenchTile(
+    title: String,
+    icon: ImageVector,
+    accent: Color,
+    bg: Color,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        color = bg,
+        shape = RoundedCornerShape(18.dp),
+        modifier = modifier
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.padding(vertical = 12.dp, horizontal = 6.dp)
+        ) {
+            Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(20.dp))
+            Text(
+                text = title,
+                style = MaterialTheme.typography.labelMedium,
+                color = PhasorColors.InkPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                fontSize = 11.5.sp
+            )
+        }
+    }
+}
+
+@Composable
+private fun TraceRowCard(node: EventNode) {
+    val kind = remember(node) { classifyTraceKind(node) }
+    Surface(
+        color = PhasorColors.PorcelainCanvas,
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, PhasorColors.M3OutlineSoft),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            verticalAlignment = Alignment.Top,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.padding(12.dp)
+        ) {
+            ProcessTraceIcon(kind = kind, containerSize = 28.dp)
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = node.title.ifBlank { node.type.uppercase() },
+                        style = MaterialTheme.typography.labelMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (node.agentId.isNotBlank()) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            AgentBrandIcon(agentId = node.agentId, size = 12.dp)
+                            Text(
+                                text = agentDisplayName(node.agentId),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = PhasorColors.InkMuted
+                            )
+                        }
+                    }
+                }
+                if (node.content.isNotBlank()) {
+                    Text(
+                        text = node.content.take(360),
+                        style = MaterialTheme.typography.bodySmall,
+                        maxLines = 4,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DiffViewerPane(diff: DiffResponse?) {
+    if (diff == null || (diff.diff.isBlank() && diff.changedFiles.isEmpty())) {
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Text("当前工作区暂无代码变更", style = MaterialTheme.typography.bodySmall)
+        }
+        return
+    }
+
+    val lines = remember(diff.diff) { diff.diff.lines().take(1200) }
+    Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (diff.changedFiles.isNotEmpty()) {
+            Surface(
+                color = PhasorColors.PorcelainCanvas,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, PhasorColors.M3OutlineSoft),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = "${diff.branchName.ifBlank { "工作区" }} · ${diff.changedFiles.size} 个修改文件",
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                    Text(
+                        text = diff.changedFiles.joinToString("\n"),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = PhasorColors.InkSecondary
+                    )
+                }
+            }
+        }
+
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .clip(RoundedCornerShape(14.dp))
+                .background(PhasorColors.CardWhite)
+                .horizontalScroll(rememberScrollState()),
+            contentPadding = PaddingValues(vertical = 8.dp)
+        ) {
+            items(lines) { line ->
+                val (bg, fg) = when {
+                    line.startsWith("+++") || line.startsWith("---") || line.startsWith("diff --git") ->
+                        PhasorColors.PorcelainCanvas to PhasorColors.InkPrimary
+                    line.startsWith("@@") -> PhasorColors.DiffHunkBg to PhasorColors.DiffHunkText
+                    line.startsWith("+") -> PhasorColors.DiffAddBg to PhasorColors.DiffAddText
+                    line.startsWith("-") -> PhasorColors.DiffDelBg to PhasorColors.DiffDelText
+                    else -> Color.Transparent to PhasorColors.InkSecondary
+                }
+                Text(
+                    text = line.ifEmpty { " " },
+                    color = fg,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 11.5.sp,
+                    lineHeight = 16.sp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(bg)
+                        .padding(horizontal = 10.dp, vertical = 1.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun InlineApprovalCard(
+    approval: ApprovalRequest,
+    onResolve: (String) -> Unit
+) {
+    Surface(
+        color = PhasorColors.AmberSoft,
+        shape = RoundedCornerShape(20.dp),
+        border = BorderStroke(1.dp, PhasorColors.Amber.copy(alpha = 0.35f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                ProcessTraceIcon(kind = ProcessTraceKind.APPROVAL, containerSize = 28.dp)
+                Text(
+                    text = "待审批 · ${approval.title}",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = PhasorColors.InkPrimary,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            if (approval.description.isNotBlank()) {
+                Text(approval.description, style = MaterialTheme.typography.bodySmall)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = { onResolve("reject") },
+                    shape = RoundedCornerShape(999.dp)
+                ) {
+                    Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("拒绝")
+                }
+                FilledTonalButton(
+                    onClick = { onResolve("allow_always") },
+                    shape = RoundedCornerShape(999.dp)
+                ) {
+                    Text("始终允许")
+                }
+                Button(
+                    onClick = { onResolve("allow_once") },
+                    shape = RoundedCornerShape(999.dp)
+                ) {
+                    Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("允许")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun InlineQuestionCard(
+    request: UserQuestionRequest,
+    onSubmit: (Map<String, List<String>>, Boolean) -> Unit
+) {
+    val first = request.questions.firstOrNull() ?: return
+    val key = first.id ?: first.question
+    var selected by remember(request.id) {
+        mutableStateOf(
+            first.options.firstOrNull { it.recommended }?.label?.let { setOf(it) } ?: emptySet()
+        )
+    }
+    var customAnswer by remember(request.id) { mutableStateOf("") }
+
+    Surface(
+        color = PhasorColors.M3SurfaceContainer,
+        shape = RoundedCornerShape(20.dp),
+        border = BorderStroke(1.dp, PhasorColors.M3Primary.copy(alpha = 0.25f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(first.question, style = MaterialTheme.typography.titleMedium)
+            first.options.forEach { opt ->
+                val isChecked = selected.contains(opt.label)
+                FilterChip(
+                    selected = isChecked,
+                    onClick = {
+                        selected = if (first.multiSelect) {
+                            if (isChecked) selected - opt.label else selected + opt.label
+                        } else {
+                            setOf(opt.label)
+                        }
+                    },
+                    shape = RoundedCornerShape(999.dp),
+                    label = {
+                        Text(if (opt.recommended) "${opt.label}（推荐）" else opt.label)
+                    }
+                )
+            }
+            OutlinedTextField(
+                value = customAnswer,
+                onValueChange = { customAnswer = it },
+                placeholder = { Text("或输入补充说明...") },
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth()
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(onClick = { onSubmit(emptyMap(), true) }) {
+                    Text("取消")
+                }
+                Button(
+                    onClick = {
+                        val finalAnswers = buildList {
+                            addAll(selected)
+                            if (customAnswer.isNotBlank()) add(customAnswer.trim())
+                        }
+                        onSubmit(mapOf(key to finalAnswers), false)
+                    },
+                    enabled = selected.isNotEmpty() || customAnswer.isNotBlank(),
+                    shape = RoundedCornerShape(999.dp)
+                ) {
+                    Text("提交回答")
+                }
+            }
+        }
+    }
+}

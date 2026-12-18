@@ -1,0 +1,69 @@
+import XCTest
+@testable import PhasorMobile
+
+final class PhasorMobileTests: XCTestCase {
+    func testPairingURIParserHandlesHttpsLanAndDeepLink() {
+        let cf = PairingURIParser.parse("https://phasor.example.com/?pair=482910")
+        XCTAssertEqual(cf?.baseUrl, "https://phasor.example.com")
+        XCTAssertEqual(cf?.pairingCode, "482910")
+
+        let lan = PairingURIParser.parse("http://192.168.8.27:4318/?pair=123-456")
+        XCTAssertEqual(lan?.baseUrl, "http://192.168.8.27:4318")
+        XCTAssertEqual(lan?.pairingCode, "123456")
+
+        let deep = PairingURIParser.parse("phasor://pair?url=https%3A%2F%2Fpc.tail123.ts.net&code=998-112")
+        XCTAssertEqual(deep?.baseUrl, "https://pc.tail123.ts.net")
+        XCTAssertEqual(deep?.pairingCode, "998112")
+
+        XCTAssertNil(PairingURIParser.parse("invalid-uri"))
+        XCTAssertTrue(PairingURIParser.isValidPairingCode("123-456"))
+    }
+
+    func testTaskModelDecodingIgnoresUnknownFields() throws {
+        let json = """
+        {
+          "id": "task_42",
+          "title": "Build Native Mobile",
+          "status": "running",
+          "activeAgentId": "claude",
+          "branchName": "phasor/native-mobile",
+          "futureServerField": true
+        }
+        """.data(using: .utf8)!
+
+        let task = try JSONDecoder().decode(TaskItem.self, from: json)
+        XCTAssertEqual(task.id, "task_42")
+        XCTAssertEqual(task.status, "running")
+        XCTAssertEqual(task.activeAgentId, "claude")
+    }
+
+    func testEventNodeMetaAndApprovalOptionDecoding() throws {
+        let nodeJson = """
+        {
+          "id": "node_10",
+          "taskId": "task_42",
+          "runId": "run_1",
+          "type": "delegation",
+          "agentId": "antigravity",
+          "title": "内联委派给 Claude",
+          "content": "完成接口检查",
+          "meta": {
+            "delegatedRunId": "run_child_7",
+            "targetAgentId": "claude",
+            "acpKind": "read",
+            "nestedIgnored": { "a": 1 }
+          }
+        }
+        """.data(using: .utf8)!
+        let node = try JSONDecoder().decode(EventNode.self, from: nodeJson)
+        XCTAssertEqual(node.metaStrings["delegatedRunId"], "run_child_7")
+        XCTAssertEqual(node.metaStrings["targetAgentId"], "claude")
+        XCTAssertEqual(node.metaStrings["acpKind"], "read")
+
+        let optJson = """
+        { "optionId": "allow_once", "label": "允许一次", "kind": "allow_once" }
+        """.data(using: .utf8)!
+        let opt = try JSONDecoder().decode(ApprovalOption.self, from: optJson)
+        XCTAssertEqual(opt.id, "allow_once")
+    }
+}

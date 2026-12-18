@@ -13,3 +13,10 @@ Thumbs.db
 .phasor-data/
 .phasor-deliverables/
 native/*/target/
+apps/mobile/android/.gradle/
+apps/mobile/android/build/
+apps/mobile/android/app/build/
+apps/mobile/android/local.properties
+apps/mobile/ios/*.xcodeproj/
+apps/mobile/ios/build/
+apps/mobile/ios/DerivedData/

@@ -1,0 +1,3 @@
+-keepattributes *Annotation*, Signature, InnerClasses, EnclosingMethod
+-keep class dev.phasor.mobile.model.** { *; }
+-dontwarn kotlinx.serialization.**
