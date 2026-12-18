@@ -47,7 +47,7 @@ import {
 } from '../lib/diff-utils';
 import { parseFileReference, splitDirAndLeaf } from '../lib/file-ref';
 import { type OpenFileOptions, usePhasorStore } from '../store';
-import { AgentBrandIcon } from './AgentBrandIcon';
+import { AgentBrandIcon, ModelBrandIcon } from './AgentBrandIcon';
 import { AskUserQuestionCard } from './AskUserQuestionCard';
 import {
   parsePromptWithAttachments,
@@ -668,7 +668,7 @@ function AssistantTurnCard({
   return (
     <div className="phasor-animate-in group space-y-2.5 py-1">
       <div className="flex items-center justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-2 text-xs">
+        <div className="flex min-w-0 items-center gap-1.5 text-xs sm:gap-2">
           <span
             className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border bg-white shadow-2xs ${
               isTurnRunning ? 'border-sky-300 phasor-orb-pulse' : 'border-slate-200/80'
@@ -676,28 +676,26 @@ function AssistantTurnCard({
           >
             <AgentBrandIcon agentId={turn.agentId} size={14} />
           </span>
-          <span className="font-semibold text-slate-900">{agentDisplayName}</span>
+          <span className="max-w-[120px] truncate font-semibold text-slate-900 sm:max-w-none">
+            {agentDisplayName}
+          </span>
           {friendlyModel && (
-            <>
-              <span className="text-slate-300">·</span>
-              <span className="truncate font-medium text-slate-600">{friendlyModel}</span>
-            </>
+            <span className="inline-flex min-w-0 items-center gap-1 rounded-full bg-slate-100/90 px-2 py-0.5 text-[10.5px] font-medium text-slate-600">
+              <ModelBrandIcon modelId={rawModel} fallbackAgentId={turn.agentId} size={11} />
+              <span className="max-w-[96px] truncate sm:max-w-[180px]">{friendlyModel}</span>
+            </span>
           )}
           {effortLabel && (
-            <>
-              <span className="text-slate-300">·</span>
-              <span className="text-slate-500">{effortLabel}</span>
-            </>
+            <span className="hidden text-slate-400 sm:inline">· {effortLabel}</span>
           )}
+        </div>
+        <div className="flex shrink-0 items-center gap-1.5">
           {timestamp && (
-            <>
-              <span className="text-slate-300">·</span>
-              <span className="font-mono text-[11px] text-slate-400">{timestamp}</span>
-            </>
+            <span className="font-mono text-[10.5px] text-slate-400">{timestamp}</span>
           )}
           {isTurnRunning && (
-            <span className="inline-flex items-center gap-1 rounded-full border border-sky-200 bg-sky-50 px-2 py-0.5 text-[10px] font-semibold text-sky-700">
-              <span className="h-1.5 w-1.5 rounded-full bg-sky-500 phasor-orb-pulse" />
+            <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-sky-200 bg-sky-50 px-2 py-0.5 text-[10px] font-semibold text-sky-700">
+              <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-sky-500 phasor-orb-pulse" />
               <span className="phasor-shimmer-text">{t.trace.runningNow}</span>
             </span>
           )}
@@ -740,7 +738,7 @@ function AssistantTurnCard({
 
         if (seg.kind === 'message') {
           return (
-            <div key={seg.node.id} className="pl-8">
+            <div key={seg.node.id} className="pl-0 sm:pl-8">
               <MarkdownView
                 content={seg.node.content}
                 isStreaming={Boolean(streamingNodeIds[seg.node.id])}
@@ -3155,7 +3153,7 @@ export function SessionConversationPane({
         <form
           onSubmit={handleHandover}
           className={`nodrag nowheel phasor-animate-in grid grid-cols-1 gap-2.5 border-b border-amber-200/80 bg-amber-50/60 text-xs ${
-            isCanvas ? 'px-3.5 py-2.5' : 'px-5 py-3.5 md:grid-cols-3'
+            isCanvas ? 'px-3.5 py-2.5' : 'px-3 py-3 sm:px-5 sm:py-3.5 md:grid-cols-3'
           }`}
         >
           <div>
@@ -3263,8 +3261,8 @@ export function SessionConversationPane({
             isCanvas
               ? 'space-y-3 px-4 py-3.5'
               : chatTurnNavStyle !== 'off' && turnNavItems.length >= 2
-                ? 'space-y-3 py-5 pr-6 pl-6 sm:pl-14'
-                : 'space-y-3 px-6 py-5'
+                ? 'space-y-3 px-3 py-3.5 sm:py-5 sm:pr-6 sm:pl-14'
+                : 'space-y-3 px-3 py-3.5 sm:px-6 sm:py-5'
           }`}
         >
           {nodes.length === 0 && !activeRun ? (
@@ -3419,7 +3417,7 @@ export function SessionConversationPane({
                           onForkToSubTopic={onForkToSubTopic}
                         />
                         {turnQuestions.length > 0 && (
-                          <div className="pl-8">
+                          <div className="pl-0 sm:pl-8">
                             <AskUserQuestionCard
                               key={`turn-q-${item.id}`}
                               questions={turnQuestions}
@@ -3506,7 +3504,7 @@ export function SessionConversationPane({
 
       {/* Live Blocking Human-in-the-Loop Question Card (from MCP phasor_ask_user) */}
       {pendingQuestion && (
-        <div className={isCanvas ? 'nodrag nowheel mx-3 mb-2' : 'mx-auto mb-2 w-full max-w-3xl px-6'}>
+        <div className={isCanvas ? 'nodrag nowheel mx-3 mb-2' : 'mx-auto mb-2 w-full max-w-3xl px-3 sm:px-6'}>
           <AskUserQuestionCard
             key={pendingQuestion.id}
             title={pendingQuestion.title}

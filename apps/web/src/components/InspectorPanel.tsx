@@ -1,13 +1,16 @@
 import type { GitOverview } from '@phasor/protocol';
 import {
   ArrowDownToLine,
+  ArrowLeft,
   ArrowUpFromLine,
   Check,
   ChevronDown,
   ChevronRight,
   DownloadCloud,
+  FileCode2,
   GitBranch,
   GitCommit,
+  GitFork,
   Globe,
   Maximize2,
   Plus,
@@ -35,6 +38,7 @@ export function InspectorPanel() {
     inspectorPanels,
     inspectorWidth,
     inspectorMaximized,
+    setShowInspector,
     closeInspectorPanel,
     soloInspectorPanel,
     setInspectorWidth,
@@ -600,16 +604,61 @@ export function InspectorPanel() {
     />
   );
 
+  const mobileInspectorTabs: Array<{
+    id: InspectorTab;
+    label: string;
+    icon: typeof FileCode2;
+  }> = [
+    { id: 'files', label: isZh ? '文件' : 'Files', icon: FileCode2 },
+    { id: 'diff', label: 'Git', icon: GitBranch },
+    { id: 'tree', label: isZh ? '过程' : 'Tree', icon: GitFork },
+    { id: 'preview', label: isZh ? '预览' : 'Web', icon: Globe },
+    { id: 'terminal', label: isZh ? '终端' : 'Term', icon: TerminalIcon }
+  ];
+
   return (
     <aside
       style={
-        inspectorMaximized
-          ? { width: '70vw' }
-          : { width: `${inspectorWidth}px`, maxWidth: 'calc(100vw - 640px)', minWidth: '320px' }
+        {
+          '--inspector-w': inspectorMaximized ? '70vw' : `${inspectorWidth}px`
+        } as React.CSSProperties
       }
-      className="relative flex shrink-0 flex-col border-l border-slate-100 bg-white transition-[width] duration-75"
+      className={`relative flex h-full w-full min-w-0 flex-col bg-white transition-[width] duration-75 md:w-[var(--inspector-w)] md:min-w-[320px] md:shrink-0 md:border-l md:border-slate-100 ${
+        inspectorMaximized ? 'md:max-w-none' : 'md:max-w-[calc(100vw-640px)]'
+      }`}
     >
-      {/* Left Horizontal Resize Handle */}
+      {/* Mobile-Only Sticky Top Navigation Bar (1-tap back to chat + single-pane tab switcher) */}
+      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-200/80 bg-white/95 px-2.5 pt-[max(0.5rem,env(safe-area-inset-top))] pb-2 md:hidden">
+        <button
+          type="button"
+          onClick={() => setShowInspector(false)}
+          className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-slate-100 px-2.5 py-1.5 text-xs font-semibold text-slate-800 active:scale-95"
+        >
+          <ArrowLeft className="h-3.5 w-3.5" />
+          <span>{isZh ? '返回' : 'Back'}</span>
+        </button>
+        <div className="flex min-w-0 flex-1 items-center justify-end gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          {mobileInspectorTabs.map((tab) => {
+            const Icon = tab.icon;
+            const active = inspectorPanels.includes(tab.id);
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => soloInspectorPanel(tab.id)}
+                className={`inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-1.5 text-[11px] font-medium transition ${
+                  active ? 'bg-slate-900 text-white' : 'bg-slate-100/80 text-slate-600'
+                }`}
+              >
+                <Icon className="h-3.5 w-3.5" />
+                <span>{tab.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Left Horizontal Resize Handle (Desktop Only) */}
       {!inspectorMaximized && (
         <div
           onMouseDown={() => {
@@ -618,7 +667,7 @@ export function InspectorPanel() {
             document.body.style.userSelect = 'none';
           }}
           title={isZh ? '拖拽调整宽度' : 'Drag to resize'}
-          className="absolute top-0 bottom-0 -left-1 z-20 w-2 cursor-col-resize hover:bg-sky-400/30"
+          className="absolute top-0 bottom-0 -left-1 z-20 hidden w-2 cursor-col-resize hover:bg-sky-400/30 md:block"
         />
       )}
 

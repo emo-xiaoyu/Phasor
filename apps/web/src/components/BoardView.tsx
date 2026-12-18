@@ -1337,7 +1337,7 @@ export function BoardView() {
 
   return (
     <div className="phasor-grid-bg flex flex-1 overflow-hidden">
-      <div className="flex min-w-0 flex-1 flex-col overflow-hidden p-4 xl:p-5">
+      <div className="flex min-w-0 flex-1 flex-col overflow-hidden p-2.5 sm:p-4 xl:p-5">
       {/* Header Row */}
       <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
         <div>
@@ -1362,9 +1362,9 @@ export function BoardView() {
           <p className="text-xs text-slate-500">{t.board.subtitle}</p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
           {/* Column Automation Pills */}
-          <div className="flex flex-wrap items-center gap-1 rounded-xl border border-slate-200/80 bg-white/90 px-2 py-1 text-[10.5px] shadow-2xs">
+          <div className="flex max-w-full items-center gap-1 overflow-x-auto rounded-xl border border-slate-200/80 bg-white/90 px-2 py-1 text-[10.5px] whitespace-nowrap shadow-2xs [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:flex-wrap">
             <span className="inline-flex items-center gap-1 px-1 font-medium text-slate-400">
               <Sparkles className="h-3 w-3 text-slate-400" />
               {t.board.automation.title}
@@ -1433,13 +1433,13 @@ export function BoardView() {
       {/* Filter, Swimlane & Batch Governance Bar */}
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200/80 bg-white/85 px-3 py-2 text-[11px] backdrop-blur-md">
         <div className="flex flex-wrap items-center gap-1.5">
-          <div className="relative">
+          <div className="relative w-full sm:w-auto">
             <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
             <input
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder={t.board.searchPlaceholder}
-              className="w-44 rounded-lg border border-slate-200 bg-slate-50/80 py-1 pr-2.5 pl-7 text-[11px] outline-none focus:border-sky-400 focus:bg-white"
+              className="w-full rounded-lg border border-slate-200 bg-slate-50/80 py-1 pr-2.5 pl-7 text-[11px] outline-none focus:border-sky-400 focus:bg-white sm:w-44"
             />
           </div>
 
@@ -1750,14 +1750,14 @@ export function BoardView() {
       {/* Right Resizable Slide-Out Task Detail Drawer */}
       {drawerTask && (
         <div
-          style={{ width: drawerWidth }}
-          className="phasor-animate-in relative flex shrink-0 flex-col border-l border-slate-200/90 bg-white shadow-[-10px_0_32px_-14px_rgba(15,23,42,0.14)]"
+          style={{ '--board-drawer-w': `${drawerWidth}px` } as React.CSSProperties}
+          className="phasor-animate-in fixed inset-0 z-40 flex w-full flex-col bg-white pt-[env(safe-area-inset-top)] shadow-[-10px_0_32px_-14px_rgba(15,23,42,0.14)] md:static md:inset-auto md:z-auto md:w-[var(--board-drawer-w)] md:shrink-0 md:border-l md:border-slate-200/90 md:pt-0"
         >
           {/* Left Drag Resize Handle */}
           <div
             onMouseDown={startResizeDrawer}
             title="Drag to resize"
-            className="absolute top-0 bottom-0 -left-1 z-20 w-2 cursor-col-resize transition hover:bg-sky-400/30"
+            className="absolute top-0 bottom-0 -left-1 z-20 hidden w-2 cursor-col-resize transition hover:bg-sky-400/30 md:block"
           />
 
           {/* Clean Master-Detail Drawer Header */}

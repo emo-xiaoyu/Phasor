@@ -12,20 +12,25 @@ import {
   type UnifiedProvider
 } from '@phasor/protocol';
 import {
+  ArrowLeft,
   ArrowRightLeft,
   AtSign,
   Bot,
   Brain,
   Check,
   ChevronDown,
+  ChevronRight,
   Cloud,
   CornerDownLeft,
   Crosshair,
+  FileCode2,
   GitBranch,
+  GitFork,
   Loader2,
   Mic,
   MicOff,
   Paperclip,
+  Plus,
   RefreshCw,
   Shield,
   Slash,
@@ -121,6 +126,7 @@ export function ComposerBox({
     clearPickedBrowserElements,
     consumeComposerInsert,
     setInspectorTab,
+    soloInspectorPanel,
     setShowTerminal,
     refreshAgents,
     refreshTaskFiles,
@@ -152,6 +158,21 @@ export function ComposerBox({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [openMenu, setOpenMenu] = useState<OpenMenu>(null);
+  const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
+  const [mobileSheetSection, setMobileSheetSection] = useState<
+    'root' | 'agent' | 'model' | 'profile' | 'mode' | 'effort'
+  >('root');
+  const [isMobileComposer, setIsMobileComposer] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.matchMedia('(max-width: 767px)').matches : false
+  );
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const mq = window.matchMedia('(max-width: 767px)');
+    const onChange = (e: MediaQueryListEvent) => setIsMobileComposer(e.matches);
+    setIsMobileComposer(mq.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
   const [customModel, setCustomModel] = useState('');
   const [localBranches, setLocalBranches] = useState<string[]>([]);
   const [currentGitBranch, setCurrentGitBranch] = useState<string | null>(null);
@@ -920,8 +941,8 @@ export function ComposerBox({
   const renderAgentMenu = (align: 'left' | 'right' = 'left') =>
     openMenu === 'agent' && (
       <div
-        className={`nodrag nowheel phasor-animate-in absolute bottom-full z-50 mb-1.5 w-76 max-w-[calc(100vw-2rem)] rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl ${
-          align === 'right' ? 'right-0' : 'left-0'
+        className={`nodrag nowheel phasor-animate-in absolute right-0 bottom-full left-0 z-50 mb-1.5 rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl sm:w-76 sm:max-w-[calc(100vw-2rem)] ${
+          align === 'right' ? 'sm:right-0 sm:left-auto' : 'sm:right-auto sm:left-0'
         }`}
       >
         <div className="mb-1 flex items-center gap-1.5 rounded-lg bg-sky-50/70 px-2.5 py-1.5 text-[10.5px] text-sky-700">
@@ -1000,8 +1021,8 @@ export function ComposerBox({
   const renderModeMenu = (align: 'left' | 'right' = 'left') =>
     openMenu === 'mode' && (
       <div
-        className={`nodrag nowheel phasor-animate-in absolute bottom-full z-50 mb-1.5 w-48 max-w-[calc(100vw-2rem)] rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl ${
-          align === 'right' ? 'right-0' : 'left-0'
+        className={`nodrag nowheel phasor-animate-in absolute right-0 bottom-full left-0 z-50 mb-1.5 rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl sm:w-48 sm:max-w-[calc(100vw-2rem)] ${
+          align === 'right' ? 'sm:right-0 sm:left-auto' : 'sm:right-auto sm:left-0'
         }`}
       >
         {EXECUTION_MODES.map((m) => {
@@ -1026,12 +1047,12 @@ export function ComposerBox({
   const renderProfileMenu = (align: 'left' | 'right' | 'auto' = 'left') =>
     openMenu === 'profile' && (
       <div
-        className={`nodrag nowheel phasor-animate-in absolute bottom-full z-50 mb-1.5 w-68 max-w-[calc(100vw-2rem)] rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl ${
+        className={`nodrag nowheel phasor-animate-in absolute right-0 bottom-full left-0 z-50 mb-1.5 rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl sm:w-68 sm:max-w-[calc(100vw-2rem)] ${
           align === 'right'
-            ? 'right-0'
+            ? 'sm:right-0 sm:left-auto'
             : align === 'auto'
-              ? 'right-0 @[620px]:right-auto @[620px]:left-0'
-              : 'left-0'
+              ? 'sm:right-0 sm:left-auto @[620px]:right-auto @[620px]:left-0'
+              : 'sm:right-auto sm:left-0'
         }`}
       >
         {agentProfiles.length > 0 && (
@@ -1126,7 +1147,7 @@ export function ComposerBox({
 
   const renderModelMenu = () =>
     openMenu === 'model' && (
-      <div className="nodrag nowheel phasor-animate-in absolute right-0 bottom-full z-50 mb-1.5 w-72 max-w-[calc(100vw-2rem)] rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl">
+      <div className="nodrag nowheel phasor-animate-in absolute right-0 bottom-full left-0 z-50 mb-1.5 rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl sm:right-0 sm:left-auto sm:w-72 sm:max-w-[calc(100vw-2rem)]">
         <div className="max-h-80 overflow-y-auto pr-0.5">
           <button
             type="button"
@@ -1249,7 +1270,7 @@ export function ComposerBox({
 
   const renderEffortMenu = () =>
     openMenu === 'effort' && (
-      <div className="nodrag nowheel phasor-animate-in absolute right-0 bottom-full z-50 mb-1.5 w-36 max-w-[calc(100vw-2rem)] rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl">
+      <div className="nodrag nowheel phasor-animate-in absolute right-0 bottom-full left-0 z-50 mb-1.5 rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl sm:right-0 sm:left-auto sm:w-36 sm:max-w-[calc(100vw-2rem)]">
         {supportedEfforts.map((ef) => {
           const selected = currentEffort === ef;
           return (
@@ -1593,7 +1614,7 @@ export function ComposerBox({
   return (
     <div
       ref={containerRef}
-      className="@container bg-gradient-to-t from-white via-white/96 to-white/0 px-3 pt-1.5 pb-3 @[560px]:px-6 @[560px]:pb-4"
+      className="@container bg-gradient-to-t from-white via-white/96 to-white/0 px-2.5 pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:px-3 md:pb-3 @[560px]:px-6 @[560px]:pb-4"
     >
       <div className="relative mx-auto max-w-4xl">
         <MentionPopover
@@ -1612,6 +1633,628 @@ export function ComposerBox({
           onExecuteCommandNow={(cmd: AgentSlashCommand) => void runSlashCommandInput(`/${cmd.name}`)}
         />
 
+        <input
+          ref={fileInputRef}
+          type="file"
+          multiple
+          accept="image/*,.txt,.md,.json,.ts,.tsx,.js,.jsx,.py,.go,.rs,.java,.csv,.log,.pdf,.yaml,.yml,.html,.css"
+          className="hidden"
+          onChange={(e) => {
+            if (e.target.files?.length) {
+              void handleAttachFiles(e.target.files);
+              e.target.value = '';
+            }
+          }}
+        />
+
+        {/* MOBILE SCHEME A: Ultra-Clean 1-Row Floating Capsule Composer (< md) */}
+        {isMobileComposer && (
+        <form
+          onSubmit={handleSend}
+          className="space-y-1.5"
+        >
+          <AttachmentStrip
+            attachments={attachments}
+            onRemove={(id) => setAttachments((prev) => prev.filter((a) => a.id !== id))}
+          />
+          {mentionedTargets.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5 px-1">
+              {mentionedTargets.map((item, idx) => (
+                <span
+                  key={`${item.rawToken}-${idx}`}
+                  className="inline-flex items-center gap-1 rounded-full border border-violet-200 bg-violet-50 py-0.5 pr-1.5 pl-2 text-[11px] font-medium text-violet-900"
+                >
+                  <AgentBrandIcon agentId={item.agentId} size={12} />
+                  <span>{item.label}</span>
+                  <button
+                    type="button"
+                    onClick={() => removeMentionToken(item.rawToken)}
+                    className="rounded-full p-0.5 text-violet-400"
+                  >
+                    <X className="h-2.5 w-2.5" />
+                  </button>
+                </span>
+              ))}
+            </div>
+          )}
+          {activeRun && (prompt.trim() || pickedElements.length > 0) && (
+            <div className="flex items-center justify-end gap-1.5 px-1">
+              <button
+                type="button"
+                disabled={sending}
+                onClick={() => void handleSend(undefined, 'queue')}
+                className="inline-flex h-7 items-center rounded-full border border-slate-200 bg-white px-3 text-[11px] font-medium text-slate-700 shadow-2xs disabled:opacity-50"
+              >
+                {t.chat.queueBtn}
+              </button>
+              <button
+                type="button"
+                disabled={sending}
+                onClick={() => void handleSend(undefined, 'steer')}
+                className="inline-flex h-7 items-center rounded-full bg-slate-900 px-3 text-[11px] font-semibold text-white shadow-2xs disabled:opacity-50"
+              >
+                {t.chat.steerBtn}
+              </button>
+            </div>
+          )}
+
+          <div
+            className={`flex items-end gap-1.5 rounded-[26px] border border-slate-200/90 bg-slate-100/85 p-1.5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.08)] transition focus-within:border-slate-300 focus-within:bg-white ${
+              activeRun ? 'phasor-composer-running' : ''
+            }`}
+          >
+            <button
+              type="button"
+              onClick={() => {
+                setMobileSheetSection('root');
+                setMobileSheetOpen(true);
+              }}
+              aria-label={locale === 'zh' ? '打开快捷工具与模型设置' : 'Open tools & model controls'}
+              className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-slate-200/80 bg-white text-slate-700 shadow-2xs transition active:scale-95"
+            >
+              <Plus strokeWidth={2.1} className="h-4 w-4" />
+            </button>
+
+            <textarea
+              ref={textareaRef}
+              value={prompt}
+              onChange={handleTextChange}
+              onCompositionEnd={() => {
+                compositionEndAtRef.current = Date.now();
+              }}
+              onKeyDown={handleKeyDown}
+              rows={1}
+              placeholder={
+                locale === 'zh' ? '发送指令给桌面 Agent...' : 'Send prompt to desktop agent...'
+              }
+              className="max-h-28 min-h-[36px] flex-1 resize-none bg-transparent px-1 py-1.5 text-base leading-snug text-slate-900 outline-none placeholder:text-slate-400"
+            />
+
+            {settings.voice?.enabled !== false && (
+              <button
+                type="button"
+                disabled={voice.transcribing}
+                onClick={() => voice.toggle()}
+                aria-label={locale === 'zh' ? '语音输入' : 'Voice input'}
+                className={`inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition ${
+                  voice.listening ? 'bg-rose-50 text-rose-600' : 'text-slate-500 active:bg-slate-200/70'
+                }`}
+              >
+                {voice.transcribing ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : voice.listening ? (
+                  <MicOff className="h-4 w-4" />
+                ) : (
+                  <Mic className="h-4 w-4" />
+                )}
+              </button>
+            )}
+
+            {activeRun ? (
+              <button
+                type="button"
+                onClick={() => void stopRun(activeRun.id, task.id)}
+                aria-label={t.chat.stopBtn}
+                className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-rose-600 text-white shadow-xs transition active:scale-95"
+              >
+                <Square className="h-3.5 w-3.5 fill-current" />
+              </button>
+            ) : (
+              <button
+                type="submit"
+                disabled={
+                  sending ||
+                  (!prompt.trim() && attachments.length === 0 && pickedElements.length === 0)
+                }
+                aria-label={t.chat.runBtn}
+                className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-slate-900 text-white shadow-xs transition active:scale-95 disabled:bg-slate-200 disabled:text-slate-400"
+              >
+                {sending ? (
+                  <Bot className="h-4 w-4 animate-spin" />
+                ) : (
+                  <CornerDownLeft className="h-4 w-4" />
+                )}
+              </button>
+            )}
+          </div>
+        </form>
+        )}
+
+        {/* MOBILE CONTROL BOTTOM SHEET (Workbench Shortcuts + Real Brand Agent/Model/Mode Pickers) */}
+        {mobileSheetOpen && (
+          <div
+            className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/35 backdrop-blur-[2px] md:hidden"
+            onClick={() => setMobileSheetOpen(false)}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="phasor-animate-in flex max-h-[82dvh] w-full flex-col overflow-hidden rounded-t-[28px] bg-white pb-[max(1rem,env(safe-area-inset-bottom))] shadow-2xl"
+            >
+              <div className="shrink-0 space-y-2.5 border-b border-slate-100 px-4 pt-2.5 pb-3">
+                <div className="mx-auto h-1 w-9 rounded-full bg-slate-200" />
+                <div className="flex items-center justify-between">
+                  {mobileSheetSection !== 'root' ? (
+                    <button
+                      type="button"
+                      onClick={() => setMobileSheetSection('root')}
+                      className="inline-flex items-center gap-1 text-xs font-semibold text-slate-700"
+                    >
+                      <ArrowLeft className="h-4 w-4" />
+                      <span>{locale === 'zh' ? '返回' : 'Back'}</span>
+                    </button>
+                  ) : (
+                    <span className="text-[13.5px] font-bold text-slate-900">
+                      {locale === 'zh' ? '快捷控制与工坊' : 'Controls & Workbench'}
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setMobileSheetOpen(false)}
+                    className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-600"
+                  >
+                    {locale === 'zh' ? '完成' : 'Done'}
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex-1 overflow-y-auto overscroll-contain p-4">
+                {mobileSheetSection === 'root' && (
+                  <div className="space-y-4">
+                    {/* 4 Workbench Tiles */}
+                    <div className="grid grid-cols-4 gap-2 text-center text-[11px]">
+                      {(
+                        [
+                          {
+                            id: 'files' as const,
+                            label: locale === 'zh' ? '文件' : 'Files',
+                            icon: FileCode2,
+                            cls: 'bg-sky-50 text-sky-600'
+                          },
+                          {
+                            id: 'diff' as const,
+                            label: 'Git',
+                            icon: GitBranch,
+                            cls: 'bg-emerald-50 text-emerald-600'
+                          },
+                          {
+                            id: 'tree' as const,
+                            label: locale === 'zh' ? '过程树' : 'Tree',
+                            icon: GitFork,
+                            cls: 'bg-violet-50 text-violet-600'
+                          },
+                          {
+                            id: 'terminal' as const,
+                            label: locale === 'zh' ? '终端' : 'Term',
+                            icon: Terminal,
+                            cls: 'bg-amber-50 text-amber-600'
+                          }
+                        ]
+                      ).map((tile) => {
+                        const Icon = tile.icon;
+                        return (
+                          <button
+                            key={tile.id}
+                            type="button"
+                            onClick={() => {
+                              setMobileSheetOpen(false);
+                              soloInspectorPanel(tile.id);
+                            }}
+                            className="flex flex-col items-center gap-1.5 rounded-2xl border border-slate-200/75 bg-slate-50/70 py-3 transition active:scale-95"
+                          >
+                            <span
+                              className={`flex h-9 w-9 items-center justify-center rounded-xl ${tile.cls}`}
+                            >
+                              <Icon className="h-4 w-4" />
+                            </span>
+                            <span className="font-medium text-slate-700">{tile.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {/* 3 Quick Input Triggers */}
+                    <div className="grid grid-cols-3 gap-2 text-xs">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMobileSheetOpen(false);
+                          fileInputRef.current?.click();
+                        }}
+                        className="flex items-center justify-center gap-1.5 rounded-xl border border-slate-200/80 bg-white py-2.5 font-medium text-slate-700 active:bg-slate-50"
+                      >
+                        <Paperclip className="h-3.5 w-3.5 text-slate-500" />
+                        <span>{locale === 'zh' ? '上传附件' : 'Attach'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMobileSheetOpen(false);
+                          triggerAtButton();
+                        }}
+                        className="flex items-center justify-center gap-1.5 rounded-xl border border-slate-200/80 bg-white py-2.5 font-medium text-slate-700 active:bg-slate-50"
+                      >
+                        <AtSign className="h-3.5 w-3.5 text-violet-600" />
+                        <span>{locale === 'zh' ? '委派专家' : 'Delegate'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMobileSheetOpen(false);
+                          triggerSlashButton();
+                        }}
+                        className="flex items-center justify-center gap-1.5 rounded-xl border border-slate-200/80 bg-white py-2.5 font-medium text-slate-700 active:bg-slate-50"
+                      >
+                        <Slash className="h-3.5 w-3.5 text-sky-600" />
+                        <span>{locale === 'zh' ? '斜杠命令' : 'Commands'}</span>
+                      </button>
+                    </div>
+
+                    {/* Native-style Grouped Settings Rows with Real Brand Icons */}
+                    <div className="overflow-hidden rounded-2xl border border-slate-200/80 bg-slate-50/70 divide-y divide-slate-200/70 text-xs">
+                      <button
+                        type="button"
+                        onClick={() => setMobileSheetSection('agent')}
+                        className="flex w-full items-center justify-between px-3.5 py-3 text-left active:bg-slate-100"
+                      >
+                        <span className="text-slate-500">{locale === 'zh' ? '主力 Agent' : 'Agent'}</span>
+                        <span className="flex items-center gap-1.5 font-semibold text-slate-900">
+                          <AgentBrandIcon agentId={task.activeAgentId} size={15} />
+                          <span>{activeAgent?.label ?? task.activeAgentId}</span>
+                          <ChevronRight className="h-3.5 w-3.5 text-slate-400" />
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setMobileSheetSection('model')}
+                        className="flex w-full items-center justify-between px-3.5 py-3 text-left active:bg-slate-100"
+                      >
+                        <span className="text-slate-500">{locale === 'zh' ? '大模型' : 'Model'}</span>
+                        <span className="flex max-w-[65%] items-center gap-1.5 font-semibold text-slate-900">
+                          <ModelBrandIcon
+                            modelId={currentModelId ?? activeAgent?.defaultModel}
+                            fallbackAgentId={task.activeAgentId}
+                            size={15}
+                          />
+                          <span className="truncate">{currentModelLabel}</span>
+                          <ChevronRight className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setMobileSheetSection('profile')}
+                        className="flex w-full items-center justify-between px-3.5 py-3 text-left active:bg-slate-100"
+                      >
+                        <span className="text-slate-500">
+                          {locale === 'zh' ? '账号 / 服务商' : 'Account / Provider'}
+                        </span>
+                        <span className="flex max-w-[60%] items-center gap-1.5 font-medium text-slate-800">
+                          {selectedProvider ? (
+                            <ProviderBrandIcon
+                              presetId={selectedProvider.presetId}
+                              name={selectedProvider.name}
+                              baseUrl={selectedProvider.baseUrl}
+                              size={14}
+                            />
+                          ) : (
+                            <UserCheck className="h-3.5 w-3.5 text-slate-400" />
+                          )}
+                          <span className="truncate">
+                            {selectedProvider?.name ??
+                              activeProfile?.name ??
+                              activeAgent?.activeAccountLabel ??
+                              t.composer.defaultAccount}
+                          </span>
+                          <ChevronRight className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setMobileSheetSection('mode')}
+                        className="flex w-full items-center justify-between px-3.5 py-3 text-left active:bg-slate-100"
+                      >
+                        <span className="text-slate-500">
+                          {locale === 'zh' ? '执行权限' : 'Execution Mode'}
+                        </span>
+                        <span className="flex items-center gap-1.5 font-medium text-emerald-700">
+                          <Shield className="h-3.5 w-3.5" />
+                          <span>{t.composer.modes[task.executionMode ?? 'full-auto']}</span>
+                          <ChevronRight className="h-3.5 w-3.5 text-slate-400" />
+                        </span>
+                      </button>
+
+                      {supportedEfforts.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setMobileSheetSection('effort')}
+                          className="flex w-full items-center justify-between px-3.5 py-3 text-left active:bg-slate-100"
+                        >
+                          <span className="text-slate-500">
+                            {locale === 'zh' ? '思考强度' : 'Reasoning Effort'}
+                          </span>
+                          <span className="flex items-center gap-1.5 font-medium text-violet-700">
+                            <Brain className="h-3.5 w-3.5" />
+                            <span>{t.composer.efforts[currentEffort]}</span>
+                            <ChevronRight className="h-3.5 w-3.5 text-slate-400" />
+                          </span>
+                        </button>
+                      )}
+
+                      <div className="flex items-center justify-between px-3.5 py-2.5">
+                        <ContextUsageRing usage={contextUsage} variant="composer" />
+                        <button
+                          type="button"
+                          disabled={sending || Boolean(activeRun)}
+                          onClick={() => {
+                            setMobileSheetOpen(false);
+                            void runSlashCommandInput(
+                              task.activeAgentId === 'gemini' ? '/compress' : '/compact'
+                            );
+                          }}
+                          className="rounded-full border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 disabled:opacity-40"
+                        >
+                          {locale === 'zh' ? '压缩上下文' : 'Compact'}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {mobileSheetSection === 'agent' && (
+                  <div className="space-y-1.5 text-xs">
+                    {agents
+                      .filter(
+                        (a) => a.id === task.activeAgentId || settings.engines[a.id]?.enabled !== false
+                      )
+                      .map((a) => {
+                        const selected = a.id === task.activeAgentId;
+                        return (
+                          <button
+                            key={a.id}
+                            type="button"
+                            onClick={() => {
+                              void handleSelectAgent(a.id);
+                              setMobileSheetOpen(false);
+                            }}
+                            className={`flex w-full items-center justify-between rounded-2xl border px-3.5 py-3 text-left ${
+                              selected
+                                ? 'border-sky-300 bg-sky-50/70 font-semibold text-sky-950'
+                                : 'border-slate-200/80 bg-white text-slate-800'
+                            }`}
+                          >
+                            <span className="flex items-center gap-2.5">
+                              <AgentBrandIcon agentId={a.id} size={18} />
+                              <span>{a.label}</span>
+                            </span>
+                            {selected && <Check className="h-4 w-4 text-sky-600" />}
+                          </button>
+                        );
+                      })}
+                  </div>
+                )}
+
+                {mobileSheetSection === 'model' && (
+                  <div className="space-y-1.5 text-xs">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void handleSelectModel(null);
+                        setMobileSheetOpen(false);
+                      }}
+                      className={`flex w-full items-center justify-between rounded-2xl border px-3.5 py-3 text-left ${
+                        !currentModelId
+                          ? 'border-sky-300 bg-sky-50/70 font-semibold text-sky-950'
+                          : 'border-slate-200/80 bg-white text-slate-800'
+                      }`}
+                    >
+                      <span>{t.composer.cliDefaultModel}</span>
+                      {!currentModelId && <Check className="h-4 w-4 text-sky-600" />}
+                    </button>
+                    {activeModels.map((m) => {
+                      const selected = !selectedProvider && currentModelId === m.id;
+                      return (
+                        <button
+                          key={m.id}
+                          type="button"
+                          onClick={() => {
+                            void handleSelectModel(m.id);
+                            setMobileSheetOpen(false);
+                          }}
+                          className={`flex w-full items-center justify-between gap-2 rounded-2xl border px-3.5 py-2.5 text-left ${
+                            selected
+                              ? 'border-sky-300 bg-sky-50/70 font-semibold text-sky-950'
+                              : 'border-slate-200/80 bg-white text-slate-800'
+                          }`}
+                        >
+                          <span className="flex min-w-0 items-center gap-2.5">
+                            <ModelBrandIcon
+                              modelId={m.id}
+                              fallbackAgentId={task.activeAgentId}
+                              size={16}
+                            />
+                            <span className="truncate">{m.label}</span>
+                          </span>
+                          {selected && <Check className="h-4 w-4 shrink-0 text-sky-600" />}
+                        </button>
+                      );
+                    })}
+                    {orderedProviders.map((prov) =>
+                      toProviderModelOptions(prov).map((m) => {
+                        const selected =
+                          currentModelId === m.id &&
+                          (!selectedProvider || selectedProvider.id === prov.id);
+                        return (
+                          <button
+                            key={`${prov.id}:${m.id}`}
+                            type="button"
+                            onClick={() => {
+                              void handleSelectProviderModel(prov, m.id);
+                              setMobileSheetOpen(false);
+                            }}
+                            className={`flex w-full items-center justify-between gap-2 rounded-2xl border px-3.5 py-2.5 text-left ${
+                              selected
+                                ? 'border-sky-300 bg-sky-50/70 font-semibold text-sky-950'
+                                : 'border-slate-200/80 bg-white text-slate-800'
+                            }`}
+                          >
+                            <span className="flex min-w-0 items-center gap-2.5">
+                              <ModelBrandIcon
+                                modelId={m.id}
+                                fallbackAgentId={task.activeAgentId}
+                                size={16}
+                              />
+                              <span className="min-w-0">
+                                <span className="block truncate">{m.label}</span>
+                                <span className="block truncate text-[10px] text-slate-400">
+                                  {prov.name}
+                                </span>
+                              </span>
+                            </span>
+                            {selected && <Check className="h-4 w-4 shrink-0 text-sky-600" />}
+                          </button>
+                        );
+                      })
+                    )}
+                  </div>
+                )}
+
+                {mobileSheetSection === 'profile' && (
+                  <div className="space-y-1.5 text-xs">
+                    {agentProfiles.map((p) => {
+                      const selected = !selectedProvider && p.id === activeProfile?.id;
+                      return (
+                        <button
+                          key={p.id}
+                          type="button"
+                          onClick={() => {
+                            void handleSelectProfile(p.id);
+                            setMobileSheetOpen(false);
+                          }}
+                          className={`flex w-full items-center justify-between rounded-2xl border px-3.5 py-3 text-left ${
+                            selected
+                              ? 'border-sky-300 bg-sky-50/70 font-semibold text-sky-950'
+                              : 'border-slate-200/80 bg-white text-slate-800'
+                          }`}
+                        >
+                          <span className="truncate">{p.name}</span>
+                          <span className="font-mono text-[11px] text-slate-400">
+                            {p.quotaUsedPercent}%
+                          </span>
+                        </button>
+                      );
+                    })}
+                    {distributedProviders.map((prov) => {
+                      const selected = selectedProvider?.id === prov.id;
+                      return (
+                        <button
+                          key={prov.id}
+                          type="button"
+                          onClick={() => {
+                            void handleSelectUnifiedProvider(prov);
+                            setMobileSheetOpen(false);
+                          }}
+                          className={`flex w-full items-center justify-between rounded-2xl border px-3.5 py-3 text-left ${
+                            selected
+                              ? 'border-sky-300 bg-sky-50/70 font-semibold text-sky-950'
+                              : 'border-slate-200/80 bg-white text-slate-800'
+                          }`}
+                        >
+                          <span className="flex items-center gap-2">
+                            <ProviderBrandIcon
+                              presetId={prov.presetId}
+                              name={prov.name}
+                              baseUrl={prov.baseUrl}
+                              size={16}
+                            />
+                            <span>{prov.name}</span>
+                          </span>
+                          {selected && <Check className="h-4 w-4 text-sky-600" />}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {mobileSheetSection === 'mode' && (
+                  <div className="space-y-1.5 text-xs">
+                    {EXECUTION_MODES.map((m) => {
+                      const selected = (task.executionMode ?? 'full-auto') === m;
+                      return (
+                        <button
+                          key={m}
+                          type="button"
+                          onClick={() => {
+                            void handleSelectMode(m);
+                            setMobileSheetOpen(false);
+                          }}
+                          className={`flex w-full items-center justify-between rounded-2xl border px-3.5 py-3 text-left ${
+                            selected
+                              ? 'border-sky-300 bg-sky-50/70 font-semibold text-sky-950'
+                              : 'border-slate-200/80 bg-white text-slate-800'
+                          }`}
+                        >
+                          <span>{t.composer.modes[m]}</span>
+                          {selected && <Check className="h-4 w-4 text-sky-600" />}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {mobileSheetSection === 'effort' && (
+                  <div className="space-y-1.5 text-xs">
+                    {supportedEfforts.map((ef) => {
+                      const selected = currentEffort === ef;
+                      return (
+                        <button
+                          key={ef}
+                          type="button"
+                          onClick={() => {
+                            void handleSelectEffort(ef);
+                            setMobileSheetOpen(false);
+                          }}
+                          className={`flex w-full items-center justify-between rounded-2xl border px-3.5 py-3 text-left ${
+                            selected
+                              ? 'border-violet-300 bg-violet-50/70 font-semibold text-violet-950'
+                              : 'border-slate-200/80 bg-white text-slate-800'
+                          }`}
+                        >
+                          <span>{t.composer.efforts[ef]}</span>
+                          {selected && <Check className="h-4 w-4 text-violet-600" />}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* DESKTOP COMPOSER (Unchanged for >= md) */}
+        {!isMobileComposer && (
         <form
           onSubmit={handleSend}
           onDragOver={(e) => e.preventDefault()}
@@ -1623,21 +2266,8 @@ export function ComposerBox({
             activeRun ? 'phasor-composer-running' : ''
           }`}
         >
-          <input
-            ref={fileInputRef}
-            type="file"
-            multiple
-            accept="image/*,.txt,.md,.json,.ts,.tsx,.js,.jsx,.py,.go,.rs,.java,.csv,.log,.pdf,.yaml,.yml,.html,.css"
-            className="hidden"
-            onChange={(e) => {
-              if (e.target.files?.length) {
-                void handleAttachFiles(e.target.files);
-                e.target.value = '';
-              }
-            }}
-          />
           {/* Pure Input Zone */}
-          <div className="px-4 pt-3 pb-1">
+          <div className="px-3 pt-2.5 pb-1 sm:px-4 sm:pt-3">
             <AttachmentStrip
               attachments={attachments}
               onRemove={(id) => setAttachments((prev) => prev.filter((a) => a.id !== id))}
@@ -1760,12 +2390,12 @@ export function ComposerBox({
               onKeyDown={handleKeyDown}
               rows={2}
               placeholder={t.chat.inputPlaceholder}
-              className="w-full resize-none bg-transparent py-0.5 text-[13.5px] leading-relaxed text-slate-800 outline-none placeholder:text-slate-400"
+              className="w-full resize-none bg-transparent py-0.5 text-base leading-relaxed text-slate-800 outline-none placeholder:text-slate-400 sm:text-[13.5px]"
             />
           </div>
 
           {/* Seamless Bottom Control Strip (No Gray Fill, No Internal Divider) */}
-          <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 px-3 pt-0.5 pb-2.5 text-[11.5px] @[680px]:flex-nowrap">
+          <div className="flex flex-wrap items-center justify-between gap-x-1.5 gap-y-1 px-2.5 pt-0.5 pb-2 text-[11.5px] sm:gap-x-2 sm:gap-y-1.5 sm:px-3 sm:pb-2.5 @[680px]:flex-nowrap">
             {/* Left: Quick Triggers + Agent · Mode · Profile · Branch */}
             <div className="flex min-w-0 max-w-full flex-wrap items-center gap-x-0.5 gap-y-1 @[680px]:flex-1 @[680px]:flex-nowrap">
               <button
@@ -1773,7 +2403,7 @@ export function ComposerBox({
                 disabled={uploadingAtt}
                 onClick={() => fileInputRef.current?.click()}
                 title={locale === 'zh' ? '添加文件或图片（支持粘贴截图/拖拽）' : 'Attach files or images (paste/drop supported)'}
-                className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
+                className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-slate-400 transition hover:bg-slate-100 hover:text-slate-700 sm:h-6 sm:w-6"
               >
                 <Paperclip className="h-3.5 w-3.5" />
               </button>
@@ -1781,7 +2411,7 @@ export function ComposerBox({
                 type="button"
                 onClick={triggerAtButton}
                 title={t.composer.atTriggerTip}
-                className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
+                className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-slate-400 transition hover:bg-slate-100 hover:text-slate-700 sm:h-6 sm:w-6"
               >
                 <AtSign className="h-3.5 w-3.5" />
               </button>
@@ -1793,29 +2423,29 @@ export function ComposerBox({
                     ? `打开 ${activeAgent?.label ?? task.activeAgentId} 斜杠命令（/compact、/clear 等）`
                     : `Open ${activeAgent?.label ?? task.activeAgentId} slash commands`
                 }
-                className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
+                className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-slate-400 transition hover:bg-slate-100 hover:text-slate-700 sm:h-6 sm:w-6"
               >
                 <Slash className="h-3.5 w-3.5" />
               </button>
 
-              <span className="mx-1 h-3.5 w-px shrink-0 bg-slate-200/80" />
+              <span className="mx-1 hidden h-3.5 w-px shrink-0 bg-slate-200/80 sm:block" />
 
               {/* 1. Agent Selector */}
-              <div className="relative min-w-0 max-w-full">
+              <div className="min-w-0 max-w-full sm:relative">
                 <button
                   type="button"
                   onClick={() => setOpenMenu((m) => (m === 'agent' ? null : 'agent'))}
                   className="inline-flex max-w-full items-center gap-1.5 overflow-hidden whitespace-nowrap rounded-lg px-1.5 py-1 font-medium text-slate-700 transition hover:bg-slate-100 hover:text-slate-950"
                 >
                   <AgentBrandIcon agentId={task.activeAgentId} size={14} />
-                  <span className="max-w-[110px] truncate @[760px]:max-w-[135px]">{activeAgent?.label ?? task.activeAgentId}</span>
+                  <span className="max-w-[92px] truncate sm:max-w-[110px] @[760px]:max-w-[135px]">{activeAgent?.label ?? task.activeAgentId}</span>
                   <ChevronDown className="h-3 w-3 shrink-0 text-slate-400" />
                 </button>
                 {renderAgentMenu('left')}
               </div>
 
               {/* 2. Execution Mode Selector */}
-              <div className="relative shrink-0">
+              <div className="shrink-0 sm:relative">
                 <button
                   type="button"
                   onClick={() => setOpenMenu((m) => (m === 'mode' ? null : 'mode'))}
@@ -1828,7 +2458,7 @@ export function ComposerBox({
               </div>
 
               {/* 3. Account / Quota Profile / Distributed Provider Selector */}
-              <div className="relative min-w-0 max-w-full">
+              <div className="min-w-0 max-w-full sm:relative">
                 <button
                   type="button"
                   onClick={() => setOpenMenu((m) => (m === 'profile' ? null : 'profile'))}
@@ -1844,7 +2474,7 @@ export function ComposerBox({
                   ) : (
                     <UserCheck className="h-3 w-3 shrink-0 text-slate-400" />
                   )}
-                  <span className="max-w-[100px] truncate @[760px]:max-w-[130px]">
+                  <span className="max-w-[78px] truncate sm:max-w-[100px] @[760px]:max-w-[130px]">
                     {selectedProvider?.name ??
                       activeProfile?.name ??
                       activeAgent?.activeAccountLabel ??
@@ -1856,7 +2486,7 @@ export function ComposerBox({
 
               {/* 4. Git Branch Switcher (available before first message is sent) */}
               {canSwitchBranch && localBranches.length > 0 && (
-                <div className="relative min-w-0 max-w-full">
+                <div className="min-w-0 max-w-full sm:relative">
                   <button
                     type="button"
                     disabled={switchingBranch}
@@ -1865,12 +2495,12 @@ export function ComposerBox({
                     className="inline-flex max-w-full items-center gap-1 overflow-hidden whitespace-nowrap rounded-lg px-1.5 py-1 font-mono text-[11px] text-slate-500 transition hover:bg-slate-100 hover:text-slate-900 disabled:opacity-50"
                   >
                     <GitBranch className="h-3 w-3 shrink-0 text-slate-400" />
-                    <span className="max-w-[100px] truncate">
+                    <span className="max-w-[80px] truncate sm:max-w-[100px]">
                       {currentGitBranch ?? task.branchName}
                     </span>
                   </button>
                   {openMenu === 'branch' && (
-                    <div className="nodrag nowheel phasor-animate-in absolute bottom-full left-0 z-50 mb-1.5 w-56 max-w-[calc(100vw-2rem)] rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl">
+                    <div className="nodrag nowheel phasor-animate-in absolute right-0 bottom-full left-0 z-50 mb-1.5 rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl sm:right-auto sm:left-0 sm:w-56 sm:max-w-[calc(100vw-2rem)]">
                       <div className="px-2 py-1 text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
                         {locale === 'zh' ? '切换 Git 分支' : 'Switch Git Branch'}
                       </div>
@@ -1904,7 +2534,8 @@ export function ComposerBox({
             </div>
 
             {/* Right Selectors: Voice + Context Usage + Model + Effort + Send/Stop */}
-            <div className="ml-auto flex min-w-0 max-w-full shrink-0 items-center gap-1">
+            <div className="flex w-full min-w-0 shrink-0 items-center justify-between gap-1 @[680px]:ml-auto @[680px]:w-auto @[680px]:justify-end">
+              <div className="flex min-w-0 items-center gap-1">
               {(voice.listening || voice.transcribing || voiceToast || voice.error) && (
                 <span
                   className={`hidden max-w-[200px] items-center gap-1.5 truncate rounded-full border px-2 py-0.5 text-[10.5px] sm:inline-flex ${
@@ -1988,7 +2619,7 @@ export function ComposerBox({
               >
                 <ContextUsageRing usage={contextUsage} variant="composer" />
               </button>
-              <div className="relative min-w-0">
+              <div className="min-w-0 sm:relative">
                 <button
                   type="button"
                   onClick={() => setOpenMenu((m) => (m === 'model' ? null : 'model'))}
@@ -1999,14 +2630,14 @@ export function ComposerBox({
                     fallbackAgentId={task.activeAgentId}
                     size={13}
                   />
-                  <span className="max-w-[115px] truncate @[760px]:max-w-[145px]">{currentModelLabel}</span>
+                  <span className="max-w-[110px] truncate sm:max-w-[115px] @[760px]:max-w-[145px]">{currentModelLabel}</span>
                   <ChevronDown className="h-3 w-3 shrink-0 text-slate-400" />
                 </button>
                 {renderModelMenu()}
               </div>
 
               {supportedEfforts.length > 0 && (
-                <div className="relative shrink-0">
+                <div className="shrink-0 sm:relative">
                   <button
                     type="button"
                     title={t.composer.effortTip}
@@ -2020,6 +2651,7 @@ export function ComposerBox({
                   {renderEffortMenu()}
                 </div>
               )}
+              </div>
 
               {activeRun ? (
                 <div className="ml-0.5 flex shrink-0 items-center gap-1">
@@ -2029,7 +2661,7 @@ export function ComposerBox({
                         type="button"
                         disabled={sending}
                         onClick={() => void handleSend(undefined, 'queue')}
-                        className="inline-flex h-7 shrink-0 items-center whitespace-nowrap rounded-full border border-slate-200 bg-slate-50 px-2.5 text-[11px] font-medium text-slate-700 transition hover:bg-slate-100 disabled:opacity-50"
+                        className="inline-flex h-8 shrink-0 items-center whitespace-nowrap rounded-full border border-slate-200 bg-slate-50 px-2.5 text-[11px] font-medium text-slate-700 transition hover:bg-slate-100 disabled:opacity-50 sm:h-7"
                       >
                         {t.chat.queueBtn}
                       </button>
@@ -2037,7 +2669,7 @@ export function ComposerBox({
                         type="button"
                         disabled={sending}
                         onClick={() => void handleSend(undefined, 'steer')}
-                        className="inline-flex h-7 shrink-0 items-center whitespace-nowrap rounded-full bg-slate-900 px-2.5 text-[11px] font-semibold text-white shadow-2xs transition hover:bg-slate-800 disabled:opacity-50"
+                        className="inline-flex h-8 shrink-0 items-center whitespace-nowrap rounded-full bg-slate-900 px-2.5 text-[11px] font-semibold text-white shadow-2xs transition hover:bg-slate-800 disabled:opacity-50 sm:h-7"
                       >
                         {t.chat.steerBtn}
                       </button>
@@ -2046,7 +2678,7 @@ export function ComposerBox({
                   <button
                     type="button"
                     onClick={() => void stopRun(activeRun.id, task.id)}
-                    className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-rose-200/90 bg-rose-50 px-2.5 text-[11px] font-semibold text-rose-700 transition hover:bg-rose-100"
+                    className="inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-rose-200/90 bg-rose-50 px-2.5 text-[11px] font-semibold text-rose-700 transition hover:bg-rose-100 sm:h-7"
                   >
                     <Square className="h-2.5 w-2.5" />
                     <span>{t.chat.stopBtn}</span>
@@ -2057,7 +2689,7 @@ export function ComposerBox({
                   type="submit"
                   disabled={sending || (!prompt.trim() && attachments.length === 0 && pickedElements.length === 0)}
                   title={t.chat.runBtn}
-                  className="ml-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-slate-900 text-white shadow-2xs transition hover:bg-slate-800 active:scale-[0.96] disabled:bg-slate-100 disabled:text-slate-300 disabled:shadow-none"
+                  className="ml-0.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-slate-900 text-white shadow-2xs transition hover:bg-slate-800 active:scale-[0.96] disabled:bg-slate-100 disabled:text-slate-300 disabled:shadow-none sm:h-7 sm:w-7"
                 >
                   {sending ? (
                     <Bot className="h-3.5 w-3.5 animate-spin" />
@@ -2069,6 +2701,7 @@ export function ComposerBox({
             </div>
           </div>
         </form>
+        )}
       </div>
     </div>
   );

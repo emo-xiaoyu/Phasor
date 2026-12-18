@@ -1,5 +1,6 @@
 import type { AgentId } from '@phasor/protocol';
 import {
+  ArrowLeft,
   Bot,
   ChevronDown,
   Cpu,
@@ -16,6 +17,7 @@ import {
   Network,
   PanelRightClose,
   PanelRightOpen,
+  Plus,
   Power,
   Radio,
   Server,
@@ -26,7 +28,7 @@ import {
   X
 } from 'lucide-react';
 import { AnimatePresence, motion, MotionConfig } from 'motion/react';
-import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { api, connectWs, setStoredAccessToken, type AppUpdateCheckInfo } from './api';
 import { registerBrowserPanelOpener, startBrowserBridgeClient } from './lib/browserBridge';
@@ -45,6 +47,7 @@ import { ChatView } from './components/ChatView';
 import { DanmakuOverlay } from './components/DanmakuOverlay';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { FluidPillBar } from './components/FluidPillBar';
+import { MobileAppHome, type MobileHomeTab } from './components/MobileAppHome';
 import { MobilePairGate } from './components/MobilePairGate';
 import { PhasorLogo } from './components/PhasorLogo';
 import { Sidebar } from './components/Sidebar';
@@ -227,9 +230,35 @@ export function App() {
   const [openQuotaAgentId, setOpenQuotaAgentId] = useState<AgentId | null>(null);
   const [showTargetMenu, setShowTargetMenu] = useState(false);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
-  const [authState, setAuthState] = useState<'checking' | 'authenticated' | 'required'>('checking');
-  const [authAllowLan, setAuthAllowLan] = useState(true);
+  const [isMobileViewport, setIsMobileViewport] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.matchMedia('(max-width: 767px)').matches : false
+  );
+  const [mobileScreen, setMobileScreen] = useState<'home' | 'chat' | 'board' | 'canvas'>('home');
+  const [mobileHomeTab, setMobileHomeTab] = useState<MobileHomeTab>('tasks');
+  const prevTaskCountRef = useRef<number>(tasks.length);
+
+  useEffect(() => {
+    const prev = prevTaskCountRef.current;
+    prevTaskCountRef.current = tasks.length;
+    if (isMobileViewport && prev > 0 && tasks.length > prev) {
+      setMobileScreen('chat');
+    }
+  }, [tasks.length, isMobileViewport]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const mq = window.matchMedia('(max-width: 767px)');
+    const onChange = (e: MediaQueryListEvent) => setIsMobileViewport(e.matches);
+    setIsMobileViewport(mq.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
+  const [authState, setAuthState] = useState<
+    'checking' | 'authenticated' | 'required' | 'unreachable'
+  >('checking');
+  const [authRemoteAvailable, setAuthRemoteAvailable] = useState(true);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [authRetryTick, setAuthRetryTick] = useState(0);
   const [appUpdateInfo, setAppUpdateInfo] = useState<AppUpdateCheckInfo | null>(null);
   const [showUpdateModal, setShowUpdateModal] = useState(false);
   const [showOnboardingModal, setShowOnboardingModal] = useState(false);
@@ -242,6 +271,12 @@ export function App() {
 
   useEffect(() => {
     if (authState !== 'authenticated') return;
+    const isRemoteWebClient =
+      typeof window !== 'undefined' &&
+      !window.phasorDesktop?.isElectron &&
+      window.location.hostname !== '127.0.0.1' &&
+      window.location.hostname !== 'localhost';
+    if (isRemoteWebClient) return;
     if (!isOnboardingCompleted()) {
       setShowOnboardingModal(true);
     }
@@ -333,12 +368,13 @@ export function App() {
   useEffect(() => {
     let cancelled = false;
     const initAuth = async () => {
+      setAuthState('checking');
       try {
         const params = new URLSearchParams(window.location.search);
         const pairCode = params.get('pair')?.trim();
         if (pairCode) {
           try {
-            const res = await api.exchangePairingCode(pairCode, navigator.userAgent.slice(0, 60));
+            const res = await api.exchangePairingCode(pairCode, navigator.userAgent.slice(0, 220));
             setStoredAccessToken(res.accessToken);
             params.delete('pair');
             const nextQuery = params.toString();
@@ -353,7 +389,7 @@ export function App() {
                   ? err.message
                   : 'Pairing code expired or already used.'
               );
-              setAuthAllowLan(true);
+              setAuthRemoteAvailable(true);
               setAuthState('required');
             }
             return;
@@ -362,17 +398,27 @@ export function App() {
 
         const status = await api.getAuthStatus();
         if (cancelled) return;
-        setAuthAllowLan(status.allowLanAccess);
+        setAuthRemoteAvailable(status.remoteAccessAvailable ?? status.allowLanAccess);
         setAuthState(status.authenticated ? 'authenticated' : 'required');
-      } catch {
-        if (!cancelled) setAuthState('authenticated');
+      } catch (err) {
+        if (cancelled) return;
+        const isLocalDesktop =
+          Boolean(window.phasorDesktop?.isElectron) ||
+          window.location.hostname === '127.0.0.1' ||
+          window.location.hostname === 'localhost';
+        if (isLocalDesktop) {
+          setAuthState('authenticated');
+        } else {
+          setAuthError(err instanceof Error ? err.message : null);
+          setAuthState('unreachable');
+        }
       }
     };
     void initAuth();
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [authRetryTick]);
 
   useEffect(() => {
     if (authState !== 'authenticated') return;
@@ -387,25 +433,31 @@ export function App() {
       void bootstrap();
       void refreshResources();
     });
-    const stopBridge = startBrowserBridgeClient();
-    registerBrowserPanelOpener((url, autoOpenInspector) => {
-      if (autoOpenInspector) {
-        const state = usePhasorStore.getState();
-        if (!state.showInspector) {
-          state.soloInspectorPanel('preview');
-        } else if (!state.inspectorPanels.includes('preview')) {
-          state.setInspectorTab('preview');
+    // Only attach the built-in browser automation bridge on Electron desktop so remote phones never hijack it
+    const isElectronDesktop = Boolean(window.phasorDesktop?.isElectron);
+    const stopBridge = isElectronDesktop ? startBrowserBridgeClient() : () => {};
+    if (isElectronDesktop) {
+      registerBrowserPanelOpener((url, autoOpenInspector) => {
+        if (autoOpenInspector) {
+          const state = usePhasorStore.getState();
+          if (!state.showInspector) {
+            state.soloInspectorPanel('preview');
+          } else if (!state.inspectorPanels.includes('preview')) {
+            state.setInspectorTab('preview');
+          }
         }
-      }
-      const taskId = usePhasorStore.getState().selectedTaskId;
-      if (taskId && url) {
-        void api.updateTask(taskId, { previewUrl: url }).catch(() => {});
-      }
-    });
+        const taskId = usePhasorStore.getState().selectedTaskId;
+        if (taskId && url) {
+          void api.updateTask(taskId, { previewUrl: url }).catch(() => {});
+        }
+      });
+    }
     return () => {
       disconnect();
       stopBridge();
-      registerBrowserPanelOpener(null);
+      if (isElectronDesktop) {
+        registerBrowserPanelOpener(null);
+      }
     };
   }, [authState, applyWsEvent, setConnected, targetConnectionVersion]);
 
@@ -467,8 +519,11 @@ export function App() {
 
   useEffect(() => {
     void selectedTaskId;
+    void sidebarTab;
+    void showCreateModal;
+    void showSettingsModal;
     setMobileSidebarOpen(false);
-  }, [selectedTaskId]);
+  }, [selectedTaskId, sidebarTab, showCreateModal, showSettingsModal]);
 
   useEffect(() => {
     document.documentElement.dataset.theme = settingsGeneral.surfaceTheme;
@@ -574,9 +629,41 @@ export function App() {
 
   if (authState === 'checking') {
     return (
-      <div className="flex h-screen w-screen items-center justify-center bg-[#F5F6F8] text-xs text-slate-500">
+      <div className="flex h-dvh w-screen items-center justify-center bg-[#F5F6F8] text-xs text-slate-500">
         <Loader2 className="mr-2 h-4 w-4 animate-spin text-sky-600" />
         <span>{isZh ? '正在校验工作台连接...' : 'Connecting to Phasor...'}</span>
+      </div>
+    );
+  }
+
+  if (authState === 'unreachable') {
+    return (
+      <div className="flex min-h-dvh w-screen items-center justify-center bg-[#F5F6F8] px-4 py-8 text-slate-900">
+        <div className="w-full max-w-sm rounded-3xl border border-slate-200/90 bg-white p-6 text-center shadow-xl">
+          <div className="flex justify-center">
+            <PhasorLogo size={44} />
+          </div>
+          <h1 className="mt-3 text-base font-bold text-slate-900">
+            {isZh ? '暂时无法连接桌面端 Phasor' : 'Unable to Reach Desktop Phasor'}
+          </h1>
+          <p className="mt-1.5 text-xs leading-relaxed text-slate-500">
+            {isZh
+              ? '请确认桌面端 Phasor 正在运行，且局域网或外网 HTTPS 隧道处于开启状态。'
+              : 'Make sure Phasor is running on your desktop and that LAN access or your HTTPS tunnel is active.'}
+          </p>
+          {authError && (
+            <div className="mt-3 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 font-mono text-[10.5px] text-rose-700">
+              {authError}
+            </div>
+          )}
+          <button
+            type="button"
+            onClick={() => setAuthRetryTick((n) => n + 1)}
+            className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-2xl bg-slate-900 py-2.5 text-xs font-semibold text-white transition hover:bg-slate-800"
+          >
+            <span>{isZh ? '重新连接' : 'Retry Connection'}</span>
+          </button>
+        </div>
       </div>
     );
   }
@@ -584,7 +671,7 @@ export function App() {
   if (authState === 'required') {
     return (
       <MobilePairGate
-        allowLanAccess={authAllowLan}
+        remoteAccessAvailable={authRemoteAvailable}
         initialError={authError}
         onAuthenticated={() => {
           setAuthError(null);
@@ -597,28 +684,28 @@ export function App() {
   return (
     <MotionConfig reducedMotion={reducedMotionMode}>
     <div
-      className={`flex h-screen w-screen flex-col overflow-hidden text-slate-900 ${
+      className={`flex h-dvh w-screen flex-col overflow-hidden text-slate-900 ${
         isMacElectron ? 'bg-transparent' : 'bg-[var(--surface-bg)]'
       }`}
     >
-      {/* Minimal Porcelain Frame Top Bar */}
+      {/* Minimal Porcelain Frame Top Bar (Desktop Only — Mobile uses dedicated App-first headers) */}
       <header
-        className={`apple-drag-region flex h-11 shrink-0 items-center justify-between gap-2 pr-2.5 sm:pr-3.5 ${
-          isMacElectron ? 'pl-[82px]' : 'pl-2.5 sm:pl-3.5'
+        className={`apple-drag-region hidden min-h-11 shrink-0 items-center justify-between gap-1.5 pt-[env(safe-area-inset-top)] pr-2 sm:gap-2 sm:pr-3.5 md:flex ${
+          isMacElectron ? 'pl-[82px]' : 'pl-2 sm:pl-3.5'
         }`}
       >
-        <div className="apple-no-drag flex shrink-0 items-center gap-2 sm:gap-2.5">
+        <div className="apple-no-drag flex shrink-0 items-center gap-1.5 sm:gap-2.5">
           <button
             type="button"
             onClick={() => setMobileSidebarOpen((v) => !v)}
             aria-label="Toggle navigation sidebar"
-            className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-slate-600 hover:bg-black/[0.05] md:hidden"
+            className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-600 hover:bg-black/[0.05] md:hidden"
           >
             {mobileSidebarOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
           </button>
-          <div className="flex items-center gap-2">
-            <PhasorLogo size={24} />
-            <span className="text-[13.5px] font-semibold tracking-tight text-slate-900">
+          <div className="flex items-center gap-1.5 sm:gap-2">
+            <PhasorLogo size={22} />
+            <span className="hidden text-[13.5px] font-semibold tracking-tight text-slate-900 min-[420px]:inline">
               Phasor
             </span>
           </div>
@@ -745,7 +832,7 @@ export function App() {
             variant="header"
             value={viewMode}
             onChange={(id) => setViewMode(id)}
-            buttonClassName="px-3 py-1 text-[12px]"
+            buttonClassName="px-2 py-1 text-[11.5px] sm:px-3 sm:text-[12px]"
             options={viewTabs.map((tab) => {
               const Icon = tab.icon;
               const active = viewMode === tab.id;
@@ -757,7 +844,7 @@ export function App() {
                       strokeWidth={1.75}
                       className={`h-3.5 w-3.5 ${active ? 'text-slate-900' : 'text-slate-400'}`}
                     />
-                    <span>{tab.label}</span>
+                    <span className="hidden sm:inline">{tab.label}</span>
                   </>
                 )
               };
@@ -778,11 +865,10 @@ export function App() {
           )}
 
           {approvalsCount > 0 && (
-            <div className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-amber-300/90 bg-amber-50 px-2.5 py-0.5 text-[11px] font-semibold text-amber-800">
+            <div className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-amber-300/90 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800 sm:gap-1.5 sm:px-2.5">
               <ShieldAlert className="h-3.5 w-3.5 shrink-0 animate-pulse text-amber-600" />
-              <span>
-                {t.app.pendingApprovals} ({approvalsCount})
-              </span>
+              <span className="hidden sm:inline">{t.app.pendingApprovals}</span>
+              <span>({approvalsCount})</span>
             </div>
           )}
 
@@ -791,12 +877,22 @@ export function App() {
               type="button"
               onClick={() => setShowUpdateModal(true)}
               title={`${t.app.updateModalTitle} (v${appUpdateInfo.latestVersion})`}
-              className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-emerald-500/10 px-2.5 py-1 text-[11px] font-medium text-emerald-800 ring-[0.5px] ring-emerald-500/25 transition hover:bg-emerald-500/15"
+              className="hidden shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-emerald-500/10 px-2.5 py-1 text-[11px] font-medium text-emerald-800 ring-[0.5px] ring-emerald-500/25 transition hover:bg-emerald-500/15 sm:inline-flex"
             >
               <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500" />
               <span>v{appUpdateInfo.latestVersion}</span>
             </button>
           )}
+
+          <button
+            type="button"
+            onClick={() => setShowCreateModal(true)}
+            title={t.board.newTask}
+            aria-label={t.board.newTask}
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-slate-900 text-white shadow-2xs transition active:scale-95 md:hidden"
+          >
+            <Plus strokeWidth={2} className="h-4 w-4" />
+          </button>
 
           <div
             className={`inline-flex shrink-0 items-center overflow-hidden rounded-lg transition ${
@@ -809,7 +905,7 @@ export function App() {
               type="button"
               onClick={() => setShowBotDock(!showBotDock)}
               title={t.app.openBotDock}
-              className="inline-flex items-center gap-1.5 px-2 py-1 text-[12px] font-medium transition hover:text-slate-950"
+              className="inline-flex h-8 items-center gap-1.5 px-2 py-1 text-[12px] font-medium transition hover:text-slate-950 sm:h-auto"
             >
               <span className="relative flex items-center">
                 <Bot
@@ -833,7 +929,7 @@ export function App() {
               type="button"
               onClick={() => void toggleBot(!botEnabled)}
               title={botEnabled ? t.botDock.disableBtn : t.botDock.enableBtn}
-              className={`border-l px-1.5 py-1 transition ${
+              className={`hidden border-l px-1.5 py-1 transition sm:inline-flex ${
                 botEnabled
                   ? 'border-emerald-500/20 text-emerald-700 hover:bg-emerald-500/10'
                   : 'border-black/[0.06] text-slate-400 hover:text-slate-700'
@@ -847,7 +943,7 @@ export function App() {
             type="button"
             onClick={() => openSettings('quotas')}
             title={t.app.quotas}
-            className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2 py-1 text-[12px] font-medium transition ${
+            className={`hidden shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2 py-1 text-[12px] font-medium transition sm:inline-flex ${
               exhaustedCount > 0
                 ? 'bg-rose-500/10 text-rose-700 ring-[0.5px] ring-rose-500/20 hover:bg-rose-500/15'
                 : 'text-slate-600 hover:bg-black/[0.045] hover:text-slate-950'
@@ -862,7 +958,7 @@ export function App() {
             type="button"
             onClick={toggleLocale}
             title="Switch Language / 切换语言"
-            className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2 text-[11.5px] font-medium text-slate-500 transition hover:bg-black/[0.045] hover:text-slate-900"
+            className="hidden h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2 text-[11.5px] font-medium text-slate-500 transition hover:bg-black/[0.045] hover:text-slate-900 sm:inline-flex"
           >
             <Languages strokeWidth={1.75} className="h-3.5 w-3.5 shrink-0" />
             <span>{t.app.langSwitch}</span>
@@ -872,7 +968,7 @@ export function App() {
             type="button"
             onClick={() => openSettings()}
             title={`${t.app.settings} (Ctrl + ,)`}
-            className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-slate-500 transition hover:bg-black/[0.045] hover:text-slate-900"
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-500 transition hover:bg-black/[0.045] hover:text-slate-900 sm:h-7 sm:w-7"
           >
             <Settings strokeWidth={1.75} className="h-4 w-4 shrink-0" />
           </button>
@@ -881,7 +977,7 @@ export function App() {
             type="button"
             onClick={() => setShowInspector(!showInspector)}
             title={showInspector ? t.app.hideInspector : t.app.showInspector}
-            className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition ${
+            className={`hidden h-7 w-7 shrink-0 items-center justify-center rounded-lg transition md:inline-flex ${
               showInspector
                 ? 'bg-black/[0.06] text-slate-900'
                 : 'text-slate-500 hover:bg-black/[0.045] hover:text-slate-900'
@@ -916,8 +1012,10 @@ export function App() {
               onClick={() => setMobileSidebarOpen(false)}
               className="fixed inset-0 bg-slate-900/35 backdrop-blur-[1px]"
             />
-            <div className="relative z-10 flex h-full max-w-[85vw] bg-[var(--surface-bg)] shadow-2xl">
+            <div className="relative z-10 flex h-full max-w-[88vw] bg-[var(--surface-bg)] shadow-2xl">
               <Sidebar
+                mobileDrawer
+                onCloseDrawer={() => setMobileSidebarOpen(false)}
                 milestoneSummary={milestoneSummary}
                 updateAvailable={Boolean(appUpdateInfo?.updateAvailable)}
                 onOpenMilestones={() => {
@@ -941,6 +1039,45 @@ export function App() {
         {/* Inset White Porcelain Sheet */}
         <div className="phasor-inset-canvas flex min-w-0 flex-1 overflow-hidden bg-white md:mr-2 md:rounded-2xl">
           <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+            {isMobileViewport && mobileScreen === 'home' ? (
+              <MobileAppHome
+                activeTab={mobileHomeTab}
+                onSelectTab={setMobileHomeTab}
+                onOpenTask={(taskId) => {
+                  usePhasorStore.getState().setSidebarTab('tasks');
+                  setViewMode('chat');
+                  void usePhasorStore.getState().selectTask(taskId);
+                  setMobileScreen('chat');
+                }}
+                onOpenDesktopView={(mode) => {
+                  setViewMode(mode);
+                  setMobileScreen(mode);
+                }}
+              />
+            ) : (
+            <>
+            {isMobileViewport && (mobileScreen === 'board' || mobileScreen === 'canvas') && (
+              <div className="flex shrink-0 items-center justify-between border-b border-slate-200/80 bg-white/95 px-3 pt-[max(0.55rem,env(safe-area-inset-top))] pb-2">
+                <button
+                  type="button"
+                  onClick={() => setMobileScreen('home')}
+                  className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-800"
+                >
+                  <ArrowLeft className="h-3.5 w-3.5" />
+                  <span>{isZh ? '返回' : 'Back'}</span>
+                </button>
+                <span className="text-xs font-bold text-slate-900">
+                  {mobileScreen === 'board' ? t.app.tabs.board : t.app.tabs.canvas}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowCreateModal(true)}
+                  className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-slate-900 text-white"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            )}
             <main className="relative flex flex-1 overflow-hidden">
               <ErrorBoundary scope="pane" resetKey={mainPaneResetKey}>
                 <Suspense fallback={<ViewFallback label={t.app.loadingView} />}>
@@ -960,14 +1097,18 @@ export function App() {
                         exit="exit"
                         className="flex flex-1 overflow-hidden"
                       >
-                        {sidebarTab === 'bot' ? (
+                        {sidebarTab === 'bot' && !isMobileViewport ? (
                           botDockTab === 'chat' ? (
                             <BotFleetWorkspace />
                           ) : (
                             <BotWorkspaceView />
                           )
                         ) : (
-                          <ChatView />
+                          <ChatView
+                            onMobileBack={
+                              isMobileViewport ? () => setMobileScreen('home') : undefined
+                            }
+                          />
                         )}
                       </motion.div>
                     )}
@@ -999,12 +1140,14 @@ export function App() {
                 </Suspense>
               </ErrorBoundary>
             </main>
-            {showTerminal && (
+            {showTerminal && !isMobileViewport && (
               <ErrorBoundary scope="pane">
                 <Suspense fallback={null}>
                   <TerminalDrawer />
                 </Suspense>
               </ErrorBoundary>
+            )}
+            </>
             )}
           </div>
           <AnimatePresence initial={false}>
@@ -1117,8 +1260,8 @@ export function App() {
         </Suspense>
       )}
 
-      {/* Seamless Shell Bottom Status & Workbench Dock Bar */}
-      <footer className="flex h-8 shrink-0 items-center justify-between gap-2 px-3 text-[11px] text-slate-500">
+      {/* Seamless Shell Bottom Status & Workbench Dock Bar (Desktop Only — Mobile uses Home 3-Tab Bar & Chat Workbench Sheet) */}
+      <footer className="hidden min-h-8 shrink-0 items-center justify-between gap-2 px-3 pb-[env(safe-area-inset-bottom)] text-[11px] text-slate-500 md:flex">
         <div className="hidden items-center gap-2 overflow-x-auto md:flex">
           {showResourceStatusBar && resourceSnapshot && (
             <button
@@ -1214,7 +1357,7 @@ export function App() {
         </div>
 
         {/* Right-Side Built-in Workbench Dock Toggles — Unified Neutral Porcelain Pills */}
-        <div className="ml-auto flex shrink-0 items-center gap-0.5">
+        <div className="grid w-full shrink-0 grid-cols-5 items-center gap-0.5 md:ml-auto md:flex md:w-auto md:justify-end">
           {(
             [
               {
@@ -1235,6 +1378,7 @@ export function App() {
                 id: 'tree' as const,
                 icon: GitFork,
                 label: t.app.tabs.tree,
+                shortLabel: isZh ? '过程' : 'Tree',
                 count: treeNodeCount,
                 highlightCount: false
               },
@@ -1242,6 +1386,7 @@ export function App() {
                 id: 'preview' as const,
                 icon: Globe,
                 label: isZh ? '浏览器' : 'Browser',
+                shortLabel: isZh ? '预览' : 'Web',
                 count: 0,
                 highlightCount: false
               },
@@ -1260,24 +1405,35 @@ export function App() {
               <button
                 key={item.id}
                 type="button"
-                onClick={() => toggleInspectorDockTab(item.id)}
-                className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium transition ${
+                onClick={() => {
+                  if (typeof window !== 'undefined' && window.innerWidth < 768) {
+                    if (showInspector && inspectorPanels.length === 1 && inspectorPanels[0] === item.id) {
+                      setShowInspector(false);
+                    } else {
+                      usePhasorStore.getState().soloInspectorPanel(item.id);
+                    }
+                  } else {
+                    toggleInspectorDockTab(item.id);
+                  }
+                }}
+                className={`relative inline-flex flex-col items-center justify-center gap-0.5 rounded-lg px-1.5 py-1 text-[10px] font-medium transition md:flex-row md:gap-1 md:rounded-md md:px-2 md:py-0.5 md:text-[11px] ${
                   active
-                    ? 'bg-white text-slate-950 shadow-[0_1px_2px_rgba(15,23,42,0.08)] ring-[0.5px] ring-slate-900/10'
+                    ? 'bg-slate-100 text-slate-950 md:bg-white md:shadow-[0_1px_2px_rgba(15,23,42,0.08)] md:ring-[0.5px] md:ring-slate-900/10'
                     : 'text-slate-500 hover:bg-black/[0.045] hover:text-slate-900'
                 }`}
               >
-                <Icon strokeWidth={1.75} className="h-3.5 w-3.5" />
-                <span>{item.label}</span>
+                <Icon strokeWidth={1.75} className="h-4 w-4 md:h-3.5 md:w-3.5" />
+                <span className="truncate md:hidden">{'shortLabel' in item ? item.shortLabel : item.label}</span>
+                <span className="hidden md:inline">{item.label}</span>
                 {item.count > 0 && (
                   <span
-                    className={`rounded-full px-1.5 py-0 font-mono text-[9.5px] font-semibold ${
+                    className={`absolute top-0.5 right-1.5 rounded-full px-1 py-0 font-mono text-[9px] font-semibold md:static md:px-1.5 md:text-[9.5px] ${
                       item.highlightCount
-                        ? 'bg-sky-500/12 text-sky-700'
-                        : 'bg-black/[0.05] text-slate-500'
+                        ? 'bg-sky-500/15 text-sky-700'
+                        : 'bg-black/[0.06] text-slate-600'
                     }`}
                   >
-                    {item.count}
+                    {item.count > 99 ? '99+' : item.count}
                   </span>
                 )}
               </button>

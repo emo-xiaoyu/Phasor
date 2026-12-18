@@ -158,10 +158,10 @@ export function SettingsModal() {
             animate="visible"
             exit="exit"
             onClick={(e) => e.stopPropagation()}
-            className="apple-glass-panel flex h-[88vh] w-full max-w-6xl overflow-hidden rounded-2xl border border-slate-200/90 !bg-[#F7F8FA]"
+            className="apple-glass-panel flex h-[92dvh] w-full max-w-6xl overflow-hidden rounded-2xl border border-slate-200/90 !bg-[#F7F8FA] sm:h-[88vh]"
           >
-        {/* Left Navigation Sidebar */}
-        <aside className="flex w-60 shrink-0 flex-col border-r border-slate-200/70 bg-[#F4F5F7]">
+        {/* Left Navigation Sidebar (Desktop) */}
+        <aside className="hidden w-60 shrink-0 flex-col border-r border-slate-200/70 bg-[#F4F5F7] md:flex">
           <div className="flex h-[52px] shrink-0 items-center gap-2 border-b border-black/[0.05] px-4">
             <Settings2 className="h-4 w-4 shrink-0 text-slate-500" />
             <span className="text-[13.5px] font-semibold tracking-tight text-slate-900">
@@ -240,11 +240,29 @@ export function SettingsModal() {
 
         {/* Right Content Column with Aligned Sticky Header */}
         <div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-white">
-          <header className="flex h-[52px] shrink-0 items-center justify-between gap-3 border-b border-slate-100 bg-white/92 px-6 backdrop-blur-md">
-            <div className="flex min-w-0 items-center gap-2 text-xs">
-              <span className="shrink-0 font-medium text-slate-400">{activeMeta.groupTitle}</span>
-              <span className="text-slate-300">/</span>
-              <span className="inline-flex min-w-0 items-center gap-1.5 font-semibold text-slate-900">
+          <header className="flex h-[52px] shrink-0 items-center justify-between gap-2 border-b border-slate-100 bg-white/92 px-3 backdrop-blur-md sm:px-6">
+            <div className="flex min-w-0 flex-1 items-center gap-2 text-xs">
+              <select
+                aria-label={t.settings.title}
+                value={settingsTab}
+                onChange={(e) => openSettings(e.target.value as SettingsTab)}
+                className="max-w-[220px] truncate rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-900 outline-none focus:border-sky-400 md:hidden"
+              >
+                {groups.map((group) => (
+                  <optgroup key={group.title} label={group.title}>
+                    {group.items.map((item) => (
+                      <option key={item.id} value={item.id}>
+                        {t.settings.tabs[item.id]}
+                      </option>
+                    ))}
+                  </optgroup>
+                ))}
+              </select>
+              <span className="hidden shrink-0 font-medium text-slate-400 md:inline">
+                {activeMeta.groupTitle}
+              </span>
+              <span className="hidden text-slate-300 md:inline">/</span>
+              <span className="hidden min-w-0 items-center gap-1.5 font-semibold text-slate-900 md:inline-flex">
                 <ActiveTabIcon className="h-3.5 w-3.5 shrink-0 text-slate-700" />
                 <span className="truncate">{t.settings.tabs[settingsTab]}</span>
               </span>
