@@ -21,7 +21,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api';
 import { useI18n } from '../i18n';
-import { type InspectorTab, usePhasorStore } from '../store';
+import { INSPECTOR_PANEL_ORDER, type InspectorTab, usePhasorStore } from '../store';
 import { BrowserWorkbenchPane } from './BrowserWorkbenchPane';
 import { GitWorkbenchPane } from './GitWorkbenchPane';
 import { ProcessTreeView } from './ProcessTreeView';
@@ -572,6 +572,23 @@ export function InspectorPanel() {
     </div>
   );
 
+  const [keepBrowserAlive, setKeepBrowserAlive] = useState(
+    () => inspectorPanels.includes('preview') || Boolean(window.phasorDesktop?.isElectron)
+  );
+  useEffect(() => {
+    if (inspectorPanels.includes('preview') && !keepBrowserAlive) {
+      setKeepBrowserAlive(true);
+    }
+  }, [inspectorPanels, keepBrowserAlive]);
+
+  const renderedPanels = useMemo(
+    () =>
+      INSPECTOR_PANEL_ORDER.filter(
+        (id) => inspectorPanels.includes(id) || (id === 'preview' && keepBrowserAlive)
+      ),
+    [inspectorPanels, keepBrowserAlive]
+  );
+
   const renderBrowserPanel = () => (
     <BrowserWorkbenchPane
       task={task}
@@ -671,17 +688,23 @@ export function InspectorPanel() {
         />
       )}
 
-      {/* Vertically Stacked Active Panels */}
+      {/* Vertically Stacked Active Panels (keeps BrowserWorkbenchPane mounted off-screen when switched away) */}
       <div ref={stackContainerRef} className="flex min-h-0 flex-1 flex-col overflow-hidden">
-        {inspectorPanels.map((panelId, idx) => {
-          const prevPanel = idx > 0 ? inspectorPanels[idx - 1] : null;
+        {renderedPanels.map((panelId) => {
+          const isVisible = inspectorPanels.includes(panelId);
+          const visibleIdx = inspectorPanels.indexOf(panelId);
+          const prevPanel = visibleIdx > 0 ? inspectorPanels[visibleIdx - 1] : null;
           return (
             <div
               key={panelId}
-              style={{ flex: `${panelWeights[panelId] ?? 1} 1 0%` }}
-              className="flex min-h-[120px] flex-col overflow-hidden"
+              style={isVisible ? { flex: `${panelWeights[panelId] ?? 1} 1 0%` } : undefined}
+              className={
+                isVisible
+                  ? 'flex min-h-[120px] flex-col overflow-hidden'
+                  : 'pointer-events-none invisible fixed -left-[9999px] top-0 h-[800px] w-[1280px] overflow-hidden'
+              }
             >
-              {prevPanel && (
+              {isVisible && prevPanel && (
                 <div
                   onMouseDown={(e) => {
                     verticalDragRef.current = {

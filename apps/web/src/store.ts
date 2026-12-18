@@ -12,6 +12,7 @@ import {
   type BotGroup,
   type BotProfile,
   type BotStateSnapshot,
+  type BrowserControlState,
   type CanvasAccent,
   type CanvasLayoutPreset,
   type CanvasWindowLayout,
@@ -648,6 +649,7 @@ interface PhasorUiState {
   authModalState: AgentAuthModalState | null;
   previewFile: PreviewFileState | null;
   pickedBrowserElementsByTask: Record<string, PickedBrowserElement[]>;
+  browserControlByTask: Record<string, BrowserControlState>;
   pendingComposerInsert: { taskId: string; text: string; nonce: number } | null;
   composerFocusNonce: number;
   danmakuItems: DanmakuItem[];
@@ -970,6 +972,7 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
   authModalState: null,
   previewFile: null,
   pickedBrowserElementsByTask: {},
+  browserControlByTask: {},
   pendingComposerInsert: null,
   composerFocusNonce: 0,
   danmakuItems: [],
@@ -1770,6 +1773,16 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
     }
     if (evt.event === 'resource.updated') {
       set({ resourceSnapshot: evt.payload });
+      return;
+    }
+    if (evt.event === 'browser.control_changed') {
+      const ctrl = evt.payload;
+      set((state) => ({
+        browserControlByTask: {
+          ...state.browserControlByTask,
+          [ctrl.taskId]: ctrl
+        }
+      }));
       return;
     }
     if (evt.event === 'task.updated') {

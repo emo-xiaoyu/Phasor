@@ -52,6 +52,8 @@ import type {
   BotStateSnapshot,
   BotTrigger,
   BotWorkspaceFile,
+  BrowserControlState,
+  BrowserRecipeSummary,
   ChannelWebhook,
   ComputerActionAuditRecord,
   ConnectRuntimeTargetInput,
@@ -157,7 +159,25 @@ declare global {
         webContentsId: number,
         inputEvent: Record<string, unknown>
       ) => Promise<boolean>;
-      onWebviewOpenTab?: (callback: (url: string) => void) => () => void;
+      cdpSnapshot?: (payload: {
+        webContentsId: number;
+        scope?: 'viewport' | 'full_page' | 'subtree';
+        rootRef?: string;
+        maxElements?: number;
+        tabId?: string;
+      }) => Promise<Record<string, unknown>>;
+      cdpAction?: (payload: {
+        webContentsId: number;
+        action: string;
+        params?: Record<string, unknown>;
+      }) => Promise<Record<string, unknown>>;
+      clearBrowserPartition?: (
+        partition: string
+      ) => Promise<{ ok: boolean; partition: string; error?: string }>;
+      getBrowserDownloads?: (limit?: number) => Promise<Array<Record<string, unknown>>>;
+      onWebviewOpenTab?: (
+        callback: (payload: string | { url: string; openerWebContentsId?: number }) => void
+      ) => () => void;
       getSystemIntegrationStatus?: () => Promise<{
         osKeychainActive: boolean;
         protocolRegistered: boolean;
@@ -1191,6 +1211,49 @@ export const api = {
   deleteMobileDevice: (deviceId: string) =>
     request<{ ok: boolean }>(`/api/mobile/devices/${encodeURIComponent(deviceId)}`, {
       method: 'DELETE'
+    }),
+  getBrowserControl: (taskId?: string) =>
+    request<{
+      active: BrowserControlState | null;
+      states: BrowserControlState[];
+      bridge: { connected: boolean; rendererConnected: boolean; desktopHostConnected: boolean };
+    }>(`/api/browser/control${taskId ? `?taskId=${encodeURIComponent(taskId)}` : ''}`),
+  takeBrowserControl: (input: { taskId?: string; tabId?: string; reason?: string }) =>
+    request<BrowserControlState>('/api/browser/control/take-over', {
+      method: 'POST',
+      body: JSON.stringify(input)
+    }),
+  resumeBrowserControl: (input: { taskId?: string; tabId?: string }) =>
+    request<BrowserControlState>('/api/browser/control/resume', {
+      method: 'POST',
+      body: JSON.stringify(input)
+    }),
+  listBrowserRecipes: (taskId?: string) =>
+    request<{ recipes: BrowserRecipeSummary[]; recentTraceCount: number }>(
+      `/api/browser/recipes${taskId ? `?taskId=${encodeURIComponent(taskId)}` : ''}`
+    ),
+  saveBrowserRecipe: (input: {
+    name: string;
+    description?: string;
+    code?: string;
+    variables?: string[];
+    fromTrace?: boolean;
+    taskId?: string;
+  }) =>
+    request<BrowserRecipeSummary>('/api/browser/recipes', {
+      method: 'POST',
+      body: JSON.stringify(input)
+    }),
+  runBrowserRecipe: (input: {
+    name: string;
+    taskId?: string;
+    tabId?: string;
+    vars?: Record<string, unknown>;
+    timeoutMs?: number;
+  }) =>
+    request<Record<string, unknown>>('/api/browser/recipes/run', {
+      method: 'POST',
+      body: JSON.stringify(input)
     })
 };
 

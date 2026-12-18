@@ -322,8 +322,9 @@ export function startDaemon(options: DaemonOptions = {}) {
         wss.emit('connection', ws, request);
       });
     } else if (url.pathname === '/ws/browser-bridge') {
+      const role = url.searchParams.get('role') === 'desktop-host' ? 'desktop-host' : 'renderer';
       browserWss.handleUpgrade(request, socket, head, (ws) => {
-        runtime.browserBridge.attachClient(ws);
+        runtime.browserBridge.attachClient(ws, role);
       });
     } else if (url.pathname === '/ws/terminal') {
       const taskId = url.searchParams.get('taskId');

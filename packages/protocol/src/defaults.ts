@@ -132,7 +132,14 @@ export const DEFAULT_SETTINGS: PhasorSettings = {
   browserSkill: {
     enabled: true,
     allowEval: true,
+    allowScriptRunner: true,
     autoOpenInspector: true,
+    backgroundTaskTabs: true,
+    defaultProfileId: 'default',
+    profiles: [
+      { id: 'default', name: 'Default', partition: 'persist:phasor-default' },
+      { id: 'clean', name: 'Clean Sandbox', partition: 'persist:phasor-clean' }
+    ],
     screenshotRetentionHours: 24
   },
   computerUse: {

@@ -22,7 +22,7 @@ export const WORKBENCH_SKILL_NAME = 'phasor-workbench';
 export const WORKBENCH_SKILL_VERSION = 'phasor-workbench-v4';
 
 export const BROWSER_SKILL_NAME = 'phasor-browser';
-export const BROWSER_SKILL_VERSION = 'phasor-browser-v5';
+export const BROWSER_SKILL_VERSION = 'phasor-browser-v6';
 
 export const COMPUTER_SKILL_NAME = 'phasor-computer';
 export const COMPUTER_SKILL_VERSION = 'phasor-computer-v4';
@@ -192,19 +192,18 @@ When running inside Phasor, these environment variables are injected automatical
 - **Background scraping / external authenticated sites / deep frontend debugging → Allow CLI-native browser**: When the task requires headless background fetching, reusing an external logged-in browser session, or deep DevTools profiling/network inspection, you may use your CLI's built-in browser tool (e.g., native browser subagent, \`agent-browser\`, Playwright, or Chrome DevTools MCP).
 
 ## Method 1 (Preferred & Fastest): Native MCP Tools (\`phasor-workbench\`)
-- **Fast path (minimize round-trips)**: Call \`phasor_browser_*\` directly — do **NOT** call \`phasor_get_skill_guide\` first unless troubleshooting an error.
-  - Pass \`includeSnapshot: true\` on \`phasor_browser_navigate\` / \`click\` / \`type\` / \`select\` to receive the updated DOM/ARIA \`ref\` tree in the same turn.
-  - Use \`phasor_browser_batch({ actions: [...], includeFinalSnapshot: true })\` to execute multi-step flows (e.g. navigate → type → click → wait → snapshot) in **one single tool call**.
-- \`phasor_browser_navigate({ url, includeSnapshot })\` — Open an \`http://\` or \`https://\` URL in Phasor's built-in Inspector Browser tab (auto-opens the panel).
-- \`phasor_browser_batch({ actions, includeFinalSnapshot })\` — Run up to 15 sequential browser actions (\`navigate\`, \`click\`, \`type\`, \`select\`, \`hover\`, \`press_key\`, \`wait\`, \`scroll\`, \`snapshot\`, \`screenshot\`) in a single call.
-- \`phasor_browser_snapshot()\` — Capture a compact numbered interactive DOM/ARIA tree (\`e1\`, \`e2\`, ...) including buttons, inputs, dropdown options, and draggable targets.
-- \`phasor_browser_click({ ref, includeSnapshot })\` / \`phasor_browser_type({ ref, text, pressEnter, includeSnapshot })\` / \`phasor_browser_scroll({ deltaY })\`.
-- \`phasor_browser_select({ ref, value, label, index, includeSnapshot })\` — Choose an option in a native \`<select>\` or custom ARIA combobox/dropdown.
-- \`phasor_browser_drag({ sourceRef, targetRef, steps })\` — Drag and drop elements (supports both pointer/mouse dragging and HTML5 Drag-and-Drop).
-- \`phasor_browser_hover({ ref })\` / \`phasor_browser_press_key({ key, modifiers })\` / \`phasor_browser_wait({ selector, text, ms })\`.
-- \`phasor_browser_inspect({ ref, selector })\` — Read exact HTML, computed styles, bounding box, and framework source file/line (React/Vue/Svelte).
-- \`phasor_browser_screenshot()\` — Save a PNG screenshot and return its local \`filePath\`.
-- \`phasor_browser_console_logs()\` — Inspect browser console errors and warnings.
+- **Fast path (minimize LLM round-trips)**: Call \`phasor_browser_*\` directly — do **NOT** call \`phasor_get_skill_guide\` first unless troubleshooting an error.
+  - **Best for multi-step / branching / loops / multi-tab tasks**: Use \`phasor_browser_run({ code })\` to run an async JS snippet inside Phasor's isolated VM sandbox in **one single turn** (\`page.goto\`, \`page.click\`, \`page.fill\`, \`page.waitForSelector\`, \`page.waitForURL\`, \`page.waitForNetworkIdle\`, \`page.snapshot\`, \`page.fetch\`, \`task.newTab\`, \`Promise.all\`).
+  - **Best for linear sequences**: Use \`phasor_browser_batch({ actions: [...], includeFinalSnapshot: true })\` (up to 20 actions executed locally in one bridge frame).
+  - **Best for quick inspect**: Pass \`includeSnapshot: true\` on \`phasor_browser_navigate\` / \`click\` / \`type\` / \`select\` to receive the updated compact viewport AX/DOM \`ref\` tree in the same turn.
+- **Task-Scoped Isolated Tabs**: Actions automatically route to your task's dedicated tab (\`PHASOR_TASK_ID\`) and execute silently without stealing the user's active tab. Use \`phasor_browser_tabs({ action: "list" | "new" | "close" | "focus" })\` for multi-tab flows.
+- \`phasor_browser_snapshot({ scope: "viewport" | "full_page" | "subtree", root })\` — Capture a compact CDP Accessibility/DOM tree with persistent \`[e1]\` refs and unique \`loc=role:...\` locators, piercing same-origin iframes and cross-origin OOPIFs.
+- \`phasor_browser_click\` / \`phasor_browser_type\` (CDP \`Input.insertText\` for React, Monaco, and rich text editors) / \`phasor_browser_select\` / \`phasor_browser_drag\` / \`phasor_browser_hover\` / \`phasor_browser_press_key\` / \`phasor_browser_scroll\`.
+- \`phasor_browser_wait({ selector, text, state: "visible" | "hidden", url, networkIdleMs, ms })\` — Wait on element appearance/disappearance, URL transitions, or CDP network idle.
+- \`phasor_browser_handoff({ reason, waitForResume: true })\` — Pause and hand browser control to the user for login, 2FA, CAPTCHA, or approval; automatically resumes with a fresh snapshot when the user hands control back.
+- \`phasor_browser_set_files({ ref, files })\` / \`phasor_browser_handle_dialog({ accept, promptText })\` / \`phasor_browser_fetch({ url, method, headers, body })\`.
+- \`phasor_browser_recipes({ action: "list" | "save" | "run", name, vars })\` — Replay or save project-level QA scripts (\`.phasor/browser-recipes/*.mjs\`) to verify recurring flows in 1 turn.
+- \`phasor_browser_inspect({ ref, selector })\` / \`phasor_browser_screenshot()\` / \`phasor_browser_console_logs()\`.
 - \`phasor_get_skill_guide({ skillId: "phasor-browser" })\` — Only needed when checking live policy flags or diagnosing errors.
 
 ## Method 2 (Direct HTTP Fallback — works from any shell)
@@ -272,7 +271,10 @@ export function buildBrowserGuide(params: {
 - Browser skill enabled: \`${params.settings.enabled}\`
 - Desktop browser bridge connected: \`${params.bridgeConnected}\`
 - JS eval allowed: \`${params.settings.allowEval}\`
+- Programmable script runner (\`phasor_browser_run\`) allowed: \`${params.settings.allowScriptRunner !== false}\`
+- Background task-scoped tabs (non-intrusive): \`${params.settings.backgroundTaskTabs !== false}\`
 - Auto-open Inspector Browser tab on navigate: \`${params.settings.autoOpenInspector}\`
+- Default persistent profile: \`${params.settings.defaultProfileId || 'default'}\`
 
 ## Routing Policy (Browser vs CLI Browser vs Computer Control)
 - **Never prefer \`phasor-computer\` for web pages**: Always operate web pages via browser tools instead of desktop GUI control.

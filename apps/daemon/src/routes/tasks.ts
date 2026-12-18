@@ -82,6 +82,16 @@ export function registerTaskRoutes(
       | 'scroll'
       | 'eval'
       | 'reload'
+      | 'back'
+      | 'forward'
+      | 'list_tabs'
+      | 'new_tab'
+      | 'close_tab'
+      | 'focus_tab'
+      | 'set_files'
+      | 'handle_dialog'
+      | 'fetch'
+      | 'get_state'
   ) => async (c: Context) => {
     let body: Record<string, unknown> = {};
     try {
@@ -94,7 +104,11 @@ export function registerTaskRoutes(
       return c.json(result);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      const status = message.startsWith('BROWSER_BRIDGE_OFFLINE') ? 503 : 400;
+      const status = message.startsWith('BROWSER_BRIDGE_OFFLINE')
+        ? 503
+        : message.startsWith('BROWSER_USER_IN_CONTROL')
+          ? 423
+          : 400;
       return c.json({ error: message }, status);
     }
   };
@@ -113,6 +127,131 @@ export function registerTaskRoutes(
   app.post('/api/browser/scroll', handleBrowserPost('scroll'));
   app.post('/api/browser/eval', handleBrowserPost('eval'));
   app.post('/api/browser/reload', handleBrowserPost('reload'));
+  app.post('/api/browser/back', handleBrowserPost('back'));
+  app.post('/api/browser/forward', handleBrowserPost('forward'));
+  app.post('/api/browser/tabs/list', handleBrowserPost('list_tabs'));
+  app.post('/api/browser/tabs/new', handleBrowserPost('new_tab'));
+  app.post('/api/browser/tabs/close', handleBrowserPost('close_tab'));
+  app.post('/api/browser/tabs/focus', handleBrowserPost('focus_tab'));
+  app.post('/api/browser/set-files', handleBrowserPost('set_files'));
+  app.post('/api/browser/dialog', handleBrowserPost('handle_dialog'));
+  app.post('/api/browser/fetch', handleBrowserPost('fetch'));
+  app.post('/api/browser/state', handleBrowserPost('get_state'));
+
+  app.post('/api/browser/batch', async (c) => {
+    let body: Record<string, unknown> = {};
+    try {
+      body = (await c.req.json()) as Record<string, unknown>;
+    } catch {
+      body = {};
+    }
+    try {
+      return c.json(await runtime.executeBrowserBatch(body));
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      const status = message.startsWith('BROWSER_BRIDGE_OFFLINE')
+        ? 503
+        : message.startsWith('BROWSER_USER_IN_CONTROL')
+          ? 423
+          : 400;
+      return c.json({ error: message }, status);
+    }
+  });
+
+  app.post('/api/browser/run', async (c) => {
+    let body: Record<string, unknown> = {};
+    try {
+      body = (await c.req.json()) as Record<string, unknown>;
+    } catch {
+      body = {};
+    }
+    try {
+      return c.json(await runtime.executeBrowserScript(body));
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      const status = message.startsWith('BROWSER_BRIDGE_OFFLINE')
+        ? 503
+        : message.startsWith('BROWSER_USER_IN_CONTROL')
+          ? 423
+          : 400;
+      return c.json({ error: message }, status);
+    }
+  });
+
+  app.get('/api/browser/control', (c) => {
+    const taskId = c.req.query('taskId') || undefined;
+    return c.json(runtime.getBrowserControlStates(taskId));
+  });
+
+  app.post('/api/browser/control/handoff', async (c) => {
+    const body = (await c.req.json().catch(() => ({}))) as {
+      taskId?: string;
+      tabId?: string;
+      reason?: string;
+      waitForResume?: boolean;
+      timeoutMs?: number;
+    };
+    return c.json(await runtime.requestBrowserHandoff(body));
+  });
+
+  app.post('/api/browser/control/take-over', async (c) => {
+    const body = (await c.req.json().catch(() => ({}))) as {
+      taskId?: string;
+      tabId?: string;
+      reason?: string;
+    };
+    return c.json(runtime.takeBrowserUserControl(body));
+  });
+
+  app.post('/api/browser/control/resume', async (c) => {
+    const body = (await c.req.json().catch(() => ({}))) as {
+      taskId?: string;
+      tabId?: string;
+    };
+    return c.json(runtime.resumeBrowserAgentControl(body));
+  });
+
+  app.get('/api/browser/recipes', (c) => {
+    const taskId = c.req.query('taskId') || undefined;
+    return c.json(runtime.listBrowserRecipes(taskId));
+  });
+
+  app.post('/api/browser/recipes', async (c) => {
+    const body = (await c.req.json().catch(() => ({}))) as {
+      name: string;
+      description?: string;
+      code?: string;
+      variables?: string[];
+      fromTrace?: boolean;
+      taskId?: string;
+    };
+    try {
+      return c.json(runtime.saveBrowserRecipe(body));
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+    }
+  });
+
+  app.post('/api/browser/recipes/run', async (c) => {
+    const body = (await c.req.json().catch(() => ({}))) as {
+      name: string;
+      taskId?: string;
+      tabId?: string;
+      vars?: Record<string, unknown>;
+      timeoutMs?: number;
+    };
+    try {
+      return c.json(await runtime.runBrowserRecipe(body));
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      const status = message.startsWith('BROWSER_BRIDGE_OFFLINE')
+        ? 503
+        : message.startsWith('BROWSER_USER_IN_CONTROL')
+          ? 423
+          : 400;
+      return c.json({ error: message }, status);
+    }
+  });
 
   app.get('/api/browser/console', (c) => {
     const taskId = c.req.query('taskId') || undefined;

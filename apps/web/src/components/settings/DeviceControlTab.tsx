@@ -50,9 +50,18 @@ export function DeviceControlTab() {
   const browserCfg = settings.browserSkill ?? {
     enabled: true,
     allowEval: true,
+    allowScriptRunner: true,
     autoOpenInspector: true,
+    backgroundTaskTabs: true,
+    defaultProfileId: 'default',
+    profiles: [
+      { id: 'default', name: 'Default', partition: 'persist:phasor-default' },
+      { id: 'clean', name: 'Clean Sandbox', partition: 'persist:phasor-clean' }
+    ],
     screenshotRetentionHours: 24
   };
+  const [clearingPartition, setClearingPartition] = useState<string | null>(null);
+  const [partitionNotice, setPartitionNotice] = useState<string | null>(null);
 
   const computerCfg = settings.computerUse ?? {
     enabled: false,
@@ -570,6 +579,130 @@ export function DeviceControlTab() {
                 }`}
               />
             </button>
+          </div>
+
+          <div className="flex items-center justify-between gap-4">
+            <div>
+              <div className="text-xs font-semibold text-slate-800">
+                {isZh ? '后台任务隔离标签页（不抢占当前视图）' : 'Isolated background task tabs'}
+              </div>
+              <div className="mt-0.5 text-xs text-slate-500">
+                {isZh
+                  ? '每个 Agent 任务在专属标签页静默执行，不打断你在前台浏览其他页面'
+                  : 'Give each agent task its own tab and run in background without stealing your active tab'}
+              </div>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={browserCfg.backgroundTaskTabs !== false}
+              onClick={() => updateBrowserCfg({ backgroundTaskTabs: !(browserCfg.backgroundTaskTabs !== false) })}
+              className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${
+                browserCfg.backgroundTaskTabs !== false ? 'bg-slate-900' : 'bg-slate-200'
+              }`}
+            >
+              <span
+                className={`block h-4 w-4 translate-y-0.5 rounded-full bg-white shadow transition-transform ${
+                  browserCfg.backgroundTaskTabs !== false ? 'translate-x-4.5' : 'translate-x-0.5'
+                }`}
+              />
+            </button>
+          </div>
+
+          <div className="flex items-center justify-between gap-4">
+            <div>
+              <div className="text-xs font-semibold text-slate-800">
+                {isZh ? '允许可编程浏览器脚本 (phasor_browser_run)' : 'Allow programmable browser scripts (phasor_browser_run)'}
+              </div>
+              <div className="mt-0.5 text-xs text-slate-500">
+                {isZh
+                  ? '允许 Agent 在受控隔离沙箱中单轮执行多步条件脚本、多标签并发与可复用 Recipe'
+                  : 'Allow agents to execute multi-step conditional scripts and reusable recipes in an isolated VM sandbox'}
+              </div>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={browserCfg.allowScriptRunner !== false}
+              onClick={() => updateBrowserCfg({ allowScriptRunner: !(browserCfg.allowScriptRunner !== false) })}
+              className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${
+                browserCfg.allowScriptRunner !== false ? 'bg-slate-900' : 'bg-slate-200'
+              }`}
+            >
+              <span
+                className={`block h-4 w-4 translate-y-0.5 rounded-full bg-white shadow transition-transform ${
+                  browserCfg.allowScriptRunner !== false ? 'translate-x-4.5' : 'translate-x-0.5'
+                }`}
+              />
+            </button>
+          </div>
+
+          <div className="flex items-center justify-between gap-4">
+            <div>
+              <div className="text-xs font-semibold text-slate-800">
+                {isZh ? '默认浏览器持久化档案 (Session Partition)' : 'Default persistent browser profile'}
+              </div>
+              <div className="mt-0.5 text-xs text-slate-500">
+                {isZh
+                  ? '持久化保留已登录态与 Cookie；可按需切换或一键清空该档案缓存'
+                  : 'Persist cookies and login sessions per profile; switch or clear profile storage anytime'}
+              </div>
+              {partitionNotice && (
+                <div className="mt-1 text-[11px] font-medium text-emerald-700">{partitionNotice}</div>
+              )}
+            </div>
+            <div className="flex items-center gap-2">
+              <select
+                value={browserCfg.defaultProfileId || 'default'}
+                onChange={(e) => updateBrowserCfg({ defaultProfileId: e.target.value })}
+                className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800 focus:border-slate-400 focus:outline-none"
+              >
+                {(browserCfg.profiles ?? [
+                  { id: 'default', name: 'Default', partition: 'persist:phasor-default' },
+                  { id: 'clean', name: 'Clean Sandbox', partition: 'persist:phasor-clean' }
+                ]).map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+              {window.phasorDesktop?.clearBrowserPartition && (
+                <button
+                  type="button"
+                  disabled={Boolean(clearingPartition)}
+                  onClick={() => {
+                    const activeProf = (browserCfg.profiles ?? []).find(
+                      (p) => p.id === (browserCfg.defaultProfileId || 'default')
+                    );
+                    const partition = activeProf?.partition ?? 'persist:phasor-default';
+                    setClearingPartition(partition);
+                    setPartitionNotice(null);
+                    void window.phasorDesktop
+                      ?.clearBrowserPartition?.(partition)
+                      .then((res) => {
+                        setPartitionNotice(
+                          res?.ok
+                            ? isZh
+                              ? `已清理档案缓存（${partition}）`
+                              : `Cleared storage for ${partition}`
+                            : res?.error || 'Failed'
+                        );
+                        setTimeout(() => setPartitionNotice(null), 3500);
+                      })
+                      .finally(() => setClearingPartition(null));
+                  }}
+                  className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-50 disabled:opacity-50"
+                >
+                  {clearingPartition
+                    ? isZh
+                      ? '清理中...'
+                      : 'Clearing...'
+                    : isZh
+                      ? '清理缓存'
+                      : 'Clear Data'}
+                </button>
+              )}
+            </div>
           </div>
 
           <div className="flex items-center justify-between gap-4">

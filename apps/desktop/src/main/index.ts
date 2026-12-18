@@ -12,13 +12,18 @@ import {
   nativeImage,
   Notification,
   safeStorage,
+  session as electronSession,
   shell,
   Tray,
   webContents
 } from 'electron';
+import { CdpSessionManager } from './browser-cdp';
+import { DesktopBrowserHost, sanitizeBrowserPartition } from './browser-host';
 import { ensureDaemonRunning } from './daemon-manager';
 
 const TRAY_IDLE_RECLAIM_MS = 60_000;
+const cdpManager = new CdpSessionManager();
+const desktopBrowserHost = new DesktopBrowserHost(cdpManager);
 
 let mainWindow: BrowserWindow | null = null;
 let pendingWindowPromise: Promise<BrowserWindow> | null = null;
@@ -173,6 +178,79 @@ function registerIpcHandlers(): void {
       }
     }
   );
+
+  ipcMain.handle('phasor:webview-cdp-snapshot', async (_event, payload: unknown) => {
+    if (!payload || typeof payload !== 'object') {
+      return { fallbackRequired: true, reason: 'Invalid payload' };
+    }
+    const { webContentsId, scope, rootRef, maxElements, tabId } = payload as {
+      webContentsId?: number;
+      scope?: 'viewport' | 'full_page' | 'subtree';
+      rootRef?: string;
+      maxElements?: number;
+      tabId?: string;
+    };
+    if (typeof webContentsId !== 'number' || !Number.isInteger(webContentsId)) {
+      return { fallbackRequired: true, reason: 'Invalid webContentsId' };
+    }
+    try {
+      return await cdpManager.captureSnapshot(webContentsId, {
+        scope,
+        rootRef,
+        maxElements,
+        tabId
+      });
+    } catch (err) {
+      return {
+        fallbackRequired: true,
+        reason: err instanceof Error ? err.message : String(err)
+      };
+    }
+  });
+
+  ipcMain.handle('phasor:webview-cdp-action', async (_event, payload: unknown) => {
+    if (!payload || typeof payload !== 'object') {
+      return { fallbackRequired: true, reason: 'Invalid payload' };
+    }
+    const { webContentsId, action, params } = payload as {
+      webContentsId?: number;
+      action?: string;
+      params?: Record<string, unknown>;
+    };
+    if (typeof webContentsId !== 'number' || !Number.isInteger(webContentsId) || !action) {
+      return { fallbackRequired: true, reason: 'Invalid webContentsId or action' };
+    }
+    try {
+      return await cdpManager.executeAction(webContentsId, action, params ?? {});
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : String(err)
+      };
+    }
+  });
+
+  ipcMain.handle('phasor:webview-clear-partition', async (_event, partitionRaw: unknown) => {
+    const partition = sanitizeBrowserPartition(partitionRaw);
+    try {
+      const ses = electronSession.fromPartition(partition);
+      await ses.clearStorageData();
+      await ses.clearCache();
+      return { ok: true, partition };
+    } catch (err) {
+      return {
+        ok: false,
+        partition,
+        error: err instanceof Error ? err.message : String(err)
+      };
+    }
+  });
+
+  ipcMain.handle('phasor:webview-downloads', (_event, limit?: unknown) => {
+    const cap = typeof limit === 'number' && Number.isFinite(limit) ? limit : 15;
+    return cdpManager.getRecentDownloads(cap);
+  });
+
   ipcMain.handle('phasor:confirm-close', (_event, action: unknown) => {
     if (action === 'quit') {
       isQuitting = true;
@@ -458,6 +536,14 @@ async function createMainWindow(daemonUrl: string): Promise<BrowserWindow> {
     webPreferences.nodeIntegration = false;
     webPreferences.contextIsolation = true;
     webPreferences.sandbox = true;
+    if (typeof params.partition === 'string' && params.partition.trim()) {
+      const safePartition = sanitizeBrowserPartition(params.partition);
+      params.partition = safePartition;
+      webPreferences.partition = safePartition;
+      cdpManager.hookDownloadPartition(safePartition);
+    } else {
+      cdpManager.hookDownloadPartition('persist:phasor-default');
+    }
     const src = typeof params.src === 'string' ? params.src.trim() : '';
     if (src && src !== 'about:blank' && !/^https?:\/\//i.test(src)) {
       event.preventDefault();
@@ -733,6 +819,8 @@ if (!gotSingleInstanceLock) {
   app.on('before-quit', () => {
     isQuitting = true;
     cancelTrayReclaimTimer();
+    desktopBrowserHost.dispose();
+    cdpManager.dispose();
   });
 
   app.on('will-quit', () => {
@@ -767,6 +855,8 @@ if (!gotSingleInstanceLock) {
       const daemonUrl = await ensureDaemonRunning({ masterKeyHex });
       activeDaemonUrl = daemonUrl;
       process.env.PHASOR_DAEMON_URL = daemonUrl;
+      cdpManager.hookDownloadPartition('persist:phasor-default');
+      desktopBrowserHost.start(daemonUrl);
       registerGlobalEmergencyStopHotkey(daemonUrl);
       createSystemTray();
       app.on('web-contents-created', (_event, contents) => {
@@ -779,7 +869,10 @@ if (!gotSingleInstanceLock) {
         });
         contents.setWindowOpenHandler(({ url }) => {
           if (/^https?:\/\//i.test(url) && mainWindow && !mainWindow.isDestroyed()) {
-            mainWindow.webContents.send('phasor:webview-open-tab', url);
+            mainWindow.webContents.send('phasor:webview-open-tab', {
+              url,
+              openerWebContentsId: contents.id
+            });
           }
           return { action: 'deny' };
         });
