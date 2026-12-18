@@ -17,6 +17,15 @@
       "category": "developer",
       "versions": [
         {
+          "version": "4.1.0",
+          "buildVersion": "5",
+          "date": "2026-12-18",
+          "localizedDescription": "Phasor v4.1.0: Native SFSpeechRecognizer voice-to-text, desktop project hotword correction, optional auto-send toggle, AVSpeechSynthesizer reply read-aloud, and in-app update notifications.",
+          "downloadURL": "https://github.com/emo-xiaoyu/Phasor/releases/download/v4.1.0/Phasor-4.1.0-ios-unsigned.ipa",
+          "size": 4700000,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "4.0.0",
           "buildVersion": "4",
           "date": "2026-12-18",
@@ -31,7 +40,9 @@
         "privacy": {
           "NSCameraUsageDescription": "Scan the Phasor desktop pairing QR code.",
           "NSFaceIDUsageDescription": "Protect saved desktop host tokens with Face ID.",
-          "NSLocalNetworkUsageDescription": "Connect to your Phasor desktop daemon on the local Wi-Fi network."
+          "NSLocalNetworkUsageDescription": "Connect to your Phasor desktop daemon on the local Wi-Fi network.",
+          "NSMicrophoneUsageDescription": "Use the microphone for voice dictation to your desktop coding agents.",
+          "NSSpeechRecognitionUsageDescription": "Use on-device speech recognition for voice prompt input."
         }
       }
     }
