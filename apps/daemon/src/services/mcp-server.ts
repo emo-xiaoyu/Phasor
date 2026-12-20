@@ -81,7 +81,8 @@ export const PHASOR_MCP_TOOLS: McpToolDefinition[] = [
         repoPath: { type: 'string' },
         agentId: {
           type: 'string',
-          enum: ['antigravity', 'claude', 'codex', 'pi', 'dsh', 'gemini', 'opencode', 'codebuddy', 'workbuddy', 'omp', 'grok', 'simulator']
+          description:
+            'Target agent ID (built-in engine such as antigravity, claude, codex, pi, dsh, gemini, opencode, codebuddy, workbuddy, omp, grok, simulator, or any registered Custom ACP / Plugin agent slug).'
         },
         model: { type: 'string' },
         priority: { type: 'string', enum: ['low', 'medium', 'high', 'urgent'] },
@@ -117,7 +118,8 @@ export const PHASOR_MCP_TOOLS: McpToolDefinition[] = [
         prompt: { type: 'string' },
         agentId: {
           type: 'string',
-          enum: ['antigravity', 'claude', 'codex', 'pi', 'dsh', 'gemini', 'opencode', 'codebuddy', 'workbuddy', 'omp', 'grok', 'simulator']
+          description:
+            'Target agent ID (built-in engine such as antigravity, claude, codex, pi, dsh, gemini, opencode, codebuddy, workbuddy, omp, grok, simulator, or any registered Custom ACP / Plugin agent slug).'
         },
         model: { type: 'string' }
       },
@@ -134,7 +136,8 @@ export const PHASOR_MCP_TOOLS: McpToolDefinition[] = [
         taskId: { type: 'string' },
         targetAgentId: {
           type: 'string',
-          enum: ['antigravity', 'claude', 'codex', 'pi', 'dsh', 'gemini', 'opencode', 'codebuddy', 'workbuddy', 'omp', 'grok', 'simulator']
+          description:
+            'Target agent ID (built-in engine or any registered Custom ACP / Plugin agent slug).'
         },
         reason: { type: 'string' },
         additionalInstruction: { type: 'string' }
@@ -933,7 +936,8 @@ export const PHASOR_MCP_TOOLS: McpToolDefinition[] = [
         title: { type: 'string', description: 'Short worker role name (e.g. tax-rules, promo-tests)' },
         agentId: {
           type: 'string',
-          enum: ['antigravity', 'claude', 'codex', 'pi', 'dsh', 'gemini', 'opencode', 'codebuddy', 'workbuddy', 'omp', 'grok', 'simulator']
+          description:
+            'Target agent ID (built-in engine such as antigravity, claude, codex, pi, dsh, gemini, opencode, codebuddy, workbuddy, omp, grok, simulator, or any registered Custom ACP / Plugin agent slug).'
         },
         prompt: { type: 'string', description: 'Focused instruction for the worker agent' },
         worktreeMode: {
@@ -1025,6 +1029,32 @@ export const PHASOR_MCP_TOOLS: McpToolDefinition[] = [
     }
   }
 ];
+
+export interface DynamicMcpToolsProvider {
+  listTools(runtime: PhasorRuntime): McpToolDefinition[];
+  callTool(
+    runtime: PhasorRuntime,
+    name: string,
+    args: Record<string, unknown>,
+    ctx?: McpCallContext
+  ): Promise<{ handled: false } | { handled: true; data?: unknown; error?: string }>;
+}
+
+let dynamicToolsProvider: DynamicMcpToolsProvider | null = null;
+
+export function registerDynamicMcpToolsProvider(provider: DynamicMcpToolsProvider | null): void {
+  dynamicToolsProvider = provider;
+}
+
+export function getRegisteredMcpTools(runtime?: PhasorRuntime): McpToolDefinition[] {
+  if (!runtime || !dynamicToolsProvider) {
+    return PHASOR_MCP_TOOLS;
+  }
+  const extra = dynamicToolsProvider.listTools(runtime);
+  if (extra.length === 0) return PHASOR_MCP_TOOLS;
+  const builtinNames = new Set(PHASOR_MCP_TOOLS.map((t) => t.name));
+  return [...PHASOR_MCP_TOOLS, ...extra.filter((t) => !builtinNames.has(t.name))];
+}
 
 function toolSuccess(data: unknown) {
   return {
@@ -1615,7 +1645,7 @@ export async function handleMcpJsonRpc(
           jsonrpc: '2.0',
           id,
           result: {
-            tools: PHASOR_MCP_TOOLS
+            tools: getRegisteredMcpTools(runtime)
           }
         };
 
@@ -1632,6 +1662,16 @@ export async function handleMcpJsonRpc(
             id,
             error: { code: -32602, message: 'Missing tool name in tools/call' }
           };
+        }
+        if (dynamicToolsProvider) {
+          const pluginRes = await dynamicToolsProvider.callTool(runtime, toolName, toolArgs, ctx);
+          if (pluginRes.handled) {
+            return {
+              jsonrpc: '2.0',
+              id,
+              result: pluginRes.error ? toolError(pluginRes.error) : toolSuccess(pluginRes.data)
+            };
+          }
         }
         const result = await executeToolCall(runtime, toolName, toolArgs, ctx);
         return { jsonrpc: '2.0', id, result };

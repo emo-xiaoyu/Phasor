@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { AGENT_SKILL_TARGET_SPECS } from '@phasor/adapters';
 import type {
   AgentDetection,
   AgentSkillTargetStatus,
@@ -27,102 +28,7 @@ export const BROWSER_SKILL_VERSION = 'phasor-browser-v6';
 export const COMPUTER_SKILL_NAME = 'phasor-computer';
 export const COMPUTER_SKILL_VERSION = 'phasor-computer-v4';
 
-interface SkillTargetDirSpec {
-  id: string;
-  agentId: string;
-  label: string;
-  relRoot: string[];
-  alwaysDetected?: boolean;
-}
-
-const TARGET_DIR_SPECS: SkillTargetDirSpec[] = [
-  {
-    id: 'agents-shared',
-    agentId: 'antigravity',
-    label: 'Shared Agents (~/.agents/skills)',
-    relRoot: ['.agents', 'skills'],
-    alwaysDetected: true
-  },
-  {
-    id: 'phasor-builtin',
-    agentId: 'simulator',
-    label: 'Phasor Built-in (~/.phasor/skills)',
-    relRoot: ['.phasor', 'skills'],
-    alwaysDetected: true
-  },
-  {
-    id: 'claude',
-    agentId: 'claude',
-    label: 'Claude Code (~/.claude/skills)',
-    relRoot: ['.claude', 'skills']
-  },
-  {
-    id: 'codex',
-    agentId: 'codex',
-    label: 'Codex CLI (~/.codex/skills)',
-    relRoot: ['.codex', 'skills']
-  },
-  {
-    id: 'antigravity',
-    agentId: 'antigravity',
-    label: 'Antigravity (~/.gemini/antigravity/skills)',
-    relRoot: ['.gemini', 'antigravity', 'skills']
-  },
-  {
-    id: 'gemini',
-    agentId: 'gemini',
-    label: 'Gemini CLI (~/.gemini/skills)',
-    relRoot: ['.gemini', 'skills']
-  },
-  {
-    id: 'gemini-config',
-    agentId: 'gemini',
-    label: 'Gemini Config (~/.gemini/config/skills)',
-    relRoot: ['.gemini', 'config', 'skills']
-  },
-  {
-    id: 'opencode',
-    agentId: 'opencode',
-    label: 'OpenCode (~/.config/opencode/skills)',
-    relRoot: ['.config', 'opencode', 'skills']
-  },
-  {
-    id: 'pi',
-    agentId: 'pi',
-    label: 'Pi CLI (~/.pi/agent/skills)',
-    relRoot: ['.pi', 'agent', 'skills']
-  },
-  {
-    id: 'codebuddy',
-    agentId: 'codebuddy',
-    label: 'CodeBuddy (~/.codebuddy/skills)',
-    relRoot: ['.codebuddy', 'skills']
-  },
-  {
-    id: 'workbuddy',
-    agentId: 'workbuddy',
-    label: 'WorkBuddy (~/.workbuddy/skills)',
-    relRoot: ['.workbuddy', 'skills']
-  },
-  {
-    id: 'omp',
-    agentId: 'omp',
-    label: 'OMP (~/.omp/agent/skills)',
-    relRoot: ['.omp', 'agent', 'skills']
-  },
-  {
-    id: 'grok',
-    agentId: 'grok',
-    label: 'Grok (~/.grok/skills)',
-    relRoot: ['.grok', 'skills']
-  },
-  {
-    id: 'kimi',
-    agentId: 'kimi',
-    label: 'Kimi CLI (~/.kimi/skills)',
-    relRoot: ['.kimi', 'skills']
-  }
-];
+const TARGET_DIR_SPECS = AGENT_SKILL_TARGET_SPECS;
 
 export function buildWorkbenchSkillStub(): string {
   return `---

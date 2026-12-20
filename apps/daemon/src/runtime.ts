@@ -1,4 +1,4 @@
-import { execFile, execFileSync, spawn } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -8,27 +8,23 @@ import {
   type AdapterProviderConfig,
   type AgentLoginController,
   CUSTOM_ACP_AGENT_PRESETS,
+  buildAgentApiKeyEnv,
   buildLocalTokenPlanBalance,
   checkAgentLatestVersion,
-  compactAntigravityConversation,
   detectAgents,
   detectAgentsLive,
   disposeAcpSessionPool,
   enrichBalanceWithConfiguredTier,
   extractPiEnvProviders,
   getAdapter,
+  getAgentDefaultProviderProtocol,
   getAgentLifecycleMeta,
   getCachedAgents,
   getDetectedSystemProxy,
   getIsolatedSlotDirIfOwned,
   hasSecretEnvKey,
-  inferModelContextWindowTokens,
-  inferProviderModelSpec,
-  parseTokenSpecCount,
   inspectQuotaProfileAuth,
   invalidateAntigravityProbeCache,
-  normalizeAnthropicSdkBaseUrl,
-  normalizeOpenAiBaseUrl,
   probeAcpAgent,
   probeApiBalance,
   provisionIsolatedAccountSlot,
@@ -44,10 +40,8 @@ import {
   buildAgentSwitchContextPrompt,
   buildForkPrompt,
   buildHandoverPrompt,
-  applyGitHunk,
   type GitHunkAction,
   captureGitDiff,
-  captureGitDiffAsync,
   collectAgentSwitchContextNodes,
   commitWorktreeChanges,
   commitWorktreeChangesAsync,
@@ -62,8 +56,6 @@ import {
 import {
   BuiltinAgentIdSchema,
   classifyAgentError,
-  getSlashCommandsForAgent,
-  resolveSlashCommandFromList,
   type AgentSlashCommand,
   type ExecuteSlashCommandInput,
   type ExecuteSlashCommandResult,
@@ -114,16 +106,12 @@ import type {
   CustomAcpAgentConfig,
   DaemonLogEntry,
   DiffResponse,
-  DirectoryEntryItem,
   DirectoryListingResponse,
-  DirectoryRootItem,
   DiscoveredMcpServer,
   DiscoveredSkill,
   EventNode,
   ExecutionMode,
   ForkNodeInput,
-  GitBranchInfo,
-  GitCommitInfo,
   GitOverview,
   HandoverInput,
   LanAccessInfo,
@@ -195,17 +183,16 @@ import {
 import { runBrowserScript } from './services/browser-script-runner.js';
 import {
   buildBuiltinSkillGuide,
-  buildWorkbenchSkillStub,
   inspectAllBuiltinSkills,
-  installBuiltinSkills,
-  syncInstalledBuiltinSkills,
-  syncWorkbenchSkillToAllAgents
+  installBuiltinSkills
 } from './services/builtin-skills.js';
 import {
   ComputerUseManager,
   recommendComputerUseLayer
 } from './services/computer-use/index.js';
 import { MobileDeviceRegistry, MobilePushDispatcher } from './services/mobile-push.js';
+import { registerDynamicMcpToolsProvider } from './services/mcp-server.js';
+import { PluginManager } from './services/plugin-manager.js';
 import { SandboxDesktopManager } from './services/sandbox-desktop.js';
 import {
   buildOrchestrationGuide,
@@ -234,6 +221,48 @@ import {
   listLocalDirectories as listLocalDirectoriesImpl,
   pickLocalFolderDialog as pickLocalFolderDialogImpl
 } from './services/fs-service.js';
+import { CanvasPipelineRunner } from './services/canvas-pipeline-runner.js';
+import {
+  addPatternToTaskGitignore,
+  applyTaskWorktreeGitHunk,
+  captureTaskDiff,
+  captureTaskDiffAsync,
+  getTaskGitBranchDiff,
+  getTaskGitCommitDiff,
+  getTaskGitCommitFileDiff,
+  getTaskGitFileHistory,
+  getTaskGitOverview,
+  listTasksWorktrees,
+  runTaskGitAction,
+  type TaskGitAction
+} from './services/git-workbench.js';
+import {
+  ensureWorkbenchMcpBridgeAndSkills,
+  getWorkbenchMcpScriptPath as getWorkbenchMcpScriptPathImpl
+} from './services/mcp-bridge-script.js';
+import {
+  fetchProviderModelsFromEndpoint,
+  mergePhasorSettingsPatch,
+  sanitizePhasorSettings,
+  testHttpEndpointConnectivity,
+  testProviderEndpointConnection
+} from './services/settings-service.js';
+import {
+  executeTaskSlashCommand,
+  listMergedAgentSlashCommands
+} from './services/slash-command-runner.js';
+import {
+  createTaskWorkspaceDirectory,
+  deleteTaskWorkspacePath,
+  listTaskWorkspaceFiles,
+  openAllowedLocalPath,
+  readTaskArtifactFile,
+  renameTaskWorkspacePath,
+  resolveSafeWorktreeTarget as resolveSafeWorktreeTargetImpl,
+  resolveTaskRawMediaFile,
+  WorkspaceFilesCache,
+  writeTaskWorkspaceFile
+} from './services/workspace-fs.js';
 import { matchSpecialistMention, SPECIALIST_PRESETS } from './specialists.js';
 
 type EventListener = (evt: WsEvent) => void;
@@ -517,10 +546,8 @@ export class PhasorRuntime {
     { session: AgentLoginSession; controller: AgentLoginController }
   >();
   private readonly nativeCommandsByAgent = new Map<AgentId, AdapterNativeCommand[]>();
-  private readonly workspaceFilesCache = new Map<
-    string,
-    { rootDir: string; files: string[]; expiresAt: number }
-  >();
+  private readonly workspaceFilesCache = new WorkspaceFilesCache();
+  private readonly canvasPipelineRunner: CanvasPipelineRunner;
   private readonly logger: DaemonLogger;
   private readonly startedAtMs = Date.now();
   private readonly bot: PhasorBotController;
@@ -533,6 +560,7 @@ export class PhasorRuntime {
   readonly mobileDevices: MobileDeviceRegistry;
   readonly mobilePush: MobilePushDispatcher;
   readonly sandboxDesktop: SandboxDesktopManager;
+  readonly plugins: PluginManager;
 
   constructor(private readonly dataDir: string) {
     this.logger = new DaemonLogger(dataDir);
@@ -547,6 +575,62 @@ export class PhasorRuntime {
     this.mobileDevices = new MobileDeviceRegistry(dataDir);
     this.mobilePush = new MobilePushDispatcher(this.mobileDevices);
     this.sandboxDesktop = new SandboxDesktopManager();
+    this.canvasPipelineRunner = new CanvasPipelineRunner({
+      getSettings: () => this.store.getSettings(),
+      saveCanvasPipelines: (nextPipelines) => {
+        const cur = this.store.getSettings();
+        this.store.saveSettings({ ...cur, canvasPipelines: nextPipelines });
+        this.broadcast({ event: 'settings.updated', payload: this.getSanitizedSettings() });
+      },
+      getTask: (taskId) => this.store.getTask(taskId),
+      listTaskNodes: (taskId) => this.listTreeNodes(taskId),
+      startDownstreamRun: (targetTaskId, input) => this.startRun(targetTaskId, input),
+      log: (level, message) => this.log(level, 'canvas-pipeline', message)
+    });
+    this.plugins = new PluginManager({
+      dataDir,
+      getPluginStates: () => this.store.getSettings().pluginStates ?? {},
+      savePluginStates: (nextStates) => {
+        const cur = this.store.getSettings();
+        this.store.saveSettings({ ...cur, pluginStates: nextStates });
+      },
+      getWorkspaceDirs: () => {
+        const settings = this.store.getSettings();
+        const dirs = new Set<string>();
+        for (const proj of settings.projects ?? []) {
+          if (proj.repoPath) dirs.add(proj.repoPath);
+        }
+        for (const t of this.store.listTasks()) {
+          if (t.worktreePath) dirs.add(t.worktreePath);
+          if (t.repoPath) dirs.add(t.repoPath);
+        }
+        return [...dirs];
+      },
+      getTaskSummary: (taskId) => {
+        const t = taskId ? this.store.getTask(taskId) : this.store.listTasks()[0];
+        if (!t) return null;
+        return {
+          id: t.id,
+          title: t.title,
+          status: t.status,
+          repoPath: t.repoPath,
+          worktreePath: t.worktreePath
+        };
+      },
+      onChanged: (pluginId) => {
+        this.syncAllCustomAcpAgents();
+        const count = this.plugins.listInstalledPlugins(true).length;
+        this.broadcast({
+          event: 'plugins.updated',
+          payload: { count, ...(pluginId ? { pluginId } : {}) }
+        });
+      },
+      onLog: (level, message) => this.log(level, 'plugins', message)
+    });
+    registerDynamicMcpToolsProvider({
+      listTools: (rt) => rt.plugins.listDynamicMcpTools(),
+      callTool: (rt, name, args, ctx) => rt.plugins.invokeDynamicMcpTool(name, args, ctx?.taskId)
+    });
     this.worktreesRoot = path.join(dataDir, 'worktrees');
     setDiscoveryCacheFile(path.join(dataDir, 'agents-cache.json'));
     for (const [scopeKey, tools] of Object.entries(this.store.getAllowedToolsMap())) {
@@ -556,7 +640,7 @@ export class PhasorRuntime {
     this.healOrphanedRuns();
     this.healEmptyWorktrees();
     this.healImplicitTransportDefaults();
-    syncCustomAcpAgents(this.store.getSettings().customAcpAgents ?? []);
+    this.syncAllCustomAcpAgents();
     this.ensureWorkbenchControlSkill();
     setRuntimeProxySettings(this.store.getSettings().proxy);
     this.log('info', 'daemon', `Phasor runtime initialized (dataDir=${dataDir})`);
@@ -641,6 +725,7 @@ export class PhasorRuntime {
     disposeAcpSessionPool();
     this.browserBridge.dispose();
     this.computerUse.dispose();
+    this.plugins.dispose();
     this.bot.dispose();
     this.workspaceFilesCache.clear();
     this.store.dispose();
@@ -991,7 +1076,20 @@ export class PhasorRuntime {
     // Probe live balances for API-key accounts (e.g. non-default dsh or Pi vendor keys)
     void this.refreshApiKeyProfileBalances(forceRefresh).catch(() => {});
 
-    return live;
+    const pluginIcons = new Map(
+      this.plugins
+        .getActivePluginAcpAgents()
+        .map((item) => [item.config.id, { iconSvg: item.iconSvg, accentColor: item.accentColor }])
+    );
+    return live.map((agent) => {
+      const meta = pluginIcons.get(agent.id);
+      if (!meta) return agent;
+      return {
+        ...agent,
+        iconSvg: meta.iconSvg ?? agent.iconSvg ?? null,
+        accentColor: meta.accentColor ?? agent.accentColor ?? null
+      };
+    });
   }
 
   private async probeSingleProfileBalance(
@@ -1128,8 +1226,23 @@ export class PhasorRuntime {
     return settled.filter((x): x is ProviderBalanceSnapshot => x !== null);
   }
 
+  private syncAllCustomAcpAgents(): void {
+    const manual = this.store.getSettings().customAcpAgents ?? [];
+    const manualIds = new Set(manual.map((a) => a.id));
+    const fromPlugins = this.plugins
+      .getActivePluginAcpAgents()
+      .map((item) => item.config)
+      .filter((cfg) => !manualIds.has(cfg.id));
+    syncCustomAcpAgents([...manual, ...fromPlugins]);
+  }
+
   listSpecialists(): SpecialistPreset[] {
-    return this.store.listSpecialists(SPECIALIST_PRESETS);
+    const base = this.store.listSpecialists(SPECIALIST_PRESETS);
+    const seenHandles = new Set(base.map((s) => s.handle.toLowerCase()));
+    const extra = this.plugins
+      .getActivePluginSpecialists()
+      .filter((s) => !seenHandles.has(s.handle.toLowerCase()));
+    return [...base, ...extra];
   }
 
   upsertSpecialist(input: UpsertSpecialistInput): SpecialistPreset {
@@ -1171,303 +1284,22 @@ export class PhasorRuntime {
   }
 
   getSanitizedSettings(): PhasorSettings {
-    const raw = this.store.getSettings();
-    const engines: PhasorSettings['engines'] = {};
-    for (const [id, cfg] of Object.entries(raw.engines)) {
-      engines[id] = {
-        ...cfg,
-        hasApiKey: Boolean(cfg.apiKey),
-        apiKey: cfg.apiKey ? '••••••••' : '',
-        providers: cfg.providers.map((p) => ({
-          ...p,
-          apiKey: p.apiKey ? '••••••••' : ''
-        }))
-      };
-    }
-    const channels = {
-      ...raw.channels,
-      accessToken: raw.channels.accessToken ? '••••••••' : '',
-      hasCloudflareNamedToken: Boolean(raw.channels.cloudflareNamedToken),
-      cloudflareNamedToken: raw.channels.cloudflareNamedToken ? '••••••••' : '',
-      webhooks: raw.channels.webhooks.map((w) => ({
-        ...w,
-        secret: w.secret ? '••••••••' : ''
-      }))
-    };
-    const providers = (raw.providers ?? []).map((p) => ({
-      ...p,
-      models: (p.models ?? []).map((m) => inferProviderModelSpec(m)),
-      hasApiKey: Boolean(p.apiKey),
-      apiKey: p.apiKey ? '••••••••' : ''
-    }));
-    const taskPlugins = (raw.taskPlugins ?? []).map((pl) => {
-      const sanitizedCfg: Record<string, string> = {};
-      let hasToken = false;
-      for (const [k, v] of Object.entries(pl.config ?? {})) {
-        if (/token|key|secret|password/i.test(k)) {
-          if (v) hasToken = true;
-          sanitizedCfg[k] = v ? '••••••••' : '';
-        } else {
-          sanitizedCfg[k] = v;
-        }
-      }
-      return { ...pl, hasToken, config: sanitizedCfg };
-    });
-    const bot = {
-      ...raw.bot,
-      im: {
-        ...raw.bot.im,
-        hasTelegramToken: Boolean(raw.bot.im.telegramBotToken),
-        telegramBotToken: raw.bot.im.telegramBotToken ? '••••••••' : '',
-        hasFeishuSecret: Boolean(raw.bot.im.feishuAppSecret),
-        feishuAppSecret: raw.bot.im.feishuAppSecret ? '••••••••' : '',
-        feishuVerificationToken: raw.bot.im.feishuVerificationToken ? '••••••••' : ''
-      }
-    };
-    const remote = {
-      ...raw.remote,
-      relay: {
-        ...(raw.remote.relay ?? {
-          enabled: false,
-          relayUrl: '',
-          deviceId: '',
-          sharedSecret: '',
-          e2eeEnabled: true
-        }),
-        hasSharedSecret: Boolean(raw.remote.relay?.sharedSecret),
-        sharedSecret: raw.remote.relay?.sharedSecret ? '••••••••' : ''
-      }
-    };
-    const voice = {
-      ...raw.voice,
-      hasCustomSttApiKey: Boolean(raw.voice?.customSttApiKey),
-      customSttApiKey: raw.voice?.customSttApiKey ? '••••••••' : ''
-    };
-    const webSearch = {
-      ...raw.webSearch,
-      hasTavilyApiKey: Boolean(raw.webSearch?.tavilyApiKey),
-      tavilyApiKey: raw.webSearch?.tavilyApiKey ? '••••••••' : '',
-      hasBochaApiKey: Boolean(raw.webSearch?.bochaApiKey),
-      bochaApiKey: raw.webSearch?.bochaApiKey ? '••••••••' : '',
-      hasBraveApiKey: Boolean(raw.webSearch?.braveApiKey),
-      braveApiKey: raw.webSearch?.braveApiKey ? '••••••••' : ''
-    };
-    const customAcpAgents = (raw.customAcpAgents ?? []).map((agent) => {
-      const sanitizedEnv: Record<string, string> = {};
-      for (const [k, v] of Object.entries(agent.env ?? {})) {
-        sanitizedEnv[k] = /token|key|secret|password|auth/i.test(k) && v ? '••••••••' : v;
-      }
-      return { ...agent, env: sanitizedEnv };
-    });
-    return { ...raw, engines, customAcpAgents, channels, providers, taskPlugins, remote, voice, webSearch, bot };
+    return sanitizePhasorSettings(this.store.getSettings());
   }
 
   updateSettings(patch: Partial<PhasorSettings>): PhasorSettings {
     const cur = this.store.getSettings();
-    const nextEngines: PhasorSettings['engines'] = { ...cur.engines };
-
-    if (patch.engines) {
-      for (const [id, incoming] of Object.entries(patch.engines)) {
-        const prev = cur.engines[id];
-        const resolvedApiKey =
-          incoming.apiKey === '••••••••' ? (prev?.apiKey ?? '') : (incoming.apiKey ?? '');
-        const prevProvMap = new Map((prev?.providers ?? []).map((p) => [p.id, p]));
-        const resolvedProviders = (incoming.providers ?? []).map((p) => ({
-          ...p,
-          apiKey: p.apiKey === '••••••••' ? (prevProvMap.get(p.id)?.apiKey ?? '') : (p.apiKey ?? '')
-        }));
-        nextEngines[id] = {
-          ...incoming,
-          apiKey: resolvedApiKey,
-          providers: resolvedProviders
-        };
-      }
-    }
-
-    let nextChannels = cur.channels;
-    if (patch.channels) {
-      const prevWhMap = new Map(cur.channels.webhooks.map((w) => [w.id, w]));
-      nextChannels = {
-        ...cur.channels,
-        ...patch.channels,
-        accessToken:
-          patch.channels.accessToken === '••••••••'
-            ? cur.channels.accessToken
-            : (patch.channels.accessToken ?? cur.channels.accessToken),
-        cloudflareNamedToken:
-          patch.channels.cloudflareNamedToken === '••••••••'
-            ? (cur.channels.cloudflareNamedToken ?? '')
-            : (patch.channels.cloudflareNamedToken ?? cur.channels.cloudflareNamedToken ?? ''),
-        webhooks: (patch.channels.webhooks ?? cur.channels.webhooks).map((w) => ({
-          ...w,
-          secret: w.secret === '••••••••' ? (prevWhMap.get(w.id)?.secret ?? '') : (w.secret ?? '')
-        }))
-      };
-    }
-
-    let nextProviders = cur.providers ?? [];
-    if (patch.providers) {
-      const prevMap = new Map(nextProviders.map((p) => [p.id, p]));
-      nextProviders = patch.providers.map((p) => ({
-        ...p,
-        models: (p.models ?? []).map((m) => inferProviderModelSpec(m)),
-        apiKey: p.apiKey === '••••••••' ? (prevMap.get(p.id)?.apiKey ?? '') : (p.apiKey ?? '')
-      }));
-    }
-
-    let nextTaskPlugins = cur.taskPlugins ?? [];
-    if (patch.taskPlugins) {
-      const prevMap = new Map(nextTaskPlugins.map((pl) => [pl.id, pl]));
-      nextTaskPlugins = patch.taskPlugins.map((pl) => {
-        const prevCfg = prevMap.get(pl.id)?.config ?? {};
-        const mergedCfg: Record<string, string> = {};
-        for (const [k, v] of Object.entries(pl.config ?? {})) {
-          mergedCfg[k] = v === '••••••••' ? (prevCfg[k] ?? '') : v;
-        }
-        return { ...pl, config: mergedCfg };
-      });
-    }
-
-    let nextBot = cur.bot;
-    if (patch.bot) {
-      const incomingIm = patch.bot.im ?? cur.bot.im;
-      nextBot = {
-        ...cur.bot,
-        ...patch.bot,
-        im: {
-          ...cur.bot.im,
-          ...incomingIm,
-          telegramBotToken:
-            incomingIm.telegramBotToken === '••••••••'
-              ? cur.bot.im.telegramBotToken
-              : (incomingIm.telegramBotToken ?? cur.bot.im.telegramBotToken),
-          feishuAppSecret:
-            incomingIm.feishuAppSecret === '••••••••'
-              ? cur.bot.im.feishuAppSecret
-              : (incomingIm.feishuAppSecret ?? cur.bot.im.feishuAppSecret),
-          feishuVerificationToken:
-            incomingIm.feishuVerificationToken === '••••••••'
-              ? cur.bot.im.feishuVerificationToken
-              : (incomingIm.feishuVerificationToken ?? cur.bot.im.feishuVerificationToken)
-        }
-      };
-    }
-
-    let nextRemote = cur.remote;
-    if (patch.remote) {
-      const prevRelay = cur.remote.relay ?? {
-        enabled: false,
-        relayUrl: '',
-        deviceId: '',
-        sharedSecret: '',
-        e2eeEnabled: true
-      };
-      const incomingRelay = patch.remote.relay;
-      nextRemote = {
-        ...cur.remote,
-        ...patch.remote,
-        relay: incomingRelay
-          ? {
-              ...prevRelay,
-              ...incomingRelay,
-              sharedSecret:
-                incomingRelay.sharedSecret === '••••••••'
-                  ? prevRelay.sharedSecret
-                  : (incomingRelay.sharedSecret ?? prevRelay.sharedSecret)
-            }
-          : prevRelay
-      };
-    }
-
-    let nextVoice = cur.voice;
-    if (patch.voice) {
-      nextVoice = {
-        ...cur.voice,
-        ...patch.voice,
-        customSttApiKey:
-          patch.voice.customSttApiKey === '••••••••'
-            ? cur.voice.customSttApiKey
-            : (patch.voice.customSttApiKey ?? cur.voice.customSttApiKey)
-      };
-    }
-
-    let nextWebSearch = cur.webSearch;
-    if (patch.webSearch) {
-      nextWebSearch = {
-        ...cur.webSearch,
-        ...patch.webSearch,
-        tavilyApiKey:
-          patch.webSearch.tavilyApiKey === '••••••••'
-            ? cur.webSearch.tavilyApiKey
-            : (patch.webSearch.tavilyApiKey ?? cur.webSearch.tavilyApiKey),
-        bochaApiKey:
-          patch.webSearch.bochaApiKey === '••••••••'
-            ? cur.webSearch.bochaApiKey
-            : (patch.webSearch.bochaApiKey ?? cur.webSearch.bochaApiKey),
-        braveApiKey:
-          patch.webSearch.braveApiKey === '••••••••'
-            ? cur.webSearch.braveApiKey
-            : (patch.webSearch.braveApiKey ?? cur.webSearch.braveApiKey)
-      };
-    }
-
-    const nextCustomAcpAgents = patch.customAcpAgents
-      ? patch.customAcpAgents.map((agent) => {
-          const prev = (cur.customAcpAgents ?? []).find((p) => p.id === agent.id);
-          const mergedEnv: Record<string, string> = {};
-          for (const [k, v] of Object.entries(agent.env ?? {})) {
-            mergedEnv[k] = v === '••••••••' && prev?.env?.[k] ? prev.env[k] : v;
-          }
-          return { ...agent, env: mergedEnv };
-        })
-      : (cur.customAcpAgents ?? []);
-
-    const next: PhasorSettings = {
-      engines: nextEngines,
-      customAcpAgents: nextCustomAcpAgents,
-      proxy: patch.proxy ? { ...cur.proxy, ...patch.proxy } : cur.proxy,
-      quotaDisplay: patch.quotaDisplay
-        ? { ...cur.quotaDisplay, ...patch.quotaDisplay }
-        : cur.quotaDisplay,
-      accounts: patch.accounts ? { ...cur.accounts, ...patch.accounts } : cur.accounts,
-      providers: nextProviders,
-      notifications: patch.notifications
-        ? { ...cur.notifications, ...patch.notifications }
-        : cur.notifications,
-      taskPlugins: nextTaskPlugins,
-      permissions: patch.permissions
-        ? { ...cur.permissions, ...patch.permissions }
-        : cur.permissions,
-      git: patch.git ? { ...cur.git, ...patch.git } : cur.git,
-      projects: patch.projects ?? cur.projects,
-      snippets: patch.snippets ?? cur.snippets,
-      skills: patch.skills ? { ...cur.skills, ...patch.skills } : cur.skills,
-      mcp: patch.mcp ? { ...cur.mcp, ...patch.mcp } : cur.mcp,
-      channels: nextChannels,
-      remote: nextRemote,
-      board: patch.board ? { ...cur.board, ...patch.board } : cur.board,
-      orchestration: patch.orchestration
-        ? { ...cur.orchestration, ...patch.orchestration }
-        : cur.orchestration,
-      browserSkill: patch.browserSkill
-        ? { ...cur.browserSkill, ...patch.browserSkill }
-        : cur.browserSkill,
-      computerUse: patch.computerUse
-        ? { ...cur.computerUse, ...patch.computerUse }
-        : cur.computerUse,
-      webSearch: nextWebSearch,
-      resources: patch.resources ? { ...cur.resources, ...patch.resources } : cur.resources,
-      voice: nextVoice,
-      general: patch.general ? { ...cur.general, ...patch.general } : cur.general,
-      bot: nextBot
-    };
+    const next = mergePhasorSettingsPatch(cur, patch);
     this.store.saveSettings(next);
-    if (patch.customAcpAgents) {
-      syncCustomAcpAgents(next.customAcpAgents);
+    if (patch.customAcpAgents || patch.pluginStates) {
+      this.syncAllCustomAcpAgents();
+    }
+    if (patch.projects) {
+      this.plugins.reloadFromDisk();
     }
     setRuntimeProxySettings(next.proxy);
     if (patch.providers) {
-      const providerById = new Map(nextProviders.map((p) => [p.id, p]));
+      const providerById = new Map((next.providers ?? []).map((p) => [p.id, p]));
       for (const task of this.store.listTasks()) {
         if (!task.activeProfileId?.startsWith('provider:')) continue;
         const provId = task.activeProfileId.slice('provider:'.length);
@@ -1495,7 +1327,9 @@ export class PhasorRuntime {
       this.bot.syncLifecycle();
     }
     this.log('info', 'settings', `Updated settings (${Object.keys(patch).join(', ')})`);
-    return this.getSanitizedSettings();
+    const sanitized = this.getSanitizedSettings();
+    this.broadcast({ event: 'settings.updated', payload: sanitized });
+    return sanitized;
   }
 
   listCustomAcpPresets() {
@@ -1896,26 +1730,7 @@ export class PhasorRuntime {
     status: number | null;
     detail: string;
   }> {
-    const started = Date.now();
-    try {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 5000);
-      const res = await fetch(urlStr, { method: 'GET', signal: controller.signal });
-      clearTimeout(timer);
-      return {
-        ok: res.status < 500,
-        latencyMs: Date.now() - started,
-        status: res.status,
-        detail: `HTTP ${res.status} (${Date.now() - started}ms)`
-      };
-    } catch (err) {
-      return {
-        ok: false,
-        latencyMs: Date.now() - started,
-        status: null,
-        detail: err instanceof Error ? err.message : String(err)
-      };
-    }
+    return testHttpEndpointConnectivity(urlStr);
   }
 
   async openLocalPath(
@@ -1930,346 +1745,27 @@ export class PhasorRuntime {
     targetPath: string,
     app: 'explorer' | 'default' | 'vscode' | 'cursor' | 'notepad' = 'explorer'
   ): Promise<{ ok: boolean; error?: string }> {
-    const knownPaths = new Set<string>([this.dataDir, path.join(this.dataDir, 'skills')]);
-    const allowedRoots: string[] = [path.resolve(this.dataDir)];
-    const tasks = this.store.listTasks();
-    for (const agent of await this.detectAgents(false)) {
-      if (agent.configFilePath) knownPaths.add(path.resolve(agent.configFilePath));
-    }
-    for (const task of tasks) {
-      const wt = path.resolve(task.worktreePath);
-      const repo = path.resolve(task.repoPath);
-      knownPaths.add(wt);
-      knownPaths.add(repo);
-      allowedRoots.push(wt, repo);
-    }
-    for (const proj of this.store.getSettings().projects) {
-      const repo = path.resolve(proj.repoPath);
-      knownPaths.add(repo);
-      allowedRoots.push(repo);
-    }
-    for (const sk of this.listSkills()) {
-      knownPaths.add(path.resolve(sk.dirPath));
-      knownPaths.add(path.resolve(sk.skillFilePath));
-    }
-    for (const srv of this.listMcpServers()) {
-      if (srv.configPath) knownPaths.add(path.resolve(srv.configPath));
-    }
-
-    let resolved = path.resolve(targetPath);
-    const isInsideRoot = (candidate: string, root: string): boolean => {
-      const normCand = process.platform === 'win32' ? candidate.toLowerCase() : candidate;
-      const normRoot = process.platform === 'win32' ? root.toLowerCase() : root;
-      const rel = path.relative(normRoot, normCand);
-      return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
-    };
-    const allowed =
-      knownPaths.has(resolved) || allowedRoots.some((root) => isInsideRoot(resolved, root));
-    if (!allowed) return { ok: false, error: 'Path not allowed' };
-
-    // If a task's worktree was cleaned up or does not exist on disk, fall back to the same relative path inside repoPath.
-    if (!fs.existsSync(resolved)) {
-      for (const task of tasks) {
-        const wt = path.resolve(task.worktreePath);
-        const repo = path.resolve(task.repoPath);
-        if (isInsideRoot(resolved, wt) && fs.existsSync(repo)) {
-          const rel = path.relative(wt, resolved);
-          const fallback = rel ? path.join(repo, rel) : repo;
-          if (fs.existsSync(fallback)) {
-            resolved = fallback;
-            break;
-          }
-        }
-      }
-    }
-
-    const exists = fs.existsSync(resolved);
-    const isFile = exists && fs.statSync(resolved).isFile();
-    const target = exists ? resolved : path.dirname(resolved);
-    if (!fs.existsSync(target)) {
-      return { ok: false, error: 'Target path does not exist' };
-    }
-
-    const spawnDetached = (
-      cmd: string,
-      args: string[],
-      opts?: { shell?: boolean; windowsHide?: boolean; windowsVerbatimArguments?: boolean }
-    ): boolean => {
-      try {
-        const child = spawn(cmd, args, {
-          detached: true,
-          stdio: 'ignore',
-          shell: opts?.shell ?? false,
-          // Explicit windowsHide: false is critical on Windows for GUI apps (Explorer/Notepad/Code/Cursor),
-          // because hide-windows.ts defaults undefined windowsHide to true.
-          windowsHide: opts?.windowsHide ?? false,
-          ...(opts?.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {})
-        });
-        child.on('error', () => {});
-        child.unref();
-        return true;
-      } catch {
-        return false;
-      }
-    };
-
-    const resolveWinBin = (name: string): string | null => {
-      try {
-        const out = execFileSync('where.exe', [name], {
-          encoding: 'utf8',
-          windowsHide: true,
-          timeout: 1500
-        });
-        const first = out
-          .split(/\r?\n/)
-          .map((l) => l.trim())
-          .find((l) => l.length > 0 && fs.existsSync(l));
-        return first ?? null;
-      } catch {
-        return null;
-      }
-    };
-
-    const launchWinEditor = (
-      exeCandidates: string[],
-      cliName: string,
-      displayName: string
-    ): { ok: boolean; error?: string } => {
-      const foundExe = exeCandidates.find((p) => fs.existsSync(p));
-      if (foundExe) {
-        return { ok: spawnDetached(foundExe, [target], { windowsHide: false }) };
-      }
-      const fromPath = resolveWinBin(cliName);
-      if (fromPath) {
-        if (/\.(cmd|bat)$/i.test(fromPath)) {
-          return {
-            ok: spawnDetached('cmd.exe', ['/d', '/c', `"${fromPath}"`, `"${target}"`], {
-              windowsHide: true,
-              windowsVerbatimArguments: true
-            })
-          };
-        }
-        return { ok: spawnDetached(fromPath, [target], { windowsHide: false }) };
-      }
-      return { ok: false, error: `${displayName} not found on this machine` };
-    };
-
-    if (app === 'vscode') {
-      if (process.platform === 'win32') {
-        const winCandidates = [
-          process.env.LOCALAPPDATA
-            ? path.join(process.env.LOCALAPPDATA, 'Programs', 'Microsoft VS Code', 'Code.exe')
-            : '',
-          'C:\\Program Files\\Microsoft VS Code\\Code.exe',
-          'C:\\Program Files (x86)\\Microsoft VS Code\\Code.exe'
-        ].filter(Boolean);
-        return launchWinEditor(winCandidates, 'code', 'VS Code');
-      }
-      return { ok: spawnDetached('code', [target]) };
-    }
-
-    if (app === 'cursor') {
-      if (process.platform === 'win32') {
-        const winCandidates = [
-          process.env.LOCALAPPDATA
-            ? path.join(process.env.LOCALAPPDATA, 'Programs', 'cursor', 'Cursor.exe')
-            : '',
-          'C:\\Program Files\\cursor\\Cursor.exe'
-        ].filter(Boolean);
-        return launchWinEditor(winCandidates, 'cursor', 'Cursor');
-      }
-      return { ok: spawnDetached('cursor', [target]) };
-    }
-
-    if (app === 'notepad') {
-      if (process.platform === 'win32') {
-        const notepadExe = process.env.SystemRoot
-          ? path.join(process.env.SystemRoot, 'System32', 'notepad.exe')
-          : 'notepad.exe';
-        return { ok: spawnDetached(notepadExe, [target], { windowsHide: false }) };
-      }
-      if (process.platform === 'darwin') {
-        return { ok: spawnDetached('open', ['-a', 'TextEdit', target]) };
-      }
-      return { ok: spawnDetached('xdg-open', [target]) };
-    }
-
-    if (app === 'default') {
-      if (process.platform === 'win32') {
-        return {
-          ok: spawnDetached('cmd.exe', ['/d', '/c', 'start', '""', `"${target}"`], {
-            windowsHide: true,
-            windowsVerbatimArguments: true
-          })
-        };
-      }
-      const cmd = process.platform === 'darwin' ? 'open' : 'xdg-open';
-      return { ok: spawnDetached(cmd, [target]) };
-    }
-
-    // Default: reveal in OS File Explorer / Finder
-    if (process.platform === 'win32') {
-      if (isFile) {
-        return {
-          ok: spawnDetached('explorer.exe', [`/select,"${resolved}"`], {
-            windowsHide: false,
-            windowsVerbatimArguments: true
-          })
-        };
-      }
-      return { ok: spawnDetached('explorer.exe', [target], { windowsHide: false }) };
-    }
-    if (process.platform === 'darwin') {
-      return { ok: spawnDetached('open', isFile ? ['-R', resolved] : [target]) };
-    }
-    return { ok: spawnDetached('xdg-open', [isFile ? path.dirname(resolved) : target]) };
+    const detected = await this.detectAgents(false);
+    return openAllowedLocalPath({
+      targetPath,
+      app,
+      dataDir: this.dataDir,
+      tasks: this.store.listTasks(),
+      projects: this.store.getSettings().projects,
+      agentConfigPaths: detected
+        .map((a) => a.configFilePath)
+        .filter((p): p is string => Boolean(p)),
+      skills: this.listSkills(),
+      mcpServers: this.listMcpServers()
+    });
   }
 
   private invalidateWorkspaceFilesCache(taskId?: string): void {
-    if (!taskId) {
-      this.workspaceFilesCache.clear();
-      return;
-    }
-    const task = this.store.getTask(taskId);
-    this.workspaceFilesCache.delete(taskId);
-    if (!task) return;
-    const targetDirs = new Set(
-      [task.worktreePath, task.repoPath]
-        .filter(Boolean)
-        .map((dir) => path.resolve(dir))
-    );
-    for (const [cachedId, entry] of this.workspaceFilesCache.entries()) {
-      if (targetDirs.has(entry.rootDir)) {
-        this.workspaceFilesCache.delete(cachedId);
-      }
-    }
+    this.workspaceFilesCache.invalidate(taskId, taskId ? this.store.getTask(taskId) : undefined);
   }
 
   listWorkspaceFiles(taskId: string): string[] {
-    const task = this.store.getTask(taskId);
-    const rootDir =
-      task && fs.existsSync(task.worktreePath)
-        ? path.resolve(task.worktreePath)
-        : task && task.repoPath && fs.existsSync(task.repoPath)
-          ? path.resolve(task.repoPath)
-          : '';
-    if (!task || !rootDir) return [];
-
-    const now = Date.now();
-    const cached = this.workspaceFilesCache.get(taskId);
-    if (cached && cached.rootDir === rootDir && cached.expiresAt > now) {
-      return cached.files;
-    }
-
-    const storeCachedFiles = (result: string[]): string[] => {
-      if (this.workspaceFilesCache.size >= 16 && !this.workspaceFilesCache.has(taskId)) {
-        const oldestKey = this.workspaceFilesCache.keys().next().value;
-        if (oldestKey !== undefined) {
-          this.workspaceFilesCache.delete(oldestKey);
-        }
-      }
-      this.workspaceFilesCache.set(taskId, {
-        rootDir,
-        files: result,
-        expiresAt: now + 8000
-      });
-      return result;
-    };
-
-    const maxFiles = 4000;
-    const isGitRoot = fs.existsSync(path.join(rootDir, '.git'));
-    const changed = isGitRoot ? listGitChangedFiles(rootDir) : [];
-    const files: string[] = [];
-    const seen = new Set<string>();
-    const IGNORED_DIRS = new Set([
-      '.git',
-      'node_modules',
-      'dist',
-      '__pycache__',
-      '.venv',
-      'venv',
-      '.next',
-      '.nuxt',
-      'target'
-    ]);
-    const isIgnoredPath = (rel: string) => {
-      const segments = rel.replace(/\\/g, '/').split('/');
-      return segments.some((seg) => IGNORED_DIRS.has(seg));
-    };
-
-    for (const f of changed) {
-      const normalized = f.replace(/\\/g, '/');
-      if (!normalized || isIgnoredPath(normalized) || seen.has(normalized)) continue;
-      seen.add(normalized);
-      files.push(normalized);
-    }
-
-    if (isGitRoot) {
-      try {
-        const out = execFileSync(
-          'git',
-          ['ls-files', '-z', '--cached', '--others', '--exclude-standard'],
-          {
-            cwd: rootDir,
-            encoding: 'utf8',
-            windowsHide: true,
-            maxBuffer: 12 * 1024 * 1024,
-            stdio: ['ignore', 'pipe', 'ignore']
-          }
-        );
-        for (const entry of out.split('\0')) {
-          const trimmed = entry.trim().replace(/\\/g, '/');
-          if (!trimmed || isIgnoredPath(trimmed) || seen.has(trimmed)) continue;
-          seen.add(trimmed);
-          files.push(trimmed);
-          if (files.length >= maxFiles) break;
-        }
-        if (files.length > 0) {
-          return storeCachedFiles(files);
-        }
-      } catch {
-        // Fall back to directory walk when git ls-files is unavailable
-      }
-    }
-
-    const walk = (dir: string, relBase: string, depth: number) => {
-      if (depth > 10 || files.length >= maxFiles) return;
-      let entries: fs.Dirent[];
-      try {
-        entries = fs.readdirSync(dir, { withFileTypes: true });
-      } catch {
-        return;
-      }
-      entries.sort((a, b) => a.name.localeCompare(b.name));
-      for (const entry of entries) {
-        if (files.length >= maxFiles) break;
-        if (IGNORED_DIRS.has(entry.name)) continue;
-        const rel = relBase ? `${relBase}/${entry.name}` : entry.name;
-        const fullPath = path.join(dir, entry.name);
-        if (entry.isDirectory()) {
-          walk(fullPath, rel, depth + 1);
-        } else if (entry.isFile()) {
-          if (!seen.has(rel)) {
-            seen.add(rel);
-            files.push(rel);
-          }
-        } else if (entry.isSymbolicLink()) {
-          try {
-            const st = fs.statSync(fullPath);
-            if (st.isDirectory()) {
-              walk(fullPath, rel, depth + 1);
-            } else if (st.isFile() && !seen.has(rel)) {
-              seen.add(rel);
-              files.push(rel);
-            }
-          } catch {
-            // Skip broken symlinks
-          }
-        }
-      }
-    };
-    walk(rootDir, '', 0);
-    return storeCachedFiles(files);
+    return listTaskWorkspaceFiles(this.store.getTask(taskId), this.workspaceFilesCache);
   }
 
   listTasks(): Task[] {
@@ -4040,293 +3536,11 @@ export class PhasorRuntime {
   }
 
   private getWorkbenchMcpScriptPath(): string {
-    return path.join(os.homedir(), '.phasor', 'bin', 'phasor-mcp.cjs');
+    return getWorkbenchMcpScriptPathImpl();
   }
 
   private ensureWorkbenchControlSkill(): void {
-    try {
-      const mcpPath = this.getWorkbenchMcpScriptPath();
-      fs.mkdirSync(path.dirname(mcpPath), { recursive: true });
-      const mcpSource = `#!/usr/bin/env node
-'use strict';
-const readline = require('node:readline');
-
-const DAEMON_URL = (process.env.PHASOR_DAEMON_URL || 'http://127.0.0.1:4318').replace(/\\/+$/, '');
-const TASK_ID = process.env.PHASOR_TASK_ID || '';
-const RUN_ID = process.env.PHASOR_RUN_ID || '';
-const ACCESS_TOKEN = (process.env.PHASOR_ACCESS_TOKEN || '').trim();
-
-const LOCAL_TOOLS = [
-  {
-    name: 'phasor_get_task_context',
-    description: 'Read the current Phasor task metadata, checklist, parent topic, and child sub-topics.',
-    inputSchema: { type: 'object', properties: { taskId: { type: 'string' } } }
-  },
-  {
-    name: 'phasor_update_checklist',
-    description: 'Update or check off checklist items on the current Phasor task.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        taskId: { type: 'string' },
-        completeText: { type: 'string', description: 'Substring of a checklist item to mark as done' },
-        addItems: { type: 'array', items: { type: 'string' }, description: 'New checklist item titles to append' },
-        items: {
-          type: 'array',
-          items: { type: 'object', properties: { id: { type: 'string' }, text: { type: 'string' }, done: { type: 'boolean' } }, required: ['text', 'done'] }
-        }
-      }
-    }
-  },
-  {
-    name: 'phasor_spawn_subtopic',
-    description:
-      '[EXPLICIT SUB-TOPIC ONLY] Spawn a collaborating sub-topic under the current Phasor task. After spawning all requested sub-topics, briefly tell the user what was created and END YOUR TURN immediately without polling or sleeping — Phasor will collect all results and wake you automatically.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        title: { type: 'string' },
-        initialPrompt: { type: 'string' },
-        prompt: { type: 'string' },
-        agentId: { type: 'string' },
-        worktreeMode: { type: 'string', enum: ['shared_parent', 'isolated'] }
-      },
-      required: ['title']
-    }
-  },
-  {
-    name: 'phasor_advance_status',
-    description: 'Advance the current Phasor task status on the Kanban board (e.g. to "review" or "done").',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        taskId: { type: 'string' },
-        status: { type: 'string', enum: ['todo', 'planning', 'running', 'review', 'done'] }
-      },
-      required: ['status']
-    }
-  }
-];
-const LOCAL_TOOL_NAMES = new Set(LOCAL_TOOLS.map((t) => t.name));
-
-function send(obj) {
-  process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...obj }) + '\\n');
-}
-
-function authHeaders(extra) {
-  return {
-    'Content-Type': 'application/json',
-    'X-Phasor-Mcp-Bridge': 'stdio',
-    ...(TASK_ID ? { 'X-Phasor-Task-Id': TASK_ID } : {}),
-    ...(RUN_ID ? { 'X-Phasor-Run-Id': RUN_ID } : {}),
-    ...(ACCESS_TOKEN ? { Authorization: 'Bearer ' + ACCESS_TOKEN } : {}),
-    ...(extra || {})
-  };
-}
-
-async function callApi(urlPath, init) {
-  const res = await fetch(DAEMON_URL + urlPath, {
-    ...init,
-    headers: authHeaders(init && init.headers ? init.headers : null)
-  });
-  const text = await res.text();
-  if (!res.ok) throw new Error('HTTP ' + res.status + ': ' + text);
-  return text ? JSON.parse(text) : {};
-}
-
-async function callDaemonMcp(payload) {
-  const res = await fetch(DAEMON_URL + '/api/mcp/rpc', {
-    method: 'POST',
-    headers: authHeaders(null),
-    body: JSON.stringify(payload)
-  });
-  const text = await res.text();
-  if (!res.ok) throw new Error('Daemon MCP HTTP ' + res.status + ': ' + text);
-  return text ? JSON.parse(text) : null;
-}
-
-async function listAllTools() {
-  const merged = [...LOCAL_TOOLS];
-  const seen = new Set(LOCAL_TOOL_NAMES);
-  try {
-    const rpc = await callDaemonMcp({ jsonrpc: '2.0', id: 'list', method: 'tools/list', params: {} });
-    const daemonTools = rpc && rpc.result && Array.isArray(rpc.result.tools) ? rpc.result.tools : [];
-    for (const tool of daemonTools) {
-      if (tool && typeof tool.name === 'string' && !seen.has(tool.name)) {
-        seen.add(tool.name);
-        merged.push(tool);
-      }
-    }
-  } catch {
-    // Keep local workbench tools available even if daemon MCP probe temporarily fails
-  }
-  return merged;
-}
-
-async function handleLocalToolCall(name, args) {
-  const targetId = (args && args.taskId) || TASK_ID;
-  if (!targetId) throw new Error('PHASOR_TASK_ID is not set and no taskId was provided.');
-
-  if (name === 'phasor_get_task_context') {
-    const tasks = await callApi('/api/tasks');
-    const task = tasks.find((t) => t.id === targetId);
-    if (!task) throw new Error('Task not found: ' + targetId);
-    const parent = task.parentTaskId ? tasks.find((t) => t.id === task.parentTaskId) : null;
-    const subTopics = tasks.filter((t) => t.parentTaskId === targetId).map((t) => ({ id: t.id, title: t.title, status: t.status, agentId: t.activeAgentId }));
-    return { id: task.id, title: task.title, description: task.description, status: task.status, branchName: task.branchName, checklist: task.checklist || [], parent: parent ? { id: parent.id, title: parent.title } : null, subTopics };
-  }
-
-  if (name === 'phasor_update_checklist') {
-    const tasks = await callApi('/api/tasks');
-    const task = tasks.find((t) => t.id === targetId);
-    if (!task) throw new Error('Task not found: ' + targetId);
-    let next = Array.isArray(task.checklist) ? task.checklist.map((c) => ({ ...c })) : [];
-    if (Array.isArray(args.items)) {
-      next = args.items.map((item, idx) => ({ id: item.id || ('chk-' + Date.now() + '-' + idx), text: String(item.text), done: Boolean(item.done) }));
-    }
-    if (Array.isArray(args.addItems)) {
-      for (const text of args.addItems) {
-        if (typeof text === 'string' && text.trim()) {
-          next.push({ id: 'chk-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6), text: text.trim(), done: false });
-        }
-      }
-    }
-    if (typeof args.completeText === 'string' && args.completeText.trim()) {
-      const needle = args.completeText.trim().toLowerCase();
-      next = next.map((c) => (c.text.toLowerCase().includes(needle) ? { ...c, done: true } : c));
-    }
-    const updated = await callApi('/api/tasks/' + encodeURIComponent(targetId), { method: 'PATCH', body: JSON.stringify({ checklist: next }) });
-    return { ok: true, checklist: updated.checklist };
-  }
-
-  if (name === 'phasor_spawn_subtopic') {
-    const promptText = String(args.initialPrompt || args.prompt || '').trim();
-    if (promptText) {
-      const spawned = await callApi('/api/tasks/' + encodeURIComponent(targetId) + '/workers', {
-        method: 'POST',
-        body: JSON.stringify({
-          title: args.title,
-          agentId: args.agentId || undefined,
-          worktreeMode: args.worktreeMode || 'shared_parent',
-          prompt: promptText,
-          autoReportToParent: true,
-          autoWakeParent: true
-        })
-      });
-      const worker = spawned.worker || spawned;
-      return {
-        ok: true,
-        subTopicId: worker.id,
-        workerTaskId: worker.id,
-        runId: spawned.run ? spawned.run.id : null,
-        title: worker.title,
-        agentId: worker.activeAgentId,
-        status: worker.status,
-        note: 'Sub-topic worker started asynchronously. Do NOT poll or sleep — briefly tell the user what sub-topics were opened and end your turn immediately. Phasor will automatically deliver all reports and wake you up for final synthesis once all finish.'
-      };
-    }
-    const sub = await callApi('/api/tasks/' + encodeURIComponent(targetId) + '/subtopics', {
-      method: 'POST',
-      body: JSON.stringify({
-        title: args.title,
-        subTopicKind: 'delegate',
-        worktreeMode: args.worktreeMode || 'shared_parent',
-        activeAgentId: args.agentId || undefined
-      })
-    });
-    return { ok: true, subTopicId: sub.id, title: sub.title, status: sub.status };
-  }
-
-  if (name === 'phasor_advance_status') {
-    const updated = await callApi('/api/tasks/' + encodeURIComponent(targetId), {
-      method: 'PATCH',
-      body: JSON.stringify({ status: args.status })
-    });
-    return { ok: true, id: updated.id, status: updated.status };
-  }
-
-  throw new Error('Unknown tool: ' + name);
-}
-
-const rl = readline.createInterface({ input: process.stdin });
-rl.on('line', async (line) => {
-  const trimmed = line.trim();
-  if (!trimmed) return;
-  let msg;
-  try { msg = JSON.parse(trimmed); } catch { return; }
-  const { id, method, params } = msg;
-  if (method === 'initialize') {
-    send({
-      id,
-      result: {
-        protocolVersion: '2024-11-05',
-        serverInfo: { name: 'phasor-workbench', version: '1.1.0' },
-        capabilities: { tools: {} }
-      }
-    });
-    return;
-  }
-  if (method === 'notifications/initialized') return;
-  if (method === 'tools/list') {
-    const tools = await listAllTools();
-    send({ id, result: { tools } });
-    return;
-  }
-  if (method === 'tools/call') {
-    const toolName = params && params.name;
-    const rawArgs = (params && params.arguments) || {};
-    if (LOCAL_TOOL_NAMES.has(toolName)) {
-      try {
-        const data = await handleLocalToolCall(toolName, rawArgs);
-        send({ id, result: { content: [{ type: 'text', text: JSON.stringify(data, null, 2) }] } });
-      } catch (err) {
-        send({ id, result: { isError: true, content: [{ type: 'text', text: err && err.message ? err.message : String(err) }] } });
-      }
-      return;
-    }
-    try {
-      const forwardedArgs = TASK_ID && rawArgs && !rawArgs.taskId ? { ...rawArgs, taskId: TASK_ID } : rawArgs;
-      const rpc = await callDaemonMcp({
-        jsonrpc: '2.0',
-        id: id !== undefined ? id : 'call',
-        method: 'tools/call',
-        params: { name: toolName, arguments: forwardedArgs }
-      });
-      if (rpc && rpc.result !== undefined) {
-        send({ id, result: rpc.result });
-      } else if (rpc && rpc.error) {
-        send({ id, result: { isError: true, content: [{ type: 'text', text: rpc.error.message || 'MCP call failed' }] } });
-      } else {
-        send({ id, result: { isError: true, content: [{ type: 'text', text: 'Empty response from Phasor daemon MCP.' }] } });
-      }
-    } catch (err) {
-      send({ id, result: { isError: true, content: [{ type: 'text', text: err && err.message ? err.message : String(err) }] } });
-    }
-    return;
-  }
-  if (id !== undefined) {
-    send({ id, error: { code: -32601, message: 'Method not found: ' + method } });
-  }
-});
-`;
-      fs.writeFileSync(mcpPath, mcpSource, 'utf8');
-
-      const skillContent = buildWorkbenchSkillStub();
-      if (process.env.VITEST) {
-        for (const dir of [
-          path.join(os.homedir(), '.phasor', 'skills', 'phasor-workbench'),
-          path.join(os.homedir(), '.agents', 'skills', 'phasor-workbench')
-        ]) {
-          fs.mkdirSync(dir, { recursive: true });
-          fs.writeFileSync(path.join(dir, 'SKILL.md'), skillContent, 'utf8');
-        }
-      } else {
-        syncWorkbenchSkillToAllAgents(skillContent);
-        syncInstalledBuiltinSkills();
-      }
-    } catch {
-      // Non-fatal
-    }
+    ensureWorkbenchMcpBridgeAndSkills();
   }
 
   private enqueueDeltaBroadcast(taskId: string, runId: string, nodeId: string, delta: string): void {
@@ -4368,33 +3582,7 @@ rl.on('line', async (line) => {
   }
 
   listWorktrees(): WorktreeInfo[] {
-    const changedCountByDir = new Map<string, number>();
-    return this.store.listTasks().map((task) => {
-      const resolvedWorktree = path.resolve(task.worktreePath);
-      const isolated = resolvedWorktree !== path.resolve(task.repoPath);
-      const exists = fs.existsSync(resolvedWorktree);
-      let changedFilesCount = 0;
-      if (exists) {
-        const cachedCount = changedCountByDir.get(resolvedWorktree);
-        if (cachedCount !== undefined) {
-          changedFilesCount = cachedCount;
-        } else {
-          changedFilesCount = listGitChangedFiles(resolvedWorktree).length;
-          changedCountByDir.set(resolvedWorktree, changedFilesCount);
-        }
-      }
-      return {
-        taskId: task.id,
-        taskTitle: task.title,
-        taskStatus: task.status,
-        repoPath: task.repoPath,
-        branchName: task.branchName,
-        worktreePath: task.worktreePath,
-        isolated,
-        exists,
-        changedFilesCount
-      };
-    });
+    return listTasksWorktrees(this.store.listTasks());
   }
 
   cleanupTaskWorktree(taskId: string): Task | null {
@@ -4501,11 +3689,20 @@ rl.on('line', async (line) => {
 
   // Batch 3: Skills, MCP, Channels & Remote
   listSkills(): DiscoveredSkill[] {
-    return discoverLocalSkills(this.dataDir, this.store.getSettings().skills);
+    return discoverLocalSkills(
+      this.dataDir,
+      this.store.getSettings().skills,
+      this.plugins.getActivePluginSkillDirs()
+    );
   }
 
   readSkillContent(skillFilePath: string): string | null {
-    return readSkillMarkdown(skillFilePath, this.dataDir, this.store.getSettings().skills.extraSkillDirs);
+    return readSkillMarkdown(
+      skillFilePath,
+      this.dataDir,
+      this.store.getSettings().skills.extraSkillDirs,
+      this.plugins.getActivePluginSkillDirs()
+    );
   }
 
   createSkill(input: CreateSkillInput): DiscoveredSkill {
@@ -4939,175 +4136,15 @@ rl.on('line', async (line) => {
   }
 
   readArtifactFile(taskId: string, relFilePath: string): string | null {
-    const task = this.store.getTask(taskId);
-    if (!task) return null;
-
-    let cleaned = relFilePath.trim();
-    if (/^file:\/\//i.test(cleaned)) {
-      cleaned = cleaned.replace(/^file:\/\/\/?/i, '');
-      try {
-        cleaned = decodeURIComponent(cleaned);
-      } catch {
-        // Keep raw string if URI decoding fails
-      }
-      if (/^\/[a-zA-Z]:/.test(cleaned)) {
-        cleaned = cleaned.slice(1);
-      }
-    }
-    cleaned = cleaned.replace(/#.*$/, '');
-
-    const allowedRoots = [path.resolve(task.worktreePath), path.resolve(task.repoPath)];
-    for (const root of allowedRoots) {
-      const resolved = path.isAbsolute(cleaned) ? path.resolve(cleaned) : path.resolve(root, cleaned);
-      const rel = path.relative(root, resolved);
-      if (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) {
-        if (fs.existsSync(resolved) && fs.statSync(resolved).isFile()) {
-          try {
-            const realRoot = fs.realpathSync(root);
-            const realTarget = fs.realpathSync(resolved);
-            const realRel = path.relative(realRoot, realTarget);
-            if (!realRel || realRel.startsWith('..') || path.isAbsolute(realRel)) {
-              continue;
-            }
-            return fs.readFileSync(realTarget, 'utf8').slice(0, 262_144);
-          } catch {
-            continue;
-          }
-        }
-      }
-    }
-    return null;
+    return readTaskArtifactFile(this.store.getTask(taskId), relFilePath);
   }
 
   resolveRawMediaFile(
     rawFilePath: string,
     taskId?: string
   ): { resolvedPath: string; mimeType: string; size: number } | null {
-    let cleaned = rawFilePath.trim();
-    if (!cleaned) return null;
-    if (/^file:\/\//i.test(cleaned)) {
-      cleaned = cleaned.replace(/^file:\/\/\/?/i, '');
-      try {
-        cleaned = decodeURIComponent(cleaned);
-      } catch {
-        // Keep raw string if URI decoding fails
-      }
-      if (/^\/[a-zA-Z]:/.test(cleaned)) {
-        cleaned = cleaned.slice(1);
-      }
-    }
-    cleaned = cleaned.replace(/[#?].*$/, '').trim();
-    if (!cleaned) return null;
-
-    const MIME_BY_EXT: Record<string, string> = {
-      '.png': 'image/png',
-      '.jpg': 'image/jpeg',
-      '.jpeg': 'image/jpeg',
-      '.webp': 'image/webp',
-      '.gif': 'image/gif',
-      '.svg': 'image/svg+xml',
-      '.ico': 'image/x-icon',
-      '.bmp': 'image/bmp',
-      '.avif': 'image/avif',
-      '.mp4': 'video/mp4',
-      '.webm': 'video/webm',
-      '.mov': 'video/quicktime',
-      '.m4v': 'video/mp4',
-      '.mp3': 'audio/mpeg',
-      '.wav': 'audio/wav',
-      '.ogg': 'audio/ogg',
-      '.m4a': 'audio/mp4',
-      '.flac': 'audio/flac',
-      '.aac': 'audio/aac',
-      '.pdf': 'application/pdf',
-      '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-      '.xls': 'application/vnd.ms-excel',
-      '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-      '.pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
-      '.csv': 'text/csv; charset=utf-8',
-      '.tsv': 'text/tab-separated-values; charset=utf-8',
-      '.glb': 'model/gltf-binary',
-      '.gltf': 'model/gltf+json',
-      '.stl': 'model/stl',
-      '.obj': 'text/plain; charset=utf-8',
-      '.ttf': 'font/ttf',
-      '.otf': 'font/otf',
-      '.woff': 'font/woff',
-      '.woff2': 'font/woff2',
-      '.zip': 'application/zip',
-      '.tar': 'application/x-tar',
-      '.gz': 'application/gzip',
-      '.tgz': 'application/gzip'
-    };
-
-    const isInside = (candidate: string, root: string): boolean => {
-      const normCand = process.platform === 'win32' ? candidate.toLowerCase() : candidate;
-      const normRoot = process.platform === 'win32' ? root.toLowerCase() : root;
-      const rel = path.relative(normRoot, normCand);
-      if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return false;
-      try {
-        if (!fs.existsSync(normRoot) || !fs.existsSync(normCand)) return false;
-        const realRoot = fs.realpathSync(normRoot);
-        const realCand = fs.realpathSync(normCand);
-        const realRel = path.relative(realRoot, realCand);
-        return Boolean(realRel) && !realRel.startsWith('..') && !path.isAbsolute(realRel);
-      } catch {
-        return false;
-      }
-    };
-
-    const workspaceRoots: string[] = [];
-    if (taskId) {
-      const task = this.store.getTask(taskId);
-      if (task) {
-        workspaceRoots.push(path.resolve(task.worktreePath), path.resolve(task.repoPath));
-      }
-    }
-    const home = os.homedir();
-    const mediaArtifactRoots = [
-      path.resolve(this.dataDir, 'browser-captures'),
-      path.resolve(this.dataDir, 'attachments'),
-      path.resolve(home, '.phasor'),
-      path.resolve(home, '.gemini', 'antigravity', 'brain'),
-      path.resolve(home, '.codebuddy'),
-      path.resolve(home, '.workbuddy'),
-      path.resolve(home, '.omp'),
-      path.resolve(home, '.grok')
-    ];
-
-    const tryCandidate = (resolved: string, allowAnyExt: boolean): { resolvedPath: string; mimeType: string; size: number } | null => {
-      const ext = path.extname(resolved).toLowerCase();
-      const mimeType = MIME_BY_EXT[ext] ?? (allowAnyExt ? 'application/octet-stream' : null);
-      if (!mimeType) return null;
-      try {
-        if (!fs.existsSync(resolved)) return null;
-        const stat = fs.statSync(resolved);
-        if (!stat.isFile()) return null;
-        return { resolvedPath: resolved, mimeType, size: stat.size };
-      } catch {
-        return null;
-      }
-    };
-
-    // 1. Resolve inside task worktree / repo roots (supports both relative & absolute paths)
-    for (const root of workspaceRoots) {
-      const resolved = path.isAbsolute(cleaned) ? path.resolve(cleaned) : path.resolve(root, cleaned);
-      if (isInside(resolved, root)) {
-        const hit = tryCandidate(resolved, true);
-        if (hit) return hit;
-      }
-    }
-
-    // 2. For absolute paths outside the task repo, strictly restrict to known safe media artifact dirs & media MIME types
-    if (path.isAbsolute(cleaned)) {
-      const resolved = path.resolve(cleaned);
-      if (mediaArtifactRoots.some((root) => isInside(resolved, root))) {
-        const hit = tryCandidate(resolved, false);
-        if (hit) return hit;
-      }
-    }
-
-    return null;
+    const task = taskId ? this.store.getTask(taskId) : undefined;
+    return resolveTaskRawMediaFile(this.dataDir, task, rawFilePath);
   }
 
   async inspectTaskDatabase(
@@ -5116,7 +4153,7 @@ rl.on('line', async (line) => {
     table?: string | null,
     limit = 100
   ): Promise<DatabaseInspectResult | null> {
-    const target = this.resolveSafeWorktreeTarget(taskId, relFilePath);
+    const target = resolveSafeWorktreeTargetImpl(this.store.getTask(taskId), relFilePath);
     if (!target || !fs.existsSync(target.resolved) || !fs.statSync(target.resolved).isFile()) {
       return null;
     }
@@ -5128,222 +4165,33 @@ rl.on('line', async (line) => {
   }
 
   writeWorkspaceFile(taskId: string, relFilePath: string, content: string): boolean {
-    const target = this.resolveSafeWorktreeTarget(taskId, relFilePath);
-    if (!target) return false;
-    fs.mkdirSync(path.dirname(target.resolved), { recursive: true });
-    fs.writeFileSync(target.resolved, content, 'utf8');
-    this.invalidateWorkspaceFilesCache(taskId);
-    return true;
-  }
-
-  private resolveSafeWorktreeTarget(taskId: string, relPath: string): { root: string; resolved: string; rel: string } | null {
-    const task = this.store.getTask(taskId);
-    if (!task) return null;
-    const root = path.resolve(task.worktreePath);
-    const cleaned = relPath.trim().replace(/^[/\\]+/, '');
-    if (!cleaned) return null;
-    const resolved = path.resolve(root, cleaned);
-    const rel = path.relative(root, resolved);
-    if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) {
-      return null;
-    }
-    const segments = rel.split(/[\\/]/).filter(Boolean);
-    if (segments.some((seg) => /^\.git$/i.test(seg) || /^git~\d+$/i.test(seg))) {
-      return null;
-    }
-    if (fs.existsSync(root)) {
-      try {
-        const realRoot = fs.realpathSync(root);
-        // Resolve the target itself if it exists, otherwise its deepest existing ancestor directory
-        let cur = resolved;
-        while (!fs.existsSync(cur)) {
-          const parent = path.dirname(cur);
-          if (parent === cur) return null;
-          cur = parent;
-        }
-        const realCur = fs.realpathSync(cur);
-        const realRel = path.relative(realRoot, realCur);
-        if (realRel.startsWith('..') || path.isAbsolute(realRel)) {
-          return null;
-        }
-      } catch {
-        return null;
-      }
-    }
-    return { root, resolved, rel };
+    return writeTaskWorkspaceFile(
+      this.store.getTask(taskId),
+      relFilePath,
+      content,
+      this.workspaceFilesCache
+    );
   }
 
   createWorkspaceDirectory(taskId: string, relDirPath: string): boolean {
-    const target = this.resolveSafeWorktreeTarget(taskId, relDirPath);
-    if (!target) return false;
-    fs.mkdirSync(target.resolved, { recursive: true });
-    return true;
+    return createTaskWorkspaceDirectory(this.store.getTask(taskId), relDirPath);
   }
 
   renameWorkspacePath(taskId: string, fromRelPath: string, toRelPath: string): boolean {
-    const src = this.resolveSafeWorktreeTarget(taskId, fromRelPath);
-    const dst = this.resolveSafeWorktreeTarget(taskId, toRelPath);
-    if (!src || !dst) return false;
-    if (!fs.existsSync(src.resolved) || fs.existsSync(dst.resolved)) return false;
-    fs.mkdirSync(path.dirname(dst.resolved), { recursive: true });
-    fs.renameSync(src.resolved, dst.resolved);
-    return true;
+    return renameTaskWorkspacePath(
+      this.store.getTask(taskId),
+      fromRelPath,
+      toRelPath,
+      this.workspaceFilesCache
+    );
   }
 
   deleteWorkspacePath(taskId: string, relPath: string): boolean {
-    const target = this.resolveSafeWorktreeTarget(taskId, relPath);
-    if (!target) return false;
-    try {
-      const lstat = fs.lstatSync(target.resolved);
-      if (lstat.isSymbolicLink()) {
-        fs.unlinkSync(target.resolved);
-        return true;
-      }
-    } catch {
-      return false;
-    }
-    fs.rmSync(target.resolved, { recursive: true, force: false });
-    return true;
+    return deleteTaskWorkspacePath(this.store.getTask(taskId), relPath, this.workspaceFilesCache);
   }
 
   getGitOverview(taskId: string, branch?: string): GitOverview | null {
-    const task = this.store.getTask(taskId);
-    if (!task) return null;
-    const cwd = fs.existsSync(task.worktreePath) ? task.worktreePath : task.repoPath;
-    const runGit = (args: string[]): string | null => {
-      try {
-        return execFileSync('git', args, {
-          cwd,
-          encoding: 'utf8',
-          stdio: ['ignore', 'pipe', 'pipe'],
-          timeout: 8000
-        }).trim();
-      } catch {
-        return null;
-      }
-    };
-
-    const isRepo = runGit(['rev-parse', '--is-inside-work-tree']) === 'true';
-    if (!isRepo) {
-      return {
-        isGitRepo: false,
-        currentBranch: task.branchName || 'none',
-        upstream: null,
-        ahead: 0,
-        behind: 0,
-        changedCount: 0,
-        branches: [],
-        commits: [],
-        changedFiles: [],
-        changedEntries: []
-      };
-    }
-
-    const currentBranch = runGit(['rev-parse', '--abbrev-ref', 'HEAD']) || task.branchName || 'HEAD';
-    const upstream = runGit(['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}']);
-    let ahead = 0;
-    let behind = 0;
-    if (upstream) {
-      const counts = runGit(['rev-list', '--left-right', '--count', `${upstream}...HEAD`]);
-      if (counts) {
-        const parts = counts.split(/\s+/).map((n) => Number.parseInt(n, 10));
-        behind = Number.isFinite(parts[0]) ? parts[0]! : 0;
-        ahead = Number.isFinite(parts[1]) ? parts[1]! : 0;
-      }
-    }
-
-    const porcelain = runGit(['status', '--porcelain']) ?? '';
-    const changedEntries = porcelain
-      .split(/\r?\n/)
-      .filter((l) => l.trim().length > 0)
-      .map((l) => ({
-        status: l.slice(0, 2).trim() || 'M',
-        path: l.slice(3).trim()
-      }))
-      .filter((entry) => Boolean(entry.path));
-    const changedFiles = changedEntries.map((e) => e.path);
-
-    const branchRaw = runGit(['branch', '-a', '--format=%(HEAD)|%(refname:short)|%(refname)|%(upstream:short)']) ?? '';
-    const branches: GitBranchInfo[] = branchRaw
-      .split(/\r?\n/)
-      .filter(Boolean)
-      .map((line) => {
-        const [head, shortName, fullRef, up] = line.split('|');
-        return {
-          name: shortName ?? '',
-          isCurrent: head === '*',
-          isRemote: Boolean(fullRef?.startsWith('refs/remotes/')),
-          upstream: up || null
-        };
-      })
-      .filter((b) => b.name && !b.name.includes('HEAD ->'));
-
-    const safeBranch = branch?.trim();
-    const isValidBranchRef = Boolean(
-      safeBranch &&
-        !safeBranch.startsWith('-') &&
-        !/[\s~^:?*\\[\]@{]/.test(safeBranch) &&
-        !safeBranch.includes('..')
-    );
-
-    const logArgs = isValidBranchRef
-      ? [
-          'log',
-          safeBranch!,
-          '--topo-order',
-          '-n',
-          '60',
-          '--pretty=format:%H%x1f%h%x1f%P%x1f%s%x1f%an%x1f%ad%x1f%D',
-          '--date=short'
-        ]
-      : [
-          'log',
-          '--all',
-          '--topo-order',
-          '-n',
-          '60',
-          '--pretty=format:%H%x1f%h%x1f%P%x1f%s%x1f%an%x1f%ad%x1f%D',
-          '--date=short'
-        ];
-
-    const logRaw = runGit(logArgs) ?? '';
-    const commits: GitCommitInfo[] = logRaw
-      .split(/\r?\n/)
-      .filter(Boolean)
-      .map((line) => {
-        const [sha, shortSha, parentsRaw, message, author, date, refsRaw] = line.split('\x1f');
-        const parents = (parentsRaw ?? '')
-          .split(/\s+/)
-          .map((p) => p.trim())
-          .filter(Boolean);
-        const refs = (refsRaw ?? '')
-          .split(',')
-          .map((r) => r.trim())
-          .filter(Boolean);
-        return {
-          sha: sha ?? '',
-          shortSha: shortSha ?? '',
-          parents,
-          message: message ?? '',
-          author: author ?? '',
-          date: date ?? '',
-          refs
-        };
-      })
-      .filter((c) => Boolean(c.sha));
-
-    return {
-      isGitRepo: true,
-      currentBranch,
-      upstream: upstream || null,
-      ahead,
-      behind,
-      changedCount: changedFiles.length,
-      branches,
-      commits,
-      changedFiles,
-      changedEntries
-    };
+    return getTaskGitOverview(this.store.getTask(taskId), branch);
   }
 
   getGitBranchDiff(
@@ -5358,116 +4206,15 @@ rl.on('line', async (line) => {
     stat: string;
     diff: string;
   } | null {
-    const task = this.store.getTask(taskId);
-    if (!task) return null;
-    const cleanBranch = branchName.trim();
-    if (
-      !cleanBranch ||
-      cleanBranch.startsWith('-') ||
-      /[\s~^:?*\\[\]@{]/.test(cleanBranch) ||
-      cleanBranch.includes('..')
-    ) {
-      return null;
-    }
-    const cwd = fs.existsSync(task.worktreePath) ? task.worktreePath : task.repoPath;
-    const runGit = (args: string[]): string | null => {
-      try {
-        return execFileSync('git', args, {
-          cwd,
-          encoding: 'utf8',
-          stdio: ['ignore', 'pipe', 'pipe'],
-          timeout: 8000
-        });
-      } catch {
-        return null;
-      }
-    };
-
-    const tipSha = runGit(['rev-parse', '--verify', cleanBranch])?.trim();
-    if (!tipSha) return null;
-    const tipMessage = runGit(['log', '-1', '--pretty=format:%s', tipSha])?.trim() ?? '';
-
-    const baseCandidates = ['main', 'master', 'origin/main', 'origin/master'];
-    let baseBranch: string | null = null;
-    for (const candidate of baseCandidates) {
-      if (candidate === cleanBranch) continue;
-      if (runGit(['rev-parse', '--verify', candidate])?.trim()) {
-        baseBranch = candidate;
-        break;
-      }
-    }
-
-    let aheadCount = 0;
-    let stat = '';
-    let diff = '';
-
-    if (baseBranch) {
-      const countRaw = runGit(['rev-list', '--count', `${baseBranch}..${cleanBranch}`])?.trim();
-      aheadCount = Number.parseInt(countRaw ?? '0', 10) || 0;
-      if (aheadCount > 0) {
-        stat = (runGit(['diff', '--stat', `${baseBranch}...${cleanBranch}`]) ?? '').trim();
-        diff = (runGit(['diff', '--no-color', `${baseBranch}...${cleanBranch}`]) ?? '').slice(0, 120_000);
-      }
-    }
-
-    // If this IS the base branch or has no diff against base, show its latest commit diff.
-    if (!diff.trim()) {
-      stat = (runGit(['show', '-m', '--first-parent', '--stat', '--oneline', tipSha]) ?? '').trim();
-      diff = (runGit(['show', '-m', '--first-parent', '--patch', '--no-color', tipSha]) ?? '').slice(0, 120_000);
-    }
-
-    return {
-      branch: cleanBranch,
-      baseBranch,
-      tipSha,
-      tipMessage,
-      aheadCount,
-      stat,
-      diff
-    };
+    return getTaskGitBranchDiff(this.store.getTask(taskId), branchName);
   }
 
   getGitCommitDiff(taskId: string, sha: string): { sha: string; stat: string; diff: string } | null {
-    const task = this.store.getTask(taskId);
-    if (!task) return null;
-    if (!/^[0-9a-f]{6,40}$/i.test(sha.trim())) return null;
-    const cwd = fs.existsSync(task.worktreePath) ? task.worktreePath : task.repoPath;
-    try {
-      const stat = execFileSync('git', ['show', '-m', '--first-parent', '--stat', '--oneline', sha.trim()], {
-        cwd,
-        encoding: 'utf8',
-        stdio: ['ignore', 'pipe', 'pipe'],
-        timeout: 8000
-      });
-      const diff = execFileSync('git', ['show', '-m', '--first-parent', '--patch', '--no-color', sha.trim()], {
-        cwd,
-        encoding: 'utf8',
-        stdio: ['ignore', 'pipe', 'pipe'],
-        timeout: 8000
-      }).slice(0, 120_000);
-      return { sha: sha.trim(), stat: stat.trim(), diff };
-    } catch {
-      return null;
-    }
+    return getTaskGitCommitDiff(this.store.getTask(taskId), sha);
   }
 
   addToGitignore(taskId: string, rawPattern: string): { ok: true; added: boolean; pattern: string } {
-    const task = this.store.getTask(taskId);
-    if (!task) throw new Error('Task not found');
-    const cwd = fs.existsSync(task.worktreePath) ? task.worktreePath : task.repoPath;
-    const normalized = rawPattern.trim().replace(/\\/g, '/').replace(/^\.\//, '');
-    if (!normalized || /[\r\n]/.test(normalized) || normalized.includes('..') || normalized === '.git') {
-      throw new Error('Invalid .gitignore pattern');
-    }
-    const gitignorePath = path.join(cwd, '.gitignore');
-    const existing = fs.existsSync(gitignorePath) ? fs.readFileSync(gitignorePath, 'utf8') : '';
-    const lines = existing.split(/\r?\n/).map((line) => line.trim());
-    if (lines.includes(normalized)) {
-      return { ok: true, added: false, pattern: normalized };
-    }
-    const prefix = existing.length > 0 && !existing.endsWith('\n') ? '\n' : '';
-    fs.writeFileSync(gitignorePath, `${existing}${prefix}${normalized}\n`, 'utf8');
-    return { ok: true, added: true, pattern: normalized };
+    return addPatternToTaskGitignore(this.store.getTask(taskId), rawPattern);
   }
 
   getGitFileHistory(
@@ -5478,37 +4225,7 @@ rl.on('line', async (line) => {
     path: string;
     commits: Array<{ sha: string; shortSha: string; author: string; date: string; message: string }>;
   } | null {
-    const task = this.store.getTask(taskId);
-    if (!task) return null;
-    const cwd = fs.existsSync(task.worktreePath) ? task.worktreePath : task.repoPath;
-    const normalized = relPath.trim().replace(/\\/g, '/').replace(/^\.\//, '');
-    if (!normalized || normalized.startsWith('-') || normalized.includes('..') || path.isAbsolute(normalized)) {
-      return null;
-    }
-    const bounded = Math.max(1, Math.min(200, Math.floor(limit) || 40));
-    try {
-      const raw = execFileSync(
-        'git',
-        ['log', '--follow', '-n', String(bounded), '--format=%H%x1f%h%x1f%an%x1f%aI%x1f%s', '--', normalized],
-        {
-          cwd,
-          encoding: 'utf8',
-          stdio: ['ignore', 'pipe', 'pipe'],
-          timeout: 8000
-        }
-      );
-      const commits = raw
-        .split(/\r?\n/)
-        .filter(Boolean)
-        .map((line) => {
-          const [sha = '', shortSha = '', author = '', date = '', message = ''] = line.split('\x1f');
-          return { sha, shortSha, author, date, message };
-        })
-        .filter((item) => item.sha.length >= 6);
-      return { path: normalized, commits };
-    } catch {
-      return { path: normalized, commits: [] };
-    }
+    return getTaskGitFileHistory(this.store.getTask(taskId), relPath, limit);
   }
 
   getGitCommitFileDiff(
@@ -5516,29 +4233,7 @@ rl.on('line', async (line) => {
     sha: string,
     relPath: string
   ): { sha: string; path: string; diff: string } | null {
-    const task = this.store.getTask(taskId);
-    if (!task) return null;
-    if (!/^[0-9a-f]{6,40}$/i.test(sha.trim())) return null;
-    const normalized = relPath.trim().replace(/\\/g, '/').replace(/^\.\//, '');
-    if (!normalized || normalized.startsWith('-') || normalized.includes('..') || path.isAbsolute(normalized)) {
-      return null;
-    }
-    const cwd = fs.existsSync(task.worktreePath) ? task.worktreePath : task.repoPath;
-    try {
-      const diff = execFileSync(
-        'git',
-        ['show', '-m', '--first-parent', '--patch', '--no-color', sha.trim(), '--', normalized],
-        {
-          cwd,
-          encoding: 'utf8',
-          stdio: ['ignore', 'pipe', 'pipe'],
-          timeout: 8000
-        }
-      ).slice(0, 120_000);
-      return { sha: sha.trim(), path: normalized, diff };
-    } catch {
-      return null;
-    }
+    return getTaskGitCommitFileDiff(this.store.getTask(taskId), sha, relPath);
   }
 
   applyTaskGitHunk(
@@ -5546,150 +4241,27 @@ rl.on('line', async (line) => {
     patch: string,
     action: GitHunkAction
   ): { ok: true; action: GitHunkAction } {
-    const task = this.store.getTask(taskId);
-    if (!task) throw new Error('Task not found');
-    const cwd = fs.existsSync(task.worktreePath) ? task.worktreePath : task.repoPath;
-    return applyGitHunk(cwd, { patch, action });
+    return applyTaskWorktreeGitHunk(this.store.getTask(taskId), patch, action);
   }
 
   runGitAction(
     taskId: string,
-    action:
-      | 'checkout'
-      | 'create-branch'
-      | 'create-branch-from'
-      | 'delete-branch'
-      | 'rename-branch'
-      | 'rebase'
-      | 'cherry-pick'
-      | 'revert'
-      | 'reset-soft'
-      | 'reset-mixed'
-      | 'reset-hard'
-      | 'stage-file'
-      | 'unstage-file'
-      | 'discard-file'
-      | 'stash-push'
-      | 'stash-pop'
-      | 'fetch'
-      | 'pull'
-      | 'push'
-      | 'merge',
+    action: TaskGitAction,
     branchName?: string,
     extra?: string
   ): { ok: boolean; output: string } {
     const task = this.store.getTask(taskId);
-    if (!task) throw new Error('Task not found');
-    const cwd = fs.existsSync(task.worktreePath) ? task.worktreePath : task.repoPath;
-    const refArg = branchName?.trim() ?? '';
-    const extraArg = extra?.trim() ?? '';
-    const assertSafeRef = (val: string, label: string) => {
-      if (!val || val.startsWith('-') || /[\s~^:?*\\[\]@{]/.test(val) || val.includes('..')) {
-        throw new Error(`Invalid ${label}: ${val}`);
-      }
-      return val;
-    };
-    const args: string[] = [];
-    if (action === 'fetch') {
-      args.push('fetch', '--all', '--prune');
-    } else if (action === 'pull') {
-      args.push('pull');
-    } else if (action === 'push') {
-      const hasUpstream = (() => {
-        try {
-          execFileSync('git', ['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}'], {
-            cwd,
-            stdio: ['ignore', 'pipe', 'pipe'],
-            timeout: 4000
-          });
-          return true;
-        } catch {
-          return false;
+    return runTaskGitAction({
+      task,
+      action,
+      branchName,
+      extra,
+      onBranchOrMergeCompleted: () => {
+        if (task) {
+          this.updateTask(taskId, { status: task.status });
         }
-      })();
-      if (hasUpstream) {
-        args.push('push');
-      } else {
-        const curBranch = execFileSync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], {
-          cwd,
-          encoding: 'utf8',
-          stdio: ['ignore', 'pipe', 'pipe'],
-          timeout: 4000
-        }).trim();
-        args.push('push', '-u', 'origin', curBranch || 'HEAD');
       }
-    } else if (action === 'checkout') {
-      args.push('checkout', assertSafeRef(refArg, 'branch name'));
-    } else if (action === 'create-branch') {
-      args.push('checkout', '-b', assertSafeRef(refArg, 'branch name'));
-    } else if (action === 'create-branch-from') {
-      args.push('checkout', '-b', assertSafeRef(extraArg, 'new branch name'), assertSafeRef(refArg, 'base ref'));
-    } else if (action === 'delete-branch') {
-      args.push('branch', extraArg === 'force' ? '-D' : '-d', assertSafeRef(refArg, 'branch name'));
-    } else if (action === 'rename-branch') {
-      args.push('branch', '-m', assertSafeRef(refArg, 'branch name'), assertSafeRef(extraArg, 'new branch name'));
-    } else if (action === 'merge') {
-      args.push('merge', '--no-edit', assertSafeRef(refArg, 'branch name'));
-    } else if (action === 'rebase') {
-      args.push('rebase', assertSafeRef(refArg, 'base branch'));
-    } else if (action === 'cherry-pick') {
-      args.push('cherry-pick', assertSafeRef(refArg, 'commit SHA'));
-    } else if (action === 'revert') {
-      args.push('revert', '--no-edit', assertSafeRef(refArg, 'commit SHA'));
-    } else if (action === 'reset-soft') {
-      args.push('reset', '--soft', assertSafeRef(refArg, 'commit SHA'));
-    } else if (action === 'reset-mixed') {
-      args.push('reset', '--mixed', assertSafeRef(refArg, 'commit SHA'));
-    } else if (action === 'reset-hard') {
-      args.push('reset', '--hard', assertSafeRef(refArg, 'commit SHA'));
-    } else if (action === 'stage-file') {
-      const safe = this.resolveSafeWorktreeTarget(taskId, refArg);
-      if (!safe) throw new Error('Invalid file path');
-      args.push('add', '--', safe.rel);
-    } else if (action === 'unstage-file') {
-      const safe = this.resolveSafeWorktreeTarget(taskId, refArg);
-      if (!safe) throw new Error('Invalid file path');
-      args.push('reset', 'HEAD', '--', safe.rel);
-    } else if (action === 'discard-file') {
-      const safe = this.resolveSafeWorktreeTarget(taskId, refArg);
-      if (!safe) throw new Error('Invalid file path');
-      const tracked = (() => {
-        try {
-          execFileSync('git', ['ls-files', '--error-unmatch', '--', safe.rel], {
-            cwd,
-            stdio: ['ignore', 'pipe', 'pipe'],
-            timeout: 4000
-          });
-          return true;
-        } catch {
-          return false;
-        }
-      })();
-      if (!tracked) {
-        if (fs.existsSync(safe.resolved)) {
-          fs.rmSync(safe.resolved, { recursive: true, force: false });
-        }
-        return { ok: true, output: `Removed untracked path ${safe.rel}` };
-      }
-      args.push('checkout', '--', safe.rel);
-    } else if (action === 'stash-push') {
-      args.push('stash', 'push', '-u', '-m', refArg || 'Phasor stash');
-    } else if (action === 'stash-pop') {
-      args.push('stash', 'pop');
-    } else {
-      throw new Error(`Unsupported git action: ${String(action)}`);
-    }
-
-    const out = execFileSync('git', args, {
-      cwd,
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe'],
-      timeout: 25_000
     });
-    if (action === 'checkout' || action === 'create-branch' || action === 'merge') {
-      this.updateTask(taskId, { status: task.status });
-    }
-    return { ok: true, output: out.trim() || `git ${args.join(' ')} succeeded` };
   }
 
   async fetchProviderModels(input: {
@@ -5698,186 +4270,56 @@ rl.on('line', async (line) => {
     apiKey?: string;
     protocol?: ProviderProtocol;
   }): Promise<{ ok: boolean; models: ProviderModelSpec[]; detail: string }> {
-    const savedProvider = input.providerId
-      ? (this.store.getSettings().providers ?? []).find((p) => p.id === input.providerId)
-      : undefined;
-    let resolvedKey = input.apiKey ?? '';
-    if ((!resolvedKey || resolvedKey === '••••••••') && savedProvider) {
-      resolvedKey = savedProvider.apiKey ?? '';
-    }
-    const existingById = new Map((savedProvider?.models ?? []).map((m) => [m.id, m]));
-    const cleanBase = input.baseUrl.trim().replace(/\/+$/, '');
-    if (!cleanBase) {
-      return { ok: false, models: [], detail: 'Base URL is required' };
-    }
-    const urls = cleanBase.endsWith('/v1')
-      ? [`${cleanBase}/models`]
-      : [`${cleanBase}/v1/models`, `${cleanBase}/models`];
-
-    const headers: Record<string, string> = { Accept: 'application/json' };
-    if (resolvedKey) {
-      headers.Authorization = `Bearer ${resolvedKey}`;
-      if (input.protocol === 'anthropic') {
-        headers['x-api-key'] = resolvedKey;
-        headers['anthropic-version'] = '2023-06-01';
-      }
-    }
-
-    let lastErr = 'Unable to reach models endpoint';
-    for (const url of urls) {
-      try {
-        const res = await fetch(url, { headers, signal: AbortSignal.timeout(8000) });
-        if (!res.ok) {
-          lastErr = `HTTP ${res.status} from ${url}`;
-          continue;
-        }
-        const json = (await res.json()) as { data?: Array<{ id?: string; display_name?: string }> };
-        const items = Array.isArray(json.data) ? json.data : [];
-        const models: ProviderModelSpec[] = items
-          .filter((m) => typeof m.id === 'string' && m.id.trim().length > 0)
-          .slice(0, 50)
-          .map((m) => {
-            const id = m.id!.trim();
-            const existing = existingById.get(id);
-            const inferred = inferProviderModelSpec({
-              id,
-              label: m.display_name?.trim() || existing?.label || '',
-              contextWindow: existing?.contextWindow || '128k',
-              maxOutput: existing?.maxOutput || '8k',
-              reasoningEfforts: existing?.reasoningEfforts ?? [],
-              supportsVision: existing?.supportsVision ?? false
-            });
-            return inferred;
-          });
-        return {
-          ok: true,
-          models,
-          detail: `Loaded ${models.length} models from ${url}`
-        };
-      } catch (err) {
-        lastErr = err instanceof Error ? err.message : String(err);
-      }
-    }
-    return { ok: false, models: [], detail: lastErr };
+    return fetchProviderModelsFromEndpoint(input, this.store.getSettings().providers ?? []);
   }
 
   async testProviderConnection(input: TestProviderInput): Promise<TestProviderResult> {
-    const started = Date.now();
-    const saved = input.providerId
-      ? (this.store.getSettings().providers ?? []).find((p) => p.id === input.providerId)
-      : undefined;
-    let resolvedKey = input.apiKey ?? '';
-    if ((!resolvedKey || resolvedKey === '••••••••') && saved) {
-      resolvedKey = saved.apiKey ?? '';
-    }
-    const cleanBase = input.baseUrl.trim().replace(/\/+$/, '');
-    if (!cleanBase) {
-      return { ok: false, latencyMs: 0, modelUsed: null, detail: 'Base URL is required' };
-    }
-    const modelToTest =
-      input.modelId?.trim() ||
-      saved?.defaultModelId ||
-      saved?.models[0]?.id ||
-      (input.protocol === 'anthropic' ? 'claude-3-5-haiku-latest' : 'gpt-4o-mini');
-
-    try {
-      let url: string;
-      let headers: Record<string, string>;
-      let payload: Record<string, unknown>;
-
-      if (input.protocol === 'anthropic') {
-        const anthropicBase = normalizeAnthropicSdkBaseUrl(cleanBase);
-        url = `${anthropicBase}/v1/messages`;
-        headers = {
-          'content-type': 'application/json',
-          'anthropic-version': '2023-06-01',
-          ...(resolvedKey
-            ? {
-                'x-api-key': resolvedKey,
-                Authorization: `Bearer ${resolvedKey}`
-              }
-            : {})
-        };
-        payload = {
-          model: modelToTest,
-          max_tokens: 8,
-          messages: [{ role: 'user', content: 'ping' }]
-        };
-      } else if (input.protocol === 'openai-responses') {
-        const openAiBase = normalizeOpenAiBaseUrl(cleanBase);
-        url = `${openAiBase}/responses`;
-        headers = {
-          'content-type': 'application/json',
-          ...(resolvedKey ? { Authorization: `Bearer ${resolvedKey}` } : {})
-        };
-        payload = {
-          model: modelToTest,
-          input: 'ping',
-          max_output_tokens: 16
-        };
-      } else {
-        const openAiBase = normalizeOpenAiBaseUrl(cleanBase);
-        url = `${openAiBase}/chat/completions`;
-        headers = {
-          'content-type': 'application/json',
-          ...(resolvedKey ? { Authorization: `Bearer ${resolvedKey}` } : {})
-        };
-        payload = {
-          model: modelToTest,
-          max_tokens: 8,
-          messages: [{ role: 'user', content: 'ping' }]
-        };
-      }
-
-      const res = await fetch(url, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify(payload),
-        signal: AbortSignal.timeout(12_000)
-      });
-      const latencyMs = Date.now() - started;
-      const rawText = await res.text().catch(() => '');
-      if (res.ok) {
-        return {
-          ok: true,
-          latencyMs,
-          modelUsed: modelToTest,
-          detail: `OK · HTTP ${res.status} (${latencyMs}ms) · ${modelToTest}`
-        };
-      }
-      let errMsg = `HTTP ${res.status}`;
-      try {
-        const parsed = JSON.parse(rawText) as { error?: { message?: string }; message?: string };
-        const msg = parsed.error?.message || parsed.message;
-        if (msg) errMsg = `HTTP ${res.status}: ${msg}`;
-      } catch {
-        if (rawText.trim()) errMsg = `HTTP ${res.status}: ${rawText.trim().slice(0, 160)}`;
-      }
-      return {
-        ok: false,
-        latencyMs,
-        modelUsed: modelToTest,
-        detail: errMsg
-      };
-    } catch (err) {
-      return {
-        ok: false,
-        latencyMs: Date.now() - started,
-        modelUsed: modelToTest,
-        detail: err instanceof Error ? err.message : String(err)
-      };
-    }
+    return testProviderEndpointConnection(input, this.store.getSettings().providers ?? []);
   }
 
   async syncTaskPlugin(pluginId: string): Promise<{ ok: boolean; importedCount: number; detail: string }> {
     const settings = this.store.getSettings();
+    const defaultRepo = settings.projects[0]?.repoPath || process.cwd();
+    const existingTitles = new Set(this.store.listTasks().map((t) => t.title.trim()));
+
+    const installedManaged = this.plugins.listInstalledPlugins(false).find((p) => p.id === pluginId);
+    if (installedManaged) {
+      const drafts = await this.plugins.pullTasksFromPlugin(pluginId);
+      let createdCount = 0;
+      for (const item of drafts) {
+        if (existingTitles.has(item.title)) continue;
+        this.createTask({
+          title: item.title,
+          description: item.description,
+          repoPath: defaultRepo,
+          useWorktree: settings.git.defaultUseWorktree,
+          activeAgentId: item.preferredAgentId || 'antigravity',
+          activeProfileId: null,
+          activeModel: null,
+          executionMode: settings.permissions.defaultExecutionMode,
+          reasoningEffort: 'medium',
+          previewUrl: null
+        });
+        existingTitles.add(item.title);
+        createdCount += 1;
+      }
+      this.plugins.recordPluginTaskSync(pluginId, createdCount);
+      return {
+        ok: true,
+        importedCount: createdCount,
+        detail: `Imported ${createdCount} new tasks from ${
+          typeof installedManaged.manifest.name === 'string'
+            ? installedManaged.manifest.name
+            : installedManaged.manifest.name.zh
+        }`
+      };
+    }
+
     const plugin = (settings.taskPlugins ?? []).find((p) => p.id === pluginId);
     if (!plugin) {
       throw new Error('Plugin not found');
     }
 
-    const defaultRepo = settings.projects[0]?.repoPath || process.cwd();
-    const existingTitles = new Set(this.store.listTasks().map((t) => t.title.trim()));
     const imported: Array<{ title: string; description: string }> = [];
 
     if (plugin.kind === 'github' && plugin.config.repo) {
@@ -5966,31 +4408,11 @@ rl.on('line', async (line) => {
   }
 
   getDiff(taskId: string): DiffResponse | null {
-    const task = this.store.getTask(taskId);
-    if (!task) return null;
-    const snap = captureGitDiff(task.worktreePath);
-    return {
-      taskId: task.id,
-      branchName: task.branchName,
-      worktreePath: task.worktreePath,
-      stat: snap.stat,
-      diff: snap.diff,
-      changedFiles: snap.changedFiles
-    };
+    return captureTaskDiff(this.store.getTask(taskId));
   }
 
   async getDiffAsync(taskId: string): Promise<DiffResponse | null> {
-    const task = this.store.getTask(taskId);
-    if (!task) return null;
-    const snap = await captureGitDiffAsync(task.worktreePath);
-    return {
-      taskId: task.id,
-      branchName: task.branchName,
-      worktreePath: task.worktreePath,
-      stat: snap.stat,
-      diff: snap.diff,
-      changedFiles: snap.changedFiles
-    };
+    return captureTaskDiffAsync(this.store.getTask(taskId));
   }
 
   private sanitizeQuotaProfile(profile: QuotaProfile, detectedOverride?: AgentDetection): QuotaProfile {
@@ -7678,167 +6100,20 @@ rl.on('line', async (line) => {
     );
   }
 
-  private scanCustomCommandFiles(agentId: AgentId, worktreePath?: string | null): AgentSlashCommand[] {
-    const home = os.homedir();
-    const dirs: string[] = [];
-    if (agentId === 'claude') {
-      dirs.push(path.join(home, '.claude', 'commands'));
-      if (worktreePath) dirs.push(path.join(worktreePath, '.claude', 'commands'));
-    } else if (agentId === 'codex') {
-      dirs.push(path.join(home, '.codex', 'prompts'));
-    } else if (agentId === 'gemini') {
-      dirs.push(path.join(home, '.gemini', 'commands'));
-      if (worktreePath) dirs.push(path.join(worktreePath, '.gemini', 'commands'));
-    } else if (agentId === 'opencode') {
-      dirs.push(path.join(home, '.config', 'opencode', 'command'));
-      if (worktreePath) dirs.push(path.join(worktreePath, '.opencode', 'command'));
-    } else if (agentId === 'codebuddy') {
-      dirs.push(path.join(home, '.codebuddy', 'commands'));
-      if (worktreePath) {
-        dirs.push(path.join(worktreePath, '.codebuddy', 'commands'));
-      }
-    } else if (agentId === 'workbuddy') {
-      dirs.push(path.join(home, '.workbuddy', 'commands'));
-      if (worktreePath) {
-        dirs.push(path.join(worktreePath, '.workbuddy', 'commands'));
-      }
-    } else if (agentId === 'omp') {
-      dirs.push(path.join(home, '.omp', 'agent', 'commands'));
-      if (worktreePath) {
-        dirs.push(path.join(worktreePath, '.omp', 'commands'));
-      }
-    } else if (agentId === 'grok') {
-      dirs.push(path.join(home, '.grok', 'commands'));
-      if (worktreePath) {
-        dirs.push(path.join(worktreePath, '.grok', 'commands'));
-      }
-    }
-    const found: AgentSlashCommand[] = [];
-    const seen = new Set<string>();
-    for (const dir of dirs) {
-      if (!fs.existsSync(dir)) continue;
-      let entries: fs.Dirent[];
-      try {
-        entries = fs.readdirSync(dir, { withFileTypes: true });
-      } catch {
-        continue;
-      }
-      for (const entry of entries) {
-        if (!entry.isFile()) continue;
-        const ext = path.extname(entry.name).toLowerCase();
-        if (ext !== '.md' && ext !== '.toml') continue;
-        const slug = entry.name.slice(0, -ext.length).trim();
-        if (!slug || seen.has(slug.toLowerCase())) continue;
-        seen.add(slug.toLowerCase());
-        let desc = '';
-        try {
-          const raw = fs.readFileSync(path.join(dir, entry.name), 'utf8').slice(0, 600);
-          const fmDesc = raw.match(/^description\s*[:=]\s*["']?([^\r\n"']+)["']?/im);
-          if (fmDesc?.[1]) {
-            desc = fmDesc[1].trim();
-          } else {
-            const firstLine = raw
-              .split(/\r?\n/)
-              .map((l) => l.replace(/^#+\s*/, '').trim())
-              .find((l) => l && !l.startsWith('---'));
-            if (firstLine) desc = firstLine.slice(0, 120);
-          }
-        } catch {
-          // Ignore unreadable file
-        }
-        found.push({
-          name: slug,
-          aliases: [],
-          category: 'workflow',
-          execution: 'native',
-          source: 'native',
-          titleZh: slug,
-          titleEn: slug,
-          descZh: desc || `自定义原生命令 (/${slug})`,
-          descEn: desc || `Custom native command (/${slug})`,
-          argsHintZh: '[参数]',
-          argsHintEn: '[args]',
-          immediate: false
-        });
-      }
-    }
-    return found;
-  }
-
   listAgentSlashCommands(agentId: AgentId, taskId?: string): AgentSlashCommand[] {
     const task = taskId ? this.store.getTask(taskId) : undefined;
-    const base = getSlashCommandsForAgent(agentId);
-    const merged: AgentSlashCommand[] = [...base];
-    const seen = new Set<string>();
-    for (const cmd of base) {
-      seen.add(cmd.name.toLowerCase());
-      for (const alias of cmd.aliases) {
-        seen.add(alias.toLowerCase());
-      }
-    }
-
-    // 1. Merge dynamically discovered native CLI commands (ACP available_commands_update / Claude init)
-    for (const dyn of this.nativeCommandsByAgent.get(agentId) ?? []) {
-      const key = dyn.name.toLowerCase();
-      if (!key || seen.has(key)) continue;
-      seen.add(key);
-      merged.push({
-        name: dyn.name,
-        aliases: [],
-        category: 'workflow',
-        execution: 'native',
-        source: 'native',
-        titleZh: dyn.name,
-        titleEn: dyn.name,
-        descZh: dyn.description || `原生 ${agentId} 斜杠命令`,
-        descEn: dyn.description || `Native ${agentId} slash command`,
-        ...(dyn.inputHint ? { argsHintZh: dyn.inputHint, argsHintEn: dyn.inputHint } : {}),
-        immediate: false
-      });
-    }
-
-    // 2. Merge local custom command files (.claude/commands, .codex/prompts, .gemini/commands, .opencode/command)
-    for (const custom of this.scanCustomCommandFiles(agentId, task?.worktreePath ?? null)) {
-      const key = custom.name.toLowerCase();
-      if (seen.has(key)) continue;
-      seen.add(key);
-      merged.push(custom);
-    }
-
-    // 3. Merge enabled local skills (similar to native IDE slash menus listing skills below core commands)
+    let skills: DiscoveredSkill[] = [];
     try {
-      const skills = this.listSkills();
-      for (const skill of skills) {
-        if (skill.enabled === false) continue;
-        const rawSlug = path.basename(skill.dirPath || '') || skill.name;
-        const slug = rawSlug
-          .trim()
-          .replace(/\s+/g, '-')
-          .replace(/[^a-z0-9_.:-]/gi, '');
-        const key = slug.toLowerCase();
-        if (!key || seen.has(key)) continue;
-        seen.add(key);
-        merged.push({
-          name: slug,
-          aliases: [],
-          category: 'workflow',
-          execution: 'skill',
-          source: 'skill',
-          titleZh: skill.name,
-          titleEn: skill.name,
-          descZh: skill.description || `调用技能 ${skill.name}`,
-          descEn: skill.description || `Invoke skill ${skill.name}`,
-          argsHintZh: '[任务说明]',
-          argsHintEn: '[task]',
-          immediate: false,
-          skillPath: skill.skillFilePath
-        });
-      }
+      skills = this.listSkills();
     } catch {
       // Ignore skill discovery errors
     }
-
-    return merged;
+    return listMergedAgentSlashCommands({
+      agentId,
+      worktreePath: task?.worktreePath ?? null,
+      dynamicNativeCommands: this.nativeCommandsByAgent.get(agentId) ?? [],
+      skills
+    });
   }
 
   async executeSlashCommand(
@@ -7849,558 +6124,27 @@ rl.on('line', async (line) => {
     if (!task) {
       throw new Error(`Task not found: ${taskId}`);
     }
-    const agentId = task.activeAgentId;
-    const effectiveCommands = this.listAgentSlashCommands(agentId, taskId);
-    const resolved = resolveSlashCommandFromList(effectiveCommands, input.input);
-    if (!resolved) {
-      return {
-        ok: false,
-        handled: false,
-        commandName: input.input.trim().split(/\s+/)[0] ?? '',
-        action: 'unknown',
-        summary: `Unsupported slash command for ${agentId}`,
-        openInspectorTab: null
-      };
-    }
-
-    const { command, rawCommandToken, args } = resolved;
-    const allNodes = this.trees.list(taskId);
-    const parentId = allNodes[allNodes.length - 1]?.id ?? null;
-    const profileId = input.profileId !== undefined ? input.profileId : task.activeProfileId;
-    const chosenProvider = profileId?.startsWith('provider:')
-      ? (this.store.getSettings().providers ?? []).find((p) => `provider:${p.id}` === profileId)
-      : undefined;
-    const sessionSlotKey = chosenProvider ? `${agentId}@provider:${chosenProvider.id}` : agentId;
-    const activeModel = input.model ?? task.activeModel ?? null;
-
-    const allRuns = this.store.listRuns(taskId);
-    const latestTokenRun = [...allRuns].reverse().find((r) => (r.contextUsedTokens ?? 0) > 0);
-    const prevContextTokens = latestTokenRun?.contextUsedTokens ?? 0;
-    const matchedProvModel = activeModel
-      ? chosenProvider?.models.find((m) => m.id === activeModel)
-      : undefined;
-    const inferredPrevWindow = inferModelContextWindowTokens(latestTokenRun?.model ?? activeModel);
-    const providerPrevWindow = matchedProvModel?.contextWindow
-      ? parseTokenSpecCount(inferProviderModelSpec(matchedProvModel).contextWindow, 0)
-      : 0;
-    const prevContextWindow =
-      latestTokenRun?.contextWindowSize ??
-      (providerPrevWindow > 0 ? Math.max(providerPrevWindow, inferredPrevWindow) : inferredPrevWindow);
-
-    const resetSessionSlots = () => {
-      const nextSessionIds = { ...(task.sessionIds ?? {}) };
-      delete nextSessionIds[sessionSlotKey];
-      delete nextSessionIds[agentId];
-      task.sessionIds = nextSessionIds;
-      task.updatedAt = new Date().toISOString();
-      this.store.upsertTask(task);
-      disposeAcpSessionPool(`${taskId}:${agentId}:`);
-      this.broadcast({ event: 'task.updated', payload: task });
-    };
-
-    const appendMarkerRun = (contextUsedTokens: number, label: string) => {
-      const now = new Date().toISOString();
-      const markerRun: Run = {
-        id: `slash-${crypto.randomUUID().slice(0, 8)}`,
-        taskId,
-        agentId,
-        profileId: profileId ?? null,
-        model: activeModel,
-        executionMode: task.executionMode ?? 'full-auto',
-        reasoningEffort: task.reasoningEffort ?? 'medium',
-        transportUsed: null,
-        prompt: label,
-        parentNodeId: parentId,
-        sessionId: null,
-        status: 'completed',
-        errorMessage: null,
-        inputTokens: 0,
-        outputTokens: 0,
-        contextUsedTokens,
-        contextWindowSize: prevContextWindow,
-        startedAt: now,
-        endedAt: now
-      };
-      this.store.upsertRun(markerRun);
-      this.broadcast({ event: 'run.updated', payload: markerRun });
-      return markerRun;
-    };
-
-    switch (command.execution) {
-      case 'compact': {
-        const resumeSessionId = task.sessionIds?.[sessionSlotKey] ?? task.sessionIds?.[agentId] ?? null;
-        let nativeFallbackReason: string | null = null;
-
-        // 1. Prefer real native CLI compaction whenever an active CLI session exists.
-        if (resumeSessionId && agentId === 'antigravity') {
-          const profileEnv =
-            profileId && !profileId.startsWith('provider:')
-              ? (this.store.getQuotaProfile(profileId)?.envOverrides ?? {})
-              : {};
-          const nativeRes = await compactAntigravityConversation(resumeSessionId, profileEnv);
-          if (nativeRes.ok) {
-            const detailLines = [
-              `已调用 Antigravity CLI 原生命令（\`agy conversations compact --yes\`）压缩会话 \`${resumeSessionId}\`。`,
-              `- **模式**：Agent 原生压缩（底层会话保持连续，无需重置）`,
-              ...(args ? [`- **附加重点**：${args}`] : []),
-              ...(nativeRes.output ? ['', '```text', nativeRes.output.slice(0, 600), '```'] : [])
-            ];
-            this.appendNode({
-              taskId,
-              runId: `slash-${crypto.randomUUID().slice(0, 8)}`,
-              parentId,
-              type: 'handover',
-              agentId,
-              title: `原生上下文已压缩 (/${rawCommandToken})`,
-              content: detailLines.join('\n'),
-              meta: {
-                compacted: true,
-                nativeCompacted: true,
-                nativeEngine: 'antigravity',
-                keptSessionId: resumeSessionId,
-                previousContextTokens: prevContextTokens,
-                focus: args || null
-              }
-            });
-            return {
-              ok: true,
-              handled: true,
-              commandName: rawCommandToken,
-              action: 'compact_native',
-              summary: '已通过 Antigravity 原生命令完成压缩，底层会话保持连续',
-              openInspectorTab: null
-            };
-          }
-          nativeFallbackReason = nativeRes.error || 'Antigravity 原生压缩未就绪';
-          this.log('warn', 'slash', `Antigravity native compact failed, falling back: ${nativeFallbackReason}`);
-        } else if (
-          resumeSessionId &&
-          (agentId === 'claude' ||
-            agentId === 'gemini' ||
-            agentId === 'opencode' ||
-            agentId === 'codebuddy' ||
-            agentId === 'workbuddy' ||
-            agentId === 'omp' ||
-            agentId === 'grok')
-        ) {
-          const nativeToken = agentId === 'gemini' ? 'compress' : 'compact';
-          const nativeCmd = `/${nativeToken}${args ? ` ${args}` : ''}`;
-          const engineLabel =
-            agentId === 'claude'
-              ? 'Claude Code'
-              : agentId === 'gemini'
-                ? 'Gemini CLI'
-                : agentId === 'codebuddy'
-                  ? 'CodeBuddy'
-                  : agentId === 'workbuddy'
-                    ? 'WorkBuddy'
-                    : agentId === 'omp'
-                      ? 'OMP'
-                      : agentId === 'grok'
-                        ? 'Grok'
-                        : 'OpenCode';
-          this.appendNode({
-            taskId,
-            runId: `slash-${crypto.randomUUID().slice(0, 8)}`,
-            parentId,
-            type: 'handover',
-            agentId,
-            title: `原生上下文压缩 (${nativeCmd})`,
-            content: [
-              `已向 **${engineLabel}** 当前底层会话 \`${resumeSessionId}\` 直接下发原生 \`${nativeCmd}\` 指令。`,
-              `- **模式**：Agent 原生压缩（底层会话保持连续，由 ${engineLabel} 自行在窗口内完成压缩）`
-            ].join('\n'),
-            meta: {
-              compacted: true,
-              nativeCompacted: true,
-              nativeEngine: agentId,
-              keptSessionId: resumeSessionId,
-              previousContextTokens: prevContextTokens,
-              focus: args || null
-            }
-          });
-          this.startRun(
-            taskId,
-            {
-              prompt: nativeCmd,
-              profileId,
-              model: activeModel
-            },
-            { displayPromptOverride: nativeCmd, isNativeSlashCommand: true }
-          );
-          return {
-            ok: true,
-            handled: true,
-            commandName: rawCommandToken,
-            action: 'compact_native',
-            summary: `已向 ${engineLabel} 原生会话下发 ${nativeCmd} 压缩指令`,
-            openInspectorTab: null
-          };
-        } else if (!resumeSessionId) {
-          nativeFallbackReason = '当前尚无已建立的底层原生会话';
-        } else {
-          nativeFallbackReason = `${agentId} 暂不支持无头原生压缩指令`;
-        }
-
-        // 2. Fallback: Phasor structured checkpoint compaction + fresh CLI session on next turn.
-        let boundaryIdx = -1;
-        for (let i = allNodes.length - 1; i >= 0; i -= 1) {
-          const m = allNodes[i].meta as Record<string, unknown> | undefined;
-          if (m?.sessionCleared || m?.compacted) {
-            boundaryIdx = i;
-            break;
-          }
-        }
-        const relevantNodes = boundaryIdx >= 0 ? allNodes.slice(boundaryIdx) : allNodes;
-        const userPrompts = relevantNodes
-          .filter((n) => n.type === 'prompt')
-          .slice(-5)
-          .map((n) => `- ${n.content.replace(/\s+/g, ' ').trim().slice(0, 220)}`);
-        const assistantMsgs = relevantNodes
-          .filter((n) => n.type === 'message' || n.type === 'handover')
-          .slice(-5)
-          .map((n) => {
-            const prefix = n.type === 'handover' ? '[交接/摘要]' : `[${n.agentId}]`;
-            return `- ${prefix} ${n.content.replace(/\s+/g, ' ').trim().slice(0, 320)}`;
-          });
-        let changedFiles: string[] = [];
-        try {
-          changedFiles = listGitChangedFiles(task.worktreePath);
-        } catch {
-          // Ignore non-git worktree
-        }
-
-        const lines: string[] = [
-          `### Phasor 摘要检查点 (\`/${rawCommandToken}\`)`,
-          `- **任务**：${task.title}（分支 \`${task.branchName}\`）`,
-          ...(nativeFallbackReason
-            ? [`- **压缩方式**：Phasor 检查点回退（${nativeFallbackReason}）`]
-            : []),
-          ...(args ? [`- **指定保留重点**：${args}`] : []),
-          ...(changedFiles.length > 0
-            ? [
-                `- **当前变更文件 (${changedFiles.length})**：${changedFiles
-                  .slice(0, 12)
-                  .map((f) => `\`${f}\``)
-                  .join('、')}${changedFiles.length > 12 ? ' 等' : ''}`
-              ]
-            : []),
-          ...(userPrompts.length > 0 ? ['', '**近期指令要点：**', ...userPrompts] : []),
-          ...(assistantMsgs.length > 0 ? ['', '**关键进展与结论：**', ...assistantMsgs] : [])
-        ];
-        const summaryContent = lines.join('\n');
-        const estimatedCompactTokens = Math.max(120, Math.round(summaryContent.length / 2.6));
-
-        resetSessionSlots();
-        const marker = appendMarkerRun(estimatedCompactTokens, `/${rawCommandToken}${args ? ` ${args}` : ''}`);
-        this.appendNode({
-          taskId,
-          runId: marker.id,
-          parentId,
-          type: 'handover',
-          agentId,
-          title: `上下文已压缩 · Phasor 检查点 (/${rawCommandToken})`,
-          content: summaryContent,
-          meta: {
-            compacted: true,
-            nativeCompacted: false,
-            fallbackReason: nativeFallbackReason,
-            clearedSessionKey: sessionSlotKey,
-            previousContextTokens: prevContextTokens,
-            estimatedCompactTokens,
-            focus: args || null
-          }
-        });
-
-        const beforeText =
-          prevContextTokens > 0 ? `${(prevContextTokens / 1000).toFixed(1)}k` : '当前';
-        const afterText = `${(estimatedCompactTokens / 1000).toFixed(1)}k`;
-        return {
-          ok: true,
-          handled: true,
-          commandName: rawCommandToken,
-          action: 'compact',
-          summary: `已完成 Phasor 检查点压缩（${beforeText} → ~${afterText} tokens），下一轮将携带摘要开启新会话`,
-          openInspectorTab: null
-        };
-      }
-
-      case 'clear': {
-        resetSessionSlots();
-        const marker = appendMarkerRun(0, `/${rawCommandToken}`);
-        this.appendNode({
-          taskId,
-          runId: marker.id,
-          parentId,
-          type: 'status',
-          agentId,
-          title: `会话上下文已重置 (/${rawCommandToken})`,
-          content: `已清除 \`${agentId}\` 的底层会话记忆，接下来的对话将从全新空白上下文开始。`,
-          meta: {
-            sessionCleared: true,
-            clearedSessionKey: sessionSlotKey
-          }
-        });
-        return {
-          ok: true,
-          handled: true,
-          commandName: rawCommandToken,
-          action: 'clear',
-          summary: `已重置 ${agentId} 会话上下文`,
-          openInspectorTab: null
-        };
-      }
-
-      case 'mode': {
-        const nextMode = command.modeValue ?? 'plan';
-        this.updateTask(taskId, { executionMode: nextMode });
-        this.appendNode({
-          taskId,
-          runId: `slash-${crypto.randomUUID().slice(0, 8)}`,
-          parentId,
-          type: 'status',
-          agentId,
-          title: `已切换执行模式 → ${nextMode}`,
-          content: `执行模式已切换为 \`${nextMode}\`。${args ? '正在按新模式执行指令...' : ''}`,
-          meta: { slashCommand: rawCommandToken, executionMode: nextMode }
-        });
-        if (args) {
-          this.startRun(taskId, {
-            prompt: args,
-            executionMode: nextMode,
-            profileId,
-            model: activeModel
-          });
-        }
-        return {
-          ok: true,
-          handled: true,
-          commandName: rawCommandToken,
-          action: 'mode',
-          summary: `已切换执行模式为 ${nextMode}`,
-          openInspectorTab: null
-        };
-      }
-
-      case 'effort': {
-        const nextEffort = command.effortValue ?? 'high';
-        this.updateTask(taskId, { reasoningEffort: nextEffort });
-        this.appendNode({
-          taskId,
-          runId: `slash-${crypto.randomUUID().slice(0, 8)}`,
-          parentId,
-          type: 'status',
-          agentId,
-          title: `已切换推理深度 → ${nextEffort}`,
-          content: `当前 \`${agentId}\` 推理强度已调整为 \`${nextEffort}\`。${args ? '正在执行指令...' : ''}`,
-          meta: { slashCommand: rawCommandToken, reasoningEffort: nextEffort }
-        });
-        if (args) {
-          this.startRun(taskId, {
-            prompt: args,
-            reasoningEffort: nextEffort,
-            profileId,
-            model: activeModel
-          });
-        }
-        return {
-          ok: true,
-          handled: true,
-          commandName: rawCommandToken,
-          action: 'effort',
-          summary: `已切换推理深度为 ${nextEffort}`,
-          openInspectorTab: null
-        };
-      }
-
-      case 'context': {
-        let changedFiles: string[] = [];
-        try {
-          changedFiles = listGitChangedFiles(task.worktreePath);
-        } catch {
-          // Ignore non-git worktree
-        }
-        const pct =
-          prevContextWindow > 0 ? Math.min(100, Math.round((prevContextTokens / prevContextWindow) * 100)) : 0;
-        const activeSid = task.sessionIds?.[sessionSlotKey] ?? null;
-        const msgCount = allNodes.filter((n) => n.type === 'prompt' || n.type === 'message').length;
-        const toolCount = allNodes.filter((n) => n.type === 'tool_call').length;
-        const content = [
-          `### 上下文状态 (\`/${rawCommandToken}\`)`,
-          `- **当前智能体**：\`${agentId}\` · 模型 \`${activeModel ?? '默认'}\``,
-          `- **底层会话 ID**：\`${activeSid ?? '尚未建立 / 新会话'}\``,
-          `- **上下文占用**：\`${(prevContextTokens / 1000).toFixed(1)}k / ${(prevContextWindow / 1000).toFixed(0)}k\`（**${pct}%**）`,
-          `- **历史节点**：${msgCount} 条对话消息 · ${toolCount} 次工具调用 · ${changedFiles.length} 个变更文件`,
-          `- **建议**：当上下文超过 60% 时可输入 \`/${agentId === 'gemini' ? 'compress' : 'compact'}\` 压缩上下文。`
-        ].join('\n');
-        this.appendNode({
-          taskId,
-          runId: `slash-${crypto.randomUUID().slice(0, 8)}`,
-          parentId,
-          type: 'status',
-          agentId,
-          title: `上下文诊断 (/${rawCommandToken})`,
-          content,
-          meta: { slashCommand: rawCommandToken }
-        });
-        return {
-          ok: true,
-          handled: true,
-          commandName: rawCommandToken,
-          action: 'context',
-          summary: `上下文已用 ${pct}%`,
-          openInspectorTab: command.name === 'tree' ? 'tree' : null
-        };
-      }
-
-      case 'status': {
-        const totalIn = allRuns.reduce((s, r) => s + (r.inputTokens ?? 0), 0);
-        const totalOut = allRuns.reduce((s, r) => s + (r.outputTokens ?? 0), 0);
-        const detected = (getCachedAgents() ?? detectAgents()).find((a) => a.id === agentId);
-        const activeProf = profileId && !profileId.startsWith('provider:')
-          ? this.store.getQuotaProfile(profileId)
-          : undefined;
-        const balanceLine =
-          activeProf?.balanceInfo?.summaryText ?? detected?.balanceInfo?.summaryText ?? null;
-        const accountLabel = chosenProvider
-          ? `${chosenProvider.name} (服务商)`
-          : activeProf?.name ?? detected?.activeAccountLabel ?? '默认账号';
-        const content = [
-          `### 会话状态与用量 (\`/${rawCommandToken}\`)`,
-          `- **Agent / 模型**：\`${detected?.label ?? agentId}\` · \`${activeModel ?? '默认'}\``,
-          `- **模式 / 推理**：\`${task.executionMode ?? 'full-auto'}\` · \`${task.reasoningEffort ?? 'medium'}\``,
-          `- **当前账号 / 套餐**：${accountLabel}${balanceLine ? `（${balanceLine}）` : ''}`,
-          `- **累计 Token**：输入 \`${(totalIn / 1000).toFixed(1)}k\` · 输出 \`${(totalOut / 1000).toFixed(1)}k\`（共 ${allRuns.length} 次运行）`,
-          `- **工作区分支**：\`${task.branchName}\``
-        ].join('\n');
-        this.appendNode({
-          taskId,
-          runId: `slash-${crypto.randomUUID().slice(0, 8)}`,
-          parentId,
-          type: 'status',
-          agentId,
-          title: `会话状态 (/${rawCommandToken})`,
-          content,
-          meta: { slashCommand: rawCommandToken }
-        });
-        return {
-          ok: true,
-          handled: true,
-          commandName: rawCommandToken,
-          action: 'status',
-          summary: `已输出 ${agentId} 会话状态`,
-          openInspectorTab: null
-        };
-      }
-
-      case 'diff': {
-        let changedFiles: string[] = [];
-        try {
-          changedFiles = listGitChangedFiles(task.worktreePath);
-        } catch {
-          // Ignore non-git worktree
-        }
-        const content =
-          changedFiles.length > 0
-            ? [
-                `### Git 变更摘要 (\`/${rawCommandToken}\`)`,
-                `当前分支 \`${task.branchName}\` 共检测到 **${changedFiles.length}** 个变更文件：`,
-                ...changedFiles.slice(0, 20).map((f) => `- \`${f}\``)
-              ].join('\n')
-            : `当前工作区（\`${task.branchName}\`）暂无未提交改动。`;
-        this.appendNode({
-          taskId,
-          runId: `slash-${crypto.randomUUID().slice(0, 8)}`,
-          parentId,
-          type: 'status',
-          agentId,
-          title: `代码变更概览 (/${rawCommandToken})`,
-          content,
-          meta: { slashCommand: rawCommandToken }
-        });
-        if (args) {
-          this.startRun(taskId, {
-            prompt: `Inspect the current git diff in this workspace and answer:\n${args}`,
-            profileId,
-            model: activeModel
-          });
-        }
-        return {
-          ok: true,
-          handled: true,
-          commandName: rawCommandToken,
-          action: 'diff',
-          summary: `共 ${changedFiles.length} 个变更文件`,
-          openInspectorTab: 'diff'
-        };
-      }
-
-      case 'native': {
-        const rawNativePrompt = `/${rawCommandToken}${args ? ` ${args}` : ''}`;
-        this.startRun(
-          taskId,
-          {
-            prompt: rawNativePrompt,
-            profileId,
-            model: activeModel
-          },
-          {
-            displayPromptOverride: rawNativePrompt,
-            isNativeSlashCommand: true
-          }
-        );
-        return {
-          ok: true,
-          handled: true,
-          commandName: rawCommandToken,
-          action: 'native',
-          summary: `已原样透传原生命令 /${rawCommandToken}`,
-          openInspectorTab: null
-        };
-      }
-
-      case 'skill': {
-        const display = `/${rawCommandToken}${args ? ` ${args}` : ''}`;
-        const skillPrompt = command.skillPath
-          ? `Use the skill "${command.titleEn}" by reading and following its instructions at \`${command.skillPath}\`.${args ? `\n\nUser request:\n${args}` : ''}`
-          : `Apply the "${command.titleEn}" skill.${args ? `\n\nUser request:\n${args}` : ''}`;
-        this.startRun(
-          taskId,
-          {
-            prompt: skillPrompt,
-            profileId,
-            model: activeModel
-          },
-          { displayPromptOverride: display }
-        );
-        return {
-          ok: true,
-          handled: true,
-          commandName: rawCommandToken,
-          action: 'skill',
-          summary: `已调用技能 /${rawCommandToken}`,
-          openInspectorTab: null
-        };
-      }
-
-      case 'prompt': {
-        const basePrompt = command.promptTemplate ?? `Execute /${rawCommandToken}`;
-        const finalPrompt = args ? `${basePrompt}\n\nUser focus:\n${args}` : basePrompt;
-        this.startRun(taskId, {
-          prompt: finalPrompt,
-          profileId,
-          model: activeModel
-        });
-        return {
-          ok: true,
-          handled: true,
-          commandName: rawCommandToken,
-          action: 'prompt',
-          summary: `已触发 /${rawCommandToken}`,
-          openInspectorTab: null
-        };
-      }
-    }
+    return executeTaskSlashCommand({
+      task,
+      input,
+      effectiveCommands: this.listAgentSlashCommands(task.activeAgentId, taskId),
+      allNodes: this.trees.list(taskId),
+      allRuns: this.store.listRuns(taskId),
+      providers: this.store.getSettings().providers ?? [],
+      getQuotaProfile: (profileId) => this.store.getQuotaProfile(profileId),
+      upsertTaskAndBroadcast: (updatedTask) => {
+        this.store.upsertTask(updatedTask);
+        this.broadcast({ event: 'task.updated', payload: updatedTask });
+      },
+      updateTask: (id, patch) => this.updateTask(id, patch),
+      upsertRunAndBroadcast: (markerRun) => {
+        this.store.upsertRun(markerRun);
+        this.broadcast({ event: 'run.updated', payload: markerRun });
+      },
+      appendNode: (node) => this.appendNode(node),
+      startRun: (id, runInput, internalOpts) => this.startRun(id, runInput, internalOpts),
+      log: (level, message) => this.log(level, 'slash', message)
+    });
   }
 
   private selectAutoFallback(
@@ -8741,11 +6485,7 @@ rl.on('line', async (line) => {
         !inspectedProfile.hasEnvSecret;
       if (engineCfg && !isOfficialOAuthProfile) {
         if (engineCfg.authMode === 'api_key' && engineCfg.apiKey) {
-          if (run.agentId === 'claude') engineEnv.ANTHROPIC_API_KEY = engineCfg.apiKey;
-          else if (run.agentId === 'codex') engineEnv.OPENAI_API_KEY = engineCfg.apiKey;
-          else if (run.agentId === 'gemini') engineEnv.GEMINI_API_KEY = engineCfg.apiKey;
-          else if (run.agentId === 'codebuddy' || run.agentId === 'workbuddy') engineEnv.CODEBUDDY_API_KEY = engineCfg.apiKey;
-          else if (run.agentId === 'grok') engineEnv.XAI_API_KEY = engineCfg.apiKey;
+          Object.assign(engineEnv, buildAgentApiKeyEnv(run.agentId, engineCfg.apiKey));
         } else if (engineCfg.authMode === 'provider') {
           const provider =
             engineCfg.providers.find((p) => p.id === engineCfg.activeProviderId && p.enabled) ??
@@ -8754,7 +6494,7 @@ rl.on('line', async (line) => {
             providerConfig = {
               id: provider.id,
               name: provider.name,
-              protocol: run.agentId === 'codex' ? 'openai' : 'anthropic',
+              protocol: getAgentDefaultProviderProtocol(run.agentId),
               baseUrl: provider.baseUrl,
               apiKey: provider.apiKey,
               models: [],
@@ -8833,6 +6573,19 @@ rl.on('line', async (line) => {
           ]
         : [];
 
+      const extraStdioMcpServers = [
+        ...(this.store.getSettings().mcp.servers ?? []),
+        ...this.plugins.getActivePluginMcpServers()
+      ]
+        .filter((s) => s.enabled && s.transport === 'stdio' && s.command.trim().length > 0)
+        .map((s) => ({
+          name: s.name,
+          command: s.command.trim(),
+          args: s.args ?? [],
+          env: [] as Array<{ name: string; value: string }>
+        }));
+      const combinedMcpServers = [...workbenchMcpServers, ...extraStdioMcpServers];
+
       await adapter.run({
         cwd: task.worktreePath,
         prompt: run.prompt,
@@ -8857,7 +6610,7 @@ rl.on('line', async (line) => {
         sessionPoolKey: sessionOpts?.isolatedDelegationSession
           ? `${task.id}:delegation:${sessionOpts.delegationThreadRootRunId ?? run.id}:${run.agentId}:${run.profileId ?? 'default'}`
           : `${task.id}:${run.agentId}:${run.profileId ?? 'default'}`,
-        mcpServers: workbenchMcpServers,
+        mcpServers: combinedMcpServers,
         onTransportUsed: (transportUsed) => {
           run.transportUsed = transportUsed;
           this.store.upsertRun(run);
@@ -9308,6 +7061,9 @@ rl.on('line', async (line) => {
           sawRateLimit ? 'rate_limited' : 'completed',
           finalRun.errorMessage
         );
+        if (!sawRateLimit) {
+          this.canvasPipelineRunner.onTaskRunCompleted(finalRun);
+        }
       }
       this.tryWakeParentAfterWorkers(task.id);
       if (task.parentTaskId) {

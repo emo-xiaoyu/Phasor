@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
-import { getAdapter, type AdapterProviderConfig } from '@phasor/adapters';
+import { buildAgentApiKeyEnv, getAdapter, type AdapterProviderConfig } from '@phasor/adapters';
 import {
   appendBotMemoryBullet,
   deleteBotSkill,
@@ -444,14 +444,15 @@ export class BotFleetService {
 
     ensureBotWorkspaceFiles(ws, profile);
     this.store.upsertBotProfile(profile);
-    this.broadcast({ event: 'bot.profile.updated', payload: profile });
+    const sanitized = this.sanitizeProfile(profile);
+    this.broadcast({ event: 'bot.profile.updated', payload: sanitized });
     this.onStatusChanged();
 
     if (input.runBootstrap) {
       void this.runBootstrapSequence(profile.id);
     }
 
-    return profile;
+    return sanitized;
   }
 
   updateProfile(id: string, patch: UpdateBotProfileInput): BotProfile | null {
@@ -523,7 +524,8 @@ export class BotFleetService {
     const cur = this.store.getBotProfile(id);
     if (!cur) return null;
     await this.runBootstrapSequence(id);
-    return this.store.getBotProfile(id) ?? null;
+    const after = this.store.getBotProfile(id);
+    return after ? this.sanitizeProfile(after) : null;
   }
 
   private updateBootstrapState(id: string, state: BotProfile['bootstrapState'], lastError: string | null = null): void {
@@ -536,7 +538,7 @@ export class BotFleetService {
       updatedAt: new Date().toISOString()
     };
     this.store.upsertBotProfile(next);
-    this.broadcast({ event: 'bot.profile.updated', payload: next });
+    this.broadcast({ event: 'bot.profile.updated', payload: this.sanitizeProfile(next) });
   }
 
   private async runBootstrapSequence(botId: string): Promise<void> {
@@ -1773,9 +1775,7 @@ export class BotFleetService {
               : this.host.listQuotaProfiles().find((p) => p.agentId === bot.agentId && p.isDefault);
           const engineEnv: Record<string, string> = {};
           if (engineCfg?.authMode === 'api_key' && engineCfg.apiKey) {
-            if (bot.agentId === 'claude') engineEnv.ANTHROPIC_API_KEY = engineCfg.apiKey;
-            else if (bot.agentId === 'codex') engineEnv.OPENAI_API_KEY = engineCfg.apiKey;
-            else if (bot.agentId === 'gemini') engineEnv.GEMINI_API_KEY = engineCfg.apiKey;
+            Object.assign(engineEnv, buildAgentApiKeyEnv(bot.agentId, engineCfg.apiKey));
           }
           envOverrides = { ...engineEnv, ...(quotaProfile?.envOverrides ?? {}) };
         }

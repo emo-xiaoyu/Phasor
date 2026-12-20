@@ -25,6 +25,8 @@ interface WsTicketRecord {
 
 const DEFAULT_TTL_SEC = 300;
 const MAX_FAILED_ATTEMPTS = 5;
+const MAX_GLOBAL_IP_SCOPED_ATTEMPTS = 25;
+const IP_LOCKOUT_TTL_MS = 10 * 60 * 1000;
 const DEFAULT_WS_TICKET_TTL_SEC = 30;
 const TOUCH_PERSIST_INTERVAL_MS = 60_000;
 const MAX_STORED_SESSIONS = 64;
@@ -80,6 +82,7 @@ export class PairingManager {
   private readonly activeCodes = new Map<string, PairingCodeRecord>();
   private readonly sessions = new Map<string, StoredPairedSession>();
   private readonly wsTickets = new Map<string, WsTicketRecord>();
+  private readonly failedAttemptsByIp = new Map<string, { count: number; expiresAtMs: number }>();
   private readonly sessionsFile: string | null;
   private lastTouchPersistAt = 0;
 
@@ -157,6 +160,11 @@ export class PairingManager {
         this.wsTickets.delete(key);
       }
     }
+    for (const [ipKey, bucket] of this.failedAttemptsByIp) {
+      if (bucket.expiresAtMs <= nowMs) {
+        this.failedAttemptsByIp.delete(ipKey);
+      }
+    }
   }
 
   createPairingCode(ttlSec = DEFAULT_TTL_SEC): {
@@ -188,9 +196,23 @@ export class PairingManager {
     };
   }
 
-  redeemPairingCode(input: string): { ok: true } | { ok: false; reason: string } {
+  redeemPairingCode(
+    input: string,
+    clientIp?: string
+  ): { ok: true } | { ok: false; reason: string; rateLimited?: boolean } {
     const nowMs = Date.now();
     this.pruneExpired(nowMs);
+    const ipKey = clientIp?.trim() ?? '';
+    if (ipKey) {
+      const bucket = this.failedAttemptsByIp.get(ipKey);
+      if (bucket && bucket.expiresAtMs > nowMs && bucket.count >= MAX_FAILED_ATTEMPTS) {
+        return {
+          ok: false,
+          reason: 'Too many failed pairing attempts from this address; please retry later',
+          rateLimited: true
+        };
+      }
+    }
     const normalized = normalizePairingCode(input);
     if (!/^\d{6}$/.test(normalized)) {
       return { ok: false, reason: 'Invalid pairing code format' };
@@ -205,10 +227,19 @@ export class PairingManager {
     }
 
     if (!matched) {
-      // Track failed attempts across active codes to deter brute force
+      if (ipKey) {
+        const prev = this.failedAttemptsByIp.get(ipKey);
+        this.failedAttemptsByIp.set(ipKey, {
+          count: (prev?.count ?? 0) + 1,
+          expiresAtMs: nowMs + IP_LOCKOUT_TTL_MS
+        });
+      }
+      // Track failed attempts; when IP-scoped rate limiting is active, use a higher global breaker
+      // so a single external scanner IP cannot burn the legitimate owner's active pairing code.
+      const maxCodeFailures = ipKey ? MAX_GLOBAL_IP_SCOPED_ATTEMPTS : MAX_FAILED_ATTEMPTS;
       for (const rec of this.activeCodes.values()) {
         rec.failedAttempts += 1;
-        if (rec.failedAttempts >= MAX_FAILED_ATTEMPTS) {
+        if (rec.failedAttempts >= maxCodeFailures) {
           rec.consumed = true;
         }
       }
@@ -221,6 +252,9 @@ export class PairingManager {
       return { ok: false, reason: 'Pairing code has already been used or expired' };
     }
 
+    if (ipKey) {
+      this.failedAttemptsByIp.delete(ipKey);
+    }
     matched.consumed = true;
     this.activeCodes.delete(matched.normalizedCode);
     return { ok: true };
