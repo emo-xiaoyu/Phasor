@@ -1,0 +1,30 @@
+name: Plugin Marketplace PR Audit
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'marketplace/**'
+      - 'scripts/verify-plugin-registry.mjs'
+      - 'packages/protocol/src/plugins.ts'
+  pull_request:
+    paths:
+      - 'marketplace/**'
+      - 'scripts/verify-plugin-registry.mjs'
+      - 'packages/protocol/src/plugins.ts'
+
+jobs:
+  audit-marketplace-registry:
+    name: Verify Plugin Manifest, Permissions & SHA Pinning
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Audit marketplace/registry.json
+        run: node scripts/verify-plugin-registry.mjs

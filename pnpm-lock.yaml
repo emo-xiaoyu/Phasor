@@ -199,6 +199,12 @@ importers:
         specifier: ^22.13.4
         version: 22.20.7
 
+  packages/plugin-sdk:
+    dependencies:
+      '@phasor/protocol':
+        specifier: workspace:*
+        version: link:../protocol
+
   packages/protocol:
     dependencies:
       zod:
