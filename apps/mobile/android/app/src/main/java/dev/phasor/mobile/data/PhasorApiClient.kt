@@ -148,13 +148,14 @@ class PhasorApiClient(
         baseUrl: String,
         token: String,
         approvalId: String,
-        decision: String
+        decision: String,
+        optionId: String? = null
     ) {
-        post<ResolveApprovalRequest, Unit>(
+        postSparse<ResolveApprovalRequest, Unit>(
             baseUrl,
             token,
             "/api/approvals/$approvalId/resolve",
-            ResolveApprovalRequest(decision = decision),
+            ResolveApprovalRequest(decision = decision, optionId = optionId),
             ignoreBody = true
         )
     }
@@ -180,6 +181,49 @@ class PhasorApiClient(
 
     suspend fun getAgents(baseUrl: String, token: String): List<AgentDetection> =
         get(baseUrl, token, "/api/agents")
+
+    suspend fun getInstalledPlugins(baseUrl: String, token: String): MobileInstalledPluginsResponse =
+        get(baseUrl, token, "/api/plugins")
+
+    suspend fun getPluginMarketplace(
+        baseUrl: String,
+        token: String,
+        refresh: Boolean = false
+    ): MobileMarketplaceRegistry =
+        get(baseUrl, token, if (refresh) "/api/plugins/marketplace?refresh=1" else "/api/plugins/marketplace")
+
+    suspend fun installMarketplacePlugin(
+        baseUrl: String,
+        token: String,
+        pluginId: String
+    ): MobileRuntimePlugin = post(
+        baseUrl = baseUrl,
+        token = token,
+        path = "/api/plugins/install",
+        body = MobileInstallPluginRequest(marketplaceId = pluginId, trustPermissions = true)
+    )
+
+    suspend fun updatePluginState(
+        baseUrl: String,
+        token: String,
+        pluginId: String,
+        input: MobileUpdatePluginStateRequest
+    ): MobileRuntimePlugin = patchSparse(
+        baseUrl = baseUrl,
+        token = token,
+        path = "/api/plugins/$pluginId",
+        body = input
+    )
+
+    suspend fun uninstallPlugin(baseUrl: String, token: String, pluginId: String) {
+        delete<Unit>(baseUrl, token, "/api/plugins/$pluginId", ignoreBody = true)
+    }
+
+    suspend fun syncTaskPlugin(
+        baseUrl: String,
+        token: String,
+        pluginId: String
+    ): MobileSyncPluginResponse = postEmpty(baseUrl, token, "/api/plugins/$pluginId/sync")
 
     suspend fun getBotState(baseUrl: String, token: String): BotStateSnapshot =
         get(baseUrl, token, "/api/bot/state")
@@ -254,7 +298,8 @@ class PhasorApiClient(
         baseUrl: String,
         token: String,
         path: String,
-        body: B
+        body: B,
+        ignoreBody: Boolean = false
     ): T {
         val payload = sparseJson.encodeToString(body).toRequestBody(jsonMediaType)
         return executeRequest(
@@ -262,9 +307,24 @@ class PhasorApiClient(
                 .url("${baseUrl.trimEnd('/')}$path")
                 .post(payload)
                 .applyAuth(token)
-                .build()
+                .build(),
+            ignoreBody = ignoreBody
         )
     }
+
+    private suspend inline fun <reified T> delete(
+        baseUrl: String,
+        token: String,
+        path: String,
+        ignoreBody: Boolean = false
+    ): T = executeRequest(
+        Request.Builder()
+            .url("${baseUrl.trimEnd('/')}$path")
+            .delete()
+            .applyAuth(token)
+            .build(),
+        ignoreBody = ignoreBody
+    )
 
     private suspend inline fun <reified B, reified T> patch(
         baseUrl: String,

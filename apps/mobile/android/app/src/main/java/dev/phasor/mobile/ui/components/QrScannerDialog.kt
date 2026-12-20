@@ -73,8 +73,12 @@ fun QrScannerDialog(
         ) {
             if (hasPermission) {
                 val cameraExecutor = remember { Executors.newSingleThreadExecutor() }
+                val scanner = remember { BarcodeScanning.getClient() }
                 DisposableEffect(Unit) {
-                    onDispose { cameraExecutor.shutdown() }
+                    onDispose {
+                        runCatching { scanner.close() }
+                        cameraExecutor.shutdown()
+                    }
                 }
 
                 AndroidView(
@@ -87,7 +91,6 @@ fun QrScannerDialog(
                             val preview = Preview.Builder().build().also {
                                 it.surfaceProvider = previewView.surfaceProvider
                             }
-                            val scanner = BarcodeScanning.getClient()
                             val analysis = ImageAnalysis.Builder()
                                 .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                                 .build()

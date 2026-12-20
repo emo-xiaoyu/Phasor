@@ -128,4 +128,66 @@ class PhasorModelsTest {
         assertTrue(clean.contains("代码块已省略"))
         assertEquals(false, clean.contains("https://"))
     }
+
+    @Test
+    fun decodesMultiQuestionHitlAndMarketplacePluginModels() {
+        val rawQuestion = """
+            {
+              "id": "q_multi_1",
+              "taskId": "task_1",
+              "title": "插件架构确认",
+              "status": "pending",
+              "questions": [
+                {
+                  "id": "isolation",
+                  "header": "隔离模型",
+                  "question": "请选择插件运行时隔离方式",
+                  "multiSelect": false,
+                  "options": [
+                    { "label": "Worker Thread", "recommended": true },
+                    { "label": "In-Process", "recommended": false }
+                  ]
+                },
+                {
+                  "id": "slots",
+                  "header": "扩展槽位",
+                  "question": "需要启用哪些扩展槽位？",
+                  "multiSelect": true,
+                  "options": [
+                    { "label": "MCP Tools", "recommended": true },
+                    { "label": "Inspector UI", "recommended": true }
+                  ]
+                }
+              ]
+            }
+        """.trimIndent()
+        val req = json.decodeFromString<dev.phasor.mobile.model.UserQuestionRequest>(rawQuestion)
+        assertEquals(2, req.questions.size)
+        assertEquals("isolation", req.questions[0].id)
+        assertEquals(true, req.questions[1].multiSelect)
+
+        val rawRegistry = """
+            {
+              "registryVersion": 1,
+              "updatedAt": "2026-12-20T00:00:00Z",
+              "plugins": [
+                {
+                  "id": "github-issues",
+                  "version": "1.0.0",
+                  "name": { "zh": "GitHub Issues 连接器", "en": "GitHub Issues" },
+                  "description": { "zh": "同步仓库 Issue", "en": "Sync issues" },
+                  "author": { "name": "Phasor Official", "github": "emo-xiaoyu" },
+                  "verified": true,
+                  "categories": ["task-source"],
+                  "permissions": ["tasks:write", "network:api.github.com"]
+                }
+              ]
+            }
+        """.trimIndent()
+        val registry = json.decodeFromString<dev.phasor.mobile.model.MobileMarketplaceRegistry>(rawRegistry)
+        assertEquals(1, registry.plugins.size)
+        assertEquals("Phasor Official", registry.plugins[0].author.name)
+        assertEquals("GitHub Issues 连接器", registry.plugins[0].name.pick(preferZh = true))
+        assertEquals("GitHub Issues", registry.plugins[0].name.pick(preferZh = false))
+    }
 }

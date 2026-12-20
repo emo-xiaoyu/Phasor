@@ -75,7 +75,9 @@ data class AgentDetection(
     val available: Boolean = false,
     val defaultModel: String? = null,
     val models: List<AgentModelOption> = emptyList(),
-    val authStatus: String? = null
+    val authStatus: String? = null,
+    val iconSvg: String? = null,
+    val accentColor: String? = null
 )
 
 @Serializable
@@ -328,6 +330,120 @@ data class VoiceTranscribeResponse(
     val rawText: String = "",
     val engine: String = "",
     val appliedHotwords: List<String> = emptyList()
+)
+
+@Serializable
+data class LocalizedPluginText(
+    val zh: String = "",
+    val en: String = ""
+) {
+    fun pick(preferZh: Boolean = true): String =
+        if (preferZh) zh.ifBlank { en } else en.ifBlank { zh }
+}
+
+@Serializable
+data class PluginConfigOptionItem(
+    val value: String = "",
+    val label: LocalizedPluginText = LocalizedPluginText()
+)
+
+@Serializable
+data class PluginConfigFieldItem(
+    val key: String = "",
+    val label: LocalizedPluginText = LocalizedPluginText(),
+    val description: LocalizedPluginText? = null,
+    val type: String = "string",
+    val required: Boolean = false,
+    val secret: Boolean = false,
+    val placeholder: String = "",
+    val defaultValue: String = "",
+    val options: List<PluginConfigOptionItem> = emptyList()
+)
+
+@Serializable
+data class MobilePluginContributionsSummary(
+    val taskSources: List<JsonElement> = emptyList(),
+    val mcpTools: List<JsonElement> = emptyList(),
+    val skills: List<JsonElement> = emptyList(),
+    val uiPanels: List<JsonElement> = emptyList()
+)
+
+@Serializable
+data class MobilePluginAuthor(
+    val name: String = "",
+    val github: String? = null,
+    val url: String? = null
+)
+
+@Serializable
+data class MobilePluginManifest(
+    val id: String = "",
+    val version: String = "1.0.0",
+    val name: LocalizedPluginText = LocalizedPluginText(),
+    val description: LocalizedPluginText = LocalizedPluginText(),
+    val author: MobilePluginAuthor = MobilePluginAuthor(),
+    val categories: List<String> = emptyList(),
+    val permissions: List<String> = emptyList(),
+    val configSchema: List<PluginConfigFieldItem> = emptyList(),
+    val contributes: MobilePluginContributionsSummary = MobilePluginContributionsSummary()
+)
+
+@Serializable
+data class MobileRuntimePlugin(
+    val id: String,
+    val source: String = "marketplace",
+    val installDir: String = "",
+    val enabled: Boolean = true,
+    val trusted: Boolean = true,
+    val status: String = "active",
+    val lastError: String? = null,
+    val manifest: MobilePluginManifest = MobilePluginManifest(),
+    val config: Map<String, String> = emptyMap()
+)
+
+@Serializable
+data class MobileInstalledPluginsResponse(
+    val pluginsDir: String = "",
+    val plugins: List<MobileRuntimePlugin> = emptyList()
+)
+
+@Serializable
+data class MobileMarketplaceEntry(
+    val id: String,
+    val version: String = "1.0.0",
+    val name: LocalizedPluginText = LocalizedPluginText(),
+    val description: LocalizedPluginText = LocalizedPluginText(),
+    val author: MobilePluginAuthor = MobilePluginAuthor(),
+    val verified: Boolean = false,
+    val categories: List<String> = emptyList(),
+    val permissions: List<String> = emptyList()
+)
+
+@Serializable
+data class MobileMarketplaceRegistry(
+    val registryVersion: Int = 1,
+    val updatedAt: String = "",
+    val plugins: List<MobileMarketplaceEntry> = emptyList()
+)
+
+@Serializable
+data class MobileInstallPluginRequest(
+    val marketplaceId: String,
+    val trustPermissions: Boolean = true
+)
+
+@Serializable
+data class MobileUpdatePluginStateRequest(
+    val enabled: Boolean? = null,
+    val trusted: Boolean? = null,
+    val config: Map<String, String>? = null
+)
+
+@Serializable
+data class MobileSyncPluginResponse(
+    val ok: Boolean = false,
+    val importedCount: Int = 0,
+    val detail: String = ""
 )
 
 enum class ConnectionState {

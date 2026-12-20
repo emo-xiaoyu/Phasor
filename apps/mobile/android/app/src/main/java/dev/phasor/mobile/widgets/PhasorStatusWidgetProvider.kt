@@ -3,10 +3,12 @@ package dev.phasor.mobile.widgets
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.widget.RemoteViews
+import dev.phasor.mobile.R
 
 class PhasorStatusWidgetProvider : AppWidgetProvider() {
     companion object {
@@ -30,6 +32,60 @@ class PhasorStatusWidgetProvider : AppWidgetProvider() {
                 .putString(KEY_SUMMARY, summary)
                 .putString(KEY_APPROVAL_ID, pendingApprovalId ?: "")
                 .apply()
+
+            runCatching {
+                val manager = AppWidgetManager.getInstance(context)
+                val ids = manager.getAppWidgetIds(
+                    ComponentName(context, PhasorStatusWidgetProvider::class.java)
+                )
+                if (ids.isNotEmpty()) {
+                    renderWidgets(context, manager, ids)
+                }
+            }
+        }
+
+        private fun renderWidgets(
+            context: Context,
+            appWidgetManager: AppWidgetManager,
+            appWidgetIds: IntArray
+        ) {
+            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val running = prefs.getInt(KEY_RUNNING, 0)
+            val approvals = prefs.getInt(KEY_APPROVALS, 0)
+            val summary = prefs.getString(KEY_SUMMARY, "桌面端在线 · 暂无运行中任务") ?: "桌面端在线 · 暂无运行中任务"
+            val approvalId = prefs.getString(KEY_APPROVAL_ID, "") ?: ""
+
+            val deepLink = if (approvalId.isNotBlank()) {
+                Uri.parse("phasor://approval/$approvalId")
+            } else {
+                Uri.parse("phasor://bot")
+            }
+
+            val launchIntent = Intent(Intent.ACTION_VIEW, deepLink).apply {
+                setPackage(context.packageName)
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            }
+
+            val pendingIntent = PendingIntent.getActivity(
+                context,
+                0,
+                launchIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+
+            for (widgetId in appWidgetIds) {
+                val views = RemoteViews(context.packageName, R.layout.widget_phasor_status)
+                val statusLine = if (approvals > 0) {
+                    "$running 运行中 · $approvals 待审批"
+                } else {
+                    "$running 运行中 · 无待办审批"
+                }
+                views.setTextViewText(R.id.widget_title, "Phasor Workbench")
+                views.setTextViewText(R.id.widget_status_line, statusLine)
+                views.setTextViewText(R.id.widget_summary, summary)
+                views.setOnClickPendingIntent(R.id.widget_root, pendingIntent)
+                appWidgetManager.updateAppWidget(widgetId, views)
+            }
         }
     }
 
@@ -38,41 +94,6 @@ class PhasorStatusWidgetProvider : AppWidgetProvider() {
         appWidgetManager: AppWidgetManager,
         appWidgetIds: IntArray
     ) {
-        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val running = prefs.getInt(KEY_RUNNING, 0)
-        val approvals = prefs.getInt(KEY_APPROVALS, 0)
-        val summary = prefs.getString(KEY_SUMMARY, "All agents idle") ?: "All agents idle"
-        val approvalId = prefs.getString(KEY_APPROVAL_ID, "") ?: ""
-
-        val deepLink = if (approvalId.isNotBlank()) {
-            Uri.parse("phasor://approval/$approvalId")
-        } else {
-            Uri.parse("phasor://bot")
-        }
-
-        val launchIntent = Intent(Intent.ACTION_VIEW, deepLink).apply {
-            setPackage(context.packageName)
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-        }
-
-        val pendingIntent = PendingIntent.getActivity(
-            context,
-            0,
-            launchIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-
-        for (widgetId in appWidgetIds) {
-            val views = RemoteViews(context.packageName, android.R.layout.simple_list_item_2)
-            val title = if (approvals > 0) {
-                "Phasor · $running active · $approvals approval"
-            } else {
-                "Phasor · $running active agent(s)"
-            }
-            views.setTextViewText(android.R.id.text1, title)
-            views.setTextViewText(android.R.id.text2, summary)
-            views.setOnClickPendingIntent(android.R.id.text1, pendingIntent)
-            appWidgetManager.updateAppWidget(widgetId, views)
-        }
+        renderWidgets(context, appWidgetManager, appWidgetIds)
     }
 }

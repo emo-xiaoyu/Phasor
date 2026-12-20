@@ -76,7 +76,9 @@ class VoiceAssistantController(
 
     private var tts: TextToSpeech? = null
     private var ttsReady = false
+    private var ttsInitializing = false
     private var pendingSpeak: Pair<String, String>? = null
+    private val cjkRegex = Regex("[\\u4E00-\\u9FFF]")
 
     fun startListening(
         onFinalText: (String) -> Unit,
@@ -156,8 +158,11 @@ class VoiceAssistantController(
             val clean = VoiceTextSanitizer.stripMarkdown(rawText)
             if (clean.isBlank()) return@post
 
-            ensureTtsInitialized {
+            if (ttsReady && tts != null) {
                 speakNow(messageId, clean)
+            } else {
+                pendingSpeak = messageId to clean
+                ensureTtsInitialized()
             }
         }
     }
@@ -181,6 +186,7 @@ class VoiceAssistantController(
             }
             tts = null
             ttsReady = false
+            ttsInitializing = false
         }
     }
 
@@ -326,39 +332,44 @@ class VoiceAssistantController(
         mediaRecorder = null
     }
 
-    private fun ensureTtsInitialized(onReady: () -> Unit) {
-        if (ttsReady && tts != null) {
-            onReady()
+    private fun ensureTtsInitialized() {
+        if ((ttsReady && tts != null) || ttsInitializing) {
             return
         }
+        ttsInitializing = true
         val engine = TextToSpeech(context) { status ->
-            if (status == TextToSpeech.SUCCESS) {
-                ttsReady = true
-                tts?.language = Locale.SIMPLIFIED_CHINESE
-                tts?.setSpeechRate(1.05f)
-                tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                    override fun onStart(utteranceId: String?) {}
-                    override fun onDone(utteranceId: String?) {
-                        _state.update { cur ->
-                            if (cur.speakingMessageId == utteranceId) cur.copy(speakingMessageId = null) else cur
+            mainHandler.post {
+                ttsInitializing = false
+                if (status == TextToSpeech.SUCCESS) {
+                    ttsReady = true
+                    tts?.language = Locale.SIMPLIFIED_CHINESE
+                    tts?.setSpeechRate(1.05f)
+                    tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                        override fun onStart(utteranceId: String?) {}
+                        override fun onDone(utteranceId: String?) {
+                            _state.update { cur ->
+                                if (cur.speakingMessageId == utteranceId) cur.copy(speakingMessageId = null) else cur
+                            }
                         }
-                    }
 
-                    @Deprecated("Deprecated in Java")
-                    override fun onError(utteranceId: String?) {
-                        _state.update { cur ->
-                            if (cur.speakingMessageId == utteranceId) cur.copy(speakingMessageId = null) else cur
+                        @Deprecated("Deprecated in Java")
+                        override fun onError(utteranceId: String?) {
+                            _state.update { cur ->
+                                if (cur.speakingMessageId == utteranceId) cur.copy(speakingMessageId = null) else cur
+                            }
                         }
-                    }
-                })
-                mainHandler.post {
+                    })
                     pendingSpeak?.let { (id, txt) ->
                         pendingSpeak = null
                         speakNow(id, txt)
-                    } ?: onReady()
+                    }
+                } else {
+                    runCatching { tts?.shutdown() }
+                    tts = null
+                    ttsReady = false
+                    pendingSpeak = null
+                    showError("系统语音朗读引擎不可用")
                 }
-            } else {
-                showError("系统语音朗读引擎不可用")
             }
         }
         tts = engine
@@ -366,6 +377,8 @@ class VoiceAssistantController(
 
     private fun speakNow(messageId: String, cleanText: String) {
         val engine = tts ?: return
+        val targetLocale = if (cjkRegex.containsMatchIn(cleanText)) Locale.SIMPLIFIED_CHINESE else Locale.US
+        runCatching { engine.language = targetLocale }
         _state.update { it.copy(speakingMessageId = messageId) }
         engine.speak(cleanText, TextToSpeech.QUEUE_FLUSH, null, messageId)
     }
