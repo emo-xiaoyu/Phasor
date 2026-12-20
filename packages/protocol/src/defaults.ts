@@ -61,6 +61,7 @@ export const DEFAULT_SETTINGS: PhasorSettings = {
     interactiveActions: true
   },
   taskPlugins: [],
+  pluginStates: {},
   permissions: {
     defaultExecutionMode: 'full-auto',
     defaultExecutionModeVersion: 2,
@@ -122,6 +123,7 @@ export const DEFAULT_SETTINGS: PhasorSettings = {
     workflowTemplates: [],
     columnAgents: {}
   },
+  canvasPipelines: [],
   orchestration: {
     maxWorkerDepth: 3,
     autoReportToParent: true,

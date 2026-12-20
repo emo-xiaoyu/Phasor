@@ -197,6 +197,18 @@ function encryptSecretsForDisk(state: PersistedState, vault: LocalSecretVault): 
             config: encryptRecordCached(vault, pl.config ?? {})
           }))
         : srcSettings.taskPlugins,
+      pluginStates:
+        srcSettings.pluginStates && typeof srcSettings.pluginStates === 'object'
+          ? Object.fromEntries(
+              Object.entries(srcSettings.pluginStates).map(([pid, st]) => [
+                pid,
+                {
+                  ...st,
+                  config: encryptRecordCached(vault, st.config ?? {})
+                }
+              ])
+            )
+          : srcSettings.pluginStates,
       customAcpAgents: Array.isArray(srcSettings.customAcpAgents)
         ? srcSettings.customAcpAgents.map((agent) => ({
             ...agent,
@@ -290,6 +302,15 @@ function decryptSecretsFromDisk(state: PersistedState, vault: LocalSecretVault):
       ...pl,
       config: vault.decryptRecord(pl.config ?? {})
     }));
+  }
+  if (state.settings.pluginStates && typeof state.settings.pluginStates === 'object') {
+    for (const [pid, st] of Object.entries(state.settings.pluginStates)) {
+      if (!st) continue;
+      state.settings.pluginStates[pid] = {
+        ...st,
+        config: vault.decryptRecord(st.config ?? {})
+      };
+    }
   }
   if (Array.isArray(state.settings.customAcpAgents)) {
     state.settings.customAcpAgents = state.settings.customAcpAgents.map((agent) => ({
@@ -406,6 +427,10 @@ function migratePersistedState(parsed: Partial<PersistedState>): {
       providers: Array.isArray(parsed.settings?.providers) ? parsed.settings.providers : [],
       notifications: { ...DEFAULT_SETTINGS.notifications, ...(parsed.settings?.notifications ?? {}) },
       taskPlugins: Array.isArray(parsed.settings?.taskPlugins) ? parsed.settings.taskPlugins : [],
+      pluginStates:
+        parsed.settings?.pluginStates && typeof parsed.settings.pluginStates === 'object'
+          ? parsed.settings.pluginStates
+          : {},
       permissions: (() => {
         const merged = { ...DEFAULT_SETTINGS.permissions, ...(parsed.settings?.permissions ?? {}) };
         if (shouldMigrateExecutionMode) {
@@ -439,6 +464,9 @@ function migratePersistedState(parsed: Partial<PersistedState>): {
         }
       },
       board: { ...DEFAULT_SETTINGS.board, ...(parsed.settings?.board ?? {}) },
+      canvasPipelines: Array.isArray(parsed.settings?.canvasPipelines)
+        ? parsed.settings.canvasPipelines
+        : [],
       orchestration: {
         ...DEFAULT_SETTINGS.orchestration,
         ...(parsed.settings?.orchestration ?? {})

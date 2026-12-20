@@ -24,6 +24,7 @@ import { grokAdapter } from './grok.js';
 import type { AgentAdapter } from './types.js';
 export * from './types.js';
 export * from './acp-registry.js';
+export * from './ecosystem-registry.js';
 export * from './balance-probe.js';
 export * from './discovery.js';
 export * from './lifecycle.js';

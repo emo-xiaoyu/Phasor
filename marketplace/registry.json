@@ -1,0 +1,501 @@
+{
+  "registryVersion": 1,
+  "updatedAt": "2026-12-20T00:00:00.000Z",
+  "plugins": [
+    {
+      "id": "com.phasor.github-issues",
+      "name": {
+        "zh": "GitHub Issues 任务同步",
+        "en": "GitHub Issues Sync"
+      },
+      "description": {
+        "zh": "按仓库与标签筛选同步 GitHub Issues 至 Phasor 看板，并提供 gh_list_open_issues Agent 工具。",
+        "en": "Sync GitHub Issues into the Phasor board and expose issue query MCP tools to coding agents."
+      },
+      "version": "1.2.0",
+      "author": {
+        "name": "Phasor Team",
+        "github": "emo-xiaoyu"
+      },
+      "repo": "https://github.com/emo-xiaoyu/Phasor",
+      "gitTag": "v4.1.0",
+      "commitSha": "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+      "categories": ["task-source", "mcp-tools"],
+      "permissions": ["network:api.github.com", "tasks:read", "tasks:write", "secrets:plugin"],
+      "verified": true,
+      "featured": true,
+      "builtinBundled": true,
+      "minPhasorVersion": "4.1.0",
+      "configSchema": [
+        {
+          "key": "repo",
+          "type": "string",
+          "label": { "zh": "仓库 (owner/repo)", "en": "Repository (owner/repo)" },
+          "placeholder": "octocat/hello-world",
+          "required": true,
+          "defaultValue": "",
+          "options": []
+        },
+        {
+          "key": "labels",
+          "type": "string",
+          "label": { "zh": "标签过滤（可选）", "en": "Labels Filter (optional)" },
+          "placeholder": "bug,help wanted",
+          "required": false,
+          "defaultValue": "",
+          "options": []
+        },
+        {
+          "key": "token",
+          "type": "secret",
+          "label": { "zh": "GitHub Personal Access Token（私有库必填）", "en": "GitHub Personal Access Token" },
+          "placeholder": "ghp_...",
+          "required": false,
+          "defaultValue": "",
+          "options": []
+        }
+      ],
+      "contributesSummary": {
+        "taskSources": 1,
+        "mcpTools": 1,
+        "skills": 0,
+        "acpAgents": 0,
+        "uiPanels": 0,
+        "themes": 0
+      },
+      "updatedAt": "2026-12-20T00:00:00.000Z"
+    },
+    {
+      "id": "com.phasor.linear-sync",
+      "name": {
+        "zh": "Linear 工作项同步",
+        "en": "Linear Issues Sync"
+      },
+      "description": {
+        "zh": "通过 Linear GraphQL API 实时拉取团队活跃 Issue 到看板，并向 Agent 暴露 Linear 状态查询工具。",
+        "en": "Import active team issues via Linear GraphQL API and expose Linear lookup tools to agents."
+      },
+      "version": "1.1.0",
+      "author": {
+        "name": "Phasor Team",
+        "github": "emo-xiaoyu"
+      },
+      "repo": "https://github.com/emo-xiaoyu/Phasor",
+      "gitTag": "v4.1.0",
+      "commitSha": "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+      "categories": ["task-source", "mcp-tools"],
+      "permissions": ["network:api.linear.app", "tasks:read", "tasks:write", "secrets:plugin"],
+      "verified": true,
+      "featured": true,
+      "builtinBundled": true,
+      "minPhasorVersion": "4.1.0",
+      "configSchema": [
+        {
+          "key": "team",
+          "type": "string",
+          "label": { "zh": "Team Key", "en": "Team Key" },
+          "placeholder": "ENG",
+          "required": true,
+          "defaultValue": "",
+          "options": []
+        },
+        {
+          "key": "token",
+          "type": "secret",
+          "label": { "zh": "Linear API Key", "en": "Linear API Key" },
+          "placeholder": "lin_api_...",
+          "required": true,
+          "defaultValue": "",
+          "options": []
+        }
+      ],
+      "contributesSummary": {
+        "taskSources": 1,
+        "mcpTools": 1,
+        "skills": 0,
+        "acpAgents": 0,
+        "uiPanels": 0,
+        "themes": 0
+      },
+      "updatedAt": "2026-12-20T00:00:00.000Z"
+    },
+    {
+      "id": "com.phasor.jira-jql",
+      "name": {
+        "zh": "Jira JQL 需求与缺陷同步",
+        "en": "Jira JQL Issue Sync"
+      },
+      "description": {
+        "zh": "通过 Jira REST API v3 与自定义 JQL 拉取迭代任务、验收标准与优先级。",
+        "en": "Sync Jira Cloud / Data Center issues using custom JQL queries over REST API v3."
+      },
+      "version": "1.1.0",
+      "author": {
+        "name": "Phasor Team",
+        "github": "emo-xiaoyu"
+      },
+      "repo": "https://github.com/emo-xiaoyu/Phasor",
+      "gitTag": "v4.1.0",
+      "commitSha": "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+      "categories": ["task-source"],
+      "permissions": ["network:*", "tasks:read", "tasks:write", "secrets:plugin"],
+      "verified": true,
+      "featured": false,
+      "builtinBundled": true,
+      "minPhasorVersion": "4.1.0",
+      "configSchema": [
+        {
+          "key": "endpoint",
+          "type": "string",
+          "label": { "zh": "Jira 实例地址", "en": "Jira Base URL" },
+          "placeholder": "https://your-org.atlassian.net",
+          "required": true,
+          "defaultValue": "",
+          "options": []
+        },
+        {
+          "key": "email",
+          "type": "string",
+          "label": { "zh": "账号邮箱（Jira Cloud 可选）", "en": "Account Email (Jira Cloud)" },
+          "placeholder": "dev@company.com",
+          "required": false,
+          "defaultValue": "",
+          "options": []
+        },
+        {
+          "key": "jql",
+          "type": "string",
+          "label": { "zh": "JQL 筛选语句", "en": "JQL Query" },
+          "placeholder": "assignee = currentUser() AND statusCategory != Done",
+          "required": false,
+          "defaultValue": "order by updated DESC",
+          "options": []
+        },
+        {
+          "key": "token",
+          "type": "secret",
+          "label": { "zh": "API Token / PAT", "en": "API Token / PAT" },
+          "placeholder": "ATATT...",
+          "required": true,
+          "defaultValue": "",
+          "options": []
+        }
+      ],
+      "contributesSummary": {
+        "taskSources": 1,
+        "mcpTools": 0,
+        "skills": 0,
+        "acpAgents": 0,
+        "uiPanels": 0,
+        "themes": 0
+      },
+      "updatedAt": "2026-12-20T00:00:00.000Z"
+    },
+    {
+      "id": "com.phasor.gitlab-issues",
+      "name": {
+        "zh": "GitLab Issues 同步",
+        "en": "GitLab Issues Sync"
+      },
+      "description": {
+        "zh": "支持 GitLab.com 与企业私有化 GitLab 实例的 Issue 导入与分支联动。",
+        "en": "Sync issues from GitLab.com or self-hosted GitLab instances."
+      },
+      "version": "1.1.0",
+      "author": {
+        "name": "Phasor Team",
+        "github": "emo-xiaoyu"
+      },
+      "repo": "https://github.com/emo-xiaoyu/Phasor",
+      "gitTag": "v4.1.0",
+      "commitSha": "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+      "categories": ["task-source"],
+      "permissions": ["network:*", "tasks:read", "tasks:write", "secrets:plugin"],
+      "verified": true,
+      "featured": false,
+      "builtinBundled": true,
+      "minPhasorVersion": "4.1.0",
+      "configSchema": [
+        {
+          "key": "endpoint",
+          "type": "string",
+          "label": { "zh": "GitLab 地址", "en": "GitLab URL" },
+          "placeholder": "https://gitlab.com",
+          "required": true,
+          "defaultValue": "https://gitlab.com",
+          "options": []
+        },
+        {
+          "key": "project",
+          "type": "string",
+          "label": { "zh": "项目路径或 ID", "en": "Project Path or ID" },
+          "placeholder": "group/project",
+          "required": true,
+          "defaultValue": "",
+          "options": []
+        },
+        {
+          "key": "token",
+          "type": "secret",
+          "label": { "zh": "Private / Access Token", "en": "Private / Access Token" },
+          "placeholder": "glpat-...",
+          "required": false,
+          "defaultValue": "",
+          "options": []
+        }
+      ],
+      "contributesSummary": {
+        "taskSources": 1,
+        "mcpTools": 0,
+        "skills": 0,
+        "acpAgents": 0,
+        "uiPanels": 0,
+        "themes": 0
+      },
+      "updatedAt": "2026-12-20T00:00:00.000Z"
+    },
+    {
+      "id": "com.phasor.feishu-meego",
+      "name": {
+        "zh": "飞书项目 / Meego 工作项同步",
+        "en": "Feishu Project / Meego Sync"
+      },
+      "description": {
+        "zh": "从飞书项目空间同步需求与缺陷工作项到 Phasor 看板。",
+        "en": "Sync stories and bug items from Feishu Project / Meego spaces."
+      },
+      "version": "1.0.0",
+      "author": {
+        "name": "Phasor Team",
+        "github": "emo-xiaoyu"
+      },
+      "repo": "https://github.com/emo-xiaoyu/Phasor",
+      "gitTag": "v4.1.0",
+      "commitSha": "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+      "categories": ["task-source"],
+      "permissions": ["network:project.feishu.cn", "tasks:read", "tasks:write", "secrets:plugin"],
+      "verified": true,
+      "featured": true,
+      "builtinBundled": true,
+      "minPhasorVersion": "4.1.0",
+      "configSchema": [
+        {
+          "key": "endpoint",
+          "type": "string",
+          "label": { "zh": "飞书项目 API 地址", "en": "Feishu Project API Base" },
+          "placeholder": "https://project.feishu.cn",
+          "required": false,
+          "defaultValue": "https://project.feishu.cn",
+          "options": []
+        },
+        {
+          "key": "space",
+          "type": "string",
+          "label": { "zh": "空间 Key (project_key)", "en": "Project Space Key" },
+          "placeholder": "my_project_space",
+          "required": true,
+          "defaultValue": "",
+          "options": []
+        },
+        {
+          "key": "workItemType",
+          "type": "string",
+          "label": { "zh": "工作项类型标识", "en": "Work Item Type Key" },
+          "placeholder": "story",
+          "required": false,
+          "defaultValue": "story",
+          "options": []
+        },
+        {
+          "key": "token",
+          "type": "secret",
+          "label": { "zh": "X-Plugin-Token / Access Token", "en": "Plugin / User Access Token" },
+          "placeholder": "p-...",
+          "required": true,
+          "defaultValue": "",
+          "options": []
+        }
+      ],
+      "contributesSummary": {
+        "taskSources": 1,
+        "mcpTools": 0,
+        "skills": 0,
+        "acpAgents": 0,
+        "uiPanels": 0,
+        "themes": 0
+      },
+      "updatedAt": "2026-12-20T00:00:00.000Z"
+    },
+    {
+      "id": "com.phasor.zentao-sync",
+      "name": {
+        "zh": "禅道研发任务与 Bug 同步",
+        "en": "ZenTao Tasks & Bugs Sync"
+      },
+      "description": {
+        "zh": "通过禅道 RESTful API v1 同步指定项目的开发任务与 Bug 列表。",
+        "en": "Sync project tasks and bugs via ZenTao RESTful API v1."
+      },
+      "version": "1.0.0",
+      "author": {
+        "name": "Phasor Team",
+        "github": "emo-xiaoyu"
+      },
+      "repo": "https://github.com/emo-xiaoyu/Phasor",
+      "gitTag": "v4.1.0",
+      "commitSha": "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+      "categories": ["task-source"],
+      "permissions": ["network:*", "tasks:read", "tasks:write", "secrets:plugin"],
+      "verified": true,
+      "featured": false,
+      "builtinBundled": true,
+      "minPhasorVersion": "4.1.0",
+      "configSchema": [
+        {
+          "key": "endpoint",
+          "type": "string",
+          "label": { "zh": "禅道服务地址", "en": "ZenTao Base URL" },
+          "placeholder": "https://zentao.company.com",
+          "required": true,
+          "defaultValue": "",
+          "options": []
+        },
+        {
+          "key": "project",
+          "type": "string",
+          "label": { "zh": "项目 / 执行 ID", "en": "Project / Execution ID" },
+          "placeholder": "1",
+          "required": true,
+          "defaultValue": "",
+          "options": []
+        },
+        {
+          "key": "token",
+          "type": "secret",
+          "label": { "zh": "禅道 Token", "en": "ZenTao Token" },
+          "placeholder": "token...",
+          "required": true,
+          "defaultValue": "",
+          "options": []
+        }
+      ],
+      "contributesSummary": {
+        "taskSources": 1,
+        "mcpTools": 0,
+        "skills": 0,
+        "acpAgents": 0,
+        "uiPanels": 0,
+        "themes": 0
+      },
+      "updatedAt": "2026-12-20T00:00:00.000Z"
+    },
+    {
+      "id": "com.phasor.tapd-sync",
+      "name": {
+        "zh": "腾讯 TAPD 需求与缺陷同步",
+        "en": "Tencent TAPD Stories & Bugs Sync"
+      },
+      "description": {
+        "zh": "通过 TAPD 开放 API 同步项目需求（Stories）与缺陷（Bugs）到工作台。",
+        "en": "Import stories and bugs from Tencent TAPD workspaces."
+      },
+      "version": "1.0.0",
+      "author": {
+        "name": "Phasor Team",
+        "github": "emo-xiaoyu"
+      },
+      "repo": "https://github.com/emo-xiaoyu/Phasor",
+      "gitTag": "v4.1.0",
+      "commitSha": "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+      "categories": ["task-source"],
+      "permissions": ["network:api.tapd.cn", "tasks:read", "tasks:write", "secrets:plugin"],
+      "verified": true,
+      "featured": false,
+      "builtinBundled": true,
+      "minPhasorVersion": "4.1.0",
+      "configSchema": [
+        {
+          "key": "workspaceId",
+          "type": "string",
+          "label": { "zh": "项目 Workspace ID", "en": "Workspace ID" },
+          "placeholder": "10012345",
+          "required": true,
+          "defaultValue": "",
+          "options": []
+        },
+        {
+          "key": "apiUser",
+          "type": "string",
+          "label": { "zh": "API 账号（Basic Auth 可选）", "en": "API Username (optional)" },
+          "placeholder": "tapd_api_user",
+          "required": false,
+          "defaultValue": "",
+          "options": []
+        },
+        {
+          "key": "token",
+          "type": "secret",
+          "label": { "zh": "个人访问令牌 / API 口令", "en": "Personal Access Token / Secret" },
+          "placeholder": "token...",
+          "required": true,
+          "defaultValue": "",
+          "options": []
+        }
+      ],
+      "contributesSummary": {
+        "taskSources": 1,
+        "mcpTools": 0,
+        "skills": 0,
+        "acpAgents": 0,
+        "uiPanels": 0,
+        "themes": 0
+      },
+      "updatedAt": "2026-12-20T00:00:00.000Z"
+    },
+    {
+      "id": "com.phasor.architecture-radar",
+      "name": {
+        "zh": "代码仓架构雷达面板 + 架构师专家包",
+        "en": "Repo Architecture Radar & Specialist Pack"
+      },
+      "description": {
+        "zh": "在右下角 Inspector 面板挂载可视化架构检查页，同时注入 @arch-guard 专家与架构审查 Skill。",
+        "en": "Adds a sandboxed Architecture Radar tab inside InspectorPanel plus @arch-guard specialist and skill."
+      },
+      "version": "1.0.0",
+      "author": {
+        "name": "Phasor Team",
+        "github": "emo-xiaoyu"
+      },
+      "repo": "https://github.com/emo-xiaoyu/Phasor",
+      "gitTag": "v4.1.0",
+      "commitSha": "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+      "categories": ["ui-panel", "skills", "mcp-tools"],
+      "permissions": ["tasks:read", "ui:panel"],
+      "verified": true,
+      "featured": true,
+      "builtinBundled": true,
+      "minPhasorVersion": "4.1.0",
+      "configSchema": [
+        {
+          "key": "maxFileLinesBudget",
+          "type": "number",
+          "label": { "zh": "单文件行数告警阈值", "en": "Max Lines per File Budget" },
+          "placeholder": "800",
+          "required": false,
+          "defaultValue": "800",
+          "options": []
+        }
+      ],
+      "contributesSummary": {
+        "taskSources": 0,
+        "mcpTools": 1,
+        "skills": 1,
+        "acpAgents": 0,
+        "uiPanels": 1,
+        "themes": 0
+      },
+      "updatedAt": "2026-12-20T00:00:00.000Z"
+    }
+  ]
+}
