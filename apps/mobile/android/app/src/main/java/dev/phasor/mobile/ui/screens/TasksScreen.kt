@@ -23,6 +23,7 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.*
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -452,41 +453,53 @@ fun TasksScreen(
                 }
             }
 
-            if (loading && rootTasks.isEmpty()) {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = PhasorColors.M3Primary)
-                }
-            } else if (filteredTasks.isEmpty()) {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+            PullToRefreshBox(
+                isRefreshing = loading,
+                onRefresh = onRefresh,
+                modifier = Modifier.fillMaxSize()
+            ) {
+                if (loading && rootTasks.isEmpty()) {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(color = PhasorColors.M3Primary)
+                    }
+                } else if (filteredTasks.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .verticalScroll(rememberScrollState()),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Text(
-                            text = if (searchQuery.isNotBlank()) "未找到匹配的任务会话" else "当前筛选下暂无任务",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = PhasorColors.InkSecondary
-                        )
-                        FilledTonalButton(onClick = { showCreateSheet = true }) {
-                            Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("3 秒新建桌面任务")
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = if (searchQuery.isNotBlank()) "未找到匹配的任务会话" else "当前筛选下暂无任务",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = PhasorColors.InkSecondary
+                            )
+                            FilledTonalButton(onClick = { showCreateSheet = true }) {
+                                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("3 秒新建桌面任务")
+                            }
                         }
                     }
-                }
-            } else {
-                LazyColumn(
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                    contentPadding = PaddingValues(bottom = 92.dp)
-                ) {
-                    items(filteredTasks, key = { it.id }) { task ->
-                        M3TaskCard(
-                            task = task,
-                            subTopicCount = subTopicCountByParent[task.id] ?: 0,
-                            changedFilesCount = diffByTask[task.id]?.changedFiles?.size ?: 0,
-                            hasPendingApproval = pendingTaskIds.contains(task.id),
-                            onClick = { onSelectTask(task.id) }
-                        )
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        contentPadding = PaddingValues(bottom = 92.dp)
+                    ) {
+                        items(filteredTasks, key = { it.id }) { task ->
+                            M3TaskCard(
+                                task = task,
+                                subTopicCount = subTopicCountByParent[task.id] ?: 0,
+                                changedFilesCount = diffByTask[task.id]?.changedFiles?.size ?: 0,
+                                hasPendingApproval = pendingTaskIds.contains(task.id),
+                                onClick = { onSelectTask(task.id) }
+                            )
+                        }
                     }
                 }
             }

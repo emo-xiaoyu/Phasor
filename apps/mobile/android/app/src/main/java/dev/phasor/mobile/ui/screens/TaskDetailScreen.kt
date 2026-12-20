@@ -2,6 +2,7 @@ package dev.phasor.mobile.ui.screens
 
 import android.Manifest
 import android.content.pm.PackageManager
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -23,6 +24,7 @@ import androidx.compose.material.icons.automirrored.rounded.CallMerge
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.AccountTree
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
@@ -46,7 +48,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -57,12 +61,15 @@ import dev.phasor.mobile.data.VoiceUiState
 import dev.phasor.mobile.model.*
 import dev.phasor.mobile.ui.components.AgentBrandIcon
 import dev.phasor.mobile.ui.components.ModelBrandIcon
+import dev.phasor.mobile.ui.components.PhasorMarkdownText
 import dev.phasor.mobile.ui.components.ProcessTraceIcon
 import dev.phasor.mobile.ui.components.ProcessTraceKind
+import dev.phasor.mobile.ui.components.StructuredDiffViewer
 import dev.phasor.mobile.ui.components.agentDisplayName
 import dev.phasor.mobile.ui.components.classifyTraceKind
 import dev.phasor.mobile.ui.components.shortModelLabel
 import dev.phasor.mobile.ui.theme.PhasorColors
+import kotlinx.coroutines.launch
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
 
@@ -173,7 +180,7 @@ fun TaskDetailScreen(
     onStopVoice: () -> Unit = {},
     onToggleAutoSubmitVoice: (Boolean) -> Unit = {},
     onToggleSpeak: (messageId: String, text: String) -> Unit = { _, _ -> },
-    onResolveApproval: (String, String) -> Unit,
+    onResolveApproval: (String, String, String?) -> Unit,
     onAnswerQuestion: (String, Map<String, List<String>>, Boolean) -> Unit,
     onUpdateTaskSettings: (agentId: String?, model: String?, executionMode: String?) -> Unit,
     onFollowUpDelegation: (runId: String, prompt: String) -> Unit,
@@ -184,6 +191,10 @@ fun TaskDetailScreen(
     var sheetMode by remember { mutableStateOf<WorkbenchSheetMode?>(null) }
     var activeDelegation by remember { mutableStateOf<ConversationBlock.DelegationItem?>(null) }
     val context = LocalContext.current
+    val haptics = LocalHapticFeedback.current
+    val coroutineScope = rememberCoroutineScope()
+
+    BackHandler(onBack = onBack)
     val isRunning = remember(runs) {
         runs.any { it.status == "running" || it.status == "queued" }
     }
@@ -225,9 +236,24 @@ fun TaskDetailScreen(
     val workbenchBadge = pendingBadgeCount + changedFileCount
     val modelShort = remember(task.activeModel) { shortModelLabel(task.activeModel) }
 
-    LaunchedEffect(blocks.size) {
-        if (blocks.isNotEmpty()) {
-            chatListState.animateScrollToItem(blocks.lastIndex)
+    val isAtBottom by remember {
+        derivedStateOf {
+            val layoutInfo = chatListState.layoutInfo
+            val total = layoutInfo.totalItemsCount
+            if (total == 0) true
+            else {
+                val lastVisible = layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+                lastVisible >= total - 2
+            }
+        }
+    }
+    var initialScrollDone by remember(task.id) { mutableStateOf(false) }
+    val lastNodeContentLen = nodes.lastOrNull()?.content?.length ?: 0
+
+    LaunchedEffect(task.id, blocks.size, lastNodeContentLen) {
+        if (blocks.isNotEmpty() && (!initialScrollDone || isAtBottom)) {
+            chatListState.scrollToItem(blocks.lastIndex)
+            initialScrollDone = true
         }
     }
 
@@ -519,6 +545,42 @@ fun TaskDetailScreen(
                     }
                 }
 
+                // Quick @Agent & /Slash Chip Bar
+                val quickMentions = remember(agents) {
+                    val activeIds = agents.filter { it.available }.map { "@${it.id}" }.take(4)
+                    (if (activeIds.isNotEmpty()) activeIds else listOf("@claude", "@codex", "@gemini")) +
+                        listOf("/compact", "/plan", "/review", "/status")
+                }
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    contentPadding = PaddingValues(horizontal = 2.dp)
+                ) {
+                    items(quickMentions) { token ->
+                        Surface(
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                promptText = if (promptText.isBlank()) {
+                                    "$token "
+                                } else if (promptText.endsWith(" ")) {
+                                    "$promptText$token "
+                                } else {
+                                    "$promptText $token "
+                                }
+                            },
+                            color = PhasorColors.CardWhite,
+                            shape = RoundedCornerShape(999.dp),
+                            border = BorderStroke(1.dp, PhasorColors.M3OutlineSoft)
+                        ) {
+                            Text(
+                                text = token,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (token.startsWith("@")) PhasorColors.M3Primary else PhasorColors.InkSecondary,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                }
+
                 Surface(
                     color = PhasorColors.CardWhite,
                     shape = RoundedCornerShape(28.dp),
@@ -649,7 +711,9 @@ fun TaskDetailScreen(
             approvals.firstOrNull()?.let { approval ->
                 InlineApprovalCard(
                     approval = approval,
-                    onResolve = { decision -> onResolveApproval(approval.id, decision) }
+                    onResolve = { decision, optionId ->
+                        onResolveApproval(approval.id, decision, optionId)
+                    }
                 )
             }
             questions.firstOrNull()?.let { questionReq ->
@@ -693,14 +757,15 @@ fun TaskDetailScreen(
                     }
                 }
             } else {
-                LazyColumn(
-                    state = chatListState,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 14.dp),
-                    contentPadding = PaddingValues(top = 12.dp, bottom = 18.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    LazyColumn(
+                        state = chatListState,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 14.dp),
+                        contentPadding = PaddingValues(top = 12.dp, bottom = 18.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
                     items(blocks, key = { it.key }) { block ->
                         when (block) {
                             is ConversationBlock.UserPrompt -> {
@@ -838,6 +903,42 @@ fun TaskDetailScreen(
                                     text = "桌面端正在实时执行...",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = PhasorColors.M3Primary
+                                )
+                            }
+                        }
+                    }
+
+                    if (!isAtBottom && blocks.isNotEmpty()) {
+                        Surface(
+                            onClick = {
+                                coroutineScope.launch {
+                                    chatListState.animateScrollToItem(blocks.lastIndex)
+                                }
+                            },
+                            color = PhasorColors.CardWhite,
+                            shape = RoundedCornerShape(999.dp),
+                            shadowElevation = 4.dp,
+                            border = BorderStroke(1.dp, PhasorColors.M3Primary.copy(alpha = 0.35f)),
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .padding(bottom = 10.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            ) {
+                                Icon(
+                                    Icons.Rounded.ArrowDownward,
+                                    contentDescription = "回到底部",
+                                    tint = PhasorColors.M3Primary,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = if (isRunning) "查看最新输出" else "回到底部",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = PhasorColors.M3Primary,
+                                    fontSize = 11.5.sp
                                 )
                             }
                         }
@@ -1136,10 +1237,9 @@ private fun AssistantMessageCard(
                 }
             }
 
-            Text(
-                text = node.content.ifBlank { node.title },
-                style = MaterialTheme.typography.bodyMedium,
-                color = PhasorColors.InkPrimary
+            PhasorMarkdownText(
+                content = node.content.ifBlank { node.title },
+                textColor = PhasorColors.InkPrimary
             )
         }
     }
@@ -1298,7 +1398,7 @@ private fun WorkbenchAndControlSheet(
     autoSubmitVoice: Boolean = false,
     onToggleAutoSubmitVoice: (Boolean) -> Unit = {},
     onUpdateTaskSettings: (agentId: String?, model: String?, executionMode: String?) -> Unit,
-    onResolveApproval: (String, String) -> Unit,
+    onResolveApproval: (String, String, String?) -> Unit,
     onAnswerQuestion: (String, Map<String, List<String>>, Boolean) -> Unit,
     onCreateSubTopic: (title: String, agentId: String, worktreeMode: String, initialPrompt: String) -> Unit
 ) {
@@ -1770,74 +1870,15 @@ private fun TraceRowCard(node: EventNode) {
 
 @Composable
 private fun DiffViewerPane(diff: DiffResponse?) {
-    if (diff == null || (diff.diff.isBlank() && diff.changedFiles.isEmpty())) {
-        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text("当前工作区暂无代码变更", style = MaterialTheme.typography.bodySmall)
-        }
-        return
-    }
-
-    val lines = remember(diff.diff) { diff.diff.lines().take(1200) }
-    Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (diff.changedFiles.isNotEmpty()) {
-            Surface(
-                color = PhasorColors.PorcelainCanvas,
-                shape = RoundedCornerShape(14.dp),
-                border = BorderStroke(1.dp, PhasorColors.M3OutlineSoft),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        text = "${diff.branchName.ifBlank { "工作区" }} · ${diff.changedFiles.size} 个修改文件",
-                        style = MaterialTheme.typography.labelMedium
-                    )
-                    Text(
-                        text = diff.changedFiles.joinToString("\n"),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = PhasorColors.InkSecondary
-                    )
-                }
-            }
-        }
-
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .clip(RoundedCornerShape(14.dp))
-                .background(PhasorColors.CardWhite)
-                .horizontalScroll(rememberScrollState()),
-            contentPadding = PaddingValues(vertical = 8.dp)
-        ) {
-            items(lines) { line ->
-                val (bg, fg) = when {
-                    line.startsWith("+++") || line.startsWith("---") || line.startsWith("diff --git") ->
-                        PhasorColors.PorcelainCanvas to PhasorColors.InkPrimary
-                    line.startsWith("@@") -> PhasorColors.DiffHunkBg to PhasorColors.DiffHunkText
-                    line.startsWith("+") -> PhasorColors.DiffAddBg to PhasorColors.DiffAddText
-                    line.startsWith("-") -> PhasorColors.DiffDelBg to PhasorColors.DiffDelText
-                    else -> Color.Transparent to PhasorColors.InkSecondary
-                }
-                Text(
-                    text = line.ifEmpty { " " },
-                    color = fg,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 11.5.sp,
-                    lineHeight = 16.sp,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(bg)
-                        .padding(horizontal = 10.dp, vertical = 1.dp)
-                )
-            }
-        }
-    }
+    StructuredDiffViewer(diff = diff)
 }
 
 @Composable
 fun InlineApprovalCard(
     approval: ApprovalRequest,
-    onResolve: (String) -> Unit
+    onResolve: (decision: String, optionId: String?) -> Unit
 ) {
+    val haptics = LocalHapticFeedback.current
     Surface(
         color = PhasorColors.AmberSoft,
         shape = RoundedCornerShape(20.dp),
@@ -1852,38 +1893,91 @@ fun InlineApprovalCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 ProcessTraceIcon(kind = ProcessTraceKind.APPROVAL, containerSize = 28.dp)
-                Text(
-                    text = "待审批 · ${approval.title}",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = PhasorColors.InkPrimary,
-                    modifier = Modifier.weight(1f)
-                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "待审批 · ${approval.title}",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = PhasorColors.InkPrimary
+                    )
+                    if (!approval.toolName.isNullOrBlank()) {
+                        Text(
+                            text = approval.toolName,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = PhasorColors.Amber
+                        )
+                    }
+                }
             }
             if (approval.description.isNotBlank()) {
                 Text(approval.description, style = MaterialTheme.typography.bodySmall)
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(
-                    onClick = { onResolve("reject") },
-                    shape = RoundedCornerShape(999.dp)
-                ) {
-                    Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(15.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("拒绝")
+
+            if (approval.options.isNotEmpty()) {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(approval.options) { opt ->
+                        val resolvedOptId = opt.optionId.ifBlank { opt.id }.takeIf { it.isNotBlank() }
+                        val kindLower = opt.kind.lowercase()
+                        val decision = when {
+                            kindLower.contains("reject") || kindLower.contains("deny") -> "reject"
+                            kindLower.contains("always") -> "allow_always"
+                            else -> "allow_once"
+                        }
+                        if (decision == "reject") {
+                            OutlinedButton(
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    onResolve(decision, resolvedOptId)
+                                },
+                                shape = RoundedCornerShape(999.dp)
+                            ) {
+                                Text(opt.label.ifBlank { "拒绝" })
+                            }
+                        } else {
+                            Button(
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    onResolve(decision, resolvedOptId)
+                                },
+                                shape = RoundedCornerShape(999.dp)
+                            ) {
+                                Text(opt.label.ifBlank { "允许" })
+                            }
+                        }
+                    }
                 }
-                FilledTonalButton(
-                    onClick = { onResolve("allow_always") },
-                    shape = RoundedCornerShape(999.dp)
-                ) {
-                    Text("始终允许")
-                }
-                Button(
-                    onClick = { onResolve("allow_once") },
-                    shape = RoundedCornerShape(999.dp)
-                ) {
-                    Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(15.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("允许")
+            } else {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onResolve("reject", null)
+                        },
+                        shape = RoundedCornerShape(999.dp)
+                    ) {
+                        Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("拒绝")
+                    }
+                    FilledTonalButton(
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onResolve("allow_always", null)
+                        },
+                        shape = RoundedCornerShape(999.dp)
+                    ) {
+                        Text("始终允许")
+                    }
+                    Button(
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onResolve("allow_once", null)
+                        },
+                        shape = RoundedCornerShape(999.dp)
+                    ) {
+                        Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("允许")
+                    }
                 }
             }
         }
@@ -1895,14 +1989,31 @@ fun InlineQuestionCard(
     request: UserQuestionRequest,
     onSubmit: (Map<String, List<String>>, Boolean) -> Unit
 ) {
-    val first = request.questions.firstOrNull() ?: return
-    val key = first.id ?: first.question
-    var selected by remember(request.id) {
-        mutableStateOf(
-            first.options.firstOrNull { it.recommended }?.label?.let { setOf(it) } ?: emptySet()
-        )
+    if (request.questions.isEmpty()) return
+    val haptics = LocalHapticFeedback.current
+
+    val selectedByKey = remember(request.id) {
+        mutableStateMapOf<String, Set<String>>().apply {
+            request.questions.forEachIndexed { idx, q ->
+                val qKey = q.id?.takeIf { it.isNotBlank() } ?: q.question.ifBlank { "q_$idx" }
+                val rec = q.options.filter { it.recommended }.map { it.label }
+                put(
+                    qKey,
+                    if (q.multiSelect) rec.toSet() else rec.firstOrNull()?.let { setOf(it) } ?: emptySet()
+                )
+            }
+        }
     }
-    var customAnswer by remember(request.id) { mutableStateOf("") }
+    val customByKey = remember(request.id) {
+        mutableStateMapOf<String, String>()
+    }
+
+    val hasValidAnswers = request.questions.withIndex().all { (idx, q) ->
+        val qKey = q.id?.takeIf { it.isNotBlank() } ?: q.question.ifBlank { "q_$idx" }
+        val sel = selectedByKey[qKey].orEmpty()
+        val custom = customByKey[qKey].orEmpty()
+        sel.isNotEmpty() || custom.isNotBlank()
+    }
 
     Surface(
         color = PhasorColors.M3SurfaceContainer,
@@ -1912,46 +2023,98 @@ fun InlineQuestionCard(
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 6.dp)
     ) {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(first.question, style = MaterialTheme.typography.titleMedium)
-            first.options.forEach { opt ->
-                val isChecked = selected.contains(opt.label)
-                FilterChip(
-                    selected = isChecked,
-                    onClick = {
-                        selected = if (first.multiSelect) {
-                            if (isChecked) selected - opt.label else selected + opt.label
-                        } else {
-                            setOf(opt.label)
-                        }
-                    },
-                    shape = RoundedCornerShape(999.dp),
-                    label = {
-                        Text(if (opt.recommended) "${opt.label}（推荐）" else opt.label)
-                    }
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (request.title.isNotBlank() && request.questions.size > 1) {
+                Text(
+                    text = "${request.title}（共 ${request.questions.size} 题）",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = PhasorColors.M3Primary
                 )
             }
-            OutlinedTextField(
-                value = customAnswer,
-                onValueChange = { customAnswer = it },
-                placeholder = { Text("或输入补充说明...") },
-                singleLine = true,
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.fillMaxWidth()
-            )
+
+            request.questions.forEachIndexed { idx, item ->
+                val qKey = item.id?.takeIf { it.isNotBlank() } ?: item.question.ifBlank { "q_$idx" }
+                val currentSelected = selectedByKey[qKey].orEmpty()
+                val currentCustom = customByKey[qKey].orEmpty()
+
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (!item.header.isNullOrBlank()) {
+                        Text(
+                            text = item.header,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = PhasorColors.M3Primary
+                        )
+                    }
+                    Text(
+                        text = if (request.questions.size > 1) "${idx + 1}. ${item.question}" else item.question,
+                        style = MaterialTheme.typography.titleMedium
+                    )
+
+                    item.options.forEach { opt ->
+                        val isChecked = currentSelected.contains(opt.label)
+                        FilterChip(
+                            selected = isChecked,
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                selectedByKey[qKey] = if (item.multiSelect) {
+                                    if (isChecked) currentSelected - opt.label else currentSelected + opt.label
+                                } else {
+                                    setOf(opt.label)
+                                }
+                            },
+                            shape = RoundedCornerShape(999.dp),
+                            label = {
+                                Column(modifier = Modifier.padding(vertical = 2.dp)) {
+                                    Text(if (opt.recommended) "${opt.label}（推荐）" else opt.label)
+                                    if (!opt.description.isNullOrBlank()) {
+                                        Text(
+                                            text = opt.description,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            fontSize = 11.sp,
+                                            color = PhasorColors.InkMuted
+                                        )
+                                    }
+                                }
+                            }
+                        )
+                    }
+
+                    OutlinedTextField(
+                        value = currentCustom,
+                        onValueChange = { customByKey[qKey] = it },
+                        placeholder = { Text("或输入其他自定义回答...") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+
+                if (idx < request.questions.lastIndex) {
+                    HorizontalDivider(color = PhasorColors.HairlineBorder)
+                }
+            }
+
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TextButton(onClick = { onSubmit(emptyMap(), true) }) {
                     Text("取消")
                 }
                 Button(
                     onClick = {
-                        val finalAnswers = buildList {
-                            addAll(selected)
-                            if (customAnswer.isNotBlank()) add(customAnswer.trim())
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        val payload = buildMap<String, List<String>> {
+                            request.questions.forEachIndexed { idx, item ->
+                                val qKey = item.id?.takeIf { it.isNotBlank() } ?: item.question.ifBlank { "q_$idx" }
+                                val answersForItem = buildList {
+                                    addAll(selectedByKey[qKey].orEmpty())
+                                    val custom = customByKey[qKey]?.trim().orEmpty()
+                                    if (custom.isNotEmpty()) add(custom)
+                                }
+                                put(qKey, answersForItem)
+                            }
                         }
-                        onSubmit(mapOf(key to finalAnswers), false)
+                        onSubmit(payload, false)
                     },
-                    enabled = selected.isNotEmpty() || customAnswer.isNotBlank(),
+                    enabled = hasValidAnswers,
                     shape = RoundedCornerShape(999.dp)
                 ) {
                     Text("提交回答")

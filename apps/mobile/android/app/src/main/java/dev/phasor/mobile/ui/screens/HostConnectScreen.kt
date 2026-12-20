@@ -7,6 +7,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.QrCodeScanner
@@ -25,6 +26,7 @@ fun HostConnectScreen(
     hosts: List<DesktopHostProfile>,
     pairingBusy: Boolean,
     errorBanner: String?,
+    onCancel: (() -> Unit)? = null,
     onScanQr: (String) -> Unit,
     onPairManual: (url: String, code: String, token: String, name: String) -> Unit,
     onSelectHost: (DesktopHostProfile) -> Unit,
@@ -58,7 +60,24 @@ fun HostConnectScreen(
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text("连接桌面端 Phasor", style = MaterialTheme.typography.titleLarge)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                if (onCancel != null) {
+                    IconButton(
+                        onClick = onCancel,
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        Icon(
+                            Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = "返回工作台",
+                            tint = PhasorColors.InkPrimary
+                        )
+                    }
+                }
+                Text("连接桌面端 Phasor", style = MaterialTheme.typography.titleLarge)
+            }
             Text(
                 "手机同步查看任务会话与代码 Diff，所有 Agent CLI 与代码仍在你的桌面端执行。",
                 style = MaterialTheme.typography.bodySmall

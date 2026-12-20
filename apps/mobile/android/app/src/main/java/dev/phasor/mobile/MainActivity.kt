@@ -2,6 +2,8 @@ package dev.phasor.mobile
 
 import android.content.Intent
 import android.os.Bundle
+import android.view.WindowManager
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
@@ -40,7 +42,14 @@ class MainActivity : FragmentActivity() {
             PhasorTheme {
                 PhasorAndroidApp(
                     viewModel = viewModel,
-                    onRequestBiometricUnlock = { promptBiometricUnlock() }
+                    onRequestBiometricUnlock = { promptBiometricUnlock() },
+                    onUpdateSecureWindow = { locked ->
+                        if (locked) {
+                            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                        } else {
+                            window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                        }
+                    }
                 )
             }
         }
@@ -49,6 +58,13 @@ class MainActivity : FragmentActivity() {
     override fun onStart() {
         super.onStart()
         viewModel.onAppForeground()
+    }
+
+    override fun onStop() {
+        if (!isChangingConfigurations) {
+            viewModel.onAppBackground()
+        }
+        super.onStop()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -87,16 +103,38 @@ class MainActivity : FragmentActivity() {
 @Composable
 private fun PhasorAndroidApp(
     viewModel: PhasorViewModel,
-    onRequestBiometricUnlock: () -> Unit
+    onRequestBiometricUnlock: () -> Unit,
+    onUpdateSecureWindow: (Boolean) -> Unit = {}
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     var bottomTab by remember { mutableIntStateOf(0) } // 0=任务, 1=助手, 2=主机
     var addingHost by remember { mutableStateOf(false) }
+    var hostIdWhenAddingStarted by remember { mutableStateOf<String?>(null) }
     var showApprovalsSheet by remember { mutableStateOf(false) }
+    var showPluginsSheet by remember { mutableStateOf(false) }
 
     LaunchedEffect(state.unlocked, state.biometricLockEnabled) {
+        onUpdateSecureWindow(!state.unlocked && state.biometricLockEnabled)
         if (!state.unlocked && state.biometricLockEnabled) {
             onRequestBiometricUnlock()
+        }
+    }
+
+    LaunchedEffect(state.pendingOpenApprovalsSheet, state.requestedTab) {
+        if (state.requestedTab != null) {
+            bottomTab = state.requestedTab!!
+        }
+        if (state.pendingOpenApprovalsSheet) {
+            showApprovalsSheet = true
+        }
+        if (state.pendingOpenApprovalsSheet || state.requestedTab != null) {
+            viewModel.consumePendingNavigation()
+        }
+    }
+
+    LaunchedEffect(state.activeHost?.id) {
+        if (addingHost && state.activeHost != null && state.activeHost?.id != hostIdWhenAddingStarted) {
+            addingHost = false
         }
     }
 
@@ -128,16 +166,26 @@ private fun PhasorAndroidApp(
 
     val activeHost = state.activeHost
     if (activeHost == null || addingHost) {
+        BackHandler(enabled = addingHost && activeHost != null) {
+            addingHost = false
+            viewModel.clearError()
+        }
         HostConnectScreen(
             hosts = state.hosts,
             pairingBusy = state.pairingBusy,
             errorBanner = state.errorBanner,
+            onCancel = if (addingHost && activeHost != null) {
+                {
+                    addingHost = false
+                    viewModel.clearError()
+                }
+            } else {
+                null
+            },
             onScanQr = { raw ->
-                addingHost = false
                 viewModel.pairFromScannedText(raw)
             },
             onPairManual = { url, code, token, name ->
-                addingHost = false
                 viewModel.pairAndConnect(url, code, token, name)
             },
             onSelectHost = { host ->
@@ -172,7 +220,9 @@ private fun PhasorAndroidApp(
             onStopVoice = { viewModel.stopVoiceListening() },
             onToggleAutoSubmitVoice = { viewModel.setAutoSubmitVoice(it) },
             onToggleSpeak = { msgId, text -> viewModel.toggleSpeakMessage(msgId, text) },
-            onResolveApproval = { id, decision -> viewModel.resolveApproval(id, decision) },
+            onResolveApproval = { id, decision, optionId ->
+                viewModel.resolveApproval(id, decision, optionId)
+            },
             onAnswerQuestion = { id, answers, cancelled ->
                 viewModel.answerQuestion(id, answers, cancelled)
             },
@@ -212,13 +262,33 @@ private fun PhasorAndroidApp(
                 ApprovalsInboxScreen(
                     approvals = state.approvals,
                     questions = state.questions,
-                    onResolveApproval = { id, decision -> viewModel.resolveApproval(id, decision) },
+                    onResolveApproval = { id, decision, optionId ->
+                        viewModel.resolveApproval(id, decision, optionId)
+                    },
                     onAnswerQuestion = { id, answers, cancelled ->
                         viewModel.answerQuestion(id, answers, cancelled)
                     }
                 )
             }
         }
+    }
+
+    if (showPluginsSheet) {
+        MobilePluginMarketplaceSheet(
+            installedPlugins = state.installedPlugins,
+            marketplacePlugins = state.marketplacePlugins,
+            loading = state.loadingPlugins,
+            busyPluginId = state.pluginBusyId,
+            statusBanner = state.pluginStatusMessage,
+            onRefresh = { viewModel.refreshPlugins(forceMarketplace = true) },
+            onInstall = { viewModel.installMarketplacePlugin(it) },
+            onToggleEnabled = { id, enabled -> viewModel.togglePluginEnabled(id, enabled) },
+            onTrustPlugin = { viewModel.trustPlugin(it) },
+            onSaveConfig = { id, cfg -> viewModel.savePluginConfig(id, cfg) },
+            onSyncTasks = { viewModel.syncTaskPlugin(it) },
+            onUninstall = { viewModel.uninstallPlugin(it) },
+            onDismiss = { showPluginsSheet = false }
+        )
     }
 
     Scaffold(
@@ -332,6 +402,7 @@ private fun PhasorAndroidApp(
                     connectionState = state.connectionState,
                     biometricLockEnabled = state.biometricLockEnabled,
                     autoSubmitVoice = state.autoSubmitVoice,
+                    installedPluginCount = state.installedPlugins.size,
                     availableUpdate = state.availableUpdate,
                     checkingUpdate = state.checkingUpdate,
                     downloadingUpdate = state.downloadingUpdate,
@@ -340,7 +411,15 @@ private fun PhasorAndroidApp(
                     updateStatusMessage = state.updateStatusMessage,
                     onSelectHost = { viewModel.selectHost(it) },
                     onRemoveHost = { viewModel.removeHost(it) },
-                    onAddNewHost = { addingHost = true },
+                    onAddNewHost = {
+                        hostIdWhenAddingStarted = activeHost.id
+                        viewModel.clearError()
+                        addingHost = true
+                    },
+                    onOpenPlugins = {
+                        viewModel.refreshPlugins()
+                        showPluginsSheet = true
+                    },
                     onToggleBiometric = { viewModel.setBiometricLock(it) },
                     onToggleAutoSubmitVoice = { viewModel.setAutoSubmitVoice(it) },
                     onCheckUpdates = { viewModel.checkForUpdates(manual = true) },

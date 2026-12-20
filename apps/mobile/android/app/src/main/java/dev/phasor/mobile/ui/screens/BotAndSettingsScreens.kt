@@ -20,6 +20,8 @@ import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MicOff
 import androidx.compose.material.icons.rounded.SystemUpdate
@@ -40,13 +42,14 @@ import dev.phasor.mobile.BuildConfig
 import dev.phasor.mobile.data.AppUpdateInfo
 import dev.phasor.mobile.data.VoiceUiState
 import dev.phasor.mobile.model.*
+import dev.phasor.mobile.ui.components.PhasorMarkdownText
 import dev.phasor.mobile.ui.theme.PhasorColors
 
 @Composable
 fun ApprovalsInboxScreen(
     approvals: List<ApprovalRequest>,
     questions: List<UserQuestionRequest>,
-    onResolveApproval: (String, String) -> Unit,
+    onResolveApproval: (String, String, String?) -> Unit,
     onAnswerQuestion: (String, Map<String, List<String>>, Boolean) -> Unit
 ) {
     Column(
@@ -73,7 +76,7 @@ fun ApprovalsInboxScreen(
                 items(approvals, key = { it.id }) { req ->
                     InlineApprovalCard(
                         approval = req,
-                        onResolve = { decision -> onResolveApproval(req.id, decision) }
+                        onResolve = { decision, optionId -> onResolveApproval(req.id, decision, optionId) }
                     )
                 }
                 items(questions, key = { it.id }) { q ->
@@ -172,17 +175,24 @@ fun BotScreen(
                     verticalAlignment = Alignment.Bottom
                 ) {
                     Surface(
-                        color = if (isUser) PhasorColors.InkPrimary else PhasorColors.CardWhite,
+                        color = if (isUser) PhasorColors.M3Primary else PhasorColors.CardWhite,
                         shape = RoundedCornerShape(16.dp),
                         border = if (isUser) null else BorderStroke(1.dp, PhasorColors.HairlineBorder),
-                        modifier = Modifier.widthIn(max = 310.dp)
+                        modifier = Modifier.widthIn(max = 320.dp)
                     ) {
                         Column(modifier = Modifier.padding(12.dp)) {
-                            Text(
-                                text = msg.content,
-                                color = if (isUser) Color.White else PhasorColors.InkPrimary,
-                                style = MaterialTheme.typography.bodyMedium
-                            )
+                            if (isUser) {
+                                Text(
+                                    text = msg.content,
+                                    color = Color.White,
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                            } else {
+                                PhasorMarkdownText(
+                                    content = msg.content,
+                                    textColor = PhasorColors.InkPrimary
+                                )
+                            }
                             if (!isUser && msg.content.isNotBlank()) {
                                 Row(
                                     modifier = Modifier
@@ -348,7 +358,10 @@ fun BotScreen(
                             }
                         },
                         enabled = !sending && draft.isNotBlank(),
-                        colors = IconButtonDefaults.filledIconButtonColors(containerColor = PhasorColors.InkPrimary)
+                        colors = IconButtonDefaults.filledIconButtonColors(
+                            containerColor = PhasorColors.M3Primary,
+                            contentColor = Color.White
+                        )
                     ) {
                         Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "发送")
                     }
@@ -366,6 +379,7 @@ fun HostsSettingsScreen(
     connectionState: ConnectionState,
     biometricLockEnabled: Boolean,
     autoSubmitVoice: Boolean = false,
+    installedPluginCount: Int = 0,
     availableUpdate: AppUpdateInfo? = null,
     checkingUpdate: Boolean = false,
     downloadingUpdate: Boolean = false,
@@ -375,6 +389,7 @@ fun HostsSettingsScreen(
     onSelectHost: (DesktopHostProfile) -> Unit,
     onRemoveHost: (String) -> Unit,
     onAddNewHost: () -> Unit,
+    onOpenPlugins: () -> Unit = {},
     onToggleBiometric: (Boolean) -> Unit,
     onToggleAutoSubmitVoice: (Boolean) -> Unit = {},
     onCheckUpdates: () -> Unit = {},
@@ -425,6 +440,49 @@ fun HostsSettingsScreen(
                     }
                 }
             }
+
+            item {
+                Surface(
+                    onClick = onOpenPlugins,
+                    color = PhasorColors.CardWhite,
+                    shape = RoundedCornerShape(18.dp),
+                    border = BorderStroke(1.dp, PhasorColors.M3Primary.copy(alpha = 0.28f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                Icons.Rounded.Extension,
+                                contentDescription = null,
+                                tint = PhasorColors.M3Primary
+                            )
+                            Column {
+                                Text("桌面端插件市场", fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    text = "已安装 $installedPluginCount 个插件 · 支持一键安装与任务源同步",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = PhasorColors.InkSecondary
+                                )
+                            }
+                        }
+                        Icon(
+                            Icons.Rounded.ChevronRight,
+                            contentDescription = null,
+                            tint = PhasorColors.M3Primary
+                        )
+                    }
+                }
+            }
         }
 
         item {
@@ -448,7 +506,7 @@ fun HostsSettingsScreen(
                         Icon(Icons.Default.Fingerprint, contentDescription = null, tint = PhasorColors.SkyAccent)
                         Column {
                             Text("生物识别应用锁", fontWeight = FontWeight.SemiBold)
-                            Text("打开应用时验证指纹或面容", style = MaterialTheme.typography.bodySmall)
+                            Text("切入后台或打开应用时验证指纹/面容", style = MaterialTheme.typography.bodySmall)
                         }
                     }
                     Switch(checked = biometricLockEnabled, onCheckedChange = onToggleBiometric)

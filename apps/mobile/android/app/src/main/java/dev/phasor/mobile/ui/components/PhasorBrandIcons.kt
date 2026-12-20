@@ -83,6 +83,9 @@ private object BrandVectorPaths {
 
     const val PI_MAIN = "M1 1h16.5v11H12v5.5H6.5V23H1V1zm5.5 5.5V12H12V6.5H6.5z"
     const val PI_LEG = "M17.5 12H23v11h-5.5V12z"
+    const val OPENCODE_FRAME = "M3 3h18v18H3V3zm3.6 3.6v10.8h10.8V6.6H6.6z"
+    const val OPENCODE_PROMPT = "M9 9.5l3.2 2.5L9 14.5v-5zm4.5 4h2.8v1.6h-2.8V13.5z"
+    const val OMP_GLYPH = "M12 2L3 7v10l9 5 9-5V7l-9-5zm0 3.2L17.8 8.4 12 11.6 6.2 8.4 12 5.2zm-6 5.5l5 2.8v5.3l-5-2.8v-5.3zm7 8.1v-5.3l5-2.8v5.3l-5 2.8z"
 }
 
 private fun parseSvgPath(data: String, evenOdd: Boolean = false): Path {
@@ -104,6 +107,8 @@ private fun normalizeBrandKey(raw: String?): String {
         value.contains("glm") || value.contains("zhipu") || value.contains("chatglm") -> "glm"
         value.contains("codebuddy") || value.contains("workbuddy") -> "codebuddy"
         value == "pi" || value.contains("pi-cli") -> "pi"
+        value.contains("opencode") -> "opencode"
+        value == "omp" || value.contains("oh-my-pi") -> "omp"
         else -> value
     }
 }
@@ -177,7 +182,7 @@ fun ModelBrandIcon(
 ) {
     val key = if (!modelName.isNullOrBlank()) {
         val m = normalizeBrandKey(modelName)
-        if (m in setOf("antigravity", "claude", "codex", "gemini", "deepseek", "kimi", "qwen", "glm", "codebuddy", "pi")) {
+        if (m in setOf("antigravity", "claude", "codex", "gemini", "deepseek", "kimi", "qwen", "glm", "codebuddy", "pi", "opencode", "omp")) {
             m
         } else {
             normalizeBrandKey(fallbackAgentId)
@@ -257,10 +262,11 @@ private fun BrandGlyph(
 
         "codex" -> {
             val path = remember { parseSvgPath(BrandVectorPaths.OPENAI, evenOdd = true) }
+            val ink = dev.phasor.mobile.ui.theme.PhasorColors.InkPrimary
             Canvas(modifier = modifier.size(size)) {
                 val factor = this.size.minDimension / 24f
                 scale(factor, factor, pivot = Offset.Zero) {
-                    drawPath(path = path, color = Color(0xFF111827))
+                    drawPath(path = path, color = ink)
                 }
             }
         }
@@ -312,11 +318,12 @@ private fun BrandGlyph(
         "kimi" -> {
             val dot = remember { parseSvgPath(BrandVectorPaths.KIMI_DOT) }
             val kPath = remember { parseSvgPath(BrandVectorPaths.KIMI_K) }
+            val ink = dev.phasor.mobile.ui.theme.PhasorColors.InkPrimary
             Canvas(modifier = modifier.size(size)) {
                 val factor = this.size.minDimension / 24f
                 scale(factor, factor, pivot = Offset.Zero) {
                     drawPath(path = dot, color = Color(0xFF1783FF))
-                    drawPath(path = kPath, color = Color(0xFF111827))
+                    drawPath(path = kPath, color = ink)
                 }
             }
         }
@@ -365,11 +372,35 @@ private fun BrandGlyph(
         "pi" -> {
             val main = remember { parseSvgPath(BrandVectorPaths.PI_MAIN, evenOdd = true) }
             val leg = remember { parseSvgPath(BrandVectorPaths.PI_LEG) }
+            val ink = dev.phasor.mobile.ui.theme.PhasorColors.InkPrimary
             Canvas(modifier = modifier.size(size)) {
                 val factor = this.size.minDimension / 24f
                 scale(factor, factor, pivot = Offset.Zero) {
-                    drawPath(path = main, color = Color(0xFF111827))
-                    drawPath(path = leg, color = Color(0xFF111827))
+                    drawPath(path = main, color = ink)
+                    drawPath(path = leg, color = ink)
+                }
+            }
+        }
+
+        "opencode" -> {
+            val frame = remember { parseSvgPath(BrandVectorPaths.OPENCODE_FRAME, evenOdd = true) }
+            val prompt = remember { parseSvgPath(BrandVectorPaths.OPENCODE_PROMPT) }
+            val ink = dev.phasor.mobile.ui.theme.PhasorColors.InkPrimary
+            Canvas(modifier = modifier.size(size)) {
+                val factor = this.size.minDimension / 24f
+                scale(factor, factor, pivot = Offset.Zero) {
+                    drawPath(path = frame, color = ink)
+                    drawPath(path = prompt, color = Color(0xFF10B981))
+                }
+            }
+        }
+
+        "omp" -> {
+            val glyph = remember { parseSvgPath(BrandVectorPaths.OMP_GLYPH, evenOdd = true) }
+            Canvas(modifier = modifier.size(size)) {
+                val factor = this.size.minDimension / 24f
+                scale(factor, factor, pivot = Offset.Zero) {
+                    drawPath(path = glyph, color = Color(0xFF8B5CF6))
                 }
             }
         }

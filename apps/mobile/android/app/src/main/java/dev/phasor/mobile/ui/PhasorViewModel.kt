@@ -18,12 +18,16 @@ import dev.phasor.mobile.data.VoiceUiState
 import java.io.File
 import dev.phasor.mobile.model.*
 import dev.phasor.mobile.widgets.PhasorStatusWidgetProvider
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.decodeFromJsonElement
 import java.time.Instant
 import java.util.UUID
@@ -58,7 +62,14 @@ data class PhasorUiState(
     val downloadedApkPath: String? = null,
     val updateStatusMessage: String? = null,
     val autoSubmitVoice: Boolean = false,
-    val voiceState: VoiceUiState = VoiceUiState()
+    val voiceState: VoiceUiState = VoiceUiState(),
+    val pendingOpenApprovalsSheet: Boolean = false,
+    val requestedTab: Int? = null,
+    val installedPlugins: List<MobileRuntimePlugin> = emptyList(),
+    val marketplacePlugins: List<MobileMarketplaceEntry> = emptyList(),
+    val loadingPlugins: Boolean = false,
+    val pluginBusyId: String? = null,
+    val pluginStatusMessage: String? = null
 )
 
 class PhasorViewModel(application: Application) : AndroidViewModel(application) {
@@ -70,6 +81,18 @@ class PhasorViewModel(application: Application) : AndroidViewModel(application) 
 
     private val _uiState = MutableStateFlow(PhasorUiState())
     val uiState: StateFlow<PhasorUiState> = _uiState.asStateFlow()
+
+    private data class BufferedNodeDelta(
+        val taskId: String,
+        val runId: String,
+        val nodeId: String,
+        val channel: String?,
+        var deltaText: String
+    )
+
+    private val deltaMutex = Mutex()
+    private val pendingNodeDeltas = LinkedHashMap<String, BufferedNodeDelta>()
+    private var deltaFlushJob: Job? = null
 
     init {
         val savedHosts = vault.listHosts()
@@ -229,6 +252,16 @@ class PhasorViewModel(application: Application) : AndroidViewModel(application) 
                 applyWsEnvelope(envelope)
             }
         }
+        viewModelScope.launch {
+            ws.authExpired.collect {
+                _uiState.update {
+                    it.copy(
+                        connectionState = ConnectionState.DISCONNECTED,
+                        errorBanner = "设备访问令牌已失效或被撤销，请重新扫码配对。"
+                    )
+                }
+            }
+        }
     }
 
     fun markUnlocked() {
@@ -316,6 +349,21 @@ class PhasorViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun onAppBackground() {
+        if (_uiState.value.biometricLockEnabled && _uiState.value.activeHost != null) {
+            _uiState.update { it.copy(unlocked = false) }
+        }
+    }
+
+    fun consumePendingNavigation() {
+        _uiState.update {
+            it.copy(
+                pendingOpenApprovalsSheet = false,
+                requestedTab = null
+            )
+        }
+    }
+
     fun clearError() {
         _uiState.update { it.copy(errorBanner = null) }
     }
@@ -330,9 +378,30 @@ class PhasorViewModel(application: Application) : AndroidViewModel(application) 
             )
             return
         }
-        if (rawUri.startsWith("phasor://task/", ignoreCase = true)) {
-            val taskId = rawUri.removePrefix("phasor://task/").substringBefore('?')
-            if (taskId.isNotBlank()) selectTask(taskId)
+        when {
+            rawUri.startsWith("phasor://task/", ignoreCase = true) -> {
+                val taskId = rawUri.removePrefix("phasor://task/").substringBefore('?')
+                if (taskId.isNotBlank()) selectTask(taskId)
+            }
+
+            rawUri.startsWith("phasor://approval", ignoreCase = true) -> {
+                _uiState.update {
+                    it.copy(
+                        selectedTaskId = null,
+                        requestedTab = 0,
+                        pendingOpenApprovalsSheet = true
+                    )
+                }
+            }
+
+            rawUri.startsWith("phasor://bot", ignoreCase = true) -> {
+                _uiState.update {
+                    it.copy(
+                        selectedTaskId = null,
+                        requestedTab = 1
+                    )
+                }
+            }
         }
     }
 
@@ -471,10 +540,12 @@ class PhasorViewModel(application: Application) : AndroidViewModel(application) 
                 val questionsJob = async { runCatching { api.listQuestions(host.baseUrl, host.accessToken) }.getOrDefault(emptyList()) }
                 val agentsJob = async { runCatching { api.getAgents(host.baseUrl, host.accessToken) }.getOrDefault(emptyList()) }
                 val botJob = async { runCatching { api.getBotState(host.baseUrl, host.accessToken) }.getOrDefault(BotStateSnapshot()) }
+                val pluginsJob = async { runCatching { api.getInstalledPlugins(host.baseUrl, host.accessToken).plugins }.getOrNull() }
 
                 val tasks = tasksJob.await().filterNot { it.archived }
                 val approvals = approvalsJob.await().filter { it.status == "pending" }
                 val questions = questionsJob.await().filter { it.status == "pending" }
+                val loadedPlugins = pluginsJob.await()
 
                 _uiState.update { cur ->
                     cur.copy(
@@ -485,6 +556,7 @@ class PhasorViewModel(application: Application) : AndroidViewModel(application) 
                         questions = questions,
                         agents = agentsJob.await(),
                         botState = botJob.await(),
+                        installedPlugins = loadedPlugins ?: cur.installedPlugins,
                         errorBanner = null
                     )
                 }
@@ -728,10 +800,10 @@ class PhasorViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun resolveApproval(approvalId: String, decision: String) {
+    fun resolveApproval(approvalId: String, decision: String, optionId: String? = null) {
         val host = _uiState.value.activeHost ?: return
         viewModelScope.launch {
-            runCatching { api.resolveApproval(host.baseUrl, host.accessToken, approvalId, decision) }
+            runCatching { api.resolveApproval(host.baseUrl, host.accessToken, approvalId, decision, optionId) }
                 .onSuccess {
                     _uiState.update { cur ->
                         cur.copy(approvals = cur.approvals.filterNot { it.id == approvalId })
@@ -740,6 +812,233 @@ class PhasorViewModel(application: Application) : AndroidViewModel(application) 
                 .onFailure { err ->
                     _uiState.update { it.copy(errorBanner = err.message ?: "审批提交失败") }
                 }
+        }
+    }
+
+    fun refreshPlugins(forceMarketplace: Boolean = false) {
+        val host = _uiState.value.activeHost ?: return
+        viewModelScope.launch {
+            _uiState.update { it.copy(loadingPlugins = true, pluginStatusMessage = null) }
+            val installedJob = async { runCatching { api.getInstalledPlugins(host.baseUrl, host.accessToken).plugins } }
+            val storeJob = async { runCatching { api.getPluginMarketplace(host.baseUrl, host.accessToken, forceMarketplace).plugins } }
+
+            val installed = installedJob.await()
+            val store = storeJob.await()
+            _uiState.update { cur ->
+                cur.copy(
+                    loadingPlugins = false,
+                    installedPlugins = installed.getOrNull() ?: cur.installedPlugins,
+                    marketplacePlugins = store.getOrNull() ?: cur.marketplacePlugins,
+                    pluginStatusMessage = installed.exceptionOrNull()?.message ?: store.exceptionOrNull()?.message
+                )
+            }
+        }
+    }
+
+    fun installMarketplacePlugin(pluginId: String) {
+        val host = _uiState.value.activeHost ?: return
+        viewModelScope.launch {
+            _uiState.update { it.copy(pluginBusyId = pluginId, pluginStatusMessage = null) }
+            runCatching {
+                api.installMarketplacePlugin(host.baseUrl, host.accessToken, pluginId)
+            }.onSuccess { installed ->
+                _uiState.update { cur ->
+                    cur.copy(
+                        pluginBusyId = null,
+                        installedPlugins = listOf(installed) + cur.installedPlugins.filterNot { it.id == installed.id },
+                        pluginStatusMessage = "已成功安装 ${installed.manifest.name.pick().ifBlank { installed.id }}"
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(pluginBusyId = null, pluginStatusMessage = err.message ?: "插件安装失败")
+                }
+            }
+        }
+    }
+
+    fun togglePluginEnabled(pluginId: String, enabled: Boolean) {
+        val host = _uiState.value.activeHost ?: return
+        viewModelScope.launch {
+            _uiState.update { it.copy(pluginBusyId = pluginId) }
+            runCatching {
+                api.updatePluginState(
+                    host.baseUrl,
+                    host.accessToken,
+                    pluginId,
+                    MobileUpdatePluginStateRequest(enabled = enabled)
+                )
+            }.onSuccess { updated ->
+                _uiState.update { cur ->
+                    cur.copy(
+                        pluginBusyId = null,
+                        installedPlugins = cur.installedPlugins.map { if (it.id == updated.id) updated else it }
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(pluginBusyId = null, pluginStatusMessage = err.message ?: "切换插件状态失败")
+                }
+            }
+        }
+    }
+
+    fun trustPlugin(pluginId: String) {
+        val host = _uiState.value.activeHost ?: return
+        viewModelScope.launch {
+            _uiState.update { it.copy(pluginBusyId = pluginId) }
+            runCatching {
+                api.updatePluginState(
+                    host.baseUrl,
+                    host.accessToken,
+                    pluginId,
+                    MobileUpdatePluginStateRequest(trusted = true, enabled = true)
+                )
+            }.onSuccess { updated ->
+                _uiState.update { cur ->
+                    cur.copy(
+                        pluginBusyId = null,
+                        installedPlugins = cur.installedPlugins.map { if (it.id == updated.id) updated else it },
+                        pluginStatusMessage = "已信任并启用工作区插件"
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(pluginBusyId = null, pluginStatusMessage = err.message ?: "信任插件失败")
+                }
+            }
+        }
+    }
+
+    fun savePluginConfig(pluginId: String, config: Map<String, String>) {
+        val host = _uiState.value.activeHost ?: return
+        viewModelScope.launch {
+            _uiState.update { it.copy(pluginBusyId = pluginId) }
+            runCatching {
+                api.updatePluginState(
+                    host.baseUrl,
+                    host.accessToken,
+                    pluginId,
+                    MobileUpdatePluginStateRequest(config = config)
+                )
+            }.onSuccess { updated ->
+                _uiState.update { cur ->
+                    cur.copy(
+                        pluginBusyId = null,
+                        installedPlugins = cur.installedPlugins.map { if (it.id == updated.id) updated else it },
+                        pluginStatusMessage = "配置已加密保存至桌面端"
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(pluginBusyId = null, pluginStatusMessage = err.message ?: "保存配置失败")
+                }
+            }
+        }
+    }
+
+    fun syncTaskPlugin(pluginId: String) {
+        val host = _uiState.value.activeHost ?: return
+        viewModelScope.launch {
+            _uiState.update { it.copy(pluginBusyId = pluginId, pluginStatusMessage = null) }
+            runCatching {
+                api.syncTaskPlugin(host.baseUrl, host.accessToken, pluginId)
+            }.onSuccess { res ->
+                _uiState.update {
+                    it.copy(
+                        pluginBusyId = null,
+                        pluginStatusMessage = res.detail.ifBlank { "已同步 ${res.importedCount} 条任务" }
+                    )
+                }
+                refreshWorkspace()
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(pluginBusyId = null, pluginStatusMessage = err.message ?: "同步插件任务失败")
+                }
+            }
+        }
+    }
+
+    fun uninstallPlugin(pluginId: String) {
+        val host = _uiState.value.activeHost ?: return
+        viewModelScope.launch {
+            _uiState.update { it.copy(pluginBusyId = pluginId) }
+            runCatching {
+                api.uninstallPlugin(host.baseUrl, host.accessToken, pluginId)
+            }.onSuccess {
+                _uiState.update { cur ->
+                    cur.copy(
+                        pluginBusyId = null,
+                        installedPlugins = cur.installedPlugins.filterNot { it.id == pluginId },
+                        pluginStatusMessage = "已卸载插件 $pluginId"
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(pluginBusyId = null, pluginStatusMessage = err.message ?: "卸载插件失败")
+                }
+            }
+        }
+    }
+
+    private fun enqueueNodeDelta(delta: NodeDeltaPayload) {
+        viewModelScope.launch {
+            deltaMutex.withLock {
+                val key = "${delta.taskId}::${delta.nodeId}"
+                val existing = pendingNodeDeltas[key]
+                if (existing != null) {
+                    existing.deltaText += delta.delta
+                } else {
+                    pendingNodeDeltas[key] = BufferedNodeDelta(
+                        taskId = delta.taskId,
+                        runId = delta.runId,
+                        nodeId = delta.nodeId,
+                        channel = delta.channel,
+                        deltaText = delta.delta
+                    )
+                }
+                if (deltaFlushJob?.isActive != true) {
+                    deltaFlushJob = viewModelScope.launch {
+                        delay(40L)
+                        flushPendingNodeDeltas()
+                    }
+                }
+            }
+        }
+    }
+
+    private suspend fun flushPendingNodeDeltas() {
+        val snapshot = deltaMutex.withLock {
+            if (pendingNodeDeltas.isEmpty()) return
+            val copy = pendingNodeDeltas.values.toList()
+            pendingNodeDeltas.clear()
+            copy
+        }
+        val byTask = snapshot.groupBy { it.taskId }
+        _uiState.update { cur ->
+            val updatedMap = cur.nodesByTask.toMutableMap()
+            for ((taskId, deltas) in byTask) {
+                val list = updatedMap[taskId].orEmpty().toMutableList()
+                for (d in deltas) {
+                    val idx = list.indexOfFirst { it.id == d.nodeId }
+                    if (idx >= 0) {
+                        val prev = list[idx]
+                        list[idx] = prev.copy(content = prev.content + d.deltaText)
+                    } else {
+                        list.add(
+                            EventNode(
+                                id = d.nodeId,
+                                taskId = d.taskId,
+                                runId = d.runId,
+                                type = if (d.channel == "thought") "thought" else "message",
+                                content = d.deltaText
+                            )
+                        )
+                    }
+                }
+                updatedMap[taskId] = list
+            }
+            cur.copy(nodesByTask = updatedMap)
         }
     }
 
@@ -829,37 +1128,27 @@ class PhasorViewModel(application: Application) : AndroidViewModel(application) 
 
                 "node.appended" -> {
                     val node = json.decodeFromJsonElement<EventNode>(envelope.payload)
-                    _uiState.update { cur ->
-                        val list = cur.nodesByTask[node.taskId].orEmpty()
-                        val next = if (list.any { it.id == node.id }) {
-                            list.map { if (it.id == node.id) node else it }
-                        } else {
-                            list + node
+                    viewModelScope.launch {
+                        flushPendingNodeDeltas()
+                        _uiState.update { cur ->
+                            val list = cur.nodesByTask[node.taskId].orEmpty()
+                            val next = if (list.any { it.id == node.id }) {
+                                list.map { if (it.id == node.id) node else it }
+                            } else {
+                                list + node
+                            }
+                            cur.copy(nodesByTask = cur.nodesByTask + (node.taskId to next))
                         }
-                        cur.copy(nodesByTask = cur.nodesByTask + (node.taskId to next))
                     }
                 }
 
                 "node.delta" -> {
                     val delta = json.decodeFromJsonElement<NodeDeltaPayload>(envelope.payload)
-                    _uiState.update { cur ->
-                        val list = cur.nodesByTask[delta.taskId].orEmpty()
-                        val idx = list.indexOfFirst { it.id == delta.nodeId }
-                        val next = if (idx >= 0) {
-                            list.mapIndexed { i, n ->
-                                if (i == idx) n.copy(content = n.content + delta.delta) else n
-                            }
-                        } else {
-                            list + EventNode(
-                                id = delta.nodeId,
-                                taskId = delta.taskId,
-                                runId = delta.runId,
-                                type = if (delta.channel == "thought") "thought" else "message",
-                                content = delta.delta
-                            )
-                        }
-                        cur.copy(nodesByTask = cur.nodesByTask + (delta.taskId to next))
-                    }
+                    enqueueNodeDelta(delta)
+                }
+
+                "plugins.updated" -> {
+                    refreshPlugins()
                 }
 
                 "approval.requested" -> {
