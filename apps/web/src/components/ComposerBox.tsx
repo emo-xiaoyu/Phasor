@@ -51,6 +51,7 @@ import {
 } from '../lib/browserElementPicker';
 import { isImeComposing } from '../lib/ime';
 import { matchesHotkeyCombo, useVoiceInput } from '../lib/voice';
+import { useShallow } from 'zustand/react/shallow';
 import { usePhasorStore } from '../store';
 import { AgentBrandIcon, ModelBrandIcon, ProviderBrandIcon } from './AgentBrandIcon';
 import { computeTaskContextUsage, ContextUsageRing } from './ContextUsageRing';
@@ -114,11 +115,12 @@ export function ComposerBox({
     quotas,
     settings,
     saveSettings,
-    nodesByTask,
-    runsByTask,
-    filesByTask,
-    diffByTask,
-    pickedBrowserElementsByTask,
+    taskNodesCount,
+    lastTaskNodeHasContent,
+    rawTaskRuns,
+    rawTaskFiles,
+    rawTaskDiff,
+    rawPickedElements,
     pendingComposerInsert,
     composerFocusNonce,
     openSettings,
@@ -132,9 +134,40 @@ export function ComposerBox({
     refreshAgents,
     refreshTaskFiles,
     stopRun
-  } = usePhasorStore();
+  } = usePhasorStore(
+    useShallow((s) => {
+      const tNodes = s.nodesByTask[task.id];
+      const lastNode = tNodes && tNodes.length > 0 ? tNodes[tNodes.length - 1] : undefined;
+      return {
+        agents: s.agents,
+        specialists: s.specialists,
+        quotas: s.quotas,
+        settings: s.settings,
+        saveSettings: s.saveSettings,
+        taskNodesCount: tNodes?.length ?? 0,
+        lastTaskNodeHasContent: Boolean(lastNode?.content?.trim()),
+        rawTaskRuns: s.runsByTask[task.id],
+        rawTaskFiles: s.filesByTask[task.id],
+        rawTaskDiff: s.diffByTask[task.id],
+        rawPickedElements: s.pickedBrowserElementsByTask[task.id],
+        pendingComposerInsert: s.pendingComposerInsert,
+        composerFocusNonce: s.composerFocusNonce,
+        openSettings: s.openSettings,
+        openFileInInspector: s.openFileInInspector,
+        removePickedBrowserElement: s.removePickedBrowserElement,
+        clearPickedBrowserElements: s.clearPickedBrowserElements,
+        consumeComposerInsert: s.consumeComposerInsert,
+        setInspectorTab: s.setInspectorTab,
+        soloInspectorPanel: s.soloInspectorPanel,
+        setShowTerminal: s.setShowTerminal,
+        refreshAgents: s.refreshAgents,
+        refreshTaskFiles: s.refreshTaskFiles,
+        stopRun: s.stopRun
+      };
+    })
+  );
   const { t, locale } = useI18n();
-  const pickedElements = pickedBrowserElementsByTask[task.id] ?? [];
+  const pickedElements = rawPickedElements ?? [];
 
   const [prompt, setPrompt] = useState('');
   const [attachments, setAttachments] = useState<UploadedAttachment[]>([]);
@@ -247,7 +280,7 @@ export function ComposerBox({
     };
   }, [settings.voice?.enabled, settings.voice?.pushToTalkKey, variant, voice]);
 
-  const taskRuns = runsByTask[task.id] ?? [];
+  const taskRuns = rawTaskRuns ?? [];
   const contextUsage = computeTaskContextUsage(task, taskRuns, settings.providers);
 
   // Extract all inline @agent / @specialist mentions & detect pipeline vs parallel mode
@@ -449,7 +482,7 @@ export function ComposerBox({
 
   const activeModels = activeAgent?.models ?? [];
   const contextSyncMode = useMemo<'none' | 'switch' | 'compacted'>(() => {
-    const taskNodes = nodesByTask[task.id] ?? [];
+    const taskNodes = usePhasorStore.getState().nodesByTask[task.id] ?? [];
     let latestBoundaryIdx = -1;
     let latestBoundaryKind: 'cleared' | 'compacted' | null = null;
     for (let i = taskNodes.length - 1; i >= 0; i--) {
@@ -507,7 +540,14 @@ export function ComposerBox({
     const switchedFromOtherAgent =
       lastDialogueAgent !== null && lastDialogueAgent !== task.activeAgentId;
     return switchedFromOtherAgent || !hasResumeSession ? 'switch' : 'none';
-  }, [nodesByTask, task.id, task.activeAgentId, task.sessionIds, selectedProvider]);
+  }, [
+    taskNodesCount,
+    lastTaskNodeHasContent,
+    task.id,
+    task.activeAgentId,
+    task.sessionIds,
+    selectedProvider
+  ]);
 
   const orderedProviders = selectedProvider
     ? [selectedProvider, ...distributedProviders.filter((p) => p.id !== selectedProvider.id)]
@@ -541,13 +581,13 @@ export function ComposerBox({
       ? 'medium'
       : (supportedEfforts[0] ?? 'medium');
 
-  const files = filesByTask[task.id] ?? [];
-  const changedFiles = diffByTask[task.id]?.changedFiles ?? [];
+  const files = rawTaskFiles ?? [];
+  const changedFiles = rawTaskDiff?.changedFiles ?? [];
 
   useEffect(() => {
-    if (!mentionOpen || filesByTask[task.id]) return;
+    if (!mentionOpen || rawTaskFiles) return;
     void refreshTaskFiles(task.id);
-  }, [mentionOpen, task.id, filesByTask, refreshTaskFiles]);
+  }, [mentionOpen, task.id, rawTaskFiles, refreshTaskFiles]);
 
   useEffect(() => {
     let cancelled = false;

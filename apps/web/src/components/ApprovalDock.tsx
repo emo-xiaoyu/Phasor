@@ -4,10 +4,17 @@ import { useState } from 'react';
 import { api } from '../api';
 import { useI18n } from '../i18n';
 import { applePanelSpring, appleTap } from '../lib/motion';
+import { useShallow } from 'zustand/react/shallow';
 import { usePhasorStore } from '../store';
 
 export function ApprovalDock() {
-  const { approvals, viewMode, canvasItems } = usePhasorStore();
+  const { approvals, viewMode, canvasItems } = usePhasorStore(
+    useShallow((s) => ({
+      approvals: s.approvals,
+      viewMode: s.viewMode,
+      canvasItems: s.canvasItems
+    }))
+  );
   const { t } = useI18n();
   const [busyId, setBusyId] = useState<string | null>(null);
   const [expandedId, setExpandedId] = useState<string | null>(null);

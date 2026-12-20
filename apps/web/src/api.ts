@@ -76,7 +76,9 @@ import type {
   GitOverview,
   HandoverInput,
   HeartbeatJob,
+  InstallPluginInput,
   LanAccessInfo,
+  MarketplaceRegistry,
   McpProbeResult,
   MergeSubTopicBackInput,
   MergeWorktreeInput,
@@ -90,6 +92,7 @@ import type {
   PairingCodeInfo,
   PhasorSettings,
   PickFolderResponse,
+  PluginUiSlot,
   ProviderBalanceSnapshot,
   ProviderModelSpec,
   QuotaProfile,
@@ -100,9 +103,11 @@ import type {
   ResolveUserQuestionInput,
   ResourceSnapshot,
   Run,
+  RuntimePluginInfo,
   RuntimeTargetConnectionState,
   RuntimeTargetListResponse,
   SandboxDesktopStatus,
+  ScaffoldPluginInput,
   SpecialistPreset,
   StartRunInput,
   SystemDiagnostics,
@@ -113,6 +118,7 @@ import type {
   TestProviderResult,
   UpdateBotGroupInput,
   UpdateBotProfileInput,
+  UpdatePluginStateInput,
   UpdateTaskInput,
   UpsertBotMemoryInput,
   UpsertBotPlaybookInput,
@@ -335,6 +341,23 @@ export function getBrowserBridgeWsUrl(): string {
     token: getStoredAccessToken(),
     fallbackOrigin: { protocol: window.location.protocol, host: window.location.host }
   });
+}
+
+export interface PluginUiPanelInfo {
+  pluginId: string;
+  pluginName: { zh: string; en: string };
+  panelId: string;
+  slot: PluginUiSlot;
+  title: { zh: string; en: string };
+  url: string;
+  icon: string | null;
+}
+
+export function getPluginUiUrl(rawPath: string): string {
+  const base = getApiBase().replace(/\/+$/, '');
+  const cleanPath = rawPath.startsWith('/') ? rawPath : `/${rawPath}`;
+  const url = base ? `${base}${cleanPath}` : cleanPath;
+  return appendQueryToken(url, getStoredAccessToken());
 }
 
 export function getAttachmentUrl(fileName: string): string {
@@ -753,6 +776,33 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(input)
     }),
+  listInstalledPlugins: () =>
+    request<{ pluginsDir: string; plugins: RuntimePluginInfo[] }>('/api/plugins'),
+  getPluginMarketplace: (refresh = false) =>
+    request<MarketplaceRegistry>(`/api/plugins/marketplace${refresh ? '?refresh=1' : ''}`),
+  installPlugin: (input: InstallPluginInput) =>
+    request<RuntimePluginInfo>('/api/plugins/install', {
+      method: 'POST',
+      body: JSON.stringify(input)
+    }),
+  scaffoldLocalPlugin: (input: ScaffoldPluginInput) =>
+    request<RuntimePluginInfo>('/api/plugins/scaffold', {
+      method: 'POST',
+      body: JSON.stringify(input)
+    }),
+  updatePluginState: (pluginId: string, input: UpdatePluginStateInput) =>
+    request<RuntimePluginInfo>(`/api/plugins/${encodeURIComponent(pluginId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(input)
+    }),
+  uninstallPlugin: (pluginId: string) =>
+    request<{ ok: boolean }>(`/api/plugins/${encodeURIComponent(pluginId)}`, {
+      method: 'DELETE'
+    }),
+  listPluginUiPanels: (slot?: PluginUiSlot) =>
+    request<PluginUiPanelInfo[]>(
+      `/api/plugins/ui-panels${slot ? `?slot=${encodeURIComponent(slot)}` : ''}`
+    ),
   syncTaskPlugin: (pluginId: string) =>
     request<{ ok: boolean; importedCount: number; detail: string }>(
       `/api/plugins/${encodeURIComponent(pluginId)}/sync`,

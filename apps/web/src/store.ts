@@ -15,6 +15,7 @@ import {
   type BrowserControlState,
   type CanvasAccent,
   type CanvasLayoutPreset,
+  type CanvasPipelineEdge,
   type CanvasWindowLayout,
   type ChimePreset,
   type CreateBotGroupInput,
@@ -403,16 +404,7 @@ export interface CanvasWidgetItem {
   url?: string;
 }
 
-export interface CanvasPipelineEdge {
-  id: string;
-  sourceTaskId: string;
-  targetTaskId: string;
-  mode: 'auto-pipe';
-  promptPrefix?: string;
-  enabled: boolean;
-  lastTriggeredRunId?: string | null;
-  lastTriggeredAt?: number | null;
-}
+export type { CanvasPipelineEdge };
 
 export interface CanvasBoardViewport {
   x: number;
@@ -498,6 +490,54 @@ function loadPersistedCanvasBoards(fallbackItems: CanvasWindowLayout[]): Persist
       }
     ]
   };
+}
+
+function collectAllBoardPipelines(boards: CanvasBoardWorkspace[]): CanvasPipelineEdge[] {
+  const byId = new Map<string, CanvasPipelineEdge>();
+  for (const board of boards) {
+    for (const edge of board.pipelines ?? []) {
+      byId.set(edge.id, edge);
+    }
+  }
+  return [...byId.values()];
+}
+
+function mergeDaemonPipelinesIntoBoards(
+  boards: CanvasBoardWorkspace[],
+  activeBoardId: string,
+  daemonPipelines: CanvasPipelineEdge[]
+): { boards: CanvasBoardWorkspace[]; activePipelines: CanvasPipelineEdge[] } {
+  const daemonById = new Map(daemonPipelines.map((p) => [p.id, p]));
+  const placedIds = new Set<string>();
+  let nextBoards = boards.map((board) => {
+    const updated = (board.pipelines ?? [])
+      .filter((edge) => daemonById.has(edge.id))
+      .map((edge) => {
+        placedIds.add(edge.id);
+        return daemonById.get(edge.id)!;
+      });
+    return { ...board, pipelines: updated };
+  });
+  const unplaced = daemonPipelines.filter((edge) => !placedIds.has(edge.id));
+  if (unplaced.length > 0) {
+    nextBoards = nextBoards.map((board) =>
+      board.id === activeBoardId
+        ? { ...board, pipelines: [...board.pipelines, ...unplaced] }
+        : board
+    );
+  }
+  const activeBoard = nextBoards.find((b) => b.id === activeBoardId) ?? nextBoards[0];
+  return {
+    boards: nextBoards,
+    activePipelines: activeBoard?.pipelines ?? []
+  };
+}
+
+function syncBoardPipelinesToDaemon(boards: CanvasBoardWorkspace[]): void {
+  const allPipelines = collectAllBoardPipelines(boards);
+  void api.updateSettings({ canvasPipelines: allPipelines }).catch(() => {
+    // Keep local optimistic state if daemon settings sync temporarily fails
+  });
 }
 
 function savePersistedCanvasBoards(state: PersistedCanvasBoardsState): void {
@@ -650,6 +690,7 @@ interface PhasorUiState {
   previewFile: PreviewFileState | null;
   pickedBrowserElementsByTask: Record<string, PickedBrowserElement[]>;
   browserControlByTask: Record<string, BrowserControlState>;
+  pluginsRevision: number;
   pendingComposerInsert: { taskId: string; text: string; nonce: number } | null;
   composerFocusNonce: number;
   danmakuItems: DanmakuItem[];
@@ -973,6 +1014,7 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
   previewFile: null,
   pickedBrowserElementsByTask: {},
   browserControlByTask: {},
+  pluginsRevision: 0,
   pendingComposerInsert: null,
   composerFocusNonce: 0,
   danmakuItems: [],
@@ -1473,6 +1515,29 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
         ? currentSelected
         : (tasks[0]?.id ?? null);
 
+    const daemonPipelines = settingsRes.settings.canvasPipelines ?? [];
+    const curState = get();
+    let syncedBoards = curState.canvasBoards;
+    let syncedActivePipelines = curState.canvasPipelines;
+    if (daemonPipelines.length > 0) {
+      const merged = mergeDaemonPipelinesIntoBoards(
+        curState.canvasBoards,
+        curState.activeCanvasBoardId,
+        daemonPipelines
+      );
+      syncedBoards = merged.boards;
+      syncedActivePipelines = merged.activePipelines;
+      savePersistedCanvasBoards({
+        activeBoardId: curState.activeCanvasBoardId,
+        boards: syncedBoards
+      });
+    } else {
+      const legacyPipelines = collectAllBoardPipelines(curState.canvasBoards);
+      if (legacyPipelines.length > 0) {
+        syncBoardPipelinesToDaemon(curState.canvasBoards);
+      }
+    }
+
     set({
       agents,
       specialists,
@@ -1483,7 +1548,9 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
       settings: settingsRes.settings,
       systemProxy: settingsRes.systemProxy,
       botState,
-      selectedTaskId: nextSelected
+      selectedTaskId: nextSelected,
+      canvasBoards: syncedBoards,
+      canvasPipelines: syncedActivePipelines
     });
     if (nextSelected) {
       await get().selectTask(nextSelected);
@@ -1768,7 +1835,22 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
 
   applyWsEvent(evt) {
     if (evt.event === 'settings.updated') {
-      set({ settings: evt.payload });
+      set((state) => {
+        const merged = mergeDaemonPipelinesIntoBoards(
+          state.canvasBoards,
+          state.activeCanvasBoardId,
+          evt.payload.canvasPipelines ?? []
+        );
+        savePersistedCanvasBoards({
+          activeBoardId: state.activeCanvasBoardId,
+          boards: merged.boards
+        });
+        return {
+          settings: evt.payload,
+          canvasBoards: merged.boards,
+          canvasPipelines: merged.activePipelines
+        };
+      });
       return;
     }
     if (evt.event === 'resource.updated') {
@@ -1783,6 +1865,14 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
           [ctrl.taskId]: ctrl
         }
       }));
+      return;
+    }
+    if (evt.event === 'plugins.updated') {
+      set((state) => ({ pluginsRevision: state.pluginsRevision + 1 }));
+      void api
+        .getSpecialists()
+        .then((specialists) => set({ specialists }))
+        .catch(() => {});
       return;
     }
     if (evt.event === 'task.updated') {
@@ -1862,45 +1952,7 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
       if (run.status === 'completed' || run.status === 'failed' || run.status === 'rate_limited') {
         scheduleLiveQuotaRefresh(() => get().refreshAgents());
       }
-      if (run.status === 'completed') {
-        const currentState = get();
-        const activePipes = currentState.canvasPipelines.filter(
-          (p) => p.enabled && p.sourceTaskId === run.taskId && p.lastTriggeredRunId !== run.id
-        );
-        if (activePipes.length > 0) {
-          const srcNodes = currentState.nodesByTask[run.taskId] ?? [];
-          const srcTask = currentState.tasks.find((t) => t.id === run.taskId);
-          const lastMsg = [...srcNodes]
-            .reverse()
-            .find((n) => n.type === 'message' && n.runId === run.id && n.content.trim());
-          const conclusion = (lastMsg?.content ?? '').trim().slice(0, 6000);
-          const nowTs = Date.now();
-          const updatedPipes = currentState.canvasPipelines.map((p) =>
-            activePipes.some((ap) => ap.id === p.id)
-              ? { ...p, lastTriggeredRunId: run.id, lastTriggeredAt: nowTs }
-              : p
-          );
-          set({ canvasPipelines: updatedPipes });
-          for (const pipe of activePipes) {
-            const targetTask = currentState.tasks.find((t) => t.id === pipe.targetTaskId);
-            if (!targetTask) continue;
-            const srcTitle = srcTask?.title ?? run.taskId;
-            const header = pipe.promptPrefix?.trim()
-              ? `${pipe.promptPrefix.trim()}\n\n[Upstream: ${srcTitle}]\n\n`
-              : `[Canvas Pipeline ← ${srcTitle}]\n\n`;
-            const payload = conclusion
-              ? `${header}${conclusion}`
-              : `${header}Upstream task "${srcTitle}" completed. Please review and proceed.`;
-            void api.startRun(targetTask.id, {
-              prompt: payload,
-              profileId: targetTask.activeProfileId ?? null,
-              model: targetTask.activeModel ?? null,
-              executionMode: targetTask.executionMode ?? 'full-auto',
-              reasoningEffort: targetTask.reasoningEffort ?? 'medium'
-            });
-          }
-        }
-      }
+      // Downstream Canvas Pipeline triggers are executed authoritatively by Daemon's CanvasPipelineRunner.
       if (run.status === 'completed' || run.status === 'failed' || run.status === 'rate_limited') {
         const s = get().settings;
         const shouldNotify =
@@ -2953,6 +3005,7 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
     );
     set({ canvasPipelines: nextPipelines, canvasBoards: nextBoards });
     savePersistedCanvasBoards({ activeBoardId: state.activeCanvasBoardId, boards: nextBoards });
+    syncBoardPipelinesToDaemon(nextBoards);
   },
 
   removeCanvasPipeline(id) {
@@ -2965,6 +3018,7 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
     );
     set({ canvasPipelines: nextPipelines, canvasBoards: nextBoards });
     savePersistedCanvasBoards({ activeBoardId: state.activeCanvasBoardId, boards: nextBoards });
+    syncBoardPipelinesToDaemon(nextBoards);
   },
 
   toggleCanvasPipeline(id) {
@@ -2979,6 +3033,7 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
     );
     set({ canvasPipelines: nextPipelines, canvasBoards: nextBoards });
     savePersistedCanvasBoards({ activeBoardId: state.activeCanvasBoardId, boards: nextBoards });
+    syncBoardPipelinesToDaemon(nextBoards);
   },
 
   updateCanvasPipeline(id, patch) {
@@ -2993,6 +3048,7 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
     );
     set({ canvasPipelines: nextPipelines, canvasBoards: nextBoards });
     savePersistedCanvasBoards({ activeBoardId: state.activeCanvasBoardId, boards: nextBoards });
+    syncBoardPipelinesToDaemon(nextBoards);
   },
 
   async triggerCanvasPipelineNow(id) {
@@ -3002,7 +3058,11 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
     const srcTask = state.tasks.find((t) => t.id === pipe.sourceTaskId);
     const dstTask = state.tasks.find((t) => t.id === pipe.targetTaskId);
     if (!dstTask) return false;
-    const srcNodes = state.nodesByTask[pipe.sourceTaskId] ?? [];
+    const cachedNodes = state.nodesByTask[pipe.sourceTaskId];
+    const srcNodes =
+      cachedNodes && cachedNodes.length > 0
+        ? cachedNodes
+        : await api.listTree(pipe.sourceTaskId).catch(() => []);
     const lastMsg = [...srcNodes].reverse().find((n) => n.type === 'message' && n.content.trim());
     const conclusion = (lastMsg?.content ?? '').trim().slice(0, 6000);
     const srcTitle = srcTask?.title ?? pipe.sourceTaskId;
@@ -3134,6 +3194,7 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
       canvasLayoutVersion: state.canvasLayoutVersion + 1
     });
     savePersistedCanvasBoards({ activeBoardId: nextActive.id, boards: nextBoards });
+    syncBoardPipelinesToDaemon(nextBoards);
   },
 
   applyCanvasRepoClusterLayout() {

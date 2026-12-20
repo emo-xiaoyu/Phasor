@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { api, getTerminalWsUrl } from '../api';
 import { useI18n } from '../i18n';
 import { applePanelSpring } from '../lib/motion';
+import { useShallow } from 'zustand/react/shallow';
 import { usePhasorStore } from '../store';
 import { ContextMenu, type ContextMenuState } from './ContextMenu';
 function cleanTerminalOutput(raw: string): string {
@@ -13,7 +14,16 @@ function cleanTerminalOutput(raw: string): string {
 }
 
 export function TerminalDrawer() {
-  const { showTerminal, setShowTerminal, selectedTaskId, tasks, insertTextIntoComposer } = usePhasorStore();
+  const { showTerminal, setShowTerminal, selectedTaskId, tasks, insertTextIntoComposer } =
+    usePhasorStore(
+      useShallow((s) => ({
+        showTerminal: s.showTerminal,
+        setShowTerminal: s.setShowTerminal,
+        selectedTaskId: s.selectedTaskId,
+        tasks: s.tasks,
+        insertTextIntoComposer: s.insertTextIntoComposer
+      }))
+    );
   const { t, locale } = useI18n();
   const isZh = locale === 'zh';
   const [output, setOutput] = useState('');

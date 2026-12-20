@@ -224,7 +224,7 @@ export function MultiCursorOverlay({
   targetSelector,
   className = ''
 }: MultiCursorOverlayProps) {
-  const { settings } = usePhasorStore();
+  const settings = usePhasorStore((s) => s.settings);
   const { locale } = useI18n();
   const cfg = settings.general.multiCursorStage ?? {
     enabled: false,
