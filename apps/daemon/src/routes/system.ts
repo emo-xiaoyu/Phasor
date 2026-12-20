@@ -9,15 +9,19 @@ import {
   CreateSkillInputSchema,
   CustomAcpAgentConfigSchema,
   HeartbeatJobSchema,
+  InstallPluginInputSchema,
   type PairEndpoint,
   type PhasorSettings,
   PhasorSettingsSchema,
+  PluginUiSlotSchema,
   RegisterMobileDeviceInputSchema,
+  ScaffoldPluginInputSchema,
   SshHostProfileSchema,
   StartAgentInstallInputSchema,
   StartAgentLoginInputSchema,
   SubmitAgentLoginCodeInputSchema,
   TestProviderInputSchema,
+  UpdatePluginStateInputSchema,
   UpsertSpecialistInputSchema,
   UsageTimeRangeSchema,
   VoiceCorrectInputSchema,
@@ -502,6 +506,102 @@ export function registerSystemRoutes(
     return c.json(await runtime.testProviderConnection(parsed.data));
   });
 
+  app.get('/api/plugins', (c) => {
+    runtime.plugins.reloadFromDisk();
+    return c.json({
+      pluginsDir: runtime.plugins.getGlobalPluginsDir(),
+      plugins: runtime.plugins.listInstalledPlugins(true)
+    });
+  });
+
+  app.get('/api/plugins/marketplace', async (c) => {
+    const refresh = c.req.query('refresh') === '1';
+    return c.json(await runtime.plugins.fetchMarketplaceRegistry(refresh));
+  });
+
+  app.post('/api/plugins/install', async (c) => {
+    try {
+      const body = await c.req.json();
+      const parsed = InstallPluginInputSchema.safeParse(body);
+      if (!parsed.success) {
+        return c.json({ error: parsed.error.flatten() }, 400);
+      }
+      const installed = await runtime.plugins.installPlugin(parsed.data);
+      return c.json(installed, 201);
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+    }
+  });
+
+  app.post('/api/plugins/scaffold', async (c) => {
+    try {
+      const body = await c.req.json();
+      const parsed = ScaffoldPluginInputSchema.safeParse(body);
+      if (!parsed.success) {
+        return c.json({ error: parsed.error.flatten() }, 400);
+      }
+      const created = runtime.plugins.scaffoldLocalPlugin(parsed.data);
+      return c.json(created, 201);
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+    }
+  });
+
+  app.get('/api/plugins/ui-panels', (c) => {
+    const slotQuery = c.req.query('slot');
+    const parsedSlot = slotQuery ? PluginUiSlotSchema.safeParse(slotQuery) : null;
+    return c.json(
+      runtime.plugins.listActiveUiPanels(parsedSlot?.success ? parsedSlot.data : undefined)
+    );
+  });
+
+  app.get('/api/plugins/:id/ui/*', (c) => {
+    const pluginId = c.req.param('id');
+    const prefix = `/api/plugins/${encodeURIComponent(pluginId)}/ui/`;
+    const rawPrefix = `/api/plugins/${pluginId}/ui/`;
+    const reqPath = c.req.path;
+    const relPath = reqPath.startsWith(prefix)
+      ? reqPath.slice(prefix.length)
+      : reqPath.startsWith(rawPrefix)
+        ? reqPath.slice(rawPrefix.length)
+        : '';
+    if (!relPath) {
+      return c.json({ error: 'Missing plugin UI asset path' }, 400);
+    }
+    const asset = runtime.plugins.readPluginUiAsset(pluginId, decodeURIComponent(relPath));
+    if (!asset) {
+      return c.json({ error: 'Plugin UI asset not found or not permitted' }, 404);
+    }
+    return new Response(new Uint8Array(asset.content), {
+      status: 200,
+      headers: {
+        'Content-Type': asset.contentType,
+        'X-Content-Type-Options': 'nosniff',
+        'Content-Security-Policy':
+          "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline' 'self'; style-src 'unsafe-inline' 'self'; img-src 'self' data:; font-src 'self' data:;"
+      }
+    });
+  });
+
+  app.patch('/api/plugins/:id', async (c) => {
+    try {
+      const body = await c.req.json();
+      const parsed = UpdatePluginStateInputSchema.safeParse(body);
+      if (!parsed.success) {
+        return c.json({ error: parsed.error.flatten() }, 400);
+      }
+      return c.json(runtime.plugins.updatePluginState(c.req.param('id'), parsed.data));
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+    }
+  });
+
+  app.delete('/api/plugins/:id', (c) => {
+    const ok = runtime.plugins.uninstallPlugin(c.req.param('id'));
+    if (!ok) return c.json({ error: 'Plugin not found' }, 404);
+    return c.json({ ok: true });
+  });
+
   app.post('/api/plugins/:id/sync', async (c) => {
     try {
       return c.json(await runtime.syncTaskPlugin(c.req.param('id')));
@@ -978,16 +1078,16 @@ export function registerSystemRoutes(
       return c.json({ error: 'Missing pairing code' }, 400);
     }
 
-    const redeemed = pairing.redeemPairingCode(body.code);
+    const clientIp = extractClientIp(remoteAddress, (name) => c.req.header(name));
+    const redeemed = pairing.redeemPairingCode(body.code, clientIp);
     if (!redeemed.ok) {
       runtime.log('warn', 'auth', `Pairing code exchange failed: ${redeemed.reason}`);
-      return c.json({ error: redeemed.reason }, 401);
+      return c.json({ error: redeemed.reason }, redeemed.rateLimited ? 429 : 401);
     }
 
     ensureRemoteTokenGuard();
 
     const userAgent = c.req.header('user-agent') ?? '';
-    const clientIp = extractClientIp(remoteAddress, (name) => c.req.header(name));
     const channel = detectRequestChannel((name) => c.req.header(name), remoteAddress);
     const createdSession = pairing.createDeviceSession({
       deviceName: typeof body.deviceName === 'string' ? body.deviceName.slice(0, 240) : undefined,

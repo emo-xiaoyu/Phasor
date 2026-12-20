@@ -46,6 +46,8 @@ describe('daemon security helpers', () => {
   it('enforces origin whitelist for loopback and optional LAN access', () => {
     expect(isAllowedOrigin('http://127.0.0.1:4318', false)).toBe(true);
     expect(isAllowedOrigin('http://localhost:5173', false)).toBe(true);
+    expect(isAllowedOrigin('http://localhost:3000', false)).toBe(false);
+    expect(isAllowedOrigin('http://127.0.0.1:8080', false)).toBe(false);
     expect(isAllowedOrigin('https://evil.example.com', false)).toBe(false);
     expect(isAllowedOrigin('null', true)).toBe(false);
     expect(isAllowedOrigin('http://192.168.1.50:4318', false)).toBe(false);
@@ -293,5 +295,72 @@ describe('daemon HTTP app', () => {
 
     const traversalRes = await app.request(`/api/tasks/${task.id}/db-inspect?path=../outside.sqlite`);
     expect(traversalRes.status).toBe(404);
+  });
+
+  it('rejects untrusted cross-port loopback HTTP origins and sanitizes BotProfile IM secrets on creation and WS broadcasts', async () => {
+    const { app, runtime } = createTestDaemon();
+
+    const untrustedLoopback = await app.request('/api/tasks', {
+      headers: { Origin: 'http://localhost:3000' }
+    });
+    expect(untrustedLoopback.status).toBe(403);
+
+    const broadcasted: Array<{ event: string; payload: unknown }> = [];
+    const unsub = runtime.subscribe((evt) => {
+      broadcasted.push(evt as { event: string; payload: unknown });
+    });
+    cleanups.push(unsub);
+
+    const createBotRes = await app.request('/api/bot/profiles', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'SecOps Bot',
+        roleSummary: 'Security reviewer',
+        agentId: 'simulator',
+        runBootstrap: false
+      })
+    });
+    expect(createBotRes.status).toBe(201);
+    const createdBot = (await createBotRes.json()) as {
+      id: string;
+      im: { telegramBotToken: string; feishuAppSecret: string };
+    };
+
+    const patchBotRes = await app.request(`/api/bot/profiles/${createdBot.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        im: {
+          telegramBotToken: '123456:ABC-SECRET-TG-TOKEN',
+          feishuAppSecret: 'FEISHU-RAW-APP-SECRET'
+        }
+      })
+    });
+    expect(patchBotRes.status).toBe(200);
+    const patchedBot = (await patchBotRes.json()) as {
+      im: { telegramBotToken: string; feishuAppSecret: string };
+    };
+    expect(patchedBot.im.telegramBotToken).toBe('••••••••');
+    expect(patchedBot.im.feishuAppSecret).toBe('••••••••');
+
+    // Trigger retry-bootstrap so updateBootstrapState + retryBootstrap also broadcast & return masked IM secrets
+    const retryRes = await app.request(`/api/bot/profiles/${createdBot.id}/retry-bootstrap`, {
+      method: 'POST'
+    });
+    expect(retryRes.status).toBe(200);
+    const retriedBot = (await retryRes.json()) as {
+      im: { telegramBotToken: string; feishuAppSecret: string };
+    };
+    expect(retriedBot.im.telegramBotToken).toBe('••••••••');
+    expect(retriedBot.im.feishuAppSecret).toBe('••••••••');
+
+    const botEvents = broadcasted.filter((e) => e.event === 'bot.profile.updated');
+    expect(botEvents.length).toBeGreaterThan(0);
+    for (const evt of botEvents) {
+      const p = evt.payload as { im?: { telegramBotToken?: string; feishuAppSecret?: string } };
+      expect(p.im?.telegramBotToken).not.toBe('123456:ABC-SECRET-TG-TOKEN');
+      expect(p.im?.feishuAppSecret).not.toBe('FEISHU-RAW-APP-SECRET');
+    }
   });
 });

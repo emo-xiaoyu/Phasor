@@ -12,6 +12,7 @@ export interface AccessControlConfig {
   allowLanAccess: boolean;
   requireAccessToken: boolean;
   accessToken: string;
+  daemonPort?: number;
   remoteTunnelActive?: boolean;
   allowedOrigins?: string[];
   verifySessionToken?: (token: string, clientIp?: string) => VerifiedSessionInfo | null;
@@ -167,6 +168,7 @@ export function isAllowedOrigin(
   origin: string | undefined,
   allowLanAccess: boolean,
   extra?: {
+    daemonPort?: number;
     remoteTunnelActive?: boolean;
     allowedOrigins?: string[];
   }
@@ -179,21 +181,25 @@ export function isAllowedOrigin(
       return false;
     }
     const hostname = parsed.hostname.toLowerCase();
-    if (LOOPBACK_HOSTS.has(hostname)) {
-      return true;
-    }
-    if (allowLanAccess && (isPrivateLanHostname(hostname) || isTailscaleHostname(hostname))) {
-      return true;
-    }
-    if (extra?.remoteTunnelActive && isTailscaleHostname(hostname)) {
-      return true;
-    }
     const normalizedIncoming = parsed.origin.toLowerCase();
     for (const candidate of extra?.allowedOrigins ?? []) {
       const normalizedAllowed = normalizeOrigin(candidate);
       if (normalizedAllowed && normalizedAllowed === normalizedIncoming) {
         return true;
       }
+    }
+    if (LOOPBACK_HOSTS.has(hostname)) {
+      const effectivePort = parsed.port || (parsed.protocol === 'https:' ? '443' : '80');
+      const daemonPortStr = String(extra?.daemonPort ?? 4318);
+      // Only trust Phasor's own daemon origin and Vite dev workbench port on loopback;
+      // reject arbitrary local dev server ports (e.g. :3000, :8080) to prevent cross-port CSRF/RCE.
+      return effectivePort === daemonPortStr || effectivePort === '5173';
+    }
+    if (allowLanAccess && (isPrivateLanHostname(hostname) || isTailscaleHostname(hostname))) {
+      return true;
+    }
+    if (extra?.remoteTunnelActive && isTailscaleHostname(hostname)) {
+      return true;
     }
     return false;
   } catch {
@@ -238,6 +244,7 @@ export function createCorsMiddleware(
     origin: (origin) => {
       const cfg = getAccessControl();
       return isAllowedOrigin(origin, cfg.allowLanAccess, {
+        daemonPort: cfg.daemonPort,
         remoteTunnelActive: cfg.remoteTunnelActive,
         allowedOrigins: cfg.allowedOrigins
       })
@@ -273,6 +280,7 @@ export function createAuthMiddleware(
     if (
       origin &&
       !isAllowedOrigin(origin, cfg.allowLanAccess, {
+        daemonPort: cfg.daemonPort,
         remoteTunnelActive: cfg.remoteTunnelActive,
         allowedOrigins: cfg.allowedOrigins
       })
@@ -318,6 +326,7 @@ export function verifyWsUpgrade(
   if (
     origin &&
     !isAllowedOrigin(origin, cfg.allowLanAccess, {
+      daemonPort: cfg.daemonPort,
       remoteTunnelActive: cfg.remoteTunnelActive,
       allowedOrigins: cfg.allowedOrigins
     })

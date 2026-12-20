@@ -76,11 +76,13 @@ function resolveDefaultWebDist(): string | null {
 function buildEffectiveAccessControl(
   runtime: PhasorRuntime,
   pairingManager: PairingManager,
-  tunnelManager: TunnelManager
+  tunnelManager: TunnelManager,
+  daemonPort?: number
 ): AccessControlConfig {
   const base = runtime.getAccessControlConfig();
   return {
     ...base,
+    daemonPort,
     remoteTunnelActive: tunnelManager.hasActiveTunnel(),
     allowedOrigins: [...(base.allowedOrigins ?? []), ...tunnelManager.getAllowedTunnelOrigins()],
     verifySessionToken: (token, clientIp) => pairingManager.verifySessionToken(token, clientIp),
@@ -138,7 +140,7 @@ export function createDaemonApp(params: {
   } = params;
   const app = new Hono();
   const getAccessControl = () =>
-    buildEffectiveAccessControl(runtime, pairingManager, tunnelManager);
+    buildEffectiveAccessControl(runtime, pairingManager, tunnelManager, port);
 
   app.onError(handleDaemonError);
   app.use('/api/*', createCorsMiddleware(getAccessControl));
@@ -234,9 +236,10 @@ export function startDaemon(options: DaemonOptions = {}) {
   heartbeatScheduler.start();
   const workflowEngine = new WorkflowEngine(runtime);
 
-  const wss = new WebSocketServer({ noServer: true });
-  const termWss = new WebSocketServer({ noServer: true });
-  const browserWss = new WebSocketServer({ noServer: true });
+  const MAX_WS_PAYLOAD_BYTES = 16 * 1024 * 1024;
+  const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_WS_PAYLOAD_BYTES });
+  const termWss = new WebSocketServer({ noServer: true, maxPayload: MAX_WS_PAYLOAD_BYTES });
+  const browserWss = new WebSocketServer({ noServer: true, maxPayload: MAX_WS_PAYLOAD_BYTES });
 
   const resourceMonitor = new ResourceMonitorService({
     dataDir,
@@ -248,7 +251,7 @@ export function startDaemon(options: DaemonOptions = {}) {
       if (wss.clients.size === 0) return;
       const serialized = JSON.stringify({ event: 'resource.updated', payload: snapshot });
       for (const client of wss.clients) {
-        if (client.readyState === 1) {
+        if (client.readyState === 1 && client.bufferedAmount < MAX_WS_PAYLOAD_BYTES) {
           client.send(serialized);
         }
       }
@@ -308,7 +311,7 @@ export function startDaemon(options: DaemonOptions = {}) {
     const authResult = verifyWsUpgrade(
       request,
       url,
-      buildEffectiveAccessControl(runtime, pairingManager, tunnelManager)
+      buildEffectiveAccessControl(runtime, pairingManager, tunnelManager, port)
     );
     if (!authResult.ok) {
       socket.write(
@@ -362,6 +365,13 @@ export function startDaemon(options: DaemonOptions = {}) {
       }
     }
     for (const client of browserWss.clients) {
+      try {
+        client.close(1012, 'Rebinding daemon network listener');
+      } catch {
+        // Ignore
+      }
+    }
+    for (const client of termWss.clients) {
       try {
         client.close(1012, 'Rebinding daemon network listener');
       } catch {
@@ -463,7 +473,7 @@ export function startDaemon(options: DaemonOptions = {}) {
   const unsubscribe = runtime.subscribe((evt) => {
     const serialized = JSON.stringify(evt);
     for (const client of wss.clients) {
-      if (client.readyState === 1) {
+      if (client.readyState === 1 && client.bufferedAmount < MAX_WS_PAYLOAD_BYTES) {
         client.send(serialized);
       }
     }

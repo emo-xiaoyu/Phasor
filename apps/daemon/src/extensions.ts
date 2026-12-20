@@ -3,7 +3,13 @@ import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { killChildProcessTree, resolveSpawnTarget } from '@phasor/adapters';
+import {
+  AGENT_MCP_CONFIG_SPECS,
+  AGENT_SKILL_TARGET_SPECS,
+  type AgentMcpConfigFormat,
+  killChildProcessTree,
+  resolveSpawnTarget
+} from '@phasor/adapters';
 import type {
   ChannelWebhook,
   CreateSkillInput,
@@ -16,21 +22,24 @@ import type {
   WslDistroInfo
 } from '@phasor/protocol';
 
-function getSkillRoots(dataDir: string, extraDirs: string[]): Array<{ source: SkillSource; dir: string }> {
+function getSkillRoots(
+  dataDir: string,
+  extraDirs: string[],
+  pluginSkillDirs: string[] = []
+): Array<{ source: SkillSource; dir: string }> {
   const home = os.homedir();
   const roots: Array<{ source: SkillSource; dir: string }> = [
     { source: 'phasor', dir: path.join(dataDir, 'skills') },
-    { source: 'agents', dir: path.join(home, '.agents', 'skills') },
-    { source: 'claude', dir: path.join(home, '.claude', 'skills') },
-    { source: 'codex', dir: path.join(home, '.codex', 'skills') },
-    { source: 'gemini', dir: path.join(home, '.gemini', 'config', 'skills') },
-    { source: 'pi', dir: path.join(home, '.pi', 'agent', 'skills') },
-    { source: 'opencode', dir: path.join(home, '.config', 'opencode', 'skills') },
-    { source: 'codebuddy', dir: path.join(home, '.codebuddy', 'skills') },
-    { source: 'workbuddy', dir: path.join(home, '.workbuddy', 'skills') },
-    { source: 'omp', dir: path.join(home, '.omp', 'agent', 'skills') },
-    { source: 'grok', dir: path.join(home, '.grok', 'skills') }
+    ...AGENT_SKILL_TARGET_SPECS.filter((spec) => spec.id !== 'phasor-builtin').map((spec) => ({
+      source: spec.skillSource,
+      dir: path.join(home, ...spec.relRoot)
+    }))
   ];
+  for (const pluginDir of pluginSkillDirs) {
+    if (pluginDir.trim()) {
+      roots.push({ source: 'plugin', dir: path.resolve(pluginDir.trim()) });
+    }
+  }
   for (const extra of extraDirs) {
     if (extra.trim()) {
       roots.push({ source: 'phasor', dir: path.resolve(extra.trim()) });
@@ -69,12 +78,16 @@ function parseSkillMetadata(content: string, fallbackName: string): { name: stri
   return { name, description: description || 'Local skill package' };
 }
 
-export function discoverLocalSkills(dataDir: string, settings: SkillsSettings): DiscoveredSkill[] {
+export function discoverLocalSkills(
+  dataDir: string,
+  settings: SkillsSettings,
+  pluginSkillDirs: string[] = []
+): DiscoveredSkill[] {
   const disabledSet = new Set(settings.disabledSkillIds);
   const seenRealPaths = new Set<string>();
   const results: DiscoveredSkill[] = [];
 
-  for (const root of getSkillRoots(dataDir, settings.extraSkillDirs)) {
+  for (const root of getSkillRoots(dataDir, settings.extraSkillDirs, pluginSkillDirs)) {
     if (!fs.existsSync(root.dir)) continue;
     let entries: fs.Dirent[];
     try {
@@ -120,12 +133,17 @@ export function discoverLocalSkills(dataDir: string, settings: SkillsSettings): 
   return results.sort((a, b) => a.name.localeCompare(b.name));
 }
 
-export function readSkillMarkdown(skillFilePath: string, dataDir: string, extraDirs: string[]): string | null {
+export function readSkillMarkdown(
+  skillFilePath: string,
+  dataDir: string,
+  extraDirs: string[],
+  pluginSkillDirs: string[] = []
+): string | null {
   try {
     const resolved = fs.realpathSync(skillFilePath);
     if (path.basename(resolved).toLowerCase() !== 'skill.md') return null;
 
-    const allowed = getSkillRoots(dataDir, extraDirs).some((root) => {
+    const allowed = getSkillRoots(dataDir, extraDirs, pluginSkillDirs).some((root) => {
       if (!fs.existsSync(root.dir)) return false;
       const realRoot = fs.realpathSync(root.dir);
       const rel = path.relative(realRoot, resolved);
@@ -224,21 +242,11 @@ export function discoverLocalMcpServers(customServers: CustomMcpServer[]): Disco
     source: DiscoveredMcpServer['source'];
     filePath: string;
     rootKey: 'mcpServers' | 'mcp';
-  }> = [
-    { source: 'claude', filePath: path.join(home, '.claude.json'), rootKey: 'mcpServers' },
-    {
-      source: 'antigravity',
-      filePath: path.join(home, '.gemini', 'antigravity', 'mcp_config.json'),
-      rootKey: 'mcpServers'
-    },
-    { source: 'gemini', filePath: path.join(home, '.gemini', 'settings.json'), rootKey: 'mcpServers' },
-    { source: 'opencode', filePath: path.join(home, '.config', 'opencode', 'opencode.json'), rootKey: 'mcp' },
-    { source: 'codebuddy', filePath: path.join(home, '.codebuddy', 'mcp.json'), rootKey: 'mcpServers' },
-    { source: 'codebuddy', filePath: path.join(home, '.codebuddy.json'), rootKey: 'mcpServers' },
-    { source: 'workbuddy', filePath: path.join(home, '.workbuddy', 'mcp.json'), rootKey: 'mcpServers' },
-    { source: 'workbuddy', filePath: path.join(home, '.workbuddy.json'), rootKey: 'mcpServers' },
-    { source: 'omp', filePath: path.join(home, '.omp', 'agent', 'mcp.json'), rootKey: 'mcpServers' }
-  ];
+  }> = AGENT_MCP_CONFIG_SPECS.filter((spec) => spec.format !== 'toml-codex').map((spec) => ({
+    source: spec.source,
+    filePath: path.join(home, ...spec.relPath),
+    rootKey: spec.format === 'json-opencode' ? 'mcp' : 'mcpServers'
+  }));
 
   for (const src of jsonSources) {
     const parsed = readJsonSafe<Record<string, unknown>>(src.filePath);
@@ -273,11 +281,12 @@ export function discoverLocalMcpServers(customServers: CustomMcpServer[]): Disco
     }
   }
 
-  // Parse [mcp_servers.<name>] sections from TOML configs (~/.codex/config.toml, ~/.grok/config.toml)
-  const tomlSources: Array<{ source: DiscoveredMcpServer['source']; filePath: string }> = [
-    { source: 'codex', filePath: path.join(home, '.codex', 'config.toml') },
-    { source: 'grok', filePath: path.join(home, '.grok', 'config.toml') }
-  ];
+  // Parse [mcp_servers.<name>] sections from TOML configs derived from AGENT_MCP_CONFIG_SPECS
+  const tomlSources: Array<{ source: DiscoveredMcpServer['source']; filePath: string }> =
+    AGENT_MCP_CONFIG_SPECS.filter((spec) => spec.format === 'toml-codex').map((spec) => ({
+      source: spec.source,
+      filePath: path.join(home, ...spec.relPath)
+    }));
   for (const tomlSrc of tomlSources) {
     if (!fs.existsSync(tomlSrc.filePath)) continue;
     try {
@@ -514,88 +523,9 @@ export interface BuiltinMcpTargetStatus {
   runtimeAutoMount: boolean;
 }
 
-interface BuiltinMcpTargetSpec {
-  id: string;
-  agentId: string;
-  label: string;
-  relPath: string[];
-  format: 'json-mcpServers' | 'json-opencode' | 'toml-codex';
-}
+const BUILTIN_MCP_TARGET_SPECS = AGENT_MCP_CONFIG_SPECS.filter((spec) => spec.syncTarget);
 
-const BUILTIN_MCP_TARGET_SPECS: BuiltinMcpTargetSpec[] = [
-  {
-    id: 'claude',
-    agentId: 'claude',
-    label: 'Claude Code (~/.claude.json)',
-    relPath: ['.claude.json'],
-    format: 'json-mcpServers'
-  },
-  {
-    id: 'antigravity',
-    agentId: 'antigravity',
-    label: 'Antigravity (~/.gemini/antigravity/mcp_config.json)',
-    relPath: ['.gemini', 'antigravity', 'mcp_config.json'],
-    format: 'json-mcpServers'
-  },
-  {
-    id: 'gemini',
-    agentId: 'gemini',
-    label: 'Gemini CLI (~/.gemini/settings.json)',
-    relPath: ['.gemini', 'settings.json'],
-    format: 'json-mcpServers'
-  },
-  {
-    id: 'codex',
-    agentId: 'codex',
-    label: 'Codex CLI (~/.codex/config.toml)',
-    relPath: ['.codex', 'config.toml'],
-    format: 'toml-codex'
-  },
-  {
-    id: 'opencode',
-    agentId: 'opencode',
-    label: 'OpenCode (~/.config/opencode/opencode.json)',
-    relPath: ['.config', 'opencode', 'opencode.json'],
-    format: 'json-opencode'
-  },
-  {
-    id: 'codebuddy',
-    agentId: 'codebuddy',
-    label: 'CodeBuddy (~/.codebuddy/mcp.json)',
-    relPath: ['.codebuddy', 'mcp.json'],
-    format: 'json-mcpServers'
-  },
-  {
-    id: 'workbuddy',
-    agentId: 'workbuddy',
-    label: 'WorkBuddy (~/.workbuddy/mcp.json)',
-    relPath: ['.workbuddy', 'mcp.json'],
-    format: 'json-mcpServers'
-  },
-  {
-    id: 'omp',
-    agentId: 'omp',
-    label: 'OMP (~/.omp/agent/mcp.json)',
-    relPath: ['.omp', 'agent', 'mcp.json'],
-    format: 'json-mcpServers'
-  },
-  {
-    id: 'grok',
-    agentId: 'grok',
-    label: 'Grok (~/.grok/config.toml)',
-    relPath: ['.grok', 'config.toml'],
-    format: 'toml-codex'
-  },
-  {
-    id: 'kimi',
-    agentId: 'kimi',
-    label: 'Kimi CLI (~/.kimi/mcp.json)',
-    relPath: ['.kimi', 'mcp.json'],
-    format: 'json-mcpServers'
-  }
-];
-
-function isBuiltinMcpInstalledInFile(filePath: string, format: BuiltinMcpTargetSpec['format']): boolean {
+function isBuiltinMcpInstalledInFile(filePath: string, format: AgentMcpConfigFormat): boolean {
   if (!fs.existsSync(filePath)) return false;
   try {
     if (format === 'toml-codex') {
@@ -719,30 +649,63 @@ export function syncBuiltinMcpToTargets(params: {
 export function syncCustomMcpToLocal(customServers: CustomMcpServer[]): { syncedPaths: string[] } {
   const home = os.homedir();
   const enabled = customServers.filter((s) => s.enabled);
-  const targets = [
-    path.join(home, '.claude.json'),
-    path.join(home, '.gemini', 'antigravity', 'mcp_config.json')
-  ];
   const syncedPaths: string[] = [];
 
-  for (const filePath of targets) {
-    if (!fs.existsSync(path.dirname(filePath))) continue;
-    const current = readJsonSafe<Record<string, unknown>>(filePath) ?? {};
-    const existingMap =
-      current.mcpServers && typeof current.mcpServers === 'object'
-        ? { ...(current.mcpServers as Record<string, unknown>) }
-        : {};
-
-    for (const s of enabled) {
-      existingMap[s.name] =
-        s.transport === 'http'
-          ? { type: 'http', url: s.url }
-          : { type: 'stdio', command: s.command, args: s.args ?? [] };
+  for (const spec of BUILTIN_MCP_TARGET_SPECS) {
+    const filePath = path.join(home, ...spec.relPath);
+    if (!fs.existsSync(filePath) && !fs.existsSync(path.dirname(filePath))) continue;
+    try {
+      if (spec.format === 'toml-codex') {
+        if (!fs.existsSync(filePath)) continue;
+        let toml = fs.readFileSync(filePath, 'utf8');
+        for (const s of enabled) {
+          const sectionRe = new RegExp(
+            `^\\[mcp_servers\\.(?:"${s.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"|${s.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})\\][\\s\\S]*?(?=^\\[|\\s*$)`,
+            'gm'
+          );
+          toml = toml.replace(sectionRe, '').trimEnd();
+          const header = `[mcp_servers."${escapeTomlString(s.name)}"]`;
+          const block =
+            s.transport === 'http'
+              ? `${header}\nurl = "${escapeTomlString(s.url)}"\n`
+              : `${header}\ncommand = "${escapeTomlString(s.command)}"\nargs = [${(s.args ?? []).map((a) => `"${escapeTomlString(a)}"`).join(', ')}]\n`;
+          toml = toml ? `${toml}\n\n${block}` : block;
+        }
+        fs.writeFileSync(filePath, toml, 'utf8');
+        syncedPaths.push(filePath);
+      } else if (spec.format === 'json-opencode') {
+        if (!fs.existsSync(filePath)) continue;
+        const current = readJsonSafe<Record<string, unknown>>(filePath) ?? {};
+        const existingMap =
+          current.mcp && typeof current.mcp === 'object'
+            ? { ...(current.mcp as Record<string, unknown>) }
+            : {};
+        for (const s of enabled) {
+          existingMap[s.name] =
+            s.transport === 'http'
+              ? { type: 'remote', url: s.url, enabled: true }
+              : { type: 'local', command: [s.command, ...(s.args ?? [])], enabled: true };
+        }
+        fs.writeFileSync(filePath, JSON.stringify({ ...current, mcp: existingMap }, null, 2), 'utf8');
+        syncedPaths.push(filePath);
+      } else {
+        const current = readJsonSafe<Record<string, unknown>>(filePath) ?? {};
+        const existingMap =
+          current.mcpServers && typeof current.mcpServers === 'object'
+            ? { ...(current.mcpServers as Record<string, unknown>) }
+            : {};
+        for (const s of enabled) {
+          existingMap[s.name] =
+            s.transport === 'http'
+              ? { type: 'http', url: s.url }
+              : { type: 'stdio', command: s.command, args: s.args ?? [] };
+        }
+        fs.writeFileSync(filePath, JSON.stringify({ ...current, mcpServers: existingMap }, null, 2), 'utf8');
+        syncedPaths.push(filePath);
+      }
+    } catch {
+      // Ignore unwritable config file
     }
-
-    const next = { ...current, mcpServers: existingMap };
-    fs.writeFileSync(filePath, JSON.stringify(next, null, 2), 'utf8');
-    syncedPaths.push(filePath);
   }
 
   return { syncedPaths };

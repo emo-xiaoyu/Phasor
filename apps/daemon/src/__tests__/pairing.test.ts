@@ -40,6 +40,24 @@ describe('PairingManager', () => {
     // Original code is now burned
     expect(mgr.redeemPairingCode(created.code).ok).toBe(false);
   });
+
+  it('locks out a brute-forcing IP with 429 without burning the pairing code for a legitimate client IP', () => {
+    const mgr = new PairingManager();
+    const created = mgr.createPairingCode(120);
+    const wrong = created.rawCode === '000000' ? '111111' : '000000';
+
+    for (let i = 0; i < 5; i += 1) {
+      const res = mgr.redeemPairingCode(wrong, '192.168.1.200');
+      expect(res.ok).toBe(false);
+    }
+    // 6th attempt from attacker IP is rate-limited
+    const locked = mgr.redeemPairingCode(created.code, '192.168.1.200');
+    expect(locked).toMatchObject({ ok: false, rateLimited: true });
+
+    // Legitimate device IP can still redeem the active pairing code!
+    const legit = mgr.redeemPairingCode(created.code, '192.168.1.50');
+    expect(legit).toEqual({ ok: true });
+  });
 });
 
 describe('daemon pairing & auth status routes', () => {

@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { AGENT_SKILL_TARGET_SPECS } from '@phasor/adapters';
 import type {
   AgentDetection,
   AgentSkillTargetStatus,
@@ -12,96 +13,13 @@ export const ORCHESTRATION_SKILL_NAME = 'phasor-orchestration';
 export const ORCHESTRATION_SKILL_VERSION = 'phasor-orchestration-v3';
 const VERSION_MARKER = `<!-- ${ORCHESTRATION_SKILL_VERSION} -->`;
 
-interface SkillTargetSpec {
-  id: string;
-  agentId: string;
-  label: string;
-  relPath: string[];
-  alwaysDetected?: boolean;
-}
-
-const SKILL_TARGET_SPECS: SkillTargetSpec[] = [
-  {
-    id: 'agents-shared',
-    agentId: 'antigravity',
-    label: 'Shared Agents (~/.agents/skills)',
-    relPath: ['.agents', 'skills', ORCHESTRATION_SKILL_NAME, 'SKILL.md'],
-    alwaysDetected: true
-  },
-  {
-    id: 'phasor-builtin',
-    agentId: 'simulator',
-    label: 'Phasor Built-in (~/.phasor/skills)',
-    relPath: ['.phasor', 'skills', ORCHESTRATION_SKILL_NAME, 'SKILL.md'],
-    alwaysDetected: true
-  },
-  {
-    id: 'claude',
-    agentId: 'claude',
-    label: 'Claude Code (~/.claude/skills)',
-    relPath: ['.claude', 'skills', ORCHESTRATION_SKILL_NAME, 'SKILL.md']
-  },
-  {
-    id: 'codex',
-    agentId: 'codex',
-    label: 'Codex CLI (~/.codex/skills)',
-    relPath: ['.codex', 'skills', ORCHESTRATION_SKILL_NAME, 'SKILL.md']
-  },
-  {
-    id: 'antigravity',
-    agentId: 'antigravity',
-    label: 'Antigravity (~/.gemini/antigravity/skills)',
-    relPath: ['.gemini', 'antigravity', 'skills', ORCHESTRATION_SKILL_NAME, 'SKILL.md']
-  },
-  {
-    id: 'gemini',
-    agentId: 'gemini',
-    label: 'Gemini CLI (~/.gemini/skills)',
-    relPath: ['.gemini', 'skills', ORCHESTRATION_SKILL_NAME, 'SKILL.md']
-  },
-  {
-    id: 'opencode',
-    agentId: 'opencode',
-    label: 'OpenCode (~/.config/opencode/skills)',
-    relPath: ['.config', 'opencode', 'skills', ORCHESTRATION_SKILL_NAME, 'SKILL.md']
-  },
-  {
-    id: 'pi',
-    agentId: 'pi',
-    label: 'Pi CLI (~/.pi/agent/skills)',
-    relPath: ['.pi', 'agent', 'skills', ORCHESTRATION_SKILL_NAME, 'SKILL.md']
-  },
-  {
-    id: 'codebuddy',
-    agentId: 'codebuddy',
-    label: 'CodeBuddy (~/.codebuddy/skills)',
-    relPath: ['.codebuddy', 'skills', ORCHESTRATION_SKILL_NAME, 'SKILL.md']
-  },
-  {
-    id: 'workbuddy',
-    agentId: 'workbuddy',
-    label: 'WorkBuddy (~/.workbuddy/skills)',
-    relPath: ['.workbuddy', 'skills', ORCHESTRATION_SKILL_NAME, 'SKILL.md']
-  },
-  {
-    id: 'omp',
-    agentId: 'omp',
-    label: 'OMP (~/.omp/agent/skills)',
-    relPath: ['.omp', 'agent', 'skills', ORCHESTRATION_SKILL_NAME, 'SKILL.md']
-  },
-  {
-    id: 'grok',
-    agentId: 'grok',
-    label: 'Grok (~/.grok/skills)',
-    relPath: ['.grok', 'skills', ORCHESTRATION_SKILL_NAME, 'SKILL.md']
-  },
-  {
-    id: 'kimi',
-    agentId: 'kimi',
-    label: 'Kimi (~/.kimi/skills)',
-    relPath: ['.kimi', 'skills', ORCHESTRATION_SKILL_NAME, 'SKILL.md']
-  }
-];
+const SKILL_TARGET_SPECS = AGENT_SKILL_TARGET_SPECS.map((spec) => ({
+  id: spec.id,
+  agentId: spec.agentId,
+  label: spec.label,
+  relPath: [...spec.relRoot, ORCHESTRATION_SKILL_NAME, 'SKILL.md'],
+  alwaysDetected: spec.alwaysDetected
+}));
 
 /**
  * Generates the compact discovery stub installed into each local agent's skills directory.
