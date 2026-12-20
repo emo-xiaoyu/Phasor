@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 private enum ConversationBlock: Identifiable {
     case userPrompt(EventNode)
@@ -85,6 +86,7 @@ struct TaskDetailView: View {
     @State private var showControlSheet = false
     @State private var sheetPage: WorkbenchSheetPage = .control
     @State private var activeDelegation: ActiveDelegationSelection?
+    @State private var autoFollowBottom = true
 
     private var task: TaskItem? {
         store.tasks.first(where: { $0.id == taskId })
@@ -150,8 +152,8 @@ struct TaskDetailView: View {
             Divider()
 
             if let approval = taskApprovals.first {
-                ApprovalBannerCard(approval: approval) { decision in
-                    store.resolveApproval(id: approval.id, decision: decision)
+                ApprovalBannerCard(approval: approval) { decision, optionId in
+                    store.resolveApproval(id: approval.id, decision: decision, optionId: optionId)
                 }
                 .padding(.horizontal, 12)
                 .padding(.top, 8)
@@ -161,6 +163,7 @@ struct TaskDetailView: View {
                 QuestionBannerCard(request: qReq) { answers, cancelled in
                     store.answerQuestion(id: qReq.id, answers: answers, cancelled: cancelled)
                 }
+                .id(qReq.id)
                 .padding(.horizontal, 12)
                 .padding(.top, 8)
             }
@@ -376,83 +379,128 @@ struct TaskDetailView: View {
     // MARK: - Conversation Stream
 
     private var chatStreamView: some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                if blocks.isEmpty && !isRunning {
-                    VStack(spacing: 10) {
-                        AgentBrandIconView(agentId: task?.activeAgentId ?? "antigravity", size: 30)
-                            .frame(width: 52, height: 52)
-                            .background(PhasorPorcelain.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(PhasorPorcelain.hairline, lineWidth: 0.8))
-                        Text("\(PhasorBrandResolver.displayName(for: task?.activeAgentId ?? "antigravity")) 已就绪")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(PhasorPorcelain.inkPrimary)
-                        Text("指令在桌面端运行，过程与代码变更实时同步到手机")
-                            .font(.caption)
-                            .foregroundStyle(PhasorPorcelain.inkMuted)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.top, 96)
-                } else {
-                    LazyVStack(alignment: .leading, spacing: 12) {
-                        ForEach(blocks) { block in
-                            blockView(block)
-                                .id(block.id)
+        let lastContentLen = nodes.last?.content.count ?? 0
+        return ScrollViewReader { proxy in
+            ZStack(alignment: .bottom) {
+                ScrollView {
+                    if blocks.isEmpty && !isRunning {
+                        VStack(spacing: 10) {
+                            AgentBrandIconView(agentId: task?.activeAgentId ?? "antigravity", size: 30)
+                                .frame(width: 52, height: 52)
+                                .background(PhasorPorcelain.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(PhasorPorcelain.hairline, lineWidth: 0.8))
+                            Text("\(PhasorBrandResolver.displayName(for: task?.activeAgentId ?? "antigravity")) 已就绪")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(PhasorPorcelain.inkPrimary)
+                            Text("指令在桌面端运行，过程与代码变更实时同步到手机")
+                                .font(.caption)
+                                .foregroundStyle(PhasorPorcelain.inkMuted)
                         }
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 96)
+                    } else {
+                        LazyVStack(alignment: .leading, spacing: 12) {
+                            ForEach(blocks) { block in
+                                blockView(block)
+                                    .id(block.id)
+                            }
 
-                        if changedFileCount > 0 {
-                            Button {
-                                sheetPage = .diff
-                                showControlSheet = true
-                            } label: {
-                                HStack(spacing: 10) {
-                                    ProcessTraceBadge(kind: .edit, boxSize: 28)
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text("已修改 \(changedFileCount) 个文件")
+                            if changedFileCount > 0 {
+                                Button {
+                                    sheetPage = .diff
+                                    showControlSheet = true
+                                } label: {
+                                    HStack(spacing: 10) {
+                                        ProcessTraceBadge(kind: .edit, boxSize: 28)
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text("已修改 \(changedFileCount) 个文件")
+                                                .font(.caption.weight(.semibold))
+                                                .foregroundStyle(PhasorPorcelain.inkPrimary)
+                                            Text((store.diffByTask[taskId]?.changedFiles.prefix(2) ?? []).joined(separator: " · "))
+                                                .font(.caption2.monospaced())
+                                                .foregroundStyle(PhasorPorcelain.inkMuted)
+                                                .lineLimit(1)
+                                        }
+                                        Spacer()
+                                        Text("查看 Diff")
                                             .font(.caption.weight(.semibold))
-                                            .foregroundStyle(PhasorPorcelain.inkPrimary)
-                                        Text((store.diffByTask[taskId]?.changedFiles.prefix(2) ?? []).joined(separator: " · "))
-                                            .font(.caption2.monospaced())
-                                            .foregroundStyle(PhasorPorcelain.inkMuted)
-                                            .lineLimit(1)
+                                            .foregroundStyle(PhasorPorcelain.appleBlue)
+                                        Image(systemName: "chevron.right")
+                                            .font(.caption2.weight(.semibold))
+                                            .foregroundStyle(PhasorPorcelain.appleBlue)
                                     }
-                                    Spacer()
-                                    Text("查看 Diff")
-                                        .font(.caption.weight(.semibold))
-                                        .foregroundStyle(PhasorPorcelain.appleBlue)
-                                    Image(systemName: "chevron.right")
-                                        .font(.caption2.weight(.semibold))
+                                    .padding(12)
+                                    .background(PhasorPorcelain.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                            .stroke(PhasorPorcelain.hairline, lineWidth: 0.8)
+                                    )
+                                }
+                                .buttonStyle(.plain)
+                            }
+
+                            if isRunning {
+                                HStack(spacing: 8) {
+                                    ProgressView().controlSize(.small)
+                                    Text("桌面端正在实时执行...")
+                                        .font(.caption)
                                         .foregroundStyle(PhasorPorcelain.appleBlue)
                                 }
-                                .padding(12)
-                                .background(PhasorPorcelain.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                        .stroke(PhasorPorcelain.hairline, lineWidth: 0.8)
-                                )
+                                .padding(.vertical, 4)
                             }
-                            .buttonStyle(.plain)
-                        }
 
-                        if isRunning {
-                            HStack(spacing: 8) {
-                                ProgressView().controlSize(.small)
-                                Text("桌面端正在实时执行...")
-                                    .font(.caption)
-                                    .foregroundStyle(PhasorPorcelain.appleBlue)
-                            }
-                            .padding(.vertical, 4)
+                            Color.clear
+                                .frame(height: 1)
+                                .id("__bottom_anchor__")
+                                .onAppear { autoFollowBottom = true }
+                                .onDisappear { autoFollowBottom = false }
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 12)
+                    }
+                }
+                .simultaneousGesture(
+                    DragGesture(minimumDistance: 12).onChanged { value in
+                        if value.translation.height > 16 {
+                            autoFollowBottom = false
                         }
                     }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 12)
+                )
+
+                if !autoFollowBottom && !blocks.isEmpty {
+                    Button {
+                        autoFollowBottom = true
+                        withAnimation(.easeOut(duration: 0.22)) {
+                            proxy.scrollTo("__bottom_anchor__", anchor: .bottom)
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "arrow.down")
+                                .font(.system(size: 11, weight: .bold))
+                            Text(isRunning ? "查看最新输出" : "回到底部")
+                                .font(.caption.weight(.semibold))
+                        }
+                        .foregroundStyle(PhasorPorcelain.appleBlue)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(PhasorPorcelain.card, in: Capsule())
+                        .overlay(Capsule().stroke(PhasorPorcelain.appleBlue.opacity(0.35), lineWidth: 1))
+                        .shadow(color: Color.black.opacity(0.10), radius: 8, x: 0, y: 3)
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.bottom, 10)
                 }
             }
             .onChange(of: blocks.count) { _, _ in
-                if let last = blocks.last {
+                if autoFollowBottom, !blocks.isEmpty {
                     withAnimation {
-                        proxy.scrollTo(last.id, anchor: .bottom)
+                        proxy.scrollTo("__bottom_anchor__", anchor: .bottom)
                     }
+                }
+            }
+            .onChange(of: lastContentLen) { _, _ in
+                if autoFollowBottom && isRunning {
+                    proxy.scrollTo("__bottom_anchor__", anchor: .bottom)
                 }
             }
         }
@@ -469,7 +517,7 @@ struct TaskDetailView: View {
                     .foregroundStyle(.white)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 10)
-                    .background(PhasorPorcelain.inkPrimary, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .background(PhasorPorcelain.appleBlue, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
             }
 
         case .processGroup(let group):
@@ -572,12 +620,46 @@ struct TaskDetailView: View {
         .padding(.top, 4)
     }
 
+    private var quickMentionTokens: [String] {
+        let activeHandles = store.agents.filter(\.available).prefix(4).map { "@\($0.id)" }
+        let handles = activeHandles.isEmpty ? ["@claude", "@codex", "@gemini"] : Array(activeHandles)
+        return handles + ["/compact", "/plan", "/review", "/status"]
+    }
+
     private var liquidGlassCapsuleComposer: some View {
         let canSend = !store.sendingPrompt && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         return VStack(spacing: 6) {
             if showVoiceBanner {
                 voiceFeedbackBanner
             }
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(quickMentionTokens, id: \.self) { token in
+                        Button {
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            if draft.isEmpty {
+                                draft = "\(token) "
+                            } else if draft.hasSuffix(" ") {
+                                draft += "\(token) "
+                            } else {
+                                draft += " \(token) "
+                            }
+                        } label: {
+                            Text(token)
+                                .font(.caption2.monospaced().weight(.medium))
+                                .foregroundStyle(token.hasPrefix("@") ? PhasorPorcelain.appleBlue : PhasorPorcelain.inkSecondary)
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 4.5)
+                                .background(PhasorPorcelain.card, in: Capsule())
+                                .overlay(Capsule().stroke(PhasorPorcelain.hairline, lineWidth: 0.8))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 14)
+            }
+            .padding(.top, showVoiceBanner ? 0 : 4)
 
             HStack(alignment: .bottom, spacing: 6) {
                 Button {
@@ -660,7 +742,6 @@ struct TaskDetailView: View {
             .shadow(color: Color.black.opacity(0.06), radius: 10, x: 0, y: 3)
             .padding(.horizontal, 12)
             .padding(.bottom, 8)
-            .padding(.top, showVoiceBanner ? 0 : 8)
         }
     }
 }
@@ -852,10 +933,10 @@ private struct AssistantMessageCard: View {
                 }
             }
 
-            Text(messageText)
-                .font(.subheadline)
-                .foregroundStyle(PhasorPorcelain.inkPrimary)
-                .textSelection(.enabled)
+            PhasorMarkdownView(
+                content: messageText,
+                textColor: PhasorPorcelain.inkPrimary
+            )
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1325,99 +1406,87 @@ private struct DiffViewerContent: View {
     let diff: DiffResponse?
 
     var body: some View {
-        if let diff, (!diff.diff.isEmpty || !diff.changedFiles.isEmpty) {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 8) {
-                    if !diff.changedFiles.isEmpty {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("\(diff.branchName ?? "工作区") · \(diff.changedFiles.count) 个修改文件")
-                                .font(.subheadline.weight(.semibold))
-                            Text(diff.changedFiles.joined(separator: "\n"))
-                                .font(.caption2.monospaced())
-                                .foregroundStyle(PhasorPorcelain.inkSecondary)
-                        }
-                        .padding(12)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(PhasorPorcelain.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    }
-
-                    ScrollView(.horizontal, showsIndicators: true) {
-                        LazyVStack(alignment: .leading, spacing: 0) {
-                            let lines = Array(diff.diff.components(separatedBy: .newlines).prefix(1000))
-                            ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
-                                let colors = lineColors(line)
-                                Text(line.isEmpty ? " " : line)
-                                    .font(.system(size: 11.5, design: .monospaced))
-                                    .foregroundStyle(colors.fg)
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 1.5)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .background(colors.bg)
-                            }
-                        }
-                    }
-                    .background(PhasorPorcelain.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                }
-                .padding(12)
-            }
-            .background(PhasorPorcelain.canvas)
-        } else {
-            VStack {
-                Spacer()
-                Text("当前工作区暂无代码变更")
-                    .font(.footnote)
-                    .foregroundStyle(PhasorPorcelain.inkMuted)
-                Spacer()
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(PhasorPorcelain.canvas)
-        }
-    }
-
-    private func lineColors(_ line: String) -> (bg: Color, fg: Color) {
-        if line.hasPrefix("+++") || line.hasPrefix("---") || line.hasPrefix("diff --git") {
-            return (PhasorPorcelain.canvas, PhasorPorcelain.inkPrimary)
-        }
-        if line.hasPrefix("@@") {
-            return (PhasorPorcelain.appleBlueSoft, PhasorPorcelain.appleBlue)
-        }
-        if line.hasPrefix("+") {
-            return (PhasorPorcelain.emeraldSoft, PhasorPorcelain.emerald)
-        }
-        if line.hasPrefix("-") {
-            return (PhasorPorcelain.roseSoft, PhasorPorcelain.rose)
-        }
-        return (.clear, PhasorPorcelain.inkSecondary)
+        StructuredDiffContentView(diff: diff)
     }
 }
 
 struct ApprovalBannerCard: View {
     let approval: ApprovalRequest
-    let onResolve: (String) -> Void
+    let onResolve: (String, String?) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
             HStack(spacing: 8) {
                 ProcessTraceBadge(kind: .approval, boxSize: 26)
-                Text("待审批 · \(approval.title)")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(PhasorPorcelain.inkPrimary)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("待审批 · \(approval.title)")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(PhasorPorcelain.inkPrimary)
+                    if let tool = approval.toolName, !tool.isEmpty {
+                        Text(tool)
+                            .font(.caption2.monospaced())
+                            .foregroundStyle(PhasorPorcelain.amber)
+                    }
+                }
             }
             if let desc = approval.description, !desc.isEmpty {
                 Text(desc)
                     .font(.caption)
                     .foregroundStyle(PhasorPorcelain.inkSecondary)
             }
-            HStack(spacing: 8) {
-                Button("拒绝", role: .destructive) { onResolve("reject") }
+
+            if let customOptions = approval.options, !customOptions.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(customOptions) { opt in
+                            let optId = opt.optionId ?? opt.rawId
+                            let kindLower = opt.kind.lowercased()
+                            let decision: String = {
+                                if kindLower.contains("reject") || kindLower.contains("deny") { return "reject" }
+                                if kindLower.contains("always") { return "allow_always" }
+                                return "allow_once"
+                            }()
+                            if decision == "reject" {
+                                Button(opt.label, role: .destructive) {
+                                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                                    onResolve(decision, optId)
+                                }
+                                .buttonStyle(.bordered)
+                            } else {
+                                Button(opt.label) {
+                                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                                    onResolve(decision, optId)
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .tint(PhasorPorcelain.appleBlue)
+                            }
+                        }
+                    }
+                }
+                .controlSize(.small)
+            } else {
+                HStack(spacing: 8) {
+                    Button("拒绝", role: .destructive) {
+                        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                        onResolve("reject", nil)
+                    }
                     .buttonStyle(.bordered)
-                Button("始终允许") { onResolve("allow_always") }
+
+                    Button("始终允许") {
+                        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                        onResolve("allow_always", nil)
+                    }
                     .buttonStyle(.bordered)
-                Button("允许") { onResolve("allow_once") }
+
+                    Button("允许") {
+                        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                        onResolve("allow_once", nil)
+                    }
                     .buttonStyle(.borderedProminent)
-                    .tint(PhasorPorcelain.inkPrimary)
+                    .tint(PhasorPorcelain.appleBlue)
+                }
+                .controlSize(.small)
             }
-            .controlSize(.small)
         }
         .padding(13)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1430,62 +1499,144 @@ struct QuestionBannerCard: View {
     let request: UserQuestionRequest
     let onSubmit: ([String: [String]], Bool) -> Void
 
-    @State private var selected: Set<String> = []
-    @State private var customText = ""
+    @State private var selectedByKey: [String: Set<String>] = [:]
+    @State private var customTextByKey: [String: String] = [:]
+
+    private func questionKey(for item: UserQuestionItem, index: Int) -> String {
+        if let id = item.id, !id.isEmpty { return id }
+        return item.question.isEmpty ? "q_\(index)" : item.question
+    }
+
+    private var hasValidAnswers: Bool {
+        guard !request.questions.isEmpty else { return false }
+        for (idx, q) in request.questions.enumerated() {
+            let key = questionKey(for: q, index: idx)
+            let sel = selectedByKey[key] ?? []
+            let custom = (customTextByKey[key] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if sel.isEmpty && custom.isEmpty {
+                return false
+            }
+        }
+        return true
+    }
+
+    private func seedRecommendedSelections() {
+        var initial: [String: Set<String>] = [:]
+        for (idx, q) in request.questions.enumerated() {
+            let key = questionKey(for: q, index: idx)
+            let rec = (q.options ?? []).filter { $0.recommended == true }.map(\.label)
+            if q.multiSelect == true {
+                initial[key] = Set(rec)
+            } else if let firstRec = rec.first {
+                initial[key] = [firstRec]
+            } else {
+                initial[key] = []
+            }
+        }
+        selectedByKey = initial
+        customTextByKey = [:]
+    }
 
     var body: some View {
-        if let first = request.questions.first {
-            let key = first.id ?? first.question
-            VStack(alignment: .leading, spacing: 8) {
-                Text(first.question)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(PhasorPorcelain.inkPrimary)
-
-                ForEach(first.options ?? [], id: \.label) { opt in
-                    let isChosen = selected.contains(opt.label)
-                    Button {
-                        if first.multiSelect == true {
-                            if isChosen { selected.remove(opt.label) } else { selected.insert(opt.label) }
-                        } else {
-                            selected = [opt.label]
-                        }
-                    } label: {
-                        HStack {
-                            Image(systemName: isChosen ? "checkmark.circle.fill" : "circle")
-                                .foregroundStyle(isChosen ? PhasorPorcelain.appleBlue : PhasorPorcelain.inkMuted)
-                            Text(opt.recommended == true ? "\(opt.label)（推荐）" : opt.label)
-                                .font(.caption)
-                                .foregroundStyle(PhasorPorcelain.inkPrimary)
-                            Spacer()
-                        }
-                        .padding(8)
-                        .background(PhasorPorcelain.card, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    }
-                    .buttonStyle(.plain)
+        if !request.questions.isEmpty {
+            VStack(alignment: .leading, spacing: 10) {
+                if let title = request.title, !title.isEmpty, request.questions.count > 1 {
+                    Text("\(title)（共 \(request.questions.count) 题）")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(PhasorPorcelain.appleBlue)
                 }
 
-                TextField("或输入补充回答...", text: $customText)
-                    .font(.caption)
-                    .padding(8)
-                    .background(PhasorPorcelain.card, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                ForEach(Array(request.questions.enumerated()), id: \.offset) { idx, item in
+                    let key = questionKey(for: item, index: idx)
+                    let chosenSet = selectedByKey[key] ?? []
+                    let customBinding = Binding<String>(
+                        get: { customTextByKey[key] ?? "" },
+                        set: { customTextByKey[key] = $0 }
+                    )
+
+                    VStack(alignment: .leading, spacing: 7) {
+                        if let header = item.header, !header.isEmpty {
+                            Text(header)
+                                .font(.caption2.monospaced().weight(.semibold))
+                                .foregroundStyle(PhasorPorcelain.appleBlue)
+                        }
+                        Text(request.questions.count > 1 ? "\(idx + 1). \(item.question)" : item.question)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(PhasorPorcelain.inkPrimary)
+
+                        ForEach(item.options ?? [], id: \.label) { opt in
+                            let isChosen = chosenSet.contains(opt.label)
+                            Button {
+                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                var next = chosenSet
+                                if item.multiSelect == true {
+                                    if isChosen { next.remove(opt.label) } else { next.insert(opt.label) }
+                                } else {
+                                    next = [opt.label]
+                                }
+                                selectedByKey[key] = next
+                            } label: {
+                                HStack(alignment: .top, spacing: 8) {
+                                    Image(systemName: isChosen ? "checkmark.circle.fill" : "circle")
+                                        .foregroundStyle(isChosen ? PhasorPorcelain.appleBlue : PhasorPorcelain.inkMuted)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(opt.recommended == true ? "\(opt.label)（推荐）" : opt.label)
+                                            .font(.caption.weight(.medium))
+                                            .foregroundStyle(PhasorPorcelain.inkPrimary)
+                                        if let desc = opt.description, !desc.isEmpty {
+                                            Text(desc)
+                                                .font(.caption2)
+                                                .foregroundStyle(PhasorPorcelain.inkMuted)
+                                        }
+                                    }
+                                    Spacer()
+                                }
+                                .padding(8)
+                                .background(PhasorPorcelain.card, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            }
+                            .buttonStyle(.plain)
+                        }
+
+                        TextField("或输入其他补充回答...", text: customBinding)
+                            .font(.caption)
+                            .padding(8)
+                            .background(PhasorPorcelain.card, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    }
+
+                    if idx < request.questions.count - 1 {
+                        Divider()
+                    }
+                }
 
                 HStack {
                     Button("取消") { onSubmit([:], true) }
                         .buttonStyle(.bordered)
                     Button("提交回答") {
-                        var values = Array(selected)
-                        let clean = customText.trimmingCharacters(in: .whitespacesAndNewlines)
-                        if !clean.isEmpty { values.append(clean) }
-                        onSubmit([key: values], false)
+                        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                        var payload: [String: [String]] = [:]
+                        for (idx, item) in request.questions.enumerated() {
+                            let key = questionKey(for: item, index: idx)
+                            var values = Array(selectedByKey[key] ?? [])
+                            let clean = (customTextByKey[key] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                            if !clean.isEmpty { values.append(clean) }
+                            payload[key] = values
+                        }
+                        onSubmit(payload, false)
                     }
                     .buttonStyle(.borderedProminent)
-                    .tint(PhasorPorcelain.inkPrimary)
-                    .disabled(selected.isEmpty && customText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .tint(PhasorPorcelain.appleBlue)
+                    .disabled(!hasValidAnswers)
                 }
                 .controlSize(.small)
             }
             .padding(13)
             .background(PhasorPorcelain.appleBlueSoft.opacity(0.85), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .onAppear {
+                seedRecommendedSelections()
+            }
+            .onChange(of: request.id) { _, _ in
+                seedRecommendedSelections()
+            }
         }
     }
 }

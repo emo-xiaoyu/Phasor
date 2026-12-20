@@ -20,6 +20,14 @@ targets:
       - path: App
         excludes:
           - "**/*.plist"
+    dependencies:
+      - target: PhasorWidgets
+        embed: true
+    entitlements:
+      path: App/PhasorMobile.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.dev.phasor.mobile
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.phasor.mobile
@@ -29,6 +37,27 @@ targets:
     scheme:
       testTargets:
         - PhasorMobileTests
+  PhasorWidgets:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: PhasorWidgets
+    entitlements:
+      path: PhasorWidgets/PhasorWidgets.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.dev.phasor.mobile
+    info:
+      path: PhasorWidgets/Info.plist
+      properties:
+        CFBundleDisplayName: Phasor Widgets
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.phasor.mobile.widgets
+        GENERATE_INFOPLIST_FILE: NO
+        TARGETED_DEVICE_FAMILY: "1,2"
   PhasorMobileTests:
     type: bundle.unit-test
     platform: iOS

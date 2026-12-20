@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct TaskListView: View {
     @Bindable var store: PhasorAppStore
@@ -63,8 +64,7 @@ struct TaskListView: View {
     }
 
     var body: some View {
-        NavigationStack {
-            ScrollView {
+        ScrollView {
                 LazyVStack(spacing: 12) {
                     // Single-row Apple HIG Porcelain Header
                     HStack(spacing: 10) {
@@ -241,6 +241,38 @@ struct TaskListView: View {
                                 porcelainTaskCard(task)
                             }
                             .buttonStyle(.plain)
+                            .contextMenu {
+                                Button {
+                                    store.selectTask(task.id)
+                                } label: {
+                                    Label("打开任务会话", systemImage: "bubble.left.and.text.bubble.right")
+                                }
+                                if task.status != "done" {
+                                    Button {
+                                        store.updateTaskSettings(taskId: task.id, activeAgentId: nil)
+                                        Task {
+                                            if let host = store.activeHost {
+                                                _ = try? await store.api.updateTaskSettings(
+                                                    baseUrl: host.baseUrl,
+                                                    token: store.activeToken(),
+                                                    taskId: task.id,
+                                                    input: UpdateTaskSettingsRequest(status: "done")
+                                                )
+                                                await store.refreshWorkspace()
+                                            }
+                                        }
+                                    } label: {
+                                        Label("标记为已完成", systemImage: "checkmark.circle")
+                                    }
+                                }
+                                if let repo = task.repoPath, !repo.isEmpty {
+                                    Button {
+                                        UIPasteboard.general.string = repo
+                                    } label: {
+                                        Label("复制仓库路径", systemImage: "doc.on.doc")
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -263,7 +295,18 @@ struct TaskListView: View {
                     AppUpdateDetailSheet(update: update)
                 }
             }
-        }
+            .onChange(of: store.pendingOpenApprovals) { _, shouldOpen in
+                if shouldOpen {
+                    showApprovalsSheet = true
+                    store.consumePendingNavigation()
+                }
+            }
+            .onAppear {
+                if store.pendingOpenApprovals {
+                    showApprovalsSheet = true
+                    store.consumePendingNavigation()
+                }
+            }
     }
 
     private var connectionColor: Color {
@@ -292,7 +335,7 @@ struct TaskListView: View {
                 .font(.caption.weight(.semibold))
                 .padding(.horizontal, 13)
                 .padding(.vertical, 7)
-                .background(selected ? PhasorPorcelain.inkPrimary : PhasorPorcelain.card, in: Capsule())
+                .background(selected ? PhasorPorcelain.appleBlue : PhasorPorcelain.card, in: Capsule())
                 .foregroundStyle(selected ? .white : PhasorPorcelain.inkSecondary)
                 .overlay(Capsule().stroke(PhasorPorcelain.hairline, lineWidth: selected ? 0 : 0.8))
         }

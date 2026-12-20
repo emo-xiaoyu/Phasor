@@ -14,6 +14,8 @@ enum PhasorBrandResolver {
         if value.contains("glm") || value.contains("zhipu") || value.contains("chatglm") { return "glm" }
         if value.contains("codebuddy") || value.contains("workbuddy") { return "codebuddy" }
         if value == "pi" || value.contains("pi-cli") { return "pi" }
+        if value.contains("opencode") { return "opencode" }
+        if value == "omp" || value.contains("oh-my-pi") { return "omp" }
         return value
     }
 
@@ -98,10 +100,35 @@ struct AgentBrandIconView: View {
     var size: CGFloat = 20
 
     var body: some View {
+        let key = PhasorBrandResolver.normalizeKey(agentId)
         if let name = PhasorBrandResolver.assetName(for: agentId), UIImage(named: name) != nil {
-            Image(name)
-                .resizable()
-                .scaledToFit()
+            if key == "codex" || key == "pi" {
+                Image(name)
+                    .renderingMode(.template)
+                    .resizable()
+                    .scaledToFit()
+                    .foregroundStyle(PhasorPorcelain.inkPrimary)
+                    .frame(width: size, height: size)
+            } else {
+                Image(name)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: size, height: size)
+            }
+        } else if key == "opencode" {
+            ZStack {
+                RoundedRectangle(cornerRadius: size * 0.24, style: .continuous)
+                    .stroke(PhasorPorcelain.inkPrimary, lineWidth: max(1.4, size * 0.1))
+                Image(systemName: "chevron.right")
+                    .font(.system(size: size * 0.44, weight: .bold))
+                    .foregroundStyle(PhasorPorcelain.emerald)
+            }
+            .frame(width: size, height: size)
+        } else if key == "omp" {
+            Image(systemName: "cube.fill")
+                .font(.system(size: size * 0.72, weight: .semibold))
+                .symbolRenderingMode(.hierarchical)
+                .foregroundStyle(PhasorPorcelain.applePurple)
                 .frame(width: size, height: size)
         } else {
             let monogram = String(agentId.trimmingCharacters(in: .whitespaces).prefix(2)).uppercased()

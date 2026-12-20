@@ -76,6 +76,7 @@ final class VoiceAssistantService {
             guard let self else { return }
             if !self.synthesizer.isSpeaking {
                 self.speakingMessageId = nil
+                try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
             }
         }
     }
@@ -150,6 +151,7 @@ final class VoiceAssistantService {
         synthBridge.onSpeechEnded = { [weak self] in
             guard let self, self.speakSequence == activeSeq else { return }
             self.speakingMessageId = nil
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         }
         synthesizer.speak(utterance)
     }
@@ -160,6 +162,9 @@ final class VoiceAssistantService {
             synthesizer.stopSpeaking(at: .immediate)
         }
         speakingMessageId = nil
+        if !isListening {
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        }
     }
 
     func showToast(_ message: String) {

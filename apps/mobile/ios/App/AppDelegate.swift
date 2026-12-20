@@ -1,6 +1,10 @@
 import UIKit
 import UserNotifications
 
+extension Notification.Name {
+    static let phasorApprovalNotificationAction = Notification.Name("PhasorNotificationApprovalAction")
+}
+
 final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
     func application(
         _ application: UIApplication,
@@ -29,5 +33,48 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
             options: []
         )
         UNUserNotificationCenter.current().setNotificationCategories([approvalCategory])
+    }
+
+    func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        willPresent notification: UNNotification,
+        withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
+    ) {
+        completionHandler([.banner, .sound, .badge])
+    }
+
+    func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        didReceive response: UNNotificationResponse,
+        withCompletionHandler completionHandler: @escaping () -> Void
+    ) {
+        let userInfo = response.notification.request.content.userInfo
+        let approvalId = (userInfo["approvalId"] as? String) ?? ""
+
+        switch response.actionIdentifier {
+        case "PHASOR_APPROVE":
+            if !approvalId.isEmpty {
+                NotificationCenter.default.post(
+                    name: .phasorApprovalNotificationAction,
+                    object: nil,
+                    userInfo: ["approvalId": approvalId, "decision": "allow_once"]
+                )
+            }
+        case "PHASOR_DENY":
+            if !approvalId.isEmpty {
+                NotificationCenter.default.post(
+                    name: .phasorApprovalNotificationAction,
+                    object: nil,
+                    userInfo: ["approvalId": approvalId, "decision": "reject"]
+                )
+            }
+        default:
+            if let deepLink = userInfo["deepLink"] as? String, let url = URL(string: deepLink) {
+                DispatchQueue.main.async {
+                    UIApplication.shared.open(url)
+                }
+            }
+        }
+        completionHandler()
     }
 }

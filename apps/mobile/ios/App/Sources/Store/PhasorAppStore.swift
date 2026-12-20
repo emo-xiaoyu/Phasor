@@ -1,6 +1,9 @@
 import Foundation
 import Observation
 import UIKit
+#if canImport(WidgetKit)
+import WidgetKit
+#endif
 
 @MainActor
 @Observable
@@ -39,8 +42,29 @@ final class PhasorAppStore {
     var checkingUpdate: Bool = false
     var updateStatusMessage: String?
 
+    var requestedTab: Int?
+    var pendingOpenApprovals: Bool = false
+
+    var installedPlugins: [MobileRuntimePlugin] = []
+    var marketplacePlugins: [MobileMarketplaceEntry] = []
+    var loadingPlugins: Bool = false
+    var pluginBusyId: String?
+    var pluginStatusMessage: String?
+
+    private struct BufferedSwiftDelta {
+        let taskId: String
+        let runId: String
+        let nodeId: String
+        let channel: String?
+        var delta: String
+    }
+
     private let decoder = JSONDecoder()
     private var hadConnectedOnce = false
+    private var pendingNodeDeltas: [String: BufferedSwiftDelta] = [:]
+    private var pendingNodeDeltaOrder: [String] = []
+    private var deltaFlushTask: Task<Void, Never>?
+    private var notificationObserver: NSObjectProtocol?
 
     init() {
         self.ws = PhasorWebSocketClient(api: api)
@@ -63,6 +87,24 @@ final class PhasorAppStore {
         }
         ws.onRawEvent = { [weak self] data in
             self?.handleWsPayload(data)
+        }
+        ws.onAuthExpired = { [weak self] in
+            guard let self else { return }
+            self.connectionState = .disconnected
+            self.errorBanner = "设备访问令牌已失效或被撤销，请重新扫码配对。"
+        }
+
+        notificationObserver = NotificationCenter.default.addObserver(
+            forName: .phasorApprovalNotificationAction,
+            object: nil,
+            queue: .main
+        ) { [weak self] note in
+            let approvalId = (note.userInfo?["approvalId"] as? String) ?? ""
+            let decision = (note.userInfo?["decision"] as? String) ?? ""
+            guard !approvalId.isEmpty, !decision.isEmpty else { return }
+            Task { @MainActor [weak self] in
+                self?.resolveApproval(id: approvalId, decision: decision)
+            }
         }
 
         if let activeHost, unlocked {
@@ -186,6 +228,17 @@ final class PhasorAppStore {
         }
     }
 
+    func onBackground() {
+        if biometricLockEnabled, activeHost != nil {
+            unlocked = false
+        }
+    }
+
+    func consumePendingNavigation() {
+        requestedTab = nil
+        pendingOpenApprovals = false
+    }
+
     func handleIncomingURL(_ url: URL) {
         let raw = url.absoluteString
         if let parsed = PairingURIParser.parse(raw),
@@ -197,11 +250,22 @@ final class PhasorAppStore {
             )
             return
         }
-        if url.scheme?.lowercased() == "phasor", url.host?.lowercased() == "task" {
+        guard url.scheme?.lowercased() == "phasor" else { return }
+        switch url.host?.lowercased() {
+        case "task":
             let tid = url.pathComponents.dropFirst().first
             if let tid, !tid.isEmpty {
                 selectTask(tid)
             }
+        case "approval":
+            selectedTaskId = nil
+            requestedTab = 0
+            pendingOpenApprovals = true
+        case "bot":
+            selectedTaskId = nil
+            requestedTab = 1
+        default:
+            break
         }
     }
 
@@ -325,6 +389,7 @@ final class PhasorAppStore {
             async let questionsTask = (try? api.listQuestions(baseUrl: host.baseUrl, token: token)) ?? []
             async let agentsTask = (try? api.getAgents(baseUrl: host.baseUrl, token: token)) ?? []
             async let botTask = (try? api.getBotState(baseUrl: host.baseUrl, token: token)) ?? BotStateSnapshot()
+            async let pluginsTask = try? api.getInstalledPlugins(baseUrl: host.baseUrl, token: token).plugins
 
             let fetchedTasks = try await tasksTask.filter { !($0.archived ?? false) }
             hostHealth = await healthTask ?? hostHealth
@@ -333,8 +398,12 @@ final class PhasorAppStore {
             questions = await questionsTask.filter { $0.status == "pending" }
             agents = await agentsTask
             botState = await botTask
+            if let loadedPlugins = await pluginsTask {
+                installedPlugins = loadedPlugins
+            }
             errorBanner = nil
             loadingTasks = false
+            syncSharedWidgetSnapshot()
 
             if let selectedTaskId {
                 await loadTaskDetails(taskId: selectedTaskId)
@@ -563,16 +632,257 @@ final class PhasorAppStore {
         }
     }
 
-    func resolveApproval(id: String, decision: String) {
+    func resolveApproval(id: String, decision: String, optionId: String? = nil) {
         guard let host = activeHost else { return }
         let token = vault.token(for: host.id)
         Task {
             do {
-                try await api.resolveApproval(baseUrl: host.baseUrl, token: token, approvalId: id, decision: decision)
+                try await api.resolveApproval(
+                    baseUrl: host.baseUrl,
+                    token: token,
+                    approvalId: id,
+                    decision: decision,
+                    optionId: optionId
+                )
                 approvals.removeAll { $0.id == id }
+                syncSharedWidgetSnapshot()
             } catch {
                 errorBanner = error.localizedDescription
             }
+        }
+    }
+
+    func refreshPlugins(forceMarketplace: Bool = false) async {
+        guard let host = activeHost else { return }
+        let token = vault.token(for: host.id)
+        loadingPlugins = true
+        pluginStatusMessage = nil
+
+        async let installedReq = try? api.getInstalledPlugins(baseUrl: host.baseUrl, token: token).plugins
+        async let storeReq = try? api.getPluginMarketplace(baseUrl: host.baseUrl, token: token, refresh: forceMarketplace).plugins
+
+        if let ins = await installedReq {
+            installedPlugins = ins
+        }
+        if let reg = await storeReq {
+            marketplacePlugins = reg
+        }
+        loadingPlugins = false
+    }
+
+    func installMarketplacePlugin(id: String) {
+        guard let host = activeHost else { return }
+        let token = vault.token(for: host.id)
+        pluginBusyId = id
+        pluginStatusMessage = nil
+        Task {
+            do {
+                let installed = try await api.installMarketplacePlugin(baseUrl: host.baseUrl, token: token, pluginId: id)
+                installedPlugins = [installed] + installedPlugins.filter { $0.id != installed.id }
+                pluginBusyId = nil
+                let title = installed.manifest.name?.pick() ?? installed.id
+                pluginStatusMessage = "已成功安装 \(title)"
+            } catch {
+                pluginBusyId = nil
+                pluginStatusMessage = error.localizedDescription
+            }
+        }
+    }
+
+    func togglePluginEnabled(id: String, enabled: Bool) {
+        guard let host = activeHost else { return }
+        let token = vault.token(for: host.id)
+        pluginBusyId = id
+        Task {
+            do {
+                let updated = try await api.updatePluginState(
+                    baseUrl: host.baseUrl,
+                    token: token,
+                    pluginId: id,
+                    input: MobileUpdatePluginStateRequest(enabled: enabled)
+                )
+                if let idx = installedPlugins.firstIndex(where: { $0.id == updated.id }) {
+                    installedPlugins[idx] = updated
+                }
+                pluginBusyId = nil
+            } catch {
+                pluginBusyId = nil
+                pluginStatusMessage = error.localizedDescription
+            }
+        }
+    }
+
+    func trustPlugin(id: String) {
+        guard let host = activeHost else { return }
+        let token = vault.token(for: host.id)
+        pluginBusyId = id
+        Task {
+            do {
+                let updated = try await api.updatePluginState(
+                    baseUrl: host.baseUrl,
+                    token: token,
+                    pluginId: id,
+                    input: MobileUpdatePluginStateRequest(enabled: true, trusted: true)
+                )
+                if let idx = installedPlugins.firstIndex(where: { $0.id == updated.id }) {
+                    installedPlugins[idx] = updated
+                }
+                pluginBusyId = nil
+                pluginStatusMessage = "已信任并启用工作区插件"
+            } catch {
+                pluginBusyId = nil
+                pluginStatusMessage = error.localizedDescription
+            }
+        }
+    }
+
+    func savePluginConfig(id: String, config: [String: String]) {
+        guard let host = activeHost else { return }
+        let token = vault.token(for: host.id)
+        pluginBusyId = id
+        Task {
+            do {
+                let updated = try await api.updatePluginState(
+                    baseUrl: host.baseUrl,
+                    token: token,
+                    pluginId: id,
+                    input: MobileUpdatePluginStateRequest(config: config)
+                )
+                if let idx = installedPlugins.firstIndex(where: { $0.id == updated.id }) {
+                    installedPlugins[idx] = updated
+                }
+                pluginBusyId = nil
+                pluginStatusMessage = "配置已加密保存至桌面端"
+            } catch {
+                pluginBusyId = nil
+                pluginStatusMessage = error.localizedDescription
+            }
+        }
+    }
+
+    func syncTaskPlugin(id: String) {
+        guard let host = activeHost else { return }
+        let token = vault.token(for: host.id)
+        pluginBusyId = id
+        pluginStatusMessage = nil
+        Task {
+            do {
+                let res = try await api.syncTaskPlugin(baseUrl: host.baseUrl, token: token, pluginId: id)
+                pluginBusyId = nil
+                pluginStatusMessage = res.detail?.isEmpty == false ? res.detail! : "已同步 \(res.importedCount ?? 0) 条任务"
+                await refreshWorkspace()
+            } catch {
+                pluginBusyId = nil
+                pluginStatusMessage = error.localizedDescription
+            }
+        }
+    }
+
+    func uninstallPlugin(id: String) {
+        guard let host = activeHost else { return }
+        let token = vault.token(for: host.id)
+        pluginBusyId = id
+        Task {
+            do {
+                try await api.uninstallPlugin(baseUrl: host.baseUrl, token: token, pluginId: id)
+                installedPlugins.removeAll { $0.id == id }
+                pluginBusyId = nil
+                pluginStatusMessage = "已卸载插件 \(id)"
+            } catch {
+                pluginBusyId = nil
+                pluginStatusMessage = error.localizedDescription
+            }
+        }
+    }
+
+    private func syncSharedWidgetSnapshot() {
+        let runningTasks = tasks.filter { $0.status == "running" }
+        let summary: String = {
+            if let firstApproval = approvals.first {
+                return firstApproval.title
+            }
+            if let firstRunning = runningTasks.first {
+                return firstRunning.title
+            }
+            return "桌面端在线 · 暂无运行中任务"
+        }()
+
+        if let defaults = UserDefaults(suiteName: "group.dev.phasor.mobile") {
+            defaults.set(runningTasks.count, forKey: "phasor.widget.runningTasks")
+            defaults.set(approvals.count, forKey: "phasor.widget.pendingApprovals")
+            defaults.set(summary, forKey: "phasor.widget.summary")
+            defaults.set(runningTasks.first?.id ?? "", forKey: "phasor.widget.activeTaskId")
+            defaults.set(approvals.first?.id ?? "", forKey: "phasor.widget.pendingApprovalId")
+        }
+        #if canImport(WidgetKit)
+        WidgetCenter.shared.reloadAllTimelines()
+        #endif
+    }
+
+    private func enqueueNodeDelta(_ d: NodeDeltaPayload) {
+        let key = "\(d.taskId)::\(d.nodeId)"
+        if var existing = pendingNodeDeltas[key] {
+            existing.delta += d.delta
+            pendingNodeDeltas[key] = existing
+        } else {
+            pendingNodeDeltas[key] = BufferedSwiftDelta(
+                taskId: d.taskId,
+                runId: d.runId,
+                nodeId: d.nodeId,
+                channel: d.channel,
+                delta: d.delta
+            )
+            pendingNodeDeltaOrder.append(key)
+        }
+
+        if deltaFlushTask == nil {
+            deltaFlushTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: 40_000_000)
+                self?.flushPendingNodeDeltas()
+            }
+        }
+    }
+
+    private func flushPendingNodeDeltas() {
+        deltaFlushTask?.cancel()
+        deltaFlushTask = nil
+        guard !pendingNodeDeltaOrder.isEmpty else { return }
+
+        let keys = pendingNodeDeltaOrder
+        let snapshot = pendingNodeDeltas
+        pendingNodeDeltaOrder.removeAll()
+        pendingNodeDeltas.removeAll()
+
+        var grouped: [String: [BufferedSwiftDelta]] = [:]
+        for key in keys {
+            if let item = snapshot[key] {
+                grouped[item.taskId, default: []].append(item)
+            }
+        }
+
+        for (taskId, items) in grouped {
+            var list = nodesByTask[taskId] ?? []
+            for d in items {
+                if let idx = list.firstIndex(where: { $0.id == d.nodeId }) {
+                    list[idx].content += d.delta
+                } else {
+                    list.append(
+                        EventNode(
+                            id: d.nodeId,
+                            taskId: d.taskId,
+                            runId: d.runId,
+                            parentId: nil,
+                            type: d.channel == "thought" ? "thought" : "message",
+                            agentId: nil,
+                            title: nil,
+                            content: d.delta,
+                            metaStrings: [:],
+                            createdAt: nil
+                        )
+                    )
+                }
+            }
+            nodesByTask[taskId] = list
         }
     }
 
@@ -615,117 +925,92 @@ final class PhasorAppStore {
     }
 
     private func handleWsPayload(_ data: Data) {
-        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let eventName = json["event"] as? String,
-              let payloadObj = json["payload"],
-              let payloadData = try? JSONSerialization.data(withJSONObject: payloadObj)
-        else { return }
+        guard let incoming = try? decoder.decode(IncomingWsEvent.self, from: data) else { return }
 
-        switch eventName {
-        case "task.updated":
-            if let task = try? decoder.decode(TaskItem.self, from: payloadData) {
-                if task.archived ?? false {
-                    tasks.removeAll { $0.id == task.id }
-                } else if let idx = tasks.firstIndex(where: { $0.id == task.id }) {
-                    tasks[idx] = task
-                } else {
-                    tasks.insert(task, at: 0)
-                }
+        switch incoming {
+        case .taskUpdated(let task):
+            if task.archived ?? false {
+                tasks.removeAll { $0.id == task.id }
+            } else if let idx = tasks.firstIndex(where: { $0.id == task.id }) {
+                tasks[idx] = task
+            } else {
+                tasks.insert(task, at: 0)
             }
-        case "task.deleted":
-            if let dict = payloadObj as? [String: Any], let id = dict["id"] as? String {
-                tasks.removeAll { $0.id == id }
-                if selectedTaskId == id { selectedTaskId = nil }
+            syncSharedWidgetSnapshot()
+
+        case .taskDeleted(let id):
+            tasks.removeAll { $0.id == id }
+            if selectedTaskId == id { selectedTaskId = nil }
+            syncSharedWidgetSnapshot()
+
+        case .runUpdated(let run):
+            var list = runsByTask[run.taskId] ?? []
+            if let idx = list.firstIndex(where: { $0.id == run.id }) {
+                list[idx] = run
+            } else {
+                list.append(run)
             }
-        case "run.updated":
-            if let run = try? decoder.decode(RunItem.self, from: payloadData) {
-                var list = runsByTask[run.taskId] ?? []
-                if let idx = list.firstIndex(where: { $0.id == run.id }) {
-                    list[idx] = run
-                } else {
-                    list.append(run)
-                }
-                runsByTask[run.taskId] = list
-                if run.status == "completed" && selectedTaskId == run.taskId {
-                    Task { await loadTaskDetails(taskId: run.taskId) }
-                }
+            runsByTask[run.taskId] = list
+            if run.status == "completed" && selectedTaskId == run.taskId {
+                Task { await loadTaskDetails(taskId: run.taskId) }
             }
-        case "node.appended":
-            if let node = try? decoder.decode(EventNode.self, from: payloadData) {
-                var list = nodesByTask[node.taskId] ?? []
-                if let idx = list.firstIndex(where: { $0.id == node.id }) {
-                    list[idx] = node
-                } else {
-                    list.append(node)
-                }
-                nodesByTask[node.taskId] = list
+
+        case .nodeAppended(let node):
+            flushPendingNodeDeltas()
+            var list = nodesByTask[node.taskId] ?? []
+            if let idx = list.firstIndex(where: { $0.id == node.id }) {
+                list[idx] = node
+            } else {
+                list.append(node)
             }
-        case "node.delta":
-            if let d = try? decoder.decode(NodeDeltaPayload.self, from: payloadData) {
-                var list = nodesByTask[d.taskId] ?? []
-                if let idx = list.firstIndex(where: { $0.id == d.nodeId }) {
-                    list[idx].content += d.delta
-                } else {
-                    list.append(
-                        EventNode(
-                            id: d.nodeId,
-                            taskId: d.taskId,
-                            runId: d.runId,
-                            parentId: nil,
-                            type: d.channel == "thought" ? "thought" : "message",
-                            agentId: nil,
-                            title: nil,
-                            content: d.delta,
-                            metaStrings: [:],
-                            createdAt: nil
-                        )
+            nodesByTask[node.taskId] = list
+
+        case .nodeDelta(let d):
+            enqueueNodeDelta(d)
+
+        case .approvalRequested(let req):
+            approvals.removeAll { $0.id == req.id }
+            approvals.insert(req, at: 0)
+            syncSharedWidgetSnapshot()
+
+        case .approvalResolved(let req):
+            approvals.removeAll { $0.id == req.id }
+            syncSharedWidgetSnapshot()
+
+        case .questionRequested(let req):
+            questions.removeAll { $0.id == req.id }
+            questions.insert(req, at: 0)
+
+        case .questionResolved(let req):
+            questions.removeAll { $0.id == req.id }
+
+        case .botMessage(let msg):
+            if let idx = botState.messages.firstIndex(where: { $0.id == msg.id }) {
+                botState.messages[idx] = msg
+            } else {
+                botState.messages.append(msg)
+            }
+
+        case .botDelta(let d):
+            guard d.channel != "thought" else { return }
+            if let idx = botState.messages.firstIndex(where: { $0.id == d.messageId }) {
+                botState.messages[idx].content += d.delta
+            } else {
+                botState.messages.append(
+                    BotMessage(
+                        id: d.messageId,
+                        role: "assistant",
+                        content: d.delta,
+                        createdAt: nil,
+                        status: d.done == true ? "done" : "streaming"
                     )
-                }
-                nodesByTask[d.taskId] = list
+                )
             }
-        case "approval.requested":
-            if let req = try? decoder.decode(ApprovalRequest.self, from: payloadData) {
-                approvals.removeAll { $0.id == req.id }
-                approvals.insert(req, at: 0)
-            }
-        case "approval.resolved":
-            if let req = try? decoder.decode(ApprovalRequest.self, from: payloadData) {
-                approvals.removeAll { $0.id == req.id }
-            }
-        case "question.requested":
-            if let req = try? decoder.decode(UserQuestionRequest.self, from: payloadData) {
-                questions.removeAll { $0.id == req.id }
-                questions.insert(req, at: 0)
-            }
-        case "question.resolved":
-            if let req = try? decoder.decode(UserQuestionRequest.self, from: payloadData) {
-                questions.removeAll { $0.id == req.id }
-            }
-        case "bot.message":
-            if let msg = try? decoder.decode(BotMessage.self, from: payloadData) {
-                if let idx = botState.messages.firstIndex(where: { $0.id == msg.id }) {
-                    botState.messages[idx] = msg
-                } else {
-                    botState.messages.append(msg)
-                }
-            }
-        case "bot.delta":
-            if let d = try? decoder.decode(BotDeltaPayload.self, from: payloadData), d.channel != "thought" {
-                if let idx = botState.messages.firstIndex(where: { $0.id == d.messageId }) {
-                    botState.messages[idx].content += d.delta
-                } else {
-                    botState.messages.append(
-                        BotMessage(
-                            id: d.messageId,
-                            role: "assistant",
-                            content: d.delta,
-                            createdAt: nil,
-                            status: d.done == true ? "done" : "streaming"
-                        )
-                    )
-                }
-            }
-        default:
+
+        case .pluginsUpdated:
+            Task { await refreshPlugins() }
+
+        case .ignored:
             break
         }
     }

@@ -10,6 +10,7 @@ struct HostConnectView: View {
     @State private var accessToken = ""
     @State private var hostAlias = ""
     @State private var useTokenMode = false
+    @State private var initialHostId: String?
 
     var body: some View {
         NavigationStack {
@@ -139,7 +140,6 @@ struct HostConnectView: View {
                                 manualToken: useTokenMode ? accessToken : "",
                                 customName: hostAlias
                             )
-                            onFinished?()
                         } label: {
                             HStack {
                                 if store.pairingBusy {
@@ -168,12 +168,29 @@ struct HostConnectView: View {
                 .padding(20)
             }
             .background(PhasorPorcelain.canvas.ignoresSafeArea())
+            .toolbar {
+                if let onFinished {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("关闭") {
+                            store.errorBanner = nil
+                            onFinished()
+                        }
+                    }
+                }
+            }
+            .onAppear {
+                initialHostId = store.activeHost?.id
+            }
+            .onChange(of: store.activeHost?.id) { _, nextId in
+                if let nextId, nextId != initialHostId {
+                    onFinished?()
+                }
+            }
             .fullScreenCover(isPresented: $showScanner) {
                 QRScannerView(
                     onScanned: { raw in
                         showScanner = false
                         store.pairFromScannedText(raw)
-                        onFinished?()
                     },
                     onCancel: {
                         showScanner = false

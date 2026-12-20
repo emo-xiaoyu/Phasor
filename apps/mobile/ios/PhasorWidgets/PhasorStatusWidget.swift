@@ -93,7 +93,6 @@ struct PhasorStatusWidgetView: View {
     }
 }
 
-@main
 struct PhasorStatusWidget: Widget {
     let kind: String = "PhasorStatusWidget"
 
@@ -104,5 +103,15 @@ struct PhasorStatusWidget: Widget {
         .configurationDisplayName("Phasor Agents")
         .description("Monitor active coding agents and jump straight to pending approvals.")
         .supportedFamilies([.systemSmall, .systemMedium])
+    }
+}
+
+@main
+struct PhasorWidgetsBundle: WidgetBundle {
+    var body: some Widget {
+        PhasorStatusWidget()
+        if #available(iOS 16.2, *) {
+            PhasorLiveActivityWidget()
+        }
     }
 }

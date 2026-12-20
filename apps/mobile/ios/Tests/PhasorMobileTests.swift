@@ -92,4 +92,60 @@ final class PhasorMobileTests: XCTestCase {
         XCTAssertFalse(clean.contains("```"))
         XCTAssertFalse(clean.contains("https://"))
     }
+
+    func testMultiQuestionAndPluginMarketplaceSinglePassDecoding() throws {
+        let wsJson = """
+        {
+          "event": "question.requested",
+          "payload": {
+            "id": "q_99",
+            "taskId": "task_42",
+            "title": "部署前确认",
+            "status": "pending",
+            "questions": [
+              {
+                "id": "env",
+                "question": "目标环境？",
+                "multiSelect": false,
+                "options": [{ "label": "Production", "recommended": true }]
+              },
+              {
+                "id": "notify",
+                "question": "通知渠道？",
+                "multiSelect": true,
+                "options": [{ "label": "Feishu", "recommended": true }]
+              }
+            ]
+          }
+        }
+        """.data(using: .utf8)!
+
+        let incoming = try JSONDecoder().decode(IncomingWsEvent.self, from: wsJson)
+        if case .questionRequested(let q) = incoming {
+            XCTAssertEqual(q.questions.count, 2)
+            XCTAssertEqual(q.questions[1].id, "notify")
+        } else {
+            XCTFail("Expected questionRequested event")
+        }
+
+        let regJson = """
+        {
+          "registryVersion": 1,
+          "plugins": [
+            {
+              "id": "linear-sync",
+              "version": "1.0.0",
+              "name": { "zh": "Linear 同步", "en": "Linear Sync" },
+              "description": { "zh": "同步工单", "en": "Sync issues" },
+              "author": { "name": "Phasor" },
+              "verified": true,
+              "permissions": ["tasks:write"]
+            }
+          ]
+        }
+        """.data(using: .utf8)!
+        let reg = try JSONDecoder().decode(MobileMarketplaceRegistry.self, from: regJson)
+        XCTAssertEqual(reg.plugins.first?.name.pick(), "Linear 同步")
+        XCTAssertEqual(reg.plugins.first?.author.name, "Phasor")
+    }
 }
