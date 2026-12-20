@@ -1,5 +1,6 @@
 import AVFoundation
 import SwiftUI
+import UIKit
 
 struct QRScannerView: UIViewControllerRepresentable {
     let onScanned: (String) -> Void
@@ -22,12 +23,14 @@ final class QRScannerController: UIViewController, AVCaptureMetadataOutputObject
     private let session = AVCaptureSession()
     private var previewLayer: AVCaptureVideoPreviewLayer?
     private var didEmit = false
+    private let hintLabel = UILabel()
+    private let settingsButton = UIButton(type: .system)
 
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .black
-        configureCamera()
         configureOverlay()
+        checkPermissionAndConfigureCamera()
     }
 
     override func viewDidLayoutSubviews() {
@@ -44,11 +47,40 @@ final class QRScannerController: UIViewController, AVCaptureMetadataOutputObject
         }
     }
 
+    private func checkPermissionAndConfigureCamera() {
+        switch AVCaptureDevice.authorizationStatus(for: .video) {
+        case .authorized:
+            configureCamera()
+        case .notDetermined:
+            AVCaptureDevice.requestAccess(for: .video) { [weak self] granted in
+                DispatchQueue.main.async {
+                    if granted {
+                        self?.configureCamera()
+                    } else {
+                        self?.showPermissionDeniedState()
+                    }
+                }
+            }
+        case .denied, .restricted:
+            showPermissionDeniedState()
+        @unknown default:
+            showPermissionDeniedState()
+        }
+    }
+
+    private func showPermissionDeniedState() {
+        hintLabel.text = "请在系统设置中允许相机权限，以便扫描桌面端配对二维码"
+        settingsButton.isHidden = false
+    }
+
     private func configureCamera() {
         guard let device = AVCaptureDevice.default(for: .video),
               let input = try? AVCaptureDeviceInput(device: device),
               session.canAddInput(input)
-        else { return }
+        else {
+            hintLabel.text = "当前设备无法调用后置相机，请返回使用 6 位配对码手动连接"
+            return
+        }
 
         session.addInput(input)
         let output = AVCaptureMetadataOutput()
@@ -60,7 +92,7 @@ final class QRScannerController: UIViewController, AVCaptureMetadataOutputObject
         let preview = AVCaptureVideoPreviewLayer(session: session)
         preview.videoGravity = .resizeAspectFill
         preview.frame = view.bounds
-        view.layer.addSublayer(preview)
+        view.layer.insertSublayer(preview, at: 0)
         previewLayer = preview
 
         DispatchQueue.global(qos: .userInitiated).async { [session] in
@@ -83,12 +115,22 @@ final class QRScannerController: UIViewController, AVCaptureMetadataOutputObject
         frameView.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(frameView)
 
-        let label = UILabel()
-        label.text = "对准桌面端 Phasor 配对二维码"
-        label.textColor = .white
-        label.font = .systemFont(ofSize: 15, weight: .medium)
-        label.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(label)
+        hintLabel.text = "对准桌面端 Phasor 配对二维码"
+        hintLabel.textColor = .white
+        hintLabel.numberOfLines = 2
+        hintLabel.textAlignment = .center
+        hintLabel.font = .systemFont(ofSize: 15, weight: .medium)
+        hintLabel.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(hintLabel)
+
+        var config = UIButton.Configuration.filled()
+        config.title = "前往系统设置开启相机权限"
+        config.cornerStyle = .capsule
+        settingsButton.configuration = config
+        settingsButton.isHidden = true
+        settingsButton.translatesAutoresizingMaskIntoConstraints = false
+        settingsButton.addTarget(self, action: #selector(handleOpenSettings), for: .touchUpInside)
+        view.addSubview(settingsButton)
 
         NSLayoutConstraint.activate([
             closeBtn.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 16),
@@ -101,13 +143,24 @@ final class QRScannerController: UIViewController, AVCaptureMetadataOutputObject
             frameView.widthAnchor.constraint(equalToConstant: 240),
             frameView.heightAnchor.constraint(equalToConstant: 240),
 
-            label.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            label.topAnchor.constraint(equalTo: frameView.bottomAnchor, constant: 24)
+            hintLabel.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            hintLabel.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: 24),
+            hintLabel.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -24),
+            hintLabel.topAnchor.constraint(equalTo: frameView.bottomAnchor, constant: 24),
+
+            settingsButton.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            settingsButton.topAnchor.constraint(equalTo: hintLabel.bottomAnchor, constant: 14)
         ])
     }
 
     @objc private func handleClose() {
         onCancel?()
+    }
+
+    @objc private func handleOpenSettings() {
+        if let url = URL(string: UIApplication.openSettingsURLString) {
+            UIApplication.shared.open(url)
+        }
     }
 
     func metadataOutput(

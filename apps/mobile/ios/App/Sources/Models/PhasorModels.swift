@@ -79,6 +79,28 @@ public struct AgentDetection: Codable, Identifiable, Hashable {
     public let defaultModel: String?
     public let models: [AgentModelOption]?
     public let authStatus: String?
+    public let iconSvg: String?
+    public let accentColor: String?
+
+    public init(
+        id: String,
+        label: String,
+        available: Bool,
+        defaultModel: String? = nil,
+        models: [AgentModelOption]? = nil,
+        authStatus: String? = nil,
+        iconSvg: String? = nil,
+        accentColor: String? = nil
+    ) {
+        self.id = id
+        self.label = label
+        self.available = available
+        self.defaultModel = defaultModel
+        self.models = models
+        self.authStatus = authStatus
+        self.iconSvg = iconSvg
+        self.accentColor = accentColor
+    }
 }
 
 public struct TaskItem: Codable, Identifiable, Hashable {
@@ -395,6 +417,206 @@ public struct VoiceCorrectRequest: Encodable {
 public struct VoiceCorrectResponse: Decodable {
     public let text: String?
     public let appliedHotwords: [String]?
+}
+
+public struct LocalizedPluginText: Codable, Hashable {
+    public let zh: String?
+    public let en: String?
+
+    public init(zh: String? = nil, en: String? = nil) {
+        self.zh = zh
+        self.en = en
+    }
+
+    public func pick(preferZh: Bool = true) -> String {
+        let zhVal = (zh ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let enVal = (en ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if preferZh {
+            return zhVal.isEmpty ? enVal : zhVal
+        }
+        return enVal.isEmpty ? zhVal : enVal
+    }
+}
+
+public struct PluginConfigOptionItem: Codable, Hashable {
+    public let value: String
+    public let label: LocalizedPluginText?
+}
+
+public struct PluginConfigFieldItem: Codable, Hashable, Identifiable {
+    public let key: String
+    public let label: LocalizedPluginText?
+    public let description: LocalizedPluginText?
+    public let type: String?
+    public let required: Bool?
+    public let secret: Bool?
+    public let placeholder: String?
+    public let defaultValue: String?
+    public let options: [PluginConfigOptionItem]?
+
+    public var id: String { key }
+}
+
+public struct MobilePluginContributionsSummary: Codable, Hashable {
+    private struct AnyIgnoreItem: Codable, Hashable {
+        init() {}
+        init(from decoder: Decoder) throws {
+            _ = try? decoder.singleValueContainer()
+        }
+        func encode(to encoder: Encoder) throws {}
+    }
+
+    private let taskSourcesRaw: [AnyIgnoreItem]?
+    private let mcpToolsRaw: [AnyIgnoreItem]?
+    private let skillsRaw: [AnyIgnoreItem]?
+    private let uiPanelsRaw: [AnyIgnoreItem]?
+
+    public var hasTaskSources: Bool { !(taskSourcesRaw ?? []).isEmpty }
+    public var mcpToolsCount: Int { (mcpToolsRaw ?? []).count }
+
+    enum CodingKeys: String, CodingKey {
+        case taskSourcesRaw = "taskSources"
+        case mcpToolsRaw = "mcpTools"
+        case skillsRaw = "skills"
+        case uiPanelsRaw = "uiPanels"
+    }
+}
+
+public struct MobilePluginAuthor: Codable, Hashable {
+    public let name: String
+    public let github: String?
+    public let url: String?
+}
+
+public struct MobilePluginManifest: Codable, Hashable {
+    public let id: String
+    public let version: String?
+    public let name: LocalizedPluginText?
+    public let description: LocalizedPluginText?
+    public let author: MobilePluginAuthor?
+    public let categories: [String]?
+    public let permissions: [String]?
+    public let configSchema: [PluginConfigFieldItem]?
+    public let contributes: MobilePluginContributionsSummary?
+}
+
+public struct MobileRuntimePlugin: Codable, Identifiable, Hashable {
+    public let id: String
+    public let source: String?
+    public let installDir: String?
+    public var enabled: Bool
+    public var trusted: Bool
+    public let status: String?
+    public let lastError: String?
+    public let manifest: MobilePluginManifest
+    public var config: [String: String]?
+}
+
+public struct MobileInstalledPluginsResponse: Codable {
+    public let pluginsDir: String?
+    public let plugins: [MobileRuntimePlugin]
+}
+
+public struct MobileMarketplaceEntry: Codable, Identifiable, Hashable {
+    public let id: String
+    public let version: String
+    public let name: LocalizedPluginText
+    public let description: LocalizedPluginText
+    public let author: MobilePluginAuthor
+    public let verified: Bool?
+    public let categories: [String]?
+    public let permissions: [String]?
+}
+
+public struct MobileMarketplaceRegistry: Codable {
+    public let registryVersion: Int?
+    public let updatedAt: String?
+    public let plugins: [MobileMarketplaceEntry]
+}
+
+public struct MobileInstallPluginRequest: Encodable {
+    public let marketplaceId: String
+    public let trustPermissions: Bool
+
+    public init(marketplaceId: String, trustPermissions: Bool = true) {
+        self.marketplaceId = marketplaceId
+        self.trustPermissions = trustPermissions
+    }
+}
+
+public struct MobileUpdatePluginStateRequest: Encodable {
+    public let enabled: Bool?
+    public let trusted: Bool?
+    public let config: [String: String]?
+
+    public init(enabled: Bool? = nil, trusted: Bool? = nil, config: [String: String]? = nil) {
+        self.enabled = enabled
+        self.trusted = trusted
+        self.config = config
+    }
+}
+
+public struct MobileSyncPluginResponse: Decodable {
+    public let ok: Bool?
+    public let importedCount: Int?
+    public let detail: String?
+}
+
+public struct TaskDeletedPayload: Decodable {
+    public let id: String
+}
+
+public enum IncomingWsEvent: Decodable {
+    case taskUpdated(TaskItem)
+    case taskDeleted(String)
+    case runUpdated(RunItem)
+    case nodeAppended(EventNode)
+    case nodeDelta(NodeDeltaPayload)
+    case approvalRequested(ApprovalRequest)
+    case approvalResolved(ApprovalRequest)
+    case questionRequested(UserQuestionRequest)
+    case questionResolved(UserQuestionRequest)
+    case botMessage(BotMessage)
+    case botDelta(BotDeltaPayload)
+    case pluginsUpdated
+    case ignored(String)
+
+    private enum CodingKeys: String, CodingKey {
+        case event, payload
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let event = try c.decode(String.self, forKey: .event)
+        switch event {
+        case "task.updated":
+            self = .taskUpdated(try c.decode(TaskItem.self, forKey: .payload))
+        case "task.deleted":
+            self = .taskDeleted(try c.decode(TaskDeletedPayload.self, forKey: .payload).id)
+        case "run.updated":
+            self = .runUpdated(try c.decode(RunItem.self, forKey: .payload))
+        case "node.appended":
+            self = .nodeAppended(try c.decode(EventNode.self, forKey: .payload))
+        case "node.delta":
+            self = .nodeDelta(try c.decode(NodeDeltaPayload.self, forKey: .payload))
+        case "approval.requested":
+            self = .approvalRequested(try c.decode(ApprovalRequest.self, forKey: .payload))
+        case "approval.resolved":
+            self = .approvalResolved(try c.decode(ApprovalRequest.self, forKey: .payload))
+        case "question.requested":
+            self = .questionRequested(try c.decode(UserQuestionRequest.self, forKey: .payload))
+        case "question.resolved":
+            self = .questionResolved(try c.decode(UserQuestionRequest.self, forKey: .payload))
+        case "bot.message":
+            self = .botMessage(try c.decode(BotMessage.self, forKey: .payload))
+        case "bot.delta":
+            self = .botDelta(try c.decode(BotDeltaPayload.self, forKey: .payload))
+        case "plugins.updated":
+            self = .pluginsUpdated
+        default:
+            self = .ignored(event)
+        }
+    }
 }
 
 public enum ConnectionState: String {

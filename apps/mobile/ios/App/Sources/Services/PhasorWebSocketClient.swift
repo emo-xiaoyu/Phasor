@@ -1,9 +1,37 @@
 import Foundation
 
+private final class WebSocketDelegateBridge: NSObject, URLSessionWebSocketDelegate, @unchecked Sendable {
+    var onOpen: ((URLSessionWebSocketTask) -> Void)?
+    var onClose: ((URLSessionWebSocketTask, URLSessionWebSocketTask.CloseCode) -> Void)?
+
+    func urlSession(
+        _ session: URLSession,
+        webSocketTask: URLSessionWebSocketTask,
+        didOpenWithProtocol protocolName: String?
+    ) {
+        onOpen?(webSocketTask)
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        webSocketTask: URLSessionWebSocketTask,
+        didCloseWith closeCode: URLSessionWebSocketTask.CloseCode,
+        reason: Data?
+    ) {
+        onClose?(webSocketTask, closeCode)
+    }
+}
+
 @MainActor
 final class PhasorWebSocketClient {
     private let api: PhasorAPIClient
-    private let session = URLSession(configuration: .default)
+    private let delegateBridge = WebSocketDelegateBridge()
+    private lazy var session: URLSession = {
+        let config = URLSessionConfiguration.default
+        config.waitsForConnectivity = false
+        return URLSession(configuration: config, delegate: delegateBridge, delegateQueue: nil)
+    }()
+
     private var task: URLSessionWebSocketTask?
     private var receiveTask: Task<Void, Never>?
     private var pingTask: Task<Void, Never>?
@@ -16,9 +44,27 @@ final class PhasorWebSocketClient {
 
     var onStateChange: ((ConnectionState) -> Void)?
     var onRawEvent: ((Data) -> Void)?
+    var onAuthExpired: (() -> Void)?
 
     init(api: PhasorAPIClient) {
         self.api = api
+        delegateBridge.onOpen = { [weak self] openedTask in
+            Task { @MainActor [weak self] in
+                guard let self, self.task === openedTask else { return }
+                self.attempt = 0
+                self.onStateChange?(.connected)
+            }
+        }
+        delegateBridge.onClose = { [weak self] closedTask, closeCode in
+            Task { @MainActor [weak self] in
+                guard let self, self.task === closedTask else { return }
+                if closeCode.rawValue == 4401 || closeCode == .policyViolation {
+                    self.stopCurrentTasks()
+                    self.onStateChange?(.disconnected)
+                    self.onAuthExpired?()
+                }
+            }
+        }
     }
 
     func connect(baseUrl: String, accessToken: String) {
@@ -46,12 +92,26 @@ final class PhasorWebSocketClient {
         onStateChange?(.disconnected)
     }
 
+    func invalidate() {
+        disconnect()
+        session.invalidateAndCancel()
+    }
+
     private func stopCurrentTasks() {
         reconnectTask?.cancel()
+        reconnectTask = nil
         pingTask?.cancel()
+        pingTask = nil
         receiveTask?.cancel()
+        receiveTask = nil
         task?.cancel(with: .goingAway, reason: nil)
         task = nil
+    }
+
+    private enum WsResolveOutcome {
+        case url(URL)
+        case authExpired
+        case invalid
     }
 
     private func openSocket(gen: Int) {
@@ -61,11 +121,22 @@ final class PhasorWebSocketClient {
 
         receiveTask = Task { [weak self] in
             guard let self else { return }
-            guard let url = await self.resolveWsURL(baseUrl: currentBase, token: currentToken) else {
+            let outcome = await self.resolveWsURL(baseUrl: currentBase, token: currentToken)
+            guard gen == self.generation else { return }
+
+            let url: URL
+            switch outcome {
+            case .url(let resolved):
+                url = resolved
+            case .authExpired:
+                self.stopCurrentTasks()
+                self.onStateChange?(.disconnected)
+                self.onAuthExpired?()
+                return
+            case .invalid:
                 self.scheduleReconnect(gen: gen)
                 return
             }
-            guard gen == self.generation else { return }
 
             var req = URLRequest(url: url)
             if !currentToken.isEmpty && !(url.query?.contains("ticket=") ?? false) {
@@ -75,8 +146,8 @@ final class PhasorWebSocketClient {
             let wsTask = self.session.webSocketTask(with: req)
             self.task = wsTask
             wsTask.resume()
-            self.attempt = 0
-            self.onStateChange?(.connected)
+            // NOTE: `attempt = 0` and `.connected` are emitted ONLY inside `didOpenWithProtocol`
+            // after the server actually accepts the WebSocket upgrade handshake!
             self.startPingLoop(wsTask: wsTask, gen: gen)
 
             while !Task.isCancelled && gen == self.generation {
@@ -104,16 +175,16 @@ final class PhasorWebSocketClient {
 
     private func startPingLoop(wsTask: URLSessionWebSocketTask, gen: Int) {
         pingTask?.cancel()
-        pingTask = Task {
-            while !Task.isCancelled && gen == self.generation {
+        pingTask = Task { [weak self] in
+            while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 25_000_000_000)
-                if Task.isCancelled || gen != self.generation { break }
+                guard let self, !Task.isCancelled, gen == self.generation else { break }
                 wsTask.sendPing { _ in }
             }
         }
     }
 
-    private func resolveWsURL(baseUrl: String, token: String) async -> URL? {
+    private func resolveWsURL(baseUrl: String, token: String) async -> WsResolveOutcome {
         var wsBase = baseUrl.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         if wsBase.lowercased().hasPrefix("https://") {
             wsBase = "wss://" + wsBase.dropFirst(8)
@@ -122,16 +193,26 @@ final class PhasorWebSocketClient {
         }
 
         if !token.isEmpty {
-            if let ticketResp = try? await api.createWsTicket(baseUrl: baseUrl, token: token),
-               !ticketResp.ticket.isEmpty,
-               let encoded = ticketResp.ticket.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) {
-                return URL(string: "\(wsBase)/ws?ticket=\(encoded)")
-            }
-            if let encoded = token.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) {
-                return URL(string: "\(wsBase)/ws?token=\(encoded)")
+            do {
+                let ticketResp = try await api.createWsTicket(baseUrl: baseUrl, token: token)
+                if !ticketResp.ticket.isEmpty,
+                   let encoded = ticketResp.ticket.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+                   let url = URL(string: "\(wsBase)/ws?ticket=\(encoded)") {
+                    return .url(url)
+                }
+            } catch let apiErr as PhasorAPIError {
+                if apiErr.statusCode == 401 {
+                    return .authExpired
+                }
+            } catch {
+                // Fall back to Authorization header over /ws without exposing bearer token in URL query
             }
         }
-        return URL(string: "\(wsBase)/ws")
+
+        if let url = URL(string: "\(wsBase)/ws") {
+            return .url(url)
+        }
+        return .invalid
     }
 
     private func scheduleReconnect(gen: Int) {

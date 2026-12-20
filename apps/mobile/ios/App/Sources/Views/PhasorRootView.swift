@@ -1,8 +1,11 @@
 import SwiftUI
+import UIKit
 
 struct PhasorRootView: View {
     @Bindable var store: PhasorAppStore
     @State private var activeTab = 0 // 0=任务, 1=助手, 2=主机
+    @State private var navPath: [String] = []
+    @State private var isKeyboardVisible = false
 
     private var pendingBadgeCount: Int {
         store.approvals.count + store.questions.count
@@ -24,7 +27,7 @@ struct PhasorRootView: View {
                         store.unlockWithBiometrics()
                     }
                     .buttonStyle(.borderedProminent)
-                    .tint(PhasorPorcelain.inkPrimary)
+                    .tint(PhasorPorcelain.appleBlue)
                     .clipShape(Capsule())
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -34,29 +37,74 @@ struct PhasorRootView: View {
                 }
             } else if store.activeHost == nil {
                 HostConnectView(store: store)
-            } else if let taskId = store.selectedTaskId {
-                TaskDetailView(store: store, taskId: taskId)
-                    .transition(.move(edge: .trailing))
             } else {
-                ZStack(alignment: .bottom) {
-                    Group {
-                        switch activeTab {
-                        case 0:
-                            TaskListView(store: store)
-                        case 1:
-                            BotChatView(store: store)
-                        default:
-                            HostSettingsView(store: store)
+                NavigationStack(path: $navPath) {
+                    ZStack(alignment: .bottom) {
+                        Group {
+                            switch activeTab {
+                            case 0:
+                                TaskListView(store: store)
+                            case 1:
+                                BotChatView(store: store, isKeyboardVisible: isKeyboardVisible)
+                            default:
+                                HostSettingsView(store: store)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                        if !isKeyboardVisible {
+                            floatingLiquidGlassTabBar
+                                .transition(.move(edge: .bottom).combined(with: .opacity))
                         }
                     }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-                    floatingLiquidGlassTabBar
+                    .background(PhasorPorcelain.canvas.ignoresSafeArea())
+                    .navigationDestination(for: String.self) { taskId in
+                        TaskDetailView(store: store, taskId: taskId)
+                            .toolbar(.hidden, for: .navigationBar)
+                    }
                 }
-                .background(PhasorPorcelain.canvas.ignoresSafeArea())
+                .onAppear {
+                    syncNavPathFromStore(store.selectedTaskId)
+                }
+                .onChange(of: store.selectedTaskId) { _, nextTaskId in
+                    syncNavPathFromStore(nextTaskId)
+                }
+                .onChange(of: navPath) { _, path in
+                    let top = path.last
+                    if store.selectedTaskId != top {
+                        store.selectTask(top)
+                    }
+                }
+                .onChange(of: store.requestedTab) { _, nextTab in
+                    if let nextTab {
+                        activeTab = nextTab
+                        if !store.pendingOpenApprovals {
+                            store.consumePendingNavigation()
+                        }
+                    }
+                }
             }
         }
-        .animation(.easeInOut(duration: 0.22), value: store.selectedTaskId)
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
+            withAnimation(.easeOut(duration: 0.18)) {
+                isKeyboardVisible = true
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+            withAnimation(.easeOut(duration: 0.18)) {
+                isKeyboardVisible = false
+            }
+        }
+    }
+
+    private func syncNavPathFromStore(_ taskId: String?) {
+        if let taskId, !taskId.isEmpty {
+            if navPath.last != taskId {
+                navPath = [taskId]
+            }
+        } else if !navPath.isEmpty {
+            navPath = []
+        }
     }
 
     /// Floating Apple HIG Liquid Glass 3-tab pill navigation bar.
@@ -72,7 +120,7 @@ struct PhasorRootView: View {
             Capsule()
                 .stroke(PhasorPorcelain.glassStroke, lineWidth: 1)
         )
-        .shadow(color: Color.black.opacity(0.08), radius: 16, x: 0, y: 6)
+        .shadow(color: Color.black.opacity(0.10), radius: 16, x: 0, y: 6)
         .padding(.horizontal, 28)
         .padding(.bottom, 10)
     }
@@ -80,6 +128,7 @@ struct PhasorRootView: View {
     private func tabPill(index: Int, title: String, symbol: String, badge: Int) -> some View {
         let selected = activeTab == index
         return Button {
+            UIImpactFeedbackGenerator(style: .soft).impactOccurred()
             withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
                 activeTab = index
             }
@@ -108,7 +157,7 @@ struct PhasorRootView: View {
             .background(
                 Group {
                     if selected {
-                        Capsule().fill(Color.white.opacity(0.92))
+                        Capsule().fill(PhasorPorcelain.card.opacity(0.95))
                     } else {
                         Capsule().fill(Color.clear)
                     }

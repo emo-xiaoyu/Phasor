@@ -13,8 +13,13 @@ struct PhasorMobileApp: App {
                     store.handleIncomingURL(url)
                 }
                 .onChange(of: scenePhase) { _, phase in
-                    if phase == .active {
+                    switch phase {
+                    case .active:
                         store.onForeground()
+                    case .background:
+                        store.onBackground()
+                    default:
+                        break
                     }
                 }
         }

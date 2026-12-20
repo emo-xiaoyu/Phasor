@@ -142,14 +142,15 @@ final class PhasorAPIClient {
         baseUrl: String,
         token: String,
         approvalId: String,
-        decision: String
+        decision: String,
+        optionId: String? = nil
     ) async throws {
         try await requestVoid(
             baseUrl: baseUrl,
             token: token,
             path: "/api/approvals/\(approvalId)/resolve",
             method: "POST",
-            body: ResolveApprovalRequest(decision: decision, optionId: nil)
+            body: ResolveApprovalRequest(decision: decision, optionId: optionId)
         )
     }
 
@@ -175,6 +176,77 @@ final class PhasorAPIClient {
 
     func getAgents(baseUrl: String, token: String) async throws -> [AgentDetection] {
         try await request(baseUrl: baseUrl, token: token, path: "/api/agents")
+    }
+
+    func getInstalledPlugins(baseUrl: String, token: String) async throws -> MobileInstalledPluginsResponse {
+        try await request(baseUrl: baseUrl, token: token, path: "/api/plugins")
+    }
+
+    func getPluginMarketplace(
+        baseUrl: String,
+        token: String,
+        refresh: Bool = false
+    ) async throws -> MobileMarketplaceRegistry {
+        try await request(
+            baseUrl: baseUrl,
+            token: token,
+            path: refresh ? "/api/plugins/marketplace?refresh=1" : "/api/plugins/marketplace"
+        )
+    }
+
+    func installMarketplacePlugin(
+        baseUrl: String,
+        token: String,
+        pluginId: String
+    ) async throws -> MobileRuntimePlugin {
+        try await request(
+            baseUrl: baseUrl,
+            token: token,
+            path: "/api/plugins/install",
+            method: "POST",
+            body: MobileInstallPluginRequest(marketplaceId: pluginId, trustPermissions: true)
+        )
+    }
+
+    func updatePluginState(
+        baseUrl: String,
+        token: String,
+        pluginId: String,
+        input: MobileUpdatePluginStateRequest
+    ) async throws -> MobileRuntimePlugin {
+        let encoded = pluginId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? pluginId
+        return try await request(
+            baseUrl: baseUrl,
+            token: token,
+            path: "/api/plugins/\(encoded)",
+            method: "PATCH",
+            body: input
+        )
+    }
+
+    func uninstallPlugin(baseUrl: String, token: String, pluginId: String) async throws {
+        let encoded = pluginId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? pluginId
+        let req = try buildRequest(baseUrl: baseUrl, token: token, path: "/api/plugins/\(encoded)", method: "DELETE", bodyData: nil)
+        let (data, response) = try await session.data(for: req)
+        try validateResponse(response, data: data)
+    }
+
+    func syncTaskPlugin(
+        baseUrl: String,
+        token: String,
+        pluginId: String
+    ) async throws -> MobileSyncPluginResponse {
+        let encoded = pluginId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? pluginId
+        let req = try buildRequest(
+            baseUrl: baseUrl,
+            token: token,
+            path: "/api/plugins/\(encoded)/sync",
+            method: "POST",
+            bodyData: "{}".data(using: .utf8)
+        )
+        let (data, response) = try await session.data(for: req)
+        try validateResponse(response, data: data)
+        return try decoder.decode(MobileSyncPluginResponse.self, from: data)
     }
 
     func getBotState(baseUrl: String, token: String) async throws -> BotStateSnapshot {
