@@ -13,13 +13,15 @@ import {
   GitFork,
   Globe,
   Maximize2,
+  Package,
   Plus,
   RefreshCw,
   Terminal as TerminalIcon,
   X
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { api } from '../api';
+import { useShallow } from 'zustand/react/shallow';
+import { api, getPluginUiUrl, type PluginUiPanelInfo } from '../api';
 import { useI18n } from '../i18n';
 import { INSPECTOR_PANEL_ORDER, type InspectorTab, usePhasorStore } from '../store';
 import { BrowserWorkbenchPane } from './BrowserWorkbenchPane';
@@ -38,14 +40,36 @@ export function InspectorPanel() {
     inspectorPanels,
     inspectorWidth,
     inspectorMaximized,
+    pluginsRevision,
     setShowInspector,
     closeInspectorPanel,
     soloInspectorPanel,
     setInspectorWidth,
     openProcessTreeInInspector,
+    insertTextIntoComposer,
     refreshDiff,
     refreshTaskFiles
-  } = usePhasorStore();
+  } = usePhasorStore(
+    useShallow((s) => ({
+      tasks: s.tasks,
+      selectedTaskId: s.selectedTaskId,
+      artifactsByTask: s.artifactsByTask,
+      diffByTask: s.diffByTask,
+      filesByTask: s.filesByTask,
+      inspectorPanels: s.inspectorPanels,
+      inspectorWidth: s.inspectorWidth,
+      inspectorMaximized: s.inspectorMaximized,
+      pluginsRevision: s.pluginsRevision,
+      setShowInspector: s.setShowInspector,
+      closeInspectorPanel: s.closeInspectorPanel,
+      soloInspectorPanel: s.soloInspectorPanel,
+      setInspectorWidth: s.setInspectorWidth,
+      openProcessTreeInInspector: s.openProcessTreeInInspector,
+      insertTextIntoComposer: s.insertTextIntoComposer,
+      refreshDiff: s.refreshDiff,
+      refreshTaskFiles: s.refreshTaskFiles
+    }))
+  );
   const { locale, t } = useI18n();
   const isZh = locale === 'zh';
 
@@ -55,6 +79,77 @@ export function InspectorPanel() {
   const workspaceFiles = selectedTaskId ? (filesByTask[selectedTaskId] ?? []) : [];
   const isStacked = inspectorPanels.length > 1;
   const hasFilesPanel = inspectorPanels.includes('files');
+  const [pluginPanels, setPluginPanels] = useState<PluginUiPanelInfo[]>([]);
+  const [activePluginPanelKey, setActivePluginPanelKey] = useState<string | null>(null);
+  const pluginIframeRef = useRef<HTMLIFrameElement>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    void api
+      .listPluginUiPanels('inspector.tab')
+      .then((list) => {
+        if (cancelled) return;
+        setPluginPanels(list);
+        setActivePluginPanelKey((cur) =>
+          cur && list.some((p) => `${p.pluginId}:${p.panelId}` === cur) ? cur : null
+        );
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [pluginsRevision]);
+
+  const activePluginPanel = useMemo(
+    () =>
+      pluginPanels.find((p) => `${p.pluginId}:${p.panelId}` === activePluginPanelKey) ?? null,
+    [pluginPanels, activePluginPanelKey]
+  );
+
+  const postPluginContext = useCallback(() => {
+    const win = pluginIframeRef.current?.contentWindow;
+    if (!win) return;
+    win.postMessage(
+      {
+        type: 'phasor:context',
+        locale,
+        task: task
+          ? {
+              id: task.id,
+              title: task.title,
+              status: task.status,
+              branchName: task.branchName,
+              repoPath: task.repoPath
+            }
+          : null
+      },
+      '*'
+    );
+  }, [locale, task]);
+
+  useEffect(() => {
+    postPluginContext();
+  }, [postPluginContext, activePluginPanel]);
+
+  useEffect(() => {
+    if (!activePluginPanel) return;
+    const onMessage = (e: MessageEvent) => {
+      if (e.source !== pluginIframeRef.current?.contentWindow) return;
+      const data = e.data as { type?: string; prompt?: string } | undefined;
+      if (data?.type === 'phasor-plugin:ready') {
+        postPluginContext();
+      } else if (
+        data?.type === 'phasor-plugin:insert-prompt' &&
+        typeof data.prompt === 'string' &&
+        data.prompt.trim() &&
+        selectedTaskId
+      ) {
+        insertTextIntoComposer(selectedTaskId, data.prompt.trim());
+      }
+    };
+    window.addEventListener('message', onMessage);
+    return () => window.removeEventListener('message', onMessage);
+  }, [activePluginPanel, postPluginContext, selectedTaskId, insertTextIntoComposer]);
 
   useEffect(() => {
     if (!selectedTaskId || !hasFilesPanel) return;
@@ -688,7 +783,59 @@ export function InspectorPanel() {
         />
       )}
 
-      {/* Vertically Stacked Active Panels (keeps BrowserWorkbenchPane mounted off-screen when switched away) */}
+      {/* Dynamic Sandboxed Plugin Inspector Tab Bar (shown when 1+ UI plugins contribute to inspector.tab) */}
+      {pluginPanels.length > 0 && (
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-100 bg-slate-50/75 px-3 py-1.5 text-[11px]">
+          <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto">
+            <span className="inline-flex shrink-0 items-center gap-1 font-medium text-slate-400">
+              <Package className="h-3 w-3" />
+              <span>{isZh ? '插件面板' : 'Plugins'}:</span>
+            </span>
+            {pluginPanels.map((pl) => {
+              const key = `${pl.pluginId}:${pl.panelId}`;
+              const active = activePluginPanelKey === key;
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => setActivePluginPanelKey(active ? null : key)}
+                  className={`inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-0.5 font-medium transition ${
+                    active
+                      ? 'bg-slate-900 text-white shadow-2xs'
+                      : 'border border-slate-200/80 bg-white text-slate-700 hover:border-sky-300 hover:text-sky-700'
+                  }`}
+                >
+                  <span>{isZh ? pl.title.zh : pl.title.en}</span>
+                </button>
+              );
+            })}
+          </div>
+          {activePluginPanel && (
+            <button
+              type="button"
+              onClick={() => setActivePluginPanelKey(null)}
+              className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium text-slate-500 hover:bg-slate-200/60 hover:text-slate-800"
+            >
+              {isZh ? '切回工作台' : 'Back to Built-in'}
+            </button>
+          )}
+        </div>
+      )}
+
+      {activePluginPanel ? (
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-[#F5F6F8]">
+          <iframe
+            ref={pluginIframeRef}
+            key={`${activePluginPanel.pluginId}:${activePluginPanel.panelId}`}
+            title={isZh ? activePluginPanel.title.zh : activePluginPanel.title.en}
+            src={getPluginUiUrl(activePluginPanel.url)}
+            sandbox="allow-scripts"
+            onLoad={postPluginContext}
+            className="h-full w-full flex-1 border-0 bg-[#F5F6F8]"
+          />
+        </div>
+      ) : (
+      /* Vertically Stacked Active Panels (keeps BrowserWorkbenchPane mounted off-screen when switched away) */
       <div ref={stackContainerRef} className="flex min-h-0 flex-1 flex-col overflow-hidden">
         {renderedPanels.map((panelId) => {
           const isVisible = inspectorPanels.includes(panelId);
@@ -774,6 +921,7 @@ export function InspectorPanel() {
           );
         })}
       </div>
+      )}
     </aside>
   );
 }

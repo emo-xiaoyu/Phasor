@@ -21,6 +21,7 @@ import {
   Trash2
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { api } from '../api';
 import { useI18n } from '../i18n';
 import { usePhasorStore } from '../store';
@@ -49,7 +50,27 @@ export function ChatView({ onMobileBack }: { onMobileBack?: () => void } = {}) {
     promoteSessionToTask,
     mergeSubTopicToParent,
     openTopicTreeOnCanvas
-  } = usePhasorStore();
+  } = usePhasorStore(
+    useShallow((s) => ({
+      tasks: s.tasks,
+      selectedTaskId: s.selectedTaskId,
+      runsByTask: s.runsByTask,
+      diffByTask: s.diffByTask,
+      approvals: s.approvals,
+      agents: s.agents,
+      selectTask: s.selectTask,
+      createQuickSession: s.createQuickSession,
+      hydrateTasks: s.hydrateTasks,
+      openProcessTreeInInspector: s.openProcessTreeInInspector,
+      soloInspectorPanel: s.soloInspectorPanel,
+      setShowCreateModal: s.setShowCreateModal,
+      requestDeleteTask: s.requestDeleteTask,
+      stopRun: s.stopRun,
+      promoteSessionToTask: s.promoteSessionToTask,
+      mergeSubTopicToParent: s.mergeSubTopicToParent,
+      openTopicTreeOnCanvas: s.openTopicTreeOnCanvas
+    }))
+  );
   const { t, locale } = useI18n();
   const [editingTitle, setEditingTitle] = useState(false);
   const [titleDraft, setTitleDraft] = useState('');

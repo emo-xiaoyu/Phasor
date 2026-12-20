@@ -30,6 +30,7 @@ interface AgentBrandIconProps {
   agentId: AgentId | string;
   size?: number;
   className?: string;
+  customSvg?: string | null;
 }
 
 const AGENT_SVG_MAP: Record<string, string> = {
@@ -48,8 +49,12 @@ const AGENT_SVG_MAP: Record<string, string> = {
   qwen: qwenIcon
 };
 
-export function AgentBrandIcon({ agentId, size = 16, className = '' }: AgentBrandIconProps) {
-  const src = AGENT_SVG_MAP[agentId];
+export function AgentBrandIcon({ agentId, size = 16, className = '', customSvg }: AgentBrandIconProps) {
+  const customDataUri =
+    customSvg && customSvg.trim().startsWith('<svg')
+      ? `data:image/svg+xml;utf8,${encodeURIComponent(customSvg.trim())}`
+      : null;
+  const src = customDataUri ?? AGENT_SVG_MAP[agentId];
   if (src) {
     return (
       <img

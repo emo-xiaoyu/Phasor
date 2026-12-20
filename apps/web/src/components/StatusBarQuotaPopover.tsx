@@ -9,6 +9,7 @@ import { Check, Clock, Cloud, ExternalLink, Loader2, RefreshCw, RotateCcw, Slide
 import { useEffect, useRef, useState } from 'react';
 import { api, openExternalBrowserUrl } from '../api';
 import { useI18n } from '../i18n';
+import { useShallow } from 'zustand/react/shallow';
 import { usePhasorStore } from '../store';
 import { AgentBrandIcon } from './AgentBrandIcon';
 
@@ -68,7 +69,17 @@ export function StatusBarQuotaPopover({
   onClose: () => void;
 }) {
   const { settings, tasks, selectedTaskId, providerBalances, refreshAgents, bootstrap, openSettings } =
-    usePhasorStore();
+    usePhasorStore(
+      useShallow((s) => ({
+        settings: s.settings,
+        tasks: s.tasks,
+        selectedTaskId: s.selectedTaskId,
+        providerBalances: s.providerBalances,
+        refreshAgents: s.refreshAgents,
+        bootstrap: s.bootstrap,
+        openSettings: s.openSettings
+      }))
+    );
   const { t, locale } = useI18n();
   const isZh = locale === 'zh';
   const qText = t.app.quotaPopover;

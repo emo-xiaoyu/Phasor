@@ -62,6 +62,7 @@ import {
   splitSegmentByWordMatches,
   type WordOccurrenceAnchor
 } from '../lib/wordHighlight';
+import { useShallow } from 'zustand/react/shallow';
 import { usePhasorStore } from '../store';
 import { ContextMenu, type ContextMenuEntry, type ContextMenuState } from './ContextMenu';
 import { GitFileHistoryModal } from './GitFileHistoryModal';
@@ -502,7 +503,19 @@ export function WorkspaceFilesPane({
     insertTextIntoComposer,
     setViewMode: setMainViewMode,
     runsByTask
-  } = usePhasorStore();
+  } = usePhasorStore(
+    useShallow((s) => ({
+      previewFile: s.previewFile,
+      setPreviewFile: s.setPreviewFile,
+      openFileInInspector: s.openFileInInspector,
+      refreshDiff: s.refreshDiff,
+      refreshTaskFiles: s.refreshTaskFiles,
+      selectTask: s.selectTask,
+      insertTextIntoComposer: s.insertTextIntoComposer,
+      setViewMode: s.setViewMode,
+      runsByTask: s.runsByTask
+    }))
+  );
 
   const [viewMode, setViewMode] = useState<'explorer' | 'artifacts'>('explorer');
   const [treeFilter, setTreeFilter] = useState('');

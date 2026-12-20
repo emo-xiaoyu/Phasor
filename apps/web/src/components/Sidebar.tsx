@@ -43,6 +43,7 @@ import { api, type AppUpdateCheckInfo } from '../api';
 import { useI18n } from '../i18n';
 import type { MilestoneSummary } from '../lib/milestones';
 import { applePanelSpring } from '../lib/motion';
+import { useShallow } from 'zustand/react/shallow';
 import { type BotSectionTab, type SidebarTab, usePhasorStore } from '../store';
 import { AgentBrandIcon } from './AgentBrandIcon';
 import { ContextMenu, type ContextMenuEntry, type ContextMenuState } from './ContextMenu';
@@ -131,7 +132,41 @@ export function Sidebar({
     generateBotBriefing,
     runBotPatrol,
     openSettings
-  } = usePhasorStore();
+  } = usePhasorStore(
+    useShallow((s) => ({
+      tasks: s.tasks,
+      selectedTaskId: s.selectedTaskId,
+      viewMode: s.viewMode,
+      sidebarTab: s.sidebarTab,
+      botState: s.botState,
+      botDockTab: s.botDockTab,
+      activeBotTarget: s.activeBotTarget,
+      settings: s.settings,
+      nodesByTask: s.nodesByTask,
+      runsByTask: s.runsByTask,
+      approvals: s.approvals,
+      canvasItems: s.canvasItems,
+      setSidebarTab: s.setSidebarTab,
+      setBotDockTab: s.setBotDockTab,
+      selectBotTarget: s.selectBotTarget,
+      setViewMode: s.setViewMode,
+      selectTask: s.selectTask,
+      createQuickSession: s.createQuickSession,
+      promoteSessionToTask: s.promoteSessionToTask,
+      promoteSubTopic: s.promoteSubTopic,
+      mergeSubTopicToParent: s.mergeSubTopicToParent,
+      openTopicTreeOnCanvas: s.openTopicTreeOnCanvas,
+      addTaskToCanvas: s.addTaskToCanvas,
+      stopRun: s.stopRun,
+      setShowTerminal: s.setShowTerminal,
+      setShowCreateModal: s.setShowCreateModal,
+      requestDeleteTask: s.requestDeleteTask,
+      toggleBot: s.toggleBot,
+      generateBotBriefing: s.generateBotBriefing,
+      runBotPatrol: s.runBotPatrol,
+      openSettings: s.openSettings
+    }))
+  );
   const { t, locale } = useI18n();
   const isZh = locale === 'zh';
 
