@@ -51,6 +51,7 @@ import {
   checkForUpdates,
   getAppUpdateDownloadState,
   installDownloadedAppUpdate,
+  resolveCurrentVersion,
   startAppUpdateDownload
 } from '../services/updater.js';
 import {
@@ -134,6 +135,7 @@ export function registerSystemRoutes(
     return c.json({
       ok: true,
       service: 'phasor-daemon',
+      version: resolveCurrentVersion(),
       pid: process.pid,
       port: ctx.port,
       host: getBoundHost(),

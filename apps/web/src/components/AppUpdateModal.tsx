@@ -160,6 +160,11 @@ export function AppUpdateModal({ updateInfo, onClose, onRechecked }: AppUpdateMo
       const res = await api.installAppUpdate();
       if (res.ok) {
         setInstallNotice(res.message);
+        if (window.phasorDesktop?.confirmClose && window.phasorDesktop.platform === 'win32') {
+          window.setTimeout(() => {
+            void window.phasorDesktop?.confirmClose?.('quit');
+          }, 900);
+        }
       } else {
         setInstallError(res.message);
       }
@@ -175,6 +180,9 @@ export function AppUpdateModal({ updateInfo, onClose, onRechecked }: AppUpdateMo
       const fresh = await api.checkForUpdates();
       setInfo(fresh);
       onRechecked?.(fresh);
+      if (!fresh.updateAvailable && !fresh.error) {
+        onClose();
+      }
     } finally {
       setChecking(false);
     }

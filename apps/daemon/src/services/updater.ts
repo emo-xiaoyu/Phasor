@@ -29,26 +29,81 @@ export interface AppUpdateDownloadState {
   updatedAt: string;
 }
 
-function resolveCurrentVersion(): string {
-  const fromEnv = process.env.PHASOR_APP_VERSION?.trim();
-  if (fromEnv) return fromEnv.replace(/^v/i, '');
-  const candidates = [
+const FALLBACK_APP_VERSION = '4.1.0';
+
+function collectDefaultVersionManifestPaths(): string[] {
+  const paths: string[] = [];
+  const resourcesPath = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath;
+  if (resourcesPath) {
+    paths.push(
+      path.join(resourcesPath, 'app.asar', 'package.json'),
+      path.join(resourcesPath, 'app', 'package.json')
+    );
+  }
+  if (process.argv[1]) {
+    try {
+      const entryDir = path.dirname(path.resolve(process.argv[1]));
+      paths.push(
+        path.join(entryDir, 'package.json'),
+        path.resolve(entryDir, '..', 'package.json'),
+        path.resolve(entryDir, '..', 'app.asar', 'package.json'),
+        path.resolve(entryDir, '..', 'app', 'package.json'),
+        path.resolve(entryDir, '..', '..', 'package.json'),
+        path.resolve(entryDir, '..', '..', '..', 'package.json')
+      );
+    } catch {
+      // Ignore argv resolution errors
+    }
+  }
+  if (process.execPath) {
+    try {
+      const execDir = path.dirname(path.resolve(process.execPath));
+      paths.push(
+        path.join(execDir, 'resources', 'app.asar', 'package.json'),
+        path.join(execDir, 'resources', 'app', 'package.json'),
+        path.resolve(execDir, '..', 'Resources', 'app.asar', 'package.json'),
+        path.resolve(execDir, '..', 'Resources', 'app', 'package.json')
+      );
+    } catch {
+      // Ignore execPath resolution errors
+    }
+  }
+  paths.push(
     path.resolve(process.cwd(), 'package.json'),
     path.resolve(process.cwd(), 'apps', 'desktop', 'package.json')
-  ];
+  );
+  return [...new Set(paths)];
+}
+
+export function resolveCurrentVersion(opts?: {
+  envVersion?: string | null;
+  bundledVersion?: string | null;
+  candidatePaths?: string[];
+  fallbackVersion?: string;
+}): string {
+  const fromEnv = (opts?.envVersion ?? process.env.PHASOR_APP_VERSION)?.trim();
+  if (fromEnv) return fromEnv.replace(/^v/i, '');
+
+  const fromBundled = (opts?.bundledVersion ?? process.env.PHASOR_BUNDLED_VERSION)?.trim();
+  if (fromBundled) return fromBundled.replace(/^v/i, '');
+
+  const candidates = opts?.candidatePaths ?? collectDefaultVersionManifestPaths();
   for (const pkgPath of candidates) {
     try {
       if (fs.existsSync(pkgPath)) {
-        const parsed = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as { name?: string; version?: string };
+        const parsed = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as {
+          name?: string;
+          version?: string;
+        };
         if (parsed.version && (parsed.name === 'phasor' || parsed.name?.startsWith('@phasor/'))) {
-          return parsed.version.trim();
+          return parsed.version.trim().replace(/^v/i, '');
         }
       }
     } catch {
-      // Ignore read errors
+      // Ignore unreadable or non-JSON package manifests
     }
   }
-  return '0.2.1';
+  return (opts?.fallbackVersion ?? FALLBACK_APP_VERSION).replace(/^v/i, '');
 }
 
 export const PHASOR_CURRENT_VERSION = resolveCurrentVersion();
@@ -111,8 +166,12 @@ function pickPlatformAsset(
 }
 
 export async function checkForUpdates(
-  currentVersion = PHASOR_CURRENT_VERSION
+  currentVersionOverride?: string
 ): Promise<UpdateCheckResult> {
+  const currentVersion = (currentVersionOverride?.trim() || resolveCurrentVersion()).replace(
+    /^v/i,
+    ''
+  );
   const checkedAt = new Date().toISOString();
   try {
     const res = await fetch(RELEASES_API_URL, {

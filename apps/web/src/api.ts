@@ -984,10 +984,20 @@ export const api = {
       }
     ),
   getSystemDiagnostics: () => request<SystemDiagnostics>('/api/system/diagnostics'),
-  checkForUpdates: (currentVersion?: string) =>
-    request<AppUpdateCheckInfo>(
-      `/api/system/update-check${currentVersion ? `?currentVersion=${encodeURIComponent(currentVersion)}` : ''}`
-    ),
+  checkForUpdates: async (currentVersion?: string) => {
+    let resolvedVersion = currentVersion?.trim();
+    if (!resolvedVersion && typeof window !== 'undefined' && window.phasorDesktop?.getAppInfo) {
+      try {
+        const info = await window.phasorDesktop.getAppInfo();
+        resolvedVersion = info?.version?.trim();
+      } catch {
+        // Fallback to daemon version resolution
+      }
+    }
+    return request<AppUpdateCheckInfo>(
+      `/api/system/update-check${resolvedVersion ? `?currentVersion=${encodeURIComponent(resolvedVersion)}` : ''}`
+    );
+  },
   getAppUpdateStatus: () => request<AppUpdateDownloadInfo>('/api/system/update-status'),
   startAppUpdateDownload: (payload: {
     downloadUrl: string;
