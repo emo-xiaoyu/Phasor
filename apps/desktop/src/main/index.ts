@@ -852,7 +852,10 @@ if (!gotSingleInstanceLock) {
       }
       const masterKeyHex = loadOrCreateOsProtectedMasterKey();
       registerIpcHandlers();
-      const daemonUrl = await ensureDaemonRunning({ masterKeyHex });
+      const daemonUrl = await ensureDaemonRunning({
+        masterKeyHex,
+        appVersion: app.getVersion()
+      });
       activeDaemonUrl = daemonUrl;
       process.env.PHASOR_DAEMON_URL = daemonUrl;
       cdpManager.hookDownloadPartition('persist:phasor-default');

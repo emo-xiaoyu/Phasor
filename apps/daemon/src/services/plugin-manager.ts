@@ -679,9 +679,10 @@ export class PluginManager {
           : process.cwd();
     const candidates = [
       path.resolve(process.cwd(), 'marketplace', 'registry.json'),
-      path.resolve(currentDir, '../../../../marketplace/registry.json'),
+      path.resolve(currentDir, '../marketplace/registry.json'),
+      path.resolve(currentDir, '../../marketplace/registry.json'),
       path.resolve(currentDir, '../../../marketplace/registry.json'),
-      path.resolve(currentDir, '../../marketplace/registry.json')
+      path.resolve(currentDir, '../../../../marketplace/registry.json')
     ];
     for (const file of candidates) {
       if (fs.existsSync(file)) return file;

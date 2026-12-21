@@ -18,6 +18,7 @@ const DATA_DIR = process.env.PHASOR_DATA_DIR ?? path.join(os.homedir(), '.phasor
 interface HealthInfo {
   ok?: boolean;
   service?: string;
+  version?: string | null;
   bundleMtimeMs?: number | null;
   activeRunsCount?: number;
 }
@@ -39,15 +40,27 @@ async function probeHealth(url: string): Promise<HealthInfo | null> {
   }
 }
 
-async function shutdownStaleDaemonIfIdle(url: string, health: HealthInfo, daemonEntry: string): Promise<boolean> {
+async function shutdownStaleDaemonIfIdle(
+  url: string,
+  health: HealthInfo,
+  daemonEntry: string,
+  expectedVersion?: string
+): Promise<boolean> {
   if ((health.activeRunsCount ?? 0) > 0) return false;
+  const cleanExpectedVersion = expectedVersion?.trim().replace(/^v/i, '');
+  const cleanRunningVersion = health.version?.trim().replace(/^v/i, '');
+  const versionMismatch = Boolean(
+    cleanExpectedVersion && cleanRunningVersion !== cleanExpectedVersion
+  );
+
   let localMtimeMs: number | null = null;
   try {
     localMtimeMs = fs.statSync(daemonEntry).mtimeMs;
   } catch {
-    return false;
+    localMtimeMs = null;
   }
-  if (localMtimeMs === null || health.bundleMtimeMs === localMtimeMs) {
+  const mtimeMismatch = localMtimeMs !== null && health.bundleMtimeMs !== localMtimeMs;
+  if (!versionMismatch && !mtimeMismatch) {
     return false;
   }
   try {
@@ -131,13 +144,20 @@ async function selectAvailablePort(host: string, preferred: number): Promise<num
 
 export async function ensureDaemonRunning(options?: {
   masterKeyHex?: string;
+  appVersion?: string;
 }): Promise<string> {
   const daemonEntry = resolveDaemonEntry();
+  const appVersion = options?.appVersion?.trim();
   const existing = readLockFile();
   if (existing?.url) {
     const health = await probeHealth(existing.url);
     if (health) {
-      const restarted = await shutdownStaleDaemonIfIdle(existing.url, health, daemonEntry);
+      const restarted = await shutdownStaleDaemonIfIdle(
+        existing.url,
+        health,
+        daemonEntry,
+        appVersion
+      );
       if (!restarted) {
         return existing.url;
       }
@@ -147,7 +167,12 @@ export async function ensureDaemonRunning(options?: {
   const fallbackUrl = `http://${DEFAULT_HOST}:${DEFAULT_PORT}`;
   const fallbackHealth = await probeHealth(fallbackUrl);
   if (fallbackHealth) {
-    const restarted = await shutdownStaleDaemonIfIdle(fallbackUrl, fallbackHealth, daemonEntry);
+    const restarted = await shutdownStaleDaemonIfIdle(
+      fallbackUrl,
+      fallbackHealth,
+      daemonEntry,
+      appVersion
+    );
     if (!restarted) {
       return fallbackUrl;
     }
@@ -165,6 +190,7 @@ export async function ensureDaemonRunning(options?: {
     ELECTRON_RUN_AS_NODE: '1',
     PHASOR_PORT: String(selectedPort),
     PHASOR_DATA_DIR: DATA_DIR,
+    ...(appVersion ? { PHASOR_APP_VERSION: appVersion } : {}),
     ...(options?.masterKeyHex ? { PHASOR_MASTER_KEY_HEX: options.masterKeyHex } : {}),
     ...(webDist ? { PHASOR_WEB_DIST: webDist } : {})
   };
