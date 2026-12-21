@@ -907,6 +907,7 @@ fun TaskDetailScreen(
                             }
                         }
                     }
+                    }
 
                     if (!isAtBottom && blocks.isNotEmpty()) {
                         Surface(
