@@ -431,6 +431,9 @@ function migratePersistedState(parsed: Partial<PersistedState>): {
         parsed.settings?.pluginStates && typeof parsed.settings.pluginStates === 'object'
           ? parsed.settings.pluginStates
           : {},
+      pluginRegistries: Array.isArray(parsed.settings?.pluginRegistries)
+        ? parsed.settings.pluginRegistries
+        : [],
       permissions: (() => {
         const merged = { ...DEFAULT_SETTINGS.permissions, ...(parsed.settings?.permissions ?? {}) };
         if (shouldMigrateExecutionMode) {

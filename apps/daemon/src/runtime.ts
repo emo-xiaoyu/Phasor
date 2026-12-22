@@ -594,6 +594,11 @@ export class PhasorRuntime {
         const cur = this.store.getSettings();
         this.store.saveSettings({ ...cur, pluginStates: nextStates });
       },
+      getRegistrySources: () => this.store.getSettings().pluginRegistries ?? [],
+      saveRegistrySources: (nextRegistries) => {
+        const cur = this.store.getSettings();
+        this.store.saveSettings({ ...cur, pluginRegistries: nextRegistries });
+      },
       getWorkspaceDirs: () => {
         const settings = this.store.getSettings();
         const dirs = new Set<string>();

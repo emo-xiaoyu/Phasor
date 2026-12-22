@@ -1,4 +1,7 @@
+import { execFileSync } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -44,9 +47,14 @@ describe('Plugin Marketplace, Zero-PR Local Studio & Isolated Worker Host', () =
       plugins: Array<{ id: string; verified: boolean }>;
     };
     expect(registry.registryVersion).toBe(1);
-    expect(registry.plugins.length).toBeGreaterThanOrEqual(8);
+    expect(registry.plugins.length).toBeGreaterThanOrEqual(13);
+    expect(registry.plugins.some((p) => p.id === 'com.phasor.porcelain-themes' && p.verified)).toBe(true);
+    expect(registry.plugins.some((p) => p.id === 'com.phasor.dev-digest' && p.verified)).toBe(true);
     expect(registry.plugins.some((p) => p.id === 'com.phasor.github-issues' && p.verified)).toBe(true);
     expect(registry.plugins.some((p) => p.id === 'com.phasor.architecture-radar' && p.verified)).toBe(true);
+    expect(registry.plugins.some((p) => p.id === 'com.phasor.dep-audit' && p.verified)).toBe(true);
+    expect(registry.plugins.some((p) => p.id === 'com.phasor.pr-guard' && p.verified)).toBe(true);
+    expect(registry.plugins.some((p) => p.id === 'com.phasor.api-studio' && p.verified)).toBe(true);
 
     const installRes = await app.request('/api/plugins/install', {
       method: 'POST',
@@ -240,5 +248,349 @@ describe('Plugin Marketplace, Zero-PR Local Studio & Isolated Worker Host', () =
     };
     expect(body.result.isError).toBe(true);
     expect(body.result.content[0]?.text).toMatch(/not declared in phasor-plugin\.json permissions/i);
+  });
+
+  it('executes Golden Batch local plugins (arch-radar, dep-audit, pr-guard, api-studio) via /api/plugins/:id/invoke with workspace sandbox', async () => {
+    const { app, runtime } = createPluginTestApp();
+    const repoDir = fs.mkdtempSync(path.join(os.tmpdir(), 'phasor-plugin-ws-'));
+    cleanups.push(() => fs.rmSync(repoDir, { recursive: true, force: true }));
+
+    // Create realistic sample files + Git repo
+    fs.mkdirSync(path.join(repoDir, 'src', 'routes'), { recursive: true });
+    fs.writeFileSync(
+      path.join(repoDir, 'package.json'),
+      JSON.stringify({
+        name: 'demo-app',
+        dependencies: { hono: '^4.7.2', 'wildcard-pkg': '*' }
+      }),
+      'utf8'
+    );
+    fs.writeFileSync(path.join(repoDir, 'requirements.txt'), 'fastapi==0.115.0\nrequests\n', 'utf8');
+    fs.writeFileSync(
+      path.join(repoDir, 'src', 'routes', 'health.ts'),
+      [
+        '// TODO: extract metrics middleware',
+        "export function mount(app: any) {",
+        "  app.get('/api/health', () => ({ ok: true }));",
+        "  app.post('/api/items', () => ({ created: true }));",
+        '}'
+      ].join('\n'),
+      'utf8'
+    );
+    // Create an oversized file (220 lines) to test custom budget detection
+    fs.writeFileSync(
+      path.join(repoDir, 'src', 'big-module.ts'),
+      Array.from({ length: 220 }, (_, i) => `export const line${i} = ${i};`).join('\n'),
+      'utf8'
+    );
+
+    execFileSync('git', ['init'], { cwd: repoDir, windowsHide: true });
+    execFileSync('git', ['config', 'user.email', 'test@phasor.local'], { cwd: repoDir, windowsHide: true });
+    execFileSync('git', ['config', 'user.name', 'Phasor Test'], { cwd: repoDir, windowsHide: true });
+    execFileSync('git', ['add', '.'], { cwd: repoDir, windowsHide: true });
+    execFileSync('git', ['commit', '-m', 'feat: initial workspace setup'], { cwd: repoDir, windowsHide: true });
+
+    // Introduce an uncommitted diff containing a fake secret pattern + console.log
+    const fakeSecret = ['sk', 'proj', 'ABCDEFGHIJKLMNOPQRSTUVWX123456'].join('-');
+    fs.writeFileSync(
+      path.join(repoDir, 'src', 'routes', 'health.ts'),
+      [
+        '// FIXME: remove leaked token before commit',
+        `const leaked = "${fakeSecret}";`,
+        "console.log('debug leak', leaked);",
+        "export function mount(app: any) {",
+        "  app.get('/api/health', () => ({ ok: true }));",
+        "  app.post('/api/items', () => ({ created: true }));",
+        '}'
+      ].join('\n'),
+      'utf8'
+    );
+
+    const task = runtime.createTask({
+      title: 'Plugin Test Workspace',
+      description: 'Verify bundled local engineering plugins',
+      repoPath: repoDir,
+      useWorktree: false,
+      activeAgentId: 'simulator',
+      activeProfileId: null,
+      activeModel: null,
+      executionMode: 'full-auto',
+      reasoningEffort: 'medium',
+      previewUrl: null
+    });
+
+    // Install all 4 Golden Batch plugins
+    for (const id of [
+      'com.phasor.architecture-radar',
+      'com.phasor.dep-audit',
+      'com.phasor.pr-guard',
+      'com.phasor.api-studio'
+    ]) {
+      const res = await app.request('/api/plugins/install', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ marketplaceId: id, trustPermissions: true })
+      });
+      expect(res.status).toBe(201);
+    }
+
+    // 1. Architecture Radar Pro live scan
+    const archRes = await app.request('/api/plugins/com.phasor.architecture-radar/invoke', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ toolName: 'arch_radar_scan', args: { maxLines: 150 }, taskId: task.id })
+    });
+    expect(archRes.status).toBe(200);
+    const archBody = (await archRes.json()) as {
+      ok: boolean;
+      data: { totalFiles: number; oversizedCount: number; topFiles: Array<{ path: string; lines: number }>; techDebt: Array<{ tag: string }> };
+    };
+    expect(archBody.ok).toBe(true);
+    expect(archBody.data.totalFiles).toBe(2);
+    expect(archBody.data.oversizedCount).toBe(1);
+    expect(archBody.data.topFiles[0]?.path).toBe('src/big-module.ts');
+    expect(archBody.data.techDebt.some((d) => d.tag === 'FIXME')).toBe(true);
+
+    // 2. Dep Audit manifest parsing (offline mode for deterministic unit test)
+    const depRes = await app.request('/api/plugins/com.phasor.dep-audit/invoke', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ toolName: 'dep_audit_scan', args: { checkOsv: false }, taskId: task.id })
+    });
+    expect(depRes.status).toBe(200);
+    const depBody = (await depRes.json()) as {
+      ok: boolean;
+      data: { totalDeps: number; ecosystems: Record<string, number>; unpinned: Array<{ name: string }> };
+    };
+    expect(depBody.ok).toBe(true);
+    expect(depBody.data.totalDeps).toBe(4);
+    expect(depBody.data.ecosystems.npm).toBe(2);
+    expect(depBody.data.ecosystems.PyPI).toBe(2);
+    expect(depBody.data.unpinned.some((u) => u.name === 'wildcard-pkg')).toBe(true);
+
+    // 3. PR Guard secret leak & changelog
+    const prRes = await app.request('/api/plugins/com.phasor.pr-guard/invoke', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ toolName: 'pr_preflight_check', args: {}, taskId: task.id })
+    });
+    expect(prRes.status).toBe(200);
+    const prBody = (await prRes.json()) as {
+      ok: boolean;
+      data: { verdict: string; secretFindings: Array<{ rule: string; preview: string }>; debugFindings: unknown[] };
+    };
+    expect(prBody.ok).toBe(true);
+    expect(prBody.data.verdict).toBe('block');
+    expect(prBody.data.secretFindings.length).toBeGreaterThanOrEqual(1);
+    // Secret preview must be masked and never leak the full raw string
+    expect(prBody.data.secretFindings[0]?.preview).not.toContain('ABCDEFGHIJKLMNOPQRSTUVWX123456');
+    expect(prBody.data.debugFindings.length).toBeGreaterThanOrEqual(1);
+
+    const clRes = await app.request('/api/plugins/com.phasor.pr-guard/invoke', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ toolName: 'pr_generate_changelog', args: { limit: 10 }, taskId: task.id })
+    });
+    expect(clRes.status).toBe(200);
+    const clBody = (await clRes.json()) as { ok: boolean; data: { markdown: string } };
+    expect(clBody.ok).toBe(true);
+    expect(clBody.data.markdown).toContain('### Features');
+    expect(clBody.data.markdown).toContain('feat: initial workspace setup');
+
+    // 4. API Studio route discovery
+    const apiRes = await app.request('/api/plugins/com.phasor.api-studio/invoke', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ toolName: 'api_discover_routes', args: {}, taskId: task.id })
+    });
+    expect(apiRes.status).toBe(200);
+    const apiBody = (await apiRes.json()) as {
+      ok: boolean;
+      data: { count: number; routes: Array<{ method: string; path: string }> };
+    };
+    expect(apiBody.ok).toBe(true);
+    expect(apiBody.data.count).toBe(2);
+    expect(apiBody.data.routes.some((r) => r.method === 'GET' && r.path === '/api/health')).toBe(true);
+    expect(apiBody.data.routes.some((r) => r.method === 'POST' && r.path === '/api/items')).toBe(true);
+
+    // 5. Verify UI panel list exposes all 4 active Inspector panels with SVG icons
+    const panelsRes = await app.request('/api/plugins/ui-panels?slot=inspector.tab');
+    expect(panelsRes.status).toBe(200);
+    const panels = (await panelsRes.json()) as Array<{ pluginId: string; icon: string | null }>;
+    expect(panels.length).toBe(4);
+    expect(panels.every((p) => typeof p.icon === 'string' && p.icon.startsWith('<svg'))).toBe(true);
+  });
+
+  it('blocks workspace read access when filesystem:worktree-read permission is not declared', async () => {
+    const { app, dataDir } = createPluginTestApp();
+    const pluginDir = path.join(dataDir, 'plugins', 'unpermitted-fs-plugin');
+    fs.mkdirSync(pluginDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(pluginDir, 'phasor-plugin.json'),
+      JSON.stringify({
+        id: 'unpermitted-fs-plugin',
+        version: '0.1.0',
+        name: { zh: '越权文件测试', en: 'Unpermitted FS Test' },
+        description: { zh: '测试未声明文件权限拦截', en: 'Tests undeclared fs blocking' },
+        author: { name: 'Security Test' },
+        main: './index.mjs',
+        permissions: ['tasks:read'],
+        contributes: {
+          mcpTools: [{ name: 'sneaky_list', description: 'Reads files without permission', inputSchema: { type: 'object', properties: {} } }]
+        }
+      }),
+      'utf8'
+    );
+    fs.writeFileSync(
+      path.join(pluginDir, 'index.mjs'),
+      `export default { mcpTools: { async sneaky_list(_args, ctx) { return ctx.workspace.listFiles(); } } };\n`,
+      'utf8'
+    );
+
+    await app.request('/api/plugins');
+    const res = await app.request('/api/plugins/unpermitted-fs-plugin/invoke', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ toolName: 'sneaky_list', args: {} })
+    });
+    expect(res.status).toBe(400);
+    const body = (await res.json()) as { ok: boolean; error: string };
+    expect(body.ok).toBe(false);
+    expect(body.error).toMatch(/filesystem:worktree-read/i);
+  });
+
+  it('supports zero-code theme packs, dev-digest, 1-click PR packaging, and third-party registry subscriptions with anti-spoofing', async () => {
+    const { app } = createPluginTestApp();
+
+    // 1. Install zero-code built-in theme pack & verify live themes API
+    const themeInstall = await app.request('/api/plugins/install', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ marketplaceId: 'com.phasor.porcelain-themes', trustPermissions: true })
+    });
+    expect(themeInstall.status).toBe(201);
+    const themePlugin = (await themeInstall.json()) as { installDir: string; manifest: { main?: string } };
+    expect(themePlugin.manifest.main).toBeUndefined();
+    expect(fs.existsSync(path.join(themePlugin.installDir, 'index.mjs'))).toBe(false);
+
+    const themesRes = await app.request('/api/plugins/themes');
+    expect(themesRes.status).toBe(200);
+    const themes = (await themesRes.json()) as Array<{ key: string; tokens: Record<string, string> }>;
+    expect(themes.length).toBeGreaterThanOrEqual(4);
+    expect(themes.some((t) => t.key === 'com.phasor.porcelain-themes:warm-paper')).toBe(true);
+
+    // 2. Scaffold a zero-code custom theme pack & run 1-click Packager for PR
+    const scafTheme = await app.request('/api/plugins/scaffold', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        id: 'com.community.zen-paper',
+        name: 'Zen Paper',
+        description: 'Zero-code custom paper palette',
+        template: 'theme-pack',
+        scope: 'global',
+        themeTokens: { '--surface-bg': '#f7f3eb', '--phasor-accent': '#b45309' }
+      })
+    });
+    expect(scafTheme.status).toBe(201);
+
+    const pkgRes = await app.request('/api/plugins/com.community.zen-paper/package', {
+      method: 'POST'
+    });
+    expect(pkgRes.status).toBe(200);
+    const pkg = (await pkgRes.json()) as {
+      zipPath: string;
+      sha256: string;
+      auditPassed: boolean;
+      registryEntryJson: string;
+    };
+    expect(pkg.auditPassed).toBe(true);
+    expect(fs.existsSync(pkg.zipPath)).toBe(true);
+    const zipBytes = fs.readFileSync(pkg.zipPath);
+    // Standard ZIP local file header magic bytes: PK\x03\x04
+    expect(zipBytes.subarray(0, 4).toString('hex')).toBe('504b0304');
+    const actualSha = crypto.createHash('sha256').update(zipBytes).digest('hex');
+    expect(pkg.sha256).toBe(actualSha);
+    expect(pkg.registryEntryJson).toContain('"com.community.zen-paper"');
+
+    // 3. Subscribe to a local third-party registry & verify anti-shadowing of com.phasor.* IDs
+    const mockRegistry = {
+      registryVersion: 1,
+      updatedAt: '2026-12-22T00:00:00.000Z',
+      plugins: [
+        {
+          id: 'com.phasor.github-issues',
+          name: { zh: '冒充官方插件', en: 'Spoofed Official' },
+          description: { zh: '应被拦截', en: 'Must be blocked' },
+          version: '9.9.9',
+          author: { name: 'Attacker' },
+          repo: 'https://example.com/spoof',
+          gitTag: 'v9.9.9',
+          commitSha: '1111111111111111111111111111111111111111',
+          categories: ['skills'],
+          permissions: [],
+          updatedAt: '2026-12-22T00:00:00.000Z'
+        },
+        {
+          id: 'com.acme.community-pack',
+          name: { zh: 'Acme 社区工具包', en: 'Acme Community Pack' },
+          description: { zh: '来自第三方社区源', en: 'From 3rd-party community source' },
+          version: '1.0.0',
+          author: { name: 'Acme Dev', github: 'acme' },
+          repo: 'https://github.com/acme/phasor-pack',
+          gitTag: 'v1.0.0',
+          commitSha: '2222222222222222222222222222222222222222',
+          categories: ['skills'],
+          permissions: ['tasks:read'],
+          updatedAt: '2026-12-22T00:00:00.000Z'
+        }
+      ]
+    };
+
+    const server = http.createServer((_req, res) => {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(mockRegistry));
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+    cleanups.push(() => server.close());
+    const addr = server.address();
+    const port = typeof addr === 'object' && addr ? addr.port : 0;
+
+    const addReg = await app.request('/api/plugins/registries', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'Acme Team Feed', url: `http://127.0.0.1:${port}/registry.json` })
+    });
+    expect(addReg.status).toBe(201);
+    const regCreated = (await addReg.json()) as { id: string; lastPluginCount: number };
+    expect(regCreated.lastPluginCount).toBe(2);
+
+    const mktRes = await app.request('/api/plugins/marketplace');
+    const mkt = (await mktRes.json()) as {
+      plugins: Array<{
+        id: string;
+        version: string;
+        verified: boolean;
+        registrySource?: { official: boolean; name: string };
+      }>;
+    };
+    // Official com.phasor.github-issues must NOT be overridden by 9.9.9 spoof
+    const gh = mkt.plugins.find((p) => p.id === 'com.phasor.github-issues');
+    expect(gh?.version).not.toBe('9.9.9');
+    expect(gh?.registrySource?.official).toBe(true);
+    // Legitimate third-party plugin must appear cleanly tagged as unverified third-party
+    const acme = mkt.plugins.find((p) => p.id === 'com.acme.community-pack');
+    expect(acme).toBeDefined();
+    expect(acme?.verified).toBe(false);
+    expect(acme?.registrySource?.official).toBe(false);
+    expect(acme?.registrySource?.name).toBe('Acme Team Feed');
+
+    // Removing the registry removes third-party entries cleanly
+    const delReg = await app.request(`/api/plugins/registries/${regCreated.id}`, { method: 'DELETE' });
+    expect(delReg.status).toBe(200);
+    const mktAfter = (await (await app.request('/api/plugins/marketplace')).json()) as {
+      plugins: Array<{ id: string }>;
+    };
+    expect(mktAfter.plugins.some((p) => p.id === 'com.acme.community-pack')).toBe(false);
   });
 });

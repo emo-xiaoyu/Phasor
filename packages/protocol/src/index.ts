@@ -14,7 +14,7 @@ import {
   BotWorkItemSchema
 } from './bot.js';
 import { CanvasPipelineEdgeSchema } from './canvas.js';
-import { StoredPluginStateSchema } from './plugins.js';
+import { PluginRegistrySourceSchema, StoredPluginStateSchema } from './plugins.js';
 import {
   AcpProtocolModeSchema,
   AcpToolKindSchema,
@@ -1459,6 +1459,7 @@ export type ExperimentalLabSettings = z.infer<typeof ExperimentalLabSettingsSche
 
 export const GeneralSettingsSchema = z.object({
   surfaceTheme: z.enum(['porcelain', 'frost', 'slate']).default('porcelain'),
+  activePluginThemeId: z.string().nullable().default(null),
   uiDensity: z.enum(['comfortable', 'compact']).default('comfortable'),
   laserIntensity: z.enum(['standard', 'subtle', 'off']).default('standard'),
   traceIconPreset: TraceIconPresetSchema.default('porcelain-mono'),
@@ -2311,6 +2312,7 @@ export const PhasorSettingsSchema = z.object({
   notifications: NotificationSettingsSchema.default({}),
   taskPlugins: z.array(InstalledTaskPluginSchema).default([]),
   pluginStates: z.record(z.string(), z.lazy(() => StoredPluginStateSchema)).default({}),
+  pluginRegistries: z.array(z.lazy(() => PluginRegistrySourceSchema)).default([]),
   permissions: PermissionsSettingsSchema.default({}),
   git: GitWorktreeSettingsSchema.default({}),
   projects: z.array(SavedProjectSchema).default([]),

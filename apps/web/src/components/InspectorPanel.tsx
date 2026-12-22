@@ -135,7 +135,15 @@ export function InspectorPanel() {
     if (!activePluginPanel) return;
     const onMessage = (e: MessageEvent) => {
       if (e.source !== pluginIframeRef.current?.contentWindow) return;
-      const data = e.data as { type?: string; prompt?: string } | undefined;
+      const data = e.data as
+        | {
+            type?: string;
+            prompt?: string;
+            requestId?: string;
+            toolName?: string;
+            args?: Record<string, unknown>;
+          }
+        | undefined;
       if (data?.type === 'phasor-plugin:ready') {
         postPluginContext();
       } else if (
@@ -145,6 +153,43 @@ export function InspectorPanel() {
         selectedTaskId
       ) {
         insertTextIntoComposer(selectedTaskId, data.prompt.trim());
+      } else if (
+        data?.type === 'phasor-plugin:rpc' &&
+        typeof data.requestId === 'string' &&
+        typeof data.toolName === 'string'
+      ) {
+        const requestId = data.requestId;
+        const targetWin = pluginIframeRef.current?.contentWindow;
+        void api
+          .invokePluginTool(
+            activePluginPanel.pluginId,
+            data.toolName,
+            data.args && typeof data.args === 'object' ? data.args : {},
+            selectedTaskId ?? undefined
+          )
+          .then((res) => {
+            targetWin?.postMessage(
+              {
+                type: 'phasor:rpc-result',
+                requestId,
+                ok: Boolean(res.ok),
+                data: res.data,
+                error: res.error
+              },
+              '*'
+            );
+          })
+          .catch((err) => {
+            targetWin?.postMessage(
+              {
+                type: 'phasor:rpc-result',
+                requestId,
+                ok: false,
+                error: err instanceof Error ? err.message : String(err)
+              },
+              '*'
+            );
+          });
       }
     };
     window.addEventListener('message', onMessage);
@@ -794,17 +839,24 @@ export function InspectorPanel() {
             {pluginPanels.map((pl) => {
               const key = `${pl.pluginId}:${pl.panelId}`;
               const active = activePluginPanelKey === key;
+              const iconUri =
+                pl.icon && pl.icon.trim().startsWith('<svg')
+                  ? `data:image/svg+xml;utf8,${encodeURIComponent(pl.icon.trim())}`
+                  : null;
               return (
                 <button
                   key={key}
                   type="button"
                   onClick={() => setActivePluginPanelKey(active ? null : key)}
-                  className={`inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-0.5 font-medium transition ${
+                  className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-2 py-0.5 font-medium transition ${
                     active
-                      ? 'bg-slate-900 text-white shadow-2xs'
-                      : 'border border-slate-200/80 bg-white text-slate-700 hover:border-sky-300 hover:text-sky-700'
+                      ? 'border-sky-200 bg-sky-50 font-semibold text-sky-700 shadow-2xs'
+                      : 'border-slate-200/80 bg-white text-slate-700 hover:border-sky-200 hover:bg-sky-50/40 hover:text-sky-700'
                   }`}
                 >
+                  {iconUri && (
+                    <img src={iconUri} alt="" width={13} height={13} className="shrink-0 object-contain" />
+                  )}
                   <span>{isZh ? pl.title.zh : pl.title.en}</span>
                 </button>
               );

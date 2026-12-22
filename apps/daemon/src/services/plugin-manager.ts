@@ -6,6 +6,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Worker } from 'node:worker_threads';
 import {
+  type ActivePluginTheme,
   type CustomAcpAgentConfig,
   type CustomMcpServer,
   type InstallPluginInput,
@@ -14,7 +15,9 @@ import {
   MarketplaceRegistrySchema,
   type PhasorPluginManifest,
   PhasorPluginManifestSchema,
+  type PluginPackageResult,
   type PluginPermission,
+  type PluginRegistrySource,
   type PluginUiSlot,
   type PromptSnippet,
   type RuntimePluginInfo,
@@ -24,7 +27,9 @@ import {
   type StoredPluginState,
   type UpdatePluginStateInput
 } from '@phasor/protocol';
+import { buildBundledPluginSource } from './builtin-plugins.js';
 import type { McpToolDefinition } from './mcp-server.js';
+import { packageLocalPluginForMarketplace } from './plugin-packager.js';
 
 export interface SyncedPluginTaskDraft {
   externalId?: string;
@@ -87,7 +92,15 @@ function compareSemVer(candidate: string, current: string): number {
 }
 
 const ISOLATED_WORKER_SCRIPT = `
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
 import { parentPort, workerData } from 'node:worker_threads';
+
+const IGNORED_DIRS = new Set([
+  '.git', 'node_modules', 'dist', 'build', '.next', '.nuxt', '.turbo',
+  'coverage', 'target', 'vendor', '.venv', '__pycache__', '.gradle', 'out', 'Pods', '.cache'
+]);
 
 function isAllowedNetworkHost(hostname, permissions) {
   const host = String(hostname || '').toLowerCase();
@@ -143,15 +156,147 @@ async function checkedRequest(url, options = {}, permissions = []) {
   return { ok: res.ok, status: res.status, text };
 }
 
+function createWorkspaceApi(rootDir, permissions) {
+  const requirePerm = () => {
+    if (!permissions.includes('filesystem:worktree-read')) {
+      throw new Error('Workspace read access requires "filesystem:worktree-read" permission in phasor-plugin.json');
+    }
+    if (!rootDir || !fs.existsSync(rootDir)) {
+      throw new Error('No active workspace directory is available for this task');
+    }
+    return path.resolve(rootDir);
+  };
+
+  const resolveInside = (base, relPath) => {
+    const clean = String(relPath || '').replace(/^[/\\\\]+/, '');
+    const target = path.resolve(base, clean);
+    const rel = path.relative(base, target);
+    if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) {
+      throw new Error('Access outside workspace root is denied');
+    }
+    return target;
+  };
+
+  const runGit = (base, args) => {
+    try {
+      return execFileSync('git', args, {
+        cwd: base,
+        encoding: 'utf8',
+        windowsHide: true,
+        timeout: 5000,
+        maxBuffer: 2 * 1024 * 1024,
+        stdio: ['ignore', 'pipe', 'pipe']
+      });
+    } catch {
+      return '';
+    }
+  };
+
+  return {
+    root: rootDir || null,
+    listFiles(opts = {}) {
+      const base = requirePerm();
+      const maxFiles = Math.min(Math.max(Number(opts.maxFiles || 400), 1), 1500);
+      const extSet = Array.isArray(opts.extensions) && opts.extensions.length > 0
+        ? new Set(opts.extensions.map((e) => String(e).toLowerCase()))
+        : null;
+      const includeLineCount = Boolean(opts.includeLineCount);
+      const files = [];
+      let truncated = false;
+
+      const walk = (dir, depth) => {
+        if (depth > 8 || truncated) return;
+        let entries;
+        try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+        for (const ent of entries) {
+          if (truncated) return;
+          if (ent.isDirectory()) {
+            if (IGNORED_DIRS.has(ent.name)) continue;
+            walk(path.join(dir, ent.name), depth + 1);
+          } else if (ent.isFile()) {
+            const full = path.join(dir, ent.name);
+            const ext = path.extname(ent.name).toLowerCase();
+            if (extSet && !extSet.has(ext)) continue;
+            let st;
+            try { st = fs.statSync(full); } catch { continue; }
+            const rel = path.relative(base, full).replace(/\\\\/g, '/');
+            const rec = { path: rel, size: st.size, ext };
+            if (includeLineCount && st.size <= 512 * 1024) {
+              try {
+                const raw = fs.readFileSync(full, 'utf8');
+                rec.lines = raw ? raw.split(/\\r?\\n/).length : 0;
+              } catch {
+                rec.lines = 0;
+              }
+            }
+            files.push(rec);
+            if (files.length >= maxFiles) {
+              truncated = true;
+              return;
+            }
+          }
+        }
+      };
+
+      walk(base, 0);
+      return { root: base, truncated, files };
+    },
+    readText(relPath, maxBytes = 262144) {
+      const base = requirePerm();
+      const target = resolveInside(base, relPath);
+      const limit = Math.min(Math.max(Number(maxBytes || 262144), 1024), 524288);
+      const fd = fs.openSync(target, 'r');
+      try {
+        const buf = Buffer.alloc(limit);
+        const bytesRead = fs.readSync(fd, buf, 0, limit, 0);
+        return buf.subarray(0, bytesRead).toString('utf8');
+      } finally {
+        fs.closeSync(fd);
+      }
+    },
+    gitStatus() {
+      const base = requirePerm();
+      const branch = runGit(base, ['rev-parse', '--abbrev-ref', 'HEAD']).trim() || 'HEAD';
+      const raw = runGit(base, ['status', '--porcelain=v1']);
+      const entries = raw
+        .split(/\\r?\\n/)
+        .filter((l) => l.length >= 4)
+        .map((l) => ({ status: l.slice(0, 2).trim() || 'M', path: l.slice(3).trim() }));
+      return { branch, entries };
+    },
+    gitDiff(maxChars = 120000) {
+      const base = requirePerm();
+      const cap = Math.min(Math.max(Number(maxChars || 120000), 4000), 200000);
+      const headDiff = runGit(base, ['diff', 'HEAD', '--unified=3']);
+      const combined = headDiff || (runGit(base, ['diff', '--unified=3']) + '\\n' + runGit(base, ['diff', '--cached', '--unified=3']));
+      return combined.slice(0, cap);
+    },
+    gitLog(limit = 25) {
+      const base = requirePerm();
+      const n = Math.min(Math.max(Number(limit || 25), 1), 80);
+      const raw = runGit(base, ['log', '-n', String(n), '--pretty=format:%h%x1f%s%x1f%an%x1f%ad', '--date=short']);
+      return raw
+        .split(/\\r?\\n/)
+        .filter(Boolean)
+        .map((line) => {
+          const [sha, subject, author, date] = line.split('\\x1f');
+          return { sha: sha || '', subject: subject || '', author: author || '', date: date || '' };
+        });
+    }
+  };
+}
+
 async function main() {
   const { entryFileUrl, hookKind, targetKey, payload, contextData } = workerData;
   const logs = [];
+  const workspaceRoot = contextData.task?.worktreePath || contextData.task?.repoPath || contextData.fallbackWorkspaceRoot || null;
   const ctx = {
     pluginId: contextData.pluginId,
     pluginDir: contextData.pluginDir,
     permissions: Object.freeze([...(contextData.permissions || [])]),
     config: Object.freeze({ ...(contextData.config || {}) }),
     task: contextData.task || null,
+    workspace: createWorkspaceApi(workspaceRoot, contextData.permissions || []),
     logger: {
       info: (msg) => logs.push({ level: 'info', msg: String(msg) }),
       warn: (msg) => logs.push({ level: 'warn', msg: String(msg) }),
@@ -223,398 +368,6 @@ main().catch((err) => {
 });
 `;
 
-function buildBundledPluginSource(entry: MarketplacePluginEntry): {
-  manifest: PhasorPluginManifest;
-  mainJs?: string;
-  skillMd?: { slug: string; content: string };
-  uiHtml?: string;
-} {
-  const baseManifest: PhasorPluginManifest = {
-    id: entry.id,
-    name: entry.name,
-    version: entry.version,
-    description: entry.description,
-    author: entry.author,
-    repository: entry.repo,
-    license: 'GPL-3.0-or-later',
-    categories: entry.categories,
-    minPhasorVersion: entry.minPhasorVersion,
-    permissions: entry.permissions,
-    configSchema: entry.configSchema,
-    main: './index.mjs',
-    contributes: {
-      taskSources: [],
-      mcpTools: [],
-      mcpServers: [],
-      skills: [],
-      specialists: [],
-      slashCommands: [],
-      acpAgents: [],
-      workflowNodes: [],
-      browserRecipes: [],
-      uiPanels: [],
-      themes: []
-    }
-  };
-
-  switch (entry.id) {
-    case 'com.phasor.github-issues':
-      baseManifest.contributes.taskSources = [{ id: 'github', supportsTwoWaySync: false }];
-      baseManifest.contributes.mcpTools = [
-        {
-          name: 'github_list_repo_issues',
-          description: 'Fetch open GitHub issues from the repository configured in the GitHub Issues plugin.',
-          inputSchema: {
-            type: 'object',
-            properties: {
-              limit: { type: 'number', description: 'Max issues to fetch (1-30)' }
-            }
-          }
-        }
-      ];
-      return {
-        manifest: baseManifest,
-        mainJs: `export default {
-  taskSources: {
-    github: {
-      async pullTasks(ctx) {
-        const repo = (ctx.config.repo || '').trim();
-        if (!repo) throw new Error('请在插件配置中填写 GitHub 仓库 (owner/repo)');
-        const labels = (ctx.config.labels || '').trim();
-        const qs = new URLSearchParams({ state: 'open', per_page: '15' });
-        if (labels) qs.set('labels', labels);
-        const headers = { Accept: 'application/vnd.github+json', 'User-Agent': 'Phasor-Plugin' };
-        if (ctx.config.token) headers.Authorization = \`Bearer \${ctx.config.token}\`;
-        const issues = await ctx.http.requestJson(\`https://api.github.com/repos/\${repo}/issues?\${qs}\`, { headers });
-        return (Array.isArray(issues) ? issues : [])
-          .filter((it) => !it.pull_request)
-          .map((it) => ({
-            externalId: String(it.number),
-            title: \`[GH #\${it.number}] \${it.title}\`,
-            description: String(it.body || '').slice(0, 2000)
-          }));
-      }
-    }
-  },
-  mcpTools: {
-    async github_list_repo_issues(args, ctx) {
-      const repo = (ctx.config.repo || '').trim();
-      if (!repo) return { error: 'Repository (owner/repo) is not configured in com.phasor.github-issues' };
-      const limit = Math.min(Math.max(Number(args.limit || 10), 1), 30);
-      const headers = { Accept: 'application/vnd.github+json', 'User-Agent': 'Phasor-Plugin' };
-      if (ctx.config.token) headers.Authorization = \`Bearer \${ctx.config.token}\`;
-      const issues = await ctx.http.requestJson(\`https://api.github.com/repos/\${repo}/issues?state=open&per_page=\${limit}\`, { headers });
-      return (Array.isArray(issues) ? issues : [])
-        .filter((it) => !it.pull_request)
-        .map((it) => ({ number: it.number, title: it.title, url: it.html_url, state: it.state }));
-    }
-  }
-};\n`
-      };
-
-    case 'com.phasor.linear-sync':
-      baseManifest.contributes.taskSources = [{ id: 'linear', supportsTwoWaySync: false }];
-      baseManifest.contributes.mcpTools = [
-        {
-          name: 'linear_list_team_issues',
-          description: 'Query active Linear issues for the configured Team Key.',
-          inputSchema: { type: 'object', properties: {} }
-        }
-      ];
-      return {
-        manifest: baseManifest,
-        mainJs: `const QUERY = \`query($team: String!) {
-  issues(filter: { team: { key: { eq: $team } }, state: { type: { nin: ["completed", "canceled"] } } }, first: 15) {
-    nodes { identifier title description priorityLabel url }
-  }
-}\`;
-
-export default {
-  taskSources: {
-    linear: {
-      async pullTasks(ctx) {
-        const team = (ctx.config.team || '').trim();
-        const token = (ctx.config.token || '').trim();
-        if (!team || !token) throw new Error('请在插件配置中填写 Linear Team Key 与 API Key');
-        const res = await ctx.http.requestJson('https://api.linear.app/graphql', {
-          method: 'POST',
-          headers: { Authorization: token },
-          body: { query: QUERY, variables: { team } }
-        });
-        const nodes = res?.data?.issues?.nodes || [];
-        return nodes.map((n) => ({
-          externalId: n.identifier,
-          title: \`[\${n.identifier}] \${n.title}\`,
-          description: String(n.description || n.url || '').slice(0, 2000)
-        }));
-      }
-    }
-  },
-  mcpTools: {
-    async linear_list_team_issues(_args, ctx) {
-      const team = (ctx.config.team || '').trim();
-      const token = (ctx.config.token || '').trim();
-      if (!team || !token) return { error: 'Linear Team Key or API Key not configured' };
-      const res = await ctx.http.requestJson('https://api.linear.app/graphql', {
-        method: 'POST',
-        headers: { Authorization: token },
-        body: { query: QUERY, variables: { team } }
-      });
-      return res?.data?.issues?.nodes || [];
-    }
-  }
-};\n`
-      };
-
-    case 'com.phasor.jira-jql':
-      baseManifest.contributes.taskSources = [{ id: 'jira', supportsTwoWaySync: false }];
-      return {
-        manifest: baseManifest,
-        mainJs: `export default {
-  taskSources: {
-    jira: {
-      async pullTasks(ctx) {
-        const base = (ctx.config.endpoint || '').trim().replace(/\\/+$/, '');
-        const token = (ctx.config.token || '').trim();
-        if (!base || !token) throw new Error('请在插件配置中填写 Jira 地址与 API Token');
-        const jql = (ctx.config.jql || 'order by updated DESC').trim();
-        const email = (ctx.config.email || '').trim();
-        const auth = email
-          ? 'Basic ' + Buffer.from(\`\${email}:\${token}\`).toString('base64')
-          : \`Bearer \${token}\`;
-        const qs = new URLSearchParams({ jql, maxResults: '15', fields: 'summary,description,status' });
-        const data = await ctx.http.requestJson(\`\${base}/rest/api/2/search?\${qs}\`, {
-          headers: { Authorization: auth, Accept: 'application/json' }
-        });
-        return (data?.issues || []).map((it) => ({
-          externalId: it.key,
-          title: \`[Jira \${it.key}] \${it.fields?.summary || it.key}\`,
-          description: typeof it.fields?.description === 'string' ? it.fields.description.slice(0, 2000) : ''
-        }));
-      }
-    }
-  }
-};\n`
-      };
-
-    case 'com.phasor.gitlab-issues':
-      baseManifest.contributes.taskSources = [{ id: 'gitlab', supportsTwoWaySync: false }];
-      return {
-        manifest: baseManifest,
-        mainJs: `export default {
-  taskSources: {
-    gitlab: {
-      async pullTasks(ctx) {
-        const base = (ctx.config.endpoint || 'https://gitlab.com').trim().replace(/\\/+$/, '');
-        const project = (ctx.config.project || '').trim();
-        if (!project) throw new Error('请在插件配置中填写 GitLab 项目路径或 ID');
-        const headers = {};
-        if (ctx.config.token) headers['PRIVATE-TOKEN'] = ctx.config.token.trim();
-        const list = await ctx.http.requestJson(
-          \`\${base}/api/v4/projects/\${encodeURIComponent(project)}/issues?state=opened&per_page=15\`,
-          { headers }
-        );
-        return (Array.isArray(list) ? list : []).map((it) => ({
-          externalId: String(it.iid),
-          title: \`[GL #\${it.iid}] \${it.title}\`,
-          description: String(it.description || '').slice(0, 2000)
-        }));
-      }
-    }
-  }
-};\n`
-      };
-
-    case 'com.phasor.feishu-meego':
-      baseManifest.contributes.taskSources = [{ id: 'feishu-meego', supportsTwoWaySync: false }];
-      return {
-        manifest: baseManifest,
-        mainJs: `export default {
-  taskSources: {
-    'feishu-meego': {
-      async pullTasks(ctx) {
-        const base = (ctx.config.endpoint || 'https://project.feishu.cn').trim().replace(/\\/+$/, '');
-        const space = (ctx.config.space || '').trim();
-        const token = (ctx.config.token || '').trim();
-        const typeKey = (ctx.config.workItemType || 'story').trim();
-        if (!space || !token) throw new Error('请填写飞书项目空间 Key 与访问 Token');
-        const res = await ctx.http.requestJson(
-          \`\${base}/open_api/\${encodeURIComponent(space)}/work_item/\${encodeURIComponent(typeKey)}/query\`,
-          {
-            method: 'POST',
-            headers: { 'X-Plugin-Token': token },
-            body: { page_num: 1, page_size: 15 }
-          }
-        );
-        const items = res?.data || [];
-        return (Array.isArray(items) ? items : []).map((it) => ({
-          externalId: String(it.id),
-          title: \`[Meego #\${it.id}] \${it.name || 'Work Item'}\`,
-          description: String(it.description || '').slice(0, 2000)
-        }));
-      }
-    }
-  }
-};\n`
-      };
-
-    case 'com.phasor.zentao-sync':
-      baseManifest.contributes.taskSources = [{ id: 'zentao', supportsTwoWaySync: false }];
-      return {
-        manifest: baseManifest,
-        mainJs: `export default {
-  taskSources: {
-    zentao: {
-      async pullTasks(ctx) {
-        const base = (ctx.config.endpoint || '').trim().replace(/\\/+$/, '');
-        const project = (ctx.config.project || '').trim();
-        const token = (ctx.config.token || '').trim();
-        if (!base || !project || !token) throw new Error('请填写禅道地址、项目 ID 与 Token');
-        const res = await ctx.http.requestJson(
-          \`\${base}/api.php/v1/projects/\${encodeURIComponent(project)}/tasks?limit=15\`,
-          { headers: { Token: token } }
-        );
-        const tasks = res?.tasks || [];
-        return (Array.isArray(tasks) ? tasks : []).map((t) => ({
-          externalId: String(t.id),
-          title: \`[禅道 #\${t.id}] \${t.name}\`,
-          description: String(t.desc || '').replace(/<[^>]+>/g, '').slice(0, 2000)
-        }));
-      }
-    }
-  }
-};\n`
-      };
-
-    case 'com.phasor.tapd-sync':
-      baseManifest.contributes.taskSources = [{ id: 'tapd', supportsTwoWaySync: false }];
-      return {
-        manifest: baseManifest,
-        mainJs: `export default {
-  taskSources: {
-    tapd: {
-      async pullTasks(ctx) {
-        const wsId = (ctx.config.workspaceId || '').trim();
-        const token = (ctx.config.token || '').trim();
-        if (!wsId || !token) throw new Error('请填写 TAPD Workspace ID 与访问令牌');
-        const auth = ctx.config.apiUser
-          ? 'Basic ' + Buffer.from(\`\${ctx.config.apiUser.trim()}:\${token}\`).toString('base64')
-          : \`Bearer \${token}\`;
-        const res = await ctx.http.requestJson(
-          \`https://api.tapd.cn/stories?workspace_id=\${encodeURIComponent(wsId)}&limit=15\`,
-          { headers: { Authorization: auth } }
-        );
-        const rows = res?.data || [];
-        return (Array.isArray(rows) ? rows : []).map((row) => {
-          const s = row.Story || row;
-          return {
-            externalId: String(s.id || ''),
-            title: \`[TAPD #\${s.id}] \${s.name || 'Story'}\`,
-            description: String(s.description || '').replace(/<[^>]+>/g, '').slice(0, 2000)
-          };
-        });
-      }
-    }
-  }
-};\n`
-      };
-
-    default:
-      // com.phasor.architecture-radar
-      baseManifest.contributes.skills = ['./skills/arch-radar/SKILL.md'];
-      baseManifest.contributes.specialists = [
-        {
-          handle: 'arch-guard',
-          name: { zh: '架构解耦守卫', en: 'Architecture Guard' },
-          description: { zh: '检查模块边界、循环依赖与巨石文件耦合', en: 'Audits module coupling, boundaries, and oversized monoliths' },
-          systemPrompt:
-            'You are @arch-guard, a strict software architecture reviewer focusing on low coupling, clean domain boundaries, and modular file sizes (<800 lines).',
-          preferredAgentId: null
-        }
-      ];
-      baseManifest.contributes.mcpTools = [
-        {
-          name: 'arch_radar_budget',
-          description: 'Return the active architectural file-size & coupling budget configured for this workspace.',
-          inputSchema: { type: 'object', properties: {} }
-        }
-      ];
-      baseManifest.contributes.uiPanels = [
-        {
-          id: 'arch-radar',
-          slot: 'inspector.tab',
-          title: { zh: '架构雷达', en: 'Arch Radar' },
-          entry: './ui/index.html'
-        }
-      ];
-      return {
-        manifest: baseManifest,
-        mainJs: `export default {
-  mcpTools: {
-    async arch_radar_budget(_args, ctx) {
-      return {
-        maxFileLinesBudget: Number(ctx.config.maxFileLinesBudget || 800),
-        taskRepoPath: ctx.task?.repoPath || null,
-        recommendation: 'Split service/UI modules exceeding maxFileLinesBudget into cohesive domain slices.'
-      };
-    }
-  }
-};\n`,
-        skillMd: {
-          slug: 'arch-radar',
-          content: `---
-name: arch-radar
-description: Workspace architecture decoupling and module boundary audit checklist contributed by Architecture Radar plugin.
----
-
-# Architecture Radar Checklist
-1. Keep domain contracts in protocol schemas without leaking CLI/UI specifics.
-2. Split files exceeding the configured line budget into cohesive domain modules.
-3. Call \`arch_radar_budget\` to inspect the active workspace threshold.
-`
-        },
-        uiHtml: `<!doctype html>
-<html lang="zh-CN">
-<head>
-  <meta charset="utf-8" />
-  <title>Architecture Radar</title>
-  <style>
-    body { margin: 0; padding: 16px; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: #F5F6F8; color: #0F172A; }
-    .card { background: #FFFFFF; border: 1px solid #E2E8F0; border-radius: 16px; padding: 14px 16px; margin-bottom: 12px; }
-    .badge { display: inline-block; background: #E0F2FE; color: #0369A1; font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 999px; }
-    h3 { margin: 6px 0 4px; font-size: 14px; }
-    p { margin: 0; font-size: 12px; color: #475569; line-height: 1.5; }
-    button { margin-top: 10px; background: #0F172A; color: #FFF; border: 0; border-radius: 10px; padding: 7px 12px; font-size: 12px; font-weight: 600; cursor: pointer; }
-  </style>
-</head>
-<body>
-  <div class="card">
-    <span class="badge">Sandboxed Plugin UI Slot · inspector.tab</span>
-    <h3>架构解耦雷达 (Architecture Radar)</h3>
-    <p id="task-info">插件沙盒面板已就绪，可通过 @arch-guard 在对话中发起模块耦合度审查。</p>
-    <button id="insert-btn">在输入框填入 @arch-guard 审查指令</button>
-  </div>
-  <script>
-    window.addEventListener('message', (e) => {
-      if (e.data && e.data.type === 'phasor:context' && e.data.task) {
-        document.getElementById('task-info').textContent =
-          '当前会话：' + e.data.task.title + ' (' + (e.data.task.branchName || 'workspace') + ')';
-      }
-    });
-    document.getElementById('insert-btn').addEventListener('click', () => {
-      window.parent.postMessage({
-        type: 'phasor-plugin:insert-prompt',
-        prompt: '@arch-guard 请结合 arch_radar_budget 审查当前改动的耦合度、模块边界与单文件行数预算。'
-      }, '*');
-    });
-    window.parent.postMessage({ type: 'phasor-plugin:ready' }, '*');
-  </script>
-</body>
-</html>`
-      };
-  }
-}
-
 export class PluginManager {
   private readonly dataDir: string;
   private readonly globalPluginsDir: string;
@@ -622,6 +375,8 @@ export class PluginManager {
   private readonly bundledRegistryPath: string | null;
   private readonly getPluginStates: () => Record<string, StoredPluginState>;
   private readonly savePluginStates: (next: Record<string, StoredPluginState>) => void;
+  private readonly getRegistrySources: () => PluginRegistrySource[];
+  private readonly saveRegistrySources: (next: PluginRegistrySource[]) => void;
   private readonly getWorkspaceDirs: () => string[];
   private readonly getTaskSummary: (taskId?: string) => {
     id: string;
@@ -636,6 +391,7 @@ export class PluginManager {
   private discovered = new Map<string, DiscoveredPluginOnDisk>();
   private runtimeErrors = new Map<string, string>();
   private cachedRegistry: MarketplaceRegistry | null = null;
+  private customRegistryPlugins = new Map<string, MarketplacePluginEntry[]>();
   private watcher: fs.FSWatcher | null = null;
   private watchDebounce: ReturnType<typeof setTimeout> | null = null;
 
@@ -643,6 +399,8 @@ export class PluginManager {
     dataDir: string;
     getPluginStates: () => Record<string, StoredPluginState>;
     savePluginStates: (next: Record<string, StoredPluginState>) => void;
+    getRegistrySources?: () => PluginRegistrySource[];
+    saveRegistrySources?: (next: PluginRegistrySource[]) => void;
     getWorkspaceDirs: () => string[];
     getTaskSummary: (taskId?: string) => {
       id: string;
@@ -659,6 +417,8 @@ export class PluginManager {
     this.registryCacheFile = path.join(opts.dataDir, 'marketplace-cache.json');
     this.getPluginStates = opts.getPluginStates;
     this.savePluginStates = opts.savePluginStates;
+    this.getRegistrySources = opts.getRegistrySources ?? (() => []);
+    this.saveRegistrySources = opts.saveRegistrySources ?? (() => {});
     this.getWorkspaceDirs = opts.getWorkspaceDirs;
     this.getTaskSummary = opts.getTaskSummary;
     this.onChanged = opts.onChanged;
@@ -779,37 +539,216 @@ export class PluginManager {
     this.discovered = next;
   }
 
+  private mergeRegistries(
+    primary: MarketplaceRegistry | null,
+    secondary: MarketplaceRegistry | null
+  ): MarketplaceRegistry {
+    if (!primary && !secondary) return EMBEDDED_FALLBACK_REGISTRY;
+    if (!primary) return secondary!;
+    if (!secondary) return primary;
+    const byId = new Map<string, MarketplacePluginEntry>();
+    for (const p of primary.plugins) {
+      byId.set(p.id, p);
+    }
+    for (const p of secondary.plugins) {
+      const existing = byId.get(p.id);
+      if (!existing || compareSemVer(p.version, existing.version) > 0) {
+        byId.set(p.id, p);
+      }
+    }
+    return {
+      registryVersion: 1,
+      updatedAt: primary.updatedAt >= secondary.updatedAt ? primary.updatedAt : secondary.updatedAt,
+      plugins: [...byId.values()]
+    };
+  }
+
+  private readBundledRegistry(): MarketplaceRegistry | null {
+    if (!this.bundledRegistryPath || !fs.existsSync(this.bundledRegistryPath)) return null;
+    try {
+      return MarketplaceRegistrySchema.parse(
+        JSON.parse(fs.readFileSync(this.bundledRegistryPath, 'utf8'))
+      );
+    } catch {
+      return null;
+    }
+  }
+
+  private composeFullRegistry(official: MarketplaceRegistry): MarketplaceRegistry {
+    const byId = new Map<string, MarketplacePluginEntry>();
+    const officialIds = new Set<string>();
+    for (const p of official.plugins) {
+      officialIds.add(p.id);
+      byId.set(p.id, {
+        ...p,
+        registrySource: { id: 'official', name: 'Phasor Official', official: true }
+      });
+    }
+    for (const src of this.getRegistrySources()) {
+      if (!src.enabled) continue;
+      const items = this.customRegistryPlugins.get(src.id) ?? [];
+      for (const p of items) {
+        // Third-party registries can never shadow official verified plugin IDs
+        if (officialIds.has(p.id) || p.id.startsWith('com.phasor.')) continue;
+        if (!byId.has(p.id)) {
+          byId.set(p.id, {
+            ...p,
+            verified: false,
+            builtinBundled: false,
+            registrySource: { id: src.id, name: src.name, official: false }
+          });
+        }
+      }
+    }
+    return {
+      registryVersion: 1,
+      updatedAt: official.updatedAt,
+      plugins: [...byId.values()]
+    };
+  }
+
+  private async refreshSingleCustomRegistry(
+    source: PluginRegistrySource
+  ): Promise<{ plugins: MarketplacePluginEntry[]; error: string | null }> {
+    try {
+      const res = await fetch(source.url, {
+        headers: { Accept: 'application/json', 'User-Agent': 'Phasor-Plugin-Marketplace' },
+        signal: AbortSignal.timeout(8000)
+      });
+      if (!res.ok) {
+        return { plugins: [], error: `HTTP ${res.status}` };
+      }
+      const raw = await res.json();
+      const validated = MarketplaceRegistrySchema.parse(raw);
+      return { plugins: validated.plugins, error: null };
+    } catch (err) {
+      return {
+        plugins: [],
+        error: err instanceof Error ? err.message : String(err)
+      };
+    }
+  }
+
+  listRegistrySources(): PluginRegistrySource[] {
+    return this.getRegistrySources();
+  }
+
+  async addRegistrySource(input: { name: string; url: string }): Promise<PluginRegistrySource> {
+    const cleanUrl = input.url.trim();
+    const parsedUrl = new URL(cleanUrl);
+    if (parsedUrl.protocol !== 'https:' && parsedUrl.protocol !== 'http:') {
+      throw new Error('Registry URL must use http:// or https://');
+    }
+    const existing = this.getRegistrySources();
+    if (existing.some((s) => s.url.toLowerCase() === cleanUrl.toLowerCase())) {
+      throw new Error('This registry URL is already subscribed');
+    }
+    const id = `reg-${crypto.randomBytes(4).toString('hex')}`;
+    const draft: PluginRegistrySource = {
+      id,
+      name: input.name.trim() || parsedUrl.hostname,
+      url: cleanUrl,
+      enabled: true,
+      addedAt: new Date().toISOString(),
+      lastSyncedAt: null,
+      lastPluginCount: 0,
+      lastError: null
+    };
+    const probe = await this.refreshSingleCustomRegistry(draft);
+    if (probe.error) {
+      throw new Error(`Failed to validate registry URL: ${probe.error}`);
+    }
+    this.customRegistryPlugins.set(id, probe.plugins);
+    const saved: PluginRegistrySource = {
+      ...draft,
+      lastSyncedAt: new Date().toISOString(),
+      lastPluginCount: probe.plugins.length,
+      lastError: null
+    };
+    this.saveRegistrySources([...existing, saved]);
+    this.onChanged();
+    return saved;
+  }
+
+  updateRegistrySource(
+    id: string,
+    patch: { enabled?: boolean; name?: string }
+  ): PluginRegistrySource {
+    const list = this.getRegistrySources();
+    const idx = list.findIndex((s) => s.id === id);
+    if (idx < 0) throw new Error(`Registry source "${id}" not found`);
+    const updated: PluginRegistrySource = {
+      ...list[idx]!,
+      ...(patch.enabled !== undefined ? { enabled: patch.enabled } : {}),
+      ...(patch.name?.trim() ? { name: patch.name.trim() } : {})
+    };
+    const next = [...list];
+    next[idx] = updated;
+    this.saveRegistrySources(next);
+    this.onChanged();
+    return updated;
+  }
+
+  removeRegistrySource(id: string): boolean {
+    const list = this.getRegistrySources();
+    const next = list.filter((s) => s.id !== id);
+    if (next.length === list.length) return false;
+    this.customRegistryPlugins.delete(id);
+    this.saveRegistrySources(next);
+    this.onChanged();
+    return true;
+  }
+
   getBundledOrCachedRegistry(): MarketplaceRegistry {
-    if (this.cachedRegistry) return this.cachedRegistry;
-    if (fs.existsSync(this.registryCacheFile)) {
-      try {
-        const parsed = MarketplaceRegistrySchema.parse(
-          JSON.parse(fs.readFileSync(this.registryCacheFile, 'utf8'))
-        );
-        this.cachedRegistry = parsed;
-        return parsed;
-      } catch {
-        // Fall back to bundled registry
+    if (!this.cachedRegistry) {
+      const bundled = this.readBundledRegistry();
+      let cached: MarketplaceRegistry | null = null;
+      if (fs.existsSync(this.registryCacheFile)) {
+        try {
+          cached = MarketplaceRegistrySchema.parse(
+            JSON.parse(fs.readFileSync(this.registryCacheFile, 'utf8'))
+          );
+        } catch {
+          // Ignore stale cache
+        }
       }
+      this.cachedRegistry = this.mergeRegistries(bundled, cached);
     }
-    if (this.bundledRegistryPath && fs.existsSync(this.bundledRegistryPath)) {
-      try {
-        const parsed = MarketplaceRegistrySchema.parse(
-          JSON.parse(fs.readFileSync(this.bundledRegistryPath, 'utf8'))
-        );
-        this.cachedRegistry = parsed;
-        return parsed;
-      } catch {
-        // Ignore
-      }
-    }
-    return EMBEDDED_FALLBACK_REGISTRY;
+    return this.composeFullRegistry(this.cachedRegistry);
   }
 
   async fetchMarketplaceRegistry(refreshRemote = false): Promise<MarketplaceRegistry> {
+    const sources = this.getRegistrySources();
+    const needsCustomRefresh =
+      refreshRemote || sources.some((s) => s.enabled && !this.customRegistryPlugins.has(s.id));
+
+    if (needsCustomRefresh && sources.length > 0) {
+      let changedMeta = false;
+      const updatedSources = await Promise.all(
+        sources.map(async (src) => {
+          if (!src.enabled) return src;
+          const res = await this.refreshSingleCustomRegistry(src);
+          if (!res.error) {
+            this.customRegistryPlugins.set(src.id, res.plugins);
+          }
+          changedMeta = true;
+          return {
+            ...src,
+            lastSyncedAt: new Date().toISOString(),
+            lastPluginCount: res.error ? src.lastPluginCount : res.plugins.length,
+            lastError: res.error
+          };
+        })
+      );
+      if (changedMeta) {
+        this.saveRegistrySources(updatedSources);
+      }
+    }
+
     if (!refreshRemote) {
       return this.getBundledOrCachedRegistry();
     }
+    const bundled = this.readBundledRegistry();
     try {
       const res = await fetch(REMOTE_REGISTRY_URL, {
         headers: { Accept: 'application/json', 'User-Agent': 'Phasor-Plugin-Marketplace' },
@@ -818,9 +757,10 @@ export class PluginManager {
       if (res.ok) {
         const raw = await res.json();
         const validated = MarketplaceRegistrySchema.parse(raw);
-        this.cachedRegistry = validated;
-        fs.writeFileSync(this.registryCacheFile, JSON.stringify(validated, null, 2), 'utf8');
-        return validated;
+        const merged = this.mergeRegistries(bundled, validated);
+        this.cachedRegistry = merged;
+        fs.writeFileSync(this.registryCacheFile, JSON.stringify(merged, null, 2), 'utf8');
+        return this.composeFullRegistry(merged);
       }
     } catch {
       // Offline or GitHub unreachable — gracefully return bundled/cached catalog
@@ -998,6 +938,31 @@ export class PluginManager {
     const shortSlug = input.id.split('.').pop()!.replace(/[^a-z0-9_-]/g, '-');
     const toolName = `${shortSlug.replace(/-/g, '_')}_hello`;
     const desc = input.description.trim() || `${input.name.trim()} custom Phasor plugin`;
+    const isZeroCode = input.template === 'skill-pack' || input.template === 'theme-pack';
+    const customHandle = (input.specialistHandle?.trim() || shortSlug)
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]/g, '-')
+      .replace(/^[^a-z0-9]+/, '') || shortSlug;
+    const customCmd = (input.slashCommand?.trim() || '')
+      .toLowerCase()
+      .replace(/^\//, '')
+      .replace(/[^a-z0-9_-]/g, '-');
+
+    const defaultThemeTokens = {
+      '--surface-bg': '#eef5fb',
+      '--surface-panel': 'rgba(252, 254, 255, 0.92)',
+      '--surface-card': '#ffffff',
+      '--border-subtle': 'rgba(2, 132, 199, 0.11)',
+      '--border-strong': 'rgba(2, 132, 199, 0.22)',
+      '--phasor-accent': '#0284c7',
+      ...(input.themeTokens ?? {})
+    };
+
+    const accentColor = defaultThemeTokens['--phasor-accent'] || '#0284c7';
+    const generatedIconSvg =
+      input.template === 'theme-pack'
+        ? `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="9.2" fill="${defaultThemeTokens['--surface-bg'] || '#eef5fb'}" stroke="${accentColor}" stroke-width="1.6"/><circle cx="9.2" cy="9.5" r="2.1" fill="${accentColor}"/><circle cx="14.8" cy="9.8" r="1.9" fill="#38BDF8"/><circle cx="12" cy="15.2" r="2" fill="#818CF8"/></svg>`
+        : `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none"><rect x="3" y="3" width="18" height="18" rx="5" fill="#E0F2FE" stroke="#0284C7" stroke-width="1.5"/><path d="M8.5 12h7M12 8.5v7" stroke="#0284C7" stroke-width="2" stroke-linecap="round"/></svg>`;
 
     const manifest: PhasorPluginManifest = {
       id: input.id,
@@ -1006,44 +971,53 @@ export class PluginManager {
       description: { zh: desc, en: desc },
       author: { name: input.authorName.trim() || 'Local Developer' },
       license: 'MIT',
+      icon: './icon.svg',
       categories:
         input.template === 'task-source'
           ? ['task-source']
           : input.template === 'skill-pack'
             ? ['skills']
-            : input.template === 'ui-inspector'
-              ? ['ui-panel']
-              : input.template === 'full-featured'
-                ? ['task-source', 'mcp-tools', 'skills', 'ui-panel']
-                : ['mcp-tools'],
-      minPhasorVersion: '4.1.0',
+            : input.template === 'theme-pack'
+              ? ['theme']
+              : input.template === 'ui-inspector'
+                ? ['ui-panel']
+                : input.template === 'full-featured'
+                  ? ['task-source', 'mcp-tools', 'skills', 'ui-panel']
+                  : ['mcp-tools'],
+      minPhasorVersion: '4.2.0',
       permissions:
-        input.template === 'task-source' || input.template === 'full-featured'
-          ? ['tasks:read', 'tasks:write', 'secrets:plugin', 'ui:panel']
-          : input.template === 'ui-inspector'
-            ? ['tasks:read', 'ui:panel']
-            : ['tasks:read'],
-      configSchema: [
-        {
-          key: 'endpoint',
-          type: 'string',
-          label: { zh: '服务地址（可选）', en: 'Endpoint URL (optional)' },
-          placeholder: 'https://api.example.com',
-          required: false,
-          defaultValue: '',
-          options: []
-        },
-        {
-          key: 'apiKey',
-          type: 'secret',
-          label: { zh: 'API 密钥（加密存储）', en: 'API Key (encrypted)' },
-          placeholder: 'sk-...',
-          required: false,
-          defaultValue: '',
-          options: []
-        }
-      ],
-      ...(input.template !== 'skill-pack' ? { main: './index.mjs' } : {}),
+        input.template === 'theme-pack'
+          ? ['theme:tokens']
+          : input.template === 'skill-pack'
+            ? ['tasks:read']
+            : input.template === 'task-source' || input.template === 'full-featured'
+              ? ['tasks:read', 'tasks:write', 'secrets:plugin', 'ui:panel']
+              : input.template === 'ui-inspector'
+                ? ['tasks:read', 'filesystem:worktree-read', 'ui:panel']
+                : ['tasks:read'],
+      configSchema: isZeroCode
+        ? []
+        : [
+            {
+              key: 'endpoint',
+              type: 'string',
+              label: { zh: '服务地址（可选）', en: 'Endpoint URL (optional)' },
+              placeholder: 'https://api.example.com',
+              required: false,
+              defaultValue: '',
+              options: []
+            },
+            {
+              key: 'apiKey',
+              type: 'secret',
+              label: { zh: 'API 密钥（加密存储）', en: 'API Key (encrypted)' },
+              placeholder: 'sk-...',
+              required: false,
+              defaultValue: '',
+              options: []
+            }
+          ],
+      ...(!isZeroCode ? { main: './index.mjs' } : {}),
       contributes: {
         taskSources:
           input.template === 'task-source' || input.template === 'full-featured'
@@ -1073,15 +1047,27 @@ export class PluginManager {
           input.template === 'skill-pack' || input.template === 'full-featured'
             ? [
                 {
-                  handle: shortSlug,
+                  handle: customHandle,
                   name: { zh: input.name.trim(), en: input.name.trim() },
                   description: { zh: desc, en: desc },
-                  systemPrompt: `You are @${shortSlug}, a domain specialist provided by plugin ${input.id}.`,
+                  systemPrompt:
+                    input.specialistPrompt?.trim() ||
+                    `You are @${customHandle}, a domain specialist provided by plugin ${input.id}.`,
                   preferredAgentId: null
                 }
               ]
             : [],
-        slashCommands: [],
+        slashCommands:
+          input.template === 'skill-pack' && customCmd
+            ? [
+                {
+                  name: customCmd,
+                  title: { zh: input.name.trim(), en: input.name.trim() },
+                  description: { zh: desc, en: desc },
+                  promptTemplate: `@${customHandle} ${desc}`
+                }
+              ]
+            : [],
         acpAgents: [],
         workflowNodes: [],
         browserRecipes: [],
@@ -1096,10 +1082,21 @@ export class PluginManager {
                 }
               ]
             : [],
-        themes: []
+        themes:
+          input.template === 'theme-pack'
+            ? [
+                {
+                  id: shortSlug,
+                  name: { zh: input.name.trim(), en: input.name.trim() },
+                  mode: 'light',
+                  tokens: defaultThemeTokens
+                }
+              ]
+            : []
       }
     };
 
+    fs.writeFileSync(path.join(targetDir, 'icon.svg'), generatedIconSvg, 'utf8');
     fs.writeFileSync(
       path.join(targetDir, 'phasor-plugin.json'),
       `${JSON.stringify(manifest, null, 2)}\n`,
@@ -1162,7 +1159,7 @@ export default {
   <style>
     body { margin: 0; padding: 16px; font-family: system-ui, sans-serif; background: #F5F6F8; color: #0F172A; }
     .box { background: #FFF; border: 1px solid #E2E8F0; border-radius: 14px; padding: 14px; }
-    button { margin-top: 8px; background: #0F172A; color: #FFF; border: 0; border-radius: 8px; padding: 6px 12px; cursor: pointer; }
+    button { margin-top: 8px; background: #0284C7; color: #FFF; border: 0; border-radius: 8px; padding: 6px 12px; cursor: pointer; }
   </style>
 </head>
 <body>
@@ -1464,7 +1461,11 @@ export default {
 
     const permissions: PluginPermission[] = disk.manifest.permissions;
     const hasTaskRead = permissions.includes('tasks:read');
+    const hasWorkspaceRead = permissions.includes('filesystem:worktree-read');
     const taskSummary = hasTaskRead ? this.getTaskSummary(params.taskId) : null;
+    const fallbackWorkspaceRoot = hasWorkspaceRead
+      ? (this.getWorkspaceDirs()[0] ?? process.cwd())
+      : null;
 
     return new Promise<T>((resolve, reject) => {
       const worker = new Worker(ISOLATED_WORKER_SCRIPT, {
@@ -1479,7 +1480,8 @@ export default {
             pluginDir: disk.installDir,
             permissions,
             config: this.getResolvedConfig(params.pluginId),
-            task: taskSummary
+            task: taskSummary,
+            fallbackWorkspaceRoot
           }
         }
       });
@@ -1615,6 +1617,30 @@ export default {
     return { handled: false };
   }
 
+  async invokePluginTool(
+    pluginId: string,
+    toolName: string,
+    args: Record<string, unknown> = {},
+    taskId?: string
+  ): Promise<unknown> {
+    const disk = this.discovered.get(pluginId);
+    if (!disk) throw new Error(`Plugin "${pluginId}" is not installed`);
+    if (!this.isPluginActive(pluginId)) {
+      throw new Error(`Plugin "${pluginId}" is disabled or not trusted`);
+    }
+    const found = disk.manifest.contributes.mcpTools.find((t) => t.name === toolName);
+    if (!found) {
+      throw new Error(`Plugin "${pluginId}" does not declare tool "${toolName}"`);
+    }
+    return this.runIsolatedWorker({
+      pluginId,
+      hookKind: 'mcpTool',
+      targetKey: found.name,
+      payload: args,
+      taskId
+    });
+  }
+
   getActivePluginMcpServers(): CustomMcpServer[] {
     const servers: CustomMcpServer[] = [];
     for (const [pluginId, disk] of this.discovered.entries()) {
@@ -1747,13 +1773,51 @@ export default {
     return out;
   }
 
-  // --- Slot 6: Sandboxed UI Panels & Theme Tokens ---
+  // --- Slot 6: Sandboxed UI Panels, Themes & One-Click Community Packager ---
+
+  listActiveThemes(): ActivePluginTheme[] {
+    const out: ActivePluginTheme[] = [];
+    for (const [pluginId, disk] of this.discovered.entries()) {
+      if (!this.isPluginActive(pluginId)) continue;
+      if (!disk.manifest.permissions.includes('theme:tokens')) continue;
+      for (const th of disk.manifest.contributes.themes) {
+        out.push({
+          key: `${pluginId}:${th.id}`,
+          pluginId,
+          pluginName: toBilingual(disk.manifest.name, pluginId),
+          themeId: th.id,
+          name: toBilingual(th.name, th.id),
+          mode: th.mode,
+          tokens: th.tokens
+        });
+      }
+    }
+    return out;
+  }
+
+  packagePluginForMarketplace(pluginId: string): PluginPackageResult {
+    this.reloadFromDisk();
+    const disk = this.discovered.get(pluginId);
+    if (!disk) {
+      throw new Error(`Plugin "${pluginId}" is not installed`);
+    }
+    const exportRootDir = path.join(this.dataDir, 'plugin-exports');
+    return packageLocalPluginForMarketplace({
+      manifest: disk.manifest,
+      installDir: disk.installDir,
+      exportRootDir,
+      iconSvg: disk.iconSvg
+    });
+  }
 
   listActiveUiPanels(slot?: PluginUiSlot): ActivePluginUiPanel[] {
     const panels: ActivePluginUiPanel[] = [];
+    const registry = this.getBundledOrCachedRegistry();
+    const registryMap = new Map(registry.plugins.map((p) => [p.id, p]));
     for (const [pluginId, disk] of this.discovered.entries()) {
       if (!this.isPluginActive(pluginId)) continue;
       if (!disk.manifest.permissions.includes('ui:panel')) continue;
+      const fallbackIcon = sanitizeSvg(registryMap.get(pluginId)?.iconSvg);
       for (const panel of disk.manifest.contributes.uiPanels) {
         if (slot && panel.slot !== slot) continue;
         const cleanEntry = panel.entry.replace(/^\.?\//, '').replace(/^ui\//, '');
@@ -1764,7 +1828,7 @@ export default {
           slot: panel.slot,
           title: toBilingual(panel.title, panel.id),
           url: `/api/plugins/${encodeURIComponent(pluginId)}/ui/${cleanEntry}`,
-          icon: disk.iconSvg
+          icon: disk.iconSvg ?? fallbackIcon ?? null
         });
       }
     }

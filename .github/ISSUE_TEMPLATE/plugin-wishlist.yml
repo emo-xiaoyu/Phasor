@@ -1,0 +1,44 @@
+name: "插件许愿池 / Plugin Wishlist"
+description: "提出你最想要的 Phasor 插件点子，给喜欢的提案点 👍 投票"
+title: "[Plugin Wishlist] "
+labels: ["plugin-wishlist", "community"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        欢迎向 **Phasor 插件许愿池** 许愿！高票点子会优先由官方孵化或进入社区共建悬赏榜。
+  - type: input
+    id: plugin_name
+    attributes:
+      label: 插件名称 / 一句话定位
+      placeholder: 例如：本地 SQLite / Postgres 数据透视面板
+    validations:
+      required: true
+  - type: dropdown
+    id: category
+    attributes:
+      label: 所属分类
+      options:
+        - UI 面板 (Inspector Tab)
+        - MCP 工具扩展
+        - 零代码 Skills / @专家包
+        - 零代码主题配色包
+        - 外部任务源同步 (Jira / Sentry / 飞书等)
+        - 工作流自动化
+        - Agent 引擎包 (ACP)
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: 你想解决什么痛点？
+      placeholder: 描述你在日常开发或协作中遇到的痛点，以及希望这个插件怎么帮你提效...
+    validations:
+      required: true
+  - type: checkboxes
+    id: willing
+    attributes:
+      label: 参与意向
+      options:
+        - label: 我愿意配合测试这个插件
+        - label: 我有兴趣用 Phasor 内置 AI 尝试自己认领并开发它
