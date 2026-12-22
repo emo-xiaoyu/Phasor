@@ -1415,10 +1415,8 @@ export const ChatBubbleStyleSchema = z.enum([
 export type ChatBubbleStyle = z.infer<typeof ChatBubbleStyleSchema>;
 
 export const ChatTurnNavStyleSchema = z.enum([
-  'dot-rail',
   'tick-minimap',
   'numbered-badges',
-  'mini-bubbles',
   'off'
 ]);
 export type ChatTurnNavStyle = z.infer<typeof ChatTurnNavStyleSchema>;
@@ -1470,7 +1468,12 @@ export const GeneralSettingsSchema = z.object({
     )
     .default('mobius-ribbon'),
   chatBubbleStyle: ChatBubbleStyleSchema.default('porcelain-card'),
-  chatTurnNavStyle: ChatTurnNavStyleSchema.default('tick-minimap'),
+  chatTurnNavStyle: z
+    .preprocess(
+      (v) => (v === 'dot-rail' || v === 'mini-bubbles' ? 'tick-minimap' : v),
+      ChatTurnNavStyleSchema
+    )
+    .default('tick-minimap'),
   desktopNotifications: z.boolean().default(true),
   soundEffects: z.boolean().default(false),
   autoCheckAgentUpdates: z.boolean().default(true),
