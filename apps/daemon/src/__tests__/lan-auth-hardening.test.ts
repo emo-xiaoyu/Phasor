@@ -95,7 +95,12 @@ describe('LAN auth hardening', () => {
       new URL('ws://192.168.1.10:4318/ws/terminal?taskId=t1&token=real-secret-123'),
       { allowLanAccess: true, requireAccessToken: true, accessToken: 'real-secret-123' }
     );
-    expect(validToken).toEqual({ ok: true });
+    expect(validToken).toMatchObject({
+      ok: true,
+      isDirectLoopback: false,
+      sessionId: null,
+      authMethod: 'access_token'
+    });
   });
 
   it('reports authenticated: false from /api/auth/status when requireAccessToken is true with empty accessToken', async () => {

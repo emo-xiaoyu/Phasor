@@ -27,6 +27,27 @@ export class LocalSecretVault {
     return this.osKeychainBacked;
   }
 
+  private readExistingKey(): Buffer | null {
+    let raw: string;
+    try {
+      raw = fs.readFileSync(this.keyFile, 'utf8').trim();
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException)?.code;
+      if (code === 'ENOENT') {
+        return null;
+      }
+      throw new Error(
+        `Failed to read Phasor master key file (${this.keyFile}): ${err instanceof Error ? err.message : String(err)}. Refusing to regenerate so existing encrypted secrets are not lost.`
+      );
+    }
+    if (!/^[0-9a-fA-F]{64}$/.test(raw)) {
+      throw new Error(
+        `Existing Phasor master key file (${this.keyFile}) is invalid or corrupted. Refusing to overwrite it so existing encrypted secrets are not lost.`
+      );
+    }
+    return Buffer.from(raw, 'hex');
+  }
+
   private loadOrCreateKey(): Buffer {
     const envHex = process.env.PHASOR_MASTER_KEY_HEX?.trim();
     if (envHex && /^[0-9a-fA-F]{64}$/.test(envHex)) {
@@ -36,16 +57,9 @@ export class LocalSecretVault {
         return buf;
       }
     }
-    if (fs.existsSync(this.keyFile)) {
-      try {
-        const hex = fs.readFileSync(this.keyFile, 'utf8').trim();
-        const buf = Buffer.from(hex, 'hex');
-        if (buf.length === KEY_BYTES) {
-          return buf;
-        }
-      } catch {
-        // Fall through to regenerate if unreadable
-      }
+    const existing = this.readExistingKey();
+    if (existing) {
+      return existing;
     }
     const osEncFile = path.join(path.dirname(this.keyFile), '.phasor-key.osenc');
     if (fs.existsSync(osEncFile)) {
@@ -54,14 +68,63 @@ export class LocalSecretVault {
       );
     }
     const fresh = crypto.randomBytes(KEY_BYTES);
-    fs.writeFileSync(this.keyFile, fresh.toString('hex'), {
-      encoding: 'utf8',
-      mode: 0o600
-    });
+    const freshHex = fresh.toString('hex');
+    const tmpFile = `${this.keyFile}.tmp.${process.pid}.${crypto.randomBytes(6).toString('hex')}`;
+    let committed = false;
     try {
-      fs.chmodSync(this.keyFile, 0o600);
-    } catch {
-      // Ignore chmod errors on platforms/filesystems that do not support POSIX modes
+      fs.writeFileSync(tmpFile, freshHex, {
+        encoding: 'utf8',
+        mode: 0o600,
+        flag: 'wx'
+      });
+      try {
+        fs.chmodSync(tmpFile, 0o600);
+      } catch {
+        // Ignore chmod errors on platforms/filesystems that do not support POSIX modes
+      }
+      try {
+        // Atomic create-only link: fails with EEXIST if a concurrent process won the race
+        fs.linkSync(tmpFile, this.keyFile);
+        committed = true;
+      } catch (linkErr) {
+        const linkCode = (linkErr as NodeJS.ErrnoException)?.code;
+        if (linkCode === 'EEXIST') {
+          const winner = this.readExistingKey();
+          if (winner) return winner;
+          throw linkErr;
+        }
+        // Fallback for filesystems without hard-link support: exclusive create via wx
+        try {
+          fs.writeFileSync(this.keyFile, freshHex, {
+            encoding: 'utf8',
+            mode: 0o600,
+            flag: 'wx'
+          });
+          committed = true;
+        } catch (wxErr) {
+          const wxCode = (wxErr as NodeJS.ErrnoException)?.code;
+          if (wxCode === 'EEXIST') {
+            const winner = this.readExistingKey();
+            if (winner) return winner;
+          }
+          throw wxErr;
+        }
+      }
+    } finally {
+      try {
+        if (fs.existsSync(tmpFile)) {
+          fs.unlinkSync(tmpFile);
+        }
+      } catch {
+        // Ignore temp file cleanup errors
+      }
+    }
+    if (committed) {
+      try {
+        fs.chmodSync(this.keyFile, 0o600);
+      } catch {
+        // Ignore chmod errors on platforms/filesystems that do not support POSIX modes
+      }
     }
     return fresh;
   }

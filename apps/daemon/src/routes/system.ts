@@ -88,6 +88,8 @@ export interface SystemRouteContext {
   getRebindError?: () => string | null;
   onRebindHost?: (nextHost: '127.0.0.1' | '0.0.0.0') => void;
   onShutdown?: () => void;
+  onRevokeSession?: (sessionId: string) => void;
+  onRotateAccessToken?: () => void;
 }
 
 export function registerSystemRoutes(
@@ -1143,6 +1145,7 @@ export function registerSystemRoutes(
     if (!ok) {
       return c.json({ error: 'Paired session not found' }, 404);
     }
+    ctx.onRevokeSession?.(id);
     runtime.log('info', 'auth', `Revoked paired device session (${id})`);
     return c.json({ ok: true });
   });
@@ -1159,6 +1162,7 @@ export function registerSystemRoutes(
     });
     ctx.pairingManager?.clearAll();
     ctx.pairingManager?.revokeAllSessions();
+    ctx.onRotateAccessToken?.();
     runtime.log('info', 'auth', 'Rotated access token and revoked all paired device sessions');
     return c.json({ ok: true, requireAccessToken: true });
   });

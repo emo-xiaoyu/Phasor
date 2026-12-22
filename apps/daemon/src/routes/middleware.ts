@@ -316,11 +316,20 @@ export function createAuthMiddleware(
   };
 }
 
+export type WsUpgradeAuthResult =
+  | {
+      ok: true;
+      isDirectLoopback: boolean;
+      sessionId: string | null;
+      authMethod: 'loopback' | 'ticket' | 'session' | 'access_token' | 'open';
+    }
+  | { ok: false; statusCode: number; reason: string };
+
 export function verifyWsUpgrade(
   request: IncomingMessage,
   url: URL,
   cfg: AccessControlConfig
-): { ok: true } | { ok: false; statusCode: number; reason: string } {
+): WsUpgradeAuthResult {
   const originHeader = request.headers.origin;
   const origin = Array.isArray(originHeader) ? originHeader[0] : originHeader;
   if (
@@ -345,8 +354,14 @@ export function verifyWsUpgrade(
     const requireToken = cfg.requireAccessToken || isProxied;
     if (requireToken) {
       const ticket = url.searchParams.get('ticket') ?? '';
-      if (ticket && cfg.redeemWsTicket?.(ticket).ok) {
-        return { ok: true };
+      const redeemed = ticket ? cfg.redeemWsTicket?.(ticket) : undefined;
+      if (redeemed?.ok) {
+        return {
+          ok: true,
+          isDirectLoopback: false,
+          sessionId: redeemed.sessionId ?? null,
+          authMethod: 'ticket'
+        };
       }
       const authHeader = request.headers.authorization;
       const bearer = extractBearerToken(Array.isArray(authHeader) ? authHeader[0] : authHeader);
@@ -357,10 +372,17 @@ export function verifyWsUpgrade(
       if (!verified.ok) {
         return { ok: false, statusCode: 401, reason: 'Unauthorized' };
       }
+      return {
+        ok: true,
+        isDirectLoopback: false,
+        sessionId: verified.session?.id ?? null,
+        authMethod: verified.session ? 'session' : 'access_token'
+      };
     }
+    return { ok: true, isDirectLoopback: false, sessionId: null, authMethod: 'open' };
   }
 
-  return { ok: true };
+  return { ok: true, isDirectLoopback: true, sessionId: null, authMethod: 'loopback' };
 }
 
 export function handleDaemonError(err: Error, c: Context) {

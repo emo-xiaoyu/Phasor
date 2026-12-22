@@ -524,7 +524,9 @@ export function WorkspaceFilesPane({
   const [openTabs, setOpenTabs] = useState<string[]>([]);
   const [activePath, setActivePath] = useState<string | null>(null);
   const [contentCache, setContentCache] = useState<Record<string, string>>({});
+  const [readErrorByPath, setReadErrorByPath] = useState<Record<string, string>>({});
   const [loadingPath, setLoadingPath] = useState<string | null>(null);
+  const openFileReqSeqRef = useRef(0);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState('');
   const [saving, setSaving] = useState(false);
@@ -669,19 +671,34 @@ export function WorkspaceFilesPane({
       }
 
       if (contentCache[normalized] !== undefined) {
+        setReadErrorByPath((prev) => {
+          if (!(normalized in prev)) return prev;
+          const next = { ...prev };
+          delete next[normalized];
+          return next;
+        });
         setDraft(contentCache[normalized]);
         return;
       }
 
+      const reqSeq = ++openFileReqSeqRef.current;
+      setReadErrorByPath((prev) => {
+        if (!(normalized in prev)) return prev;
+        const next = { ...prev };
+        delete next[normalized];
+        return next;
+      });
       setLoadingPath(normalized);
       try {
         const res = await api.readArtifact(task.id, normalized);
+        if (openFileReqSeqRef.current !== reqSeq) return;
         setContentCache((prev) => putBoundedContentCache(prev, normalized, res.content));
         setDraft(res.content);
         setPreviewFile({ path: normalized, content: res.content });
-      } catch {
-        const fallback = t.inspector.readFailed;
-        setContentCache((prev) => putBoundedContentCache(prev, normalized, fallback));
+      } catch (err) {
+        if (openFileReqSeqRef.current !== reqSeq) return;
+        const errDetail = err instanceof Error && err.message.trim() ? err.message.trim() : t.inspector.readFailed;
+        setReadErrorByPath((prev) => ({ ...prev, [normalized]: errDetail }));
         setDraft('');
       } finally {
         setLoadingPath((curr) => (curr === normalized ? null : curr));
@@ -692,9 +709,11 @@ export function WorkspaceFilesPane({
 
   // Reset tabs when task changes
   useEffect(() => {
+    openFileReqSeqRef.current += 1;
     setOpenTabs([]);
     setActivePath(null);
     setContentCache({});
+    setReadErrorByPath({});
     setEditing(false);
     setSaveToast(null);
     setExpandedDirs({});
@@ -862,6 +881,12 @@ export function WorkspaceFilesPane({
     const normalized = previewFile.path.replace(/\\/g, '/');
     setViewMode('explorer');
     setContentCache((prev) => putBoundedContentCache(prev, normalized, previewFile.content));
+    setReadErrorByPath((prev) => {
+      if (!(normalized in prev)) return prev;
+      const next = { ...prev };
+      delete next[normalized];
+      return next;
+    });
     setOpenTabs((prev) => (prev.includes(normalized) ? prev : [...prev, normalized]));
     setActivePath(normalized);
     setDraft(previewFile.content);
@@ -918,7 +943,14 @@ export function WorkspaceFilesPane({
     [activePath, task, mediaCacheVersion]
   );
 
+  const activeReadError = activePath ? (readErrorByPath[activePath] ?? null) : null;
   const activeContent = activePath ? (contentCache[activePath] ?? '') : '';
+  const canEditActiveFile =
+    Boolean(activePath) &&
+    !activeIsBinary &&
+    !activeReadError &&
+    loadingPath !== activePath &&
+    contentCache[activePath!] !== undefined;
   const activeLines = useMemo(() => activeContent.split(/\r?\n/), [activeContent]);
   const isMarkdownPreviewActive = !editing && fileViewMode === 'preview' && activeFileKind === 'markdown';
   const trimmedInFileQuery = showInFileSearch ? inFileQuery.trim() : '';
@@ -1196,6 +1228,7 @@ export function WorkspaceFilesPane({
 
   const handleSave = async () => {
     if (!task || !activePath || saving) return;
+    if (readErrorByPath[activePath] || contentCache[activePath] === undefined) return;
     setSaving(true);
     try {
       await api.writeTaskFile(task.id, activePath, draft);
@@ -1915,6 +1948,8 @@ export function WorkspaceFilesPane({
                     }
                     if (contentCache[tabPath] !== undefined) {
                       setDraft(contentCache[tabPath]);
+                    } else if (!isBinaryPreviewKind(nextKind)) {
+                      void openFile(tabPath);
                     }
                   }}
                   className={`group inline-flex max-w-[180px] shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[12.5px] transition ${
@@ -2400,7 +2435,7 @@ export function WorkspaceFilesPane({
                           </button>
                           <button
                             type="button"
-                            disabled={saving}
+                            disabled={saving || !canEditActiveFile}
                             onClick={() => void handleSave()}
                             className="inline-flex items-center gap-1 rounded-md bg-sky-600 px-2 py-0.5 text-[10px] font-semibold text-white hover:bg-sky-500 disabled:opacity-50"
                           >
@@ -2411,11 +2446,13 @@ export function WorkspaceFilesPane({
                       ) : (
                         <button
                           type="button"
+                          disabled={!canEditActiveFile}
                           onClick={() => {
+                            if (!canEditActiveFile) return;
                             setDraft(activeContent);
                             setEditing(true);
                           }}
-                          className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-medium text-slate-600 hover:bg-slate-50"
+                          className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-medium text-slate-600 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-45"
                         >
                           <Edit3 className="h-3 w-3" />
                           {t.inspector.editFileBtn}
@@ -2565,6 +2602,25 @@ export function WorkspaceFilesPane({
                   <div className="flex flex-1 items-center justify-center text-xs text-slate-400">
                     <Sparkles className="mr-1.5 h-3.5 w-3.5 animate-spin text-sky-500" />
                     {isZh ? '加载文件中...' : 'Loading file...'}
+                  </div>
+                ) : activeReadError ? (
+                  <div className="flex flex-1 flex-col items-center justify-center gap-2.5 bg-white px-6 text-center">
+                    <div className="rounded-xl border border-rose-200/80 bg-rose-50/70 px-4 py-3 text-xs text-rose-700">
+                      <div className="font-medium">{t.inspector.readFailed}</div>
+                      {activeReadError !== t.inspector.readFailed && (
+                        <div className="mt-1 max-w-md break-words font-mono text-[11px] text-rose-600/90">
+                          {activeReadError}
+                        </div>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void openFile(activePath)}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 shadow-2xs transition hover:bg-slate-50"
+                    >
+                      <RefreshCw className="h-3.5 w-3.5" />
+                      {t.inspector.refreshBtn}
+                    </button>
                   </div>
                 ) : editing ? (
                   <textarea

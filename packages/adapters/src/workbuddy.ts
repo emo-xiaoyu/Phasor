@@ -945,6 +945,7 @@ export const workbuddyAdapter: AgentAdapter = {
     const child = spawn(nodeBin, args, {
       cwd: effectiveCtx.cwd,
       env,
+      detached: process.platform !== 'win32',
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true
     });

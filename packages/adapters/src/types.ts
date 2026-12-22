@@ -1,5 +1,6 @@
 import type {
   AcpProtocolMode,
+  AcpToolKind,
   AgentCapabilities,
   AgentId,
   AgentModelOption,
@@ -43,6 +44,8 @@ export interface AdapterApprovalRequest {
   title: string;
   description: string;
   toolName?: string;
+  acpKind?: AcpToolKind;
+  locations?: Array<{ path: string; line?: number }>;
   rawInput?: unknown;
   options?: ApprovalOption[];
 }
