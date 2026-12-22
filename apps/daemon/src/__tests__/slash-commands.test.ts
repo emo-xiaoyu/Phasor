@@ -331,4 +331,70 @@ describe('per-agent slash commands and daemon execution', () => {
     expect(remainingCodex.some((p) => p.isDefault)).toBe(true);
     expect(remainingCodex.some((p) => p.id === acct2.id)).toBe(true);
   });
+
+  it('attaches lightweight contextSummary in listTasks() and clears it after /clear without persisting to disk', async () => {
+    const dataDir = createTempDir();
+    const repoDir = createTempDir();
+    const runtime = new PhasorRuntime(dataDir);
+
+    const task = runtime.createTask({
+      title: 'Sidebar Context Summary',
+      description: 'Verify lazy sidebar usage',
+      repoPath: repoDir,
+      useWorktree: false,
+      activeAgentId: 'claude',
+      activeProfileId: null,
+      activeModel: 'claude-sonnet-4-6',
+      executionMode: 'accept-edits',
+      reasoningEffort: 'medium',
+      previewUrl: null
+    });
+
+    expect(runtime.listTasks().find((t) => t.id === task.id)?.contextSummary).toBeNull();
+
+    // Seed a completed run with token usage
+    const store = (runtime as unknown as { store: { upsertRun: (r: unknown) => void; flushSync: () => void } }).store;
+    store.upsertRun({
+      id: 'run-usage-1',
+      taskId: task.id,
+      agentId: 'claude',
+      profileId: null,
+      model: 'claude-sonnet-4-6',
+      executionMode: 'accept-edits',
+      reasoningEffort: 'medium',
+      transportUsed: 'stream-json',
+      prompt: 'hi',
+      parentNodeId: null,
+      sessionId: null,
+      status: 'completed',
+      errorMessage: null,
+      inputTokens: 40_000,
+      outputTokens: 2_000,
+      contextUsedTokens: 42_000,
+      contextWindowSize: 200_000,
+      startedAt: '2026-12-22T00:00:00.000Z',
+      endedAt: '2026-12-22T00:00:10.000Z'
+    });
+
+    const listed = runtime.listTasks().find((t) => t.id === task.id);
+    expect(listed?.contextSummary).toEqual({
+      usedTokens: 42_000,
+      windowTokens: 200_000,
+      model: 'claude-sonnet-4-6'
+    });
+
+    // Persisted task record should stay clean without derived contextSummary
+    runtime.updateTask(task.id, { title: 'Sidebar Context Summary Updated' });
+    store.flushSync();
+    const rawState = JSON.parse(fs.readFileSync(path.join(dataDir, 'state.json'), 'utf8')) as {
+      tasks: Array<Record<string, unknown>>;
+    };
+    const persisted = rawState.tasks.find((t) => t.id === task.id);
+    expect(persisted).toBeDefined();
+    expect('contextSummary' in (persisted ?? {})).toBe(false);
+
+    // /clear drops contextSummary back to null
+    await runtime.executeSlashCommand(task.id, { input: '/clear' });
+    expect(runtime.listTasks().find((t) => t.id === task.id)?.contextSummary).toBeNull();
+  });
 });

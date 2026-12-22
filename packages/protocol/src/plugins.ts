@@ -237,6 +237,51 @@ export const RuntimePluginInfoSchema = z.object({
 });
 export type RuntimePluginInfo = z.infer<typeof RuntimePluginInfoSchema>;
 
+export const PluginRegistrySourceSchema = z.object({
+  id: z.string().min(1).max(64),
+  name: z.string().min(1).max(80),
+  url: z.string().url(),
+  enabled: z.boolean().default(true),
+  addedAt: z.string(),
+  lastSyncedAt: z.string().nullable().default(null),
+  lastPluginCount: z.number().default(0),
+  lastError: z.string().nullable().default(null)
+});
+export type PluginRegistrySource = z.infer<typeof PluginRegistrySourceSchema>;
+
+export const ActivePluginThemeSchema = z.object({
+  key: z.string(),
+  pluginId: PluginIdSchema,
+  pluginName: z.object({ zh: z.string(), en: z.string() }),
+  themeId: z.string(),
+  name: z.object({ zh: z.string(), en: z.string() }),
+  mode: z.enum(['light', 'dark']).default('light'),
+  tokens: z.record(z.string(), z.string()).default({})
+});
+export type ActivePluginTheme = z.infer<typeof ActivePluginThemeSchema>;
+
+export const PluginAuditCheckSchema = z.object({
+  id: z.string(),
+  status: z.enum(['pass', 'warn', 'fail']),
+  label: z.object({ zh: z.string(), en: z.string() }),
+  detail: z.string().default('')
+});
+export type PluginAuditCheck = z.infer<typeof PluginAuditCheckSchema>;
+
+export const PluginPackageResultSchema = z.object({
+  pluginId: PluginIdSchema,
+  version: z.string(),
+  zipPath: z.string(),
+  sizeBytes: z.number(),
+  sha256: z.string(),
+  commitSha: z.string().nullable().default(null),
+  auditPassed: z.boolean(),
+  checks: z.array(PluginAuditCheckSchema),
+  registryEntryJson: z.string(),
+  prGuideUrl: z.string()
+});
+export type PluginPackageResult = z.infer<typeof PluginPackageResultSchema>;
+
 export const MarketplacePluginEntrySchema = z.object({
   id: PluginIdSchema,
   name: LocalizedTextSchema,
@@ -255,6 +300,17 @@ export const MarketplacePluginEntrySchema = z.object({
   featured: z.boolean().default(false),
   builtinBundled: z.boolean().default(false),
   iconSvg: z.string().optional(),
+  tags: z.array(z.string()).default([]),
+  highlights: z.array(LocalizedTextSchema).default([]),
+  screenshots: z.array(z.string()).default([]),
+  themeSwatches: z.array(z.string()).default([]),
+  registrySource: z
+    .object({
+      id: z.string(),
+      name: z.string(),
+      official: z.boolean().default(true)
+    })
+    .optional(),
   minPhasorVersion: z.string().default('4.1.0'),
   configSchema: z.array(PluginConfigFieldSchema).default([]),
   contributesSummary: z
@@ -283,6 +339,7 @@ export const ScaffoldPluginTemplateSchema = z.enum([
   'task-source',
   'mcp-tools',
   'skill-pack',
+  'theme-pack',
   'ui-inspector',
   'full-featured'
 ]);
@@ -295,7 +352,11 @@ export const ScaffoldPluginInputSchema = z.object({
   authorName: z.string().min(1).max(80).default('Local Developer'),
   template: ScaffoldPluginTemplateSchema.default('mcp-tools'),
   scope: z.enum(['global', 'workspace']).default('global'),
-  workspacePath: z.string().optional()
+  workspacePath: z.string().optional(),
+  specialistHandle: z.string().max(48).optional(),
+  specialistPrompt: z.string().max(4000).optional(),
+  slashCommand: z.string().max(48).optional(),
+  themeTokens: z.record(z.string(), z.string()).optional()
 });
 export type ScaffoldPluginInput = z.infer<typeof ScaffoldPluginInputSchema>;
 

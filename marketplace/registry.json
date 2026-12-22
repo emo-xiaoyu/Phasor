@@ -1,7 +1,289 @@
 {
   "registryVersion": 1,
-  "updatedAt": "2026-12-20T00:00:00.000Z",
+  "updatedAt": "2026-12-22T08:30:00.000Z",
   "plugins": [
+    {
+      "id": "com.phasor.porcelain-themes",
+      "name": {
+        "zh": "白瓷调色盘主题包（零代码）",
+        "en": "Porcelain Palette Themes (Zero-Code)"
+      },
+      "description": {
+        "zh": "纯零代码主题插件样板：内置「青瓷微蓝」「暖纸护眼」「抹茶雾凇」「丁香浅瓷」4 套低疲劳白瓷配色令牌，装完一键切换。",
+        "en": "Pure zero-code theme pack contributing 4 calm porcelain palettes (Celadon Sky, Warm Paper, Matcha Mist, Lavender Porcelain)."
+      },
+      "iconSvg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\"><circle cx=\"12\" cy=\"12\" r=\"9.2\" fill=\"#F0F9FF\" stroke=\"#0284C7\" stroke-width=\"1.5\"/><circle cx=\"8.8\" cy=\"9.4\" r=\"2.3\" fill=\"#0284C7\"/><circle cx=\"15.2\" cy=\"9.4\" r=\"2.2\" fill=\"#D97706\"/><circle cx=\"9.4\" cy=\"15.2\" r=\"2.1\" fill=\"#059669\"/><circle cx=\"15.1\" cy=\"15.1\" r=\"2\" fill=\"#7C3AED\"/></svg>",
+      "tags": ["零代码", "主题配色", "护眼"],
+      "highlights": [
+        { "zh": "100% 零代码声明式 JSON，无需脚本权限", "en": "100% zero-code declarative JSON with zero executable JS" },
+        { "zh": "内置青瓷微蓝、暖纸护眼、抹茶雾凇、丁香浅瓷 4 套调色盘", "en": "Includes 4 curated light porcelain palettes" },
+        { "zh": "支持作为社区主题插件的直接参考模板", "en": "Great starter blueprint for publishing your own community theme pack" }
+      ],
+      "themeSwatches": ["#0284C7", "#D97706", "#059669", "#7C3AED"],
+      "version": "1.0.0",
+      "author": {
+        "name": "Phasor Team",
+        "github": "emo-xiaoyu"
+      },
+      "repo": "https://github.com/emo-xiaoyu/Phasor",
+      "gitTag": "v4.2.0",
+      "commitSha": "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+      "categories": ["theme"],
+      "permissions": ["theme:tokens"],
+      "verified": true,
+      "featured": true,
+      "builtinBundled": true,
+      "minPhasorVersion": "4.2.0",
+      "configSchema": [],
+      "contributesSummary": {
+        "taskSources": 0,
+        "mcpTools": 0,
+        "skills": 0,
+        "acpAgents": 0,
+        "uiPanels": 0,
+        "themes": 4
+      },
+      "updatedAt": "2026-12-22T08:30:00.000Z"
+    },
+    {
+      "id": "com.phasor.dev-digest",
+      "name": {
+        "zh": "10 秒下班日报 / 周报生成器",
+        "en": "Dev Daily & Weekly Digest"
+      },
+      "description": {
+        "zh": "免配置自动汇总今日或本周 Git 提交与进行中改动，在 Inspector 面板一键复制 Markdown 发飞书/钉钉，配套 /daily-report、/weekly-report 与 @digest-writer。",
+        "en": "Zero-config daily & weekly standup generator from real Git history + worktree status with Inspector UI, /daily-report, and @digest-writer."
+      },
+      "iconSvg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\"><rect x=\"3.5\" y=\"3\" width=\"17\" height=\"18\" rx=\"4\" fill=\"#F59E0B\"/><path d=\"M7.8 8.6h8.4M7.8 12.2h8.4M7.8 15.8h5.2\" stroke=\"#FFFFFF\" stroke-width=\"1.9\" stroke-linecap=\"round\"/></svg>",
+      "tags": ["免配置", "日报周报", "效率"],
+      "highlights": [
+        { "zh": "一键切换「今日日报 / 7 天周报」，直接复制发飞书或钉钉", "en": "Switch between Daily & 7-Day Weekly Markdown digests in one click" },
+        { "zh": "内置 @digest-writer 专家，把零散提交润色为高可读业务产出", "en": "Includes @digest-writer specialist to polish raw commits into outcomes" },
+        { "zh": "支持 /daily-report 与 /weekly-report 聊天框快捷指令", "en": "Adds /daily-report and /weekly-report slash commands" }
+      ],
+      "version": "1.0.0",
+      "author": {
+        "name": "Phasor Team",
+        "github": "emo-xiaoyu"
+      },
+      "repo": "https://github.com/emo-xiaoyu/Phasor",
+      "gitTag": "v4.2.0",
+      "commitSha": "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+      "categories": ["skills", "mcp-tools", "ui-panel"],
+      "permissions": ["tasks:read", "filesystem:worktree-read", "ui:panel"],
+      "verified": true,
+      "featured": true,
+      "builtinBundled": true,
+      "minPhasorVersion": "4.2.0",
+      "configSchema": [],
+      "contributesSummary": {
+        "taskSources": 0,
+        "mcpTools": 1,
+        "skills": 1,
+        "acpAgents": 0,
+        "uiPanels": 1,
+        "themes": 0
+      },
+      "updatedAt": "2026-12-22T08:30:00.000Z"
+    },
+    {
+      "id": "com.phasor.architecture-radar",
+      "name": {
+        "zh": "架构雷达 Pro · 代码扫描与专家包",
+        "en": "Architecture Radar Pro & Specialist Pack"
+      },
+      "description": {
+        "zh": "免配置实时扫描工作区超大巨石文件、模块体量分布与 TODO/FIXME 技术债，在 Inspector 面板可视化展示并一键召唤 @arch-guard 重构。",
+        "en": "Zero-config live workspace scanner for oversized monoliths, module size distribution, and TODO/FIXME debt with Inspector UI + @arch-guard specialist."
+      },
+      "iconSvg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\"><circle cx=\"12\" cy=\"12\" r=\"9.2\" stroke=\"#0EA5E9\" stroke-width=\"1.5\" stroke-opacity=\"0.4\"/><circle cx=\"12\" cy=\"12\" r=\"5.6\" stroke=\"#38BDF8\" stroke-width=\"1.4\" stroke-opacity=\"0.6\"/><path d=\"M12 12 18.6 6.2A9.2 9.2 0 0 1 21.2 12H12Z\" fill=\"#0EA5E9\" fill-opacity=\"0.22\"/><path d=\"M12 12 18.4 6.4\" stroke=\"#0284C7\" stroke-width=\"1.7\" stroke-linecap=\"round\"/><circle cx=\"12\" cy=\"12\" r=\"2.1\" fill=\"#0284C7\"/><circle cx=\"16.2\" cy=\"9.4\" r=\"1.5\" fill=\"#6366F1\"/><circle cx=\"8.2\" cy=\"15.2\" r=\"1.3\" fill=\"#0EA5E9\"/></svg>",
+      "tags": ["免配置", "代码质量", "架构重构"],
+      "highlights": [
+        { "zh": "实时统计全仓源码行数并标记超过预算阈值的巨石文件", "en": "Live source line scanner highlighting oversized files above budget" },
+        { "zh": "自动汇总 TODO / FIXME / HACK 技术债坐标与模块热力占比", "en": "Surfaces TODO/FIXME/HACK debt coordinates and module line breakdown" },
+        { "zh": "点任意文件一键向输入框注入 @arch-guard 重构拆解指令", "en": "One-click @arch-guard refactoring dispatch for any hotspot file" }
+      ],
+      "version": "2.0.0",
+      "author": {
+        "name": "Phasor Team",
+        "github": "emo-xiaoyu"
+      },
+      "repo": "https://github.com/emo-xiaoyu/Phasor",
+      "gitTag": "v4.2.0",
+      "commitSha": "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+      "categories": ["ui-panel", "mcp-tools", "skills"],
+      "permissions": ["tasks:read", "filesystem:worktree-read", "ui:panel"],
+      "verified": true,
+      "featured": true,
+      "builtinBundled": true,
+      "minPhasorVersion": "4.1.0",
+      "configSchema": [
+        {
+          "key": "maxFileLinesBudget",
+          "type": "number",
+          "label": { "zh": "单文件行数告警阈值", "en": "Max Lines per File Budget" },
+          "placeholder": "800",
+          "required": false,
+          "defaultValue": "800",
+          "options": []
+        }
+      ],
+      "contributesSummary": {
+        "taskSources": 0,
+        "mcpTools": 2,
+        "skills": 1,
+        "acpAgents": 0,
+        "uiPanels": 1,
+        "themes": 0
+      },
+      "updatedAt": "2026-12-22T06:30:00.000Z"
+    },
+    {
+      "id": "com.phasor.dep-audit",
+      "name": {
+        "zh": "依赖健康与 CVE 安全审计",
+        "en": "Dependency & CVE Security Auditor"
+      },
+      "description": {
+        "zh": "自动解析 package.json / requirements.txt / Cargo.toml / go.mod，直连免 Key 的 OSV.dev 漏洞库实时检测 CVE 与未锁定版本风险，附带 @sec-auditor 与 Inspector 面板。",
+        "en": "Scans npm, PyPI, Cargo, and Go manifests against free OSV.dev CVE database with Inspector UI and @sec-auditor specialist."
+      },
+      "iconSvg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\"><path d=\"M12 2.4 19.6 5.6v5.9c0 4.9-3.2 8.7-7.6 10.2-4.4-1.5-7.6-5.3-7.6-10.2V5.6L12 2.4Z\" fill=\"#10B981\"/><path d=\"m8.7 12.1 2.2 2.2 4.6-4.7\" stroke=\"#FFFFFF\" stroke-width=\"2.1\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg>",
+      "tags": ["免配置", "OSV 安全", "多语言"],
+      "highlights": [
+        { "zh": "支持 npm、PyPI、crates.io、Go 多语言 Monorepo 清单解析", "en": "Parses npm, PyPI, Cargo, and Go manifests across monorepos" },
+        { "zh": "免 API Key 直连 OSV.dev 批量接口查已知 CVE/GHSA 漏洞", "en": "Queries free OSV.dev batch vulnerability API with zero API key" },
+        { "zh": "识别 * / latest 未锁定版本并一键派发 @sec-auditor 安全升级", "en": "Flags unpinned versions and dispatches @sec-auditor upgrades" }
+      ],
+      "version": "1.0.0",
+      "author": {
+        "name": "Phasor Team",
+        "github": "emo-xiaoyu"
+      },
+      "repo": "https://github.com/emo-xiaoyu/Phasor",
+      "gitTag": "v4.2.0",
+      "commitSha": "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+      "categories": ["ui-panel", "mcp-tools", "skills"],
+      "permissions": ["tasks:read", "filesystem:worktree-read", "network:api.osv.dev", "ui:panel"],
+      "verified": true,
+      "featured": true,
+      "builtinBundled": true,
+      "minPhasorVersion": "4.1.0",
+      "configSchema": [],
+      "contributesSummary": {
+        "taskSources": 0,
+        "mcpTools": 1,
+        "skills": 1,
+        "acpAgents": 0,
+        "uiPanels": 1,
+        "themes": 0
+      },
+      "updatedAt": "2026-12-22T06:30:00.000Z"
+    },
+    {
+      "id": "com.phasor.pr-guard",
+      "name": {
+        "zh": "PR 预检与密钥防泄露守卫",
+        "en": "PR Pre-flight & Secret Leak Guard"
+      },
+      "description": {
+        "zh": "基于当前 Git Worktree Diff 扫描疑似硬编码 API 密钥/私钥、调试残留与缺测试风险，提供 /pr-check、/release-notes、@pr-review 与可视化预检面板。",
+        "en": "Audits Git Worktree diffs for leaked secrets, debug leftovers, and missing tests; generates Conventional Commit changelogs."
+      },
+      "iconSvg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\"><circle cx=\"7\" cy=\"6.2\" r=\"2.4\" stroke=\"#7C3AED\" stroke-width=\"1.9\"/><circle cx=\"7\" cy=\"17.8\" r=\"2.4\" stroke=\"#7C3AED\" stroke-width=\"1.9\"/><path d=\"M7 8.8v6.4\" stroke=\"#7C3AED\" stroke-width=\"1.9\" stroke-linecap=\"round\"/><path d=\"M14.2 6.2h2.2a2 2 0 0 1 2 2v3.2\" stroke=\"#A855F7\" stroke-width=\"1.9\" stroke-linecap=\"round\"/><path d=\"M17.2 13.6 21 15.2v2.4c0 2.1-1.4 3.8-3.8 4.6-2.4-.8-3.8-2.5-3.8-4.6v-2.4l3.8-1.6Z\" fill=\"#7C3AED\"/><path d=\"m15.8 17.6 1.1 1.1 2.1-2.2\" stroke=\"#FFFFFF\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg>",
+      "tags": ["免配置", "密钥防泄露", "Changelog"],
+      "highlights": [
+        { "zh": "实时拦截 OpenAI/GitHub/AWS/私钥等 8 类高危硬编码泄露并自动脱敏", "en": "Catches 8+ high-signal secret patterns in diffs with safe masking" },
+        { "zh": "检查新增 console.log/debugger 残留、.env 误提交与缺测试提示", "en": "Flags debug leftovers, accidental .env edits, and missing tests" },
+        { "zh": "内置 Conventional Commits 分类 Changelog 生成与 /pr-check 快捷指令", "en": "Includes Conventional Commit changelog builder & /pr-check command" }
+      ],
+      "version": "1.0.0",
+      "author": {
+        "name": "Phasor Team",
+        "github": "emo-xiaoyu"
+      },
+      "repo": "https://github.com/emo-xiaoyu/Phasor",
+      "gitTag": "v4.2.0",
+      "commitSha": "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+      "categories": ["mcp-tools", "skills", "automation", "ui-panel"],
+      "permissions": ["tasks:read", "filesystem:worktree-read", "ui:panel"],
+      "verified": true,
+      "featured": true,
+      "builtinBundled": true,
+      "minPhasorVersion": "4.1.0",
+      "configSchema": [],
+      "contributesSummary": {
+        "taskSources": 0,
+        "mcpTools": 2,
+        "skills": 1,
+        "acpAgents": 0,
+        "uiPanels": 1,
+        "themes": 0
+      },
+      "updatedAt": "2026-12-22T06:30:00.000Z"
+    },
+    {
+      "id": "com.phasor.api-studio",
+      "name": {
+        "zh": "本地接口调试台 (API Studio)",
+        "en": "Local API Studio & Route Prober"
+      },
+      "description": {
+        "zh": "自动发现项目 OpenAPI 与 Hono/Express/FastAPI 路由，在 Inspector 面板实时发请求查看状态码、耗时与 JSON 响应，同时供 Agent 自动回归接口。",
+        "en": "Auto-discovers OpenAPI and backend routes, probes local HTTP endpoints with latency/JSON preview in Inspector, and exposes api_probe_endpoint to agents."
+      },
+      "iconSvg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\"><rect x=\"2.8\" y=\"3.8\" width=\"18.4\" height=\"16.4\" rx=\"4.5\" fill=\"#0284C7\"/><path d=\"M8.6 9.3 6.1 12l2.5 2.7M15.4 9.3l2.5 2.7-2.5 2.7M13.1 8.4l-2.2 7.2\" stroke=\"#FFFFFF\" stroke-width=\"1.9\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg>",
+      "tags": ["免配置", "接口联调", "OpenAPI"],
+      "highlights": [
+        { "zh": "自动扫描项目 OpenAPI JSON 及 Hono/Express/FastAPI 路由清单", "en": "Auto-discovers OpenAPI specs and Hono/Express/FastAPI routes" },
+        { "zh": "在 Inspector 内直发 GET/POST/PUT/DELETE 并可视化展示状态码与耗时", "en": "Send HTTP requests right inside Inspector with status & latency badges" },
+        { "zh": "支持一键把异常接口响应发给当前 Agent 协助排障", "en": "Forward failing API responses straight to your coding agent" }
+      ],
+      "version": "1.0.0",
+      "author": {
+        "name": "Phasor Team",
+        "github": "emo-xiaoyu"
+      },
+      "repo": "https://github.com/emo-xiaoyu/Phasor",
+      "gitTag": "v4.2.0",
+      "commitSha": "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+      "categories": ["ui-panel", "mcp-tools"],
+      "permissions": ["tasks:read", "filesystem:worktree-read", "network:*", "network:localhost", "network:127.0.0.1", "ui:panel"],
+      "verified": true,
+      "featured": true,
+      "builtinBundled": true,
+      "minPhasorVersion": "4.1.0",
+      "configSchema": [
+        {
+          "key": "baseUrl",
+          "type": "string",
+          "label": { "zh": "默认本地服务地址", "en": "Default Local Base URL" },
+          "placeholder": "http://127.0.0.1:4318",
+          "required": false,
+          "defaultValue": "http://127.0.0.1:4318",
+          "options": []
+        },
+        {
+          "key": "defaultHeaders",
+          "type": "string",
+          "label": { "zh": "默认请求头 JSON（可选）", "en": "Default Headers JSON (optional)" },
+          "placeholder": "{\"Authorization\": \"Bearer ...\"}",
+          "required": false,
+          "defaultValue": "",
+          "options": []
+        }
+      ],
+      "contributesSummary": {
+        "taskSources": 0,
+        "mcpTools": 2,
+        "skills": 1,
+        "acpAgents": 0,
+        "uiPanels": 1,
+        "themes": 0
+      },
+      "updatedAt": "2026-12-22T06:30:00.000Z"
+    },
     {
       "id": "com.phasor.github-issues",
       "name": {
@@ -9,9 +291,15 @@
         "en": "GitHub Issues Sync"
       },
       "description": {
-        "zh": "按仓库与标签筛选同步 GitHub Issues 至 Phasor 看板，并提供 gh_list_open_issues Agent 工具。",
+        "zh": "按仓库与标签筛选同步 GitHub Issues 至 Phasor 看板，并提供 github_list_repo_issues Agent 工具。",
         "en": "Sync GitHub Issues into the Phasor board and expose issue query MCP tools to coding agents."
       },
+      "iconSvg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\"><path fill=\"#24292F\" fill-rule=\"evenodd\" clip-rule=\"evenodd\" d=\"M12 1.2C6.04 1.2 1.2 6.08 1.2 12.1c0 4.82 3.1 8.9 7.41 10.34.54.1.74-.23.74-.52 0-.26-.01-1.12-.01-2.04-3.01.66-3.65-1.29-3.65-1.29-.49-1.26-1.2-1.6-1.2-1.6-.98-.68.08-.66.08-.66 1.09.08 1.66 1.13 1.66 1.13.97 1.67 2.54 1.19 3.16.91.1-.71.38-1.19.69-1.46-2.4-.28-4.93-1.21-4.93-5.39 0-1.19.42-2.16 1.12-2.92-.11-.28-.49-1.39.11-2.89 0 0 .91-.29 2.99 1.12a10.2 10.2 0 0 1 2.72-.37c.92 0 1.85.13 2.72.37 2.08-1.41 2.99-1.12 2.99-1.12.6 1.5.22 2.61.11 2.89.7.76 1.12 1.73 1.12 2.92 0 4.19-2.53 5.11-4.95 5.38.39.34.74 1 .74 2.02 0 1.46-.01 2.64-.01 3 0 .29.19.63.75.52 4.3-1.44 7.4-5.52 7.4-10.34C22.8 6.08 17.96 1.2 12 1.2Z\"/></svg>",
+      "tags": ["开源协作", "看板同步"],
+      "highlights": [
+        { "zh": "支持公开库零 Token 或私有库 PAT 拉取 Open Issues", "en": "Supports public repos without token or private repos via PAT" },
+        { "zh": "向所有 Agent 暴露 github_list_repo_issues 查询工具", "en": "Exposes github_list_repo_issues MCP tool to all agents" }
+      ],
       "version": "1.2.0",
       "author": {
         "name": "Phasor Team",
@@ -23,7 +311,7 @@
       "categories": ["task-source", "mcp-tools"],
       "permissions": ["network:api.github.com", "tasks:read", "tasks:write", "secrets:plugin"],
       "verified": true,
-      "featured": true,
+      "featured": false,
       "builtinBundled": true,
       "minPhasorVersion": "4.1.0",
       "configSchema": [
@@ -75,6 +363,12 @@
         "zh": "通过 Linear GraphQL API 实时拉取团队活跃 Issue 到看板，并向 Agent 暴露 Linear 状态查询工具。",
         "en": "Import active team issues via Linear GraphQL API and expose Linear lookup tools to agents."
       },
+      "iconSvg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\"><path d=\"M2.62 13.73a9.54 9.54 0 0 0 7.65 7.65l-7.65-7.65Zm-.42-2.67 10.74 10.74c.59-.04 1.16-.14 1.71-.29L2.49 9.35c-.15.55-.25 1.12-.29 1.71Zm.98-3.28 13.04 13.04c.44-.2.86-.44 1.25-.71L3.89 6.53c-.27.39-.51.81-.71 1.25Zm1.74-2.5 13.8 13.8a9.57 9.57 0 0 0-13.8-13.8Z\" fill=\"#5E6AD2\"/></svg>",
+      "tags": ["GraphQL", "敏捷团队"],
+      "highlights": [
+        { "zh": "直连 Linear GraphQL 拉取未完成活跃工单", "en": "Pulls open team issues via Linear GraphQL API" },
+        { "zh": "内置 linear_list_team_issues Agent MCP 查询工具", "en": "Exposes linear_list_team_issues MCP tool" }
+      ],
       "version": "1.1.0",
       "author": {
         "name": "Phasor Team",
@@ -86,7 +380,7 @@
       "categories": ["task-source", "mcp-tools"],
       "permissions": ["network:api.linear.app", "tasks:read", "tasks:write", "secrets:plugin"],
       "verified": true,
-      "featured": true,
+      "featured": false,
       "builtinBundled": true,
       "minPhasorVersion": "4.1.0",
       "configSchema": [
@@ -126,16 +420,22 @@
         "en": "Jira JQL Issue Sync"
       },
       "description": {
-        "zh": "通过 Jira REST API v3 与自定义 JQL 拉取迭代任务、验收标准与优先级。",
-        "en": "Sync Jira Cloud / Data Center issues using custom JQL queries over REST API v3."
+        "zh": "同时兼容 Jira Cloud REST v3 (/search/jql + ADF 正文解析) 与自建 Jira Server/DC v2，按自定义 JQL 同步迭代任务。",
+        "en": "Sync Jira Cloud (REST v3 /search/jql + ADF parsing) and Data Center/Server (v2 fallback) issues using custom JQL queries."
       },
-      "version": "1.1.0",
+      "iconSvg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\"><path d=\"M20.9 11.2 12.8 3.1 12 2.3 5.9 8.4l-2.8 2.8a1.1 1.1 0 0 0 0 1.6l5.6 5.6L12 21.7l6.1-6.1.1-.1 2.7-2.7a1.1 1.1 0 0 0 0-1.6ZM12 14.9 9.1 12 12 9.1l2.9 2.9-2.9 2.9Z\" fill=\"#2684FF\"/><path d=\"M12 9.1a4.8 4.8 0 0 1 0-6.8L5.9 8.4l3.2 3.6L12 9.1Z\" fill=\"#0052CC\"/><path d=\"m14.9 12-2.9 2.9a4.8 4.8 0 0 1 0 6.8l6.1-6.1-3.2-3.6Z\" fill=\"#0052CC\"/></svg>",
+      "tags": ["Jira Cloud", "自建兼容"],
+      "highlights": [
+        { "zh": "原生支持 Jira Cloud v3 /search/jql 并自动解析 ADF 富文本", "en": "Supports Jira Cloud REST v3 /search/jql & ADF descriptions" },
+        { "zh": "遇到自建 Server/DC 自动降级 REST v2，零手动切换", "en": "Automatic fallback to REST v2 for self-hosted Server/Data Center" }
+      ],
+      "version": "1.2.0",
       "author": {
         "name": "Phasor Team",
         "github": "emo-xiaoyu"
       },
       "repo": "https://github.com/emo-xiaoyu/Phasor",
-      "gitTag": "v4.1.0",
+      "gitTag": "v4.2.0",
       "commitSha": "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
       "categories": ["task-source"],
       "permissions": ["network:*", "tasks:read", "tasks:write", "secrets:plugin"],
@@ -156,7 +456,7 @@
         {
           "key": "email",
           "type": "string",
-          "label": { "zh": "账号邮箱（Jira Cloud 可选）", "en": "Account Email (Jira Cloud)" },
+          "label": { "zh": "账号邮箱（Jira Cloud 必填）", "en": "Account Email (Jira Cloud)" },
           "placeholder": "dev@company.com",
           "required": false,
           "defaultValue": "",
@@ -189,7 +489,7 @@
         "uiPanels": 0,
         "themes": 0
       },
-      "updatedAt": "2026-12-20T00:00:00.000Z"
+      "updatedAt": "2026-12-22T06:30:00.000Z"
     },
     {
       "id": "com.phasor.gitlab-issues",
@@ -201,6 +501,11 @@
         "zh": "支持 GitLab.com 与企业私有化 GitLab 实例的 Issue 导入与分支联动。",
         "en": "Sync issues from GitLab.com or self-hosted GitLab instances."
       },
+      "iconSvg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\"><path d=\"m12 21.4 3.68-11.33H8.32L12 21.4Z\" fill=\"#E24329\"/><path d=\"m12 21.4-3.68-11.33H3.16L12 21.4Z\" fill=\"#FC6D26\"/><path d=\"M3.16 10.07 2.04 13.5a.77.77 0 0 0 .28.86L12 21.4l-8.84-11.33Z\" fill=\"#FCA326\"/><path d=\"M3.16 10.07h5.16L6.1 3.24a.38.38 0 0 0-.73 0l-2.21 6.83Z\" fill=\"#E24329\"/><path d=\"m12 21.4 3.68-11.33h5.16L12 21.4Z\" fill=\"#FC6D26\"/><path d=\"m20.84 10.07 1.12 3.43a.77.77 0 0 1-.28.86L12 21.4l8.84-11.33Z\" fill=\"#FCA326\"/><path d=\"M20.84 10.07h-5.16l2.22-6.83a.38.38 0 0 1 .73 0l2.21 6.83Z\" fill=\"#E24329\"/></svg>",
+      "tags": ["私有化 GitLab", "看板同步"],
+      "highlights": [
+        { "zh": "兼容 GitLab.com 与企业内网自建实例", "en": "Works with GitLab.com and self-hosted enterprise instances" }
+      ],
       "version": "1.1.0",
       "author": {
         "name": "Phasor Team",
@@ -261,21 +566,26 @@
         "en": "Feishu Project / Meego Sync"
       },
       "description": {
-        "zh": "从飞书项目空间同步需求与缺陷工作项到 Phasor 看板。",
-        "en": "Sync stories and bug items from Feishu Project / Meego spaces."
+        "zh": "从飞书项目空间同步需求与缺陷工作项到 Phasor 看板，支持 X-Plugin-Token + X-User-Key 及企业私有域名。",
+        "en": "Sync stories and bug items from Feishu Project / Meego spaces with X-Plugin-Token & X-User-Key support."
       },
-      "version": "1.0.0",
+      "iconSvg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\"><path d=\"M4.2 5.2c-.4-.3-.1-1 .4-.9 4.5.7 8.4 2.4 11.4 5.4l-4.2 3.4c-2.5-2.6-4.9-5.3-7.6-7.9Z\" fill=\"#17B2FF\"/><path d=\"M4.2 5.2c1.7 4.7 3.7 9 7.8 12.2 2.4 1.9 5.5 2.4 8.2 1.2.5-.2.5-.9 0-1.2-3.2-1.8-5.9-3.9-8.4-6.4L4.2 5.2Z\" fill=\"#00D6B9\"/><path d=\"M11.6 13.1c2.2 1.9 4.7 3.4 8.4 4.3.6.1.7.9.1 1.2-3.1 1.7-6.8 1.5-9.8-.8a9.8 9.8 0 0 1-2.5-2.7l3.8-2Z\" fill=\"#3370FF\"/></svg>",
+      "tags": ["飞书生态", "产研协同"],
+      "highlights": [
+        { "zh": "完整支持 X-Plugin-Token + X-User-Key 鉴权与私有域名", "en": "Supports X-Plugin-Token, X-User-Key, and private enterprise hosts" }
+      ],
+      "version": "1.1.0",
       "author": {
         "name": "Phasor Team",
         "github": "emo-xiaoyu"
       },
       "repo": "https://github.com/emo-xiaoyu/Phasor",
-      "gitTag": "v4.1.0",
+      "gitTag": "v4.2.0",
       "commitSha": "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
       "categories": ["task-source"],
-      "permissions": ["network:project.feishu.cn", "tasks:read", "tasks:write", "secrets:plugin"],
+      "permissions": ["network:*", "tasks:read", "tasks:write", "secrets:plugin"],
       "verified": true,
-      "featured": true,
+      "featured": false,
       "builtinBundled": true,
       "minPhasorVersion": "4.1.0",
       "configSchema": [
@@ -307,6 +617,15 @@
           "options": []
         },
         {
+          "key": "userKey",
+          "type": "string",
+          "label": { "zh": "用户标识 (X-User-Key)", "en": "User Key (X-User-Key)" },
+          "placeholder": "71234567890...",
+          "required": false,
+          "defaultValue": "",
+          "options": []
+        },
+        {
           "key": "token",
           "type": "secret",
           "label": { "zh": "X-Plugin-Token / Access Token", "en": "Plugin / User Access Token" },
@@ -324,7 +643,7 @@
         "uiPanels": 0,
         "themes": 0
       },
-      "updatedAt": "2026-12-20T00:00:00.000Z"
+      "updatedAt": "2026-12-22T06:30:00.000Z"
     },
     {
       "id": "com.phasor.zentao-sync",
@@ -333,16 +652,21 @@
         "en": "ZenTao Tasks & Bugs Sync"
       },
       "description": {
-        "zh": "通过禅道 RESTful API v1 同步指定项目的开发任务与 Bug 列表。",
-        "en": "Sync project tasks and bugs via ZenTao RESTful API v1."
+        "zh": "通过禅道 RESTful API v1 同步指定项目的开发任务与 Bug 列表（支持仅任务 / 仅 Bug / 全部拉取）。",
+        "en": "Sync project tasks and/or product bugs via ZenTao RESTful API v1."
       },
-      "version": "1.0.0",
+      "iconSvg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\"><path d=\"M12 2.4 20 7v10l-8 4.6L4 17V7l8-4.6Z\" fill=\"#0C64EB\"/><path d=\"M8.4 8.6h7.2l-6.6 6.8h6.6\" stroke=\"#FFFFFF\" stroke-width=\"2.1\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg>",
+      "tags": ["禅道 v1", "任务与 Bug"],
+      "highlights": [
+        { "zh": "支持自由选择同步研发任务、缺陷单或两者全部拉取", "en": "Configurable sync for tasks, bugs, or both" }
+      ],
+      "version": "1.1.0",
       "author": {
         "name": "Phasor Team",
         "github": "emo-xiaoyu"
       },
       "repo": "https://github.com/emo-xiaoyu/Phasor",
-      "gitTag": "v4.1.0",
+      "gitTag": "v4.2.0",
       "commitSha": "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
       "categories": ["task-source"],
       "permissions": ["network:*", "tasks:read", "tasks:write", "secrets:plugin"],
@@ -363,11 +687,24 @@
         {
           "key": "project",
           "type": "string",
-          "label": { "zh": "项目 / 执行 ID", "en": "Project / Execution ID" },
+          "label": { "zh": "项目 / 产品 ID", "en": "Project / Product ID" },
           "placeholder": "1",
           "required": true,
           "defaultValue": "",
           "options": []
+        },
+        {
+          "key": "itemKind",
+          "type": "select",
+          "label": { "zh": "同步内容", "en": "Sync Target" },
+          "placeholder": "",
+          "required": false,
+          "defaultValue": "tasks",
+          "options": [
+            { "value": "tasks", "label": { "zh": "仅研发任务 (Tasks)", "en": "Tasks Only" } },
+            { "value": "bugs", "label": { "zh": "仅缺陷单 (Bugs)", "en": "Bugs Only" } },
+            { "value": "both", "label": { "zh": "任务 + 缺陷全部同步", "en": "Both Tasks & Bugs" } }
+          ]
         },
         {
           "key": "token",
@@ -387,7 +724,7 @@
         "uiPanels": 0,
         "themes": 0
       },
-      "updatedAt": "2026-12-20T00:00:00.000Z"
+      "updatedAt": "2026-12-22T06:30:00.000Z"
     },
     {
       "id": "com.phasor.tapd-sync",
@@ -396,16 +733,21 @@
         "en": "Tencent TAPD Stories & Bugs Sync"
       },
       "description": {
-        "zh": "通过 TAPD 开放 API 同步项目需求（Stories）与缺陷（Bugs）到工作台。",
-        "en": "Import stories and bugs from Tencent TAPD workspaces."
+        "zh": "通过 TAPD 开放 API 同步项目需求（Stories）与缺陷（Bugs）到工作台，支持按需选择拉取类型。",
+        "en": "Import stories and/or bugs from Tencent TAPD workspaces."
       },
-      "version": "1.0.0",
+      "iconSvg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\"><rect x=\"3\" y=\"3.5\" width=\"18\" height=\"17\" rx=\"5\" fill=\"#0052D9\"/><path d=\"M7.5 9h9M12 9v7.2\" stroke=\"#FFFFFF\" stroke-width=\"2.3\" stroke-linecap=\"round\"/><circle cx=\"16.4\" cy=\"15.4\" r=\"1.5\" fill=\"#7DD3FC\"/></svg>",
+      "tags": ["TAPD", "需求与缺陷"],
+      "highlights": [
+        { "zh": "支持自由选择同步 Stories、Bugs 或全部同步", "en": "Supports Stories, Bugs, or combined sync" }
+      ],
+      "version": "1.1.0",
       "author": {
         "name": "Phasor Team",
         "github": "emo-xiaoyu"
       },
       "repo": "https://github.com/emo-xiaoyu/Phasor",
-      "gitTag": "v4.1.0",
+      "gitTag": "v4.2.0",
       "commitSha": "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
       "categories": ["task-source"],
       "permissions": ["network:api.tapd.cn", "tasks:read", "tasks:write", "secrets:plugin"],
@@ -422,6 +764,19 @@
           "required": true,
           "defaultValue": "",
           "options": []
+        },
+        {
+          "key": "itemKind",
+          "type": "select",
+          "label": { "zh": "同步内容", "en": "Sync Target" },
+          "placeholder": "",
+          "required": false,
+          "defaultValue": "stories",
+          "options": [
+            { "value": "stories", "label": { "zh": "仅需求 (Stories)", "en": "Stories Only" } },
+            { "value": "bugs", "label": { "zh": "仅缺陷 (Bugs)", "en": "Bugs Only" } },
+            { "value": "both", "label": { "zh": "需求 + 缺陷全部同步", "en": "Both Stories & Bugs" } }
+          ]
         },
         {
           "key": "apiUser",
@@ -450,52 +805,7 @@
         "uiPanels": 0,
         "themes": 0
       },
-      "updatedAt": "2026-12-20T00:00:00.000Z"
-    },
-    {
-      "id": "com.phasor.architecture-radar",
-      "name": {
-        "zh": "代码仓架构雷达面板 + 架构师专家包",
-        "en": "Repo Architecture Radar & Specialist Pack"
-      },
-      "description": {
-        "zh": "在右下角 Inspector 面板挂载可视化架构检查页，同时注入 @arch-guard 专家与架构审查 Skill。",
-        "en": "Adds a sandboxed Architecture Radar tab inside InspectorPanel plus @arch-guard specialist and skill."
-      },
-      "version": "1.0.0",
-      "author": {
-        "name": "Phasor Team",
-        "github": "emo-xiaoyu"
-      },
-      "repo": "https://github.com/emo-xiaoyu/Phasor",
-      "gitTag": "v4.1.0",
-      "commitSha": "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
-      "categories": ["ui-panel", "skills", "mcp-tools"],
-      "permissions": ["tasks:read", "ui:panel"],
-      "verified": true,
-      "featured": true,
-      "builtinBundled": true,
-      "minPhasorVersion": "4.1.0",
-      "configSchema": [
-        {
-          "key": "maxFileLinesBudget",
-          "type": "number",
-          "label": { "zh": "单文件行数告警阈值", "en": "Max Lines per File Budget" },
-          "placeholder": "800",
-          "required": false,
-          "defaultValue": "800",
-          "options": []
-        }
-      ],
-      "contributesSummary": {
-        "taskSources": 0,
-        "mcpTools": 1,
-        "skills": 1,
-        "acpAgents": 0,
-        "uiPanels": 1,
-        "themes": 0
-      },
-      "updatedAt": "2026-12-20T00:00:00.000Z"
+      "updatedAt": "2026-12-22T06:30:00.000Z"
     }
   ]
 }

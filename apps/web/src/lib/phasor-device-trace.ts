@@ -2,7 +2,9 @@ import type { BotMessageTraceStep } from '@phasor/protocol';
 
 export const PHASOR_COMPUTER_ACTION_LABELS: Record<string, { zh: string; en: string }> = {
   list_windows: { zh: '枚举桌面窗口', en: 'List desktop windows' },
+  windows: { zh: '枚举桌面窗口', en: 'List desktop windows' },
   focus_window: { zh: '聚焦窗口', en: 'Focus window' },
+  focus: { zh: '聚焦窗口', en: 'Focus window' },
   ui_tree: { zh: '读取界面控件树', en: 'Read UI tree' },
   screenshot: { zh: '截取桌面画面', en: 'Capture desktop' },
   click: { zh: '点击界面', en: 'Click screen' },
@@ -12,12 +14,15 @@ export const PHASOR_COMPUTER_ACTION_LABELS: Record<string, { zh: string; en: str
   scroll: { zh: '滚动窗口', en: 'Scroll window' },
   drag: { zh: '拖拽操作', en: 'Drag' },
   clipboard: { zh: '读写剪贴板', en: 'Clipboard' },
-  route_hint: { zh: '评估控制层级', en: 'Evaluate control tier' }
+  route_hint: { zh: '评估控制层级', en: 'Evaluate control tier' },
+  status: { zh: '检查电脑控制状态', en: 'Check computer status' },
+  audit: { zh: '查看电脑控制审计', en: 'Read computer audit' }
 };
 
 export const PHASOR_BROWSER_ACTION_LABELS: Record<string, { zh: string; en: string }> = {
   navigate: { zh: '打开网页', en: 'Navigate' },
   batch: { zh: '批量执行页面操作', en: 'Run browser batch' },
+  run: { zh: '运行浏览器脚本', en: 'Run browser script' },
   snapshot: { zh: '读取页面元素快照', en: 'Read page snapshot' },
   screenshot: { zh: '截取页面画面', en: 'Capture screenshot' },
   click: { zh: '点击页面元素', en: 'Click element' },
@@ -30,7 +35,19 @@ export const PHASOR_BROWSER_ACTION_LABELS: Record<string, { zh: string; en: stri
   inspect: { zh: '检视元素源码与样式', en: 'Inspect element' },
   scroll: { zh: '滚动页面', en: 'Scroll page' },
   eval: { zh: '执行页面脚本', en: 'Evaluate script' },
-  console_logs: { zh: '查看控制台日志', en: 'Read console logs' }
+  console_logs: { zh: '查看控制台日志', en: 'Read console logs' },
+  console: { zh: '查看控制台日志', en: 'Read console logs' },
+  tabs: { zh: '管理浏览器标签页', en: 'Manage browser tabs' },
+  handoff: { zh: '交由用户接管浏览器', en: 'Hand off browser to user' },
+  set_files: { zh: '上传本地文件', en: 'Upload local files' },
+  handle_dialog: { zh: '处理页面弹窗', en: 'Handle page dialog' },
+  fetch: { zh: '页内发起请求', en: 'Fetch in page context' },
+  recipes: { zh: '浏览器自动化脚本', en: 'Browser QA recipes' },
+  reload: { zh: '刷新页面', en: 'Reload page' },
+  back: { zh: '页面后退', en: 'Navigate back' },
+  forward: { zh: '页面前进', en: 'Navigate forward' },
+  state: { zh: '读取浏览器状态', en: 'Read browser state' },
+  control: { zh: '切换浏览器控制权', en: 'Browser control state' }
 };
 
 export function extractPhasorComputerActionKey(
@@ -74,11 +91,36 @@ export function formatPhasorComputerTarget(opts: {
 }): string {
   const isZh = opts.isZh !== false;
   const p = opts.params;
+  const formattedKeys = Array.isArray(p.keys)
+    ? p.keys.map((k) => String(k).trim()).filter(Boolean).join('+')
+    : p.keys !== undefined && p.keys !== null
+      ? String(p.keys).trim()
+      : '';
+  const coordDetail =
+    opts.actionKey === 'drag' &&
+    typeof p.fromX === 'number' &&
+    typeof p.fromY === 'number' &&
+    typeof p.toX === 'number' &&
+    typeof p.toY === 'number'
+      ? `(${p.fromX},${p.fromY}) → (${p.toX},${p.toY})`
+      : opts.actionKey === 'click' && typeof p.x === 'number' && typeof p.y === 'number'
+        ? `(${p.x}, ${p.y})`
+        : '';
   const detailArg = String(
     p.ref ??
       p.text ??
-      p.keys ??
+      (formattedKeys || undefined) ??
       p.processName ??
+      (coordDetail || undefined) ??
+      (opts.actionKey === 'clipboard' && typeof p.mode === 'string'
+        ? p.mode === 'set'
+          ? isZh
+            ? '写入'
+            : 'write'
+          : isZh
+            ? '读取'
+            : 'read'
+        : undefined) ??
       (typeof p.hwnd === 'number' ? `HWND ${p.hwnd}` : '')
   ).trim();
   const mapped = PHASOR_COMPUTER_ACTION_LABELS[opts.actionKey];
@@ -114,13 +156,22 @@ export function formatPhasorBrowserTarget(opts: {
     if (steps.length > 0) {
       detailArg = isZh ? `${steps.length} 步` : `${steps.length} steps`;
     }
+  } else if (key === 'run') {
+    detailArg = String(p.code ?? '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 48);
   } else if (key === 'screenshot') {
     if (p.fullPage === true) {
       detailArg = isZh ? '整页' : 'full page';
     }
   } else if (key === 'drag') {
-    const from = String(p.fromRef ?? p.fromSelector ?? p.source ?? '').trim();
-    const to = String(p.toRef ?? p.toSelector ?? p.target ?? '').trim();
+    const from = String(
+      p.sourceRef ?? p.fromRef ?? p.sourceSelector ?? p.fromSelector ?? p.source ?? ''
+    ).trim();
+    const to = String(
+      p.targetRef ?? p.toRef ?? p.targetSelector ?? p.toSelector ?? p.target ?? ''
+    ).trim();
     if (from && to) detailArg = `${from} → ${to}`;
     else detailArg = String(p.ref ?? p.selector ?? '').trim();
   } else if (key === 'press_key') {
@@ -131,11 +182,14 @@ export function formatPhasorBrowserTarget(opts: {
     detailArg = String(
       p.selector ??
         p.text ??
-        (typeof p.ms === 'number'
-          ? `${p.ms}ms`
-          : typeof p.timeoutMs === 'number'
-            ? `${p.timeoutMs}ms`
-            : '')
+        p.url ??
+        (typeof p.networkIdleMs === 'number'
+          ? `networkIdle ${p.networkIdleMs}ms`
+          : typeof p.ms === 'number'
+            ? `${p.ms}ms`
+            : typeof p.timeoutMs === 'number'
+              ? `${p.timeoutMs}ms`
+              : '')
     ).trim();
   } else if (key === 'scroll') {
     detailArg = String(
@@ -151,6 +205,31 @@ export function formatPhasorBrowserTarget(opts: {
       .slice(0, 48);
   } else if (key === 'type') {
     detailArg = String(p.text ?? p.value ?? p.ref ?? p.selector ?? '').trim();
+  } else if (key === 'tabs') {
+    const tabAction = String(p.action ?? '').trim();
+    const tabExtra = String(p.url ?? p.tabId ?? '').trim();
+    detailArg = tabAction && tabExtra ? `${tabAction} · ${tabExtra}` : tabAction || tabExtra;
+  } else if (key === 'handoff') {
+    detailArg = String(p.reason ?? '').trim();
+  } else if (key === 'set_files') {
+    const files = Array.isArray(p.files) ? p.files : [];
+    if (files.length === 1) {
+      detailArg = String(files[0]).replace(/\\/g, '/').split('/').pop() || String(files[0]);
+    } else if (files.length > 1) {
+      detailArg = isZh ? `${files.length} 个文件` : `${files.length} files`;
+    }
+  } else if (key === 'handle_dialog') {
+    const accepted = p.accept !== false;
+    detailArg = accepted ? (isZh ? '确认' : 'accept') : isZh ? '取消' : 'dismiss';
+  } else if (key === 'fetch') {
+    const method = String(p.method ?? 'GET').toUpperCase();
+    const url = String(p.url ?? '').trim();
+    detailArg = url ? `${method} ${url}` : method;
+  } else if (key === 'recipes') {
+    const recipeAction = String(p.action ?? '').trim();
+    const recipeName = String(p.name ?? '').trim();
+    detailArg =
+      recipeAction && recipeName ? `${recipeAction} · ${recipeName}` : recipeAction || recipeName;
   } else {
     detailArg = String(p.url ?? p.Url ?? p.ref ?? p.selector ?? p.text ?? '').trim();
   }

@@ -531,6 +531,52 @@ export function App() {
     document.documentElement.dataset.laser = settingsGeneral.laserIntensity;
   }, [settingsGeneral]);
 
+  // Apply active community plugin theme CSS custom properties dynamically
+  const pluginsRevision = usePhasorStore((s) => s.pluginsRevision);
+  useEffect(() => {
+    const activeThemeKey = settingsGeneral.activePluginThemeId ?? null;
+    const MANAGED_TOKENS = [
+      '--surface-bg',
+      '--surface-panel',
+      '--surface-card',
+      '--border-subtle',
+      '--border-strong',
+      '--phasor-accent'
+    ];
+    const clearTokens = () => {
+      for (const k of MANAGED_TOKENS) {
+        document.documentElement.style.removeProperty(k);
+      }
+      delete document.documentElement.dataset.pluginTheme;
+    };
+    if (!activeThemeKey) {
+      clearTokens();
+      return;
+    }
+    let cancelled = false;
+    void api
+      .listPluginThemes()
+      .then((themes) => {
+        if (cancelled) return;
+        const found = themes.find((t) => t.key === activeThemeKey);
+        if (!found) {
+          clearTokens();
+          return;
+        }
+        clearTokens();
+        document.documentElement.dataset.pluginTheme = found.key;
+        for (const [k, v] of Object.entries(found.tokens)) {
+          if (k.startsWith('--') && typeof v === 'string' && v.trim()) {
+            document.documentElement.style.setProperty(k, v.trim());
+          }
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [settingsGeneral.activePluginThemeId, pluginsRevision]);
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {

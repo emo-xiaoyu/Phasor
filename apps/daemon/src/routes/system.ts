@@ -559,6 +559,53 @@ export function registerSystemRoutes(
     );
   });
 
+  app.get('/api/plugins/themes', (c) => {
+    return c.json(runtime.plugins.listActiveThemes());
+  });
+
+  app.get('/api/plugins/registries', (c) => {
+    return c.json(runtime.plugins.listRegistrySources());
+  });
+
+  app.post('/api/plugins/registries', async (c) => {
+    try {
+      const body = (await c.req.json()) as { name?: string; url?: string };
+      if (!body.url?.trim()) {
+        return c.json({ error: 'Missing registry url' }, 400);
+      }
+      const created = await runtime.plugins.addRegistrySource({
+        name: body.name?.trim() || '',
+        url: body.url.trim()
+      });
+      return c.json(created, 201);
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+    }
+  });
+
+  app.patch('/api/plugins/registries/:id', async (c) => {
+    try {
+      const body = (await c.req.json()) as { enabled?: boolean; name?: string };
+      return c.json(runtime.plugins.updateRegistrySource(c.req.param('id'), body));
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+    }
+  });
+
+  app.delete('/api/plugins/registries/:id', (c) => {
+    const ok = runtime.plugins.removeRegistrySource(c.req.param('id'));
+    if (!ok) return c.json({ error: 'Registry source not found' }, 404);
+    return c.json({ ok: true });
+  });
+
+  app.post('/api/plugins/:id/package', (c) => {
+    try {
+      return c.json(runtime.plugins.packagePluginForMarketplace(c.req.param('id')));
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+    }
+  });
+
   app.get('/api/plugins/:id/ui/*', (c) => {
     const pluginId = c.req.param('id');
     const prefix = `/api/plugins/${encodeURIComponent(pluginId)}/ui/`;
@@ -611,6 +658,29 @@ export function registerSystemRoutes(
       return c.json(await runtime.syncTaskPlugin(c.req.param('id')));
     } catch (err) {
       return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+    }
+  });
+
+  app.post('/api/plugins/:id/invoke', async (c) => {
+    try {
+      const body = (await c.req.json()) as {
+        toolName?: string;
+        args?: Record<string, unknown>;
+        taskId?: string;
+      };
+      const toolName = typeof body.toolName === 'string' ? body.toolName.trim() : '';
+      if (!toolName) {
+        return c.json({ error: 'Missing toolName' }, 400);
+      }
+      const data = await runtime.plugins.invokePluginTool(
+        c.req.param('id'),
+        toolName,
+        body.args && typeof body.args === 'object' ? body.args : {},
+        typeof body.taskId === 'string' ? body.taskId : undefined
+      );
+      return c.json({ ok: true, data });
+    } catch (err) {
+      return c.json({ ok: false, error: err instanceof Error ? err.message : String(err) }, 400);
     }
   });
 

@@ -1,0 +1,53 @@
+{
+  "id": "com.community.phasor-starter",
+  "name": {
+    "zh": "Phasor 社区插件模板",
+    "en": "Phasor Community Starter Plugin"
+  },
+  "version": "1.0.0",
+  "description": {
+    "zh": "演示只读工作区扫描、MCP 工具、@专家、Skill 与 Inspector 实时 RPC 面板的官方起点模板。",
+    "en": "Official starter plugin showcasing sandboxed workspace scan, MCP tools, @specialist, Skill, and live Inspector RPC UI."
+  },
+  "author": {
+    "name": "Your Name",
+    "github": "your-github-handle"
+  },
+  "license": "MIT",
+  "icon": "./icon.svg",
+  "categories": ["mcp-tools", "ui-panel", "skills"],
+  "minPhasorVersion": "4.2.0",
+  "permissions": ["tasks:read", "filesystem:worktree-read", "ui:panel"],
+  "configSchema": [],
+  "main": "./index.mjs",
+  "contributes": {
+    "mcpTools": [
+      {
+        "name": "starter_workspace_stats",
+        "description": "Count files by extension in the active workspace worktree.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {}
+        }
+      }
+    ],
+    "skills": ["./skills/starter/SKILL.md"],
+    "specialists": [
+      {
+        "handle": "starter-helper",
+        "name": { "zh": "模板助手", "en": "Starter Helper" },
+        "description": { "zh": "示例自定义专家角色", "en": "Example specialist contributed by plugin" },
+        "systemPrompt": "You are @starter-helper. Call starter_workspace_stats to inspect the current workspace language breakdown before answering.",
+        "preferredAgentId": null
+      }
+    ],
+    "uiPanels": [
+      {
+        "id": "starter-panel",
+        "slot": "inspector.tab",
+        "title": { "zh": "示例面板", "en": "Starter" },
+        "entry": "./ui/index.html"
+      }
+    ]
+  }
+}

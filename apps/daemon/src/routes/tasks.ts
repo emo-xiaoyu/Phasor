@@ -441,7 +441,7 @@ export function registerTaskRoutes(
   app.get('/api/tasks/:id', (c) => {
     const task = runtime.getTask(c.req.param('id'));
     if (!task) return c.json({ error: 'Task not found' }, 404);
-    return c.json(task);
+    return c.json(runtime.enrichTaskWithContextSummary(task));
   });
 
   app.get('/api/tasks/:id/subagent-traces', (c) => {

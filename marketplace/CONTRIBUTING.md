@@ -1,79 +1,50 @@
-# Phasor Plugin Development & Marketplace Publishing Guide
+# Phasor Plugin Development & Community Marketplace Guide
 
-Phasor provides a **dual-track plugin architecture**:
-1. **Local / Private Plugins (Zero PR Required)** — Build, hot-reload, and use personal or internal team plugins in under 5 minutes without modifying Phasor core or submitting a pull request.
-2. **Official Plugin Marketplace (PR-Reviewed)** — Publish your plugin repository and open a pull request to [`marketplace/registry.json`](./registry.json). Once reviewed and merged into `main`, every Phasor desktop and mobile user can discover and install it in one click.
+Phasor provides a **three-track community plugin ecosystem**:
+1. **AI & Zero-Code Studio (5 Minutes, Zero PR)** — Describe what you want in 1 sentence inside Phasor so your coding agent writes it directly into `~/.phasor/plugins/`, or use the built-in Zero-Code Creator for **Theme Packs (`contributes.themes`)** and **`@Specialist` + `Skill` + `/Command` Packs**.
+2. **Official Plugin Marketplace (PR-Reviewed)** — Click **「打包 & 发 PR」(Package & PR)** on any local plugin to run an automated security audit, build a deterministic `.zip`, compute `SHA-256`, and generate a ready-to-paste `marketplace/registry.json` snippet.
+3. **Third-Party & Team Registry Subscriptions** — Publish your own `registry.json` (on GitHub, Gitee, or a private company server) and subscribe to it via **Settings → Plugin Marketplace → 订阅源 (Sources)**.
 
----
-
-## Track A: Build a Local / Private Plugin in 5 Minutes (No PR Required)
-
-### Option 1 — One-Click Scaffold in Phasor UI
-1. Open **Settings → Plugin Marketplace → Local Dev (`本地开发`)**.
-2. Click **Create Local Plugin (`一键生成插件工程`)**, choose a template (`MCP Tools`, `Task Source`, `Skill & Specialist Pack`, or `Inspector UI Panel`), and submit.
-3. Phasor immediately scaffolds `~/.phasor/plugins/<your-plugin-id>/` and hot-loads it. Any edit to `phasor-plugin.json` or `index.mjs` reloads automatically!
-
-### Option 2 — Workspace-Shared Team Plugin (`<repo>/.phasor/plugins/`)
-Drop a plugin directory into `<your-project>/.phasor/plugins/<plugin-id>/phasor-plugin.json`. Teammates working on that repository will see the workspace plugin automatically (gated by a one-click trust confirmation before any code runs).
-
-### Minimal Directory Layout
-
-```text
-~/.phasor/plugins/com.myteam.internal-erp/
-├── phasor-plugin.json        # Required declarative manifest + permissions + configSchema
-├── index.mjs                 # Optional runtime hooks (runs in an isolated Worker thread)
-├── icon.svg                  # Optional vector brand icon (rendered on Desktop, Android & iOS)
-├── skills/
-│   └── erp-guide/SKILL.md    # Optional Agent Skill auto-mounted when enabled
-└── ui/
-    └── index.html            # Optional sandboxed Inspector tab UI
-```
-
-### Example `index.mjs` (Zero Build Step Needed)
-
-```js
-export default {
-  async onActivate(ctx) {
-    ctx.logger.info(`Activated ${ctx.pluginId}`);
-  },
-  taskSources: {
-    default: {
-      async pullTasks(ctx) {
-        const data = await ctx.http.requestJson(`${ctx.config.endpoint}/api/open-items`, {
-          headers: { Authorization: `Bearer ${ctx.config.apiKey}` }
-        });
-        return (data.items ?? []).map((item) => ({
-          externalId: String(item.id),
-          title: `[ERP #${item.id}] ${item.title}`,
-          description: item.summary ?? ''
-        }));
-      }
-    }
-  },
-  mcpTools: {
-    async erp_lookup_ticket(args, ctx) {
-      return ctx.http.requestJson(`${ctx.config.endpoint}/api/tickets/${encodeURIComponent(String(args.ticketId ?? ''))}`, {
-        headers: { Authorization: `Bearer ${ctx.config.apiKey}` }
-      });
-    }
-  }
-};
-```
-
-For full TypeScript autocomplete, add `@phasor/plugin-sdk` and wrap your export in `definePhasorPlugin({ ... })`.
+Looking for inspiration? Browse the [Community Plugin Wishlist](./WISHLIST.md) or clone the [Official Plugin Starter Template](./templates/plugin-starter/README.md).
 
 ---
 
-## Track B: Publish to the Official Phasor Marketplace (via PR)
+## Track A: Build with AI or Zero-Code (No PR Required)
 
-1. Push your plugin to a public GitHub repository and create an immutable release tag (e.g. `v1.0.0`) with a `.zip` bundle containing `phasor-plugin.json` at its root.
-2. Compute the 40-character Git commit SHA and 64-character SHA-256 digest of your release `.zip`:
+### 1. One-Sentence AI Plugin Builder
+1. Open **Settings → Plugin Marketplace → 创造插件（AI / 零代码）**.
+2. Enter your plugin idea (e.g. *"Build an Inspector panel showing SQLite schemas"*) and click **「让 AI 立即开发」**.
+3. Your active coding agent writes `phasor-plugin.json`, `icon.svg`, and optional `index.mjs` / `ui/index.html` straight into `~/.phasor/plugins/<id>/` with automatic hot-reload.
+
+### 2. Zero-Code Theme Packs & Specialist Packs
+Zero-code plugins require **no `index.mjs`** and pass security audit immediately:
+- **Theme Pack**: Set `permissions: ["theme:tokens"]` and populate `contributes.themes` with CSS custom properties (`--surface-bg`, `--surface-panel`, `--surface-card`, `--border-subtle`, `--border-strong`, `--phasor-accent`).
+- **Specialist / Skill / Slash Command Pack**: Set `permissions: ["tasks:read"]` and contribute `skills`, `specialists`, and `slashCommands`.
+
+### 3. Worker Runtime API (`index.mjs` — Zero Build Step)
+Inside `index.mjs`, your plugin runs in an isolated Node.js `worker_threads` sandbox with:
+- `ctx.config` — User settings (secrets encrypted at rest)
+- `ctx.task` — Active task metadata (`tasks:read`)
+- `ctx.http.requestJson / requestText` — Strictly gated by `network:<domain>` permissions
+- `ctx.workspace.listFiles / readText / gitStatus / gitDiff / gitLog` — Strictly read-only, gated by `filesystem:worktree-read`
+- Inspector UI panels (`ui/index.html`) communicate safely with your plugin's own MCP tools via `window.parent.postMessage({ type: 'phasor-plugin:rpc', requestId, toolName, args }, '*')` under strict `default-src 'none'` CSP.
+
+---
+
+## Track B: Publish to the Official Phasor Marketplace (1-Click Packager + PR)
+
+1. In **Settings → Plugin Marketplace → 已安装**, click **「打包 & 发 PR」** on your local plugin.
+   - Phasor runs automated schema/bilingual/icon/permission/size checks, creates `<plugin-id>-v<version>.zip` in `~/.phasor/plugin-exports/`, computes its 64-char `SHA-256`, and outputs a ready-to-paste `registry.json` entry.
+   - Alternatively, copy [`.github/workflows/release-plugin.yml`](./templates/plugin-starter/.github/workflows/release-plugin.yml) into your plugin repo to auto-build and attach the `.zip` on every `v*` Git tag.
+2. Upload the `.zip` to a tagged GitHub Release in your public plugin repo and fill in your pinned 40-char `commitSha`.
+3. Append your JSON entry to [`marketplace/registry.json`](./registry.json), verify locally with:
    ```bash
-   git rev-parse v1.0.0^{commit}
-   shasum -a 256 plugin.zip
+   node scripts/verify-plugin-registry.mjs
    ```
-3. Append your entry to [`marketplace/registry.json`](./registry.json) with:
-   - Least-privilege `permissions` (prefer `network:api.yourservice.com` over `network:*`)
-   - Bilingual `name` and `description` (`{ "zh": "...", "en": "..." }`)
-   - Pinned `commitSha` and `sha256` (floating branch refs without commit pinning are rejected by CI)
-4. Run `node scripts/verify-plugin-registry.mjs` locally and open a Pull Request to `main`. GitHub Actions will automatically audit the manifest schema, permissions, and pinning before maintainer review.
+4. Open a Pull Request to `main`. GitHub Actions runs automated audit verification before maintainer review.
+
+---
+
+## Track C: Host a Community or Team Registry Source
+
+Any JSON URL conforming to `MarketplaceRegistrySchema` (`registryVersion: 1`, `plugins: [...]`) can be added in **Settings → Plugin Marketplace → 订阅源 (Sources)**. Third-party registries are clearly labeled in the storefront and are prevented from shadowing official `com.phasor.*` plugin IDs.

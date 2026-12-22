@@ -1,4 +1,4 @@
-import type { EventNode } from '@phasor/protocol';
+import { classifyAgentError, type EventNode, type Run, type Task } from '@phasor/protocol';
 
 export interface SubagentWorkerState {
   id: string;
@@ -246,11 +246,43 @@ export function extractSubagentWorkers(
   return workers;
 }
 
+export interface LatestAgentActivityOptions {
+  latestRun?: Pick<Run, 'status' | 'errorMessage'> | null;
+  taskStatus?: Task['status'];
+  hydrated?: boolean;
+}
+
+function summarizeErrorActivity(title: string, content: string, isZh: boolean): string {
+  const combined = `${title} ${content}`.trim();
+  const category = classifyAgentError(combined);
+  if (category === 'rate_limited') {
+    return isZh ? '触发速率限制（Rate limited）' : 'Rate limited (quota / 429)';
+  }
+  if (category === 'auth_expired') {
+    return isZh ? '认证已失效，请重新登录' : 'Authentication expired';
+  }
+  if (category === 'context_overflow') {
+    return isZh ? '上下文超长，建议执行 /compact' : 'Context window exceeded';
+  }
+  if (category === 'model_unavailable') {
+    return isZh ? '当前模型不可用' : 'Model unavailable';
+  }
+  const firstLine = (content.trim().split(/\r?\n/)[0] || title.trim()).slice(0, 72);
+  if (!firstLine) {
+    return isZh ? '执行异常' : 'Execution failed';
+  }
+  return isZh ? `异常：${firstLine}` : `Error: ${firstLine}`;
+}
+
 /**
  * Returns a concise human-readable preview of what a task/agent is currently doing
- * based on its latest EventNode.
+ * based on its latest EventNode and run/task state.
  */
-export function summarizeLatestAgentActivity(nodes: EventNode[], isZh: boolean): string {
+export function summarizeLatestAgentActivity(
+  nodes: EventNode[],
+  isZh: boolean,
+  options?: LatestAgentActivityOptions
+): string {
   for (let i = nodes.length - 1; i >= 0; i -= 1) {
     const n = nodes[i];
     if (n.type === 'tool_call') {
@@ -264,9 +296,34 @@ export function summarizeLatestAgentActivity(nodes: EventNode[], isZh: boolean):
     if (n.type === 'message' && n.content.trim()) {
       return n.content.trim().split(/\r?\n/)[0].slice(0, 72);
     }
+    if (n.type === 'error') {
+      if (n.meta?.aborted === true || /cancelled/i.test(n.title)) {
+        return isZh ? '已取消执行' : 'Run cancelled';
+      }
+      return summarizeErrorActivity(n.title, n.content, isZh);
+    }
     if (n.type === 'status' && n.title.trim()) {
       return n.title.trim().slice(0, 72);
     }
+  }
+  const latestRun = options?.latestRun;
+  if (latestRun?.status === 'rate_limited') {
+    return summarizeErrorActivity('Rate Limited', latestRun.errorMessage ?? 'rate_limited', isZh);
+  }
+  if (latestRun?.status === 'failed') {
+    return summarizeErrorActivity('Run Error', latestRun.errorMessage ?? '', isZh);
+  }
+  if (latestRun?.status === 'cancelled') {
+    return isZh ? '已取消执行' : 'Run cancelled';
+  }
+  if (options?.hydrated === false) {
+    return isZh ? '加载中...' : 'Loading...';
+  }
+  if (options?.taskStatus === 'failed') {
+    return isZh ? '执行异常' : 'Execution failed';
+  }
+  if (options?.taskStatus === 'todo' || options?.taskStatus === 'planning') {
+    return isZh ? '待开始' : 'Pending';
   }
   return isZh ? '等待输出...' : 'Waiting for output...';
 }

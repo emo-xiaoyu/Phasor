@@ -760,7 +760,9 @@ export function ChatView({ onMobileBack }: { onMobileBack?: () => void } = {}) {
           {[rootTopic, ...childSubTopics].map((member, idx) => {
             const isCoordinator = idx === 0;
             const isActive = member.id === task.id;
-            const isMemberRunning = (runsByTask[member.id] ?? []).some((r) => r.status === 'running');
+            const isMemberRunning =
+              member.status === 'running' ||
+              (runsByTask[member.id] ?? []).some((r) => r.status === 'running' || r.status === 'queued');
             return (
               <button
                 key={member.id}

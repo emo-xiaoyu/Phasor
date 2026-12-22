@@ -1,0 +1,30 @@
+name: "社区插件展示 / Plugin Showcase"
+description: "分享你开发的 Phasor 插件或第三方社区订阅源，让大家发现并使用"
+title: "[Plugin Showcase] "
+labels: ["plugin-showcase", "community"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢你为 Phasor 生态贡献插件！如果你想直接上架官方商店，也可以用 Phasor 内的 **「打包 & 发 PR」** 助手直接向 `marketplace/registry.json` 提交 Pull Request。
+  - type: input
+    id: plugin_id
+    attributes:
+      label: 插件 ID
+      placeholder: com.yourname.awesome-plugin
+    validations:
+      required: true
+  - type: input
+    id: repo_url
+    attributes:
+      label: GitHub 仓库或第三方订阅源 registry.json 地址
+      placeholder: https://github.com/yourname/phasor-plugin-awesome
+    validations:
+      required: true
+  - type: textarea
+    id: intro
+    attributes:
+      label: 插件亮点与使用截图（可直接粘贴图片/GIF）
+      placeholder: 介绍一下你的插件能做什么、是否零配置/零代码，以及安装后的效果截图...
+    validations:
+      required: true

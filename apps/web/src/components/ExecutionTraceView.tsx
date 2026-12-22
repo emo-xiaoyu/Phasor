@@ -655,7 +655,8 @@ function buildPhasorDelegationStepFields(
 export function classifyToolCall(
   node: EventNode,
   worktreePath?: string,
-  wakeupTargetLabel?: string
+  wakeupTargetLabel?: string,
+  isZh = true
 ): {
   category: ToolCategory;
   isSearch: boolean;
@@ -1011,7 +1012,7 @@ export function classifyToolCall(
       params: effectiveParams,
       isSkillGuide: guideSkillId === 'phasor-computer' || relPath.toLowerCase().includes('phasor-computer'),
       fallbackName: rawName,
-      isZh: true
+      isZh
     });
     return {
       category: 'computer',
@@ -1043,7 +1044,7 @@ export function classifyToolCall(
       params: effectiveParams,
       isSkillGuide: guideSkillId === 'phasor-browser' || relPath.toLowerCase().includes('phasor-browser'),
       fallbackName: rawName,
-      isZh: true
+      isZh
     });
     return {
       category: 'browser',
@@ -1509,7 +1510,7 @@ export function ExecutionTraceView({
           isStreaming: Boolean(streamingNodeIds[node.id])
         });
       } else if (node.type === 'tool_call') {
-        const info = classifyToolCall(node, worktreePath, t.trace.subagentWakeupTarget);
+        const info = classifyToolCall(node, worktreePath, t.trace.subagentWakeupTarget, isZh);
         if (info.category === 'subagent_wakeup' && !isContinuationSegment && !sawSubagentInSegment) {
           continue;
         }
@@ -1766,7 +1767,7 @@ export function ExecutionTraceView({
             }
           }
         } else {
-          const info = classifyToolCall(node, worktreePath, t.trace.subagentWakeupTarget);
+          const info = classifyToolCall(node, worktreePath, t.trace.subagentWakeupTarget, isZh);
           if (info.category === 'subagent') {
             sawSubagentInSegment = true;
           }
@@ -2371,7 +2372,7 @@ export function ExecutionTraceView({
                 createdAt: n.createdAt
               };
             }
-            const info = classifyToolCall(n, worktreePath);
+            const info = classifyToolCall(n, worktreePath, undefined, isZh);
             const kind: SubagentTraceStep['kind'] =
               info.category === 'file_read'
                 ? info.isSearch

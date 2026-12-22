@@ -454,5 +454,92 @@ mcp__phasor_workbench_phasor_spawn_worker \\
     expect(botBrowserStep.category).toBe('browser');
     expect(botBrowserStep.prefix).toBe('Phasor 浏览器');
     expect(botBrowserStep.label).toBe('输入文本 · Phasor');
+
+    // Newer browser MCP tools + sourceRef/targetRef drag + English locale support
+    const browserTabsNode: EventNode = {
+      id: 'n-br-tabs',
+      taskId: 't-1',
+      runId: 'r-1',
+      parentId: null,
+      type: 'tool_call',
+      agentId: 'codex',
+      title: 'phasor_browser_tabs',
+      content: JSON.stringify({ action: 'new', url: 'http://localhost:5173' }),
+      meta: { toolName: 'phasor_browser_tabs', acpKind: 'other' },
+      createdAt: new Date().toISOString()
+    };
+    expect(classifyToolCall(browserTabsNode, undefined, undefined, true).target).toBe(
+      '管理浏览器标签页 · new · http://localhost:5173'
+    );
+    expect(classifyToolCall(browserTabsNode, undefined, undefined, false).target).toBe(
+      'Manage browser tabs · new · http://localhost:5173'
+    );
+
+    const browserDragNode: EventNode = {
+      id: 'n-br-drag',
+      taskId: 't-1',
+      runId: 'r-1',
+      parentId: null,
+      type: 'tool_call',
+      agentId: 'claude',
+      title: 'mcp__phasor-workbench__phasor_browser_drag',
+      content: JSON.stringify({ sourceRef: 'e4', targetRef: 'e9' }),
+      meta: { toolName: 'mcp__phasor-workbench__phasor_browser_drag', acpKind: 'other' },
+      createdAt: new Date().toISOString()
+    };
+    expect(classifyToolCall(browserDragNode, undefined, undefined, true).target).toBe(
+      '拖拽页面元素 · e4 → e9'
+    );
+
+    const browserHandoffNode: EventNode = {
+      id: 'n-br-handoff',
+      taskId: 't-1',
+      runId: 'r-1',
+      parentId: null,
+      type: 'tool_call',
+      agentId: 'pi',
+      title: 'phasor_browser_handoff',
+      content: JSON.stringify({ reason: 'Please complete 2FA login' }),
+      meta: { toolName: 'phasor_browser_handoff', acpKind: 'other' },
+      createdAt: new Date().toISOString()
+    };
+    expect(classifyToolCall(browserHandoffNode, undefined, undefined, true).target).toBe(
+      '交由用户接管浏览器 · Please complete 2FA login'
+    );
+
+    const computerHotkeyNode: EventNode = {
+      id: 'n-cu-hotkey',
+      taskId: 't-1',
+      runId: 'r-1',
+      parentId: null,
+      type: 'tool_call',
+      agentId: 'dsh',
+      title: 'phasor_computer_hotkey',
+      content: JSON.stringify({ keys: ['Ctrl', 'F'] }),
+      meta: { toolName: 'phasor_computer_hotkey', acpKind: 'other' },
+      createdAt: new Date().toISOString()
+    };
+    expect(classifyToolCall(computerHotkeyNode, undefined, undefined, true).target).toBe(
+      '发送快捷键 · Ctrl+F'
+    );
+    expect(classifyToolCall(computerHotkeyNode, undefined, undefined, false).target).toBe(
+      'Send hotkey · Ctrl+F'
+    );
+
+    const shellComputerWindows: EventNode = {
+      id: 'n-cu-shell-win',
+      taskId: 't-1',
+      runId: 'r-1',
+      parentId: null,
+      type: 'tool_call',
+      agentId: 'codex',
+      title: 'run_command',
+      content: JSON.stringify({ CommandLine: 'curl -s http://127.0.0.1:4318/api/computer/windows' }),
+      meta: { toolName: 'run_command', acpKind: 'execute' },
+      createdAt: new Date().toISOString()
+    };
+    expect(classifyToolCall(shellComputerWindows, undefined, undefined, true).target).toBe(
+      '枚举桌面窗口'
+    );
   });
 });

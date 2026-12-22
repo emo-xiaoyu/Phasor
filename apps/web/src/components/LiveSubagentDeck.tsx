@@ -473,6 +473,7 @@ export function DispatchedAgentsBanner({
   childTasks,
   runsByTask,
   nodesByTask,
+  hydratedTaskIds,
   onSelectTask
 }: {
   coordinatorTask?: Task | null;
@@ -480,6 +481,7 @@ export function DispatchedAgentsBanner({
   childTasks: Task[];
   runsByTask: Record<string, Run[]>;
   nodesByTask: Record<string, EventNode[]>;
+  hydratedTaskIds?: Record<string, boolean>;
   onSelectTask: (taskId: string) => void;
 }) {
   const { locale } = useI18n();
@@ -494,9 +496,13 @@ export function DispatchedAgentsBanner({
       ]
     : childTasks.map((ct) => ({ task: ct, isCoordinator: false }));
 
-  const runningCount = displayTasks.filter(({ task: item }) =>
-    (runsByTask[item.id] ?? []).some((r) => r.status === 'running')
-  ).length;
+  const runningCount = displayTasks.filter(({ task: item }) => {
+    const itemRuns = runsByTask[item.id] ?? [];
+    return (
+      itemRuns.some((r) => r.status === 'running' || r.status === 'queued') ||
+      (itemRuns.length === 0 && item.status === 'running')
+    );
+  }).length;
 
   return (
     <div className="border-b border-slate-200/80 bg-gradient-to-r from-violet-50/60 via-white to-sky-50/50 px-4 py-2.5">
@@ -518,12 +524,29 @@ export function DispatchedAgentsBanner({
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
         {displayTasks.map(({ task: ct, isCoordinator }) => {
           const runs = runsByTask[ct.id] ?? [];
-          const activeRun = runs.find((r) => r.status === 'running');
+          const activeRun = runs.find((r) => r.status === 'running' || r.status === 'queued');
           const latestRun = runs[runs.length - 1];
           const nodes = nodesByTask[ct.id] ?? [];
-          const activity = summarizeLatestAgentActivity(nodes, isZh);
-          const isRunning = Boolean(activeRun);
-          const isFailed = !isRunning && latestRun?.status === 'failed';
+          const isHydrated = hydratedTaskIds ? Boolean(hydratedTaskIds[ct.id]) : undefined;
+          const activity = summarizeLatestAgentActivity(nodes, isZh, {
+            latestRun,
+            taskStatus: ct.status,
+            hydrated: isHydrated
+          });
+          const isRunning = Boolean(activeRun) || (!latestRun && ct.status === 'running');
+          const isRateLimited = !isRunning && latestRun?.status === 'rate_limited';
+          const isFailed =
+            !isRunning &&
+            !isRateLimited &&
+            (latestRun?.status === 'failed' || (!latestRun && ct.status === 'failed'));
+          const isCancelled = !isRunning && !isRateLimited && !isFailed && latestRun?.status === 'cancelled';
+          const isPending =
+            !isRunning &&
+            !isRateLimited &&
+            !isFailed &&
+            !isCancelled &&
+            !latestRun &&
+            (ct.status === 'todo' || ct.status === 'planning');
           const isCurrent = Boolean(currentTaskId && ct.id === currentTaskId);
 
           return (
@@ -563,24 +586,42 @@ export function DispatchedAgentsBanner({
                     className={`inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[9.5px] font-semibold ${
                       isRunning
                         ? 'bg-sky-50 text-sky-700'
-                        : isFailed
-                          ? 'bg-rose-50 text-rose-700'
-                          : 'bg-emerald-50 text-emerald-700'
+                        : isRateLimited
+                          ? 'bg-amber-50 text-amber-700'
+                          : isFailed
+                            ? 'bg-rose-50 text-rose-700'
+                            : isCancelled || isPending
+                              ? 'bg-slate-100 text-slate-600'
+                              : 'bg-emerald-50 text-emerald-700'
                     }`}
                   >
                     {isRunning && <Loader2 className="h-2.5 w-2.5 animate-spin" />}
-                    {!isRunning && !isFailed && <Bot className="h-2.5 w-2.5" />}
+                    {!isRunning && !isRateLimited && !isFailed && !isCancelled && !isPending && (
+                      <Bot className="h-2.5 w-2.5" />
+                    )}
                     {isRunning
                       ? isZh
                         ? '工作中'
                         : 'Working'
-                      : isFailed
+                      : isRateLimited
                         ? isZh
-                          ? '异常'
-                          : 'Failed'
-                        : isZh
-                          ? '已完成'
-                          : 'Done'}
+                          ? '限流'
+                          : 'Rate Limited'
+                        : isFailed
+                          ? isZh
+                            ? '异常'
+                            : 'Failed'
+                          : isCancelled
+                            ? isZh
+                              ? '已取消'
+                              : 'Cancelled'
+                            : isPending
+                              ? isZh
+                                ? '待开始'
+                                : 'Pending'
+                              : isZh
+                                ? '已完成'
+                                : 'Done'}
                   </span>
                   {!isCurrent && (
                     <ArrowUpRight className="h-3 w-3 text-slate-400 transition group-hover:text-sky-600" />
@@ -589,7 +630,13 @@ export function DispatchedAgentsBanner({
               </div>
 
               <div className="mt-1 flex items-center justify-between gap-2 text-[10px] text-slate-500">
-                <span className="truncate">{activity}</span>
+                <span
+                  className={`truncate ${
+                    isFailed || isRateLimited ? 'text-rose-600/90' : ''
+                  }`}
+                >
+                  {activity}
+                </span>
                 <span className="shrink-0 font-mono text-[9.5px] text-slate-400">
                   {ct.activeAgentId}
                 </span>

@@ -118,6 +118,7 @@ export function sanitizePhasorSettings(raw: PhasorSettings): PhasorSettings {
     providers,
     taskPlugins,
     pluginStates,
+    pluginRegistries: raw.pluginRegistries ?? [],
     canvasPipelines: raw.canvasPipelines ?? [],
     remote,
     voice,
@@ -318,6 +319,7 @@ export function mergePhasorSettingsPatch(
       : cur.notifications,
     taskPlugins: nextTaskPlugins,
     pluginStates: nextPluginStates,
+    pluginRegistries: patch.pluginRegistries ?? cur.pluginRegistries ?? [],
     canvasPipelines: patch.canvasPipelines ?? cur.canvasPipelines ?? [],
     permissions: patch.permissions
       ? { ...cur.permissions, ...patch.permissions }

@@ -1223,10 +1223,8 @@ export const MESSAGES = {
         chatTurnNavLabel: '侧边会话快捷导航',
         chatTurnNavDesc: '在长对话左侧展示快捷跳转轨道，悬浮预览任意轮次、点击平滑定位',
         chatTurnNavStyles: {
-          'dot-rail': { name: '极简微点轨', desc: '隐形圆点 + 蓝胶囊当前态' },
-          'tick-minimap': { name: '刻度尺微缩轨', desc: '长短横线刻度 + 跳顶/跳底（默认）' },
-          'numbered-badges': { name: '序号微标列', desc: '1 2 3 圆形序号徽标，一眼看清轮次' },
-          'mini-bubbles': { name: '微缩气泡轨', desc: '迷你圆角短条 + Agent 色点' },
+          'tick-minimap': { name: '光感刻度尺', desc: '无边框磁吸呼吸刻度 + 悬浮跳顶/底（默认）' },
+          'numbered-badges': { name: '序号瓷感微标', desc: '白瓷序号胶囊，一眼精准定位轮次' },
           off: { name: '关闭导航', desc: '隐藏侧边快捷跳转轨道' }
         },
         langLabel: '界面语言',
@@ -2874,10 +2872,8 @@ export const MESSAGES = {
         chatTurnNavLabel: 'Side Turn Navigator',
         chatTurnNavDesc: 'Quick-jump rail on the left edge of chat; hover to preview any turn and click to jump',
         chatTurnNavStyles: {
-          'dot-rail': { name: 'Minimal Dot Rail', desc: 'Subtle dots with active sky capsule' },
-          'tick-minimap': { name: 'Tick Minimap', desc: 'Length-scaled ticks with top/bottom jump (default)' },
-          'numbered-badges': { name: 'Numbered Badges', desc: 'Compact circular 1 2 3 turn badges' },
-          'mini-bubbles': { name: 'Mini Bubbles', desc: 'Miniature rounded bars with agent color dot' },
+          'tick-minimap': { name: 'Optical Ruler', desc: 'Frameless magnetic ticks with hover jump (default)' },
+          'numbered-badges': { name: 'Numbered Porcelain', desc: 'Frosted porcelain pill with clear 1 2 3 badges' },
           off: { name: 'Hidden', desc: 'Hide the side quick-jump navigator' }
         },
         langLabel: 'Interface Language',

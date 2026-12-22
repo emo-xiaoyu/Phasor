@@ -62,6 +62,7 @@ export const DEFAULT_SETTINGS: PhasorSettings = {
   },
   taskPlugins: [],
   pluginStates: {},
+  pluginRegistries: [],
   permissions: {
     defaultExecutionMode: 'full-auto',
     defaultExecutionModeVersion: 2,
@@ -213,6 +214,7 @@ export const DEFAULT_SETTINGS: PhasorSettings = {
   },
   general: {
     surfaceTheme: 'porcelain',
+    activePluginThemeId: null,
     uiDensity: 'comfortable',
     laserIntensity: 'standard',
     traceIconPreset: 'porcelain-mono',

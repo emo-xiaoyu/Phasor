@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <title>Phasor Plugin Starter</title>
+  <style>
+    body { margin: 0; padding: 14px; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: #F5F6F8; color: #0F172A; font-size: 12px; }
+    .card { background: #FFFFFF; border: 1px solid #E2E8F0; border-radius: 14px; padding: 14px; }
+    .row { display: flex; justify-content: space-between; padding: 5px 0; border-bottom: 1px solid #F1F5F9; font-family: ui-monospace, monospace; }
+    .row:last-child { border-bottom: 0; }
+    button { background: #0284C7; color: #FFF; border: 0; border-radius: 9px; padding: 6px 12px; font-size: 11.5px; font-weight: 600; cursor: pointer; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+      <strong>工作区语言分布 (Starter Demo)</strong>
+      <button id="refresh">刷新统计</button>
+    </div>
+    <div id="list">正在通过 phasor-plugin:rpc 扫描...</div>
+  </div>
+  <script>
+    let seq = 0;
+    const waiters = new Map();
+    function callTool(toolName, args = {}) {
+      return new Promise((resolve, reject) => {
+        const requestId = 'rpc-' + (++seq);
+        waiters.set(requestId, { resolve, reject });
+        window.parent.postMessage({ type: 'phasor-plugin:rpc', requestId, toolName, args }, '*');
+      });
+    }
+    window.addEventListener('message', (e) => {
+      if (e.data?.type === 'phasor:rpc-result' && waiters.has(e.data.requestId)) {
+        const w = waiters.get(e.data.requestId);
+        waiters.delete(e.data.requestId);
+        if (e.data.ok) w.resolve(e.data.data);
+        else w.reject(new Error(e.data.error));
+      }
+      if (e.data?.type === 'phasor:context') run();
+    });
+    async function run() {
+      const el = document.getElementById('list');
+      try {
+        const res = await callTool('starter_workspace_stats');
+        el.innerHTML = res.topExtensions.map((x) => `<div class="row"><span>${x.ext}</span><span>${x.count}</span></div>`).join('');
+      } catch (err) {
+        el.textContent = err.message;
+      }
+    }
+    document.getElementById('refresh').addEventListener('click', run);
+    window.parent.postMessage({ type: 'phasor-plugin:ready' }, '*');
+  </script>
+</body>
+</html>

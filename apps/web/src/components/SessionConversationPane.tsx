@@ -1414,7 +1414,9 @@ function WorkerSpawnGroupCard({
           ? reportStatus === 'completed'
             ? 'done'
             : 'failed'
-          : latestWorkerRun?.status === 'failed' || workerTask?.status === 'failed'
+          : latestWorkerRun?.status === 'failed' ||
+              latestWorkerRun?.status === 'rate_limited' ||
+              workerTask?.status === 'failed'
             ? 'failed'
             : latestWorkerRun?.status === 'completed' ||
                 workerTask?.status === 'review' ||
@@ -2773,6 +2775,7 @@ export function SessionConversationPane({
     tasks,
     nodesByTask,
     runsByTask,
+    hydratedTaskIds,
     streamingNodeIds,
     hydrateTasks,
     approvals,
@@ -2810,18 +2813,22 @@ export function SessionConversationPane({
   const pendingApproval = approvals.find((a) => a.taskId === task.id);
   const pendingQuestion = questions.find((q) => q.taskId === task.id && q.status === 'pending');
 
-  useEffect(() => {
-    if (variant === 'canvas' || !task.parentTaskId) return;
-    const missingIds = [
-      task.parentTaskId,
+  const relatedTopicIds = useMemo(() => {
+    if (variant === 'canvas') return [] as string[];
+    const rootId = task.parentTaskId ?? task.id;
+    return [
+      ...(rootId !== task.id ? [rootId] : []),
       ...tasks
-        .filter((ct) => ct.parentTaskId === task.parentTaskId && !ct.archived && ct.id !== task.id)
+        .filter((ct) => ct.parentTaskId === rootId && !ct.archived && ct.id !== task.id)
         .map((ct) => ct.id)
-    ].filter((id) => !(id in nodesByTask));
-    if (missingIds.length > 0) {
-      void hydrateTasks(missingIds);
-    }
-  }, [variant, task.id, task.parentTaskId, tasks, nodesByTask, hydrateTasks]);
+    ];
+  }, [variant, task.id, task.parentTaskId, tasks]);
+  const relatedTopicKey = relatedTopicIds.join(',');
+
+  useEffect(() => {
+    if (!relatedTopicKey) return;
+    void hydrateTasks(relatedTopicKey.split(','));
+  }, [relatedTopicKey, hydrateTasks]);
 
   const [showHandoverLocal, setShowHandoverLocal] = useState(false);
   const showHandover = showHandoverExternal ?? showHandoverLocal;
@@ -3273,6 +3280,7 @@ export function SessionConversationPane({
             childTasks={childTasks}
             runsByTask={runsByTask}
             nodesByTask={nodesByTask}
+            hydratedTaskIds={hydratedTaskIds}
             onSelectTask={(id) => {
               if (id === task.id) return;
               void hydrateTasks([id]);

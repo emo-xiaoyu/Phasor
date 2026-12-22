@@ -324,7 +324,7 @@ function decodeJwtPayload(jwt?: string): Record<string, unknown> | null {
   }
 }
 
-const DSH_RUNNER_VERSION = '0.9.2';
+const DSH_RUNNER_VERSION = '0.9.3';
 
 export function ensureManagedDshRunner(): void {
   const runnerPath = path.join(os.homedir(), '.phasor', 'bin', 'dsh-runner.cjs');
@@ -613,7 +613,7 @@ function buildDshTools(allowSubagent) {
         type: 'function',
         function: {
           name: 'phasor_browser_batch',
-          description: 'Execute up to 15 sequential Phasor browser actions (navigate, click, type, select, wait, scroll, snapshot, screenshot) in ONE round-trip.',
+          description: 'Execute up to 20 sequential Phasor browser actions (navigate, click, type, select, wait, scroll, snapshot, screenshot) in ONE round-trip.',
           parameters: {
             type: 'object',
             properties: {
@@ -627,11 +627,34 @@ function buildDshTools(allowSubagent) {
       {
         type: 'function',
         function: {
+          name: 'phasor_browser_run',
+          description: 'Execute a programmable async JavaScript workflow inside Phasor isolated browser VM sandbox in ONE turn.',
+          parameters: {
+            type: 'object',
+            properties: {
+              code: { type: 'string' },
+              vars: { type: 'object' },
+              timeoutMs: { type: 'number' },
+              maxOps: { type: 'number' },
+              tabId: { type: 'string' }
+            },
+            required: ['code']
+          }
+        }
+      },
+      {
+        type: 'function',
+        function: {
           name: 'phasor_browser_snapshot',
           description: 'Capture numbered interactive DOM/ARIA elements from Phasor preview browser.',
           parameters: {
             type: 'object',
-            properties: { maxElements: { type: 'number' } }
+            properties: {
+              scope: { type: 'string', enum: ['viewport', 'full_page', 'subtree'] },
+              root: { type: 'string' },
+              maxElements: { type: 'number' },
+              tabId: { type: 'string' }
+            }
           }
         }
       },
@@ -640,18 +663,17 @@ function buildDshTools(allowSubagent) {
         function: {
           name: 'phasor_browser_screenshot',
           description: 'Capture a PNG screenshot of Phasor preview browser.',
-          parameters: { type: 'object', properties: {} }
+          parameters: { type: 'object', properties: { fullPage: { type: 'boolean' }, tabId: { type: 'string' } } }
         }
       },
       {
         type: 'function',
         function: {
           name: 'phasor_browser_click',
-          description: 'Click an element ref (e.g. e1) in Phasor preview browser.',
+          description: 'Click an element ref (e.g. e1), CSS selector, or coordinates in Phasor preview browser.',
           parameters: {
             type: 'object',
-            properties: { ref: { type: 'string' } },
-            required: ['ref']
+            properties: { ref: { type: 'string' }, selector: { type: 'string' }, x: { type: 'number' }, y: { type: 'number' } }
           }
         }
       },
@@ -659,11 +681,214 @@ function buildDshTools(allowSubagent) {
         type: 'function',
         function: {
           name: 'phasor_browser_type',
-          description: 'Type text into an element ref in Phasor preview browser.',
+          description: 'Type text into an element ref or CSS selector in Phasor preview browser.',
           parameters: {
             type: 'object',
-            properties: { ref: { type: 'string' }, text: { type: 'string' }, pressEnter: { type: 'boolean' } },
-            required: ['ref', 'text']
+            properties: { ref: { type: 'string' }, selector: { type: 'string' }, text: { type: 'string' }, clear: { type: 'boolean' }, pressEnter: { type: 'boolean' } },
+            required: ['text']
+          }
+        }
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'phasor_browser_select',
+          description: 'Select an option from a native <select> or custom ARIA dropdown in Phasor preview browser.',
+          parameters: {
+            type: 'object',
+            properties: { ref: { type: 'string' }, selector: { type: 'string' }, value: { type: 'string' }, label: { type: 'string' }, index: { type: 'number' } }
+          }
+        }
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'phasor_browser_drag',
+          description: 'Drag an element onto a target element or coordinates in Phasor preview browser.',
+          parameters: {
+            type: 'object',
+            properties: {
+              sourceRef: { type: 'string' },
+              sourceSelector: { type: 'string' },
+              fromX: { type: 'number' },
+              fromY: { type: 'number' },
+              targetRef: { type: 'string' },
+              targetSelector: { type: 'string' },
+              toX: { type: 'number' },
+              toY: { type: 'number' },
+              mode: { type: 'string', enum: ['auto', 'pointer', 'html5'] }
+            }
+          }
+        }
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'phasor_browser_hover',
+          description: 'Hover the pointer over an element in Phasor preview browser.',
+          parameters: {
+            type: 'object',
+            properties: { ref: { type: 'string' }, selector: { type: 'string' }, x: { type: 'number' }, y: { type: 'number' } }
+          }
+        }
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'phasor_browser_press_key',
+          description: 'Send a keyboard key press or shortcut to Phasor preview browser.',
+          parameters: {
+            type: 'object',
+            properties: { key: { type: 'string' }, modifiers: { type: 'array', items: { type: 'string' } }, ref: { type: 'string' }, selector: { type: 'string' } },
+            required: ['key']
+          }
+        }
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'phasor_browser_wait',
+          description: 'Wait for selector/text visibility, URL match, networkIdle, or delay in Phasor preview browser.',
+          parameters: {
+            type: 'object',
+            properties: {
+              selector: { type: 'string' },
+              text: { type: 'string' },
+              state: { type: 'string', enum: ['visible', 'hidden'] },
+              url: { type: 'string' },
+              networkIdleMs: { type: 'number' },
+              ms: { type: 'number' },
+              timeoutMs: { type: 'number' }
+            }
+          }
+        }
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'phasor_browser_inspect',
+          description: 'Inspect DOM element HTML, computed styles, and component source in Phasor preview browser.',
+          parameters: {
+            type: 'object',
+            properties: { ref: { type: 'string' }, selector: { type: 'string' } }
+          }
+        }
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'phasor_browser_scroll',
+          description: 'Scroll the Phasor preview browser page or bring a target element into view.',
+          parameters: {
+            type: 'object',
+            properties: { deltaY: { type: 'number' }, deltaX: { type: 'number' }, ref: { type: 'string' } }
+          }
+        }
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'phasor_browser_eval',
+          description: 'Evaluate a JavaScript expression inside the Phasor preview browser page context.',
+          parameters: {
+            type: 'object',
+            properties: { expression: { type: 'string' } },
+            required: ['expression']
+          }
+        }
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'phasor_browser_console_logs',
+          description: 'Read console messages and runtime errors from Phasor preview browser.',
+          parameters: {
+            type: 'object',
+            properties: { level: { type: 'string', enum: ['log', 'info', 'warn', 'error'] }, limit: { type: 'number' } }
+          }
+        }
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'phasor_browser_tabs',
+          description: 'List, open, close, or focus task-scoped tabs in Phasor preview browser.',
+          parameters: {
+            type: 'object',
+            properties: {
+              action: { type: 'string', enum: ['list', 'new', 'close', 'focus'] },
+              url: { type: 'string' },
+              tabId: { type: 'string' },
+              profileId: { type: 'string' },
+              allTasks: { type: 'boolean' }
+            },
+            required: ['action']
+          }
+        }
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'phasor_browser_handoff',
+          description: 'Hand browser control to the user for manual login, 2FA, or CAPTCHA, then resume.',
+          parameters: {
+            type: 'object',
+            properties: { reason: { type: 'string' }, waitForResume: { type: 'boolean' }, timeoutMs: { type: 'number' }, tabId: { type: 'string' } },
+            required: ['reason']
+          }
+        }
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'phasor_browser_set_files',
+          description: 'Attach local workspace files to a file input in Phasor preview browser.',
+          parameters: {
+            type: 'object',
+            properties: { ref: { type: 'string' }, selector: { type: 'string' }, files: { type: 'array', items: { type: 'string' } } },
+            required: ['files']
+          }
+        }
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'phasor_browser_handle_dialog',
+          description: 'Accept or dismiss a JavaScript alert/confirm/prompt dialog in Phasor preview browser.',
+          parameters: {
+            type: 'object',
+            properties: { accept: { type: 'boolean' }, promptText: { type: 'string' } }
+          }
+        }
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'phasor_browser_fetch',
+          description: 'Run window.fetch() inside the active Phasor preview browser page context.',
+          parameters: {
+            type: 'object',
+            properties: { url: { type: 'string' }, method: { type: 'string' }, headers: { type: 'object' }, body: { type: 'string' }, timeoutMs: { type: 'number' } },
+            required: ['url']
+          }
+        }
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'phasor_browser_recipes',
+          description: 'List, save, or replay project-level browser QA automation recipes.',
+          parameters: {
+            type: 'object',
+            properties: {
+              action: { type: 'string', enum: ['list', 'save', 'run'] },
+              name: { type: 'string' },
+              description: { type: 'string' },
+              code: { type: 'string' },
+              fromTrace: { type: 'boolean' },
+              vars: { type: 'object' }
+            },
+            required: ['action']
           }
         }
       },

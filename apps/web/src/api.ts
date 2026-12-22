@@ -27,6 +27,7 @@ export interface AppUpdateDownloadInfo {
 }
 import type {
   AcpProbeResult,
+  ActivePluginTheme,
   AgentDetection,
   AgentId,
   AgentInstallJob,
@@ -92,6 +93,8 @@ import type {
   PairingCodeInfo,
   PhasorSettings,
   PickFolderResponse,
+  PluginPackageResult,
+  PluginRegistrySource,
   PluginUiSlot,
   ProviderBalanceSnapshot,
   ProviderModelSpec,
@@ -803,10 +806,43 @@ export const api = {
     request<PluginUiPanelInfo[]>(
       `/api/plugins/ui-panels${slot ? `?slot=${encodeURIComponent(slot)}` : ''}`
     ),
+  listPluginThemes: () => request<ActivePluginTheme[]>('/api/plugins/themes'),
+  listPluginRegistries: () => request<PluginRegistrySource[]>('/api/plugins/registries'),
+  addPluginRegistry: (input: { name: string; url: string }) =>
+    request<PluginRegistrySource>('/api/plugins/registries', {
+      method: 'POST',
+      body: JSON.stringify(input)
+    }),
+  updatePluginRegistry: (id: string, input: { enabled?: boolean; name?: string }) =>
+    request<PluginRegistrySource>(`/api/plugins/registries/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(input)
+    }),
+  removePluginRegistry: (id: string) =>
+    request<{ ok: boolean }>(`/api/plugins/registries/${encodeURIComponent(id)}`, {
+      method: 'DELETE'
+    }),
+  packageLocalPlugin: (pluginId: string) =>
+    request<PluginPackageResult>(`/api/plugins/${encodeURIComponent(pluginId)}/package`, {
+      method: 'POST'
+    }),
   syncTaskPlugin: (pluginId: string) =>
     request<{ ok: boolean; importedCount: number; detail: string }>(
       `/api/plugins/${encodeURIComponent(pluginId)}/sync`,
       { method: 'POST' }
+    ),
+  invokePluginTool: (
+    pluginId: string,
+    toolName: string,
+    args: Record<string, unknown> = {},
+    taskId?: string
+  ) =>
+    request<{ ok: boolean; data?: unknown; error?: string }>(
+      `/api/plugins/${encodeURIComponent(pluginId)}/invoke`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ toolName, args, ...(taskId ? { taskId } : {}) })
+      }
     ),
   listAllowlist: () => request<AllowedToolRule[]>('/api/permissions/allowlist'),
   revokeAllowlist: (scopeKey: string, toolName?: string) =>

@@ -84,4 +84,46 @@ describe('computeTaskContextUsage & 1M model context window resolution', () => {
     expect(usage?.windowTokens).toBe(2_000_000);
     expect(usage?.percent).toBe(10);
   });
+
+  it('falls back to lightweight task.contextSummary when runs are not hydrated yet', () => {
+    const usage = computeTaskContextUsage(
+      {
+        activeModel: 'glm-5.4',
+        contextSummary: {
+          usedTokens: 490_000,
+          windowTokens: 200_000,
+          model: 'glm-5.4'
+        }
+      },
+      [],
+      [makeProvider('1M')]
+    );
+    expect(usage).not.toBeNull();
+    expect(usage?.usedTokens).toBe(490_000);
+    expect(usage?.windowTokens).toBe(1_000_000);
+    expect(usage?.percent).toBe(49);
+    expect(usage?.tier).toBe('green');
+  });
+
+  it('clears usage on /clear reset boundary even if stale task.contextSummary is present', () => {
+    const usage = computeTaskContextUsage(
+      {
+        activeModel: 'claude-sonnet-4-6',
+        contextSummary: {
+          usedTokens: 80_000,
+          windowTokens: 200_000,
+          model: 'claude-sonnet-4-6'
+        }
+      },
+      [
+        makeRun({
+          id: 'slash-clear-123',
+          contextUsedTokens: 0,
+          inputTokens: 0,
+          outputTokens: 0
+        })
+      ]
+    );
+    expect(usage).toBeNull();
+  });
 });

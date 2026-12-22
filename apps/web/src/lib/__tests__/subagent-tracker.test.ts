@@ -83,6 +83,41 @@ describe('subagent-tracker', () => {
     ];
     expect(summarizeLatestAgentActivity(nodes, true)).toBe('正在调用 run_command');
     expect(summarizeLatestAgentActivity(nodes, false)).toBe('Running run_command');
+
+    const rateLimitNodes: EventNode[] = [
+      mkNode({
+        id: 'n2',
+        type: 'error',
+        title: 'Grok Rate Limit',
+        content: 'API error status=429 Too Many Requests: free usage exhausted'
+      })
+    ];
+    expect(summarizeLatestAgentActivity(rateLimitNodes, true)).toBe('触发速率限制（Rate limited）');
+    expect(summarizeLatestAgentActivity(rateLimitNodes, false)).toBe('Rate limited (quota / 429)');
+
+    const cancelledNodes: EventNode[] = [
+      mkNode({
+        id: 'n3',
+        type: 'error',
+        title: 'Run Cancelled',
+        content: 'Stopped by user.',
+        meta: { aborted: true }
+      })
+    ];
+    expect(summarizeLatestAgentActivity(cancelledNodes, true)).toBe('已取消执行');
+    expect(summarizeLatestAgentActivity(cancelledNodes, false)).toBe('Run cancelled');
+
+    expect(
+      summarizeLatestAgentActivity([], true, {
+        latestRun: { status: 'failed', errorMessage: 'Worker rate_limited (429)' }
+      })
+    ).toBe('触发速率限制（Rate limited）');
+
+    expect(summarizeLatestAgentActivity([], true, { hydrated: false })).toBe('加载中...');
+    expect(summarizeLatestAgentActivity([], false, { hydrated: false })).toBe('Loading...');
+    expect(summarizeLatestAgentActivity([], true, { taskStatus: 'failed', hydrated: true })).toBe(
+      '执行异常'
+    );
   });
 
   it('tracks Claude Code Task/Agent subagents and ignores Phasor sub-topic spawn_worker & subagent_supervisor calls', () => {

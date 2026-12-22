@@ -45,47 +45,59 @@ export function formatContextTokens(n: number): string {
 }
 
 export function computeTaskContextUsage(
-  task: Pick<Task, 'activeModel'>,
+  task: Pick<Task, 'activeModel' | 'contextSummary'>,
   runs: Run[],
   providers?: UnifiedProvider[]
 ): ContextUsageSummary | null {
-  if (!runs || runs.length === 0) return null;
+  let usedTokens = 0;
+  let rawWindowTokens: number | null = null;
+  let runModel: string | null = null;
 
-  let targetRun: Run | null = null;
-  for (let i = runs.length - 1; i >= 0; i--) {
-    const r = runs[i];
-    if (r.id.startsWith('slash-') && r.contextUsedTokens === 0) {
-      // Explicit /clear or /new reset boundary — context is clean (0%)
-      return null;
-    }
-    const used =
-      typeof r.contextUsedTokens === 'number' && r.contextUsedTokens > 0
-        ? r.contextUsedTokens
-        : (r.inputTokens ?? 0) + (r.outputTokens ?? 0);
-    if (used > 0) {
-      targetRun = r;
-      break;
+  if (runs && runs.length > 0) {
+    for (let i = runs.length - 1; i >= 0; i--) {
+      const r = runs[i];
+      if (r.id.startsWith('slash-') && r.contextUsedTokens === 0) {
+        // Explicit /clear or /new reset boundary — context is clean (0%)
+        return null;
+      }
+      const used =
+        typeof r.contextUsedTokens === 'number' && r.contextUsedTokens > 0
+          ? r.contextUsedTokens
+          : (r.inputTokens ?? 0) + (r.outputTokens ?? 0);
+      if (used > 0) {
+        usedTokens = used;
+        rawWindowTokens =
+          typeof r.contextWindowSize === 'number' && r.contextWindowSize > 0
+            ? r.contextWindowSize
+            : null;
+        runModel = r.model ?? null;
+        break;
+      }
     }
   }
-  if (!targetRun) return null;
 
-  const usedTokens =
-    typeof targetRun.contextUsedTokens === 'number' && targetRun.contextUsedTokens > 0
-      ? targetRun.contextUsedTokens
-      : (targetRun.inputTokens ?? 0) + (targetRun.outputTokens ?? 0);
+  // Fallback to lightweight daemon-provided context summary when full run history is not yet hydrated
+  if (usedTokens <= 0 && task.contextSummary && task.contextSummary.usedTokens > 0) {
+    usedTokens = task.contextSummary.usedTokens;
+    rawWindowTokens =
+      typeof task.contextSummary.windowTokens === 'number' && task.contextSummary.windowTokens > 0
+        ? task.contextSummary.windowTokens
+        : null;
+    runModel = task.contextSummary.model ?? null;
+  }
 
   if (usedTokens <= 0) return null;
 
-  const modelId = targetRun.model ?? task.activeModel ?? null;
+  const modelId = runModel ?? task.activeModel ?? null;
   const inferredWindow = inferModelWindow(modelId);
   const isNativeClaudeModel = Boolean(modelId && /(claude|sonnet|opus|haiku)/i.test(modelId));
   let windowTokens: number | null =
-    typeof targetRun.contextWindowSize === 'number' && targetRun.contextWindowSize > 0
+    rawWindowTokens !== null
       ? !isNativeClaudeModel &&
-        (targetRun.contextWindowSize === 128_000 || targetRun.contextWindowSize === 200_000) &&
-        inferredWindow > targetRun.contextWindowSize
+        (rawWindowTokens === 128_000 || rawWindowTokens === 200_000) &&
+        inferredWindow > rawWindowTokens
         ? inferredWindow
-        : targetRun.contextWindowSize
+        : rawWindowTokens
       : null;
 
   if (!windowTokens && modelId && providers && providers.length > 0) {
