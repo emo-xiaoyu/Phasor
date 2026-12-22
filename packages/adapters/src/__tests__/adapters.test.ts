@@ -253,7 +253,11 @@ rl.on('line', (line) => {
       await expect(runPromise).rejects.toThrow(/cancelled/i);
     } finally {
       disposeAcpSessionPool('test-cancel-pool');
-      fs.rmSync(tmpDir, { recursive: true, force: true });
+      try {
+        fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+      } catch {
+        // Ignore transient Windows cwd handle release delay in OS temp dir
+      }
     }
   });
 
@@ -358,7 +362,11 @@ rl.on('line', (line) => {
       expect(t2Deltas.join('')).toContain('T2_OK');
     } finally {
       disposeAcpSessionPool('test-race-pool');
-      fs.rmSync(tmpDir, { recursive: true, force: true });
+      try {
+        fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+      } catch {
+        // Ignore transient Windows cwd handle release delay in OS temp dir
+      }
     }
   });
 
