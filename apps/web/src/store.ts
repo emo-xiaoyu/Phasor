@@ -1693,6 +1693,24 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
         : {})
     });
     if (!taskId) return;
+
+    // Eagerly hydrate the rest of the parent/child topic tree in parallel so
+    // DispatchedAgentsBanner and sibling tabs never appear empty when opening a parent or child topic.
+    const allTasks = get().tasks;
+    const selectedTarget = allTasks.find((t) => t.id === taskId);
+    if (selectedTarget) {
+      const rootId = selectedTarget.parentTaskId ?? selectedTarget.id;
+      const relatedTopicIds = [
+        ...(rootId !== taskId ? [rootId] : []),
+        ...allTasks
+          .filter((t) => t.parentTaskId === rootId && !t.archived && t.id !== taskId)
+          .map((t) => t.id)
+      ];
+      if (relatedTopicIds.length > 0) {
+        void get().hydrateTasks(relatedTopicIds);
+      }
+    }
+
     const [runs, nodes, artifacts, diff] = await Promise.all([
       api.listRuns(taskId),
       api.listTree(taskId),
@@ -1751,6 +1769,11 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
         })
       );
 
+      const okResults = results.filter(
+        (res): res is Extract<(typeof results)[number], { ok: true }> => res.ok
+      );
+      if (okResults.length === 0) return;
+
       set((prev) => {
         const nextRuns = { ...prev.runsByTask };
         const nextNodes = { ...prev.nodesByTask };
@@ -1759,8 +1782,7 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
         const nextHydrated = { ...prev.hydratedTaskIds };
         const hydratedNow: string[] = [];
 
-        for (const res of results) {
-          if (!res.ok) continue;
+        for (const res of okResults) {
           nextRuns[res.id] = res.runs;
           nextNodes[res.id] = res.nodes;
           nextArtifacts[res.id] = res.artifacts;

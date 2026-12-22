@@ -56,6 +56,7 @@ import {
 import {
   BuiltinAgentIdSchema,
   classifyAgentError,
+  computeTaskContextSummaryFromRuns,
   type AgentSlashCommand,
   type ExecuteSlashCommandInput,
   type ExecuteSlashCommandResult,
@@ -864,16 +865,28 @@ export class PhasorRuntime {
     };
   }
 
+  enrichTaskWithContextSummary(task: Task, precomputedRuns?: Run[]): Task {
+    const runs = precomputedRuns ?? this.store.listRuns(task.id);
+    return {
+      ...task,
+      contextSummary: computeTaskContextSummaryFromRuns(runs)
+    };
+  }
+
   private broadcast(evt: WsEvent): void {
+    const outbound: WsEvent =
+      evt.event === 'task.updated'
+        ? { ...evt, payload: this.enrichTaskWithContextSummary(evt.payload) }
+        : evt;
     for (const listener of this.listeners) {
       try {
-        listener(evt);
+        listener(outbound);
       } catch {
         // Isolate subscriber errors
       }
     }
-    if (evt.event === 'run.updated' || evt.event === 'approval.requested') {
-      this.bot?.onRuntimeEvent(evt);
+    if (outbound.event === 'run.updated' || outbound.event === 'approval.requested') {
+      this.bot?.onRuntimeEvent(outbound);
     }
   }
 
@@ -1774,7 +1787,18 @@ export class PhasorRuntime {
   }
 
   listTasks(): Task[] {
-    return this.store.listTasks();
+    const tasks = this.store.listTasks();
+    if (tasks.length === 0) return [];
+    const runsByTask = new Map<string, Run[]>();
+    for (const run of this.store.listRuns()) {
+      const bucket = runsByTask.get(run.taskId);
+      if (bucket) {
+        bucket.push(run);
+      } else {
+        runsByTask.set(run.taskId, [run]);
+      }
+    }
+    return tasks.map((task) => this.enrichTaskWithContextSummary(task, runsByTask.get(task.id) ?? []));
   }
 
   getTask(id: string): Task | undefined {
@@ -3433,7 +3457,7 @@ export class PhasorRuntime {
     };
     this.store.upsertTask(updated);
     this.broadcast({ event: 'task.updated', payload: updated });
-    return updated;
+    return this.enrichTaskWithContextSummary(updated);
   }
 
   updateTask(id: string, patch: UpdateTaskInput): Task | null {
@@ -3477,7 +3501,7 @@ export class PhasorRuntime {
       this.maybeTriggerBoardColumnAutomation(updated, existing.status, patch.status);
     }
 
-    return updated;
+    return this.enrichTaskWithContextSummary(updated);
   }
 
   private maybeTriggerBoardColumnAutomation(
@@ -4010,10 +4034,12 @@ export class PhasorRuntime {
     this.store.upsertTask(updatedTask);
     this.broadcast({ event: 'task.updated', payload: updatedTask });
 
+    const remainingRuns = this.store.listRuns(taskId);
+    const enrichedTask = this.enrichTaskWithContextSummary(updatedTask, remainingRuns);
     return {
-      task: updatedTask,
+      task: enrichedTask,
       nodes: keptNodes,
-      runs: this.store.listRuns(taskId),
+      runs: remainingRuns,
       restoredContent: targetNode.content
     };
   }

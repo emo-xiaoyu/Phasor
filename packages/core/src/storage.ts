@@ -975,14 +975,21 @@ export class PhasorStore {
   }
 
   upsertTask(task: Task): Task {
-    const idx = this.state.tasks.findIndex((t) => t.id === task.id);
+    const persisted: Task =
+      'contextSummary' in task
+        ? (() => {
+            const { contextSummary: _derivedContextSummary, ...rest } = task;
+            return rest;
+          })()
+        : task;
+    const idx = this.state.tasks.findIndex((t) => t.id === persisted.id);
     if (idx >= 0) {
-      this.state.tasks[idx] = task;
+      this.state.tasks[idx] = persisted;
     } else {
-      this.state.tasks.unshift(task);
+      this.state.tasks.unshift(persisted);
     }
     this.scheduleSave();
-    return task;
+    return persisted;
   }
 
   deleteTask(id: string): boolean {

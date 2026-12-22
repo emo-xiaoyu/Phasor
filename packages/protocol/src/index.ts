@@ -502,6 +502,13 @@ export const TaskChecklistItemSchema = z.object({
 });
 export type TaskChecklistItem = z.infer<typeof TaskChecklistItemSchema>;
 
+export const TaskContextSummarySchema = z.object({
+  usedTokens: z.number().int().nonnegative(),
+  windowTokens: z.number().int().positive().nullable().default(null),
+  model: z.string().nullable().default(null)
+});
+export type TaskContextSummary = z.infer<typeof TaskContextSummarySchema>;
+
 export const TaskSchema = z.object({
   id: z.string(),
   title: z.string(),
@@ -529,6 +536,7 @@ export const TaskSchema = z.object({
   checklist: z.array(TaskChecklistItemSchema).default([]),
   archived: z.boolean().default(false),
   pinned: z.boolean().default(false),
+  contextSummary: TaskContextSummarySchema.nullable().optional(),
   createdAt: z.string(),
   updatedAt: z.string()
 });
@@ -644,6 +652,39 @@ export const RunSchema = z.object({
   endedAt: z.string().nullable()
 });
 export type Run = z.infer<typeof RunSchema>;
+
+export function computeTaskContextSummaryFromRuns(
+  runs: ReadonlyArray<
+    Pick<
+      Run,
+      'id' | 'contextUsedTokens' | 'contextWindowSize' | 'inputTokens' | 'outputTokens' | 'model'
+    >
+  >
+): TaskContextSummary | null {
+  if (!runs || runs.length === 0) return null;
+  for (let i = runs.length - 1; i >= 0; i -= 1) {
+    const r = runs[i];
+    if (r.id.startsWith('slash-') && r.contextUsedTokens === 0) {
+      // Explicit /clear or /new reset boundary — context is clean (0%)
+      return null;
+    }
+    const used =
+      typeof r.contextUsedTokens === 'number' && r.contextUsedTokens > 0
+        ? Math.round(r.contextUsedTokens)
+        : Math.round((r.inputTokens ?? 0) + (r.outputTokens ?? 0));
+    if (used > 0) {
+      return {
+        usedTokens: used,
+        windowTokens:
+          typeof r.contextWindowSize === 'number' && r.contextWindowSize > 0
+            ? Math.round(r.contextWindowSize)
+            : null,
+        model: r.model ?? null
+      };
+    }
+  }
+  return null;
+}
 
 export const EventNodeSchema = z.object({
   id: z.string(),

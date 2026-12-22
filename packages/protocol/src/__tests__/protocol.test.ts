@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  computeTaskContextSummaryFromRuns,
   CreateTaskInputSchema,
   createDefaultSettings,
   DEFAULT_SETTINGS,
@@ -60,5 +61,53 @@ describe('@phasor/protocol', () => {
     expect(parsed.useWorktree).toBe(true);
     expect(parsed.executionMode).toBe('full-auto');
     expect(parsed.kind ?? 'task').toBe('task');
+  });
+
+  it('computes lightweight task context summaries from runs and respects /clear boundaries', () => {
+    expect(computeTaskContextSummaryFromRuns([])).toBeNull();
+
+    const summary = computeTaskContextSummaryFromRuns([
+      {
+        id: 'run-1',
+        contextUsedTokens: 12_000,
+        contextWindowSize: 200_000,
+        inputTokens: 10_000,
+        outputTokens: 2_000,
+        model: 'claude-sonnet-4-6'
+      },
+      {
+        id: 'run-2',
+        contextUsedTokens: null,
+        contextWindowSize: null,
+        inputTokens: 0,
+        outputTokens: 0,
+        model: 'claude-sonnet-4-6'
+      }
+    ]);
+    expect(summary).toEqual({
+      usedTokens: 12_000,
+      windowTokens: 200_000,
+      model: 'claude-sonnet-4-6'
+    });
+
+    const cleared = computeTaskContextSummaryFromRuns([
+      {
+        id: 'run-1',
+        contextUsedTokens: 50_000,
+        contextWindowSize: 200_000,
+        inputTokens: 45_000,
+        outputTokens: 5_000,
+        model: 'claude-sonnet-4-6'
+      },
+      {
+        id: 'slash-clear-1',
+        contextUsedTokens: 0,
+        contextWindowSize: null,
+        inputTokens: 0,
+        outputTokens: 0,
+        model: null
+      }
+    ]);
+    expect(cleared).toBeNull();
   });
 });
