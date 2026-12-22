@@ -1,6 +1,6 @@
 {
   "name": "phasor",
-  "version": "4.2.0",
+  "version": "4.2.1",
   "license": "GPL-3.0-or-later",
   "private": true,
   "description": "Phasor — Local-first multi-agent orchestration workbench with process tree, deliverable lineage, and continuous handover.",

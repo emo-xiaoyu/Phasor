@@ -1,4 +1,4 @@
-# Phasor v4.2.0 — 插件市场与零 PR 本地插件工坊、原生 Android/iOS 瓷白 UI 升级与核心架构模块化
+# Phasor v4.2.1 — 黄金插件生态与主题包、全引擎浏览器/电脑控制对齐、父子主题自动加载与运行时安全加固
 
 > **[English Release Notes](#english-release-notes)** | **[中文发布说明](#中文发布说明)**
 
@@ -8,38 +8,36 @@
 
 ### ✨ Added
 
-- **Open Plugin Marketplace, `@phasor/plugin-sdk` & Zero-PR Local Plugin Studio**:
-  - **PR-Audited Official & Community Marketplace (`marketplace/registry.json`)**: Added a curated, SHA-256 & 40-char commit-pinned plugin registry audited in CI (`scripts/verify-plugin-registry.mjs`), bundled offline inside desktop installers and remotely browsable across Desktop, Web, Native Android, and Native iOS.
-  - **Zero-PR Local Plugin Studio**: Developers can scaffold, edit, hot-reload, and use custom plugins locally in `~/.phasor/plugins/<id>` or workspace `.phasor/plugins/<id>` across 5 starter templates (`mcp-tools`, `task-source`, `skill-pack`, `ui-inspector`, `full-featured`) with zero compilation step and without submitting a PR.
-  - **Isolated `worker_threads` Plugin Host & Sandboxed Inspector UI Slot**: Executable plugin hooks (`pullTasks`, `invokeTool`) run inside isolated Node `worker_threads` with declarative permission gates (`tasks:*`, `network:<domain>`, `secrets:plugin`, `filesystem:worktree-read`, `ui:panel`) and OS-encrypted secret storage; UI plugins render inside CSP-sandboxed `InspectorPanel` tabs.
+- **Built-in Golden Plugin Pack, Zero-Code Theme Packs & Third-Party Registry Subscriptions**:
+  - **Built-in Golden Plugins (`builtin-plugins.ts`)**: Shipped ready-to-use local plugins (`arch-radar`, `dep-audit`, `pr-guard`, `api-studio`, `dev-digest`) executable via `/api/plugins/:id/invoke` and sandboxed `InspectorPanel` RPC bridge (`phasor-plugin:rpc`), complete with crisp brand icons and workspace read permission enforcement.
+  - **Zero-Code Theme Packs**: Added dynamic plugin CSS theme loading (`GET /api/plugins/themes`, `settings.general.activePluginThemeId`) so community themes apply immediately across the porcelain workbench without rebuilding.
+  - **Third-Party Plugin Registries & Community Starter Kit**: Added third-party registry subscription management (`/api/plugins/registries`) with anti-spoofing checks, one-click local plugin PR packaging (`POST /api/plugins/:id/package`), GitHub submission/wishlist issue templates, and `marketplace/templates/plugin-starter`.
 
-- **Native Android & Native iOS Porcelain UI Upgrades, Markdown/Diff Views & Mobile Marketplace**:
-  - **Native Android (Jetpack Compose · Material 3)**: Upgraded light porcelain visual hierarchy (`#F5F6F8` canvas, crisp border hairlines, unified brand icon badges), added structured Markdown code-block & colored Unified Git Diff rendering (`PhasorMarkdownAndDiff`), and added `MobilePluginMarketplaceSheet` to browse, toggle, sync, and install desktop plugins remotely from Android.
-  - **Native iOS (SwiftUI · iOS 17+)**: Refined porcelain card contrast and typography, added native Markdown & colored Unified Diff view (`PhasorMarkdownAndDiffView`), and added `MobilePluginMarketplaceView` for remote plugin management from iPhone and iPad.
+- **Full Built-in Browser & Computer Control Parity Across All Agents**:
+  - **All-Agent Tool Parity**: Aligned **Claude Code** (`--allowedTools`), **Pi CLI** (`phasor-workbench.mjs`), and **DeepSeek Harness / DSH** (`dsh-runner.cjs v0.9.3`) with all **22 built-in browser tools** (`phasor_browser_*`) and **12 computer control tools** (`phasor_computer_*`), matching Antigravity, Codex, Gemini, OpenCode, CodeBuddy, WorkBuddy, OMP, Grok, and custom ACP agents.
+  - **Complete Bilingual Device Trace Labels**: Added full Chinese & English labels and parameter formatting in `ExecutionTraceView` and Bot traces for every browser and computer action (`run`, `tabs`, `handoff`, `set_files`, `handle_dialog`, `fetch`, `recipes`, `drag` source→target, hotkey arrays, and HTTP `/api/browser/*` & `/api/computer/*` aliases).
 
-- **Daemon-Owned Canvas Pipeline Orchestrator (`CanvasPipelineRunner`)**:
-  - Moved directed Canvas task pipelines (`sourceTaskId -> targetTaskId`) from browser `localStorage` into the background Daemon (`settings.canvasPipelines`) with persistent `EventTreeStore` conclusion extraction, automatic legacy pipeline migration, multi-client deduplication, and a 6-hop cycle circuit breaker.
+- **Instant Sidebar Context Usage & Automatic Parent-Child Topic Tree Hydration**:
+  - **Lightweight `Task.contextSummary`**: `GET /api/tasks`, `GET /api/tasks/:id`, and `task.updated` broadcasts now attach lightweight context usage metadata computed in-memory from runs (without persisting derived fields to `state.json` or hydrating full event trees), so every sidebar session displays accurate context percentage bars immediately on startup while keeping lazy loading and LRU eviction intact.
+  - **Full Topic Tree Hydration**: Selecting a parent topic (or spawning new child sub-topics) now automatically hydrates all non-archived members of the parent-child topic tree in parallel.
 
 ### 🔧 Changed & Improved
-- **Core Monorepo Modularization & Decoupling**:
-  - Split `@phasor/protocol` into zero-cycle domain modules (`primitives`, `canvas`, `slash-commands`, `bot`, `analytics`, `plugins`, `defaults`).
-  - Unified a single declarative `AgentEcosystemRegistry` in `@phasor/adapters` centralizing Skills directories, MCP config discovery/sync targets, and per-agent API key environment mappings.
-  - Decomposed `PhasorRuntime` into 6 focused domain services (`workspace-fs`, `git-workbench`, `settings-service`, `slash-command-runner`, `mcp-bridge-script`, `canvas-pipeline-runner`).
-- **Streaming Render Performance**: Adopted `useShallow` and task-scoped Zustand selectors across 9 always-mounted Web components (`ComposerBox`, `Sidebar`, `ChatView`, `InspectorPanel`, `WorkspaceFilesPane`, `ApprovalDock`, `TerminalDrawer`, `MultiCursorOverlay`, `StatusBarQuotaPopover`), eliminating redundant re-renders during high-frequency `node.delta` token streaming.
+- **Refined Chat Turn Navigator**: Streamlined the side turn navigator into two polished porcelain styles — **Optical Ruler** (`tick-minimap`) and **Numbered Porcelain** (`numbered-badges`) — with clamped hover previews and seamless migration from legacy style settings.
 
 ### 🐛 Fixed
-- **Packaged Desktop Updater Version Detection & Stale Daemon Refresh**: Fixed an issue where packaged desktop installations could fall back to `v0.2.1` and repeatedly prompt to re-download the already-installed release. Version detection is now baked at bundle time (`PHASOR_BUNDLED_VERSION`), injected via Electron `app.getVersion()` (`PHASOR_APP_VERSION`), verified via `/api/health` to automatically replace older background daemons on upgrade, and forwarded directly from the desktop renderer; Windows in-app update installation now also exits the system-tray shell cleanly before running NSIS.
-- **Security, Pairing & Mobile Lifecycle Hardening**: Tightened loopback origin validation, pairing PIN lockout & constant-time token checks, `.git` / Windows `GIT~1` short-name write guards, Bot IM secret masking on WebSocket broadcasts, iOS Local Network ATS configuration, and Android/iOS WebSocket & TTS lifecycle cleanup.
+- **Critical Runtime Security, ACP Pool & Data Safety Hardening (PR #6)**:
+  - Hardened ACP cancellation & pooled session cleanup, tightened approval guards and WebSocket revocation checks, enforced reliable child process-tree termination across adapters, strengthened local secret storage & workspace file viewer guards, and expanded security/adapter regression tests.
+- **Dispatched Sub-Topic Banner Status & Error Previews**: Fixed an issue where unhydrated or failed/rate-limited child sub-topics displayed green "Done" badges or "Waiting for output..." in `DispatchedAgentsBanner`; cards now accurately show `Working` / `Rate Limited` / `Failed` / `Cancelled` / `Pending` / `Done` badges along with concise error summaries and loading states.
 
 ### 📦 Multi-Platform Downloads
 | Platform | Architecture / Format | Package | Notes |
 | :--- | :--- | :--- | :--- |
-| **Windows** | `x64` | `Phasor-4.2.0-win-x64-setup.exe` | NSIS Installer (bundled standalone daemon, offline marketplace & native helpers) |
-| **macOS** | `Apple Silicon (arm64)` | `Phasor-4.2.0-mac-arm64.dmg` / `.zip` | For M1 / M2 / M3 / M4 Macs |
-| **macOS** | `Intel (x64)` | `Phasor-4.2.0-mac-x64.dmg` / `.zip` | For Intel Macs |
-| **Linux** | `x64` | `Phasor-4.2.0-linux-x86_64.AppImage` / `.deb` | Universal AppImage or Debian/Ubuntu package |
-| **Android** | `Signed Release APK / AAB` | `Phasor-4.2.0-android.apk` / `.aab` | Officially signed M3 Expressive app (supports in-app direct upgrades) |
-| **iOS** | `Unsigned IPA` | `Phasor-4.2.0-ios-unsigned.ipa` | Native SwiftUI companion app (AltStore / SideStore / Sideloadly / Xcode) |
+| **Windows** | `x64` | `Phasor-4.2.1-win-x64-setup.exe` | NSIS Installer (bundled standalone daemon, offline marketplace & native helpers) |
+| **macOS** | `Apple Silicon (arm64)` | `Phasor-4.2.1-mac-arm64.dmg` / `.zip` | For M1 / M2 / M3 / M4 Macs |
+| **macOS** | `Intel (x64)` | `Phasor-4.2.1-mac-x64.dmg` / `.zip` | For Intel Macs |
+| **Linux** | `x64` | `Phasor-4.2.1-linux-x86_64.AppImage` / `.deb` | Universal AppImage or Debian/Ubuntu package |
+| **Android** | `Signed Release APK / AAB` | `Phasor-4.2.1-android.apk` / `.aab` | Officially signed M3 Expressive app (supports in-app direct upgrades) |
+| **iOS** | `Unsigned IPA` | `Phasor-4.2.1-ios-unsigned.ipa` | Native SwiftUI companion app (AltStore / SideStore / Sideloadly / Xcode) |
 
 ---
 
@@ -47,43 +45,40 @@
 
 ### ✨ 新增功能（Added）
 
-- **开放插件市场、`@phasor/plugin-sdk` 与免 PR 本地插件工坊**：
-  - **PR 审核官方与社区插件市场（`marketplace/registry.json`）**：新增支持 GitHub PR 自动校验（40 位 Commit SHA + SHA-256 完整性校验 + 权限与双语元数据审计）的插件市场目录，随桌面安装包离线内置，并支持在桌面端、Web 端、原生 Android 与原生 iOS 四端同步浏览、一键安装与启停管理。
-  - **零门槛免 PR 本地插件工坊**：开发者无需合入主分支、无需繁琐编译，即可在「设置 → 插件市场 → 本地开发工坊」一键脚手架生成 5 类模板插件（动态 MCP 工具、外部任务源同步、Skills 技能包、右侧 Inspector 自定义面板、全功能模板），放入 `~/.phasor/plugins/` 或项目 `.phasor/plugins/` 即改即热重载生效。
-  - **`worker_threads` 隔离插件宿主与沙箱 UI 槽位**：插件脚本在独立 `worker_threads` 中隔离运行，配备细粒度权限声明校验、系统级加密密钥存储及右侧 `InspectorPanel` CSP 沙箱面板扩展槽。
+- **内置黄金插件包、零代码主题包与社区插件生态套件**：
+  - **开箱即用的内置黄金插件**：内置 `arch-radar`、`dep-audit`、`pr-guard`、`api-studio`、`dev-digest` 等实用插件，支持通过 `/api/plugins/:id/invoke` 与右侧 `InspectorPanel` 沙箱 RPC 桥接交互，并严格校验工作区读取权限。
+  - **零代码主题包动态切换**：支持通过插件声明 CSS 变量主题（`GET /api/plugins/themes`），在界面中一键切换并即时生效，无需重新编译。
+  - **第三方插件源订阅与社区发布脚手架**：新增第三方插件市场源订阅管理（带防伪校验）、本地插件一键打包发布（`POST /api/plugins/:id/package`）、GitHub 插件提交/心愿单模板及 `marketplace/templates/plugin-starter` 模板工程。
 
-- **原生 Android 与原生 iOS 瓷白 UI 升级、结构化 Markdown/Diff 视图与手机端插件市场**：
-  - **原生 Android（Jetpack Compose · Material 3）**：精细打磨浅色瓷白卡片层级、细边框与多引擎官方品牌图标，新增结构化 Markdown 代码块与红绿高亮 Unified Git Diff 渲染组件（`PhasorMarkdownAndDiff`），并上线手机端「插件市场」抽屉，支持远程管理桌面主机插件与一键同步任务源。
-  - **原生 iOS（SwiftUI · iOS 17+）**：优化瓷白视觉对比度与导航层级，新增原生结构化 Markdown 与彩色 Unified Diff 审查组件（`PhasorMarkdownAndDiffView`），并同步上线 iOS 端远程插件市场管理页。
+- **全引擎内置浏览器与外部电脑控制能力对齐**：
+  - **全部 Agent 工具集拉齐**：为 **Claude Code**（`--allowedTools`）、**Pi CLI**（`phasor-workbench.mjs`）和 **DeepSeek Harness / DSH**（`dsh-runner.cjs v0.9.3`）补齐全部 **22 个内置浏览器工具**（`phasor_browser_*`）与 **12 个电脑控制工具**（`phasor_computer_*`），与 Antigravity、Codex、Gemini、OpenCode、CodeBuddy、WorkBuddy、OMP、Grok 及自定义 ACP Agent 保持完全一致。
+  - **完整中英文设备操作轨迹**：补全 `run`、`tabs`、`handoff`、`set_files`、`handle_dialog`、`fetch`、`recipes` 及直接 HTTP 调用路径的图标、中英文动作文案和参数展示（含拖拽起止元素、组合快捷键 `Ctrl+F` 等），英文界面同步生效。
 
-- **守护进程级画布自动流水线（`CanvasPipelineRunner`）**：
-  - 将空间画布（Canvas）任务连线自动流转从浏览器端迁入后台 Daemon 持久化执行（`settings.canvasPipelines`），直接从 `EventTreeStore` 提取完整上游结论（不受前端缓存淘汰影响、关闭窗口不中断、多端同时打开不重复触发，并内置 6 跳环路熔断保护）。
+- **侧边栏免点开上下文占用展示与父子主题树自动加载**：
+  - **轻量 `Task.contextSummary` 摘要**：`GET /api/tasks`、`GET /api/tasks/:id` 与 `task.updated` 广播实时附带基于内存 `runs` 计算的轻量上下文占用摘要（不污染 `state.json`、不破坏聊天树懒加载与 LRU 内存回收），启动即可在左侧所有会话直接看到准确的上下文百分比进度条。
+  - **父子主题树并发预加载**：点开父主题（或动态新建子主题）时自动并发 hydrate 整棵未归档父子主题树，切换和预览不再出现子主题空载。
 
 ### 🔧 改动与优化（Changed）
-- **全仓核心架构模块化与解耦升级**：
-  - 将 `@phasor/protocol` 拆解为零循环依赖的 7 个领域契约模块（`primitives`、`canvas`、`slash-commands`、`bot`、`analytics`、`plugins`、`defaults`）。
-  - 在 `@phasor/adapters` 收敛单源声明式 `AgentEcosystemRegistry`，统一维护所有内置与自定义 Agent 的 Skills 目录、MCP 配置路径及 API Key 环境变量映射。
-  - 将守护进程 `PhasorRuntime` 拆解为 6 个高内聚领域服务（工作区文件系统、Git 工作台、设置脱敏与服务商探测、斜杠命令执行器、MCP 桥接脚本、画布流水线编排器）。
-- **高频流式输出零冗余重绘**：为 `ComposerBox`、`Sidebar`、`ChatView`、`InspectorPanel` 等 9 个常驻高频组件接入 `useShallow` 与按任务细粒度选择器，大幅降低流式输出时的 CPU 与渲染开销。
+- **侧边对话快捷导航精简打磨**：收敛优化为「光感刻度尺」与「序号瓷感微标」两套瓷白风格，优化悬浮预览边界贴合，旧配置项平滑自动迁移。
 
 ### 🐛 问题修复（Fixed）
-- **修复桌面安装版升级后版本号误判（`v0.2.1 → vX.Y.Z` 重复提示更新）**：通过 `esbuild` 构建期固化 `PHASOR_BUNDLED_VERSION`、Electron 主进程注入 `PHASOR_APP_VERSION`、`/api/health` 版本校验自动替换旧版后台 Daemon、`app.asar/package.json` 路径解析以及前端自动携带桌面端真实版本号 4 层机制彻底解决；同时支持 Windows 应用内点击安装更新时自动退出系统托盘进程以顺畅完成覆盖升级。
-- **后台安全边界与双端原生稳定性加固**：强化本地回环跨域校验、配对码防爆破锁定与常量时间比对、`.git` 及 Windows `GIT~1` 短路径写入拦截、Bot 密钥广播脱敏、iOS 局域网 ATS 配置及双端 WebSocket / 语音朗读生命周期回收。
+- **运行时安全、ACP 连接池与数据安全深度加固（PR #6）**：加固 ACP 取消与连接池回收、审批门禁校验、WebSocket 凭证吊销、全适配器子进程树彻底终止、本地密钥存储与工作区文件读取防护，并补充安全与适配器回归测试。
+- **修复顶部协作子主题卡片状态与错误摘要误显**：修复未加载或触发异常/限流的协作子主题在顶部 `DispatchedAgentsBanner` 误显示绿色「已完成」或「等待输出...」的问题，现可准确显示「工作中 / 限流 / 异常 / 已取消 / 待开始 / 已完成」状态并提炼可读错误摘要与加载中状态。
 
 ### 📦 全平台安装包下载
 | 平台 | 架构 / 格式 | 文件 | 说明 |
 | :--- | :--- | :--- | :--- |
-| **Windows** | `x64` | `Phasor-4.2.0-win-x64-setup.exe` | 标准 NSIS 安装程序（内置独立后台 Daemon、离线插件市场目录与原生辅助工具） |
-| **macOS** | `Apple Silicon (arm64)` | `Phasor-4.2.0-mac-arm64.dmg` / `.zip` | 适用于 M1 / M2 / M3 / M4 芯片 Mac |
-| **macOS** | `Intel (x64)` | `Phasor-4.2.0-mac-x64.dmg` / `.zip` | 适用于 Intel 芯片 Mac |
-| **Linux** | `x64` | `Phasor-4.2.0-linux-x86_64.AppImage` / `.deb` | 通用 AppImage 或 Debian / Ubuntu 安装包 |
-| **Android** | `正式签名 APK / AAB` | `Phasor-4.2.0-android.apk` / `.aab` | 永久签名正式版（支持应用内一键下载覆盖升级，保留已配对主机） |
-| **iOS** | `未签名 IPA` | `Phasor-4.2.0-ios-unsigned.ipa` | 原生 SwiftUI App（支持 AltStore / SideStore / Sideloadly / Xcode 安装） |
+| **Windows** | `x64` | `Phasor-4.2.1-win-x64-setup.exe` | 标准 NSIS 安装程序（内置独立后台 Daemon、离线插件市场目录与原生辅助工具） |
+| **macOS** | `Apple Silicon (arm64)` | `Phasor-4.2.1-mac-arm64.dmg` / `.zip` | 适用于 M1 / M2 / M3 / M4 芯片 Mac |
+| **macOS** | `Intel (x64)` | `Phasor-4.2.1-mac-x64.dmg` / `.zip` | 适用于 Intel 芯片 Mac |
+| **Linux** | `x64` | `Phasor-4.2.1-linux-x86_64.AppImage` / `.deb` | 通用 AppImage 或 Debian / Ubuntu 安装包 |
+| **Android** | `正式签名 APK / AAB` | `Phasor-4.2.1-android.apk` / `.aab` | 永久签名正式版（支持应用内一键下载覆盖升级，保留已配对主机） |
+| **iOS** | `未签名 IPA` | `Phasor-4.2.1-ios-unsigned.ipa` | 原生 SwiftUI App（支持 AltStore / SideStore / Sideloadly / Xcode 安装） |
 
 > **安装与升级提示**：
-> - **桌面端（Win / macOS / Linux）**：已安装旧版的用户升级至 **v4.2.0** 后将自动接管并刷新后台 Daemon 版本，不再重复弹出旧版更新提示；macOS 首次打开如遇未公证提示，请执行 `xattr -cr /Applications/Phasor.app`。
-> - **Android**：已安装 v4.0.0 / v4.1.0 正式签名版的用户可直接通过应用内更新横幅一键下载覆盖升级，保留全部配对主机。
-> - **iOS**：已添加官方 AltStore / SideStore 源 `https://raw.githubusercontent.com/emo-xiaoyu/Phasor/main/docs/altstore-source.json` 的用户可直接一键同步升级至 v4.2.0（Build 6）。
+> - **桌面端（Win / macOS / Linux）**：支持在应用内通过顶部更新徽章一键升级至 **v4.2.1**；macOS 首次打开如遇未公证提示，请执行 `xattr -cr /Applications/Phasor.app`。
+> - **Android**：已安装 v4.0.0+ 正式签名版的用户可直接通过应用内更新横幅一键覆盖升级（Build 7），保留全部已配对主机。
+> - **iOS**：已添加官方 AltStore / SideStore 源 `https://raw.githubusercontent.com/emo-xiaoyu/Phasor/main/docs/altstore-source.json` 的用户可直接一键同步升级至 v4.2.1（Build 7）。
 
 ### 💬 社区交流群
 欢迎加入 **phasor交流群（QQ 群号：`1077815165`）** 反馈建议、分享自制插件与多 Agent 编排实践！
