@@ -53,6 +53,7 @@ export class JsonRpcStdioClient {
       cwd: options.cwd,
       env: buildSubprocessEnv(spawnEnvOverrides),
       shell: target.shell,
+      detached: process.platform !== 'win32',
       windowsHide: true,
       stdio: ['pipe', 'pipe', 'pipe']
     });

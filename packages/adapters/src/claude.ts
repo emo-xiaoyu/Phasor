@@ -274,6 +274,7 @@ export const claudeAdapter: AgentAdapter = {
             : {})
         }),
         shell: target.shell,
+        detached: process.platform !== 'win32',
         windowsHide: true,
         stdio: ['pipe', 'pipe', 'pipe']
       });
@@ -388,6 +389,7 @@ export const claudeAdapter: AgentAdapter = {
                 title: `Claude Tool: ${toolName}`,
                 description: `Claude Code requests permission to execute ${toolName}`,
                 toolName,
+                acpKind: normalizeAcpToolKind(null, toolName),
                 rawInput: input,
                 options
               })

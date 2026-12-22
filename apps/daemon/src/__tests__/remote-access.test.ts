@@ -262,7 +262,11 @@ describe('remote access security, sessions & tunnel integration', () => {
       new URL(`ws://192.168.1.10:4318/ws?ticket=${ticketBody.ticket}`),
       wsCfg
     );
-    expect(firstUpgrade).toEqual({ ok: true });
+    expect(firstUpgrade).toMatchObject({
+      ok: true,
+      isDirectLoopback: false,
+      authMethod: 'ticket'
+    });
 
     // Replaying the exact same single-use WS ticket MUST fail
     const replayUpgrade = verifyWsUpgrade(

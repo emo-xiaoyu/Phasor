@@ -494,6 +494,7 @@ async function runCodexAppServer(ctx: AdapterRunContext, effectiveModel: string 
             title,
             description,
             toolName,
+            acpKind: isCmd ? 'execute' : 'edit',
             rawInput: params,
             options
           });

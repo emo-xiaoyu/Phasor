@@ -6,7 +6,7 @@ import type { Duplex } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { type ServerType, serve } from '@hono/node-server';
 import { Hono } from 'hono';
-import { WebSocketServer } from 'ws';
+import { type WebSocket, WebSocketServer } from 'ws';
 import { registerBotRoutes } from './routes/bot.js';
 import {
   type AccessControlConfig,
@@ -108,6 +108,8 @@ export function createDaemonApp(params: {
   getRebindError?: () => string | null;
   onRebindHost?: (nextHost: '127.0.0.1' | '0.0.0.0') => void;
   onShutdown?: () => void;
+  onRevokeSession?: (sessionId: string) => void;
+  onRotateAccessToken?: () => void;
 }): Hono {
   const {
     runtime,
@@ -136,7 +138,9 @@ export function createDaemonApp(params: {
     getBoundHost,
     getRebindError,
     onRebindHost,
-    onShutdown
+    onShutdown,
+    onRevokeSession,
+    onRotateAccessToken
   } = params;
   const app = new Hono();
   const getAccessControl = () =>
@@ -161,7 +165,9 @@ export function createDaemonApp(params: {
     getBoundHost,
     getRebindError,
     onRebindHost,
-    onShutdown
+    onShutdown,
+    onRevokeSession,
+    onRotateAccessToken
   });
   registerTaskRoutes(app, runtime, terminals);
   registerBotRoutes(app, runtime);
@@ -241,6 +247,44 @@ export function startDaemon(options: DaemonOptions = {}) {
   const termWss = new WebSocketServer({ noServer: true, maxPayload: MAX_WS_PAYLOAD_BYTES });
   const browserWss = new WebSocketServer({ noServer: true, maxPayload: MAX_WS_PAYLOAD_BYTES });
 
+  interface TrackedWsMeta {
+    sessionId: string | null;
+    isDirectLoopback: boolean;
+  }
+  const trackedSockets = new Map<WebSocket, TrackedWsMeta>();
+  const trackSocket = (ws: WebSocket, meta: TrackedWsMeta) => {
+    trackedSockets.set(ws, meta);
+    ws.once('close', () => {
+      trackedSockets.delete(ws);
+    });
+  };
+  const closeTrackedSocket = (ws: WebSocket, reason: string) => {
+    trackedSockets.delete(ws);
+    try {
+      ws.close(4401, reason);
+    } catch {
+      try {
+        ws.terminate();
+      } catch {
+        // Ignore
+      }
+    }
+  };
+  const disconnectSessionSockets = (sessionId: string) => {
+    for (const [ws, meta] of [...trackedSockets.entries()]) {
+      if (meta.sessionId === sessionId) {
+        closeTrackedSocket(ws, 'Session revoked');
+      }
+    }
+  };
+  const disconnectRemoteSockets = () => {
+    for (const [ws, meta] of [...trackedSockets.entries()]) {
+      if (!meta.isDirectLoopback || meta.sessionId !== null) {
+        closeTrackedSocket(ws, 'Access token rotated');
+      }
+    }
+  };
+
   const resourceMonitor = new ResourceMonitorService({
     dataDir,
     getSettings: () => runtime.getRawSettings().resources,
@@ -303,7 +347,9 @@ export function startDaemon(options: DaemonOptions = {}) {
     getBoundHost: () => boundHost,
     getRebindError: () => rebindError,
     onRebindHost: (nextHost) => scheduleRebind?.(nextHost),
-    onShutdown: () => triggerShutdown?.()
+    onShutdown: () => triggerShutdown?.(),
+    onRevokeSession: disconnectSessionSockets,
+    onRotateAccessToken: disconnectRemoteSockets
   });
 
   const handleUpgrade = (request: IncomingMessage, socket: Duplex, head: Buffer) => {
@@ -320,13 +366,19 @@ export function startDaemon(options: DaemonOptions = {}) {
       socket.destroy();
       return;
     }
+    const wsMeta: TrackedWsMeta = {
+      sessionId: authResult.sessionId,
+      isDirectLoopback: authResult.isDirectLoopback
+    };
     if (url.pathname === '/ws') {
       wss.handleUpgrade(request, socket, head, (ws) => {
+        trackSocket(ws, wsMeta);
         wss.emit('connection', ws, request);
       });
     } else if (url.pathname === '/ws/browser-bridge') {
       const role = url.searchParams.get('role') === 'desktop-host' ? 'desktop-host' : 'renderer';
       browserWss.handleUpgrade(request, socket, head, (ws) => {
+        trackSocket(ws, wsMeta);
         runtime.browserBridge.attachClient(ws, role);
       });
     } else if (url.pathname === '/ws/terminal') {
@@ -338,6 +390,7 @@ export function startDaemon(options: DaemonOptions = {}) {
         return;
       }
       termWss.handleUpgrade(request, socket, head, (ws) => {
+        trackSocket(ws, wsMeta);
         terminals.attach(taskId, task.worktreePath, ws, tabId);
       });
     } else {

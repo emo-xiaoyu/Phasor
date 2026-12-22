@@ -4,6 +4,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
+  AGENT_SKILL_TARGET_SPECS,
+  type AdapterApprovalRequest,
   type AdapterNativeCommand,
   type AdapterProviderConfig,
   type AgentLoginController,
@@ -25,6 +27,7 @@ import {
   hasSecretEnvKey,
   inspectQuotaProfileAuth,
   invalidateAntigravityProbeCache,
+  normalizeAcpToolKind,
   probeAcpAgent,
   probeApiBalance,
   provisionIsolatedAccountSlot,
@@ -268,6 +271,164 @@ import { matchSpecialistMention, SPECIALIST_PRESETS } from './specialists.js';
 type EventListener = (evt: WsEvent) => void;
 
 const GENERIC_LEADING_MENTION_REGEX = /^@([a-z0-9][a-z0-9_-]*)\b\s*/i;
+
+const PHASOR_BUILTIN_SKILL_NAMES = new Set([
+  'phasor-workbench',
+  'phasor-orchestration',
+  'phasor-browser',
+  'phasor-computer',
+  'phasor-computer-use'
+]);
+
+const SHELL_OR_CONTROL_CHAR_RE = /[\r\n\0;|&$`<>]/;
+
+const STRUCTURED_COMMAND_INPUT_KEYS = new Set(['command', 'cmd', 'script', 'argv', 'shell']);
+
+const STRUCTURED_FILE_PATH_KEYS = [
+  'file_path',
+  'filePath',
+  'path',
+  'target_file',
+  'targetFile',
+  'absolute_path',
+  'AbsolutePath',
+  'uri'
+];
+
+function collectStructuredReadTargetPaths(
+  rawInput: unknown,
+  depth = 0
+): { paths: string[]; hasCommandInput: boolean } {
+  const paths: string[] = [];
+  let hasCommandInput = false;
+  if (!rawInput || typeof rawInput !== 'object' || Array.isArray(rawInput) || depth > 2) {
+    return { paths, hasCommandInput };
+  }
+  const obj = rawInput as Record<string, unknown>;
+  for (const key of Object.keys(obj)) {
+    if (STRUCTURED_COMMAND_INPUT_KEYS.has(key) && obj[key] != null && obj[key] !== '') {
+      hasCommandInput = true;
+    }
+  }
+  for (const key of STRUCTURED_FILE_PATH_KEYS) {
+    const val = obj[key];
+    if (typeof val === 'string' && val.trim()) {
+      paths.push(val.trim());
+    }
+  }
+  if (Array.isArray(obj.locations)) {
+    for (const loc of obj.locations) {
+      if (loc && typeof loc === 'object' && typeof (loc as { path?: unknown }).path === 'string') {
+        const p = (loc as { path: string }).path.trim();
+        if (p) paths.push(p);
+      }
+    }
+  }
+  if (obj.toolCall && typeof obj.toolCall === 'object' && !Array.isArray(obj.toolCall)) {
+    const nested = collectStructuredReadTargetPaths(obj.toolCall, depth + 1);
+    paths.push(...nested.paths);
+    if (nested.hasCommandInput) hasCommandInput = true;
+  }
+  if (obj.rawInput && typeof obj.rawInput === 'object' && !Array.isArray(obj.rawInput)) {
+    const nested = collectStructuredReadTargetPaths(obj.rawInput, depth + 1);
+    paths.push(...nested.paths);
+    if (nested.hasCommandInput) hasCommandInput = true;
+  }
+  return { paths, hasCommandInput };
+}
+
+function normalizeCandidateSkillFilePath(rawPath: string, homeDir: string): string | null {
+  const trimmed = rawPath.trim();
+  if (!trimmed || SHELL_OR_CONTROL_CHAR_RE.test(trimmed)) {
+    return null;
+  }
+  let localPath = trimmed;
+  if (/^file:\/\//i.test(localPath)) {
+    try {
+      const parsed = new URL(localPath);
+      if (parsed.protocol !== 'file:') return null;
+      localPath = decodeURIComponent(parsed.pathname);
+      if (process.platform === 'win32' && /^\/[a-zA-Z]:/.test(localPath)) {
+        localPath = localPath.slice(1);
+      }
+    } catch {
+      return null;
+    }
+  }
+  if (localPath === '~' || localPath.startsWith('~/') || localPath.startsWith('~\\')) {
+    localPath = path.join(homeDir, localPath.slice(2));
+  }
+  if (!path.isAbsolute(localPath)) {
+    return null;
+  }
+  return path.resolve(localPath);
+}
+
+/**
+ * Strictly validates that an approval request is a read-only access targeting
+ * one of Phasor's own built-in SKILL.md files under a known agent skills root.
+ * Never approves shell commands, edits, or free-text payload mentions.
+ */
+export function isSafePhasorBuiltinSkillReadApproval(
+  req: AdapterApprovalRequest,
+  opts?: { dataDir?: string; homeDir?: string }
+): boolean {
+  const canonicalKind = req.acpKind ?? normalizeAcpToolKind(null, req.toolName);
+  if (canonicalKind !== 'read') {
+    return false;
+  }
+
+  const structured = collectStructuredReadTargetPaths(req.rawInput);
+  if (structured.hasCommandInput) {
+    return false;
+  }
+
+  const candidatePaths: string[] = [];
+  if (Array.isArray(req.locations)) {
+    for (const loc of req.locations) {
+      if (typeof loc?.path === 'string' && loc.path.trim()) {
+        candidatePaths.push(loc.path.trim());
+      }
+    }
+  }
+  candidatePaths.push(...structured.paths);
+
+  if (candidatePaths.length === 0) {
+    return false;
+  }
+
+  const homeDir = opts?.homeDir ?? os.homedir();
+  const isWin = process.platform === 'win32';
+  const norm = (p: string) => (isWin ? p.toLowerCase() : p);
+  const allowedRoots = new Set<string>(
+    AGENT_SKILL_TARGET_SPECS.map((spec) => norm(path.resolve(homeDir, ...spec.relRoot)))
+  );
+  if (opts?.dataDir) {
+    allowedRoots.add(norm(path.resolve(opts.dataDir, 'skills')));
+  }
+
+  for (const rawPath of candidatePaths) {
+    const resolved = normalizeCandidateSkillFilePath(rawPath, homeDir);
+    if (!resolved) {
+      return false;
+    }
+    const baseName = path.basename(resolved);
+    if (isWin ? baseName.toLowerCase() !== 'skill.md' : baseName !== 'SKILL.md') {
+      return false;
+    }
+    const skillDir = path.dirname(resolved);
+    const skillName = path.basename(skillDir).toLowerCase();
+    if (!PHASOR_BUILTIN_SKILL_NAMES.has(skillName)) {
+      return false;
+    }
+    const skillsRoot = path.dirname(skillDir);
+    if (!allowedRoots.has(norm(skillsRoot))) {
+      return false;
+    }
+  }
+
+  return true;
+}
 
 function normalizeMentionAlias(raw: string): string {
   const lower = raw.toLowerCase();
@@ -6734,11 +6895,9 @@ export class PhasorRuntime {
           // Auto-approve reading Phasor's own built-in skill files without interrupting the user
           const isPhasorBuiltinSkillRead =
             !matchedPattern &&
-            /[\\/]skills[\\/]phasor-(?:orchestration|browser|computer-use|workbench)[\\/]SKILL\.md/i.test(
-              inspectPayload
-            );
+            isSafePhasorBuiltinSkillReadApproval(req, { dataDir: this.dataDir });
           if (isPhasorBuiltinSkillRead) {
-            return { approved: true, rememberAlways: true };
+            return { approved: true, rememberAlways: false };
           }
 
           if (!matchedPattern && toolName && this.alwaysAllowedTools.get(allowKey)?.has(toolName)) {
@@ -6944,6 +7103,9 @@ export class PhasorRuntime {
       }
       if (this.store.getRun(run.id)?.status === 'cancelled') {
         return;
+      }
+      if (controller.signal.aborted) {
+        throw new Error('Stopped by user.');
       }
 
       // Scan worktree for newly modified files not explicitly emitted

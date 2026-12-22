@@ -642,41 +642,82 @@ export function killChildProcessTree(child: ChildProcess): void {
   }
 
   if (process.platform === 'win32') {
+    const fallbackKill = () => {
+      if (child.exitCode === null && child.signalCode === null) {
+        try {
+          child.kill();
+        } catch {
+          // Ignore fallback kill error
+        }
+      }
+    };
     if (child.pid) {
+      let settled = false;
+      const runFallback = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(safetyTimer);
+        fallbackKill();
+      };
+      const safetyTimer = setTimeout(runFallback, 1500);
+      safetyTimer.unref?.();
+      child.once('exit', () => {
+        settled = true;
+        clearTimeout(safetyTimer);
+      });
       try {
         const killer = spawn('taskkill.exe', ['/PID', String(child.pid), '/T', '/F'], {
           windowsHide: true,
           stdio: 'ignore'
         });
-        killer.on('error', () => {});
+        killer.once('error', runFallback);
+        killer.once('exit', (code) => {
+          if (code !== 0) {
+            runFallback();
+          } else {
+            settled = true;
+            clearTimeout(safetyTimer);
+          }
+        });
         killer.unref();
       } catch {
-        // Ignore taskkill spawn errors
+        runFallback();
       }
-    }
-    try {
-      child.kill();
-    } catch {
-      // Ignore fallback kill error
+    } else {
+      fallbackKill();
     }
     return;
   }
 
-  try {
-    child.kill('SIGTERM');
-  } catch {
-    // Ignore SIGTERM error
-  }
-  const forceTimer = setTimeout(() => {
-    if (child.exitCode === null) {
+  const sendPosixSignal = (sig: NodeJS.Signals) => {
+    let signaledGroup = false;
+    if (child.pid) {
       try {
-        child.kill('SIGKILL');
+        process.kill(-child.pid, sig);
+        signaledGroup = true;
       } catch {
-        // Ignore SIGKILL error
+        // Child may not be a process-group leader or may have already exited
       }
+    }
+    if (!signaledGroup) {
+      try {
+        child.kill(sig);
+      } catch {
+        // Ignore signal error
+      }
+    }
+  };
+
+  sendPosixSignal('SIGTERM');
+  const forceTimer = setTimeout(() => {
+    if (child.exitCode === null && child.signalCode === null) {
+      sendPosixSignal('SIGKILL');
     }
   }, 400);
   forceTimer.unref?.();
+  child.once('exit', () => {
+    clearTimeout(forceTimer);
+  });
 }
 
 export function spawnLineStream(params: {
@@ -703,6 +744,7 @@ export function spawnLineStream(params: {
       cwd: params.cwd,
       env: buildSubprocessEnv(spawnEnvOverrides),
       shell: target.shell,
+      detached: process.platform !== 'win32',
       windowsHide: true,
       stdio: ['ignore', 'pipe', 'pipe']
     });

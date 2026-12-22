@@ -44,6 +44,35 @@ describe('LocalSecretVault', () => {
     const reloaded = new LocalSecretVault(dir);
     expect(reloaded.decrypt(cipher)).toBe('sk-super-secret-123');
   });
+
+  it('refuses to overwrite a corrupted master key file instead of silently regenerating it', () => {
+    const dir = makeTempDir();
+    const keyFile = path.join(dir, '.phasor-key');
+    fs.writeFileSync(keyFile, 'truncated-not-valid-hex', { encoding: 'utf8', mode: 0o600 });
+
+    expect(() => new LocalSecretVault(dir)).toThrow(/invalid or corrupted/i);
+    // Original file content must remain untouched for recovery
+    expect(fs.readFileSync(keyFile, 'utf8')).toBe('truncated-not-valid-hex');
+  });
+
+  it('refuses to regenerate when an existing master key file cannot be read', () => {
+    if (process.platform === 'win32' || (typeof process.getuid === 'function' && process.getuid() === 0)) {
+      return;
+    }
+    const dir = makeTempDir();
+    const vault = new LocalSecretVault(dir);
+    const cipher = vault.encrypt('keep-me-safe');
+    const keyFile = path.join(dir, '.phasor-key');
+    const originalHex = fs.readFileSync(keyFile, 'utf8');
+    fs.chmodSync(keyFile, 0o000);
+    try {
+      expect(() => new LocalSecretVault(dir)).toThrow(/Failed to read Phasor master key file/i);
+    } finally {
+      fs.chmodSync(keyFile, 0o600);
+    }
+    expect(fs.readFileSync(keyFile, 'utf8')).toBe(originalHex);
+    expect(new LocalSecretVault(dir).decrypt(cipher)).toBe('keep-me-safe');
+  });
 });
 
 describe('PhasorStore', () => {

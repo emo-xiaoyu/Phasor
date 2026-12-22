@@ -113,7 +113,7 @@ function scheduleIdleEviction(entry: PooledAcpSession): void {
   entry.lastUsedAt = Date.now();
   entry.idleTimer = setTimeout(() => {
     if (!entry.activeTurn) {
-      evictPooledSession(entry.key);
+      evictPooledSession(entry.key, entry);
     }
   }, ACP_POOL_IDLE_TTL_MS);
   entry.idleTimer.unref?.();
@@ -126,7 +126,7 @@ function enforcePoolCapacity(): void {
     .sort((a, b) => a.lastUsedAt - b.lastUsedAt);
   while (acpSessionPool.size >= MAX_POOLED_ACP_SESSIONS && idle.length > 0) {
     const oldest = idle.shift()!;
-    evictPooledSession(oldest.key);
+    evictPooledSession(oldest.key, oldest);
   }
 }
 
@@ -269,6 +269,7 @@ function spawnPooledAcpProcess(
     cwd: ctx.cwd,
     env: buildSubprocessEnv(spawnEnvOverrides, options.unsetEnvKeys),
     shell: target.shell,
+    detached: process.platform !== 'win32',
     windowsHide: true,
     stdio: ['pipe', 'pipe', 'pipe']
   });
@@ -360,8 +361,22 @@ function spawnPooledAcpProcess(
           };
         });
 
-        const toolCall = msg.params?.toolCall as { title?: string; toolCallId?: string; rawInput?: unknown } | undefined;
+        const toolCall = msg.params?.toolCall as
+          | {
+              title?: string;
+              kind?: string;
+              toolCallId?: string;
+              rawInput?: unknown;
+              locations?: Array<{ path?: string; line?: number }>;
+            }
+          | undefined;
         const toolName = String(toolCall?.title ?? toolCall?.toolCallId ?? 'tool');
+        const acpKind = normalizeAcpToolKind(toolCall?.kind, toolName);
+        const locations = Array.isArray(toolCall?.locations)
+          ? toolCall.locations
+              .filter((loc): loc is { path: string; line?: number } => typeof loc?.path === 'string' && loc.path.length > 0)
+              .map((loc) => ({ path: loc.path, ...(typeof loc.line === 'number' ? { line: loc.line } : {}) }))
+          : undefined;
 
         if (turn?.ctx.requestApproval && (turn.ctx.executionMode ?? 'full-auto') !== 'full-auto') {
           void turn.ctx
@@ -369,6 +384,8 @@ function spawnPooledAcpProcess(
               title: `${turn.agentLabel}: ${toolName}`,
               description: `Permission requested by ${turn.agentLabel} to run ${toolName}`,
               toolName,
+              acpKind,
+              ...(locations && locations.length > 0 ? { locations } : {}),
               rawInput: toolCall?.rawInput ?? msg.params,
               options: mappedOptions
             })
@@ -762,7 +779,9 @@ function spawnPooledAcpProcess(
 
   child.on('error', (err) => {
     entry.closed = true;
-    acpSessionPool.delete(key);
+    if (acpSessionPool.get(key) === entry) {
+      acpSessionPool.delete(key);
+    }
     for (const [, waiter] of pending) {
       waiter.reject(err);
     }
@@ -820,7 +839,7 @@ export async function runAcpSession(options: AcpRunOptions): Promise<void> {
     }
   } else {
     if (entry && !entry.activeTurn) {
-      evictPooledSession(poolKey);
+      evictPooledSession(poolKey, entry);
     }
     enforcePoolCapacity();
     entry = spawnPooledAcpProcess(poolKey, options);
@@ -843,15 +862,18 @@ export async function runAcpSession(options: AcpRunOptions): Promise<void> {
 
   const turnEntry = entry;
   let shouldEvict = false;
+  let abortEvictTimer: ReturnType<typeof setTimeout> | null = null;
   const onAbort = () => {
     shouldEvict = true;
     try {
       if (turnEntry?.sessionId) {
         turnEntry.sendMessage({ method: 'session/cancel', params: { sessionId: turnEntry.sessionId } });
       }
-      setTimeout(() => {
+      abortEvictTimer = setTimeout(() => {
+        abortEvictTimer = null;
         evictPooledSession(poolKey, turnEntry);
-      }, 250).unref?.();
+      }, 250);
+      abortEvictTimer.unref?.();
     } catch {
       evictPooledSession(poolKey, turnEntry);
     }
@@ -1075,16 +1097,30 @@ export async function runAcpSession(options: AcpRunOptions): Promise<void> {
     }
 
     flushTurnBuffers(turn);
+    const stopReason = typeof promptRes?.stopReason === 'string' ? promptRes.stopReason.toLowerCase() : '';
+    if (stopReason === 'cancelled' || ctx.signal.aborted) {
+      shouldEvict = true;
+      throw new Error('Run cancelled by user');
+    }
   } catch (err) {
     shouldEvict = true;
     throw err;
   } finally {
     ctx.signal.removeEventListener('abort', onAbort);
-    entry.activeTurn = null;
-    if (shouldEvict || entry.closed || ctx.signal.aborted) {
-      evictPooledSession(poolKey);
+    if (abortEvictTimer) {
+      clearTimeout(abortEvictTimer);
+      abortEvictTimer = null;
+    }
+    turnEntry.activeTurn = null;
+    if (
+      shouldEvict ||
+      turnEntry.closed ||
+      ctx.signal.aborted ||
+      acpSessionPool.get(poolKey) !== turnEntry
+    ) {
+      evictPooledSession(poolKey, turnEntry);
     } else {
-      scheduleIdleEviction(entry);
+      scheduleIdleEviction(turnEntry);
     }
   }
 }
@@ -1128,6 +1164,7 @@ export async function probeAcpAgent(options: AcpProbeOptions): Promise<AcpProbeR
       cwd: options.cwd ?? process.cwd(),
       env: buildSubprocessEnv(probeEnvOverrides),
       shell: target.shell,
+      detached: process.platform !== 'win32',
       windowsHide: true,
       stdio: ['pipe', 'pipe', 'pipe']
     });
