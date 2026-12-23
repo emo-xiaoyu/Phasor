@@ -2727,3 +2727,32 @@ export const WsEventSchema = z.discriminatedUnion('event', [
 ]);
 export type WsEvent = z.infer<typeof WsEventSchema>;
 
+export const TaskSearchMatchKindSchema = z.enum([
+  'task',
+  'message',
+  'thought',
+  'tool_call',
+  'artifact'
+]);
+export type TaskSearchMatchKind = z.infer<typeof TaskSearchMatchKindSchema>;
+
+export const TaskSearchHitSchema = z.object({
+  taskId: z.string(),
+  taskTitle: z.string(),
+  taskStatus: TaskStatusSchema,
+  activeAgentId: AgentIdSchema,
+  archived: z.boolean().default(false),
+  matchKind: TaskSearchMatchKindSchema,
+  nodeId: z.string().nullable().default(null),
+  filePath: z.string().nullable().default(null),
+  snippet: z.string(),
+  matchedAt: z.string()
+});
+export type TaskSearchHit = z.infer<typeof TaskSearchHitSchema>;
+
+export const TaskSearchResponseSchema = z.object({
+  query: z.string(),
+  total: z.number().int().nonnegative(),
+  hits: z.array(TaskSearchHitSchema)
+});
+export type TaskSearchResponse = z.infer<typeof TaskSearchResponseSchema>;

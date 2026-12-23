@@ -480,6 +480,14 @@ export function registerTaskRoutes(
 
   app.get('/api/tasks', (c) => c.json(runtime.listTasks()));
 
+  app.get('/api/tasks/search', (c) => {
+    const q = (c.req.query('q') ?? '').trim();
+    const limitRaw = Number(c.req.query('limit') ?? 30);
+    const limit = Number.isFinite(limitRaw) ? Math.min(80, Math.max(1, Math.floor(limitRaw))) : 30;
+    const includeArchived = c.req.query('includeArchived') === '1' || c.req.query('includeArchived') === 'true';
+    return c.json(runtime.searchWorkspaceTasks(q, { limit, includeArchived }));
+  });
+
   app.post('/api/tasks', async (c) => {
     const body = await c.req.json();
     const parsed = CreateTaskInputSchema.safeParse(body);

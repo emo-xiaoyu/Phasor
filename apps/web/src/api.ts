@@ -58,6 +58,7 @@ import type {
   BrowserOriginApprovalDecision,
   BrowserOriginApprovalRequest,
   BrowserTimelineEntry,
+  TaskSearchResponse,
   BrowserRecipeSummary,
   ChannelWebhook,
   ComputerActionAuditRecord,
@@ -503,6 +504,12 @@ export const api = {
       body: JSON.stringify({ initialPath })
     }),
   listTasks: () => request<Task[]>('/api/tasks'),
+  searchTasks: (query: string, opts?: { limit?: number; includeArchived?: boolean }) => {
+    const qs = new URLSearchParams({ q: query });
+    if (opts?.limit) qs.set('limit', String(opts.limit));
+    if (opts?.includeArchived) qs.set('includeArchived', '1');
+    return request<TaskSearchResponse>(`/api/tasks/search?${qs.toString()}`);
+  },
   inspectTaskDatabase: (taskId: string, filePath: string, table?: string, limit = 100) => {
     const qs = new URLSearchParams({ path: filePath, limit: String(limit) });
     if (table) qs.set('table', table);
