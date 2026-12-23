@@ -143,7 +143,15 @@ export const DEFAULT_SETTINGS: PhasorSettings = {
       { id: 'default', name: 'Default', partition: 'persist:phasor-default' },
       { id: 'clean', name: 'Clean Sandbox', partition: 'persist:phasor-clean' }
     ],
-    screenshotRetentionHours: 24
+    screenshotRetentionHours: 24,
+    captureTimelineFrames: false,
+    subagentEnabled: true,
+    subagentAgentId: null,
+    subagentModel: null,
+    subagentMaxSteps: 25,
+    originPolicy: 'ask_external',
+    allowedOrigins: [],
+    autoHandoffSensitivePages: true
   },
   computerUse: {
     enabled: false,

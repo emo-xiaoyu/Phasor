@@ -1973,6 +1973,74 @@ export const BrowserRecipeSummarySchema = z.object({
 });
 export type BrowserRecipeSummary = z.infer<typeof BrowserRecipeSummarySchema>;
 
+export const BrowserOriginPolicySchema = z.enum(['allow_all', 'ask_external', 'allowlist']);
+export type BrowserOriginPolicy = z.infer<typeof BrowserOriginPolicySchema>;
+
+export const BrowserActivityStatusSchema = z.enum(['idle', 'thinking', 'acting', 'waiting_user']);
+export type BrowserActivityStatus = z.infer<typeof BrowserActivityStatusSchema>;
+
+export const BrowserActivityStateSchema = z.object({
+  taskId: z.string(),
+  tabId: z.string().nullable().default(null),
+  status: BrowserActivityStatusSchema.default('idle'),
+  agentId: z.string().nullable().default(null),
+  model: z.string().nullable().default(null),
+  actionLabel: z.string().nullable().default(null),
+  stepCount: z.number().int().min(0).default(0),
+  startedAt: z.string().nullable().default(null),
+  updatedAt: z.string(),
+  subagentRunId: z.string().nullable().default(null)
+});
+export type BrowserActivityState = z.infer<typeof BrowserActivityStateSchema>;
+
+export const BrowserOriginApprovalDecisionSchema = z.enum([
+  'allow_once',
+  'allow_always',
+  'deny'
+]);
+export type BrowserOriginApprovalDecision = z.infer<typeof BrowserOriginApprovalDecisionSchema>;
+
+export const BrowserOriginApprovalRequestSchema = z.object({
+  requestId: z.string(),
+  taskId: z.string(),
+  origin: z.string(),
+  url: z.string(),
+  reason: z.string().default(''),
+  createdAt: z.string()
+});
+export type BrowserOriginApprovalRequest = z.infer<typeof BrowserOriginApprovalRequestSchema>;
+
+export const BrowserTimelineEntrySchema = z.object({
+  id: z.string(),
+  stepIndex: z.number().int().min(1),
+  taskId: z.string(),
+  action: z.string(),
+  summary: z.string(),
+  url: z.string().nullable().default(null),
+  durationMs: z.number().int().min(0).default(0),
+  ok: z.boolean().default(true),
+  error: z.string().nullable().default(null),
+  screenshotPath: z.string().nullable().default(null),
+  timestamp: z.string()
+});
+export type BrowserTimelineEntry = z.infer<typeof BrowserTimelineEntrySchema>;
+
+export const BrowserNetworkEntrySchema = z.object({
+  requestId: z.string(),
+  url: z.string(),
+  method: z.string().default('GET'),
+  resourceType: z.string().default('other'),
+  status: z.number().int().nullable().default(null),
+  statusText: z.string().default(''),
+  mimeType: z.string().default(''),
+  failed: z.boolean().default(false),
+  errorText: z.string().nullable().default(null),
+  durationMs: z.number().int().min(0).nullable().default(null),
+  startedAt: z.string(),
+  finishedAt: z.string().nullable().default(null)
+});
+export type BrowserNetworkEntry = z.infer<typeof BrowserNetworkEntrySchema>;
+
 export const BrowserSkillSettingsSchema = z.object({
   enabled: z.boolean().default(true),
   allowEval: z.boolean().default(true),
@@ -1981,7 +2049,15 @@ export const BrowserSkillSettingsSchema = z.object({
   backgroundTaskTabs: z.boolean().default(true),
   defaultProfileId: z.string().default('default'),
   profiles: z.array(BrowserProfileSchema).default(DEFAULT_BROWSER_PROFILES),
-  screenshotRetentionHours: z.number().int().min(1).max(168).default(24)
+  screenshotRetentionHours: z.number().int().min(1).max(168).default(24),
+  captureTimelineFrames: z.boolean().default(false),
+  subagentEnabled: z.boolean().default(true),
+  subagentAgentId: z.string().nullable().default(null),
+  subagentModel: z.string().nullable().default(null),
+  subagentMaxSteps: z.number().int().min(3).max(80).default(25),
+  originPolicy: BrowserOriginPolicySchema.default('ask_external'),
+  allowedOrigins: z.array(z.string()).default([]),
+  autoHandoffSensitivePages: z.boolean().default(true)
 });
 export type BrowserSkillSettings = z.infer<typeof BrowserSkillSettingsSchema>;
 
@@ -2619,6 +2695,27 @@ export const WsEventSchema = z.discriminatedUnion('event', [
   z.object({
     event: z.literal('browser.control_changed'),
     payload: BrowserControlStateSchema
+  }),
+  z.object({
+    event: z.literal('browser.activity_changed'),
+    payload: BrowserActivityStateSchema
+  }),
+  z.object({
+    event: z.literal('browser.origin_approval_requested'),
+    payload: BrowserOriginApprovalRequestSchema
+  }),
+  z.object({
+    event: z.literal('browser.origin_approval_resolved'),
+    payload: z.object({
+      requestId: z.string(),
+      taskId: z.string(),
+      origin: z.string(),
+      decision: BrowserOriginApprovalDecisionSchema
+    })
+  }),
+  z.object({
+    event: z.literal('browser.timeline_entry'),
+    payload: BrowserTimelineEntrySchema
   }),
   z.object({
     event: z.literal('plugins.updated'),
