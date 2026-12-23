@@ -646,6 +646,8 @@ export class PhasorStore {
     }
   }
 
+  private saveRetryCount = 0;
+
   private scheduleSave(delayMs = 60): void {
     this.dirty = true;
     if (this.saveTimer) return;
@@ -653,6 +655,7 @@ export class PhasorStore {
       this.saveTimer = null;
       if (!fs.existsSync(path.dirname(this.stateFile))) {
         this.dirty = false;
+        this.saveRetryCount = 0;
         if (activeStoresByFile.get(this.stateFile) === this) {
           activeStoresByFile.delete(this.stateFile);
         }
@@ -660,9 +663,21 @@ export class PhasorStore {
       }
       try {
         this.flushSync();
+        this.saveRetryCount = 0;
       } catch (err) {
-        if ((err as NodeJS.ErrnoException | undefined)?.code !== 'ENOENT') {
-          throw err;
+        const code = (err as NodeJS.ErrnoException | undefined)?.code;
+        if (code === 'ENOENT') {
+          return;
+        }
+        // Keep dirty=true and retry with bounded backoff instead of throwing uncaught inside setTimeout
+        this.dirty = true;
+        if (this.saveRetryCount < 5) {
+          this.saveRetryCount += 1;
+          const retryDelay = Math.min(2400, 150 * 2 ** (this.saveRetryCount - 1));
+          this.scheduleSave(retryDelay);
+        } else {
+          // eslint-disable-next-line no-console
+          console.error('[PhasorStore] Failed to persist state.json after retries:', err);
         }
       }
     }, delayMs);
@@ -675,18 +690,25 @@ export class PhasorStore {
       this.saveTimer = null;
     }
     if (!this.dirty) return;
-    this.dirty = false;
     if (!fs.existsSync(path.dirname(this.stateFile))) {
+      this.dirty = false;
       if (activeStoresByFile.get(this.stateFile) === this) {
         activeStoresByFile.delete(this.stateFile);
       }
       return;
     }
     this.writeToDisk();
+    this.dirty = false;
+    this.saveRetryCount = 0;
   }
 
   dispose(): void {
-    this.flushSync();
+    try {
+      this.flushSync();
+    } catch (err) {
+      // eslint-disable-next-line no-console
+      console.error('[PhasorStore] Failed to flush state.json during dispose:', err);
+    }
     if (activeStoresByFile.get(this.stateFile) === this) {
       activeStoresByFile.delete(this.stateFile);
     }
@@ -697,30 +719,35 @@ export class PhasorStore {
       clearTimeout(this.saveTimer);
       this.saveTimer = null;
     }
-    this.dirty = false;
+    this.dirty = true;
     this.writeToDisk();
+    this.dirty = false;
+    this.saveRetryCount = 0;
   }
 
   private writeToDisk(): void {
     const tmpFile = `${this.stateFile}.${process.pid}.${Date.now()}.tmp`;
     const payload = JSON.stringify(encryptSecretsForDisk(this.state, this.vault), null, 2);
-    fs.writeFileSync(tmpFile, payload, 'utf8');
-    let lastError: unknown = null;
-    for (let attempt = 0; attempt < 4; attempt += 1) {
-      try {
-        fs.renameSync(tmpFile, this.stateFile);
-        return;
-      } catch (err) {
-        lastError = err;
-        const code = (err as NodeJS.ErrnoException | undefined)?.code;
-        if (code !== 'EPERM' && code !== 'EBUSY' && code !== 'EACCES') {
-          break;
+    try {
+      fs.writeFileSync(tmpFile, payload, 'utf8');
+      let lastError: unknown = null;
+      for (let attempt = 0; attempt < 4; attempt += 1) {
+        try {
+          fs.renameSync(tmpFile, this.stateFile);
+          return;
+        } catch (err) {
+          lastError = err;
+          const code = (err as NodeJS.ErrnoException | undefined)?.code;
+          if (code !== 'EPERM' && code !== 'EBUSY' && code !== 'EACCES') {
+            break;
+          }
         }
       }
-    }
-    try {
       // Fallback copy + unlink when atomic rename is temporarily locked on Windows
       fs.copyFileSync(tmpFile, this.stateFile);
+      if (lastError && !fs.existsSync(this.stateFile)) {
+        throw lastError;
+      }
     } finally {
       try {
         if (fs.existsSync(tmpFile)) {
@@ -729,9 +756,6 @@ export class PhasorStore {
       } catch {
         // Ignore temp cleanup failure
       }
-    }
-    if (lastError && !fs.existsSync(this.stateFile)) {
-      throw lastError;
     }
   }
 

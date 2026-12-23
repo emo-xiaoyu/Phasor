@@ -1,4 +1,4 @@
-import type { BrowserProfile, BrowserTabSummary, Task } from '@phasor/protocol';
+import type { BrowserProfile, BrowserRecipeSummary, BrowserTabSummary, Task } from '@phasor/protocol';
 import {
   ArrowLeft,
   ArrowRight,
@@ -367,6 +367,8 @@ export function BrowserWorkbenchPane({
   const [attachedPicked, setAttachedPicked] = useState(false);
   const [recipeStatus, setRecipeStatus] = useState<string | null>(null);
   const [savingRecipe, setSavingRecipe] = useState(false);
+  const [savedRecipes, setSavedRecipes] = useState<BrowserRecipeSummary[]>([]);
+  const [runningRecipeName, setRunningRecipeName] = useState<string | null>(null);
   const [controlBusy, setControlBusy] = useState(false);
   const [stoppingBrowser, setStoppingBrowser] = useState(false);
   const [approvalBusyId, setApprovalBusyId] = useState<string | null>(null);
@@ -564,6 +566,20 @@ export function BrowserWorkbenchPane({
     }
   }, [activeTab?.id, isUserInControl, isZh, selectedTaskId]);
 
+  const refreshSavedRecipes = useCallback(async () => {
+    try {
+      const res = await api.listBrowserRecipes(selectedTaskId ?? undefined);
+      setSavedRecipes(res.recipes ?? []);
+    } catch {
+      // Ignore transient recipe list error
+    }
+  }, [selectedTaskId]);
+
+  useEffect(() => {
+    if (!showTimeline) return;
+    void refreshSavedRecipes();
+  }, [showTimeline, refreshSavedRecipes]);
+
   const handleSaveTraceAsRecipe = useCallback(async () => {
     if (savingRecipe) return;
     setSavingRecipe(true);
@@ -581,6 +597,7 @@ export function BrowserWorkbenchPane({
         taskId: selectedTaskId ?? undefined
       });
       setRecipeStatus(`${t.inspector.browserSaveRecipeSaved}: ${saved.name}`);
+      void refreshSavedRecipes();
       setTimeout(() => setRecipeStatus(null), 3500);
     } catch (err) {
       const msg = err instanceof Error ? err.message : '';
@@ -594,11 +611,42 @@ export function BrowserWorkbenchPane({
   }, [
     activeTab?.currentUrl,
     activeTab?.title,
+    refreshSavedRecipes,
     savingRecipe,
     selectedTaskId,
     t.inspector.browserSaveRecipeEmpty,
     t.inspector.browserSaveRecipeSaved
   ]);
+
+  const handleRunRecipe = useCallback(
+    async (recipeName: string) => {
+      if (runningRecipeName) return;
+      setRunningRecipeName(recipeName);
+      setRecipeStatus(null);
+      try {
+        await api.runBrowserRecipe({
+          name: recipeName,
+          taskId: selectedTaskId ?? undefined,
+          tabId: activeTab?.id
+        });
+        setRecipeStatus(`${t.inspector.browserRecipeRunSuccess}: ${recipeName}`);
+        setTimeout(() => setRecipeStatus(null), 3500);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : '';
+        setRecipeStatus(`${t.inspector.browserRecipeRunFailed}: ${msg || recipeName}`);
+        setTimeout(() => setRecipeStatus(null), 4000);
+      } finally {
+        setRunningRecipeName(null);
+      }
+    },
+    [
+      activeTab?.id,
+      runningRecipeName,
+      selectedTaskId,
+      t.inspector.browserRecipeRunFailed,
+      t.inspector.browserRecipeRunSuccess
+    ]
+  );
 
   const handleRecordHeatmapPoint = useCallback((pt: HeatmapPoint) => {
     setHeatmapPoints((prev) => [...prev.slice(-23), pt]);
@@ -1448,14 +1496,26 @@ export function BrowserWorkbenchPane({
               </span>
               <div className="flex items-center gap-1">
                 {timelineEntries.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => void handleClearTimeline()}
-                    className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[10px] text-slate-600 hover:border-rose-200 hover:text-rose-700"
-                  >
-                    <Trash2 className="h-2.5 w-2.5" />
-                    <span>{t.inspector.browserTimelineClear}</span>
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      disabled={savingRecipe}
+                      onClick={() => void handleSaveTraceAsRecipe()}
+                      title={t.inspector.browserSaveRecipeTip}
+                      className="inline-flex items-center gap-1 rounded-md border border-violet-200/90 bg-white px-2 py-0.5 text-[10px] font-medium text-violet-700 transition hover:bg-violet-50 disabled:opacity-50"
+                    >
+                      <BookmarkPlus className="h-2.5 w-2.5" />
+                      <span>{t.inspector.browserSaveRecipeBtn}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleClearTimeline()}
+                      className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[10px] text-slate-600 hover:border-rose-200 hover:text-rose-700"
+                    >
+                      <Trash2 className="h-2.5 w-2.5" />
+                      <span>{t.inspector.browserTimelineClear}</span>
+                    </button>
+                  </>
                 )}
                 <button
                   type="button"
@@ -1505,6 +1565,46 @@ export function BrowserWorkbenchPane({
                     )}
                   </div>
                 ))}
+              </div>
+            )}
+            {savedRecipes.length > 0 && (
+              <div className="mt-1.5 border-t border-slate-200/80 pt-1.5">
+                <div className="mb-1 flex items-center justify-between text-[10px] font-medium text-slate-500">
+                  <span>
+                    {t.inspector.browserRecipesSection} ({savedRecipes.length})
+                  </span>
+                </div>
+                <div className="flex gap-1.5 overflow-x-auto pb-0.5">
+                  {savedRecipes.map((rec) => {
+                    const isRunning = runningRecipeName === rec.name;
+                    return (
+                      <div
+                        key={rec.name}
+                        title={rec.description || rec.name}
+                        className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-slate-200/90 bg-white px-2 py-1 text-[10px] shadow-2xs"
+                      >
+                        <span className="max-w-[140px] truncate font-mono font-medium text-slate-700">
+                          {rec.name}
+                        </span>
+                        <button
+                          type="button"
+                          disabled={Boolean(runningRecipeName)}
+                          onClick={() => void handleRunRecipe(rec.name)}
+                          className="inline-flex items-center gap-0.5 rounded-md bg-violet-600 px-1.5 py-0.5 text-[9.5px] font-semibold text-white transition hover:bg-violet-700 disabled:opacity-50"
+                        >
+                          {isRunning ? (
+                            <Loader2 className="h-2.5 w-2.5 animate-spin" />
+                          ) : (
+                            <Play className="h-2.5 w-2.5" />
+                          )}
+                          <span>
+                            {isRunning ? t.inspector.browserRecipeRunning : t.inspector.browserRecipeReplayBtn}
+                          </span>
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
             )}
           </div>

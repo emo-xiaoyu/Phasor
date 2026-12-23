@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { UnifiedProviderSchema, type EventNode, type Task } from '@phasor/protocol';
+import { TaskSchema, UnifiedProviderSchema, type EventNode, type Task } from '@phasor/protocol';
 import {
   buildAgentSwitchContextPrompt,
   captureGitDiff,
@@ -104,6 +104,46 @@ describe('PhasorStore', () => {
 
     const files = fs.readdirSync(dir);
     expect(files.some((f) => f.startsWith('state.json.corrupt.'))).toBe(true);
+  });
+
+  it('retains dirty flag when flushSync fails and persists cleanly once writable again', () => {
+    if (process.platform === 'win32' || (typeof process.getuid === 'function' && process.getuid() === 0)) {
+      return;
+    }
+    const dir = makeTempDir();
+    const store = new PhasorStore(dir);
+    const now = new Date().toISOString();
+    store.upsertTask(
+      TaskSchema.parse({
+        id: 't-persist-retry',
+        title: 'Survive transient write error',
+        description: '',
+        repoPath: dir,
+        branchName: 'main',
+        worktreePath: dir,
+        useWorktree: false,
+        status: 'todo',
+        activeAgentId: 'simulator',
+        activeProfileId: null,
+        executionMode: 'full-auto',
+        previewUrl: null,
+        createdAt: now,
+        updatedAt: now
+      })
+    );
+
+    // Make dir read-only so writeToDisk fails
+    fs.chmodSync(dir, 0o500);
+    try {
+      expect(() => store.flushSync()).toThrow();
+    } finally {
+      fs.chmodSync(dir, 0o700);
+    }
+
+    // Because dirty remained true, a subsequent flushSync MUST persist the task
+    store.flushSync();
+    const reloaded = new PhasorStore(dir);
+    expect(reloaded.getTask('t-persist-retry')?.title).toBe('Survive transient write error');
   });
 
   it('migrates legacy accept-edits defaults to full-auto once while preserving explicit modes', () => {
