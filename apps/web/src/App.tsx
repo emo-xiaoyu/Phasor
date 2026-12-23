@@ -26,6 +26,7 @@ import {
   ShieldAlert,
   Sparkles,
   Terminal,
+  Trophy,
   X
 } from 'lucide-react';
 import { AnimatePresence, motion, MotionConfig } from 'motion/react';
@@ -93,6 +94,9 @@ const StatusBarQuotaPopover = lazy(() =>
 );
 const ResourceMonitorPopover = lazy(() =>
   import('./components/ResourceMonitorPopover').then((m) => ({ default: m.ResourceMonitorPopover }))
+);
+const ArenaModal = lazy(() =>
+  import('./components/ArenaModal').then((m) => ({ default: m.ArenaModal }))
 );
 const OnboardingModal = lazy(() =>
   import('./components/OnboardingModal').then((m) => ({ default: m.OnboardingModal }))
@@ -268,6 +272,7 @@ export function App() {
   const [showOnboardingModal, setShowOnboardingModal] = useState(false);
   const [showMilestonesModal, setShowMilestonesModal] = useState(false);
   const [showFeedbackModal, setShowFeedbackModal] = useState(false);
+  const [showArenaModal, setShowArenaModal] = useState(false);
   const [milestoneFlags, setMilestoneFlags] = useState<MilestoneLocalFlags>(() =>
     readMilestoneFlags()
   );
@@ -1017,6 +1022,16 @@ export function App() {
 
           <button
             type="button"
+            onClick={() => setShowArenaModal(true)}
+            title={t.app.openArena}
+            className="hidden shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2 py-1 text-[12px] font-medium text-slate-600 transition hover:bg-black/[0.045] hover:text-slate-950 sm:inline-flex"
+          >
+            <Trophy strokeWidth={1.75} className="h-3.5 w-3.5 shrink-0 text-amber-500" />
+            <span className="hidden min-[1240px]:inline">{t.app.arena}</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => openSettings('quotas')}
             title={t.app.quotas}
             className={`hidden shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2 py-1 text-[12px] font-medium transition sm:inline-flex ${
@@ -1562,6 +1577,15 @@ export function App() {
           <CommandPaletteModal
             open={showCommandPalette}
             onClose={() => setShowCommandPalette(false)}
+          />
+        </Suspense>
+      )}
+
+      {showArenaModal && (
+        <Suspense fallback={null}>
+          <ArenaModal
+            open={showArenaModal}
+            onClose={() => setShowArenaModal(false)}
           />
         </Suspense>
       )}
