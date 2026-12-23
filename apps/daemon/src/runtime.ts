@@ -152,6 +152,7 @@ import type {
   UsageAnalyticsResponse,
   UsageTimeRange,
   WebFetchResponse,
+  BrowserOriginApprovalDecision,
   WebSearchProvider,
   WebSearchResponse,
   WebhookEventType,
@@ -178,6 +179,9 @@ import {
   type BrowserCommandAction,
   type BrowserConsoleEntry,
   BrowserBridgeManager,
+  detectSensitiveBrowserPage,
+  extractBrowserOrigin,
+  isLocalBrowserOrigin,
   validateBrowserUrl
 } from './services/browser-bridge.js';
 import {
@@ -731,6 +735,18 @@ export class PhasorRuntime {
     this.browserBridge = new BrowserBridgeManager(dataDir);
     this.browserBridge.onControlChanged = (state) => {
       this.broadcast({ event: 'browser.control_changed', payload: state });
+    };
+    this.browserBridge.onActivityChanged = (state) => {
+      this.broadcast({ event: 'browser.activity_changed', payload: state });
+    };
+    this.browserBridge.onTimelineEntry = (entry) => {
+      this.broadcast({ event: 'browser.timeline_entry', payload: entry });
+    };
+    this.browserBridge.onOriginApprovalRequested = (request) => {
+      this.broadcast({ event: 'browser.origin_approval_requested', payload: request });
+    };
+    this.browserBridge.onOriginApprovalResolved = (payload) => {
+      this.broadcast({ event: 'browser.origin_approval_resolved', payload });
     };
     this.browserRecipes = new BrowserRecipeStore(dataDir);
     this.computerUse = new ComputerUseManager(dataDir);
@@ -2660,6 +2676,149 @@ export class PhasorRuntime {
     return validated;
   }
 
+  private describeBrowserAction(action: BrowserCommandAction, params: Record<string, unknown>): string {
+    switch (action) {
+      case 'navigate':
+        return `Navigate ${String(params.url ?? '').slice(0, 64)}`;
+      case 'click': {
+        const btn = typeof params.button === 'string' && params.button !== 'left' ? `${params.button}-` : '';
+        const cnt = params.clickCount === 2 ? 'Double-' : params.clickCount === 3 ? 'Triple-' : '';
+        const target = params.ref ? `[${String(params.ref).replace(/^@/, '')}]` : params.selector ? String(params.selector).slice(0, 32) : `(${params.x ?? '?'}, ${params.y ?? '?'})`;
+        return `${cnt}${btn}click ${target}`;
+      }
+      case 'type':
+        return `Type into ${params.ref ? `[${String(params.ref).replace(/^@/, '')}]` : String(params.selector ?? 'focus').slice(0, 32)}`;
+      case 'select':
+        return `Select option in ${params.ref ? `[${String(params.ref).replace(/^@/, '')}]` : 'dropdown'}`;
+      case 'press_key': {
+        const mods = Array.isArray(params.modifiers) && params.modifiers.length > 0 ? `${params.modifiers.join('+')}+` : '';
+        return `Press ${mods}${String(params.key ?? '')}`;
+      }
+      case 'clipboard':
+        return `Clipboard ${String(params.mode ?? 'read')}`;
+      case 'select_text':
+        return `Select text ${params.ref ? `[${String(params.ref).replace(/^@/, '')}]` : ''}`.trim();
+      case 'find':
+        return `Find "${String(params.text ?? '').slice(0, 28)}"`;
+      case 'zoom':
+        return params.reset ? 'Reset zoom' : `Zoom ${String(params.factor ?? 1)}x`;
+      case 'screenshot':
+        return `Capture ${params.annotate ? 'SoM ' : ''}${String(params.mode ?? 'viewport')} screenshot`;
+      case 'pdf':
+        return 'Export page PDF';
+      case 'emulate':
+        return params.reset ? 'Reset viewport emulation' : `Emulate ${String(params.preset ?? `${params.width ?? ''}x${params.height ?? ''}`)}`;
+      case 'network_logs':
+        return 'Inspect network logs';
+      case 'downloads':
+        return `Downloads (${String(params.mode ?? 'list')})`;
+      case 'storage':
+        return `Storage (${String(params.mode ?? 'inspect')})`;
+      case 'back':
+        return 'Navigate back';
+      case 'forward':
+        return 'Navigate forward';
+      case 'reload':
+        return 'Reload page';
+      default:
+        return action.replace(/_/g, ' ');
+    }
+  }
+
+  private async enforceBrowserOriginPolicy(rawUrl: string, taskId?: string): Promise<void> {
+    const settings = this.store.getSettings().browserSkill;
+    const policy = settings.originPolicy ?? 'ask_external';
+    if (policy === 'allow_all') return;
+
+    const origin = extractBrowserOrigin(rawUrl);
+    if (!origin || isLocalBrowserOrigin(origin)) return;
+
+    const allowedPersisted = new Set(
+      (settings.allowedOrigins ?? []).map((o) => o.trim().toLowerCase()).filter(Boolean)
+    );
+    if (allowedPersisted.has(origin) || this.browserBridge.isSessionOriginAllowed(taskId, origin)) {
+      return;
+    }
+
+    if (policy === 'allowlist') {
+      throw new Error(
+        `BROWSER_ORIGIN_BLOCKED: Origin "${origin}" is not in Phasor's allowedOrigins allowlist. Add it in Settings -> Browser Control to permit access.`
+      );
+    }
+
+    // ask_external: require explicit approval via UI banner when renderer is connected
+    if (!this.browserBridge.getConnectionInfo().rendererConnected) {
+      throw new Error(
+        `BROWSER_ORIGIN_APPROVAL_REQUIRED: External origin "${origin}" requires user approval in the Phasor Browser panel.`
+      );
+    }
+
+    this.browserBridge.setActivityState(taskId, {
+      status: 'waiting_user',
+      actionLabel: `Waiting for approval: ${origin}`
+    });
+    const decision = await this.browserBridge.requestOriginApproval({
+      taskId,
+      origin,
+      url: rawUrl
+    });
+    if (!decision.allowed) {
+      this.browserBridge.setActivityState(taskId, { status: 'idle' });
+      throw new Error(
+        decision.decision === 'timeout'
+          ? `BROWSER_ORIGIN_DENIED: Timed out waiting for user approval to access "${origin}".`
+          : `BROWSER_ORIGIN_DENIED: User denied browser access to "${origin}".`
+      );
+    }
+    if (decision.persistOrigin) {
+      const cur = this.store.getSettings();
+      const existing = cur.browserSkill.allowedOrigins ?? [];
+      if (!existing.some((item) => item.toLowerCase() === origin)) {
+        const nextSettings = {
+          ...cur,
+          browserSkill: {
+            ...cur.browserSkill,
+            allowedOrigins: [...existing, origin]
+          }
+        };
+        this.store.saveSettings(nextSettings);
+        this.broadcast({ event: 'settings.updated', payload: this.getSanitizedSettings() });
+      }
+    }
+  }
+
+  private async maybeAutoHandoffSensitivePage(
+    action: BrowserCommandAction,
+    taskId?: string,
+    tabId?: string
+  ): Promise<void> {
+    const settings = this.store.getSettings().browserSkill;
+    if (settings.autoHandoffSensitivePages === false) return;
+    const mutatingInputActions = new Set<BrowserCommandAction>([
+      'click',
+      'type',
+      'select',
+      'press_key',
+      'clipboard'
+    ]);
+    if (!mutatingInputActions.has(action)) return;
+    const currentUrl = taskId ? this.store.getTask(taskId)?.previewUrl : undefined;
+    if (!currentUrl) return;
+    const reason = detectSensitiveBrowserPage(currentUrl);
+    if (!reason) return;
+    this.browserBridge.setActivityState(taskId, {
+      status: 'waiting_user',
+      actionLabel: 'Paused on sensitive page'
+    });
+    await this.requestBrowserHandoff({
+      taskId,
+      tabId,
+      reason,
+      waitForResume: false
+    });
+    throw new Error(`BROWSER_SENSITIVE_PAGE_HANDOFF: ${reason}`);
+  }
+
   async executeBrowserAction(
     action: BrowserCommandAction,
     params: Record<string, unknown> = {}
@@ -2677,6 +2836,7 @@ export class PhasorRuntime {
     }
 
     const taskId = typeof params.taskId === 'string' && params.taskId.trim() ? params.taskId.trim() : undefined;
+    const tabId = typeof params.tabId === 'string' && params.tabId.trim() ? params.tabId.trim() : undefined;
     this.browserBridge.assertAgentControl(taskId, action);
 
     const { profileId, partition } = this.resolveBrowserPartition(params.profileId, settings);
@@ -2691,6 +2851,7 @@ export class PhasorRuntime {
 
     if (action === 'navigate') {
       const normalizedUrl = validateBrowserUrl(String(params.url ?? ''));
+      await this.enforceBrowserOriginPolicy(normalizedUrl, taskId);
       payload.url = normalizedUrl;
       if (taskId) {
         const task = this.store.getTask(taskId);
@@ -2703,22 +2864,79 @@ export class PhasorRuntime {
         }
       }
     } else if (action === 'new_tab' && typeof params.url === 'string' && params.url.trim()) {
-      payload.url = validateBrowserUrl(params.url);
+      const normalizedUrl = validateBrowserUrl(params.url);
+      await this.enforceBrowserOriginPolicy(normalizedUrl, taskId);
+      payload.url = normalizedUrl;
     } else if (action === 'fetch') {
       const rawFetchUrl = String(params.url ?? '').trim();
       if (!rawFetchUrl) throw new Error('url is required for browser fetch.');
       if (!rawFetchUrl.startsWith('/')) {
-        payload.url = validateBrowserUrl(rawFetchUrl);
+        const normalizedUrl = validateBrowserUrl(rawFetchUrl);
+        await this.enforceBrowserOriginPolicy(normalizedUrl, taskId);
+        payload.url = normalizedUrl;
       }
     } else if (action === 'set_files') {
       payload.files = this.validateBrowserUploadFiles(params.files, taskId);
     }
 
+    await this.maybeAutoHandoffSensitivePage(action, taskId, tabId);
+
+    const activeRun = taskId
+      ? this.store.listRuns(taskId).find((r) => r.status === 'running')
+      : undefined;
+    const actionLabel = this.describeBrowserAction(action, payload);
+    const startedAtMs = Date.now();
+    this.browserBridge.setActivityState(taskId, {
+      status: 'acting',
+      tabId: tabId ?? null,
+      agentId: activeRun?.agentId ?? null,
+      model: activeRun?.model ?? null,
+      actionLabel,
+      incrementStep: true
+    });
+
     const timeoutMs =
-      action === 'wait' && typeof params.timeoutMs === 'number'
-        ? Math.max(15000, Math.min(35000, params.timeoutMs + 5000))
-        : 15000;
-    const result = await this.browserBridge.sendCommand(action, payload, timeoutMs);
+      action === 'wait' || action === 'downloads'
+        ? Math.max(
+            15000,
+            Math.min(35000, (typeof params.timeoutMs === 'number' ? params.timeoutMs : 15000) + 5000)
+          )
+        : action === 'pdf' || (action === 'screenshot' && params.mode === 'full_page')
+          ? 25000
+          : 15000;
+
+    let result: Record<string, unknown>;
+    try {
+      result = await this.browserBridge.sendCommand(action, payload, timeoutMs);
+    } catch (err) {
+      const durationMs = Date.now() - startedAtMs;
+      const errMsg = err instanceof Error ? err.message : String(err);
+      this.browserBridge.recordTimelineEntry(taskId, {
+        action,
+        summary: actionLabel,
+        durationMs,
+        ok: false,
+        error: errMsg
+      });
+      this.browserBridge.setActivityState(taskId, {
+        status: activeRun ? 'thinking' : 'idle',
+        actionLabel: activeRun ? 'Thinking...' : null
+      });
+      throw err;
+    }
+
+    const durationMs = Date.now() - startedAtMs;
+    const resultUrl = typeof result.url === 'string' ? result.url : null;
+    if (resultUrl && taskId && (action === 'navigate' || action === 'back' || action === 'forward')) {
+      const task = this.store.getTask(taskId);
+      if (task && task.previewUrl !== resultUrl) {
+        this.store.upsertTask({
+          ...task,
+          previewUrl: resultUrl,
+          updatedAt: new Date().toISOString()
+        });
+      }
+    }
 
     if (
       action === 'navigate' ||
@@ -2731,9 +2949,35 @@ export class PhasorRuntime {
       this.browserBridge.recordAction(taskId, {
         action,
         params: { ...params },
-        ...(typeof result.url === 'string' ? { url: result.url } : {}),
+        ...(resultUrl ? { url: resultUrl } : {}),
         timestamp: new Date().toISOString()
       });
+    }
+
+    if (action === 'pdf' && typeof result.base64 === 'string' && result.base64.length > 0) {
+      const saved = this.browserBridge.savePdf({
+        taskId,
+        base64: result.base64,
+        retentionHours: settings.screenshotRetentionHours
+      });
+      this.browserBridge.recordTimelineEntry(taskId, {
+        action,
+        summary: actionLabel,
+        url: resultUrl,
+        durationMs,
+        ok: true
+      });
+      this.browserBridge.setActivityState(taskId, {
+        status: activeRun ? 'thinking' : 'idle',
+        actionLabel: activeRun ? 'Thinking...' : null
+      });
+      return {
+        ok: true,
+        filePath: saved.filePath,
+        bytes: saved.bytes,
+        url: resultUrl,
+        ...(typeof result.tabId === 'string' ? { tabId: result.tabId } : {})
+      };
     }
 
     if (action === 'screenshot' && typeof result.base64 === 'string' && result.base64.length > 0) {
@@ -2742,15 +2986,93 @@ export class PhasorRuntime {
         base64: result.base64,
         retentionHours: settings.screenshotRetentionHours
       });
+      this.browserBridge.recordTimelineEntry(taskId, {
+        action,
+        summary: actionLabel,
+        url: resultUrl,
+        durationMs,
+        ok: true,
+        screenshotPath: saved.filePath
+      });
+      this.browserBridge.setActivityState(taskId, {
+        status: activeRun ? 'thinking' : 'idle',
+        actionLabel: activeRun ? 'Thinking...' : null
+      });
       return {
         filePath: saved.filePath,
         bytes: saved.bytes,
         width: result.width ?? null,
         height: result.height ?? null,
-        url: result.url ?? null,
+        mode: result.mode ?? 'viewport',
+        annotated: Boolean(result.annotated),
+        ...(typeof result.annotatedCount === 'number' ? { annotatedCount: result.annotatedCount } : {}),
+        ...(Array.isArray(result.annotatedRefs) ? { annotatedRefs: result.annotatedRefs } : {}),
+        url: resultUrl,
         ...(typeof result.tabId === 'string' ? { tabId: result.tabId } : {})
       };
     }
+
+    const timelineActions = new Set<BrowserCommandAction>([
+      'navigate',
+      'click',
+      'type',
+      'select',
+      'drag',
+      'press_key',
+      'clipboard',
+      'select_text',
+      'emulate',
+      'back',
+      'forward',
+      'reload'
+    ]);
+    if (timelineActions.has(action)) {
+      let framePath: string | null = null;
+      if (
+        settings.captureTimelineFrames === true &&
+        (action === 'navigate' || action === 'click' || action === 'type' || action === 'select')
+      ) {
+        try {
+          const thumb = await this.browserBridge.sendCommand(
+            'screenshot',
+            {
+              ...(taskId ? { taskId } : {}),
+              ...(typeof result.tabId === 'string'
+                ? { tabId: result.tabId }
+                : tabId
+                  ? { tabId }
+                  : {}),
+              mode: 'viewport'
+            },
+            3500
+          );
+          if (typeof thumb.base64 === 'string' && thumb.base64.length > 0) {
+            const savedThumb = this.browserBridge.saveScreenshot({
+              taskId,
+              base64: thumb.base64,
+              retentionHours: settings.screenshotRetentionHours
+            });
+            framePath = savedThumb.filePath;
+          }
+        } catch {
+          // Non-fatal: timeline still records step metadata without thumbnail
+        }
+      }
+      this.browserBridge.recordTimelineEntry(taskId, {
+        action,
+        summary: actionLabel,
+        url: resultUrl ?? (taskId ? this.store.getTask(taskId)?.previewUrl ?? null : null),
+        durationMs,
+        ok: true,
+        screenshotPath: framePath
+      });
+    }
+
+    this.browserBridge.setActivityState(taskId, {
+      status: activeRun ? 'thinking' : 'idle',
+      actionLabel: activeRun ? 'Thinking...' : null
+    });
+
     if (
       params.includeSnapshot === true &&
       action !== 'snapshot' &&
@@ -2764,8 +3086,8 @@ export class PhasorRuntime {
           ...(taskId ? { taskId } : {}),
           ...(typeof result.tabId === 'string'
             ? { tabId: result.tabId }
-            : typeof params.tabId === 'string'
-              ? { tabId: params.tabId }
+            : tabId
+              ? { tabId }
               : {}),
           ...(typeof params.scope === 'string' ? { scope: params.scope } : {}),
           maxElements
@@ -2812,7 +3134,16 @@ export class PhasorRuntime {
       'fetch',
       'focus_tab',
       'new_tab',
-      'close_tab'
+      'close_tab',
+      'back',
+      'forward',
+      'reload',
+      'clipboard',
+      'select_text',
+      'find',
+      'zoom',
+      'emulate',
+      'storage'
     ]);
     const stopOnError = params.stopOnError !== false;
     const capped = rawActions.slice(0, 20);
@@ -2837,14 +3168,21 @@ export class PhasorRuntime {
       const nextStep: Record<string, unknown> = { ...stepObj, action };
       if (action === 'navigate') {
         const normalizedUrl = validateBrowserUrl(String(stepObj.url ?? ''));
+        await this.enforceBrowserOriginPolicy(normalizedUrl, taskId);
         nextStep.url = normalizedUrl;
         lastNavigateUrl = normalizedUrl;
       } else if (action === 'new_tab' && typeof stepObj.url === 'string' && stepObj.url.trim()) {
-        nextStep.url = validateBrowserUrl(stepObj.url);
+        const normalizedUrl = validateBrowserUrl(stepObj.url);
+        await this.enforceBrowserOriginPolicy(normalizedUrl, taskId);
+        nextStep.url = normalizedUrl;
       } else if (action === 'fetch') {
         const rawUrl = String(stepObj.url ?? '').trim();
         if (!rawUrl) throw new Error(`Batch step ${i} fetch requires url.`);
-        if (!rawUrl.startsWith('/')) nextStep.url = validateBrowserUrl(rawUrl);
+        if (!rawUrl.startsWith('/')) {
+          const normalizedUrl = validateBrowserUrl(rawUrl);
+          await this.enforceBrowserOriginPolicy(normalizedUrl, taskId);
+          nextStep.url = normalizedUrl;
+        }
       } else if (action === 'set_files') {
         nextStep.files = this.validateBrowserUploadFiles(stepObj.files, taskId);
       }
@@ -3033,7 +3371,188 @@ export class PhasorRuntime {
     return {
       active: taskId ? this.browserBridge.getControlState(taskId) : null,
       states: this.browserBridge.listControlStates(),
+      activity: taskId ? this.browserBridge.getActivityState(taskId) : null,
+      activities: this.browserBridge.listActivityStates(),
+      pendingOriginApprovals: this.browserBridge.listPendingOriginApprovals(taskId),
       bridge: this.browserBridge.getConnectionInfo()
+    };
+  }
+
+  getBrowserActivityState(taskId?: string) {
+    return {
+      active: taskId ? this.browserBridge.getActivityState(taskId) : null,
+      activities: this.browserBridge.listActivityStates(),
+      pendingOriginApprovals: this.browserBridge.listPendingOriginApprovals(taskId)
+    };
+  }
+
+  stopBrowserActivity(taskId?: string) {
+    const key = taskId?.trim() || undefined;
+    const state = this.browserBridge.getActivityState(key);
+    const cancelledRunIds: string[] = [];
+
+    if (state.subagentRunId) {
+      const stopped = this.cancelRun(state.subagentRunId);
+      if (stopped) cancelledRunIds.push(state.subagentRunId);
+    } else if (key) {
+      for (const run of this.store.listRuns(key)) {
+        if (run.status === 'running' || run.status === 'queued') {
+          this.cancelRun(run.id);
+          cancelledRunIds.push(run.id);
+        }
+      }
+    }
+
+    // Deny any pending origin approvals for this task so waiting calls unblock immediately
+    for (const req of this.browserBridge.listPendingOriginApprovals(key)) {
+      this.browserBridge.resolveOriginApproval(req.requestId, 'deny');
+    }
+
+    const cleared = this.browserBridge.clearActivityState(key);
+    return {
+      ok: true,
+      cancelledRunIds,
+      activity: cleared
+    };
+  }
+
+  getBrowserTimeline(taskId?: string, limit = 60) {
+    const entries = this.browserBridge.getTimeline(taskId, limit);
+    return {
+      count: entries.length,
+      entries
+    };
+  }
+
+  clearBrowserTimeline(taskId?: string) {
+    this.browserBridge.clearTimeline(taskId);
+    return { ok: true };
+  }
+
+  listPendingBrowserOriginApprovals(taskId?: string) {
+    return {
+      approvals: this.browserBridge.listPendingOriginApprovals(taskId)
+    };
+  }
+
+  decideBrowserOriginApproval(requestId: string, decision: BrowserOriginApprovalDecision) {
+    const res = this.browserBridge.resolveOriginApproval(requestId, decision);
+    if (!res.resolved) {
+      throw new Error(`Origin approval request "${requestId}" not found or already resolved.`);
+    }
+    return { ok: true, requestId, decision, request: res.request };
+  }
+
+  delegateBrowserSubagent(params: {
+    taskId?: string;
+    callerRunId?: string;
+    goal: string;
+    startUrl?: string;
+    expectedOutcome?: string;
+    maxSteps?: number;
+    requireVisualVerification?: boolean;
+  }) {
+    const settings = this.store.getSettings().browserSkill;
+    if (!settings.enabled) {
+      throw new Error(
+        'BROWSER_SKILL_DISABLED: Built-in browser control is disabled in Phasor Settings.'
+      );
+    }
+    if (settings.subagentEnabled === false) {
+      throw new Error(
+        'BROWSER_SUBAGENT_DISABLED: Dedicated browser subagent delegation is disabled in Phasor Settings.'
+      );
+    }
+    const goal = String(params.goal ?? '').trim();
+    if (!goal) {
+      throw new Error('goal is required for phasor_browser_subagent.');
+    }
+
+    const taskId =
+      (params.taskId && params.taskId.trim()) ||
+      this.store.listTasks().find((t) => t.status === 'running')?.id ||
+      this.store.listTasks()[0]?.id ||
+      '';
+    if (!taskId) {
+      throw new Error('No active task found for phasor_browser_subagent.');
+    }
+    const task = this.store.getTask(taskId);
+    if (!task) {
+      throw new Error(`Task not found: ${taskId}`);
+    }
+
+    const maxSteps = Math.max(
+      3,
+      Math.min(80, params.maxSteps ?? settings.subagentMaxSteps ?? 25)
+    );
+    const preferredAgent =
+      settings.subagentAgentId?.trim() ||
+      task.activeAgentId ||
+      detectAgents().find((a) => a.available && a.authStatus === 'ready')?.id ||
+      'claude';
+    const preferredModel = settings.subagentModel?.trim() || null;
+
+    const startUrlLine = params.startUrl?.trim()
+      ? `- Start URL: ${params.startUrl.trim()}`
+      : '- Start URL: inspect current open browser tab first via phasor_browser_snapshot or navigate as required.';
+    const outcomeLine = params.expectedOutcome?.trim()
+      ? `- Expected Outcome / Completion Condition: ${params.expectedOutcome.trim()}`
+      : '- Expected Outcome: Verify the requested goal is fully completed and observable on the page.';
+    const visualLine = params.requireVisualVerification
+      ? '- Visual Verification Required: Capture at least one final screenshot (use annotate=true if visual element positions matter) and inspect console/network errors.'
+      : '- Use compact viewport snapshots (includeSnapshot=true) for speed; take screenshots with annotate=true whenever visual layout, Canvas, or ambiguous UI needs inspection.';
+
+    const subagentPrompt = [
+      '[Phasor Dedicated Browser Subagent]',
+      'You are operating exclusively as an isolated browser execution subagent for this task.',
+      `- Goal: ${goal}`,
+      startUrlLine,
+      outcomeLine,
+      `- Step Budget: Keep browser interactions within ${maxSteps} steps.`,
+      visualLine,
+      '- Execution Rules:',
+      '  1. Always use Phasor built-in browser MCP tools (`phasor_browser_*`). Combine deterministic sequences with `phasor_browser_batch` or `phasor_browser_run` where appropriate, and step carefully when the page state is dynamic.',
+      '  2. For login walls, 2FA, CAPTCHAs, or payments, NEVER attempt to bypass them — call `phasor_browser_handoff({ reason, waitForResume: true })` so the human completes that step and resumes you.',
+      '  3. Check `phasor_browser_console_logs` and `phasor_browser_network_logs({ failedOnly: true })` if something fails or behaves unexpectedly.',
+      '  4. Return a concise, factual final report containing: Outcome (done/blocked), Final URL, Key Actions Taken, Any Console/Network Errors, and Captured Screenshot/Download Paths.'
+    ].join('\n');
+
+    const delegated = this.delegateAgentsFromMcp({
+      taskId,
+      callerRunId: params.callerRunId,
+      mode: 'parallel',
+      summary: `Browser Subagent: ${goal.slice(0, 72)}`,
+      rationale: 'Isolated browser subagent execution to preserve main conversation context.',
+      tasks: [
+        {
+          id: 'browser-subagent',
+          agent: preferredAgent,
+          prompt: subagentPrompt,
+          capability: 'write',
+          model: preferredModel
+        }
+      ]
+    });
+
+    const runId = delegated.dispatched[0]?.runId ?? null;
+    this.browserBridge.setActivityState(taskId, {
+      status: 'thinking',
+      agentId: delegated.dispatched[0]?.agentId ?? preferredAgent,
+      model: delegated.dispatched[0]?.model ?? preferredModel,
+      actionLabel: `Browser Subagent: ${goal.slice(0, 48)}`,
+      stepCount: 0,
+      subagentRunId: runId
+    });
+
+    return {
+      ok: true,
+      taskId,
+      batchId: delegated.batchId,
+      runId,
+      agentId: delegated.dispatched[0]?.agentId ?? preferredAgent,
+      model: delegated.dispatched[0]?.model ?? preferredModel,
+      maxSteps,
+      status: 'dispatched'
     };
   }
 
@@ -5192,6 +5711,21 @@ export class PhasorRuntime {
     return { ...entry.session, logs: [...entry.session.logs] };
   }
 
+  private clearBrowserActivityIfRunEnded(taskId: string, endedRunId: string): void {
+    const cur = this.browserBridge.getActivityState(taskId);
+    if (cur.status === 'idle') return;
+    if (cur.subagentRunId && cur.subagentRunId === endedRunId) {
+      this.browserBridge.clearActivityState(taskId);
+      return;
+    }
+    const stillRunning = this.store
+      .listRuns(taskId)
+      .some((r) => r.id !== endedRunId && r.status === 'running');
+    if (!stillRunning) {
+      this.browserBridge.clearActivityState(taskId);
+    }
+  }
+
   private forceFinalizeCancelledRun(runId: string, reason = 'Stopped by user.'): Run | null {
     const existing = this.store.getRun(runId);
     if (!existing) return null;
@@ -5275,6 +5809,7 @@ export class PhasorRuntime {
     };
     this.store.upsertRun(cancelledRun);
     this.broadcast({ event: 'run.updated', payload: cancelledRun });
+    this.clearBrowserActivityIfRunEnded(existing.taskId, runId);
     this.activeControllers.delete(runId);
     this.log('warn', 'run', `Run ${runId.slice(0, 8)} (${existing.agentId}) cancelled: ${reason}`);
 
@@ -7175,6 +7710,7 @@ export class PhasorRuntime {
       };
       this.store.upsertRun(finalRun);
       this.broadcast({ event: 'run.updated', payload: finalRun });
+      this.clearBrowserActivityIfRunEnded(task.id, finalRun.id);
       this.log(
         sawRateLimit ? 'warn' : 'info',
         'run',
@@ -7297,6 +7833,7 @@ export class PhasorRuntime {
       };
       this.store.upsertRun(finalRun);
       this.broadcast({ event: 'run.updated', payload: finalRun });
+      this.clearBrowserActivityIfRunEnded(task.id, finalRun.id);
       this.log(aborted ? 'warn' : 'error', 'run', `Run ${run.id.slice(0, 8)} ${aborted ? 'cancelled' : 'failed'}: ${message}`);
       if (!aborted) {
         this.fireWebhooks('run.failed', `${task.title} (failed)`, `${run.agentId}: ${message}`);

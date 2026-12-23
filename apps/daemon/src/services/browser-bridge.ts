@@ -1,7 +1,15 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import type { BrowserControlOwner, BrowserControlState } from '@phasor/protocol';
+import type {
+  BrowserActivityState,
+  BrowserActivityStatus,
+  BrowserControlOwner,
+  BrowserControlState,
+  BrowserOriginApprovalDecision,
+  BrowserOriginApprovalRequest,
+  BrowserTimelineEntry
+} from '@phasor/protocol';
 import type { WebSocket } from 'ws';
 
 export type BrowserCommandAction =
@@ -29,7 +37,16 @@ export type BrowserCommandAction =
   | 'set_files'
   | 'handle_dialog'
   | 'fetch'
-  | 'get_state';
+  | 'get_state'
+  | 'clipboard'
+  | 'select_text'
+  | 'find'
+  | 'zoom'
+  | 'network_logs'
+  | 'downloads'
+  | 'emulate'
+  | 'storage'
+  | 'pdf';
 
 export type BrowserBridgeClientRole = 'renderer' | 'desktop-host';
 
@@ -60,7 +77,77 @@ interface HandoffWaiter {
   timer: NodeJS.Timeout;
 }
 
-const READ_ONLY_ACTIONS = new Set<BrowserCommandAction>(['list_tabs', 'get_state']);
+interface OriginApprovalWaiter {
+  request: BrowserOriginApprovalRequest;
+  resolve: (result: {
+    allowed: boolean;
+    decision: BrowserOriginApprovalDecision | 'timeout';
+    persistOrigin: boolean;
+  }) => void;
+  timer: NodeJS.Timeout;
+}
+
+const READ_ONLY_ACTIONS = new Set<BrowserCommandAction>([
+  'list_tabs',
+  'get_state',
+  'network_logs',
+  'downloads',
+  'find'
+]);
+
+const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '[::1]', '0.0.0.0']);
+
+export function isLocalBrowserOrigin(rawUrlOrOrigin: string): boolean {
+  try {
+    const parsed = new URL(rawUrlOrOrigin);
+    const host = parsed.hostname.toLowerCase();
+    return LOCAL_HOSTS.has(host) || host.endsWith('.local') || host.endsWith('.localhost');
+  } catch {
+    return false;
+  }
+}
+
+export function extractBrowserOrigin(rawUrl: string): string | null {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+    return parsed.origin.toLowerCase();
+  } catch {
+    return null;
+  }
+}
+
+const SENSITIVE_HOST_PATTERNS = [
+  /(^|\.)checkout\.stripe\.com$/i,
+  /(^|\.)pay\.stripe\.com$/i,
+  /(^|\.)paypal\.com$/i,
+  /(^|\.)alipay\.com$/i,
+  /(^|\.)pay\.weixin\.qq\.com$/i,
+  /(^|\.)adyen\.com$/i,
+  /(^|\.)braintreegateway\.com$/i
+];
+
+const SENSITIVE_PATH_PATTERN =
+  /\/(checkout|payment|billing\/pay|pay\/confirm|order\/pay|cashier|wallet\/transfer)(\/|$|\?)/i;
+
+export function detectSensitiveBrowserPage(rawUrl: string): string | null {
+  try {
+    const parsed = new URL(rawUrl);
+    if (isLocalBrowserOrigin(parsed.origin)) return null;
+    const host = parsed.hostname.toLowerCase();
+    for (const pat of SENSITIVE_HOST_PATTERNS) {
+      if (pat.test(host)) {
+        return `Payment or checkout host detected (${host}). Please review and complete this step manually.`;
+      }
+    }
+    if (SENSITIVE_PATH_PATTERN.test(parsed.pathname)) {
+      return `Checkout or payment page detected (${parsed.host}${parsed.pathname}). Please review and complete this step manually.`;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
 
 export function validateBrowserUrl(rawUrl: string): string {
   const trimmed = rawUrl.trim();
@@ -88,12 +175,25 @@ export class BrowserBridgeManager {
   private pending = new Map<string, PendingCommand>();
   private consoleLogs: BrowserConsoleEntry[] = [];
   private controlStates = new Map<string, BrowserControlState>();
+  private activityStates = new Map<string, BrowserActivityState>();
   private handoffWaiters = new Map<string, HandoffWaiter[]>();
+  private originApprovalWaiters = new Map<string, OriginApprovalWaiter>();
+  private sessionAllowedOrigins = new Map<string, Set<string>>();
   private actionTraces = new Map<string, RecordedBrowserStep[]>();
+  private timelines = new Map<string, BrowserTimelineEntry[]>();
   private readonly capturesDir: string;
   private lastPruneAt = 0;
 
   onControlChanged?: (state: BrowserControlState) => void;
+  onActivityChanged?: (state: BrowserActivityState) => void;
+  onTimelineEntry?: (entry: BrowserTimelineEntry) => void;
+  onOriginApprovalRequested?: (request: BrowserOriginApprovalRequest) => void;
+  onOriginApprovalResolved?: (payload: {
+    requestId: string;
+    taskId: string;
+    origin: string;
+    decision: BrowserOriginApprovalDecision;
+  }) => void;
 
   constructor(dataDir: string) {
     this.capturesDir = path.join(dataDir, 'browser-captures');
@@ -320,6 +420,250 @@ export class BrowserBridgeManager {
     return [...(this.actionTraces.get(key) ?? [])];
   }
 
+  getActivityState(taskId?: string | null): BrowserActivityState {
+    const key = this.normalizeControlKey(taskId);
+    const existing = this.activityStates.get(key);
+    if (existing) return existing;
+    return {
+      taskId: key,
+      tabId: null,
+      status: 'idle',
+      agentId: null,
+      model: null,
+      actionLabel: null,
+      stepCount: 0,
+      startedAt: null,
+      updatedAt: new Date().toISOString(),
+      subagentRunId: null
+    };
+  }
+
+  listActivityStates(): BrowserActivityState[] {
+    return Array.from(this.activityStates.values());
+  }
+
+  setActivityState(
+    taskId: string | null | undefined,
+    patch: {
+      status?: BrowserActivityStatus;
+      tabId?: string | null;
+      agentId?: string | null;
+      model?: string | null;
+      actionLabel?: string | null;
+      incrementStep?: boolean;
+      stepCount?: number;
+      startedAt?: string | null;
+      subagentRunId?: string | null;
+    }
+  ): BrowserActivityState {
+    const key = this.normalizeControlKey(taskId);
+    const prev = this.activityStates.get(key);
+    const now = new Date().toISOString();
+    const nextStatus = patch.status ?? prev?.status ?? 'idle';
+    const isBecomingActive = nextStatus !== 'idle' && (!prev || prev.status === 'idle');
+    const next: BrowserActivityState = {
+      taskId: key,
+      tabId: patch.tabId !== undefined ? patch.tabId : (prev?.tabId ?? null),
+      status: nextStatus,
+      agentId: patch.agentId !== undefined ? patch.agentId : (prev?.agentId ?? null),
+      model: patch.model !== undefined ? patch.model : (prev?.model ?? null),
+      actionLabel:
+        nextStatus === 'idle'
+          ? null
+          : patch.actionLabel !== undefined
+            ? patch.actionLabel
+            : (prev?.actionLabel ?? null),
+      stepCount:
+        patch.stepCount !== undefined
+          ? patch.stepCount
+          : nextStatus === 'idle'
+            ? 0
+            : (prev?.stepCount ?? 0) + (patch.incrementStep ? 1 : 0),
+      startedAt:
+        nextStatus === 'idle'
+          ? null
+          : patch.startedAt !== undefined
+            ? patch.startedAt
+            : isBecomingActive
+              ? now
+              : (prev?.startedAt ?? now),
+      updatedAt: now,
+      subagentRunId:
+        nextStatus === 'idle'
+          ? null
+          : patch.subagentRunId !== undefined
+            ? patch.subagentRunId
+            : (prev?.subagentRunId ?? null)
+    };
+    this.activityStates.set(key, next);
+    this.onActivityChanged?.(next);
+    return next;
+  }
+
+  clearActivityState(taskId?: string | null): BrowserActivityState {
+    return this.setActivityState(taskId, {
+      status: 'idle',
+      actionLabel: null,
+      stepCount: 0,
+      startedAt: null,
+      subagentRunId: null
+    });
+  }
+
+  recordTimelineEntry(
+    taskId: string | null | undefined,
+    input: {
+      action: string;
+      summary: string;
+      url?: string | null;
+      durationMs?: number;
+      ok?: boolean;
+      error?: string | null;
+      screenshotPath?: string | null;
+    }
+  ): BrowserTimelineEntry {
+    const key = this.normalizeControlKey(taskId);
+    const list = this.timelines.get(key) ?? [];
+    const lastStep = list.length > 0 ? list[list.length - 1]!.stepIndex : 0;
+    const entry: BrowserTimelineEntry = {
+      id: `btl_${Date.now().toString(36)}_${crypto.randomUUID().slice(0, 6)}`,
+      stepIndex: lastStep + 1,
+      taskId: key,
+      action: input.action,
+      summary: input.summary,
+      url: input.url ?? null,
+      durationMs: Math.max(0, Math.round(input.durationMs ?? 0)),
+      ok: input.ok !== false,
+      error: input.error ?? null,
+      screenshotPath: input.screenshotPath ?? null,
+      timestamp: new Date().toISOString()
+    };
+    list.push(entry);
+    if (list.length > 60) {
+      list.splice(0, list.length - 60);
+    }
+    this.timelines.set(key, list);
+    this.onTimelineEntry?.(entry);
+    return entry;
+  }
+
+  getTimeline(taskId?: string | null, limit = 60): BrowserTimelineEntry[] {
+    const key = this.normalizeControlKey(taskId);
+    const list = this.timelines.get(key) ?? [];
+    return list.slice(-Math.max(1, Math.min(60, limit)));
+  }
+
+  clearTimeline(taskId?: string | null): void {
+    const key = this.normalizeControlKey(taskId);
+    this.timelines.delete(key);
+  }
+
+  isSessionOriginAllowed(taskId: string | null | undefined, origin: string): boolean {
+    const key = this.normalizeControlKey(taskId);
+    const set = this.sessionAllowedOrigins.get(key);
+    return Boolean(set && set.has(origin.toLowerCase()));
+  }
+
+  allowOriginForSession(taskId: string | null | undefined, origin: string): void {
+    const key = this.normalizeControlKey(taskId);
+    let set = this.sessionAllowedOrigins.get(key);
+    if (!set) {
+      set = new Set<string>();
+      this.sessionAllowedOrigins.set(key, set);
+    }
+    set.add(origin.toLowerCase());
+  }
+
+  listPendingOriginApprovals(taskId?: string | null): BrowserOriginApprovalRequest[] {
+    const filterKey = taskId ? this.normalizeControlKey(taskId) : null;
+    const list: BrowserOriginApprovalRequest[] = [];
+    for (const waiter of this.originApprovalWaiters.values()) {
+      if (!filterKey || waiter.request.taskId === filterKey) {
+        list.push(waiter.request);
+      }
+    }
+    return list;
+  }
+
+  async requestOriginApproval(params: {
+    taskId?: string | null;
+    origin: string;
+    url: string;
+    reason?: string;
+    timeoutMs?: number;
+  }): Promise<{
+    allowed: boolean;
+    decision: BrowserOriginApprovalDecision | 'timeout';
+    persistOrigin: boolean;
+  }> {
+    const key = this.normalizeControlKey(params.taskId);
+    const normalizedOrigin = params.origin.toLowerCase();
+    const request: BrowserOriginApprovalRequest = {
+      requestId: `borg_${crypto.randomUUID().slice(0, 10)}`,
+      taskId: key,
+      origin: normalizedOrigin,
+      url: params.url,
+      reason: params.reason?.trim() || `Agent requested access to external site ${normalizedOrigin}`,
+      createdAt: new Date().toISOString()
+    };
+    const timeoutMs = Math.max(5000, Math.min(300_000, params.timeoutMs ?? 120_000));
+    this.onOriginApprovalRequested?.(request);
+
+    return await new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        this.originApprovalWaiters.delete(request.requestId);
+        resolve({ allowed: false, decision: 'timeout', persistOrigin: false });
+      }, timeoutMs);
+      this.originApprovalWaiters.set(request.requestId, {
+        request,
+        resolve,
+        timer
+      });
+    });
+  }
+
+  resolveOriginApproval(
+    requestId: string,
+    decision: BrowserOriginApprovalDecision
+  ): { resolved: boolean; request?: BrowserOriginApprovalRequest } {
+    const waiter = this.originApprovalWaiters.get(requestId);
+    if (!waiter) return { resolved: false };
+    clearTimeout(waiter.timer);
+    this.originApprovalWaiters.delete(requestId);
+
+    const allowed = decision === 'allow_once' || decision === 'allow_always';
+    if (allowed) {
+      this.allowOriginForSession(waiter.request.taskId, waiter.request.origin);
+    }
+    waiter.resolve({
+      allowed,
+      decision,
+      persistOrigin: decision === 'allow_always'
+    });
+    this.onOriginApprovalResolved?.({
+      requestId,
+      taskId: waiter.request.taskId,
+      origin: waiter.request.origin,
+      decision
+    });
+    return { resolved: true, request: waiter.request };
+  }
+
+  savePdf(params: {
+    taskId?: string;
+    base64: string;
+    retentionHours?: number;
+  }): { filePath: string; bytes: number } {
+    const safeTask = (params.taskId || 'global').replace(/[^a-zA-Z0-9_-]/g, '_');
+    const dir = path.join(this.capturesDir, safeTask);
+    fs.mkdirSync(dir, { recursive: true });
+    const fileName = `page_${Date.now()}_${crypto.randomUUID().slice(0, 6)}.pdf`;
+    const filePath = path.join(dir, fileName);
+    const buffer = Buffer.from(params.base64, 'base64');
+    fs.writeFileSync(filePath, buffer);
+    return { filePath, bytes: buffer.length };
+  }
+
   getConsoleLogs(filter?: { taskId?: string; level?: string; limit?: number }): BrowserConsoleEntry[] {
     let items = this.consoleLogs;
     if (filter?.taskId) {
@@ -478,6 +822,11 @@ export class BrowserBridgeManager {
       }
     }
     this.handoffWaiters.clear();
+    for (const waiter of this.originApprovalWaiters.values()) {
+      clearTimeout(waiter.timer);
+      waiter.resolve({ allowed: false, decision: 'deny', persistOrigin: false });
+    }
+    this.originApprovalWaiters.clear();
     for (const ws of this.clients.keys()) {
       try {
         ws.close();

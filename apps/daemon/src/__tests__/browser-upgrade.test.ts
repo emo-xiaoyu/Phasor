@@ -420,4 +420,273 @@ describe('Phasor Built-in Browser P0/P1/P2 Architecture Upgrades', () => {
     expect(replayJson.ok).toBe(true);
     expect(replayJson.returnValue.title).toBe('Done');
   });
+
+  it('registers all Phase 1-4 MCP browser tools and routes human interaction, DevTools, PDF, SoM screenshot, and timeline', async () => {
+    const { runtime, app } = createHarness();
+    const mockWs = new MockBridgeSocket();
+    const tinyPngBase64 =
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+    const tinyPdfBase64 = Buffer.from('%PDF-1.4\n%mock\n').toString('base64');
+
+    const toolNames = PHASOR_MCP_TOOLS.map((t) => t.name);
+    for (const expectedTool of [
+      'phasor_browser_clipboard',
+      'phasor_browser_select_text',
+      'phasor_browser_history',
+      'phasor_browser_find',
+      'phasor_browser_zoom',
+      'phasor_browser_network_logs',
+      'phasor_browser_downloads',
+      'phasor_browser_emulate',
+      'phasor_browser_storage',
+      'phasor_browser_pdf',
+      'phasor_browser_subagent'
+    ]) {
+      expect(toolNames).toContain(expectedTool);
+    }
+
+    mockWs.onSend = (cmd) => {
+      const p = (cmd.params ?? {}) as Record<string, unknown>;
+      if (cmd.action === 'click') {
+        mockWs.replyOk(cmd.requestId, {
+          ok: true,
+          x: 120,
+          y: 220,
+          button: p.button ?? 'left',
+          clickCount: p.clickCount ?? 1,
+          modifiers: p.modifiers ?? []
+        });
+      } else if (cmd.action === 'clipboard') {
+        mockWs.replyOk(cmd.requestId, { ok: true, mode: p.mode, text: 'copied-text', length: 11 });
+      } else if (cmd.action === 'network_logs') {
+        mockWs.replyOk(cmd.requestId, {
+          ok: true,
+          count: 1,
+          entries: [{ requestId: 'r1', url: 'http://localhost:3000/api/fail', status: 500, failed: true }]
+        });
+      } else if (cmd.action === 'downloads') {
+        mockWs.replyOk(cmd.requestId, {
+          ok: true,
+          downloads: [{ id: 'dl1', filename: 'report.csv', state: 'completed', filePath: '/tmp/report.csv' }]
+        });
+      } else if (cmd.action === 'emulate') {
+        mockWs.replyOk(cmd.requestId, { ok: true, preset: p.preset, width: 390, height: 844, mobile: true });
+      } else if (cmd.action === 'screenshot') {
+        mockWs.replyOk(cmd.requestId, {
+          ok: true,
+          base64: tinyPngBase64,
+          mode: p.mode ?? 'viewport',
+          annotated: Boolean(p.annotate),
+          annotatedCount: p.annotate ? 2 : 0,
+          annotatedRefs: p.annotate ? [{ ref: 'e1', role: 'button', name: 'Run', x: 50, y: 60 }] : undefined,
+          url: 'http://localhost:3000'
+        });
+      } else if (cmd.action === 'pdf') {
+        mockWs.replyOk(cmd.requestId, {
+          ok: true,
+          base64: tinyPdfBase64,
+          bytes: 15,
+          url: 'http://localhost:3000'
+        });
+      } else {
+        mockWs.replyOk(cmd.requestId, { ok: true, url: 'http://localhost:3000' });
+      }
+    };
+    runtime.browserBridge.attachClient(mockWs as unknown as WebSocket, 'renderer');
+
+    // Right-click & double-click
+    const clickRes = await app.request('/api/browser/click', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        taskId: 'task-p14',
+        ref: 'e3',
+        button: 'right',
+        clickCount: 2,
+        modifiers: ['shift']
+      })
+    });
+    expect(clickRes.status).toBe(200);
+    const clickJson = (await clickRes.json()) as { button: string; clickCount: number; modifiers: string[] };
+    expect(clickJson.button).toBe('right');
+    expect(clickJson.clickCount).toBe(2);
+    expect(clickJson.modifiers).toEqual(['shift']);
+
+    // Clipboard + Network + Downloads + Emulate
+    const clipRes = await app.request('/api/browser/clipboard', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ taskId: 'task-p14', mode: 'read' })
+    });
+    expect(clipRes.status).toBe(200);
+    expect(((await clipRes.json()) as { text: string }).text).toBe('copied-text');
+
+    const netRes = await app.request('/api/browser/network', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ taskId: 'task-p14', failedOnly: true })
+    });
+    expect(netRes.status).toBe(200);
+    expect(((await netRes.json()) as { count: number }).count).toBe(1);
+
+    const dlRes = await app.request('/api/browser/downloads', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ taskId: 'task-p14', mode: 'list' })
+    });
+    expect(dlRes.status).toBe(200);
+    expect(((await dlRes.json()) as { downloads: unknown[] }).downloads.length).toBe(1);
+
+    const emuRes = await app.request('/api/browser/emulate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ taskId: 'task-p14', preset: 'mobile', colorScheme: 'dark' })
+    });
+    expect(emuRes.status).toBe(200);
+    expect(((await emuRes.json()) as { preset: string }).preset).toBe('mobile');
+
+    // Annotated SoM screenshot & PDF persistence
+    const shotRes = await app.request('/api/browser/screenshot', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ taskId: 'task-p14', mode: 'full_page', annotate: true })
+    });
+    expect(shotRes.status).toBe(200);
+    const shotJson = (await shotRes.json()) as {
+      filePath: string;
+      mode: string;
+      annotated: boolean;
+      annotatedCount: number;
+    };
+    expect(shotJson.mode).toBe('full_page');
+    expect(shotJson.annotated).toBe(true);
+    expect(shotJson.annotatedCount).toBe(2);
+    expect(fs.existsSync(shotJson.filePath)).toBe(true);
+
+    const pdfRes = await app.request('/api/browser/pdf', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ taskId: 'task-p14', landscape: true })
+    });
+    expect(pdfRes.status).toBe(200);
+    const pdfJson = (await pdfRes.json()) as { filePath: string; bytes: number };
+    expect(pdfJson.filePath.endsWith('.pdf')).toBe(true);
+    expect(fs.existsSync(pdfJson.filePath)).toBe(true);
+
+    // Timeline captured steps and supports clear
+    const tlRes = await app.request('/api/browser/timeline?taskId=task-p14');
+    expect(tlRes.status).toBe(200);
+    const tlJson = (await tlRes.json()) as { count: number; entries: Array<{ action: string }> };
+    expect(tlJson.count).toBeGreaterThanOrEqual(4);
+
+    const clearTlRes = await app.request('/api/browser/timeline?taskId=task-p14', {
+      method: 'DELETE'
+    });
+    expect(clearTlRes.status).toBe(200);
+    const tlAfter = (await (await app.request('/api/browser/timeline?taskId=task-p14')).json()) as {
+      count: number;
+    };
+    expect(tlAfter.count).toBe(0);
+
+    // Activity Stop endpoint clears HUD state cleanly
+    runtime.browserBridge.setActivityState('task-p14', {
+      status: 'thinking',
+      actionLabel: 'Analyzing page'
+    });
+    const stopRes = await app.request('/api/browser/activity/stop', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ taskId: 'task-p14' })
+    });
+    expect(stopRes.status).toBe(200);
+    const stopJson = (await stopRes.json()) as { ok: boolean; activity: { status: string } };
+    expect(stopJson.ok).toBe(true);
+    expect(stopJson.activity.status).toBe('idle');
+  });
+
+  it('enforces external origin approval policy and sensitive payment page auto-handoff', async () => {
+    const { runtime, app } = createHarness();
+    const mockWs = new MockBridgeSocket();
+    mockWs.onSend = (cmd) => {
+      const p = (cmd.params ?? {}) as Record<string, unknown>;
+      mockWs.replyOk(cmd.requestId, { ok: true, url: p.url ?? 'https://example.com' });
+    };
+    runtime.browserBridge.attachClient(mockWs as unknown as WebSocket, 'renderer');
+
+    // Localhost always passes under ask_external without prompting
+    const localRes = await app.request('/api/browser/navigate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ taskId: 'task-sec', url: 'http://localhost:5173/app' })
+    });
+    expect(localRes.status).toBe(200);
+
+    // External origin triggers pending approval; deciding allow_always unblocks and persists origin
+    const navPromise = runtime.executeBrowserAction('navigate', {
+      taskId: 'task-sec',
+      url: 'https://colab.research.google.com/drive/abc'
+    });
+    await new Promise((r) => setTimeout(r, 30));
+    const pendingRes = await app.request('/api/browser/origin-approvals?taskId=task-sec');
+    expect(pendingRes.status).toBe(200);
+    const pendingJson = (await pendingRes.json()) as {
+      approvals: Array<{ requestId: string; origin: string }>;
+    };
+    expect(pendingJson.approvals.length).toBe(1);
+    expect(pendingJson.approvals[0]!.origin).toBe('https://colab.research.google.com');
+
+    const decideRes = await app.request(
+      `/api/browser/origin-approvals/${pendingJson.approvals[0]!.requestId}/decide`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ decision: 'allow_always' })
+      }
+    );
+    expect(decideRes.status).toBe(200);
+
+    const navResult = await navPromise;
+    expect(navResult.ok).toBe(true);
+    expect(runtime.getRawSettings().browserSkill.allowedOrigins).toContain(
+      'https://colab.research.google.com'
+    );
+
+    // Allowlist mode rejects unlisted external origins immediately
+    runtime.updateSettings({
+      browserSkill: {
+        ...runtime.getRawSettings().browserSkill,
+        originPolicy: 'allowlist'
+      }
+    });
+    await expect(
+      runtime.executeBrowserAction('navigate', {
+        taskId: 'task-sec',
+        url: 'https://untrusted.example.org'
+      })
+    ).rejects.toThrow(/BROWSER_ORIGIN_BLOCKED/);
+
+    // Sensitive payment page triggers automatic handoff on mutating action
+    const createTaskRes = await app.request('/api/tasks', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        title: 'Checkout Test',
+        description: 'Test sensitive page guard',
+        repoPath: createTempDir('phasor-sec-repo-'),
+        useWorktree: false
+      })
+    });
+    expect(createTaskRes.status).toBe(201);
+    const task = (await createTaskRes.json()) as { id: string };
+    runtime.updateTask(task.id, {
+      previewUrl: 'https://checkout.stripe.com/c/pay/cs_test_123'
+    });
+    await expect(
+      runtime.executeBrowserAction('click', {
+        taskId: task.id,
+        ref: 'e1'
+      })
+    ).rejects.toThrow(/BROWSER_SENSITIVE_PAGE_HANDOFF/);
+    expect(runtime.browserBridge.getControlState(task.id).owner).toBe('user_requested_handoff');
+  });
 });

@@ -232,7 +232,16 @@ export const PHASOR_MCP_TOOLS: McpToolDefinition[] = [
                   'fetch',
                   'focus_tab',
                   'new_tab',
-                  'close_tab'
+                  'close_tab',
+                  'back',
+                  'forward',
+                  'reload',
+                  'clipboard',
+                  'select_text',
+                  'find',
+                  'zoom',
+                  'emulate',
+                  'storage'
                 ]
               },
               url: { type: 'string' },
@@ -329,11 +338,39 @@ export const PHASOR_MCP_TOOLS: McpToolDefinition[] = [
   {
     name: 'phasor_browser_screenshot',
     description:
-      'Capture a PNG screenshot of the Phasor built-in preview browser and return the saved local file path.',
+      'Capture a PNG screenshot of the Phasor built-in preview browser and return the saved local file path. Supports viewport, full_page, element clip, and optional Set-of-Marks (annotate=true) numbered element overlay.',
     inputSchema: {
       type: 'object',
       properties: {
-        taskId: { type: 'string', description: 'Optional task ID' }
+        mode: {
+          type: 'string',
+          enum: ['viewport', 'full_page', 'element'],
+          description: 'Capture mode: viewport (default), full_page, or element clip'
+        },
+        ref: { type: 'string', description: 'Element ref to crop when mode="element"' },
+        selector: { type: 'string', description: 'CSS selector to crop when mode="element"' },
+        padding: { type: 'number', description: 'Optional padding in px around element crop (default 8)' },
+        annotate: {
+          type: 'boolean',
+          description: 'Overlay numbered Set-of-Marks boxes ([e1], [e2]...) onto the screenshot for visual grounding'
+        },
+        taskId: { type: 'string', description: 'Optional task ID' },
+        tabId: { type: 'string', description: 'Optional tab ID' }
+      }
+    }
+  },
+  {
+    name: 'phasor_browser_pdf',
+    description:
+      'Export the current page in the Phasor built-in browser to a local PDF file and return its saved file path.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        landscape: { type: 'boolean', description: 'Use landscape orientation (default false)' },
+        printBackground: { type: 'boolean', description: 'Include CSS backgrounds (default true)' },
+        pageSize: { type: 'string', enum: ['A4', 'Letter', 'Legal'], description: 'Page size (default A4)' },
+        taskId: { type: 'string', description: 'Optional task ID' },
+        tabId: { type: 'string', description: 'Optional tab ID' }
       }
     }
   },
@@ -377,7 +414,7 @@ export const PHASOR_MCP_TOOLS: McpToolDefinition[] = [
   {
     name: 'phasor_browser_click',
     description:
-      'Click an element in the Phasor built-in preview browser by snapshot ref (e.g. "e3"), CSS selector, or viewport coordinates (x, y).',
+      'Click an element in the Phasor built-in preview browser by snapshot ref (e.g. "e3"), CSS selector, or viewport coordinates (x, y). Supports left/right/middle mouse buttons, single/double/triple click, and modifier keys.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -385,7 +422,27 @@ export const PHASOR_MCP_TOOLS: McpToolDefinition[] = [
         selector: { type: 'string', description: 'CSS selector fallback' },
         x: { type: 'number', description: 'Optional viewport X coordinate' },
         y: { type: 'number', description: 'Optional viewport Y coordinate' },
-        taskId: { type: 'string', description: 'Optional task ID' }
+        button: {
+          type: 'string',
+          enum: ['left', 'right', 'middle'],
+          description: 'Mouse button (default "left"; use "right" for context menus)'
+        },
+        clickCount: {
+          type: 'number',
+          description: 'Number of rapid clicks: 1 (single), 2 (double-click), or 3 (triple-click)'
+        },
+        modifiers: {
+          type: 'array',
+          items: { type: 'string', enum: ['shift', 'control', 'alt', 'meta'] },
+          description: 'Optional modifier keys held during click (e.g. ["control"] or ["shift"])'
+        },
+        force: { type: 'boolean', description: 'Bypass disabled/obscured element check' },
+        includeSnapshot: {
+          type: 'boolean',
+          description: 'Return an updated compact viewport snapshot after clicking'
+        },
+        taskId: { type: 'string', description: 'Optional task ID' },
+        tabId: { type: 'string', description: 'Optional tab ID' }
       }
     }
   },
@@ -676,6 +733,183 @@ export const PHASOR_MCP_TOOLS: McpToolDefinition[] = [
         tabId: { type: 'string', description: 'Optional tab ID' }
       },
       required: ['action']
+    }
+  },
+  {
+    name: 'phasor_browser_clipboard',
+    description:
+      'Read or write system clipboard text, copy the active browser selection (or element text), or paste into the active/target browser input.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        mode: {
+          type: 'string',
+          enum: ['read', 'write', 'copy_selection', 'paste'],
+          description: 'Clipboard operation'
+        },
+        text: { type: 'string', description: 'Text to write (for mode="write") or paste (optional override for mode="paste")' },
+        ref: { type: 'string', description: 'Optional element ref to focus/select before copy_selection or paste' },
+        selector: { type: 'string', description: 'Optional CSS selector fallback' },
+        taskId: { type: 'string', description: 'Optional task ID' },
+        tabId: { type: 'string', description: 'Optional tab ID' }
+      },
+      required: ['mode']
+    }
+  },
+  {
+    name: 'phasor_browser_select_text',
+    description:
+      'Select text inside an element (by ref/selector) or drag-select across viewport coordinates (fromX, fromY, toX, toY), optionally copying to clipboard.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        ref: { type: 'string', description: 'Element ref whose text should be selected' },
+        selector: { type: 'string', description: 'CSS selector fallback' },
+        fromX: { type: 'number', description: 'Start viewport X coordinate for drag selection' },
+        fromY: { type: 'number', description: 'Start viewport Y coordinate for drag selection' },
+        toX: { type: 'number', description: 'End viewport X coordinate for drag selection' },
+        toY: { type: 'number', description: 'End viewport Y coordinate for drag selection' },
+        copy: { type: 'boolean', description: 'Also copy the selected text to clipboard' },
+        taskId: { type: 'string', description: 'Optional task ID' },
+        tabId: { type: 'string', description: 'Optional tab ID' }
+      }
+    }
+  },
+  {
+    name: 'phasor_browser_history',
+    description: 'Navigate browser tab history (back, forward, or reload).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', enum: ['back', 'forward', 'reload'], description: 'History operation' },
+        includeSnapshot: { type: 'boolean', description: 'Return compact viewport snapshot after navigation' },
+        taskId: { type: 'string', description: 'Optional task ID' },
+        tabId: { type: 'string', description: 'Optional tab ID' }
+      },
+      required: ['action']
+    }
+  },
+  {
+    name: 'phasor_browser_find',
+    description: 'Find visible text occurrences in the active browser page, highlight and scroll the matched occurrence into view.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        text: { type: 'string', description: 'Search text to locate on the page' },
+        matchCase: { type: 'boolean', description: 'Case-sensitive search (default false)' },
+        occurrence: { type: 'number', description: 'Zero-based match index to highlight (default 0)' },
+        taskId: { type: 'string', description: 'Optional task ID' },
+        tabId: { type: 'string', description: 'Optional tab ID' }
+      },
+      required: ['text']
+    }
+  },
+  {
+    name: 'phasor_browser_zoom',
+    description: 'Set or reset the page zoom level (0.5 to 2.0) in the Phasor built-in browser.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        factor: { type: 'number', description: 'Zoom factor between 0.5 and 2.0 (e.g. 1.25)' },
+        reset: { type: 'boolean', description: 'Reset zoom back to 1.0' },
+        taskId: { type: 'string', description: 'Optional task ID' },
+        tabId: { type: 'string', description: 'Optional tab ID' }
+      }
+    }
+  },
+  {
+    name: 'phasor_browser_network_logs',
+    description:
+      'Inspect captured HTTP network requests (method, URL, status code, duration, failures) from the Phasor built-in browser, or fetch a specific request response body.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        failedOnly: { type: 'boolean', description: 'Only return failed requests or HTTP >= 400 responses' },
+        statusMin: { type: 'number', description: 'Minimum HTTP status code filter (e.g. 400)' },
+        urlContains: { type: 'string', description: 'Case-insensitive URL substring filter' },
+        resourceType: { type: 'string', description: 'Resource type filter (e.g. Fetch, XHR, Document, Script)' },
+        limit: { type: 'number', description: 'Maximum entries to return (default 50, max 200)' },
+        requestId: { type: 'string', description: 'Specific requestId to inspect with includeBody=true' },
+        includeBody: { type: 'boolean', description: 'Fetch truncated response body for requestId (max 16KB)' },
+        clear: { type: 'boolean', description: 'Clear captured network logs' },
+        taskId: { type: 'string', description: 'Optional task ID' },
+        tabId: { type: 'string', description: 'Optional tab ID' }
+      }
+    }
+  },
+  {
+    name: 'phasor_browser_downloads',
+    description:
+      'List recent files downloaded inside the Phasor built-in browser or wait for a newly triggered download to finish.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        mode: { type: 'string', enum: ['list', 'wait'], description: 'Operation mode (default "list")' },
+        limit: { type: 'number', description: 'Maximum records to return (default 15)' },
+        timeoutMs: { type: 'number', description: 'Max wait time in ms when mode="wait" (default 15000)' },
+        sinceTimestamp: { type: 'string', description: 'Optional ISO timestamp lower bound when mode="wait"' },
+        taskId: { type: 'string', description: 'Optional task ID' },
+        tabId: { type: 'string', description: 'Optional tab ID' }
+      }
+    }
+  },
+  {
+    name: 'phasor_browser_emulate',
+    description:
+      'Emulate responsive device viewports (desktop/tablet/mobile or custom dimensions) and prefers-color-scheme (light/dark) in the Phasor built-in browser.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        preset: { type: 'string', enum: ['desktop', 'tablet', 'mobile'], description: 'Device preset' },
+        width: { type: 'number', description: 'Custom viewport width in px' },
+        height: { type: 'number', description: 'Custom viewport height in px' },
+        deviceScaleFactor: { type: 'number', description: 'Device pixel ratio (default 1-3)' },
+        mobile: { type: 'boolean', description: 'Emulate mobile viewport/touch behavior' },
+        colorScheme: { type: 'string', enum: ['light', 'dark', 'no-preference'], description: 'Emulated prefers-color-scheme' },
+        reset: { type: 'boolean', description: 'Reset emulation back to default viewport and theme' },
+        taskId: { type: 'string', description: 'Optional task ID' },
+        tabId: { type: 'string', description: 'Optional tab ID' }
+      }
+    }
+  },
+  {
+    name: 'phasor_browser_storage',
+    description:
+      'Inspect or clear cookies, localStorage, sessionStorage, and cache for the current browser page origin.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        mode: { type: 'string', enum: ['inspect', 'clear'], description: 'Inspect or clear site storage' },
+        targets: {
+          type: 'array',
+          items: { type: 'string', enum: ['cookies', 'localStorage', 'sessionStorage', 'cache'] },
+          description: 'Storage targets to clear when mode="clear" (default all)'
+        },
+        includeValues: { type: 'boolean', description: 'Include truncated cookie values when mode="inspect" (default false)' },
+        taskId: { type: 'string', description: 'Optional task ID' },
+        tabId: { type: 'string', description: 'Optional tab ID' }
+      },
+      required: ['mode']
+    }
+  },
+  {
+    name: 'phasor_browser_subagent',
+    description:
+      'Delegate a multi-step web browsing, UI verification, or interactive web app workflow to an isolated Browser Subagent (clean context, configurable fast multimodal model, live browser HUD & Stop controls). Prefer this for long/exploratory web tasks to keep the main conversation context clean.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        goal: { type: 'string', description: 'Clear description of what the browser subagent should accomplish' },
+        startUrl: { type: 'string', description: 'Optional URL to open first' },
+        expectedOutcome: { type: 'string', description: 'Explicit completion/verification criteria' },
+        maxSteps: { type: 'number', description: 'Optional step budget override (3-80)' },
+        requireVisualVerification: {
+          type: 'boolean',
+          description: 'Require final screenshot/visual verification and console/network error check'
+        },
+        taskId: { type: 'string', description: 'Optional task ID' }
+      },
+      required: ['goal']
     }
   },
   {
@@ -1206,7 +1440,16 @@ async function executeToolCall(
     case 'phasor_browser_eval':
     case 'phasor_browser_set_files':
     case 'phasor_browser_handle_dialog':
-    case 'phasor_browser_fetch': {
+    case 'phasor_browser_fetch':
+    case 'phasor_browser_clipboard':
+    case 'phasor_browser_select_text':
+    case 'phasor_browser_find':
+    case 'phasor_browser_zoom':
+    case 'phasor_browser_network_logs':
+    case 'phasor_browser_downloads':
+    case 'phasor_browser_emulate':
+    case 'phasor_browser_storage':
+    case 'phasor_browser_pdf': {
       const actionMap = {
         phasor_browser_navigate: 'navigate',
         phasor_browser_snapshot: 'snapshot',
@@ -1223,10 +1466,50 @@ async function executeToolCall(
         phasor_browser_eval: 'eval',
         phasor_browser_set_files: 'set_files',
         phasor_browser_handle_dialog: 'handle_dialog',
-        phasor_browser_fetch: 'fetch'
+        phasor_browser_fetch: 'fetch',
+        phasor_browser_clipboard: 'clipboard',
+        phasor_browser_select_text: 'select_text',
+        phasor_browser_find: 'find',
+        phasor_browser_zoom: 'zoom',
+        phasor_browser_network_logs: 'network_logs',
+        phasor_browser_downloads: 'downloads',
+        phasor_browser_emulate: 'emulate',
+        phasor_browser_storage: 'storage',
+        phasor_browser_pdf: 'pdf'
       } as const;
       try {
         const result = await runtime.executeBrowserAction(actionMap[name], args);
+        return toolSuccess(result);
+      } catch (err) {
+        return toolError(err instanceof Error ? err.message : String(err));
+      }
+    }
+
+    case 'phasor_browser_history': {
+      const op = String(args.action ?? '').trim();
+      if (op !== 'back' && op !== 'forward' && op !== 'reload') {
+        return toolError(`Unsupported history action "${op}". Use back, forward, or reload.`);
+      }
+      try {
+        const result = await runtime.executeBrowserAction(op, args);
+        return toolSuccess(result);
+      } catch (err) {
+        return toolError(err instanceof Error ? err.message : String(err));
+      }
+    }
+
+    case 'phasor_browser_subagent': {
+      try {
+        const result = runtime.delegateBrowserSubagent({
+          taskId: typeof args.taskId === 'string' ? args.taskId : ctx?.taskId,
+          callerRunId: ctx?.runId,
+          goal: String(args.goal ?? ''),
+          startUrl: typeof args.startUrl === 'string' ? args.startUrl : undefined,
+          expectedOutcome:
+            typeof args.expectedOutcome === 'string' ? args.expectedOutcome : undefined,
+          maxSteps: typeof args.maxSteps === 'number' ? args.maxSteps : undefined,
+          requireVisualVerification: Boolean(args.requireVisualVerification)
+        });
         return toolSuccess(result);
       } catch (err) {
         return toolError(err instanceof Error ? err.message : String(err));

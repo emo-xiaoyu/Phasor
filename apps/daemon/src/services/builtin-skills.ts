@@ -23,7 +23,7 @@ export const WORKBENCH_SKILL_NAME = 'phasor-workbench';
 export const WORKBENCH_SKILL_VERSION = 'phasor-workbench-v4';
 
 export const BROWSER_SKILL_NAME = 'phasor-browser';
-export const BROWSER_SKILL_VERSION = 'phasor-browser-v6';
+export const BROWSER_SKILL_VERSION = 'phasor-browser-v7';
 
 export const COMPUTER_SKILL_NAME = 'phasor-computer';
 export const COMPUTER_SKILL_VERSION = 'phasor-computer-v4';
@@ -99,18 +99,32 @@ When running inside Phasor, these environment variables are injected automatical
 
 ## Method 1 (Preferred & Fastest): Native MCP Tools (\`phasor-workbench\`)
 - **Fast path (minimize LLM round-trips)**: Call \`phasor_browser_*\` directly — do **NOT** call \`phasor_get_skill_guide\` first unless troubleshooting an error.
-  - **Best for multi-step / branching / loops / multi-tab tasks**: Use \`phasor_browser_run({ code })\` to run an async JS snippet inside Phasor's isolated VM sandbox in **one single turn** (\`page.goto\`, \`page.click\`, \`page.fill\`, \`page.waitForSelector\`, \`page.waitForURL\`, \`page.waitForNetworkIdle\`, \`page.snapshot\`, \`page.fetch\`, \`task.newTab\`, \`Promise.all\`).
+  - **Best for long / exploratory / multi-step web workflows**: Use \`phasor_browser_subagent({ goal, startUrl, expectedOutcome, requireVisualVerification })\` to delegate the entire browsing loop to an isolated Browser Subagent (clean context, configurable fast multimodal model, live browser Thinking/Stop HUD) so the main conversation context stays lean.
+  - **Best for deterministic branching / loops / multi-tab tasks**: Use \`phasor_browser_run({ code })\` to run an async JS snippet inside Phasor's isolated VM sandbox in **one single turn** (\`page.goto\`, \`page.click\`, \`page.dblclick\`, \`page.rightClick\`, \`page.fill\`, \`page.clipboard\`, \`page.selectText\`, \`page.find\`, \`page.zoom\`, \`page.networkLogs\`, \`page.downloads\`, \`page.emulate\`, \`page.storage\`, \`page.waitForSelector\`, \`page.waitForNetworkIdle\`, \`page.snapshot\`, \`page.screenshot\`, \`page.pdf\`, \`task.newTab\`, \`Promise.all\`).
   - **Best for linear sequences**: Use \`phasor_browser_batch({ actions: [...], includeFinalSnapshot: true })\` (up to 20 actions executed locally in one bridge frame).
-  - **Best for quick inspect**: Pass \`includeSnapshot: true\` on \`phasor_browser_navigate\` / \`click\` / \`type\` / \`select\` to receive the updated compact viewport AX/DOM \`ref\` tree in the same turn.
+  - **Best for quick inspect**: Pass \`includeSnapshot: true\` on \`phasor_browser_navigate\` / \`click\` / \`type\` / \`select\` / \`history\` to receive the updated compact viewport AX/DOM \`ref\` tree in the same turn.
 - **Task-Scoped Isolated Tabs**: Actions automatically route to your task's dedicated tab (\`PHASOR_TASK_ID\`) and execute silently without stealing the user's active tab. Use \`phasor_browser_tabs({ action: "list" | "new" | "close" | "focus" })\` for multi-tab flows.
-- \`phasor_browser_snapshot({ scope: "viewport" | "full_page" | "subtree", root })\` — Capture a compact CDP Accessibility/DOM tree with persistent \`[e1]\` refs and unique \`loc=role:...\` locators, piercing same-origin iframes and cross-origin OOPIFs.
-- \`phasor_browser_click\` / \`phasor_browser_type\` (CDP \`Input.insertText\` for React, Monaco, and rich text editors) / \`phasor_browser_select\` / \`phasor_browser_drag\` / \`phasor_browser_hover\` / \`phasor_browser_press_key\` / \`phasor_browser_scroll\`.
-- \`phasor_browser_wait({ selector, text, state: "visible" | "hidden", url, networkIdleMs, ms })\` — Wait on element appearance/disappearance, URL transitions, or CDP network idle.
-- \`phasor_browser_handoff({ reason, waitForResume: true })\` — Pause and hand browser control to the user for login, 2FA, CAPTCHA, or approval; automatically resumes with a fresh snapshot when the user hands control back.
-- \`phasor_browser_set_files({ ref, files })\` / \`phasor_browser_handle_dialog({ accept, promptText })\` / \`phasor_browser_fetch({ url, method, headers, body })\`.
-- \`phasor_browser_recipes({ action: "list" | "save" | "run", name, vars })\` — Replay or save project-level QA scripts (\`.phasor/browser-recipes/*.mjs\`) to verify recurring flows in 1 turn.
-- \`phasor_browser_inspect({ ref, selector })\` / \`phasor_browser_screenshot()\` / \`phasor_browser_console_logs()\`.
-- \`phasor_get_skill_guide({ skillId: "phasor-browser" })\` — Only needed when checking live policy flags or diagnosing errors.
+- **Human-Like Mouse & Text Editing**:
+  - \`phasor_browser_click({ ref, button: "left" | "right" | "middle", clickCount: 1 | 2 | 3, modifiers })\` — Single/double/triple click, right-click context menus, and modifier-clicks (\`Ctrl+Click\`, \`Shift+Click\`).
+  - \`phasor_browser_type\` (CDP \`Input.insertText\` for React, Monaco, CodeMirror, and rich text editors) / \`phasor_browser_press_key\` (with native CDP editing commands for \`Ctrl/Cmd+C/V/X/A/Z/Y\`).
+  - \`phasor_browser_clipboard({ mode: "read" | "write" | "copy_selection" | "paste" })\` & \`phasor_browser_select_text({ ref | fromX/fromY/toX/toY, copy })\`.
+  - \`phasor_browser_history({ action: "back" | "forward" | "reload" })\` / \`phasor_browser_find({ text })\` / \`phasor_browser_zoom({ factor })\`.
+  - \`phasor_browser_select\` / \`phasor_browser_drag\` / \`phasor_browser_hover\` / \`phasor_browser_scroll\`.
+- **DevTools Observability & Emulation**:
+  - \`phasor_browser_network_logs({ failedOnly, statusMin, urlContains, requestId, includeBody })\` — Inspect HTTP requests, 4xx/5xx failures, timing, and truncated response bodies.
+  - \`phasor_browser_console_logs()\` / \`phasor_browser_inspect({ ref, selector })\` (HTML, computed CSS, and React/Vue/Svelte source location).
+  - \`phasor_browser_downloads({ mode: "list" | "wait" })\` — Inspect or wait for downloaded files in \`~/.phasor/browser-downloads\`.
+  - \`phasor_browser_emulate({ preset: "desktop" | "tablet" | "mobile", width, height, colorScheme: "light" | "dark", reset })\`.
+  - \`phasor_browser_storage({ mode: "inspect" | "clear", targets })\` — Inspect or clear cookies, localStorage, sessionStorage, and cache.
+- **Visual Perception, Evidence & Handoff**:
+  - \`phasor_browser_snapshot({ scope: "viewport" | "full_page" | "subtree", root })\` — Compact CDP Accessibility/DOM tree with persistent \`[e1]\` refs, piercing iframes and OOPIFs.
+  - \`phasor_browser_screenshot({ mode: "viewport" | "full_page" | "element", ref, annotate: true })\` — Supports full-page screenshots, element crops, and Set-of-Marks (\`annotate: true\`) numbered bounding boxes for Canvas/visual grounding.
+  - \`phasor_browser_pdf({ landscape, pageSize })\` — Export the current page to PDF.
+  - \`phasor_browser_wait({ selector, text, state: "visible" | "hidden", url, networkIdleMs, ms })\` — Wait on element appearance/disappearance, URL transitions, or CDP network idle.
+  - \`phasor_browser_handoff({ reason, waitForResume: true })\` — Pause and hand browser control to the user for login, 2FA, CAPTCHA, or payment approval; automatically resumes with a fresh snapshot when the user hands control back.
+  - \`phasor_browser_set_files({ ref, files })\` / \`phasor_browser_handle_dialog({ accept, promptText })\` / \`phasor_browser_fetch({ url, method, headers, body })\`.
+  - \`phasor_browser_recipes({ action: "list" | "save" | "run", name, vars })\` — Replay or save project-level QA scripts (\`.phasor/browser-recipes/*.mjs\`) to verify recurring flows in 1 turn.
+  - \`phasor_get_skill_guide({ skillId: "phasor-browser" })\` — Only needed when checking live policy flags or diagnosing errors.
 
 ## Method 2 (Direct HTTP Fallback — works from any shell)
 If the MCP tools above are not available in your tool list, call the local Phasor daemon directly:

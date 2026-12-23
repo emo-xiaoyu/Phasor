@@ -17,6 +17,7 @@ import {
 } from '@phasor/protocol';
 import type { Context, Hono } from 'hono';
 import type { PhasorRuntime } from '../runtime.js';
+import type { BrowserCommandAction } from '../services/browser-bridge.js';
 import type { TerminalManager } from '../terminal.js';
 
 export function registerTaskRoutes(
@@ -66,33 +67,7 @@ export function registerTaskRoutes(
   });
 
   // Built-in Browser Control routes
-  const handleBrowserPost = (
-    action:
-      | 'navigate'
-      | 'snapshot'
-      | 'screenshot'
-      | 'click'
-      | 'type'
-      | 'select'
-      | 'drag'
-      | 'hover'
-      | 'press_key'
-      | 'wait'
-      | 'inspect'
-      | 'scroll'
-      | 'eval'
-      | 'reload'
-      | 'back'
-      | 'forward'
-      | 'list_tabs'
-      | 'new_tab'
-      | 'close_tab'
-      | 'focus_tab'
-      | 'set_files'
-      | 'handle_dialog'
-      | 'fetch'
-      | 'get_state'
-  ) => async (c: Context) => {
+  const handleBrowserPost = (action: BrowserCommandAction) => async (c: Context) => {
     let body: Record<string, unknown> = {};
     try {
       body = (await c.req.json()) as Record<string, unknown>;
@@ -137,6 +112,83 @@ export function registerTaskRoutes(
   app.post('/api/browser/dialog', handleBrowserPost('handle_dialog'));
   app.post('/api/browser/fetch', handleBrowserPost('fetch'));
   app.post('/api/browser/state', handleBrowserPost('get_state'));
+  app.post('/api/browser/clipboard', handleBrowserPost('clipboard'));
+  app.post('/api/browser/select-text', handleBrowserPost('select_text'));
+  app.post('/api/browser/find', handleBrowserPost('find'));
+  app.post('/api/browser/zoom', handleBrowserPost('zoom'));
+  app.post('/api/browser/network', handleBrowserPost('network_logs'));
+  app.post('/api/browser/downloads', handleBrowserPost('downloads'));
+  app.post('/api/browser/emulate', handleBrowserPost('emulate'));
+  app.post('/api/browser/storage', handleBrowserPost('storage'));
+  app.post('/api/browser/pdf', handleBrowserPost('pdf'));
+
+  app.get('/api/browser/activity', (c) => {
+    const taskId = c.req.query('taskId') || undefined;
+    return c.json(runtime.getBrowserActivityState(taskId));
+  });
+
+  app.post('/api/browser/activity/stop', async (c) => {
+    const body = (await c.req.json().catch(() => ({}))) as { taskId?: string };
+    return c.json(runtime.stopBrowserActivity(body.taskId));
+  });
+
+  app.get('/api/browser/timeline', (c) => {
+    const taskId = c.req.query('taskId') || undefined;
+    const limitRaw = Number(c.req.query('limit') ?? 60);
+    const limit = Number.isFinite(limitRaw) ? limitRaw : 60;
+    return c.json(runtime.getBrowserTimeline(taskId, limit));
+  });
+
+  app.delete('/api/browser/timeline', (c) => {
+    const taskId = c.req.query('taskId') || undefined;
+    return c.json(runtime.clearBrowserTimeline(taskId));
+  });
+
+  app.get('/api/browser/origin-approvals', (c) => {
+    const taskId = c.req.query('taskId') || undefined;
+    return c.json(runtime.listPendingBrowserOriginApprovals(taskId));
+  });
+
+  app.post('/api/browser/origin-approvals/:requestId/decide', async (c) => {
+    const requestId = c.req.param('requestId');
+    const body = (await c.req.json().catch(() => ({}))) as {
+      decision?: 'allow_once' | 'allow_always' | 'deny';
+    };
+    const decision = body.decision;
+    if (decision !== 'allow_once' && decision !== 'allow_always' && decision !== 'deny') {
+      return c.json({ error: 'Invalid decision. Expected allow_once, allow_always, or deny.' }, 400);
+    }
+    try {
+      return c.json(runtime.decideBrowserOriginApproval(requestId, decision));
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 404);
+    }
+  });
+
+  app.post('/api/browser/subagent', async (c) => {
+    const body = (await c.req.json().catch(() => ({}))) as {
+      taskId?: string;
+      goal?: string;
+      startUrl?: string;
+      expectedOutcome?: string;
+      maxSteps?: number;
+      requireVisualVerification?: boolean;
+    };
+    try {
+      return c.json(
+        runtime.delegateBrowserSubagent({
+          taskId: body.taskId,
+          goal: String(body.goal ?? ''),
+          startUrl: body.startUrl,
+          expectedOutcome: body.expectedOutcome,
+          maxSteps: body.maxSteps,
+          requireVisualVerification: body.requireVisualVerification
+        })
+      );
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+    }
+  });
 
   app.post('/api/browser/batch', async (c) => {
     let body: Record<string, unknown> = {};

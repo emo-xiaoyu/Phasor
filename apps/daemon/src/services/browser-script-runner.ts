@@ -139,10 +139,94 @@ export async function runBrowserScript(
         root?: string;
         maxElements?: number;
       }) => await guardAndRun('snapshot', { ...tabArg, ...(opts ?? {}) }),
-      screenshot: async () => await guardAndRun('screenshot', { ...tabArg }),
-      click: async (target: string, opts?: { force?: boolean; includeSnapshot?: boolean }) =>
-        await guardAndRun('click', { ...tabArg, ...parseTarget(target), ...(opts ?? {}) }),
-      clickAt: async (x: number, y: number) => await guardAndRun('click', { ...tabArg, x, y }),
+      screenshot: async (opts?: {
+        mode?: 'viewport' | 'full_page' | 'element';
+        target?: string;
+        padding?: number;
+        annotate?: boolean;
+      }) => {
+        const targetArg = opts?.target ? parseTarget(opts.target) : {};
+        return await guardAndRun('screenshot', {
+          ...tabArg,
+          ...targetArg,
+          ...(opts?.mode ? { mode: opts.mode } : {}),
+          ...(typeof opts?.padding === 'number' ? { padding: opts.padding } : {}),
+          ...(opts?.annotate ? { annotate: true } : {})
+        });
+      },
+      pdf: async (opts?: { landscape?: boolean; pageSize?: 'A4' | 'Letter' | 'Legal' }) =>
+        await guardAndRun('pdf', { ...tabArg, ...(opts ?? {}) }),
+      click: async (
+        target: string,
+        opts?: {
+          force?: boolean;
+          includeSnapshot?: boolean;
+          button?: 'left' | 'right' | 'middle';
+          clickCount?: 1 | 2 | 3;
+          modifiers?: string[];
+        }
+      ) => await guardAndRun('click', { ...tabArg, ...parseTarget(target), ...(opts ?? {}) }),
+      dblclick: async (target: string, opts?: { force?: boolean; modifiers?: string[] }) =>
+        await guardAndRun('click', {
+          ...tabArg,
+          ...parseTarget(target),
+          clickCount: 2,
+          ...(opts ?? {})
+        }),
+      rightClick: async (target: string, opts?: { force?: boolean; modifiers?: string[] }) =>
+        await guardAndRun('click', {
+          ...tabArg,
+          ...parseTarget(target),
+          button: 'right',
+          ...(opts ?? {})
+        }),
+      clickAt: async (
+        x: number,
+        y: number,
+        opts?: { button?: 'left' | 'right' | 'middle'; clickCount?: 1 | 2 | 3; modifiers?: string[] }
+      ) => await guardAndRun('click', { ...tabArg, x, y, ...(opts ?? {}) }),
+      clipboard: async (
+        mode: 'read' | 'write' | 'copy_selection' | 'paste',
+        opts?: { text?: string; target?: string }
+      ) =>
+        await guardAndRun('clipboard', {
+          ...tabArg,
+          mode,
+          ...(opts?.text !== undefined ? { text: opts.text } : {}),
+          ...(opts?.target ? parseTarget(opts.target) : {})
+        }),
+      selectText: async (targetOrCoords: string | { fromX: number; fromY: number; toX: number; toY: number }, opts?: { copy?: boolean }) =>
+        await guardAndRun('select_text', {
+          ...tabArg,
+          ...(typeof targetOrCoords === 'string' ? parseTarget(targetOrCoords) : targetOrCoords),
+          ...(opts?.copy ? { copy: true } : {})
+        }),
+      find: async (text: string, opts?: { matchCase?: boolean; occurrence?: number }) =>
+        await guardAndRun('find', { ...tabArg, text, ...(opts ?? {}) }),
+      zoom: async (factor: number) => await guardAndRun('zoom', { ...tabArg, factor }),
+      networkLogs: async (opts?: {
+        failedOnly?: boolean;
+        statusMin?: number;
+        urlContains?: string;
+        resourceType?: string;
+        limit?: number;
+        requestId?: string;
+        includeBody?: boolean;
+        clear?: boolean;
+      }) => await guardAndRun('network_logs', { ...tabArg, ...(opts ?? {}) }),
+      downloads: async (opts?: { mode?: 'list' | 'wait'; limit?: number; timeoutMs?: number }) =>
+        await guardAndRun('downloads', { ...tabArg, ...(opts ?? {}) }),
+      emulate: async (opts: {
+        preset?: 'desktop' | 'tablet' | 'mobile';
+        width?: number;
+        height?: number;
+        deviceScaleFactor?: number;
+        mobile?: boolean;
+        colorScheme?: 'light' | 'dark' | 'no-preference';
+        reset?: boolean;
+      }) => await guardAndRun('emulate', { ...tabArg, ...opts }),
+      storage: async (opts: { mode: 'inspect' | 'clear'; targets?: string[]; includeValues?: boolean }) =>
+        await guardAndRun('storage', { ...tabArg, ...opts }),
       fill: async (
         target: string,
         text: string,
