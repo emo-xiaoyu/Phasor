@@ -38,7 +38,7 @@ jobs:
           - os: windows-latest
             platform: win
             rust_targets: 'native/resource-monitor native/terminal-host native/computer-use-win'
-          - os: macos-latest
+          - os: macos-15
             platform: mac
             rust_targets: 'native/resource-monitor native/terminal-host'
           - os: ubuntu-latest
