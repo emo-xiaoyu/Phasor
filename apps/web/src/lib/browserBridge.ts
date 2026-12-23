@@ -607,6 +607,16 @@ async function handleCommand(action: string, params: Record<string, unknown>): P
   }
 
   if (action === 'screenshot') {
+    const wantsEnhanced =
+      params.mode === 'full_page' ||
+      params.mode === 'element' ||
+      params.annotate === true;
+    if (wantsEnhanced) {
+      const cdp = await tryCdpAction(wv, 'screenshot', params);
+      if (cdp.handled) {
+        return attachTabSummary(cdp.result, resolvedTabId, taskId);
+      }
+    }
     const wcId = safeGetWebContentsId(wv);
     if (wcId !== null && window.phasorDesktop?.captureWebview) {
       const captured = await window.phasorDesktop.captureWebview(wcId);
@@ -614,6 +624,7 @@ async function handleCommand(action: string, params: Record<string, unknown>): P
         return attachTabSummary(
           {
             ...captured,
+            mode: 'viewport',
             url: safeGetUrl(wv)
           },
           resolvedTabId,
@@ -624,7 +635,20 @@ async function handleCommand(action: string, params: Record<string, unknown>): P
     throw new Error('Screenshot capture is only available inside the Phasor Electron desktop app.');
   }
 
-  if (action === 'get_state' || action === 'handle_dialog' || action === 'set_files') {
+  if (
+    action === 'get_state' ||
+    action === 'handle_dialog' ||
+    action === 'set_files' ||
+    action === 'clipboard' ||
+    action === 'select_text' ||
+    action === 'find' ||
+    action === 'zoom' ||
+    action === 'network_logs' ||
+    action === 'downloads' ||
+    action === 'emulate' ||
+    action === 'storage' ||
+    action === 'pdf'
+  ) {
     const cdp = await tryCdpAction(wv, action, params);
     if (cdp.handled) {
       return attachTabSummary(cdp.result, resolvedTabId, taskId);

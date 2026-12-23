@@ -373,12 +373,23 @@ export class DesktopBrowserHost {
       return { ok: true, tabId: tab.tabId, url: wc.getURL() };
     }
     if (action === 'screenshot') {
+      const wantsEnhanced =
+        params.mode === 'full_page' ||
+        params.mode === 'element' ||
+        params.annotate === true;
+      if (wantsEnhanced) {
+        const cdpShot = await this.cdp.executeAction(wcId, 'screenshot', params);
+        if (!cdpShot.fallbackRequired) {
+          return { ...cdpShot, tabId: tab.tabId, host: 'desktop-main' };
+        }
+      }
       const img = await wc.capturePage();
       const size = img.getSize();
       return {
         base64: img.toPNG().toString('base64'),
         width: size.width,
         height: size.height,
+        mode: 'viewport',
         url: wc.getURL(),
         tabId: tab.tabId
       };

@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { session as electronSession, webContents } from 'electron';
+import { clipboard, session as electronSession, webContents } from 'electron';
 import {
   type CompactSnapshotScope,
   type FrameAxPayload,
@@ -42,6 +42,22 @@ export interface BrowserDownloadRecord {
   completedAt?: string;
 }
 
+export interface BrowserNetworkRecord {
+  requestId: string;
+  url: string;
+  method: string;
+  resourceType: string;
+  status: number | null;
+  statusText: string;
+  mimeType: string;
+  failed: boolean;
+  errorText: string | null;
+  durationMs: number | null;
+  startedAt: string;
+  finishedAt: string | null;
+  startMs: number;
+}
+
 interface AttachedOopif {
   sessionId: string;
   targetId: string;
@@ -52,6 +68,8 @@ interface ManagedCdpSession {
   webContentsId: number;
   registry: RefRegistryState;
   inFlightRequests: Set<string>;
+  networkEntries: BrowserNetworkRecord[];
+  networkIndex: Map<string, BrowserNetworkRecord>;
   lastNetworkActivityAt: number;
   pendingDialog: PendingDialogInfo | null;
   pendingFileChooser: PendingFileChooserInfo | null;
@@ -102,6 +120,27 @@ function computeModifierMask(modifiers: string[]): number {
     }
   }
   return mask;
+}
+
+function resolveEditingCommands(keyRaw: string, modifiers: string[]): string[] | undefined {
+  const lowerMods = new Set(modifiers.map((m) => m.toLowerCase()));
+  const hasPrimary =
+    lowerMods.has('control') ||
+    lowerMods.has('ctrl') ||
+    lowerMods.has('meta') ||
+    lowerMods.has('command') ||
+    lowerMods.has('cmd') ||
+    lowerMods.has('controlormeta');
+  if (!hasPrimary || lowerMods.has('alt')) return undefined;
+  const hasShift = lowerMods.has('shift');
+  const k = keyRaw.toLowerCase();
+  if (k === 'c' && !hasShift) return ['copy'];
+  if (k === 'v' && !hasShift) return ['paste'];
+  if (k === 'x' && !hasShift) return ['cut'];
+  if (k === 'a' && !hasShift) return ['selectAll'];
+  if (k === 'z') return hasShift ? ['redo'] : ['undo'];
+  if (k === 'y' && !hasShift) return ['redo'];
+  return undefined;
 }
 
 function parseRoleLocator(raw: string): { role: string; name?: string; partial?: boolean } | null {
@@ -239,6 +278,8 @@ export class CdpSessionManager {
       webContentsId,
       registry: createRefRegistryState(),
       inFlightRequests: new Set<string>(),
+      networkEntries: [],
+      networkIndex: new Map<string, BrowserNetworkRecord>(),
       lastNetworkActivityAt: Date.now(),
       pendingDialog: null,
       pendingFileChooser: null,
@@ -283,12 +324,69 @@ export class CdpSessionManager {
         if (reqId) {
           managed.inFlightRequests.add(reqId);
           managed.lastNetworkActivityAt = Date.now();
+          const reqObj = params.request as { url?: string; method?: string } | undefined;
+          const record: BrowserNetworkRecord = {
+            requestId: reqId,
+            url: typeof reqObj?.url === 'string' ? reqObj.url : '',
+            method: typeof reqObj?.method === 'string' ? reqObj.method : 'GET',
+            resourceType: typeof params.type === 'string' ? params.type : 'other',
+            status: null,
+            statusText: '',
+            mimeType: '',
+            failed: false,
+            errorText: null,
+            durationMs: null,
+            startedAt: new Date().toISOString(),
+            finishedAt: null,
+            startMs: Date.now()
+          };
+          managed.networkEntries.push(record);
+          managed.networkIndex.set(reqId, record);
+          if (managed.networkEntries.length > 200) {
+            const removed = managed.networkEntries.splice(0, managed.networkEntries.length - 200);
+            for (const old of removed) {
+              managed.networkIndex.delete(old.requestId);
+            }
+          }
         }
-      } else if (method === 'Network.loadingFinished' || method === 'Network.loadingFailed') {
+      } else if (method === 'Network.responseReceived') {
+        const reqId = typeof params.requestId === 'string' ? params.requestId : '';
+        const existingRec = reqId ? managed.networkIndex.get(reqId) : undefined;
+        const resp = params.response as
+          | { status?: number; statusText?: string; mimeType?: string }
+          | undefined;
+        if (existingRec && resp) {
+          existingRec.status = typeof resp.status === 'number' ? resp.status : existingRec.status;
+          existingRec.statusText = typeof resp.statusText === 'string' ? resp.statusText : '';
+          existingRec.mimeType = typeof resp.mimeType === 'string' ? resp.mimeType : '';
+          if (existingRec.status !== null && existingRec.status >= 400) {
+            existingRec.failed = true;
+          }
+        }
+      } else if (method === 'Network.loadingFinished') {
         const reqId = typeof params.requestId === 'string' ? params.requestId : '';
         if (reqId) {
           managed.inFlightRequests.delete(reqId);
           managed.lastNetworkActivityAt = Date.now();
+          const existingRec = managed.networkIndex.get(reqId);
+          if (existingRec) {
+            existingRec.durationMs = Math.max(0, Date.now() - existingRec.startMs);
+            existingRec.finishedAt = new Date().toISOString();
+          }
+        }
+      } else if (method === 'Network.loadingFailed') {
+        const reqId = typeof params.requestId === 'string' ? params.requestId : '';
+        if (reqId) {
+          managed.inFlightRequests.delete(reqId);
+          managed.lastNetworkActivityAt = Date.now();
+          const existingRec = managed.networkIndex.get(reqId);
+          if (existingRec) {
+            existingRec.failed = true;
+            existingRec.errorText =
+              typeof params.errorText === 'string' ? params.errorText : 'Request failed';
+            existingRec.durationMs = Math.max(0, Date.now() - existingRec.startMs);
+            existingRec.finishedAt = new Date().toISOString();
+          }
         }
       } else if (method === 'Target.attachedToTarget') {
         const childSid = typeof params.sessionId === 'string' ? params.sessionId : '';
@@ -930,34 +1028,53 @@ export class CdpSessionManager {
         throw new Error('Provide ref, selector, or numeric (x, y) coordinates to click.');
       }
 
+      const rawButton = typeof params.button === 'string' ? params.button.toLowerCase() : 'left';
+      const button: 'left' | 'right' | 'middle' =
+        rawButton === 'right' || rawButton === 'middle' ? rawButton : 'left';
+      const buttonsMask = button === 'right' ? 2 : button === 'middle' ? 4 : 1;
+      const rawClickCount = typeof params.clickCount === 'number' ? Math.round(params.clickCount) : 1;
+      const clickCount = Math.max(1, Math.min(3, rawClickCount));
+      const modifiers = Array.isArray(params.modifiers)
+        ? params.modifiers.filter((m): m is string => typeof m === 'string')
+        : [];
+      const modMask = computeModifierMask(modifiers);
+
       // Strictly serial pointer events via CDP Input domain
       await this.sendRaw(wc, 'Input.dispatchMouseEvent', {
         type: 'mouseMoved',
         x,
         y,
-        button: 'none'
+        button: 'none',
+        modifiers: modMask
       });
-      await this.sendRaw(wc, 'Input.dispatchMouseEvent', {
-        type: 'mousePressed',
-        x,
-        y,
-        button: 'left',
-        clickCount: 1,
-        buttons: 1
-      });
-      await this.sendRaw(wc, 'Input.dispatchMouseEvent', {
-        type: 'mouseReleased',
-        x,
-        y,
-        button: 'left',
-        clickCount: 1,
-        buttons: 0
-      });
+      for (let c = 1; c <= clickCount; c += 1) {
+        await this.sendRaw(wc, 'Input.dispatchMouseEvent', {
+          type: 'mousePressed',
+          x,
+          y,
+          button,
+          clickCount: c,
+          buttons: buttonsMask,
+          modifiers: modMask
+        });
+        await this.sendRaw(wc, 'Input.dispatchMouseEvent', {
+          type: 'mouseReleased',
+          x,
+          y,
+          button,
+          clickCount: c,
+          buttons: 0,
+          modifiers: modMask
+        });
+      }
 
       return {
         ok: true,
         x,
         y,
+        button,
+        clickCount,
+        ...(modifiers.length > 0 ? { modifiers } : {}),
         ...(rect ? { rect } : {}),
         targetSummary,
         ...(session.pendingDialog ? { dialog: session.pendingDialog } : {})
@@ -1111,13 +1228,20 @@ export class CdpSessionManager {
         ...(keyRaw.length === 1 ? { text: keyRaw } : {})
       };
       const mask = computeModifierMask(modifiers);
+      const explicitCommands = Array.isArray(params.commands)
+        ? params.commands.filter((c): c is string => typeof c === 'string' && c.trim().length > 0)
+        : undefined;
+      const commands = explicitCommands?.length
+        ? explicitCommands
+        : resolveEditingCommands(keyRaw, modifiers);
       await this.sendRaw(wc, 'Input.dispatchKeyEvent', {
         type: def.text && mask === 0 ? 'keyDown' : 'rawKeyDown',
         key: def.key,
         code: def.code,
         windowsVirtualKeyCode: def.keyCode,
         modifiers: mask,
-        ...(def.text && mask === 0 ? { text: def.text } : {})
+        ...(def.text && mask === 0 ? { text: def.text } : {}),
+        ...(commands ? { commands } : {})
       });
       await this.sendRaw(wc, 'Input.dispatchKeyEvent', {
         type: 'keyUp',
@@ -1130,7 +1254,618 @@ export class CdpSessionManager {
         ok: true,
         key: keyRaw,
         modifiers,
+        ...(commands ? { commands } : {}),
         ...(session.pendingDialog ? { dialog: session.pendingDialog } : {})
+      };
+    }
+
+    if (action === 'clipboard') {
+      const mode = typeof params.mode === 'string' ? params.mode.trim().toLowerCase() : 'read';
+      if (mode === 'read') {
+        const text = clipboard.readText();
+        return { ok: true, mode: 'read', text, length: text.length };
+      }
+      if (mode === 'write') {
+        const text = String(params.text ?? '');
+        clipboard.writeText(text);
+        return { ok: true, mode: 'write', length: text.length };
+      }
+      if (mode === 'copy_selection') {
+        if (params.ref || params.selector) {
+          const target = await this.resolveTarget(wc, session, {
+            ref: typeof params.ref === 'string' ? params.ref : undefined,
+            selector: typeof params.selector === 'string' ? params.selector : undefined
+          });
+          const objectId = await this.resolveRemoteObject(wc, target);
+          await this.sendRaw(
+            wc,
+            'Runtime.callFunctionOn',
+            {
+              objectId,
+              functionDeclaration: `function() {
+                if (typeof this.select === 'function') {
+                  this.focus();
+                  this.select();
+                } else {
+                  const range = document.createRange();
+                  range.selectNodeContents(this);
+                  const sel = window.getSelection();
+                  sel?.removeAllRanges();
+                  sel?.addRange(range);
+                }
+              }`
+            },
+            target.sessionId
+          );
+        }
+        wc.copy();
+        await new Promise((r) => setTimeout(r, 50));
+        const text = clipboard.readText();
+        return { ok: true, mode: 'copy_selection', text, length: text.length };
+      }
+      if (mode === 'paste') {
+        if (typeof params.text === 'string') {
+          clipboard.writeText(params.text);
+        }
+        if (params.ref || params.selector) {
+          const target = await this.resolveTarget(wc, session, {
+            ref: typeof params.ref === 'string' ? params.ref : undefined,
+            selector: typeof params.selector === 'string' ? params.selector : undefined
+          });
+          const pt = await this.computeTargetPoint(wc, target);
+          await this.sendRaw(wc, 'Input.dispatchMouseEvent', { type: 'mouseMoved', x: pt.x, y: pt.y });
+          await this.sendRaw(wc, 'Input.dispatchMouseEvent', {
+            type: 'mousePressed',
+            x: pt.x,
+            y: pt.y,
+            button: 'left',
+            clickCount: 1,
+            buttons: 1
+          });
+          await this.sendRaw(wc, 'Input.dispatchMouseEvent', {
+            type: 'mouseReleased',
+            x: pt.x,
+            y: pt.y,
+            button: 'left',
+            clickCount: 1,
+            buttons: 0
+          });
+        }
+        wc.paste();
+        await new Promise((r) => setTimeout(r, 40));
+        return { ok: true, mode: 'paste' };
+      }
+      throw new Error(`Unsupported clipboard mode "${mode}". Expected read, write, copy_selection, or paste.`);
+    }
+
+    if (action === 'select_text') {
+      let selectedText = '';
+      if (params.ref || params.selector) {
+        const target = await this.resolveTarget(wc, session, {
+          ref: typeof params.ref === 'string' ? params.ref : undefined,
+          selector: typeof params.selector === 'string' ? params.selector : undefined
+        });
+        const objectId = await this.resolveRemoteObject(wc, target);
+        const evalRes = await this.sendRaw<{ result?: { value?: string } }>(
+          wc,
+          'Runtime.callFunctionOn',
+          {
+            objectId,
+            functionDeclaration: `function() {
+              if (typeof this.select === 'function') {
+                this.focus();
+                this.select();
+                return String(this.value ?? '');
+              }
+              const range = document.createRange();
+              range.selectNodeContents(this);
+              const sel = window.getSelection();
+              sel?.removeAllRanges();
+              sel?.addRange(range);
+              return String(sel?.toString() ?? '');
+            }`,
+            returnByValue: true
+          },
+          target.sessionId
+        );
+        selectedText = evalRes?.result?.value ?? '';
+      } else if (
+        typeof params.fromX === 'number' &&
+        typeof params.fromY === 'number' &&
+        typeof params.toX === 'number' &&
+        typeof params.toY === 'number'
+      ) {
+        const steps = 10;
+        await this.sendRaw(wc, 'Input.dispatchMouseEvent', {
+          type: 'mouseMoved',
+          x: params.fromX,
+          y: params.fromY,
+          button: 'none'
+        });
+        await this.sendRaw(wc, 'Input.dispatchMouseEvent', {
+          type: 'mousePressed',
+          x: params.fromX,
+          y: params.fromY,
+          button: 'left',
+          clickCount: 1,
+          buttons: 1
+        });
+        for (let i = 1; i <= steps; i += 1) {
+          const ratio = i / steps;
+          await this.sendRaw(wc, 'Input.dispatchMouseEvent', {
+            type: 'mouseMoved',
+            x: Math.round(params.fromX + (params.toX - params.fromX) * ratio),
+            y: Math.round(params.fromY + (params.toY - params.fromY) * ratio),
+            button: 'left',
+            buttons: 1
+          });
+        }
+        await this.sendRaw(wc, 'Input.dispatchMouseEvent', {
+          type: 'mouseReleased',
+          x: params.toX,
+          y: params.toY,
+          button: 'left',
+          clickCount: 1,
+          buttons: 0
+        });
+        const selRes = await this.sendRaw<{ result?: { value?: string } }>(wc, 'Runtime.evaluate', {
+          expression: 'String(window.getSelection()?.toString() ?? "")',
+          returnByValue: true
+        });
+        selectedText = selRes?.result?.value ?? '';
+      } else {
+        throw new Error('Provide ref/selector or (fromX, fromY, toX, toY) coordinates for select_text.');
+      }
+
+      if (params.copy === true) {
+        wc.copy();
+        await new Promise((r) => setTimeout(r, 40));
+      }
+      return {
+        ok: true,
+        selectedText: selectedText.slice(0, 32768),
+        length: selectedText.length,
+        copied: Boolean(params.copy)
+      };
+    }
+
+    if (action === 'find') {
+      const query = typeof params.text === 'string' ? params.text.trim() : '';
+      if (!query) throw new Error('text is required for browser find');
+      const matchCase = Boolean(params.matchCase);
+      const occurrence = typeof params.occurrence === 'number' ? Math.max(0, Math.floor(params.occurrence)) : 0;
+      const evalRes = await this.sendRaw<{
+        result?: {
+          value?: {
+            totalMatches: number;
+            activeIndex: number;
+            snippet: string;
+          };
+        };
+      }>(wc, 'Runtime.evaluate', {
+        expression: `(() => {
+          const q = ${JSON.stringify(query)};
+          const matchCase = ${matchCase};
+          const targetIdx = ${occurrence};
+          const needle = matchCase ? q : q.toLowerCase();
+          const walker = document.createTreeWalker(document.body || document.documentElement, NodeFilter.SHOW_TEXT);
+          const hits = [];
+          let node;
+          while ((node = walker.nextNode())) {
+            const parent = node.parentElement;
+            if (!parent) continue;
+            const tag = parent.tagName;
+            if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'NOSCRIPT') continue;
+            const st = window.getComputedStyle(parent);
+            if (st.display === 'none' || st.visibility === 'hidden') continue;
+            const raw = node.nodeValue || '';
+            const hay = matchCase ? raw : raw.toLowerCase();
+            let pos = 0;
+            while ((pos = hay.indexOf(needle, pos)) !== -1) {
+              hits.push({ node, start: pos, end: pos + q.length, raw });
+              pos += q.length;
+              if (hits.length >= 200) break;
+            }
+            if (hits.length >= 200) break;
+          }
+          if (hits.length === 0) {
+            return { totalMatches: 0, activeIndex: -1, snippet: '' };
+          }
+          const idx = Math.min(targetIdx, hits.length - 1);
+          const hit = hits[idx];
+          const range = document.createRange();
+          range.setStart(hit.node, hit.start);
+          range.setEnd(hit.node, hit.end);
+          const sel = window.getSelection();
+          sel?.removeAllRanges();
+          sel?.addRange(range);
+          hit.node.parentElement?.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+          const snipStart = Math.max(0, hit.start - 40);
+          const snipEnd = Math.min(hit.raw.length, hit.end + 40);
+          return {
+            totalMatches: hits.length,
+            activeIndex: idx,
+            snippet: hit.raw.slice(snipStart, snipEnd).trim()
+          };
+        })()`,
+        returnByValue: true
+      });
+      const val = evalRes?.result?.value ?? { totalMatches: 0, activeIndex: -1, snippet: '' };
+      return { ok: true, query, ...val };
+    }
+
+    if (action === 'zoom') {
+      if (params.reset === true) {
+        wc.setZoomFactor(1);
+        return { ok: true, zoomFactor: 1 };
+      }
+      const rawFactor = typeof params.factor === 'number' ? params.factor : 1;
+      const clamped = Math.max(0.5, Math.min(2.0, Number(rawFactor.toFixed(2))));
+      wc.setZoomFactor(clamped);
+      return { ok: true, zoomFactor: clamped };
+    }
+
+    if (action === 'network_logs') {
+      if (params.clear === true) {
+        session.networkEntries.length = 0;
+        session.networkIndex.clear();
+        return { ok: true, cleared: true, entries: [] };
+      }
+      if (typeof params.requestId === 'string' && params.requestId.trim() && params.includeBody === true) {
+        const reqId = params.requestId.trim();
+        const entry = session.networkIndex.get(reqId);
+        let body = '';
+        let base64Encoded = false;
+        let truncated = false;
+        try {
+          const bodyRes = await this.sendRaw<{ body?: string; base64Encoded?: boolean }>(
+            wc,
+            'Network.getResponseBody',
+            { requestId: reqId }
+          );
+          const rawBody = bodyRes?.body ?? '';
+          base64Encoded = Boolean(bodyRes?.base64Encoded);
+          truncated = rawBody.length > 16384;
+          body = rawBody.slice(0, 16384);
+        } catch (err) {
+          body = `[Unavailable: ${err instanceof Error ? err.message : String(err)}]`;
+        }
+        return {
+          ok: true,
+          requestId: reqId,
+          entry: entry
+            ? {
+                requestId: entry.requestId,
+                url: entry.url,
+                method: entry.method,
+                resourceType: entry.resourceType,
+                status: entry.status,
+                statusText: entry.statusText,
+                mimeType: entry.mimeType,
+                failed: entry.failed,
+                errorText: entry.errorText,
+                durationMs: entry.durationMs,
+                startedAt: entry.startedAt,
+                finishedAt: entry.finishedAt
+              }
+            : null,
+          body,
+          base64Encoded,
+          truncated
+        };
+      }
+      let list = session.networkEntries;
+      if (params.failedOnly === true) {
+        list = list.filter((e) => e.failed || (e.status !== null && e.status >= 400));
+      }
+      if (typeof params.statusMin === 'number') {
+        const min = params.statusMin;
+        list = list.filter((e) => e.status !== null && e.status >= min);
+      }
+      if (typeof params.urlContains === 'string' && params.urlContains.trim()) {
+        const sub = params.urlContains.trim().toLowerCase();
+        list = list.filter((e) => e.url.toLowerCase().includes(sub));
+      }
+      if (typeof params.resourceType === 'string' && params.resourceType.trim()) {
+        const rt = params.resourceType.trim().toLowerCase();
+        list = list.filter((e) => e.resourceType.toLowerCase() === rt);
+      }
+      const limit = Math.max(1, Math.min(200, typeof params.limit === 'number' ? params.limit : 50));
+      const entries = list.slice(-limit).map((e) => ({
+        requestId: e.requestId,
+        url: e.url,
+        method: e.method,
+        resourceType: e.resourceType,
+        status: e.status,
+        statusText: e.statusText,
+        mimeType: e.mimeType,
+        failed: e.failed,
+        errorText: e.errorText,
+        durationMs: e.durationMs,
+        startedAt: e.startedAt,
+        finishedAt: e.finishedAt
+      }));
+      return { ok: true, count: entries.length, totalCaptured: session.networkEntries.length, entries };
+    }
+
+    if (action === 'downloads') {
+      const mode = typeof params.mode === 'string' ? params.mode.toLowerCase() : 'list';
+      const limit = Math.max(1, Math.min(50, typeof params.limit === 'number' ? params.limit : 15));
+      if (mode === 'wait') {
+        const timeoutMs = Math.max(
+          1000,
+          Math.min(30000, typeof params.timeoutMs === 'number' ? params.timeoutMs : 15000)
+        );
+        const sinceMs =
+          typeof params.sinceTimestamp === 'string' && params.sinceTimestamp
+            ? Date.parse(params.sinceTimestamp) || Date.now() - 5000
+            : Date.now() - 5000;
+        const startedAt = Date.now();
+        while (Date.now() - startedAt < timeoutMs) {
+          const matched = [...this.recentDownloads]
+            .reverse()
+            .find((d) => {
+              const dStart = Date.parse(d.startedAt) || 0;
+              return dStart >= sinceMs && d.state !== 'progressing';
+            });
+          if (matched) {
+            return {
+              ok: matched.state === 'completed',
+              download: matched,
+              downloads: this.getRecentDownloads(limit),
+              waitedMs: Date.now() - startedAt
+            };
+          }
+          await new Promise((r) => setTimeout(r, 150));
+        }
+        return {
+          ok: false,
+          timedOut: true,
+          downloads: this.getRecentDownloads(limit),
+          waitedMs: Date.now() - startedAt
+        };
+      }
+      return { ok: true, downloads: this.getRecentDownloads(limit) };
+    }
+
+    if (action === 'emulate') {
+      if (params.reset === true) {
+        await this.sendRaw(wc, 'Emulation.clearDeviceMetricsOverride').catch(() => {});
+        await this.sendRaw(wc, 'Emulation.setEmulatedMedia', { features: [] }).catch(() => {});
+        return { ok: true, reset: true };
+      }
+      const preset = typeof params.preset === 'string' ? params.preset.toLowerCase() : '';
+      const presetMap: Record<
+        string,
+        { width: number; height: number; deviceScaleFactor: number; mobile: boolean }
+      > = {
+        desktop: { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false },
+        tablet: { width: 768, height: 1024, deviceScaleFactor: 2, mobile: true },
+        mobile: { width: 390, height: 844, deviceScaleFactor: 3, mobile: true }
+      };
+      const base = preset && presetMap[preset] ? presetMap[preset] : null;
+      const width =
+        typeof params.width === 'number' && params.width >= 240
+          ? Math.min(3840, Math.round(params.width))
+          : base?.width;
+      const height =
+        typeof params.height === 'number' && params.height >= 240
+          ? Math.min(2160, Math.round(params.height))
+          : base?.height;
+      const deviceScaleFactor =
+        typeof params.deviceScaleFactor === 'number' && params.deviceScaleFactor > 0
+          ? Math.min(4, params.deviceScaleFactor)
+          : (base?.deviceScaleFactor ?? 1);
+      const mobile = typeof params.mobile === 'boolean' ? params.mobile : (base?.mobile ?? false);
+
+      if (width && height) {
+        await this.sendRaw(wc, 'Emulation.setDeviceMetricsOverride', {
+          width,
+          height,
+          deviceScaleFactor,
+          mobile
+        });
+      }
+      const colorScheme =
+        params.colorScheme === 'dark' ||
+        params.colorScheme === 'light' ||
+        params.colorScheme === 'no-preference'
+          ? params.colorScheme
+          : undefined;
+      if (colorScheme) {
+        await this.sendRaw(wc, 'Emulation.setEmulatedMedia', {
+          features: [{ name: 'prefers-color-scheme', value: colorScheme }]
+        });
+      }
+      return {
+        ok: true,
+        ...(preset ? { preset } : {}),
+        ...(width ? { width } : {}),
+        ...(height ? { height } : {}),
+        deviceScaleFactor,
+        mobile,
+        ...(colorScheme ? { colorScheme } : {})
+      };
+    }
+
+    if (action === 'storage') {
+      const mode = typeof params.mode === 'string' ? params.mode.toLowerCase() : 'inspect';
+      const curUrl = wc.getURL();
+      let origin = '';
+      try {
+        origin = new URL(curUrl).origin;
+      } catch {
+        origin = '';
+      }
+      if (mode === 'clear') {
+        const rawTargets = Array.isArray(params.targets)
+          ? params.targets.map((t) => String(t).toLowerCase())
+          : ['cookies', 'localstorage', 'sessionstorage', 'cache'];
+        const storages: Array<'cookies' | 'localstorage' | 'shadercache' | 'cachestorage' | 'serviceworkers'> = [];
+        if (rawTargets.includes('cookies')) storages.push('cookies');
+        if (rawTargets.includes('localstorage')) storages.push('localstorage');
+        if (rawTargets.includes('cache')) storages.push('cachestorage');
+        if (origin && storages.length > 0) {
+          await wc.session.clearStorageData({ origin, storages });
+        }
+        if (rawTargets.includes('sessionstorage')) {
+          await this.sendRaw(wc, 'Runtime.evaluate', {
+            expression: 'try { window.sessionStorage.clear(); } catch {}'
+          }).catch(() => {});
+        }
+        if (rawTargets.includes('cache')) {
+          await wc.session.clearCache().catch(() => {});
+        }
+        return { ok: true, mode: 'clear', origin, clearedTargets: rawTargets };
+      }
+
+      const cookies = origin ? await wc.session.cookies.get({ url: curUrl }).catch(() => []) : [];
+      const includeValues = params.includeValues === true;
+      const webStorageRes = await this.sendRaw<{
+        result?: { value?: { localKeys: string[]; sessionKeys: string[] } };
+      }>(wc, 'Runtime.evaluate', {
+        expression: `(() => {
+          const localKeys = [];
+          const sessionKeys = [];
+          try { for (let i = 0; i < localStorage.length; i++) localKeys.push(localStorage.key(i)); } catch {}
+          try { for (let i = 0; i < sessionStorage.length; i++) sessionKeys.push(sessionStorage.key(i)); } catch {}
+          return { localKeys, sessionKeys };
+        })()`,
+        returnByValue: true
+      }).catch(() => null);
+      return {
+        ok: true,
+        mode: 'inspect',
+        origin,
+        cookies: cookies.slice(0, 80).map((c) => ({
+          name: c.name,
+          domain: c.domain,
+          path: c.path,
+          secure: Boolean(c.secure),
+          httpOnly: Boolean(c.httpOnly),
+          ...(includeValues ? { value: c.value.slice(0, 256) } : {})
+        })),
+        localStorageKeys: webStorageRes?.result?.value?.localKeys ?? [],
+        sessionStorageKeys: webStorageRes?.result?.value?.sessionKeys ?? []
+      };
+    }
+
+    if (action === 'screenshot') {
+      const mode =
+        params.mode === 'full_page' || params.mode === 'element' ? params.mode : 'viewport';
+      const annotate = params.annotate === true;
+      let annotatedRefs: Array<{ ref: string; role: string; name: string; x: number; y: number }> = [];
+
+      if (annotate) {
+        if (session.registry.byRef.size === 0) {
+          await this.captureSnapshot(webContentsId, { scope: 'viewport', maxElements: 120 }).catch(
+            () => {}
+          );
+        }
+        const markers: Array<{ ref: string; role: string; name: string; x: number; y: number; w: number; h: number }> = [];
+        for (const entry of session.registry.byRef.values()) {
+          if (entry.sessionId || !entry.box) continue;
+          if (entry.box.width <= 0 || entry.box.height <= 0) continue;
+          markers.push({
+            ref: entry.ref,
+            role: entry.role,
+            name: entry.name.slice(0, 40),
+            x: Math.round(entry.box.x),
+            y: Math.round(entry.box.y),
+            w: Math.round(entry.box.width),
+            h: Math.round(entry.box.height)
+          });
+          if (markers.length >= 80) break;
+        }
+        annotatedRefs = markers.map((m) => ({
+          ref: m.ref,
+          role: m.role,
+          name: m.name,
+          x: Math.round(m.x + m.w / 2),
+          y: Math.round(m.y + m.h / 2)
+        }));
+        await this.sendRaw(wc, 'Runtime.evaluate', {
+          expression: `(() => {
+            const old = document.getElementById('__phasor_som_overlay__');
+            if (old) old.remove();
+            const root = document.createElement('div');
+            root.id = '__phasor_som_overlay__';
+            root.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:2147483647;';
+            const items = ${JSON.stringify(markers)};
+            for (const m of items) {
+              const box = document.createElement('div');
+              box.style.cssText = 'position:fixed;box-sizing:border-box;border:1.5px solid #e11d48;background:rgba(225,29,72,0.06);border-radius:3px;left:'+m.x+'px;top:'+m.y+'px;width:'+m.w+'px;height:'+m.h+'px;';
+              const tag = document.createElement('span');
+              tag.textContent = m.ref;
+              tag.style.cssText = 'position:absolute;left:-1px;top:-15px;background:#e11d48;color:#fff;font:700 10px/13px monospace;padding:0 3px;border-radius:2px;white-space:nowrap;';
+              box.appendChild(tag);
+              root.appendChild(box);
+            }
+            (document.body || document.documentElement).appendChild(root);
+          })()`
+        });
+      }
+
+      try {
+        let clip: { x: number; y: number; width: number; height: number; scale: number } | undefined;
+        if (mode === 'element') {
+          if (!params.ref && !params.selector) {
+            throw new Error('Provide ref or selector when screenshot mode="element".');
+          }
+          const target = await this.resolveTarget(wc, session, {
+            ref: typeof params.ref === 'string' ? params.ref : undefined,
+            selector: typeof params.selector === 'string' ? params.selector : undefined
+          });
+          const pt = await this.computeTargetPoint(wc, target);
+          const pad = Math.max(0, Math.min(64, typeof params.padding === 'number' ? params.padding : 8));
+          clip = {
+            x: Math.max(0, pt.rect.left - pad),
+            y: Math.max(0, pt.rect.top - pad),
+            width: Math.max(16, pt.rect.width + pad * 2),
+            height: Math.max(16, pt.rect.height + pad * 2),
+            scale: 1
+          };
+        }
+
+        const shotRes = await this.sendRaw<{ data?: string }>(wc, 'Page.captureScreenshot', {
+          format: 'png',
+          ...(mode === 'full_page' ? { captureBeyondViewport: true, fromSurface: true } : { fromSurface: true }),
+          ...(clip ? { clip } : {})
+        });
+        const base64 = shotRes?.data ?? '';
+        if (!base64) {
+          throw new Error('CDP Page.captureScreenshot returned empty image data.');
+        }
+        return {
+          ok: true,
+          base64,
+          mode,
+          annotated: annotate,
+          ...(annotate ? { annotatedCount: annotatedRefs.length, annotatedRefs } : {}),
+          ...(clip ? { width: Math.round(clip.width), height: Math.round(clip.height) } : {}),
+          url: wc.getURL()
+        };
+      } finally {
+        if (annotate) {
+          await this.sendRaw(wc, 'Runtime.evaluate', {
+            expression: 'document.getElementById("__phasor_som_overlay__")?.remove();'
+          }).catch(() => {});
+        }
+      }
+    }
+
+    if (action === 'pdf') {
+      const pdfBuf = await wc.printToPDF({
+        printBackground: params.printBackground !== false,
+        landscape: Boolean(params.landscape),
+        pageSize:
+          params.pageSize === 'Letter' || params.pageSize === 'Legal' ? params.pageSize : 'A4'
+      });
+      return {
+        ok: true,
+        base64: pdfBuf.toString('base64'),
+        bytes: pdfBuf.length,
+        url: wc.getURL()
       };
     }
 
