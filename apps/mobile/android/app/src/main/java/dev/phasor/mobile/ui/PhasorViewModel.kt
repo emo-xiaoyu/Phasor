@@ -69,7 +69,10 @@ data class PhasorUiState(
     val marketplacePlugins: List<MobileMarketplaceEntry> = emptyList(),
     val loadingPlugins: Boolean = false,
     val pluginBusyId: String? = null,
-    val pluginStatusMessage: String? = null
+    val pluginStatusMessage: String? = null,
+    val browserActivity: BrowserActivityState? = null,
+    val browserOriginApprovals: List<BrowserOriginApprovalRequest> = emptyList(),
+    val browserBusy: Boolean = false
 )
 
 class PhasorViewModel(application: Application) : AndroidViewModel(application) {
@@ -502,6 +505,8 @@ class PhasorViewModel(application: Application) : AndroidViewModel(application) 
                 diffByTask = emptyMap(),
                 approvals = emptyList(),
                 questions = emptyList(),
+                browserActivity = null,
+                browserOriginApprovals = emptyList(),
                 errorBanner = null
             )
         }
@@ -541,11 +546,15 @@ class PhasorViewModel(application: Application) : AndroidViewModel(application) 
                 val agentsJob = async { runCatching { api.getAgents(host.baseUrl, host.accessToken) }.getOrDefault(emptyList()) }
                 val botJob = async { runCatching { api.getBotState(host.baseUrl, host.accessToken) }.getOrDefault(BotStateSnapshot()) }
                 val pluginsJob = async { runCatching { api.getInstalledPlugins(host.baseUrl, host.accessToken).plugins }.getOrNull() }
+                val browserActivityJob = async { runCatching { api.getBrowserActivity(host.baseUrl, host.accessToken) }.getOrNull() }
+                val browserOriginsJob = async { runCatching { api.listBrowserOriginApprovals(host.baseUrl, host.accessToken) }.getOrDefault(emptyList()) }
 
                 val tasks = tasksJob.await().filterNot { it.archived }
                 val approvals = approvalsJob.await().filter { it.status == "pending" }
                 val questions = questionsJob.await().filter { it.status == "pending" }
                 val loadedPlugins = pluginsJob.await()
+                val loadedBrowserActivity = browserActivityJob.await()
+                val loadedBrowserOrigins = browserOriginsJob.await()
 
                 _uiState.update { cur ->
                     cur.copy(
@@ -557,6 +566,8 @@ class PhasorViewModel(application: Application) : AndroidViewModel(application) 
                         agents = agentsJob.await(),
                         botState = botJob.await(),
                         installedPlugins = loadedPlugins ?: cur.installedPlugins,
+                        browserActivity = loadedBrowserActivity ?: cur.browserActivity,
+                        browserOriginApprovals = loadedBrowserOrigins,
                         errorBanner = null
                     )
                 }
@@ -1080,6 +1091,45 @@ class PhasorViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun stopBrowserActivity(taskId: String? = null) {
+        val host = _uiState.value.activeHost ?: return
+        viewModelScope.launch {
+            _uiState.update { it.copy(browserBusy = true) }
+            runCatching {
+                api.stopBrowserActivity(host.baseUrl, host.accessToken, taskId)
+            }.onSuccess { updated ->
+                _uiState.update { cur ->
+                    cur.copy(browserBusy = false, browserActivity = updated)
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(browserBusy = false, errorBanner = err.message ?: "停止浏览器代理失败")
+                }
+            }
+        }
+    }
+
+    fun decideBrowserOriginApproval(requestId: String, decision: String) {
+        val host = _uiState.value.activeHost ?: return
+        viewModelScope.launch {
+            _uiState.update { it.copy(browserBusy = true) }
+            runCatching {
+                api.decideBrowserOriginApproval(host.baseUrl, host.accessToken, requestId, decision)
+            }.onSuccess {
+                _uiState.update { cur ->
+                    cur.copy(
+                        browserBusy = false,
+                        browserOriginApprovals = cur.browserOriginApprovals.filterNot { it.requestId == requestId }
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(browserBusy = false, errorBanner = err.message ?: "提交站点放行审批失败")
+                }
+            }
+        }
+    }
+
     private fun applyWsEnvelope(envelope: WsEnvelope) {
         val json = api.json
         runCatching {
@@ -1149,6 +1199,29 @@ class PhasorViewModel(application: Application) : AndroidViewModel(application) 
 
                 "plugins.updated" -> {
                     refreshPlugins()
+                }
+
+                "browser.activity_changed" -> {
+                    val state = json.decodeFromJsonElement<BrowserActivityState>(envelope.payload)
+                    _uiState.update { cur -> cur.copy(browserActivity = state) }
+                }
+
+                "browser.origin_approval_requested" -> {
+                    val req = json.decodeFromJsonElement<BrowserOriginApprovalRequest>(envelope.payload)
+                    _uiState.update { cur ->
+                        cur.copy(
+                            browserOriginApprovals = listOf(req) + cur.browserOriginApprovals.filterNot { it.requestId == req.requestId }
+                        )
+                    }
+                }
+
+                "browser.origin_approval_resolved" -> {
+                    val resolved = json.decodeFromJsonElement<BrowserOriginApprovalResolved>(envelope.payload)
+                    _uiState.update { cur ->
+                        cur.copy(
+                            browserOriginApprovals = cur.browserOriginApprovals.filterNot { it.requestId == resolved.requestId }
+                        )
+                    }
                 }
 
                 "approval.requested" -> {

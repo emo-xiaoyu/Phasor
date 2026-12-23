@@ -179,6 +179,50 @@ class PhasorApiClient(
         )
     }
 
+    suspend fun getBrowserActivity(
+        baseUrl: String,
+        token: String,
+        taskId: String? = null
+    ): BrowserActivityState {
+        val query = if (!taskId.isNullOrBlank()) "?taskId=$taskId" else ""
+        return get(baseUrl, token, "/api/browser/activity$query")
+    }
+
+    suspend fun stopBrowserActivity(
+        baseUrl: String,
+        token: String,
+        taskId: String? = null
+    ): BrowserActivityState = postSparse(
+        baseUrl = baseUrl,
+        token = token,
+        path = "/api/browser/activity/stop",
+        body = BrowserStopRequest(taskId = taskId)
+    )
+
+    suspend fun listBrowserOriginApprovals(
+        baseUrl: String,
+        token: String,
+        taskId: String? = null
+    ): List<BrowserOriginApprovalRequest> {
+        val query = if (!taskId.isNullOrBlank()) "?taskId=$taskId" else ""
+        return get(baseUrl, token, "/api/browser/origin-approvals$query")
+    }
+
+    suspend fun decideBrowserOriginApproval(
+        baseUrl: String,
+        token: String,
+        requestId: String,
+        decision: String
+    ) {
+        post<BrowserOriginDecisionRequest, Unit>(
+            baseUrl = baseUrl,
+            token = token,
+            path = "/api/browser/origin-approvals/$requestId/decide",
+            body = BrowserOriginDecisionRequest(decision = decision),
+            ignoreBody = true
+        )
+    }
+
     suspend fun getAgents(baseUrl: String, token: String): List<AgentDetection> =
         get(baseUrl, token, "/api/agents")
 

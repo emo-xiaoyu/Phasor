@@ -174,6 +174,45 @@ final class PhasorAPIClient {
         )
     }
 
+    func getBrowserActivity(baseUrl: String, token: String, taskId: String? = nil) async throws -> BrowserActivityState {
+        let query = (taskId?.isEmpty == false) ? "?taskId=\(taskId!)" : ""
+        return try await request(baseUrl: baseUrl, token: token, path: "/api/browser/activity\(query)")
+    }
+
+    func stopBrowserActivity(baseUrl: String, token: String, taskId: String? = nil) async throws -> BrowserActivityState {
+        try await request(
+            baseUrl: baseUrl,
+            token: token,
+            path: "/api/browser/activity/stop",
+            method: "POST",
+            body: BrowserStopRequest(taskId: taskId)
+        )
+    }
+
+    func listBrowserOriginApprovals(
+        baseUrl: String,
+        token: String,
+        taskId: String? = nil
+    ) async throws -> [BrowserOriginApprovalRequest] {
+        let query = (taskId?.isEmpty == false) ? "?taskId=\(taskId!)" : ""
+        return try await request(baseUrl: baseUrl, token: token, path: "/api/browser/origin-approvals\(query)")
+    }
+
+    func decideBrowserOriginApproval(
+        baseUrl: String,
+        token: String,
+        requestId: String,
+        decision: String
+    ) async throws {
+        try await requestVoid(
+            baseUrl: baseUrl,
+            token: token,
+            path: "/api/browser/origin-approvals/\(requestId)/decide",
+            method: "POST",
+            body: BrowserOriginDecisionRequest(decision: decision)
+        )
+    }
+
     func getAgents(baseUrl: String, token: String) async throws -> [AgentDetection] {
         try await request(baseUrl: baseUrl, token: token, path: "/api/agents")
     }

@@ -446,6 +446,51 @@ data class MobileSyncPluginResponse(
     val detail: String = ""
 )
 
+@Serializable
+data class BrowserActivityState(
+    val taskId: String = "",
+    val tabId: String? = null,
+    val status: String = "idle",
+    val agentId: String? = null,
+    val model: String? = null,
+    val actionLabel: String? = null,
+    val stepCount: Int = 0,
+    val startedAt: String? = null,
+    val updatedAt: String = "",
+    val subagentRunId: String? = null
+) {
+    val isActive: Boolean
+        get() = status == "running" || status == "waiting_origin"
+}
+
+@Serializable
+data class BrowserOriginApprovalRequest(
+    val requestId: String,
+    val taskId: String = "",
+    val origin: String,
+    val url: String = "",
+    val reason: String = "",
+    val createdAt: String = ""
+)
+
+@Serializable
+data class BrowserOriginApprovalResolved(
+    val requestId: String,
+    val taskId: String = "",
+    val origin: String = "",
+    val decision: String = ""
+)
+
+@Serializable
+data class BrowserStopRequest(
+    val taskId: String? = null
+)
+
+@Serializable
+data class BrowserOriginDecisionRequest(
+    val decision: String
+)
+
 enum class ConnectionState {
     DISCONNECTED,
     CONNECTING,
