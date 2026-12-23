@@ -5,6 +5,7 @@ import {
   BookmarkPlus,
   Bot,
   Check,
+  Clock,
   Copy,
   Crosshair,
   ExternalLink,
@@ -12,12 +13,18 @@ import {
   Globe,
   Hand,
   Loader2,
+  Monitor,
   Pin,
   Play,
   Plus,
   RefreshCw,
   Send,
   Shield,
+  ShieldAlert,
+  Smartphone,
+  Square,
+  Tablet,
+  Trash2,
   X
 } from 'lucide-react';
 import { type FormEvent, type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
@@ -361,11 +368,25 @@ export function BrowserWorkbenchPane({
   const [recipeStatus, setRecipeStatus] = useState<string | null>(null);
   const [savingRecipe, setSavingRecipe] = useState(false);
   const [controlBusy, setControlBusy] = useState(false);
+  const [stoppingBrowser, setStoppingBrowser] = useState(false);
+  const [approvalBusyId, setApprovalBusyId] = useState<string | null>(null);
+  const [showTimeline, setShowTimeline] = useState(false);
+  const [viewportPreset, setViewportPreset] = useState<'default' | 'desktop' | 'tablet' | 'mobile'>('default');
+  const [hudNowMs, setHudNowMs] = useState<number>(() => Date.now());
 
   const browserControlByTask = usePhasorStore((s) => s.browserControlByTask);
+  const browserActivityByTask = usePhasorStore((s) => s.browserActivityByTask);
+  const browserTimelineByTask = usePhasorStore((s) => s.browserTimelineByTask);
+  const browserOriginApprovals = usePhasorStore((s) => s.browserOriginApprovals);
   const controlKey = selectedTaskId || 'global';
   const currentControl = browserControlByTask[controlKey] ?? browserControlByTask.global ?? null;
   const isUserInControl = Boolean(currentControl && currentControl.owner !== 'agent');
+  const currentActivity = browserActivityByTask[controlKey] ?? browserActivityByTask.global ?? null;
+  const isBrowserAgentActive = Boolean(currentActivity && currentActivity.status !== 'idle');
+  const timelineEntries = browserTimelineByTask[controlKey] ?? [];
+  const pendingApprovalsForTask = browserOriginApprovals.filter(
+    (req) => !selectedTaskId || req.taskId === selectedTaskId || req.taskId === 'global'
+  );
 
   const attachPickedBrowserElement = usePhasorStore((s) => s.attachPickedBrowserElement);
   const insertTextIntoComposer = usePhasorStore((s) => s.insertTextIntoComposer);
@@ -392,22 +413,130 @@ export function BrowserWorkbenchPane({
 
   const activeTab = tabs.find((item) => item.id === activeTabId) ?? tabs[0];
 
-  // Hydrate initial browser control state from daemon on mount/task switch
+  // Hydrate initial browser control, activity, approvals, and timeline from daemon on mount/task switch
   useEffect(() => {
     void api
       .getBrowserControl(selectedTaskId ?? undefined)
       .then((res) => {
-        if (res.active) {
-          usePhasorStore.setState((s) => ({
-            browserControlByTask: {
-              ...s.browserControlByTask,
-              [res.active!.taskId]: res.active!
-            }
-          }));
-        }
+        usePhasorStore.setState((s) => ({
+          ...(res.active
+            ? {
+                browserControlByTask: {
+                  ...s.browserControlByTask,
+                  [res.active.taskId]: res.active
+                }
+              }
+            : {}),
+          ...(res.activity
+            ? {
+                browserActivityByTask: {
+                  ...s.browserActivityByTask,
+                  [res.activity.taskId]: res.activity
+                }
+              }
+            : {}),
+          ...(Array.isArray(res.pendingOriginApprovals)
+            ? { browserOriginApprovals: res.pendingOriginApprovals }
+            : {})
+        }));
       })
       .catch(() => {});
-  }, [selectedTaskId]);
+
+    void api
+      .getBrowserTimeline(selectedTaskId ?? undefined, 60)
+      .then((res) => {
+        usePhasorStore.setState((s) => ({
+          browserTimelineByTask: {
+            ...s.browserTimelineByTask,
+            [controlKey]: res.entries
+          }
+        }));
+      })
+      .catch(() => {});
+  }, [controlKey, selectedTaskId]);
+
+  useEffect(() => {
+    if (!isBrowserAgentActive) return;
+    setHudNowMs(Date.now());
+    const timer = setInterval(() => setHudNowMs(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [isBrowserAgentActive]);
+
+  const handleStopBrowserActivity = useCallback(async () => {
+    if (stoppingBrowser) return;
+    setStoppingBrowser(true);
+    try {
+      const res = await api.stopBrowserActivity({ taskId: selectedTaskId ?? undefined });
+      usePhasorStore.setState((s) => ({
+        browserActivityByTask: {
+          ...s.browserActivityByTask,
+          [res.activity.taskId]: res.activity
+        }
+      }));
+    } catch {
+      // Ignore transient stop error
+    } finally {
+      setStoppingBrowser(false);
+    }
+  }, [selectedTaskId, stoppingBrowser]);
+
+  const handleOriginApprovalDecision = useCallback(
+    async (requestId: string, decision: 'allow_once' | 'allow_always' | 'deny') => {
+      if (approvalBusyId) return;
+      setApprovalBusyId(requestId);
+      try {
+        await api.decideBrowserOriginApproval(requestId, decision);
+        usePhasorStore.setState((s) => ({
+          browserOriginApprovals: s.browserOriginApprovals.filter(
+            (item) => item.requestId !== requestId
+          )
+        }));
+      } catch {
+        // Ignore transient error
+      } finally {
+        setApprovalBusyId(null);
+      }
+    },
+    [approvalBusyId]
+  );
+
+  const handleViewportPreset = useCallback(
+    async (preset: 'default' | 'desktop' | 'tablet' | 'mobile') => {
+      setViewportPreset(preset);
+      try {
+        if (preset === 'default') {
+          await api.emulateBrowserViewport({
+            taskId: selectedTaskId ?? undefined,
+            tabId: activeTab?.id,
+            reset: true
+          });
+        } else {
+          await api.emulateBrowserViewport({
+            taskId: selectedTaskId ?? undefined,
+            tabId: activeTab?.id,
+            preset
+          });
+        }
+      } catch {
+        // Ignore if bridge not ready
+      }
+    },
+    [activeTab?.id, selectedTaskId]
+  );
+
+  const handleClearTimeline = useCallback(async () => {
+    try {
+      await api.clearBrowserTimeline(selectedTaskId ?? undefined);
+      usePhasorStore.setState((s) => ({
+        browserTimelineByTask: {
+          ...s.browserTimelineByTask,
+          [controlKey]: []
+        }
+      }));
+    } catch {
+      // Ignore
+    }
+  }, [controlKey, selectedTaskId]);
 
   const handleToggleUserControl = useCallback(async () => {
     setControlBusy(true);
@@ -1208,6 +1337,49 @@ export function BrowserWorkbenchPane({
             <BookmarkPlus className="h-2.5 w-2.5" />
             <span>{t.inspector.browserSaveRecipeBtn}</span>
           </button>
+          <div className="inline-flex items-center overflow-hidden rounded-md border border-slate-200 bg-white">
+            {(
+              [
+                { id: 'desktop', icon: Monitor, label: t.inspector.browserViewportDesktop },
+                { id: 'tablet', icon: Tablet, label: t.inspector.browserViewportTablet },
+                { id: 'mobile', icon: Smartphone, label: t.inspector.browserViewportMobile }
+              ] as const
+            ).map(({ id, icon: Icon, label }) => {
+              const active = viewportPreset === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => void handleViewportPreset(active ? 'default' : id)}
+                  title={active ? t.inspector.browserViewportReset : label}
+                  className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 transition ${
+                    active
+                      ? 'bg-slate-900 text-white'
+                      : 'text-slate-500 hover:bg-slate-50 hover:text-slate-800'
+                  }`}
+                >
+                  <Icon className="h-2.5 w-2.5" />
+                </button>
+              );
+            })}
+          </div>
+          <button
+            type="button"
+            onClick={() => setShowTimeline((v) => !v)}
+            className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 transition ${
+              showTimeline
+                ? 'border-sky-300 bg-sky-50 text-sky-800'
+                : 'border-slate-200 bg-white text-slate-600 hover:border-sky-300 hover:bg-sky-50 hover:text-sky-700'
+            }`}
+          >
+            <Clock className="h-2.5 w-2.5" />
+            <span>{t.inspector.browserTimelineBtn}</span>
+            {timelineEntries.length > 0 && (
+              <span className="rounded-full bg-slate-100 px-1 font-mono text-[9px] font-semibold text-slate-700">
+                {timelineEntries.length}
+              </span>
+            )}
+          </button>
           <BrowserLabToolbarPills
             isZh={isZh}
             markupEnabled={Boolean(experimentalLab?.previewMarkupSummon)}
@@ -1223,6 +1395,120 @@ export function BrowserWorkbenchPane({
             onToggleCurtain={handleToggleCurtain}
           />
         </div>
+
+        {pendingApprovalsForTask.map((req) => (
+          <div
+            key={req.requestId}
+            className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-sky-200 bg-sky-50/95 px-2.5 py-2 text-[11px] text-slate-800 shadow-2xs"
+          >
+            <div className="flex min-w-0 flex-1 items-center gap-2">
+              <ShieldAlert className="h-4 w-4 shrink-0 text-sky-600" />
+              <div className="min-w-0">
+                <div className="font-semibold text-slate-900">
+                  {t.inspector.browserOriginApprovalTitle} · <span className="font-mono text-sky-700">{req.origin}</span>
+                </div>
+                <div className="truncate font-mono text-[10px] text-slate-500">{req.url}</div>
+              </div>
+            </div>
+            <div className="flex shrink-0 items-center gap-1.5">
+              <button
+                type="button"
+                disabled={approvalBusyId === req.requestId}
+                onClick={() => void handleOriginApprovalDecision(req.requestId, 'allow_once')}
+                className="rounded-lg border border-sky-300 bg-white px-2 py-1 text-[10.5px] font-medium text-sky-800 transition hover:bg-sky-100 disabled:opacity-50"
+              >
+                {t.inspector.browserOriginAllowOnce}
+              </button>
+              <button
+                type="button"
+                disabled={approvalBusyId === req.requestId}
+                onClick={() => void handleOriginApprovalDecision(req.requestId, 'allow_always')}
+                className="rounded-lg bg-slate-900 px-2.5 py-1 text-[10.5px] font-semibold text-white transition hover:bg-slate-800 disabled:opacity-50"
+              >
+                {t.inspector.browserOriginAllowAlways}
+              </button>
+              <button
+                type="button"
+                disabled={approvalBusyId === req.requestId}
+                onClick={() => void handleOriginApprovalDecision(req.requestId, 'deny')}
+                className="rounded-lg border border-rose-200 bg-white px-2 py-1 text-[10.5px] font-medium text-rose-700 transition hover:bg-rose-50 disabled:opacity-50"
+              >
+                {t.inspector.browserOriginDeny}
+              </button>
+            </div>
+          </div>
+        ))}
+
+        {showTimeline && (
+          <div className="mb-2 rounded-xl border border-slate-200/90 bg-slate-50/90 p-2 shadow-2xs">
+            <div className="mb-1.5 flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-800">
+                <Clock className="h-3.5 w-3.5 text-sky-600" />
+                <span>{t.inspector.browserTimelineTitle}</span>
+              </span>
+              <div className="flex items-center gap-1">
+                {timelineEntries.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => void handleClearTimeline()}
+                    className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[10px] text-slate-600 hover:border-rose-200 hover:text-rose-700"
+                  >
+                    <Trash2 className="h-2.5 w-2.5" />
+                    <span>{t.inspector.browserTimelineClear}</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setShowTimeline(false)}
+                  className="rounded-md p-0.5 text-slate-400 hover:bg-slate-200/70 hover:text-slate-700"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </div>
+            </div>
+            {timelineEntries.length === 0 ? (
+              <div className="py-2 text-center text-[11px] text-slate-400">
+                {t.inspector.browserTimelineEmpty}
+              </div>
+            ) : (
+              <div className="flex max-h-36 gap-1.5 overflow-x-auto pb-1">
+                {timelineEntries.map((item) => (
+                  <div
+                    key={item.id}
+                    className="flex w-44 shrink-0 flex-col justify-between rounded-lg border border-slate-200/80 bg-white p-1.5 text-[10px] shadow-2xs"
+                  >
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="inline-flex items-center gap-1 font-mono font-semibold text-slate-700">
+                        <span
+                          className={`h-1.5 w-1.5 rounded-full ${
+                            item.ok ? 'bg-emerald-500' : 'bg-rose-500'
+                          }`}
+                        />
+                        #{item.stepIndex}
+                      </span>
+                      <span className="font-mono text-[9px] text-slate-400">
+                        {item.durationMs}ms
+                      </span>
+                    </div>
+                    <div className="mt-0.5 line-clamp-2 font-medium text-slate-800" title={item.summary}>
+                      {item.summary}
+                    </div>
+                    {item.error && (
+                      <div className="mt-0.5 truncate text-[9px] text-rose-600" title={item.error}>
+                        {item.error}
+                      </div>
+                    )}
+                    {item.url && (
+                      <div className="mt-1 truncate font-mono text-[9px] text-slate-400" title={item.url}>
+                        {item.url}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
 
         {isUserInControl && (
           <div className="mb-2 flex items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50/95 px-2.5 py-1.5 text-[11px] text-amber-900 shadow-2xs">
@@ -1421,6 +1707,78 @@ export function BrowserWorkbenchPane({
             taskId={selectedTaskId}
             runId={activeRun?.id}
           />
+          {isBrowserAgentActive && currentActivity && (
+            <>
+              {/* Top-right porcelain status & elapsed timer HUD */}
+              <div className="pointer-events-none absolute top-2.5 right-2.5 z-30 flex max-w-[75%] items-center gap-2 rounded-full border border-slate-200/90 bg-white/95 px-3 py-1 text-[11px] font-medium text-slate-800 shadow-md backdrop-blur-sm">
+                <span className="relative flex h-2 w-2 shrink-0">
+                  <span
+                    className={`absolute inline-flex h-full w-full animate-ping rounded-full opacity-75 ${
+                      currentActivity.status === 'waiting_user'
+                        ? 'bg-amber-400'
+                        : currentActivity.status === 'acting'
+                          ? 'bg-emerald-400'
+                          : 'bg-violet-400'
+                    }`}
+                  />
+                  <span
+                    className={`relative inline-flex h-2 w-2 rounded-full ${
+                      currentActivity.status === 'waiting_user'
+                        ? 'bg-amber-500'
+                        : currentActivity.status === 'acting'
+                          ? 'bg-emerald-500'
+                          : 'bg-violet-600'
+                    }`}
+                  />
+                </span>
+                <span className="truncate">
+                  {currentActivity.status === 'waiting_user'
+                    ? t.inspector.browserHudWaitingUser
+                    : currentActivity.status === 'acting' && currentActivity.actionLabel
+                      ? currentActivity.actionLabel
+                      : t.inspector.browserHudThinking}
+                </span>
+                {currentActivity.startedAt && (
+                  <span className="shrink-0 font-mono text-[10.5px] text-slate-500">
+                    ({Math.max(0, Math.floor((hudNowMs - Date.parse(currentActivity.startedAt)) / 1000))}s)
+                  </span>
+                )}
+                {currentActivity.stepCount > 0 && (
+                  <span className="shrink-0 rounded-full bg-slate-100 px-1.5 py-0.2 font-mono text-[9.5px] text-slate-600">
+                    {currentActivity.stepCount} {t.inspector.browserHudStep}
+                  </span>
+                )}
+              </div>
+
+              {/* Bottom-center quick Stop & Take Control floating bar */}
+              <div className="absolute bottom-3 left-1/2 z-30 flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-slate-200/90 bg-white/95 p-1 shadow-lg backdrop-blur-sm">
+                <button
+                  type="button"
+                  disabled={stoppingBrowser}
+                  onClick={() => void handleStopBrowserActivity()}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-rose-600 px-3.5 py-1 text-[11.5px] font-semibold text-white shadow-xs transition hover:bg-rose-700 disabled:opacity-60"
+                >
+                  <Square className="h-3 w-3 fill-current" />
+                  <span>
+                    {stoppingBrowser ? t.inspector.browserHudStopping : t.inspector.browserHudStopBtn}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  disabled={controlBusy}
+                  onClick={() => void handleToggleUserControl()}
+                  className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 transition hover:bg-slate-50 disabled:opacity-50"
+                >
+                  <Hand className="h-3 w-3 text-amber-600" />
+                  <span>
+                    {isUserInControl
+                      ? t.inspector.browserResumeAgentBtn
+                      : t.inspector.browserTakeControlBtn}
+                  </span>
+                </button>
+              </div>
+            </>
+          )}
         </div>
       </div>
       <ContextMenu

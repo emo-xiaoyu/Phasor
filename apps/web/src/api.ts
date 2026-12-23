@@ -53,7 +53,11 @@ import type {
   BotStateSnapshot,
   BotTrigger,
   BotWorkspaceFile,
+  BrowserActivityState,
   BrowserControlState,
+  BrowserOriginApprovalDecision,
+  BrowserOriginApprovalRequest,
+  BrowserTimelineEntry,
   BrowserRecipeSummary,
   ChannelWebhook,
   ComputerActionAuditRecord,
@@ -1312,6 +1316,9 @@ export const api = {
     request<{
       active: BrowserControlState | null;
       states: BrowserControlState[];
+      activity?: BrowserActivityState | null;
+      activities?: BrowserActivityState[];
+      pendingOriginApprovals?: BrowserOriginApprovalRequest[];
       bridge: { connected: boolean; rendererConnected: boolean; desktopHostConnected: boolean };
     }>(`/api/browser/control${taskId ? `?taskId=${encodeURIComponent(taskId)}` : ''}`),
   takeBrowserControl: (input: { taskId?: string; tabId?: string; reason?: string }) =>
@@ -1321,6 +1328,48 @@ export const api = {
     }),
   resumeBrowserControl: (input: { taskId?: string; tabId?: string }) =>
     request<BrowserControlState>('/api/browser/control/resume', {
+      method: 'POST',
+      body: JSON.stringify(input)
+    }),
+  getBrowserActivity: (taskId?: string) =>
+    request<{
+      active: BrowserActivityState | null;
+      activities: BrowserActivityState[];
+      pendingOriginApprovals: BrowserOriginApprovalRequest[];
+    }>(`/api/browser/activity${taskId ? `?taskId=${encodeURIComponent(taskId)}` : ''}`),
+  stopBrowserActivity: (input: { taskId?: string }) =>
+    request<{ ok: boolean; cancelledRunIds: string[]; activity: BrowserActivityState }>(
+      '/api/browser/activity/stop',
+      {
+        method: 'POST',
+        body: JSON.stringify(input)
+      }
+    ),
+  getBrowserTimeline: (taskId?: string, limit = 60) =>
+    request<{ count: number; entries: BrowserTimelineEntry[] }>(
+      `/api/browser/timeline?limit=${limit}${taskId ? `&taskId=${encodeURIComponent(taskId)}` : ''}`
+    ),
+  clearBrowserTimeline: (taskId?: string) =>
+    request<{ ok: boolean }>(
+      `/api/browser/timeline${taskId ? `?taskId=${encodeURIComponent(taskId)}` : ''}`,
+      { method: 'DELETE' }
+    ),
+  decideBrowserOriginApproval: (requestId: string, decision: BrowserOriginApprovalDecision) =>
+    request<{ ok: boolean; requestId: string; decision: BrowserOriginApprovalDecision }>(
+      `/api/browser/origin-approvals/${encodeURIComponent(requestId)}/decide`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ decision })
+      }
+    ),
+  emulateBrowserViewport: (input: {
+    taskId?: string;
+    tabId?: string;
+    preset?: 'desktop' | 'tablet' | 'mobile';
+    colorScheme?: 'light' | 'dark' | 'no-preference';
+    reset?: boolean;
+  }) =>
+    request<Record<string, unknown>>('/api/browser/emulate', {
       method: 'POST',
       body: JSON.stringify(input)
     }),

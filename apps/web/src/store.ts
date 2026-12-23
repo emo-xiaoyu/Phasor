@@ -12,7 +12,10 @@ import {
   type BotGroup,
   type BotProfile,
   type BotStateSnapshot,
+  type BrowserActivityState,
   type BrowserControlState,
+  type BrowserOriginApprovalRequest,
+  type BrowserTimelineEntry,
   type CanvasAccent,
   type CanvasLayoutPreset,
   type CanvasPipelineEdge,
@@ -690,6 +693,9 @@ interface PhasorUiState {
   previewFile: PreviewFileState | null;
   pickedBrowserElementsByTask: Record<string, PickedBrowserElement[]>;
   browserControlByTask: Record<string, BrowserControlState>;
+  browserActivityByTask: Record<string, BrowserActivityState>;
+  browserTimelineByTask: Record<string, BrowserTimelineEntry[]>;
+  browserOriginApprovals: BrowserOriginApprovalRequest[];
   pluginsRevision: number;
   pendingComposerInsert: { taskId: string; text: string; nonce: number } | null;
   composerFocusNonce: number;
@@ -1014,6 +1020,9 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
   previewFile: null,
   pickedBrowserElementsByTask: {},
   browserControlByTask: {},
+  browserActivityByTask: {},
+  browserTimelineByTask: {},
+  browserOriginApprovals: [],
   pluginsRevision: 0,
   pendingComposerInsert: null,
   composerFocusNonce: 0,
@@ -1886,6 +1895,49 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
           ...state.browserControlByTask,
           [ctrl.taskId]: ctrl
         }
+      }));
+      return;
+    }
+    if (evt.event === 'browser.activity_changed') {
+      const act = evt.payload;
+      set((state) => ({
+        browserActivityByTask: {
+          ...state.browserActivityByTask,
+          [act.taskId]: act
+        }
+      }));
+      return;
+    }
+    if (evt.event === 'browser.timeline_entry') {
+      const entry = evt.payload;
+      set((state) => {
+        const prev = state.browserTimelineByTask[entry.taskId] ?? [];
+        const next = [...prev.filter((item) => item.id !== entry.id), entry].slice(-60);
+        return {
+          browserTimelineByTask: {
+            ...state.browserTimelineByTask,
+            [entry.taskId]: next
+          }
+        };
+      });
+      return;
+    }
+    if (evt.event === 'browser.origin_approval_requested') {
+      const req = evt.payload;
+      set((state) => ({
+        browserOriginApprovals: [
+          ...state.browserOriginApprovals.filter((item) => item.requestId !== req.requestId),
+          req
+        ]
+      }));
+      return;
+    }
+    if (evt.event === 'browser.origin_approval_resolved') {
+      const { requestId } = evt.payload;
+      set((state) => ({
+        browserOriginApprovals: state.browserOriginApprovals.filter(
+          (item) => item.requestId !== requestId
+        )
       }));
       return;
     }

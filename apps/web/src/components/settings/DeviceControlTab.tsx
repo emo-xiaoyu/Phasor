@@ -58,10 +58,19 @@ export function DeviceControlTab() {
       { id: 'default', name: 'Default', partition: 'persist:phasor-default' },
       { id: 'clean', name: 'Clean Sandbox', partition: 'persist:phasor-clean' }
     ],
-    screenshotRetentionHours: 24
+    screenshotRetentionHours: 24,
+    captureTimelineFrames: false,
+    subagentEnabled: true,
+    subagentAgentId: null,
+    subagentModel: null,
+    subagentMaxSteps: 25,
+    originPolicy: 'ask_external' as const,
+    allowedOrigins: [] as string[],
+    autoHandoffSensitivePages: true
   };
   const [clearingPartition, setClearingPartition] = useState<string | null>(null);
   const [partitionNotice, setPartitionNotice] = useState<string | null>(null);
+  const [newAllowedOrigin, setNewAllowedOrigin] = useState('');
 
   const computerCfg = settings.computerUse ?? {
     enabled: false,
@@ -729,6 +738,247 @@ export function DeviceControlTab() {
                 className="w-20 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-center text-xs font-medium text-slate-900 focus:border-slate-400 focus:outline-none"
               />
               <span className="text-xs text-slate-500">{isZh ? '小时' : 'hrs'}</span>
+            </div>
+          </div>
+
+          <div className="flex items-center justify-between gap-4">
+            <div>
+              <div className="text-xs font-semibold text-slate-800">
+                {isZh ? '关键帧过程留证时间轴' : 'Capture session timeline keyframes'}
+              </div>
+              <div className="mt-0.5 text-xs text-slate-500">
+                {isZh
+                  ? '在跳转、点击、输入等关键步骤自动记录过程轨迹与缩略图，支持在浏览器面板回看'
+                  : 'Automatically record key browser actions and thumbnails for step-by-step replay in the Browser panel'}
+              </div>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={Boolean(browserCfg.captureTimelineFrames)}
+              onClick={() =>
+                updateBrowserCfg({
+                  captureTimelineFrames: !browserCfg.captureTimelineFrames
+                })
+              }
+              className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${
+                browserCfg.captureTimelineFrames ? 'bg-slate-900' : 'bg-slate-200'
+              }`}
+            >
+              <span
+                className={`block h-4 w-4 translate-y-0.5 rounded-full bg-white shadow transition-transform ${
+                  browserCfg.captureTimelineFrames ? 'translate-x-4.5' : 'translate-x-0.5'
+                }`}
+              />
+            </button>
+          </div>
+
+          <div className="space-y-3 rounded-xl border border-slate-200/80 bg-slate-50/70 p-3.5">
+            <div className="flex items-center justify-between gap-4">
+              <div>
+                <div className="text-xs font-semibold text-slate-900">
+                  {isZh
+                    ? '独立浏览器子 Agent (phasor_browser_subagent)'
+                    : 'Dedicated Browser Subagent (phasor_browser_subagent)'}
+                </div>
+                <div className="mt-0.5 text-xs text-slate-500">
+                  {isZh
+                    ? '将多步探索性网页任务委派给独立上下文子 Agent（可单独指定轻量快速模型），避免撑爆主对话上下文'
+                    : 'Delegate multi-step web exploration to an isolated-context subagent (optionally using a fast lightweight model)'}
+                </div>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={browserCfg.subagentEnabled !== false}
+                onClick={() =>
+                  updateBrowserCfg({ subagentEnabled: !(browserCfg.subagentEnabled !== false) })
+                }
+                className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${
+                  browserCfg.subagentEnabled !== false ? 'bg-slate-900' : 'bg-slate-200'
+                }`}
+              >
+                <span
+                  className={`block h-4 w-4 translate-y-0.5 rounded-full bg-white shadow transition-transform ${
+                    browserCfg.subagentEnabled !== false ? 'translate-x-4.5' : 'translate-x-0.5'
+                  }`}
+                />
+              </button>
+            </div>
+            {browserCfg.subagentEnabled !== false && (
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                <label className="space-y-1 text-[11px]">
+                  <span className="font-medium text-slate-600">
+                    {isZh ? '指定执行引擎' : 'Subagent Engine'}
+                  </span>
+                  <input
+                    value={browserCfg.subagentAgentId ?? ''}
+                    onChange={(e) =>
+                      updateBrowserCfg({ subagentAgentId: e.target.value.trim() || null })
+                    }
+                    placeholder={isZh ? '留空则沿用当前引擎' : 'Auto (current agent)'}
+                    className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-800 focus:border-slate-400 focus:outline-none"
+                  />
+                </label>
+                <label className="space-y-1 text-[11px]">
+                  <span className="font-medium text-slate-600">
+                    {isZh ? '指定轻快模型' : 'Subagent Model'}
+                  </span>
+                  <input
+                    value={browserCfg.subagentModel ?? ''}
+                    onChange={(e) =>
+                      updateBrowserCfg({ subagentModel: e.target.value.trim() || null })
+                    }
+                    placeholder={isZh ? '例如 gemini-2.5-flash' : 'e.g. flash / haiku'}
+                    className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-800 focus:border-slate-400 focus:outline-none"
+                  />
+                </label>
+                <label className="space-y-1 text-[11px]">
+                  <span className="font-medium text-slate-600">
+                    {isZh ? '单次最大步数' : 'Max Steps'}
+                  </span>
+                  <input
+                    type="number"
+                    min={3}
+                    max={80}
+                    value={browserCfg.subagentMaxSteps ?? 25}
+                    onChange={(e) => {
+                      const v = Math.max(3, Math.min(80, Number(e.target.value) || 25));
+                      updateBrowserCfg({ subagentMaxSteps: v });
+                    }}
+                    className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-800 focus:border-slate-400 focus:outline-none"
+                  />
+                </label>
+              </div>
+            )}
+          </div>
+
+          <div className="space-y-3 rounded-xl border border-slate-200/80 bg-slate-50/70 p-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <div className="text-xs font-semibold text-slate-900">
+                  {isZh ? '外部站点访问安全策略' : 'External Origin Access Policy'}
+                </div>
+                <div className="mt-0.5 text-xs text-slate-500">
+                  {isZh
+                    ? 'localhost / 127.0.0.1 始终自动放行；可控制访问外部域名是否需人工一键授权'
+                    : 'localhost / 127.0.0.1 are always allowed; control approval behavior for external origins'}
+                </div>
+              </div>
+              <select
+                value={browserCfg.originPolicy ?? 'ask_external'}
+                onChange={(e) =>
+                  updateBrowserCfg({
+                    originPolicy: e.target.value as 'allow_all' | 'ask_external' | 'allowlist'
+                  })
+                }
+                className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800 focus:border-slate-400 focus:outline-none"
+              >
+                <option value="ask_external">
+                  {isZh ? '外部站点首次弹窗授权（推荐）' : 'Ask on external sites (Recommended)'}
+                </option>
+                <option value="allow_all">
+                  {isZh ? '全部允许（仅拦敏感页）' : 'Allow all origins'}
+                </option>
+                <option value="allowlist">
+                  {isZh ? '仅允许白名单域名' : 'Allowlist only'}
+                </option>
+              </select>
+            </div>
+
+            <div className="flex items-center justify-between gap-4">
+              <div>
+                <div className="text-xs font-semibold text-slate-800">
+                  {isZh ? '支付/结账敏感页自动暂停交给人' : 'Auto-handoff on payment / checkout pages'}
+                </div>
+                <div className="mt-0.5 text-xs text-slate-500">
+                  {isZh
+                    ? '检测到支付网关或结账路由时自动锁定 Agent 写入并等待你亲自操作'
+                    : 'Automatically pause mutating browser actions on payment gateways and checkout routes'}
+                </div>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={browserCfg.autoHandoffSensitivePages !== false}
+                onClick={() =>
+                  updateBrowserCfg({
+                    autoHandoffSensitivePages: !(browserCfg.autoHandoffSensitivePages !== false)
+                  })
+                }
+                className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${
+                  browserCfg.autoHandoffSensitivePages !== false ? 'bg-slate-900' : 'bg-slate-200'
+                }`}
+              >
+                <span
+                  className={`block h-4 w-4 translate-y-0.5 rounded-full bg-white shadow transition-transform ${
+                    browserCfg.autoHandoffSensitivePages !== false
+                      ? 'translate-x-4.5'
+                      : 'translate-x-0.5'
+                  }`}
+                />
+              </button>
+            </div>
+
+            <div className="space-y-1.5">
+              <div className="text-[11px] font-medium text-slate-600">
+                {isZh ? '已信任外部域名（Origin 白名单）' : 'Trusted External Origins'}
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {(browserCfg.allowedOrigins ?? []).map((origin) => (
+                  <span
+                    key={origin}
+                    className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white px-2.5 py-0.5 font-mono text-[10.5px] text-slate-700"
+                  >
+                    <span>{origin}</span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateBrowserCfg({
+                          allowedOrigins: (browserCfg.allowedOrigins ?? []).filter((o) => o !== origin)
+                        })
+                      }
+                      className="text-slate-400 hover:text-rose-600"
+                    >
+                      ×
+                    </button>
+                  </span>
+                ))}
+                {(browserCfg.allowedOrigins ?? []).length === 0 && (
+                  <span className="text-[11px] text-slate-400">
+                    {isZh ? '暂无已保存的外部信任域名' : 'No saved external origins yet'}
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center gap-1.5">
+                <input
+                  value={newAllowedOrigin}
+                  onChange={(e) => setNewAllowedOrigin(e.target.value)}
+                  placeholder="https://colab.research.google.com"
+                  className="min-w-0 flex-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 font-mono text-[11px] text-slate-800 focus:border-slate-400 focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    const raw = newAllowedOrigin.trim();
+                    if (!raw) return;
+                    let normalized = raw;
+                    try {
+                      normalized = new URL(/^https?:\/\//i.test(raw) ? raw : `https://${raw}`).origin.toLowerCase();
+                    } catch {
+                      return;
+                    }
+                    const existing = browserCfg.allowedOrigins ?? [];
+                    if (!existing.includes(normalized)) {
+                      updateBrowserCfg({ allowedOrigins: [...existing, normalized] });
+                    }
+                    setNewAllowedOrigin('');
+                  }}
+                  className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100"
+                >
+                  {isZh ? '添加' : 'Add'}
+                </button>
+              </div>
             </div>
           </div>
         </div>
