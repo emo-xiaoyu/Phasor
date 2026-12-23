@@ -44,6 +44,7 @@ import { GitFileTree, type GitTreeFileEntry } from './GitFileTree';
 import { MergeWorktreeModal } from './MergeWorktreeModal';
 import { ContextMenu, type ContextMenuEntry, type ContextMenuState } from './ContextMenu';
 import { GitFileHistoryModal } from './GitFileHistoryModal';
+import { PrCiStatusStrip } from './PrCiStatusStrip';
 
 const GRAPH_COLORS = ['#0284c7', '#10b981', '#8b5cf6', '#f59e0b', '#ec4899', '#06b6d4'];
 const ROW_HEIGHT = 30;
@@ -1140,6 +1141,12 @@ export function GitWorkbenchPane({
             </button>
           )}
         </div>
+
+        <PrCiStatusStrip
+          taskId={taskId}
+          currentBranch={overview?.currentBranch ?? task?.branchName ?? ''}
+          onRefreshOverview={() => void loadOverview()}
+        />
 
         {/* Inline New Branch Form */}
         {showNewBranch && (

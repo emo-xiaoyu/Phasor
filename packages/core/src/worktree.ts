@@ -1,4 +1,5 @@
 import { execFile, execFileSync } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -10,6 +11,7 @@ export interface WorktreeProvisionResult {
   worktreePath: string;
   isGitRepo: boolean;
   isolated: boolean;
+  fallbackWarning?: string;
 }
 
 export interface GitDiffSnapshot {
@@ -202,26 +204,49 @@ export function provisionWorktree(params: {
   const branchName = `${normalizedPrefix}${leafName}`;
   const worktreePath = path.join(params.worktreesRoot, `${slug}-${shortId}`);
 
-  try {
-    const addArgs = ['worktree', 'add', '-b', branchName, worktreePath];
+  const attemptWorktreeAdd = (targetBranchName: string, targetPath: string): WorktreeProvisionResult => {
+    const addArgs = ['worktree', 'add', '-b', targetBranchName, targetPath];
     if (cleanBaseBranch) {
       addArgs.push(cleanBaseBranch);
     }
     runGit(addArgs, resolvedRepo);
     return {
-      branchName,
-      worktreePath,
+      branchName: targetBranchName,
+      worktreePath: targetPath,
       isGitRepo: true,
       isolated: true
     };
-  } catch {
-    // Fallback to direct repo path if repo has no commits yet or worktree add fails
-    return {
-      branchName: 'main',
-      worktreePath: resolvedRepo,
-      isGitRepo: true,
-      isolated: false
-    };
+  };
+
+  try {
+    return attemptWorktreeAdd(branchName, worktreePath);
+  } catch (firstErr) {
+    // Retry once with a unique suffix in case the branch or directory name collided
+    const retrySuffix = crypto.randomBytes(2).toString('hex');
+    const retryBranch = `${branchName}-${retrySuffix}`;
+    const retryPath = `${worktreePath}-${retrySuffix}`;
+    try {
+      return attemptWorktreeAdd(retryBranch, retryPath);
+    } catch (retryErr) {
+      let actualBranch = 'HEAD';
+      try {
+        const detected = runGit(['rev-parse', '--abbrev-ref', 'HEAD'], resolvedRepo);
+        if (detected) actualBranch = detected;
+      } catch {
+        actualBranch = 'HEAD';
+      }
+      const errDetail =
+        (retryErr instanceof Error ? retryErr.message : String(retryErr)) ||
+        (firstErr instanceof Error ? firstErr.message : String(firstErr));
+      const compactErr = errDetail.replace(/\s+/g, ' ').trim().slice(0, 220);
+      return {
+        branchName: actualBranch,
+        worktreePath: resolvedRepo,
+        isGitRepo: true,
+        isolated: false,
+        fallbackWarning: `Isolated Git worktree creation failed; running directly on repository checkout (${actualBranch}). Reason: ${compactErr}`
+      };
+    }
   }
 }
 
