@@ -7,29 +7,39 @@ on:
       - 'apps/mobile/android/**'
       - 'apps/mobile/ios/**'
       - '.github/workflows/mobile-native.yml'
+      - '.github/actions/test-ios-simulator/**'
   pull_request:
     paths:
       - 'apps/mobile/android/**'
       - 'apps/mobile/ios/**'
       - '.github/workflows/mobile-native.yml'
+      - '.github/actions/test-ios-simulator/**'
   workflow_dispatch:
+
+concurrency:
+  group: mobile-native-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   android:
     name: Android Native (Kotlin + Compose)
+    if: >-
+      github.event_name != 'push' ||
+      (!startsWith(github.event.head_commit.message, 'chore(release):') &&
+       !startsWith(github.event.head_commit.message, 'Merge branch ''release/'))
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Setup JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
 
       - name: Setup Gradle 8.9
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v5
         with:
           gradle-version: '8.9'
 
@@ -38,40 +48,77 @@ jobs:
         run: gradle testDebugUnitTest assembleDebug --no-daemon
 
       - name: Upload Android Debug APK
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: Phasor-Android-debug-apk
           path: apps/mobile/android/app/build/outputs/apk/debug/app-debug.apk
           retention-days: 14
 
   ios:
-    name: iOS Native (SwiftUI)
-    runs-on: macos-15
+    name: iOS Native (SwiftUI) [Primary]
+    if: >-
+      github.event_name != 'push' ||
+      (!startsWith(github.event.head_commit.message, 'chore(release):') &&
+       !startsWith(github.event.head_commit.message, 'Merge branch ''release/'))
+    continue-on-error: true
+    runs-on: macos-15-intel
+    outputs:
+      started: ${{ steps.acquire.outputs.started }}
+      succeeded: ${{ steps.done.outputs.succeeded }}
     steps:
+      - name: Mark runner acquired
+        id: acquire
+        run: echo "started=true" >> "$GITHUB_OUTPUT"
+
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
-      - name: Install XcodeGen
-        run: brew install xcodegen
+      - name: Build & test iOS Simulator
+        uses: ./.github/actions/test-ios-simulator
 
-      - name: Generate Xcode project
-        working-directory: apps/mobile/ios
-        run: xcodegen generate
+      - name: Mark iOS check succeeded
+        id: done
+        run: echo "succeeded=true" >> "$GITHUB_OUTPUT"
 
-      - name: Build & test iOS Simulator target
-        working-directory: apps/mobile/ios
+  ios-fallback:
+    name: iOS Native (SwiftUI) [Fallback macos-15]
+    needs: ios
+    if: >-
+      always() &&
+      needs.ios.result != 'skipped' &&
+      needs.ios.outputs.started != 'true'
+    runs-on: macos-15
+    outputs:
+      started: ${{ steps.acquire.outputs.started }}
+      succeeded: ${{ steps.done.outputs.succeeded }}
+    steps:
+      - name: Mark runner acquired
+        id: acquire
+        run: echo "started=true" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Build & test iOS Simulator
+        uses: ./.github/actions/test-ios-simulator
+
+      - name: Mark iOS check succeeded
+        id: done
+        run: echo "succeeded=true" >> "$GITHUB_OUTPUT"
+
+  ios-status:
+    name: Verify iOS Native Gate
+    needs: [ios, ios-fallback]
+    if: always() && needs.ios.result != 'skipped'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Assert iOS Simulator checks succeeded
         run: |
-          SIM_ID=$(xcrun simctl list devices available iPhone --json | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; devs=[x for r in sorted(d.keys(), reverse=True) for x in d[r] if 'iPhone' in x.get('name','') and x.get('isAvailable')]; print(devs[0]['udid'] if devs else '')")
-          if [ -n "$SIM_ID" ]; then
-            xcodebuild test \
-              -project PhasorMobile.xcodeproj \
-              -scheme PhasorMobile \
-              -destination "platform=iOS Simulator,id=$SIM_ID" \
-              CODE_SIGNING_ALLOWED=NO
+          if [ "${{ needs.ios.outputs.succeeded }}" = "true" ]; then
+            echo "iOS native checks passed on primary runner."
+          elif [ "${{ needs.ios-fallback.outputs.succeeded }}" = "true" ]; then
+            echo "iOS native checks passed on macos-15 fallback runner."
           else
-            xcodebuild build \
-              -project PhasorMobile.xcodeproj \
-              -scheme PhasorMobile \
-              -destination "generic/platform=iOS Simulator" \
-              CODE_SIGNING_ALLOWED=NO
+            echo "::error::iOS native checks failed or could not acquire a macOS runner."
+            exit 1
           fi
