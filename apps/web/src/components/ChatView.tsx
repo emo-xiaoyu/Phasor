@@ -813,6 +813,7 @@ export function ChatView({ onMobileBack }: { onMobileBack?: () => void } = {}) {
           {/* Left: Coordinator */}
           <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
             <SessionConversationPane
+              key={rootTopic.id}
               task={rootTopic}
               variant="full"
               showHandoverExternal={showHandover}
@@ -856,7 +857,7 @@ export function ChatView({ onMobileBack }: { onMobileBack?: () => void } = {}) {
                     </button>
                   </div>
                   <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-[#F7F8FA]">
-                    <SessionConversationPane task={worker} variant="full" />
+                    <SessionConversationPane key={worker.id} task={worker} variant="full" />
                   </div>
                 </div>
               );
@@ -865,6 +866,7 @@ export function ChatView({ onMobileBack }: { onMobileBack?: () => void } = {}) {
         </div>
       ) : (
         <SessionConversationPane
+          key={task.id}
           task={task}
           variant="full"
           showHandoverExternal={showHandover}

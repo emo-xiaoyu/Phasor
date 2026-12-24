@@ -7234,6 +7234,7 @@ export class PhasorRuntime {
     }
     const controller = new AbortController();
     this.activeControllers.set(run.id, controller);
+    const isCurrentController = () => this.activeControllers.get(run.id) === controller;
 
     const beforeFiles = new Set(listGitChangedFiles(task.worktreePath));
     let currentParentId = parentNodeId;
@@ -7404,6 +7405,7 @@ export class PhasorRuntime {
           }
         },
         emitDelta: (evt) => {
+          if (!isCurrentController()) return;
           const otherChannel = evt.channel === 'message' ? 'thought' : 'message';
           flushInFlightChannel(otherChannel);
 
@@ -7573,6 +7575,7 @@ export class PhasorRuntime {
           return result;
         },
         emit: (evt) => {
+          if (!isCurrentController()) return;
           flushAllInFlight();
           if (evt.type === 'rate_limited') {
             sawRateLimit = true;
@@ -7623,6 +7626,9 @@ export class PhasorRuntime {
         }
       });
 
+      if (!isCurrentController()) {
+        return;
+      }
       flushAllInFlight();
       if (controller.signal.aborted) {
         throw new Error('Stopped by user.');
@@ -7799,7 +7805,7 @@ export class PhasorRuntime {
         this.tryWakeParentAfterWorkers(task.parentTaskId);
       }
     } catch (err) {
-      if (this.disposed) return;
+      if (this.disposed || !isCurrentController()) return;
       flushAllInFlight();
       if (this.store.getRun(run.id)?.status === 'cancelled') {
         this.onDelegationRunFinished(run, 'cancelled', 'Stopped by user.');
@@ -7866,7 +7872,9 @@ export class PhasorRuntime {
         this.tryWakeParentAfterWorkers(task.parentTaskId);
       }
     } finally {
-      this.activeControllers.delete(run.id);
+      if (this.activeControllers.get(run.id) === controller) {
+        this.activeControllers.delete(run.id);
+      }
     }
   }
 

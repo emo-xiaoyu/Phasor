@@ -128,6 +128,15 @@ export class PhasorWsClient {
     }
     this.attempt = 0;
     this.connectGen += 1;
+    if (this.ws) {
+      const stale = this.ws;
+      this.ws = null;
+      try {
+        stale.close();
+      } catch {
+        // Ignore stale close error
+      }
+    }
     this.openSocket();
   }
 

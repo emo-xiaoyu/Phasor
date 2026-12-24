@@ -257,6 +257,59 @@ const inFlightHydrations = new Set<string>();
 const inFlightFileFetches = new Map<string, Promise<string[]>>();
 const TASK_PAYLOAD_LRU_LIMIT = 6;
 const openedAuthUrls = new Set<string>();
+const taskWsVersion = new Map<string, number>();
+
+function bumpTaskWsVersion(taskId: string): void {
+  taskWsVersion.set(taskId, (taskWsVersion.get(taskId) ?? 0) + 1);
+}
+
+const TERMINAL_RUN_STATUSES = new Set<Run['status']>(['completed', 'failed', 'cancelled', 'rate_limited']);
+
+export function mergeFetchedRunsWithLive(fetched: Run[], live: Run[] | undefined): Run[] {
+  if (!live || live.length === 0) return fetched;
+  const liveById = new Map(live.map((r) => [r.id, r]));
+  const seen = new Set<string>();
+  const merged: Run[] = fetched.map((fRun) => {
+    seen.add(fRun.id);
+    const lRun = liveById.get(fRun.id);
+    if (!lRun) return fRun;
+    const fTerminal = TERMINAL_RUN_STATUSES.has(fRun.status);
+    const lTerminal = TERMINAL_RUN_STATUSES.has(lRun.status);
+    if (lTerminal && !fTerminal) return lRun;
+    if (!lTerminal && fTerminal) return fRun;
+    if (lRun.endedAt && !fRun.endedAt) return lRun;
+    if ((lRun.outputTokens ?? 0) > (fRun.outputTokens ?? 0) || (lRun.contextUsedTokens ?? 0) > (fRun.contextUsedTokens ?? 0)) {
+      return lRun;
+    }
+    return fRun;
+  });
+  for (const lRun of live) {
+    if (!seen.has(lRun.id)) {
+      merged.push(lRun);
+    }
+  }
+  return merged;
+}
+
+export function mergeFetchedNodesWithLive(fetched: EventNode[], live: EventNode[] | undefined): EventNode[] {
+  if (!live || live.length === 0) return fetched;
+  const liveById = new Map(live.map((n) => [n.id, n]));
+  const seen = new Set<string>();
+  const merged: EventNode[] = fetched.map((fNode) => {
+    seen.add(fNode.id);
+    const lNode = liveById.get(fNode.id);
+    if (lNode && (lNode.content?.length ?? 0) > (fNode.content?.length ?? 0)) {
+      return lNode;
+    }
+    return fNode;
+  });
+  for (const lNode of live) {
+    if (!seen.has(lNode.id)) {
+      merged.push(lNode);
+    }
+  }
+  return merged;
+}
 
 function evictInactiveTaskPayloads(params: {
   accessOrder: string[];
@@ -1720,18 +1773,34 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
       }
     }
 
-    const [runs, nodes, artifacts, diff] = await Promise.all([
-      api.listRuns(taskId),
-      api.listTree(taskId),
-      api.listArtifacts(taskId),
-      api.getDiff(taskId)
-    ]);
+    const wsVersionAtStart = taskWsVersion.get(taskId) ?? 0;
+    let runs: Run[];
+    let nodes: EventNode[];
+    let artifacts: Artifact[];
+    let diff: Awaited<ReturnType<typeof api.getDiff>>;
+    try {
+      [runs, nodes, artifacts, diff] = await Promise.all([
+        api.listRuns(taskId),
+        api.listTree(taskId),
+        api.listArtifacts(taskId),
+        api.getDiff(taskId)
+      ]);
+    } catch {
+      return;
+    }
+    const wsMutatedDuringFetch = (taskWsVersion.get(taskId) ?? 0) !== wsVersionAtStart;
     set((state) => {
-      const mergedNodes = { ...state.nodesByTask, [taskId]: nodes };
+      const nextTaskNodes = wsMutatedDuringFetch
+        ? mergeFetchedNodesWithLive(nodes, state.nodesByTask[taskId])
+        : nodes;
+      const nextTaskRuns = wsMutatedDuringFetch
+        ? mergeFetchedRunsWithLive(runs, state.runsByTask[taskId])
+        : runs;
+      const mergedNodes = { ...state.nodesByTask, [taskId]: nextTaskNodes };
       const mergedArtifacts = { ...state.artifactsByTask, [taskId]: artifacts };
       const mergedDiff = { ...state.diffByTask, [taskId]: diff };
       const mergedHydrated = { ...state.hydratedTaskIds, [taskId]: true };
-      const mergedRuns = { ...state.runsByTask, [taskId]: runs };
+      const mergedRuns = { ...state.runsByTask, [taskId]: nextTaskRuns };
       const evicted = evictInactiveTaskPayloads({
         accessOrder: state.taskAccessOrder,
         touchedIds: [taskId],
@@ -1764,6 +1833,7 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
     try {
       const results = await Promise.all(
         toFetch.map(async (id) => {
+          const wsVersionAtStart = taskWsVersion.get(id) ?? 0;
           try {
             const [runs, nodes, artifacts, diff] = await Promise.all([
               api.listRuns(id),
@@ -1771,7 +1841,7 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
               api.listArtifacts(id),
               api.getDiff(id)
             ]);
-            return { id, runs, nodes, artifacts, diff, ok: true as const };
+            return { id, wsVersionAtStart, runs, nodes, artifacts, diff, ok: true as const };
           } catch {
             return { id, ok: false as const };
           }
@@ -1792,8 +1862,13 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
         const hydratedNow: string[] = [];
 
         for (const res of okResults) {
-          nextRuns[res.id] = res.runs;
-          nextNodes[res.id] = res.nodes;
+          const wsMutated = (taskWsVersion.get(res.id) ?? 0) !== res.wsVersionAtStart;
+          nextRuns[res.id] = wsMutated
+            ? mergeFetchedRunsWithLive(res.runs, prev.runsByTask[res.id])
+            : res.runs;
+          nextNodes[res.id] = wsMutated
+            ? mergeFetchedNodesWithLive(res.nodes, prev.nodesByTask[res.id])
+            : res.nodes;
           nextArtifacts[res.id] = res.artifacts;
           nextDiff[res.id] = res.diff;
           nextHydrated[res.id] = true;
@@ -2010,6 +2085,7 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
       }
     } else if (evt.event === 'run.updated') {
       const run = evt.payload;
+      bumpTaskWsVersion(run.taskId);
       set((state) => {
         const list = state.runsByTask[run.taskId] ?? [];
         const exists = list.some((r) => r.id === run.id);
@@ -2091,6 +2167,7 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
         flushNodeDeltas(set);
       }
       const node = evt.payload;
+      bumpTaskWsVersion(node.taskId);
       set((state) => {
         const list = state.nodesByTask[node.taskId] ?? [];
         if (list.some((n) => n.id === node.id)) return state;
@@ -2104,6 +2181,7 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
       });
     } else if (evt.event === 'node.delta') {
       const { taskId, nodeId, delta, done } = evt.payload;
+      bumpTaskWsVersion(taskId);
       const key = `${taskId}::${nodeId}`;
       const existing = pendingNodeDeltas.get(key);
       if (existing) {

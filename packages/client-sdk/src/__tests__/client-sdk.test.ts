@@ -161,6 +161,40 @@ describe('@phasor/client-sdk', () => {
     wsClient.stop();
   });
 
+  it('closes any in-flight connecting socket when reconnectNow() is called', () => {
+    const sockets: Array<WebSocketLike & { closedCount: number }> = [];
+
+    const wsClient = new PhasorWsClient({
+      getUrl: () => 'ws://127.0.0.1:4318/ws',
+      createWebSocket: () => {
+        const sock: WebSocketLike & { closedCount: number } = {
+          onopen: null,
+          onclose: null,
+          onerror: null,
+          onmessage: null,
+          closedCount: 0,
+          close() {
+            this.closedCount += 1;
+          }
+        };
+        sockets.push(sock);
+        return sock;
+      },
+      onEvent: () => {}
+    });
+
+    wsClient.start();
+    expect(sockets.length).toBe(1);
+    expect(sockets[0]!.closedCount).toBe(0);
+
+    // Calling reconnectNow while still connecting must close the superseded socket
+    wsClient.reconnectNow();
+    expect(sockets.length).toBe(2);
+    expect(sockets[0]!.closedCount).toBe(1);
+
+    wsClient.stop();
+  });
+
   it('supports async resolveUrl for short-lived WS tickets and immediate reconnectNow()', async () => {
     vi.useFakeTimers();
     const openedUrls: string[] = [];
