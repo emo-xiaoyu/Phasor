@@ -2182,6 +2182,28 @@ export class PhasorRuntime {
 
     this.store.upsertTask(task);
     this.broadcast({ event: 'task.updated', payload: task });
+    if (provisioned.fallbackWarning) {
+      this.log('warn', 'worktree', `[task:${task.id}] ${provisioned.fallbackWarning}`);
+      const warnNode: EventNode = {
+        id: crypto.randomUUID(),
+        taskId: task.id,
+        runId: 'worktree-guard',
+        parentId: null,
+        type: 'status',
+        agentId: task.activeAgentId,
+        title: 'Worktree Fallback Warning',
+        content: provisioned.fallbackWarning,
+        meta: {
+          level: 'warn',
+          kind: 'worktree_fallback',
+          branchName: provisioned.branchName,
+          worktreePath: provisioned.worktreePath
+        },
+        createdAt: now
+      };
+      this.trees.append(warnNode);
+      this.broadcast({ event: 'node.appended', payload: warnNode });
+    }
     return task;
   }
 
@@ -2212,6 +2234,7 @@ export class PhasorRuntime {
     let branchName = parent.branchName;
     let worktreePath = parent.worktreePath;
     let useWorktree = false;
+    let worktreeFallbackWarning: string | undefined;
 
     if (worktreeMode === 'isolated') {
       const effectiveRoot = settings.git.worktreesRoot.trim() || this.worktreesRoot;
@@ -2229,6 +2252,7 @@ export class PhasorRuntime {
       branchName = provisioned.branchName;
       worktreePath = provisioned.worktreePath;
       useWorktree = provisioned.isolated;
+      worktreeFallbackWarning = provisioned.fallbackWarning;
     }
 
     const agentDefaults = this.resolveAgentDefaults(agentId);
@@ -2284,6 +2308,29 @@ export class PhasorRuntime {
 
     this.store.upsertTask(subTask);
     this.broadcast({ event: 'task.updated', payload: subTask });
+
+    if (worktreeFallbackWarning) {
+      this.log('warn', 'worktree', `[subtopic:${subTask.id}] ${worktreeFallbackWarning}`);
+      const warnNode: EventNode = {
+        id: crypto.randomUUID(),
+        taskId: subTask.id,
+        runId: 'worktree-guard',
+        parentId: null,
+        type: 'status',
+        agentId: subTask.activeAgentId,
+        title: 'Worktree Fallback Warning',
+        content: worktreeFallbackWarning,
+        meta: {
+          level: 'warn',
+          kind: 'worktree_fallback',
+          branchName,
+          worktreePath
+        },
+        createdAt: now
+      };
+      this.trees.append(warnNode);
+      this.broadcast({ event: 'node.appended', payload: warnNode });
+    }
 
     // Seed inherited context from parent when forked from a specific node or topic
     const parentNodes = this.listTreeNodes(rawParent.id);

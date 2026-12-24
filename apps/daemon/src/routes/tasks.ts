@@ -2,9 +2,11 @@ import fs from 'node:fs';
 import {
   BuiltinSkillIdSchema,
   type BuiltinSkillId,
+  CreatePrInputSchema,
   CreateSubTopicInputSchema,
   CreateTaskInputSchema,
   ExecuteSlashCommandInputSchema,
+  FixPrCiInputSchema,
   ForkNodeInputSchema,
   GitCommitInputSchema,
   HandoverInputSchema,
@@ -18,6 +20,12 @@ import {
 import type { Context, Hono } from 'hono';
 import type { PhasorRuntime } from '../runtime.js';
 import type { BrowserCommandAction } from '../services/browser-bridge.js';
+import {
+  createTaskPr,
+  generatePrDraft,
+  getTaskPrStatus,
+  triggerPrCiAutoFix
+} from '../services/pr-ci-service.js';
 import type { TerminalManager } from '../terminal.js';
 
 export function registerTaskRoutes(
@@ -961,6 +969,70 @@ export function registerTaskRoutes(
     try {
       const res = runtime.runGitAction(c.req.param('id'), body.action, body.branchName, body.extra);
       return c.json(res);
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+    }
+  });
+
+  app.post('/api/tasks/:id/pr/draft', async (c) => {
+    const task = runtime.getTask(c.req.param('id'));
+    if (!task) return c.json({ error: 'Task not found' }, 404);
+    try {
+      const draft = await generatePrDraft(runtime, task);
+      return c.json(draft);
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+    }
+  });
+
+  app.post('/api/tasks/:id/pr/create', async (c) => {
+    const task = runtime.getTask(c.req.param('id'));
+    if (!task) return c.json({ error: 'Task not found' }, 404);
+    let rawBody: unknown;
+    try {
+      rawBody = await c.req.json();
+    } catch {
+      return c.json({ error: 'Invalid JSON body' }, 400);
+    }
+    const parsed = CreatePrInputSchema.safeParse(rawBody);
+    if (!parsed.success) {
+      return c.json({ error: parsed.error.flatten() }, 400);
+    }
+    try {
+      const created = await createTaskPr(task, parsed.data);
+      return c.json(created, 201);
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+    }
+  });
+
+  app.get('/api/tasks/:id/pr/status', async (c) => {
+    const task = runtime.getTask(c.req.param('id'));
+    if (!task) return c.json({ error: 'Task not found' }, 404);
+    try {
+      const status = await getTaskPrStatus(task);
+      return c.json(status);
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+    }
+  });
+
+  app.post('/api/tasks/:id/pr/fix-ci', async (c) => {
+    const task = runtime.getTask(c.req.param('id'));
+    if (!task) return c.json({ error: 'Task not found' }, 404);
+    let rawBody: unknown = {};
+    try {
+      rawBody = await c.req.json();
+    } catch {
+      rawBody = {};
+    }
+    const parsed = FixPrCiInputSchema.safeParse(rawBody);
+    if (!parsed.success) {
+      return c.json({ error: parsed.error.flatten() }, 400);
+    }
+    try {
+      const result = await triggerPrCiAutoFix(runtime, task, parsed.data);
+      return c.json(result);
     } catch (err) {
       return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
     }

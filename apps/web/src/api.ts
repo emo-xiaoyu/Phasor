@@ -70,6 +70,8 @@ import type {
   CreateBotGroupInput,
   CreateBotJobInput,
   CreateBotProfileInput,
+  CreatePrInput,
+  CreatePrResponse,
   CreateQuotaProfileInput,
   CreateSkillInput,
   CreateSubTopicInput,
@@ -82,6 +84,8 @@ import type {
   EventNode,
   ExecuteSlashCommandInput,
   ExecuteSlashCommandResult,
+  FixPrCiInput,
+  FixPrCiResponse,
   ForkNodeInput,
   GitOverview,
   HandoverInput,
@@ -105,6 +109,8 @@ import type {
   PluginPackageResult,
   PluginRegistrySource,
   PluginUiSlot,
+  PrDraftResponse,
+  PrStatusResponse,
   ProviderBalanceSnapshot,
   ProviderModelSpec,
   QuotaProfile,
@@ -1432,6 +1438,22 @@ export const api = {
   deleteArena: (id: string) =>
     request<{ ok: boolean }>(`/api/arenas/${encodeURIComponent(id)}`, {
       method: 'DELETE'
+    }),
+  draftTaskPr: (taskId: string) =>
+    request<PrDraftResponse>(`/api/tasks/${encodeURIComponent(taskId)}/pr/draft`, {
+      method: 'POST'
+    }),
+  createTaskPr: (taskId: string, input: CreatePrInput) =>
+    request<CreatePrResponse>(`/api/tasks/${encodeURIComponent(taskId)}/pr/create`, {
+      method: 'POST',
+      body: JSON.stringify(input)
+    }),
+  getTaskPrStatus: (taskId: string) =>
+    request<PrStatusResponse>(`/api/tasks/${encodeURIComponent(taskId)}/pr/status`),
+  fixTaskPrCi: (taskId: string, input?: FixPrCiInput) =>
+    request<FixPrCiResponse>(`/api/tasks/${encodeURIComponent(taskId)}/pr/fix-ci`, {
+      method: 'POST',
+      body: JSON.stringify(input ?? {})
     })
 };
 
