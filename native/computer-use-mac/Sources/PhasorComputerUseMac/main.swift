@@ -270,43 +270,56 @@ func clipboardSet(_ text: String) -> [String: Any] {
     return ["ok": ok]
 }
 
+private func doubleValue(_ dict: [String: Any], _ key: String, fallback: Double) -> Double {
+    if let d = dict[key] as? Double { return d }
+    if let i = dict[key] as? Int { return Double(i) }
+    if let n = dict[key] as? NSNumber { return n.doubleValue }
+    return fallback
+}
+
 #if canImport(ScreenCaptureKit)
+@available(macOS 14.0, *)
+private func captureViaScreenCaptureKitAsync(wid: Int?, region: [String: Any]?) async -> CGImage? {
+    guard let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true) else {
+        return nil
+    }
+    let filter: SCContentFilter
+    let config = SCStreamConfiguration()
+    config.showsCursor = false
+
+    if let wid = wid, let targetWin = content.windows.first(where: { Int($0.windowID) == wid }) {
+        filter = SCContentFilter(desktopIndependentWindow: targetWin)
+        config.width = max(1, Int(targetWin.frame.width))
+        config.height = max(1, Int(targetWin.frame.height))
+    } else if let display = content.displays.first {
+        filter = SCContentFilter(display: display, excludingWindows: [])
+        if let r = region {
+            let rx = doubleValue(r, "x", fallback: 0)
+            let ry = doubleValue(r, "y", fallback: 0)
+            let rw = doubleValue(r, "width", fallback: Double(display.width))
+            let rh = doubleValue(r, "height", fallback: Double(display.height))
+            let rect = CGRect(x: rx, y: ry, width: rw, height: rh)
+            config.sourceRect = rect
+            config.width = max(1, Int(rect.width))
+            config.height = max(1, Int(rect.height))
+        } else {
+            config.width = display.width
+            config.height = display.height
+        }
+    } else {
+        return nil
+    }
+
+    return try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+}
+
 @available(macOS 14.0, *)
 func captureViaScreenCaptureKit(wid: Int?, region: [String: Any]?) -> CGImage? {
     let sem = DispatchSemaphore(value: 0)
     var captured: CGImage?
     Task {
-        defer { sem.signal() }
-        guard let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true) else {
-            return
-        }
-        let filter: SCContentFilter
-        let config = SCStreamConfiguration()
-        config.showsCursor = false
-        if let wid = wid, let targetWin = content.windows.first(where: { Int($0.windowID) == wid }) {
-            filter = SCContentFilter(desktopIndependentWindow: targetWin)
-            config.width = max(1, Int(targetWin.frame.width))
-            config.height = max(1, Int(targetWin.frame.height))
-        } else if let display = content.displays.first {
-            filter = SCContentFilter(display: display, excludingWindows: [])
-            if let r = region {
-                let rect = CGRect(
-                    x: (r["x"] as? Double) ?? Double((r["x"] as? Int) ?? 0),
-                    y: (r["y"] as? Double) ?? Double((r["y"] as? Int) ?? 0),
-                    width: (r["width"] as? Double) ?? Double((r["width"] as? Int) ?? display.width),
-                    height: (r["height"] as? Double) ?? Double((r["height"] as? Int) ?? display.height)
-                )
-                config.sourceRect = rect
-                config.width = max(1, Int(rect.width))
-                config.height = max(1, Int(rect.height))
-            } else {
-                config.width = display.width
-                config.height = display.height
-            }
-        } else {
-            return
-        }
-        captured = try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+        captured = await captureViaScreenCaptureKitAsync(wid: wid, region: region)
+        sem.signal()
     }
     _ = sem.wait(timeout: .now() + 6.0)
     return captured
@@ -329,12 +342,11 @@ func captureScreenshot(wid: Int?, region: [String: Any]?) -> [String: Any]? {
                 [.boundsIgnoreFraming, .bestResolution]
             )
         } else if let r = region {
-            let rect = CGRect(
-                x: (r["x"] as? Double) ?? Double((r["x"] as? Int) ?? 0),
-                y: (r["y"] as? Double) ?? Double((r["y"] as? Int) ?? 0),
-                width: (r["width"] as? Double) ?? Double((r["width"] as? Int) ?? 1),
-                height: (r["height"] as? Double) ?? Double((r["height"] as? Int) ?? 1)
-            )
+            let rx = doubleValue(r, "x", fallback: 0)
+            let ry = doubleValue(r, "y", fallback: 0)
+            let rw = doubleValue(r, "width", fallback: 1)
+            let rh = doubleValue(r, "height", fallback: 1)
+            let rect = CGRect(x: rx, y: ry, width: rw, height: rh)
             cgImage = CGWindowListCreateImage(rect, .optionOnScreenOnly, kCGNullWindowID, [.bestResolution])
         } else {
             cgImage = CGWindowListCreateImage(.infinite, .optionOnScreenOnly, kCGNullWindowID, [.bestResolution])
