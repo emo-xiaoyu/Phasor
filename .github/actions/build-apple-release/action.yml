@@ -1,0 +1,129 @@
+name: Build Apple Release Artifacts (macOS Desktop + iOS IPA)
+description: Builds Phasor macOS Desktop installers (arm64 + x64 with universal native helpers) and iOS unsigned IPA on a single macOS runner.
+
+inputs:
+  github-token:
+    description: GitHub token passed to electron-builder
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Setup pnpm
+      uses: pnpm/action-setup@v5
+      with:
+        version: 10
+
+    - name: Setup Node.js
+      uses: actions/setup-node@v5
+      with:
+        node-version: 22
+        cache: pnpm
+
+    - name: Setup Rust toolchain
+      uses: dtolnay/rust-toolchain@stable
+      with:
+        targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+    - name: Build Universal Rust Native Helpers (arm64 + x86_64)
+      shell: bash
+      continue-on-error: true
+      run: |
+        set -euo pipefail
+        for dir in native/resource-monitor native/terminal-host; do
+          bin="phasor-$(basename "$dir")"
+          if cargo build --release --target aarch64-apple-darwin --manifest-path "$dir/Cargo.toml" && \
+             cargo build --release --target x86_64-apple-darwin --manifest-path "$dir/Cargo.toml"; then
+            mkdir -p "$dir/target/release"
+            lipo -create \
+              "$dir/target/aarch64-apple-darwin/release/$bin" \
+              "$dir/target/x86_64-apple-darwin/release/$bin" \
+              -output "$dir/target/release/$bin"
+            file "$dir/target/release/$bin"
+          else
+            cargo build --release --manifest-path "$dir/Cargo.toml"
+          fi
+        done
+
+    - name: Build Universal macOS Swift Helper (arm64 + x86_64)
+      shell: bash
+      continue-on-error: true
+      run: |
+        set -euo pipefail
+        mkdir -p native/computer-use-mac/.build/release
+        if swift build -c release --arch arm64 --arch x86_64 --package-path native/computer-use-mac; then
+          BIN_DIR=$(swift build -c release --arch arm64 --arch x86_64 --package-path native/computer-use-mac --show-bin-path)
+          SRC_BIN="$BIN_DIR/phasor-computer-use-mac"
+          DEST_BIN="native/computer-use-mac/.build/release/phasor-computer-use-mac"
+          if [ -f "$SRC_BIN" ] && [ "$SRC_BIN" != "$DEST_BIN" ]; then
+            cp -f "$SRC_BIN" "$DEST_BIN"
+          fi
+          file "$DEST_BIN"
+        else
+          swift build -c release --package-path native/computer-use-mac
+        fi
+
+    - name: Build Workspace & Stage Native Helpers
+      shell: bash
+      run: |
+        set -euo pipefail
+        pnpm install --frozen-lockfile
+        pnpm build
+        pnpm --filter @phasor/desktop run bundle:daemon
+
+    - name: Package macOS Electron Installers (arm64 + x64)
+      shell: bash
+      env:
+        CSC_IDENTITY_AUTO_DISCOVERY: false
+        GH_TOKEN: ${{ inputs.github-token }}
+      run: pnpm --filter @phasor/desktop exec electron-builder --mac --publish never
+
+    - name: Upload macOS Desktop Artifacts
+      uses: actions/upload-artifact@v6
+      with:
+        name: phasor-desktop-mac
+        path: |
+          release/*.dmg
+          release/*.zip
+          release/*.blockmap
+          release/latest*.yml
+        if-no-files-found: error
+
+    - name: Install XcodeGen
+      shell: bash
+      run: brew install xcodegen
+
+    - name: Generate Xcode Project & Build Unsigned iOS IPA
+      shell: bash
+      working-directory: apps/mobile/ios
+      run: |
+        set -euo pipefail
+        xcodegen generate
+        VERSION=$(node -p "require('../../../package.json').version")
+        xcodebuild build \
+          -project PhasorMobile.xcodeproj \
+          -scheme PhasorMobile \
+          -configuration Release \
+          -sdk iphoneos \
+          -derivedDataPath build/DerivedData \
+          CODE_SIGNING_ALLOWED=NO \
+          CODE_SIGNING_REQUIRED=NO \
+          CODE_SIGN_IDENTITY=""
+        APP_PATH=$(find build/DerivedData/Build/Products/Release-iphoneos -maxdepth 2 -name "*.app" | head -n 1)
+        if [ -z "$APP_PATH" ]; then
+          echo "Expected built iOS .app bundle under build/DerivedData/Build/Products/Release-iphoneos" >&2
+          exit 1
+        fi
+        echo "Built iOS app bundle: $APP_PATH"
+        mkdir -p build/ipa/Payload "$GITHUB_WORKSPACE/release-mobile"
+        rm -rf build/ipa/Payload/*.app
+        cp -R "$APP_PATH" build/ipa/Payload/
+        (cd build/ipa && zip -qry "$GITHUB_WORKSPACE/release-mobile/Phasor-${VERSION}-ios-unsigned.ipa" Payload)
+        ls -lh "$GITHUB_WORKSPACE/release-mobile/"
+
+    - name: Upload iOS Unsigned IPA Artifact
+      uses: actions/upload-artifact@v6
+      with:
+        name: phasor-mobile-ios
+        path: release-mobile/Phasor-*-ios-unsigned.ipa
+        if-no-files-found: error

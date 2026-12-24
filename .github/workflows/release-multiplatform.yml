@@ -5,6 +5,17 @@ on:
     tags:
       - 'v*'
   workflow_dispatch:
+    inputs:
+      mac_runner:
+        description: Primary macOS runner pool (auto uses macos-15-intel with automatic arm64 fallback)
+        required: false
+        default: auto
+        type: choice
+        options:
+          - auto
+          - macos-15-intel
+          - macos-15
+          - macos-26
 
 permissions:
   contents: write
@@ -14,11 +25,11 @@ jobs:
     name: Verify TypeScript, Lint & Tests
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v5
         with:
           version: 10
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
           cache: pnpm
@@ -38,19 +49,16 @@ jobs:
           - os: windows-latest
             platform: win
             rust_targets: 'native/resource-monitor native/terminal-host native/computer-use-win'
-          - os: macos-15
-            platform: mac
-            rust_targets: 'native/resource-monitor native/terminal-host'
           - os: ubuntu-latest
             platform: linux
             rust_targets: 'native/resource-monitor native/terminal-host'
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v5
         with:
           version: 10
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
           cache: pnpm
@@ -63,11 +71,6 @@ jobs:
           for dir in ${{ matrix.rust_targets }}; do
             cargo build --release --manifest-path "$dir/Cargo.toml"
           done
-
-      - name: Build macOS Swift Helper
-        if: matrix.platform == 'mac'
-        continue-on-error: true
-        run: swift build -c release --package-path native/computer-use-mac
 
       - name: Build Workspace & Stage Native Helpers
         run: |
@@ -100,7 +103,7 @@ jobs:
       - name: Upload Unsigned Windows Installer for SignPath
         if: matrix.platform == 'win' && steps.signpath_cfg.outputs.enabled == 'true'
         id: upload_unsigned_win
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: signpath-unsigned-win
           path: release/Phasor-*-win-x64-setup.exe
@@ -155,34 +158,134 @@ jobs:
             console.log("Updated latest.yml for signed Windows installer:", { target, size });
           ' "$TARGET_EXE"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: phasor-desktop-${{ matrix.platform }}
           path: |
             release/*.exe
-            release/*.dmg
-            release/*.zip
             release/*.AppImage
             release/*.deb
             release/*.blockmap
             release/latest*.yml
           if-no-files-found: ignore
 
+  # Consolidate macOS Desktop + iOS IPA onto a single macOS runner with automatic
+  # multi-pool failover (macos-15-intel -> macos-15 -> macos-26) so Apple Silicon
+  # pool capacity spikes never abort a release.
+  apple-primary:
+    name: Build Apple (macOS + iOS) [Primary]
+    needs: verify
+    continue-on-error: true
+    runs-on: ${{ (inputs.mac_runner && inputs.mac_runner != 'auto') && inputs.mac_runner || 'macos-15-intel' }}
+    outputs:
+      started: ${{ steps.acquire.outputs.started }}
+      succeeded: ${{ steps.done.outputs.succeeded }}
+    steps:
+      - name: Mark runner acquired
+        id: acquire
+        run: echo "started=true" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v5
+
+      - name: Build macOS Desktop & iOS Unsigned IPA
+        uses: ./.github/actions/build-apple-release
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Mark Apple build succeeded
+        id: done
+        run: echo "succeeded=true" >> "$GITHUB_OUTPUT"
+
+  apple-fallback-1:
+    name: Build Apple (macOS + iOS) [Fallback Pool 1]
+    needs: [verify, apple-primary]
+    if: >-
+      always() &&
+      needs.verify.result == 'success' &&
+      needs.apple-primary.outputs.started != 'true'
+    continue-on-error: true
+    runs-on: ${{ inputs.mac_runner == 'macos-15' && 'macos-15-intel' || 'macos-15' }}
+    outputs:
+      started: ${{ steps.acquire.outputs.started }}
+      succeeded: ${{ steps.done.outputs.succeeded }}
+    steps:
+      - name: Mark runner acquired
+        id: acquire
+        run: echo "started=true" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v5
+
+      - name: Build macOS Desktop & iOS Unsigned IPA
+        uses: ./.github/actions/build-apple-release
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Mark Apple build succeeded
+        id: done
+        run: echo "succeeded=true" >> "$GITHUB_OUTPUT"
+
+  apple-fallback-2:
+    name: Build Apple (macOS + iOS) [Fallback Pool 2]
+    needs: [verify, apple-primary, apple-fallback-1]
+    if: >-
+      always() &&
+      needs.verify.result == 'success' &&
+      needs.apple-primary.outputs.started != 'true' &&
+      needs.apple-fallback-1.outputs.started != 'true'
+    runs-on: ${{ inputs.mac_runner == 'macos-26' && 'macos-15-intel' || 'macos-26' }}
+    outputs:
+      started: ${{ steps.acquire.outputs.started }}
+      succeeded: ${{ steps.done.outputs.succeeded }}
+    steps:
+      - name: Mark runner acquired
+        id: acquire
+        run: echo "started=true" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v5
+
+      - name: Build macOS Desktop & iOS Unsigned IPA
+        uses: ./.github/actions/build-apple-release
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Mark Apple build succeeded
+        id: done
+        run: echo "succeeded=true" >> "$GITHUB_OUTPUT"
+
+  apple-status:
+    name: Verify Apple Build Gate
+    needs: [verify, apple-primary, apple-fallback-1, apple-fallback-2]
+    if: always() && needs.verify.result == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Assert macOS & iOS release artifacts succeeded
+        run: |
+          if [ "${{ needs.apple-primary.outputs.succeeded }}" = "true" ]; then
+            echo "Apple release build succeeded on primary runner."
+          elif [ "${{ needs.apple-fallback-1.outputs.succeeded }}" = "true" ]; then
+            echo "Apple release build succeeded on fallback pool 1 runner."
+          elif [ "${{ needs.apple-fallback-2.outputs.succeeded }}" = "true" ]; then
+            echo "Apple release build succeeded on fallback pool 2 runner."
+          else
+            echo "::error::Apple release build (macOS Desktop + iOS IPA) did not succeed on any runner pool."
+            exit 1
+          fi
+
   android:
     name: Build Android APK & Play AAB
     needs: verify
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Setup JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
 
       - name: Setup Gradle 8.9
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v5
         with:
           gradle-version: '8.9'
 
@@ -219,59 +322,23 @@ jobs:
           fi
           ls -lh "$GITHUB_WORKSPACE/release-mobile/"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: phasor-mobile-android
           path: release-mobile/Phasor-*-android.*
 
-  ios:
-    name: Build iOS Unsigned IPA
-    needs: verify
-    runs-on: macos-15
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Install XcodeGen
-        run: brew install xcodegen
-
-      - name: Generate Xcode Project & Build Unsigned iOS IPA
-        working-directory: apps/mobile/ios
-        run: |
-          xcodegen generate
-          VERSION=$(node -p "require('../../../package.json').version")
-          xcodebuild build \
-            -project PhasorMobile.xcodeproj \
-            -scheme PhasorMobile \
-            -configuration Release \
-            -sdk iphoneos \
-            -derivedDataPath build/DerivedData \
-            CODE_SIGNING_ALLOWED=NO \
-            CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGN_IDENTITY=""
-          APP_PATH=$(find build/DerivedData/Build/Products/Release-iphoneos -maxdepth 2 -name "*.app" | head -n 1)
-          echo "Built iOS app bundle: $APP_PATH"
-          mkdir -p build/ipa/Payload "$GITHUB_WORKSPACE/release-mobile"
-          cp -R "$APP_PATH" build/ipa/Payload/
-          (cd build/ipa && zip -qry "$GITHUB_WORKSPACE/release-mobile/Phasor-${VERSION}-ios-unsigned.ipa" Payload)
-          ls -lh "$GITHUB_WORKSPACE/release-mobile/"
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: phasor-mobile-ios
-          path: release-mobile/Phasor-*-ios-unsigned.ipa
-
   publish-release:
     name: Publish GitHub Release (Desktop + Android + iOS)
-    needs: [desktop, android, ios]
+    needs: [desktop, android, apple-status]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Download All Platform Installers
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v7
         with:
           path: release-artifacts
           pattern: phasor-*
@@ -281,7 +348,7 @@ jobs:
         run: ls -lh release-artifacts/
 
       - name: Create & Upload GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           name: Phasor ${{ github.ref_name }} — Local-First Multi-Agent Orchestration Workbench / 本地优先多 Agent 编排工作台
           draft: false
