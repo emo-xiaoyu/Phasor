@@ -36,6 +36,8 @@ export const MESSAGES = {
       botOn: 'Bot 已开启',
       botOff: '开启 Bot',
       openBotDock: '呼出 / 收起个人助手坞 (Ctrl + .)',
+      arena: '方案擂台',
+      openArena: '打开 AI 方案擂台（多引擎隔离 Worktree 并行对比）',
       loadingView: '正在加载模块...',
       errorBoundary: {
         title: '当前视图发生渲染异常',
@@ -1709,6 +1711,8 @@ export const MESSAGES = {
       botOn: 'Bot Active',
       botOff: 'Enable Bot',
       openBotDock: 'Toggle Personal Assistant Dock (Ctrl + .)',
+      arena: 'Arena',
+      openArena: 'Open Agent Arena (Parallel Isolated Worktree Comparison)',
       loadingView: 'Loading module...',
       errorBoundary: {
         title: 'View failed to render',

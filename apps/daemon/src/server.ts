@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { type ServerType, serve } from '@hono/node-server';
 import { Hono } from 'hono';
 import { type WebSocket, WebSocketServer } from 'ws';
+import { registerArenaRoutes } from './routes/arena.js';
 import { registerBotRoutes } from './routes/bot.js';
 import {
   type AccessControlConfig,
@@ -18,6 +19,7 @@ import {
 import { registerSystemRoutes } from './routes/system.js';
 import { registerTaskRoutes } from './routes/tasks.js';
 import { PhasorRuntime } from './runtime.js';
+import { ArenaManager } from './services/arena.js';
 import { HeartbeatScheduler } from './services/heartbeat.js';
 import { generateAccessToken, PairingManager } from './services/pairing.js';
 import { RemoteBridgeManager } from './services/remote-bridge.js';
@@ -104,6 +106,7 @@ export function createDaemonApp(params: {
   heartbeatScheduler?: HeartbeatScheduler;
   workflowEngine?: WorkflowEngine;
   resourceMonitor?: ResourceMonitorService;
+  arenaManager?: ArenaManager;
   getBoundHost?: () => string;
   getRebindError?: () => string | null;
   onRebindHost?: (nextHost: '127.0.0.1' | '0.0.0.0') => void;
@@ -135,6 +138,7 @@ export function createDaemonApp(params: {
       getTerminalTaskPids: () => terminals.getTaskPids(),
       onLog: (level, msg) => runtime.log(level, 'resources', msg)
     }),
+    arenaManager = new ArenaManager(dataDir, runtime),
     getBoundHost,
     getRebindError,
     onRebindHost,
@@ -170,6 +174,7 @@ export function createDaemonApp(params: {
     onRotateAccessToken
   });
   registerTaskRoutes(app, runtime, terminals);
+  registerArenaRoutes(app, arenaManager);
   registerBotRoutes(app, runtime);
 
   app.all('/api/*', (c) => {
@@ -327,6 +332,7 @@ export function startDaemon(options: DaemonOptions = {}) {
     }
   };
 
+  const arenaManager = new ArenaManager(dataDir, runtime);
   let triggerShutdown: (() => void) | undefined;
   let scheduleRebind: ((nextHost: '127.0.0.1' | '0.0.0.0') => void) | undefined;
 
@@ -338,6 +344,7 @@ export function startDaemon(options: DaemonOptions = {}) {
     dataDir,
     bundleMtimeMs,
     webDistDir,
+    arenaManager,
     remoteBridge,
     pairingManager,
     tunnelManager,
@@ -561,6 +568,7 @@ export function startDaemon(options: DaemonOptions = {}) {
 
   const cleanup = () => {
     unsubscribe();
+    arenaManager.dispose();
     tunnelManager.dispose();
     resourceMonitor.stop();
     heartbeatScheduler.stop();

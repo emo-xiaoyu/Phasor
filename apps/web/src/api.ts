@@ -28,6 +28,8 @@ export interface AppUpdateDownloadInfo {
 import type {
   AcpProbeResult,
   ActivePluginTheme,
+  AdoptArenaWinnerInput,
+  AdoptArenaWinnerResponse,
   AgentDetection,
   AgentId,
   AgentInstallJob,
@@ -36,6 +38,7 @@ import type {
   AgentSlashCommand,
   AllowedToolRule,
   ApprovalRequest,
+  ArenaSession,
   Artifact,
   AuthStatusResponse,
   BotActionKind,
@@ -63,6 +66,7 @@ import type {
   ChannelWebhook,
   ComputerActionAuditRecord,
   ConnectRuntimeTargetInput,
+  CreateArenaInput,
   CreateBotGroupInput,
   CreateBotJobInput,
   CreateBotProfileInput,
@@ -1406,6 +1410,28 @@ export const api = {
     request<Record<string, unknown>>('/api/browser/recipes/run', {
       method: 'POST',
       body: JSON.stringify(input)
+    }),
+  listArenas: () => request<{ arenas: ArenaSession[] }>('/api/arenas'),
+  createArena: (input: CreateArenaInput) =>
+    request<ArenaSession>('/api/arenas', {
+      method: 'POST',
+      body: JSON.stringify(input)
+    }),
+  getArena: (id: string, includeDiff = true) =>
+    request<ArenaSession>(`/api/arenas/${encodeURIComponent(id)}?diff=${includeDiff ? '1' : '0'}`),
+  runArenaTests: (id: string, taskId?: string) =>
+    request<ArenaSession>(`/api/arenas/${encodeURIComponent(id)}/test`, {
+      method: 'POST',
+      body: JSON.stringify(taskId ? { taskId } : {})
+    }),
+  adoptArenaWinner: (id: string, input: AdoptArenaWinnerInput) =>
+    request<AdoptArenaWinnerResponse>(`/api/arenas/${encodeURIComponent(id)}/adopt`, {
+      method: 'POST',
+      body: JSON.stringify(input)
+    }),
+  deleteArena: (id: string) =>
+    request<{ ok: boolean }>(`/api/arenas/${encodeURIComponent(id)}`, {
+      method: 'DELETE'
     })
 };
 
