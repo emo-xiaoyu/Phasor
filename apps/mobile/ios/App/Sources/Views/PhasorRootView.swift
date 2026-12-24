@@ -8,7 +8,7 @@ struct PhasorRootView: View {
     @State private var isKeyboardVisible = false
 
     private var pendingBadgeCount: Int {
-        store.approvals.count + store.questions.count
+        store.approvals.count + store.questions.count + store.browserOriginApprovals.count
     }
 
     var body: some View {
@@ -40,17 +40,46 @@ struct PhasorRootView: View {
             } else {
                 NavigationStack(path: $navPath) {
                     ZStack(alignment: .bottom) {
-                        Group {
-                            switch activeTab {
-                            case 0:
-                                TaskListView(store: store)
-                            case 1:
-                                BotChatView(store: store, isKeyboardVisible: isKeyboardVisible)
-                            default:
-                                HostSettingsView(store: store)
+                        VStack(spacing: 0) {
+                            if let activity = store.browserActivity, activity.isActive {
+                                BrowserActivityHudBanner(
+                                    activity: activity,
+                                    busy: store.browserBusy,
+                                    onStop: {
+                                        store.stopBrowserActivity(
+                                            taskId: activity.taskId.isEmpty ? nil : activity.taskId
+                                        )
+                                    }
+                                )
+                                .padding(.horizontal, 14)
+                                .padding(.top, 8)
                             }
+                            if let originReq = store.browserOriginApprovals.first {
+                                BrowserOriginApprovalCard(
+                                    request: originReq,
+                                    busy: store.browserBusy,
+                                    onDecide: { decision in
+                                        store.decideBrowserOriginApproval(
+                                            requestId: originReq.requestId,
+                                            decision: decision
+                                        )
+                                    }
+                                )
+                                .padding(.horizontal, 14)
+                                .padding(.top, 8)
+                            }
+                            Group {
+                                switch activeTab {
+                                case 0:
+                                    TaskListView(store: store)
+                                case 1:
+                                    BotChatView(store: store, isKeyboardVisible: isKeyboardVisible)
+                                default:
+                                    HostSettingsView(store: store)
+                                }
+                            }
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
                         }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
 
                         if !isKeyboardVisible {
                             floatingLiquidGlassTabBar

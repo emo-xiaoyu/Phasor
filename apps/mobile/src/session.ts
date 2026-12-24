@@ -1,5 +1,10 @@
 import { PhasorClient } from '@phasor/client-sdk';
-import type { MobileDeviceRegistration } from '@phasor/protocol';
+import type {
+  BrowserActivityState,
+  BrowserOriginApprovalDecision,
+  BrowserOriginApprovalRequest,
+  MobileDeviceRegistration
+} from '@phasor/protocol';
 import {
   createCapacitorMobileBridge,
   type MobilePushActionEvent,
@@ -72,6 +77,42 @@ export class MobileDaemonSession {
         supportsTwoWayAudio: this.bridge.isNative
       })
     });
+  }
+
+  async getBrowserActivity(taskId?: string): Promise<BrowserActivityState> {
+    const query = taskId ? `?taskId=${encodeURIComponent(taskId)}` : '';
+    return this.client.http.request<BrowserActivityState>(`/api/browser/activity${query}`);
+  }
+
+  async stopBrowserActivity(taskId?: string): Promise<BrowserActivityState> {
+    return this.client.http.request<BrowserActivityState>('/api/browser/activity/stop', {
+      method: 'POST',
+      body: JSON.stringify(taskId ? { taskId } : {})
+    });
+  }
+
+  async listBrowserOriginApprovals(taskId?: string): Promise<BrowserOriginApprovalRequest[]> {
+    const query = taskId ? `?taskId=${encodeURIComponent(taskId)}` : '';
+    return this.client.http.request<BrowserOriginApprovalRequest[]>(
+      `/api/browser/origin-approvals${query}`
+    );
+  }
+
+  async decideBrowserOriginApproval(
+    requestId: string,
+    decision: BrowserOriginApprovalDecision
+  ): Promise<{ ok: boolean }> {
+    if (!this.isUnlocked()) {
+      const ok = await this.unlock('Verify identity to approve browser origin access');
+      if (!ok) throw new Error('MOBILE_LOCKED: Biometric unlock is required.');
+    }
+    return this.client.http.request<{ ok: boolean }>(
+      `/api/browser/origin-approvals/${encodeURIComponent(requestId)}/decide`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ decision })
+      }
+    );
   }
 
   async handlePushAction(action: MobilePushActionEvent): Promise<{ handled: boolean }> {

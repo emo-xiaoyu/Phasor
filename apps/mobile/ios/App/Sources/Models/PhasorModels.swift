@@ -562,6 +562,81 @@ public struct MobileSyncPluginResponse: Decodable {
     public let detail: String?
 }
 
+public struct BrowserActivityState: Codable, Hashable {
+    public let taskId: String
+    public let tabId: String?
+    public let status: String
+    public let agentId: String?
+    public let model: String?
+    public let actionLabel: String?
+    public let stepCount: Int
+    public let startedAt: String?
+    public let updatedAt: String?
+    public let subagentRunId: String?
+
+    public var isActive: Bool {
+        status == "running" || status == "waiting_origin"
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case taskId, tabId, status, agentId, model, actionLabel, stepCount, startedAt, updatedAt, subagentRunId
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        taskId = try c.decodeIfPresent(String.self, forKey: .taskId) ?? ""
+        tabId = try c.decodeIfPresent(String.self, forKey: .tabId)
+        status = try c.decodeIfPresent(String.self, forKey: .status) ?? "idle"
+        agentId = try c.decodeIfPresent(String.self, forKey: .agentId)
+        model = try c.decodeIfPresent(String.self, forKey: .model)
+        actionLabel = try c.decodeIfPresent(String.self, forKey: .actionLabel)
+        stepCount = try c.decodeIfPresent(Int.self, forKey: .stepCount) ?? 0
+        startedAt = try c.decodeIfPresent(String.self, forKey: .startedAt)
+        updatedAt = try c.decodeIfPresent(String.self, forKey: .updatedAt)
+        subagentRunId = try c.decodeIfPresent(String.self, forKey: .subagentRunId)
+    }
+}
+
+public struct BrowserOriginApprovalRequest: Codable, Identifiable, Hashable {
+    public let requestId: String
+    public let taskId: String
+    public let origin: String
+    public let url: String
+    public let reason: String
+    public let createdAt: String?
+
+    public var id: String { requestId }
+
+    enum CodingKeys: String, CodingKey {
+        case requestId, taskId, origin, url, reason, createdAt
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        requestId = try c.decode(String.self, forKey: .requestId)
+        taskId = try c.decodeIfPresent(String.self, forKey: .taskId) ?? ""
+        origin = try c.decode(String.self, forKey: .origin)
+        url = try c.decodeIfPresent(String.self, forKey: .url) ?? ""
+        reason = try c.decodeIfPresent(String.self, forKey: .reason) ?? ""
+        createdAt = try c.decodeIfPresent(String.self, forKey: .createdAt)
+    }
+}
+
+public struct BrowserOriginApprovalResolved: Codable, Hashable {
+    public let requestId: String
+    public let taskId: String?
+    public let origin: String?
+    public let decision: String?
+}
+
+public struct BrowserStopRequest: Encodable {
+    public let taskId: String?
+}
+
+public struct BrowserOriginDecisionRequest: Encodable {
+    public let decision: String
+}
+
 public struct TaskDeletedPayload: Decodable {
     public let id: String
 }
@@ -579,6 +654,9 @@ public enum IncomingWsEvent: Decodable {
     case botMessage(BotMessage)
     case botDelta(BotDeltaPayload)
     case pluginsUpdated
+    case browserActivityChanged(BrowserActivityState)
+    case browserOriginApprovalRequested(BrowserOriginApprovalRequest)
+    case browserOriginApprovalResolved(BrowserOriginApprovalResolved)
     case ignored(String)
 
     private enum CodingKeys: String, CodingKey {
@@ -613,6 +691,12 @@ public enum IncomingWsEvent: Decodable {
             self = .botDelta(try c.decode(BotDeltaPayload.self, forKey: .payload))
         case "plugins.updated":
             self = .pluginsUpdated
+        case "browser.activity_changed":
+            self = .browserActivityChanged(try c.decode(BrowserActivityState.self, forKey: .payload))
+        case "browser.origin_approval_requested":
+            self = .browserOriginApprovalRequested(try c.decode(BrowserOriginApprovalRequest.self, forKey: .payload))
+        case "browser.origin_approval_resolved":
+            self = .browserOriginApprovalResolved(try c.decode(BrowserOriginApprovalResolved.self, forKey: .payload))
         default:
             self = .ignored(event)
         }

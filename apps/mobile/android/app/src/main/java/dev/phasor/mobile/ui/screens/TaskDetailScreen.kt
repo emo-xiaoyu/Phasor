@@ -60,6 +60,8 @@ import androidx.core.content.ContextCompat
 import dev.phasor.mobile.data.VoiceUiState
 import dev.phasor.mobile.model.*
 import dev.phasor.mobile.ui.components.AgentBrandIcon
+import dev.phasor.mobile.ui.components.BrowserActivityHudBanner
+import dev.phasor.mobile.ui.components.BrowserOriginApprovalCard
 import dev.phasor.mobile.ui.components.ModelBrandIcon
 import dev.phasor.mobile.ui.components.PhasorMarkdownText
 import dev.phasor.mobile.ui.components.ProcessTraceIcon
@@ -185,7 +187,12 @@ fun TaskDetailScreen(
     onUpdateTaskSettings: (agentId: String?, model: String?, executionMode: String?) -> Unit,
     onFollowUpDelegation: (runId: String, prompt: String) -> Unit,
     onCreateSubTopic: (parentTaskId: String, title: String, agentId: String, worktreeMode: String, initialPrompt: String) -> Unit,
-    onMergeSubTopic: () -> Unit
+    onMergeSubTopic: () -> Unit,
+    browserActivity: BrowserActivityState? = null,
+    browserOriginApprovals: List<BrowserOriginApprovalRequest> = emptyList(),
+    browserBusy: Boolean = false,
+    onStopBrowser: () -> Unit = {},
+    onDecideBrowserOrigin: (requestId: String, decision: String) -> Unit = { _, _ -> }
 ) {
     var promptText by remember { mutableStateOf("") }
     var sheetMode by remember { mutableStateOf<WorkbenchSheetMode?>(null) }
@@ -707,6 +714,24 @@ fun TaskDetailScreen(
                 .fillMaxSize()
                 .padding(padding)
         ) {
+            // Live Browser Subagent HUD & Origin Guard Approval (always top-visible when active)
+            if (browserActivity != null && browserActivity.isActive) {
+                BrowserActivityHudBanner(
+                    activity = browserActivity,
+                    busy = browserBusy,
+                    onStop = onStopBrowser,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                )
+            }
+            browserOriginApprovals.firstOrNull()?.let { originReq ->
+                BrowserOriginApprovalCard(
+                    request = originReq,
+                    busy = browserBusy,
+                    onDecide = { decision -> onDecideBrowserOrigin(originReq.requestId, decision) },
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                )
+            }
+
             // Inline Pending Approvals & HITL Questions (always top-visible when waiting)
             approvals.firstOrNull()?.let { approval ->
                 InlineApprovalCard(

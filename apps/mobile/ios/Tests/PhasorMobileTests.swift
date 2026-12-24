@@ -148,4 +148,47 @@ final class PhasorMobileTests: XCTestCase {
         XCTAssertEqual(reg.plugins.first?.name.pick(), "Linear 同步")
         XCTAssertEqual(reg.plugins.first?.author.name, "Phasor")
     }
+
+    func testBrowserHudAndOriginApprovalEventDecoding() throws {
+        let activityJson = """
+        {
+          "event": "browser.activity_changed",
+          "payload": {
+            "taskId": "task_42",
+            "status": "waiting_origin",
+            "agentId": "claude",
+            "actionLabel": "Navigate to billing portal",
+            "stepCount": 3
+          }
+        }
+        """.data(using: .utf8)!
+        let activityEvent = try JSONDecoder().decode(IncomingWsEvent.self, from: activityJson)
+        if case .browserActivityChanged(let state) = activityEvent {
+            XCTAssertTrue(state.isActive)
+            XCTAssertEqual(state.stepCount, 3)
+            XCTAssertEqual(state.actionLabel, "Navigate to billing portal")
+        } else {
+            XCTFail("Expected browserActivityChanged event")
+        }
+
+        let originJson = """
+        {
+          "event": "browser.origin_approval_requested",
+          "payload": {
+            "requestId": "req_browser_1",
+            "taskId": "task_42",
+            "origin": "https://console.cloud.google.com",
+            "url": "https://console.cloud.google.com/billing",
+            "reason": "External origin access requires user confirmation"
+          }
+        }
+        """.data(using: .utf8)!
+        let originEvent = try JSONDecoder().decode(IncomingWsEvent.self, from: originJson)
+        if case .browserOriginApprovalRequested(let req) = originEvent {
+            XCTAssertEqual(req.requestId, "req_browser_1")
+            XCTAssertEqual(req.origin, "https://console.cloud.google.com")
+        } else {
+            XCTFail("Expected browserOriginApprovalRequested event")
+        }
+    }
 }

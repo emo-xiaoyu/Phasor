@@ -190,4 +190,44 @@ class PhasorModelsTest {
         assertEquals("GitHub Issues 连接器", registry.plugins[0].name.pick(preferZh = true))
         assertEquals("GitHub Issues", registry.plugins[0].name.pick(preferZh = false))
     }
+
+    @Test
+    fun decodesBrowserHudAndOriginApprovalEvents() {
+        val activityRaw = """
+            {
+              "event": "browser.activity_changed",
+              "payload": {
+                "taskId": "task_1",
+                "status": "running",
+                "agentId": "claude",
+                "actionLabel": "Click Checkout Button",
+                "stepCount": 4,
+                "updatedAt": "2026-12-23T10:00:00Z"
+              }
+            }
+        """.trimIndent()
+        val activityEnv = json.decodeFromString<WsEnvelope>(activityRaw)
+        assertEquals("browser.activity_changed", activityEnv.event)
+        val activity = json.decodeFromJsonElement<dev.phasor.mobile.model.BrowserActivityState>(activityEnv.payload)
+        assertTrue(activity.isActive)
+        assertEquals(4, activity.stepCount)
+        assertEquals("Click Checkout Button", activity.actionLabel)
+
+        val originRaw = """
+            {
+              "event": "browser.origin_approval_requested",
+              "payload": {
+                "requestId": "orig_1",
+                "taskId": "task_1",
+                "origin": "https://dashboard.stripe.com",
+                "url": "https://dashboard.stripe.com/payments",
+                "reason": "Navigating to external origin"
+              }
+            }
+        """.trimIndent()
+        val originEnv = json.decodeFromString<WsEnvelope>(originRaw)
+        val req = json.decodeFromJsonElement<dev.phasor.mobile.model.BrowserOriginApprovalRequest>(originEnv.payload)
+        assertEquals("orig_1", req.requestId)
+        assertEquals("https://dashboard.stripe.com", req.origin)
+    }
 }

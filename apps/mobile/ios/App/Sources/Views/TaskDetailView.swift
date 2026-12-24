@@ -151,6 +151,30 @@ struct TaskDetailView: View {
 
             Divider()
 
+            if let activity = store.browserActivity,
+               activity.isActive,
+               activity.taskId.isEmpty || activity.taskId == taskId {
+                BrowserActivityHudBanner(
+                    activity: activity,
+                    busy: store.browserBusy,
+                    onStop: { store.stopBrowserActivity(taskId: taskId) }
+                )
+                .padding(.horizontal, 12)
+                .padding(.top, 8)
+            }
+
+            if let originReq = store.browserOriginApprovals.first(where: { $0.taskId.isEmpty || $0.taskId == taskId }) {
+                BrowserOriginApprovalCard(
+                    request: originReq,
+                    busy: store.browserBusy,
+                    onDecide: { decision in
+                        store.decideBrowserOriginApproval(requestId: originReq.requestId, decision: decision)
+                    }
+                )
+                .padding(.horizontal, 12)
+                .padding(.top, 8)
+            }
+
             if let approval = taskApprovals.first {
                 ApprovalBannerCard(approval: approval) { decision, optionId in
                     store.resolveApproval(id: approval.id, decision: decision, optionId: optionId)

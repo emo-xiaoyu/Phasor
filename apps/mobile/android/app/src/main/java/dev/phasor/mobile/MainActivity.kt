@@ -26,6 +26,8 @@ import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.phasor.mobile.ui.PhasorViewModel
+import dev.phasor.mobile.ui.components.BrowserActivityHudBanner
+import dev.phasor.mobile.ui.components.BrowserOriginApprovalCard
 import dev.phasor.mobile.ui.screens.*
 import dev.phasor.mobile.ui.theme.PhasorColors
 import dev.phasor.mobile.ui.theme.PhasorTheme
@@ -242,12 +244,23 @@ private fun PhasorAndroidApp(
             },
             onMergeSubTopic = {
                 viewModel.mergeSubTopicToParent(selectedTask.id, autoContinueParent = true)
+            },
+            browserActivity = state.browserActivity?.takeIf {
+                it.taskId.isBlank() || it.taskId == selectedTask.id
+            },
+            browserOriginApprovals = state.browserOriginApprovals.filter {
+                it.taskId.isBlank() || it.taskId == selectedTask.id
+            },
+            browserBusy = state.browserBusy,
+            onStopBrowser = { viewModel.stopBrowserActivity(selectedTask.id) },
+            onDecideBrowserOrigin = { reqId, decision ->
+                viewModel.decideBrowserOriginApproval(reqId, decision)
             }
         )
         return
     }
 
-    val pendingCount = state.approvals.size + state.questions.size
+    val pendingCount = state.approvals.size + state.questions.size + state.browserOriginApprovals.size
 
     if (showApprovalsSheet) {
         ModalBottomSheet(
@@ -353,11 +366,34 @@ private fun PhasorAndroidApp(
             }
         }
     ) { padding ->
-        Box(
+        Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
         ) {
+            state.browserActivity?.takeIf { it.isActive }?.let { activeBrowser ->
+                BrowserActivityHudBanner(
+                    activity = activeBrowser,
+                    busy = state.browserBusy,
+                    onStop = { viewModel.stopBrowserActivity(activeBrowser.taskId.ifBlank { null }) },
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                )
+            }
+            state.browserOriginApprovals.firstOrNull()?.let { originReq ->
+                BrowserOriginApprovalCard(
+                    request = originReq,
+                    busy = state.browserBusy,
+                    onDecide = { decision ->
+                        viewModel.decideBrowserOriginApproval(originReq.requestId, decision)
+                    },
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+            ) {
             when (bottomTab) {
                 0 -> TasksScreen(
                     hostName = activeHost.name,
@@ -425,6 +461,7 @@ private fun PhasorAndroidApp(
                     onCheckUpdates = { viewModel.checkForUpdates(manual = true) },
                     onInstallUpdate = { viewModel.downloadAndInstallUpdate() }
                 )
+            }
             }
         }
     }

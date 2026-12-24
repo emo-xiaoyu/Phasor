@@ -51,6 +51,10 @@ final class PhasorAppStore {
     var pluginBusyId: String?
     var pluginStatusMessage: String?
 
+    var browserActivity: BrowserActivityState?
+    var browserOriginApprovals: [BrowserOriginApprovalRequest] = []
+    var browserBusy: Bool = false
+
     private struct BufferedSwiftDelta {
         let taskId: String
         let runId: String
@@ -354,6 +358,8 @@ final class PhasorAppStore {
         diffByTask = [:]
         approvals = []
         questions = []
+        browserActivity = nil
+        browserOriginApprovals = []
         errorBanner = nil
         connect(host: host)
     }
@@ -390,6 +396,8 @@ final class PhasorAppStore {
             async let agentsTask = (try? api.getAgents(baseUrl: host.baseUrl, token: token)) ?? []
             async let botTask = (try? api.getBotState(baseUrl: host.baseUrl, token: token)) ?? BotStateSnapshot()
             async let pluginsTask = try? api.getInstalledPlugins(baseUrl: host.baseUrl, token: token).plugins
+            async let browserActivityTask = try? api.getBrowserActivity(baseUrl: host.baseUrl, token: token)
+            async let browserOriginsTask = (try? api.listBrowserOriginApprovals(baseUrl: host.baseUrl, token: token)) ?? []
 
             let fetchedTasks = try await tasksTask.filter { !($0.archived ?? false) }
             hostHealth = await healthTask ?? hostHealth
@@ -401,6 +409,10 @@ final class PhasorAppStore {
             if let loadedPlugins = await pluginsTask {
                 installedPlugins = loadedPlugins
             }
+            if let loadedBrowserActivity = await browserActivityTask {
+                browserActivity = loadedBrowserActivity
+            }
+            browserOriginApprovals = await browserOriginsTask
             errorBanner = nil
             loadingTasks = false
             syncSharedWidgetSnapshot()
@@ -924,6 +936,43 @@ final class PhasorAppStore {
         }
     }
 
+    func stopBrowserActivity(taskId: String? = nil) {
+        guard let host = activeHost else { return }
+        let token = vault.token(for: host.id)
+        browserBusy = true
+        Task {
+            do {
+                let updated = try await api.stopBrowserActivity(baseUrl: host.baseUrl, token: token, taskId: taskId)
+                browserActivity = updated
+                browserBusy = false
+            } catch {
+                browserBusy = false
+                errorBanner = error.localizedDescription
+            }
+        }
+    }
+
+    func decideBrowserOriginApproval(requestId: String, decision: String) {
+        guard let host = activeHost else { return }
+        let token = vault.token(for: host.id)
+        browserBusy = true
+        Task {
+            do {
+                try await api.decideBrowserOriginApproval(
+                    baseUrl: host.baseUrl,
+                    token: token,
+                    requestId: requestId,
+                    decision: decision
+                )
+                browserOriginApprovals.removeAll { $0.requestId == requestId }
+                browserBusy = false
+            } catch {
+                browserBusy = false
+                errorBanner = error.localizedDescription
+            }
+        }
+    }
+
     private func handleWsPayload(_ data: Data) {
         guard let incoming = try? decoder.decode(IncomingWsEvent.self, from: data) else { return }
 
@@ -1009,6 +1058,16 @@ final class PhasorAppStore {
 
         case .pluginsUpdated:
             Task { await refreshPlugins() }
+
+        case .browserActivityChanged(let state):
+            browserActivity = state
+
+        case .browserOriginApprovalRequested(let req):
+            browserOriginApprovals.removeAll { $0.requestId == req.requestId }
+            browserOriginApprovals.insert(req, at: 0)
+
+        case .browserOriginApprovalResolved(let resolved):
+            browserOriginApprovals.removeAll { $0.requestId == resolved.requestId }
 
         case .ignored:
             break

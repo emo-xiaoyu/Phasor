@@ -134,4 +134,89 @@ describe('@phasor/mobile native shell bridge & session', () => {
     expect(chunks[0]?.lines.length).toBe(3);
     expect(chunks[0]?.truncated).toBe(true);
   });
+
+  it('syncs Browser HUD activity, emergency stop, and origin approval decisions', async () => {
+    const calls: Array<{ url: string; method: string; body: string }> = [];
+    const client = new PhasorClient({
+      baseUrl: 'https://phasor.tailnet.ts.net:4318',
+      accessToken: 'tok-mobile',
+      fetchImpl: async (url, init) => {
+        calls.push({ url, method: init?.method ?? 'GET', body: String(init?.body ?? '') });
+        if (url.includes('/api/browser/activity/stop')) {
+          return {
+            ok: true,
+            status: 200,
+            text: async () => '{}',
+            json: async () => ({
+              taskId: 'task-7',
+              status: 'stopped',
+              stepCount: 3,
+              updatedAt: '2026-12-23T12:00:00Z'
+            })
+          };
+        }
+        if (url.includes('/api/browser/activity')) {
+          return {
+            ok: true,
+            status: 200,
+            text: async () => '{}',
+            json: async () => ({
+              taskId: 'task-7',
+              status: 'running',
+              actionLabel: 'Click Deploy',
+              stepCount: 3,
+              updatedAt: '2026-12-23T11:59:59Z'
+            })
+          };
+        }
+        if (url.includes('/api/browser/origin-approvals') && (init?.method ?? 'GET') === 'GET') {
+          return {
+            ok: true,
+            status: 200,
+            text: async () => '[]',
+            json: async () => [
+              {
+                requestId: 'orig-9',
+                taskId: 'task-7',
+                origin: 'https://github.com',
+                url: 'https://github.com/settings',
+                reason: 'External origin',
+                createdAt: '2026-12-23T11:59:59Z'
+              }
+            ]
+          };
+        }
+        return {
+          ok: true,
+          status: 200,
+          text: async () => '{}',
+          json: async () => ({ ok: true })
+        };
+      }
+    });
+
+    const session = new MobileDaemonSession({
+      daemonUrl: 'https://phasor.tailnet.ts.net:4318',
+      accessToken: 'tok-mobile',
+      deviceId: 'pixel-9',
+      deviceName: 'Pixel 9',
+      requireBiometric: false,
+      bridge: createMockBridge('android'),
+      client
+    });
+
+    const activity = await session.getBrowserActivity('task-7');
+    expect(activity.status).toBe('running');
+    expect(activity.actionLabel).toBe('Click Deploy');
+
+    const origins = await session.listBrowserOriginApprovals('task-7');
+    expect(origins).toHaveLength(1);
+    expect(origins[0]?.origin).toBe('https://github.com');
+
+    await session.decideBrowserOriginApproval('orig-9', 'allow_once');
+    const stopped = await session.stopBrowserActivity('task-7');
+    expect(stopped.status).toBe('stopped');
+    expect(calls.some((c) => c.url.includes('/api/browser/origin-approvals/orig-9/decide'))).toBe(true);
+    expect(calls.some((c) => c.url.includes('/api/browser/activity/stop'))).toBe(true);
+  });
 });
