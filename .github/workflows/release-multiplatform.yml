@@ -330,7 +330,12 @@ jobs:
   publish-release:
     name: Publish GitHub Release (Desktop + Android + iOS)
     needs: [desktop, android, apple-status]
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: >-
+      always() &&
+      startsWith(github.ref, 'refs/tags/v') &&
+      needs.desktop.result == 'success' &&
+      needs.android.result == 'success' &&
+      needs.apple-status.result == 'success'
     runs-on: ubuntu-latest
     permissions:
       contents: write
