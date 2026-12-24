@@ -479,6 +479,39 @@ describe('Plugin Marketplace, Zero-PR Local Studio & Isolated Worker Host', () =
     expect(themes.length).toBeGreaterThanOrEqual(4);
     expect(themes.some((t) => t.key === 'com.phasor.porcelain-themes:warm-paper')).toBe(true);
 
+    // 1b. Install official 4-style Studio Porcelain theme pack & verify all 4 curated themes
+    const studioInstall = await app.request('/api/plugins/install', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ marketplaceId: 'com.phasor.studio-porcelain', trustPermissions: true })
+    });
+    expect(studioInstall.status).toBe(201);
+    const studioThemesRes = await app.request('/api/plugins/themes');
+    const studioThemes = (await studioThemesRes.json()) as Array<{ key: string }>;
+    expect(studioThemes.some((t) => t.key === 'com.phasor.studio-porcelain:porcelain-refined')).toBe(true);
+    expect(studioThemes.some((t) => t.key === 'com.phasor.studio-porcelain:studio-precision')).toBe(true);
+    expect(studioThemes.some((t) => t.key === 'com.phasor.studio-porcelain:warm-ceramic')).toBe(true);
+    expect(studioThemes.some((t) => t.key === 'com.phasor.studio-porcelain:optical-glass')).toBe(true);
+
+    // 1c. Verify cross-session full-text search (/api/tasks/search)
+    const createdTaskRes = await app.request('/api/tasks', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        title: 'Porcelain Search Anchor Task',
+        description: 'Investigating quantum-porcelain token layout',
+        repoPath: os.tmpdir(),
+        activeAgentId: 'simulator',
+        useWorktree: false
+      })
+    });
+    expect(createdTaskRes.status).toBe(201);
+    const searchRes = await app.request('/api/tasks/search?q=quantum-porcelain');
+    expect(searchRes.status).toBe(200);
+    const searchBody = (await searchRes.json()) as { total: number; hits: Array<{ taskTitle: string; matchKind: string }> };
+    expect(searchBody.total).toBeGreaterThanOrEqual(1);
+    expect(searchBody.hits[0]?.taskTitle).toBe('Porcelain Search Anchor Task');
+
     // 2. Scaffold a zero-code custom theme pack & run 1-click Packager for PR
     const scafTheme = await app.request('/api/plugins/scaffold', {
       method: 'POST',

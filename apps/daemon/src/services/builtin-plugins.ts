@@ -1448,6 +1448,64 @@ description: Local HTTP API route discovery and live endpoint probing for fast f
       ];
       return { manifest: baseManifest };
 
+    case 'com.phasor.studio-porcelain':
+      delete baseManifest.main;
+      baseManifest.contributes.themes = [
+        {
+          id: 'porcelain-refined',
+          name: { zh: '极简曜瓷 Pro', en: 'Porcelain Refined' },
+          mode: 'light',
+          tokens: {
+            '--surface-bg': '#f5f6f8',
+            '--surface-panel': 'rgba(255, 255, 255, 0.90)',
+            '--surface-card': '#ffffff',
+            '--border-subtle': 'rgba(15, 23, 42, 0.065)',
+            '--border-strong': 'rgba(15, 23, 42, 0.11)',
+            '--phasor-accent': '#0ea5e9'
+          }
+        },
+        {
+          id: 'studio-precision',
+          name: { zh: '精密工坊', en: 'Studio Precision' },
+          mode: 'light',
+          tokens: {
+            '--surface-bg': '#f4f5f7',
+            '--surface-panel': '#ffffff',
+            '--surface-card': '#ffffff',
+            '--border-subtle': '#e5e7eb',
+            '--border-strong': '#d1d5db',
+            '--phasor-accent': '#4f46e5'
+          }
+        },
+        {
+          id: 'warm-ceramic',
+          name: { zh: '柔光暖瓷', en: 'Warm Ceramic' },
+          mode: 'light',
+          tokens: {
+            '--surface-bg': '#f4f2ec',
+            '--surface-panel': 'rgba(252, 251, 248, 0.92)',
+            '--surface-card': '#fcfbf8',
+            '--border-subtle': 'rgba(41, 37, 36, 0.08)',
+            '--border-strong': 'rgba(41, 37, 36, 0.14)',
+            '--phasor-accent': '#0d9488'
+          }
+        },
+        {
+          id: 'optical-glass',
+          name: { zh: '液态光学玻璃', en: 'Optical Glass' },
+          mode: 'light',
+          tokens: {
+            '--surface-bg': '#eef4fb',
+            '--surface-panel': 'rgba(255, 255, 255, 0.78)',
+            '--surface-card': 'rgba(255, 255, 255, 0.88)',
+            '--border-subtle': 'rgba(37, 99, 235, 0.11)',
+            '--border-strong': 'rgba(37, 99, 235, 0.24)',
+            '--phasor-accent': '#2563eb'
+          }
+        }
+      ];
+      return { manifest: baseManifest };
+
     case 'com.phasor.dev-digest':
       baseManifest.contributes.skills = ['./skills/dev-digest/SKILL.md'];
       baseManifest.contributes.specialists = [

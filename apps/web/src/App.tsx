@@ -20,6 +20,7 @@ import {
   Plus,
   Power,
   Radio,
+  Search,
   Server,
   Settings,
   ShieldAlert,
@@ -101,6 +102,9 @@ const MilestonesModal = lazy(() =>
 );
 const FeedbackModal = lazy(() =>
   import('./components/FeedbackModal').then((m) => ({ default: m.FeedbackModal }))
+);
+const CommandPaletteModal = lazy(() =>
+  import('./components/CommandPaletteModal').then((m) => ({ default: m.CommandPaletteModal }))
 );
 
 function ViewFallback({ label }: { label: string }) {
@@ -577,11 +581,24 @@ export function App() {
     };
   }, [settingsGeneral.activePluginThemeId, pluginsRevision]);
 
+  const [showCommandPalette, setShowCommandPalette] = useState(false);
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
-        setShowCreateModal(true);
+        setShowCommandPalette((v) => !v);
+      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'n') {
+        const target = e.target as HTMLElement | null;
+        const isEditable =
+          target &&
+          (target.tagName === 'INPUT' ||
+            target.tagName === 'TEXTAREA' ||
+            target.isContentEditable);
+        if (!isEditable) {
+          e.preventDefault();
+          setShowCreateModal(true);
+        }
       } else if ((e.metaKey || e.ctrlKey) && e.key === '`') {
         e.preventDefault();
         setShowTerminal(!usePhasorStore.getState().showTerminal);
@@ -984,6 +1001,19 @@ export function App() {
               <Power className="h-3 w-3" />
             </button>
           </div>
+
+          <button
+            type="button"
+            onClick={() => setShowCommandPalette(true)}
+            title={isZh ? '全局命令面板与全文搜索 (Ctrl + K)' : 'Command Palette & Search (Ctrl + K)'}
+            className="hidden shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-black/[0.035] px-2 py-1 text-[11.5px] font-medium text-slate-600 transition hover:bg-black/[0.06] hover:text-slate-950 sm:inline-flex"
+          >
+            <Search strokeWidth={1.75} className="h-3.5 w-3.5 shrink-0 text-slate-500" />
+            <span className="hidden min-[1240px]:inline">{isZh ? '搜索' : 'Search'}</span>
+            <kbd className="rounded bg-white/80 px-1 py-0 font-mono text-[10px] text-slate-400 ring-[0.5px] ring-slate-900/10">
+              ⌘K
+            </kbd>
+          </button>
 
           <button
             type="button"
@@ -1523,6 +1553,15 @@ export function App() {
           <FeedbackModal
             appVersion={appUpdateInfo?.currentVersion}
             onClose={() => setShowFeedbackModal(false)}
+          />
+        </Suspense>
+      )}
+
+      {showCommandPalette && (
+        <Suspense fallback={null}>
+          <CommandPaletteModal
+            open={showCommandPalette}
+            onClose={() => setShowCommandPalette(false)}
           />
         </Suspense>
       )}

@@ -64,6 +64,8 @@ import {
   type ExecuteSlashCommandInput,
   type ExecuteSlashCommandResult,
   type ResolveUserQuestionInput,
+  type TaskSearchHit,
+  type TaskSearchResponse,
   type UserQuestionItem,
   type UserQuestionRequest
 } from '@phasor/protocol';
@@ -1976,6 +1978,128 @@ export class PhasorRuntime {
       }
     }
     return tasks.map((task) => this.enrichTaskWithContextSummary(task, runsByTask.get(task.id) ?? []));
+  }
+
+  searchWorkspaceTasks(
+    query: string,
+    opts?: { limit?: number; includeArchived?: boolean }
+  ): TaskSearchResponse {
+    const cleanQuery = query.trim();
+    const limit = Math.min(80, Math.max(1, opts?.limit ?? 30));
+    if (!cleanQuery) {
+      return { query: '', total: 0, hits: [] };
+    }
+    const needle = cleanQuery.toLowerCase();
+    const includeArchived = Boolean(opts?.includeArchived);
+    const buildSnippet = (source: string): string => {
+      const normalized = source.replace(/\s+/g, ' ').trim();
+      const idx = normalized.toLowerCase().indexOf(needle);
+      if (idx === -1) return normalized.slice(0, 140);
+      const start = Math.max(0, idx - 36);
+      const end = Math.min(normalized.length, idx + cleanQuery.length + 84);
+      const prefix = start > 0 ? '…' : '';
+      const suffix = end < normalized.length ? '…' : '';
+      return `${prefix}${normalized.slice(start, end)}${suffix}`;
+    };
+
+    const hits: Array<TaskSearchHit & { _score: number }> = [];
+    const tasks = this.store
+      .listTasks()
+      .filter((t) => includeArchived || !t.archived)
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+
+    for (const task of tasks) {
+      const titleLower = task.title.toLowerCase();
+      const descLower = (task.description ?? '').toLowerCase();
+      const branchLower = (task.branchName ?? '').toLowerCase();
+      const repoLower = (task.repoPath ?? '').toLowerCase();
+
+      if (
+        titleLower.includes(needle) ||
+        descLower.includes(needle) ||
+        branchLower.includes(needle) ||
+        repoLower.includes(needle)
+      ) {
+        const snippetSource = titleLower.includes(needle)
+          ? `${task.title}${task.description ? ` — ${task.description}` : ''}`
+          : descLower.includes(needle)
+            ? task.description
+            : `${task.branchName} · ${task.repoPath}`;
+        hits.push({
+          taskId: task.id,
+          taskTitle: task.title,
+          taskStatus: task.status,
+          activeAgentId: task.activeAgentId,
+          archived: Boolean(task.archived),
+          matchKind: 'task',
+          nodeId: null,
+          filePath: null,
+          snippet: buildSnippet(snippetSource),
+          matchedAt: task.updatedAt,
+          _score: titleLower.includes(needle) ? 100 : 80
+        });
+      }
+
+      // Search modified artifacts (file paths & summaries)
+      const artifacts = this.store.listArtifacts(task.id);
+      let artifactHitsForTask = 0;
+      for (const art of artifacts) {
+        if (artifactHitsForTask >= 3) break;
+        const pathMatch = art.filePath.toLowerCase().includes(needle);
+        const summaryMatch = (art.summary ?? '').toLowerCase().includes(needle);
+        if (pathMatch || summaryMatch) {
+          artifactHitsForTask += 1;
+          hits.push({
+            taskId: task.id,
+            taskTitle: task.title,
+            taskStatus: task.status,
+            activeAgentId: task.activeAgentId,
+            archived: Boolean(task.archived),
+            matchKind: 'artifact',
+            nodeId: art.sourceNodeId ?? null,
+            filePath: art.filePath,
+            snippet: buildSnippet(summaryMatch ? art.summary : art.filePath),
+            matchedAt: art.createdAt,
+            _score: pathMatch ? 75 : 65
+          });
+        }
+      }
+
+      // Search conversation & trace nodes (most recent first, capped per task for speed)
+      const nodes = this.trees.list(task.id);
+      let nodeHitsForTask = 0;
+      for (let i = nodes.length - 1; i >= 0 && nodeHitsForTask < 3; i -= 1) {
+        const node = nodes[i];
+        if (!node) continue;
+        if (node.type !== 'message' && node.type !== 'thought' && node.type !== 'tool_call') {
+          continue;
+        }
+        const hay = `${node.title ?? ''}\n${node.content ?? ''}`;
+        if (!hay.toLowerCase().includes(needle)) continue;
+        nodeHitsForTask += 1;
+        hits.push({
+          taskId: task.id,
+          taskTitle: task.title,
+          taskStatus: task.status,
+          activeAgentId: task.activeAgentId,
+          archived: Boolean(task.archived),
+          matchKind: node.type,
+          nodeId: node.id,
+          filePath: null,
+          snippet: buildSnippet(node.content || node.title || ''),
+          matchedAt: node.createdAt,
+          _score: node.type === 'message' ? 70 : node.type === 'tool_call' ? 55 : 50
+        });
+      }
+    }
+
+    hits.sort((a, b) => b._score - a._score || b.matchedAt.localeCompare(a.matchedAt));
+    const sliced = hits.slice(0, limit).map(({ _score: _ignored, ...rest }) => rest);
+    return {
+      query: cleanQuery,
+      total: hits.length,
+      hits: sliced
+    };
   }
 
   getTask(id: string): Task | undefined {

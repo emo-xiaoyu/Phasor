@@ -46,6 +46,49 @@
       "updatedAt": "2026-12-22T08:30:00.000Z"
     },
     {
+      "id": "com.phasor.studio-porcelain",
+      "name": {
+        "zh": "官方工坊白瓷主题包（4 套精装风格）",
+        "en": "Official Studio Porcelain Themes (4 Curated Styles)"
+      },
+      "description": {
+        "zh": "官方精调 4 套零代码白瓷视觉主题：「极简曜瓷 Pro」「精密工坊」「柔光暖瓷」「液态光学玻璃」，一键切换全局底色、描边层次与强调色。",
+        "en": "4 curated zero-code studio porcelain themes (Porcelain Refined, Studio Precision, Warm Ceramic, Optical Glass) for instant workbench styling."
+      },
+      "iconSvg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\"><rect x=\"3\" y=\"3\" width=\"18\" height=\"18\" rx=\"5\" fill=\"#F5F6F8\" stroke=\"#0EA5E9\" stroke-width=\"1.6\"/><circle cx=\"8.5\" cy=\"8.5\" r=\"2.4\" fill=\"#0EA5E9\"/><circle cx=\"15.5\" cy=\"8.5\" r=\"2.4\" fill=\"#4F46E5\"/><circle cx=\"8.5\" cy=\"15.5\" r=\"2.4\" fill=\"#0D9488\"/><circle cx=\"15.5\" cy=\"15.5\" r=\"2.4\" fill=\"#2563EB\"/></svg>",
+      "tags": ["零代码", "官方精装", "白瓷主题"],
+      "highlights": [
+        { "zh": "内置极简曜瓷 Pro、精密工坊、柔光暖瓷、液态光学玻璃 4 套精调方案", "en": "Includes Porcelain Refined, Studio Precision, Warm Ceramic, and Optical Glass" },
+        { "zh": "纯 CSS Token 声明式零代码包，零脚本执行权限", "en": "100% declarative zero-code CSS tokens with zero JS execution" },
+        { "zh": "支持在 Ctrl+K 全局命令面板中一键实时预览与切换", "en": "Instant one-click switching directly from the Ctrl+K Command Palette" }
+      ],
+      "themeSwatches": ["#0EA5E9", "#4F46E5", "#0D9488", "#2563EB"],
+      "version": "1.0.0",
+      "author": {
+        "name": "Phasor Team",
+        "github": "emo-xiaoyu"
+      },
+      "repo": "https://github.com/emo-xiaoyu/Phasor",
+      "gitTag": "v4.3.0",
+      "commitSha": "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+      "categories": ["theme"],
+      "permissions": ["theme:tokens"],
+      "verified": true,
+      "featured": true,
+      "builtinBundled": true,
+      "minPhasorVersion": "4.2.0",
+      "configSchema": [],
+      "contributesSummary": {
+        "taskSources": 0,
+        "mcpTools": 0,
+        "skills": 0,
+        "acpAgents": 0,
+        "uiPanels": 0,
+        "themes": 4
+      },
+      "updatedAt": "2026-12-23T08:00:00.000Z"
+    },
+    {
       "id": "com.phasor.dev-digest",
       "name": {
         "zh": "10 秒下班日报 / 周报生成器",

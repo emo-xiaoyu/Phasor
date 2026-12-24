@@ -252,6 +252,18 @@ const BUILTIN_PLUGIN_VISUALS: Record<string, BuiltinVisual> = {
       </svg>
     )
   },
+  'com.phasor.studio-porcelain': {
+    tileClass: 'border-sky-200/85 bg-gradient-to-br from-slate-50 via-sky-50/70 to-indigo-50/80',
+    renderSvg: (iconPx) => (
+      <svg width={iconPx} height={iconPx} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+        <rect x="3" y="3" width="18" height="18" rx="5" fill="#F5F6F8" stroke="#0EA5E9" strokeWidth="1.6" />
+        <circle cx="8.5" cy="8.5" r="2.4" fill="#0EA5E9" />
+        <circle cx="15.5" cy="8.5" r="2.4" fill="#4F46E5" />
+        <circle cx="8.5" cy="15.5" r="2.4" fill="#0D9488" />
+        <circle cx="15.5" cy="15.5" r="2.4" fill="#2563EB" />
+      </svg>
+    )
+  },
   'com.phasor.dev-digest': {
     tileClass: 'border-amber-200/85 bg-gradient-to-br from-amber-50/95 to-orange-50/75',
     renderSvg: (iconPx) => (
