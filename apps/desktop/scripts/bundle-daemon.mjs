@@ -6,7 +6,7 @@ import esbuild from 'esbuild';
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const desktopDir = path.resolve(scriptDir, '..');
 const desktopPkg = JSON.parse(fs.readFileSync(path.join(desktopDir, 'package.json'), 'utf8'));
-const bundledVersion = String(desktopPkg.version || '4.2.1').trim();
+const bundledVersion = String(desktopPkg.version || '4.3.0').trim();
 
 const commonOptions = {
   bundle: true,

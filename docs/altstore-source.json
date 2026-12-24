@@ -17,6 +17,15 @@
       "category": "developer",
       "versions": [
         {
+          "version": "4.3.0",
+          "buildVersion": "8",
+          "date": "2026-12-24",
+          "localizedDescription": "Phasor v4.3.0: Browser v7 live Activity HUD, remote emergency stop & origin approvals synced to iOS/Android, Browser Timeline Recipe capture/replay, Agent Arena parallel worktree comparison, One-Click PR & CI auto-fix loop, Studio Porcelain theme pack, and Ctrl+K command palette.",
+          "downloadURL": "https://github.com/emo-xiaoyu/Phasor/releases/download/v4.3.0/Phasor-4.3.0-ios-unsigned.ipa",
+          "size": 4750000,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "4.2.1",
           "buildVersion": "7",
           "date": "2026-12-22",

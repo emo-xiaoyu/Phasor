@@ -3030,7 +3030,7 @@ export async function redeemOfficialQuotaResetCard(
           jsonrpc: '2.0',
           id: 1,
           method: 'initialize',
-          params: { clientInfo: { name: 'phasor', version: '4.2.1' } }
+          params: { clientInfo: { name: 'phasor', version: '4.3.0' } }
         })}\n`
       );
     });
