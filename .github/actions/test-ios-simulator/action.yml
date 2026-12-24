@@ -4,9 +4,21 @@ description: Generates the Xcode project with XcodeGen and builds/tests the Phas
 runs:
   using: composite
   steps:
-    - name: Install XcodeGen
+    - name: Install XcodeGen (Prebuilt Universal Binary)
       shell: bash
-      run: brew install xcodegen
+      run: |
+        set -euo pipefail
+        XCODEGEN_DIR="$RUNNER_TEMP/xcodegen"
+        rm -rf "$XCODEGEN_DIR"
+        mkdir -p "$XCODEGEN_DIR"
+        if curl -fsSL --retry 3 "https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip" -o "$XCODEGEN_DIR/xcodegen.zip"; then
+          unzip -qo "$XCODEGEN_DIR/xcodegen.zip" -d "$XCODEGEN_DIR"
+          chmod +x "$XCODEGEN_DIR/xcodegen/bin/xcodegen"
+          echo "$XCODEGEN_DIR/xcodegen/bin" >> "$GITHUB_PATH"
+          "$XCODEGEN_DIR/xcodegen/bin/xcodegen" --version
+        else
+          brew install xcodegen
+        fi
 
     - name: Generate Xcode project
       shell: bash
