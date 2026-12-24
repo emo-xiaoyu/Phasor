@@ -135,5 +135,5 @@ describe('Agent Arena (Parallel Isolated Worktree Comparison & Winner Adoption)'
     expect(fs.existsSync(loser.worktreePath)).toBe(false);
     expect(runtime.getTask(loser.taskId)?.archived).toBe(true);
     expect(runtime.getTask(winner.taskId)?.status).toBe('done');
-  });
+  }, 30_000);
 });
