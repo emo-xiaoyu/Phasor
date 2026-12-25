@@ -17,6 +17,15 @@
       "category": "developer",
       "versions": [
         {
+          "version": "4.4.0",
+          "buildVersion": "9",
+          "date": "2026-12-25",
+          "localizedDescription": "Phasor v4.4.0: Desktop Floating Mini HUD & 12 Living Bots across 8 curated form factors with in-place approvals, sub-topic merge & Agent Chatroom chime-in, Pi CLI interactive OAuth login fix, global AgentAuthModal & chat re-login fix, and comprehensive Settings Center UX hardening.",
+          "downloadURL": "https://github.com/emo-xiaoyu/Phasor/releases/download/v4.4.0/Phasor-4.4.0-ios-unsigned.ipa",
+          "size": 5250000,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "4.3.0",
           "buildVersion": "8",
           "date": "2026-12-24",

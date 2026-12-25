@@ -506,7 +506,7 @@ export async function probeMcpServer(target: {
         params: {
           protocolVersion: '2024-11-05',
           capabilities: {},
-          clientInfo: { name: 'phasor', version: '4.3.0' }
+          clientInfo: { name: 'phasor', version: '4.4.0' }
         }
       })}\n`
     );
