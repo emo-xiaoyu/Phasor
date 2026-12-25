@@ -4,44 +4,27 @@ import { AgentIdSchema } from './primitives.js';
 export const MiniHudVisibilityModeSchema = z.enum(['on-minimize', 'always', 'off']);
 export type MiniHudVisibilityMode = z.infer<typeof MiniHudVisibilityModeSchema>;
 
-export const MiniHudFormFactorSchema = z.enum([
+export const MINI_HUD_FORM_FACTORS = [
   'edge-capsule',
-  'folded-spine',
-  'phasor-orb',
   'dynamic-island',
-  'folded-bookmark',
-  'wave-ribbon',
   'desk-pet-strip',
   'magnetic-dial',
   'orbit-cluster',
-  'industrial-caliper',
   'mercury-drop',
-  'piano-keys',
   'fanned-deck',
-  'prism-curtain',
-  'flip-placard',
-  'glass-terrarium'
-]);
-export type MiniHudFormFactor = z.infer<typeof MiniHudFormFactorSchema>;
-
-export const MINI_HUD_FORM_FACTORS: readonly MiniHudFormFactor[] = [
-  'edge-capsule',
-  'folded-spine',
-  'phasor-orb',
-  'dynamic-island',
-  'folded-bookmark',
-  'wave-ribbon',
-  'desk-pet-strip',
-  'magnetic-dial',
-  'orbit-cluster',
-  'industrial-caliper',
-  'mercury-drop',
-  'piano-keys',
-  'fanned-deck',
-  'prism-curtain',
-  'flip-placard',
-  'glass-terrarium'
+  'flip-placard'
 ] as const;
+
+const RawMiniHudFormFactorEnum = z.enum(MINI_HUD_FORM_FACTORS);
+
+export const MiniHudFormFactorSchema = z.preprocess(
+  (val) =>
+    typeof val === 'string' && (MINI_HUD_FORM_FACTORS as readonly string[]).includes(val)
+      ? val
+      : 'edge-capsule',
+  RawMiniHudFormFactorEnum
+);
+export type MiniHudFormFactor = z.infer<typeof RawMiniHudFormFactorEnum>;
 
 export const MiniHudArtStyleSchema = z.enum(['vector', 'pixel', 'logo-only']);
 export type MiniHudArtStyle = z.infer<typeof MiniHudArtStyleSchema>;

@@ -56,9 +56,9 @@ function makeRun(partial: Partial<Run>): Run {
 }
 
 describe('Mini HUD Living Bot catalog & state resolver', () => {
-  it('registers all 12 built-in brand specs and all 16 form factors', () => {
+  it('registers all 12 built-in brand specs and all 8 curated form factors', () => {
     expect(LIVING_BOT_CATALOG).toHaveLength(12);
-    expect(MINI_HUD_FORM_CATALOG).toHaveLength(16);
+    expect(MINI_HUD_FORM_CATALOG).toHaveLength(8);
     const custom = getLivingBotSpec('custom-acp-bot', 'My ACP');
     expect(custom.name).toBe('My ACP');
     expect(custom.actionsZh.working).toBeTruthy();
@@ -173,6 +173,46 @@ describe('Mini HUD Living Bot catalog & state resolver', () => {
     const scene = resolveMiniHudCollabScene(snapshots, [parent, child]);
     expect(scene.mode).toBe('relay');
     expect(scene.agentIds).toEqual(['claude', 'codex']);
+    expect(scene.fromAgentId).toBe('claude');
+    expect(scene.toAgentId).toBe('codex');
+    const claudeSnap = snapshots.find((s) => s.agentId === 'claude');
+    expect(claudeSnap?.activeSubTopicCount).toBe(1);
+  });
+
+  it('detects inline @agent delegation nodes from nodesByTask', () => {
+    const now = Date.parse('2026-12-25T00:01:00.000Z');
+    const task = makeTask({ id: 't-inline', activeAgentId: 'claude', status: 'running' });
+    const nodesByTask: Record<string, EventNode[]> = {
+      't-inline': [
+        {
+          id: 'nd-1',
+          taskId: 't-inline',
+          runId: 'r-1',
+          parentId: null,
+          agentId: 'claude',
+          type: 'delegation',
+          title: 'Delegate API boundary audit to Codex',
+          content: '@codex please review edge cases',
+          meta: { targetAgentId: 'codex' },
+          createdAt: '2026-12-25T00:00:52.000Z'
+        }
+      ]
+    };
+    const snapshots = resolveMiniHudAgentSnapshots({
+      settings: DEFAULT_SETTINGS.miniHud,
+      agents: [],
+      tasks: [task],
+      runsByTask: {},
+      nodesByTask,
+      approvals: [],
+      pendingQuestions: [],
+      quotas: [],
+      nowMs: now
+    });
+    const scene = resolveMiniHudCollabScene(snapshots, [task], null, nodesByTask, now);
+    expect(scene.mode).toBe('relay');
+    expect(scene.fromAgentId).toBe('claude');
+    expect(scene.toAgentId).toBe('codex');
   });
 
   it('exposes sorted selectable sessions per agent and honors sleeping-bot idleDisplay', () => {

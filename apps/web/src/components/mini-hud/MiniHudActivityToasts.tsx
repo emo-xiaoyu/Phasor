@@ -1,5 +1,15 @@
 import type { MiniHudSettings } from '@phasor/protocol';
-import { ArrowUpRight, CheckCircle2, ShieldAlert, X, XCircle } from 'lucide-react';
+import {
+  ArrowUpRight,
+  CheckCircle2,
+  GitMerge,
+  MessageCircle,
+  Send,
+  ShieldAlert,
+  X,
+  XCircle
+} from 'lucide-react';
+import { useState } from 'react';
 import { useI18n } from '../../i18n';
 import { LivingAgentBot } from './LivingAgentBot';
 import { getLivingBotSpec } from './living-bot-meta';
@@ -8,10 +18,19 @@ export interface HudActivityBubble {
   id: string;
   taskId: string;
   agentId: string;
-  phase: 'running' | 'thinking' | 'approval' | 'completed' | 'failed';
+  phase:
+    | 'running'
+    | 'thinking'
+    | 'approval'
+    | 'completed'
+    | 'failed'
+    | 'delegation'
+    | 'chatroom';
   taskTitle: string;
   detailText: string;
   durationSec?: number | null;
+  subTopicMergeTaskId?: string | null;
+  roomId?: string | null;
   updatedAt: number;
 }
 
@@ -20,6 +39,8 @@ export interface MiniHudActivityToastsProps {
   settings: MiniHudSettings;
   dark: boolean;
   onOpenTask: (taskId: string, bubbleId: string) => void;
+  onOpenRoom?: (roomId: string, bubbleId: string) => void;
+  onMergeSubTopic?: (subTaskId: string, bubbleId: string) => Promise<void>;
   onDismiss: (bubbleId: string) => void;
   onHoverChange?: (hovering: boolean) => void;
 }
@@ -29,10 +50,15 @@ export function MiniHudActivityToasts({
   settings,
   dark,
   onOpenTask,
+  onOpenRoom,
+  onMergeSubTopic,
   onDismiss,
   onHoverChange
 }: MiniHudActivityToastsProps) {
   const { t } = useI18n();
+  const [mergingId, setMergingId] = useState<string | null>(null);
+  const [mergedIds, setMergedIds] = useState<Record<string, boolean>>({});
+
   if (bubbles.length === 0) return null;
 
   return (
@@ -44,20 +70,21 @@ export function MiniHudActivityToasts({
     >
       {bubbles.slice(0, 2).map((bubble) => {
         const spec = getLivingBotSpec(bubble.agentId);
-        const botMood =
-          bubble.phase === 'completed'
-            ? 'done'
-            : bubble.phase === 'failed'
-              ? 'error'
-              : bubble.phase === 'approval'
-                ? 'approval'
-                : bubble.phase === 'thinking'
-                  ? 'thinking'
-                  : 'working';
-
         const isDone = bubble.phase === 'completed';
         const isFail = bubble.phase === 'failed';
         const isApproval = bubble.phase === 'approval';
+        const isChatroom = bubble.phase === 'chatroom';
+        const isDelegation = bubble.phase === 'delegation';
+
+        const botMood = isDone
+          ? 'done'
+          : isFail
+            ? 'error'
+            : isApproval
+              ? 'approval'
+              : bubble.phase === 'thinking'
+                ? 'thinking'
+                : 'working';
 
         const cardCls = dark
           ? isDone
@@ -66,14 +93,18 @@ export function MiniHudActivityToasts({
               ? 'border-rose-400/35 bg-[#19131D]/96 text-slate-100 shadow-[0_14px_34px_rgba(0,0,0,0.5)]'
               : isApproval
                 ? 'border-amber-400/40 bg-[#19161D]/96 text-slate-100 shadow-[0_14px_34px_rgba(0,0,0,0.5)]'
-                : 'border-sky-400/30 bg-[#121622]/95 text-slate-100 shadow-[0_14px_34px_rgba(0,0,0,0.48)]'
+                : isChatroom
+                  ? 'border-indigo-400/35 bg-[#131626]/96 text-slate-100 shadow-[0_14px_34px_rgba(0,0,0,0.5)]'
+                  : 'border-sky-400/30 bg-[#121622]/95 text-slate-100 shadow-[0_14px_34px_rgba(0,0,0,0.48)]'
           : isDone
             ? 'border-emerald-200/95 bg-white/97 text-slate-900 shadow-[0_12px_32px_rgba(16,185,129,0.14)]'
             : isFail
               ? 'border-rose-200/95 bg-white/97 text-slate-900 shadow-[0_12px_32px_rgba(244,63,94,0.13)]'
               : isApproval
                 ? 'border-amber-200/95 bg-white/97 text-slate-900 shadow-[0_12px_32px_rgba(245,158,11,0.14)]'
-                : 'border-sky-200/90 bg-white/96 text-slate-900 shadow-[0_12px_30px_rgba(15,23,42,0.12)]';
+                : isChatroom
+                  ? 'border-indigo-200/95 bg-white/97 text-slate-900 shadow-[0_12px_32px_rgba(99,102,241,0.13)]'
+                  : 'border-sky-200/90 bg-white/96 text-slate-900 shadow-[0_12px_30px_rgba(15,23,42,0.12)]';
 
         const muted = dark ? 'text-slate-400' : 'text-slate-500';
         const statusText = isDone
@@ -82,9 +113,13 @@ export function MiniHudActivityToasts({
             ? t.miniHud.toastFailed
             : isApproval
               ? t.miniHud.toastApproval
-              : bubble.phase === 'thinking'
-                ? t.miniHud.toastThinking
-                : t.miniHud.toastRunning;
+              : isChatroom
+                ? t.miniHud.toastChatroom
+                : isDelegation
+                  ? t.miniHud.toastDelegation
+                  : bubble.phase === 'thinking'
+                    ? t.miniHud.toastThinking
+                    : t.miniHud.toastRunning;
 
         const ctaCls = isDone
           ? dark
@@ -98,23 +133,35 @@ export function MiniHudActivityToasts({
               ? dark
                 ? 'bg-amber-500/18 text-amber-200 border-amber-400/30'
                 : 'bg-amber-50 text-amber-700 border-amber-200/90'
-              : dark
-                ? 'bg-sky-500/16 text-sky-200 border-sky-400/30'
-                : 'bg-sky-50 text-sky-700 border-sky-200/90';
+              : isChatroom
+                ? dark
+                  ? 'bg-indigo-500/18 text-indigo-200 border-indigo-400/30'
+                  : 'bg-indigo-50 text-indigo-700 border-indigo-200/90'
+                : dark
+                  ? 'bg-sky-500/16 text-sky-200 border-sky-400/30'
+                  : 'bg-sky-50 text-sky-700 border-sky-200/90';
+
+        const handleBubbleClick = () => {
+          if (isChatroom && bubble.roomId && onOpenRoom) {
+            onOpenRoom(bubble.roomId, bubble.id);
+            return;
+          }
+          onOpenTask(bubble.taskId, bubble.id);
+        };
 
         return (
           <div
             key={bubble.id}
             role="button"
             tabIndex={0}
-            onClick={() => onOpenTask(bubble.taskId, bubble.id)}
+            onClick={handleBubbleClick}
             onKeyDown={(e) => {
               if (e.key === 'Enter' || e.key === ' ') {
                 e.preventDefault();
-                onOpenTask(bubble.taskId, bubble.id);
+                handleBubbleClick();
               }
             }}
-            className={`group relative cursor-pointer rounded-2xl border px-3 py-2.5 backdrop-blur-2xl transition-all duration-200 hover:-translate-y-0.5 ${cardCls}`}
+            className={`phb-toast-spring group relative cursor-pointer rounded-2xl border px-3 py-2.5 backdrop-blur-2xl transition-all duration-200 hover:-translate-y-0.5 ${cardCls}`}
           >
             <div className="flex items-start gap-2.5">
               <div className="mt-0.5 shrink-0">
@@ -124,6 +171,7 @@ export function MiniHudActivityToasts({
                   artStyle={settings.artStyle}
                   dark={dark}
                   size={28}
+                  animOverride={isChatroom ? 'phb-collab-speak' : undefined}
                   deepseekPersona={settings.deepseekPersona}
                   accentColor={spec.accent}
                 />
@@ -137,6 +185,10 @@ export function MiniHudActivityToasts({
                     <XCircle className="h-3.5 w-3.5 shrink-0 text-rose-500" />
                   ) : isApproval ? (
                     <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-amber-500" />
+                  ) : isChatroom ? (
+                    <MessageCircle className="h-3.5 w-3.5 shrink-0 text-indigo-500" />
+                  ) : isDelegation ? (
+                    <Send className="h-3 w-3 shrink-0 text-sky-500" />
                   ) : (
                     <span className="h-2 w-2 shrink-0 rounded-full bg-sky-500 animate-pulse" />
                   )}
@@ -160,19 +212,47 @@ export function MiniHudActivityToasts({
                   </p>
                 )}
 
-                <div className="mt-1.5 flex items-center justify-between">
+                <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
                   <span
                     className={`inline-flex items-center gap-0.5 rounded-full border px-2 py-0.5 text-[10.5px] font-medium transition group-hover:brightness-95 ${ctaCls}`}
                   >
                     <span>
-                      {isDone || isFail
-                        ? t.miniHud.toastClickToView
-                        : isApproval
-                          ? t.miniHud.toastClickToReview
-                          : t.miniHud.toastClickToWatch}
+                      {isChatroom
+                        ? t.miniHud.toastEnterChatroom
+                        : isDone || isFail
+                          ? t.miniHud.toastClickToView
+                          : isApproval
+                            ? t.miniHud.toastClickToReview
+                            : t.miniHud.toastClickToWatch}
                     </span>
                     <ArrowUpRight className="h-3 w-3" />
                   </span>
+
+                  {bubble.subTopicMergeTaskId && onMergeSubTopic && (
+                    <button
+                      type="button"
+                      disabled={mergingId === bubble.id || Boolean(mergedIds[bubble.id])}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setMergingId(bubble.id);
+                        void onMergeSubTopic(bubble.subTopicMergeTaskId!, bubble.id)
+                          .then(() => {
+                            setMergedIds((prev) => ({ ...prev, [bubble.id]: true }));
+                          })
+                          .finally(() => setMergingId(null));
+                      }}
+                      className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10.5px] font-medium transition ${
+                        dark
+                          ? 'border-emerald-400/35 bg-emerald-500/20 text-emerald-200 hover:bg-emerald-500/30'
+                          : 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
+                      }`}
+                    >
+                      <GitMerge className="h-2.5 w-2.5" />
+                      <span>
+                        {mergedIds[bubble.id] ? t.miniHud.subTopicMerged : t.miniHud.mergeSubTopicBtn}
+                      </span>
+                    </button>
+                  )}
                 </div>
               </div>
             </div>

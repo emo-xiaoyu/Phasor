@@ -5,7 +5,7 @@ import type {
 } from '@phasor/protocol';
 import { useEffect, useId, useMemo, useState } from 'react';
 import { LivingAgentBot } from './LivingAgentBot';
-import { getLivingBotSpec } from './living-bot-meta';
+import { getLivingBotSpec, type MiniHudCollabDialogueTurn } from './living-bot-meta';
 
 export interface MultiAgentCollabTheaterProps {
   mode: Exclude<MiniHudCollabMode, 'none'>;
@@ -14,6 +14,8 @@ export interface MultiAgentCollabTheaterProps {
   dark?: boolean;
   deepseekPersona?: MiniHudDeepSeekPersona;
   headline?: string;
+  liveDialogue?: MiniHudCollabDialogueTurn[];
+  roomName?: string | null;
   compact?: boolean;
   isZh?: boolean;
   onSelectAgent?: (agentId: string) => void;
@@ -26,6 +28,8 @@ export function MultiAgentCollabTheater({
   dark = false,
   deepseekPersona = 'whale-girl',
   headline,
+  liveDialogue,
+  roomName,
   compact = false,
   isZh = true,
   onSelectAgent
@@ -263,9 +267,15 @@ export function MultiAgentCollabTheater({
     );
   }
 
-  // Group roundtable chat
+  // Group roundtable / Agent Chatroom
   const members = [A, B, C, D];
-  const sp = members[speakerIdx % members.length];
+  const hasRealTurns = Boolean(liveDialogue && liveDialogue.length > 0);
+  const activeRealTurn = hasRealTurns
+    ? liveDialogue![speakerIdx % liveDialogue!.length]
+    : null;
+  const sp = activeRealTurn
+    ? getLivingBotSpec(activeRealTurn.agentId, activeRealTurn.senderName)
+    : members[speakerIdx % members.length];
   const linesZh = [
     '协议层契约已锁定，大家并行推进！',
     '收到！涡轮拉满同步补齐测试覆盖率',
@@ -278,14 +288,20 @@ export function MultiAgentCollabTheater({
     'Got it~ (flutters whale-fins thoughtfully)',
     'All branches synced and ready to merge!'
   ];
+  const spokenLine = activeRealTurn
+    ? activeRealTurn.text
+    : headline && speakerIdx === 0
+      ? headline
+      : (isZh ? linesZh : linesEn)[speakerIdx % 4];
   const reactions = ['👀', '👍', '💡'];
   let rxIdx = 0;
 
   return (
     <div className={`flex w-full flex-col items-center justify-between rounded-xl border px-3 py-2.5 ${stageBg} ${stageHeight}`}>
       <div className={`max-w-full truncate rounded-full px-3 py-1 text-[11px] font-medium ${pillCls}`}>
-        <span className="mr-1 font-semibold">{sp.name}:</span>
-        {headline && speakerIdx === 0 ? headline : (isZh ? linesZh : linesEn)[speakerIdx % 4]}
+        {roomName && <span className="mr-1 text-sky-600 dark:text-sky-400">[{roomName}]</span>}
+        <span className="mr-1 font-semibold">{activeRealTurn?.senderName || sp.name}:</span>
+        {spokenLine}
       </div>
       <div className="flex w-full items-end justify-around">
         {members.map((m, i) => {

@@ -687,6 +687,7 @@ export function App() {
   const [rememberCloseChoice, setRememberCloseChoice] = useState(false);
   const settingsMiniHud = usePhasorStore((s) => s.settings.miniHud);
   const selectTask = usePhasorStore((s) => s.selectTask);
+  const selectBotTarget = usePhasorStore((s) => s.selectBotTarget);
 
   useEffect(() => {
     const desktop = window.phasorDesktop;
@@ -716,6 +717,15 @@ export function App() {
         openSettings('miniHud');
         return;
       }
+      if (payload.botGroupId) {
+        closeSettings();
+        closeAuthModal();
+        setShowCreateModal(false);
+        setShowCommandPalette(false);
+        setShowArenaModal(false);
+        selectBotTarget({ kind: 'group', id: payload.botGroupId });
+        return;
+      }
       if (payload.taskId) {
         // Dismiss Settings and any blocking overlay so the target session is immediately visible
         closeSettings();
@@ -732,7 +742,16 @@ export function App() {
         setViewMode('chat');
       }
     });
-  }, [openSettings, closeSettings, closeAuthModal, setShowCreateModal, setShowBotDock, selectTask, setViewMode]);
+  }, [
+    openSettings,
+    closeSettings,
+    closeAuthModal,
+    setShowCreateModal,
+    setShowBotDock,
+    selectTask,
+    selectBotTarget,
+    setViewMode
+  ]);
 
   useEffect(() => {
     const desktop = window.phasorDesktop;
