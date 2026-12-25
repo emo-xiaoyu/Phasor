@@ -1600,7 +1600,7 @@ export function ComposerBox({
                     type="submit"
                     disabled={sending || (!prompt.trim() && attachments.length === 0 && pickedElements.length === 0)}
                     title={t.chat.runBtn}
-                    className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-slate-900 text-white shadow-xs transition hover:bg-slate-800 active:scale-[0.97] disabled:bg-slate-200 disabled:text-slate-400 disabled:shadow-none"
+                    className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-sky-200/95 bg-sky-50 text-sky-700 shadow-2xs transition hover:bg-sky-100 active:scale-[0.97] disabled:border-transparent disabled:bg-slate-100 disabled:text-slate-300 disabled:shadow-none"
                   >
                     {sending ? (
                       <Bot className="h-3 w-3 animate-spin" />

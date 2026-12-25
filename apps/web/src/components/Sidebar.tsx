@@ -495,7 +495,7 @@ export function Sidebar({
                   setShowCreateBotModal(true);
                 }}
                 title={t.botFleet.newBot}
-                className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-slate-900 text-white shadow-2xs transition hover:bg-slate-800 active:scale-95"
+                className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-sky-200/90 bg-sky-50 text-sky-700 shadow-2xs transition hover:bg-sky-100 active:scale-95"
               >
                 <Plus strokeWidth={2} className="h-3.5 w-3.5" />
               </button>
@@ -777,7 +777,7 @@ export function Sidebar({
                 disabled={creatingSession}
                 onClick={() => void handleNewSession()}
                 title={t.sidebar.newSession}
-                className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-slate-900 text-white shadow-2xs transition hover:bg-slate-800 active:scale-95 disabled:opacity-50"
+                className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-sky-200/90 bg-sky-50 text-sky-700 shadow-2xs transition hover:bg-sky-100 active:scale-95 disabled:opacity-50"
               >
                 <Plus strokeWidth={2} className="h-3.5 w-3.5" />
               </button>
@@ -1126,7 +1126,7 @@ export function Sidebar({
                 type="button"
                 onClick={() => setShowCreateModal(true)}
                 title={t.sidebar.newTask}
-                className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-slate-900 text-white shadow-2xs transition hover:bg-slate-800 active:scale-95"
+                className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-sky-200/90 bg-sky-50 text-sky-700 shadow-2xs transition hover:bg-sky-100 active:scale-95"
               >
                 <Plus strokeWidth={2} className="h-3.5 w-3.5" />
               </button>

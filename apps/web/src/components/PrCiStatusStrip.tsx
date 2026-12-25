@@ -193,12 +193,12 @@ export function PrCiStatusStrip({
               type="button"
               disabled={loadingDraft}
               onClick={() => void handleOpenDraft()}
-              className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-2.5 py-1 text-[11px] font-medium text-white transition hover:bg-slate-800 disabled:opacity-50"
+              className="inline-flex items-center gap-1 rounded-lg border border-sky-200/95 bg-sky-50 px-2.5 py-1 text-[11px] font-medium text-sky-700 shadow-2xs transition hover:bg-sky-100 disabled:opacity-50"
             >
               {loadingDraft ? (
                 <Loader2 className="h-3 w-3 animate-spin" />
               ) : (
-                <Sparkles className="h-3 w-3 text-amber-300" />
+                <Sparkles className="h-3 w-3 text-sky-500" />
               )}
               <span>{isZh ? '一键创建 PR' : 'Create PR'}</span>
             </button>
@@ -209,7 +209,7 @@ export function PrCiStatusStrip({
               type="button"
               disabled={fixingCi}
               onClick={() => void handleAutoFixCi()}
-              className="inline-flex items-center gap-1 rounded-lg bg-rose-600 px-2.5 py-1 text-[11px] font-semibold text-white shadow-2xs transition hover:bg-rose-700 disabled:opacity-50"
+              className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-[11px] font-semibold text-rose-700 shadow-2xs transition hover:bg-rose-100 disabled:opacity-50"
             >
               {fixingCi ? (
                 <Loader2 className="h-3 w-3 animate-spin" />
@@ -387,7 +387,7 @@ export function PrCiStatusStrip({
               type="button"
               disabled={creatingPr || !draftTitle.trim()}
               onClick={() => void handleCreatePr()}
-              className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-3 py-1 text-[11px] font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+              className="inline-flex items-center gap-1 rounded-lg border border-sky-200/95 bg-sky-50 px-3 py-1 text-[11px] font-semibold text-sky-700 transition hover:bg-sky-100 disabled:opacity-50"
             >
               {creatingPr && <Loader2 className="h-3 w-3 animate-spin" />}
               <span>{isZh ? 'Push 并创建 PR' : 'Push & Create PR'}</span>

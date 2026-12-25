@@ -1280,7 +1280,7 @@ export function BrowserWorkbenchPane({
           />
           <button
             type="submit"
-            className="rounded-lg bg-slate-900 px-2.5 py-1.5 font-medium text-white hover:bg-slate-800"
+            className="rounded-lg border border-sky-200/95 bg-sky-50 px-2.5 py-1.5 font-medium text-sky-700 transition hover:bg-sky-100"
           >
             {t.inspector.openBtn}
           </button>
@@ -1402,7 +1402,7 @@ export function BrowserWorkbenchPane({
                   title={active ? t.inspector.browserViewportReset : label}
                   className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 transition ${
                     active
-                      ? 'bg-slate-900 text-white'
+                      ? 'bg-sky-50 text-sky-700'
                       : 'text-slate-500 hover:bg-slate-50 hover:text-slate-800'
                   }`}
                 >
@@ -1471,7 +1471,7 @@ export function BrowserWorkbenchPane({
                 type="button"
                 disabled={approvalBusyId === req.requestId}
                 onClick={() => void handleOriginApprovalDecision(req.requestId, 'allow_always')}
-                className="rounded-lg bg-slate-900 px-2.5 py-1 text-[10.5px] font-semibold text-white transition hover:bg-slate-800 disabled:opacity-50"
+                className="rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[10.5px] font-semibold text-emerald-700 transition hover:bg-emerald-100 disabled:opacity-50"
               >
                 {t.inspector.browserOriginAllowAlways}
               </button>
@@ -1624,7 +1624,7 @@ export function BrowserWorkbenchPane({
               type="button"
               disabled={controlBusy}
               onClick={() => void handleToggleUserControl()}
-              className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-slate-900 px-2.5 py-1 text-[10.5px] font-semibold text-white transition hover:bg-slate-800 disabled:opacity-50"
+              className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-sky-200/95 bg-sky-50 px-2.5 py-1 text-[10.5px] font-semibold text-sky-700 transition hover:bg-sky-100 disabled:opacity-50"
             >
               <Play className="h-3 w-3" />
               <span>{t.inspector.browserResumeAgentBtn}</span>
