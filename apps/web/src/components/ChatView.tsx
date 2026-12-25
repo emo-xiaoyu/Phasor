@@ -856,7 +856,7 @@ export function ChatView({ onMobileBack }: { onMobileBack?: () => void } = {}) {
                       <ArrowUpRight className="h-3.5 w-3.5" />
                     </button>
                   </div>
-                  <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-[#F7F8FA]">
+                  <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-[var(--surface-inspector)]">
                     <SessionConversationPane key={worker.id} task={worker} variant="full" />
                   </div>
                 </div>

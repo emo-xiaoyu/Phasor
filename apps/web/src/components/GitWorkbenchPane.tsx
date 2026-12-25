@@ -981,14 +981,14 @@ export function GitWorkbenchPane({
   const graphSvgWidth = GRAPH_PAD_X * 2 + Math.max(1, graphLayout.maxLanes) * LANE_WIDTH;
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col bg-white text-xs">
+    <div className="flex min-h-0 flex-1 flex-col bg-[var(--surface-inspector)] text-xs">
       {/* Top Project & Branch Selector Bar */}
       <div className="shrink-0 space-y-2 border-b border-slate-200/80 bg-slate-50/70 px-3 py-2.5">
         <div className="flex items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-1.5">
             {projectOptions.length > 0 && (
-              <label className="inline-flex min-w-0 items-center gap-1 rounded-lg border border-slate-200/90 bg-white px-2 py-1 text-[12px] font-medium text-slate-800 shadow-2xs">
-                <Folder className="h-3.5 w-3.5 shrink-0 text-fuchsia-500" />
+              <label className="inline-flex min-w-0 items-center gap-1 rounded-lg border border-slate-200/90 bg-[var(--surface-card)] px-2 py-1 text-[12px] font-medium text-slate-800 shadow-2xs">
+                <Folder className="h-3.5 w-3.5 shrink-0 text-slate-500" />
                 <select
                   value={activeProject?.taskId ?? taskId}
                   onChange={(e) => {

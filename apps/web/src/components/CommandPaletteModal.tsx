@@ -319,9 +319,9 @@ export function CommandPaletteModal({
       en: string;
       swatches: string[];
     }> = [
-      { id: 'porcelain', zh: '默认白瓷 (Porcelain)', en: 'Default Porcelain', swatches: ['#f3f4f6', '#ffffff', '#0284c7'] },
-      { id: 'frost', zh: '雾蓝霜瓷 (Frost)', en: 'Frost Porcelain', swatches: ['#edf2f8', '#ffffff', '#0ea5e9'] },
-      { id: 'slate', zh: '沉静石瓷 (Slate)', en: 'Slate Porcelain', swatches: ['#e8ebf0', '#ffffff', '#475569'] }
+      { id: 'porcelain', zh: '宣瓷暖雾 (Warm Alabaster)', en: 'Warm Alabaster', swatches: ['#F6F4EF', '#FFFDF9', '#9A5B25'] },
+      { id: 'frost', zh: '曜瓷冰蓝 (Obsidian Frost)', en: 'Obsidian Frost', swatches: ['#EEF2F7', '#FFFFFF', '#2563EB'] },
+      { id: 'slate', zh: '瑞士石墨 (Swiss Graphite)', en: 'Swiss Graphite', swatches: ['#F3F3F1', '#FFFFFF', '#27272A'] }
     ];
     for (const surf of builtinSurfaces) {
       const label = isZh ? `主题：${surf.zh}` : `Theme: ${surf.en}`;
@@ -527,7 +527,7 @@ export function CommandPaletteModal({
         aria-modal="true"
         aria-label={isZh ? '全局命令面板与全文搜索' : 'Command Palette & Full-Text Search'}
         onMouseDown={(e) => e.stopPropagation()}
-        className="flex max-h-[72vh] w-full max-w-[620px] flex-col overflow-hidden rounded-2xl border border-slate-200/95 bg-white shadow-2xl"
+        className="flex max-h-[72vh] w-full max-w-[620px] flex-col overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] shadow-2xl"
       >
         <div className="flex items-center gap-2.5 border-b border-slate-100 px-4 py-3">
           {searching ? (

@@ -56,7 +56,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
 
     return (
       <div
-        className={`flex flex-1 flex-col items-center justify-center bg-[#F5F6F8] p-6 text-slate-800 ${
+        className={`flex flex-1 flex-col items-center justify-center bg-[var(--surface-bg)] p-6 text-slate-800 ${
           isFullApp ? 'h-screen w-screen' : 'h-full w-full'
         }`}
       >

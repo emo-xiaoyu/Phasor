@@ -256,7 +256,7 @@ export function PreviewModalPortal({
         className={`flex h-[90vh] w-full ${maxWidthClass} flex-col overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-[0_24px_70px_-15px_rgba(15,23,42,0.28)]`}
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 bg-[#F8FAFC] px-4 py-2.5 text-xs">
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 bg-[var(--surface-inspector)] px-4 py-2.5 text-xs">
           <div className="flex min-w-0 items-center gap-2 font-semibold text-slate-800">{title}</div>
           <div className="flex flex-wrap items-center gap-1.5">
             {toolbar}
@@ -339,7 +339,7 @@ export function MermaidDiagramBlock({
           e.stopPropagation();
           setCtxMenu({ x: e.clientX, y: e.clientY, data: null });
         }}
-        className="group/preview relative my-2.5 overflow-hidden rounded-2xl border border-[#E6E9EF] bg-white shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)]"
+        className="group/preview relative my-2.5 overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] shadow-[0_2px_10px_-4px_rgba(31,29,26,0.05)]"
       >
         <FloatingPreviewCapsule alwaysVisible={tab === 'code' || isStreaming}>
           <button
@@ -479,7 +479,7 @@ export function MermaidDiagramBlock({
               setZoom((z) => Math.max(0.4, Math.min(3, +(z + (e.deltaY < 0 ? 0.15 : -0.15)).toFixed(2))));
             }
           }}
-          className="flex flex-1 items-start justify-center overflow-auto bg-[radial-gradient(#e2e8f0_1px,transparent_1px)] bg-[#F8FAFC] [background-size:18px_18px] p-8"
+          className="flex flex-1 items-start justify-center overflow-auto bg-[var(--surface-inspector)] bg-[radial-gradient(var(--color-slate-200)_1px,transparent_1px)] [background-size:18px_18px] p-8"
         >
           <div
             style={{ transform: `scale(${zoom})`, transformOrigin: 'top center' }}
@@ -594,7 +594,7 @@ export function SvgPreviewBlock({
       ? 'bg-slate-900'
       : bgMode === 'light'
         ? 'bg-white'
-        : 'bg-[#F8FAFC] bg-[radial-gradient(#cbd5e1_1px,transparent_1px)] [background-size:16px_16px]';
+        : 'bg-[var(--surface-inspector)] bg-[radial-gradient(var(--color-slate-300)_1px,transparent_1px)] [background-size:16px_16px]';
 
   return (
     <>
@@ -1292,11 +1292,11 @@ export function HtmlWidgetPreviewBlock({
         }
       >
         {modalTab === 'code' ? (
-          <pre className="min-h-0 flex-1 overflow-auto bg-[#FAFBFD] p-4 font-mono text-[12px] leading-relaxed text-slate-800">
+          <pre className="min-h-0 flex-1 overflow-auto bg-[var(--surface-inspector)] p-4 font-mono text-[12px] leading-relaxed text-slate-800">
             <code>{code}</code>
           </pre>
         ) : (
-          <div className="flex min-h-0 flex-1 items-center justify-center overflow-auto bg-[#F5F6F8] bg-[radial-gradient(#cbd5e1_1px,transparent_1px)] [background-size:18px_18px] p-4 sm:p-6">
+          <div className="flex min-h-0 flex-1 items-center justify-center overflow-auto bg-[var(--surface-bg)] bg-[radial-gradient(var(--color-slate-300)_1px,transparent_1px)] [background-size:18px_18px] p-4 sm:p-6">
             <div
               style={{
                 width: modalFrameWidth ? `${modalFrameWidth}px` : '100%',
@@ -1439,7 +1439,7 @@ export function InlineImageCard({
       ? 'bg-slate-900'
       : bgMode === 'light'
         ? 'bg-white'
-        : 'bg-[#F8FAFC] bg-[radial-gradient(#cbd5e1_1px,transparent_1px)] [background-size:16px_16px]';
+        : 'bg-[var(--surface-inspector)] bg-[radial-gradient(var(--color-slate-300)_1px,transparent_1px)] [background-size:16px_16px]';
 
   return (
     <>
@@ -1453,7 +1453,7 @@ export function InlineImageCard({
         <div
           className={
             fillPane
-              ? 'group relative flex min-h-0 flex-1 items-center justify-center overflow-auto bg-[#F8FAFC] bg-[radial-gradient(#cbd5e1_1px,transparent_1px)] [background-size:16px_16px] p-4'
+              ? 'group relative flex min-h-0 flex-1 items-center justify-center overflow-auto bg-[var(--surface-inspector)] bg-[radial-gradient(var(--color-slate-300)_1px,transparent_1px)] [background-size:16px_16px] p-4'
               : 'group relative bg-slate-50/60'
           }
         >

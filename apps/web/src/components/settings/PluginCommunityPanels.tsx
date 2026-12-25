@@ -155,7 +155,7 @@ export function PluginDetailDrawer({
         onMouseDown={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="flex items-start justify-between gap-3 border-b border-slate-100 bg-[#F8FAFC] px-5 py-4">
+        <div className="flex items-start justify-between gap-3 border-b border-slate-100 bg-[var(--surface-subtle)] px-5 py-4">
           <div className="flex min-w-0 items-start gap-3.5">
             <PluginBrandIcon
               pluginId={entry.id}
@@ -201,7 +201,7 @@ export function PluginDetailDrawer({
           <p className="leading-relaxed text-slate-600">{pickText(entry.description, isZh)}</p>
 
           {entry.themeSwatches && entry.themeSwatches.length > 0 && (
-            <div className="rounded-xl border border-slate-200/80 bg-[#F8FAFC] p-3">
+            <div className="rounded-xl border border-slate-200/80 bg-[var(--surface-subtle)] p-3">
               <div className="mb-2 text-[11px] font-semibold text-slate-700">
                 {isZh ? '内置调色盘预览' : 'Included Palette Swatches'}
               </div>
@@ -295,7 +295,7 @@ export function PluginDetailDrawer({
         </div>
 
         {/* Footer */}
-        <div className="flex items-center justify-between border-t border-slate-100 bg-[#F8FAFC] px-5 py-3">
+        <div className="flex items-center justify-between border-t border-slate-100 bg-[var(--surface-subtle)] px-5 py-3">
           <button
             type="button"
             onClick={() => openExternalBrowserUrl(entry.repo)}
@@ -397,7 +397,7 @@ export function PluginPublishModal({
         className="flex max-h-[86vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-[0_24px_60px_-16px_rgba(15,23,42,0.22)]"
         onMouseDown={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between border-b border-slate-100 bg-[#F8FAFC] px-5 py-3.5">
+        <div className="flex items-center justify-between border-b border-slate-100 bg-[var(--surface-subtle)] px-5 py-3.5">
           <div className="flex items-center gap-2">
             <GitPullRequest className="h-4 w-4 text-sky-600" />
             <span className="text-sm font-bold text-slate-900">
@@ -417,7 +417,7 @@ export function PluginPublishModal({
 
         <div className="flex-1 space-y-3.5 overflow-y-auto px-5 py-4 text-xs">
           {/* Audit Checklist */}
-          <div className="rounded-xl border border-slate-200/80 bg-[#F8FAFC] p-3">
+          <div className="rounded-xl border border-slate-200/80 bg-[var(--surface-subtle)] p-3">
             <div className="mb-2 flex items-center justify-between">
               <span className="font-semibold text-slate-800">
                 {isZh ? '上架前自动体检结果' : 'Pre-Publish Audit'}
@@ -521,7 +521,7 @@ export function PluginPublishModal({
           </div>
         </div>
 
-        <div className="flex items-center justify-between border-t border-slate-100 bg-[#F8FAFC] px-5 py-3">
+        <div className="flex items-center justify-between border-t border-slate-100 bg-[var(--surface-subtle)] px-5 py-3">
           <span className="text-[11px] text-slate-500">
             {isZh
               ? '先将 .zip 上传到你仓库的 GitHub Release，再点击右侧按钮在线发起 PR'

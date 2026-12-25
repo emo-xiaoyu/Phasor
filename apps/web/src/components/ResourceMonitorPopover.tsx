@@ -172,7 +172,7 @@ export function ResourceMonitorPopover({
 
       {/* Sparkline Grid */}
       <div className="mt-3 grid grid-cols-2 gap-2.5">
-        <div className="rounded-xl border border-slate-200/80 bg-[#F8F9FB] p-2.5">
+        <div className="rounded-xl border border-slate-200/80 bg-[var(--surface-subtle)] p-2.5">
           <div className="mb-1 flex items-center justify-between">
             <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-slate-500">
               <Cpu className="h-3 w-3 text-sky-500" />
@@ -190,7 +190,7 @@ export function ResourceMonitorPopover({
           />
         </div>
 
-        <div className="rounded-xl border border-slate-200/80 bg-[#F8F9FB] p-2.5">
+        <div className="rounded-xl border border-slate-200/80 bg-[var(--surface-subtle)] p-2.5">
           <div className="mb-1 flex items-center justify-between">
             <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-slate-500">
               <MemoryStick className="h-3 w-3 text-violet-500" />
@@ -213,7 +213,7 @@ export function ResourceMonitorPopover({
       </div>
 
       {/* Disk Bar */}
-      <div className="mt-2.5 rounded-xl border border-slate-200/80 bg-[#F8F9FB] p-2.5">
+      <div className="mt-2.5 rounded-xl border border-slate-200/80 bg-[var(--surface-subtle)] p-2.5">
         <div className="flex items-center justify-between text-[11px]">
           <span className="inline-flex items-center gap-1 font-medium text-slate-600">
             <HardDrive className="h-3 w-3 text-emerald-600" />

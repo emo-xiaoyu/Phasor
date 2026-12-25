@@ -672,7 +672,7 @@ const SessionWindowNode = memo(function SessionWindowNode({
         (isSemanticOverview ? (
           <div
             onClick={() => data.onSpotlightToggle?.(task.id)}
-            className="nodrag flex min-h-0 flex-1 cursor-pointer flex-col justify-between gap-4 rounded-b-2xl bg-[#FAFBFD] p-6"
+            className="nodrag flex min-h-0 flex-1 cursor-pointer flex-col justify-between gap-4 rounded-b-2xl bg-[var(--surface-inspector)] p-6"
           >
             <div className="space-y-3">
               <div className="flex items-center gap-3">
@@ -796,7 +796,7 @@ const SessionWindowNode = memo(function SessionWindowNode({
           </div>
         ) : (
           <div
-            className={`nodrag nowheel flex min-h-0 flex-1 flex-col rounded-b-2xl bg-[#F9FAFC] ${
+            className={`nodrag nowheel flex min-h-0 flex-1 flex-col rounded-b-2xl bg-[var(--surface-inspector)] ${
               !isSelected && !activeRun ? 'phasor-canvas-pane-inactive' : ''
             }`}
           >

@@ -1961,8 +1961,8 @@ function EventCard({
                   : chatBubbleStyle === 'editorial-quote'
                     ? 'w-full border-b border-slate-200/80 pb-2.5 pt-1 text-[14.5px] font-medium leading-snug text-slate-900'
                     : chatBubbleStyle === 'porcelain-pill'
-                      ? 'max-w-[82%] rounded-[18px] rounded-br-[5px] bg-[#EDF1F7] px-4 py-2.5 text-[13.5px] leading-[1.6] text-slate-800'
-                      : 'max-w-[82%] rounded-[16px] rounded-br-[5px] border border-slate-200/90 bg-white px-4 py-2.5 text-[13.5px] leading-[1.6] text-slate-800 shadow-[0_2px_8px_rgba(15,23,42,0.05)]'
+                      ? 'max-w-[82%] rounded-[18px] rounded-br-[5px] bg-[var(--user-bubble-bg)] px-4 py-2.5 text-[13.5px] leading-[1.6] text-[var(--user-bubble-fg)] ring-[0.5px] ring-[var(--user-bubble-border)]'
+                      : 'max-w-[82%] rounded-[16px] rounded-br-[5px] border border-slate-200/90 bg-[var(--surface-card)] px-4 py-2.5 text-[13.5px] leading-[1.6] text-slate-800 shadow-[0_2px_8px_rgba(31,29,26,0.045)]'
               }
             >
               <UserMessageWithAttachments content={parsedPrompt.conciseNote} />
@@ -2139,8 +2139,8 @@ function EventCard({
 
     const rightBubbleCls =
       chatBubbleStyle === 'porcelain-pill'
-        ? 'max-w-[82%] rounded-[18px] rounded-br-[5px] bg-[#EDF1F7] px-4 py-2.5 text-[13.5px] leading-[1.6] text-slate-800'
-        : 'max-w-[82%] rounded-[16px] rounded-br-[5px] border border-slate-200/90 bg-white px-4 py-2.5 text-[13.5px] leading-[1.6] text-slate-800 shadow-[0_2px_8px_rgba(15,23,42,0.05)]';
+        ? 'max-w-[82%] rounded-[18px] rounded-br-[5px] bg-[var(--user-bubble-bg)] px-4 py-2.5 text-[13.5px] leading-[1.6] text-[var(--user-bubble-fg)] ring-[0.5px] ring-[var(--user-bubble-border)]'
+        : 'max-w-[82%] rounded-[16px] rounded-br-[5px] border border-slate-200/90 bg-[var(--surface-card)] px-4 py-2.5 text-[13.5px] leading-[1.6] text-slate-800 shadow-[0_2px_8px_rgba(31,29,26,0.045)]';
 
     return (
       <div className="phasor-animate-in group flex flex-col items-end gap-1 py-0.5">

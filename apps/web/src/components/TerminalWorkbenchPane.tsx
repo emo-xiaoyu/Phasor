@@ -33,30 +33,67 @@ interface TerminalInstanceHandle {
   focus: () => void;
 }
 
-const PORCELAIN_XTERM_THEME = {
-  background: '#FAFBFD',
-  foreground: '#1E293B',
-  cursor: '#0284C7',
-  cursorAccent: '#FFFFFF',
-  selectionBackground: '#BAE6FD',
-  selectionForeground: '#0F172A',
-  black: '#1E293B',
-  red: '#DC2626',
-  green: '#059669',
-  yellow: '#D97706',
-  blue: '#0284C7',
-  magenta: '#7C3AED',
-  cyan: '#0891B2',
-  white: '#64748B',
-  brightBlack: '#475569',
-  brightRed: '#EF4444',
-  brightGreen: '#10B981',
-  brightYellow: '#F59E0B',
-  brightBlue: '#0EA5E9',
-  brightMagenta: '#8B5CF6',
-  brightCyan: '#06B6D4',
-  brightWhite: '#0F172A'
-};
+function resolvePorcelainXtermTheme() {
+  if (typeof window === 'undefined' || typeof document === 'undefined') {
+    return {
+      background: '#FAF8F4',
+      foreground: '#1F1D1A',
+      cursor: '#9A5B25',
+      cursorAccent: '#FFFDF9',
+      selectionBackground: '#EAD3BE',
+      selectionForeground: '#1F1D1A',
+      black: '#1F1D1A',
+      red: '#B42318',
+      green: '#2E6F5E',
+      yellow: '#B45309',
+      blue: '#9A5B25',
+      magenta: '#785547',
+      cyan: '#2E6F5E',
+      white: '#857F76',
+      brightBlack: '#57534E',
+      brightRed: '#C9473B',
+      brightGreen: '#448572',
+      brightYellow: '#C89243',
+      brightBlue: '#B86F30',
+      brightMagenta: '#916B5C',
+      brightCyan: '#448572',
+      brightWhite: '#1F1D1A'
+    };
+  }
+  const cs = getComputedStyle(document.documentElement);
+  const pick = (name: string, fallback: string) => cs.getPropertyValue(name).trim() || fallback;
+  const accent = pick('--phasor-accent', '#9A5B25');
+  const ink1 = pick('--ink-1', '#1F1D1A');
+  const ink2 = pick('--ink-2', '#57534E');
+  const ink3 = pick('--ink-3', '#857F76');
+  const ok = pick('--status-ok', '#2E6F5E');
+  const warn = pick('--status-warn', '#B45309');
+  const err = pick('--status-err', '#B42318');
+  return {
+    background: pick('--surface-inspector', '#FAF8F4'),
+    foreground: ink1,
+    cursor: accent,
+    cursorAccent: pick('--surface-card', '#FFFDF9'),
+    selectionBackground: pick('--color-sky-200', '#E5CEB3'),
+    selectionForeground: ink1,
+    black: ink1,
+    red: err,
+    green: ok,
+    yellow: warn,
+    blue: accent,
+    magenta: pick('--color-violet-600', '#785547'),
+    cyan: ok,
+    white: ink3,
+    brightBlack: ink2,
+    brightRed: err,
+    brightGreen: ok,
+    brightYellow: warn,
+    brightBlue: pick('--phasor-accent-bright', accent),
+    brightMagenta: pick('--color-violet-500', '#916B5C'),
+    brightCyan: ok,
+    brightWhite: ink1
+  };
+}
 
 interface TerminalTabViewportProps {
   taskId: string;
@@ -86,11 +123,19 @@ function TerminalTabViewport({
       lineHeight: 1.35,
       scrollback: 5000,
       allowProposedApi: true,
-      theme: PORCELAIN_XTERM_THEME
+      theme: resolvePorcelainXtermTheme()
     });
     const fitAddon = new FitAddon();
     term.loadAddon(fitAddon);
     term.open(container);
+
+    const themeObserver = new MutationObserver(() => {
+      term.options.theme = resolvePorcelainXtermTheme();
+    });
+    themeObserver.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['data-theme', 'data-plugin-theme', 'style']
+    });
 
     let disposed = false;
     let ws: WebSocket | null = null;
@@ -206,6 +251,7 @@ function TerminalTabViewport({
 
     return () => {
       disposed = true;
+      themeObserver.disconnect();
       cancelAnimationFrame(rafId);
       onRegister(tabId, null);
       handleRef.current = null;
@@ -227,7 +273,7 @@ function TerminalTabViewport({
 
   return (
     <div
-      className={`absolute inset-0 h-full w-full bg-[#FAFBFD] px-2 py-1.5 ${
+      className={`absolute inset-0 h-full w-full bg-[var(--surface-inspector)] px-2 py-1.5 ${
         isActive ? 'z-10 visible opacity-100 pointer-events-auto' : 'z-0 invisible opacity-0 pointer-events-none'
       }`}
     >
@@ -418,11 +464,11 @@ export function TerminalWorkbenchPane({
       </div>
 
       {!task || !selectedTaskId ? (
-        <div className="flex flex-1 items-center justify-center bg-[#FAFBFD] text-xs text-slate-400">
+        <div className="flex flex-1 items-center justify-center bg-[var(--surface-inspector)] text-xs text-slate-400">
           {t.terminal.emptyTask}
         </div>
       ) : (
-        <div className="relative min-h-0 flex-1 overflow-hidden bg-[#FAFBFD]">
+        <div className="relative min-h-0 flex-1 overflow-hidden bg-[var(--surface-inspector)]">
           {termTabs.map((tab) => (
             <TerminalTabViewport
               key={`${selectedTaskId}:${tab.id}`}

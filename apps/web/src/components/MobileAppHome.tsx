@@ -148,7 +148,7 @@ export function MobileAppHome({
   );
 
   return (
-    <div className="flex h-full w-full flex-col overflow-hidden bg-[#F5F6F8] text-slate-900">
+    <div className="flex h-full w-full flex-col overflow-hidden bg-[var(--surface-bg)] text-slate-900">
       {/* TAB 1: TASKS HOME */}
       {activeTab === 'tasks' && (
         <>

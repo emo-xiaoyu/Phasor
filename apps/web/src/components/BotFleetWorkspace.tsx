@@ -1238,7 +1238,7 @@ export function BotFleetWorkspace() {
             animate={{ width: 336, opacity: 1 }}
             exit={{ width: 0, opacity: 0 }}
             transition={applePanelSpring}
-            className="flex shrink-0 flex-col overflow-hidden border-l border-slate-200/80 bg-[#F9FAFB]"
+            className="flex shrink-0 flex-col overflow-hidden border-l border-slate-200/80 bg-[var(--surface-inspector)]"
           >
             <div className="flex h-full w-[336px] flex-col">
               {/* Drawer Header + Hide Button */}

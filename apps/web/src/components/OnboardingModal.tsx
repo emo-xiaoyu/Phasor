@@ -210,7 +210,7 @@ export function OnboardingModal({ onClose }: OnboardingModalProps) {
                 </div>
 
                 <div className="grid gap-3 sm:grid-cols-3">
-                  <div className="rounded-xl border border-slate-200/80 bg-[#F8FAFC] p-4">
+                  <div className="rounded-xl border border-slate-200/80 bg-[var(--surface-subtle)] p-4">
                     <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-sky-100/80 text-sky-700">
                       <Cpu className="h-4 w-4" />
                     </div>
@@ -222,7 +222,7 @@ export function OnboardingModal({ onClose }: OnboardingModalProps) {
                     </p>
                   </div>
 
-                  <div className="rounded-xl border border-slate-200/80 bg-[#F8FAFC] p-4">
+                  <div className="rounded-xl border border-slate-200/80 bg-[var(--surface-subtle)] p-4">
                     <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-violet-100/80 text-violet-700">
                       <Users className="h-4 w-4" />
                     </div>
@@ -234,7 +234,7 @@ export function OnboardingModal({ onClose }: OnboardingModalProps) {
                     </p>
                   </div>
 
-                  <div className="rounded-xl border border-slate-200/80 bg-[#F8FAFC] p-4">
+                  <div className="rounded-xl border border-slate-200/80 bg-[var(--surface-subtle)] p-4">
                     <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-emerald-100/80 text-emerald-700">
                       <Layers className="h-4 w-4" />
                     </div>
@@ -293,7 +293,7 @@ export function OnboardingModal({ onClose }: OnboardingModalProps) {
                     return (
                       <div
                         key={agent.id}
-                        className="flex items-center justify-between gap-2.5 rounded-xl border border-slate-200/80 bg-[#F8FAFC] px-3 py-2.5"
+                        className="flex items-center justify-between gap-2.5 rounded-xl border border-slate-200/80 bg-[var(--surface-subtle)] px-3 py-2.5"
                       >
                         <div className="flex min-w-0 items-center gap-2.5">
                           <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-white ring-1 ring-slate-200/80">
@@ -368,7 +368,7 @@ export function OnboardingModal({ onClose }: OnboardingModalProps) {
                 </div>
 
                 <div className="grid gap-3 sm:grid-cols-2">
-                  <div className="rounded-xl border border-slate-200/80 bg-[#F8FAFC] p-3.5">
+                  <div className="rounded-xl border border-slate-200/80 bg-[var(--surface-subtle)] p-3.5">
                     <div className="flex items-center gap-2 text-[13px] font-semibold text-slate-900">
                       <GitBranch className="h-4 w-4 text-sky-600" />
                       <span>{t.onboarding.wf1Title}</span>
@@ -378,7 +378,7 @@ export function OnboardingModal({ onClose }: OnboardingModalProps) {
                     </p>
                   </div>
 
-                  <div className="rounded-xl border border-slate-200/80 bg-[#F8FAFC] p-3.5">
+                  <div className="rounded-xl border border-slate-200/80 bg-[var(--surface-subtle)] p-3.5">
                     <div className="flex items-center gap-2 text-[13px] font-semibold text-slate-900">
                       <Users className="h-4 w-4 text-violet-600" />
                       <span>{t.onboarding.wf2Title}</span>
@@ -388,7 +388,7 @@ export function OnboardingModal({ onClose }: OnboardingModalProps) {
                     </p>
                   </div>
 
-                  <div className="rounded-xl border border-slate-200/80 bg-[#F8FAFC] p-3.5">
+                  <div className="rounded-xl border border-slate-200/80 bg-[var(--surface-subtle)] p-3.5">
                     <div className="flex items-center gap-2 text-[13px] font-semibold text-slate-900">
                       <Network className="h-4 w-4 text-emerald-600" />
                       <span>{t.onboarding.wf3Title}</span>
@@ -398,7 +398,7 @@ export function OnboardingModal({ onClose }: OnboardingModalProps) {
                     </p>
                   </div>
 
-                  <div className="rounded-xl border border-slate-200/80 bg-[#F8FAFC] p-3.5">
+                  <div className="rounded-xl border border-slate-200/80 bg-[var(--surface-subtle)] p-3.5">
                     <div className="flex items-center gap-2 text-[13px] font-semibold text-slate-900">
                       <Bot className="h-4 w-4 text-indigo-600" />
                       <span>{t.onboarding.wf4Title}</span>

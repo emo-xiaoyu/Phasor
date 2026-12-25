@@ -1399,8 +1399,12 @@ description: Local HTTP API route discovery and live endpoint probing for fast f
           mode: 'light',
           tokens: {
             '--surface-bg': '#edf4fa',
+            '--surface-rail': '#e4eef7',
+            '--surface-inspector': '#f5f9fd',
             '--surface-panel': 'rgba(252, 254, 255, 0.92)',
             '--surface-card': '#ffffff',
+            '--surface-subtle': '#e8f1f9',
+            '--user-bubble-bg': '#e2eef8',
             '--border-subtle': 'rgba(2, 132, 199, 0.11)',
             '--border-strong': 'rgba(2, 132, 199, 0.22)',
             '--phasor-accent': '#0284c7'
@@ -1412,11 +1416,15 @@ description: Local HTTP API route discovery and live endpoint probing for fast f
           mode: 'light',
           tokens: {
             '--surface-bg': '#f6f1e7',
+            '--surface-rail': '#eee7d9',
+            '--surface-inspector': '#faf7f0',
             '--surface-panel': 'rgba(255, 253, 248, 0.93)',
             '--surface-card': '#fffdf9',
+            '--surface-subtle': '#f1eadc',
+            '--user-bubble-bg': '#ece3d2',
             '--border-subtle': 'rgba(146, 104, 62, 0.12)',
             '--border-strong': 'rgba(180, 83, 9, 0.22)',
-            '--phasor-accent': '#d97706'
+            '--phasor-accent': '#b45309'
           }
         },
         {
@@ -1424,12 +1432,16 @@ description: Local HTTP API route discovery and live endpoint probing for fast f
           name: { zh: '抹茶雾凇', en: 'Matcha Mist' },
           mode: 'light',
           tokens: {
-            '--surface-bg': '#edf4ef',
+            '--surface-bg': '#eef3ef',
+            '--surface-rail': '#e4ece6',
+            '--surface-inspector': '#f6f9f7',
             '--surface-panel': 'rgba(252, 255, 253, 0.92)',
-            '--surface-card': '#ffffff',
-            '--border-subtle': 'rgba(21, 128, 61, 0.10)',
-            '--border-strong': 'rgba(5, 150, 105, 0.22)',
-            '--phasor-accent': '#059669'
+            '--surface-card': '#fcfefd',
+            '--surface-subtle': '#e8f0ea',
+            '--user-bubble-bg': '#e1ece4',
+            '--border-subtle': 'rgba(30, 86, 61, 0.10)',
+            '--border-strong': 'rgba(46, 111, 94, 0.22)',
+            '--phasor-accent': '#2e6f5e'
           }
         },
         {
@@ -1437,12 +1449,16 @@ description: Local HTTP API route discovery and live endpoint probing for fast f
           name: { zh: '丁香浅瓷', en: 'Lavender Porcelain' },
           mode: 'light',
           tokens: {
-            '--surface-bg': '#f3f0fa',
+            '--surface-bg': '#f3f1f8',
+            '--surface-rail': '#eae6f3',
+            '--surface-inspector': '#f9f8fc',
             '--surface-panel': 'rgba(253, 252, 255, 0.92)',
             '--surface-card': '#ffffff',
-            '--border-subtle': 'rgba(109, 40, 217, 0.10)',
-            '--border-strong': 'rgba(124, 58, 237, 0.22)',
-            '--phasor-accent': '#7c3aed'
+            '--surface-subtle': '#eeeaf6',
+            '--user-bubble-bg': '#e8e2f4',
+            '--border-subtle': 'rgba(91, 63, 148, 0.10)',
+            '--border-strong': 'rgba(109, 76, 179, 0.22)',
+            '--phasor-accent': '#6d4cb3'
           }
         }
       ];
@@ -1457,11 +1473,15 @@ description: Local HTTP API route discovery and live endpoint probing for fast f
           mode: 'light',
           tokens: {
             '--surface-bg': '#f5f6f8',
+            '--surface-rail': '#eceff3',
+            '--surface-inspector': '#fafbfc',
             '--surface-panel': 'rgba(255, 255, 255, 0.90)',
             '--surface-card': '#ffffff',
+            '--surface-subtle': '#eef1f5',
+            '--user-bubble-bg': '#e8eef6',
             '--border-subtle': 'rgba(15, 23, 42, 0.065)',
             '--border-strong': 'rgba(15, 23, 42, 0.11)',
-            '--phasor-accent': '#0ea5e9'
+            '--phasor-accent': '#0284c7'
           }
         },
         {
@@ -1470,24 +1490,32 @@ description: Local HTTP API route discovery and live endpoint probing for fast f
           mode: 'light',
           tokens: {
             '--surface-bg': '#f4f5f7',
+            '--surface-rail': '#ebedf0',
+            '--surface-inspector': '#f9fafb',
             '--surface-panel': '#ffffff',
             '--surface-card': '#ffffff',
+            '--surface-subtle': '#eef0f3',
+            '--user-bubble-bg': '#e7eaf2',
             '--border-subtle': '#e5e7eb',
             '--border-strong': '#d1d5db',
-            '--phasor-accent': '#4f46e5'
+            '--phasor-accent': '#4338ca'
           }
         },
         {
           id: 'warm-ceramic',
-          name: { zh: '柔光暖瓷', en: 'Warm Ceramic' },
+          name: { zh: '柔光青瓷', en: 'Warm Celadon' },
           mode: 'light',
           tokens: {
             '--surface-bg': '#f4f2ec',
+            '--surface-rail': '#ebe8df',
+            '--surface-inspector': '#f9f8f4',
             '--surface-panel': 'rgba(252, 251, 248, 0.92)',
             '--surface-card': '#fcfbf8',
+            '--surface-subtle': '#eeebe2',
+            '--user-bubble-bg': '#e6ebe6',
             '--border-subtle': 'rgba(41, 37, 36, 0.08)',
             '--border-strong': 'rgba(41, 37, 36, 0.14)',
-            '--phasor-accent': '#0d9488'
+            '--phasor-accent': '#2e6f5e'
           }
         },
         {
@@ -1495,9 +1523,13 @@ description: Local HTTP API route discovery and live endpoint probing for fast f
           name: { zh: '液态光学玻璃', en: 'Optical Glass' },
           mode: 'light',
           tokens: {
-            '--surface-bg': '#eef4fb',
+            '--surface-bg': '#eef3fa',
+            '--surface-rail': '#e4ecf7',
+            '--surface-inspector': '#f6f9fd',
             '--surface-panel': 'rgba(255, 255, 255, 0.78)',
-            '--surface-card': 'rgba(255, 255, 255, 0.88)',
+            '--surface-card': 'rgba(255, 255, 255, 0.92)',
+            '--surface-subtle': '#e9f0f9',
+            '--user-bubble-bg': '#e2ecf8',
             '--border-subtle': 'rgba(37, 99, 235, 0.11)',
             '--border-strong': 'rgba(37, 99, 235, 0.24)',
             '--phasor-accent': '#2563eb'

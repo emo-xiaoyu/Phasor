@@ -528,7 +528,7 @@ export function MiniHudTab() {
                 </div>
 
                 {/* Live Animated Graphical Mini-Preview Thumbnail */}
-                <div className="my-2 flex h-[54px] w-full items-center justify-center overflow-hidden rounded-lg border border-slate-200/75 bg-[#F5F6F8]">
+                <div className="my-2 flex h-[54px] w-full items-center justify-center overflow-hidden rounded-lg border border-slate-200/75 bg-[var(--surface-bg)]">
                   <FormMiniThumbnail
                     formId={form.id}
                     artStyle={miniHud.artStyle}

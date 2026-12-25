@@ -58,7 +58,7 @@ export function MultiAgentCollabTheater({
 
   const stageBg = dark
     ? 'bg-[#11131A] text-slate-100 border-white/10'
-    : 'bg-[#F5F6F8] text-slate-900 border-slate-200/80';
+    : 'bg-[var(--surface-bg)] text-slate-900 border-slate-200/80';
   const pillCls = dark
     ? 'bg-white/10 border border-white/12 text-slate-100'
     : 'bg-white border border-slate-200/90 text-slate-700 shadow-[0_1px_2px_rgba(15,23,42,0.05)]';

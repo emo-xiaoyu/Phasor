@@ -158,20 +158,30 @@ export function GeneralSystemTab() {
             <span>{t.settings.generalTab.themeLabel}</span>
           </div>
           <div className="flex items-center gap-1 rounded-xl border border-slate-200 bg-slate-100/80 p-1">
-            {(['porcelain', 'frost', 'slate'] as const).map((theme) => (
-              <button
-                key={theme}
-                type="button"
-                onClick={() => void patchGen({ surfaceTheme: theme })}
-                className={`rounded-lg px-2.5 py-1 font-medium transition ${
-                  gen.surfaceTheme === theme
-                    ? 'bg-white text-slate-950 shadow-2xs'
-                    : 'text-slate-500 hover:text-slate-900'
-                }`}
-              >
-                {t.settings.generalTab.themes[theme]}
-              </button>
-            ))}
+            {(['porcelain', 'frost', 'slate'] as const).map((theme) => {
+              const isSelected = !gen.activePluginThemeId && gen.surfaceTheme === theme;
+              const swatchCls =
+                theme === 'porcelain'
+                  ? 'bg-[#F6F4EF] ring-[#9A5B25]/55'
+                  : theme === 'frost'
+                    ? 'bg-[#EEF2F7] ring-[#2563EB]/55'
+                    : 'bg-[#F3F3F1] ring-[#27272A]/55';
+              return (
+                <button
+                  key={theme}
+                  type="button"
+                  onClick={() => void patchGen({ surfaceTheme: theme, activePluginThemeId: null })}
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 font-medium transition ${
+                    isSelected
+                      ? 'bg-[var(--surface-card)] text-slate-950 shadow-2xs ring-[0.5px] ring-[var(--border-subtle)]'
+                      : 'text-slate-500 hover:text-slate-900'
+                  }`}
+                >
+                  <span className={`h-2.5 w-2.5 shrink-0 rounded-full ring-1 ${swatchCls}`} />
+                  <span>{t.settings.generalTab.themes[theme]}</span>
+                </button>
+              );
+            })}
           </div>
         </div>
 
@@ -438,7 +448,7 @@ export function GeneralSystemTab() {
                     : 'border-slate-200/85 bg-white hover:border-slate-300 hover:bg-slate-50/60'
                 }`}
               >
-                <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-xl border border-slate-200/75 bg-[#F5F6F8]">
+                <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-xl border border-slate-200/75 bg-[var(--surface-bg)]">
                   <DelegationHubIcon preset={preset.id} state={hubPreviewState} size={56} />
                 </div>
                 <div className="min-w-0 flex-1">
@@ -507,14 +517,14 @@ export function GeneralSystemTab() {
                     : 'border-slate-200/85 bg-white hover:border-slate-300 hover:bg-slate-50/60'
                 }`}
               >
-                <div className="flex h-9 w-full items-center rounded-lg border border-slate-200/70 bg-[#F5F6F8] px-2">
+                <div className="flex h-9 w-full items-center rounded-lg border border-slate-200/70 bg-[var(--surface-bg)] px-2">
                   {styleId === 'porcelain-card' && (
-                    <div className="ml-auto truncate rounded-[9px] rounded-br-[3px] border border-slate-200/90 bg-white px-2 py-0.5 text-[9.5px] leading-tight text-slate-700 shadow-[0_1px_3px_rgba(15,23,42,0.06)]">
+                    <div className="ml-auto truncate rounded-[9px] rounded-br-[3px] border border-slate-200/90 bg-[var(--surface-card)] px-2 py-0.5 text-[9.5px] leading-tight text-slate-700 shadow-[0_1px_3px_rgba(31,29,26,0.05)]">
                       {locale === 'zh' ? '检查这段逻辑' : 'Check logic'}
                     </div>
                   )}
                   {styleId === 'porcelain-pill' && (
-                    <div className="ml-auto truncate rounded-[9px] rounded-br-[3px] bg-[#E8EEF6] px-2 py-0.5 text-[9.5px] leading-tight text-slate-700">
+                    <div className="ml-auto truncate rounded-[9px] rounded-br-[3px] bg-[var(--user-bubble-bg)] px-2 py-0.5 text-[9.5px] leading-tight text-[var(--user-bubble-fg)] ring-[0.5px] ring-[var(--user-bubble-border)]">
                       {locale === 'zh' ? '检查这段逻辑' : 'Check logic'}
                     </div>
                   )}
@@ -591,7 +601,7 @@ export function GeneralSystemTab() {
                     : 'border-slate-200/85 bg-white hover:border-slate-300 hover:bg-slate-50/60'
                 }`}
               >
-                <div className="flex h-11 w-9 shrink-0 flex-col items-center justify-center rounded-lg border border-slate-200/70 bg-[#F5F6F8]">
+                <div className="flex h-11 w-9 shrink-0 flex-col items-center justify-center rounded-lg border border-slate-200/70 bg-[var(--surface-bg)]">
                   {navId === 'tick-minimap' && (
                     <div className="flex flex-col items-start gap-[3px]">
                       <span className="h-[2px] w-2.5 rounded-full bg-slate-300" />
