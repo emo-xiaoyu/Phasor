@@ -14,6 +14,7 @@ import {
   BotWorkItemSchema
 } from './bot.js';
 import { CanvasPipelineEdgeSchema } from './canvas.js';
+import { MiniHudSettingsSchema } from './mini-hud.js';
 import { PluginRegistrySourceSchema, StoredPluginStateSchema } from './plugins.js';
 import {
   AcpProtocolModeSchema,
@@ -36,6 +37,7 @@ export * from './slash-commands.js';
 export * from './bot.js';
 export * from './analytics.js';
 export * from './defaults.js';
+export * from './mini-hud.js';
 export * from './plugins.js';
 
 export const QuotaWindowUnitSchema = z.enum([
@@ -2449,6 +2451,7 @@ export const PhasorSettingsSchema = z.object({
   webSearch: WebSearchSettingsSchema.default({}),
   resources: ResourceMonitorSettingsSchema.default({}),
   voice: VoiceSettingsSchema.default({}),
+  miniHud: MiniHudSettingsSchema.default({}),
   general: GeneralSettingsSchema.default({}),
   bot: z.lazy(() => BotSettingsSchema).default({})
 });

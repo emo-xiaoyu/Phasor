@@ -20,10 +20,12 @@ import {
 import { CdpSessionManager } from './browser-cdp';
 import { DesktopBrowserHost, sanitizeBrowserPartition } from './browser-host';
 import { ensureDaemonRunning } from './daemon-manager';
+import { MiniHudWindowController } from './mini-hud-window';
 
 const TRAY_IDLE_RECLAIM_MS = 60_000;
 const cdpManager = new CdpSessionManager();
 const desktopBrowserHost = new DesktopBrowserHost(cdpManager);
+const miniHudController = new MiniHudWindowController();
 
 let mainWindow: BrowserWindow | null = null;
 let pendingWindowPromise: Promise<BrowserWindow> | null = null;
@@ -270,6 +272,35 @@ function registerIpcHandlers(): void {
     isQuitting = true;
     app.relaunch();
     app.exit(0);
+    return true;
+  });
+
+  ipcMain.handle('phasor:mini-hud-sync-config', (_event, payload: unknown) => {
+    if (payload && typeof payload === 'object') {
+      miniHudController.updateConfig(payload as Record<string, unknown>);
+    }
+    return true;
+  });
+
+  ipcMain.handle('phasor:mini-hud-toggle-preview', async (_event, show?: unknown) => {
+    return miniHudController.togglePreview(typeof show === 'boolean' ? show : undefined);
+  });
+
+  ipcMain.on('phasor:mini-hud-ignore-mouse', (_event, payload: unknown) => {
+    if (!payload || typeof payload !== 'object') return;
+    const { ignore, forward } = payload as { ignore?: boolean; forward?: boolean };
+    miniHudController.setIgnoreMouseEvents(Boolean(ignore), forward !== false);
+  });
+
+  ipcMain.on('phasor:mini-hud-set-focusable', (_event, focusable: unknown) => {
+    miniHudController.setFocusable(Boolean(focusable));
+  });
+
+  ipcMain.handle('phasor:mini-hud-open-main', async (_event, payload: unknown) => {
+    await showMainWindow();
+    if (mainWindow && !mainWindow.isDestroyed() && payload && typeof payload === 'object') {
+      mainWindow.webContents.send('phasor:mini-hud-navigate', payload);
+    }
     return true;
   });
 
@@ -564,10 +595,20 @@ async function createMainWindow(daemonUrl: string): Promise<BrowserWindow> {
   });
 
   win.on('hide', () => {
+    miniHudController.setMainWindowHiddenOrMinimized(true);
     scheduleTrayWindowReclaim();
   });
 
+  win.on('minimize', () => {
+    miniHudController.setMainWindowHiddenOrMinimized(true);
+  });
+
+  win.on('restore', () => {
+    miniHudController.setMainWindowHiddenOrMinimized(false);
+  });
+
   win.on('show', () => {
+    miniHudController.setMainWindowHiddenOrMinimized(false);
     cancelTrayReclaimTimer();
   });
 
@@ -649,6 +690,12 @@ function createSystemTray(): void {
       label: isZh ? '打开 Phasor' : 'Open Phasor',
       click: () => {
         void showMainWindow();
+      }
+    },
+    {
+      label: isZh ? '切换桌面浮窗 (Mini HUD)' : 'Toggle Mini HUD',
+      click: () => {
+        void miniHudController.togglePreview();
       }
     },
     { type: 'separator' },
@@ -819,6 +866,7 @@ if (!gotSingleInstanceLock) {
   app.on('before-quit', () => {
     isQuitting = true;
     cancelTrayReclaimTimer();
+    miniHudController.dispose();
     desktopBrowserHost.dispose();
     cdpManager.dispose();
   });
@@ -881,6 +929,8 @@ if (!gotSingleInstanceLock) {
         });
       });
 
+      const devUrl = process.env.PHASOR_DEV_URL;
+      miniHudController.setBaseUrl(devUrl || daemonUrl);
       mainWindow = await createMainWindow(daemonUrl);
 
   app.on('activate', () => {

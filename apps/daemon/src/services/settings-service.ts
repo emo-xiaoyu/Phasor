@@ -344,6 +344,7 @@ export function mergePhasorSettingsPatch(
     webSearch: nextWebSearch,
     resources: patch.resources ? { ...cur.resources, ...patch.resources } : cur.resources,
     voice: nextVoice,
+    miniHud: patch.miniHud ? { ...cur.miniHud, ...patch.miniHud } : cur.miniHud,
     general: patch.general ? { ...cur.general, ...patch.general } : cur.general,
     bot: nextBot
   };

@@ -223,6 +223,22 @@ declare global {
       onCloseRequested?: (callback: () => void) => () => void;
       confirmClose?: (action: 'minimize' | 'quit') => Promise<boolean>;
       restartApp?: () => Promise<boolean>;
+      syncMiniHudConfig?: (cfg: {
+        visibility: string;
+        edge: string;
+        edgeOffsetPercent: number;
+        formFactor: string;
+      }) => Promise<boolean>;
+      toggleMiniHudPreview?: (show?: boolean) => Promise<{ visible: boolean }>;
+      miniHudSetIgnoreMouseEvents?: (ignore: boolean, forward?: boolean) => void;
+      miniHudSetFocusable?: (focusable: boolean) => void;
+      miniHudOpenMain?: (payload?: {
+        taskId?: string | null;
+        openSettingsTab?: string | null;
+      }) => Promise<boolean>;
+      onMiniHudNavigate?: (
+        callback: (payload: { taskId?: string | null; openSettingsTab?: string | null }) => void
+      ) => () => void;
     };
   }
 }
