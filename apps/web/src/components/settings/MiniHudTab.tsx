@@ -21,7 +21,7 @@ import {
   MonitorSmartphone,
   Sparkles
 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useId, useMemo, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useI18n } from '../../i18n';
 import { usePhasorStore } from '../../store';
@@ -30,6 +30,7 @@ import {
   getLivingBotSpec,
   LIVING_BOT_CATALOG,
   MINI_HUD_FORM_CATALOG,
+  type MiniHudCollabScene,
   resolveMiniHudAgentSnapshots
 } from '../mini-hud/living-bot-meta';
 import { MiniHudSurface } from '../mini-hud/MiniHudSurface';
@@ -46,6 +47,147 @@ const PREVIEW_MOODS: Array<'live' | MiniHudBotMood> = [
   'sleeping',
   'playful'
 ];
+
+type PreviewCollabScenario = 'none' | 'delegation' | 'subtopic' | 'chatroom';
+
+function FormMiniThumbnail({
+  formId,
+  artStyle,
+  deepseekPersona
+}: {
+  formId: MiniHudFormFactor;
+  artStyle: MiniHudArtStyle;
+  deepseekPersona: MiniHudDeepSeekPersona;
+}) {
+  const rawId = useId();
+  const gooId = `ph-thumb-goo-${rawId.replace(/[^a-zA-Z0-9_-]/g, '')}`;
+
+  const bot = (id: string, size = 16, mood: MiniHudBotMood = 'working') => (
+    <LivingAgentBot
+      agentId={id}
+      mood={mood}
+      artStyle={artStyle}
+      dark={false}
+      size={size}
+      noProps
+      deepseekPersona={deepseekPersona}
+    />
+  );
+
+  if (formId === 'edge-capsule') {
+    return (
+      <div className="flex items-center gap-1 rounded-full border border-slate-200 bg-white px-2.5 py-1 shadow-2xs">
+        {bot('claude', 16)}
+        {bot('codex', 16)}
+        {bot('dsh', 16)}
+      </div>
+    );
+  }
+
+  if (formId === 'dynamic-island') {
+    return (
+      <div className="flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-2.5 py-1 shadow-2xs">
+        {bot('claude', 15)}
+        {bot('codex', 15)}
+        <span className="border-l border-slate-200 pl-1.5 font-mono text-[10px] font-medium text-slate-600">
+          Live…
+        </span>
+      </div>
+    );
+  }
+
+  if (formId === 'desk-pet-strip') {
+    return (
+      <div className="flex items-end gap-2.5 border-b-2 border-slate-300/70 px-2.5 pb-0.5">
+        {bot('claude', 19)}
+        {bot('dsh', 20)}
+        {bot('codex', 19)}
+      </div>
+    );
+  }
+
+  if (formId === 'magnetic-dial') {
+    return (
+      <div className="relative flex h-11 w-14 items-center justify-end pr-0">
+        <div className="relative flex h-11 w-9 items-center rounded-l-full border border-r-0 border-slate-200 bg-white pl-1.5 shadow-2xs">
+          <div className="flex flex-col items-center gap-0.5">
+            {bot('claude', 13)}
+            {bot('codex', 14)}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (formId === 'orbit-cluster') {
+    return (
+      <div className="relative flex h-11 w-11 items-center justify-center rounded-full border border-dashed border-sky-300 bg-white/90 shadow-2xs">
+        {bot('claude', 17)}
+        <span className="absolute -top-1 right-0 rounded-full bg-white p-0.2 shadow-2xs ring-1 ring-emerald-200">
+          {bot('codex', 11)}
+        </span>
+        <span className="absolute -bottom-1 left-0 rounded-full bg-white p-0.2 shadow-2xs ring-1 ring-blue-200">
+          {bot('dsh', 11)}
+        </span>
+      </div>
+    );
+  }
+
+  if (formId === 'mercury-drop') {
+    return (
+      <div className="relative flex items-center">
+        <svg width="0" height="0" className="absolute" aria-hidden="true">
+          <defs>
+            <filter id={gooId}>
+              <feGaussianBlur in="SourceGraphic" stdDeviation="3.5" result="blur" />
+              <feColorMatrix
+                in="blur"
+                mode="matrix"
+                values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 18 -7"
+                result="goo"
+              />
+              <feComposite in="SourceGraphic" in2="goo" operator="atop" />
+            </filter>
+          </defs>
+        </svg>
+        <div className="flex items-center" style={{ filter: `url(#${gooId})` }}>
+          <div className="rounded-full bg-sky-100/95 p-1">{bot('dsh', 16)}</div>
+          <div className="-ml-1.5 rounded-full bg-sky-100/95 p-1">{bot('codex', 15)}</div>
+          <div className="-ml-1.5 rounded-full bg-sky-100/95 p-1">{bot('claude', 14)}</div>
+        </div>
+      </div>
+    );
+  }
+
+  if (formId === 'fanned-deck') {
+    return (
+      <div className="flex items-end justify-center pt-1">
+        <div className="-rotate-12 rounded-md border border-t-2 border-slate-200 border-t-orange-400 bg-white p-0.5 shadow-2xs">
+          {bot('claude', 14)}
+        </div>
+        <div className="z-10 -ml-1 -translate-y-0.5 rounded-md border border-t-2 border-slate-200 border-t-emerald-500 bg-white p-0.5 shadow-2xs">
+          {bot('codex', 15)}
+        </div>
+        <div className="-ml-1 rotate-12 rounded-md border border-t-2 border-slate-200 border-t-blue-500 bg-white p-0.5 shadow-2xs">
+          {bot('dsh', 14)}
+        </div>
+      </div>
+    );
+  }
+
+  // flip-placard
+  return (
+    <div className="flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 shadow-2xs">
+      {bot('claude', 15)}
+      <span className="rounded bg-sky-50 px-1 font-mono text-[9.5px] font-bold text-sky-700 ring-1 ring-sky-200">
+        CLAU
+      </span>
+      <span className="rounded bg-slate-100 px-1 font-mono text-[9.5px] font-semibold text-slate-500">
+        CODE
+      </span>
+    </div>
+  );
+}
 
 export function MiniHudTab() {
   const { locale, t } = useI18n();
@@ -79,6 +221,7 @@ export function MiniHudTab() {
   );
 
   const [demoMood, setDemoMood] = useState<'live' | MiniHudBotMood>('working');
+  const [previewCollab, setPreviewCollab] = useState<PreviewCollabScenario>('none');
   const [selectedPreviewAgent, setSelectedPreviewAgent] = useState<string | null>(null);
   const [collabPreviewMode, setCollabPreviewMode] = useState<Exclude<MiniHudCollabMode, 'none'>>('group');
   const [desktopPreviewVisible, setDesktopPreviewVisible] = useState(false);
@@ -113,15 +256,60 @@ export function MiniHudTab() {
   );
 
   const previewSnapshots = useMemo(() => {
-    if (demoMood === 'live') return liveSnapshots;
     return liveSnapshots.map((snap, idx) => ({
       ...snap,
-      mood: demoMood,
-      quotaPercentUsed: snap.quotaPercentUsed ?? (24 + ((idx * 17) % 58))
+      mood: demoMood === 'live' ? snap.mood : demoMood,
+      quotaPercentUsed: snap.quotaPercentUsed ?? (24 + ((idx * 17) % 58)),
+      activeSubTopicCount:
+        previewCollab === 'subtopic' && idx === 0 ? 2 : snap.activeSubTopicCount
     }));
-  }, [liveSnapshots, demoMood]);
+  }, [liveSnapshots, demoMood, previewCollab]);
 
-  // Build complete selectable roster (12 built-in Living Bots + any custom ACP agents)
+  const previewCollabScene = useMemo<MiniHudCollabScene | undefined>(() => {
+    const first = previewSnapshots[0]?.agentId ?? 'claude';
+    const second = previewSnapshots[1]?.agentId ?? 'codex';
+    const third = previewSnapshots[2]?.agentId ?? 'dsh';
+    if (previewCollab === 'delegation') {
+      return {
+        mode: 'relay',
+        agentIds: [first, second],
+        fromAgentId: first,
+        toAgentId: second,
+        headline: isZh ? '内联委派：审查接口边界' : 'Delegated boundary audit',
+        speakerIndex: 0
+      };
+    }
+    if (previewCollab === 'subtopic') {
+      return {
+        mode: 'collab',
+        agentIds: [first, second, third],
+        fromAgentId: first,
+        toAgentId: second,
+        headline: isZh ? '2 个协同子主题并行中' : '2 sub-topics running',
+        speakerIndex: 0
+      };
+    }
+    if (previewCollab === 'chatroom') {
+      const speakerSpec = getLivingBotSpec(third);
+      return {
+        mode: 'group',
+        agentIds: previewSnapshots.slice(0, 4).map((s) => s.agentId),
+        speakerAgentId: third,
+        speakerIndex: 2,
+        roomName: isZh ? 'Agent 聊天室' : 'Agent Room',
+        headline: isZh ? '好哦收到啦~ 我们并行推进！' : 'Got it~ Fanning out together!',
+        liveDialogue: [
+          {
+            agentId: third,
+            senderName: speakerSpec.name,
+            text: isZh ? '好哦收到啦~ 我们并行推进！' : 'Got it~ Fanning out together!'
+          }
+        ]
+      };
+    }
+    return undefined;
+  }, [previewCollab, previewSnapshots, isZh]);
+
   const allAgentOptions = useMemo(() => {
     const known = new Set<string>(LIVING_BOT_CATALOG.map((b) => b.id));
     const extras = (customAcpAgents ?? [])
@@ -144,7 +332,7 @@ export function MiniHudTab() {
   const toggleAgentVisible = (agentId: string) => {
     const cur = miniHud.visibleAgents ?? [];
     if (cur.includes(agentId)) {
-      if (cur.length <= 1) return; // keep at least 1 agent visible
+      if (cur.length <= 1) return;
       patchMiniHud({ visibleAgents: cur.filter((id) => id !== agentId) });
     } else {
       patchMiniHud({ visibleAgents: [...cur, agentId] });
@@ -194,12 +382,6 @@ export function MiniHudTab() {
     return map[m];
   };
 
-  const formGroups: Array<{ key: 'classic' | 'desktop' | 'experimental'; title: string }> = [
-    { key: 'classic', title: t.miniHud.formGroupClassic },
-    { key: 'desktop', title: t.miniHud.formGroupDesktop },
-    { key: 'experimental', title: t.miniHud.formGroupExperimental }
-  ];
-
   return (
     <div className="space-y-6 text-slate-800">
       {/* Header + Desktop Live Preview Button */}
@@ -226,9 +408,9 @@ export function MiniHudTab() {
         </button>
       </div>
 
-      {/* Interactive Live Preview Stage */}
+      {/* Interactive Live Preview Stage (with Mood + Collaboration / Chatroom Toggles!) */}
       <div className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-700">
             <Eye className="h-3.5 w-3.5 text-sky-600" />
             <span>{t.miniHud.livePreviewTitle}</span>
@@ -251,6 +433,31 @@ export function MiniHudTab() {
           </div>
         </div>
 
+        {/* Collaboration & Chatroom Live Stage Switcher */}
+        <div className="mb-3 flex flex-wrap items-center gap-1.5 text-[11px]">
+          {(
+            [
+              { id: 'none', label: t.miniHud.previewCollabIdle },
+              { id: 'delegation', label: t.miniHud.previewCollabDelegation },
+              { id: 'subtopic', label: t.miniHud.previewCollabSubtopic },
+              { id: 'chatroom', label: t.miniHud.previewCollabChatroom }
+            ] as Array<{ id: PreviewCollabScenario; label: string }>
+          ).map((sc) => (
+            <button
+              key={sc.id}
+              type="button"
+              onClick={() => setPreviewCollab(sc.id)}
+              className={`rounded-full border px-2.5 py-0.5 font-medium transition ${
+                previewCollab === sc.id
+                  ? 'border-sky-300 bg-sky-50 text-sky-700'
+                  : 'border-slate-200 bg-slate-50 text-slate-500 hover:bg-slate-100'
+              }`}
+            >
+              {sc.label}
+            </button>
+          ))}
+        </div>
+
         <div
           className={`relative flex min-h-[268px] w-full items-center justify-center overflow-hidden rounded-xl border p-5 transition-colors ${
             previewDark
@@ -261,12 +468,14 @@ export function MiniHudTab() {
           <MiniHudSurface
             snapshots={previewSnapshots}
             settings={miniHud}
+            collabScene={previewCollabScene}
             dark={previewDark}
             selectedAgentId={selectedPreviewAgent}
             onSelectAgent={(id) => setSelectedPreviewAgent((prev) => (prev === id ? null : id))}
             previewMode
           />
         </div>
+
         {selectedPreviewAgent && (
           <div className="mt-2 flex items-center justify-between rounded-lg bg-slate-50 px-3 py-1.5 text-[11px] text-slate-600">
             <span>
@@ -286,9 +495,58 @@ export function MiniHudTab() {
         )}
       </div>
 
+      {/* Curated 8 Switchable Form Factors with Visual Live Mini-Previews! */}
+      <div className="space-y-3 rounded-2xl border border-slate-200/90 bg-white p-4">
+        <div>
+          <div className="text-xs font-semibold text-slate-800">{t.miniHud.formsTitle}</div>
+          <p className="mt-0.5 text-[11px] text-slate-500">{t.miniHud.formsDesc}</p>
+        </div>
+
+        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+          {MINI_HUD_FORM_CATALOG.map((form) => {
+            const active = miniHud.formFactor === form.id;
+            return (
+              <button
+                key={form.id}
+                type="button"
+                onClick={() => handleSelectFormFactor(form.id)}
+                className={`flex flex-col items-start rounded-xl border p-2.5 text-left transition ${
+                  active
+                    ? 'border-sky-300 bg-sky-50/60 ring-1 ring-sky-200/80'
+                    : 'border-slate-200/90 bg-slate-50/40 hover:border-sky-200 hover:bg-white'
+                }`}
+              >
+                <div className="flex w-full items-center justify-between gap-1">
+                  <span className="text-xs font-semibold text-slate-900">
+                    {isZh ? form.nameZh : form.nameEn}
+                  </span>
+                  {active && (
+                    <span className="inline-flex h-4 w-4 items-center justify-center rounded-full border border-sky-200 bg-sky-100 text-sky-700">
+                      <Check className="h-2.5 w-2.5" />
+                    </span>
+                  )}
+                </div>
+
+                {/* Live Animated Graphical Mini-Preview Thumbnail */}
+                <div className="my-2 flex h-[54px] w-full items-center justify-center overflow-hidden rounded-lg border border-slate-200/75 bg-[#F5F6F8]">
+                  <FormMiniThumbnail
+                    formId={form.id}
+                    artStyle={miniHud.artStyle}
+                    deepseekPersona={miniHud.deepseekPersona}
+                  />
+                </div>
+
+                <p className="line-clamp-2 text-[11px] leading-relaxed text-slate-500">
+                  {isZh ? form.descZh : form.descEn}
+                </p>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
       {/* Core Behavior & Appearance Grid */}
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-        {/* Visibility & Edge Placement */}
         <div className="space-y-4 rounded-2xl border border-slate-200/90 bg-white p-4">
           <div className="text-xs font-semibold text-slate-800">{t.miniHud.behaviorSection}</div>
 
@@ -392,7 +650,6 @@ export function MiniHudTab() {
           </div>
         </div>
 
-        {/* Art Style, Skin, Quota & Interactive Toggles */}
         <div className="space-y-4 rounded-2xl border border-slate-200/90 bg-white p-4">
           <div className="text-xs font-semibold text-slate-800">{t.miniHud.visualSection}</div>
 
@@ -548,53 +805,6 @@ export function MiniHudTab() {
         </div>
       </div>
 
-      {/* All 16 Switchable Form Factors */}
-      <div className="space-y-4 rounded-2xl border border-slate-200/90 bg-white p-4">
-        <div>
-          <div className="text-xs font-semibold text-slate-800">{t.miniHud.formsTitle}</div>
-          <p className="mt-0.5 text-[11px] text-slate-500">{t.miniHud.formsDesc}</p>
-        </div>
-
-        {formGroups.map((group) => (
-          <div key={group.key} className="space-y-2">
-            <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-              {group.title}
-            </div>
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
-              {MINI_HUD_FORM_CATALOG.filter((f) => f.category === group.key).map((form) => {
-                const active = miniHud.formFactor === form.id;
-                return (
-                  <button
-                    key={form.id}
-                    type="button"
-                    onClick={() => handleSelectFormFactor(form.id)}
-                    className={`flex flex-col items-start rounded-xl border p-2.5 text-left transition ${
-                      active
-                        ? 'border-sky-300 bg-sky-50/75 ring-1 ring-sky-200/80'
-                        : 'border-slate-200/90 bg-slate-50/50 hover:border-slate-300 hover:bg-white'
-                    }`}
-                  >
-                    <div className="flex w-full items-center justify-between gap-1">
-                      <span className="text-xs font-semibold text-slate-900">
-                        {isZh ? form.nameZh : form.nameEn}
-                      </span>
-                      {active && (
-                        <span className="inline-flex h-4 w-4 items-center justify-center rounded-full border border-sky-200 bg-sky-100 text-sky-700">
-                          <Check className="h-2.5 w-2.5" />
-                        </span>
-                      )}
-                    </div>
-                    <p className="mt-1 line-clamp-2 text-[11px] leading-relaxed text-slate-500">
-                      {isZh ? form.descZh : form.descEn}
-                    </p>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        ))}
-      </div>
-
       {/* Custom Agent Display & Ordering */}
       <div className="space-y-3 rounded-2xl border border-slate-200/90 bg-white p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -616,7 +826,7 @@ export function MiniHudTab() {
                 onClick={() => patchMiniHud({ displayFilter: opt.id })}
                 className={`rounded-lg px-2 py-1 font-medium transition ${
                   miniHud.displayFilter === opt.id
-                    ? 'bg-white text-slate-900 shadow-xs'
+                    ? 'bg-white text-sky-700 shadow-xs'
                     : 'text-slate-500 hover:text-slate-800'
                 }`}
               >
@@ -636,7 +846,7 @@ export function MiniHudTab() {
                 key={item.id}
                 className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 transition ${
                   checked
-                    ? 'border-slate-300 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04)]'
+                    ? 'border-sky-200/90 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04)]'
                     : 'border-slate-200/75 bg-slate-50/70 opacity-75'
                 }`}
               >
@@ -659,7 +869,7 @@ export function MiniHudTab() {
                     <div className="flex items-center gap-1.5">
                       <span className="truncate text-xs font-semibold text-slate-900">{item.spec.name}</span>
                       {checked && (
-                        <span className="rounded bg-slate-900/8 px-1 font-mono text-[10px] text-slate-600">
+                        <span className="rounded bg-sky-50 px-1 font-mono text-[10px] text-sky-700">
                           #{visibleIdx + 1}
                         </span>
                       )}
@@ -706,7 +916,7 @@ export function MiniHudTab() {
         </div>
       </div>
 
-      {/* Multi-Agent Collaboration Choreography Preview */}
+      {/* Multi-Agent Collaboration & Chatroom Choreography Preview */}
       <div className="space-y-3 rounded-2xl border border-slate-200/90 bg-white p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-1.5">
