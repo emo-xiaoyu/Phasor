@@ -877,13 +877,40 @@ function AssistantTurnCard({
                     <>
                       <button
                         type="button"
-                        onClick={() =>
+                        onClick={() => {
+                          const st = usePhasorStore.getState();
+                          const targetAgent = st.agents.find((a) => a.id === seg.node.agentId);
+                          const agentQuotas = st.quotas.filter((q) => q.agentId === seg.node.agentId);
+                          const activeProfile =
+                            agentQuotas.find((q) => q.isDefault) ?? agentQuotas[0] ?? null;
+                          const preferApiKey =
+                            !targetAgent?.supportsOAuthLogin ||
+                            (activeProfile?.authKind === 'api_key' && Boolean(targetAgent?.supportsApiKeyInAccounts));
+                          const hintHaystack = [
+                            turn.run?.model,
+                            activeProfile?.planLabel,
+                            activeProfile?.accountEmail,
+                            activeProfile?.name
+                          ]
+                            .filter(Boolean)
+                            .join(' ')
+                            .toLowerCase();
+                          const matchedOAuth = targetAgent?.oauthProviders?.find(
+                            (p) =>
+                              hintHaystack.includes(p.id.toLowerCase()) ||
+                              (p.id.toLowerCase().includes('google') &&
+                                p.id.toLowerCase().includes('ultra') &&
+                                hintHaystack.includes('google ai ultra'))
+                          );
                           openAuthModal({
                             agentId: seg.node.agentId,
-                            initialMode:
-                              seg.node.agentId === 'dsh' || seg.node.agentId === 'pi' ? 'apikey' : 'oauth'
-                          })
-                        }
+                            profileId:
+                              seg.node.agentId === 'antigravity' ? null : (activeProfile?.id ?? null),
+                            createNewSlot: false,
+                            initialMode: preferApiKey ? 'apikey' : 'oauth',
+                            initialOAuthProvider: matchedOAuth?.id ?? null
+                          });
+                        }}
                         className="rounded-md bg-slate-900 px-2.5 py-1 text-[11px] font-medium text-white transition hover:bg-slate-800"
                       >
                         {recovery.reloginBtn}

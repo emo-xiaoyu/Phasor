@@ -220,6 +220,24 @@ export const DEFAULT_SETTINGS: PhasorSettings = {
     announceOnApproval: false,
     announceOnFailure: false
   },
+  miniHud: {
+    visibility: 'on-minimize',
+    formFactor: 'edge-capsule',
+    artStyle: 'vector',
+    skin: 'porcelain',
+    edge: 'right',
+    edgeOffsetPercent: 50,
+    visibleAgents: ['claude', 'codex', 'antigravity', 'dsh', 'gemini', 'codebuddy'],
+    displayFilter: 'pinned',
+    quotaStyle: 'ring',
+    eyeTracking: true,
+    showCollabTheater: true,
+    autoFoldIdle: false,
+    opacity: 96,
+    scale: 100,
+    deepseekPersona: 'whale-girl',
+    idleDisplay: 'logo'
+  },
   general: {
     surfaceTheme: 'porcelain',
     activePluginThemeId: null,

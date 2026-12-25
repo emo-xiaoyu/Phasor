@@ -107,5 +107,36 @@ contextBridge.exposeInMainWorld('phasorDesktop', {
   },
   confirmClose: (action: 'minimize' | 'quit'): Promise<boolean> =>
     ipcRenderer.invoke('phasor:confirm-close', action),
-  restartApp: (): Promise<boolean> => ipcRenderer.invoke('phasor:restart-app')
+  restartApp: (): Promise<boolean> => ipcRenderer.invoke('phasor:restart-app'),
+  syncMiniHudConfig: (cfg: {
+    visibility: string;
+    edge: string;
+    edgeOffsetPercent: number;
+    formFactor: string;
+  }): Promise<boolean> => ipcRenderer.invoke('phasor:mini-hud-sync-config', cfg),
+  toggleMiniHudPreview: (show?: boolean): Promise<{ visible: boolean }> =>
+    ipcRenderer.invoke('phasor:mini-hud-toggle-preview', show),
+  miniHudSetIgnoreMouseEvents: (ignore: boolean, forward = true): void => {
+    ipcRenderer.send('phasor:mini-hud-ignore-mouse', { ignore, forward });
+  },
+  miniHudSetFocusable: (focusable: boolean): void => {
+    ipcRenderer.send('phasor:mini-hud-set-focusable', Boolean(focusable));
+  },
+  miniHudOpenMain: (payload?: {
+    taskId?: string | null;
+    openSettingsTab?: string | null;
+  }): Promise<boolean> => ipcRenderer.invoke('phasor:mini-hud-open-main', payload ?? {}),
+  onMiniHudNavigate: (
+    callback: (payload: { taskId?: string | null; openSettingsTab?: string | null }) => void
+  ): (() => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, payload: unknown) => {
+      if (payload && typeof payload === 'object') {
+        callback(payload as { taskId?: string | null; openSettingsTab?: string | null });
+      }
+    };
+    ipcRenderer.on('phasor:mini-hud-navigate', listener);
+    return () => {
+      ipcRenderer.removeListener('phasor:mini-hud-navigate', listener);
+    };
+  }
 });

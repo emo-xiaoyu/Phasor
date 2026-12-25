@@ -14,6 +14,7 @@ import {
   clearResolvedBinaryCache,
   killChildProcessTree,
   resolveCommand,
+  resolveNodeExecutable,
   resolveSpawnTarget
 } from './process-helper.js';
 import {
@@ -67,6 +68,20 @@ const OPENCODE_OAUTH_PROVIDERS: OAuthProviderOption[] = [
 ];
 
 const PI_OAUTH_PROVIDERS: OAuthProviderOption[] = [
+  {
+    id: 'google-ai-ultra',
+    label: 'Google AI Ultra plan (OAuth)',
+    description: 'Google AI Ultra subscription OAuth (Gemini 4 Neon / Carbon / Hydrogen)'
+  },
+  { id: 'openai-codex', label: 'ChatGPT Plus/Pro (Codex OAuth)', description: 'OpenAI ChatGPT Plus/Pro subscription' },
+  { id: 'anthropic', label: 'Claude Pro/Max (OAuth)', description: 'Anthropic Claude Pro/Max subscription' },
+  { id: 'github-copilot', label: 'GitHub Copilot (OAuth)', description: 'GitHub Copilot subscription' },
+  { id: 'kimi-coding', label: 'Kimi For Coding (OAuth)', description: 'Moonshot Kimi For Coding OAuth' },
+  { id: 'openrouter', label: 'OpenRouter (OAuth)', description: 'OpenRouter OAuth key exchange' },
+  { id: 'xai', label: 'xAI / Grok (OAuth)', description: 'xAI Grok account OAuth' }
+];
+
+const OMP_OAUTH_PROVIDERS: OAuthProviderOption[] = [
   {
     id: 'google-ai-ultra',
     label: 'Google AI Ultra plan (OAuth)',
@@ -220,7 +235,7 @@ export function getAgentLifecycleMeta(agentId: AgentId): AgentLifecycleMeta {
         supportsOAuthLogin: true,
         supportsDeviceAuth: false,
         supportsApiKeyInAccounts: true,
-        oauthProviders: PI_OAUTH_PROVIDERS,
+        oauthProviders: OMP_OAUTH_PROVIDERS,
         consoleKeyUrl: 'https://platform.deepseek.com/api_keys',
         npmPackage: '@oh-my-pi/pi-coding-agent'
       };
@@ -2482,6 +2497,85 @@ export function buildOpenCodeLoginArgs(params: {
   return res;
 }
 
+export function pickAuthLoginUrl(urls: string[]): string | null {
+  for (const raw of urls) {
+    if (/^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/|$)/i.test(raw)) continue;
+    try {
+      const parsed = new URL(raw);
+      const hostPath = `${parsed.hostname}${parsed.pathname}${parsed.hash}`.toLowerCase();
+      const looksInformational =
+        /\/terms\b|\/privacy\b|\/legal\b|#unpaid-services|^docs\.|^support\.|^help\./i.test(hostPath) &&
+        !/oauth|authorize|signin|login|device/i.test(hostPath);
+      if (looksInformational) continue;
+    } catch {
+      // Keep raw URL if URL parser rejects uncommon format
+    }
+    return raw;
+  }
+  return null;
+}
+
+const INTERACTIVE_TTY_SHIM_SOURCE = `'use strict';
+// Marks piped stdio as interactive TTY so Node CLI OAuth login commands run headlessly under Phasor.
+try {
+  Object.defineProperty(process.stdin, 'isTTY', { value: true, configurable: true });
+  Object.defineProperty(process.stdout, 'isTTY', { value: true, configurable: true });
+  if (typeof process.stdin.setRawMode !== 'function') {
+    process.stdin.setRawMode = function setRawMode() { return process.stdin; };
+  }
+} catch {}
+`;
+
+export function ensureInteractiveTtyShim(dataDir: string): string {
+  const binDir = path.join(dataDir, 'bin');
+  fs.mkdirSync(binDir, { recursive: true });
+  const shimPath = path.join(binDir, 'phasor-tty-shim.cjs');
+  try {
+    const existing = fs.existsSync(shimPath) ? fs.readFileSync(shimPath, 'utf8') : '';
+    if (existing !== INTERACTIVE_TTY_SHIM_SOURCE) {
+      fs.writeFileSync(shimPath, INTERACTIVE_TTY_SHIM_SOURCE, 'utf8');
+    }
+  } catch {
+    fs.writeFileSync(shimPath, INTERACTIVE_TTY_SHIM_SOURCE, 'utf8');
+  }
+  return shimPath;
+}
+
+export function wrapNodeTargetWithTtyShim(
+  target: { command: string; args: string[]; shell: boolean },
+  shimPath: string,
+  nodeExe?: string
+): { command: string; args: string[]; shell: boolean } {
+  const base = path.basename(target.command).toLowerCase();
+  if (base === 'node' || base === 'node.exe') {
+    return {
+      command: target.command,
+      args: ['-r', shimPath, ...target.args],
+      shell: false
+    };
+  }
+  try {
+    if (!target.shell && fs.existsSync(target.command)) {
+      const realCmd = fs.realpathSync(target.command);
+      const fd = fs.openSync(realCmd, 'r');
+      const buf = Buffer.alloc(160);
+      const bytesRead = fs.readSync(fd, buf, 0, buf.length, 0);
+      fs.closeSync(fd);
+      const head = buf.subarray(0, bytesRead).toString('utf8');
+      if (/^#![^\r\n]*\bnode\b/i.test(head)) {
+        return {
+          command: nodeExe || resolveNodeExecutable(),
+          args: ['-r', shimPath, realCmd, ...target.args],
+          shell: false
+        };
+      }
+    }
+  } catch {
+    // Fall back to original spawn target
+  }
+  return target;
+}
+
 export interface AgentLoginController {
   submitCode: (code: string) => boolean;
   cancel: () => void;
@@ -2901,7 +2995,11 @@ export function startAgentLoginFlow(params: {
       return { submitCode: () => false, cancel: () => {} };
   }
 
-  const target = resolveSpawnTarget(command, args);
+  const rawTarget = resolveSpawnTarget(command, args);
+  const target =
+    agentId === 'pi'
+      ? wrapNodeTargetWithTtyShim(rawTarget, ensureInteractiveTtyShim(dataDir))
+      : rawTarget;
   onUpdate({ status: 'starting', logLine: `> ${command} ${args.join(' ')}` });
 
   const child = spawn(target.command, target.args, {
@@ -2918,6 +3016,7 @@ export function startAgentLoginFlow(params: {
   let detectedCode: string | null = null;
   let sawCodePrompt = false;
   let autoConfirmedOpenCodeMethod = false;
+  let lastErrorLine: string | null = null;
   let acpBuf = '';
   let verifyingAgy = false;
   let acpAuthRpcId = 2;
@@ -3193,9 +3292,8 @@ export function startAgentLoginFlow(params: {
           } else {
             // Inspect ACP JSON notifications for OAuth URLs emitted over stdout.
             const urlsInJson = extractUrls(line);
-            const oauthUrl =
-              urlsInJson.find((u) => !/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/i.test(u)) ?? null;
-            if (oauthUrl && oauthUrl !== detectedUrl) {
+            const oauthUrl = pickAuthLoginUrl(urlsInJson);
+            if (oauthUrl && !detectedUrl) {
               detectedUrl = oauthUrl;
               onUpdate({
                 status: sawCodePrompt ? 'waiting_code' : 'waiting_browser',
@@ -3215,6 +3313,13 @@ export function startAgentLoginFlow(params: {
       if (isAcpAuth && isStdout && trimmed.startsWith('{')) continue;
 
       if (
+        (!isStdout && !/^warning:/i.test(trimmed)) ||
+        /^(error:|failed to |unknown provider |requires an interactive terminal)/i.test(trimmed)
+      ) {
+        lastErrorLine = trimmed.slice(0, 240);
+      }
+
+      if (
         agentId === 'opencode' &&
         !autoConfirmedOpenCodeMethod &&
         /login method/i.test(trimmed) &&
@@ -3229,9 +3334,8 @@ export function startAgentLoginFlow(params: {
       }
 
       const urls = extractUrls(trimmed);
-      const oauthUrl =
-        urls.find((u) => !/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/i.test(u)) ?? null;
-      if (oauthUrl && oauthUrl !== detectedUrl) {
+      const oauthUrl = pickAuthLoginUrl(urls);
+      if (oauthUrl && !detectedUrl) {
         detectedUrl = oauthUrl;
         onUpdate({
           status: sawCodePrompt ? 'waiting_code' : 'waiting_browser',
@@ -3301,9 +3405,17 @@ export function startAgentLoginFlow(params: {
     if (code === 0) {
       finishSuccess();
     } else if (isAgyLogin) {
-      finishError(`agy login exited with code ${code ?? -1}.`);
+      finishError(
+        lastErrorLine
+          ? `agy login exited with code ${code ?? -1}: ${lastErrorLine}`
+          : `agy login exited with code ${code ?? -1}.`
+      );
     } else {
-      finishError(`${command} exited with code ${code ?? -1}`);
+      finishError(
+        lastErrorLine
+          ? `${command} exited with code ${code ?? -1}: ${lastErrorLine}`
+          : `${command} exited with code ${code ?? -1}`
+      );
     }
   });
 

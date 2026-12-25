@@ -1167,7 +1167,7 @@ export function GitWorkbenchPane({
             <button
               type="submit"
               disabled={!newBranchName.trim() || Boolean(busyAction)}
-              className="rounded-lg bg-slate-900 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-slate-800 disabled:opacity-50"
+              className="rounded-lg border border-sky-200/95 bg-sky-50 px-2.5 py-1 text-[11px] font-medium text-sky-700 transition hover:bg-sky-100 disabled:opacity-50"
             >
               {isZh ? '创建' : 'Create'}
             </button>
@@ -1886,7 +1886,7 @@ export function GitWorkbenchPane({
                 type="button"
                 disabled={!commitMessage.trim() || changedEntries.length === 0 || Boolean(busyAction)}
                 onClick={() => void handleCommit(false)}
-                className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-sky-600 px-3 py-1.5 text-[11.5px] font-semibold text-white transition hover:bg-sky-700 disabled:opacity-45"
+                className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-sky-200/95 bg-sky-50 px-3 py-1.5 text-[11.5px] font-semibold text-sky-700 transition hover:bg-sky-100 disabled:opacity-45"
               >
                 {busyAction === 'commit' && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                 <span>{isZh ? '提交 (Commit)' : 'Commit'}</span>
@@ -1895,7 +1895,7 @@ export function GitWorkbenchPane({
                 type="button"
                 disabled={!commitMessage.trim() || changedEntries.length === 0 || Boolean(busyAction)}
                 onClick={() => void handleCommit(true)}
-                className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-slate-900 px-3 py-1.5 text-[11.5px] font-semibold text-white transition hover:bg-slate-800 disabled:opacity-45"
+                className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-indigo-200/95 bg-indigo-50 px-3 py-1.5 text-[11.5px] font-semibold text-indigo-700 transition hover:bg-indigo-100 disabled:opacity-45"
               >
                 {busyAction === 'commit-push' && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                 <span>{isZh ? '提交并推送' : 'Commit & Push'}</span>

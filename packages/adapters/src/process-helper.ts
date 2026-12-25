@@ -381,7 +381,7 @@ export function resolveCommand(command: string): string | null {
   return resolveBestBinary(command)?.displayPath ?? null;
 }
 
-function resolveNodeExecutable(): string {
+export function resolveNodeExecutable(): string {
   if (cachedNodeExe) return cachedNodeExe;
   if (process.platform === 'win32') {
     const extraDirs = [

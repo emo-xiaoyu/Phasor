@@ -97,6 +97,7 @@ export function AccountsPoolTab() {
 
   const [refreshing, setRefreshing] = useState(false);
   const [switchingId, setSwitchingId] = useState<string | null>(null);
+  const [resettingId, setResettingId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
 
@@ -532,9 +533,19 @@ export function AccountsPoolTab() {
                             )}
                             <button
                               type="button"
-                              onClick={() => void api.updateQuota(q.id, { quotaUsedPercent: 0, status: 'healthy' })}
-                              className="rounded-lg border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-medium text-slate-600 hover:bg-slate-50"
+                              disabled={resettingId === q.id}
+                              onClick={async () => {
+                                setResettingId(q.id);
+                                try {
+                                  await api.updateQuota(q.id, { quotaUsedPercent: 0, status: 'healthy' });
+                                  await refreshAgents();
+                                } finally {
+                                  setResettingId(null);
+                                }
+                              }}
+                              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-medium text-slate-600 hover:bg-slate-50 disabled:opacity-50"
                             >
+                              {resettingId === q.id && <Loader2 className="h-2.5 w-2.5 animate-spin" />}
                               {isZh ? '重置' : 'Reset'}
                             </button>
                             {confirmDeleteId === q.id ? (

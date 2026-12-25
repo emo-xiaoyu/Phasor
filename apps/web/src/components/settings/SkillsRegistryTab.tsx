@@ -32,6 +32,19 @@ export function SkillsRegistryTab() {
   const [query, setQuery] = useState('');
   const [preview, setPreview] = useState<{ name: string; content: string } | null>(null);
   const [showCreate, setShowCreate] = useState(false);
+
+  useEffect(() => {
+    if (!preview) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        setPreview(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [preview]);
   const [slug, setSlug] = useState('');
   const [name, setName] = useState('');
   const [desc, setDesc] = useState('');
@@ -421,11 +434,14 @@ export function SkillsRegistryTab() {
 
       {preview && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/30 p-4 backdrop-blur-xs"
-          onClick={() => setPreview(null)}
+          data-settings-submodal="true"
+          className="fixed inset-0 z-[65] flex items-center justify-center bg-slate-900/30 p-4 backdrop-blur-xs"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setPreview(null);
+          }}
         >
           <div
-            onClick={(e) => e.stopPropagation()}
+            onMouseDown={(e) => e.stopPropagation()}
             className="flex max-h-[80vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl"
           >
             <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3">

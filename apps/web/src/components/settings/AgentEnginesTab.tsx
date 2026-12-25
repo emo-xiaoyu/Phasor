@@ -718,7 +718,8 @@ export function AgentEnginesTab() {
                     openAuthModal({
                       agentId: selectedAgent.id,
                       createNewSlot: false,
-                      initialMode: selectedAgent.supportsOAuthLogin ? 'oauth' : 'apikey'
+                      initialMode:
+                      selectedAgent.available && selectedAgent.supportsOAuthLogin ? 'oauth' : 'apikey'
                     })
                   }
                   className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] font-medium transition ${
@@ -808,7 +809,8 @@ export function AgentEnginesTab() {
                       openAuthModal({
                         agentId: selectedAgent.id,
                         createNewSlot: false,
-                        initialMode: selectedAgent.supportsOAuthLogin ? 'oauth' : 'apikey'
+                        initialMode:
+                      selectedAgent.available && selectedAgent.supportsOAuthLogin ? 'oauth' : 'apikey'
                       })
                     }
                     className="inline-flex items-center gap-1 rounded-md bg-sky-600 px-2 py-0.5 text-[10px] font-semibold text-white hover:bg-sky-700"
@@ -840,7 +842,8 @@ export function AgentEnginesTab() {
                       selectedAgent.id === 'antigravity'
                         ? false
                         : agentProfiles.some((p) => p.authenticated),
-                    initialMode: selectedAgent.supportsOAuthLogin ? 'oauth' : 'apikey'
+                    initialMode:
+                      selectedAgent.available && selectedAgent.supportsOAuthLogin ? 'oauth' : 'apikey'
                   })
                 }
                 className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:border-sky-300 hover:text-sky-700"
@@ -919,7 +922,8 @@ export function AgentEnginesTab() {
                               agentId: selectedAgent.id,
                               profileId: acct.id,
                               createNewSlot: false,
-                              initialMode: selectedAgent.supportsOAuthLogin ? 'oauth' : 'apikey'
+                              initialMode:
+                      selectedAgent.available && selectedAgent.supportsOAuthLogin ? 'oauth' : 'apikey'
                             })
                           }
                           className="inline-flex items-center gap-1 rounded-lg bg-sky-600 px-2 py-0.5 text-[10px] font-semibold text-white hover:bg-sky-700"

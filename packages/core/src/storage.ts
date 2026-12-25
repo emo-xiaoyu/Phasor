@@ -494,6 +494,13 @@ function migratePersistedState(parsed: Partial<PersistedState>): {
         ...DEFAULT_SETTINGS.voice,
         ...(parsed.settings?.voice ?? {})
       },
+      miniHud: {
+        ...DEFAULT_SETTINGS.miniHud,
+        ...(parsed.settings?.miniHud ?? {}),
+        visibleAgents: Array.isArray(parsed.settings?.miniHud?.visibleAgents)
+          ? parsed.settings.miniHud.visibleAgents
+          : DEFAULT_SETTINGS.miniHud.visibleAgents
+      },
       general: { ...DEFAULT_SETTINGS.general, ...(parsed.settings?.general ?? {}) },
       bot: {
         ...DEFAULT_SETTINGS.bot,
