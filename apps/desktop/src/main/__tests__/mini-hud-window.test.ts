@@ -1,4 +1,15 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+
+vi.mock('electron', () => ({
+  BrowserWindow: class {},
+  screen: {
+    getPrimaryDisplay: () => ({ workArea: { x: 0, y: 0, width: 1920, height: 1040 } }),
+    getAllDisplays: () => [],
+    on: () => {},
+    removeListener: () => {}
+  }
+}));
+
 import { computeMiniHudBounds } from '../mini-hud-window';
 
 describe('computeMiniHudBounds', () => {
