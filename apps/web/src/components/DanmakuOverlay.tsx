@@ -701,13 +701,17 @@ export function DanmakuOverlay() {
     setViewMode,
     viewMode,
     addTaskToCanvas,
-    openTaskReviewInInspector
+    openTaskReviewInInspector,
+    closeSettings,
+    closeAuthModal
   } = usePhasorStore();
 
   const heightPct = settings.notifications.danmakuHeightPercent ?? 50;
   const interactive = settings.notifications.interactiveActions !== false;
 
   const handleJumpTask = (taskId: string) => {
+    closeSettings();
+    closeAuthModal();
     void selectTask(taskId);
     if (viewMode === 'canvas') {
       addTaskToCanvas(taskId, undefined, true);
@@ -717,6 +721,8 @@ export function DanmakuOverlay() {
   };
 
   const handleInspectDiff = (taskId: string) => {
+    closeSettings();
+    closeAuthModal();
     void openTaskReviewInInspector(taskId);
   };
 

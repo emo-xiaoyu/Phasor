@@ -62,6 +62,8 @@ export function CommandPaletteModal({
     createQuickSession,
     setShowCreateModal,
     openSettings,
+    closeSettings,
+    closeAuthModal,
     toggleInspectorDockTab,
     setShowTerminal,
     setShowBotDock,
@@ -81,6 +83,8 @@ export function CommandPaletteModal({
       createQuickSession: s.createQuickSession,
       setShowCreateModal: s.setShowCreateModal,
       openSettings: s.openSettings,
+      closeSettings: s.closeSettings,
+      closeAuthModal: s.closeAuthModal,
       toggleInspectorDockTab: s.toggleInspectorDockTab,
       setShowTerminal: s.setShowTerminal,
       setShowBotDock: s.setShowBotDock,
@@ -159,6 +163,13 @@ export function CommandPaletteModal({
       fn();
     };
 
+    const closeAllAnd = (fn: () => void) => () => {
+      onClose();
+      closeSettings();
+      closeAuthModal();
+      fn();
+    };
+
     const actionItems: CommandPaletteItem[] = [
       {
         id: 'act-new-task',
@@ -168,7 +179,7 @@ export function CommandPaletteModal({
         shortcut: 'Ctrl+N',
         icon: <Plus className="h-3.5 w-3.5 text-sky-600" />,
         keywords: 'new task create worktree 新建 任务',
-        onSelect: closeAnd(() => setShowCreateModal(true))
+        onSelect: closeAllAnd(() => setShowCreateModal(true))
       },
       {
         id: 'act-quick-session',
@@ -177,7 +188,7 @@ export function CommandPaletteModal({
         subtitle: isZh ? '立即开启轻量对话会话' : 'Start a lightweight chat session immediately',
         icon: <Sparkles className="h-3.5 w-3.5 text-violet-600" />,
         keywords: 'quick session chat 新建 会话 对话',
-        onSelect: closeAnd(() => {
+        onSelect: closeAllAnd(() => {
           void createQuickSession();
         })
       },
@@ -188,7 +199,7 @@ export function CommandPaletteModal({
         badge: viewMode === 'chat' ? (isZh ? '当前' : 'Active') : undefined,
         icon: <MessageSquare className="h-3.5 w-3.5 text-slate-600" />,
         keywords: 'chat view 聊天 对话',
-        onSelect: closeAnd(() => setViewMode('chat'))
+        onSelect: closeAllAnd(() => setViewMode('chat'))
       },
       {
         id: 'act-view-board',
@@ -197,7 +208,7 @@ export function CommandPaletteModal({
         badge: viewMode === 'board' ? (isZh ? '当前' : 'Active') : undefined,
         icon: <Kanban className="h-3.5 w-3.5 text-slate-600" />,
         keywords: 'board kanban 看板',
-        onSelect: closeAnd(() => setViewMode('board'))
+        onSelect: closeAllAnd(() => setViewMode('board'))
       },
       {
         id: 'act-view-canvas',
@@ -206,7 +217,7 @@ export function CommandPaletteModal({
         badge: viewMode === 'canvas' ? (isZh ? '当前' : 'Active') : undefined,
         icon: <Network className="h-3.5 w-3.5 text-slate-600" />,
         keywords: 'canvas spatial 画布',
-        onSelect: closeAnd(() => setViewMode('canvas'))
+        onSelect: closeAllAnd(() => setViewMode('canvas'))
       },
       {
         id: 'act-panel-files',
@@ -214,7 +225,7 @@ export function CommandPaletteModal({
         title: isZh ? '打开右侧工作台：文件浏览器' : 'Toggle Inspector: Files',
         icon: <FileCode2 className="h-3.5 w-3.5 text-slate-600" />,
         keywords: 'files inspector explorer 文件',
-        onSelect: closeAnd(() => toggleInspectorDockTab('files'))
+        onSelect: closeAllAnd(() => toggleInspectorDockTab('files'))
       },
       {
         id: 'act-panel-git',
@@ -222,7 +233,7 @@ export function CommandPaletteModal({
         title: isZh ? '打开右侧工作台：Git Diff 工作台' : 'Toggle Inspector: Git Workbench',
         icon: <GitBranch className="h-3.5 w-3.5 text-slate-600" />,
         keywords: 'git diff commit branch 变更',
-        onSelect: closeAnd(() => toggleInspectorDockTab('diff'))
+        onSelect: closeAllAnd(() => toggleInspectorDockTab('diff'))
       },
       {
         id: 'act-panel-tree',
@@ -230,7 +241,7 @@ export function CommandPaletteModal({
         title: isZh ? '打开右侧工作台：激光过程树' : 'Toggle Inspector: Process Tree',
         icon: <GitFork className="h-3.5 w-3.5 text-slate-600" />,
         keywords: 'process tree trace 过程树',
-        onSelect: closeAnd(() => toggleInspectorDockTab('tree'))
+        onSelect: closeAllAnd(() => toggleInspectorDockTab('tree'))
       },
       {
         id: 'act-panel-browser',
@@ -238,7 +249,7 @@ export function CommandPaletteModal({
         title: isZh ? '打开右侧工作台：内置浏览器' : 'Toggle Inspector: Built-in Browser',
         icon: <Globe className="h-3.5 w-3.5 text-slate-600" />,
         keywords: 'browser preview web 浏览器 预览',
-        onSelect: closeAnd(() => toggleInspectorDockTab('preview'))
+        onSelect: closeAllAnd(() => toggleInspectorDockTab('preview'))
       },
       {
         id: 'act-panel-terminal',
@@ -247,7 +258,7 @@ export function CommandPaletteModal({
         shortcut: 'Ctrl+`',
         icon: <Terminal className="h-3.5 w-3.5 text-slate-600" />,
         keywords: 'terminal shell pty 终端',
-        onSelect: closeAnd(() => setShowTerminal(!showTerminal))
+        onSelect: closeAllAnd(() => setShowTerminal(!showTerminal))
       },
       {
         id: 'act-bot-dock',
@@ -257,7 +268,7 @@ export function CommandPaletteModal({
         shortcut: 'Ctrl+.',
         icon: <Bot className="h-3.5 w-3.5 text-emerald-600" />,
         keywords: 'bot assistant 助手',
-        onSelect: closeAnd(() => setShowBotDock(true))
+        onSelect: closeAllAnd(() => setShowBotDock(true))
       },
       {
         id: 'act-settings-plugins',
@@ -384,7 +395,7 @@ export function CommandPaletteModal({
         badge: tItem.id === selectedTaskId ? (isZh ? '当前' : 'Current') : tItem.status,
         active: tItem.id === selectedTaskId,
         icon: <AgentBrandIcon agentId={tItem.activeAgentId} size={14} />,
-        onSelect: closeAnd(() => {
+        onSelect: closeAllAnd(() => {
           setViewMode('chat');
           void selectTask(tItem.id);
         })
@@ -423,7 +434,7 @@ export function CommandPaletteModal({
         subtitle: hit.snippet,
         badge: kindLabel,
         icon: <AgentBrandIcon agentId={hit.activeAgentId} size={14} />,
-        onSelect: closeAnd(() => {
+        onSelect: closeAllAnd(() => {
           setViewMode('chat');
           void selectTask(hit.taskId).then(() => {
             if (hit.filePath) {
@@ -455,6 +466,8 @@ export function CommandPaletteModal({
     setShowTerminal,
     setShowBotDock,
     openSettings,
+    closeSettings,
+    closeAuthModal,
     toggleLocale,
     saveSettings,
     selectTask,

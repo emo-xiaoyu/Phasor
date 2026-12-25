@@ -43,6 +43,7 @@ export function AgentAuthModal() {
     authModalState,
     activeLoginSession,
     closeAuthModal,
+    clearStaleLoginSession,
     closeSettings,
     openSettings,
     setShowTerminal,
@@ -103,7 +104,12 @@ export function AgentAuthModal() {
     );
     setSetAsDefault(true);
     setLoginMode('browser_oauth');
-    setSelectedOAuthProvider(agent.oauthProviders?.[0]?.id ?? '');
+    const requestedOAuth = authModalState.initialOAuthProvider
+      ? agent.oauthProviders?.find(
+          (p) => p.id.toLowerCase() === authModalState.initialOAuthProvider?.toLowerCase()
+        )?.id
+      : undefined;
+    setSelectedOAuthProvider(requestedOAuth ?? agent.oauthProviders?.[0]?.id ?? '');
     setAuthCode('');
     setShowManualCode(false);
     setErrorText(null);
@@ -137,8 +143,22 @@ export function AgentAuthModal() {
     authModalState?.agentId,
     authModalState?.profileId,
     authModalState?.createNewSlot,
-    authModalState?.initialMode
+    authModalState?.initialMode,
+    authModalState?.initialOAuthProvider
   ]);
+
+  useEffect(() => {
+    if (!authModalState?.open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        closeAuthModal();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [authModalState?.open, closeAuthModal]);
 
   const completedSessionId =
     authModalState?.open &&
@@ -267,9 +287,16 @@ export function AgentAuthModal() {
 
   return (
     <div
-      className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-900/35 p-4 backdrop-blur-xs"
+      data-settings-submodal="true"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) {
+          closeAuthModal();
+        }
+      }}
+      className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-900/35 p-4 backdrop-blur-xs"
     >
       <div
+        onMouseDown={(e) => e.stopPropagation()}
         className="phasor-animate-in flex max-h-[88vh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-[0_28px_70px_-15px_rgba(15,23,42,0.28)]"
       >
         <div className="flex items-center justify-between border-b border-slate-100 bg-slate-50/80 px-5 py-4">
@@ -315,7 +342,11 @@ export function AgentAuthModal() {
             <div className="inline-flex rounded-xl border border-slate-200 bg-slate-100/80 p-1">
               <button
                 type="button"
-                onClick={() => setMode('oauth')}
+                onClick={() => {
+                  setMode('oauth');
+                  setErrorText(null);
+                  clearStaleLoginSession();
+                }}
                 className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-medium transition ${
                   mode === 'oauth' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-500 hover:text-slate-800'
                 }`}
@@ -325,7 +356,11 @@ export function AgentAuthModal() {
               </button>
               <button
                 type="button"
-                onClick={() => setMode('apikey')}
+                onClick={() => {
+                  setMode('apikey');
+                  setErrorText(null);
+                  clearStaleLoginSession();
+                }}
                 className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-medium transition ${
                   mode === 'apikey' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-500 hover:text-slate-800'
                 }`}
@@ -367,7 +402,11 @@ export function AgentAuthModal() {
                           key={prov.id}
                           type="button"
                           disabled={isRunning}
-                          onClick={() => setSelectedOAuthProvider(prov.id)}
+                          onClick={() => {
+                            setSelectedOAuthProvider(prov.id);
+                            setErrorText(null);
+                            clearStaleLoginSession();
+                          }}
                           className={`rounded-xl border px-3 py-2 text-left transition ${
                             active
                               ? 'border-sky-400 bg-sky-50/90 text-sky-950 shadow-2xs'

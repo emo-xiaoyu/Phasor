@@ -89,6 +89,9 @@ const QuotaModal = lazy(() =>
 const SettingsModal = lazy(() =>
   import('./components/settings/SettingsModal').then((m) => ({ default: m.SettingsModal }))
 );
+const AgentAuthModal = lazy(() =>
+  import('./components/settings/AgentAuthModal').then((m) => ({ default: m.AgentAuthModal }))
+);
 const StatusBarQuotaPopover = lazy(() =>
   import('./components/StatusBarQuotaPopover').then((m) => ({ default: m.StatusBarQuotaPopover }))
 );
@@ -137,6 +140,7 @@ export function App() {
     showCreateModal,
     showQuotaModal,
     showSettingsModal,
+    authModalOpen,
     botEnabled,
     botActiveAlertsCount,
     botDockTab,
@@ -164,6 +168,7 @@ export function App() {
       showCreateModal: s.showCreateModal,
       showQuotaModal: s.showQuotaModal,
       showSettingsModal: s.showSettingsModal,
+      authModalOpen: Boolean(s.authModalState?.open),
       botEnabled: s.botState.status.enabled,
       botActiveAlertsCount: s.botState.status.activeAlertsCount,
       botDockTab: s.botDockTab,
@@ -193,6 +198,8 @@ export function App() {
     setShowBotDock,
     toggleBot,
     openSettings,
+    closeSettings,
+    closeAuthModal,
     setShowCreateModal,
     bootstrap,
     refreshResources,
@@ -209,6 +216,8 @@ export function App() {
       setShowBotDock: s.setShowBotDock,
       toggleBot: s.toggleBot,
       openSettings: s.openSettings,
+      closeSettings: s.closeSettings,
+      closeAuthModal: s.closeAuthModal,
       setShowCreateModal: s.setShowCreateModal,
       bootstrap: s.bootstrap,
       refreshResources: s.refreshResources,
@@ -602,6 +611,8 @@ export function App() {
             target.isContentEditable);
         if (!isEditable) {
           e.preventDefault();
+          closeSettings();
+          closeAuthModal();
           setShowCreateModal(true);
         }
       } else if ((e.metaKey || e.ctrlKey) && e.key === '`') {
@@ -609,15 +620,25 @@ export function App() {
         setShowTerminal(!usePhasorStore.getState().showTerminal);
       } else if ((e.metaKey || e.ctrlKey) && e.key === ',') {
         e.preventDefault();
-        openSettings();
+        const st = usePhasorStore.getState();
+        if (st.showSettingsModal && !st.authModalState?.open) {
+          closeSettings();
+        } else {
+          openSettings();
+        }
       } else if ((e.metaKey || e.ctrlKey) && e.key === '.') {
         e.preventDefault();
-        setShowBotDock(!usePhasorStore.getState().showBotDock);
+        const nextOpen = !usePhasorStore.getState().showBotDock;
+        if (nextOpen) {
+          closeSettings();
+          closeAuthModal();
+        }
+        setShowBotDock(nextOpen);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [setShowCreateModal, setShowTerminal, setShowBotDock, openSettings]);
+  }, [setShowCreateModal, setShowTerminal, setShowBotDock, openSettings, closeSettings, closeAuthModal]);
 
   const exhaustedCount = useMemo(
     () => quotas.filter((q) => q.status === 'exhausted').length,
@@ -664,6 +685,54 @@ export function App() {
 
   const [closePromptOpen, setClosePromptOpen] = useState(false);
   const [rememberCloseChoice, setRememberCloseChoice] = useState(false);
+  const settingsMiniHud = usePhasorStore((s) => s.settings.miniHud);
+  const selectTask = usePhasorStore((s) => s.selectTask);
+
+  useEffect(() => {
+    const desktop = window.phasorDesktop;
+    if (!desktop?.syncMiniHudConfig || !settingsMiniHud) return;
+    void desktop.syncMiniHudConfig({
+      visibility: settingsMiniHud.visibility,
+      edge: settingsMiniHud.edge,
+      edgeOffsetPercent: settingsMiniHud.edgeOffsetPercent,
+      formFactor: settingsMiniHud.formFactor
+    });
+  }, [
+    settingsMiniHud?.visibility,
+    settingsMiniHud?.edge,
+    settingsMiniHud?.edgeOffsetPercent,
+    settingsMiniHud?.formFactor
+  ]);
+
+  useEffect(() => {
+    const desktop = window.phasorDesktop;
+    if (!desktop?.onMiniHudNavigate) return;
+    return desktop.onMiniHudNavigate((payload) => {
+      if (payload.openSettingsTab === 'miniHud') {
+        closeAuthModal();
+        setShowCreateModal(false);
+        setShowCommandPalette(false);
+        setShowArenaModal(false);
+        openSettings('miniHud');
+        return;
+      }
+      if (payload.taskId) {
+        // Dismiss Settings and any blocking overlay so the target session is immediately visible
+        closeSettings();
+        closeAuthModal();
+        setShowCreateModal(false);
+        setShowBotDock(false);
+        setShowCommandPalette(false);
+        setShowArenaModal(false);
+        setShowOnboardingModal(false);
+        setShowMilestonesModal(false);
+        setShowFeedbackModal(false);
+        setShowUpdateModal(false);
+        void selectTask(payload.taskId);
+        setViewMode('chat');
+      }
+    });
+  }, [openSettings, closeSettings, closeAuthModal, setShowCreateModal, setShowBotDock, selectTask, setViewMode]);
 
   useEffect(() => {
     const desktop = window.phasorDesktop;
@@ -1330,6 +1399,11 @@ export function App() {
       {showSettingsModal && (
         <Suspense fallback={null}>
           <SettingsModal />
+        </Suspense>
+      )}
+      {authModalOpen && (
+        <Suspense fallback={null}>
+          <AgentAuthModal />
         </Suspense>
       )}
       {openQuotaAgent && (

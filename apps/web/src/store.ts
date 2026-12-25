@@ -98,6 +98,7 @@ export type SettingsTab =
   | 'quotas'
   | 'usage'
   | 'notifications'
+  | 'miniHud'
   | 'voice'
   | 'plugins'
   | 'specialists'
@@ -433,6 +434,7 @@ export interface AgentAuthModalState {
   profileId?: string | null;
   createNewSlot?: boolean;
   initialMode?: 'oauth' | 'apikey';
+  initialOAuthProvider?: string | null;
 }
 
 export type CanvasWidgetKind = 'sticky' | 'preview' | 'section' | 'file-diff' | 'browser';
@@ -811,6 +813,7 @@ interface PhasorUiState {
   closeSettings: () => void;
   openAuthModal: (opts: Omit<AgentAuthModalState, 'open'>) => void;
   closeAuthModal: () => void;
+  clearStaleLoginSession: () => void;
   startAgentInstall: (agentId: AgentId, useMirror?: boolean) => Promise<AgentInstallJob>;
   cancelAgentInstall: (jobId: string) => Promise<void>;
   checkAgentUpdates: (agentId?: AgentId) => Promise<AgentDetection[]>;
@@ -1394,6 +1397,17 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
         authModalState: null,
         ...(clearStale ? { activeLoginSession: null } : {})
       };
+    }),
+  clearStaleLoginSession: () =>
+    set((state) => {
+      const cur = state.activeLoginSession;
+      if (
+        cur &&
+        (cur.status === 'completed' || cur.status === 'failed' || cur.status === 'cancelled')
+      ) {
+        return { activeLoginSession: null };
+      }
+      return state;
     }),
   async startAgentInstall(agentId, useMirror = false) {
     const job = await api.startAgentInstall(agentId, useMirror);
@@ -2288,7 +2302,7 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
           void openExternalBrowserUrl(session.authUrl);
         }
       }
-      if (session.status === 'completed' && session.agentId === 'antigravity') {
+      if (session.status === 'completed') {
         void get().refreshAgents();
       }
     } else if (evt.event === 'bot.status') {

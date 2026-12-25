@@ -29,7 +29,6 @@ import { useI18n } from '../../i18n';
 import { appleSpring, modalBackdropVariants, modalPanelVariants } from '../../lib/motion';
 import { type SettingsTab, usePhasorStore } from '../../store';
 import { AccountsPoolTab } from './AccountsPoolTab';
-import { AgentAuthModal } from './AgentAuthModal';
 import { AgentEnginesTab } from './AgentEnginesTab';
 import { ChannelsMobileTab } from './ChannelsMobileTab';
 import { DeviceControlTab } from './DeviceControlTab';
@@ -37,6 +36,7 @@ import { ExperimentalLabTab } from './ExperimentalLabTab';
 import { GeneralSystemTab } from './GeneralSystemTab';
 import { GitWorktreeTab } from './GitWorktreeTab';
 import { McpServersTab } from './McpServersTab';
+import { MiniHudTab } from './MiniHudTab';
 import { NetworkProxyTab } from './NetworkProxyTab';
 import { NotificationsDanmakuTab } from './NotificationsDanmakuTab';
 import { OrchestrationTab } from './OrchestrationTab';
@@ -59,10 +59,38 @@ interface NavItem {
   ready: boolean;
 }
 
+const TAB_SEARCH_KEYWORDS: Record<SettingsTab, string> = {
+  bot: 'bot assistant patrol 助手 巡检 机器人',
+  agents: 'agent cli engine model claude codex gemini pi opencode omp grok dsh acp 引擎 模型 安装 更新',
+  accounts: 'account login oauth auth quota key 账号 登录 授权 额度 密钥',
+  providers: 'provider api key base url relay token plan deepseek openrouter anthropic openai 服务商 中转 套餐 密钥',
+  quotas: 'quota statusbar usage limit 额度 状态栏 用量',
+  usage: 'usage cost analytics token 统计 消耗 费用',
+  specialists: 'specialist role prompt 专员 角色 提示词',
+  proxy: 'proxy network http https no_proxy 代理 网络',
+  permissions: 'permission approval security full-auto plan 权限 审批 安全 模式',
+  git: 'git worktree branch merge diff 分支 工作树 合并',
+  projects: 'project repo workspace snippet command 项目 仓库 快捷指令',
+  plugins: 'plugin marketplace theme registry 插件 市场 主题 社区 源',
+  orchestration: 'orchestration delegation subtopic multi-agent 编排 委派 子主题 多智能体',
+  deviceControl: 'browser computer desktop cdp control 浏览器 计算机 控制 桌面',
+  webSearch: 'web search fetch 联网 搜索 网页',
+  skills: 'skill skills SKILL.md 技能',
+  mcp: 'mcp server tool 协议 工具',
+  channels: 'mobile remote phone qr tunnel tailscale 手机 远程 二维码 移动端',
+  remote: 'remote host wsl ssh 远程 主机',
+  miniHud: 'hud widget floating ball desktop 浮窗 悬浮球 桌面',
+  notifications: 'notification danmaku toast alert 通知 弹幕 提醒',
+  voice: 'voice tts speech audio 语音 播报',
+  general: 'general theme language bubble navigator appearance logs 常规 外观 气泡 导航 语言 日志 主题',
+  experimental: 'experimental lab beta feature 实验 实验室'
+};
+
 export function SettingsModal() {
   const { showSettingsModal, closeSettings, settingsTab, openSettings, authModalState } =
     usePhasorStore();
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const isZh = locale === 'zh';
   const [query, setQuery] = useState('');
   const contentScrollRef = useRef<HTMLDivElement>(null);
 
@@ -74,6 +102,7 @@ export function SettingsModal() {
     if (!showSettingsModal || authModalState?.open) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (document.querySelector('[data-settings-submodal="true"]')) return;
         closeSettings();
       }
     };
@@ -119,6 +148,7 @@ export function SettingsModal() {
     {
       title: t.settings.groups.system,
       items: [
+        { id: 'miniHud', icon: Sparkles, ready: true },
         { id: 'notifications', icon: Bell, ready: true },
         { id: 'voice', icon: Mic, ready: true },
         { id: 'general', icon: Settings2, ready: true },
@@ -128,6 +158,20 @@ export function SettingsModal() {
   ];
 
   const q = query.trim().toLowerCase();
+  const filteredGroups = groups
+    .map((group) => ({
+      ...group,
+      items: group.items.filter((item) => {
+        if (!q) return true;
+        return (
+          t.settings.tabs[item.id].toLowerCase().includes(q) ||
+          group.title.toLowerCase().includes(q) ||
+          item.id.toLowerCase().includes(q) ||
+          TAB_SEARCH_KEYWORDS[item.id].toLowerCase().includes(q)
+        );
+      })
+    }))
+    .filter((group) => group.items.length > 0);
   const activeMeta = (() => {
     for (const group of groups) {
       const found = group.items.find((item) => item.id === settingsTab);
@@ -148,7 +192,11 @@ export function SettingsModal() {
           initial="hidden"
           animate="visible"
           exit="exit"
-          onClick={closeSettings}
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) {
+              closeSettings();
+            }
+          }}
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/24 p-3 backdrop-blur-md sm:p-6"
         >
           <motion.div
@@ -157,7 +205,7 @@ export function SettingsModal() {
             initial="hidden"
             animate="visible"
             exit="exit"
-            onClick={(e) => e.stopPropagation()}
+            onMouseDown={(e) => e.stopPropagation()}
             className="apple-glass-panel flex h-[92dvh] w-full max-w-6xl overflow-hidden rounded-2xl border border-slate-200/90 !bg-[#F7F8FA] sm:h-[88vh]"
           >
         {/* Left Navigation Sidebar (Desktop) */}
@@ -176,28 +224,42 @@ export function SettingsModal() {
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder={t.settings.searchPlaceholder}
-                className="w-full rounded-lg bg-black/[0.045] py-1.5 pr-2.5 pl-8 text-xs text-slate-800 outline-none transition focus:bg-white focus:ring-1 focus:ring-slate-900/15"
+                className="w-full rounded-lg bg-black/[0.045] py-1.5 pr-7 pl-8 text-xs text-slate-800 outline-none transition focus:bg-white focus:ring-1 focus:ring-slate-900/15"
               />
+              {query && (
+                <button
+                  type="button"
+                  onClick={() => setQuery('')}
+                  aria-label={isZh ? '清空搜索' : 'Clear search'}
+                  className="absolute top-1/2 right-1.5 inline-flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded-md text-slate-400 transition hover:bg-black/[0.06] hover:text-slate-700"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              )}
             </div>
 
             <div className="flex-1 space-y-4 overflow-y-auto pr-1 text-xs">
-              {groups.map((group) => {
-                const filtered = group.items.filter((item) => {
-                  if (!q) return true;
-                  return (
-                    t.settings.tabs[item.id].toLowerCase().includes(q) ||
-                    group.title.toLowerCase().includes(q)
-                  );
-                });
-                if (filtered.length === 0) return null;
-
-                return (
+              {filteredGroups.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-slate-200 bg-white/70 px-3 py-5 text-center">
+                  <div className="text-[11px] font-medium text-slate-500">
+                    {isZh ? '未找到匹配的设置项' : 'No matching settings'}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setQuery('')}
+                    className="mt-2 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[10.5px] font-medium text-sky-700 transition hover:bg-sky-50"
+                  >
+                    {isZh ? '清空搜索' : 'Clear search'}
+                  </button>
+                </div>
+              ) : (
+                filteredGroups.map((group) => (
                   <div key={group.title}>
                     <div className="mb-1 px-2 text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
                       {group.title}
                     </div>
                     <div className="space-y-0.5">
-                      {filtered.map((item) => {
+                      {group.items.map((item) => {
                         const Icon = item.icon;
                         const active = settingsTab === item.id;
                         return (
@@ -232,8 +294,8 @@ export function SettingsModal() {
                       })}
                     </div>
                   </div>
-                );
-              })}
+                ))
+              )}
             </div>
           </div>
         </aside>
@@ -293,6 +355,7 @@ export function SettingsModal() {
                 {settingsTab === 'providers' && <ProvidersHubTab />}
                 {settingsTab === 'quotas' && <QuotasDisplayTab />}
                 {settingsTab === 'usage' && <UsageAnalyticsTab />}
+                {settingsTab === 'miniHud' && <MiniHudTab />}
                 {settingsTab === 'notifications' && <NotificationsDanmakuTab />}
                 {settingsTab === 'voice' && <VoiceTab />}
                 {settingsTab === 'plugins' && <PluginsHubTab />}
@@ -315,7 +378,6 @@ export function SettingsModal() {
           </div>
         </div>
           </motion.div>
-          <AgentAuthModal />
         </motion.div>
       )}
     </AnimatePresence>
