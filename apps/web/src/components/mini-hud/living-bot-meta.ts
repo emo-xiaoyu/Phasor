@@ -408,56 +408,20 @@ export const MINI_HUD_FORM_CATALOG: readonly MiniHudFormMeta[] = [
     defaultEdge: 'right'
   },
   {
-    id: 'folded-spine',
-    category: 'classic',
-    nameZh: '折耳光脊',
-    nameEn: 'Folded Optical Spine',
-    descZh: '闲置贴边隐身成 6px 极细呼吸光脊，悬停瞬间柔滑展开完整面板',
-    descEn: 'Collapses to a 6px breathing edge spine and unfolds on hover',
-    defaultEdge: 'right'
-  },
-  {
-    id: 'phasor-orb',
-    category: 'classic',
-    nameZh: '相量光珠',
-    nameEn: 'Phasor Orb',
-    descZh: '单颗可自由停靠瓷感晶体球，悬停呈扇形/星轨散开全部 Bot',
-    descEn: 'Single floating porcelain orb that fans out agents on hover',
-    defaultEdge: 'right'
-  },
-  {
     id: 'dynamic-island',
     category: 'classic',
     nameZh: '顶部灵动岛',
     nameEn: 'Dynamic Island',
-    descZh: '吸顶横条微药丸，左右排开活跃 Bot，审批与完成实时弹出展开',
-    descEn: 'Top-docked slim pill that expands seamlessly for approvals and alerts',
+    descZh: '吸顶横条微药丸，左右排开活跃 Bot，实时滚动播报状态与群聊发言',
+    descEn: 'Top-docked slim pill with live agent ticker and instant alerts',
     defaultEdge: 'top'
-  },
-  {
-    id: 'folded-bookmark',
-    category: 'desktop',
-    nameZh: '折角书签',
-    nameEn: 'Folded Bookmark',
-    descZh: '贴在屏幕边缘的丝带折耳便签，露出活跃小灵探头，点击拉出全览',
-    descEn: 'Ribbon edge bookmark with peeking active bot and slide-out card',
-    defaultEdge: 'right'
-  },
-  {
-    id: 'wave-ribbon',
-    category: 'desktop',
-    nameZh: '相量声波丝带',
-    nameEn: 'Wave Ribbon',
-    descZh: '结合实时输出脉动声波条与 Bot 头像，一眼感知算力流速',
-    descEn: 'Live optical pulse equalizer ribbon paired with active bot sprites',
-    defaultEdge: 'bottom'
   },
   {
     id: 'desk-pet-strip',
     category: 'desktop',
     nameZh: '任务栏桌宠',
     nameEn: 'Desk Pet Strip',
-    descZh: '无外框透明底座，一排小灵直接坐在任务栏上方陪你写代码',
+    descZh: '无外框透明底座，一排小灵直接坐在任务栏上方陪你写代码与串门',
     descEn: 'Borderless living mascots perched right above your taskbar',
     defaultEdge: 'bottom'
   },
@@ -466,7 +430,7 @@ export const MINI_HUD_FORM_CATALOG: readonly MiniHudFormMeta[] = [
     category: 'desktop',
     nameZh: '磁吸半圆星盘',
     nameEn: 'Magnetic Dial',
-    descZh: '贴边吸附的瓷白半圆转盘，Bot 沿弧形表盘排布，极具精密表盘质感',
+    descZh: '贴边吸附的瓷白半圆转盘，Bot 沿精密弧线表盘零重叠排布',
     descEn: 'Half-moon magnetic dial with agents arranged along a precision arc',
     defaultEdge: 'right'
   },
@@ -475,35 +439,17 @@ export const MINI_HUD_FORM_CATALOG: readonly MiniHudFormMeta[] = [
     category: 'desktop',
     nameZh: '协作引力星群',
     nameEn: 'Orbit Cluster',
-    descZh: '主协调 Agent 居中、协作伙伴沿相量轨道环绕，实时显示协作连线',
+    descZh: '主协调 Agent 居中、协作伙伴沿相量轨道环绕，实时亮起委派与子主题光纤',
     descEn: 'Coordinator core with collaborating partner bots orbiting along optical rings',
     defaultEdge: 'right'
-  },
-  {
-    id: 'industrial-caliper',
-    category: 'desktop',
-    nameZh: '工业游标卡尺',
-    nameEn: 'Industrial Caliper',
-    descZh: '极客精密刻度尺配游标滑块，标注实时额度刻度与并发跑道',
-    descEn: 'Precision vernier scale with live quota ticks and active agent cursors',
-    defaultEdge: 'top'
   },
   {
     id: 'mercury-drop',
     category: 'experimental',
     nameZh: '液态水银珠',
     nameEn: 'Liquid Mercury Drop',
-    descZh: 'SVG 液态融球动效，闲置聚为一颗液态珠、悬停丝滑分裂成多颗小灵',
+    descZh: 'SVG 液态融球动效，闲置聚为一颗液态珠、悬停或协作时丝滑分裂',
     descEn: 'Gooey metaball drop that splits fluidly into individual agent orbs',
-    defaultEdge: 'right'
-  },
-  {
-    id: 'piano-keys',
-    category: 'experimental',
-    nameZh: '边缘钢琴触键',
-    nameEn: 'Edge Piano Keys',
-    descZh: '垂直排列的瓷白琴键，哪位 Agent 开工对应琴键自动弹出点亮',
-    descEn: 'Vertical porcelain keys that slide out and illuminate as each agent runs',
     defaultEdge: 'right'
   },
   {
@@ -511,36 +457,18 @@ export const MINI_HUD_FORM_CATALOG: readonly MiniHudFormMeta[] = [
     category: 'experimental',
     nameZh: '探头折扇扑克',
     nameEn: 'Fanned Card Deck',
-    descZh: '叠放的精致卡片堆，悬停优雅展开为折扇牌面，单点直达任务',
+    descZh: '叠放的精致瓷卡堆，悬停优雅展开为折扇牌面，单点轻预览会话',
     descEn: 'Stacked mini cards that fan out into an interactive arc on hover',
     defaultEdge: 'bottom'
-  },
-  {
-    id: 'prism-curtain',
-    category: 'experimental',
-    nameZh: '棱镜光谱帘',
-    nameEn: 'Prism Spectrum Curtain',
-    descZh: '吸顶多色棱镜光条垂帘，每条垂坠一位活跃 Bot 与细微光谱光晕',
-    descEn: 'Top-hung prismatic threads suspending each agent with brand spectrum glow',
-    defaultEdge: 'top'
   },
   {
     id: 'flip-placard',
     category: 'experimental',
     nameZh: '微缩翻页桌牌',
     nameEn: 'Split-Flap Placard',
-    descZh: '复古机场机械翻页牌风格，清晰播报当前 Agent 动作与剩余额度',
+    descZh: '复古机械翻页牌风格，清晰播报当前活跃 Agent 动作、发言与剩余额度',
     descEn: 'Mechanical split-flap board announcing live agent status and quota',
     defaultEdge: 'top'
-  },
-  {
-    id: 'glass-terrarium',
-    category: 'experimental',
-    nameZh: '微缩玻璃工位缸',
-    nameEn: 'Glass Terrarium',
-    descZh: '圆角磨砂微缩生态工位缸，小灵们在透明小缸里边敲代码边串门',
-    descEn: 'Miniature frosted-glass terrarium where your bots work and mingle live',
-    defaultEdge: 'bottom'
   }
 ] as const;
 
@@ -550,12 +478,14 @@ export interface MiniHudSessionItem {
   title: string;
   status: Task['status'];
   kind: Task['kind'];
+  subTopicKind: Task['subTopicKind'];
   activeModel: string | null;
   runningRunId: string | null;
   updatedAt: string;
   parentTaskId: string | null;
   hasPendingApproval: boolean;
   hasPendingQuestion: boolean;
+  previewText: string | null;
 }
 
 export interface MiniHudAgentSnapshot {
@@ -577,7 +507,14 @@ export interface MiniHudAgentSnapshot {
   pendingQuestion: UserQuestionRequest | null;
   runningCount: number;
   subagentCount: number;
+  activeSubTopicCount: number;
   sessions: MiniHudSessionItem[];
+}
+
+export interface MiniHudCollabDialogueTurn {
+  agentId: string;
+  senderName: string;
+  text: string;
 }
 
 export interface MiniHudCollabScene {
@@ -585,6 +522,12 @@ export interface MiniHudCollabScene {
   agentIds: string[];
   headline: string;
   speakerIndex: number;
+  fromAgentId?: string | null;
+  toAgentId?: string | null;
+  speakerAgentId?: string | null;
+  roomId?: string | null;
+  roomName?: string | null;
+  liveDialogue?: MiniHudCollabDialogueTurn[];
 }
 
 export interface ResolveMiniHudInput {
@@ -602,6 +545,17 @@ export interface ResolveMiniHudInput {
 
 const DONE_RECENT_WINDOW_MS = 90_000;
 const ERROR_RECENT_WINDOW_MS = 180_000;
+
+function summarizePreview(raw?: string | null, maxLen = 82): string | null {
+  if (!raw) return null;
+  const cleaned = raw
+    .replace(/```[\s\S]*?```/g, '[code]')
+    .replace(/[#>*_`]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned) return null;
+  return cleaned.length <= maxLen ? cleaned : `${cleaned.slice(0, maxLen).trim()}…`;
+}
 
 function parseTimeMs(iso?: string | null): number {
   if (!iso) return 0;
@@ -781,18 +735,24 @@ export function resolveMiniHudAgentSnapshots(input: ResolveMiniHudInput): MiniHu
       .map((t) => {
         const taskRuns = input.runsByTask[t.id] ?? [];
         const runningRun = taskRuns.find((r) => r.status === 'running') ?? null;
+        const tNodes = input.nodesByTask[t.id] ?? [];
+        const latestMsgNode = [...tNodes]
+          .reverse()
+          .find((n) => n.type === 'message' || n.type === 'tool_call' || n.type === 'thought' || n.type === 'status');
         return {
           taskId: t.id,
           agentId,
           title: t.title || t.id,
           status: runningRun ? 'running' : t.status,
           kind: t.kind,
+          subTopicKind: t.subTopicKind ?? null,
           activeModel: runningRun?.model ?? t.activeModel ?? null,
           runningRunId: runningRun?.id ?? null,
           updatedAt: t.updatedAt,
           parentTaskId: t.parentTaskId ?? null,
           hasPendingApproval: pendingApprovalTasks.has(t.id),
-          hasPendingQuestion: pendingQuestionTasks.has(t.id)
+          hasPendingQuestion: pendingQuestionTasks.has(t.id),
+          previewText: summarizePreview(latestMsgNode?.content || latestMsgNode?.title || t.description)
         };
       })
       .sort((a, b) => {
@@ -803,6 +763,16 @@ export function resolveMiniHudAgentSnapshots(input: ResolveMiniHudInput): MiniHu
         if (diff !== 0) return diff;
         return parseTimeMs(b.updatedAt) - parseTimeMs(a.updatedAt);
       });
+
+    // Count active collaborative sub-topics under any parent task coordinated by this agent
+    const ownTaskIds = new Set(agentTasks.filter((t) => !t.archived).map((t) => t.id));
+    const activeSubTopicCount = input.tasks.filter(
+      (t) =>
+        !t.archived &&
+        Boolean(t.parentTaskId) &&
+        ownTaskIds.has(t.parentTaskId!) &&
+        (t.status === 'running' || t.status === 'review')
+    ).length;
 
     // Honor idleDisplay preference: show cozy sleeping-bot instead of static logo when idle
     const effectiveMood: MiniHudBotMood =
@@ -827,6 +797,7 @@ export function resolveMiniHudAgentSnapshots(input: ResolveMiniHudInput): MiniHu
       pendingQuestion,
       runningCount: runningRuns.length,
       subagentCount,
+      activeSubTopicCount,
       sessions
     };
   });
@@ -857,17 +828,109 @@ export function resolveMiniHudAgentSnapshots(input: ResolveMiniHudInput): MiniHu
 export function resolveMiniHudCollabScene(
   snapshots: MiniHudAgentSnapshot[],
   tasks: Task[],
-  botState?: BotStateSnapshot | null
+  botState?: BotStateSnapshot | null,
+  nodesByTask?: Record<string, EventNode[]>,
+  nowMs?: number
 ): MiniHudCollabScene {
-  // Check active Bot group chat
-  const activeGroup = botState?.groups?.find((g) => g.memberBotIds.length >= 2);
-  const runningSnapshots = snapshots.filter(
-    (s) => s.mood === 'working' || s.mood === 'thinking' || s.mood === 'approval'
-  );
+  const now = nowMs ?? Date.now();
 
-  // Detect active sub-topic / delegated child task running alongside a parent
+  // 1. Live Bot Group / Multi-Agent Chatroom (highest interactivity when actively streaming or recent message!)
+  const activeGroups = (botState?.groups ?? []).filter((g) => !g.archived && g.memberBotIds.length >= 2);
+  if (activeGroups.length > 0 && botState) {
+    const groupMsgs = (botState.messages ?? []).filter((m) => m.channelKind === 'group');
+    const latestGroupMsg = groupMsgs.length > 0 ? groupMsgs[groupMsgs.length - 1] : null;
+    const isLiveGroup =
+      Boolean(latestGroupMsg?.streaming) ||
+      Boolean(botState.status?.busy && latestGroupMsg) ||
+      (latestGroupMsg && now - parseTimeMs((latestGroupMsg as { createdAt?: string }).createdAt) <= 45_000);
+
+    const targetGroup =
+      (latestGroupMsg && activeGroups.find((g) => g.id === latestGroupMsg.channelId)) ??
+      (botState.status?.busy ? activeGroups[0] : null);
+
+    if (targetGroup && (isLiveGroup || botState.status?.busy)) {
+      const groupAgents = targetGroup.memberBotIds
+        .map((botId) => botState.profiles.find((b) => b.id === botId)?.agentId)
+        .filter((id): id is string => Boolean(id));
+      const recentTurns: MiniHudCollabDialogueTurn[] = groupMsgs
+        .filter((m) => m.channelId === targetGroup.id && m.content.trim())
+        .slice(-4)
+        .map((m) => {
+          const prof = m.senderBotId ? botState.profiles.find((p) => p.id === m.senderBotId) : null;
+          const aid = m.engineId || prof?.agentId || groupAgents[0] || 'claude';
+          return {
+            agentId: aid,
+            senderName: m.senderName || prof?.name || getLivingBotSpec(aid).name,
+            text: summarizePreview(m.content, 68) || m.content.slice(0, 68)
+          };
+        });
+      const lastTurn = recentTurns[recentTurns.length - 1];
+      const speakerAgentId = lastTurn?.agentId ?? groupAgents[0] ?? null;
+      const speakerIdx = Math.max(0, groupAgents.indexOf(speakerAgentId ?? ''));
+      if (groupAgents.length >= 2) {
+        return {
+          mode: 'group',
+          agentIds: groupAgents.slice(0, 4),
+          headline: lastTurn ? lastTurn.text : targetGroup.name,
+          speakerIndex: speakerIdx,
+          speakerAgentId,
+          roomId: targetGroup.id,
+          roomName: targetGroup.name,
+          liveDialogue: recentTurns
+        };
+      }
+    }
+  }
+
+  // 2. Real Inline Session Delegation (`type: 'delegation'`) or Recent Handover (`type: 'handover'`)
+  if (nodesByTask) {
+    let latestCollabNode: { node: EventNode; task: Task; ts: number } | null = null;
+    for (const task of tasks) {
+      if (task.archived) continue;
+      const nodes = nodesByTask[task.id] ?? [];
+      for (let i = nodes.length - 1; i >= Math.max(0, nodes.length - 20); i--) {
+        const node = nodes[i];
+        if (node.type !== 'delegation' && node.type !== 'handover') continue;
+        const ts = parseTimeMs(node.createdAt);
+        const ageWindow = task.status === 'running' ? 180_000 : 45_000;
+        if (now - ts > ageWindow) continue;
+        if (!latestCollabNode || ts > latestCollabNode.ts) {
+          latestCollabNode = { node, task, ts };
+        }
+      }
+    }
+    if (latestCollabNode) {
+      const { node, task } = latestCollabNode;
+      const metaTarget =
+        (typeof node.meta?.targetAgentId === 'string' && node.meta.targetAgentId) ||
+        (typeof node.meta?.delegateAgentId === 'string' && node.meta.delegateAgentId) ||
+        (Array.isArray(node.meta?.targetAgents) && typeof node.meta.targetAgents[0] === 'string'
+          ? (node.meta.targetAgents[0] as string)
+          : null);
+      const fromId =
+        node.type === 'handover'
+          ? (typeof node.meta?.fromAgentId === 'string' ? node.meta.fromAgentId : node.agentId)
+          : task.activeAgentId;
+      const toId =
+        node.type === 'handover'
+          ? (metaTarget || task.activeAgentId)
+          : (metaTarget || (node.agentId !== fromId ? node.agentId : null));
+      if (fromId && toId && fromId !== toId) {
+        return {
+          mode: node.type === 'handover' ? 'handoff' : 'relay',
+          agentIds: [fromId, toId],
+          headline: summarizePreview(node.title || node.content, 56) || task.title,
+          speakerIndex: 0,
+          fromAgentId: fromId,
+          toAgentId: toId
+        };
+      }
+    }
+  }
+
+  // 3. Active Collaborative Sub-Topic running alongside parent
   const activeSubTopic = tasks.find(
-    (t) => Boolean(t.parentTaskId) && (t.status === 'running' || t.status === 'review')
+    (t) => !t.archived && Boolean(t.parentTaskId) && (t.status === 'running' || t.status === 'review')
   );
   if (activeSubTopic) {
     const parent = tasks.find((t) => t.id === activeSubTopic.parentTaskId);
@@ -876,41 +939,35 @@ export function resolveMiniHudCollabScene(
         mode: activeSubTopic.status === 'running' ? 'relay' : 'handoff',
         agentIds: [parent.activeAgentId, activeSubTopic.activeAgentId],
         headline: activeSubTopic.title,
-        speakerIndex: 0
+        speakerIndex: 0,
+        fromAgentId: parent.activeAgentId,
+        toAgentId: activeSubTopic.activeAgentId
       };
     }
   }
 
+  // 4. Multi-Agent Parallel Execution
+  const runningSnapshots = snapshots.filter(
+    (s) => s.mood === 'working' || s.mood === 'thinking' || s.mood === 'approval'
+  );
   if (runningSnapshots.length >= 3) {
     return {
       mode: runningSnapshots.length >= 4 ? 'group' : 'collab',
       agentIds: runningSnapshots.slice(0, 4).map((s) => s.agentId),
       headline: runningSnapshots[0]?.activeTaskTitle ?? '',
-      speakerIndex: 0
+      speakerIndex: 0,
+      speakerAgentId: runningSnapshots[0]?.agentId ?? null
     };
   }
-
   if (runningSnapshots.length === 2) {
     return {
       mode: 'collab',
       agentIds: runningSnapshots.map((s) => s.agentId),
       headline: runningSnapshots[0]?.activeTaskTitle ?? '',
-      speakerIndex: 0
+      speakerIndex: 0,
+      fromAgentId: runningSnapshots[0]?.agentId ?? null,
+      toAgentId: runningSnapshots[1]?.agentId ?? null
     };
-  }
-
-  if (activeGroup && botState?.status?.busy) {
-    const groupAgents = activeGroup.memberBotIds
-      .map((botId) => botState.profiles.find((b) => b.id === botId)?.agentId)
-      .filter((id): id is string => Boolean(id));
-    if (groupAgents.length >= 2) {
-      return {
-        mode: 'group',
-        agentIds: groupAgents.slice(0, 4),
-        headline: activeGroup.name,
-        speakerIndex: 0
-      };
-    }
   }
 
   return {
