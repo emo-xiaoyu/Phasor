@@ -238,6 +238,8 @@ export function MiniHudTab() {
     (miniHud.skin === 'system' &&
       typeof window !== 'undefined' &&
       window.matchMedia('(prefers-color-scheme: dark)').matches);
+  const previewAlabaster =
+    !previewDark && (miniHud.skin === 'alabaster' || miniHud.skin === 'system');
 
   const liveSnapshots = useMemo(
     () =>
@@ -462,7 +464,9 @@ export function MiniHudTab() {
           className={`relative flex min-h-[268px] w-full items-center justify-center overflow-hidden rounded-xl border p-5 transition-colors ${
             previewDark
               ? 'border-slate-800 bg-[radial-gradient(circle_at_top,#1C2133,#0E1018)]'
-              : 'border-slate-200/80 bg-[radial-gradient(circle_at_top,#FFFFFF,#EEF1F6)]'
+              : previewAlabaster
+                ? 'border-[#E5DEC9] bg-[radial-gradient(circle_at_top,#FFFDF9,#F6F4EF)]'
+                : 'border-slate-200/80 bg-[radial-gradient(circle_at_top,#FFFFFF,#EEF1F6)]'
           }`}
         >
           <MiniHudSurface
@@ -477,14 +481,18 @@ export function MiniHudTab() {
         </div>
 
         {selectedPreviewAgent && (
-          <div className="mt-2 flex items-center justify-between rounded-lg bg-slate-50 px-3 py-1.5 text-[11px] text-slate-600">
+          <div className="mt-2 flex items-center justify-between rounded-lg bg-[var(--surface-bg)] px-3 py-1.5 text-[11px] text-slate-600">
             <span>
               {getLivingBotSpec(selectedPreviewAgent).name} ·{' '}
-              {isZh
-                ? getLivingBotSpec(selectedPreviewAgent).roleZh
-                : getLivingBotSpec(selectedPreviewAgent).roleEn}
+              {miniHud.artStyle === 'glyph'
+                ? isZh
+                  ? getLivingBotSpec(selectedPreviewAgent).glyphRoleZh
+                  : getLivingBotSpec(selectedPreviewAgent).glyphRoleEn
+                : isZh
+                  ? getLivingBotSpec(selectedPreviewAgent).roleZh
+                  : getLivingBotSpec(selectedPreviewAgent).roleEn}
             </span>
-            <span className="font-medium text-sky-600">
+            <span className="font-medium text-[var(--accent-primary)]">
               {demoMood === 'live'
                 ? t.miniHud.moods.live
                 : isZh
@@ -655,9 +663,10 @@ export function MiniHudTab() {
 
           <div>
             <div className="mb-1.5 text-[11px] font-medium text-slate-500">{t.miniHud.artStyleLabel}</div>
-            <div className="grid grid-cols-3 gap-1.5">
+            <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
               {(
                 [
+                  { id: 'glyph', label: t.miniHud.artGlyph },
                   { id: 'vector', label: t.miniHud.artVector },
                   { id: 'pixel', label: t.miniHud.artPixel },
                   { id: 'logo-only', label: t.miniHud.artLogoOnly }
@@ -679,12 +688,13 @@ export function MiniHudTab() {
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
+          <div className="space-y-3">
             <div>
               <div className="mb-1.5 text-[11px] font-medium text-slate-500">{t.miniHud.skinLabel}</div>
-              <div className="grid grid-cols-3 gap-1">
+              <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
                 {(
                   [
+                    { id: 'alabaster', label: t.miniHud.skinAlabaster },
                     { id: 'porcelain', label: t.miniHud.skinPorcelain },
                     { id: 'obsidian', label: t.miniHud.skinObsidian },
                     { id: 'system', label: t.miniHud.skinSystem }
@@ -694,7 +704,7 @@ export function MiniHudTab() {
                     key={opt.id}
                     type="button"
                     onClick={() => patchMiniHud({ skin: opt.id })}
-                    className={`rounded-lg border px-1.5 py-1 text-[11px] font-medium transition ${
+                    className={`rounded-xl border px-2 py-1.5 text-[11px] font-medium transition ${
                       miniHud.skin === opt.id
                         ? 'border-sky-200/95 bg-sky-50 text-sky-700 shadow-[0_1px_2px_rgba(14,165,233,0.07)]'
                         : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100'
@@ -708,7 +718,7 @@ export function MiniHudTab() {
 
             <div>
               <div className="mb-1.5 text-[11px] font-medium text-slate-500">{t.miniHud.quotaStyleLabel}</div>
-              <div className="grid grid-cols-3 gap-1">
+              <div className="grid grid-cols-3 gap-1.5">
                 {(
                   [
                     { id: 'ring', label: t.miniHud.quotaRing },
@@ -720,7 +730,7 @@ export function MiniHudTab() {
                     key={opt.id}
                     type="button"
                     onClick={() => patchMiniHud({ quotaStyle: opt.id })}
-                    className={`rounded-lg border px-1.5 py-1 text-[11px] font-medium transition ${
+                    className={`rounded-xl border px-2 py-1.5 text-[11px] font-medium transition ${
                       miniHud.quotaStyle === opt.id
                         ? 'border-sky-200/95 bg-sky-50 text-sky-700 shadow-[0_1px_2px_rgba(14,165,233,0.07)]'
                         : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100'
@@ -860,6 +870,7 @@ export function MiniHudTab() {
                     mood={previewMood}
                     artStyle={miniHud.artStyle}
                     dark={false}
+                    alabaster={previewAlabaster}
                     size={36}
                     deepseekPersona={miniHud.deepseekPersona}
                     customSvg={item.customSvg}
@@ -875,7 +886,13 @@ export function MiniHudTab() {
                       )}
                     </div>
                     <div className="truncate text-[11px] text-slate-500">
-                      {isZh ? item.spec.roleZh : item.spec.roleEn}
+                      {miniHud.artStyle === 'glyph'
+                        ? isZh
+                          ? item.spec.glyphRoleZh
+                          : item.spec.glyphRoleEn
+                        : isZh
+                          ? item.spec.roleZh
+                          : item.spec.roleEn}
                     </div>
                   </div>
                 </button>
@@ -955,6 +972,7 @@ export function MiniHudTab() {
           agentIds={miniHud.visibleAgents ?? []}
           artStyle={miniHud.artStyle}
           dark={previewDark}
+          alabaster={previewAlabaster}
           deepseekPersona={miniHud.deepseekPersona}
           isZh={isZh}
         />

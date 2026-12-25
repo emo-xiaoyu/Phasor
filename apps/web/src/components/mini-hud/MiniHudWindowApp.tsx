@@ -91,6 +91,7 @@ export function MiniHudWindowApp() {
 
   const miniHud = settings.miniHud;
   const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
+  const [multiSelectedAgentIds, setMultiSelectedAgentIds] = useState<string[]>([]);
   const [panelTab, setPanelTab] = useState<'closed' | MiniHudPanelTab>('closed');
   const [closingPanel, setClosingPanel] = useState(false);
   const [warpKey, setWarpKey] = useState<number>(0);
@@ -223,7 +224,7 @@ export function MiniHudWindowApp() {
             taskTitle:
               node.type === 'handover'
                 ? `${fromSpec.name} → ${toSpec.name}`
-                : `${fromSpec.name} ✈ @${toSpec.name}`,
+                : `${fromSpec.name} ✦ @${toSpec.name}`,
             detailText: cleanSnippet(node.title || node.content) || getTaskTitle(node.taskId),
             updatedAt: Date.now()
           });
@@ -514,10 +515,12 @@ export function MiniHudWindowApp() {
     };
 
     window.addEventListener('mousemove', onPointerMove, { passive: true });
+    window.addEventListener('dragover', onPointerMove, { passive: true });
     document.addEventListener('mouseleave', onMouseLeave);
     window.addEventListener('blur', onWindowBlur);
     return () => {
       window.removeEventListener('mousemove', onPointerMove);
+      window.removeEventListener('dragover', onPointerMove);
       document.removeEventListener('mouseleave', onMouseLeave);
       window.removeEventListener('blur', onWindowBlur);
       desktop.miniHudSetIgnoreMouseEvents?.(false, false);
@@ -663,7 +666,14 @@ export function MiniHudWindowApp() {
 
   // Silky Optical-Glide Summon into Main Phasor Workbench
   const handleSummonMain = useCallback(
-    (payload: { taskId?: string | null; botGroupId?: string | null; openSettingsTab?: string | null } = {}) => {
+    (
+      payload: {
+        taskId?: string | null;
+        botGroupId?: string | null;
+        openSettingsTab?: string | null;
+        openArena?: boolean;
+      } = {}
+    ) => {
       setWarpKey(Date.now());
       if (panelTab !== 'closed') {
         smoothClosePanel();
@@ -706,21 +716,23 @@ export function MiniHudWindowApp() {
     });
   };
 
+  const resolveDefaultRepoPath = () =>
+    tasks.find((t) => !t.archived && t.repoPath)?.repoPath ||
+    settings.projects[0]?.repoPath ||
+    'D:\\Phasor';
+
   const handleCreateQuickSession = async (
     agentId: string,
     initialPrompt?: string
   ): Promise<string | null> => {
-    const repoPath =
-      tasks.find((t) => !t.archived && t.repoPath)?.repoPath ||
-      settings.projects[0]?.repoPath ||
-      'D:\\Phasor';
+    const repoPath = resolveDefaultRepoPath();
     const det = agents.find((a) => a.id === agentId);
     const defaultProfile =
       quotas.find((q) => q.agentId === agentId && q.isDefault) ??
       quotas.find((q) => q.agentId === agentId) ??
       null;
     const title = initialPrompt
-      ? initialPrompt.slice(0, 32)
+      ? initialPrompt.replace(/\s+/g, ' ').trim().slice(0, 32)
       : locale === 'zh'
         ? '快捷会话'
         : 'Quick Session';
@@ -745,6 +757,87 @@ export function MiniHudWindowApp() {
       });
     }
     return created.id;
+  };
+
+  const handleDropPayload = async (
+    targetAgentId: string,
+    payloadText: string,
+    delegateMode: boolean
+  ) => {
+    const trimmed = payloadText.trim();
+    if (!trimmed) return;
+    const activeParent =
+      allSessions.find((s) => s.status === 'running' && !s.parentTaskId) ??
+      allSessions.find((s) => !s.parentTaskId) ??
+      null;
+
+    if (delegateMode && activeParent && activeParent.agentId !== targetAgentId) {
+      await handleQuickSend(
+        activeParent.taskId,
+        activeParent.agentId,
+        `@${targetAgentId} ${trimmed}`
+      );
+      upsertBubble({
+        id: `drop:${Date.now()}`,
+        taskId: activeParent.taskId,
+        agentId: targetAgentId,
+        phase: 'delegation',
+        taskTitle: `${getLivingBotSpec(activeParent.agentId).name} ✦ @${getLivingBotSpec(targetAgentId).name}`,
+        detailText: cleanSnippet(trimmed, 76),
+        updatedAt: Date.now()
+      });
+      return;
+    }
+
+    const taskId = await handleCreateQuickSession(targetAgentId, trimmed);
+    if (taskId) {
+      upsertBubble({
+        id: `drop:${taskId}`,
+        taskId,
+        agentId: targetAgentId,
+        phase: 'running',
+        taskTitle: trimmed.replace(/\s+/g, ' ').slice(0, 32),
+        detailText:
+          locale === 'zh'
+            ? '已接收拖拽内容并启动后台执行'
+            : 'Dropped payload dispatched to background run',
+        updatedAt: Date.now()
+      });
+    }
+  };
+
+  const handleToggleMultiSelectAgent = (agentId: string) => {
+    setMultiSelectedAgentIds((prev) => {
+      const exists = prev.includes(agentId);
+      const next = exists ? prev.filter((id) => id !== agentId) : [...prev, agentId].slice(0, 4);
+      if (next.length >= 2 && panelTab === 'closed') {
+        smoothOpenPanel('agent', next[0]);
+      }
+      return next;
+    });
+  };
+
+  const handleDispatchParallel = async (agentIds: string[], prompt: string) => {
+    await Promise.all(agentIds.map((aid) => handleCreateQuickSession(aid, prompt)));
+    setMultiSelectedAgentIds([]);
+  };
+
+  const handleLaunchArena = async (agentIds: string[], prompt: string) => {
+    const repoPath = resolveDefaultRepoPath();
+    await api.createArena({
+      title: prompt.replace(/\s+/g, ' ').trim().slice(0, 48) || 'HUD Arena Match',
+      prompt,
+      repoPath,
+      agents: agentIds.slice(0, 4).map((agentId) => {
+        const det = agents.find((a) => a.id === agentId);
+        return {
+          agentId,
+          model: det?.defaultModel ?? null
+        };
+      })
+    });
+    setMultiSelectedAgentIds([]);
+    handleSummonMain({ openArena: true });
   };
 
   const handleSendRoomMessage = async (roomId: string, message: string) => {
@@ -799,6 +892,7 @@ export function MiniHudWindowApp() {
 
   const flush = isFlushEdgeForm(miniHud.formFactor);
   const isVerticalEdge = miniHud.edge === 'left' || miniHud.edge === 'right';
+  const isAlabasterSkin = !dark && (miniHud.skin === 'alabaster' || miniHud.skin === 'system');
   const layoutClass =
     miniHud.edge === 'right'
       ? `flex-row-reverse items-center justify-start py-3 pl-3 ${flush ? 'pr-0' : 'pr-3'}`
@@ -852,9 +946,12 @@ export function MiniHudWindowApp() {
           key={warpKey}
           className="phb-warp-beam pointer-events-none absolute top-1/2 right-12 left-8 z-40 h-1 -translate-y-1/2 rounded-full"
           style={{
-            background:
-              'linear-gradient(90deg, rgba(14,165,233,0) 0%, rgba(56,189,248,0.88) 50%, rgba(125,211,252,0) 100%)',
-            boxShadow: '0 0 18px rgba(56,189,248,0.65)'
+            background: isAlabasterSkin
+              ? 'linear-gradient(90deg, rgba(154,91,37,0) 0%, rgba(154,91,37,0.85) 50%, rgba(212,163,115,0) 100%)'
+              : 'linear-gradient(90deg, rgba(14,165,233,0) 0%, rgba(56,189,248,0.88) 50%, rgba(125,211,252,0) 100%)',
+            boxShadow: isAlabasterSkin
+              ? '0 0 18px rgba(154,91,37,0.48)'
+              : '0 0 18px rgba(56,189,248,0.65)'
           }}
         />
       )}
@@ -865,8 +962,12 @@ export function MiniHudWindowApp() {
         collabScene={collabScene}
         dark={dark}
         selectedAgentId={panelTab === 'agent' && !closingPanel ? selectedAgentId : null}
+        multiSelectedAgentIds={multiSelectedAgentIds}
         panelOpen={panelTab !== 'closed' && !closingPanel}
         onSelectAgent={handleSelectSurfaceAgent}
+        onToggleMultiSelectAgent={handleToggleMultiSelectAgent}
+        onDropPayload={(agentId, text, delegate) => void handleDropPayload(agentId, text, delegate)}
+        onOpenTask={(taskId) => handleSummonMain({ taskId })}
         onToggleOverview={handleToggleOverview}
         onOpenMainWindow={() => handleSummonMain({ taskId: null })}
         onDragHandlePointerDown={handleDragStart}
@@ -911,6 +1012,10 @@ export function MiniHudWindowApp() {
               collabScene={collabScene}
               activeRoom={activeRoom}
               dark={dark}
+              multiSelectedAgentIds={multiSelectedAgentIds}
+              onClearMultiSelect={() => setMultiSelectedAgentIds([])}
+              onDispatchParallel={handleDispatchParallel}
+              onLaunchArena={handleLaunchArena}
               onClose={smoothClosePanel}
               onOpenTask={(taskId) => handleSummonMain({ taskId })}
               onOpenRoom={(roomId) => handleSummonMain({ botGroupId: roomId })}

@@ -1,6 +1,8 @@
 import type { MiniHudSettings } from '@phasor/protocol';
 import { GripHorizontal, GripVertical, Layers } from 'lucide-react';
 import {
+  type DragEvent as ReactDragEvent,
+  type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
   useEffect,
   useId,
@@ -10,7 +12,11 @@ import {
 } from 'react';
 import { useI18n } from '../../i18n';
 import { LivingAgentBot, useCursorEyeOffset } from './LivingAgentBot';
-import type { MiniHudAgentSnapshot, MiniHudCollabScene } from './living-bot-meta';
+import {
+  type MiniHudAgentSnapshot,
+  type MiniHudCollabScene,
+  resolveMiniHudSkinTokens
+} from './living-bot-meta';
 
 export interface MiniHudSurfaceProps {
   snapshots: MiniHudAgentSnapshot[];
@@ -18,31 +24,80 @@ export interface MiniHudSurfaceProps {
   collabScene?: MiniHudCollabScene;
   dark: boolean;
   selectedAgentId: string | null;
+  multiSelectedAgentIds?: string[];
   panelOpen?: boolean;
   onSelectAgent: (agentId: string) => void;
+  onToggleMultiSelectAgent?: (agentId: string) => void;
+  onDropPayload?: (agentId: string, payloadText: string, delegateMode: boolean) => void;
+  onOpenTask?: (taskId: string) => void;
   onToggleOverview?: () => void;
   onOpenMainWindow?: () => void;
   onDragHandlePointerDown?: (e: ReactPointerEvent<HTMLElement>) => void;
   previewMode?: boolean;
 }
 
+const TEXT_FILE_EXT_RE =
+  /\.(ts|tsx|js|jsx|mjs|cjs|json|md|txt|log|py|go|rs|java|c|cpp|h|css|scss|html|xml|yml|yaml|toml|sh|ps1|sql|diff|patch)$/i;
+
+async function extractDroppedPromptText(dt: DataTransfer): Promise<string> {
+  const parts: string[] = [];
+  const plain = dt.getData('text/plain')?.trim();
+  const uri = dt.getData('text/uri-list')?.trim();
+  if (plain) {
+    parts.push(plain);
+  } else if (uri) {
+    parts.push(uri);
+  }
+
+  const files = Array.from(dt.files ?? []);
+  for (const file of files.slice(0, 4)) {
+    const filePath = (file as File & { path?: string }).path || file.name;
+    const isReadableText =
+      file.size <= 24_576 &&
+      (file.type.startsWith('text/') ||
+        file.type === 'application/json' ||
+        TEXT_FILE_EXT_RE.test(file.name));
+    if (isReadableText && typeof file.text === 'function') {
+      try {
+        const content = (await file.text()).trim();
+        if (content) {
+          parts.push(`File: ${filePath}\n\`\`\`\n${content.slice(0, 8000)}\n\`\`\``);
+          continue;
+        }
+      } catch {
+        // Fall back to path reference below
+      }
+    }
+    parts.push(`[Attachment: ${filePath}]`);
+  }
+
+  return parts.join('\n\n').trim();
+}
+
 function QuotaMiniRing({
   usedPercent,
   accent,
   size,
-  dark
+  dark,
+  alabaster
 }: {
   usedPercent: number | null;
   accent: string;
   size: number;
   dark: boolean;
+  alabaster: boolean;
 }) {
   if (usedPercent === null) return null;
   const remaining = Math.max(0, Math.min(100, 100 - usedPercent));
   const r = size / 2 - 2;
   const c = 2 * Math.PI * r;
   const offset = c * (1 - remaining / 100);
-  const stroke = usedPercent >= 85 ? '#EF4444' : usedPercent >= 65 ? '#F59E0B' : accent;
+  const stroke = usedPercent >= 85 ? '#B42318' : usedPercent >= 65 ? '#D97706' : accent;
+  const trackStroke = dark
+    ? 'rgba(255,255,255,0.12)'
+    : alabaster
+      ? 'rgba(44,34,24,0.09)'
+      : 'rgba(15,23,42,0.08)';
   return (
     <svg
       width={size}
@@ -51,14 +106,7 @@ function QuotaMiniRing({
       className="pointer-events-none absolute inset-0 -rotate-90"
       aria-hidden="true"
     >
-      <circle
-        cx={size / 2}
-        cy={size / 2}
-        r={r}
-        fill="none"
-        stroke={dark ? 'rgba(255,255,255,0.12)' : 'rgba(15,23,42,0.08)'}
-        strokeWidth={1.6}
-      />
+      <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke={trackStroke} strokeWidth={1.55} />
       <circle
         cx={size / 2}
         cy={size / 2}
@@ -74,27 +122,57 @@ function QuotaMiniRing({
   );
 }
 
-function MoodStatusDot({ mood }: { mood: MiniHudAgentSnapshot['mood'] }) {
+function MoodStatusDot({ mood, accentHex }: { mood: MiniHudAgentSnapshot['mood']; accentHex: string }) {
+  if (mood === 'working') {
+    return (
+      <span
+        className="inline-block h-1.5 w-1.5 shrink-0 rounded-full animate-pulse"
+        style={{ backgroundColor: accentHex }}
+      />
+    );
+  }
   const color =
     mood === 'approval'
       ? 'bg-amber-500 animate-pulse'
       : mood === 'error'
-        ? 'bg-rose-500'
-        : mood === 'working'
-          ? 'bg-sky-500 animate-pulse'
-          : mood === 'thinking'
-            ? 'bg-violet-500 animate-pulse'
-            : mood === 'done'
-              ? 'bg-emerald-500'
-              : 'bg-slate-400/50';
+        ? 'bg-rose-600'
+        : mood === 'thinking'
+          ? 'bg-violet-500 animate-pulse'
+          : mood === 'done'
+            ? 'bg-emerald-600'
+            : 'bg-slate-400/50';
   return <span className={`inline-block h-1.5 w-1.5 shrink-0 rounded-full ${color}`} />;
+}
+
+function VectorEqualizerBadge({
+  accent,
+  dark,
+  alabaster
+}: {
+  accent: string;
+  dark: boolean;
+  alabaster: boolean;
+}) {
+  return (
+    <span
+      className={`pointer-events-none absolute -top-2.5 left-1/2 z-20 inline-flex h-3.5 -translate-x-1/2 items-end gap-[1.5px] rounded-full px-1.5 py-0.5 shadow-2xs ${
+        dark
+          ? 'bg-[#181D2C] ring-1 ring-white/16'
+          : alabaster
+            ? 'bg-[#FFFDF9] ring-1 ring-[#E5DEC9]'
+            : 'bg-white ring-1 ring-slate-200/90'
+      }`}
+    >
+      <span className="phb-eq-1 inline-block h-2 w-[2px] rounded-full" style={{ backgroundColor: accent }} />
+      <span className="phb-eq-2 inline-block h-2.5 w-[2px] rounded-full" style={{ backgroundColor: accent }} />
+      <span className="phb-eq-3 inline-block h-1.5 w-[2px] rounded-full" style={{ backgroundColor: accent }} />
+    </span>
+  );
 }
 
 export function isFlushEdgeForm(formFactor: MiniHudSettings['formFactor']): boolean {
   return formFactor === 'magnetic-dial';
 }
-
-const CHATROOM_REACTIONS = ['👀', '👍', '💡', '✨'] as const;
 
 export function MiniHudSurface({
   snapshots,
@@ -102,8 +180,12 @@ export function MiniHudSurface({
   collabScene,
   dark,
   selectedAgentId,
+  multiSelectedAgentIds = [],
   panelOpen = false,
   onSelectAgent,
+  onToggleMultiSelectAgent,
+  onDropPayload,
+  onOpenTask,
   onToggleOverview,
   onOpenMainWindow,
   onDragHandlePointerDown,
@@ -114,6 +196,7 @@ export function MiniHudSurface({
   const containerRef = useRef<HTMLDivElement>(null);
   const [hovered, setHovered] = useState(false);
   const [tappedAgent, setTappedAgent] = useState<{ id: string; key: number } | null>(null);
+  const [dropTarget, setDropTarget] = useState<{ id: string; alt: boolean } | null>(null);
   const [arcPoints, setArcPoints] = useState<{
     x1: number;
     y1: number;
@@ -123,8 +206,15 @@ export function MiniHudSurface({
     cy: number;
   } | null>(null);
   const rawId = useId();
-  const gooId = useMemo(() => `phm-goo-${rawId.replace(/[^a-zA-Z0-9_-]/g, '')}`, [rawId]);
-  const arcPathId = useMemo(() => `phm-arc-${rawId.replace(/[^a-zA-Z0-9_-]/g, '')}`, [rawId]);
+  const uid = useMemo(() => `phm-${rawId.replace(/[^a-zA-Z0-9_-]/g, '')}`, [rawId]);
+  const gooId = `${uid}-goo`;
+  const arcPathId = `${uid}-arc`;
+
+  const skinTokens = useMemo(
+    () => resolveMiniHudSkinTokens(settings.skin, dark),
+    [settings.skin, dark]
+  );
+  const alabaster = skinTokens.alabaster;
 
   const cursorEyeOffset = useCursorEyeOffset(containerRef, settings.eyeTracking);
   const isVerticalEdge = settings.edge === 'left' || settings.edge === 'right';
@@ -139,25 +229,32 @@ export function MiniHudSurface({
     snapshots[0] ??
     null;
 
+  // Live telemetry candidate for compact floating pulse pill when panel is closed
+  const liveTelemetrySnap = useMemo(
+    () =>
+      snapshots.find(
+        (s) => (s.mood === 'working' || s.mood === 'thinking') && Boolean(s.telemetry)
+      ) ?? null,
+    [snapshots]
+  );
+
   const isFolded =
     settings.autoFoldIdle &&
     activeCount === 0 &&
+    multiSelectedAgentIds.length === 0 &&
+    !dropTarget &&
     (!collabScene || collabScene.mode === 'none') &&
     !hovered &&
     !selectedAgentId &&
     !panelOpen;
 
-  const shellCls = dark
-    ? 'bg-[#121622]/94 border-white/14 text-slate-100 shadow-[0_14px_38px_rgba(0,0,0,0.48),inset_0_1px_0_rgba(255,255,255,0.08)]'
-    : 'bg-white/95 border-slate-200/95 text-slate-900 shadow-[0_12px_34px_rgba(15,23,42,0.12),inset_0_1px_0_rgba(255,255,255,0.9)]';
-  const itemHoverCls = dark ? 'hover:bg-white/10' : 'hover:bg-slate-100/95';
-  const itemActiveCls = dark
-    ? 'bg-sky-500/20 ring-1.5 ring-sky-400/50 shadow-xs'
-    : 'bg-sky-50/95 ring-1.5 ring-sky-400/45 shadow-xs';
+  const shellCls = skinTokens.shellCls;
+  const itemHoverCls = skinTokens.itemHoverCls;
+  const itemActiveCls = skinTokens.itemActiveCls;
   const scaleFactor = Math.max(0.8, Math.min(1.25, settings.scale / 100));
   const opacityFactor = Math.max(0.4, Math.min(1, settings.opacity / 100));
 
-  // Measure real DOM slot positions for live inline-delegation paper-plane / handover baton arcs
+  // Measure real DOM slot positions for live Porcelain Silk Filament arcs
   useEffect(() => {
     const root = containerRef.current;
     const fromId = collabScene?.fromAgentId;
@@ -190,7 +287,7 @@ export function MiniHudSurface({
       const x2 = (rB.left + rB.width / 2 - rootRect.left) / scale;
       const y2 = (rB.top + rB.height / 2 - rootRect.top) / scale;
       const horizontalPair = Math.abs(y1 - y2) < 18;
-      const bend = 34;
+      const bend = 32;
       const cx = horizontalPair
         ? (x1 + x2) / 2
         : settings.edge === 'left'
@@ -218,27 +315,22 @@ export function MiniHudSurface({
   ]);
 
   const resolveBotEyeAndAnim = (snap: MiniHudAgentSnapshot, idx: number) => {
-    // 1. Agent Chatroom / Group mode: active speaker bounces, peers turn eyes toward speaker!
     if (collabScene?.mode === 'group' && collabScene.speakerAgentId) {
       const spIdx = snapshots.findIndex((s) => s.agentId === collabScene.speakerAgentId);
       if (snap.agentId === collabScene.speakerAgentId) {
         return {
           eye: cursorEyeOffset,
           animOverride: 'phb-collab-speak' as string | undefined,
-          reaction: null as string | null
+          isSpeaking: true
         };
       }
       if (spIdx >= 0) {
-        const dir = idx < spIdx ? 1.35 : -1.35;
+        const dir = idx < spIdx ? 1.3 : -1.3;
         const eye = isVerticalEdge ? { x: 0, y: dir } : { x: dir, y: 0 };
-        const reaction = collabScene.agentIds.includes(snap.agentId)
-          ? CHATROOM_REACTIONS[idx % CHATROOM_REACTIONS.length]
-          : null;
-        return { eye, animOverride: 'phb-collab-nod', reaction };
+        return { eye, animOverride: 'phb-collab-nod', isSpeaking: false };
       }
     }
 
-    // 2. Inline delegation / Handover: sender & receiver look toward each other!
     if (
       (collabScene?.mode === 'relay' || collabScene?.mode === 'handoff') &&
       collabScene.fromAgentId &&
@@ -248,30 +340,75 @@ export function MiniHudSurface({
       const toIdx = snapshots.findIndex((s) => s.agentId === collabScene.toAgentId);
       if (fromIdx >= 0 && toIdx >= 0) {
         if (snap.agentId === collabScene.fromAgentId) {
-          const dir = fromIdx < toIdx ? 1.35 : -1.35;
+          const dir = fromIdx < toIdx ? 1.3 : -1.3;
           return {
             eye: isVerticalEdge ? { x: 0, y: dir } : { x: dir, y: 0 },
-            animOverride: undefined,
-            reaction: null
+            animOverride: 'phb-silk-sender',
+            isSpeaking: false
           };
         }
         if (snap.agentId === collabScene.toAgentId) {
-          const dir = toIdx < fromIdx ? 1.35 : -1.35;
+          const dir = toIdx < fromIdx ? 1.3 : -1.3;
           return {
             eye: isVerticalEdge ? { x: 0, y: dir } : { x: dir, y: 0 },
-            animOverride: undefined,
-            reaction: null
+            animOverride: 'phb-silk-receiver',
+            isSpeaking: false
           };
         }
       }
     }
 
-    return { eye: cursorEyeOffset, animOverride: undefined, reaction: null };
+    return { eye: cursorEyeOffset, animOverride: undefined, isSpeaking: false };
   };
 
-  const handleBotClick = (agentId: string) => {
+  const handleBotClick = (agentId: string, e: ReactMouseEvent<HTMLButtonElement>) => {
     setTappedAgent({ id: agentId, key: Date.now() });
+    if (e.shiftKey && onToggleMultiSelectAgent) {
+      e.preventDefault();
+      onToggleMultiSelectAgent(agentId);
+      return;
+    }
     onSelectAgent(agentId);
+  };
+
+  const formatTelemetryLine = (snap: MiniHudAgentSnapshot): string => {
+    if (!snap.telemetry) return '';
+    const verb = isZh ? snap.telemetry.verbZh : snap.telemetry.verbEn;
+    const diff =
+      snap.telemetry.additions > 0 || snap.telemetry.deletions > 0
+        ? ` +${snap.telemetry.additions} -${snap.telemetry.deletions}`
+        : '';
+    return `${verb}${snap.telemetry.target ? ` ${snap.telemetry.target}` : ''}${diff}`;
+  };
+
+  const handleSlotDragOver = (agentId: string, e: ReactDragEvent<HTMLElement>) => {
+    if (!onDropPayload || previewMode) return;
+    e.preventDefault();
+    e.stopPropagation();
+    e.dataTransfer.dropEffect = 'copy';
+    setDropTarget((prev) =>
+      prev?.id === agentId && prev.alt === e.altKey ? prev : { id: agentId, alt: e.altKey }
+    );
+  };
+
+  const handleSlotDragLeave = (agentId: string, e: ReactDragEvent<HTMLElement>) => {
+    if (!onDropPayload || previewMode) return;
+    const related = e.relatedTarget as Node | null;
+    if (related && e.currentTarget.contains(related)) return;
+    setDropTarget((prev) => (prev?.id === agentId ? null : prev));
+  };
+
+  const handleSlotDrop = async (agentId: string, e: ReactDragEvent<HTMLElement>) => {
+    if (!onDropPayload || previewMode) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const delegateMode = e.altKey;
+    setDropTarget(null);
+    setTappedAgent({ id: agentId, key: Date.now() });
+    const text = await extractDroppedPromptText(e.dataTransfer);
+    if (text) {
+      onDropPayload(agentId, text, delegateMode);
+    }
   };
 
   const renderSlotButton = (
@@ -281,28 +418,56 @@ export function MiniHudSurface({
     extraCls = ''
   ) => {
     const selected = selectedAgentId === snap.agentId;
+    const multiOrder = multiSelectedAgentIds.indexOf(snap.agentId);
+    const isMultiSelected = multiOrder >= 0;
+    const isDropOver = dropTarget?.id === snap.agentId;
     const showRing = settings.quotaStyle === 'ring' && snap.quotaPercentUsed !== null;
     const showPill = settings.quotaStyle === 'pill' && snap.quotaPercentUsed !== null;
     const ringSize = botSize + 10;
     const actionLabel = isZh ? snap.spec.actionsZh[snap.mood] : snap.spec.actionsEn[snap.mood];
+    const telemetryStr = formatTelemetryLine(snap);
     const hasLiveBadge = snap.runningCount > 0 || snap.mood === 'approval';
     const isTapped = tappedAgent?.id === snap.agentId;
-    const { eye, animOverride, reaction } = resolveBotEyeAndAnim(snap, idx);
-    const effectiveMood =
-      collabScene?.mode === 'group' && collabScene.speakerAgentId === snap.agentId && snap.mood === 'idle'
+    const { eye, animOverride, isSpeaking } = resolveBotEyeAndAnim(snap, idx);
+    const effectiveMood = isDropOver
+      ? 'playful'
+      : collabScene?.mode === 'group' &&
+          collabScene.speakerAgentId === snap.agentId &&
+          snap.mood === 'idle'
         ? 'working'
         : snap.mood;
+
+    const dropHintPosCls =
+      settings.edge === 'left'
+        ? 'left-full ml-2 top-1/2 -translate-y-1/2'
+        : settings.edge === 'top'
+          ? 'top-full mt-2 left-1/2 -translate-x-1/2'
+          : settings.edge === 'bottom'
+            ? 'bottom-full mb-2 left-1/2 -translate-x-1/2'
+            : 'right-full mr-2 top-1/2 -translate-y-1/2';
 
     return (
       <button
         key={snap.agentId}
         type="button"
         data-hud-slot={snap.agentId}
-        onClick={() => handleBotClick(snap.agentId)}
-        title={`${snap.spec.name} · ${actionLabel}${snap.sessions.length > 0 ? ` (${snap.sessions.length})` : ''}`}
+        onClick={(e) => handleBotClick(snap.agentId, e)}
+        onDragEnter={(e) => handleSlotDragOver(snap.agentId, e)}
+        onDragOver={(e) => handleSlotDragOver(snap.agentId, e)}
+        onDragLeave={(e) => handleSlotDragLeave(snap.agentId, e)}
+        onDrop={(e) => void handleSlotDrop(snap.agentId, e)}
+        title={`${snap.spec.name} · ${telemetryStr || actionLabel}${snap.sessions.length > 0 ? ` (${snap.sessions.length})` : ''}`}
         className={`group relative inline-flex shrink-0 items-center justify-center rounded-full transition-all duration-200 hover:scale-108 active:scale-95 ${
           isTapped ? 'phb-tap-pop' : ''
-        } ${selected ? itemActiveCls : itemHoverCls} ${extraCls}`}
+        } ${isDropOver ? 'phb-drop-pulse ring-2 ring-amber-500/80' : ''} ${
+          isMultiSelected
+            ? dark
+              ? 'bg-amber-500/22 ring-1.5 ring-amber-400/75'
+              : 'bg-[#F8EFE5] ring-1.5 ring-[#9A5B25]/70'
+            : selected
+              ? itemActiveCls
+              : itemHoverCls
+        } ${extraCls}`}
         style={{ width: ringSize, height: ringSize }}
       >
         {isTapped && (
@@ -312,12 +477,26 @@ export function MiniHudSurface({
             style={{ border: `1.8px solid ${snap.spec.accent}` }}
           />
         )}
+        {isDropOver && (
+          <span
+            className={`pointer-events-none absolute z-40 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-[10.5px] font-semibold shadow-md ${dropHintPosCls} ${
+              dark
+                ? 'border-amber-400/45 bg-[#151924] text-amber-200'
+                : 'border-[#D9C3AC] bg-[#FFFDF9] text-[#8B4F1E]'
+            }`}
+          >
+            {dropTarget?.alt
+              ? `${t.miniHud.dropDelegateHint} @${snap.spec.name}`
+              : `${t.miniHud.dropFeedHint} ${snap.spec.name}`}
+          </span>
+        )}
         {showRing && (
           <QuotaMiniRing
             usedPercent={snap.quotaPercentUsed}
             accent={snap.spec.accent}
             size={ringSize}
             dark={dark}
+            alabaster={alabaster}
           />
         )}
         <LivingAgentBot
@@ -325,6 +504,7 @@ export function MiniHudSurface({
           mood={effectiveMood}
           artStyle={settings.artStyle}
           dark={dark}
+          alabaster={alabaster}
           size={botSize}
           eyeOffset={eye}
           animOverride={animOverride}
@@ -332,12 +512,21 @@ export function MiniHudSurface({
           customSvg={snap.customSvg}
           accentColor={snap.spec.accent}
         />
-        {snap.activeSubTopicCount > 0 ? (
+        {isMultiSelected ? (
+          <span
+            className="pointer-events-none absolute -top-1 -right-1 flex h-4 w-4 items-center justify-center rounded-full font-mono text-[9px] font-bold text-white shadow-2xs"
+            style={{ backgroundColor: skinTokens.accentHex }}
+          >
+            {multiOrder + 1}
+          </span>
+        ) : snap.activeSubTopicCount > 0 ? (
           <span
             className={`pointer-events-none absolute -top-1 -right-1 rounded-full px-1 font-mono text-[8.5px] font-bold leading-tight ${
               dark
                 ? 'bg-sky-500/30 text-sky-200 ring-1 ring-sky-400/45'
-                : 'bg-sky-50 text-sky-700 ring-1 ring-sky-200/95'
+                : alabaster
+                  ? 'bg-[#F8EFE5] text-[#8B4F1E] ring-1 ring-[#D9C3AC]'
+                  : 'bg-sky-50 text-sky-700 ring-1 ring-sky-200/95'
             }`}
           >
             ⑂{snap.activeSubTopicCount}
@@ -346,31 +535,50 @@ export function MiniHudSurface({
           hasLiveBadge && (
             <span
               className={`pointer-events-none absolute -top-0.5 -right-0.5 h-2.5 w-2.5 rounded-full ring-2 ${
-                dark ? 'ring-[#121622]' : 'ring-white'
-              } ${snap.mood === 'approval' ? 'bg-amber-500 animate-pulse' : 'bg-sky-500 animate-pulse'}`}
+                dark ? 'ring-[#131722]' : alabaster ? 'ring-[#FFFDF9]' : 'ring-white'
+              } ${snap.mood === 'approval' ? 'bg-amber-500 animate-pulse' : 'animate-pulse'}`}
+              style={
+                snap.mood === 'approval'
+                  ? undefined
+                  : { backgroundColor: skinTokens.accentHex }
+              }
             />
           )
         )}
-        {reaction && (
-          <span
-            key={`${snap.agentId}-${collabScene?.speakerAgentId}`}
-            className={`phb-reaction-float pointer-events-none absolute -top-2 left-1/2 rounded-full px-1 py-0.2 text-[9.5px] shadow-2xs ${
-              dark ? 'bg-[#181D2C] ring-1 ring-white/15' : 'bg-white ring-1 ring-slate-200/90'
-            }`}
-          >
-            {reaction}
-          </span>
+        {isSpeaking && (
+          <VectorEqualizerBadge accent={snap.spec.accent} dark={dark} alabaster={alabaster} />
         )}
         {showPill && (
           <span
             className={`pointer-events-none absolute -bottom-1.5 rounded-full px-1 font-mono text-[9px] font-semibold leading-tight ${
-              dark ? 'bg-slate-900 text-slate-200 ring-1 ring-white/15' : 'bg-white text-slate-700 ring-1 ring-slate-200'
+              dark
+                ? 'bg-slate-900 text-slate-200 ring-1 ring-white/15'
+                : alabaster
+                  ? 'bg-[#FFFDF9] text-[#3F3A33] ring-1 ring-[#E5DEC9]'
+                  : 'bg-white text-slate-700 ring-1 ring-slate-200'
             }`}
           >
             {100 - (snap.quotaPercentUsed ?? 0)}%
           </span>
         )}
       </button>
+    );
+  };
+
+  const renderInlineTelemetryChip = (snap: MiniHudAgentSnapshot | null) => {
+    if (!snap?.telemetry) return null;
+    const tInfo = snap.telemetry;
+    return (
+      <span className="inline-flex items-center gap-1 truncate font-mono text-[10px]">
+        <span className="font-sans font-medium">{isZh ? tInfo.verbZh : tInfo.verbEn}</span>
+        {tInfo.target && <span className="truncate opacity-85">{tInfo.target}</span>}
+        {(tInfo.additions > 0 || tInfo.deletions > 0) && (
+          <span className="inline-flex shrink-0 items-center gap-0.5 font-semibold">
+            {tInfo.additions > 0 && <span className="text-emerald-600 dark:text-emerald-400">+{tInfo.additions}</span>}
+            {tInfo.deletions > 0 && <span className="text-rose-600 dark:text-rose-400">-{tInfo.deletions}</span>}
+          </span>
+        )}
+      </span>
     );
   };
 
@@ -382,12 +590,12 @@ export function MiniHudSurface({
       title={t.miniHud.overviewHubHint}
       className={`relative inline-flex shrink-0 items-center justify-center rounded-full border transition-all duration-200 hover:scale-105 active:scale-95 ${
         panelOpen && !selectedAgentId
-          ? dark
-            ? 'border-sky-400/50 bg-sky-500/25 text-sky-300'
-            : 'border-sky-300 bg-sky-50 text-sky-600'
+          ? skinTokens.accentBtnCls
           : dark
             ? 'border-white/14 bg-white/8 text-sky-400 hover:bg-white/14'
-            : 'border-slate-200/90 bg-slate-50 text-sky-600 hover:bg-sky-50/70'
+            : alabaster
+              ? 'border-[#E5DEC9] bg-[#F6F4EF] text-[#9A5B25] hover:bg-[#EFEAE0]'
+              : 'border-slate-200/90 bg-slate-50 text-sky-600 hover:bg-sky-50/70'
       }`}
       style={{ width: compact ? 30 : 34, height: compact ? 30 : 34 }}
     >
@@ -402,10 +610,14 @@ export function MiniHudSurface({
             activeCount > 0
               ? dark
                 ? 'bg-sky-500/30 text-sky-200 ring-1 ring-sky-400/45'
-                : 'bg-sky-100 text-sky-700 ring-1 ring-sky-300/90'
+                : alabaster
+                  ? 'bg-[#F8EFE5] text-[#8B4F1E] ring-1 ring-[#D9C3AC]'
+                  : 'bg-sky-100 text-sky-700 ring-1 ring-sky-300/90'
               : dark
                 ? 'bg-white/14 text-slate-200 ring-1 ring-white/20'
-                : 'bg-sky-50 text-sky-700 ring-1 ring-sky-200/90'
+                : alabaster
+                  ? 'bg-[#F6F4EF] text-[#5C554C] ring-1 ring-[#E5DEC9]'
+                  : 'bg-sky-50 text-sky-700 ring-1 ring-sky-200/90'
           }`}
         >
           {activeCount > 0 ? activeCount : totalSessions > 9 ? '9+' : totalSessions}
@@ -420,7 +632,11 @@ export function MiniHudSurface({
       onPointerDown={onDragHandlePointerDown}
       title={t.miniHud.dragHint}
       className={`flex shrink-0 cursor-grab items-center justify-center p-0.5 active:cursor-grabbing ${
-        dark ? 'text-slate-500 hover:text-slate-300' : 'text-slate-300 hover:text-slate-500'
+        dark
+          ? 'text-slate-500 hover:text-slate-300'
+          : alabaster
+            ? 'text-[#B8B0A2] hover:text-[#6B645B]'
+            : 'text-slate-300 hover:text-slate-500'
       }`}
     >
       {isVerticalEdge ? <GripHorizontal className="h-3.5 w-3.5" /> : <GripVertical className="h-3.5 w-3.5" />}
@@ -430,7 +646,7 @@ export function MiniHudSurface({
   const renderFormBody = () => {
     const form = settings.formFactor;
 
-    // #1 Edge Capsule — vertical pill on left/right, horizontal pill on top/bottom
+    // #1 Edge Capsule
     if (form === 'edge-capsule') {
       return (
         <div
@@ -446,7 +662,7 @@ export function MiniHudSurface({
       );
     }
 
-    // #4 Dynamic Island — top/bottom wide island pill with live status & chatroom ticker (adapts vertically on left/right)
+    // #2 Dynamic Island — includes live ACP tool & +N -M diff ticker
     if (form === 'dynamic-island') {
       const chatTurn =
         collabScene?.mode === 'group' && collabScene.liveDialogue?.length
@@ -466,27 +682,34 @@ export function MiniHudSurface({
             <button
               type="button"
               onClick={() =>
-                onToggleOverview
-                  ? onToggleOverview()
-                  : primarySnap && handleBotClick(primarySnap.agentId)
+                primarySnap?.activeTaskId && onOpenTask
+                  ? onOpenTask(primarySnap.activeTaskId)
+                  : onToggleOverview
+                    ? onToggleOverview()
+                    : primarySnap && onSelectAgent(primarySnap.agentId)
               }
-              className="hidden max-w-[178px] border-l border-current/12 pl-3 text-left transition hover:opacity-85 sm:block"
+              className="hidden max-w-[196px] border-l border-current/12 pl-3 text-left transition hover:opacity-85 sm:block"
             >
               <div className="flex items-center gap-1.5 text-[11px] font-semibold leading-tight">
-                <MoodStatusDot mood={chatTurn ? 'working' : (primarySnap?.mood ?? 'idle')} />
+                <MoodStatusDot
+                  mood={chatTurn ? 'working' : (primarySnap?.mood ?? 'idle')}
+                  accentHex={skinTokens.accentHex}
+                />
                 <span className="truncate">
-                  {chatTurn ? `💬 ${chatTurn.senderName}` : primarySnap?.spec.name}
+                  {chatTurn ? `${chatTurn.senderName}` : primarySnap?.spec.name}
                 </span>
               </div>
-              <div className="mt-0.5 truncate text-[10px] opacity-70">
+              <div className="mt-0.5 truncate text-[10px] opacity-80">
                 {chatTurn
                   ? chatTurn.text
-                  : primarySnap?.activityText ||
-                    (primarySnap
-                      ? isZh
-                        ? primarySnap.spec.actionsZh[primarySnap.mood]
-                        : primarySnap.spec.actionsEn[primarySnap.mood]
-                      : '')}
+                  : primarySnap?.telemetry
+                    ? renderInlineTelemetryChip(primarySnap)
+                    : primarySnap?.activityText ||
+                      (primarySnap
+                        ? isZh
+                          ? primarySnap.spec.actionsZh[primarySnap.mood]
+                          : primarySnap.spec.actionsEn[primarySnap.mood]
+                        : '')}
               </div>
             </button>
           )}
@@ -495,7 +718,7 @@ export function MiniHudSurface({
       );
     }
 
-    // #7 Desk Pet Strip — borderless living mascots perched cleanly with absolute tooltips
+    // #3 Desk Pet Strip
     if (form === 'desk-pet-strip') {
       return (
         <div
@@ -504,36 +727,45 @@ export function MiniHudSurface({
           }`}
         >
           {snapshots.map((s, idx) => {
-            const { eye, animOverride, reaction } = resolveBotEyeAndAnim(s, idx);
+            const { eye, animOverride, isSpeaking } = resolveBotEyeAndAnim(s, idx);
             const isTapped = tappedAgent?.id === s.agentId;
+            const isDropOver = dropTarget?.id === s.agentId;
+            const multiOrder = multiSelectedAgentIds.indexOf(s.agentId);
             return (
               <button
                 key={s.agentId}
                 type="button"
                 data-hud-slot={s.agentId}
-                onClick={() => handleBotClick(s.agentId)}
-                title={`${s.spec.name} · ${isZh ? s.spec.actionsZh[s.mood] : s.spec.actionsEn[s.mood]}`}
+                onClick={(e) => handleBotClick(s.agentId, e)}
+                onDragEnter={(e) => handleSlotDragOver(s.agentId, e)}
+                onDragOver={(e) => handleSlotDragOver(s.agentId, e)}
+                onDragLeave={(e) => handleSlotDragLeave(s.agentId, e)}
+                onDrop={(e) => void handleSlotDrop(s.agentId, e)}
+                title={`${s.spec.name} · ${formatTelemetryLine(s) || (isZh ? s.spec.actionsZh[s.mood] : s.spec.actionsEn[s.mood])}`}
                 className={`group relative flex shrink-0 flex-col items-center transition-transform hover:-translate-y-1 ${
                   isTapped ? 'phb-tap-pop' : ''
-                }`}
+                } ${isDropOver ? 'phb-drop-pulse' : ''}`}
               >
                 <span
                   className={`pointer-events-none absolute -top-6 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full px-1.5 py-0.5 text-[10px] font-medium opacity-0 shadow-xs transition-opacity group-hover:opacity-100 ${
-                    dark ? 'bg-[#141722]/92 text-slate-100 ring-1 ring-white/15' : 'bg-white/96 text-slate-800 ring-1 ring-slate-200'
+                    dark
+                      ? 'bg-[#141722]/94 text-slate-100 ring-1 ring-white/15'
+                      : alabaster
+                        ? 'bg-[#FFFDF9]/96 text-[#1F1D1A] ring-1 ring-[#E5DEC9]'
+                        : 'bg-white/96 text-slate-800 ring-1 ring-slate-200'
                   }`}
                 >
                   {s.spec.name}
                 </span>
-                {reaction && (
-                  <span className="phb-reaction-float pointer-events-none absolute -top-3 left-1/2 rounded-full bg-white px-1 text-[10px] shadow-2xs ring-1 ring-slate-200">
-                    {reaction}
-                  </span>
+                {isSpeaking && (
+                  <VectorEqualizerBadge accent={s.spec.accent} dark={dark} alabaster={alabaster} />
                 )}
                 <LivingAgentBot
                   agentId={s.agentId}
-                  mood={s.mood}
+                  mood={isDropOver ? 'playful' : s.mood}
                   artStyle={settings.artStyle}
                   dark={dark}
+                  alabaster={alabaster}
                   size={34}
                   eyeOffset={eye}
                   animOverride={animOverride}
@@ -541,12 +773,21 @@ export function MiniHudSurface({
                   customSvg={s.customSvg}
                   accentColor={s.spec.accent}
                 />
-                {s.activeSubTopicCount > 0 && (
-                  <span className="pointer-events-none absolute -top-1 -right-1 rounded-full bg-sky-50 px-1 font-mono text-[8.5px] font-bold text-sky-700 ring-1 ring-sky-200">
-                    ⑂{s.activeSubTopicCount}
+                {multiOrder >= 0 ? (
+                  <span
+                    className="pointer-events-none absolute -top-1 -right-1 flex h-4 w-4 items-center justify-center rounded-full font-mono text-[9px] font-bold text-white"
+                    style={{ backgroundColor: skinTokens.accentHex }}
+                  >
+                    {multiOrder + 1}
                   </span>
+                ) : (
+                  s.activeSubTopicCount > 0 && (
+                    <span className="pointer-events-none absolute -top-1 -right-1 rounded-full bg-[#F8EFE5] px-1 font-mono text-[8.5px] font-bold text-[#8B4F1E] ring-1 ring-[#D9C3AC]">
+                      ⑂{s.activeSubTopicCount}
+                    </span>
+                  )
                 )}
-                <span className="mt-0.5 h-1 w-5 rounded-full bg-slate-900/16 blur-[1.5px]" />
+                <span className="mt-0.5 h-1 w-5 rounded-full bg-slate-900/14 blur-[1.5px]" />
               </button>
             );
           })}
@@ -555,7 +796,7 @@ export function MiniHudSurface({
       );
     }
 
-    // #8 Magnetic Dial — precision anti-overlap half-moon arc dial (supports all 4 edges + dual-track for 9-12 bots)
+    // #4 Magnetic Dial
     if (form === 'magnetic-dial') {
       const count = Math.max(1, snapshots.length);
       const dualTrack = count > 8;
@@ -597,7 +838,12 @@ export function MiniHudSurface({
               ? 90
               : -90;
 
-      const placeArcSlots = (items: MiniHudAgentSnapshot[], radius: number, arcSpan: number, baseIndex = 0) =>
+      const placeArcSlots = (
+        items: MiniHudAgentSnapshot[],
+        radius: number,
+        arcSpan: number,
+        baseIndex = 0
+      ) =>
         items.map((s, idx) => {
           const offsetDeg =
             items.length <= 1 ? 0 : -arcSpan / 2 + (idx / (items.length - 1)) * arcSpan;
@@ -626,8 +872,7 @@ export function MiniHudSurface({
               cy={cy}
               r={arcRadius}
               fill="none"
-              stroke={dark ? 'rgba(255,255,255,0.1)' : 'rgba(15,23,42,0.08)'}
-              strokeDasharray="3 5"
+              stroke={skinTokens.borderHex}
               strokeWidth={1}
             />
             <circle
@@ -635,15 +880,20 @@ export function MiniHudSurface({
               cy={cy}
               r={innerArcRadius}
               fill="none"
-              stroke={dark ? 'rgba(255,255,255,0.07)' : 'rgba(15,23,42,0.06)'}
-              strokeDasharray={dualTrack ? '2 4' : undefined}
+              stroke={skinTokens.borderHex}
+              strokeOpacity={0.7}
               strokeWidth={1}
             />
           </svg>
 
           {placeArcSlots(outerItems, arcRadius, spanDeg, 0)}
           {innerItems.length > 0 &&
-            placeArcSlots(innerItems, innerArcRadius, Math.min(112, innerItems.length * 24), outerItems.length)}
+            placeArcSlots(
+              innerItems,
+              innerArcRadius,
+              Math.min(112, innerItems.length * 24),
+              outerItems.length
+            )}
 
           <div
             className="absolute"
@@ -668,7 +918,7 @@ export function MiniHudSurface({
       );
     }
 
-    // #9 Orbit Cluster — coordinator core + live optical fiber spokes for delegation/sub-topics/chatroom
+    // #5 Orbit Cluster — smooth Porcelain Silk spokes + luminous traveling pearls (no marching ants)
     if (form === 'orbit-cluster') {
       const center =
         (collabScene?.fromAgentId
@@ -697,14 +947,7 @@ export function MiniHudSurface({
             className="pointer-events-none absolute inset-0 h-full w-full"
             aria-hidden="true"
           >
-            <circle
-              cx={cPos}
-              cy={cPos}
-              r={orbitR}
-              fill="none"
-              stroke={dark ? 'rgba(255,255,255,0.12)' : 'rgba(14,165,233,0.22)'}
-              strokeDasharray="3 5"
-            />
+            <circle cx={cPos} cy={cPos} r={orbitR} fill="none" stroke={skinTokens.borderHex} strokeWidth={1} />
             {satellites.map((s, idx) => {
               const rad = ((idx / Math.max(1, satellites.length)) * 360 - 90) * (Math.PI / 180);
               const x2 = cPos + Math.cos(rad) * orbitR;
@@ -715,18 +958,32 @@ export function MiniHudSurface({
                 s.mood === 'working' ||
                 s.mood === 'thinking' ||
                 s.mood === 'approval';
+              const spokeId = `${uid}-spoke-${s.agentId}`;
               return (
-                <line
-                  key={s.agentId}
-                  x1={cPos}
-                  y1={cPos}
-                  x2={x2}
-                  y2={y2}
-                  stroke={active ? s.spec.accent : dark ? 'rgba(255,255,255,0.08)' : 'rgba(15,23,42,0.07)'}
-                  strokeWidth={active ? 1.75 : 1}
-                  strokeDasharray={active ? '4 3' : undefined}
-                  className={active ? 'phb-flow-f' : undefined}
-                />
+                <g key={s.agentId}>
+                  <path
+                    id={spokeId}
+                    d={`M ${cPos} ${cPos} L ${x2} ${y2}`}
+                    fill="none"
+                    stroke={active ? s.spec.accent : skinTokens.borderHex}
+                    strokeOpacity={active ? 0.55 : 0.65}
+                    strokeWidth={active ? 1.5 : 0.9}
+                  />
+                  {active && (
+                    <circle r={2.3} fill={s.spec.accent}>
+                      <animateMotion
+                        dur="1.9s"
+                        repeatCount="indefinite"
+                        keyPoints="0;1"
+                        keyTimes="0;1"
+                        calcMode="spline"
+                        keySplines="0.35 0 0.25 1"
+                      >
+                        <mpath href={`#${spokeId}`} />
+                      </animateMotion>
+                    </circle>
+                  )}
+                </g>
               );
             })}
           </svg>
@@ -745,11 +1002,13 @@ export function MiniHudSurface({
       );
     }
 
-    // #11 Liquid Mercury Drop — SVG gooey metaball cluster splitting fluidly on hover/activity/collab
+    // #6 Liquid Mercury Drop
     if (form === 'mercury-drop') {
       const split =
         hovered ||
         Boolean(selectedAgentId) ||
+        multiSelectedAgentIds.length > 0 ||
+        Boolean(dropTarget) ||
         panelOpen ||
         activeCount > 0 ||
         (collabScene && collabScene.mode !== 'none') ||
@@ -795,11 +1054,13 @@ export function MiniHudSurface({
       );
     }
 
-    // #13 Fanned Card Deck — vertical fan on left/right, horizontal fan on top/bottom
+    // #7 Fanned Card Deck
     if (form === 'fanned-deck') {
       const fanned =
         hovered ||
         Boolean(selectedAgentId) ||
+        multiSelectedAgentIds.length > 0 ||
+        Boolean(dropTarget) ||
         panelOpen ||
         (collabScene && collabScene.mode !== 'none') ||
         previewMode;
@@ -817,7 +1078,11 @@ export function MiniHudSurface({
                   key={s.agentId}
                   type="button"
                   data-hud-slot={s.agentId}
-                  onClick={() => handleBotClick(s.agentId)}
+                  onClick={(e) => handleBotClick(s.agentId, e)}
+                  onDragEnter={(e) => handleSlotDragOver(s.agentId, e)}
+                  onDragOver={(e) => handleSlotDragOver(s.agentId, e)}
+                  onDragLeave={(e) => handleSlotDragLeave(s.agentId, e)}
+                  onDrop={(e) => void handleSlotDrop(s.agentId, e)}
                   className={`relative flex h-[48px] w-[54px] flex-col items-center justify-center rounded-xl border backdrop-blur-2xl transition-all duration-300 hover:z-30 hover:scale-105 ${shellCls}`}
                   style={{
                     transform: `translateY(${ty}px) rotate(${rot}deg)`,
@@ -828,14 +1093,16 @@ export function MiniHudSurface({
                 >
                   <LivingAgentBot
                     agentId={s.agentId}
-                    mood={s.mood}
+                    mood={dropTarget?.id === s.agentId ? 'playful' : s.mood}
                     artStyle={settings.artStyle}
                     dark={dark}
+                    alabaster={alabaster}
                     size={26}
                     eyeOffset={eye}
                     animOverride={animOverride}
                     deepseekPersona={settings.deepseekPersona}
                     customSvg={s.customSvg}
+                    accentColor={s.spec.accent}
                   />
                 </button>
               );
@@ -856,7 +1123,11 @@ export function MiniHudSurface({
                 key={s.agentId}
                 type="button"
                 data-hud-slot={s.agentId}
-                onClick={() => handleBotClick(s.agentId)}
+                onClick={(e) => handleBotClick(s.agentId, e)}
+                onDragEnter={(e) => handleSlotDragOver(s.agentId, e)}
+                onDragOver={(e) => handleSlotDragOver(s.agentId, e)}
+                onDragLeave={(e) => handleSlotDragLeave(s.agentId, e)}
+                onDrop={(e) => void handleSlotDrop(s.agentId, e)}
                 className={`relative flex h-[60px] w-[52px] flex-col items-center justify-center rounded-xl border pt-1 backdrop-blur-2xl transition-all duration-300 hover:z-30 hover:-translate-y-2 ${shellCls}`}
                 style={{
                   transform: `translate(${tx}px, ${ty}px) rotate(${rot}deg)`,
@@ -867,14 +1138,16 @@ export function MiniHudSurface({
               >
                 <LivingAgentBot
                   agentId={s.agentId}
-                  mood={s.mood}
+                  mood={dropTarget?.id === s.agentId ? 'playful' : s.mood}
                   artStyle={settings.artStyle}
                   dark={dark}
+                  alabaster={alabaster}
                   size={28}
                   eyeOffset={eye}
                   animOverride={animOverride}
                   deepseekPersona={settings.deepseekPersona}
                   customSvg={s.customSvg}
+                  accentColor={s.spec.accent}
                 />
                 <span className="mt-0.5 max-w-[44px] truncate text-[9px] font-medium opacity-75">
                   {s.spec.name}
@@ -886,7 +1159,7 @@ export function MiniHudSurface({
       );
     }
 
-    // #15 Split-Flap Placard — compact vertical board on left/right, crisp horizontal board on top/bottom
+    // #8 Split-Flap Placard — displays live ACP tool & +N -M diff ticker
     const featured =
       (collabScene?.speakerAgentId
         ? snapshots.find((s) => s.agentId === collabScene.speakerAgentId)
@@ -901,23 +1174,28 @@ export function MiniHudSurface({
 
     if (isVerticalEdge) {
       return (
-        <div className={`flex w-[98px] flex-col items-center gap-2 rounded-2xl border p-2.5 backdrop-blur-2xl ${shellCls}`}>
+        <div className={`flex w-[102px] flex-col items-center gap-2 rounded-2xl border p-2.5 backdrop-blur-2xl ${shellCls}`}>
           {featured && renderSlotButton(featured, 0, 28)}
+          {featured?.telemetry && (
+            <div className="w-full truncate text-center font-mono text-[9px] opacity-80">
+              {renderInlineTelemetryChip(featured)}
+            </div>
+          )}
           <div className="grid w-full grid-cols-2 gap-1">
             {snapshots.map((s) => (
               <button
                 key={s.agentId}
                 type="button"
                 data-hud-slot={featured?.agentId === s.agentId ? undefined : s.agentId}
-                onClick={() => handleBotClick(s.agentId)}
+                onClick={(e) => handleBotClick(s.agentId, e)}
                 className={`relative overflow-hidden rounded-md px-1 py-0.5 text-center font-mono text-[9.5px] font-semibold uppercase tracking-tight transition ${
                   selectedAgentId === s.agentId || featured?.agentId === s.agentId
-                    ? dark
-                      ? 'bg-sky-500/20 text-sky-100 ring-1 ring-sky-400/40'
-                      : 'bg-sky-50 text-sky-700 ring-1 ring-sky-200'
+                    ? skinTokens.accentBtnCls
                     : dark
                       ? 'bg-white/6 text-slate-300 hover:bg-white/12'
-                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                      : alabaster
+                        ? 'bg-[#F6F4EF] text-[#5C554C] hover:bg-[#EFEAE0]'
+                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
                 }`}
               >
                 <span className="pointer-events-none absolute inset-x-0 top-1/2 h-px bg-black/10" />
@@ -940,15 +1218,15 @@ export function MiniHudSurface({
                 key={s.agentId}
                 type="button"
                 data-hud-slot={featured?.agentId === s.agentId ? undefined : s.agentId}
-                onClick={() => handleBotClick(s.agentId)}
+                onClick={(e) => handleBotClick(s.agentId, e)}
                 className={`relative overflow-hidden rounded-md px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-tight transition ${
                   selectedAgentId === s.agentId || featured?.agentId === s.agentId
-                    ? dark
-                      ? 'bg-sky-500/20 text-sky-100 ring-1 ring-sky-400/40'
-                      : 'bg-sky-50 text-sky-700 ring-1 ring-sky-200'
+                    ? skinTokens.accentBtnCls
                     : dark
                       ? 'bg-white/6 text-slate-300 hover:bg-white/12'
-                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                      : alabaster
+                        ? 'bg-[#F6F4EF] text-[#5C554C] hover:bg-[#EFEAE0]'
+                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
                 }`}
               >
                 <span className="pointer-events-none absolute inset-x-0 top-1/2 h-px bg-black/10" />
@@ -957,13 +1235,15 @@ export function MiniHudSurface({
             ))}
           </div>
           {featured && (
-            <div className="flex items-center justify-between gap-3 font-mono text-[10px] opacity-70">
-              <span className="max-w-[175px] truncate">
+            <div className="flex items-center justify-between gap-3 font-mono text-[10px] opacity-80">
+              <span className="max-w-[188px] truncate">
                 {chatTurn
-                  ? `💬 ${chatTurn.text}`
-                  : isZh
-                    ? featured.spec.actionsZh[featured.mood]
-                    : featured.spec.actionsEn[featured.mood]}
+                  ? `${chatTurn.senderName}: ${chatTurn.text}`
+                  : featured.telemetry
+                    ? renderInlineTelemetryChip(featured)
+                    : isZh
+                      ? featured.spec.actionsZh[featured.mood]
+                      : featured.spec.actionsEn[featured.mood]}
               </span>
               {featured.quotaPercentUsed !== null && <span>{100 - featured.quotaPercentUsed}%</span>}
             </div>
@@ -974,28 +1254,65 @@ export function MiniHudSurface({
     );
   };
 
+  // Focus-Aware 4px Magnetic Breathing Porcelain Edge Line
   if (isFolded) {
-    const glow = approvalCount > 0 ? '#F59E0B' : '#0EA5E9';
+    const edgeGlow =
+      approvalCount > 0 ? '#D97706' : skinTokens.accentHex;
+    const alignCls =
+      settings.edge === 'right'
+        ? 'justify-end pr-0 pl-2.5 py-2'
+        : settings.edge === 'left'
+          ? 'justify-start pl-0 pr-2.5 py-2'
+          : settings.edge === 'top'
+            ? 'items-start pt-0 pb-2.5 px-2'
+            : 'items-end pb-0 pt-2.5 px-2';
     return (
       <div
         ref={containerRef}
         data-hud-interactive="true"
         onMouseEnter={() => setHovered(true)}
         onMouseLeave={() => setHovered(false)}
-        className="inline-flex shrink-0 cursor-pointer items-center justify-center p-1"
+        title={t.miniHud.zenFoldToggle}
+        className={`inline-flex shrink-0 cursor-pointer items-center ${alignCls}`}
       >
         <span
-          className="rounded-full transition-all"
+          className={`rounded-full transition-all duration-300 ${
+            isVerticalEdge ? 'phb-zen-breathe-v' : 'phb-zen-breathe-h'
+          }`}
           style={{
-            width: isVerticalEdge ? 7 : 48,
-            height: isVerticalEdge ? 48 : 7,
-            backgroundColor: glow,
-            opacity: 0.78
+            width: isVerticalEdge ? 4 : 76,
+            height: isVerticalEdge ? 76 : 4,
+            background: dark
+              ? `linear-gradient(${isVerticalEdge ? '180deg' : '90deg'}, rgba(56,189,248,0.25), ${edgeGlow}, rgba(56,189,248,0.25))`
+              : alabaster
+                ? `linear-gradient(${isVerticalEdge ? '180deg' : '90deg'}, #E5DEC9, ${edgeGlow}, #E5DEC9)`
+                : `linear-gradient(${isVerticalEdge ? '180deg' : '90deg'}, #CBD5E1, ${edgeGlow}, #CBD5E1)`,
+            boxShadow: `0 0 10px ${edgeGlow}44`
           }}
         />
       </div>
     );
   }
+
+  // Floating Live Tool & Diff Micro-Telemetry Pill for dock forms that don't already have an inline ticker
+  const showFloatingTelemetryPill =
+    !panelOpen &&
+    !previewMode &&
+    Boolean(liveTelemetrySnap?.telemetry) &&
+    settings.formFactor !== 'dynamic-island' &&
+    settings.formFactor !== 'flip-placard';
+
+  const floatingPillPosCls =
+    settings.edge === 'left'
+      ? 'left-full ml-2 top-1/2 -translate-y-1/2'
+      : settings.edge === 'top'
+        ? 'top-full mt-2 left-1/2 -translate-x-1/2'
+        : settings.edge === 'bottom'
+          ? 'bottom-full mb-2 left-1/2 -translate-x-1/2'
+          : 'right-full mr-2 top-1/2 -translate-y-1/2';
+
+  const filamentColor =
+    collabScene?.mode === 'handoff' ? '#2E6F5E' : skinTokens.accentHex;
 
   return (
     <div
@@ -1025,51 +1342,92 @@ export function MiniHudSurface({
     >
       {renderFormBody()}
 
-      {/* Live SVG Bezier Paper-Plane / Handover Baton Arc across HUD bots */}
+      {/* Floating Live ACP Tool & +N -M Diff Micro-Telemetry Pill */}
+      {showFloatingTelemetryPill && liveTelemetrySnap && (
+        <button
+          type="button"
+          onClick={() =>
+            liveTelemetrySnap.activeTaskId && onOpenTask
+              ? onOpenTask(liveTelemetrySnap.activeTaskId)
+              : onSelectAgent(liveTelemetrySnap.agentId)
+          }
+          className={`phb-toast-spring absolute z-20 inline-flex max-w-[196px] items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-1 text-[10.5px] backdrop-blur-xl transition hover:scale-102 ${floatingPillPosCls} ${shellCls}`}
+        >
+          <span
+            className="h-1.5 w-1.5 shrink-0 rounded-full animate-pulse"
+            style={{ backgroundColor: liveTelemetrySnap.spec.accent }}
+          />
+          <span className="font-semibold">{liveTelemetrySnap.spec.name}</span>
+          <span className="opacity-40">·</span>
+          {renderInlineTelemetryChip(liveTelemetrySnap)}
+        </button>
+      )}
+
+      {/* Live Porcelain Silk Filament Collaboration Arc across HUD slots */}
       {arcPoints && collabScene && (
         <svg
           className="pointer-events-none absolute inset-0 z-30 h-full w-full overflow-visible"
           aria-hidden="true"
         >
+          <defs>
+            <linearGradient id={`${uid}-hud-silk`} x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stopColor={filamentColor} stopOpacity={0.18} />
+              <stop offset="50%" stopColor={filamentColor} stopOpacity={0.86} />
+              <stop offset="100%" stopColor={filamentColor} stopOpacity={0.22} />
+            </linearGradient>
+            <radialGradient id={`${uid}-hud-pearl`}>
+              <stop offset="0%" stopColor="#FFFFFF" />
+              <stop offset="48%" stopColor={filamentColor} />
+              <stop offset="100%" stopColor={filamentColor} stopOpacity={0} />
+            </radialGradient>
+          </defs>
+
+          {/* Hairline porcelain guide */}
+          <path
+            d={`M ${arcPoints.x1} ${arcPoints.y1} Q ${arcPoints.cx} ${arcPoints.cy} ${arcPoints.x2} ${arcPoints.y2}`}
+            fill="none"
+            stroke={skinTokens.borderHex}
+            strokeWidth={1}
+          />
+
+          {/* Flowing tapered silk filament */}
           <path
             id={arcPathId}
             d={`M ${arcPoints.x1} ${arcPoints.y1} Q ${arcPoints.cx} ${arcPoints.cy} ${arcPoints.x2} ${arcPoints.y2}`}
             fill="none"
-            stroke={collabScene.mode === 'handoff' ? '#0EA5E9' : '#DA7758'}
-            strokeWidth={1.85}
-            strokeDasharray="4 4"
-            opacity={0.82}
-            className="phb-flow-f"
+            stroke={`url(#${uid}-hud-silk)`}
+            strokeWidth={2}
+            strokeLinecap="round"
+            strokeDasharray="60 120"
+            className="phb-silk-dash"
           />
-          {collabScene.mode === 'handoff' ? (
-            <g>
-              <rect
-                x={-6}
-                y={-2.4}
-                width={12}
-                height={4.8}
-                rx={2.4}
-                fill="#0EA5E9"
-                stroke="#FFFFFF"
-                strokeWidth={0.9}
-              />
-              <animateMotion dur="1.7s" repeatCount="indefinite" rotate="auto">
-                <mpath href={`#${arcPathId}`} />
-              </animateMotion>
-            </g>
-          ) : (
-            <g>
-              <path
-                d="M-6.5 -3.8 L8.5 0 L-6.5 4.2 L-2.8 0 Z"
-                fill="#0EA5E9"
-                stroke="#FFFFFF"
-                strokeWidth={0.85}
-              />
-              <animateMotion dur="1.55s" repeatCount="indefinite" rotate="auto">
-                <mpath href={`#${arcPathId}`} />
-              </animateMotion>
-            </g>
-          )}
+
+          {/* Arrival concentric ripple ring */}
+          <circle
+            cx={arcPoints.x2}
+            cy={arcPoints.y2}
+            r={12}
+            fill="none"
+            stroke={filamentColor}
+            strokeWidth={1.3}
+            className="phb-silk-arrival"
+          />
+
+          {/* Spline-eased luminous pearl */}
+          <g>
+            <circle r={6.5} fill={`url(#${uid}-hud-pearl)`} />
+            <circle r={2.5} fill="#FFFDF9" stroke={filamentColor} strokeWidth={1.1} />
+            <animateMotion
+              dur="2.1s"
+              repeatCount="indefinite"
+              keyPoints="0;1"
+              keyTimes="0;1"
+              calcMode="spline"
+              keySplines="0.32 0 0.22 1"
+            >
+              <mpath href={`#${arcPathId}`} />
+            </animateMotion>
+          </g>
         </svg>
       )}
     </div>

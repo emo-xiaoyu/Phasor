@@ -8,11 +8,14 @@ import {
 } from '@phasor/protocol';
 import { describe, expect, it } from 'vitest';
 import {
+  extractApprovalPeekLines,
+  extractMiniHudToolTelemetry,
   getLivingBotSpec,
   LIVING_BOT_CATALOG,
   MINI_HUD_FORM_CATALOG,
   resolveMiniHudAgentSnapshots,
-  resolveMiniHudCollabScene
+  resolveMiniHudCollabScene,
+  resolveMiniHudSkinTokens
 } from '../living-bot-meta';
 
 function makeTask(partial: Partial<Task>): Task {
@@ -56,12 +59,97 @@ function makeRun(partial: Partial<Run>): Run {
 }
 
 describe('Mini HUD Living Bot catalog & state resolver', () => {
-  it('registers all 12 built-in brand specs and all 8 curated form factors', () => {
-    expect(LIVING_BOT_CATALOG).toHaveLength(12);
+  it('registers all 13 built-in brand specs (including Qwen) with glyph roles and all 8 curated form factors', () => {
+    expect(LIVING_BOT_CATALOG).toHaveLength(13);
     expect(MINI_HUD_FORM_CATALOG).toHaveLength(8);
+    const qwen = getLivingBotSpec('qwen');
+    expect(qwen.name).toBe('Qwen');
+    expect(qwen.glyphRoleZh).toContain('六芒');
+    expect(qwen.actionsEn.working).toBeTruthy();
     const custom = getLivingBotSpec('custom-acp-bot', 'My ACP');
     expect(custom.name).toBe('My ACP');
+    expect(custom.glyphRoleEn).toBeTruthy();
     expect(custom.actionsZh.working).toBeTruthy();
+  });
+
+  it('resolves Warm Alabaster, Cool Porcelain, and Obsidian skin tokens accurately', () => {
+    const alabaster = resolveMiniHudSkinTokens('alabaster', false);
+    expect(alabaster.alabaster).toBe(true);
+    expect(alabaster.dark).toBe(false);
+    expect(alabaster.accentHex).toBe('#9A5B25');
+    expect(alabaster.cardHex).toBe('#FFFDF9');
+
+    const porcelain = resolveMiniHudSkinTokens('porcelain', false);
+    expect(porcelain.alabaster).toBe(false);
+    expect(porcelain.dark).toBe(false);
+    expect(porcelain.accentHex).toBe('#0EA5E9');
+
+    const obsidian = resolveMiniHudSkinTokens('obsidian', false);
+    expect(obsidian.dark).toBe(true);
+    expect(obsidian.alabaster).toBe(false);
+  });
+
+  it('extracts live ACP tool & +N/-M diff micro-telemetry and inline approval command/diff previews', () => {
+    const nodes: EventNode[] = [
+      {
+        id: 'n-edit-1',
+        taskId: 't-1',
+        runId: 'r-1',
+        parentId: null,
+        agentId: 'claude',
+        type: 'tool_call',
+        title: 'Edit App.tsx',
+        content: '',
+        meta: {
+          acpKind: 'edit',
+          locations: [{ path: '/workspace/apps/web/src/App.tsx', line: 42 }],
+          additions: 18,
+          deletions: 5
+        },
+        createdAt: '2026-12-25T00:00:50.000Z'
+      }
+    ];
+    const telemetry = extractMiniHudToolTelemetry(nodes, new Set(['r-1']));
+    expect(telemetry).not.toBeNull();
+    expect(telemetry?.category).toBe('edit');
+    expect(telemetry?.target).toBe('App.tsx#L42');
+    expect(telemetry?.additions).toBe(18);
+    expect(telemetry?.deletions).toBe(5);
+
+    const cmdApproval: ApprovalRequest = {
+      id: 'ap-cmd',
+      taskId: 't-1',
+      runId: 'r-1',
+      agentId: 'claude',
+      toolName: 'bash',
+      title: 'Run tests',
+      description: 'pnpm test',
+      rawInput: { command: 'pnpm --filter @phasor/web test' },
+      options: [],
+      status: 'pending',
+      selectedOptionId: null,
+      createdAt: '2026-12-25T00:00:55.000Z',
+      resolvedAt: null
+    };
+    const cmdPeek = extractApprovalPeekLines(cmdApproval);
+    expect(cmdPeek?.kind).toBe('command');
+    expect(cmdPeek?.lines[0]?.text).toBe('$ pnpm --filter @phasor/web test');
+
+    const diffApproval: ApprovalRequest = {
+      ...cmdApproval,
+      id: 'ap-diff',
+      toolName: 'edit_file',
+      rawInput: {
+        file_path: '/workspace/src/runtime.ts',
+        old_string: 'const timeout = 1000;',
+        new_string: 'const timeout = 5000;'
+      }
+    };
+    const diffPeek = extractApprovalPeekLines(diffApproval);
+    expect(diffPeek?.kind).toBe('diff');
+    expect(diffPeek?.filePath).toBe('runtime.ts');
+    expect(diffPeek?.lines.some((l) => l.tone === 'del')).toBe(true);
+    expect(diffPeek?.lines.some((l) => l.tone === 'add')).toBe(true);
   });
 
   it('resolves strict priority: approval > error > working > thinking > done > idle', () => {
@@ -130,7 +218,7 @@ describe('Mini HUD Living Bot catalog & state resolver', () => {
     const snapshots = resolveMiniHudAgentSnapshots({
       settings: {
         ...DEFAULT_SETTINGS.miniHud,
-        visibleAgents: ['claude', 'codex', 'dsh', 'gemini', 'kimi'],
+        visibleAgents: ['claude', 'codex', 'dsh', 'gemini', 'qwen', 'kimi'],
         displayFilter: 'pinned'
       },
       agents: [],
@@ -148,6 +236,7 @@ describe('Mini HUD Living Bot catalog & state resolver', () => {
     expect(byId.get('codex')?.mood).toBe('thinking');
     expect(byId.get('dsh')?.mood).toBe('done');
     expect(byId.get('gemini')?.mood).toBe('error');
+    expect(byId.get('qwen')?.mood).toBe('idle');
     expect(byId.get('kimi')?.mood).toBe('idle');
   });
 
@@ -179,7 +268,7 @@ describe('Mini HUD Living Bot catalog & state resolver', () => {
     expect(claudeSnap?.activeSubTopicCount).toBe(1);
   });
 
-  it('detects inline @agent delegation nodes from nodesByTask', () => {
+  it('detects inline @agent delegation nodes from nodesByTask (single relay and multi-target fan-out)', () => {
     const now = Date.parse('2026-12-25T00:01:00.000Z');
     const task = makeTask({ id: 't-inline', activeAgentId: 'claude', status: 'running' });
     const nodesByTask: Record<string, EventNode[]> = {
@@ -213,6 +302,26 @@ describe('Mini HUD Living Bot catalog & state resolver', () => {
     expect(scene.mode).toBe('relay');
     expect(scene.fromAgentId).toBe('claude');
     expect(scene.toAgentId).toBe('codex');
+
+    const fanOutNodes: Record<string, EventNode[]> = {
+      't-inline': [
+        {
+          id: 'nd-2',
+          taskId: 't-inline',
+          runId: 'r-1',
+          parentId: null,
+          agentId: 'claude',
+          type: 'delegation',
+          title: 'Fan out to Codex and Qwen',
+          content: '@codex @qwen parallel check',
+          meta: { targetAgents: ['codex', 'qwen'] },
+          createdAt: '2026-12-25T00:00:58.000Z'
+        }
+      ]
+    };
+    const fanScene = resolveMiniHudCollabScene(snapshots, [task], null, fanOutNodes, now);
+    expect(fanScene.mode).toBe('collab');
+    expect(fanScene.agentIds).toEqual(['claude', 'codex', 'qwen']);
   });
 
   it('exposes sorted selectable sessions per agent and honors sleeping-bot idleDisplay', () => {

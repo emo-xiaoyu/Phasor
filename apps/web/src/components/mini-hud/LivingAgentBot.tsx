@@ -17,6 +17,7 @@ export interface LivingAgentBotProps {
   mood: MiniHudBotMood;
   artStyle: MiniHudArtStyle;
   dark?: boolean;
+  alabaster?: boolean;
   size?: number;
   eyeTracking?: boolean;
   eyeOffset?: EyeOffset | null;
@@ -175,22 +176,425 @@ function ApprovalTag({ dark }: { dark: boolean }) {
   );
 }
 
+const CLAUDE_RAYS = Array.from({ length: 12 }, (_, idx) => ({
+  angle: idx * 30,
+  outerY: idx % 2 === 0 ? 12.2 : 15.1
+}));
+
+const CODEX_PETALS = [0, 60, 120, 180, 240, 300];
+
 export function LivingAgentBot({
   agentId,
   mood,
   artStyle,
   dark = false,
+  alabaster = true,
   size = 34,
   eyeOffset = null,
   animOverride,
   noProps = false,
   deepseekPersona = 'whale-girl',
   customSvg = null,
-  accentColor = '#0EA5E9',
+  accentColor = '#9A5B25',
   className = ''
 }: LivingAgentBotProps) {
   const rawId = useId();
   const uid = useMemo(() => `phb-${rawId.replace(/[^a-zA-Z0-9_-]/g, '')}`, [rawId]);
+
+  if (artStyle === 'glyph') {
+    const medalFill = dark ? '#181D2B' : alabaster ? '#FFFDF9' : '#FFFFFF';
+    const medalStroke = dark
+      ? 'rgba(255,255,255,0.16)'
+      : alabaster
+        ? '#E3DAC5'
+        : 'rgba(15,23,42,0.13)';
+    const monoInk = dark ? '#E2E8F0' : '#1F1D1A';
+    const spinCls =
+      mood === 'working'
+        ? 'phb-glyph-spin-med'
+        : mood === 'thinking'
+          ? 'phb-glyph-spin-slow'
+          : '';
+    const bodyAnim =
+      animOverride ??
+      (mood === 'working'
+        ? 'phb-zg-float'
+        : mood === 'thinking'
+          ? 'phb-zg-tilt'
+          : mood === 'approval'
+            ? 'phb-ask-hop'
+            : mood === 'done'
+              ? 'phb-done-hop'
+              : mood === 'error'
+                ? 'phb-err-shake'
+                : mood === 'sleeping'
+                  ? 'phb-sleep-br'
+                  : mood === 'playful'
+                    ? 'phb-glyph-flip'
+                    : '');
+
+    const renderGlyphCore = (): ReactNode => {
+      if (agentId === 'claude') {
+        return (
+          <g className={spinCls}>
+            {CLAUDE_RAYS.map((ray) => (
+              <line
+                key={ray.angle}
+                x1={24}
+                y1={20.6}
+                x2={24}
+                y2={ray.outerY}
+                stroke="#D97757"
+                strokeWidth={2.15}
+                strokeLinecap="round"
+                transform={`rotate(${ray.angle} 24 24)`}
+              />
+            ))}
+            <circle cx={24} cy={24} r={3.6} fill="#D97757" />
+          </g>
+        );
+      }
+
+      if (agentId === 'codex') {
+        return (
+          <g className={spinCls}>
+            {CODEX_PETALS.map((deg) => (
+              <rect
+                key={deg}
+                x={20.6}
+                y={10.8}
+                width={6.8}
+                height={10.8}
+                rx={3.4}
+                fill="none"
+                stroke="#10A37F"
+                strokeWidth={2}
+                transform={`rotate(${deg} 24 24)`}
+              />
+            ))}
+            <circle cx={24} cy={24} r={3.1} fill="#10A37F" opacity={0.24} />
+          </g>
+        );
+      }
+
+      if (agentId === 'antigravity') {
+        return (
+          <>
+            <defs>
+              <linearGradient id={`${uid}-ag-g`} x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%" stopColor="#EA4335" />
+                <stop offset="35%" stopColor="#FBBC04" />
+                <stop offset="70%" stopColor="#34A853" />
+                <stop offset="100%" stopColor="#4285F4" />
+              </linearGradient>
+            </defs>
+            <path
+              d="M14.2 30.8 C15.2 18.2 19.1 12.2 24 12.2 C28.9 12.2 32.8 18.2 33.8 30.8"
+              fill="none"
+              stroke={`url(#${uid}-ag-g)`}
+              strokeWidth={3.5}
+              strokeLinecap="round"
+            />
+            <ellipse
+              cx={24}
+              cy={33.4}
+              rx={7}
+              ry={1.7}
+              fill="#4285F4"
+              opacity={0.3}
+              className="phb-glyph-breathe"
+            />
+          </>
+        );
+      }
+
+      if (agentId === 'gemini') {
+        return (
+          <>
+            <defs>
+              <linearGradient id={`${uid}-gm-g`} x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%" stopColor="#4285F4" />
+                <stop offset="55%" stopColor="#9B72CB" />
+                <stop offset="100%" stopColor="#D96570" />
+              </linearGradient>
+            </defs>
+            <path
+              d="M24 11 Q25.2 22.8 37 24 Q25.2 25.2 24 37 Q22.8 25.2 11 24 Q22.8 22.8 24 11 Z"
+              fill={`url(#${uid}-gm-g)`}
+              className={mood === 'working' || mood === 'thinking' ? 'phb-glyph-breathe' : undefined}
+            />
+            <g transform="translate(24,24)">
+              <g className={mood === 'working' ? 'phb-glyph-orbit' : undefined}>
+                <circle
+                  cx={mood === 'working' ? 0 : 7.2}
+                  cy={mood === 'working' ? 0 : -7.2}
+                  r={2.1}
+                  fill="#FABC12"
+                />
+              </g>
+            </g>
+          </>
+        );
+      }
+
+      if (agentId === 'dsh') {
+        return (
+          <>
+            <path
+              d="M13 25.2 C13 17.6 18.2 13.8 24.4 14.4 C29.5 15 32.8 18.7 32.8 23.9 C32.8 28.9 28.4 32 22.6 32 C16.8 32 13 29.2 13 25.2 Z"
+              fill="none"
+              stroke="#4D6BFE"
+              strokeWidth={2.35}
+            />
+            <path
+              d="M15.4 25.4 Q23 22.1 30.6 25.7"
+              fill="none"
+              stroke="#93C5FD"
+              strokeWidth={1.75}
+              strokeLinecap="round"
+            />
+            <path d="M32.4 22.5 L36.8 18.7 L35.6 24 L36.8 28 L32.4 25.1" fill="#4D6BFE" />
+            <circle cx={19.4} cy={21.2} r={1.5} fill="#4D6BFE" />
+          </>
+        );
+      }
+
+      if (agentId === 'kimi') {
+        return (
+          <>
+            <circle cx={22.6} cy={24.8} r={9.2} fill="none" stroke={monoInk} strokeWidth={2.35} />
+            <g transform="translate(22.6,24.8)">
+              <g className={mood === 'working' ? 'phb-glyph-orbit' : undefined}>
+                <circle
+                  cx={mood === 'working' ? 0 : 9.6}
+                  cy={mood === 'working' ? 0 : -7.8}
+                  r={3.1}
+                  fill="#1783FF"
+                />
+              </g>
+            </g>
+          </>
+        );
+      }
+
+      if (agentId === 'qwen') {
+        return (
+          <>
+            <g className={spinCls}>
+              <polygon
+                points="24,11.6 35,30.2 13,30.2"
+                fill="none"
+                stroke="#615CED"
+                strokeWidth={2.1}
+                strokeLinejoin="round"
+              />
+              <polygon
+                points="24,34.4 13,15.8 35,15.8"
+                fill="none"
+                stroke="#A78BFA"
+                strokeWidth={1.7}
+                strokeLinejoin="round"
+                opacity={0.88}
+              />
+            </g>
+            <circle cx={24} cy={23.4} r={2.9} fill="#615CED" />
+          </>
+        );
+      }
+
+      if (agentId === 'opencode') {
+        return (
+          <>
+            <rect
+              x={12.8}
+              y={14.2}
+              width={22.4}
+              height={19.6}
+              rx={4.2}
+              fill="none"
+              stroke={monoInk}
+              strokeWidth={2.15}
+            />
+            <path
+              d="M17.6 21.4 L21.4 24.5 L17.6 27.6"
+              fill="none"
+              stroke={monoInk}
+              strokeWidth={2.05}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+            <line
+              x1={23.8}
+              y1={27.6}
+              x2={29.2}
+              y2={27.6}
+              stroke="#22C55E"
+              strokeWidth={2.2}
+              strokeLinecap="round"
+              className="phb-glyph-breathe"
+            />
+          </>
+        );
+      }
+
+      if (agentId === 'codebuddy' || agentId === 'workbuddy') {
+        const primary = agentId === 'workbuddy' ? '#0EC8A9' : '#6C4DFF';
+        const secondary = agentId === 'workbuddy' ? '#6EE7B7' : '#22D3EE';
+        return (
+          <>
+            <path
+              d="M14.5 20.2 L16.2 13 L20.6 16.8 H27.4 L31.8 13 L33.5 20.2 V26.4 C33.5 30.5 29.5 33.4 24 33.4 C18.5 33.4 14.5 30.5 14.5 26.4 Z"
+              fill="none"
+              stroke={primary}
+              strokeWidth={2.15}
+              strokeLinejoin="round"
+            />
+            <circle cx={20.4} cy={23.8} r={1.65} fill={primary} />
+            <circle cx={27.6} cy={23.8} r={1.65} fill={secondary} />
+          </>
+        );
+      }
+
+      if (agentId === 'grok') {
+        return (
+          <>
+            <circle cx={24} cy={24} r={7.4} fill={monoInk} />
+            <ellipse
+              cx={24}
+              cy={24}
+              rx={14.2}
+              ry={4.4}
+              fill="none"
+              stroke="#A1A1AA"
+              strokeWidth={2}
+              transform="rotate(-26 24 24)"
+            />
+          </>
+        );
+      }
+
+      if (agentId === 'pi' || agentId === 'omp') {
+        const isOmp = agentId === 'omp';
+        const piStroke = isOmp ? '#9362F4' : monoInk;
+        const ringStroke = isOmp ? '#00DBE4' : '#9A5B25';
+        return (
+          <>
+            <path
+              d="M15.2 17 H32.8 M19.8 17 V31.6 M28.2 17 V28.8 C28.2 31 29.8 32 31.6 31.4"
+              fill="none"
+              stroke={piStroke}
+              strokeWidth={2.45}
+              strokeLinecap="round"
+            />
+            <circle
+              cx={24}
+              cy={24}
+              r={12.8}
+              fill="none"
+              stroke={ringStroke}
+              strokeWidth={1.3}
+              strokeDasharray="6 5"
+              className={spinCls}
+            />
+          </>
+        );
+      }
+
+      // Custom ACP geometric phasor prism emblem
+      return (
+        <>
+          <g className={spinCls}>
+            <rect
+              x={15.5}
+              y={15.5}
+              width={17}
+              height={17}
+              rx={3.5}
+              fill="none"
+              stroke={accentColor}
+              strokeWidth={2}
+              transform="rotate(45 24 24)"
+            />
+          </g>
+          <circle cx={24} cy={24} r={3.6} fill={accentColor} />
+        </>
+      );
+    };
+
+    const eyeShiftX = (eyeOffset?.x ?? 0) * 0.7;
+    const eyeShiftY = (eyeOffset?.y ?? 0) * 0.7;
+    const auraColor = agentId === 'grok' || agentId === 'opencode' ? monoInk : accentColor;
+
+    return (
+      <span
+        className={`relative inline-flex shrink-0 items-center justify-center ${className}`}
+        style={{ width: size, height: size }}
+      >
+        <svg viewBox="0 0 48 48" width={size} height={size} className="overflow-visible" aria-hidden="true">
+          <circle
+            cx={24}
+            cy={24}
+            r={19.4}
+            fill={medalFill}
+            stroke={medalStroke}
+            strokeWidth={1.25}
+          />
+          {!noProps && mood === 'working' && (
+            <circle
+              cx={24}
+              cy={24}
+              r={18.8}
+              fill="none"
+              stroke={auraColor}
+              strokeWidth={1.35}
+              opacity={0.34}
+              className="phb-ring-pulse"
+            />
+          )}
+          {!noProps && mood === 'approval' && (
+            <>
+              <circle
+                cx={24}
+                cy={24}
+                r={18.8}
+                fill="none"
+                stroke="#D97706"
+                strokeWidth={1.6}
+                opacity={0.55}
+                className="phb-ring-pulse"
+              />
+              <circle cx={37.5} cy={10.5} r={4.4} fill="#D97706" stroke={medalFill} strokeWidth={1.5} />
+            </>
+          )}
+          {!noProps && mood === 'done' && (
+            <>
+              <circle cx={37.5} cy={10.5} r={4.4} fill="#2E6F5E" stroke={medalFill} strokeWidth={1.5} />
+              <path
+                d="M35.7 10.5 l1.3 1.3 l2.4 -2.4"
+                fill="none"
+                stroke="#FFFFFF"
+                strokeWidth={1.35}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </>
+          )}
+          {!noProps && mood === 'error' && (
+            <circle cx={37.5} cy={10.5} r={4.4} fill="#B42318" stroke={medalFill} strokeWidth={1.5} />
+          )}
+          <g
+            transform={
+              eyeShiftX || eyeShiftY ? `translate(${eyeShiftX.toFixed(2)},${eyeShiftY.toFixed(2)})` : undefined
+            }
+            opacity={mood === 'sleeping' ? 0.68 : 1}
+          >
+            <g className={`phb-svg-origin ${bodyAnim}`}>{renderGlyphCore()}</g>
+          </g>
+        </svg>
+      </span>
+    );
+  }
+
   const showLogoOnly = mood === 'idle' || artStyle === 'logo-only';
   const pixel = artStyle === 'pixel';
   const darkBody = dark ? '#27272D' : '#18181B';
@@ -1259,6 +1663,68 @@ export function LivingAgentBot({
               {!noProps && mood === 'done' && (
                 <path className="phb-rise-a" d="M24.6 2.5 L25.2 4.3 L27 4.9 L25.2 5.5 L24.6 7.3 L24 5.5 L22.2 4.9 L24 4.3 Z" fill="#93C5FD" />
               )}
+            </g>
+          )}
+          {ask}
+        </>
+      );
+    }
+
+    if (agentId === 'qwen') {
+      const wrapCls =
+        animOverride ??
+        (mood === 'working'
+          ? 'phb-cat-type'
+          : mood === 'thinking'
+            ? 'phb-cat-curious'
+            : mood === 'approval'
+              ? 'phb-ask-hop'
+              : mood === 'done'
+                ? 'phb-done-hop'
+                : mood === 'error'
+                  ? 'phb-err-shake'
+                  : mood === 'sleeping'
+                    ? 'phb-cat-loaf'
+                    : 'phb-glyph-flip');
+      return (
+        <>
+          <CenterWrap cls={wrapCls}>
+            <g shapeRendering={pixel ? 'crispEdges' : undefined}>
+              <polygon points="7.5,12.5 9.8,5.8 14.2,10.5" fill="#615CED" />
+              <polygon points="24.5,12.5 22.2,5.8 17.8,10.5" fill="#A78BFA" />
+              <rect
+                x={6.5}
+                y={10.2}
+                width={19}
+                height={15.6}
+                rx={pixel ? 2 : 7.4}
+                fill="#615CED"
+                stroke={darkRim}
+                strokeWidth={0.7}
+              />
+              <rect
+                x={8.5}
+                y={11.8}
+                width={15}
+                height={3.2}
+                rx={pixel ? 0 : 1.6}
+                fill="#FFFFFF"
+                opacity={0.18}
+              />
+            </g>
+            <PillEyes
+              cfg={{ ex1: 13.2, ex2: 18.8, ey: 18.2, ew: 2.1, eh: 4.1, ink: lightEye }}
+              mood={mood}
+              pixel={pixel}
+              offset={eyeOffset}
+            />
+          </CenterWrap>
+          {!noProps && mood !== 'sleeping' && (
+            <g transform="translate(25.2,6.8)">
+              <g className={mood === 'working' ? 'phb-glyph-spin-med' : 'phb-glyph-breathe'}>
+                <polygon points="0,-3.4 3,1.8 -3,1.8" fill="none" stroke="#A78BFA" strokeWidth={1.15} />
+                <polygon points="0,3.4 -3,-1.8 3,-1.8" fill="none" stroke="#C4B5FD" strokeWidth={1} />
+              </g>
             </g>
           )}
           {ask}
