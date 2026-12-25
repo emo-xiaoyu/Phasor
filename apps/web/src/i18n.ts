@@ -1205,9 +1205,9 @@ export const MESSAGES = {
         appearanceTitle: '外观与动效',
         themeLabel: '界面色调主题',
         themes: {
-          porcelain: '温润白瓷',
-          frost: '冰川冷白',
-          slate: '极简灰岩'
+          porcelain: '宣瓷暖雾',
+          frost: '曜瓷冰蓝',
+          slate: '瑞士石墨'
         },
         densityLabel: '界面密度',
         experimentalBadge: '实验性',
@@ -3021,9 +3021,9 @@ export const MESSAGES = {
         appearanceTitle: 'Appearance & Motion',
         themeLabel: 'Surface Theme',
         themes: {
-          porcelain: 'Porcelain',
-          frost: 'Frost',
-          slate: 'Slate'
+          porcelain: 'Warm Alabaster',
+          frost: 'Obsidian Frost',
+          slate: 'Swiss Graphite'
         },
         densityLabel: 'UI Density',
         experimentalBadge: 'Experimental',

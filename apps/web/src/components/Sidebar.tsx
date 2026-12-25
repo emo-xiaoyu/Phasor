@@ -324,35 +324,36 @@ export function Sidebar({
     setShowSessionFolderPicker(true);
   };
 
+  const alertChannelCount = botState.messages.filter((m) => m.role === 'alert').length;
   const botChannels: Array<{
     id: BotSectionTab;
     icon: typeof Sparkles;
     color: string;
     badge?: number;
   }> = [
-    { id: 'chat', icon: Sparkles, color: 'text-sky-600' },
+    { id: 'chat', icon: Sparkles, color: 'text-slate-500' },
     {
       id: 'alerts',
       icon: AlertTriangle,
-      color: 'text-amber-600',
-      badge: botState.messages.filter((m) => m.role === 'alert').length
+      color: alertChannelCount > 0 ? 'text-amber-600' : 'text-slate-500',
+      badge: alertChannelCount
     },
     {
       id: 'briefings',
       icon: ClipboardList,
-      color: 'text-emerald-600',
+      color: 'text-slate-500',
       badge: botState.messages.filter((m) => m.role === 'briefing').length
     },
     {
       id: 'playbooks',
       icon: Workflow,
-      color: 'text-violet-600',
+      color: 'text-slate-500',
       badge: botState.playbooks.length
     },
     {
       id: 'memories',
       icon: Brain,
-      color: 'text-indigo-600',
+      color: 'text-slate-500',
       badge: botState.memories.length
     }
   ];
@@ -495,7 +496,7 @@ export function Sidebar({
                   setShowCreateBotModal(true);
                 }}
                 title={t.botFleet.newBot}
-                className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-sky-200/90 bg-sky-50 text-sky-700 shadow-2xs transition hover:bg-sky-100 active:scale-95"
+                className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-[var(--border-strong)] bg-[var(--surface-card)] text-slate-800 shadow-2xs transition hover:border-[var(--phasor-accent-border)] hover:text-[var(--phasor-accent)] active:scale-95"
               >
                 <Plus strokeWidth={2} className="h-3.5 w-3.5" />
               </button>
@@ -777,7 +778,7 @@ export function Sidebar({
                 disabled={creatingSession}
                 onClick={() => void handleNewSession()}
                 title={t.sidebar.newSession}
-                className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-sky-200/90 bg-sky-50 text-sky-700 shadow-2xs transition hover:bg-sky-100 active:scale-95 disabled:opacity-50"
+                className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-[var(--border-strong)] bg-[var(--surface-card)] text-slate-800 shadow-2xs transition hover:border-[var(--phasor-accent-border)] hover:text-[var(--phasor-accent)] active:scale-95 disabled:opacity-50"
               >
                 <Plus strokeWidth={2} className="h-3.5 w-3.5" />
               </button>
@@ -1126,7 +1127,7 @@ export function Sidebar({
                 type="button"
                 onClick={() => setShowCreateModal(true)}
                 title={t.sidebar.newTask}
-                className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-sky-200/90 bg-sky-50 text-sky-700 shadow-2xs transition hover:bg-sky-100 active:scale-95"
+                className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-[var(--border-strong)] bg-[var(--surface-card)] text-slate-800 shadow-2xs transition hover:border-[var(--phasor-accent-border)] hover:text-[var(--phasor-accent)] active:scale-95"
               >
                 <Plus strokeWidth={2} className="h-3.5 w-3.5" />
               </button>

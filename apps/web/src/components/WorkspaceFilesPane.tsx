@@ -2632,7 +2632,7 @@ export function WorkspaceFilesPane({
                         void handleSave();
                       }
                     }}
-                    className="flex-1 resize-none bg-[#FAFBFD] p-3 font-mono text-[12px] leading-[1.6] text-slate-800 outline-none"
+                    className="flex-1 resize-none bg-[var(--surface-inspector)] p-3 font-mono text-[12px] leading-[1.6] text-slate-800 outline-none"
                   />
                 ) : fileViewMode === 'preview' && activeFileKind === 'markdown' ? (
                   <div className="flex-1 overflow-y-auto bg-white px-6 py-4">
@@ -2955,7 +2955,7 @@ export function WorkspaceFilesPane({
           </div>
 
           {/* Rightmost File Tree Pane */}
-          <div className="flex w-60 shrink-0 flex-col border-l border-slate-200/80 bg-[#F9FAFC]">
+          <div className="flex w-60 shrink-0 flex-col border-l border-slate-200/80 bg-[var(--surface-inspector)]">
             <div className="flex items-center justify-between gap-1.5 px-2.5 pt-2 pb-1">
               <span className="truncate text-[13px] font-semibold text-slate-800">{repoName}</span>
               <div className="flex shrink-0 items-center gap-0.5">

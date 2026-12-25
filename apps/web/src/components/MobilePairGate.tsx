@@ -82,7 +82,7 @@ export function MobilePairGate({
   };
 
   return (
-    <div className="flex min-h-dvh w-screen items-center justify-center bg-[#F5F6F8] px-4 py-8 text-slate-900">
+    <div className="flex min-h-dvh w-screen items-center justify-center bg-[var(--surface-bg)] px-4 py-8 text-slate-900">
       <div className="w-full max-w-sm rounded-3xl border border-slate-200/90 bg-white p-6 shadow-xl">
         <div className="flex flex-col items-center text-center">
           <PhasorLogo size={44} />

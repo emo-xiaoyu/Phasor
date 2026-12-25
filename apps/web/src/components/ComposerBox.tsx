@@ -2385,12 +2385,12 @@ export function ComposerBox({
                           }}
                           className={`flex w-full items-center justify-between rounded-2xl border px-3.5 py-3 text-left ${
                             selected
-                              ? 'border-violet-300 bg-violet-50/70 font-semibold text-violet-950'
-                              : 'border-slate-200/80 bg-white text-slate-800'
+                              ? 'border-sky-300 bg-sky-50/80 font-semibold text-sky-900'
+                              : 'border-slate-200/80 bg-[var(--surface-card)] text-slate-800'
                           }`}
                         >
                           <span>{t.composer.efforts[ef]}</span>
-                          {selected && <Check className="h-4 w-4 text-violet-600" />}
+                          {selected && <Check className="h-4 w-4 text-sky-600" />}
                         </button>
                       );
                     })}
@@ -2410,7 +2410,7 @@ export function ComposerBox({
             e.preventDefault();
             if (e.dataTransfer.files?.length) void handleAttachFiles(e.dataTransfer.files);
           }}
-          className={`rounded-2xl border border-slate-200/85 bg-white shadow-[0_2px_6px_rgba(15,23,42,0.03),0_12px_32px_-8px_rgba(15,23,42,0.08)] transition duration-200 focus-within:border-slate-300 focus-within:shadow-[0_4px_12px_rgba(15,23,42,0.05),0_18px_38px_-10px_rgba(15,23,42,0.11)] ${
+          className={`rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] shadow-[0_2px_6px_rgba(31,29,26,0.035),0_12px_30px_-10px_rgba(31,29,26,0.08)] transition duration-200 focus-within:border-[var(--border-strong)] focus-within:shadow-[0_4px_12px_rgba(31,29,26,0.045),0_18px_38px_-10px_rgba(31,29,26,0.1)] ${
             activeRun ? 'phasor-composer-running' : ''
           }`}
         >
@@ -2817,7 +2817,7 @@ export function ComposerBox({
                         type="button"
                         disabled={sending}
                         onClick={() => void handleSend(undefined, 'steer')}
-                        className="inline-flex h-8 shrink-0 items-center whitespace-nowrap rounded-full bg-slate-900 px-2.5 text-[11px] font-semibold text-white shadow-2xs transition hover:bg-slate-800 disabled:opacity-50 sm:h-7"
+                        className="inline-flex h-8 shrink-0 items-center whitespace-nowrap rounded-full bg-[var(--control-primary)] px-2.5 text-[11px] font-semibold text-[var(--control-primary-fg)] shadow-2xs transition hover:opacity-92 disabled:opacity-50 sm:h-7"
                       >
                         {t.chat.steerBtn}
                       </button>
@@ -2837,7 +2837,7 @@ export function ComposerBox({
                   type="submit"
                   disabled={sending || (!prompt.trim() && attachments.length === 0 && pickedElements.length === 0)}
                   title={t.chat.runBtn}
-                  className="ml-0.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-slate-900 text-white shadow-2xs transition hover:bg-slate-800 active:scale-[0.96] disabled:bg-slate-100 disabled:text-slate-300 disabled:shadow-none sm:h-7 sm:w-7"
+                  className="ml-0.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--control-primary)] text-[var(--control-primary-fg)] shadow-2xs transition hover:opacity-92 active:scale-[0.96] disabled:bg-[var(--surface-subtle)] disabled:text-slate-300 disabled:shadow-none sm:h-7 sm:w-7"
                 >
                   {sending ? (
                     <Bot className="h-3.5 w-3.5 animate-spin" />

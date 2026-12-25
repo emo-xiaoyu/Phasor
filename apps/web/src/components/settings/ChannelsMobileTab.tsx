@@ -574,7 +574,7 @@ export function ChannelsMobileTab() {
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           {/* Cloudflare Quick Tunnel */}
-          <div className="flex flex-col justify-between space-y-3 rounded-xl border border-slate-200/80 bg-[#F8F9FB] p-3.5">
+          <div className="flex flex-col justify-between space-y-3 rounded-xl border border-slate-200/80 bg-[var(--surface-subtle)] p-3.5">
             <div className="space-y-1.5">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5 font-semibold text-slate-900">
@@ -733,7 +733,7 @@ export function ChannelsMobileTab() {
           </div>
 
           {/* Tailscale Serve HTTPS */}
-          <div className="flex flex-col justify-between space-y-3 rounded-xl border border-slate-200/80 bg-[#F8F9FB] p-3.5">
+          <div className="flex flex-col justify-between space-y-3 rounded-xl border border-slate-200/80 bg-[var(--surface-subtle)] p-3.5">
             <div className="space-y-1.5">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5 font-semibold text-slate-900">

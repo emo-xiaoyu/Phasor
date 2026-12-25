@@ -780,12 +780,12 @@ export function InspectorPanel() {
           '--inspector-w': inspectorMaximized ? '70vw' : `${inspectorWidth}px`
         } as React.CSSProperties
       }
-      className={`relative flex h-full w-full min-w-0 flex-col bg-white transition-[width] duration-75 md:w-[var(--inspector-w)] md:min-w-[320px] md:shrink-0 md:border-l md:border-slate-100 ${
+      className={`relative flex h-full w-full min-w-0 flex-col bg-[var(--surface-inspector)] transition-[width] duration-75 md:w-[var(--inspector-w)] md:min-w-[320px] md:shrink-0 md:border-l md:border-[var(--border-subtle)] ${
         inspectorMaximized ? 'md:max-w-none' : 'md:max-w-[calc(100vw-640px)]'
       }`}
     >
       {/* Mobile-Only Sticky Top Navigation Bar (1-tap back to chat + single-pane tab switcher) */}
-      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-200/80 bg-white/95 px-2.5 pt-[max(0.5rem,env(safe-area-inset-top))] pb-2 md:hidden">
+      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-200/80 bg-[var(--surface-card)]/95 px-2.5 pt-[max(0.5rem,env(safe-area-inset-top))] pb-2 md:hidden">
         <button
           type="button"
           onClick={() => setShowInspector(false)}
@@ -804,7 +804,7 @@ export function InspectorPanel() {
                 type="button"
                 onClick={() => soloInspectorPanel(tab.id)}
                 className={`inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-1.5 text-[11px] font-medium transition ${
-                  active ? 'bg-slate-900 text-white' : 'bg-slate-100/80 text-slate-600'
+                  active ? 'bg-[var(--control-primary)] text-[var(--control-primary-fg)]' : 'bg-slate-100/80 text-slate-600'
                 }`}
               >
                 <Icon className="h-3.5 w-3.5" />
@@ -851,7 +851,7 @@ export function InspectorPanel() {
                   className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-2 py-0.5 font-medium transition ${
                     active
                       ? 'border-sky-200 bg-sky-50 font-semibold text-sky-700 shadow-2xs'
-                      : 'border-slate-200/80 bg-white text-slate-700 hover:border-sky-200 hover:bg-sky-50/40 hover:text-sky-700'
+                      : 'border-slate-200/80 bg-[var(--surface-card)] text-slate-700 hover:border-sky-200 hover:bg-sky-50/40 hover:text-sky-700'
                   }`}
                 >
                   {iconUri && (
@@ -875,7 +875,7 @@ export function InspectorPanel() {
       )}
 
       {activePluginPanel ? (
-        <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-[#F5F6F8]">
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-[var(--surface-bg)]">
           <iframe
             ref={pluginIframeRef}
             key={`${activePluginPanel.pluginId}:${activePluginPanel.panelId}`}
@@ -883,7 +883,7 @@ export function InspectorPanel() {
             src={getPluginUiUrl(activePluginPanel.url)}
             sandbox="allow-scripts"
             onLoad={postPluginContext}
-            className="h-full w-full flex-1 border-0 bg-[#F5F6F8]"
+            className="h-full w-full flex-1 border-0 bg-[var(--surface-bg)]"
           />
         </div>
       ) : (

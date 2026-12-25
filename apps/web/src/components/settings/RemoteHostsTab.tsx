@@ -625,7 +625,7 @@ export function RemoteHostsTab() {
 
         <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
           {/* Tailscale Card */}
-          <div className="rounded-xl border border-slate-200/80 bg-[#F8F9FB] p-3">
+          <div className="rounded-xl border border-slate-200/80 bg-[var(--surface-subtle)] p-3">
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-semibold text-slate-900">Tailscale</span>
               <span
@@ -679,7 +679,7 @@ export function RemoteHostsTab() {
           </div>
 
           {/* Cloudflare Tunnel Card */}
-          <div className="rounded-xl border border-slate-200/80 bg-[#F8F9FB] p-3">
+          <div className="rounded-xl border border-slate-200/80 bg-[var(--surface-subtle)] p-3">
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-semibold text-slate-900">Cloudflare Tunnel</span>
               <span
@@ -705,7 +705,7 @@ export function RemoteHostsTab() {
         </div>
 
         {/* E2EE Relay Config */}
-        <div className="rounded-xl border border-slate-200/80 bg-[#F8F9FB] p-3">
+        <div className="rounded-xl border border-slate-200/80 bg-[var(--surface-subtle)] p-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <ShieldCheck className="h-4 w-4 text-emerald-600" />

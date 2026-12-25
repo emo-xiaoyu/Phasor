@@ -206,10 +206,10 @@ export function SettingsModal() {
             animate="visible"
             exit="exit"
             onMouseDown={(e) => e.stopPropagation()}
-            className="apple-glass-panel flex h-[92dvh] w-full max-w-6xl overflow-hidden rounded-2xl border border-slate-200/90 !bg-[#F7F8FA] sm:h-[88vh]"
+            className="apple-glass-panel flex h-[92dvh] w-full max-w-6xl overflow-hidden rounded-2xl border border-slate-200/90 !bg-[var(--surface-bg)] sm:h-[88vh]"
           >
         {/* Left Navigation Sidebar (Desktop) */}
-        <aside className="hidden w-60 shrink-0 flex-col border-r border-slate-200/70 bg-[#F4F5F7] md:flex">
+        <aside className="hidden w-60 shrink-0 flex-col border-r border-slate-200/70 bg-[var(--surface-rail)] md:flex">
           <div className="flex h-[52px] shrink-0 items-center gap-2 border-b border-black/[0.05] px-4">
             <Settings2 className="h-4 w-4 shrink-0 text-slate-500" />
             <span className="text-[13.5px] font-semibold tracking-tight text-slate-900">

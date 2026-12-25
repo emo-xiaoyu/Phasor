@@ -751,7 +751,7 @@ export function FileDiffWidgetNode({ data }: NodeProps<Node<CanvasWidgetNodeData
         </div>
       </div>
 
-      <div className="nodrag nowheel min-h-0 flex-1 overflow-auto bg-[#FAFBFD] font-mono text-[11px] leading-relaxed">
+      <div className="nodrag nowheel min-h-0 flex-1 overflow-auto bg-[var(--surface-inspector)] font-mono text-[11px] leading-relaxed">
         {loading && !text ? (
           <div className="flex items-center justify-center gap-2 py-10 text-xs text-slate-400">
             <Loader2 className="h-3.5 w-3.5 animate-spin" />

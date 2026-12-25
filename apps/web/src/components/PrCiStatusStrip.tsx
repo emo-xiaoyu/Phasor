@@ -329,7 +329,7 @@ export function PrCiStatusStrip({
 
       {/* Inline Draft Composer */}
       {showDraftForm && (
-        <div className="space-y-2 rounded-xl border border-slate-200 bg-[#F8F9FB] p-2.5">
+        <div className="space-y-2 rounded-xl border border-slate-200 bg-[var(--surface-subtle)] p-2.5">
           <div className="flex items-center justify-between text-[11px] font-semibold text-slate-700">
             <span>
               {isZh

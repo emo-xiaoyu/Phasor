@@ -143,7 +143,7 @@ export function TerminalDrawer() {
       </div>
 
       {!task ? (
-        <div className="flex flex-1 items-center justify-center bg-[#FAFBFD] text-xs text-slate-400">
+        <div className="flex flex-1 items-center justify-center bg-[var(--surface-inspector)] text-xs text-slate-400">
           {t.terminal.emptyTask}
         </div>
       ) : (
@@ -155,7 +155,7 @@ export function TerminalDrawer() {
               const selection = window.getSelection()?.toString().trim() ?? '';
               setTermCtx({ x: e.clientX, y: e.clientY, data: { selection } });
             }}
-            className="flex-1 overflow-y-auto bg-[#FAFBFD] px-4 py-2.5 font-mono text-[11px] leading-relaxed whitespace-pre-wrap break-words text-slate-800"
+            className="flex-1 overflow-y-auto bg-[var(--surface-inspector)] px-4 py-2.5 font-mono text-[11px] leading-relaxed whitespace-pre-wrap break-words text-slate-800"
           >
             {cleanTerminalOutput(output) || '> Ready...'}
           </pre>

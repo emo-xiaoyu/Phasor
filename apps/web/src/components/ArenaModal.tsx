@@ -427,7 +427,7 @@ export function ArenaModal({
     >
       <div
         onMouseDown={(e) => e.stopPropagation()}
-        className="flex h-[88vh] w-full max-w-[1360px] flex-col overflow-hidden rounded-2xl border border-slate-200/90 bg-[#F5F6F8] shadow-[0_24px_80px_-20px_rgba(15,23,42,0.28)]"
+        className="flex h-[88vh] w-full max-w-[1360px] flex-col overflow-hidden rounded-2xl border border-slate-200/90 bg-[var(--surface-bg)] shadow-[0_24px_80px_-20px_rgba(15,23,42,0.28)]"
       >
         {/* Top Bar */}
         <header className="flex shrink-0 items-center justify-between border-b border-slate-200/80 bg-white px-5 py-3.5">
@@ -612,7 +612,7 @@ export function ArenaModal({
                           ? '例如：重构缓存淘汰策略并补齐边界单测'
                           : 'e.g. Refactor cache eviction policy with edge-case tests'
                       }
-                      className="mt-1.5 w-full rounded-xl border border-slate-200 bg-[#F8F9FB] px-3.5 py-2 text-[13px] text-slate-900 outline-none transition focus:border-slate-400 focus:bg-white"
+                      className="mt-1.5 w-full rounded-xl border border-slate-200 bg-[var(--surface-subtle)] px-3.5 py-2 text-[13px] text-slate-900 outline-none transition focus:border-slate-400 focus:bg-white"
                     />
                   </div>
 
@@ -629,7 +629,7 @@ export function ArenaModal({
                           ? '详细描述需求目标、约束条件与验收标准...'
                           : 'Describe requirements, constraints, and acceptance criteria...'
                       }
-                      className="mt-1.5 w-full resize-y rounded-xl border border-slate-200 bg-[#F8F9FB] px-3.5 py-2.5 text-[13px] text-slate-900 outline-none transition focus:border-slate-400 focus:bg-white"
+                      className="mt-1.5 w-full resize-y rounded-xl border border-slate-200 bg-[var(--surface-subtle)] px-3.5 py-2.5 text-[13px] text-slate-900 outline-none transition focus:border-slate-400 focus:bg-white"
                     />
                   </div>
 
@@ -644,7 +644,7 @@ export function ArenaModal({
                           value={repoPath}
                           onChange={(e) => setRepoPath(e.target.value)}
                           placeholder="/path/to/repo"
-                          className="min-w-0 flex-1 rounded-xl border border-slate-200 bg-[#F8F9FB] px-3 py-2 font-mono text-[12px] text-slate-800 outline-none focus:border-slate-400 focus:bg-white"
+                          className="min-w-0 flex-1 rounded-xl border border-slate-200 bg-[var(--surface-subtle)] px-3 py-2 font-mono text-[12px] text-slate-800 outline-none focus:border-slate-400 focus:bg-white"
                         />
                         <button
                           type="button"
@@ -666,7 +666,7 @@ export function ArenaModal({
                         value={baseBranch}
                         onChange={(e) => setBaseBranch(e.target.value)}
                         placeholder={isZh ? '留空自动使用当前分支' : 'Leave blank for current HEAD'}
-                        className="mt-1.5 w-full rounded-xl border border-slate-200 bg-[#F8F9FB] px-3 py-2 font-mono text-[12px] text-slate-800 outline-none focus:border-slate-400 focus:bg-white"
+                        className="mt-1.5 w-full rounded-xl border border-slate-200 bg-[var(--surface-subtle)] px-3 py-2 font-mono text-[12px] text-slate-800 outline-none focus:border-slate-400 focus:bg-white"
                       />
                     </div>
                   </div>
@@ -682,7 +682,7 @@ export function ArenaModal({
                       value={testCommand}
                       onChange={(e) => setTestCommand(e.target.value)}
                       placeholder="pnpm test"
-                      className="mt-1.5 w-full rounded-xl border border-slate-200 bg-[#F8F9FB] px-3.5 py-2 font-mono text-[12px] text-slate-800 outline-none focus:border-slate-400 focus:bg-white"
+                      className="mt-1.5 w-full rounded-xl border border-slate-200 bg-[var(--surface-subtle)] px-3.5 py-2 font-mono text-[12px] text-slate-800 outline-none focus:border-slate-400 focus:bg-white"
                     />
                   </div>
 
@@ -868,7 +868,7 @@ export function ArenaModal({
                         </div>
 
                         {/* Telemetry Strip */}
-                        <div className="mt-3 grid grid-cols-3 gap-1.5 rounded-xl bg-[#F8F9FB] p-2.5 text-center">
+                        <div className="mt-3 grid grid-cols-3 gap-1.5 rounded-xl bg-[var(--surface-subtle)] p-2.5 text-center">
                           <div>
                             <div className="flex items-center justify-center gap-1 text-[10px] text-slate-400">
                               <Clock className="h-3 w-3" />
@@ -982,7 +982,7 @@ export function ArenaModal({
 
                 {/* Diff Comparison Stage */}
                 <section className="overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-2xs">
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 bg-[#F8F9FB] px-4 py-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 bg-[var(--surface-subtle)] px-4 py-2.5">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="text-[12.5px] font-semibold text-slate-800">
                         {isZh ? '方案代码 Diff 对比' : 'Solution Diff Comparison'}

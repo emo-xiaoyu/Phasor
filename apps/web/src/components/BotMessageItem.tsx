@@ -96,7 +96,7 @@ export function BotMessageItem({
   if (msg.role === 'user') {
     return (
       <div className="flex justify-end">
-        <div className="max-w-[82%] rounded-2xl bg-[#F3F4F6] px-4 py-2.5 text-[13.5px] leading-relaxed text-slate-900">
+        <div className="max-w-[82%] rounded-2xl bg-[var(--user-bubble-bg)] px-4 py-2.5 text-[13.5px] leading-relaxed text-[var(--user-bubble-fg)] ring-[0.5px] ring-[var(--user-bubble-border)]">
           <UserMessageWithAttachments content={msg.content} />
         </div>
       </div>

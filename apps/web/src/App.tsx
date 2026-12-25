@@ -555,11 +555,30 @@ export function App() {
     const activeThemeKey = settingsGeneral.activePluginThemeId ?? null;
     const MANAGED_TOKENS = [
       '--surface-bg',
+      '--surface-rail',
+      '--surface-inspector',
       '--surface-panel',
       '--surface-card',
+      '--surface-elevated',
+      '--surface-subtle',
+      '--surface-hover',
       '--border-subtle',
       '--border-strong',
-      '--phasor-accent'
+      '--ink-1',
+      '--ink-2',
+      '--ink-3',
+      '--ink-4',
+      '--control-primary',
+      '--control-primary-fg',
+      '--phasor-accent',
+      '--phasor-accent-soft',
+      '--phasor-accent-border',
+      '--user-bubble-bg',
+      '--user-bubble-fg',
+      '--user-bubble-border',
+      '--status-ok',
+      '--status-warn',
+      '--status-err'
     ];
     const clearTokens = () => {
       for (const k of MANAGED_TOKENS) {
@@ -785,7 +804,7 @@ export function App() {
 
   if (authState === 'checking') {
     return (
-      <div className="flex h-dvh w-screen items-center justify-center bg-[#F5F6F8] text-xs text-slate-500">
+      <div className="flex h-dvh w-screen items-center justify-center bg-[var(--surface-bg)] text-xs text-slate-500">
         <Loader2 className="mr-2 h-4 w-4 animate-spin text-sky-600" />
         <span>{isZh ? '正在校验工作台连接...' : 'Connecting to Phasor...'}</span>
       </div>
@@ -794,8 +813,8 @@ export function App() {
 
   if (authState === 'unreachable') {
     return (
-      <div className="flex min-h-dvh w-screen items-center justify-center bg-[#F5F6F8] px-4 py-8 text-slate-900">
-        <div className="w-full max-w-sm rounded-3xl border border-slate-200/90 bg-white p-6 text-center shadow-xl">
+      <div className="flex min-h-dvh w-screen items-center justify-center bg-[var(--surface-bg)] px-4 py-8 text-slate-900">
+        <div className="w-full max-w-sm rounded-3xl border border-slate-200/90 bg-[var(--surface-card)] p-6 text-center shadow-xl">
           <div className="flex justify-center">
             <PhasorLogo size={44} />
           </div>
@@ -815,7 +834,7 @@ export function App() {
           <button
             type="button"
             onClick={() => setAuthRetryTick((n) => n + 1)}
-            className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-2xl bg-slate-900 py-2.5 text-xs font-semibold text-white transition hover:bg-slate-800"
+            className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-2xl bg-[var(--control-primary)] py-2.5 text-xs font-semibold text-[var(--control-primary-fg)] transition hover:opacity-92"
           >
             <span>{isZh ? '重新连接' : 'Retry Connection'}</span>
           </button>
@@ -873,15 +892,15 @@ export function App() {
               onClick={() => setShowTargetMenu((v) => !v)}
               className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium transition ${
                 activeTargetId !== 'local'
-                  ? 'bg-violet-500/10 text-violet-800 ring-[0.5px] ring-violet-500/20 hover:bg-violet-500/15'
-                  : 'bg-black/[0.035] text-slate-600 hover:bg-black/[0.06] hover:text-slate-900'
+                  ? 'bg-[var(--surface-card)] text-slate-800 ring-[0.5px] ring-[var(--phasor-accent-border)] shadow-2xs hover:bg-sky-50/60'
+                  : 'bg-[var(--surface-subtle)]/85 text-slate-600 ring-[0.5px] ring-[var(--border-subtle)] hover:bg-[var(--surface-card)] hover:text-slate-900'
               }`}
               title={t.settings.remoteTab.targetsTitle}
             >
               {switchingTargetId ? (
                 <Loader2 className="h-3 w-3 animate-spin text-slate-600" />
               ) : activeTargetId !== 'local' ? (
-                <Server className="h-3 w-3 text-violet-600" />
+                <Server className="h-3 w-3 text-sky-600" />
               ) : (
                 <Cpu className="h-3 w-3 text-slate-400" />
               )}
@@ -901,7 +920,7 @@ export function App() {
                   onClick={() => setShowTargetMenu(false)}
                   className="fixed inset-0 z-40 cursor-default"
                 />
-                <div className="absolute top-full left-0 z-50 mt-1.5 w-64 rounded-2xl border border-slate-200/90 bg-white p-1.5 shadow-xl">
+                <div className="absolute top-full left-0 z-50 mt-1.5 w-64 rounded-2xl border border-slate-200/90 bg-[var(--surface-card)] p-1.5 shadow-xl">
                   <div className="px-2.5 py-1.5 text-[10px] font-semibold tracking-wide text-slate-400 uppercase">
                     {t.settings.remoteTab.targetsTitle}
                   </div>
@@ -998,7 +1017,7 @@ export function App() {
                   <>
                     <Icon
                       strokeWidth={1.75}
-                      className={`h-3.5 w-3.5 ${active ? 'text-slate-900' : 'text-slate-400'}`}
+                      className={`h-3.5 w-3.5 ${active ? 'text-[var(--phasor-accent)]' : 'text-slate-400'}`}
                     />
                     <span className="hidden sm:inline">{tab.label}</span>
                   </>
@@ -1008,7 +1027,7 @@ export function App() {
           />
         </nav>
 
-        {/* Right Controls — Quiet Ghost Actions */}
+        {/* Right Controls — Quiet Unified Porcelain Actions */}
         <div className="apple-no-drag flex min-w-0 shrink-0 items-center gap-1 text-xs">
           {!connected && (
             <div
@@ -1033,9 +1052,9 @@ export function App() {
               type="button"
               onClick={() => setShowUpdateModal(true)}
               title={`${t.app.updateModalTitle} (v${appUpdateInfo.latestVersion})`}
-              className="hidden shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-emerald-500/10 px-2.5 py-1 text-[11px] font-medium text-emerald-800 ring-[0.5px] ring-emerald-500/25 transition hover:bg-emerald-500/15 sm:inline-flex"
+              className="hidden shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-[var(--surface-card)] px-2.5 py-1 text-[11px] font-medium text-slate-800 ring-[0.5px] ring-[var(--border-subtle)] shadow-2xs transition hover:bg-emerald-50/70 sm:inline-flex"
             >
-              <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500" />
+              <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-600" />
               <span>v{appUpdateInfo.latestVersion}</span>
             </button>
           )}
@@ -1045,7 +1064,7 @@ export function App() {
             onClick={() => setShowCreateModal(true)}
             title={t.board.newTask}
             aria-label={t.board.newTask}
-            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-slate-900 text-white shadow-2xs transition active:scale-95 md:hidden"
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--control-primary)] text-[var(--control-primary-fg)] shadow-2xs transition active:scale-95 md:hidden"
           >
             <Plus strokeWidth={2} className="h-4 w-4" />
           </button>
@@ -1053,7 +1072,7 @@ export function App() {
           <div
             className={`inline-flex shrink-0 items-center overflow-hidden rounded-lg transition ${
               botEnabled
-                ? 'bg-emerald-500/10 text-emerald-800 ring-[0.5px] ring-emerald-500/20'
+                ? 'bg-[var(--surface-card)]/90 text-slate-800 ring-[0.5px] ring-[var(--border-subtle)] shadow-2xs'
                 : 'text-slate-600 hover:bg-black/[0.04]'
             }`}
           >
@@ -1066,10 +1085,10 @@ export function App() {
               <span className="relative flex items-center">
                 <Bot
                   strokeWidth={1.75}
-                  className={`h-3.5 w-3.5 ${botEnabled ? 'text-emerald-600' : 'text-slate-500'}`}
+                  className={`h-3.5 w-3.5 ${botEnabled ? 'text-slate-700' : 'text-slate-500'}`}
                 />
                 {botEnabled && (
-                  <span className="absolute -top-0.5 -right-0.5 h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                  <span className="absolute -top-0.5 -right-0.5 h-1.5 w-1.5 rounded-full bg-emerald-600" />
                 )}
               </span>
               <span className="hidden min-[1180px]:inline">
@@ -1087,7 +1106,7 @@ export function App() {
               title={botEnabled ? t.botDock.disableBtn : t.botDock.enableBtn}
               className={`hidden border-l px-1.5 py-1 transition sm:inline-flex ${
                 botEnabled
-                  ? 'border-emerald-500/20 text-emerald-700 hover:bg-emerald-500/10'
+                  ? 'border-[var(--border-subtle)] text-emerald-700 hover:bg-emerald-500/10'
                   : 'border-black/[0.06] text-slate-400 hover:text-slate-700'
               }`}
             >
@@ -1099,11 +1118,11 @@ export function App() {
             type="button"
             onClick={() => setShowCommandPalette(true)}
             title={isZh ? '全局命令面板与全文搜索 (Ctrl + K)' : 'Command Palette & Search (Ctrl + K)'}
-            className="hidden shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-black/[0.035] px-2 py-1 text-[11.5px] font-medium text-slate-600 transition hover:bg-black/[0.06] hover:text-slate-950 sm:inline-flex"
+            className="hidden shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-[var(--surface-subtle)]/90 px-2 py-1 text-[11.5px] font-medium text-slate-600 ring-[0.5px] ring-[var(--border-subtle)] transition hover:bg-[var(--surface-card)] hover:text-slate-950 sm:inline-flex"
           >
             <Search strokeWidth={1.75} className="h-3.5 w-3.5 shrink-0 text-slate-500" />
             <span className="hidden min-[1240px]:inline">{isZh ? '搜索' : 'Search'}</span>
-            <kbd className="rounded bg-white/80 px-1 py-0 font-mono text-[10px] text-slate-400 ring-[0.5px] ring-slate-900/10">
+            <kbd className="rounded bg-[var(--surface-card)] px-1 py-0 font-mono text-[10px] text-slate-400 ring-[0.5px] ring-[var(--border-subtle)]">
               ⌘K
             </kbd>
           </button>
@@ -1114,7 +1133,7 @@ export function App() {
             title={t.app.openArena}
             className="hidden shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2 py-1 text-[12px] font-medium text-slate-600 transition hover:bg-black/[0.045] hover:text-slate-950 sm:inline-flex"
           >
-            <Trophy strokeWidth={1.75} className="h-3.5 w-3.5 shrink-0 text-amber-500" />
+            <Trophy strokeWidth={1.75} className="h-3.5 w-3.5 shrink-0 text-slate-500" />
             <span className="hidden min-[1240px]:inline">{t.app.arena}</span>
           </button>
 
@@ -1158,7 +1177,7 @@ export function App() {
             title={showInspector ? t.app.hideInspector : t.app.showInspector}
             className={`hidden h-7 w-7 shrink-0 items-center justify-center rounded-lg transition md:inline-flex ${
               showInspector
-                ? 'bg-black/[0.06] text-slate-900'
+                ? 'bg-[var(--surface-card)] text-slate-900 ring-[0.5px] ring-[var(--border-subtle)] shadow-2xs'
                 : 'text-slate-500 hover:bg-black/[0.045] hover:text-slate-900'
             }`}
           >
@@ -1215,8 +1234,8 @@ export function App() {
           </div>
         )}
 
-        {/* Inset White Porcelain Sheet */}
-        <div className="phasor-inset-canvas flex min-w-0 flex-1 overflow-hidden bg-white md:mr-2 md:rounded-2xl">
+        {/* Inset Porcelain Sheet */}
+        <div className="phasor-inset-canvas flex min-w-0 flex-1 overflow-hidden bg-[var(--surface-card)] md:mr-2 md:mb-0.5 md:rounded-2xl">
           <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
             {isMobileViewport && mobileScreen === 'home' ? (
               <MobileAppHome

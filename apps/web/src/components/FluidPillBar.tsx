@@ -33,15 +33,15 @@ export function FluidPillBar<T extends string>({
 
   const containerChrome =
     variant === 'header'
-      ? 'rounded-xl bg-black/[0.045] p-1 backdrop-blur-xl shadow-[inset_0_0.5px_1px_rgba(15,23,42,0.08)]'
+      ? 'rounded-xl bg-[var(--surface-subtle)]/90 p-1 backdrop-blur-xl ring-[0.5px] ring-[var(--border-subtle)] shadow-[inset_0_0.5px_1px_rgba(31,29,26,0.05)]'
       : variant === 'cards'
-        ? 'rounded-2xl bg-black/[0.045] p-1.5 backdrop-blur-xl shadow-[inset_0_0.5px_1px_rgba(15,23,42,0.08)]'
-        : 'rounded-xl bg-black/[0.045] p-1 shadow-[inset_0_0.5px_1px_rgba(15,23,42,0.07)]';
+        ? 'rounded-2xl bg-[var(--surface-subtle)]/90 p-1.5 backdrop-blur-xl ring-[0.5px] ring-[var(--border-subtle)] shadow-[inset_0_0.5px_1px_rgba(31,29,26,0.05)]'
+        : 'rounded-xl bg-[var(--surface-subtle)]/85 p-1 ring-[0.5px] ring-[var(--border-subtle)] shadow-[inset_0_0.5px_1px_rgba(31,29,26,0.04)]';
 
   const indicatorChrome =
     variant === 'cards'
-      ? 'rounded-xl bg-white shadow-[0_1px_3px_rgba(15,23,42,0.08),0_4px_12px_rgba(15,23,42,0.05),inset_0_0.5px_0_rgba(255,255,255,0.92)] ring-[0.5px] ring-slate-900/[0.06]'
-      : 'rounded-[9px] bg-white shadow-[0_1px_3px_rgba(15,23,42,0.08),0_4px_12px_rgba(15,23,42,0.04),inset_0_0.5px_0_rgba(255,255,255,0.92)] ring-[0.5px] ring-slate-900/[0.06]';
+      ? 'rounded-xl bg-[var(--surface-card)] shadow-[0_1px_3px_rgba(31,29,26,0.07),0_4px_12px_rgba(31,29,26,0.04),inset_0_0.5px_0_rgba(255,255,255,0.9)] ring-[0.5px] ring-[var(--border-subtle)]'
+      : 'rounded-[9px] bg-[var(--surface-card)] shadow-[0_1px_3px_rgba(31,29,26,0.07),0_4px_12px_rgba(31,29,26,0.035),inset_0_0.5px_0_rgba(255,255,255,0.9)] ring-[0.5px] ring-[var(--border-subtle)]';
 
   return (
     <div

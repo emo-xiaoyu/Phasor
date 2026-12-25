@@ -480,7 +480,7 @@ export function VoiceTab() {
           </button>
         </div>
 
-        <div className="mt-3 rounded-xl border border-slate-100 bg-[#F8F9FB] p-3">
+        <div className="mt-3 rounded-xl border border-slate-100 bg-[var(--surface-subtle)] p-3">
           <div className="text-[11px] font-medium text-slate-600">
             {isZh ? '热词纠偏演练' : 'Hotword Correction Playground'}
           </div>

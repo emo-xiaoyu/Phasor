@@ -289,7 +289,7 @@ export function WorkflowStudioModal({ onClose }: { onClose: () => void }) {
               </div>
             )}
 
-            <div className="min-h-64 flex-1 bg-[#F5F6F8]">
+            <div className="min-h-64 flex-1 bg-[var(--surface-bg)]">
               <ReactFlow nodes={flowNodes} edges={flowEdges} fitView nodesDraggable={false}>
                 <Background gap={18} color="#cbd5e1" />
                 <Controls showInteractive={false} />

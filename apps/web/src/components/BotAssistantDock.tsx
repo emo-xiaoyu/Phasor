@@ -247,7 +247,7 @@ function BotAssistantPanel({ mode }: { mode: 'dock' | 'workspace' }) {
   };
 
   const outerClass = isWorkspace
-    ? 'flex flex-1 flex-col overflow-hidden bg-[#F7F8FA]'
+    ? 'flex flex-1 flex-col overflow-hidden bg-[var(--surface-bg)]'
     : 'apple-glass-panel flex h-full w-full flex-col overflow-hidden rounded-2xl';
 
   const contentWrapClass = isWorkspace ? 'mx-auto w-full max-w-4xl' : 'w-full';

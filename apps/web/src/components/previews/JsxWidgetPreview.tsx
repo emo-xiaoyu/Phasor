@@ -722,11 +722,11 @@ ${
         }
       >
         {modalTab === 'code' ? (
-          <pre className="min-h-0 flex-1 overflow-auto bg-[#FAFBFD] p-4 font-mono text-[12px] leading-relaxed text-slate-800">
+          <pre className="min-h-0 flex-1 overflow-auto bg-[var(--surface-inspector)] p-4 font-mono text-[12px] leading-relaxed text-slate-800">
             <code>{code}</code>
           </pre>
         ) : (
-          <div className="flex min-h-0 flex-1 items-center justify-center overflow-auto bg-[#F5F6F8] bg-[radial-gradient(#cbd5e1_1px,transparent_1px)] [background-size:18px_18px] p-4 sm:p-6">
+          <div className="flex min-h-0 flex-1 items-center justify-center overflow-auto bg-[var(--surface-bg)] bg-[radial-gradient(var(--color-slate-300)_1px,transparent_1px)] [background-size:18px_18px] p-4 sm:p-6">
             <div
               style={{
                 width: modalFrameWidth ? `${modalFrameWidth}px` : '100%',
