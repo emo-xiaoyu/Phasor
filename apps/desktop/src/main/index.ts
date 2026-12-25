@@ -297,7 +297,7 @@ function registerIpcHandlers(): void {
   });
 
   ipcMain.handle('phasor:mini-hud-open-main', async (_event, payload: unknown) => {
-    await showMainWindow();
+    await showMainWindow(true);
     if (mainWindow && !mainWindow.isDestroyed() && payload && typeof payload === 'object') {
       mainWindow.webContents.send('phasor:mini-hud-navigate', payload);
     }
@@ -633,9 +633,17 @@ async function createMainWindow(daemonUrl: string): Promise<BrowserWindow> {
   return win;
 }
 
-async function showMainWindow(): Promise<void> {
+async function showMainWindow(smoothFade = false): Promise<void> {
   cancelTrayReclaimTimer();
   if (mainWindow && !mainWindow.isDestroyed()) {
+    const wasHiddenOrMin = !mainWindow.isVisible() || mainWindow.isMinimized();
+    if (smoothFade && wasHiddenOrMin) {
+      try {
+        mainWindow.setOpacity(0.28);
+      } catch {
+        // Ignore platform opacity errors
+      }
+    }
     if (!mainWindow.isVisible()) {
       mainWindow.show();
     }
@@ -643,6 +651,20 @@ async function showMainWindow(): Promise<void> {
       mainWindow.restore();
     }
     mainWindow.focus();
+    if (smoothFade && wasHiddenOrMin) {
+      const steps = [0.55, 0.78, 0.92, 1];
+      steps.forEach((op, idx) => {
+        setTimeout(() => {
+          if (mainWindow && !mainWindow.isDestroyed()) {
+            try {
+              mainWindow.setOpacity(op);
+            } catch {
+              // Ignore
+            }
+          }
+        }, (idx + 1) * 28);
+      });
+    }
     return;
   }
   if (!activeDaemonUrl) return;

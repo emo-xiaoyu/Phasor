@@ -234,10 +234,15 @@ declare global {
       miniHudSetFocusable?: (focusable: boolean) => void;
       miniHudOpenMain?: (payload?: {
         taskId?: string | null;
+        botGroupId?: string | null;
         openSettingsTab?: string | null;
       }) => Promise<boolean>;
       onMiniHudNavigate?: (
-        callback: (payload: { taskId?: string | null; openSettingsTab?: string | null }) => void
+        callback: (payload: {
+          taskId?: string | null;
+          botGroupId?: string | null;
+          openSettingsTab?: string | null;
+        }) => void
       ) => () => void;
     };
   }

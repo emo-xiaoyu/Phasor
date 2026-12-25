@@ -25,12 +25,14 @@ describe('MiniHudSettingsSchema', () => {
     expect(parsed.idleDisplay).toBe('sleeping-bot');
   });
 
-  it('supports all 16 switchable form factors', () => {
-    expect(MINI_HUD_FORM_FACTORS).toHaveLength(16);
+  it('supports all 8 curated switchable form factors and falls back cleanly from legacy forms', () => {
+    expect(MINI_HUD_FORM_FACTORS).toHaveLength(8);
     for (const formFactor of MINI_HUD_FORM_FACTORS) {
       const parsed = MiniHudSettingsSchema.parse({ formFactor });
       expect(parsed.formFactor).toBe(formFactor);
     }
+    const migrated = MiniHudSettingsSchema.parse({ formFactor: 'folded-spine' });
+    expect(migrated.formFactor).toBe('edge-capsule');
   });
 
   it('keeps backward compatibility when legacy PhasorSettings omits miniHud', () => {

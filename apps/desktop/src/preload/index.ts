@@ -124,14 +124,25 @@ contextBridge.exposeInMainWorld('phasorDesktop', {
   },
   miniHudOpenMain: (payload?: {
     taskId?: string | null;
+    botGroupId?: string | null;
     openSettingsTab?: string | null;
   }): Promise<boolean> => ipcRenderer.invoke('phasor:mini-hud-open-main', payload ?? {}),
   onMiniHudNavigate: (
-    callback: (payload: { taskId?: string | null; openSettingsTab?: string | null }) => void
+    callback: (payload: {
+      taskId?: string | null;
+      botGroupId?: string | null;
+      openSettingsTab?: string | null;
+    }) => void
   ): (() => void) => {
     const listener = (_event: Electron.IpcRendererEvent, payload: unknown) => {
       if (payload && typeof payload === 'object') {
-        callback(payload as { taskId?: string | null; openSettingsTab?: string | null });
+        callback(
+          payload as {
+            taskId?: string | null;
+            botGroupId?: string | null;
+            openSettingsTab?: string | null;
+          }
+        );
       }
     };
     ipcRenderer.on('phasor:mini-hud-navigate', listener);
