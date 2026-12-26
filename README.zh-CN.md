@@ -21,12 +21,13 @@
   <img src="https://img.shields.io/badge/React-19-0EA5E9?style=flat-square&logo=react&logoColor=white" alt="React 19" />
   <img src="https://img.shields.io/badge/Electron-34-47848F?style=flat-square&logo=electron&logoColor=white" alt="Electron 34" />
   <img src="https://img.shields.io/badge/Unified_ACP-v1.0-10B981?style=flat-square" alt="Unified ACP v1.0" />
-  <img src="https://img.shields.io/badge/Built--in_MCP-55_Tools-6366F1?style=flat-square" alt="Built-in MCP 55 Tools" />
+  <img src="https://img.shields.io/badge/Built--in_MCP-66_Tools-6366F1?style=flat-square" alt="Built-in MCP 66 Tools" />
 </p>
 
 <p>
   <a href="#-多平台安装包下载">全端下载与手机 App</a> ·
   <a href="#-实机操作演示">实机演示</a> ·
+  <a href="#1-桌面浮窗-agent-hub灵动-mini-hud与宣瓷光丝流协作剧场">桌面浮窗 Agent Hub</a> ·
   <a href="#-核心特色与实机截图">核心截图与远程控制</a> ·
   <a href="#-已接入的-agent-引擎矩阵">支持引擎</a> ·
   <a href="#-内置-mcp-与-skills-能力底座">MCP &amp; Skills</a> ·
@@ -44,7 +45,7 @@
 
 ## 📦 多平台安装包下载
 
-前往 [**GitHub Releases**](https://github.com/emo-xiaoyu/Phasor/releases) 一键下载各平台桌面客户端（内置独立后台 Daemon，开箱即用）以及原生 **Android / iOS** 伴侣 App：
+前往 [**GitHub Releases**](https://github.com/emo-xiaoyu/Phasor/releases) 一键下载各平台桌面客户端（内置独立后台 Daemon 与桌面浮窗 Agent Hub，开箱即用）以及原生 **Android / iOS** 伴侣 App：
 
 | 平台 | 架构 / 客户端形态 | 安装包格式 | 下载与商店入口 |
 | :--- | :--- | :--- | :--- |
@@ -96,11 +97,24 @@
 
 ## ✨ 核心特色与实机截图
 
-### 1. 多 Agent 编排 2.0：并行 · 串行 · 阶段汇聚 DAG · 迭代对抗闭环
+### 1. 桌面浮窗 Agent Hub（灵动 Mini HUD）与宣瓷光丝流协作剧场
 
-- **四种编排原语全面贯通**：支持 **并行（`parallel`）**、**串行流水线（`sequential`）**、**先并后串阶段汇聚菱形 DAG（`dag`）** 以及 **有限轮次迭代审查 / 交叉辩论闭环（`loop`）**；支持手动 `@claude @codex @omp` 与主控智能体调用 `phasor_delegate_agents` 自主调度。
-- **显式优先与调度可解释**：用户明确指定的调度拓扑永远优先，卡片顶部自动呈现 `按指令调度` / `自主调度` 理由徽标；左侧主会话节点以光学光纤与汇聚曲线精准连接每一阶段卡片，全部完成后自动唤醒总控智能体汇总。
-- **协作子主题隔离（`+ 新建子主题`）**：可为并行改代码任务一键派生共享父目录或独立 Git Worktree（`phasor/sub-*` 分支），零冲突并发交付并安全合并回主分支。
+- **13 款品牌灵动徽章 / 灵宠 & 4 种画风自由切换**：主窗口最小化或常驻桌面置顶时，在屏幕边缘实时驻留可交互的智能体小队——原生定制 **Claude、Codex、DeepSeek、Antigravity、Gemini、Qwen、CodeBuddy、WorkBuddy、Grok、OpenCode、Pi、OMP、Kimi** 共 13 款矢量形象，支持 **灵动徽章（Brand Glyph）/ 瓷感灵宠 / 精致像素 / 官方 Logo** 4 种画风，配备 8 态实时微表情（待命 / 执行 / 深思 / 求审 / 完成 / 异常 / 休眠 / 彩蛋）与全局光标眼球跟随。
+- **8 种精选桌面贴边形态**：支持上下左右四条屏幕边缘磁吸停靠，一键切换 **边缘胶囊、顶部灵动岛、任务栏桌宠、磁吸半圆星盘、协作引力星群、液态水银珠（SVG 融球动效）、探头折扇扑克、微缩翻页桌牌**，全员闲置时可自动收拢为 4px 磁吸呼吸边线。
+- **宣瓷光丝流多 Agent 协作剧场**：当智能体之间发生 **光丝内联委派、光珠接力交棒、多路扇出协同、声纹圆桌合议** 时，浮窗自动点亮渐变光学丝线与矢量声纹联动演出。
+- **零切窗悬浮操控闭环**：支持直接**拖拽文本/文件投喂给任意浮窗 Agent** 发起后台执行、按住 `Shift` 多选 Agent 一键开启并行委派或 **AI 方案擂台**、在展开卡片中原地处理权限审批与 HITL 提问、一键合并协作子主题回 `main`、向 Agent 聊天室实时插话，以及查看全员 5h/周周期额度光环与桌面轻提示气泡。
+
+<div align="center">
+  <img src="./docs/assets/screenshot-agent-hub.png" alt="Phasor 桌面浮窗 Agent Hub 宣瓷光丝流协作舞台与 8 种精选桌面形态" width="100%" />
+</div>
+
+---
+
+### 2. 多 Agent 编排 2.0、AI 方案擂台（Agent Arena）& 一键 PR / CI 自动修复闭环
+
+- **四种编排原语全面贯通**：支持 **并行（`parallel`）**、**串行流水线（`pipeline`）**、**先并后串阶段汇聚菱形 DAG（`dag`）** 以及 **有限轮次迭代审查 / 交叉辩论闭环（`loop`）**；支持手动 `@claude @codex @omp` 与主控智能体调用 `phasor_delegate_agents` 自主调度。
+- **AI 方案擂台（Agent Arena）**：将同一需求一键并行派发给 2～3 个不同引擎在各自隔离 Git Worktree 中独立实现并自动跑单测，在专属对比面板中并排审阅 Diff、单测通过徽标、耗时与 Token 成本，一键「采纳胜出方案」合并进主分支并自动清理其余 Worktree。
+- **协作子主题隔离 & 一键 PR + CI 失败自动修复**：支持派生隔离 Git Worktree（`phasor/sub-*` 分支），工作台内一键起草创建 GitHub / GitLab PR、实时追踪 CI Checks 状态，并在 CI 失败时自动拉取报错日志交由当前 Agent 修复并重新推送。
 
 <div align="center">
   <img src="./docs/assets/screenshot-delegation-drawer.png" alt="Antigravity 主控先并后串阶段汇聚 DAG 内联委派实景" width="100%" />
@@ -108,11 +122,11 @@
 
 ---
 
-### 2. 远程控制、免配置外网 HTTPS 隧道 & 原生 Android / iOS 移动端 App
+### 3. 远程控制、免配置外网 HTTPS 隧道 & 原生 Android / iOS 移动端 App
 
-- **手机与桌面端实时协同**：外出或离开工位时，随时在手机上查看桌面端全部任务的流式进展、一键审批工具权限、回复交互式澄清提问（HITL）、追问内联委派专家、合并协作子主题、审阅彩色 Git Diff 并下发新任务——所有 Agent、Git Worktree 与本地代码工具均在你的桌面主机安全执行。
+- **手机与桌面端实时协同**：外出或离开工位时，随时在手机上查看桌面端全部任务的流式进展、一键审批工具权限与浏览器站点放行（Browser Origin Guard）或远程急停、回复交互式澄清提问（HITL）、追问内联委派专家、合并协作子主题、审阅彩色 Git Diff 并下发新任务——所有 Agent、Git Worktree 与本地代码工具均在你的桌面主机安全执行。
 - **一键远程穿透与 6 位一次性扫码配对**：支持免重启热切换 **局域网直连**、**Cloudflare 临时 / 固定域名 HTTPS 隧道**（零配置自动安装 `cloudflared`）以及 **Tailscale Serve HTTPS**；全程采用 5 分钟一次性 6 位扫码配对码、多设备独立吊销、HttpOnly Cookie 鉴权与一次性 WebSocket 票据（`/api/auth/ws-ticket`）。
-- **原生双端伴侣 App + 免安装 PWA**：全新打造原生 **Android**（Kotlin + Jetpack Compose · Material 3 Expressive）与 **iOS**（SwiftUI · 液态玻璃）伴侣客户端（[`apps/mobile/`](./apps/mobile/README.md)），内置硬件级密钥库加密（Keystore / Keychain）、Face ID / 指纹应用锁、原生扫码器与桌面小组件，同时支持任意手机浏览器免安装 PWA 直连。
+- **原生双端伴侣 App + 免安装 PWA**：原生 **Android**（Kotlin + Jetpack Compose · Material 3 Expressive）与 **iOS**（SwiftUI · 液态玻璃）伴侣客户端（[`apps/mobile/`](./apps/mobile/README.md)），内置硬件级密钥库加密（Keystore / Keychain）、Face ID / 指纹应用锁、原生扫码器与桌面小组件，同时支持任意手机浏览器免安装 PWA 直连。
 
 <div align="center">
   <img src="./docs/assets/screenshot-remote-mobile.png" alt="Phasor 桌面端远程访问配对二维码、HTTPS 隧道与手机端实机界面" width="100%" />
@@ -120,10 +134,11 @@
 
 ---
 
-### 3. 全引擎聊天内联交互预览、办公文档渲染 & 无损回退
+### 4. 全引擎聊天内联预览、浏览器实时操控 HUD & 无损回退
 
-- **对话流原生渲染富交互内容**：无论底层使用 **Antigravity、Claude Code、Codex CLI、CodeBuddy、OMP、OpenCode、Pi、DeepSeek Harness** 还是自定义 ACP Agent，均可在聊天流中**直接运行可交互的 `html-preview` / `html` / `jsx` / `mermaid` / `svg` / Three.js 3D 卡片**，以及 **Excel / Word / PowerPoint / PDF** 文档卡片与本地音视频。
-- **长对话高效操控**：内置左侧悬浮**对话楼层导航**（支持上/下轮快速定位）、**一键撤回至输入框无损回退**（完整保留原文字与图片附件，并截断该轮之后的历史与过程树）、以及自定义用户消息气泡风格。
+- **对话流原生渲染富交互内容**：无论底层使用 **Antigravity、Claude Code、Codex CLI、Qwen Code、Grok、WorkBuddy、CodeBuddy、OMP、OpenCode、Pi、DeepSeek Harness** 还是自定义 ACP Agent，均可在聊天流中**直接运行可交互的 `html-preview` / `html` / `jsx` / `mermaid` / `svg` / Three.js 3D 卡片**，以及 **Excel / Word / PowerPoint / PDF** 文档卡片与本地音视频。
+- **内置浏览器子代理、实时 HUD 与时间轴录制回放**：配备原生 CDP 浏览器操控 HUD、Set-of-Mark（SoM）编号截图、Origin Guard 跨站护栏与步骤时间轴抽屉，并支持把跑通的操作时间轴一键保存为可复用回归 Recipe（`phasor_browser_recipes`）。
+- **长对话高效操控**：全局 **`Ctrl+K` 命令面板与跨会话全文搜索**、左侧悬浮**对话楼层导航**、**一键撤回至输入框无损回退**，以及零文本重排推拉的右侧五合一工作台（`文件 / Git / 过程树 / 浏览器 / 终端`，搭载 120fps `rAF` 跟手分割线）。
 
 <div align="center">
   <img src="./docs/assets/screenshot-workbench-preview.png" alt="全引擎聊天内联交互预览与对话楼层导航" width="100%" />
@@ -131,9 +146,9 @@
 
 ---
 
-### 4. 空间画布：多引擎并行窗口全景同屏协作
+### 5. 空间画布：多引擎并行窗口全景同屏协作
 
-基于 `@xyflow/react` 的二维无限画布，可将 **Antigravity、Claude Code、Codex CLI、OMP、OpenCode、Pi CLI** 等多个并发任务窗口自由并排展开、同屏观察实时流式输出与内联预览卡片，并配备小地图导航、预设排版、框选编组与一键广播控制。
+基于 `@xyflow/react` 的二维无限画布，可将 **Antigravity、Claude Code、Codex CLI、Qwen Code、Grok、OMP、OpenCode、Pi CLI** 等多个并发任务窗口自由并排展开、同屏观察实时流式输出与内联预览卡片，并配备小地图导航、预设排版、框选编组与 Daemon 级画布流水线编排。
 
 <div align="center">
   <img src="./docs/assets/screenshot-canvas-view.png" alt="空间画布多引擎并排同屏协作" width="100%" />
@@ -141,9 +156,9 @@
 
 ---
 
-### 5. 任务看板 2.0 & 安全归档恢复闭环
+### 6. 任务看板 2.0 & 安全归档恢复闭环
 
-- **任务看板 2.0**：`待开始 / 执行中 / 待验收 / 已完成` 四列全息视图，支持拖入列自动开跑或自动代码预审、异常与待审批显性置顶、按项目/Agent 泳道切换、心跳巡检与 DAG 工作流编排。
+- **任务看板 2.0**：`待开始 / 执行中 / 待验收 / 已完成` 四列全息视图，搭载丝滑 FLIP 跨列归位动画，支持拖入列自动开跑或自动代码预审、异常与待审批显性置顶、按项目/Agent 泳道切换、心跳巡检与带硬预算熔断的 DAG 可视化工作流。
 - **安全删除归档与恢复**：删除任务时弹出清晰二选一确认框，支持「归档（保留记录随时恢复）」与「永久删除」，左侧边栏底部提供独立**已归档**视图与一键恢复入口；底层同步保留完整 JSONL 过程树（`id → parentId`）用于溯源与任意节点 Fork。
 
 <div align="center">
@@ -152,23 +167,24 @@
 
 ---
 
-### 6. 8 款「活态巡航」主会话派发图标 & 个性化外观定制
+### 7. 宣瓷暖雾视觉、宣瓷丝滑交互体系、官方主题包 & 本地插件工坊
 
-内置 **8 款 Phasor 专属主会话派发图标**（幻彩相位结 / 光学液态结 / 全息星盘徽章 / 棱镜折光晶 / 量子陀螺仪 / 极光莲瓣核 / 神经星图阵 / 双星相位结），全系搭载「活态巡航」四态实时动效（执行中 / 已完成 / 执行失败 / 中断限流），配合 4 套用户消息气泡预设与统一毛玻璃设置中心，细节拉满。
+- **宣瓷暖雾（Warm Alabaster）与宣瓷丝滑交互体系（Porcelain Silk Motion）**：全站统一 `#F6F4EF` 宣瓷暖雾质感底色，搭配 `150ms～260ms` 高阻尼零晃动物理弹簧、零重排空间滑轨、共享 `layoutId` 跟手滑动胶囊、丝滑折叠手风琴以及全站弹窗/抽屉/右键菜单完整进退场生命线。
+- **零代码精品主题包 & 本地插件市场**：内置 `宣瓷暖雾`、`精密工坊（Studio Porcelain）`、`极简曜瓷`、`液态玻璃` 等零代码主题包与 8 款活态巡航派发图标；支持在隔离 Worker 插件宿主中零 PR 本地创建或安装插件（内置 `arch-radar`、`dep-audit`、`pr-guard`、`api-studio` 四大工程插件）。
 
 <div align="center">
-  <img src="./docs/assets/screenshot-settings-hub-icons.png" alt="8 款活态巡航主会话派发图标与消息气泡样式设置" width="100%" />
+  <img src="./docs/assets/screenshot-settings-hub-icons.png" alt="8 款活态巡航主会话派发图标与宣瓷主题外观设置" width="100%" />
 </div>
 
 ---
 
-### 7. 12+ 引擎统一管控、多账号隔离池 & 用量费用统计仪表盘
+### 8. 13+ 引擎统一管控、多账号隔离池 & 用量费用统计仪表盘
 
 - **外部智能体与引擎中心**：一键检测/安装/升级全部主流 CLI，支持官方 OAuth / API Key / 第三方服务商（OpenAI / Anthropic / Responses 三协议内存分发，不改原生配置），实时监测 5h / 周双周期额度并在限流时自动交棒。
 - **统计与使用情况仪表盘**：本地统计各智能体与模型的调用次数、成功率、Token 消耗、近 12 周活跃热力图以及 **CNY / USD 估算费用**，支持 CSV / JSON 导出。
 
 <div align="center">
-  <img src="./docs/assets/screenshot-settings-engines.png" alt="11+ 外部智能体与引擎统一管理中心" width="100%" />
+  <img src="./docs/assets/screenshot-settings-engines.png" alt="13+ 外部智能体与引擎统一管理中心" width="100%" />
   <br /><br />
   <img src="./docs/assets/screenshot-settings-usage.png" alt="用量、热力图与费用统计仪表盘" width="100%" />
 </div>
@@ -182,28 +198,31 @@
 | **Antigravity (`agy`)** | Tier A · Native ACP | ACP（推荐） / Native | 双向审批、明文思考、5h/周额度探针、原生斜杠命令、多模态、安全单通道凭据防冲突 |
 | **Claude Code** | Tier B · Hybrid Bridge | Native（推荐） / ACP 桥接 | 明文思考、子代理轨迹追踪、自定义命令扫描、服务商分发、多账号槽位 |
 | **Codex CLI** | Tier B · Hybrid Bridge | Native JSON-RPC / ACP 桥接 | `app-server` 双向会话、5h/周额度探针、服务商分发、审批拦截 |
+| **Qwen Code (`qwen`)** | Tier A · Native ACP | ACP | 标准 ACP 全流式、Agent Hub 专属灵动徽章/灵宠、Skills 与 MCP 自动同步 |
+| **Grok (`grok`)** | Tier A · Native ACP | ACP | 原生 ACP 流式、动态模型与推理强度、官方额度重置卡片、服务商内存分发 |
 | **OMP (`omp`)** | Tier A · Native ACP | ACP | 原生 ACP 全流式、内置 MCP 与多模态、高速低延迟编排节点 |
 | **CodeBuddy** | Tier A · Native ACP | ACP | 原生 ACP 全流式、额度/点数追踪、内置 MCP 与内联预览 |
+| **WorkBuddy** | Tier B · Native Stream | Native Stream | 桌面引擎原生流集成、实时点数刷新、Skills 与 MCP 同步 |
 | **Kimi CLI** | Tier A · Native ACP | ACP | 原生 ACP 接入、Skills 自动同步、原生 MCP 同步 |
 | **Gemini CLI** | Tier A · Native ACP | ACP | 标准 ACP、动态模型与斜杠命令发现 |
 | **OpenCode** | Tier A · Native ACP | ACP | 标准 ACP、子会话步骤追踪、多厂商服务商分发（64k 输出 + 视觉） |
-| **Pi CLI** | Tier B · Hybrid Bridge | Native Stream | 实时思考流、自定义扩展子代理、多厂商服务商分发（64k 输出） |
+| **Pi CLI** | Tier B · Hybrid Bridge | Native Stream | 交互式浏览器 OAuth 登录、实时思考流、托管扩展（委派 / 浏览器 / 桌面控制） |
 | **DeepSeek Harness (`dsh`)** | Tier A · Managed ACP | ACP / Native | Phasor 托管运行时、20 轮工具循环 + 强制总结、多模态看图、内置联网 |
-| **自定义 ACP Agent** | Tier A · Custom ACP | Standard ACP | 设置页一键添加任意支持 ACP 协议的第三方或自研 Agent，实时握手探测 |
-| **Phasor Simulator** | Tier C · Built-in | Built-in | 零消耗离线演示、审批演练与回归验证引擎 |
+| **自定义 ACP Agent** | Tier A · Custom ACP | Standard ACP | 内置 Goose / Augment / Cline 等精选预设或自定义 ACP 二进制，实时握手探测 |
+| **Phasor Simulator** | Tier C · Built-in | Built-in | 零消耗离线演示、审批演练、方案擂台与回归验证引擎 |
 
 ---
 
 ## 🧩 内置 MCP 与 Skills 能力底座
 
-### 1 个统一内置 MCP Server：`phasor-workbench`（共 55 个工具）
-Phasor 启动任何 Agent 时都会在运行期**自动挂载**（零侵入，不改原配置）；同时在 **设置 → MCP 服务管理** 支持一键或按需写入 Claude / Antigravity / Gemini / Codex / OMP / OpenCode / CodeBuddy / Kimi 原生配置，方便在独立终端 CLI 中直接调用：
+### 1 个统一内置 MCP Server：`phasor-workbench`（共 66 个工具）
+Phasor 启动任何 Agent 时都会在运行期**自动挂载**（零侵入，不改原配置）；同时在 **设置 → MCP 服务管理** 支持一键或按需写入 Claude / Antigravity / Gemini / Codex / OMP / OpenCode / CodeBuddy / Kimi / Qwen 原生配置，方便在独立终端 CLI 中直接调用：
 
 - **任务与看板 CRUD（10 个）**：`phasor_get_task_context`、`phasor_update_checklist`、`phasor_spawn_subtopic`、`phasor_advance_status`、`phasor_list_tasks`、`phasor_get_task`、`phasor_create_task`、`phasor_update_task_status`、`phasor_start_run`、`phasor_handover_task`
 - **多智能体委派与协作子主题（4 个）**：`phasor_get_orchestration_guide`、`phasor_delegate_agents`、`phasor_spawn_worker`、`phasor_list_workers`
 - **人机协同交互提问 HITL（1 个）**：`phasor_ask_user`（单选/多选/推荐项/自定义输入卡片）
 - **统一实时联网搜索与抓取（2 个）**：`phasor_web_search`、`phasor_web_fetch`（支持 Tavily / Brave / Exa / Serper / Bocha / SearXNG / DuckDuckGo）
-- **内置浏览器自动化（22 个）**：原生 CDP 紧凑无障碍快照（视口/全页/子树，穿透 iframe 与 OOPIF）、Task 隔离后台标签页（`phasor_browser_tabs`）、单帧批处理（`phasor_browser_batch`）、受控 VM 脚本沙箱（`phasor_browser_run`）、人机接力控制权锁（`phasor_browser_handoff`）、文件上传/弹窗处理/页内 `fetch`、可复用 QA Recipe（`phasor_browser_recipes`）及点击、输入、下拉、拖拽、悬浮、按键、等待、审查、滚动、Eval、Console 日志、截屏
+- **内置浏览器自动化与子代理（33 个）**：独立浏览器子代理（`phasor_browser_subagent`）、原生 CDP 紧凑无障碍快照（穿透 iframe 与 OOPIF）、Set-of-Mark 截图与 PDF 导出（`phasor_browser_pdf`）、Task 隔离后台标签页（`phasor_browser_tabs`）、单帧批处理（`phasor_browser_batch`）、受控 VM 脚本沙箱（`phasor_browser_run`）、人机接力锁（`phasor_browser_handoff`）、网络/控制台日志、设备模拟、存储/下载/剪贴板/历史/查找/缩放、文件上传/弹窗处理/页内 `fetch` 及时间轴录制可复用 QA Recipe（`phasor_browser_recipes`）
 - **计算机桌面控制（12 个）**：Windows UI Automation / macOS Accessibility / Linux AT-SPI 窗口列举、聚焦、控件树、截屏、键鼠与剪贴板控制（带安全白/黑名单护栏与 `Ctrl+Shift+X` 紧急制动）
 - **技能指南、交付物与引擎发现（4 个）**：`phasor_get_skill_guide`、`phasor_list_artifacts`、`phasor_read_artifact`、`phasor_list_agents`
 
@@ -222,33 +241,34 @@ Phasor 启动任何 Agent 时都会在运行期**自动挂载**（零侵入，�
 
 ```text
 ┌──────────────────────────────────────────────────────────────────────────────┐
-│            客户端层：Electron 桌面端 / 浏览器 WebUI / 手机端 / IM Bot         │
-│    (React 19 · Bot / 会话 / 任务 · 聊天 / 看板 / 画布 · 五合一工作台 · 双语)   │
+│      客户端层：Electron 桌面端（含 Agent Hub 浮窗）/ WebUI / 手机端 / Bot    │
+│    (React 19 · 宣瓷丝滑交互 · 聊天 / 看板 / 画布 / 擂台 · 五合一工作台)       │
 └────────────────────────────────────▲─────────────────────────────────────────┘
                                      │ HTTP + WebSocket (/ws & /ws/terminal)
 ┌────────────────────────────────────▼─────────────────────────────────────────┐
 │                控制面层：@phasor/daemon (Hono + EventBus)                     │
-│  任务编排 · 光球委派 · 协作子主题 · 55 工具内置 MCP · Bot · Worktree · 终端    │
+│  任务编排 · 方案擂台 · PR/CI 闭环 · 66 工具 MCP · 隔离插件宿主 · Worktree    │
 └────────────────────────────────────▲─────────────────────────────────────────┘
                                      │ 统一 AdapterStreamEvent / AdapterDelta
 ┌────────────────────────────────────▼─────────────────────────────────────────┐
 │              统一 ACP 优先多协议适配层：@phasor/adapters                       │
-│  [Tier A · Native/Custom ACP]  Antigravity / OMP / CodeBuddy / Kimi /        │
-│                                Gemini / OpenCode / DSH / 任意自定义 ACP Agent │
-│  [Tier B · Hybrid ACP Bridge]  Claude Code / Codex CLI / Pi CLI              │
+│  [Tier A · Native/Custom ACP]  Antigravity / Qwen / Grok / OMP / CodeBuddy / │
+│                                Kimi / Gemini / OpenCode / DSH / 自定义 ACP   │
+│  [Tier B · Hybrid ACP Bridge]  Claude Code / Codex CLI / Pi CLI / WorkBuddy  │
 │  [Tier C · Built-in]           Phasor Simulator                              │
 └──────────────────────────────────────────────────────────────────────────────┘
 ```
 
 | 目录 | 职责说明 |
 | :--- | :--- |
-| [`packages/protocol/`](./packages/protocol/) | 唯一领域契约源（Zod Schema 校验 `Task`、`Run`、`EventNode`、`Artifact`、`QuotaProfile`、`CustomAcpAgentConfig` 及 REST/WS 事件） |
+| [`packages/protocol/`](./packages/protocol/) | 唯一领域契约源（Zod Schema 校验 `Task`、`Run`、`MiniHudSettings`、`ArenaSession`、`PluginManifest` 及 REST/WS 事件） |
 | [`packages/core/`](./packages/core/) | 本地原子持久化（`storage.ts`）、JSONL 过程树（`event-tree.ts`）、Git Worktree 隔离与合并（`worktree.ts`）、交棒摘要（`handover.ts`） |
-| [`packages/adapters/`](./packages/adapters/) | 统一 ACP 传输层、CLI 生命周期与多账号隔离、额度探针、服务商内存分发及 11+ 引擎适配 |
+| [`packages/adapters/`](./packages/adapters/) | 统一 ACP 传输层、CLI 生命周期与多账号隔离、额度探针、服务商内存分发及 13+ 引擎适配 |
+| [`packages/plugin-sdk/`](./packages/plugin-sdk/) | 零 PR 本地插件、MCP 扩展、Inspector 视图与声明式宣瓷主题包类型化 SDK |
 | [`packages/client-sdk/`](./packages/client-sdk/) | 跨端共享 HTTP / WebSocket 客户端 SDK |
-| [`apps/daemon/`](./apps/daemon/) | 独立 Node.js 控制面（Hono REST + `ws` 广播、内置 MCP Server、编排/浏览器/桌面控制/联网搜索服务、Bot 控制器、终端托管） |
-| [`apps/web/`](./apps/web/) | React 19 + Vite + Tailwind CSS v4 + Zustand 统一工作台前端（默认简体中文，支持一键切换 English） |
-| [`apps/desktop/`](./apps/desktop/) | 轻量 Electron 34 桌面外壳，托管独立后台 Daemon、原生 CDP 浏览器引擎与托盘生命周期 |
+| [`apps/daemon/`](./apps/daemon/) | 独立 Node.js 控制面（Hono REST + `ws` 广播、66 工具内置 MCP、方案擂台、PR/CI 自动修复、隔离插件宿主、Bot 控制器） |
+| [`apps/web/`](./apps/web/) | React 19 + Vite + Tailwind CSS v4 + Zustand 统一工作台与 Agent Hub 前端（默认简体中文，支持一键切换 English） |
+| [`apps/desktop/`](./apps/desktop/) | 轻量 Electron 34 桌面外壳，托管独立后台 Daemon、桌面浮窗 Agent Hub 窗口、原生 CDP 浏览器引擎与托盘生命周期 |
 | [`apps/mobile/`](./apps/mobile/README.md) | 原生 Android（Kotlin + Jetpack Compose M3）与 iOS（SwiftUI 液态玻璃）伴侣客户端 |
 | [`docs/ACP_STANDARD.md`](./docs/ACP_STANDARD.md) | Phasor 统一 ACP 标准规范（v1.0） |
 | [`docs/PROJECT_PLAN.md`](./docs/PROJECT_PLAN.md) | 产品路线图与里程碑定义 |
@@ -260,7 +280,7 @@ Phasor 启动任何 Agent 时都会在运行期**自动挂载**（零侵入，�
 ### 环境要求
 - **Node.js** `>= 22.0.0`
 - **pnpm** `>= 9.0.0`
-- **Git**（用于 Worktree 隔离、分支合并与 Diff 审查）
+- **Git**（用于 Worktree 隔离、AI 方案擂台、分支合并与 Diff 审查）
 
 ### 1. 克隆并构建项目
 
@@ -277,7 +297,7 @@ pnpm typecheck
 > $env:ELECTRON_MIRROR = "https://npmmirror.com/mirrors/electron/"
 > ```
 
-### 2. 启动 Electron 桌面端（自动拉起独立后台 Daemon）
+### 2. 启动 Electron 桌面端（自动拉起独立后台 Daemon 与 Agent Hub 浮窗）
 
 ```bash
 pnpm dev:desktop
@@ -313,7 +333,7 @@ pnpm dist:win
 
 - **本地优先零遥测**：所有任务状态、过程树、偏好记忆与凭证均保存在本地 `~/.phasor` 目录，不采集也不向第三方上传任何代码、API Key 或账号数据。
 - **凭证内存级按需注入**：多账号 `QuotaProfile.envOverrides`、第三方服务商 API Key 与 Bot IM Token 仅在拉起目标子进程或连接 IM 时注入内存，绝不写入日志、过程树或 WebSocket 广播，也不篡改本机 CLI 原生配置文件。
-- **路径越权与高危操作护栏**：文件读写与交付物预览严格校验工作区边界；计算机桌面控制默认关闭并内置敏感进程黑名单与紧急制动热键。
+- **工作区、浏览器与桌面护栏**：文件读写与本地插件严格校验工作区沙箱边界；内置浏览器配备桌面与手机端同步的 Origin Guard 跨站放行审批；计算机桌面控制默认关闭并内置敏感进程黑名单与 `Ctrl+Shift+X` 紧急制动热键。
 
 ---
 
