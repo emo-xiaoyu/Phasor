@@ -52,16 +52,25 @@ import {
   X,
   Zap
 } from 'lucide-react';
+import { AnimatePresence, motion } from 'motion/react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api';
 import { useI18n } from '../i18n';
 import { resolveAgentSelectionDefaults } from '../lib/agent-defaults';
+import {
+  popoverUpVariants,
+  SILK_EXIT_EASE,
+  silkGentleSpring,
+  silkPanelSpring,
+  silkSnappySpring
+} from '../lib/motion';
 import { ContextMenu, type ContextMenuEntry, type ContextMenuState } from './ContextMenu';
 import { usePhasorStore } from '../store';
 import { AgentBrandIcon } from './AgentBrandIcon';
 import { computeTaskContextUsage, ContextUsageRing } from './ContextUsageRing';
 import { HeartbeatModal } from './HeartbeatModal';
 import { SessionConversationPane } from './SessionConversationPane';
+import { SmoothCollapse } from './ui/SmoothCollapse';
 import { WorkflowStudioModal } from './WorkflowStudioModal';
 
 type SwimlaneMode = 'none' | 'project' | 'agent';
@@ -390,36 +399,46 @@ function BoardAgentPicker({
         <ChevronDown className="h-2.5 w-2.5 text-slate-400" />
       </button>
 
-      {open && (
-        <div className="phasor-animate-in absolute right-0 bottom-full z-50 mb-1 w-44 rounded-xl border border-slate-200 bg-white p-1 shadow-xl">
-          <div className="max-h-56 overflow-y-auto">
-            {agents.map((a) => {
-              const selected = a.id === value;
-              return (
-                <button
-                  key={a.id}
-                  type="button"
-                  onClick={() => {
-                    setOpen(false);
-                    onChange(a.id);
-                  }}
-                  className={`flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-[11px] transition ${
-                    selected
-                      ? 'bg-sky-50 font-semibold text-sky-900'
-                      : 'text-slate-700 hover:bg-slate-50'
-                  }`}
-                >
-                  <span className="flex min-w-0 items-center gap-1.5">
-                    <AgentBrandIcon agentId={a.id} size={13} />
-                    <span className="truncate">{a.label}</span>
-                  </span>
-                  {selected && <Check className="h-3 w-3 shrink-0 text-sky-600" />}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      )}
+      <AnimatePresence>
+        {open && (
+          <motion.div
+            key="board-agent-picker-menu"
+            variants={popoverUpVariants}
+            initial="initial"
+            animate="animate"
+            exit="exit"
+            style={{ transformOrigin: 'bottom right' }}
+            className="absolute right-0 bottom-full z-50 mb-1 w-44 rounded-xl border border-slate-200 bg-white p-1 shadow-xl"
+          >
+            <div className="max-h-56 overflow-y-auto">
+              {agents.map((a) => {
+                const selected = a.id === value;
+                return (
+                  <button
+                    key={a.id}
+                    type="button"
+                    onClick={() => {
+                      setOpen(false);
+                      onChange(a.id);
+                    }}
+                    className={`flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-[11px] transition ${
+                      selected
+                        ? 'bg-sky-50 font-semibold text-sky-900'
+                        : 'text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    <span className="flex min-w-0 items-center gap-1.5">
+                      <AgentBrandIcon agentId={a.id} size={13} />
+                      <span className="truncate">{a.label}</span>
+                    </span>
+                    {selected && <Check className="h-3 w-3 shrink-0 text-sky-600" />}
+                  </button>
+                );
+              })}
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }
@@ -605,6 +624,13 @@ function BoardTaskCard({
   };
 
   return (
+    <motion.div
+      layout="position"
+      initial={{ opacity: 0, scale: 0.985 }}
+      animate={{ opacity: 1, scale: 1 }}
+      exit={{ opacity: 0, scale: 0.975, transition: { duration: 0.11, ease: SILK_EXIT_EASE } }}
+      transition={silkGentleSpring}
+    >
     <div
       draggable
       onDragStart={(e) => onDragStart(e, task.id)}
@@ -616,7 +642,7 @@ function BoardTaskCard({
         e.stopPropagation();
         onContextMenu(e, task);
       }}
-      className={`group phasor-card phasor-card-hover cursor-pointer rounded-xl p-3 text-left transition-all duration-150 ${
+      className={`group phasor-card phasor-card-hover cursor-pointer rounded-xl p-3 text-left transition-[border-color,background-color,box-shadow,opacity] duration-150 ${
         activeRun
           ? 'phasor-node-running border-sky-300'
           : isDrawerActive
@@ -868,7 +894,7 @@ function BoardTaskCard({
           )}
         </div>
 
-        {checklistOpen && (
+        <SmoothCollapse open={checklistOpen}>
           <div
             onClick={(e) => e.stopPropagation()}
             className="mt-1.5 space-y-1 rounded-lg border border-slate-200/80 bg-slate-50/70 p-2 text-[11px]"
@@ -942,7 +968,7 @@ function BoardTaskCard({
               </button>
             )}
           </div>
-        )}
+        </SmoothCollapse>
       </div>
 
       {/* Footer Telemetry & Inline Actions */}
@@ -1017,6 +1043,7 @@ function BoardTaskCard({
         </div>
       </div>
     </div>
+    </motion.div>
   );
 }
 
@@ -1064,10 +1091,17 @@ export function BoardView() {
   const [editingDrawerTitle, setEditingDrawerTitle] = useState(false);
   const [drawerTitleDraft, setDrawerTitleDraft] = useState('');
   const prevSelectedTaskIdRef = useRef<string | null>(selectedTaskId);
+  const drawerShellRef = useRef<HTMLDivElement>(null);
+  const drawerInnerRef = useRef<HTMLDivElement>(null);
+  const lastDrawerTaskRef = useRef<Task | null>(null);
   const drawerTask = drawerTaskId ? (tasks.find((item) => item.id === drawerTaskId) ?? null) : null;
-  const drawerRuns = drawerTask ? (runsByTask[drawerTask.id] ?? []) : [];
+  if (drawerTask) {
+    lastDrawerTaskRef.current = drawerTask;
+  }
+  const activeDrawerTask = drawerTask ?? lastDrawerTaskRef.current;
+  const drawerRuns = activeDrawerTask ? (runsByTask[activeDrawerTask.id] ?? []) : [];
   const drawerActiveRun = drawerRuns.find((r) => r.status === 'running');
-  const drawerDiff = drawerTask ? diffByTask[drawerTask.id] : undefined;
+  const drawerDiff = activeDrawerTask ? diffByTask[activeDrawerTask.id] : undefined;
   const availableAgents = agents.filter((a) => a.available);
 
   useEffect(() => {
@@ -1104,12 +1138,39 @@ export function BoardView() {
   const startResizeDrawer = (e: React.MouseEvent) => {
     e.preventDefault();
     const startX = e.clientX;
-    const startW = drawerWidth;
+    const startW = drawerInnerRef.current?.getBoundingClientRect().width || drawerWidth;
+    let latestW = startW;
+    let rafId = 0;
+
+    document.body.setAttribute('data-resizing', 'true');
+    drawerShellRef.current?.setAttribute('data-resizing', 'true');
+    drawerInnerRef.current?.setAttribute('data-resizing', 'true');
+
+    const applyWidth = () => {
+      rafId = 0;
+      if (drawerInnerRef.current) {
+        drawerInnerRef.current.style.setProperty('--board-drawer-w', `${latestW}px`);
+      }
+      if (drawerShellRef.current) {
+        drawerShellRef.current.style.width = `${latestW}px`;
+      }
+    };
+
     const onMove = (ev: MouseEvent) => {
-      const next = Math.min(780, Math.max(360, startW + (startX - ev.clientX)));
-      setDrawerWidth(next);
+      latestW = Math.min(780, Math.max(360, Math.round(startW + (startX - ev.clientX))));
+      if (!rafId) {
+        rafId = window.requestAnimationFrame(applyWidth);
+      }
     };
     const onUp = () => {
+      if (rafId) {
+        window.cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+      document.body.removeAttribute('data-resizing');
+      drawerShellRef.current?.removeAttribute('data-resizing');
+      drawerInnerRef.current?.removeAttribute('data-resizing');
+      setDrawerWidth(latestW);
       window.removeEventListener('mousemove', onMove);
       window.removeEventListener('mouseup', onUp);
     };
@@ -1515,19 +1576,29 @@ export function BoardView() {
         <div className="flex flex-wrap items-center gap-1.5">
           {/* Swimlane Switcher */}
           <div className="inline-flex rounded-lg border border-slate-200 bg-slate-100/80 p-0.5 text-[10px]">
-            {(['none', 'project', 'agent'] as SwimlaneMode[]).map((mode) => (
-              <button
-                key={mode}
-                type="button"
-                onClick={() => setSwimlaneMode(mode)}
-                className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-medium transition ${
-                  swimlaneMode === mode ? 'bg-white text-sky-700 shadow-2xs' : 'text-slate-500 hover:text-slate-800'
-                }`}
-              >
-                <Layers className="h-3 w-3" />
-                {t.board.swimlanes[mode]}
-              </button>
-            ))}
+            {(['none', 'project', 'agent'] as SwimlaneMode[]).map((mode) => {
+              const active = swimlaneMode === mode;
+              return (
+                <button
+                  key={mode}
+                  type="button"
+                  onClick={() => setSwimlaneMode(mode)}
+                  className={`relative inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-medium transition-colors ${
+                    active ? 'text-sky-700' : 'text-slate-500 hover:text-slate-800'
+                  }`}
+                >
+                  {active && (
+                    <motion.span
+                      layoutId="board-swimlane-pill"
+                      transition={silkSnappySpring}
+                      className="pointer-events-none absolute inset-0 rounded-md bg-white shadow-2xs"
+                    />
+                  )}
+                  <Layers className="relative z-10 h-3 w-3" />
+                  <span className="relative z-10">{t.board.swimlanes[mode]}</span>
+                </button>
+              );
+            })}
           </div>
 
           <button
@@ -1552,8 +1623,8 @@ export function BoardView() {
       </div>
 
       {/* Batch Action Bar */}
-      {selectedTaskIds.length > 0 && (
-        <div className="phasor-animate-in mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-sky-200 bg-sky-50/90 px-3.5 py-2 text-xs text-sky-900">
+      <SmoothCollapse open={selectedTaskIds.length > 0}>
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-sky-200 bg-sky-50/90 px-3.5 py-2 text-xs text-sky-900">
           <span className="font-semibold">
             {t.board.badges.selectedCount}: {selectedTaskIds.length}
           </span>
@@ -1594,7 +1665,7 @@ export function BoardView() {
             </button>
           </div>
         </div>
-      )}
+      </SmoothCollapse>
 
       {/* Swimlanes + 4 Columns */}
       <div className="min-h-0 flex-1 space-y-4 overflow-y-auto">
@@ -1644,7 +1715,7 @@ export function BoardView() {
                         await handleDropToColumn(droppedId, col.id);
                       }
                     }}
-                    className={`flex min-h-[220px] flex-col rounded-2xl border p-3 transition-all ${
+                    className={`flex min-h-[220px] flex-col rounded-2xl border p-3 transition-[border-color,background-color,box-shadow] duration-150 ${
                       drawerTask ? 'w-[270px] shrink-0 xl:w-[290px]' : ''
                     } ${
                       isOver
@@ -1703,39 +1774,41 @@ export function BoardView() {
                           {t.board.emptyCol}
                         </div>
                       ) : (
-                        colTasks.map((task) => (
-                          <BoardTaskCard
-                            key={task.id}
-                            task={task}
-                            runs={runsByTask[task.id] ?? []}
-                            nodes={nodesByTask[task.id] ?? []}
-                            diff={diffByTask[task.id]}
-                            pendingApproval={approvalByTask.get(task.id)}
-                            agents={agents}
-                            selected={Boolean(selectedIds[task.id])}
-                            isDrawerActive={drawerTaskId === task.id}
-                            isDragging={draggingId === task.id}
-                            onToggleSelect={toggleSelect}
-                            onContextMenu={(e, target) =>
-                              setBoardCtx({ x: e.clientX, y: e.clientY, data: { kind: 'card', task: target } })
-                            }
-                            onDragStart={(e, id) => {
-                              setDraggingId(id);
-                              e.dataTransfer.setData('text/plain', id);
-                              e.dataTransfer.effectAllowed = 'move';
-                            }}
-                            onDragEnd={() => {
-                              setDraggingId(null);
-                              setDragOverKey(null);
-                            }}
-                            onOpenChat={(id) => {
-                              prevSelectedTaskIdRef.current = id;
-                              setDrawerTaskId(id);
-                              void selectTask(id);
-                            }}
-                            onInspect={(id) => void openTaskReviewInInspector(id)}
-                          />
-                        ))
+                        <AnimatePresence initial={false}>
+                          {colTasks.map((task) => (
+                            <BoardTaskCard
+                              key={task.id}
+                              task={task}
+                              runs={runsByTask[task.id] ?? []}
+                              nodes={nodesByTask[task.id] ?? []}
+                              diff={diffByTask[task.id]}
+                              pendingApproval={approvalByTask.get(task.id)}
+                              agents={agents}
+                              selected={Boolean(selectedIds[task.id])}
+                              isDrawerActive={drawerTaskId === task.id}
+                              isDragging={draggingId === task.id}
+                              onToggleSelect={toggleSelect}
+                              onContextMenu={(e, target) =>
+                                setBoardCtx({ x: e.clientX, y: e.clientY, data: { kind: 'card', task: target } })
+                              }
+                              onDragStart={(e, id) => {
+                                setDraggingId(id);
+                                e.dataTransfer.setData('text/plain', id);
+                                e.dataTransfer.effectAllowed = 'move';
+                              }}
+                              onDragEnd={() => {
+                                setDraggingId(null);
+                                setDragOverKey(null);
+                              }}
+                              onOpenChat={(id) => {
+                                prevSelectedTaskIdRef.current = id;
+                                setDrawerTaskId(id);
+                                void selectTask(id);
+                              }}
+                              onInspect={(id) => void openTaskReviewInInspector(id)}
+                            />
+                          ))}
+                        </AnimatePresence>
                       )}
                     </div>
                   </div>
@@ -1748,151 +1821,186 @@ export function BoardView() {
       </div>
 
       {/* Right Resizable Slide-Out Task Detail Drawer */}
-      {drawerTask && (
-        <div
-          style={{ '--board-drawer-w': `${drawerWidth}px` } as React.CSSProperties}
-          className="phasor-animate-in fixed inset-0 z-40 flex w-full flex-col bg-white pt-[env(safe-area-inset-top)] shadow-[-10px_0_32px_-14px_rgba(15,23,42,0.14)] md:static md:inset-auto md:z-auto md:w-[var(--board-drawer-w)] md:shrink-0 md:border-l md:border-slate-200/90 md:pt-0"
-        >
-          {/* Left Drag Resize Handle */}
-          <div
-            onMouseDown={startResizeDrawer}
-            title="Drag to resize"
-            className="absolute top-0 bottom-0 -left-1 z-20 hidden w-2 cursor-col-resize transition hover:bg-sky-400/30 md:block"
-          />
-
-          {/* Clean Master-Detail Drawer Header */}
-          <div className="space-y-2 border-b border-slate-200/80 bg-white/95 px-4 py-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex min-w-0 items-center gap-2">
-                <span className="shrink-0 font-mono text-[10.5px] font-medium text-slate-400">
-                  #{drawerTask.id.slice(0, 6)}
-                </span>
-                {editingDrawerTitle ? (
-                  <input
-                    autoFocus
-                    value={drawerTitleDraft}
-                    onChange={(e) => setDrawerTitleDraft(e.target.value)}
-                    onBlur={() => void commitDrawerTitle()}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
-                        e.preventDefault();
-                        void commitDrawerTitle();
-                      } else if (e.key === 'Escape') {
-                        setEditingDrawerTitle(false);
-                        setDrawerTitleDraft(drawerTask.title);
-                      }
-                    }}
-                    className="min-w-0 flex-1 rounded-md border border-sky-400 bg-white px-2 py-0.5 text-[13px] font-semibold text-slate-900 outline-none ring-2 ring-sky-500/15"
-                  />
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setDrawerTitleDraft(drawerTask.title);
-                      setEditingDrawerTitle(true);
-                    }}
-                    title={locale === 'zh' ? '点击修改任务标题' : 'Click to rename task'}
-                    className="group/title flex min-w-0 items-center gap-1 rounded-md px-1 py-0.5 text-left transition hover:bg-slate-100"
-                  >
-                    <span className="truncate text-[13px] font-semibold text-slate-900">
-                      {drawerTask.title}
-                    </span>
-                    <Pencil className="h-3 w-3 shrink-0 text-slate-400 opacity-0 transition group-hover/title:opacity-100" />
-                  </button>
-                )}
-                {drawerActiveRun && (
-                  <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-sky-50 px-2 py-0.5 text-[10px] font-semibold text-sky-700 ring-1 ring-sky-200/70">
-                    <span className="h-1.5 w-1.5 rounded-full bg-sky-500 animate-pulse" />
-                    {drawerTask.activeAgentId}
-                  </span>
-                )}
-              </div>
-              <div className="flex shrink-0 items-center gap-1">
-                {drawerDiff && drawerDiff.changedFiles.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => void openTaskReviewInInspector(drawerTask.id)}
-                    className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 hover:bg-emerald-100"
-                  >
-                    <FileDiff className="h-3 w-3" />
-                    {drawerDiff.changedFiles.length}
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={async () => {
-                    await selectTask(drawerTask.id);
-                    setViewMode('chat');
-                  }}
-                  title="Open Full Chat"
-                  className="rounded-lg p-1 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
-                >
-                  <Maximize2 className="h-3.5 w-3.5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setDrawerTaskId(null)}
-                  className="rounded-lg p-1 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-              <select
-                value={drawerTask.status}
-                onChange={(e) =>
-                  void api.updateTask(drawerTask.id, { status: e.target.value as TaskStatus })
-                }
-                className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10.5px] font-medium text-slate-700 outline-none focus:border-sky-400"
-              >
-                <option value="todo">{t.board.cols.todo}</option>
-                <option value="running">{t.board.cols.running}</option>
-                <option value="review">{t.board.cols.review}</option>
-                <option value="done">{t.board.cols.done}</option>
-              </select>
-
-              <BoardAgentPicker
-                value={drawerTask.activeAgentId}
-                agents={availableAgents}
-                onChange={(nextAgent) => {
-                  if (nextAgent === drawerTask.activeAgentId) return;
-                  const resolved = resolveAgentSelectionDefaults(
-                    nextAgent,
-                    settings,
-                    agents,
-                    usePhasorStore.getState().quotas
-                  );
-                  void api.updateTask(drawerTask.id, {
-                    activeAgentId: nextAgent,
-                    activeProfileId: resolved.profileId,
-                    activeModel: resolved.model,
-                    reasoningEffort: resolved.reasoningEffort
-                  });
-                }}
+      <AnimatePresence initial={false}>
+        {drawerTask && activeDrawerTask && (
+          <motion.div
+            key="board-task-detail-rail"
+            ref={drawerShellRef}
+            initial={
+              typeof window !== 'undefined' && window.innerWidth < 768
+                ? { opacity: 0, y: 18 }
+                : { width: 0, opacity: 0 }
+            }
+            animate={
+              typeof window !== 'undefined' && window.innerWidth < 768
+                ? { opacity: 1, y: 0 }
+                : { width: drawerWidth, opacity: 1 }
+            }
+            exit={
+              typeof window !== 'undefined' && window.innerWidth < 768
+                ? { opacity: 0, y: 14, transition: { duration: 0.14, ease: SILK_EXIT_EASE } }
+                : { width: 0, opacity: 0, transition: { duration: 0.17, ease: SILK_EXIT_EASE } }
+            }
+            transition={silkPanelSpring}
+            className="fixed inset-0 z-40 flex shrink-0 overflow-hidden bg-white md:static md:inset-auto md:z-auto md:bg-transparent"
+          >
+            <div
+              ref={drawerInnerRef}
+              style={{ '--board-drawer-w': `${drawerWidth}px` } as React.CSSProperties}
+              className="relative flex w-full flex-col bg-white pt-[env(safe-area-inset-top)] shadow-[-10px_0_32px_-14px_rgba(15,23,42,0.14)] md:w-[var(--board-drawer-w)] md:shrink-0 md:border-l md:border-slate-200/90 md:pt-0"
+            >
+              {/* Left Drag Resize Handle */}
+              <div
+                onMouseDown={startResizeDrawer}
+                title="Drag to resize"
+                className="absolute top-0 bottom-0 -left-1 z-20 hidden w-2 cursor-col-resize transition hover:bg-sky-400/30 md:block"
               />
 
-              <span
-                className={`truncate rounded-md border px-1.5 py-0 font-mono text-[10px] ${getBranchBadgeStyle(drawerTask.branchName)}`}
-              >
-                {drawerTask.branchName}
-              </span>
+              {/* Clean Master-Detail Drawer Header */}
+              <div className="space-y-2 border-b border-slate-200/80 bg-white/95 px-4 py-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <span className="shrink-0 font-mono text-[10.5px] font-medium text-slate-400">
+                      #{activeDrawerTask.id.slice(0, 6)}
+                    </span>
+                    {editingDrawerTitle ? (
+                      <input
+                        autoFocus
+                        value={drawerTitleDraft}
+                        onChange={(e) => setDrawerTitleDraft(e.target.value)}
+                        onBlur={() => void commitDrawerTitle()}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            void commitDrawerTitle();
+                          } else if (e.key === 'Escape') {
+                            setEditingDrawerTitle(false);
+                            setDrawerTitleDraft(activeDrawerTask.title);
+                          }
+                        }}
+                        className="min-w-0 flex-1 rounded-md border border-sky-400 bg-white px-2 py-0.5 text-[13px] font-semibold text-slate-900 outline-none ring-2 ring-sky-500/15"
+                      />
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDrawerTitleDraft(activeDrawerTask.title);
+                          setEditingDrawerTitle(true);
+                        }}
+                        title={locale === 'zh' ? '点击修改任务标题' : 'Click to rename task'}
+                        className="group/title flex min-w-0 items-center gap-1 rounded-md px-1 py-0.5 text-left transition hover:bg-slate-100"
+                      >
+                        <span className="truncate text-[13px] font-semibold text-slate-900">
+                          {activeDrawerTask.title}
+                        </span>
+                        <Pencil className="h-3 w-3 shrink-0 text-slate-400 opacity-0 transition group-hover/title:opacity-100" />
+                      </button>
+                    )}
+                    {drawerActiveRun && (
+                      <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-sky-50 px-2 py-0.5 text-[10px] font-semibold text-sky-700 ring-1 ring-sky-200/70">
+                        <span className="h-1.5 w-1.5 rounded-full bg-sky-500 animate-pulse" />
+                        {activeDrawerTask.activeAgentId}
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1">
+                    {drawerDiff && drawerDiff.changedFiles.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => void openTaskReviewInInspector(activeDrawerTask.id)}
+                        className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 hover:bg-emerald-100"
+                      >
+                        <FileDiff className="h-3 w-3" />
+                        {drawerDiff.changedFiles.length}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await selectTask(activeDrawerTask.id);
+                        setViewMode('chat');
+                      }}
+                      title="Open Full Chat"
+                      className="rounded-lg p-1 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
+                    >
+                      <Maximize2 className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDrawerTaskId(null)}
+                      className="rounded-lg p-1 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                  <select
+                    value={activeDrawerTask.status}
+                    onChange={(e) =>
+                      void api.updateTask(activeDrawerTask.id, { status: e.target.value as TaskStatus })
+                    }
+                    className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10.5px] font-medium text-slate-700 outline-none focus:border-sky-400"
+                  >
+                    <option value="todo">{t.board.cols.todo}</option>
+                    <option value="running">{t.board.cols.running}</option>
+                    <option value="review">{t.board.cols.review}</option>
+                    <option value="done">{t.board.cols.done}</option>
+                  </select>
+
+                  <BoardAgentPicker
+                    value={activeDrawerTask.activeAgentId}
+                    agents={availableAgents}
+                    onChange={(nextAgent) => {
+                      if (nextAgent === activeDrawerTask.activeAgentId) return;
+                      const resolved = resolveAgentSelectionDefaults(
+                        nextAgent,
+                        settings,
+                        agents,
+                        usePhasorStore.getState().quotas
+                      );
+                      void api.updateTask(activeDrawerTask.id, {
+                        activeAgentId: nextAgent,
+                        activeProfileId: resolved.profileId,
+                        activeModel: resolved.model,
+                        reasoningEffort: resolved.reasoningEffort
+                      });
+                    }}
+                  />
+
+                  <span
+                    className={`truncate rounded-md border px-1.5 py-0 font-mono text-[10px] ${getBranchBadgeStyle(activeDrawerTask.branchName)}`}
+                  >
+                    {activeDrawerTask.branchName}
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-[var(--surface-inspector)]">
+                <SessionConversationPane task={activeDrawerTask} variant="full" />
+              </div>
             </div>
-          </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
-          <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-[var(--surface-inspector)]">
-            <SessionConversationPane task={drawerTask} variant="full" />
-          </div>
-        </div>
-      )}
-
-      {showHeartbeatModal && (
-        <HeartbeatModal onClose={() => setShowHeartbeatModal(false)} />
-      )}
-      {showWorkflowModal && (
-        <WorkflowStudioModal onClose={() => setShowWorkflowModal(false)} />
-      )}
+      <AnimatePresence>
+        {showHeartbeatModal && (
+          <HeartbeatModal
+            key="board-heartbeat-modal"
+            onClose={() => setShowHeartbeatModal(false)}
+          />
+        )}
+      </AnimatePresence>
+      <AnimatePresence>
+        {showWorkflowModal && (
+          <WorkflowStudioModal
+            key="board-workflow-modal"
+            onClose={() => setShowWorkflowModal(false)}
+          />
+        )}
+      </AnimatePresence>
       <ContextMenu
         open={Boolean(boardCtx)}
         x={boardCtx?.x ?? 0}

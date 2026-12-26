@@ -339,15 +339,14 @@ export function SettingsModal() {
             </button>
           </header>
 
-          <div ref={contentScrollRef} className="flex-1 overflow-y-auto px-6 py-5">
-            <AnimatePresence mode="wait" initial={false}>
+          <div ref={contentScrollRef} className="relative flex-1 overflow-y-auto px-6 py-5">
+            <AnimatePresence mode="popLayout" initial={false}>
               <motion.div
                 key={settingsTab}
-                initial={{ opacity: 0, y: 6 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -4 }}
-                transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
-                className="mx-auto max-w-4xl pb-4"
+                initial={{ opacity: 0, y: 4 }}
+                animate={{ opacity: 1, y: 0, transition: { duration: 0.15, ease: [0.22, 1, 0.36, 1] } }}
+                exit={{ opacity: 0, y: -2, transition: { duration: 0.09, ease: [0.32, 0, 0.67, 0] } }}
+                className="mx-auto w-full max-w-4xl pb-4"
               >
                 {settingsTab === 'bot' && <PersonalBotTab />}
                 {settingsTab === 'agents' && <AgentEnginesTab />}

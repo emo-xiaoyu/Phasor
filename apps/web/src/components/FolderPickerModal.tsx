@@ -11,9 +11,11 @@ import {
   Sparkles,
   X
 } from 'lucide-react';
+import { AnimatePresence, motion } from 'motion/react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from '../api';
 import { useI18n } from '../i18n';
+import { modalBackdropVariants, modalPanelVariants } from '../lib/motion';
 
 interface FolderPickerModalProps {
   open: boolean;
@@ -58,8 +60,6 @@ export function FolderPickerModal({ open, initialPath, onClose, onSelect }: Fold
     return listing.directories.filter((d) => d.name.toLowerCase().includes(q));
   }, [listing, filterText]);
 
-  if (!open) return null;
-
   const handleOpenSystemDialog = async () => {
     setPickingNative(true);
     try {
@@ -85,14 +85,25 @@ export function FolderPickerModal({ open, initialPath, onClose, onSelect }: Fold
     typeof window !== 'undefined' && Boolean(window.phasorDesktop?.isElectron);
 
   return (
-    <div
-      className="fixed inset-0 z-[60] flex items-end justify-center bg-slate-900/35 p-0 backdrop-blur-xs sm:items-center sm:p-4"
-      onClick={onClose}
-    >
-      <div
-        onClick={(e) => e.stopPropagation()}
-        className="phasor-animate-in flex max-h-[88dvh] w-full max-w-2xl flex-col overflow-hidden rounded-t-3xl border border-slate-200 bg-white shadow-[0_24px_60px_-15px_rgba(15,23,42,0.28)] sm:max-h-[82vh] sm:rounded-2xl"
-      >
+    <AnimatePresence>
+      {open && (
+        <motion.div
+          key="folder-picker-backdrop"
+          variants={modalBackdropVariants}
+          initial="initial"
+          animate="animate"
+          exit="exit"
+          className="fixed inset-0 z-[60] flex items-end justify-center bg-slate-900/35 p-0 backdrop-blur-xs sm:items-center sm:p-4"
+          onClick={onClose}
+        >
+          <motion.div
+            variants={modalPanelVariants}
+            initial="initial"
+            animate="animate"
+            exit="exit"
+            onClick={(e) => e.stopPropagation()}
+            className="flex max-h-[88dvh] w-full max-w-2xl flex-col overflow-hidden rounded-t-3xl border border-slate-200 bg-white shadow-[0_24px_60px_-15px_rgba(15,23,42,0.28)] sm:max-h-[82vh] sm:rounded-2xl"
+          >
         {/* Header */}
         <div className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-100 bg-slate-50/80 px-4 py-3.5 sm:px-5">
           <div className="flex min-w-0 items-center gap-2.5">
@@ -286,7 +297,9 @@ export function FolderPickerModal({ open, initialPath, onClose, onSelect }: Fold
             </button>
           </div>
         </div>
-      </div>
-    </div>
+          </motion.div>
+        </motion.div>
+      )}
+    </AnimatePresence>
   );
 }

@@ -1,8 +1,10 @@
 import type { AgentId, HeartbeatJob } from '@phasor/protocol';
 import { Clock, Play, Plus, Trash2, X } from 'lucide-react';
+import { motion } from 'motion/react';
 import { useEffect, useState } from 'react';
 import { api } from '../api';
 import { useI18n } from '../i18n';
+import { modalBackdropVariants, modalPanelVariants } from '../lib/motion';
 import { usePhasorStore } from '../store';
 
 const CRON_PRESETS = [
@@ -85,8 +87,22 @@ export function HeartbeatModal({ onClose }: { onClose: () => void }) {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/35 p-4 backdrop-blur-[2px]">
-      <div className="flex max-h-[85vh] w-full max-w-2xl flex-col overflow-hidden rounded-3xl border border-slate-200/90 bg-white shadow-2xl">
+    <motion.div
+      variants={modalBackdropVariants}
+      initial="initial"
+      animate="animate"
+      exit="exit"
+      onClick={onClose}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/35 p-4 backdrop-blur-[2px]"
+    >
+      <motion.div
+        variants={modalPanelVariants}
+        initial="initial"
+        animate="animate"
+        exit="exit"
+        onClick={(e) => e.stopPropagation()}
+        className="flex max-h-[85vh] w-full max-w-2xl flex-col overflow-hidden rounded-3xl border border-slate-200/90 bg-white shadow-2xl"
+      >
         <div className="flex items-center justify-between border-b border-slate-100 px-5 py-3.5">
           <div className="flex items-center gap-2">
             <Clock className="h-4 w-4 text-sky-600" />
@@ -255,7 +271,7 @@ export function HeartbeatModal({ onClose }: { onClose: () => void }) {
             </div>
           </form>
         </div>
-      </div>
-    </div>
+      </motion.div>
+    </motion.div>
   );
 }

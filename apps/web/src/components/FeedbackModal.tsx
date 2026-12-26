@@ -88,14 +88,17 @@ export function FeedbackModal({ appVersion, onClose }: FeedbackModalProps) {
   };
 
   return (
-    <div
+    <motion.div
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1, transition: { duration: 0.15 } }}
+      exit={{ opacity: 0, transition: { duration: 0.12 } }}
       className="fixed inset-0 z-[90] flex items-center justify-center bg-slate-900/35 p-4 backdrop-blur-[3px]"
       onMouseDown={onClose}
     >
       <motion.div
-        initial={{ opacity: 0, scale: 0.96, y: 10 }}
+        initial={{ opacity: 0, scale: 0.97, y: 8 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
-        exit={{ opacity: 0, scale: 0.97, y: 6 }}
+        exit={{ opacity: 0, scale: 0.98, y: 4, transition: { duration: 0.12 } }}
         transition={applePanelSpring}
         onMouseDown={(e) => e.stopPropagation()}
         className="w-full max-w-[500px] overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-[0_24px_70px_-20px_rgba(15,23,42,0.28)]"
@@ -221,6 +224,6 @@ export function FeedbackModal({ appVersion, onClose }: FeedbackModalProps) {
           </div>
         </div>
       </motion.div>
-    </div>
+    </motion.div>
   );
 }

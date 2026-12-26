@@ -1,4 +1,5 @@
 import { ChevronRight } from 'lucide-react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   type ReactNode,
   useCallback,
@@ -8,6 +9,7 @@ import {
   useState
 } from 'react';
 import { createPortal } from 'react-dom';
+import { popoverDownVariants } from '../lib/motion';
 
 export interface ContextMenuActionItem {
   kind?: 'item';
@@ -163,14 +165,26 @@ function MenuPanel({
       )
     : undefined;
 
+  const originX = pos.left < x - 8 ? 'right' : 'left';
+  const originY = pos.top < y - 8 ? 'bottom' : 'top';
+
   return (
     <>
-      <div
+      <motion.div
         ref={panelRef}
         role="menu"
+        variants={popoverDownVariants}
+        initial="hidden"
+        animate="visible"
+        exit="exit"
         onMouseDown={(e) => e.stopPropagation()}
         onContextMenu={(e) => e.preventDefault()}
-        style={{ left: pos.left, top: pos.top, minWidth }}
+        style={{
+          left: pos.left,
+          top: pos.top,
+          minWidth,
+          transformOrigin: `${originY} ${originX}`
+        }}
         className="fixed z-[110] max-h-[82vh] overflow-y-auto rounded-xl border border-slate-200/90 bg-white/98 p-1.5 text-[12px] shadow-xl ring-1 ring-slate-900/5 backdrop-blur-md"
       >
         {items.map((entry, idx) => {
@@ -244,23 +258,31 @@ function MenuPanel({
             </button>
           );
         })}
-      </div>
+      </motion.div>
 
-      {openSubItem?.children && subAnchor && (
-        <MenuPanel
-          items={openSubItem.children}
-          x={subAnchor.x}
-          y={subAnchor.y}
-          minWidth={184}
-          onClose={onClose}
-          isRoot={false}
-        />
-      )}
+      <AnimatePresence>
+        {openSubItem?.children && subAnchor && (
+          <MenuPanel
+            key={openSubItem.id}
+            items={openSubItem.children}
+            x={subAnchor.x}
+            y={subAnchor.y}
+            minWidth={184}
+            onClose={onClose}
+            isRoot={false}
+          />
+        )}
+      </AnimatePresence>
     </>
   );
 }
 
 export function ContextMenu({ open, x, y, items, onClose, minWidth = 196 }: ContextMenuProps) {
+  const snapshotRef = useRef<{ items: ContextMenuEntry[]; x: number; y: number } | null>(null);
+  if (open && items.length > 0) {
+    snapshotRef.current = { items, x, y };
+  }
+
   useEffect(() => {
     if (!open) return;
     const close = () => onClose();
@@ -277,10 +299,25 @@ export function ContextMenu({ open, x, y, items, onClose, minWidth = 196 }: Cont
     };
   }, [open, onClose]);
 
-  if (!open || items.length === 0) return null;
+  if (typeof document === 'undefined') return null;
+  const active = open && items.length > 0;
+  const snap = active ? { items, x, y } : snapshotRef.current;
 
   return createPortal(
-    <MenuPanel items={items} x={x} y={y} minWidth={minWidth} onClose={onClose} isRoot />,
+    <AnimatePresence>
+      {active && snap && (
+        <MenuPanel
+          key="phasor-ctx-root"
+          items={snap.items}
+          x={snap.x}
+          y={snap.y}
+          minWidth={minWidth}
+          onClose={onClose}
+          isRoot
+        />
+      )}
+    </AnimatePresence>,
     document.body
   );
 }
+

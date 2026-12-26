@@ -2870,7 +2870,7 @@ export function DelegationDetailDrawer({
       : null;
 
   return (
-    <aside className="phasor-animate-in fixed inset-0 z-40 flex h-full w-full flex-col bg-white pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] md:static md:inset-auto md:z-auto md:w-[460px] md:shrink-0 md:border-l md:border-slate-200/90 md:pt-0 md:pb-0 xl:w-[540px]">
+    <aside className="fixed inset-0 z-40 flex h-full w-full flex-col bg-white pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] md:static md:inset-auto md:z-auto md:w-[460px] md:shrink-0 md:border-l md:border-slate-200/90 md:pt-0 md:pb-0 xl:w-[540px]">
       {/* Pure White Sticky Header */}
       <div className="flex items-center justify-between gap-2 border-b border-slate-100 bg-white px-4 py-3">
         <div className="flex min-w-0 items-center gap-2">

@@ -18,10 +18,12 @@ import {
   Terminal,
   X
 } from 'lucide-react';
+import { AnimatePresence, motion } from 'motion/react';
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { api } from '../api';
 import { useI18n } from '../i18n';
+import { modalBackdropVariants, modalPanelVariants, silkSnappySpring } from '../lib/motion';
 import { usePhasorStore } from '../store';
 import { AgentBrandIcon } from './AgentBrandIcon';
 
@@ -506,8 +508,6 @@ export function CommandPaletteModal({
     }
   }, [selectedIndex]);
 
-  if (!open) return null;
-
   const sectionLabel: Record<CommandPaletteItem['section'], string> = {
     actions: isZh ? '快捷命令' : 'Quick Actions',
     themes: isZh ? '瓷白主题切换' : 'Porcelain Themes',
@@ -518,146 +518,167 @@ export function CommandPaletteModal({
   let lastSection: CommandPaletteItem['section'] | null = null;
 
   return (
-    <div
-      className="fixed inset-0 z-[95] flex items-start justify-center bg-slate-900/30 px-3 pt-[10vh] backdrop-blur-[2px]"
-      onMouseDown={onClose}
-    >
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label={isZh ? '全局命令面板与全文搜索' : 'Command Palette & Full-Text Search'}
-        onMouseDown={(e) => e.stopPropagation()}
-        className="flex max-h-[72vh] w-full max-w-[620px] flex-col overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] shadow-2xl"
-      >
-        <div className="flex items-center gap-2.5 border-b border-slate-100 px-4 py-3">
-          {searching ? (
-            <Loader2 className="h-4 w-4 shrink-0 animate-spin text-sky-500" />
-          ) : (
-            <Search className="h-4 w-4 shrink-0 text-slate-400" />
-          )}
-          <input
-            ref={inputRef}
-            type="text"
-            value={query}
-            onChange={(e) => {
-              setQuery(e.target.value);
-              setSelectedIndex(0);
-            }}
-            placeholder={
-              isZh
-                ? '搜索命令、主题、任务或跨会话对话与文件（输入 ≥2 字触发全文检索）...'
-                : 'Search commands, themes, tasks, or full-text messages & files (≥2 chars)...'
-            }
-            className="min-w-0 flex-1 bg-transparent text-[13.5px] text-slate-900 placeholder:text-slate-400 outline-none"
-          />
-          <label className="hidden shrink-0 cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-slate-500 hover:bg-slate-100 sm:inline-flex">
-            <input
-              type="checkbox"
-              checked={includeArchived}
-              onChange={(e) => setIncludeArchived(e.target.checked)}
-              className="h-3 w-3 rounded border-slate-300 text-sky-600"
-            />
-            <span>{isZh ? '含归档' : 'Archived'}</span>
-          </label>
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-lg p-1 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
+    <AnimatePresence>
+      {open && (
+        <motion.div
+          key="cmd-palette-backdrop"
+          variants={modalBackdropVariants}
+          initial="hidden"
+          animate="visible"
+          exit="exit"
+          className="fixed inset-0 z-[95] flex items-start justify-center bg-slate-900/30 px-3 pt-[10vh] backdrop-blur-[2px]"
+          onMouseDown={onClose}
+        >
+          <motion.div
+            key="cmd-palette-panel"
+            role="dialog"
+            aria-modal="true"
+            aria-label={isZh ? '全局命令面板与全文搜索' : 'Command Palette & Full-Text Search'}
+            variants={modalPanelVariants}
+            initial="hidden"
+            animate="visible"
+            exit="exit"
+            onMouseDown={(e) => e.stopPropagation()}
+            className="flex max-h-[72vh] w-full max-w-[620px] flex-col overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] shadow-2xl"
           >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-
-        <div ref={listRef} className="flex-1 overflow-y-auto px-2 py-2">
-          {items.length === 0 ? (
-            <div className="py-10 text-center text-xs text-slate-400">
-              {searching
-                ? isZh
-                  ? '正在跨会话全文检索...'
-                  : 'Searching across sessions...'
-                : isZh
-                  ? '没有找到匹配的命令、主题或对话内容'
-                  : 'No matching commands, themes, or session content'}
+            <div className="flex items-center gap-2.5 border-b border-slate-100 px-4 py-3">
+              {searching ? (
+                <Loader2 className="h-4 w-4 shrink-0 animate-spin text-sky-500" />
+              ) : (
+                <Search className="h-4 w-4 shrink-0 text-slate-400" />
+              )}
+              <input
+                ref={inputRef}
+                type="text"
+                value={query}
+                onChange={(e) => {
+                  setQuery(e.target.value);
+                  setSelectedIndex(0);
+                }}
+                placeholder={
+                  isZh
+                    ? '搜索命令、主题、任务或跨会话对话与文件（输入 ≥2 字触发全文检索）...'
+                    : 'Search commands, themes, tasks, or full-text messages & files (≥2 chars)...'
+                }
+                className="min-w-0 flex-1 bg-transparent text-[13.5px] text-slate-900 placeholder:text-slate-400 outline-none"
+              />
+              <label className="hidden shrink-0 cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-slate-500 hover:bg-slate-100 sm:inline-flex">
+                <input
+                  type="checkbox"
+                  checked={includeArchived}
+                  onChange={(e) => setIncludeArchived(e.target.checked)}
+                  className="h-3 w-3 rounded border-slate-300 text-sky-600"
+                />
+                <span>{isZh ? '含归档' : 'Archived'}</span>
+              </label>
+              <button
+                type="button"
+                onClick={onClose}
+                className="rounded-lg p-1 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
+              >
+                <X className="h-4 w-4" />
+              </button>
             </div>
-          ) : (
-            items.map((item, idx) => {
-              const showHeader = item.section !== lastSection;
-              lastSection = item.section;
-              const isSelected = idx === selectedIndex;
-              return (
-                <div key={item.id}>
-                  {showHeader && (
-                    <div className="mt-2 mb-1 px-2.5 text-[10.5px] font-semibold tracking-wide text-slate-400 uppercase first:mt-0.5">
-                      {sectionLabel[item.section]}
-                    </div>
-                  )}
-                  <button
-                    type="button"
-                    data-cp-index={idx}
-                    onMouseEnter={() => setSelectedIndex(idx)}
-                    onClick={item.onSelect}
-                    className={`flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left transition ${
-                      isSelected ? 'bg-sky-50/90 text-slate-950' : 'text-slate-700 hover:bg-slate-50'
-                    }`}
-                  >
-                    <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-slate-200/80 bg-white shadow-2xs">
-                      {item.icon}
-                    </span>
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-2">
-                        <span className="truncate text-[12.5px] font-medium text-slate-900">
-                          {item.title}
-                        </span>
-                        {item.swatches && item.swatches.length > 0 && (
-                          <span className="inline-flex shrink-0 items-center gap-1">
-                            {item.swatches.map((hex, sIdx) => (
-                              <span
-                                key={`${item.id}-sw-${sIdx}`}
-                                className="h-3 w-3 rounded-full border border-black/15"
-                                style={{ backgroundColor: hex }}
-                              />
-                            ))}
-                          </span>
-                        )}
-                      </div>
-                      {item.subtitle && (
-                        <div className="mt-0.5 truncate text-[11px] text-slate-500">
-                          {item.subtitle}
+
+            <div ref={listRef} className="flex-1 overflow-y-auto px-2 py-2">
+              {items.length === 0 ? (
+                <div className="py-10 text-center text-xs text-slate-400">
+                  {searching
+                    ? isZh
+                      ? '正在跨会话全文检索...'
+                      : 'Searching across sessions...'
+                    : isZh
+                      ? '没有找到匹配的命令、主题或对话内容'
+                      : 'No matching commands, themes, or session content'}
+                </div>
+              ) : (
+                items.map((item, idx) => {
+                  const showHeader = item.section !== lastSection;
+                  lastSection = item.section;
+                  const isSelected = idx === selectedIndex;
+                  return (
+                    <div key={item.id}>
+                      {showHeader && (
+                        <div className="mt-2 mb-1 px-2.5 text-[10.5px] font-semibold tracking-wide text-slate-400 uppercase first:mt-0.5">
+                          {sectionLabel[item.section]}
                         </div>
                       )}
-                    </div>
-                    {item.badge && (
-                      <span
-                        className={`shrink-0 rounded-full px-2 py-0.5 font-mono text-[10px] font-medium ${
-                          item.active
-                            ? 'bg-sky-100 text-sky-700'
-                            : 'bg-slate-100 text-slate-600'
+                      <button
+                        type="button"
+                        data-cp-index={idx}
+                        onMouseEnter={() => setSelectedIndex(idx)}
+                        onClick={item.onSelect}
+                        className={`relative flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left transition ${
+                          isSelected ? 'text-slate-950' : 'text-slate-700 hover:bg-slate-50/70'
                         }`}
                       >
-                        {item.badge}
-                      </span>
-                    )}
-                    {item.shortcut && (
-                      <kbd className="hidden shrink-0 rounded-md border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono text-[10px] text-slate-500 sm:inline-block">
-                        {item.shortcut}
-                      </kbd>
-                    )}
-                  </button>
-                </div>
-              );
-            })
-          )}
-        </div>
+                        {isSelected && (
+                          <motion.span
+                            layoutId="cmd-palette-active-row"
+                            transition={silkSnappySpring}
+                            className="absolute inset-0 rounded-xl bg-sky-50/90 ring-[0.5px] ring-sky-200/70"
+                          />
+                        )}
+                        <span className="relative z-10 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-slate-200/80 bg-white shadow-2xs">
+                          {item.icon}
+                        </span>
+                        <div className="relative z-10 min-w-0 flex-1">
+                          <div className="flex items-center gap-2">
+                            <span className="truncate text-[12.5px] font-medium text-slate-900">
+                              {item.title}
+                            </span>
+                            {item.swatches && item.swatches.length > 0 && (
+                              <span className="inline-flex shrink-0 items-center gap-1">
+                                {item.swatches.map((hex, sIdx) => (
+                                  <span
+                                    key={`${item.id}-sw-${sIdx}`}
+                                    className="h-3 w-3 rounded-full border border-black/15"
+                                    style={{ backgroundColor: hex }}
+                                  />
+                                ))}
+                              </span>
+                            )}
+                          </div>
+                          {item.subtitle && (
+                            <div className="mt-0.5 truncate text-[11px] text-slate-500">
+                              {item.subtitle}
+                            </div>
+                          )}
+                        </div>
+                        {item.badge && (
+                          <span
+                            className={`relative z-10 shrink-0 rounded-full px-2 py-0.5 font-mono text-[10px] font-medium ${
+                              item.active
+                                ? 'bg-sky-100 text-sky-700'
+                                : 'bg-slate-100 text-slate-600'
+                            }`}
+                          >
+                            {item.badge}
+                          </span>
+                        )}
+                        {item.shortcut && (
+                          <kbd className="relative z-10 hidden shrink-0 rounded-md border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono text-[10px] text-slate-500 sm:inline-block">
+                            {item.shortcut}
+                          </kbd>
+                        )}
+                      </button>
+                    </div>
+                  );
+                })
+              )}
+            </div>
 
-        <div className="flex items-center justify-between border-t border-slate-100 bg-slate-50/70 px-4 py-2 text-[10.5px] text-slate-400">
-          <div className="flex items-center gap-3">
-            <span>↑↓ {isZh ? '选择' : 'Navigate'}</span>
-            <span>↵ {isZh ? '执行' : 'Run'}</span>
-            <span>Esc {isZh ? '关闭' : 'Close'}</span>
-          </div>
-          <span className="font-mono">Ctrl+K / ⌘K</span>
-        </div>
-      </div>
-    </div>
+            <div className="flex items-center justify-between border-t border-slate-100 bg-slate-50/70 px-4 py-2 text-[10.5px] text-slate-400">
+              <div className="flex items-center gap-3">
+                <span>↑↓ {isZh ? '选择' : 'Navigate'}</span>
+                <span>↵ {isZh ? '执行' : 'Run'}</span>
+                <span>Esc {isZh ? '关闭' : 'Close'}</span>
+              </div>
+              <span className="font-mono">Ctrl+K / ⌘K</span>
+            </div>
+          </motion.div>
+        </motion.div>
+      )}
+    </AnimatePresence>
   );
 }

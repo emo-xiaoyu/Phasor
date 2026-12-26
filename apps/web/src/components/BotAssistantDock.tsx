@@ -722,10 +722,11 @@ export function BotAssistantDock() {
       {visible && (
         <motion.div
           key="bot-assistant-dock"
-          initial={{ opacity: 0, x: 24, scale: 0.97, filter: 'blur(4px)' }}
-          animate={{ opacity: 1, x: 0, scale: 1, filter: 'blur(0px)' }}
-          exit={{ opacity: 0, x: 20, scale: 0.97, filter: 'blur(2px)' }}
+          initial={{ opacity: 0, x: 20, scale: 0.982 }}
+          animate={{ opacity: 1, x: 0, scale: 1 }}
+          exit={{ opacity: 0, x: 16, scale: 0.986, transition: { duration: 0.13, ease: [0.32, 0, 0.67, 0] } }}
           transition={applePanelSpring}
+          style={{ transformOrigin: 'bottom right' }}
           className="fixed inset-0 z-40 flex w-full bg-white md:top-14 md:right-3 md:bottom-10 md:left-auto md:w-[445px] md:max-w-[calc(100vw-24px)] md:bg-transparent"
         >
           <BotAssistantPanel mode="dock" />
