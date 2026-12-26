@@ -64,15 +64,69 @@ interface VersionSpec {
 
 // ISO/IEC 18004 Table 9 for Error Correction Level L, Versions 1..10
 const VERSION_SPECS_L: VersionSpec[] = [
-  { version: 1, totalDataCodewords: 19, ecPerBlock: 7, blocks: [{ count: 1, dataCodewords: 19 }], alignmentCenters: [] },
-  { version: 2, totalDataCodewords: 34, ecPerBlock: 10, blocks: [{ count: 1, dataCodewords: 34 }], alignmentCenters: [6, 18] },
-  { version: 3, totalDataCodewords: 55, ecPerBlock: 15, blocks: [{ count: 1, dataCodewords: 55 }], alignmentCenters: [6, 22] },
-  { version: 4, totalDataCodewords: 80, ecPerBlock: 20, blocks: [{ count: 1, dataCodewords: 80 }], alignmentCenters: [6, 26] },
-  { version: 5, totalDataCodewords: 108, ecPerBlock: 26, blocks: [{ count: 1, dataCodewords: 108 }], alignmentCenters: [6, 30] },
-  { version: 6, totalDataCodewords: 136, ecPerBlock: 18, blocks: [{ count: 2, dataCodewords: 68 }], alignmentCenters: [6, 34] },
-  { version: 7, totalDataCodewords: 156, ecPerBlock: 20, blocks: [{ count: 2, dataCodewords: 78 }], alignmentCenters: [6, 22, 38] },
-  { version: 8, totalDataCodewords: 194, ecPerBlock: 24, blocks: [{ count: 2, dataCodewords: 97 }], alignmentCenters: [6, 24, 42] },
-  { version: 9, totalDataCodewords: 232, ecPerBlock: 30, blocks: [{ count: 2, dataCodewords: 116 }], alignmentCenters: [6, 26, 46] },
+  {
+    version: 1,
+    totalDataCodewords: 19,
+    ecPerBlock: 7,
+    blocks: [{ count: 1, dataCodewords: 19 }],
+    alignmentCenters: []
+  },
+  {
+    version: 2,
+    totalDataCodewords: 34,
+    ecPerBlock: 10,
+    blocks: [{ count: 1, dataCodewords: 34 }],
+    alignmentCenters: [6, 18]
+  },
+  {
+    version: 3,
+    totalDataCodewords: 55,
+    ecPerBlock: 15,
+    blocks: [{ count: 1, dataCodewords: 55 }],
+    alignmentCenters: [6, 22]
+  },
+  {
+    version: 4,
+    totalDataCodewords: 80,
+    ecPerBlock: 20,
+    blocks: [{ count: 1, dataCodewords: 80 }],
+    alignmentCenters: [6, 26]
+  },
+  {
+    version: 5,
+    totalDataCodewords: 108,
+    ecPerBlock: 26,
+    blocks: [{ count: 1, dataCodewords: 108 }],
+    alignmentCenters: [6, 30]
+  },
+  {
+    version: 6,
+    totalDataCodewords: 136,
+    ecPerBlock: 18,
+    blocks: [{ count: 2, dataCodewords: 68 }],
+    alignmentCenters: [6, 34]
+  },
+  {
+    version: 7,
+    totalDataCodewords: 156,
+    ecPerBlock: 20,
+    blocks: [{ count: 2, dataCodewords: 78 }],
+    alignmentCenters: [6, 22, 38]
+  },
+  {
+    version: 8,
+    totalDataCodewords: 194,
+    ecPerBlock: 24,
+    blocks: [{ count: 2, dataCodewords: 97 }],
+    alignmentCenters: [6, 24, 42]
+  },
+  {
+    version: 9,
+    totalDataCodewords: 232,
+    ecPerBlock: 30,
+    blocks: [{ count: 2, dataCodewords: 116 }],
+    alignmentCenters: [6, 26, 46]
+  },
   {
     version: 10,
     totalDataCodewords: 274,
@@ -382,7 +436,10 @@ export function encodeQrMatrix(text: string): boolean[][] {
   return bestModules;
 }
 
-export function renderQrSvgPath(matrix: boolean[][], quietZone = 4): {
+export function renderQrSvgPath(
+  matrix: boolean[][],
+  quietZone = 4
+): {
   viewBoxSize: number;
   pathData: string;
 } {

@@ -30,7 +30,11 @@ describe('Git Workbench branch-scoped overview & branch diff API', () => {
     });
 
     const git = (args: string[]) =>
-      execFileSync('git', args, { cwd: repoDir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+      execFileSync('git', args, {
+        cwd: repoDir,
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe']
+      });
 
     git(['init', '-b', 'main']);
     git(['config', 'user.email', 'test@phasor.dev']);
@@ -40,7 +44,11 @@ describe('Git Workbench branch-scoped overview & branch diff API', () => {
     git(['commit', '-m', 'init main']);
 
     git(['checkout', '-b', 'feat/branch-preview']);
-    fs.writeFileSync(path.join(repoDir, 'app.ts'), 'export const v = 2;\nexport const extra = true;\n', 'utf8');
+    fs.writeFileSync(
+      path.join(repoDir, 'app.ts'),
+      'export const v = 2;\nexport const extra = true;\n',
+      'utf8'
+    );
     git(['add', '.']);
     git(['commit', '-m', 'feat: update app on branch']);
 
@@ -125,6 +133,8 @@ describe('Git Workbench branch-scoped overview & branch diff API', () => {
       body: JSON.stringify({ patch: rawWorkingDiff, action: 'discard' })
     });
     expect(discardRes.status).toBe(200);
-    expect(fs.readFileSync(path.join(repoDir, 'app.ts'), 'utf8').trim()).toBe('export const v = 1;');
+    expect(fs.readFileSync(path.join(repoDir, 'app.ts'), 'utf8').trim()).toBe(
+      'export const v = 1;'
+    );
   });
 });

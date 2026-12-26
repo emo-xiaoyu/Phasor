@@ -153,8 +153,20 @@ export class BotJobQueue {
           relatedRunId: updatedJob.lastRunId,
           relatedTaskId: updatedJob.linkedTaskId,
           options: [
-            { id: 'retry', label: '重试执行', description: '基于最新检查点重新运行该任务', recommended: true, action: 'retry' },
-            { id: 'cancel', label: '取消任务', description: '标记为已取消不再执行', recommended: false, action: 'cancel' }
+            {
+              id: 'retry',
+              label: '重试执行',
+              description: '基于最新检查点重新运行该任务',
+              recommended: true,
+              action: 'retry'
+            },
+            {
+              id: 'cancel',
+              label: '取消任务',
+              description: '标记为已取消不再执行',
+              recommended: false,
+              action: 'cancel'
+            }
           ]
         });
       } else if (job.status === 'queued' && this.defaultExecutor) {
@@ -227,7 +239,12 @@ export class BotJobQueue {
     return { allowed: true, trigger };
   }
 
-  recordTriggerOutcome(triggerId: string, ok: boolean, errorMessage?: string, nowMs = Date.now()): BotTrigger | undefined {
+  recordTriggerOutcome(
+    triggerId: string,
+    ok: boolean,
+    errorMessage?: string,
+    nowMs = Date.now()
+  ): BotTrigger | undefined {
     const trigger = this.store.getBotTrigger(triggerId);
     if (!trigger) return undefined;
 
@@ -261,7 +278,13 @@ export class BotJobQueue {
         title: `自动化已自动熔断：${updated.name}`,
         detail: updated.pausedReason ?? '连续失败次数达到上限，已自动暂停。',
         options: [
-          { id: 'keep_paused', label: '保持暂停', description: '待排查后再手动开启', recommended: true, action: 'keep_paused' }
+          {
+            id: 'keep_paused',
+            label: '保持暂停',
+            description: '待排查后再手动开启',
+            recommended: true,
+            action: 'keep_paused'
+          }
         ]
       });
     }
@@ -330,7 +353,7 @@ export class BotJobQueue {
   ): Promise<{ job: BotJob; run: BotRun | null; deduplicated: boolean; data?: unknown }> {
     const { job, deduplicated, completion } = this.enqueue(input, executor);
     if (deduplicated || !completion) {
-      const lastRun = job.lastRunId ? this.runs.get(job.lastRunId, job.botId) ?? null : null;
+      const lastRun = job.lastRunId ? (this.runs.get(job.lastRunId, job.botId) ?? null) : null;
       return { job, run: lastRun, deduplicated };
     }
     const result = await completion;
@@ -558,7 +581,10 @@ export class BotJobQueue {
       };
       this.store.upsertBotJob(finalJob);
       this.broadcast({ event: 'bot.job.updated', payload: finalJob });
-      saveCheckpoint({ phase: 'finished', status: finalJob.status }, { cursor: 'done', summary: outcome.summary });
+      saveCheckpoint(
+        { phase: 'finished', status: finalJob.status },
+        { cursor: 'done', summary: outcome.summary }
+      );
 
       if (finalJob.triggerId) {
         this.recordTriggerOutcome(finalJob.triggerId, true);
@@ -609,8 +635,20 @@ export class BotJobQueue {
           relatedRunId: failedRun.id,
           relatedTaskId: failedJob.linkedTaskId,
           options: [
-            { id: 'retry', label: '重试', description: '重新运行该任务', recommended: classified.retryable, action: 'retry' },
-            { id: 'cancel', label: '取消', description: '关闭该任务', recommended: !classified.retryable, action: 'cancel' }
+            {
+              id: 'retry',
+              label: '重试',
+              description: '重新运行该任务',
+              recommended: classified.retryable,
+              action: 'retry'
+            },
+            {
+              id: 'cancel',
+              label: '取消',
+              description: '关闭该任务',
+              recommended: !classified.retryable,
+              action: 'cancel'
+            }
           ]
         });
       }

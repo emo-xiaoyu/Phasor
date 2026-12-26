@@ -214,12 +214,7 @@ function renderFormBodyMarkup(
           : mood === 'needs'
             ? -18 + Math.sin(frame * 0.2) * 14
             : -18;
-    const rEar =
-      mood === 'failed'
-        ? 48
-        : mood === 'needs'
-          ? 18 - Math.sin(frame * 0.2) * 14
-          : 18;
+    const rEar = mood === 'failed' ? 48 : mood === 'needs' ? 18 - Math.sin(frame * 0.2) * 14 : 18;
     const earLag = lagX * 0.4;
     return {
       bodySvg: `
@@ -404,7 +399,12 @@ function renderFormBodyMarkup(
   }
 
   // Default: liquid-spirit
-  const d = makeOrganicPath(frame * (mood === 'working' ? 0.07 : 0.032), 38, 35, dragging || mood === 'working' ? 3.2 : 2);
+  const d = makeOrganicPath(
+    frame * (mood === 'working' ? 0.07 : 0.032),
+    38,
+    35,
+    dragging || mood === 'working' ? 3.2 : 2
+  );
   return {
     bodySvg: `
       <path d="${d}" fill="${liq}"/>
@@ -504,7 +504,16 @@ function InteractiveLivingSvg({
     };
 
     const spawnRipple = (color: string) => {
-      particles.push({ kind: 'ripple', x: CX + phys.x, y: CY + phys.y, vx: 0, vy: 0, r: 22, life: 1, color });
+      particles.push({
+        kind: 'ripple',
+        x: CX + phys.x,
+        y: CY + phys.y,
+        vx: 0,
+        vy: 0,
+        r: 22,
+        life: 1,
+        color
+      });
     };
 
     const toSvgPoint = (e: PointerEvent) => {
@@ -554,10 +563,23 @@ function InteractiveLivingSvg({
         return;
       }
 
-      if (Math.abs(dxC) < 28 && dyC > -45 && dyC < -4 && lastHoverX !== null && Math.abs(pt.x - lastHoverX) > 2) {
+      if (
+        Math.abs(dxC) < 28 &&
+        dyC > -45 &&
+        dyC < -4 &&
+        lastHoverX !== null &&
+        Math.abs(pt.x - lastHoverX) > 2
+      ) {
         petEnergy = Math.min(1, petEnergy + 0.16);
         if (petEnergy > 0.55 && Math.random() < 0.2) {
-          spawnParticle('heart', CX + phys.x + (Math.random() - 0.5) * 20, CY + phys.y - 28, (Math.random() - 0.5) * 0.5, -1.1, '#FB7185');
+          spawnParticle(
+            'heart',
+            CX + phys.x + (Math.random() - 0.5) * 20,
+            CY + phys.y - 28,
+            (Math.random() - 0.5) * 0.5,
+            -1.1,
+            '#FB7185'
+          );
         }
       }
       lastHoverX = pt.x;
@@ -585,11 +607,25 @@ function InteractiveLivingSvg({
           tapCount = 0;
           for (let i = 0; i < 5; i += 1) {
             const a = (i / 5) * Math.PI * 2;
-            spawnParticle('heart', CX + phys.x, CY + phys.y, Math.cos(a) * 1.6, Math.sin(a) * 1.6 - 0.9, '#FB7185');
+            spawnParticle(
+              'heart',
+              CX + phys.x,
+              CY + phys.y,
+              Math.cos(a) * 1.6,
+              Math.sin(a) * 1.6 - 0.9,
+              '#FB7185'
+            );
           }
         } else {
           happyTimer = 34;
-          spawnParticle('star', CX + phys.x + (Math.random() - 0.5) * 18, CY + phys.y - 24, (Math.random() - 0.5) * 0.9, -1.4, '#FBBF24');
+          spawnParticle(
+            'star',
+            CX + phys.x + (Math.random() - 0.5) * 18,
+            CY + phys.y - 24,
+            (Math.random() - 0.5) * 0.9,
+            -1.4,
+            '#FBBF24'
+          );
         }
       } else {
         const mag = Math.hypot(phys.x, phys.y);
@@ -898,7 +934,17 @@ function StaticLivingSvg({
 }) {
   const rawUid = useId().replace(/:/g, '');
   const pal = getPalette(accent);
-  const { bodySvg, faceInk, isNeon } = renderFormBodyMarkup(form, pal, rawUid, 0, mood, 0, 0, false, 1);
+  const { bodySvg, faceInk, isNeon } = renderFormBodyMarkup(
+    form,
+    pal,
+    rawUid,
+    0,
+    mood,
+    0,
+    0,
+    false,
+    1
+  );
   const faceSvg = renderFaceMarkup(faceInk, isNeon, form, mood, 1, false, false, false, 0);
 
   const markup = `
@@ -989,9 +1035,7 @@ export function BotGroupAvatar({
   const subClass = size === 'sm' ? 'h-4.5 w-4.5' : 'h-5 w-5';
 
   return (
-    <span
-      className={`relative inline-flex shrink-0 items-center justify-center ${boxClass}`}
-    >
+    <span className={`relative inline-flex shrink-0 items-center justify-center ${boxClass}`}>
       <span className={`absolute left-0 top-0 overflow-visible ${subClass}`}>
         <StaticLivingSvg
           form={resolveLivingPreset(shown[0].avatar?.preset)}

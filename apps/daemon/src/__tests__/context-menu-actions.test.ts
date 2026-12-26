@@ -30,7 +30,10 @@ describe('Context menu P2 backend FS & Git action routes', () => {
     });
 
     execFileSync('git', ['init', '-b', 'main'], { cwd: repoDir, stdio: 'ignore' });
-    execFileSync('git', ['config', 'user.email', 'test@phasor.dev'], { cwd: repoDir, stdio: 'ignore' });
+    execFileSync('git', ['config', 'user.email', 'test@phasor.dev'], {
+      cwd: repoDir,
+      stdio: 'ignore'
+    });
     execFileSync('git', ['config', 'user.name', 'Phasor Test'], { cwd: repoDir, stdio: 'ignore' });
     fs.writeFileSync(path.join(repoDir, 'README.md'), '# demo\n', 'utf8');
     execFileSync('git', ['add', '.'], { cwd: repoDir, stdio: 'ignore' });
@@ -100,7 +103,11 @@ describe('Context menu P2 backend FS & Git action routes', () => {
     });
 
     const git = (args: string[]) =>
-      execFileSync('git', args, { cwd: repoDir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+      execFileSync('git', args, {
+        cwd: repoDir,
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe']
+      }).trim();
 
     git(['init', '-b', 'main']);
     git(['config', 'user.email', 'test@phasor.dev']);
@@ -134,7 +141,11 @@ describe('Context menu P2 backend FS & Git action routes', () => {
     const renameRes = await app.request(`/api/tasks/${task.id}/git/action`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'rename-branch', branchName: 'feat/temp', extra: 'feat/renamed' })
+      body: JSON.stringify({
+        action: 'rename-branch',
+        branchName: 'feat/temp',
+        extra: 'feat/renamed'
+      })
     });
     expect(renameRes.status).toBe(200);
     expect(git(['rev-parse', '--abbrev-ref', 'HEAD'])).toBe('feat/renamed');
@@ -163,7 +174,9 @@ describe('Context menu P2 backend FS & Git action routes', () => {
       body: JSON.stringify({ action: 'discard-file', branchName: 'index.ts' })
     });
     expect(discardRes.status).toBe(200);
-    expect(fs.readFileSync(path.join(repoDir, 'index.ts'), 'utf8').trim()).toBe('export const x = 1;');
+    expect(fs.readFileSync(path.join(repoDir, 'index.ts'), 'utf8').trim()).toBe(
+      'export const x = 1;'
+    );
 
     // Switch back to main and delete merged branch
     await app.request(`/api/tasks/${task.id}/git/action`, {
@@ -186,7 +199,11 @@ describe('Context menu P2 backend FS & Git action routes', () => {
     cleanups.push(() => fs.rmSync(dataDir, { recursive: true, force: true }));
 
     const git = (args: string[]) =>
-      execFileSync('git', args, { cwd: repoDir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+      execFileSync('git', args, {
+        cwd: repoDir,
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe']
+      }).trim();
     git(['init', '-b', 'main']);
     git(['config', 'user.email', 'test@phasor.local']);
     git(['config', 'user.name', 'Phasor Test']);
@@ -242,7 +259,10 @@ describe('Context menu P2 backend FS & Git action routes', () => {
     // File history + commit file diff
     const histRes = await app.request(`/api/tasks/${task.id}/git/file-history?path=app.ts`);
     expect(histRes.status).toBe(200);
-    const hist = (await histRes.json()) as { path: string; commits: Array<{ sha: string; message: string }> };
+    const hist = (await histRes.json()) as {
+      path: string;
+      commits: Array<{ sha: string; message: string }>;
+    };
     expect(hist.path).toBe('app.ts');
     expect(hist.commits.length).toBe(2);
     expect(hist.commits[0].message).toBe('bump v to 2');

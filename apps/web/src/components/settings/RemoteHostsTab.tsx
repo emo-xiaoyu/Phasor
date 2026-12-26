@@ -446,7 +446,10 @@ export function RemoteHostsTab() {
           {remote.sshHosts.map((h) => {
             const res = sshResults[h.id];
             return (
-              <div key={h.id} className="space-y-2 rounded-xl border border-slate-200/80 bg-slate-50/60 p-3">
+              <div
+                key={h.id}
+                className="space-y-2 rounded-xl border border-slate-200/80 bg-slate-50/60 p-3"
+              >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <div className="flex items-center gap-2">
@@ -470,7 +473,9 @@ export function RemoteHostsTab() {
                       className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
                     >
                       <Activity className="h-3 w-3 text-emerald-600" />
-                      {testingId === h.id ? t.settings.remoteTab.testingSsh : t.settings.remoteTab.testSsh}
+                      {testingId === h.id
+                        ? t.settings.remoteTab.testingSsh
+                        : t.settings.remoteTab.testSsh}
                     </button>
                     <button
                       type="button"
@@ -651,7 +656,8 @@ export function RemoteHostsTab() {
               </span>
             </div>
             <div className="mt-1 text-[11px] text-slate-500">
-              {tunnelOverview?.tailscale.detail || (isZh ? '点击探测检查本机状态' : 'Click Probe to check')}
+              {tunnelOverview?.tailscale.detail ||
+                (isZh ? '点击探测检查本机状态' : 'Click Probe to check')}
             </div>
             {tunnelOverview && tunnelOverview.tailscale.accessUrls.length > 0 && (
               <div className="mt-2 space-y-1">
@@ -699,7 +705,8 @@ export function RemoteHostsTab() {
               </span>
             </div>
             <div className="mt-1 text-[11px] text-slate-500">
-              {tunnelOverview?.cloudflared.detail || (isZh ? '点击探测检查本机状态' : 'Click Probe to check')}
+              {tunnelOverview?.cloudflared.detail ||
+                (isZh ? '点击探测检查本机状态' : 'Click Probe to check')}
             </div>
           </div>
         </div>
@@ -791,7 +798,11 @@ export function RemoteHostsTab() {
                 onChange={(e) => void updateRelay({ e2eeEnabled: e.target.checked })}
                 className="h-3.5 w-3.5 rounded accent-sky-600"
               />
-              <span>{isZh ? '强制端到端加密（中继不可见明文）' : 'Enforce E2EE (relay sees ciphertext only)'}</span>
+              <span>
+                {isZh
+                  ? '强制端到端加密（中继不可见明文）'
+                  : 'Enforce E2EE (relay sees ciphertext only)'}
+              </span>
             </label>
             <button
               type="button"
@@ -800,7 +811,9 @@ export function RemoteHostsTab() {
               className="inline-flex items-center gap-1 rounded-xl border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-medium text-emerald-700 hover:bg-emerald-100 disabled:opacity-50"
             >
               <KeyRound className="h-3 w-3" />
-              <span>{isZh ? '一键生成设备 ID 与 E2EE 密钥' : 'Generate Device ID & E2EE Secret'}</span>
+              <span>
+                {isZh ? '一键生成设备 ID 与 E2EE 密钥' : 'Generate Device ID & E2EE Secret'}
+              </span>
             </button>
           </div>
         </div>

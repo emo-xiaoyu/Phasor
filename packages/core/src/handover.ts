@@ -7,14 +7,21 @@ export function buildHandoverPrompt(params: {
   note: string;
 }): string {
   const recentHighlights = params.nodes
-    .filter((n) => n.type === 'prompt' || n.type === 'message' || n.type === 'delegation' || n.type === 'artifact')
+    .filter(
+      (n) =>
+        n.type === 'prompt' ||
+        n.type === 'message' ||
+        n.type === 'delegation' ||
+        n.type === 'artifact'
+    )
     .slice(-8)
     .map((n) => `- [${n.agentId}/${n.type}] ${n.title}: ${n.content.slice(0, 220)}`)
     .join('\n');
 
-  const filesSection = params.changedFiles.length > 0
-    ? params.changedFiles.map((f) => `- ${f}`).join('\n')
-    : '- (No uncommitted file changes detected yet)';
+  const filesSection =
+    params.changedFiles.length > 0
+      ? params.changedFiles.map((f) => `- ${f}`).join('\n')
+      : '- (No uncommitted file changes detected yet)';
 
   return [
     `You are taking over an active Phasor task via continuous handover.`,
@@ -42,7 +49,14 @@ export function buildForkPrompt(params: {
   prompt: string;
 }): string {
   const trace = params.ancestorNodes
-    .filter((n) => n.type === 'prompt' || n.type === 'message' || n.type === 'delegation' || n.type === 'artifact' || n.type === 'approval')
+    .filter(
+      (n) =>
+        n.type === 'prompt' ||
+        n.type === 'message' ||
+        n.type === 'delegation' ||
+        n.type === 'artifact' ||
+        n.type === 'approval'
+    )
     .slice(-10)
     .map((n) => `- [${n.agentId}/${n.type}] ${n.title}: ${n.content.slice(0, 260)}`)
     .join('\n');
@@ -153,7 +167,10 @@ export function buildAgentSwitchContextPrompt(params: {
 
   const filesSection =
     params.changedFiles.length > 0
-      ? params.changedFiles.slice(0, 30).map((f) => `- ${f}`).join('\n')
+      ? params.changedFiles
+          .slice(0, 30)
+          .map((f) => `- ${f}`)
+          .join('\n')
       : '- (No uncommitted file changes detected)';
 
   const intro = params.isIncremental

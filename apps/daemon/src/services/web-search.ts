@@ -46,13 +46,19 @@ export function decodeHtmlEntities(raw: string): string {
     }
     if (lower.startsWith('#x')) {
       const code = Number.parseInt(lower.slice(2), 16);
-      return Number.isFinite(code) && code >= 0 && code <= 0x10ffff && !(code >= 0xd800 && code <= 0xdfff)
+      return Number.isFinite(code) &&
+        code >= 0 &&
+        code <= 0x10ffff &&
+        !(code >= 0xd800 && code <= 0xdfff)
         ? String.fromCodePoint(code)
         : '';
     }
     if (lower.startsWith('#')) {
       const code = Number.parseInt(lower.slice(1), 10);
-      return Number.isFinite(code) && code >= 0 && code <= 0x10ffff && !(code >= 0xd800 && code <= 0xdfff)
+      return Number.isFinite(code) &&
+        code >= 0 &&
+        code <= 0x10ffff &&
+        !(code >= 0xd800 && code <= 0xdfff)
         ? String.fromCodePoint(code)
         : '';
     }
@@ -73,7 +79,10 @@ export function htmlToReadableText(html: string): { title: string; text: string 
   let cleaned = html
     .replace(/<!--[\s\S]*?-->/g, '')
     .replace(/<(script|style|noscript|svg|iframe|template|head)[^>]*>[\s\S]*?<\/\1>/gi, '\n')
-    .replace(/<(h[1-6])[^>]*>([\s\S]*?)<\/\1>/gi, (_, _tag, inner) => `\n\n## ${stripHtmlTags(inner)}\n`)
+    .replace(
+      /<(h[1-6])[^>]*>([\s\S]*?)<\/\1>/gi,
+      (_, _tag, inner) => `\n\n## ${stripHtmlTags(inner)}\n`
+    )
     .replace(/<li[^>]*>([\s\S]*?)<\/li>/gi, (_, inner) => `\n- ${stripHtmlTags(inner)}`)
     .replace(/<(p|div|section|article|br|tr)[^>]*>/gi, '\n')
     .replace(/<[^>]+>/g, ' ');
@@ -95,7 +104,7 @@ function decodeBingRedirectUrl(href: string): string {
     const parsed = new URL(clean);
     if (parsed.hostname.endsWith('bing.com') && parsed.pathname.startsWith('/ck/a')) {
       const u = parsed.searchParams.get('u');
-      if (u && u.startsWith('a1')) {
+      if (u?.startsWith('a1')) {
         const b64 = u.slice(2).replace(/-/g, '+').replace(/_/g, '/');
         const decoded = Buffer.from(b64, 'base64').toString('utf8');
         if (/^https?:\/\//i.test(decoded)) {
@@ -152,7 +161,10 @@ export function parseBingHtmlResults(html: string, maxResults: number): WebSearc
   return results;
 }
 
-export function parseDuckDuckGoHtmlResults(html: string, maxResults: number): WebSearchResultItem[] {
+export function parseDuckDuckGoHtmlResults(
+  html: string,
+  maxResults: number
+): WebSearchResultItem[] {
   const results: WebSearchResultItem[] = [];
   const seen = new Set<string>();
   const blocks = html.split(/<div[^>]*class="[^"]*\bresult\b[^"]*"[^>]*>/i).slice(1);
@@ -214,7 +226,9 @@ async function searchTavily(
     .map((r) => ({
       title: String(r.title ?? '').trim(),
       url: String(r.url ?? '').trim(),
-      snippet: String(r.content ?? '').trim().slice(0, 500),
+      snippet: String(r.content ?? '')
+        .trim()
+        .slice(0, 500),
       source: 'tavily',
       ...(r.published_date ? { publishedAt: String(r.published_date) } : {})
     }));
@@ -271,7 +285,9 @@ async function searchBocha(
     .map((r) => ({
       title: String(r.name ?? '').trim(),
       url: String(r.url ?? '').trim(),
-      snippet: String(r.summary || r.snippet || '').trim().slice(0, 500),
+      snippet: String(r.summary || r.snippet || '')
+        .trim()
+        .slice(0, 500),
       source: r.siteName || 'bocha',
       ...(r.dateLastCrawled ? { publishedAt: String(r.dateLastCrawled) } : {})
     }));
@@ -361,7 +377,9 @@ async function searchSearxng(
     .map((r) => ({
       title: String(r.title ?? '').trim(),
       url: String(r.url ?? '').trim(),
-      snippet: String(r.content ?? '').trim().slice(0, 500),
+      snippet: String(r.content ?? '')
+        .trim()
+        .slice(0, 500),
       source: r.engine || 'searxng',
       ...(r.publishedDate ? { publishedAt: String(r.publishedDate) } : {})
     }));
@@ -438,7 +456,9 @@ async function searchDuckDuckGo(
   return { results };
 }
 
-export function resolveAutoProviderOrder(settings: WebSearchSettings): Exclude<WebSearchProvider, 'auto'>[] {
+export function resolveAutoProviderOrder(
+  settings: WebSearchSettings
+): Exclude<WebSearchProvider, 'auto'>[] {
   const order: Exclude<WebSearchProvider, 'auto'>[] = [];
   if (settings.tavilyApiKey?.trim()) order.push('tavily');
   if (settings.bochaApiKey?.trim()) order.push('bocha');
@@ -485,9 +505,7 @@ export async function runUnifiedWebSearch(
   const requestedProvider: WebSearchProvider = input.provider ?? settings.provider ?? 'auto';
 
   const candidates: Exclude<WebSearchProvider, 'auto'>[] =
-    requestedProvider === 'auto'
-      ? resolveAutoProviderOrder(settings)
-      : [requestedProvider];
+    requestedProvider === 'auto' ? resolveAutoProviderOrder(settings) : [requestedProvider];
 
   const errors: string[] = [];
   for (const prov of candidates) {
@@ -551,7 +569,10 @@ function isBlockedIpv4(ip: string): boolean {
 }
 
 export function isBlockedFetchHost(hostname: string): boolean {
-  const h = hostname.trim().toLowerCase().replace(/^\[|\]$/g, '');
+  const h = hostname
+    .trim()
+    .toLowerCase()
+    .replace(/^\[|\]$/g, '');
   if (!h) return true;
   if (
     h === 'localhost' ||
@@ -658,7 +679,10 @@ export async function runUnifiedWebFetch(
   }
 
   const timeoutMs = Math.max(3, Math.min(60, settings.timeoutSec ?? 15)) * 1000;
-  const maxChars = Math.max(1000, Math.min(50000, input.maxChars ?? settings.maxFetchChars ?? 16000));
+  const maxChars = Math.max(
+    1000,
+    Math.min(50000, input.maxChars ?? settings.maxFetchChars ?? 16000)
+  );
 
   try {
     const MAX_REDIRECTS = 5;
@@ -719,7 +743,7 @@ export async function runUnifiedWebFetch(
       break;
     }
 
-    if (!res || !res.ok) {
+    if (!res?.ok) {
       return {
         ok: false,
         url: rawUrl,

@@ -44,7 +44,7 @@ export function formatMessageTimestamp(iso: string, isZh: boolean): string {
   if (isZh) {
     return `${d.getMonth() + 1}月${d.getDate()}日 ${hh}:${mm}`;
   }
-  return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) + ` ${hh}:${mm}`;
+  return `${d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} ${hh}:${mm}`;
 }
 
 interface BotMessageItemProps {
@@ -111,14 +111,16 @@ export function BotMessageItem({
 
   const isFailed = msg.status === 'failed' || Boolean(legacyFailMatch);
   const isAborted = msg.status === 'aborted';
-  const engineId = msg.engineId ?? (legacyFailMatch?.[2] as BotMessage['engineId']) ?? senderBot?.agentId ?? null;
+  const engineId =
+    msg.engineId ?? (legacyFailMatch?.[2] as BotMessage['engineId']) ?? senderBot?.agentId ?? null;
   const modelId = msg.modelId ?? senderBot?.model ?? null;
   const traceSteps = msg.trace ?? [];
   const hasThinking = Boolean(msg.thinking && msg.thinking.trim().length > 0);
   const hasTraceInfo = traceSteps.length > 0 || hasThinking || Boolean(engineId);
 
   const createdMs = Date.parse(msg.createdAt);
-  const liveElapsedMs = isStreaming && Number.isFinite(createdMs) ? Math.max(0, nowMs - createdMs) : null;
+  const liveElapsedMs =
+    isStreaming && Number.isFinite(createdMs) ? Math.max(0, nowMs - createdMs) : null;
   const durationLabel = formatBotDuration(isStreaming ? liveElapsedMs : msg.durationMs);
 
   const activeRunningStep = [...traceSteps].reverse().find((s) => s.status === 'running');
@@ -130,14 +132,17 @@ export function BotMessageItem({
       ? `${activeStepDisplay.prefix} ${activeStepDisplay.label}`
       : activeStepDisplay.label
     : '';
-  const toolStepsCount = traceSteps.filter((s) => s.kind === 'tool_call' || s.kind === 'tool_result').length;
+  const toolStepsCount = traceSteps.filter(
+    (s) => s.kind === 'tool_call' || s.kind === 'tool_result'
+  ).length;
 
   const errorHeadline =
     msg.errorSummary ||
     (legacyFailMatch?.[3]?.trim() ?? '') ||
     (isZh ? '引擎调用失败' : 'Engine execution failed');
   const errorRawDetail = msg.errorDetail || legacyFailMatch?.[3]?.trim() || '';
-  const showBodyProse = !legacyFailMatch && (msg.content.trim().length > 0 || (isStreaming && !isFailed));
+  const showBodyProse =
+    !legacyFailMatch && (msg.content.trim().length > 0 || (isStreaming && !isFailed));
 
   const senderLabel = msg.senderName || senderBot?.name || 'Bot';
 
@@ -158,8 +163,7 @@ export function BotMessageItem({
       return durationLabel ? `${tr.abortedAfter} · ${durationLabel}` : tr.abortedAfter;
     }
     if (durationLabel) {
-      const stepSuffix =
-        toolStepsCount > 0 ? ` · ${toolStepsCount} ${tr.stepsUnit}` : '';
+      const stepSuffix = toolStepsCount > 0 ? ` · ${toolStepsCount} ${tr.stepsUnit}` : '';
       return `${tr.completedIn} ${durationLabel}${stepSuffix}`;
     }
     return '';
@@ -226,17 +230,14 @@ export function BotMessageItem({
               </span>
             ) : null}
 
-            {isStreaming && (
-              <Loader2 className="h-3 w-3 shrink-0 animate-spin text-sky-500" />
-            )}
+            {isStreaming && <Loader2 className="h-3 w-3 shrink-0 animate-spin text-sky-500" />}
 
-            {hasTraceInfo && (
-              traceOpen ? (
+            {hasTraceInfo &&
+              (traceOpen ? (
                 <ChevronDown className="h-3.5 w-3.5 shrink-0 text-slate-400" />
               ) : (
                 <ChevronRight className="h-3.5 w-3.5 shrink-0 text-slate-400" />
-              )
-            )}
+              ))}
           </span>
         </button>
 
@@ -359,7 +360,8 @@ export function BotMessageItem({
             </button>
 
             <div className="flex items-center gap-1.5">
-              {(msg.errorCategory === 'auth_expired' || msg.errorCategory === 'model_unavailable') && (
+              {(msg.errorCategory === 'auth_expired' ||
+                msg.errorCategory === 'model_unavailable') && (
                 <button
                   type="button"
                   onClick={onOpenSettings}

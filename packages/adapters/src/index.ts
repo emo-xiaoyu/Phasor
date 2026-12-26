@@ -2,11 +2,19 @@ import type { AgentDetection, AgentId, BuiltinAgentId } from '@phasor/protocol';
 import { getCustomAcpAdapter, listCustomAcpAdapters } from './acp-registry.js';
 import { antigravityAdapter } from './antigravity.js';
 import { claudeAdapter } from './claude.js';
+import { codebuddyAdapter } from './codebuddy.js';
 import { codexAdapter } from './codex.js';
-import { discoverAgentsAsync, getCachedAgents, getCachedDefaultModel, setDiscoveryCacheFile } from './discovery.js';
+import {
+  discoverAgentsAsync,
+  getCachedAgents,
+  getCachedDefaultModel,
+  setDiscoveryCacheFile
+} from './discovery.js';
 import { dshAdapter } from './dsh.js';
 import { geminiAdapter } from './gemini.js';
+import { grokAdapter } from './grok.js';
 import { getAgentLifecycleMeta } from './lifecycle.js';
+import { ompAdapter } from './omp.js';
 import { opencodeAdapter } from './opencode.js';
 import { piAdapter } from './pi.js';
 import {
@@ -17,26 +25,24 @@ import {
   setRuntimeProxySettings
 } from './process-helper.js';
 import { simulatorAdapter } from './simulator.js';
-import { codebuddyAdapter } from './codebuddy.js';
-import { resolveWorkBuddyCliPath, workbuddyAdapter } from './workbuddy.js';
-import { ompAdapter } from './omp.js';
-import { grokAdapter } from './grok.js';
 import type { AgentAdapter } from './types.js';
-export * from './types.js';
+import { resolveWorkBuddyCliPath, workbuddyAdapter } from './workbuddy.js';
+
 export * from './acp-registry.js';
-export * from './ecosystem-registry.js';
-export * from './balance-probe.js';
-export * from './discovery.js';
-export * from './lifecycle.js';
-export * from './provider-helper.js';
 export * from './antigravity.js';
+export * from './balance-probe.js';
 export * from './codebuddy.js';
-export * from './workbuddy.js';
+export * from './discovery.js';
+export * from './ecosystem-registry.js';
 export * from './gemini.js';
-export * from './omp.js';
 export * from './grok.js';
+export * from './lifecycle.js';
+export * from './omp.js';
+export * from './provider-helper.js';
 export * from './transports/acp.js';
 export * from './transports/transport-jsonrpc.js';
+export * from './types.js';
+export * from './workbuddy.js';
 
 const BUILTIN_ADAPTERS: Record<BuiltinAgentId, AgentAdapter> = {
   antigravity: antigravityAdapter,

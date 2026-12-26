@@ -85,8 +85,11 @@ function sliceLocaleBody(raw: string, locale: 'zh' | 'en'): string {
   return raw;
 }
 
-export function parseReleaseNotes(raw: string | null | undefined, locale: 'zh' | 'en'): ParsedReleaseNotes {
-  if (!raw || !raw.trim()) {
+export function parseReleaseNotes(
+  raw: string | null | undefined,
+  locale: 'zh' | 'en'
+): ParsedReleaseNotes {
+  if (!raw?.trim()) {
     return { headline: null, sections: [], fallbackLines: [] };
   }
 

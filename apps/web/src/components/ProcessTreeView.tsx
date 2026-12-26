@@ -2,21 +2,21 @@ import type { AgentId, EventNode, Run } from '@phasor/protocol';
 import {
   Background,
   Controls,
+  type Edge,
   Handle,
   MiniMap,
-  Position,
-  ReactFlow,
-  type Edge,
   type Node,
-  type NodeProps
+  type NodeProps,
+  Position,
+  ReactFlow
 } from '@xyflow/react';
 import {
   AlertTriangle,
   ArrowRightLeft,
-  Copy,
   ChevronDown,
   ChevronRight,
   Clock,
+  Copy,
   FileCode2,
   GitBranch,
   GitCompareArrows,
@@ -105,7 +105,11 @@ const TYPE_STRIP: Record<string, string> = {
   error: 'bg-rose-500'
 };
 
-function formatDuration(startedAt?: string | null, endedAt?: string | null, nowMs = Date.now()): string {
+function formatDuration(
+  startedAt?: string | null,
+  endedAt?: string | null,
+  nowMs = Date.now()
+): string {
   if (!startedAt) return '—';
   const start = Date.parse(startedAt);
   const end = endedAt ? Date.parse(endedAt) : nowMs;
@@ -209,7 +213,11 @@ function PhasorTreeNode({ data }: NodeProps<Node<GraphNodeData>>) {
           data.isRunning ? 'phasor-node-running' : ''
         }`}
       >
-        <Handle type="target" position={Position.Top} className="!h-2 !w-2 !border-2 !border-white !bg-slate-400" />
+        <Handle
+          type="target"
+          position={Position.Top}
+          className="!h-2 !w-2 !border-2 !border-white !bg-slate-400"
+        />
         <div className="flex items-center justify-between gap-2 text-[10px] font-semibold text-slate-600">
           <span className="inline-flex items-center gap-1">
             <Layers className="h-3 w-3 text-slate-500" />
@@ -221,7 +229,11 @@ function PhasorTreeNode({ data }: NodeProps<Node<GraphNodeData>>) {
           </span>
         </div>
         <div className="mt-1 truncate text-[11px] text-slate-500">{data.summary}</div>
-        <Handle type="source" position={Position.Bottom} className="!h-2 !w-2 !border-2 !border-white !bg-slate-400" />
+        <Handle
+          type="source"
+          position={Position.Bottom}
+          className="!h-2 !w-2 !border-2 !border-white !bg-slate-400"
+        />
       </div>
     );
   }
@@ -233,11 +245,19 @@ function PhasorTreeNode({ data }: NodeProps<Node<GraphNodeData>>) {
   return (
     <div
       className={`phasor-card relative w-68 overflow-hidden rounded-2xl p-3.5 pl-4 text-left transition ${
-        isHighlighted ? 'phasor-node-highlighted' : isRunning ? 'phasor-node-running' : 'hover:border-sky-300'
+        isHighlighted
+          ? 'phasor-node-highlighted'
+          : isRunning
+            ? 'phasor-node-running'
+            : 'hover:border-sky-300'
       }`}
     >
       <div className={`absolute top-2 bottom-2 left-1.5 w-1 rounded-full ${strip}`} />
-      <Handle type="target" position={Position.Top} className="!h-2.5 !w-2.5 !border-2 !border-white !bg-sky-500" />
+      <Handle
+        type="target"
+        position={Position.Top}
+        className="!h-2.5 !w-2.5 !border-2 !border-white !bg-sky-500"
+      />
 
       <div className="flex items-center justify-between gap-2 text-[10px] font-semibold uppercase tracking-wider">
         <span className={`rounded-md border px-1.5 py-0.5 ${pill}`}>{eventNode.type}</span>
@@ -251,7 +271,11 @@ function PhasorTreeNode({ data }: NodeProps<Node<GraphNodeData>>) {
         {eventNode.content}
       </div>
 
-      <Handle type="source" position={Position.Bottom} className="!h-2.5 !w-2.5 !border-2 !border-white !bg-violet-500" />
+      <Handle
+        type="source"
+        position={Position.Bottom}
+        className="!h-2.5 !w-2.5 !border-2 !border-white !bg-violet-500"
+      />
     </div>
   );
 }
@@ -336,7 +360,8 @@ function buildCollapsedGraphEntries(eventNodes: EventNode[], collapseNoise: bool
     const canFold = NOISE_TYPES.has(n.type) && (childCount.get(n.id) ?? 0) <= 1;
     const prev = buf[buf.length - 1];
     const sameLinearRun =
-      !prev || (prev.runId === n.runId && n.parentId === prev.id && (childCount.get(prev.id) ?? 0) <= 1);
+      !prev ||
+      (prev.runId === n.runId && n.parentId === prev.id && (childCount.get(prev.id) ?? 0) <= 1);
     if (canFold && sameLinearRun) {
       buf.push(n);
     } else {
@@ -436,11 +461,7 @@ function layoutTree(
         target: entry.id,
         type: 'smoothstep',
         animated: synapseFlow,
-        className: synapseFlow
-          ? 'phasor-synapse-edge'
-          : isLaser
-            ? 'phasor-laser-edge'
-            : undefined,
+        className: synapseFlow ? 'phasor-synapse-edge' : isLaser ? 'phasor-laser-edge' : undefined,
         style: {
           stroke: isHighlightedEdge
             ? '#10b981'
@@ -469,7 +490,12 @@ function layoutTree(
   return { nodes, edges };
 }
 
-export function ProcessTreeView({ embedded = false, isStacked = false, onClose, onSolo }: ProcessTreeViewProps) {
+export function ProcessTreeView({
+  embedded = false,
+  isStacked = false,
+  onClose,
+  onSolo
+}: ProcessTreeViewProps) {
   const {
     selectedTaskId,
     nodesByTask,
@@ -485,7 +511,9 @@ export function ProcessTreeView({ embedded = false, isStacked = false, onClose, 
   } = usePhasorStore();
   const { t, locale } = useI18n();
 
-  const [viewStyle, setViewStyle] = useState<TreeViewStyle>(embedded && !inspectorMaximized ? 'spine' : 'graph');
+  const [viewStyle, setViewStyle] = useState<TreeViewStyle>(
+    embedded && !inspectorMaximized ? 'spine' : 'graph'
+  );
   const [filterMode, setFilterMode] = useState<TreeFilterMode>('milestones');
   const [agentFilter, setAgentFilter] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
@@ -499,7 +527,9 @@ export function ProcessTreeView({ embedded = false, isStacked = false, onClose, 
   const [forkPrompt, setForkPrompt] = useState('');
   const [forkAgentId, setForkAgentId] = useState<AgentId>('simulator');
   const [forking, setForking] = useState(false);
-  const [contextMenu, setContextMenu] = useState<{ x: number; y: number; node: EventNode } | null>(null);
+  const [contextMenu, setContextMenu] = useState<{ x: number; y: number; node: EventNode } | null>(
+    null
+  );
   const [tickNow, setTickNow] = useState(Date.now());
 
   const eventNodes = selectedTaskId ? (nodesByTask[selectedTaskId] ?? []) : [];
@@ -537,7 +567,8 @@ export function ProcessTreeView({ embedded = false, isStacked = false, onClose, 
     const q = searchQuery.trim().toLowerCase();
     return eventNodes.filter((node) => {
       if (agentFilter !== 'all' && node.agentId !== agentFilter) return false;
-      if (filterMode === 'issues' && node.type !== 'error' && node.type !== 'approval') return false;
+      if (filterMode === 'issues' && node.type !== 'error' && node.type !== 'approval')
+        return false;
       if (filterMode === 'artifacts' && node.type !== 'artifact') return false;
       if (q) {
         const hay = `${node.title}\n${node.content}\n${node.type}\n${node.agentId}`.toLowerCase();
@@ -610,7 +641,8 @@ export function ProcessTreeView({ embedded = false, isStacked = false, onClose, 
     setActionMode(mode);
     if (mode === 'retry') {
       const run = runsById.get(node.runId);
-      const fallbackAgent = agents.find((a) => a.available && a.id !== node.agentId)?.id ?? node.agentId;
+      const fallbackAgent =
+        agents.find((a) => a.available && a.id !== node.agentId)?.id ?? node.agentId;
       setForkAgentId(fallbackAgent);
       setForkPrompt(run?.prompt ?? node.content ?? '');
     } else {
@@ -674,7 +706,12 @@ export function ProcessTreeView({ embedded = false, isStacked = false, onClose, 
   const runA = runsById.get(compareRunA) ?? null;
   const runB = runsById.get(compareRunB) ?? null;
 
-  const renderCompareCard = (run: Run | null, label: string, selectedId: string, onSelectId: (id: string) => void) => {
+  const renderCompareCard = (
+    run: Run | null,
+    label: string,
+    selectedId: string,
+    onSelectId: (id: string) => void
+  ) => {
     if (!run) return null;
     const runNodes = eventNodes.filter((n) => n.runId === run.id);
     const errNode = runNodes.find((n) => n.type === 'error');
@@ -707,7 +744,9 @@ export function ProcessTreeView({ embedded = false, isStacked = false, onClose, 
             {run.agentId}
           </span>
           {run.model && (
-            <span className="rounded bg-sky-50 px-1.5 py-0.5 font-mono text-[10px] text-sky-700">{run.model}</span>
+            <span className="rounded bg-sky-50 px-1.5 py-0.5 font-mono text-[10px] text-sky-700">
+              {run.model}
+            </span>
           )}
           <span
             className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
@@ -740,7 +779,7 @@ export function ProcessTreeView({ embedded = false, isStacked = false, onClose, 
         </div>
 
         <div className="mt-2 line-clamp-4 flex-1 rounded-lg border border-slate-100 bg-slate-50/70 p-2 text-[10px] leading-relaxed text-slate-600">
-          {errNode ? errNode.content : msgNode?.content ?? run.errorMessage ?? run.prompt}
+          {errNode ? errNode.content : (msgNode?.content ?? run.errorMessage ?? run.prompt)}
         </div>
 
         {tailNode && (
@@ -787,7 +826,9 @@ export function ProcessTreeView({ embedded = false, isStacked = false, onClose, 
               type="button"
               onClick={() => setViewStyle('spine')}
               className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-medium transition ${
-                viewStyle === 'spine' ? 'bg-white text-cyan-700 shadow-2xs' : 'text-slate-500 hover:text-slate-800'
+                viewStyle === 'spine'
+                  ? 'bg-white text-cyan-700 shadow-2xs'
+                  : 'text-slate-500 hover:text-slate-800'
               }`}
             >
               <ListTree className="h-3 w-3" />
@@ -797,7 +838,9 @@ export function ProcessTreeView({ embedded = false, isStacked = false, onClose, 
               type="button"
               onClick={() => setViewStyle('graph')}
               className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-medium transition ${
-                viewStyle === 'graph' ? 'bg-white text-sky-700 shadow-2xs' : 'text-slate-500 hover:text-slate-800'
+                viewStyle === 'graph'
+                  ? 'bg-white text-sky-700 shadow-2xs'
+                  : 'text-slate-500 hover:text-slate-800'
               }`}
             >
               <Network className="h-3 w-3" />
@@ -1002,7 +1045,10 @@ export function ProcessTreeView({ embedded = false, isStacked = false, onClose, 
                                 <button
                                   type="button"
                                   onClick={() =>
-                                    setExpandedClusters((prev) => ({ ...prev, [item.id]: !prev[item.id] }))
+                                    setExpandedClusters((prev) => ({
+                                      ...prev,
+                                      [item.id]: !prev[item.id]
+                                    }))
                                   }
                                   className="flex w-full items-center justify-between gap-2 rounded-xl border border-dashed border-slate-200 bg-slate-50/90 px-2.5 py-1.5 text-left text-[11px] transition hover:border-sky-300 hover:bg-sky-50/40"
                                 >
@@ -1045,10 +1091,14 @@ export function ProcessTreeView({ embedded = false, isStacked = false, onClose, 
                                           }`}
                                         >
                                           <div className="flex items-center justify-between gap-2">
-                                            <span className={`rounded border px-1 py-0 text-[9px] font-semibold uppercase ${pill}`}>
+                                            <span
+                                              className={`rounded border px-1 py-0 text-[9px] font-semibold uppercase ${pill}`}
+                                            >
                                               {sub.type}
                                             </span>
-                                            <span className="truncate font-medium text-slate-800">{sub.title}</span>
+                                            <span className="truncate font-medium text-slate-800">
+                                              {sub.title}
+                                            </span>
                                           </div>
                                           {sub.content && (
                                             <div className="mt-0.5 line-clamp-1 font-mono text-[10px] text-slate-500">
@@ -1074,7 +1124,9 @@ export function ProcessTreeView({ embedded = false, isStacked = false, onClose, 
                             <div key={ev.id} className="relative">
                               <span
                                 className={`absolute top-3 -left-[14px] h-2.5 w-2.5 rounded-full border-2 border-white ${dot} ${
-                                  isRunning && MILESTONE_TYPES.has(ev.type) ? 'shadow-[0_0_8px_rgba(14,165,233,0.75)]' : ''
+                                  isRunning && MILESTONE_TYPES.has(ev.type)
+                                    ? 'shadow-[0_0_8px_rgba(14,165,233,0.75)]'
+                                    : ''
                                 }`}
                               />
                               <button
@@ -1096,7 +1148,9 @@ export function ProcessTreeView({ embedded = false, isStacked = false, onClose, 
                                 }`}
                               >
                                 <div className="flex items-center justify-between gap-2 text-[10px]">
-                                  <span className={`rounded border px-1.5 py-0.5 font-semibold uppercase ${pill}`}>
+                                  <span
+                                    className={`rounded border px-1.5 py-0.5 font-semibold uppercase ${pill}`}
+                                  >
                                     {ev.type}
                                   </span>
                                   <span className="font-mono text-[10px] text-slate-400">
@@ -1107,7 +1161,9 @@ export function ProcessTreeView({ embedded = false, isStacked = false, onClose, 
                                     })}
                                   </span>
                                 </div>
-                                <div className="mt-1 truncate text-xs font-semibold text-slate-900">{ev.title}</div>
+                                <div className="mt-1 truncate text-xs font-semibold text-slate-900">
+                                  {ev.title}
+                                </div>
                                 {ev.content && (
                                   <div className="mt-0.5 line-clamp-2 text-[11px] leading-snug text-slate-500">
                                     {ev.content}
@@ -1187,7 +1243,11 @@ export function ProcessTreeView({ embedded = false, isStacked = false, onClose, 
                   icon: <MessageSquare className="h-3.5 w-3.5 text-sky-600" />,
                   onSelect: () => {
                     if (selectedTaskId) {
-                      void focusNodeInChat(selectedTaskId, contextMenu.node.id, contextMenu.node.runId);
+                      void focusNodeInChat(
+                        selectedTaskId,
+                        contextMenu.node.id,
+                        contextMenu.node.runId
+                      );
                     }
                   }
                 },
@@ -1234,7 +1294,9 @@ export function ProcessTreeView({ embedded = false, isStacked = false, onClose, 
         >
           <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
             <div className="flex min-w-0 items-center gap-1.5">
-              <span className={`rounded-md border px-1.5 py-0.5 text-[10px] font-semibold uppercase ${TYPE_PILL[selectedNode.type] ?? TYPE_PILL.status}`}>
+              <span
+                className={`rounded-md border px-1.5 py-0.5 text-[10px] font-semibold uppercase ${TYPE_PILL[selectedNode.type] ?? TYPE_PILL.status}`}
+              >
                 {selectedNode.type}
               </span>
               <span className="truncate font-semibold text-slate-900">{selectedNode.title}</span>
@@ -1257,7 +1319,9 @@ export function ProcessTreeView({ embedded = false, isStacked = false, onClose, 
           <div className="mb-2.5 flex flex-wrap items-center gap-1.5">
             <button
               type="button"
-              onClick={() => void focusNodeInChat(selectedTaskId, selectedNode.id, selectedNode.runId)}
+              onClick={() =>
+                void focusNodeInChat(selectedTaskId, selectedNode.id, selectedNode.runId)
+              }
               className="inline-flex items-center gap-1 rounded-lg border border-sky-200 bg-sky-50 px-2 py-1 text-[11px] font-medium text-sky-700 hover:bg-sky-100"
             >
               <MessageSquare className="h-3 w-3" />
@@ -1274,7 +1338,9 @@ export function ProcessTreeView({ embedded = false, isStacked = false, onClose, 
             <button
               type="button"
               onClick={() =>
-                actionMode === 'retry' ? setActionMode('none') : openForkOrRetry(selectedNode, 'retry')
+                actionMode === 'retry'
+                  ? setActionMode('none')
+                  : openForkOrRetry(selectedNode, 'retry')
               }
               className="inline-flex items-center gap-1 rounded-lg border border-amber-200 bg-amber-50 px-2 py-1 text-[11px] font-medium text-amber-800 hover:bg-amber-100"
             >
@@ -1284,7 +1350,9 @@ export function ProcessTreeView({ embedded = false, isStacked = false, onClose, 
             <button
               type="button"
               onClick={() =>
-                actionMode === 'fork' ? setActionMode('none') : openForkOrRetry(selectedNode, 'fork')
+                actionMode === 'fork'
+                  ? setActionMode('none')
+                  : openForkOrRetry(selectedNode, 'fork')
               }
               className="inline-flex items-center gap-1 rounded-lg border border-violet-200 bg-violet-50 px-2 py-1 text-[11px] font-medium text-violet-700 hover:bg-violet-100"
             >

@@ -44,7 +44,9 @@ export function WebSearchTab() {
   const [savingKeys, setSavingKeys] = useState(false);
   const [savedNotice, setSavedNotice] = useState(false);
 
-  const [testQuery, setTestQuery] = useState(isZh ? 'TypeScript 最新版本特性' : 'TypeScript latest release');
+  const [testQuery, setTestQuery] = useState(
+    isZh ? 'TypeScript 最新版本特性' : 'TypeScript latest release'
+  );
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<WebSearchResponse | null>(null);
 
@@ -215,7 +217,9 @@ export function WebSearchTab() {
             </div>
             <div>
               <div className="font-semibold text-slate-900">
-                {isZh ? '启用统一实时联网搜索 (phasor_web_search)' : 'Enable Unified Web Search (phasor_web_search)'}
+                {isZh
+                  ? '启用统一实时联网搜索 (phasor_web_search)'
+                  : 'Enable Unified Web Search (phasor_web_search)'}
               </div>
               <div className="mt-0.5 text-[11px] text-slate-500">
                 {isZh
@@ -248,7 +252,9 @@ export function WebSearchTab() {
             </div>
             <div>
               <div className="font-semibold text-slate-900">
-                {isZh ? '启用网页正文抓取 (phasor_web_fetch)' : 'Enable Webpage Content Fetch (phasor_web_fetch)'}
+                {isZh
+                  ? '启用网页正文抓取 (phasor_web_fetch)'
+                  : 'Enable Webpage Content Fetch (phasor_web_fetch)'}
               </div>
               <div className="mt-0.5 text-[11px] text-slate-500">
                 {isZh
@@ -483,7 +489,11 @@ export function WebSearchTab() {
             disabled={testing || !testQuery.trim()}
             className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-sky-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-sky-700 disabled:opacity-50"
           >
-            {testing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Search className="h-3.5 w-3.5" />}
+            {testing ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Search className="h-3.5 w-3.5" />
+            )}
             {isZh ? '测试搜索' : 'Test Search'}
           </button>
         </form>

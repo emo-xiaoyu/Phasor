@@ -22,17 +22,21 @@ Phasor 的移动端采用**双端纯原生架构**（Android Kotlin + Jetpack Co
 目录：`apps/mobile/android`
 
 ### 方式 A：通过 GitHub Actions 直接获取 APK（推荐，免配本地 Android SDK）
+
 1. 将代码推送到 GitHub 后，打开仓库的 **Actions → Mobile Native Builds (Android & iOS)**。
 2. 等待 `android` 任务完成后，在底部 **Artifacts** 下载 `Phasor-Android-debug-apk` 并解压安装到安卓手机即可。
 
 ### 方式 B：本地 Android Studio / Gradle 构建
+
 1. 安装 **Android Studio**（需 JDK 17 与 Android SDK Platform 35）。
 2. 直接用 Android Studio 打开目录 `apps/mobile/android`，等待 Gradle 同步完成。
 3. 连接安卓手机（开启 USB 调试）点击 **Run**，或命令行执行：
+
    ```bash
    cd apps/mobile/android
    gradle testDebugUnitTest assembleDebug
    ```
+
    产物路径：`apps/mobile/android/app/build/outputs/apk/debug/app-debug.apk`
 
 ---
@@ -44,11 +48,14 @@ Phasor 的移动端采用**双端纯原生架构**（Android Kotlin + Jetpack Co
 > iOS 真机编译需在 macOS + Xcode 16+ 环境中完成；CI（`macos-15`）会自动执行 XcodeGen 生成与 Simulator 编译/单元测试校验。
 
 ### 本地 macOS + Xcode 构建装机
+
 1. 安装 [XcodeGen](https://github.com/yonaskolb/XcodeGen)：
+
    ```bash
    brew install xcodegen
    ```
 2. 生成 Xcode 工程并打开：
+
    ```bash
    cd apps/mobile/ios
    xcodegen generate

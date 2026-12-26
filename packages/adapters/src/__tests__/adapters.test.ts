@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { normalizeAcpToolKind } from '../acp-registry.js';
 import {
   ANTIGRAVITY_ACP_MODE_MAP,
   buildAntigravityAcpArgs,
@@ -12,7 +13,6 @@ import {
   getAdapter,
   listAdapters
 } from '../index.js';
-import { normalizeAcpToolKind } from '../acp-registry.js';
 import { buildNpmInstallConfig } from '../lifecycle.js';
 import {
   buildSubprocessEnv,
@@ -166,7 +166,9 @@ rl.on('line', (line) => {
   });
 
   it('avoids false 429 rate-limit triggers on timestamps/ports and classifies todo_write as think', () => {
-    expect(isRateLimitText('2026-12-13T12:00:01.429Z info listening on 127.0.0.1:54291')).toBe(false);
+    expect(isRateLimitText('2026-12-13T12:00:01.429Z info listening on 127.0.0.1:54291')).toBe(
+      false
+    );
     expect(isRateLimitText('at src/app.ts:429')).toBe(false);
     expect(isRateLimitText('HTTP 429 Too Many Requests')).toBe(true);
     expect(isRateLimitText('status: 429')).toBe(true);

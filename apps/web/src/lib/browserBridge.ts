@@ -30,7 +30,10 @@ export interface BrowserBridgeHandlers {
     focus?: boolean;
   }) => string;
   closeTab: (tabId: string) => boolean;
-  focusTab: (target: { taskId?: string; tabId?: string }, autoOpenInspector?: boolean) => string | null;
+  focusTab: (
+    target: { taskId?: string; tabId?: string },
+    autoOpenInspector?: boolean
+  ) => string | null;
   onNavigate: (
     url: string,
     autoOpenInspector: boolean,
@@ -199,7 +202,9 @@ async function waitForWebviewMounted(
     }
     await new Promise((r) => setTimeout(r, 80));
   }
-  throw new Error('WEBVIEW_NOT_MOUNTED: Built-in browser webview is not mounted yet. Open the Inspector Browser tab first.');
+  throw new Error(
+    'WEBVIEW_NOT_MOUNTED: Built-in browser webview is not mounted yet. Open the Inspector Browser tab first.'
+  );
 }
 
 async function waitForWebviewDomReady(wv: ElectronWebviewElement, timeoutMs = 8000): Promise<void> {
@@ -227,7 +232,10 @@ async function waitForWebviewDomReady(wv: ElectronWebviewElement, timeoutMs = 80
   });
 }
 
-async function waitForWebviewLoadSettle(wv: ElectronWebviewElement, timeoutMs = 4500): Promise<void> {
+async function waitForWebviewLoadSettle(
+  wv: ElectronWebviewElement,
+  timeoutMs = 4500
+): Promise<void> {
   await new Promise<void>((resolve) => {
     let settled = false;
     const finish = () => {
@@ -282,7 +290,9 @@ function assertSafeBrowserNavigationUrl(rawUrl: string): string {
     throw new Error(`Invalid navigation URL: "${trimmed}"`);
   }
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-    throw new Error(`Blocked unsupported URL protocol "${parsed.protocol}". Only http:// and https:// are allowed.`);
+    throw new Error(
+      `Blocked unsupported URL protocol "${parsed.protocol}". Only http:// and https:// are allowed.`
+    );
   }
   if (
     typeof window !== 'undefined' &&
@@ -335,9 +345,14 @@ function attachTabSummary(
   };
 }
 
-async function handleCommand(action: string, params: Record<string, unknown>): Promise<Record<string, unknown>> {
-  const taskId = typeof params.taskId === 'string' && params.taskId.trim() ? params.taskId.trim() : undefined;
-  const tabIdParam = typeof params.tabId === 'string' && params.tabId.trim() ? params.tabId.trim() : undefined;
+async function handleCommand(
+  action: string,
+  params: Record<string, unknown>
+): Promise<Record<string, unknown>> {
+  const taskId =
+    typeof params.taskId === 'string' && params.taskId.trim() ? params.taskId.trim() : undefined;
+  const tabIdParam =
+    typeof params.tabId === 'string' && params.tabId.trim() ? params.tabId.trim() : undefined;
 
   if (action === 'batch') {
     const rawActions = Array.isArray(params.actions) ? params.actions : [];
@@ -420,15 +435,19 @@ async function handleCommand(action: string, params: Record<string, unknown>): P
 
   if (action === 'new_tab') {
     if (!activeHandlers && openBrowserPanelCallback) {
-      openBrowserPanelCallback(typeof params.url === 'string' ? params.url : '', params.autoOpenInspector !== false);
+      openBrowserPanelCallback(
+        typeof params.url === 'string' ? params.url : '',
+        params.autoOpenInspector !== false
+      );
       await waitForWebviewMounted(undefined, 3000).catch(() => {});
     }
     if (!activeHandlers) {
       throw new Error('WEBVIEW_NOT_MOUNTED: Browser panel is not currently mounted.');
     }
-    const url = typeof params.url === 'string' && params.url.trim()
-      ? assertSafeBrowserNavigationUrl(params.url)
-      : '';
+    const url =
+      typeof params.url === 'string' && params.url.trim()
+        ? assertSafeBrowserNavigationUrl(params.url)
+        : '';
     const createdTabId = activeHandlers.newTab({
       url,
       taskId: taskId ?? null,
@@ -496,7 +515,9 @@ async function handleCommand(action: string, params: Record<string, unknown>): P
     } else if (openBrowserPanelCallback && autoOpen) {
       openBrowserPanelCallback(url, autoOpen);
     } else {
-      throw new Error('WEBVIEW_NOT_MOUNTED: Built-in browser panel is not open and autoOpenInspector is disabled.');
+      throw new Error(
+        'WEBVIEW_NOT_MOUNTED: Built-in browser panel is not open and autoOpenInspector is disabled.'
+      );
     }
 
     if (!window.phasorDesktop?.isElectron) {
@@ -523,11 +544,9 @@ async function handleCommand(action: string, params: Record<string, unknown>): P
 
     const currentUrl = safeGetUrl(wv);
     const srcAttr = wv.getAttribute('src') || '';
-    const alreadyMatchesTarget =
-      normalizeUrlForCompare(currentUrl) === normalizeUrlForCompare(url);
+    const alreadyMatchesTarget = normalizeUrlForCompare(currentUrl) === normalizeUrlForCompare(url);
     const alreadyLoadingTarget =
-      Boolean(wv.isLoading?.()) &&
-      normalizeUrlForCompare(srcAttr) === normalizeUrlForCompare(url);
+      Boolean(wv.isLoading?.()) && normalizeUrlForCompare(srcAttr) === normalizeUrlForCompare(url);
 
     if (alreadyLoadingTarget) {
       await waitForWebviewLoadSettle(wv, 2500);
@@ -608,9 +627,7 @@ async function handleCommand(action: string, params: Record<string, unknown>): P
 
   if (action === 'screenshot') {
     const wantsEnhanced =
-      params.mode === 'full_page' ||
-      params.mode === 'element' ||
-      params.annotate === true;
+      params.mode === 'full_page' || params.mode === 'element' || params.annotate === true;
     if (wantsEnhanced) {
       const cdp = await tryCdpAction(wv, 'screenshot', params);
       if (cdp.handled) {
@@ -670,7 +687,8 @@ async function handleCommand(action: string, params: Record<string, unknown>): P
     }
     const targetUrl = String(params.url ?? '').trim();
     const method = typeof params.method === 'string' ? params.method.toUpperCase() : 'GET';
-    const headers = params.headers && typeof params.headers === 'object' ? params.headers : undefined;
+    const headers =
+      params.headers && typeof params.headers === 'object' ? params.headers : undefined;
     const body = typeof params.body === 'string' ? params.body : undefined;
     const res = await wv.executeJavaScript!<Record<string, unknown>>(
       `(async () => {
@@ -881,7 +899,8 @@ async function handleCommand(action: string, params: Record<string, unknown>): P
     const selector = typeof params.selector === 'string' ? params.selector.trim() : '';
     const value = typeof params.value === 'string' ? params.value : undefined;
     const label = typeof params.label === 'string' ? params.label : undefined;
-    const index = typeof params.index === 'number' && Number.isInteger(params.index) ? params.index : undefined;
+    const index =
+      typeof params.index === 'number' && Number.isInteger(params.index) ? params.index : undefined;
 
     if (!ref && !selector) {
       throw new Error('Provide ref or selector for the dropdown element.');
@@ -986,22 +1005,35 @@ async function handleCommand(action: string, params: Record<string, unknown>): P
       if (!customRes?.ok) {
         throw new Error(customRes?.error || 'Failed to pick custom dropdown option');
       }
-      return attachTabSummary(customRes as unknown as Record<string, unknown>, resolvedTabId, taskId);
+      return attachTabSummary(
+        customRes as unknown as Record<string, unknown>,
+        resolvedTabId,
+        taskId
+      );
     }
 
-    return attachTabSummary(initialRes as unknown as Record<string, unknown>, resolvedTabId, taskId);
+    return attachTabSummary(
+      initialRes as unknown as Record<string, unknown>,
+      resolvedTabId,
+      taskId
+    );
   }
 
   if (action === 'drag') {
     const sourceRef = normalizeRefInput(params.sourceRef);
-    const sourceSelector = typeof params.sourceSelector === 'string' ? params.sourceSelector.trim() : '';
+    const sourceSelector =
+      typeof params.sourceSelector === 'string' ? params.sourceSelector.trim() : '';
     const targetRef = normalizeRefInput(params.targetRef);
-    const targetSelector = typeof params.targetSelector === 'string' ? params.targetSelector.trim() : '';
+    const targetSelector =
+      typeof params.targetSelector === 'string' ? params.targetSelector.trim() : '';
     let fromX = typeof params.fromX === 'number' ? params.fromX : NaN;
     let fromY = typeof params.fromY === 'number' ? params.fromY : NaN;
     let toX = typeof params.toX === 'number' ? params.toX : NaN;
     let toY = typeof params.toY === 'number' ? params.toY : NaN;
-    const steps = Math.max(4, Math.min(40, typeof params.steps === 'number' ? Math.round(params.steps) : 12));
+    const steps = Math.max(
+      4,
+      Math.min(40, typeof params.steps === 'number' ? Math.round(params.steps) : 12)
+    );
     const mode = typeof params.mode === 'string' ? params.mode : 'auto';
 
     const locatePoint = async (ref: string, selector: string, roleName: string) => {
@@ -1026,7 +1058,9 @@ async function handleCommand(action: string, params: Record<string, unknown>): P
         };
       })()`);
       if (!found) {
-        throw new Error(`${roleName} element not found for ${ref ? `ref="${ref}"` : `selector="${selector}"`}`);
+        throw new Error(
+          `${roleName} element not found for ${ref ? `ref="${ref}"` : `selector="${selector}"`}`
+        );
       }
       return found;
     };
@@ -1044,8 +1078,15 @@ async function handleCommand(action: string, params: Record<string, unknown>): P
       toY = dst.y;
     }
 
-    if (!Number.isFinite(fromX) || !Number.isFinite(fromY) || !Number.isFinite(toX) || !Number.isFinite(toY)) {
-      throw new Error('Provide source/target refs, selectors, or numeric (fromX, fromY, toX, toY) coordinates for drag.');
+    if (
+      !Number.isFinite(fromX) ||
+      !Number.isFinite(fromY) ||
+      !Number.isFinite(toX) ||
+      !Number.isFinite(toY)
+    ) {
+      throw new Error(
+        'Provide source/target refs, selectors, or numeric (fromX, fromY, toX, toY) coordinates for drag.'
+      );
     }
 
     const useHtml5 = mode === 'html5' || (mode === 'auto' && sourceDraggable);
@@ -1270,7 +1311,10 @@ async function handleCommand(action: string, params: Record<string, unknown>): P
           : '';
     const state: 'visible' | 'hidden' = params.state === 'hidden' ? 'hidden' : 'visible';
     const ms = typeof params.ms === 'number' ? Math.max(0, Math.min(10000, params.ms)) : 0;
-    const timeoutMs = Math.max(500, Math.min(20000, typeof params.timeoutMs === 'number' ? params.timeoutMs : 8000));
+    const timeoutMs = Math.max(
+      500,
+      Math.min(20000, typeof params.timeoutMs === 'number' ? params.timeoutMs : 8000)
+    );
 
     if (!selector && !text && !urlIncludes) {
       const delay = ms > 0 ? ms : 500;
@@ -1283,7 +1327,11 @@ async function handleCommand(action: string, params: Record<string, unknown>): P
       if (urlIncludes) {
         const curUrl = safeGetUrl(wv);
         if (curUrl.includes(urlIncludes)) {
-          return attachTabSummary({ ok: true, matched: 'url', url: curUrl, waitedMs: Date.now() - startedAt }, resolvedTabId, taskId);
+          return attachTabSummary(
+            { ok: true, matched: 'url', url: curUrl, waitedMs: Date.now() - startedAt },
+            resolvedTabId,
+            taskId
+          );
         }
       }
       if (selector || text) {
@@ -1307,7 +1355,11 @@ async function handleCommand(action: string, params: Record<string, unknown>): P
           return wantHidden ? !found : found;
         })()`);
         if (matched) {
-          return attachTabSummary({ ok: true, matched: true, state, waitedMs: Date.now() - startedAt }, resolvedTabId, taskId);
+          return attachTabSummary(
+            { ok: true, matched: true, state, waitedMs: Date.now() - startedAt },
+            resolvedTabId,
+            taskId
+          );
         }
       }
       await new Promise((r) => setTimeout(r, 80));
@@ -1344,8 +1396,14 @@ async function handleCommand(action: string, params: Record<string, unknown>): P
     emitBrowserCursorSignal({
       taskId: signalTaskId,
       action: 'inspect',
-      x: typeof bbox?.x === 'number' && typeof bbox?.width === 'number' ? Math.round(bbox.x + bbox.width / 2) : undefined,
-      y: typeof bbox?.y === 'number' && typeof bbox?.height === 'number' ? Math.round(bbox.y + bbox.height / 2) : undefined,
+      x:
+        typeof bbox?.x === 'number' && typeof bbox?.width === 'number'
+          ? Math.round(bbox.x + bbox.width / 2)
+          : undefined,
+      y:
+        typeof bbox?.y === 'number' && typeof bbox?.height === 'number'
+          ? Math.round(bbox.y + bbox.height / 2)
+          : undefined,
       rect:
         typeof bbox?.x === 'number' &&
         typeof bbox?.y === 'number' &&

@@ -859,11 +859,7 @@ export function extractApprovalPeekLines(
 
   const patchStr =
     (raw &&
-      (typeof raw.diff === 'string'
-        ? raw.diff
-        : typeof raw.patch === 'string'
-          ? raw.patch
-          : '')) ||
+      (typeof raw.diff === 'string' ? raw.diff : typeof raw.patch === 'string' ? raw.patch : '')) ||
     (approval.description?.includes('@@') ? approval.description : '');
   if (patchStr.trim()) {
     const lines: ApprovalPeekLine[] = [];
@@ -901,7 +897,10 @@ export function extractApprovalPeekLines(
       for (const r of oldStr.split('\n').filter(Boolean).slice(0, 2)) {
         lines.push({ text: `- ${r.trim().slice(0, 68)}`, tone: 'del' });
       }
-      for (const r of newStr.split('\n').filter(Boolean).slice(0, maxLines - lines.length)) {
+      for (const r of newStr
+        .split('\n')
+        .filter(Boolean)
+        .slice(0, maxLines - lines.length)) {
         lines.push({ text: `+ ${r.trim().slice(0, 68)}`, tone: 'add' });
       }
       if (lines.length > 0) {
@@ -918,12 +917,11 @@ export function extractApprovalPeekLines(
       .slice(0, maxLines)
       .map((line) => ({
         text: line.slice(0, 72),
-        tone:
-          line.startsWith('+')
-            ? ('add' as const)
-            : line.startsWith('-')
-              ? ('del' as const)
-              : ('neutral' as const)
+        tone: line.startsWith('+')
+          ? ('add' as const)
+          : line.startsWith('-')
+            ? ('del' as const)
+            : ('neutral' as const)
       }));
     return {
       kind: /^(bash|shell|exec|run)/i.test(approval.toolName ?? '') ? 'command' : 'args',
@@ -1216,7 +1214,8 @@ export function resolveMiniHudAgentSnapshots(input: ResolveMiniHudInput): MiniHu
     let activityText: string | null = null;
     if (pendingApproval) {
       mood = 'approval';
-      activityText = pendingApproval.title || pendingApproval.description || pendingApproval.toolName;
+      activityText =
+        pendingApproval.title || pendingApproval.description || pendingApproval.toolName;
     } else if (pendingQuestion) {
       mood = 'approval';
       activityText = pendingQuestion.questions[0]?.question || pendingQuestion.title;
@@ -1224,13 +1223,10 @@ export function resolveMiniHudAgentSnapshots(input: ResolveMiniHudInput): MiniHu
       const isThoughtNode = lastNode?.type === 'thought' || lastNode?.meta?.stepType === 'thought';
       mood = isThoughtNode ? 'thinking' : 'working';
       activityText =
-        (lastNode?.title && lastNode.title.trim()) ||
-        (activeTask?.title && activeTask.title.trim()) ||
+        (lastNode?.title?.trim()) ||
+        (activeTask?.title?.trim()) ||
         null;
-    } else if (
-      latestEntry?.run.status === 'failed' ||
-      latestEntry?.run.status === 'rate_limited'
-    ) {
+    } else if (latestEntry?.run.status === 'failed' || latestEntry?.run.status === 'rate_limited') {
       const endedMs = parseTimeMs(latestEntry.run.endedAt ?? latestEntry.run.startedAt);
       if (now - endedMs <= ERROR_RECENT_WINDOW_MS) {
         mood = 'error';
@@ -1264,8 +1260,7 @@ export function resolveMiniHudAgentSnapshots(input: ResolveMiniHudInput): MiniHu
     const quotaLabel =
       liveWin?.label ?? (quotaPercentUsed !== null ? `${100 - quotaPercentUsed}%` : null);
 
-    const secondaryWin =
-      det?.quotaWindowSecondary ?? qp?.balanceInfo?.quotaWindowSecondary ?? null;
+    const secondaryWin = det?.quotaWindowSecondary ?? qp?.balanceInfo?.quotaWindowSecondary ?? null;
     const quotaSecondaryPercentUsed =
       secondaryWin && typeof secondaryWin.usedPercent === 'number'
         ? Math.max(0, Math.min(100, Math.round(secondaryWin.usedPercent)))
@@ -1433,9 +1428,7 @@ export function resolveMiniHudCollabScene(
         .filter((m) => m.channelId === targetGroup.id && m.content.trim())
         .slice(-4)
         .map((m) => {
-          const prof = m.senderBotId
-            ? botState.profiles.find((p) => p.id === m.senderBotId)
-            : null;
+          const prof = m.senderBotId ? botState.profiles.find((p) => p.id === m.senderBotId) : null;
           const aid = m.engineId || prof?.agentId || groupAgents[0] || 'claude';
           return {
             agentId: aid,
@@ -1529,9 +1522,7 @@ export function resolveMiniHudCollabScene(
   // 3. Active Collaborative Sub-Topics running alongside parent
   const activeSubTopics = tasks.filter(
     (t) =>
-      !t.archived &&
-      Boolean(t.parentTaskId) &&
-      (t.status === 'running' || t.status === 'review')
+      !t.archived && Boolean(t.parentTaskId) && (t.status === 'running' || t.status === 'review')
   );
   if (activeSubTopics.length >= 2) {
     const parent = tasks.find((t) => t.id === activeSubTopics[0].parentTaskId);

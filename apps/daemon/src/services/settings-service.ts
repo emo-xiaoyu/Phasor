@@ -141,7 +141,8 @@ export function mergePhasorSettingsPatch(
       const prevProvMap = new Map((prev?.providers ?? []).map((p) => [p.id, p]));
       const resolvedProviders = (incoming.providers ?? []).map((p) => ({
         ...p,
-        apiKey: p.apiKey === MASKED_SECRET ? (prevProvMap.get(p.id)?.apiKey ?? '') : (p.apiKey ?? '')
+        apiKey:
+          p.apiKey === MASKED_SECRET ? (prevProvMap.get(p.id)?.apiKey ?? '') : (p.apiKey ?? '')
       }));
       nextEngines[id] = {
         ...incoming,
@@ -321,9 +322,7 @@ export function mergePhasorSettingsPatch(
     pluginStates: nextPluginStates,
     pluginRegistries: patch.pluginRegistries ?? cur.pluginRegistries ?? [],
     canvasPipelines: patch.canvasPipelines ?? cur.canvasPipelines ?? [],
-    permissions: patch.permissions
-      ? { ...cur.permissions, ...patch.permissions }
-      : cur.permissions,
+    permissions: patch.permissions ? { ...cur.permissions, ...patch.permissions } : cur.permissions,
     git: patch.git ? { ...cur.git, ...patch.git } : cur.git,
     projects: patch.projects ?? cur.projects,
     snippets: patch.snippets ?? cur.snippets,
@@ -338,9 +337,7 @@ export function mergePhasorSettingsPatch(
     browserSkill: patch.browserSkill
       ? { ...cur.browserSkill, ...patch.browserSkill }
       : cur.browserSkill,
-    computerUse: patch.computerUse
-      ? { ...cur.computerUse, ...patch.computerUse }
-      : cur.computerUse,
+    computerUse: patch.computerUse ? { ...cur.computerUse, ...patch.computerUse } : cur.computerUse,
     webSearch: nextWebSearch,
     resources: patch.resources ? { ...cur.resources, ...patch.resources } : cur.resources,
     voice: nextVoice,

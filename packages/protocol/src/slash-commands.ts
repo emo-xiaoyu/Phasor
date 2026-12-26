@@ -66,8 +66,10 @@ const CMD_COMPACT: AgentSlashCommand = {
   source: 'native',
   titleZh: '压缩上下文',
   titleEn: 'Compact Context',
-  descZh: '优先调用当前 Agent 原生压缩命令释放上下文；无活跃原生会话或 CLI 不支持时自动回退为 Phasor 检查点',
-  descEn: 'Invoke the agent’s native compaction when an active session exists; otherwise fall back to a Phasor checkpoint',
+  descZh:
+    '优先调用当前 Agent 原生压缩命令释放上下文；无活跃原生会话或 CLI 不支持时自动回退为 Phasor 检查点',
+  descEn:
+    'Invoke the agent’s native compaction when an active session exists; otherwise fall back to a Phasor checkpoint',
   argsHintZh: '[保留重点]',
   argsHintEn: '[focus]',
   immediate: true
@@ -209,7 +211,8 @@ const CMD_SUBAGENT: AgentSlashCommand = {
   titleZh: '唤出子 Agent',
   titleEn: 'Spawn Subagent',
   descZh: '派发独立上下文的子 Agent（原生子代理或 Phasor Worker）执行子任务并回报结果',
-  descEn: 'Spawn an isolated subagent (native subagent or Phasor worker) for a focused subtask and report back',
+  descEn:
+    'Spawn an isolated subagent (native subagent or Phasor worker) for a focused subtask and report back',
   argsHintZh: '<子任务描述>',
   argsHintEn: '<subtask>',
   immediate: false,
@@ -226,7 +229,8 @@ const CMD_TEAMWORK: AgentSlashCommand = {
   titleZh: '多子 Agent 并行协作',
   titleEn: 'Multi-Agent Teamwork',
   descZh: '将复杂目标拆分为多条并行轨道，由多个子 Agent 分工执行并统一验收汇总',
-  descEn: 'Split a complex goal into parallel tracks handled by multiple subagents and synthesize verified results',
+  descEn:
+    'Split a complex goal into parallel tracks handled by multiple subagents and synthesize verified results',
   argsHintZh: '<协作目标>',
   argsHintEn: '<goal>',
   immediate: false,
@@ -334,7 +338,8 @@ export function getSlashCommandsForAgent(agentId: AgentId): AgentSlashCommand[] 
           titleZh: '唤出 Codex 子 Agent',
           titleEn: 'Spawn Codex Subagent',
           descZh: '派发 Codex 子代理 / Phasor 独立 Worker 执行调研、审查或并行开发并回报',
-          descEn: 'Dispatch a Codex subagent or Phasor worker for isolated investigation, review, or parallel work'
+          descEn:
+            'Dispatch a Codex subagent or Phasor worker for isolated investigation, review, or parallel work'
         },
         CMD_TEAMWORK,
         CMD_DIFF,
@@ -366,7 +371,8 @@ export function getSlashCommandsForAgent(agentId: AgentId): AgentSlashCommand[] 
           titleZh: '多 Agent 自治团队',
           titleEn: 'Agent Teamwork',
           descZh: '原样调用 Antigravity 原生 /teamwork，拉起自治多 Agent 团队协作攻克大型项目',
-          descEn: 'Invoke the native Antigravity /teamwork command to coordinate a team of autonomous agents',
+          descEn:
+            'Invoke the native Antigravity /teamwork command to coordinate a team of autonomous agents',
           argsHintZh: '<项目协作目标>',
           argsHintEn: '<project goal>',
           immediate: false
@@ -423,7 +429,8 @@ export function getSlashCommandsForAgent(agentId: AgentId): AgentSlashCommand[] 
           titleZh: '沉淀规则与技能',
           titleEn: 'Learn & Persist',
           descZh: '原样调用 Antigravity 原生 /learn，总结近期纠偏与经验并持久化为可复用规则或技能',
-          descEn: 'Invoke native Antigravity /learn to reflect and persist reusable rules or skills',
+          descEn:
+            'Invoke native Antigravity /learn to reflect and persist reusable rules or skills',
           argsHintZh: '[沉淀主题]',
           argsHintEn: '[topic]',
           immediate: false
@@ -437,7 +444,8 @@ export function getSlashCommandsForAgent(agentId: AgentId): AgentSlashCommand[] 
           titleZh: '定时与周期任务',
           titleEn: 'Schedule Automation',
           descZh: '原样调用 Antigravity 原生 /schedule，创建一次性定时器或周期性执行指令',
-          descEn: 'Invoke native Antigravity /schedule to set a one-shot timer or recurring cron task',
+          descEn:
+            'Invoke native Antigravity /schedule to set a one-shot timer or recurring cron task',
           argsHintZh: '<调度要求>',
           argsHintEn: '<schedule>',
           immediate: false
@@ -448,8 +456,10 @@ export function getSlashCommandsForAgent(agentId: AgentId): AgentSlashCommand[] 
           ...CMD_SUBAGENT,
           titleZh: '唤出子 Agent（工作台）',
           titleEn: 'Spawn Subagent',
-          descZh: '调用 Antigravity 子 Agent（invoke_subagent）或 Phasor 跨引擎 Worker 并行处理子任务',
-          descEn: 'Invoke an Antigravity subagent or Phasor cross-agent worker for an isolated subtask',
+          descZh:
+            '调用 Antigravity 子 Agent（invoke_subagent）或 Phasor 跨引擎 Worker 并行处理子任务',
+          descEn:
+            'Invoke an Antigravity subagent or Phasor cross-agent worker for an isolated subtask',
           promptTemplate:
             'Invoke a dedicated Antigravity subagent via invoke_subagent with a clear role and completion criteria to handle the requested subtask in an isolated context, then integrate and report the verified outcome.'
         },
@@ -467,8 +477,10 @@ export function getSlashCommandsForAgent(agentId: AgentId): AgentSlashCommand[] 
           source: 'native',
           titleZh: '压缩对话上下文',
           titleEn: 'Compress Context',
-          descZh: '优先调用 Gemini CLI 原生 /compress 压缩当前会话；无活跃会话时回退为 Phasor 检查点',
-          descEn: 'Invoke Gemini CLI native /compress on the active session; falls back to Phasor checkpoint otherwise'
+          descZh:
+            '优先调用 Gemini CLI 原生 /compress 压缩当前会话；无活跃会话时回退为 Phasor 检查点',
+          descEn:
+            'Invoke Gemini CLI native /compress on the active session; falls back to Phasor checkpoint otherwise'
         },
         { ...CMD_CLEAR, source: 'native' },
         {
@@ -489,7 +501,8 @@ export function getSlashCommandsForAgent(agentId: AgentId): AgentSlashCommand[] 
           titleZh: '唤出 Gemini 子 Agent',
           titleEn: 'Spawn Gemini Subagent',
           descZh: '派发 Gemini 子代理或 Phasor Worker 在独立上下文处理子任务并汇总结果',
-          descEn: 'Spawn a Gemini subagent or Phasor worker in an isolated context and synthesize the result'
+          descEn:
+            'Spawn a Gemini subagent or Phasor worker in an isolated context and synthesize the result'
         },
         {
           name: 'memory',
@@ -524,7 +537,8 @@ export function getSlashCommandsForAgent(agentId: AgentId): AgentSlashCommand[] 
           aliases: ['summarize', 'compress'],
           source: 'native',
           descZh: '优先调用 OpenCode 原生 /compact 压缩当前会话；无活跃会话时回退为 Phasor 检查点',
-          descEn: 'Invoke OpenCode native /compact on the active session; falls back to Phasor checkpoint otherwise'
+          descEn:
+            'Invoke OpenCode native /compact on the active session; falls back to Phasor checkpoint otherwise'
         },
         CMD_NEW,
         CMD_INIT_AGENTS,
@@ -547,8 +561,10 @@ export function getSlashCommandsForAgent(agentId: AgentId): AgentSlashCommand[] 
           ...CMD_SUBAGENT,
           titleZh: '唤出 OpenCode 子 Agent',
           titleEn: 'Spawn OpenCode Subagent',
-          descZh: '调用 OpenCode 原生 Task 子代理（explore / general）或 Phasor Worker 处理独立子任务',
-          descEn: 'Invoke OpenCode native Task subagent (explore/general) or Phasor worker for an isolated subtask'
+          descZh:
+            '调用 OpenCode 原生 Task 子代理（explore / general）或 Phasor Worker 处理独立子任务',
+          descEn:
+            'Invoke OpenCode native Task subagent (explore/general) or Phasor worker for an isolated subtask'
         },
         CMD_DIFF,
         CMD_STATUS
@@ -563,7 +579,8 @@ export function getSlashCommandsForAgent(agentId: AgentId): AgentSlashCommand[] 
           titleZh: '唤出 Pi 子 Agent',
           titleEn: 'Spawn Pi Subagent',
           descZh: '通过 Pi 子代理扩展或 Phasor Worker 派发隔离上下文的子任务并回报',
-          descEn: 'Dispatch an isolated subtask via Pi subagent extension or Phasor worker and report back'
+          descEn:
+            'Dispatch an isolated subtask via Pi subagent extension or Phasor worker and report back'
         },
         {
           name: 'tree',
@@ -591,14 +608,16 @@ export function getSlashCommandsForAgent(agentId: AgentId): AgentSlashCommand[] 
           aliases: ['summarize', 'compress'],
           source: 'native',
           descZh: '优先调用 CodeBuddy 原生 /compact 压缩当前会话；无活跃会话时回退为 Phasor 检查点',
-          descEn: 'Invoke CodeBuddy native /compact on the active session; falls back to Phasor checkpoint otherwise'
+          descEn:
+            'Invoke CodeBuddy native /compact on the active session; falls back to Phasor checkpoint otherwise'
         },
         { ...CMD_CLEAR, aliases: ['new'], source: 'native' },
         {
           ...CMD_PLAN,
           source: 'native',
           descZh: '切换到 CodeBuddy 原生规划模式（仅分析设计不直接改文件）',
-          descEn: 'Switch to CodeBuddy native plan mode (analyze and design without modifying files)'
+          descEn:
+            'Switch to CodeBuddy native plan mode (analyze and design without modifying files)'
         },
         {
           name: 'review',
@@ -733,7 +752,8 @@ export function getSlashCommandsForAgent(agentId: AgentId): AgentSlashCommand[] 
           titleZh: '旁路快问（原生）',
           titleEn: 'Side Question (/btw)',
           descZh: '原样下发 CodeBuddy 原生 /btw 在不打断主线任务的前提下快速提问',
-          descEn: 'Ask a quick side question via CodeBuddy native /btw without disrupting the main task',
+          descEn:
+            'Ask a quick side question via CodeBuddy native /btw without disrupting the main task',
           argsHintZh: '<问题>',
           argsHintEn: '<question>',
           immediate: false
@@ -786,7 +806,8 @@ export function getSlashCommandsForAgent(agentId: AgentId): AgentSlashCommand[] 
           aliases: ['summarize', 'compress'],
           source: 'native',
           descZh: '优先调用 OMP 原生 /compact 压缩当前会话；无活跃会话时回退为 Phasor 检查点',
-          descEn: 'Invoke OMP native /compact on the active session; falls back to Phasor checkpoint otherwise'
+          descEn:
+            'Invoke OMP native /compact on the active session; falls back to Phasor checkpoint otherwise'
         },
         { ...CMD_NEW, aliases: ['clear'], source: 'native' },
         {
@@ -872,8 +893,10 @@ export function getSlashCommandsForAgent(agentId: AgentId): AgentSlashCommand[] 
           aliases: ['delegate', 'agents', 'agent', 'task'],
           titleZh: '唤出 OMP 子 Agent',
           titleEn: 'Spawn OMP Subagent',
-          descZh: '调用 OMP 原生 task 子代理（scout / task / reviewer）或 Phasor Worker 并行处理隔离上下文子任务',
-          descEn: 'Spawn OMP native task subagents (scout/task/reviewer) or Phasor workers for isolated subtasks',
+          descZh:
+            '调用 OMP 原生 task 子代理（scout / task / reviewer）或 Phasor Worker 并行处理隔离上下文子任务',
+          descEn:
+            'Spawn OMP native task subagents (scout/task/reviewer) or Phasor workers for isolated subtasks',
           promptTemplate:
             'Use OMP’s native task subagent capability (or Phasor worker orchestration if cross-agent / isolated worktree is needed) to delegate the requested subtask with clear ownership and return a verified synthesis.'
         },
@@ -904,7 +927,8 @@ export function getSlashCommandsForAgent(agentId: AgentId): AgentSlashCommand[] 
           aliases: ['summarize', 'compress'],
           source: 'native',
           descZh: '优先调用 Grok 原生 /compact 压缩当前会话；无活跃会话时回退为 Phasor 检查点',
-          descEn: 'Invoke Grok native /compact on the active session; falls back to Phasor checkpoint otherwise'
+          descEn:
+            'Invoke Grok native /compact on the active session; falls back to Phasor checkpoint otherwise'
         },
         { ...CMD_NEW, aliases: ['clear'], source: 'native' },
         {
@@ -1015,7 +1039,6 @@ export function getSlashCommandsForAgent(agentId: AgentId): AgentSlashCommand[] 
         CMD_STATUS
       ];
 
-
     case 'dsh':
       return [
         { ...CMD_COMPACT, source: 'workbench' },
@@ -1071,4 +1094,3 @@ export function resolveAgentSlashCommand(
 ): { command: AgentSlashCommand; rawCommandToken: string; args: string } | null {
   return resolveSlashCommandFromList(getSlashCommandsForAgent(agentId), rawInput);
 }
-

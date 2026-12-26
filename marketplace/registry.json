@@ -131,6 +131,132 @@
       "updatedAt": "2026-12-22T08:30:00.000Z"
     },
     {
+      "id": "com.phasor.db-lens",
+      "name": {
+        "zh": "本地数据库透视窗 · DB Lens",
+        "en": "DB Lens · Workspace Database Inspector"
+      },
+      "description": {
+        "zh": "自动嗅探工作区 .sqlite / .db 数据库、ORM Schema 与脱敏 .env 连接项，在右侧工作台只读浏览表结构、主键约束并执行安全 SELECT 查询，同时向 Agent 暴露真实 Schema 工具。",
+        "en": "Auto-discovers workspace SQLite databases, ORM schemas, and masked .env DB endpoints with an interactive read-only Inspector panel and Agent MCP schema tools."
+      },
+      "iconSvg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\"><ellipse cx=\"12\" cy=\"6.2\" rx=\"7.5\" ry=\"3.1\" fill=\"#E0F2FE\" stroke=\"#0284C7\" stroke-width=\"1.6\"/><path d=\"M4.5 6.2v5.6c0 1.7 3.36 3.1 7.5 3.1s7.5-1.4 7.5-3.1V6.2\" stroke=\"#0284C7\" stroke-width=\"1.6\"/><path d=\"M4.5 11.8v5.8c0 1.7 3.36 3.1 7.5 3.1s7.5-1.4 7.5-3.1v-5.8\" stroke=\"#0284C7\" stroke-width=\"1.6\"/><circle cx=\"16.2\" cy=\"11.8\" r=\"1.1\" fill=\"#0EA5E9\"/><circle cx=\"16.2\" cy=\"17.4\" r=\"1.1\" fill=\"#10B981\"/></svg>",
+      "tags": ["免配置", "数据库", "SQLite"],
+      "highlights": [
+        { "zh": "零外部依赖基于只读连接透视表结构、行数、主键约束与样本数据", "en": "Zero-dependency read-only SQLite table, column, and row inspector" },
+        { "zh": "内置只读 SQL 护栏，仅允许单条 SELECT / WITH / EXPLAIN 安全查询", "en": "Strict read-only SQL guard permitting only safe SELECT/WITH/EXPLAIN queries" },
+        { "zh": "配套 @db-architect 专家与 /db-schema 指令，告别 Agent 盲猜列名", "en": "Includes @db-architect specialist and /db-schema command for accurate SQL" }
+      ],
+      "version": "1.0.0",
+      "author": {
+        "name": "Phasor Team",
+        "github": "emo-xiaoyu"
+      },
+      "repo": "https://github.com/emo-xiaoyu/Phasor",
+      "gitTag": "v4.5.0",
+      "commitSha": "457ca97ae6c2a53bf9aff58bc6a000c759a25ab4",
+      "categories": ["ui-panel", "mcp-tools", "skills"],
+      "permissions": ["tasks:read", "filesystem:worktree-read", "ui:panel"],
+      "verified": true,
+      "featured": true,
+      "builtinBundled": true,
+      "minPhasorVersion": "4.2.0",
+      "configSchema": [],
+      "contributesSummary": {
+        "taskSources": 0,
+        "mcpTools": 2,
+        "skills": 1,
+        "acpAgents": 0,
+        "uiPanels": 1,
+        "themes": 0
+      },
+      "updatedAt": "2026-12-26T08:30:00.000Z"
+    },
+    {
+      "id": "com.phasor.env-guard",
+      "name": {
+        "zh": ".env 环境变量体检器 · Env Guard",
+        "en": "Env Guard · Zero-Leak Environment Auditor"
+      },
+      "description": {
+        "zh": "零明文泄露比对 .env*、.env.example 与源码 process.env / import.meta.env 引用差异，核查 .gitignore 防泄露规则，并一键生成脱敏 .env.example 模板。",
+        "en": "Audits .env vs .env.example parity, codebase env references, and .gitignore safety without exposing raw secrets, plus generates sanitized templates."
+      },
+      "iconSvg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\"><path d=\"M12 3.2 19 6.2v5.4c0 4.6-3 7.9-7 9.2-4-1.3-7-4.6-7-9.2V6.2l7-3Z\" fill=\"#ECFDF5\" stroke=\"#059669\" stroke-width=\"1.6\" stroke-linejoin=\"round\"/><path d=\"m9.1 12.1 2 2.1 4-4.2\" stroke=\"#059669\" stroke-width=\"1.9\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg>",
+      "tags": ["免配置", "配置安全", "环境变量"],
+      "highlights": [
+        { "zh": "全链路密钥零明文输出，仅比对变量名、形态与源码引用缺失项", "en": "Zero secret exposure — inspects only key parity, value shapes, and code references" },
+        { "zh": "自动检测 .gitignore 是否妥善保护 .env 文件，防范密钥误提交", "en": "Verifies .gitignore protection to prevent accidental credential commits" },
+        { "zh": "一键生成并复制完整脱敏 .env.example，配套 @env-steward 专家", "en": "One-click sanitized .env.example generator with @env-steward specialist" }
+      ],
+      "version": "1.0.0",
+      "author": {
+        "name": "Phasor Team",
+        "github": "emo-xiaoyu"
+      },
+      "repo": "https://github.com/emo-xiaoyu/Phasor",
+      "gitTag": "v4.5.0",
+      "commitSha": "457ca97ae6c2a53bf9aff58bc6a000c759a25ab4",
+      "categories": ["ui-panel", "mcp-tools", "skills"],
+      "permissions": ["tasks:read", "filesystem:worktree-read", "ui:panel"],
+      "verified": true,
+      "featured": true,
+      "builtinBundled": true,
+      "minPhasorVersion": "4.2.0",
+      "configSchema": [],
+      "contributesSummary": {
+        "taskSources": 0,
+        "mcpTools": 2,
+        "skills": 1,
+        "acpAgents": 0,
+        "uiPanels": 1,
+        "themes": 0
+      },
+      "updatedAt": "2026-12-26T08:30:00.000Z"
+    },
+    {
+      "id": "com.phasor.git-storyteller",
+      "name": {
+        "zh": "代码考古时光机 · Git Storyteller",
+        "en": "Git Storyteller · Code Evolution Timeline"
+      },
+      "description": {
+        "zh": "串联 git log --follow 与 git blame，自动识别高频变更热点文件、可视化任意源码文件的历次演进时间轴与行级责任分布，辅助快速读懂祖传代码。",
+        "en": "Combines git log --follow and git blame to surface high-churn hotspots, file evolution timelines, and ownership breakdowns for safe refactoring."
+      },
+      "iconSvg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\"><circle cx=\"12\" cy=\"12\" r=\"8.8\" fill=\"#EEF2FF\" stroke=\"#4F46E5\" stroke-width=\"1.6\"/><path d=\"M12 7.4v4.9l3.3 2\" stroke=\"#4F46E5\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/><circle cx=\"12\" cy=\"12.3\" r=\"1.4\" fill=\"#4F46E5\"/></svg>",
+      "tags": ["免配置", "代码考古", "Git"],
+      "highlights": [
+        { "zh": "自动提炼近 120 次提交的高频演进热点文件 Top 榜", "en": "Surfaces top high-churn hotspot files across recent commits" },
+        { "zh": "单文件完整演进时间轴（增删行数 / 作者 / 提交说明）与 Blame 责任占比", "en": "Chronological file evolution timeline with +/- diff stats and blame ownership" },
+        { "zh": "内置 @code-historian 考古专家与 /git-story 指令，重构前先摸清历史边界", "en": "Includes @code-historian specialist and /git-story command" }
+      ],
+      "version": "1.0.0",
+      "author": {
+        "name": "Phasor Team",
+        "github": "emo-xiaoyu"
+      },
+      "repo": "https://github.com/emo-xiaoyu/Phasor",
+      "gitTag": "v4.5.0",
+      "commitSha": "457ca97ae6c2a53bf9aff58bc6a000c759a25ab4",
+      "categories": ["ui-panel", "mcp-tools", "skills"],
+      "permissions": ["tasks:read", "filesystem:worktree-read", "ui:panel"],
+      "verified": true,
+      "featured": true,
+      "builtinBundled": true,
+      "minPhasorVersion": "4.2.0",
+      "configSchema": [],
+      "contributesSummary": {
+        "taskSources": 0,
+        "mcpTools": 2,
+        "skills": 1,
+        "acpAgents": 0,
+        "uiPanels": 1,
+        "themes": 0
+      },
+      "updatedAt": "2026-12-26T08:30:00.000Z"
+    },
+    {
       "id": "com.phasor.architecture-radar",
       "name": {
         "zh": "架构雷达 Pro · 代码扫描与专家包",

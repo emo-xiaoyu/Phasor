@@ -12,8 +12,7 @@ export const DEFAULT_SNIPPETS: PhasorSettings['snippets'] = [
     id: 'snip-test',
     trigger: 'test',
     title: '构建与类型自检',
-    content:
-      '请运行项目的构建和类型检查命令，验证所有模块零报错；如发现问题请直接定位并修复。'
+    content: '请运行项目的构建和类型检查命令，验证所有模块零报错；如发现问题请直接定位并修复。'
   },
   {
     id: 'snip-handover',

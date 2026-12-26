@@ -471,7 +471,9 @@ function findCodexRolloutFile(threadId: string, sessionRoots: string[]): string 
         }
       }
       // Also support flat test directory layout
-      const direct = fs.readdirSync(root).find((f) => f.endsWith(suffix) || f === `${threadId}.jsonl`);
+      const direct = fs
+        .readdirSync(root)
+        .find((f) => f.endsWith(suffix) || f === `${threadId}.jsonl`);
       if (direct) return path.join(root, direct);
     } catch {
       // Ignore unreadable directories
@@ -521,7 +523,12 @@ export function extractInlineSubagentTraces(nodes: EventNode[]): SubagentTraceEn
       }
     }
 
-    if (node.type === 'tool_result' && toolCallId && byParent.has(toolCallId) && !node.meta?.parentToolUseId) {
+    if (
+      node.type === 'tool_result' &&
+      toolCallId &&
+      byParent.has(toolCallId) &&
+      !node.meta?.parentToolUseId
+    ) {
       byParent.get(toolCallId)!.completed = true;
     }
 
@@ -531,7 +538,12 @@ export function extractInlineSubagentTraces(nodes: EventNode[]): SubagentTraceEn
 
     let entry = byParent.get(parentId);
     if (!entry) {
-      entry = { role: metaSubRole || 'Subagent', typeName: metaSubType || '', completed: false, steps: [] };
+      entry = {
+        role: metaSubRole || 'Subagent',
+        typeName: metaSubType || '',
+        completed: false,
+        steps: []
+      };
       byParent.set(parentId, entry);
     } else if (metaSubRole && (entry.role === 'Subagent' || entry.role.startsWith('Pi Tool:'))) {
       entry.role = metaSubRole;
@@ -621,7 +633,9 @@ export function collectTaskSubagentTraces(
   const brainRoots = options?.brainRoots ?? defaultBrainRoots;
 
   const sessionIds = Object.entries(task.sessionIds ?? {})
-    .filter(([key, val]) => Boolean(val) && (key === 'antigravity' || key.startsWith('antigravity@')))
+    .filter(
+      ([key, val]) => Boolean(val) && (key === 'antigravity' || key.startsWith('antigravity@'))
+    )
     .map(([, val]) => val.trim())
     .filter((sid) => SAFE_ID_REGEX.test(sid));
 
@@ -724,7 +738,11 @@ export function collectTaskSubagentTraces(
             }
           }
         }
-        if (parsed.agentsStates && typeof parsed.agentsStates === 'object' && !Array.isArray(parsed.agentsStates)) {
+        if (
+          parsed.agentsStates &&
+          typeof parsed.agentsStates === 'object' &&
+          !Array.isArray(parsed.agentsStates)
+        ) {
           for (const tid of Object.keys(parsed.agentsStates as Record<string, unknown>)) {
             if (SAFE_ID_REGEX.test(tid) && !codexChildThreads.has(tid)) {
               codexChildThreads.set(tid, rName);

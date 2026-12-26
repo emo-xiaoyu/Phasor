@@ -65,7 +65,10 @@ export function ensurePhasorOmpProviderExtensionFile(): string {
   const extDir = path.join(os.homedir(), '.phasor', 'runtime-configs', 'omp');
   fs.mkdirSync(extDir, { recursive: true });
   const extFile = path.join(extDir, 'phasor-provider.mjs');
-  if (!fs.existsSync(extFile) || fs.readFileSync(extFile, 'utf8') !== PHASOR_OMP_PROVIDER_EXTENSION_SOURCE) {
+  if (
+    !fs.existsSync(extFile) ||
+    fs.readFileSync(extFile, 'utf8') !== PHASOR_OMP_PROVIDER_EXTENSION_SOURCE
+  ) {
     fs.writeFileSync(extFile, PHASOR_OMP_PROVIDER_EXTENSION_SOURCE, 'utf8');
   }
   return extFile;

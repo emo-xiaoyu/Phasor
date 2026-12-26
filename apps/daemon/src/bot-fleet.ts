@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
-import { buildAgentApiKeyEnv, getAdapter, type AdapterProviderConfig } from '@phasor/adapters';
+import { type AdapterProviderConfig, buildAgentApiKeyEnv, getAdapter } from '@phasor/adapters';
 import {
   appendBotMemoryBullet,
   deleteBotSkill,
@@ -8,13 +8,13 @@ import {
   formatBotSkillsPromptContext,
   listBotSkills,
   listBotWorkspaceFiles,
+  type PhasorStore,
   readBotPromptContextFiles,
   readBotWorkspaceFile,
   resolveBotWorkspaceDir,
   toggleBotSkill,
   upsertBotSkill,
-  writeBotWorkspaceFile,
-  type PhasorStore
+  writeBotWorkspaceFile
 } from '@phasor/core';
 import type {
   AgentId,
@@ -58,9 +58,7 @@ export interface BotFleetCallbacks {
   }) => Promise<{ ok: boolean; resultText: string; taskId?: string }>;
 }
 
-export function mapAutonomyToExecutionMode(
-  autonomy: BotProfile['autonomyLevel']
-): ExecutionMode {
+export function mapAutonomyToExecutionMode(autonomy: BotProfile['autonomyLevel']): ExecutionMode {
   if (autonomy === 'suggest') return 'plan';
   if (autonomy === 'autopilot') return 'full-auto';
   return 'accept-edits';
@@ -96,9 +94,8 @@ export function parseMentionedBots(
     const escaped = item.token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const endLookahead = item.hasNonAscii ? '' : '(?=$|[^a-zA-Z0-9_-])';
     const re = new RegExp(`(?:^|[^a-zA-Z0-9._-])@(${escaped})${endLookahead}`, 'gi');
-    let match: RegExpExecArray | null;
-    while ((match = re.exec(text)) !== null) {
-      const atPos = match.index + match[0].indexOf('@');
+    for (const match of text.matchAll(re)) {
+      const atPos = (match.index ?? 0) + match[0].indexOf('@');
       const endPos = atPos + 1 + match[1].length;
       let overlaps = false;
       for (let i = atPos; i < endPos; i += 1) {
@@ -125,8 +122,22 @@ export function parseMentionedBots(
 const SILENT_TAG = /<phasor-silent\s*\/>/i;
 const ACTION_TAG_REGEX = /<phasor-actions>([\s\S]*?)<\/phasor-actions>/gi;
 
-const AVATAR_PRESETS = ['prism-fox', 'cyber-owl', 'jade-whale', 'coral-cat', 'amber-lynx', 'violet-koi'];
-const AVATAR_ACCENTS: Array<BotProfile['avatar']['accent']> = ['sky', 'violet', 'sage', 'amber', 'rose', 'slate'];
+const AVATAR_PRESETS = [
+  'prism-fox',
+  'cyber-owl',
+  'jade-whale',
+  'coral-cat',
+  'amber-lynx',
+  'violet-koi'
+];
+const AVATAR_ACCENTS: Array<BotProfile['avatar']['accent']> = [
+  'sky',
+  'violet',
+  'sage',
+  'amber',
+  'rose',
+  'slate'
+];
 
 function sanitizeHandle(name: string, existingHandles: Set<string>): string {
   const baseRaw = name
@@ -161,7 +172,8 @@ function createDefaultAutomations(): BotAutomationRule[] {
       enabled: true,
       intervalSec: 86400,
       cronExpr: null,
-      prompt: '整理近期对话中的用户偏好、项目约定与关键结论，沉淀到 MEMORY.md 与 memory/preferences.md。',
+      prompt:
+        '整理近期对话中的用户偏好、项目约定与关键结论，沉淀到 MEMORY.md 与 memory/preferences.md。',
       lastRunAt: null,
       maxRunsPerDay: 4
     }
@@ -182,7 +194,10 @@ export class BotFleetService {
     private readonly dataDir: string,
     private readonly broadcast: (evt: WsEvent) => void,
     private readonly onStatusChanged: () => void,
-    private readonly parseAndAttachActions: (text: string) => { cleanText: string; actions: BotActionCard[] },
+    private readonly parseAndAttachActions: (text: string) => {
+      cleanText: string;
+      actions: BotActionCard[];
+    },
     private readonly jobQueue?: BotJobQueue,
     private readonly inbox?: BotInboxService,
     private readonly callbacks?: BotFleetCallbacks
@@ -197,7 +212,7 @@ export class BotFleetService {
   private async handleInboxDecision(
     item: import('@phasor/protocol').BotInboxItem,
     decision: string
-  ): Promise<{ relatedTaskId?: string | null; note?: string } | void> {
+  ): Promise<{ relatedTaskId?: string | null; note?: string } | undefined> {
     const bot = this.store.getBotProfile(item.botId);
     const meta = item.metadata ?? {};
 
@@ -468,16 +483,22 @@ export class BotFleetService {
       ...(patch.profileId !== undefined ? { profileId: patch.profileId } : {}),
       ...(patch.model !== undefined ? { model: patch.model } : {}),
       ...(patch.reasoningEffort !== undefined ? { reasoningEffort: patch.reasoningEffort } : {}),
-      ...(patch.preferredTransport !== undefined ? { preferredTransport: patch.preferredTransport } : {}),
+      ...(patch.preferredTransport !== undefined
+        ? { preferredTransport: patch.preferredTransport }
+        : {}),
       ...(patch.personaStyle !== undefined ? { personaStyle: patch.personaStyle } : {}),
       ...(patch.roleSummary !== undefined ? { roleSummary: patch.roleSummary } : {}),
-      ...(patch.customInstruction !== undefined ? { customInstruction: patch.customInstruction } : {}),
+      ...(patch.customInstruction !== undefined
+        ? { customInstruction: patch.customInstruction }
+        : {}),
       ...(patch.autonomyLevel !== undefined ? { autonomyLevel: patch.autonomyLevel } : {}),
       ...(patch.enabled !== undefined ? { enabled: patch.enabled } : {}),
       ...(patch.skillScope !== undefined ? { skillScope: patch.skillScope } : {}),
       ...(patch.boundProjectPath !== undefined ? { boundProjectPath: patch.boundProjectPath } : {}),
       ...(patch.connectors !== undefined ? { connectors: patch.connectors } : {}),
-      ...(patch.notifications ? { notifications: { ...cur.notifications, ...patch.notifications } } : {}),
+      ...(patch.notifications
+        ? { notifications: { ...cur.notifications, ...patch.notifications } }
+        : {}),
       ...(patch.automations !== undefined ? { automations: patch.automations } : {}),
       ...(patch.im
         ? {
@@ -528,7 +549,11 @@ export class BotFleetService {
     return after ? this.sanitizeProfile(after) : null;
   }
 
-  private updateBootstrapState(id: string, state: BotProfile['bootstrapState'], lastError: string | null = null): void {
+  private updateBootstrapState(
+    id: string,
+    state: BotProfile['bootstrapState'],
+    lastError: string | null = null
+  ): void {
     const cur = this.store.getBotProfile(id);
     if (!cur) return;
     const next: BotProfile = {
@@ -563,7 +588,7 @@ export class BotFleetService {
         .filter(Boolean)
         .join('\n');
 
-      if (engine && engine.available && engine.id !== 'simulator') {
+      if (engine?.available && engine.id !== 'simulator') {
         const res = await this.invokeBotTurn(bot, {
           channelKind: 'direct',
           channelId: bot.id,
@@ -628,7 +653,10 @@ export class BotFleetService {
     if (!bot) throw new Error('Bot not found');
     ensureBotWorkspaceFiles(bot.workspaceDir, bot);
     const skill = upsertBotSkill(bot.workspaceDir, input);
-    this.broadcast({ event: 'bot.profile.updated', payload: { ...bot, updatedAt: new Date().toISOString() } });
+    this.broadcast({
+      event: 'bot.profile.updated',
+      payload: { ...bot, updatedAt: new Date().toISOString() }
+    });
     return skill;
   }
 
@@ -637,7 +665,10 @@ export class BotFleetService {
     if (!bot) throw new Error('Bot not found');
     const updated = toggleBotSkill(bot.workspaceDir, slug, enabled);
     if (updated) {
-      this.broadcast({ event: 'bot.profile.updated', payload: { ...bot, updatedAt: new Date().toISOString() } });
+      this.broadcast({
+        event: 'bot.profile.updated',
+        payload: { ...bot, updatedAt: new Date().toISOString() }
+      });
     }
     return updated;
   }
@@ -647,7 +678,10 @@ export class BotFleetService {
     if (!bot) throw new Error('Bot not found');
     const ok = deleteBotSkill(bot.workspaceDir, slug);
     if (ok) {
-      this.broadcast({ event: 'bot.profile.updated', payload: { ...bot, updatedAt: new Date().toISOString() } });
+      this.broadcast({
+        event: 'bot.profile.updated',
+        payload: { ...bot, updatedAt: new Date().toISOString() }
+      });
     }
     return ok;
   }
@@ -756,7 +790,7 @@ export class BotFleetService {
     const sessionKey = `${channelKind}:${channelId}`;
     if (channelKind === 'direct') {
       const bot = this.store.getBotProfile(channelId);
-      if (bot && bot.sessionIds?.[sessionKey]) {
+      if (bot?.sessionIds?.[sessionKey]) {
         const nextSessions = { ...bot.sessionIds };
         delete nextSessions[sessionKey];
         this.store.upsertBotProfile({ ...bot, sessionIds: nextSessions, updatedAt: now });
@@ -771,7 +805,7 @@ export class BotFleetService {
       this.broadcast({ event: 'bot.group.updated', payload: nextGroup });
       for (const memberId of group.memberBotIds) {
         const bot = this.store.getBotProfile(memberId);
-        if (bot && bot.sessionIds?.[sessionKey]) {
+        if (bot?.sessionIds?.[sessionKey]) {
           const nextSessions = { ...bot.sessionIds };
           delete nextSessions[sessionKey];
           this.store.upsertBotProfile({ ...bot, sessionIds: nextSessions, updatedAt: now });
@@ -1081,8 +1115,7 @@ export class BotFleetService {
       throw new Error('Bot group has no active members');
     }
 
-    const leadBot =
-      members.find((m) => m.id === freshGroup.defaultReplyBotId) ?? members[0];
+    const leadBot = members.find((m) => m.id === freshGroup.defaultReplyBotId) ?? members[0];
     const effectiveRepo = repoPath || freshGroup.boundProjectPath || undefined;
     const text = rawText.trim();
     const { mentionedIds, everyone } = parseMentionedBots(text, members);
@@ -1118,7 +1151,12 @@ export class BotFleetService {
       botId: string,
       hopDepth: number,
       extra?: {
-        groupRoleHint?: 'coordinator' | 'parallel_member' | 'pipeline_stage' | 'synthesizer' | 'specialist';
+        groupRoleHint?:
+          | 'coordinator'
+          | 'parallel_member'
+          | 'pipeline_stage'
+          | 'synthesizer'
+          | 'specialist';
         pipelineStage?: { index: number; total: number };
       }
     ): Promise<BotMessage | null> => {
@@ -1162,9 +1200,7 @@ export class BotFleetService {
       if (hopTargets.length === 0) return 0;
 
       const hopResults = await Promise.all(
-        hopTargets.slice(0, 4).map((tid) =>
-          runOne(tid, nextDepth, { groupRoleHint: 'specialist' })
-        )
+        hopTargets.slice(0, 4).map((tid) => runOne(tid, nextDepth, { groupRoleHint: 'specialist' }))
       );
       const validHopReplies = hopResults.filter((m): m is BotMessage => Boolean(m));
       const nestedCount =
@@ -1347,7 +1383,12 @@ export class BotFleetService {
     repoPath?: string,
     replyToMessageId?: string | null,
     extra?: {
-      groupRoleHint?: 'coordinator' | 'parallel_member' | 'pipeline_stage' | 'synthesizer' | 'specialist';
+      groupRoleHint?:
+        | 'coordinator'
+        | 'parallel_member'
+        | 'pipeline_stage'
+        | 'synthesizer'
+        | 'specialist';
       pipelineStage?: { index: number; total: number };
     },
     reuseMessageId?: string
@@ -1428,7 +1469,12 @@ export class BotFleetService {
       deltaMessages?: BotMessage[];
       hopDepth?: number;
       repoPath?: string;
-      groupRoleHint?: 'coordinator' | 'parallel_member' | 'pipeline_stage' | 'synthesizer' | 'specialist';
+      groupRoleHint?:
+        | 'coordinator'
+        | 'parallel_member'
+        | 'pipeline_stage'
+        | 'synthesizer'
+        | 'specialist';
       pipelineStage?: { index: number; total: number };
     }
   ): string {
@@ -1444,7 +1490,10 @@ export class BotFleetService {
       queryHint,
       bot.skillScope ?? 'inherit'
     );
-    const tasks = this.host.listTasks().filter((t) => !t.archived).slice(0, 8);
+    const tasks = this.host
+      .listTasks()
+      .filter((t) => !t.archived)
+      .slice(0, 8);
     const approvals = this.host.listApprovals();
     const executionMode = mapAutonomyToExecutionMode(bot.autonomyLevel);
 
@@ -1481,7 +1530,8 @@ export class BotFleetService {
       const transcript = (ctx.deltaMessages ?? [])
         .filter((m) => m.status !== 'failed' && m.content.trim().length > 0)
         .map((m) => {
-          const who = m.senderKind === 'user' ? '用户' : `@${m.senderName || m.senderBotId || 'bot'}`;
+          const who =
+            m.senderKind === 'user' ? '用户' : `@${m.senderName || m.senderBotId || 'bot'}`;
           return `[${who}]: ${m.content}`;
         })
         .join('\n');
@@ -1593,7 +1643,7 @@ export class BotFleetService {
     const turnStartedAt = Date.now();
     const detected = await this.host.detectAgents(false);
     const engine = detected.find((a) => a.id === bot.agentId);
-    const useExternal = Boolean(engine && engine.available && engine.id !== 'simulator');
+    const useExternal = Boolean(engine?.available && engine.id !== 'simulator');
 
     const allSettings = this.store.getSettings();
     const providers = allSettings.providers ?? [];
@@ -1680,7 +1730,10 @@ export class BotFleetService {
       scopeKind: opts.channelKind === 'group' ? 'group' : 'bot',
       scopeId: opts.channelId,
       botId: bot.id,
-      title: opts.channelKind === 'group' ? `${bot.name} 正在群聊中思考与回复` : `${bot.name} 正在处理对话`,
+      title:
+        opts.channelKind === 'group'
+          ? `${bot.name} 正在群聊中思考与回复`
+          : `${bot.name} 正在处理对话`,
       detail: `${bot.agentId}${effectiveModel ? ` · ${effectiveModel}` : ''}`,
       status: 'working',
       linkedTaskId: null,
@@ -1858,8 +1911,7 @@ export class BotFleetService {
             }
           },
           emit: (evt) => {
-            const rawSessionId =
-              (evt as { sessionId?: unknown }).sessionId ?? evt.meta?.sessionId;
+            const rawSessionId = (evt as { sessionId?: unknown }).sessionId ?? evt.meta?.sessionId;
             if (typeof rawSessionId === 'string' && rawSessionId.trim()) {
               capturedSessionId = rawSessionId.trim();
             }
@@ -1884,7 +1936,10 @@ export class BotFleetService {
               let resolvedTitle = evt.title || 'Tool Call';
               const metaToolName =
                 typeof evt.meta?.toolName === 'string' ? evt.meta.toolName.trim() : '';
-              if (metaToolName && !resolvedTitle.toLowerCase().includes(metaToolName.toLowerCase())) {
+              if (
+                metaToolName &&
+                !resolvedTitle.toLowerCase().includes(metaToolName.toLowerCase())
+              ) {
                 resolvedTitle = metaToolName;
               }
               if (evt.content) {
@@ -1986,7 +2041,9 @@ export class BotFleetService {
       cleanupControllers();
 
       const finalizedTrace = trace.map((s) =>
-        s.status === 'running' ? { ...s, status: isAborted ? ('done' as const) : ('failed' as const) } : s
+        s.status === 'running'
+          ? { ...s, status: isAborted ? ('done' as const) : ('failed' as const) }
+          : s
       );
 
       if (isAborted) {
@@ -2063,7 +2120,12 @@ export class BotFleetService {
     // Silent protocol check for group chat
     if (opts.channelKind === 'group' && SILENT_TAG.test(accumulated)) {
       this.store.deleteBotMessage(placeholder.id);
-      this.upsertWorkItem({ ...workItem, status: 'done', detail: '已阅静默', updatedAt: new Date().toISOString() });
+      this.upsertWorkItem({
+        ...workItem,
+        status: 'done',
+        detail: '已阅静默',
+        updatedAt: new Date().toISOString()
+      });
       this.onStatusChanged();
       return { ok: true, message: null };
     }
@@ -2138,11 +2200,16 @@ export class BotFleetService {
       createdAt: now,
       updatedAt: now
     };
-    return this.jobQueue ? this.jobQueue.upsertTrigger(created) : this.store.upsertBotTrigger(created);
+    return this.jobQueue
+      ? this.jobQueue.upsertTrigger(created)
+      : this.store.upsertBotTrigger(created);
   }
 
   // --- Built-in Automations: 巡视 (patrol) & 整理记忆 (memory_tidy) ---
-  async runBotAutomation(botId: string, automationId: string): Promise<{ ok: boolean; summary: string; jobId?: string }> {
+  async runBotAutomation(
+    botId: string,
+    automationId: string
+  ): Promise<{ ok: boolean; summary: string; jobId?: string }> {
     const bot = this.store.getBotProfile(botId);
     if (!bot) throw new Error('Bot not found');
     const rule = bot.automations.find((a) => a.id === automationId);
@@ -2158,7 +2225,9 @@ export class BotFleetService {
 
     const executeAutomation = async (): Promise<{ ok: boolean; summary: string }> => {
       const now = new Date().toISOString();
-      const updatedRules = bot.automations.map((a) => (a.id === automationId ? { ...a, lastRunAt: now } : a));
+      const updatedRules = bot.automations.map((a) =>
+        a.id === automationId ? { ...a, lastRunAt: now } : a
+      );
       this.updateProfile(bot.id, { automations: updatedRules });
 
       if (rule.kind === 'memory_tidy') {
@@ -2175,7 +2244,9 @@ export class BotFleetService {
 
         const summaryLines = [
           `## ${now.slice(0, 16).replace('T', ' ')} 自动记忆整理`,
-          userNotes.map((m) => `- 对话要点：${m.content.replace(/\s+/g, ' ').slice(0, 120)}`).join('\n')
+          userNotes
+            .map((m) => `- 对话要点：${m.content.replace(/\s+/g, ' ').slice(0, 120)}`)
+            .join('\n')
         ].join('\n');
 
         const diffPreview = [
@@ -2198,8 +2269,20 @@ export class BotFleetService {
               diffPreview
             },
             options: [
-              { id: 'apply_memory', label: '接受并写入', description: `追加写入 ${journalRel}`, recommended: true, action: 'apply_memory' },
-              { id: 'discard_memory', label: '忽略', description: '放弃本次记忆变更', recommended: false, action: 'discard_memory' }
+              {
+                id: 'apply_memory',
+                label: '接受并写入',
+                description: `追加写入 ${journalRel}`,
+                recommended: true,
+                action: 'apply_memory'
+              },
+              {
+                id: 'discard_memory',
+                label: '忽略',
+                description: '放弃本次记忆变更',
+                recommended: false,
+                action: 'discard_memory'
+              }
             ]
           });
           const summary = `🧠 **记忆更新提案已生成**：共 ${userNotes.length} 条要点待确认写入 \`${journalRel}\`（已进入「需要我处理」）。`;
@@ -2240,9 +2323,13 @@ export class BotFleetService {
       // patrol / cron_prompt (Look Around: read-only scan, no file mutations or external sends)
       const approvals = this.host.listApprovals();
       const failedTasks = this.host.listTasks().filter((t) => !t.archived && t.status === 'failed');
-      const runningTasks = this.host.listTasks().filter((t) => !t.archived && t.status === 'running');
+      const runningTasks = this.host
+        .listTasks()
+        .filter((t) => !t.archived && t.status === 'running');
       const primaryFailed = failedTasks[0];
-      const latestFailedRun = primaryFailed ? this.host.listRuns(primaryFailed.id).slice(-1)[0] : undefined;
+      const latestFailedRun = primaryFailed
+        ? this.host.listRuns(primaryFailed.id).slice(-1)[0]
+        : undefined;
       const diagnosis = primaryFailed
         ? `失败任务「${primaryFailed.title}」：${latestFailedRun?.errorMessage || '执行异常退出，建议在隔离 Worktree 中排查修复。'}`
         : '';
@@ -2277,9 +2364,27 @@ export class BotFleetService {
               diagnosis
             },
             options: [
-              { id: 'spawn_worker', label: '创建隔离 Worker 修复', description: '新建独立 Worktree 修复并跑测试', recommended: true, action: 'spawn_worker' },
-              { id: 'retry_task', label: '直接重试任务', description: '在原任务上重新运行一次', recommended: false, action: 'retry_task' },
-              { id: 'ack', label: '仅知晓', description: '关闭此提示暂不处理', recommended: false, action: 'ack' }
+              {
+                id: 'spawn_worker',
+                label: '创建隔离 Worker 修复',
+                description: '新建独立 Worktree 修复并跑测试',
+                recommended: true,
+                action: 'spawn_worker'
+              },
+              {
+                id: 'retry_task',
+                label: '直接重试任务',
+                description: '在原任务上重新运行一次',
+                recommended: false,
+                action: 'retry_task'
+              },
+              {
+                id: 'ack',
+                label: '仅知晓',
+                description: '关闭此提示暂不处理',
+                recommended: false,
+                action: 'ack'
+              }
             ]
           });
         }
@@ -2305,7 +2410,10 @@ export class BotFleetService {
         }
       },
       async (ctx) => {
-        ctx.saveCheckpoint({ automationId: rule.id, kind: rule.kind }, { cursor: 'running', summary: rule.name });
+        ctx.saveCheckpoint(
+          { automationId: rule.id, kind: rule.kind },
+          { cursor: 'running', summary: rule.name }
+        );
         const out = await executeAutomation();
         return {
           summary: out.summary,

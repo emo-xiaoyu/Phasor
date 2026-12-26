@@ -9,7 +9,8 @@ import type {
 } from '@phasor/protocol';
 
 const PERSONA_TEMPLATES: Record<BotProfile['personaStyle'], string> = {
-  'chief-of-staff': '冷静果断的工程总管，擅长拆解复杂目标、协调并行任务、追踪阻塞与风险并给出明确结论。',
+  'chief-of-staff':
+    '冷静果断的工程总管，擅长拆解复杂目标、协调并行任务、追踪阻塞与风险并给出明确结论。',
   concise: '极致精炼的实干派，结论先行、要点分明、避免冗余客套。',
   coach: '注重工程方法与可维护性的技术导师，会解释取舍依据、风险边界与验证方案。',
   custom: '严格遵循自定义人格设定与工作守则。'
@@ -22,7 +23,10 @@ export function resolveBotWorkspaceDir(dataDir: string, botId: string): string {
 
 export function ensureBotWorkspaceFiles(
   workspaceDir: string,
-  profile: Pick<BotProfile, 'name' | 'handle' | 'personaStyle' | 'roleSummary' | 'customInstruction' | 'agentId'>,
+  profile: Pick<
+    BotProfile,
+    'name' | 'handle' | 'personaStyle' | 'roleSummary' | 'customInstruction' | 'agentId'
+  >,
   seedMemories: BotMemoryItem[] = []
 ): void {
   fs.mkdirSync(workspaceDir, { recursive: true });
@@ -45,14 +49,9 @@ export function ensureBotWorkspaceFiles(
 
   const soulPath = path.join(workspaceDir, 'SOUL.md');
   if (!fs.existsSync(soulPath)) {
-    const styleDesc = PERSONA_TEMPLATES[profile.personaStyle] || PERSONA_TEMPLATES['chief-of-staff'];
-    const lines = [
-      `# ${profile.name} — 工作准则 (SOUL)`,
-      '',
-      '## 核心人格',
-      styleDesc,
-      ''
-    ];
+    const styleDesc =
+      PERSONA_TEMPLATES[profile.personaStyle] || PERSONA_TEMPLATES['chief-of-staff'];
+    const lines = [`# ${profile.name} — 工作准则 (SOUL)`, '', '## 核心人格', styleDesc, ''];
     if (profile.roleSummary.trim()) {
       lines.push('## 职责定位', profile.roleSummary.trim(), '');
     }
@@ -201,7 +200,11 @@ export function readBotWorkspaceFile(workspaceDir: string, relPath: string): Bot
   };
 }
 
-export function writeBotWorkspaceFile(workspaceDir: string, relPath: string, content: string): BotWorkspaceFile {
+export function writeBotWorkspaceFile(
+  workspaceDir: string,
+  relPath: string,
+  content: string
+): BotWorkspaceFile {
   const full = resolveSafeBotFilePath(workspaceDir, relPath);
   fs.mkdirSync(path.dirname(full), { recursive: true });
   fs.writeFileSync(full, content, 'utf8');
@@ -215,7 +218,11 @@ export function writeBotWorkspaceFile(workspaceDir: string, relPath: string, con
   };
 }
 
-export function appendBotMemoryBullet(workspaceDir: string, bullet: string, targetFile = 'MEMORY.md'): void {
+export function appendBotMemoryBullet(
+  workspaceDir: string,
+  bullet: string,
+  targetFile = 'MEMORY.md'
+): void {
   const full = resolveSafeBotFilePath(workspaceDir, targetFile);
   fs.mkdirSync(path.dirname(full), { recursive: true });
   const existing = fs.existsSync(full) ? fs.readFileSync(full, 'utf8') : '';
@@ -257,7 +264,10 @@ function sanitizeSkillSlug(raw: string): string {
   return cleaned || `skill-${Date.now().toString(36)}`;
 }
 
-function parseSkillMarkdown(raw: string, fallbackSlug: string): {
+function parseSkillMarkdown(
+  raw: string,
+  fallbackSlug: string
+): {
   name: string;
   description: string;
   triggers: string[];
@@ -304,7 +314,10 @@ function serializeSkillMarkdown(skill: {
 }): string {
   const safeName = skill.name.replace(/\r?\n/g, ' ').trim();
   const safeDesc = skill.description.replace(/\r?\n/g, ' ').trim();
-  const triggersLine = skill.triggers.map((t) => t.trim()).filter(Boolean).join(', ');
+  const triggersLine = skill.triggers
+    .map((t) => t.trim())
+    .filter(Boolean)
+    .join(', ');
   return [
     '---',
     `name: ${safeName}`,
@@ -385,7 +398,11 @@ export function upsertBotSkill(workspaceDir: string, input: UpsertBotSkillInput)
   };
 }
 
-export function toggleBotSkill(workspaceDir: string, slug: string, enabled: boolean): BotSkill | null {
+export function toggleBotSkill(
+  workspaceDir: string,
+  slug: string,
+  enabled: boolean
+): BotSkill | null {
   const safeSlug = sanitizeSkillSlug(slug);
   const relPath = `skills/${safeSlug}/SKILL.md`;
   const fullPath = resolveSafeBotFilePath(workspaceDir, relPath);

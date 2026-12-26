@@ -8,11 +8,7 @@ const ACTIVE_JOB_STATUSES = new Set<BotJobStatus>([
   'paused'
 ]);
 
-const TERMINAL_JOB_STATUSES = new Set<BotJobStatus>([
-  'succeeded',
-  'failed',
-  'cancelled'
-]);
+const TERMINAL_JOB_STATUSES = new Set<BotJobStatus>(['succeeded', 'failed', 'cancelled']);
 
 export function isBotJobActive(status: BotJobStatus): boolean {
   return ACTIVE_JOB_STATUSES.has(status);

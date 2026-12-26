@@ -24,15 +24,22 @@ import {
   Server,
   Settings,
   ShieldAlert,
-  Sparkles,
   Terminal,
   Trophy,
   X
 } from 'lucide-react';
-import { AnimatePresence, motion, MotionConfig } from 'motion/react';
+import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import { lazy, type ReactNode, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
-import { api, connectWs, setStoredAccessToken, type AppUpdateCheckInfo } from './api';
+import { type AppUpdateCheckInfo, api, connectWs, setStoredAccessToken } from './api';
+import { AgentBrandIcon } from './components/AgentBrandIcon';
+import { ApprovalDock } from './components/ApprovalDock';
+import { ErrorBoundary } from './components/ErrorBoundary';
+import { FluidPillBar } from './components/FluidPillBar';
+import type { MobileHomeTab } from './components/MobileAppHome';
+import { PhasorLogo } from './components/PhasorLogo';
+import { Sidebar } from './components/Sidebar';
+import { useI18n } from './i18n';
 import { registerBrowserPanelOpener, startBrowserBridgeClient } from './lib/browserBridge';
 import {
   computeMilestones,
@@ -50,20 +57,21 @@ import {
   silkPanelSpring,
   viewTransitionVariants
 } from './lib/motion';
-import { AgentBrandIcon } from './components/AgentBrandIcon';
-import { ApprovalDock } from './components/ApprovalDock';
-import { AppUpdateModal } from './components/AppUpdateModal';
-import { ChatView } from './components/ChatView';
-import { DanmakuOverlay } from './components/DanmakuOverlay';
-import { ErrorBoundary } from './components/ErrorBoundary';
-import { FluidPillBar } from './components/FluidPillBar';
-import { MobileAppHome, type MobileHomeTab } from './components/MobileAppHome';
-import { MobilePairGate } from './components/MobilePairGate';
-import { PhasorLogo } from './components/PhasorLogo';
-import { Sidebar } from './components/Sidebar';
-import { useI18n } from './i18n';
 import { type MainViewMode, usePhasorStore } from './store';
 
+const ChatView = lazy(() => import('./components/ChatView').then((m) => ({ default: m.ChatView })));
+const MobileAppHome = lazy(() =>
+  import('./components/MobileAppHome').then((m) => ({ default: m.MobileAppHome }))
+);
+const MobilePairGate = lazy(() =>
+  import('./components/MobilePairGate').then((m) => ({ default: m.MobilePairGate }))
+);
+const DanmakuOverlay = lazy(() =>
+  import('./components/DanmakuOverlay').then((m) => ({ default: m.DanmakuOverlay }))
+);
+const AppUpdateModal = lazy(() =>
+  import('./components/AppUpdateModal').then((m) => ({ default: m.AppUpdateModal }))
+);
 const BoardView = lazy(() =>
   import('./components/BoardView').then((m) => ({ default: m.BoardView }))
 );
@@ -216,7 +224,9 @@ export function App() {
 
   const { changedCount, workspaceFileCount, treeNodeCount } = usePhasorStore(
     useShallow((s) => ({
-      changedCount: s.selectedTaskId ? (s.diffByTask[s.selectedTaskId]?.changedFiles.length ?? 0) : 0,
+      changedCount: s.selectedTaskId
+        ? (s.diffByTask[s.selectedTaskId]?.changedFiles.length ?? 0)
+        : 0,
       workspaceFileCount: s.selectedTaskId ? (s.filesByTask[s.selectedTaskId]?.length ?? 0) : 0,
       treeNodeCount: s.selectedTaskId ? (s.nodesByTask[s.selectedTaskId]?.length ?? 0) : 0
     }))
@@ -260,7 +270,9 @@ export function App() {
     }))
   );
   const resourceSnapshot = usePhasorStore((s) => s.resourceSnapshot);
-  const showResourceStatusBar = usePhasorStore((s) => s.settings.resources?.showStatusBar !== false);
+  const showResourceStatusBar = usePhasorStore(
+    (s) => s.settings.resources?.showStatusBar !== false
+  );
   const [showResourcePopover, setShowResourcePopover] = useState(false);
 
   const { tasks, runsByTask, canvasItemsCount, botState, settingsProjects, settingsProviders } =
@@ -375,10 +387,7 @@ export function App() {
     ]
   );
 
-  const handleUpdateCheckedFromMenu = (
-    info: AppUpdateCheckInfo,
-    openModalIfAvailable: boolean
-  ) => {
+  const handleUpdateCheckedFromMenu = (info: AppUpdateCheckInfo, openModalIfAvailable: boolean) => {
     setAppUpdateInfo(info);
     if (openModalIfAvailable && info.updateAvailable) {
       setShowUpdateModal(true);
@@ -436,9 +445,7 @@ export function App() {
           } catch (err) {
             if (!cancelled) {
               setAuthError(
-                err instanceof Error
-                  ? err.message
-                  : 'Pairing code expired or already used.'
+                err instanceof Error ? err.message : 'Pairing code expired or already used.'
               );
               setAuthRemoteAvailable(true);
               setAuthState('required');
@@ -552,7 +559,10 @@ export function App() {
       if (document.visibilityState !== 'visible') return;
       lastAutoRefreshAt = Date.now();
       void usePhasorStore.getState().refreshProviderBalances(true);
-      void api.listQuotas().then((quotas) => usePhasorStore.setState({ quotas })).catch(() => {});
+      void api
+        .listQuotas()
+        .then((quotas) => usePhasorStore.setState({ quotas }))
+        .catch(() => {});
     };
     const timer = setInterval(runRefresh, 60_000);
     const onVisibility = () => {
@@ -658,9 +668,7 @@ export function App() {
         const target = e.target as HTMLElement | null;
         const isEditable =
           target &&
-          (target.tagName === 'INPUT' ||
-            target.tagName === 'TEXTAREA' ||
-            target.isContentEditable);
+          (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable);
         if (!isEditable) {
           e.preventDefault();
           closeSettings();
@@ -690,7 +698,14 @@ export function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [setShowCreateModal, setShowTerminal, setShowBotDock, openSettings, closeSettings, closeAuthModal]);
+  }, [
+    setShowCreateModal,
+    setShowTerminal,
+    setShowBotDock,
+    openSettings,
+    closeSettings,
+    closeAuthModal
+  ]);
 
   const exhaustedCount = useMemo(
     () => quotas.filter((q) => q.status === 'exhausted').length,
@@ -724,7 +739,7 @@ export function App() {
   );
 
   const openQuotaAgent = useMemo(
-    () => (openQuotaAgentId ? agents.find((a) => a.id === openQuotaAgentId) ?? null : null),
+    () => (openQuotaAgentId ? (agents.find((a) => a.id === openQuotaAgentId) ?? null) : null),
     [agents, openQuotaAgentId]
   );
 
@@ -886,772 +901,782 @@ export function App() {
 
   if (authState === 'required') {
     return (
-      <MobilePairGate
-        remoteAccessAvailable={authRemoteAvailable}
-        initialError={authError}
-        onAuthenticated={() => {
-          setAuthError(null);
-          setAuthState('authenticated');
-        }}
-      />
+      <Suspense fallback={null}>
+        <MobilePairGate
+          remoteAccessAvailable={authRemoteAvailable}
+          initialError={authError}
+          onAuthenticated={() => {
+            setAuthError(null);
+            setAuthState('authenticated');
+          }}
+        />
+      </Suspense>
     );
   }
 
   return (
     <MotionConfig reducedMotion={reducedMotionMode}>
-    <div
-      className={`flex h-dvh w-screen flex-col overflow-hidden text-slate-900 ${
-        isMacElectron ? 'bg-transparent' : 'bg-[var(--surface-bg)]'
-      }`}
-    >
-      {/* Minimal Porcelain Frame Top Bar (Desktop Only — Mobile uses dedicated App-first headers) */}
-      <header
-        className={`apple-drag-region hidden min-h-11 shrink-0 items-center justify-between gap-1.5 pt-[env(safe-area-inset-top)] pr-2 sm:gap-2 sm:pr-3.5 md:flex ${
-          isMacElectron ? 'pl-[82px]' : 'pl-2 sm:pl-3.5'
+      <div
+        className={`flex h-dvh w-screen flex-col overflow-hidden text-slate-900 ${
+          isMacElectron ? 'bg-transparent' : 'bg-[var(--surface-bg)]'
         }`}
       >
-        <div className="apple-no-drag flex shrink-0 items-center gap-1.5 sm:gap-2.5">
-          <button
-            type="button"
-            onClick={() => setMobileSidebarOpen((v) => !v)}
-            aria-label="Toggle navigation sidebar"
-            className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-600 hover:bg-black/[0.05] md:hidden"
-          >
-            {mobileSidebarOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
-          </button>
-          <div className="flex items-center gap-1.5 sm:gap-2">
-            <PhasorLogo size={22} />
-            <span className="hidden text-[13.5px] font-semibold tracking-tight text-slate-900 min-[420px]:inline">
-              Phasor
-            </span>
-          </div>
-
-          {/* RuntimeTarget Switcher Pill */}
-          <div className="relative hidden sm:block">
+        {/* Minimal Porcelain Frame Top Bar (Desktop Only — Mobile uses dedicated App-first headers) */}
+        <header
+          className={`apple-drag-region hidden min-h-11 shrink-0 items-center justify-between gap-1.5 pt-[env(safe-area-inset-top)] pr-2 sm:gap-2 sm:pr-3.5 md:flex ${
+            isMacElectron ? 'pl-[82px]' : 'pl-2 sm:pl-3.5'
+          }`}
+        >
+          <div className="apple-no-drag flex shrink-0 items-center gap-1.5 sm:gap-2.5">
             <button
               type="button"
-              onClick={() => setShowTargetMenu((v) => !v)}
-              className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium transition ${
-                activeTargetId !== 'local'
-                  ? 'bg-[var(--surface-card)] text-slate-800 ring-[0.5px] ring-[var(--phasor-accent-border)] shadow-2xs hover:bg-sky-50/60'
-                  : 'bg-[var(--surface-subtle)]/85 text-slate-600 ring-[0.5px] ring-[var(--border-subtle)] hover:bg-[var(--surface-card)] hover:text-slate-900'
-              }`}
-              title={t.settings.remoteTab.targetsTitle}
+              onClick={() => setMobileSidebarOpen((v) => !v)}
+              aria-label="Toggle navigation sidebar"
+              className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-600 hover:bg-black/[0.05] md:hidden"
             >
-              {switchingTargetId ? (
-                <Loader2 className="h-3 w-3 animate-spin text-slate-600" />
-              ) : activeTargetId !== 'local' ? (
-                <Server className="h-3 w-3 text-sky-600" />
-              ) : (
-                <Cpu className="h-3 w-3 text-slate-400" />
-              )}
-              <span className="max-w-32 truncate">
-                {activeTargetEntry && activeTargetEntry.target.kind !== 'local'
-                  ? activeTargetEntry.target.label
-                  : t.settings.remoteTab.localLabel}
+              {mobileSidebarOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
+            </button>
+            <div className="flex items-center gap-1.5 sm:gap-2">
+              <PhasorLogo size={22} />
+              <span className="hidden text-[13.5px] font-semibold tracking-tight text-slate-900 min-[420px]:inline">
+                Phasor
               </span>
-              <ChevronDown className="h-3 w-3 opacity-50" />
+            </div>
+
+            {/* RuntimeTarget Switcher Pill */}
+            <div className="relative hidden sm:block">
+              <button
+                type="button"
+                onClick={() => setShowTargetMenu((v) => !v)}
+                className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium transition ${
+                  activeTargetId !== 'local'
+                    ? 'bg-[var(--surface-card)] text-slate-800 ring-[0.5px] ring-[var(--phasor-accent-border)] shadow-2xs hover:bg-sky-50/60'
+                    : 'bg-[var(--surface-subtle)]/85 text-slate-600 ring-[0.5px] ring-[var(--border-subtle)] hover:bg-[var(--surface-card)] hover:text-slate-900'
+                }`}
+                title={t.settings.remoteTab.targetsTitle}
+              >
+                {switchingTargetId ? (
+                  <Loader2 className="h-3 w-3 animate-spin text-slate-600" />
+                ) : activeTargetId !== 'local' ? (
+                  <Server className="h-3 w-3 text-sky-600" />
+                ) : (
+                  <Cpu className="h-3 w-3 text-slate-400" />
+                )}
+                <span className="max-w-32 truncate">
+                  {activeTargetEntry && activeTargetEntry.target.kind !== 'local'
+                    ? activeTargetEntry.target.label
+                    : t.settings.remoteTab.localLabel}
+                </span>
+                <ChevronDown className="h-3 w-3 opacity-50" />
+              </button>
+
+              <AnimatePresence>
+                {showTargetMenu && (
+                  <div key="runtime-target-menu-layer">
+                    <button
+                      type="button"
+                      aria-label="Close runtime target menu"
+                      onClick={() => setShowTargetMenu(false)}
+                      className="fixed inset-0 z-40 cursor-default"
+                    />
+                    <motion.div
+                      variants={popoverDownVariants}
+                      initial="hidden"
+                      animate="visible"
+                      exit="exit"
+                      style={{ transformOrigin: 'top left' }}
+                      className="absolute top-full left-0 z-50 mt-1.5 w-64 rounded-2xl border border-slate-200/90 bg-[var(--surface-card)] p-1.5 shadow-xl"
+                    >
+                      <div className="px-2.5 py-1.5 text-[10px] font-semibold tracking-wide text-slate-400 uppercase">
+                        {t.settings.remoteTab.targetsTitle}
+                      </div>
+                      <div className="max-h-64 space-y-0.5 overflow-y-auto">
+                        {runtimeTargets.map(({ target, state }) => {
+                          const isActive = activeTargetId === target.id;
+                          const isConnected = state.status === 'connected';
+                          const isBusy = switchingTargetId === target.id;
+                          return (
+                            <button
+                              key={target.id}
+                              type="button"
+                              disabled={isBusy}
+                              onClick={async () => {
+                                setShowTargetMenu(false);
+                                if (isActive) return;
+                                try {
+                                  if (isConnected) {
+                                    await selectRuntimeTarget(target.id);
+                                  } else {
+                                    await connectRuntimeTarget(target.id);
+                                  }
+                                } catch {
+                                  openSettings('remote');
+                                }
+                              }}
+                              className={`flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left text-xs transition ${
+                                isActive
+                                  ? 'bg-sky-50 font-semibold text-sky-900'
+                                  : 'text-slate-700 hover:bg-slate-50'
+                              }`}
+                            >
+                              <div className="min-w-0">
+                                <div className="truncate">
+                                  {target.kind === 'local'
+                                    ? t.settings.remoteTab.localLabel
+                                    : target.label}
+                                </div>
+                                <div className="truncate font-mono text-[10px] text-slate-400">
+                                  {state.hostname || target.kind}
+                                  {typeof state.latencyMs === 'number' && isConnected
+                                    ? ` · ${state.latencyMs}ms`
+                                    : ''}
+                                </div>
+                              </div>
+                              <span
+                                className={`h-2 w-2 shrink-0 rounded-full ${
+                                  isActive
+                                    ? 'bg-sky-500'
+                                    : isConnected
+                                      ? 'bg-emerald-500'
+                                      : state.status === 'error'
+                                        ? 'bg-rose-500'
+                                        : 'bg-slate-300'
+                                }`}
+                              />
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <div className="mt-1 border-t border-slate-100 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowTargetMenu(false);
+                            openSettings('remote');
+                          }}
+                          className="flex w-full items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-[11px] font-medium text-sky-700 hover:bg-sky-50"
+                        >
+                          <Settings className="h-3.5 w-3.5" />
+                          <span>{t.settings.remoteTab.manageTargets}</span>
+                        </button>
+                      </div>
+                    </motion.div>
+                  </div>
+                )}
+              </AnimatePresence>
+            </div>
+          </div>
+
+          {/* Segmented View Switcher */}
+          <nav aria-label="Main Views" className="apple-no-drag shrink-0">
+            <FluidPillBar
+              groupId="main-views"
+              variant="header"
+              value={viewMode}
+              onChange={(id) => setViewMode(id)}
+              buttonClassName="px-2 py-1 text-[11.5px] sm:px-3 sm:text-[12px]"
+              options={viewTabs.map((tab) => {
+                const Icon = tab.icon;
+                const active = viewMode === tab.id;
+                return {
+                  id: tab.id,
+                  label: (
+                    <>
+                      <Icon
+                        strokeWidth={1.75}
+                        className={`h-3.5 w-3.5 ${active ? 'text-[var(--phasor-accent)]' : 'text-slate-400'}`}
+                      />
+                      <span className="hidden sm:inline">{tab.label}</span>
+                    </>
+                  )
+                };
+              })}
+            />
+          </nav>
+
+          {/* Right Controls — Quiet Unified Porcelain Actions */}
+          <div className="apple-no-drag flex min-w-0 shrink-0 items-center gap-1 text-xs">
+            {!connected && (
+              <div
+                title={t.app.offline}
+                className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-rose-200/90 bg-rose-50 px-2.5 py-0.5 text-[11px] font-medium text-rose-700"
+              >
+                <Radio className="h-3 w-3 shrink-0" />
+                <span className="hidden sm:inline">{t.app.offline}</span>
+              </div>
+            )}
+
+            {approvalsCount > 0 && (
+              <div className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-amber-300/90 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800 sm:gap-1.5 sm:px-2.5">
+                <ShieldAlert className="h-3.5 w-3.5 shrink-0 animate-pulse text-amber-600" />
+                <span className="hidden sm:inline">{t.app.pendingApprovals}</span>
+                <span>({approvalsCount})</span>
+              </div>
+            )}
+
+            {appUpdateInfo?.updateAvailable && appUpdateInfo.latestVersion && (
+              <button
+                type="button"
+                onClick={() => setShowUpdateModal(true)}
+                title={`${t.app.updateModalTitle} (v${appUpdateInfo.latestVersion})`}
+                className="hidden shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-[var(--surface-card)] px-2.5 py-1 text-[11px] font-medium text-slate-800 ring-[0.5px] ring-[var(--border-subtle)] shadow-2xs transition hover:bg-emerald-50/70 sm:inline-flex"
+              >
+                <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-600" />
+                <span>v{appUpdateInfo.latestVersion}</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setShowCreateModal(true)}
+              title={t.board.newTask}
+              aria-label={t.board.newTask}
+              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--control-primary)] text-[var(--control-primary-fg)] shadow-2xs transition active:scale-95 md:hidden"
+            >
+              <Plus strokeWidth={2} className="h-4 w-4" />
             </button>
 
-            <AnimatePresence>
-              {showTargetMenu && (
-                <div key="runtime-target-menu-layer">
-                  <button
-                    type="button"
-                    aria-label="Close runtime target menu"
-                    onClick={() => setShowTargetMenu(false)}
-                    className="fixed inset-0 z-40 cursor-default"
+            <div
+              className={`inline-flex shrink-0 items-center overflow-hidden rounded-lg transition ${
+                botEnabled
+                  ? 'bg-[var(--surface-card)]/90 text-slate-800 ring-[0.5px] ring-[var(--border-subtle)] shadow-2xs'
+                  : 'text-slate-600 hover:bg-black/[0.04]'
+              }`}
+            >
+              <button
+                type="button"
+                onClick={() => setShowBotDock(!showBotDock)}
+                title={t.app.openBotDock}
+                className="inline-flex h-8 items-center gap-1.5 px-2 py-1 text-[12px] font-medium transition hover:text-slate-950 sm:h-auto"
+              >
+                <span className="relative flex items-center">
+                  <Bot
+                    strokeWidth={1.75}
+                    className={`h-3.5 w-3.5 ${botEnabled ? 'text-slate-700' : 'text-slate-500'}`}
                   />
-                  <motion.div
-                    variants={popoverDownVariants}
-                    initial="hidden"
-                    animate="visible"
-                    exit="exit"
-                    style={{ transformOrigin: 'top left' }}
-                    className="absolute top-full left-0 z-50 mt-1.5 w-64 rounded-2xl border border-slate-200/90 bg-[var(--surface-card)] p-1.5 shadow-xl"
-                  >
-                    <div className="px-2.5 py-1.5 text-[10px] font-semibold tracking-wide text-slate-400 uppercase">
-                      {t.settings.remoteTab.targetsTitle}
-                    </div>
-                    <div className="max-h-64 space-y-0.5 overflow-y-auto">
-                      {runtimeTargets.map(({ target, state }) => {
-                        const isActive = activeTargetId === target.id;
-                        const isConnected = state.status === 'connected';
-                        const isBusy = switchingTargetId === target.id;
-                        return (
-                          <button
-                            key={target.id}
-                            type="button"
-                            disabled={isBusy}
-                            onClick={async () => {
-                              setShowTargetMenu(false);
-                              if (isActive) return;
-                              try {
-                                if (isConnected) {
-                                  await selectRuntimeTarget(target.id);
-                                } else {
-                                  await connectRuntimeTarget(target.id);
-                                }
-                              } catch {
-                                openSettings('remote');
-                              }
-                            }}
-                            className={`flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left text-xs transition ${
-                              isActive
-                                ? 'bg-sky-50 font-semibold text-sky-900'
-                                : 'text-slate-700 hover:bg-slate-50'
-                            }`}
-                          >
-                            <div className="min-w-0">
-                              <div className="truncate">
-                                {target.kind === 'local'
-                                  ? t.settings.remoteTab.localLabel
-                                  : target.label}
-                              </div>
-                              <div className="truncate font-mono text-[10px] text-slate-400">
-                                {state.hostname || target.kind}
-                                {typeof state.latencyMs === 'number' && isConnected
-                                  ? ` · ${state.latencyMs}ms`
-                                  : ''}
-                              </div>
-                            </div>
-                            <span
-                              className={`h-2 w-2 shrink-0 rounded-full ${
-                                isActive
-                                  ? 'bg-sky-500'
-                                  : isConnected
-                                    ? 'bg-emerald-500'
-                                    : state.status === 'error'
-                                      ? 'bg-rose-500'
-                                      : 'bg-slate-300'
-                              }`}
-                            />
-                          </button>
-                        );
-                      })}
-                    </div>
-                    <div className="mt-1 border-t border-slate-100 pt-1">
+                  {botEnabled && (
+                    <span className="absolute -top-0.5 -right-0.5 h-1.5 w-1.5 rounded-full bg-emerald-600" />
+                  )}
+                </span>
+                <span className="hidden min-[1180px]:inline">
+                  {botEnabled ? t.app.botOn : t.app.bot}
+                </span>
+                {botActiveAlertsCount > 0 && (
+                  <span className="rounded-full bg-emerald-600 px-1.5 py-0 font-mono text-[9.5px] font-bold text-white">
+                    {botActiveAlertsCount}
+                  </span>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => void toggleBot(!botEnabled)}
+                title={botEnabled ? t.botDock.disableBtn : t.botDock.enableBtn}
+                className={`hidden border-l px-1.5 py-1 transition sm:inline-flex ${
+                  botEnabled
+                    ? 'border-[var(--border-subtle)] text-emerald-700 hover:bg-emerald-500/10'
+                    : 'border-black/[0.06] text-slate-400 hover:text-slate-700'
+                }`}
+              >
+                <Power className="h-3 w-3" />
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setShowCommandPalette(true)}
+              title={
+                isZh ? '全局命令面板与全文搜索 (Ctrl + K)' : 'Command Palette & Search (Ctrl + K)'
+              }
+              className="hidden shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-[var(--surface-subtle)]/90 px-2 py-1 text-[11.5px] font-medium text-slate-600 ring-[0.5px] ring-[var(--border-subtle)] transition hover:bg-[var(--surface-card)] hover:text-slate-950 sm:inline-flex"
+            >
+              <Search strokeWidth={1.75} className="h-3.5 w-3.5 shrink-0 text-slate-500" />
+              <span className="hidden min-[1240px]:inline">{isZh ? '搜索' : 'Search'}</span>
+              <kbd className="rounded bg-[var(--surface-card)] px-1 py-0 font-mono text-[10px] text-slate-400 ring-[0.5px] ring-[var(--border-subtle)]">
+                ⌘K
+              </kbd>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowArenaModal(true)}
+              title={t.app.openArena}
+              className="hidden shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2 py-1 text-[12px] font-medium text-slate-600 transition hover:bg-black/[0.045] hover:text-slate-950 sm:inline-flex"
+            >
+              <Trophy strokeWidth={1.75} className="h-3.5 w-3.5 shrink-0 text-slate-500" />
+              <span className="hidden min-[1240px]:inline">{t.app.arena}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => openSettings('quotas')}
+              title={t.app.quotas}
+              className={`hidden shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2 py-1 text-[12px] font-medium transition sm:inline-flex ${
+                exhaustedCount > 0
+                  ? 'bg-rose-500/10 text-rose-700 ring-[0.5px] ring-rose-500/20 hover:bg-rose-500/15'
+                  : 'text-slate-600 hover:bg-black/[0.045] hover:text-slate-950'
+              }`}
+            >
+              <Gauge strokeWidth={1.75} className="h-3.5 w-3.5 shrink-0 text-slate-500" />
+              <span className="hidden min-[1240px]:inline">{t.app.quotas}</span>
+              <span className="font-mono text-[11px] text-slate-400">{quotas.length}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={toggleLocale}
+              title="Switch Language / 切换语言"
+              className="hidden h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2 text-[11.5px] font-medium text-slate-500 transition hover:bg-black/[0.045] hover:text-slate-900 sm:inline-flex"
+            >
+              <Languages strokeWidth={1.75} className="h-3.5 w-3.5 shrink-0" />
+              <span>{t.app.langSwitch}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => openSettings()}
+              title={`${t.app.settings} (Ctrl + ,)`}
+              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-500 transition hover:bg-black/[0.045] hover:text-slate-900 sm:h-7 sm:w-7"
+            >
+              <Settings strokeWidth={1.75} className="h-4 w-4 shrink-0" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowInspector(!showInspector)}
+              title={showInspector ? t.app.hideInspector : t.app.showInspector}
+              className={`hidden h-7 w-7 shrink-0 items-center justify-center rounded-lg transition md:inline-flex ${
+                showInspector
+                  ? 'bg-[var(--surface-card)] text-slate-900 ring-[0.5px] ring-[var(--border-subtle)] shadow-2xs'
+                  : 'text-slate-500 hover:bg-black/[0.045] hover:text-slate-900'
+              }`}
+            >
+              {showInspector ? (
+                <PanelRightClose strokeWidth={1.75} className="h-4 w-4" />
+              ) : (
+                <PanelRightOpen strokeWidth={1.75} className="h-4 w-4" />
+              )}
+            </button>
+          </div>
+        </header>
+
+        {/* Main 3-Pane Workspace: Seamless Shell Sidebar + Inset Rounded Porcelain Canvas */}
+        <div className="relative flex flex-1 overflow-hidden">
+          <div className="hidden h-full md:flex">
+            <Sidebar
+              milestoneSummary={milestoneSummary}
+              updateAvailable={Boolean(appUpdateInfo?.updateAvailable)}
+              onOpenMilestones={() => setShowMilestonesModal(true)}
+              onOpenFeedback={() => setShowFeedbackModal(true)}
+              onOpenOnboarding={() => setShowOnboardingModal(true)}
+              onUpdateChecked={handleUpdateCheckedFromMenu}
+            />
+          </div>
+          <AnimatePresence>
+            {mobileSidebarOpen && (
+              <div key="mobile-sidebar-drawer" className="fixed inset-0 z-50 flex md:hidden">
+                <motion.button
+                  type="button"
+                  aria-label="Close sidebar"
+                  variants={modalBackdropVariants}
+                  initial="hidden"
+                  animate="visible"
+                  exit="exit"
+                  onClick={() => setMobileSidebarOpen(false)}
+                  className="fixed inset-0 bg-slate-900/35 backdrop-blur-[1px]"
+                />
+                <motion.div
+                  variants={drawerLeftVariants}
+                  initial="hidden"
+                  animate="visible"
+                  exit="exit"
+                  className="relative z-10 flex h-full max-w-[88vw] bg-[var(--surface-bg)] shadow-2xl"
+                >
+                  <Sidebar
+                    mobileDrawer
+                    onCloseDrawer={() => setMobileSidebarOpen(false)}
+                    milestoneSummary={milestoneSummary}
+                    updateAvailable={Boolean(appUpdateInfo?.updateAvailable)}
+                    onOpenMilestones={() => {
+                      setMobileSidebarOpen(false);
+                      setShowMilestonesModal(true);
+                    }}
+                    onOpenFeedback={() => {
+                      setMobileSidebarOpen(false);
+                      setShowFeedbackModal(true);
+                    }}
+                    onOpenOnboarding={() => {
+                      setMobileSidebarOpen(false);
+                      setShowOnboardingModal(true);
+                    }}
+                    onUpdateChecked={handleUpdateCheckedFromMenu}
+                  />
+                </motion.div>
+              </div>
+            )}
+          </AnimatePresence>
+
+          {/* Inset Porcelain Sheet */}
+          <div className="phasor-inset-canvas flex min-w-0 flex-1 overflow-hidden bg-[var(--surface-card)] md:mr-2 md:mb-0.5 md:rounded-2xl">
+            <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+              {isMobileViewport && mobileScreen === 'home' ? (
+                <Suspense fallback={<ViewFallback label={t.app.loadingView} />}>
+                  <MobileAppHome
+                    activeTab={mobileHomeTab}
+                    onSelectTab={setMobileHomeTab}
+                    onOpenTask={(taskId) => {
+                      usePhasorStore.getState().setSidebarTab('tasks');
+                      setViewMode('chat');
+                      void usePhasorStore.getState().selectTask(taskId);
+                      setMobileScreen('chat');
+                    }}
+                    onOpenDesktopView={(mode) => {
+                      setViewMode(mode);
+                      setMobileScreen(mode);
+                    }}
+                  />
+                </Suspense>
+              ) : (
+                <>
+                  {isMobileViewport && (mobileScreen === 'board' || mobileScreen === 'canvas') && (
+                    <div className="flex shrink-0 items-center justify-between border-b border-slate-200/80 bg-white/95 px-3 pt-[max(0.55rem,env(safe-area-inset-top))] pb-2">
                       <button
                         type="button"
-                        onClick={() => {
-                          setShowTargetMenu(false);
-                          openSettings('remote');
-                        }}
-                        className="flex w-full items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-[11px] font-medium text-sky-700 hover:bg-sky-50"
+                        onClick={() => setMobileScreen('home')}
+                        className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-800"
                       >
-                        <Settings className="h-3.5 w-3.5" />
-                        <span>{t.settings.remoteTab.manageTargets}</span>
+                        <ArrowLeft className="h-3.5 w-3.5" />
+                        <span>{isZh ? '返回' : 'Back'}</span>
+                      </button>
+                      <span className="text-xs font-bold text-slate-900">
+                        {mobileScreen === 'board' ? t.app.tabs.board : t.app.tabs.canvas}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setShowCreateModal(true)}
+                        className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-slate-900 text-white"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
                       </button>
                     </div>
-                  </motion.div>
-                </div>
+                  )}
+                  <main className="relative flex flex-1 overflow-hidden">
+                    <ErrorBoundary scope="pane" resetKey={mainPaneResetKey}>
+                      <Suspense fallback={<ViewFallback label={t.app.loadingView} />}>
+                        <AnimatePresence mode="popLayout" initial={false}>
+                          {viewMode === 'chat' && (
+                            <motion.div
+                              key={
+                                sidebarTab === 'bot'
+                                  ? botDockTab === 'chat'
+                                    ? 'view-bot-fleet'
+                                    : 'view-bot'
+                                  : 'view-chat'
+                              }
+                              variants={viewTransitionVariants}
+                              initial="initial"
+                              animate="animate"
+                              exit="exit"
+                              className="flex h-full w-full flex-1 overflow-hidden"
+                            >
+                              {sidebarTab === 'bot' && !isMobileViewport ? (
+                                botDockTab === 'chat' ? (
+                                  <BotFleetWorkspace />
+                                ) : (
+                                  <BotWorkspaceView />
+                                )
+                              ) : (
+                                <ChatView
+                                  onMobileBack={
+                                    isMobileViewport ? () => setMobileScreen('home') : undefined
+                                  }
+                                />
+                              )}
+                            </motion.div>
+                          )}
+                          {viewMode === 'board' && (
+                            <motion.div
+                              key="view-board"
+                              variants={viewTransitionVariants}
+                              initial="initial"
+                              animate="animate"
+                              exit="exit"
+                              className="flex h-full w-full flex-1 overflow-hidden"
+                            >
+                              <BoardView />
+                            </motion.div>
+                          )}
+                          {viewMode === 'canvas' && (
+                            <motion.div
+                              key="view-canvas"
+                              variants={viewTransitionVariants}
+                              initial="initial"
+                              animate="animate"
+                              exit="exit"
+                              className="flex h-full w-full flex-1 overflow-hidden"
+                            >
+                              <CanvasView />
+                            </motion.div>
+                          )}
+                        </AnimatePresence>
+                      </Suspense>
+                    </ErrorBoundary>
+                  </main>
+                  {!isMobileViewport && (
+                    <LazyEverMounted active={showTerminal}>
+                      <ErrorBoundary scope="pane">
+                        <TerminalDrawer />
+                      </ErrorBoundary>
+                    </LazyEverMounted>
+                  )}
+                </>
+              )}
+            </div>
+            <AnimatePresence initial={false}>
+              {showInspector && (
+                <motion.div
+                  key="inspector-panel-wrap"
+                  data-inspector-shell="true"
+                  initial={isMobileViewport ? { opacity: 0, y: 18 } : { width: 0, opacity: 0 }}
+                  animate={
+                    isMobileViewport
+                      ? { opacity: 1, y: 0 }
+                      : {
+                          width: inspectorMaximized ? '70vw' : inspectorWidth,
+                          opacity: 1
+                        }
+                  }
+                  exit={
+                    isMobileViewport
+                      ? {
+                          opacity: 0,
+                          y: 14,
+                          transition: { duration: 0.14, ease: SILK_EXIT_EASE }
+                        }
+                      : {
+                          width: 0,
+                          opacity: 0,
+                          transition: { duration: 0.17, ease: SILK_EXIT_EASE }
+                        }
+                  }
+                  transition={silkPanelSpring}
+                  className={`fixed inset-0 z-40 flex shrink-0 overflow-hidden bg-white md:static md:inset-auto md:z-auto md:bg-transparent ${
+                    inspectorMaximized ? 'md:max-w-none' : 'md:max-w-[calc(100vw-640px)]'
+                  }`}
+                >
+                  <ErrorBoundary scope="pane">
+                    <Suspense fallback={<ViewFallback label={t.app.loadingView} />}>
+                      <InspectorPanel />
+                    </Suspense>
+                  </ErrorBoundary>
+                </motion.div>
               )}
             </AnimatePresence>
           </div>
         </div>
 
-        {/* Segmented View Switcher */}
-        <nav aria-label="Main Views" className="apple-no-drag shrink-0">
-          <FluidPillBar
-            groupId="main-views"
-            variant="header"
-            value={viewMode}
-            onChange={(id) => setViewMode(id)}
-            buttonClassName="px-2 py-1 text-[11.5px] sm:px-3 sm:text-[12px]"
-            options={viewTabs.map((tab) => {
-              const Icon = tab.icon;
-              const active = viewMode === tab.id;
-              return {
-                id: tab.id,
-                label: (
-                  <>
-                    <Icon
-                      strokeWidth={1.75}
-                      className={`h-3.5 w-3.5 ${active ? 'text-[var(--phasor-accent)]' : 'text-slate-400'}`}
-                    />
-                    <span className="hidden sm:inline">{tab.label}</span>
-                  </>
-                )
-              };
-            })}
-          />
-        </nav>
-
-        {/* Right Controls — Quiet Unified Porcelain Actions */}
-        <div className="apple-no-drag flex min-w-0 shrink-0 items-center gap-1 text-xs">
-          {!connected && (
-            <div
-              title={t.app.offline}
-              className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-rose-200/90 bg-rose-50 px-2.5 py-0.5 text-[11px] font-medium text-rose-700"
-            >
-              <Radio className="h-3 w-3 shrink-0" />
-              <span className="hidden sm:inline">{t.app.offline}</span>
-            </div>
-          )}
-
-          {approvalsCount > 0 && (
-            <div className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-amber-300/90 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800 sm:gap-1.5 sm:px-2.5">
-              <ShieldAlert className="h-3.5 w-3.5 shrink-0 animate-pulse text-amber-600" />
-              <span className="hidden sm:inline">{t.app.pendingApprovals}</span>
-              <span>({approvalsCount})</span>
-            </div>
-          )}
-
-          {appUpdateInfo?.updateAvailable && appUpdateInfo.latestVersion && (
-            <button
-              type="button"
-              onClick={() => setShowUpdateModal(true)}
-              title={`${t.app.updateModalTitle} (v${appUpdateInfo.latestVersion})`}
-              className="hidden shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-[var(--surface-card)] px-2.5 py-1 text-[11px] font-medium text-slate-800 ring-[0.5px] ring-[var(--border-subtle)] shadow-2xs transition hover:bg-emerald-50/70 sm:inline-flex"
-            >
-              <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-600" />
-              <span>v{appUpdateInfo.latestVersion}</span>
-            </button>
-          )}
-
-          <button
-            type="button"
-            onClick={() => setShowCreateModal(true)}
-            title={t.board.newTask}
-            aria-label={t.board.newTask}
-            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--control-primary)] text-[var(--control-primary-fg)] shadow-2xs transition active:scale-95 md:hidden"
-          >
-            <Plus strokeWidth={2} className="h-4 w-4" />
-          </button>
-
-          <div
-            className={`inline-flex shrink-0 items-center overflow-hidden rounded-lg transition ${
-              botEnabled
-                ? 'bg-[var(--surface-card)]/90 text-slate-800 ring-[0.5px] ring-[var(--border-subtle)] shadow-2xs'
-                : 'text-slate-600 hover:bg-black/[0.04]'
-            }`}
-          >
-            <button
-              type="button"
-              onClick={() => setShowBotDock(!showBotDock)}
-              title={t.app.openBotDock}
-              className="inline-flex h-8 items-center gap-1.5 px-2 py-1 text-[12px] font-medium transition hover:text-slate-950 sm:h-auto"
-            >
-              <span className="relative flex items-center">
-                <Bot
-                  strokeWidth={1.75}
-                  className={`h-3.5 w-3.5 ${botEnabled ? 'text-slate-700' : 'text-slate-500'}`}
-                />
-                {botEnabled && (
-                  <span className="absolute -top-0.5 -right-0.5 h-1.5 w-1.5 rounded-full bg-emerald-600" />
-                )}
-              </span>
-              <span className="hidden min-[1180px]:inline">
-                {botEnabled ? t.app.botOn : t.app.bot}
-              </span>
-              {botActiveAlertsCount > 0 && (
-                <span className="rounded-full bg-emerald-600 px-1.5 py-0 font-mono text-[9.5px] font-bold text-white">
-                  {botActiveAlertsCount}
-                </span>
-              )}
-            </button>
-            <button
-              type="button"
-              onClick={() => void toggleBot(!botEnabled)}
-              title={botEnabled ? t.botDock.disableBtn : t.botDock.enableBtn}
-              className={`hidden border-l px-1.5 py-1 transition sm:inline-flex ${
-                botEnabled
-                  ? 'border-[var(--border-subtle)] text-emerald-700 hover:bg-emerald-500/10'
-                  : 'border-black/[0.06] text-slate-400 hover:text-slate-700'
-              }`}
-            >
-              <Power className="h-3 w-3" />
-            </button>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => setShowCommandPalette(true)}
-            title={isZh ? '全局命令面板与全文搜索 (Ctrl + K)' : 'Command Palette & Search (Ctrl + K)'}
-            className="hidden shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-[var(--surface-subtle)]/90 px-2 py-1 text-[11.5px] font-medium text-slate-600 ring-[0.5px] ring-[var(--border-subtle)] transition hover:bg-[var(--surface-card)] hover:text-slate-950 sm:inline-flex"
-          >
-            <Search strokeWidth={1.75} className="h-3.5 w-3.5 shrink-0 text-slate-500" />
-            <span className="hidden min-[1240px]:inline">{isZh ? '搜索' : 'Search'}</span>
-            <kbd className="rounded bg-[var(--surface-card)] px-1 py-0 font-mono text-[10px] text-slate-400 ring-[0.5px] ring-[var(--border-subtle)]">
-              ⌘K
-            </kbd>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setShowArenaModal(true)}
-            title={t.app.openArena}
-            className="hidden shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2 py-1 text-[12px] font-medium text-slate-600 transition hover:bg-black/[0.045] hover:text-slate-950 sm:inline-flex"
-          >
-            <Trophy strokeWidth={1.75} className="h-3.5 w-3.5 shrink-0 text-slate-500" />
-            <span className="hidden min-[1240px]:inline">{t.app.arena}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => openSettings('quotas')}
-            title={t.app.quotas}
-            className={`hidden shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2 py-1 text-[12px] font-medium transition sm:inline-flex ${
-              exhaustedCount > 0
-                ? 'bg-rose-500/10 text-rose-700 ring-[0.5px] ring-rose-500/20 hover:bg-rose-500/15'
-                : 'text-slate-600 hover:bg-black/[0.045] hover:text-slate-950'
-            }`}
-          >
-            <Gauge strokeWidth={1.75} className="h-3.5 w-3.5 shrink-0 text-slate-500" />
-            <span className="hidden min-[1240px]:inline">{t.app.quotas}</span>
-            <span className="font-mono text-[11px] text-slate-400">{quotas.length}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={toggleLocale}
-            title="Switch Language / 切换语言"
-            className="hidden h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2 text-[11.5px] font-medium text-slate-500 transition hover:bg-black/[0.045] hover:text-slate-900 sm:inline-flex"
-          >
-            <Languages strokeWidth={1.75} className="h-3.5 w-3.5 shrink-0" />
-            <span>{t.app.langSwitch}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => openSettings()}
-            title={`${t.app.settings} (Ctrl + ,)`}
-            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-500 transition hover:bg-black/[0.045] hover:text-slate-900 sm:h-7 sm:w-7"
-          >
-            <Settings strokeWidth={1.75} className="h-4 w-4 shrink-0" />
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setShowInspector(!showInspector)}
-            title={showInspector ? t.app.hideInspector : t.app.showInspector}
-            className={`hidden h-7 w-7 shrink-0 items-center justify-center rounded-lg transition md:inline-flex ${
-              showInspector
-                ? 'bg-[var(--surface-card)] text-slate-900 ring-[0.5px] ring-[var(--border-subtle)] shadow-2xs'
-                : 'text-slate-500 hover:bg-black/[0.045] hover:text-slate-900'
-            }`}
-          >
-            {showInspector ? (
-              <PanelRightClose strokeWidth={1.75} className="h-4 w-4" />
-            ) : (
-              <PanelRightOpen strokeWidth={1.75} className="h-4 w-4" />
-            )}
-          </button>
-        </div>
-      </header>
-
-      {/* Main 3-Pane Workspace: Seamless Shell Sidebar + Inset Rounded Porcelain Canvas */}
-      <div className="relative flex flex-1 overflow-hidden">
-        <div className="hidden h-full md:flex">
-          <Sidebar
-            milestoneSummary={milestoneSummary}
-            updateAvailable={Boolean(appUpdateInfo?.updateAvailable)}
-            onOpenMilestones={() => setShowMilestonesModal(true)}
-            onOpenFeedback={() => setShowFeedbackModal(true)}
-            onOpenOnboarding={() => setShowOnboardingModal(true)}
-            onUpdateChecked={handleUpdateCheckedFromMenu}
-          />
-        </div>
+        <Suspense fallback={null}>
+          <DanmakuOverlay />
+        </Suspense>
         <AnimatePresence>
-          {mobileSidebarOpen && (
-            <div key="mobile-sidebar-drawer" className="fixed inset-0 z-50 flex md:hidden">
-              <motion.button
-                type="button"
-                aria-label="Close sidebar"
-                variants={modalBackdropVariants}
-                initial="hidden"
-                animate="visible"
-                exit="exit"
-                onClick={() => setMobileSidebarOpen(false)}
-                className="fixed inset-0 bg-slate-900/35 backdrop-blur-[1px]"
-              />
-              <motion.div
-                variants={drawerLeftVariants}
-                initial="hidden"
-                animate="visible"
-                exit="exit"
-                className="relative z-10 flex h-full max-w-[88vw] bg-[var(--surface-bg)] shadow-2xl"
-              >
-                <Sidebar
-                  mobileDrawer
-                  onCloseDrawer={() => setMobileSidebarOpen(false)}
-                  milestoneSummary={milestoneSummary}
-                  updateAvailable={Boolean(appUpdateInfo?.updateAvailable)}
-                  onOpenMilestones={() => {
-                    setMobileSidebarOpen(false);
-                    setShowMilestonesModal(true);
-                  }}
-                  onOpenFeedback={() => {
-                    setMobileSidebarOpen(false);
-                    setShowFeedbackModal(true);
-                  }}
-                  onOpenOnboarding={() => {
-                    setMobileSidebarOpen(false);
-                    setShowOnboardingModal(true);
-                  }}
-                  onUpdateChecked={handleUpdateCheckedFromMenu}
+          {(computerBanner.recentlyActive || computerBanner.emergencyStopped) && (
+            <motion.div
+              key="computer-control-banner"
+              initial={{ opacity: 0, y: -12, scale: 0.96 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: -10, scale: 0.96, transition: { duration: 0.12 } }}
+              transition={silkPanelSpring}
+              className="fixed top-3 left-1/2 z-50 -translate-x-1/2"
+            >
+              <div className="flex items-center gap-2.5 rounded-full border border-rose-200 bg-white/95 px-3.5 py-1.5 text-xs shadow-md backdrop-blur">
+                <span
+                  className={`h-2 w-2 rounded-full ${
+                    computerBanner.emergencyStopped ? 'bg-rose-600' : 'animate-pulse bg-amber-500'
+                  }`}
                 />
-              </motion.div>
-            </div>
-          )}
-        </AnimatePresence>
-
-        {/* Inset Porcelain Sheet */}
-        <div className="phasor-inset-canvas flex min-w-0 flex-1 overflow-hidden bg-[var(--surface-card)] md:mr-2 md:mb-0.5 md:rounded-2xl">
-          <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-            {isMobileViewport && mobileScreen === 'home' ? (
-              <MobileAppHome
-                activeTab={mobileHomeTab}
-                onSelectTab={setMobileHomeTab}
-                onOpenTask={(taskId) => {
-                  usePhasorStore.getState().setSidebarTab('tasks');
-                  setViewMode('chat');
-                  void usePhasorStore.getState().selectTask(taskId);
-                  setMobileScreen('chat');
-                }}
-                onOpenDesktopView={(mode) => {
-                  setViewMode(mode);
-                  setMobileScreen(mode);
-                }}
-              />
-            ) : (
-            <>
-            {isMobileViewport && (mobileScreen === 'board' || mobileScreen === 'canvas') && (
-              <div className="flex shrink-0 items-center justify-between border-b border-slate-200/80 bg-white/95 px-3 pt-[max(0.55rem,env(safe-area-inset-top))] pb-2">
-                <button
-                  type="button"
-                  onClick={() => setMobileScreen('home')}
-                  className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-800"
-                >
-                  <ArrowLeft className="h-3.5 w-3.5" />
-                  <span>{isZh ? '返回' : 'Back'}</span>
-                </button>
-                <span className="text-xs font-bold text-slate-900">
-                  {mobileScreen === 'board' ? t.app.tabs.board : t.app.tabs.canvas}
+                <span className="font-medium text-slate-800">
+                  {computerBanner.emergencyStopped
+                    ? locale === 'zh'
+                      ? '计算机控制已急停锁定'
+                      : 'Computer control locked'
+                    : locale === 'zh'
+                      ? 'Agent 正在控制桌面'
+                      : 'Agent controlling desktop'}
                 </span>
                 <button
                   type="button"
-                  onClick={() => setShowCreateModal(true)}
-                  className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-slate-900 text-white"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                </button>
-              </div>
-            )}
-            <main className="relative flex flex-1 overflow-hidden">
-              <ErrorBoundary scope="pane" resetKey={mainPaneResetKey}>
-                <Suspense fallback={<ViewFallback label={t.app.loadingView} />}>
-                  <AnimatePresence mode="popLayout" initial={false}>
-                    {viewMode === 'chat' && (
-                      <motion.div
-                        key={
-                          sidebarTab === 'bot'
-                            ? botDockTab === 'chat'
-                              ? 'view-bot-fleet'
-                              : 'view-bot'
-                            : 'view-chat'
-                        }
-                        variants={viewTransitionVariants}
-                        initial="initial"
-                        animate="animate"
-                        exit="exit"
-                        className="flex h-full w-full flex-1 overflow-hidden"
-                      >
-                        {sidebarTab === 'bot' && !isMobileViewport ? (
-                          botDockTab === 'chat' ? (
-                            <BotFleetWorkspace />
-                          ) : (
-                            <BotWorkspaceView />
-                          )
-                        ) : (
-                          <ChatView
-                            onMobileBack={
-                              isMobileViewport ? () => setMobileScreen('home') : undefined
-                            }
-                          />
-                        )}
-                      </motion.div>
-                    )}
-                    {viewMode === 'board' && (
-                      <motion.div
-                        key="view-board"
-                        variants={viewTransitionVariants}
-                        initial="initial"
-                        animate="animate"
-                        exit="exit"
-                        className="flex h-full w-full flex-1 overflow-hidden"
-                      >
-                        <BoardView />
-                      </motion.div>
-                    )}
-                    {viewMode === 'canvas' && (
-                      <motion.div
-                        key="view-canvas"
-                        variants={viewTransitionVariants}
-                        initial="initial"
-                        animate="animate"
-                        exit="exit"
-                        className="flex h-full w-full flex-1 overflow-hidden"
-                      >
-                        <CanvasView />
-                      </motion.div>
-                    )}
-                  </AnimatePresence>
-                </Suspense>
-              </ErrorBoundary>
-            </main>
-            {!isMobileViewport && (
-              <LazyEverMounted active={showTerminal}>
-                <ErrorBoundary scope="pane">
-                  <TerminalDrawer />
-                </ErrorBoundary>
-              </LazyEverMounted>
-            )}
-            </>
-            )}
-          </div>
-          <AnimatePresence initial={false}>
-            {showInspector && (
-              <motion.div
-                key="inspector-panel-wrap"
-                data-inspector-shell="true"
-                initial={isMobileViewport ? { opacity: 0, y: 18 } : { width: 0, opacity: 0 }}
-                animate={
-                  isMobileViewport
-                    ? { opacity: 1, y: 0 }
-                    : {
-                        width: inspectorMaximized ? '70vw' : inspectorWidth,
-                        opacity: 1
-                      }
-                }
-                exit={
-                  isMobileViewport
-                    ? {
-                        opacity: 0,
-                        y: 14,
-                        transition: { duration: 0.14, ease: SILK_EXIT_EASE }
-                      }
-                    : {
-                        width: 0,
-                        opacity: 0,
-                        transition: { duration: 0.17, ease: SILK_EXIT_EASE }
-                      }
-                }
-                transition={silkPanelSpring}
-                className={`fixed inset-0 z-40 flex shrink-0 overflow-hidden bg-white md:static md:inset-auto md:z-auto md:bg-transparent ${
-                  inspectorMaximized ? 'md:max-w-none' : 'md:max-w-[calc(100vw-640px)]'
-                }`}
-              >
-                <ErrorBoundary scope="pane">
-                  <Suspense fallback={<ViewFallback label={t.app.loadingView} />}>
-                    <InspectorPanel />
-                  </Suspense>
-                </ErrorBoundary>
-              </motion.div>
-            )}
-          </AnimatePresence>
-        </div>
-      </div>
-
-      <DanmakuOverlay />
-      <AnimatePresence>
-        {(computerBanner.recentlyActive || computerBanner.emergencyStopped) && (
-          <motion.div
-            key="computer-control-banner"
-            initial={{ opacity: 0, y: -12, scale: 0.96 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: -10, scale: 0.96, transition: { duration: 0.12 } }}
-            transition={silkPanelSpring}
-            className="fixed top-3 left-1/2 z-50 -translate-x-1/2"
-          >
-            <div className="flex items-center gap-2.5 rounded-full border border-rose-200 bg-white/95 px-3.5 py-1.5 text-xs shadow-md backdrop-blur">
-              <span
-                className={`h-2 w-2 rounded-full ${
-                  computerBanner.emergencyStopped ? 'bg-rose-600' : 'animate-pulse bg-amber-500'
-                }`}
-              />
-              <span className="font-medium text-slate-800">
-                {computerBanner.emergencyStopped
-                  ? locale === 'zh'
-                    ? '计算机控制已急停锁定'
-                    : 'Computer control locked'
-                  : locale === 'zh'
-                    ? 'Agent 正在控制桌面'
-                    : 'Agent controlling desktop'}
-              </span>
-              <button
-                type="button"
-                onClick={async () => {
-                  if (computerBanner.emergencyStopped) {
-                    await api.resumeComputerUse();
-                    setComputerBanner((prev) => ({ ...prev, emergencyStopped: false }));
-                  } else {
-                    await api.triggerComputerEmergencyStop();
-                    setComputerBanner({ recentlyActive: false, emergencyStopped: true });
-                  }
-                }}
-                className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold transition ${
-                  computerBanner.emergencyStopped
-                    ? 'bg-emerald-600 text-white hover:bg-emerald-700'
-                    : 'bg-rose-600 text-white hover:bg-rose-700'
-                }`}
-              >
-                {computerBanner.emergencyStopped
-                  ? locale === 'zh'
-                    ? '解除'
-                    : 'Resume'
-                  : locale === 'zh'
-                    ? '一键急停'
-                    : 'Emergency Stop'}
-              </button>
-            </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
-      <ApprovalDock />
-      <LazyEverMounted active={showBotDock}>
-        <BotAssistantDock />
-      </LazyEverMounted>
-      <LazyEverMounted active={showCreateModal}>
-        <CreateTaskModal />
-      </LazyEverMounted>
-      <Suspense fallback={null}>
-        <TaskDeleteModal />
-      </Suspense>
-      <LazyEverMounted active={showQuotaModal}>
-        <QuotaModal />
-      </LazyEverMounted>
-      <LazyEverMounted active={showSettingsModal}>
-        <SettingsModal />
-      </LazyEverMounted>
-      <LazyEverMounted active={authModalOpen}>
-        <AgentAuthModal />
-      </LazyEverMounted>
-      <Suspense fallback={null}>
-        <AnimatePresence mode="wait">
-          {openQuotaAgent && (
-            <StatusBarQuotaPopover
-              key={`quota-pop-${openQuotaAgent.id}`}
-              agent={openQuotaAgent}
-              profiles={quotas.filter((q) => q.agentId === openQuotaAgent.id)}
-              onClose={() => setOpenQuotaAgentId(null)}
-            />
-          )}
-        </AnimatePresence>
-      </Suspense>
-      <Suspense fallback={null}>
-        <AnimatePresence>
-          {showResourcePopover && resourceSnapshot && (
-            <ResourceMonitorPopover
-              key="resource-monitor-popover"
-              snapshot={resourceSnapshot}
-              onRefresh={() => void refreshResources()}
-              onClose={() => setShowResourcePopover(false)}
-            />
-          )}
-        </AnimatePresence>
-      </Suspense>
-
-      {/* Seamless Shell Bottom Status & Workbench Dock Bar (Desktop Only — Mobile uses Home 3-Tab Bar & Chat Workbench Sheet) */}
-      <footer className="hidden min-h-8 shrink-0 items-center justify-between gap-2 px-3 pb-[env(safe-area-inset-bottom)] text-[11px] text-slate-500 md:flex">
-        <div className="hidden items-center gap-2 overflow-x-auto md:flex">
-          {showResourceStatusBar && resourceSnapshot && (
-            <button
-              type="button"
-              data-resource-chip-trigger="true"
-              onClick={() => setShowResourcePopover((v) => !v)}
-              title={
-                isZh
-                  ? '查看宿主机资源、工作区磁盘与任务进程树归因'
-                  : 'Inspect host resources, workspace disk, and task process tree'
-              }
-              className={`inline-flex shrink-0 items-center gap-1.5 rounded-md px-2 py-0.5 font-mono text-[10.5px] transition ${
-                resourceSnapshot.alerts.some((a) => a.level === 'critical')
-                  ? 'bg-rose-500/10 text-rose-700 ring-[0.5px] ring-rose-500/20'
-                  : resourceSnapshot.alerts.length > 0
-                    ? 'bg-amber-500/10 text-amber-800 ring-[0.5px] ring-amber-500/20'
-                    : showResourcePopover
-                      ? 'bg-white text-slate-900 shadow-2xs ring-[0.5px] ring-slate-900/10'
-                      : 'text-slate-500 hover:bg-black/[0.04] hover:text-slate-900'
-              }`}
-            >
-              <Cpu className="h-3 w-3 shrink-0 text-slate-400" />
-              <span>CPU {Math.round(resourceSnapshot.cpuPercent)}%</span>
-              <span className="text-slate-300">·</span>
-              <span>RAM {Math.round(resourceSnapshot.memoryPercent)}%</span>
-              {resourceSnapshot.tasks.length > 0 && (
-                <>
-                  <span className="text-slate-300">·</span>
-                  <span className="text-slate-700">
-                    {resourceSnapshot.tasks.length} {isZh ? '任务' : 'tasks'}
-                  </span>
-                </>
-              )}
-            </button>
-          )}
-          {botEnabled && (
-            <button
-              type="button"
-              onClick={() => setShowBotDock(!showBotDock)}
-              className="inline-flex shrink-0 items-center gap-1.5 rounded-md px-2 py-0.5 text-[10.5px] font-medium text-slate-600 transition hover:bg-black/[0.04] hover:text-slate-900"
-            >
-              <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-              <span>{settingsBotName || 'Phasor Bot'}</span>
-            </button>
-          )}
-          {settingsQuotaDisplay.showStatusBar &&
-            quotaChips.map(({ agent, profile }) => {
-              const usedPct = agent.liveQuotaPercent ?? profile?.quotaUsedPercent ?? 0;
-              const displayPct =
-                settingsQuotaDisplay.percentMode === 'remaining'
-                  ? Math.max(0, 100 - usedPct)
-                  : usedPct;
-              const barColor =
-                profile?.status === 'exhausted'
-                  ? 'bg-rose-500'
-                  : usedPct >= settingsQuotaDisplay.warnThresholdPercent
-                    ? 'bg-amber-500'
-                    : 'bg-slate-600';
-              const isSelected = openQuotaAgentId === agent.id;
-              return (
-                <button
-                  key={agent.id}
-                  type="button"
-                  data-quota-chip-trigger="true"
-                  onClick={() =>
-                    setOpenQuotaAgentId((cur) => (cur === agent.id ? null : agent.id))
-                  }
-                  className={`inline-flex shrink-0 items-center gap-1.5 rounded-md px-1.5 py-0.5 transition ${
-                    isSelected
-                      ? 'bg-white text-slate-900 shadow-2xs ring-[0.5px] ring-slate-900/10'
-                      : 'hover:bg-black/[0.04] hover:text-slate-900'
+                  onClick={async () => {
+                    if (computerBanner.emergencyStopped) {
+                      await api.resumeComputerUse();
+                      setComputerBanner((prev) => ({ ...prev, emergencyStopped: false }));
+                    } else {
+                      await api.triggerComputerEmergencyStop();
+                      setComputerBanner({ recentlyActive: false, emergencyStopped: true });
+                    }
+                  }}
+                  className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold transition ${
+                    computerBanner.emergencyStopped
+                      ? 'bg-emerald-600 text-white hover:bg-emerald-700'
+                      : 'bg-rose-600 text-white hover:bg-rose-700'
                   }`}
                 >
-                  <AgentBrandIcon agentId={agent.id} size={12} />
-                  <span className="font-medium text-slate-600">{agent.label}</span>
-                  {agent.liveQuotaPercent == null &&
-                  agent.balanceInfo?.currency === 'credits' &&
-                  agent.balanceInfo.usedAmount != null ? (
-                    <span className="font-mono text-[10px] text-slate-500">
-                      {agent.balanceInfo.usedAmount} {locale === 'zh' ? '积分' : 'pts'}
-                    </span>
-                  ) : (
-                    <>
-                      <span className="h-1 w-7 overflow-hidden rounded-full bg-black/[0.08]">
-                        <span className={`block h-full ${barColor}`} style={{ width: `${usedPct}%` }} />
-                      </span>
-                      <span className="font-mono text-[10px] text-slate-400">{displayPct}%</span>
-                    </>
-                  )}
+                  {computerBanner.emergencyStopped
+                    ? locale === 'zh'
+                      ? '解除'
+                      : 'Resume'
+                    : locale === 'zh'
+                      ? '一键急停'
+                      : 'Emergency Stop'}
                 </button>
-              );
-            })}
-        </div>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+        <ApprovalDock />
+        <LazyEverMounted active={showBotDock}>
+          <BotAssistantDock />
+        </LazyEverMounted>
+        <LazyEverMounted active={showCreateModal}>
+          <CreateTaskModal />
+        </LazyEverMounted>
+        <Suspense fallback={null}>
+          <TaskDeleteModal />
+        </Suspense>
+        <LazyEverMounted active={showQuotaModal}>
+          <QuotaModal />
+        </LazyEverMounted>
+        <LazyEverMounted active={showSettingsModal}>
+          <SettingsModal />
+        </LazyEverMounted>
+        <LazyEverMounted active={authModalOpen}>
+          <AgentAuthModal />
+        </LazyEverMounted>
+        <Suspense fallback={null}>
+          <AnimatePresence mode="wait">
+            {openQuotaAgent && (
+              <StatusBarQuotaPopover
+                key={`quota-pop-${openQuotaAgent.id}`}
+                agent={openQuotaAgent}
+                profiles={quotas.filter((q) => q.agentId === openQuotaAgent.id)}
+                onClose={() => setOpenQuotaAgentId(null)}
+              />
+            )}
+          </AnimatePresence>
+        </Suspense>
+        <Suspense fallback={null}>
+          <AnimatePresence>
+            {showResourcePopover && resourceSnapshot && (
+              <ResourceMonitorPopover
+                key="resource-monitor-popover"
+                snapshot={resourceSnapshot}
+                onRefresh={() => void refreshResources()}
+                onClose={() => setShowResourcePopover(false)}
+              />
+            )}
+          </AnimatePresence>
+        </Suspense>
 
-        {/* Right-Side Built-in Workbench Dock Toggles — Unified Neutral Porcelain Pills */}
-        <div className="grid w-full shrink-0 grid-cols-5 items-center gap-0.5 md:ml-auto md:flex md:w-auto md:justify-end">
-          {(
-            [
+        {/* Seamless Shell Bottom Status & Workbench Dock Bar (Desktop Only — Mobile uses Home 3-Tab Bar & Chat Workbench Sheet) */}
+        <footer className="hidden min-h-8 shrink-0 items-center justify-between gap-2 px-3 pb-[env(safe-area-inset-bottom)] text-[11px] text-slate-500 md:flex">
+          <div className="hidden items-center gap-2 overflow-x-auto md:flex">
+            {showResourceStatusBar && resourceSnapshot && (
+              <button
+                type="button"
+                data-resource-chip-trigger="true"
+                onClick={() => setShowResourcePopover((v) => !v)}
+                title={
+                  isZh
+                    ? '查看宿主机资源、工作区磁盘与任务进程树归因'
+                    : 'Inspect host resources, workspace disk, and task process tree'
+                }
+                className={`inline-flex shrink-0 items-center gap-1.5 rounded-md px-2 py-0.5 font-mono text-[10.5px] transition ${
+                  resourceSnapshot.alerts.some((a) => a.level === 'critical')
+                    ? 'bg-rose-500/10 text-rose-700 ring-[0.5px] ring-rose-500/20'
+                    : resourceSnapshot.alerts.length > 0
+                      ? 'bg-amber-500/10 text-amber-800 ring-[0.5px] ring-amber-500/20'
+                      : showResourcePopover
+                        ? 'bg-white text-slate-900 shadow-2xs ring-[0.5px] ring-slate-900/10'
+                        : 'text-slate-500 hover:bg-black/[0.04] hover:text-slate-900'
+                }`}
+              >
+                <Cpu className="h-3 w-3 shrink-0 text-slate-400" />
+                <span>CPU {Math.round(resourceSnapshot.cpuPercent)}%</span>
+                <span className="text-slate-300">·</span>
+                <span>RAM {Math.round(resourceSnapshot.memoryPercent)}%</span>
+                {resourceSnapshot.tasks.length > 0 && (
+                  <>
+                    <span className="text-slate-300">·</span>
+                    <span className="text-slate-700">
+                      {resourceSnapshot.tasks.length} {isZh ? '任务' : 'tasks'}
+                    </span>
+                  </>
+                )}
+              </button>
+            )}
+            {botEnabled && (
+              <button
+                type="button"
+                onClick={() => setShowBotDock(!showBotDock)}
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-md px-2 py-0.5 text-[10.5px] font-medium text-slate-600 transition hover:bg-black/[0.04] hover:text-slate-900"
+              >
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                <span>{settingsBotName || 'Phasor Bot'}</span>
+              </button>
+            )}
+            {settingsQuotaDisplay.showStatusBar &&
+              quotaChips.map(({ agent, profile }) => {
+                const usedPct = agent.liveQuotaPercent ?? profile?.quotaUsedPercent ?? 0;
+                const displayPct =
+                  settingsQuotaDisplay.percentMode === 'remaining'
+                    ? Math.max(0, 100 - usedPct)
+                    : usedPct;
+                const barColor =
+                  profile?.status === 'exhausted'
+                    ? 'bg-rose-500'
+                    : usedPct >= settingsQuotaDisplay.warnThresholdPercent
+                      ? 'bg-amber-500'
+                      : 'bg-slate-600';
+                const isSelected = openQuotaAgentId === agent.id;
+                return (
+                  <button
+                    key={agent.id}
+                    type="button"
+                    data-quota-chip-trigger="true"
+                    onClick={() =>
+                      setOpenQuotaAgentId((cur) => (cur === agent.id ? null : agent.id))
+                    }
+                    className={`inline-flex shrink-0 items-center gap-1.5 rounded-md px-1.5 py-0.5 transition ${
+                      isSelected
+                        ? 'bg-white text-slate-900 shadow-2xs ring-[0.5px] ring-slate-900/10'
+                        : 'hover:bg-black/[0.04] hover:text-slate-900'
+                    }`}
+                  >
+                    <AgentBrandIcon agentId={agent.id} size={12} />
+                    <span className="font-medium text-slate-600">{agent.label}</span>
+                    {agent.liveQuotaPercent == null &&
+                    agent.balanceInfo?.currency === 'credits' &&
+                    agent.balanceInfo.usedAmount != null ? (
+                      <span className="font-mono text-[10px] text-slate-500">
+                        {agent.balanceInfo.usedAmount} {locale === 'zh' ? '积分' : 'pts'}
+                      </span>
+                    ) : (
+                      <>
+                        <span className="h-1 w-7 overflow-hidden rounded-full bg-black/[0.08]">
+                          <span
+                            className={`block h-full ${barColor}`}
+                            style={{ width: `${usedPct}%` }}
+                          />
+                        </span>
+                        <span className="font-mono text-[10px] text-slate-400">{displayPct}%</span>
+                      </>
+                    )}
+                  </button>
+                );
+              })}
+          </div>
+
+          {/* Right-Side Built-in Workbench Dock Toggles — Unified Neutral Porcelain Pills */}
+          <div className="grid w-full shrink-0 grid-cols-5 items-center gap-0.5 md:ml-auto md:flex md:w-auto md:justify-end">
+            {[
               {
                 id: 'files' as const,
                 icon: FileCode2,
@@ -1689,185 +1714,189 @@ export function App() {
                 count: 0,
                 highlightCount: false
               }
-            ]
-          ).map((item) => {
-            const Icon = item.icon;
-            const active = showInspector && inspectorPanels.includes(item.id);
-            const isSoloActive = active && inspectorPanels.length === 1;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => {
-                  if (typeof window !== 'undefined' && window.innerWidth < 768) {
-                    if (showInspector && inspectorPanels.length === 1 && inspectorPanels[0] === item.id) {
-                      setShowInspector(false);
+            ].map((item) => {
+              const Icon = item.icon;
+              const active = showInspector && inspectorPanels.includes(item.id);
+              const isSoloActive = active && inspectorPanels.length === 1;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => {
+                    if (typeof window !== 'undefined' && window.innerWidth < 768) {
+                      if (
+                        showInspector &&
+                        inspectorPanels.length === 1 &&
+                        inspectorPanels[0] === item.id
+                      ) {
+                        setShowInspector(false);
+                      } else {
+                        usePhasorStore.getState().soloInspectorPanel(item.id);
+                      }
                     } else {
-                      usePhasorStore.getState().soloInspectorPanel(item.id);
+                      toggleInspectorDockTab(item.id);
                     }
-                  } else {
-                    toggleInspectorDockTab(item.id);
-                  }
-                }}
-                className={`relative inline-flex flex-col items-center justify-center gap-0.5 rounded-lg px-1.5 py-1 text-[10px] font-medium transition md:flex-row md:gap-1 md:rounded-md md:px-2 md:py-0.5 md:text-[11px] ${
-                  active
-                    ? isSoloActive
-                      ? 'text-slate-950'
-                      : 'bg-slate-100 text-slate-950 md:bg-white md:shadow-[0_1px_2px_rgba(15,23,42,0.08)] md:ring-[0.5px] md:ring-slate-900/10'
-                    : 'text-slate-500 hover:bg-black/[0.045] hover:text-slate-900'
-                }`}
-              >
-                {isSoloActive && (
-                  <motion.span
-                    layoutId="footer-inspector-dock-solo-pill"
-                    transition={silkPanelSpring}
-                    className="absolute inset-0 rounded-lg bg-slate-100 md:rounded-md md:bg-white md:shadow-[0_1px_2px_rgba(15,23,42,0.08)] md:ring-[0.5px] md:ring-slate-900/10"
-                  />
-                )}
-                <Icon strokeWidth={1.75} className="relative z-10 h-4 w-4 md:h-3.5 md:w-3.5" />
-                <span className="relative z-10 truncate md:hidden">{'shortLabel' in item ? item.shortLabel : item.label}</span>
-                <span className="relative z-10 hidden md:inline">{item.label}</span>
-                {item.count > 0 && (
-                  <span
-                    className={`relative z-10 absolute top-0.5 right-1.5 rounded-full px-1 py-0 font-mono text-[9px] font-semibold md:static md:px-1.5 md:text-[9.5px] ${
-                      item.highlightCount
-                        ? 'bg-sky-500/15 text-sky-700'
-                        : 'bg-black/[0.06] text-slate-600'
-                    }`}
-                  >
-                    {item.count > 99 ? '99+' : item.count}
+                  }}
+                  className={`relative inline-flex flex-col items-center justify-center gap-0.5 rounded-lg px-1.5 py-1 text-[10px] font-medium transition md:flex-row md:gap-1 md:rounded-md md:px-2 md:py-0.5 md:text-[11px] ${
+                    active
+                      ? isSoloActive
+                        ? 'text-slate-950'
+                        : 'bg-slate-100 text-slate-950 md:bg-white md:shadow-[0_1px_2px_rgba(15,23,42,0.08)] md:ring-[0.5px] md:ring-slate-900/10'
+                      : 'text-slate-500 hover:bg-black/[0.045] hover:text-slate-900'
+                  }`}
+                >
+                  {isSoloActive && (
+                    <motion.span
+                      layoutId="footer-inspector-dock-solo-pill"
+                      transition={silkPanelSpring}
+                      className="absolute inset-0 rounded-lg bg-slate-100 md:rounded-md md:bg-white md:shadow-[0_1px_2px_rgba(15,23,42,0.08)] md:ring-[0.5px] md:ring-slate-900/10"
+                    />
+                  )}
+                  <Icon strokeWidth={1.75} className="relative z-10 h-4 w-4 md:h-3.5 md:w-3.5" />
+                  <span className="relative z-10 truncate md:hidden">
+                    {'shortLabel' in item ? item.shortLabel : item.label}
                   </span>
-                )}
-              </button>
-            );
-          })}
-        </div>
-      </footer>
+                  <span className="relative z-10 hidden md:inline">{item.label}</span>
+                  {item.count > 0 && (
+                    <span
+                      className={`relative z-10 absolute top-0.5 right-1.5 rounded-full px-1 py-0 font-mono text-[9px] font-semibold md:static md:px-1.5 md:text-[9.5px] ${
+                        item.highlightCount
+                          ? 'bg-sky-500/15 text-sky-700'
+                          : 'bg-black/[0.06] text-slate-600'
+                      }`}
+                    >
+                      {item.count > 99 ? '99+' : item.count}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </footer>
 
-      {showUpdateModal && appUpdateInfo && (
-        <AppUpdateModal
-          updateInfo={appUpdateInfo}
-          onClose={() => setShowUpdateModal(false)}
-          onRechecked={(fresh) => setAppUpdateInfo(fresh)}
-        />
-      )}
+        {showUpdateModal && appUpdateInfo && (
+          <Suspense fallback={null}>
+            <AppUpdateModal
+              updateInfo={appUpdateInfo}
+              onClose={() => setShowUpdateModal(false)}
+              onRechecked={(fresh) => setAppUpdateInfo(fresh)}
+            />
+          </Suspense>
+        )}
 
-      {showOnboardingModal && (
+        {showOnboardingModal && (
+          <Suspense fallback={null}>
+            <OnboardingModal
+              onClose={() => {
+                setShowOnboardingModal(false);
+                setOnboardingDone(true);
+                setMilestoneFlags(readMilestoneFlags());
+              }}
+            />
+          </Suspense>
+        )}
+
         <Suspense fallback={null}>
-          <OnboardingModal
-            onClose={() => {
-              setShowOnboardingModal(false);
-              setOnboardingDone(true);
-              setMilestoneFlags(readMilestoneFlags());
-            }}
-          />
+          <AnimatePresence>
+            {showMilestonesModal && (
+              <MilestonesModal
+                key="milestones-modal"
+                summary={milestoneSummary}
+                onClose={() => setShowMilestonesModal(false)}
+                onOpenOnboarding={() => setShowOnboardingModal(true)}
+              />
+            )}
+          </AnimatePresence>
         </Suspense>
-      )}
 
-      <Suspense fallback={null}>
+        <Suspense fallback={null}>
+          <AnimatePresence>
+            {showFeedbackModal && (
+              <FeedbackModal
+                key="feedback-modal"
+                appVersion={appUpdateInfo?.currentVersion}
+                onClose={() => setShowFeedbackModal(false)}
+              />
+            )}
+          </AnimatePresence>
+        </Suspense>
+
+        <LazyEverMounted active={showCommandPalette}>
+          <CommandPaletteModal
+            open={showCommandPalette}
+            onClose={() => setShowCommandPalette(false)}
+          />
+        </LazyEverMounted>
+
+        <LazyEverMounted active={showArenaModal}>
+          <ArenaModal open={showArenaModal} onClose={() => setShowArenaModal(false)} />
+        </LazyEverMounted>
+
         <AnimatePresence>
-          {showMilestonesModal && (
-            <MilestonesModal
-              key="milestones-modal"
-              summary={milestoneSummary}
-              onClose={() => setShowMilestonesModal(false)}
-              onOpenOnboarding={() => setShowOnboardingModal(true)}
-            />
-          )}
-        </AnimatePresence>
-      </Suspense>
-
-      <Suspense fallback={null}>
-        <AnimatePresence>
-          {showFeedbackModal && (
-            <FeedbackModal
-              key="feedback-modal"
-              appVersion={appUpdateInfo?.currentVersion}
-              onClose={() => setShowFeedbackModal(false)}
-            />
-          )}
-        </AnimatePresence>
-      </Suspense>
-
-      <LazyEverMounted active={showCommandPalette}>
-        <CommandPaletteModal
-          open={showCommandPalette}
-          onClose={() => setShowCommandPalette(false)}
-        />
-      </LazyEverMounted>
-
-      <LazyEverMounted active={showArenaModal}>
-        <ArenaModal
-          open={showArenaModal}
-          onClose={() => setShowArenaModal(false)}
-        />
-      </LazyEverMounted>
-
-      <AnimatePresence>
-        {closePromptOpen && (
-          <motion.div
-            key="close-prompt-backdrop"
-            variants={modalBackdropVariants}
-            initial="hidden"
-            animate="visible"
-            exit="exit"
-            className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-900/35 p-4 backdrop-blur-[2px]"
-            onMouseDown={() => setClosePromptOpen(false)}
-          >
+          {closePromptOpen && (
             <motion.div
-              key="close-prompt-panel"
-              variants={modalPanelVariants}
+              key="close-prompt-backdrop"
+              variants={modalBackdropVariants}
               initial="hidden"
               animate="visible"
               exit="exit"
-              onMouseDown={(e) => e.stopPropagation()}
-              className="w-full max-w-[420px] rounded-2xl border border-slate-200/90 bg-white p-5 shadow-2xl"
+              className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-900/35 p-4 backdrop-blur-[2px]"
+              onMouseDown={() => setClosePromptOpen(false)}
             >
-              <h3 className="text-[15px] font-semibold text-slate-900">
-                {isZh ? '关闭 Phasor' : 'Close Phasor'}
-              </h3>
-              <p className="mt-2 text-[12.5px] leading-relaxed text-slate-600">
-                {isZh
-                  ? '最小化到系统托盘会保持应用在后台继续运行，随时可从托盘重新打开；直接退出将关闭主窗口，后台运行中的 Agent 不受影响。'
-                  : 'Minimizing to the system tray keeps Phasor ready in the background; quitting closes the desktop window while background daemon runs remain preserved.'}
-              </p>
-              <label className="mt-3.5 flex cursor-pointer items-center gap-2 text-[12px] text-slate-600 select-none">
-                <input
-                  type="checkbox"
-                  checked={rememberCloseChoice}
-                  onChange={(e) => setRememberCloseChoice(e.target.checked)}
-                  className="h-3.5 w-3.5 rounded border-slate-300 text-sky-600 focus:ring-sky-500"
-                />
-                <span>{isZh ? '记住我的选择' : 'Remember my choice'}</span>
-              </label>
-              <div className="mt-4 flex items-center justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => setClosePromptOpen(false)}
-                  className="rounded-xl border border-slate-200 bg-white px-3.5 py-1.5 text-[12.5px] font-medium text-slate-700 transition hover:bg-slate-50"
-                >
-                  {isZh ? '取消' : 'Cancel'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleConfirmClose('quit')}
-                  className="rounded-xl border border-slate-200 bg-white px-3.5 py-1.5 text-[12.5px] font-medium text-slate-800 transition hover:border-rose-200 hover:bg-rose-50 hover:text-rose-700"
-                >
-                  {isZh ? '直接退出' : 'Quit'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleConfirmClose('minimize')}
-                  className="rounded-xl bg-sky-600 px-3.5 py-1.5 text-[12.5px] font-semibold text-white shadow-xs transition hover:bg-sky-700"
-                >
-                  {isZh ? '最小化到托盘' : 'Minimize to Tray'}
-                </button>
-              </div>
+              <motion.div
+                key="close-prompt-panel"
+                variants={modalPanelVariants}
+                initial="hidden"
+                animate="visible"
+                exit="exit"
+                onMouseDown={(e) => e.stopPropagation()}
+                className="w-full max-w-[420px] rounded-2xl border border-slate-200/90 bg-white p-5 shadow-2xl"
+              >
+                <h3 className="text-[15px] font-semibold text-slate-900">
+                  {isZh ? '关闭 Phasor' : 'Close Phasor'}
+                </h3>
+                <p className="mt-2 text-[12.5px] leading-relaxed text-slate-600">
+                  {isZh
+                    ? '最小化到系统托盘会保持应用在后台继续运行，随时可从托盘重新打开；直接退出将关闭主窗口，后台运行中的 Agent 不受影响。'
+                    : 'Minimizing to the system tray keeps Phasor ready in the background; quitting closes the desktop window while background daemon runs remain preserved.'}
+                </p>
+                <label className="mt-3.5 flex cursor-pointer items-center gap-2 text-[12px] text-slate-600 select-none">
+                  <input
+                    type="checkbox"
+                    checked={rememberCloseChoice}
+                    onChange={(e) => setRememberCloseChoice(e.target.checked)}
+                    className="h-3.5 w-3.5 rounded border-slate-300 text-sky-600 focus:ring-sky-500"
+                  />
+                  <span>{isZh ? '记住我的选择' : 'Remember my choice'}</span>
+                </label>
+                <div className="mt-4 flex items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setClosePromptOpen(false)}
+                    className="rounded-xl border border-slate-200 bg-white px-3.5 py-1.5 text-[12.5px] font-medium text-slate-700 transition hover:bg-slate-50"
+                  >
+                    {isZh ? '取消' : 'Cancel'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleConfirmClose('quit')}
+                    className="rounded-xl border border-slate-200 bg-white px-3.5 py-1.5 text-[12.5px] font-medium text-slate-800 transition hover:border-rose-200 hover:bg-rose-50 hover:text-rose-700"
+                  >
+                    {isZh ? '直接退出' : 'Quit'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleConfirmClose('minimize')}
+                    className="rounded-xl bg-sky-600 px-3.5 py-1.5 text-[12.5px] font-semibold text-white shadow-xs transition hover:bg-sky-700"
+                  >
+                    {isZh ? '最小化到托盘' : 'Minimize to Tray'}
+                  </button>
+                </div>
+              </motion.div>
             </motion.div>
-          </motion.div>
-        )}
-      </AnimatePresence>
-    </div>
+          )}
+        </AnimatePresence>
+      </div>
     </MotionConfig>
   );
 }

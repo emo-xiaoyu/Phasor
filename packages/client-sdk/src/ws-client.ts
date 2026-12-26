@@ -59,8 +59,7 @@ export class PhasorWsClient {
     this.getUrl = options.getUrl;
     this.resolveUrl = options.resolveUrl;
     this.createWebSocket =
-      options.createWebSocket ??
-      ((url: string) => new WebSocket(url) as unknown as WebSocketLike);
+      options.createWebSocket ?? ((url: string) => new WebSocket(url) as unknown as WebSocketLike);
     this.minReconnectDelayMs = options.minReconnectDelayMs ?? 1000;
     this.maxReconnectDelayMs = options.maxReconnectDelayMs ?? 15_000;
 

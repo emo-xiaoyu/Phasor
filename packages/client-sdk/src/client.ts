@@ -18,11 +18,7 @@ import {
   normalizeBaseUrl,
   PhasorHttpTransport
 } from './transport.js';
-import {
-  type PhasorConnectionStatus,
-  PhasorWsClient,
-  type WebSocketFactory
-} from './ws-client.js';
+import { type PhasorConnectionStatus, PhasorWsClient, type WebSocketFactory } from './ws-client.js';
 
 export interface PhasorClientOptions {
   baseUrl?: string;

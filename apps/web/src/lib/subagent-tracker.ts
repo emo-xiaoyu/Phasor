@@ -70,12 +70,16 @@ export function extractSubagentWorkers(
       );
       if (!isAsyncLaunchAck) {
         const metaIds = Array.isArray(node.meta?.receiverThreadIds)
-          ? (node.meta.receiverThreadIds as unknown[]).filter((x): x is string => typeof x === 'string')
+          ? (node.meta.receiverThreadIds as unknown[]).filter(
+              (x): x is string => typeof x === 'string'
+            )
           : [];
         const rawOut = node.content.trim();
         const preview = rawOut
           ? parsed
-            ? String(parsed.output ?? parsed.summary ?? parsed.status ?? '').trim().slice(0, 240)
+            ? String(parsed.output ?? parsed.summary ?? parsed.status ?? '')
+                .trim()
+                .slice(0, 240)
             : rawOut.slice(0, 240)
           : '';
         for (const target of targets) {
@@ -160,11 +164,21 @@ export function extractSubagentWorkers(
           const parentAgent = String(params.agent ?? params.subagent_type ?? '').trim();
           batchTasks.forEach((item, idx) => {
             const itemRole = String(
-              item.name ?? item.id ?? item.role ?? item.description ?? item.title ?? `Subagent ${idx + 1}`
+              item.name ??
+                item.id ??
+                item.role ??
+                item.description ??
+                item.title ??
+                `Subagent ${idx + 1}`
             ).trim();
             const itemType = String(item.agent ?? item.type_name ?? parentAgent).trim();
             const itemPrompt = String(
-              item.task ?? item.assignment ?? item.prompt ?? item.initial_prompt ?? item.description ?? ''
+              item.task ??
+                item.assignment ??
+                item.prompt ??
+                item.initial_prompt ??
+                item.description ??
+                ''
             ).trim();
             const worker: SubagentWorkerState = {
               id: `${baseKey}-task-${idx}`,
@@ -207,7 +221,9 @@ export function extractSubagentWorkers(
         ).trim();
         const threadIds = [
           ...(Array.isArray(node.meta?.receiverThreadIds)
-            ? (node.meta.receiverThreadIds as unknown[]).filter((x): x is string => typeof x === 'string')
+            ? (node.meta.receiverThreadIds as unknown[]).filter(
+                (x): x is string => typeof x === 'string'
+              )
             : []),
           ...(typeof node.meta?.childSessionId === 'string' ? [node.meta.childSessionId] : [])
         ];

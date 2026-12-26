@@ -165,7 +165,9 @@ export function validateBrowserUrl(rawUrl: string): string {
     throw new Error(`Invalid URL: ${rawUrl}`);
   }
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-    throw new Error(`Blocked browser protocol "${parsed.protocol}". Only http:// and https:// are allowed.`);
+    throw new Error(
+      `Blocked browser protocol "${parsed.protocol}". Only http:// and https:// are allowed.`
+    );
   }
   return parsed.toString();
 }
@@ -561,7 +563,7 @@ export class BrowserBridgeManager {
   isSessionOriginAllowed(taskId: string | null | undefined, origin: string): boolean {
     const key = this.normalizeControlKey(taskId);
     const set = this.sessionAllowedOrigins.get(key);
-    return Boolean(set && set.has(origin.toLowerCase()));
+    return Boolean(set?.has(origin.toLowerCase()));
   }
 
   allowOriginForSession(taskId: string | null | undefined, origin: string): void {
@@ -603,7 +605,8 @@ export class BrowserBridgeManager {
       taskId: key,
       origin: normalizedOrigin,
       url: params.url,
-      reason: params.reason?.trim() || `Agent requested access to external site ${normalizedOrigin}`,
+      reason:
+        params.reason?.trim() || `Agent requested access to external site ${normalizedOrigin}`,
       createdAt: new Date().toISOString()
     };
     const timeoutMs = Math.max(5000, Math.min(300_000, params.timeoutMs ?? 120_000));
@@ -649,11 +652,10 @@ export class BrowserBridgeManager {
     return { resolved: true, request: waiter.request };
   }
 
-  savePdf(params: {
-    taskId?: string;
-    base64: string;
-    retentionHours?: number;
-  }): { filePath: string; bytes: number } {
+  savePdf(params: { taskId?: string; base64: string; retentionHours?: number }): {
+    filePath: string;
+    bytes: number;
+  } {
     const safeTask = (params.taskId || 'global').replace(/[^a-zA-Z0-9_-]/g, '_');
     const dir = path.join(this.capturesDir, safeTask);
     fs.mkdirSync(dir, { recursive: true });
@@ -664,7 +666,11 @@ export class BrowserBridgeManager {
     return { filePath, bytes: buffer.length };
   }
 
-  getConsoleLogs(filter?: { taskId?: string; level?: string; limit?: number }): BrowserConsoleEntry[] {
+  getConsoleLogs(filter?: {
+    taskId?: string;
+    level?: string;
+    limit?: number;
+  }): BrowserConsoleEntry[] {
     let items = this.consoleLogs;
     if (filter?.taskId) {
       items = items.filter((e) => e.taskId === filter.taskId);
@@ -764,11 +770,10 @@ export class BrowserBridgeManager {
     }
   }
 
-  saveScreenshot(params: {
-    taskId?: string;
-    base64: string;
-    retentionHours?: number;
-  }): { filePath: string; bytes: number } {
+  saveScreenshot(params: { taskId?: string; base64: string; retentionHours?: number }): {
+    filePath: string;
+    bytes: number;
+  } {
     const safeTask = (params.taskId || 'global').replace(/[^a-zA-Z0-9_-]/g, '_');
     const dir = path.join(this.capturesDir, safeTask);
     fs.mkdirSync(dir, { recursive: true });

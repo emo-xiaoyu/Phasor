@@ -65,13 +65,21 @@ describe('normalizeDelegationPlan (parallel, pipeline, fan-out/fan-in & diamond 
   });
 
   it('detects explicit user directives without false positives on CI pipeline text', () => {
-    expect(detectExplicitDelegationMode('请全部并行让 @codex 和 @claude 检查一下')).toBe('parallel');
+    expect(detectExplicitDelegationMode('请全部并行让 @codex 和 @claude 检查一下')).toBe(
+      'parallel'
+    );
     expect(detectExplicitDelegationMode('请串行依次调用 @pi @claude 打招呼')).toBe('pipeline');
-    expect(detectExplicitDelegationMode('先并后串：让 @codex 和 @claude 并行审，再汇总给 @pi')).toBe('dag');
+    expect(
+      detectExplicitDelegationMode('先并后串：让 @codex 和 @claude 并行审，再汇总给 @pi')
+    ).toBe('dag');
     expect(detectExplicitDelegationMode('用菱形汇聚方式拆解再并行实施最后验收')).toBe('dag');
-    expect(detectExplicitDelegationMode('用迭代闭环让 @codex 实现再让 @claude 对抗审查')).toBe('loop');
+    expect(detectExplicitDelegationMode('用迭代闭环让 @codex 实现再让 @claude 对抗审查')).toBe(
+      'loop'
+    );
     expect(detectExplicitDelegationMode('Run a bounded loop with critic review')).toBe('loop');
-    expect(detectExplicitDelegationMode('Help fix our GitHub Actions CI pipeline error')).toBeNull();
+    expect(
+      detectExplicitDelegationMode('Help fix our GitHub Actions CI pipeline error')
+    ).toBeNull();
   });
 
   it('normalizes bounded loop mode, clamps maxRounds, and evaluates critic verdicts accurately', () => {

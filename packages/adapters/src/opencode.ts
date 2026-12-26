@@ -29,9 +29,19 @@ export const opencodeAdapter: AgentAdapter = {
   commandName: 'opencode',
   defaultModel: 'anthropic/claude-sonnet-4-6',
   models: [
-    { id: 'anthropic/claude-sonnet-4-6', label: 'Claude Sonnet 4.6', isDefault: true, supportedEfforts: [] },
+    {
+      id: 'anthropic/claude-sonnet-4-6',
+      label: 'Claude Sonnet 4.6',
+      isDefault: true,
+      supportedEfforts: []
+    },
     { id: 'openai/gpt-5.4', label: 'GPT-5.4', isDefault: false, supportedEfforts: [] },
-    { id: 'google/gemini-2.5-pro', label: 'Gemini 2.5 Pro', isDefault: false, supportedEfforts: [] },
+    {
+      id: 'google/gemini-2.5-pro',
+      label: 'Gemini 2.5 Pro',
+      isDefault: false,
+      supportedEfforts: []
+    },
     { id: 'deepseek/deepseek-chat', label: 'DeepSeek Chat', isDefault: false, supportedEfforts: [] }
   ],
   async run(ctx) {
@@ -64,7 +74,11 @@ export const opencodeAdapter: AgentAdapter = {
           modalities?: { input: string[]; output: string[] };
         }
       > = {};
-      const buildOpenCodeModelEntry = (modelId: string, label?: string, rawSpec?: (typeof ctx.providerConfig.models)[number]) => {
+      const buildOpenCodeModelEntry = (
+        modelId: string,
+        label?: string,
+        rawSpec?: (typeof ctx.providerConfig.models)[number]
+      ) => {
         const spec = inferProviderModelSpec(
           rawSpec ?? {
             id: modelId,
@@ -82,7 +96,9 @@ export const opencodeAdapter: AgentAdapter = {
             output: parseTokenSpecCount(spec.maxOutput, 32768)
           },
           ...(spec.reasoningEfforts && spec.reasoningEfforts.length > 0 ? { reasoning: true } : {}),
-          ...(spec.supportsVision ? { modalities: { input: ['text', 'image'], output: ['text'] } } : {})
+          ...(spec.supportsVision
+            ? { modalities: { input: ['text', 'image'], output: ['text'] } }
+            : {})
         };
       };
       for (const m of ctx.providerConfig.models) {

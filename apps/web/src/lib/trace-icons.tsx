@@ -74,7 +74,13 @@ export const ALL_TRACE_ICON_ITEMS: TraceIconCatalogItem[] = [
   { key: 'thought', cat: 'thought', labelZh: '思考', labelEn: 'Thinking' },
   { key: 'plan', cat: 'plan', labelZh: '规划步骤', labelEn: 'Plan' },
   { key: 'file_read', cat: 'file_read', labelZh: '读取文件', labelEn: 'Read File' },
-  { key: 'file_search', cat: 'file_read', isSearch: true, labelZh: '搜索代码', labelEn: 'Search Code' },
+  {
+    key: 'file_search',
+    cat: 'file_read',
+    isSearch: true,
+    labelZh: '搜索代码',
+    labelEn: 'Search Code'
+  },
   { key: 'file_write', cat: 'file_write', labelZh: '编辑文件', labelEn: 'Edit File' },
   { key: 'file_delete', cat: 'file_delete', labelZh: '删除文件', labelEn: 'Delete File' },
   { key: 'file_move', cat: 'file_move', labelZh: '移动 / 重命名', labelEn: 'Move File' },
@@ -84,11 +90,21 @@ export const ALL_TRACE_ICON_ITEMS: TraceIconCatalogItem[] = [
   { key: 'mcp_read', cat: 'mcp_read', labelZh: '读取 MCP', labelEn: 'MCP Read' },
   { key: 'mcp_call', cat: 'mcp_call', labelZh: '调用 MCP', labelEn: 'MCP Call' },
   { key: 'subagent', cat: 'subagent', labelZh: '委派子代理', labelEn: 'Subagent' },
-  { key: 'subagent_wakeup', cat: 'subagent_wakeup', labelZh: '唤醒子代理', labelEn: 'Wake Subagent' },
+  {
+    key: 'subagent_wakeup',
+    cat: 'subagent_wakeup',
+    labelZh: '唤醒子代理',
+    labelEn: 'Wake Subagent'
+  },
   { key: 'web_search', cat: 'web_search', labelZh: '实时联网搜索', labelEn: 'Web Search' },
   { key: 'web_fetch', cat: 'web_fetch', labelZh: '抓取网页', labelEn: 'Web Fetch' },
   { key: 'browser', cat: 'browser', labelZh: 'Phasor 浏览器', labelEn: 'Phasor Browser' },
-  { key: 'computer', cat: 'computer', labelZh: 'Phasor 电脑控制', labelEn: 'Phasor Computer Control' },
+  {
+    key: 'computer',
+    cat: 'computer',
+    labelZh: 'Phasor 电脑控制',
+    labelEn: 'Phasor Computer Control'
+  },
   { key: 'media', cat: 'media', labelZh: '媒体 / 图像', labelEn: 'Media' },
   { key: 'approval', cat: 'approval', labelZh: '权限审批', labelEn: 'Approval' },
   { key: 'ask_user', cat: 'ask_user', labelZh: '交互提问', labelEn: 'Ask User' },
@@ -251,7 +267,8 @@ export function renderTraceCategoryIcon(
   let iconEl: ReactNode;
   switch (category) {
     case 'thought':
-      iconEl = preset === 'classic-minimal' ? <Sparkles className={cls} /> : <Brain className={cls} />;
+      iconEl =
+        preset === 'classic-minimal' ? <Sparkles className={cls} /> : <Brain className={cls} />;
       break;
     case 'plan':
       iconEl = <ListChecks className={cls} />;
@@ -290,7 +307,12 @@ export function renderTraceCategoryIcon(
       iconEl = <ArrowRightLeft className={cls} />;
       break;
     case 'command':
-      iconEl = preset === 'classic-minimal' ? <Terminal className={cls} /> : <SquareTerminal className={cls} />;
+      iconEl =
+        preset === 'classic-minimal' ? (
+          <Terminal className={cls} />
+        ) : (
+          <SquareTerminal className={cls} />
+        );
       break;
     case 'web_search':
       iconEl = <Globe className={cls} />;

@@ -237,10 +237,7 @@ export class WorkflowEngine {
     return run;
   }
 
-  startWorkflow(
-    templateId: string,
-    opts: { repoPath: string; topic?: string }
-  ): WorkflowRun {
+  startWorkflow(templateId: string, opts: { repoPath: string; topic?: string }): WorkflowRun {
     const tpl = this.listTemplates().find((t) => t.id === templateId);
     if (!tpl) {
       throw new Error(`Workflow template not found: ${templateId}`);
@@ -299,7 +296,11 @@ export class WorkflowEngine {
     return null;
   }
 
-  private async waitForRunCompletion(taskId: string, runId: string, wfRunId: string): Promise<'completed' | 'failed' | 'canceled'> {
+  private async waitForRunCompletion(
+    taskId: string,
+    runId: string,
+    wfRunId: string
+  ): Promise<'completed' | 'failed' | 'canceled'> {
     while (true) {
       if (this.canceledRuns.has(wfRunId)) return 'canceled';
       const run = this.runtime.listRuns(taskId).find((r) => r.id === runId);

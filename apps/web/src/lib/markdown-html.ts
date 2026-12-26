@@ -205,7 +205,9 @@ function sanitizeDomNode(
     if (hasTarget) attrs.push('target="_blank"');
     if (hasRel) attrs.push('rel="noreferrer noopener"');
     if (!hasClass) {
-      attrs.push('class="text-sky-600 underline decoration-sky-300 underline-offset-2 hover:text-sky-700"');
+      attrs.push(
+        'class="text-sky-600 underline decoration-sky-300 underline-offset-2 hover:text-sky-700"'
+      );
     }
   }
 
@@ -243,56 +245,60 @@ function sanitizeGfmHtmlFallback(
   }
 
   // Strip every tag not in ALLOWED_GFM_TAGS and rebuild safe attributes strictly
-  html = html.replace(/<(\/?)([a-zA-Z0-9-]+)([^>]*)>/g, (_full, closing: string, rawTag: string, rawAttrs: string) => {
-    const tag = rawTag.toLowerCase();
-    if (!ALLOWED_GFM_TAGS.has(tag)) return '';
-    if (closing) return VOID_TAGS.has(tag) ? '' : `</${tag}>`;
+  html = html.replace(
+    /<(\/?)([a-zA-Z0-9-]+)([^>]*)>/g,
+    (_full, closing: string, rawTag: string, rawAttrs: string) => {
+      const tag = rawTag.toLowerCase();
+      if (!ALLOWED_GFM_TAGS.has(tag)) return '';
+      if (closing) return VOID_TAGS.has(tag) ? '' : `</${tag}>`;
 
-    const attrs: string[] = [];
-    let hasClass = false;
-    let openInNewTab = false;
-    const attrRe = /([a-zA-Z0-9:-]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`/]+)))?/g;
-    let m: RegExpExecArray | null;
-    while ((m = attrRe.exec(rawAttrs)) !== null) {
-      const name = m[1].toLowerCase();
-      if (name.startsWith('on') || !ALLOWED_GFM_ATTRS.has(name)) continue;
-      let val = m[2] ?? m[3] ?? m[4] ?? '';
-      if (name === 'src' && (tag === 'img' || tag === 'source')) {
-        if (!isSafeUrl(val, tag === 'img')) continue;
-        val = resolveMarkdownHtmlUrl(val, taskId, resolveMediaUrl);
-      } else if (name === 'href' && tag === 'a') {
-        if (!isSafeUrl(val, false)) {
-          val = '#';
-        } else if (/^https?:\/\//i.test(val.trim())) {
-          openInNewTab = true;
-        } else if (val.trim() && !val.trim().startsWith('#') && !/^mailto:/i.test(val.trim())) {
+      const attrs: string[] = [];
+      let hasClass = false;
+      let openInNewTab = false;
+      const attrRe = /([a-zA-Z0-9:-]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`/]+)))?/g;
+      for (const m of rawAttrs.matchAll(attrRe)) {
+        const name = m[1].toLowerCase();
+        if (name.startsWith('on') || !ALLOWED_GFM_ATTRS.has(name)) continue;
+        let val = m[2] ?? m[3] ?? m[4] ?? '';
+        if (name === 'src' && (tag === 'img' || tag === 'source')) {
+          if (!isSafeUrl(val, tag === 'img')) continue;
           val = resolveMarkdownHtmlUrl(val, taskId, resolveMediaUrl);
-          openInNewTab = true;
+        } else if (name === 'href' && tag === 'a') {
+          if (!isSafeUrl(val, false)) {
+            val = '#';
+          } else if (/^https?:\/\//i.test(val.trim())) {
+            openInNewTab = true;
+          } else if (val.trim() && !val.trim().startsWith('#') && !/^mailto:/i.test(val.trim())) {
+            val = resolveMarkdownHtmlUrl(val, taskId, resolveMediaUrl);
+            openInNewTab = true;
+          }
+        } else if (name === 'srcset' && (tag === 'img' || tag === 'source')) {
+          if (!isSafeUrl(val, false)) continue;
+        } else if (name === 'class') {
+          hasClass = true;
+        } else if (name === 'target' || name === 'rel') {
+          continue;
         }
-      } else if (name === 'srcset' && (tag === 'img' || tag === 'source')) {
-        if (!isSafeUrl(val, false)) continue;
-      } else if (name === 'class') {
-        hasClass = true;
-      } else if (name === 'target' || name === 'rel') {
-        continue;
+        attrs.push(`${name}="${escapeAttr(val)}"`);
       }
-      attrs.push(`${name}="${escapeAttr(val)}"`);
-    }
 
-    if (tag === 'img' && !hasClass) {
-      attrs.push('class="inline-block max-w-full rounded-md align-middle"');
-    }
-    if (tag === 'a') {
-      if (openInNewTab) {
-        attrs.push('target="_blank"', 'rel="noreferrer noopener"');
+      if (tag === 'img' && !hasClass) {
+        attrs.push('class="inline-block max-w-full rounded-md align-middle"');
       }
-      if (!hasClass) {
-        attrs.push('class="text-sky-600 underline decoration-sky-300 underline-offset-2 hover:text-sky-700"');
+      if (tag === 'a') {
+        if (openInNewTab) {
+          attrs.push('target="_blank"', 'rel="noreferrer noopener"');
+        }
+        if (!hasClass) {
+          attrs.push(
+            'class="text-sky-600 underline decoration-sky-300 underline-offset-2 hover:text-sky-700"'
+          );
+        }
       }
+      const attrStr = attrs.length > 0 ? ` ${attrs.join(' ')}` : '';
+      return VOID_TAGS.has(tag) ? `<${tag}${attrStr} />` : `<${tag}${attrStr}>`;
     }
-    const attrStr = attrs.length > 0 ? ` ${attrs.join(' ')}` : '';
-    return VOID_TAGS.has(tag) ? `<${tag}${attrStr} />` : `<${tag}${attrStr}>`;
-  });
+  );
 
   return html.trim();
 }

@@ -22,8 +22,8 @@ import {
   type ExecuteSlashCommandResult,
   getSlashCommandsForAgent,
   type QuotaProfile,
-  resolveSlashCommandFromList,
   type Run,
+  resolveSlashCommandFromList,
   type StartRunInput,
   type Task,
   type UnifiedProvider,
@@ -244,7 +244,9 @@ export async function executeTaskSlashCommand(
     : 0;
   const prevContextWindow =
     latestTokenRun?.contextWindowSize ??
-    (providerPrevWindow > 0 ? Math.max(providerPrevWindow, inferredPrevWindow) : inferredPrevWindow);
+    (providerPrevWindow > 0
+      ? Math.max(providerPrevWindow, inferredPrevWindow)
+      : inferredPrevWindow);
 
   const resetSessionSlots = () => {
     const nextSessionIds = { ...(task.sessionIds ?? {}) };
@@ -285,7 +287,8 @@ export async function executeTaskSlashCommand(
 
   switch (command.execution) {
     case 'compact': {
-      const resumeSessionId = task.sessionIds?.[sessionSlotKey] ?? task.sessionIds?.[agentId] ?? null;
+      const resumeSessionId =
+        task.sessionIds?.[sessionSlotKey] ?? task.sessionIds?.[agentId] ?? null;
       let nativeFallbackReason: string | null = null;
 
       if (resumeSessionId && agentId === 'antigravity') {
@@ -328,7 +331,10 @@ export async function executeTaskSlashCommand(
           };
         }
         nativeFallbackReason = nativeRes.error || 'Antigravity 原生压缩未就绪';
-        host.log('warn', `Antigravity native compact failed, falling back: ${nativeFallbackReason}`);
+        host.log(
+          'warn',
+          `Antigravity native compact failed, falling back: ${nativeFallbackReason}`
+        );
       } else if (
         resumeSessionId &&
         (agentId === 'claude' ||

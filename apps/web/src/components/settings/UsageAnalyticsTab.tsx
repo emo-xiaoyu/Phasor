@@ -75,9 +75,11 @@ export function UsageAnalyticsTab() {
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [hoveredDay, setHoveredDay] = useState<UsageDailyPoint | null>(null);
-  const [hoveredHeat, setHoveredHeat] = useState<{ date: string; runs: number; totalTokens: number } | null>(
-    null
-  );
+  const [hoveredHeat, setHoveredHeat] = useState<{
+    date: string;
+    runs: number;
+    totalTokens: number;
+  } | null>(null);
 
   const agentLabelMap = useMemo(() => {
     const map = new Map<string, string>();
@@ -391,9 +393,7 @@ export function UsageAnalyticsTab() {
                 {data.summary.rateLimitedRuns > 0 && (
                   <>
                     <span>·</span>
-                    <span className="text-amber-600">
-                      429 {data.summary.rateLimitedRuns}
-                    </span>
+                    <span className="text-amber-600">429 {data.summary.rateLimitedRuns}</span>
                   </>
                 )}
               </div>
@@ -525,7 +525,9 @@ export function UsageAnalyticsTab() {
                   </div>
                 ) : (
                   <span className="text-slate-400">
-                    {isZh ? '将鼠标悬停在柱状条上查看当日明细' : 'Hover over bars to inspect daily details'}
+                    {isZh
+                      ? '将鼠标悬停在柱状条上查看当日明细'
+                      : 'Hover over bars to inspect daily details'}
                   </span>
                 )}
               </div>
@@ -564,7 +566,10 @@ export function UsageAnalyticsTab() {
                           : trendMetric === 'tokens'
                             ? point.totalTokens
                             : point.estimatedCostUsd * (currency === 'cny' ? rate : 1);
-                      const barH = maxTrendValue > 0 ? Math.max(val > 0 ? 4 : 0, (val / maxTrendValue) * 110) : 0;
+                      const barH =
+                        maxTrendValue > 0
+                          ? Math.max(val > 0 ? 4 : 0, (val / maxTrendValue) * 110)
+                          : 0;
                       const y = 128 - barH;
                       const isHovered = hoveredDay?.date === point.date;
                       const showLabel =
@@ -592,7 +597,13 @@ export function UsageAnalyticsTab() {
                           onMouseLeave={() => setHoveredDay(null)}
                           className="cursor-pointer"
                         >
-                          <rect x={idx * slotW} y={10} width={slotW} height={122} fill="transparent" />
+                          <rect
+                            x={idx * slotW}
+                            y={10}
+                            width={slotW}
+                            height={122}
+                            fill="transparent"
+                          />
                           {barH > 0 && (
                             <rect
                               x={x}
@@ -757,9 +768,7 @@ export function UsageAnalyticsTab() {
                 <span className="font-semibold text-slate-900">
                   {isZh ? '按模型与渠道分布' : 'Usage by Model & Source'}
                 </span>
-                <span className="text-[10.5px] text-slate-400">
-                  Top {data.byModel.length}
-                </span>
+                <span className="text-[10.5px] text-slate-400">Top {data.byModel.length}</span>
               </div>
 
               {data.byModel.length === 0 ? (
@@ -838,7 +847,10 @@ export function UsageAnalyticsTab() {
                       <div key={rp.repoPath} className="space-y-1">
                         <div className="flex items-center justify-between gap-2">
                           <div className="min-w-0">
-                            <div className="truncate font-semibold text-slate-800" title={rp.repoPath}>
+                            <div
+                              className="truncate font-semibold text-slate-800"
+                              title={rp.repoPath}
+                            >
                               {rp.repoName}
                             </div>
                             <div className="flex items-center gap-2 text-[10px] text-slate-400">
@@ -951,7 +963,8 @@ export function UsageAnalyticsTab() {
                 ) : (
                   <div className="flex flex-wrap gap-1.5">
                     {data.byToolKind.slice(0, 8).map((tk) => {
-                      const pct = totalToolCalls > 0 ? Math.round((tk.count / totalToolCalls) * 100) : 0;
+                      const pct =
+                        totalToolCalls > 0 ? Math.round((tk.count / totalToolCalls) * 100) : 0;
                       return (
                         <span
                           key={tk.kind}

@@ -25,7 +25,12 @@ export const dshAdapter: AgentAdapter = {
   defaultModel: 'deepseek-v4-pro',
   models: [
     { id: 'deepseek-v4-pro', label: 'DeepSeek V4 Pro', isDefault: true, supportedEfforts: [] },
-    { id: 'deepseek-v4.1-flash', label: 'DeepSeek V4.1 Flash', isDefault: false, supportedEfforts: [] }
+    {
+      id: 'deepseek-v4.1-flash',
+      label: 'DeepSeek V4.1 Flash',
+      isDefault: false,
+      supportedEfforts: []
+    }
   ],
   async run(ctx) {
     if (!process.env.PHASOR_DSH_CMD) {
@@ -33,10 +38,7 @@ export const dshAdapter: AgentAdapter = {
     }
     const cmd = process.env.PHASOR_DSH_CMD || 'dsh';
     const effectiveModel =
-      ctx.model ||
-      ctx.providerConfig?.defaultModelId ||
-      ctx.providerConfig?.models[0]?.id ||
-      null;
+      ctx.model || ctx.providerConfig?.defaultModelId || ctx.providerConfig?.models[0]?.id || null;
     const envOverrides = ctx.providerConfig
       ? {
           ...ctx.envOverrides,

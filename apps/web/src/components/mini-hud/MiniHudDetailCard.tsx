@@ -28,7 +28,13 @@ import {
   X,
   Zap
 } from 'lucide-react';
-import { type PointerEvent as ReactPointerEvent, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  type PointerEvent as ReactPointerEvent,
+  useEffect,
+  useMemo,
+  useRef,
+  useState
+} from 'react';
 import { useI18n } from '../../i18n';
 import { LivingAgentBot } from './LivingAgentBot';
 import {
@@ -69,10 +75,7 @@ export interface MiniHudDetailCardProps {
     approvalId: string,
     decision: ResolveApprovalInput['decision']
   ) => Promise<void>;
-  onResolveQuestion?: (
-    questionId: string,
-    payload: ResolveUserQuestionInput
-  ) => Promise<void>;
+  onResolveQuestion?: (questionId: string, payload: ResolveUserQuestionInput) => Promise<void>;
   onSelectAgent: (agentId: string) => void;
   onQuickSend?: (taskId: string, agentId: string, prompt: string) => Promise<void>;
   onCreateQuickSession?: (agentId: string, prompt?: string) => Promise<string | null>;
@@ -175,9 +178,7 @@ export function MiniHudDetailCard({
   const agentRootSessions = useMemo(() => {
     if (!currentSnap) return [];
     const ownIds = new Set(currentSnap.sessions.map((s) => s.taskId));
-    return currentSnap.sessions.filter(
-      (s) => !s.parentTaskId || !ownIds.has(s.parentTaskId)
-    );
+    return currentSnap.sessions.filter((s) => !s.parentTaskId || !ownIds.has(s.parentTaskId));
   }, [currentSnap]);
 
   useEffect(() => {
@@ -213,10 +214,7 @@ export function MiniHudDetailCard({
     window.setTimeout(() => setPoked(false), 2400);
   };
 
-  const handleApproval = async (
-    approvalId: string,
-    decision: ResolveApprovalInput['decision']
-  ) => {
+  const handleApproval = async (approvalId: string, decision: ResolveApprovalInput['decision']) => {
     if (!onResolveApproval || busyAction) return;
     setBusyAction(true);
     try {
@@ -524,9 +522,7 @@ export function MiniHudDetailCard({
         }`}
       >
         <div className="flex items-start justify-between gap-1.5">
-          <div className="line-clamp-2 text-[11.5px] font-semibold">
-            {firstQ.question}
-          </div>
+          <div className="line-clamp-2 text-[11.5px] font-semibold">{firstQ.question}</div>
           <button
             type="button"
             onClick={() => onOpenTask(question.taskId)}
@@ -711,14 +707,18 @@ export function MiniHudDetailCard({
         />
 
         {/* Header */}
-        <div className={`flex items-center justify-between gap-1.5 border-b px-2.5 py-2 ${dividerCls}`}>
+        <div
+          className={`flex items-center justify-between gap-1.5 border-b px-2.5 py-2 ${dividerCls}`}
+        >
           <div className="flex min-w-0 items-center gap-1.5">
             {onDragHandlePointerDown && (
               <div
                 onPointerDown={onDragHandlePointerDown}
                 title={t.miniHud.dragHint}
                 className={`cursor-grab rounded p-0.5 active:cursor-grabbing ${
-                  dark ? 'text-slate-500 hover:text-slate-300' : 'text-[#B8B0A2] hover:text-[#5C554C]'
+                  dark
+                    ? 'text-slate-500 hover:text-slate-300'
+                    : 'text-[#B8B0A2] hover:text-[#5C554C]'
                 }`}
               >
                 <GripHorizontal className="h-3.5 w-3.5" />
@@ -822,9 +822,7 @@ export function MiniHudDetailCard({
                   className={`absolute top-1 right-1 h-1.5 w-1.5 rounded-full ${
                     approvalTotal > 0 ? 'bg-amber-500 animate-pulse' : 'animate-pulse'
                   }`}
-                  style={
-                    approvalTotal > 0 ? undefined : { backgroundColor: skinTokens.accentHex }
-                  }
+                  style={approvalTotal > 0 ? undefined : { backgroundColor: skinTokens.accentHex }}
                 />
               )}
             </button>
@@ -965,7 +963,9 @@ export function MiniHudDetailCard({
                 </div>
 
                 {agentRootSessions.length === 0 ? (
-                  <div className={`rounded-xl border border-dashed px-3 py-3 text-center text-[11px] ${subSurface} ${muted}`}>
+                  <div
+                    className={`rounded-xl border border-dashed px-3 py-3 text-center text-[11px] ${subSurface} ${muted}`}
+                  >
                     {t.miniHud.noSessionsForAgent}
                   </div>
                 ) : (
@@ -1078,11 +1078,16 @@ export function MiniHudDetailCard({
                             </button>
                           </div>
 
-                          <div className="phb-peek-grid" data-expanded={isPeeked ? 'true' : 'false'}>
+                          <div
+                            className="phb-peek-grid"
+                            data-expanded={isPeeked ? 'true' : 'false'}
+                          >
                             <div>
                               <div className="space-y-1.5 px-2.5 pt-0.5 pb-2">
                                 {session.previewText && (
-                                  <p className={`line-clamp-2 text-[11px] leading-relaxed ${muted}`}>
+                                  <p
+                                    className={`line-clamp-2 text-[11px] leading-relaxed ${muted}`}
+                                  >
                                     {session.previewText}
                                   </p>
                                 )}
@@ -1117,13 +1122,17 @@ export function MiniHudDetailCard({
                                               deepseekPersona={settings.deepseekPersona}
                                               accentColor={subSpec.accent}
                                             />
-                                            <span className="truncate font-medium">{sub.title}</span>
+                                            <span className="truncate font-medium">
+                                              {sub.title}
+                                            </span>
                                           </div>
                                           <div className="flex shrink-0 items-center gap-1">
                                             {canMerge && (
                                               <button
                                                 type="button"
-                                                disabled={busyAction || Boolean(mergedSubMap[sub.taskId])}
+                                                disabled={
+                                                  busyAction || Boolean(mergedSubMap[sub.taskId])
+                                                }
                                                 onClick={(e) => {
                                                   e.stopPropagation();
                                                   void handleMergeChild(sub.taskId);
@@ -1312,7 +1321,9 @@ export function MiniHudDetailCard({
         {/* VIEW 2: Global All Sessions */}
         {activeTab === 'sessions' && (
           <div className="min-h-0 flex-1 space-y-2 overflow-y-auto px-2.5 py-2">
-            <div className={`inline-flex items-center gap-0.5 rounded-xl border p-0.5 text-[10.5px] ${subSurface}`}>
+            <div
+              className={`inline-flex items-center gap-0.5 rounded-xl border p-0.5 text-[10.5px] ${subSurface}`}
+            >
               {(
                 [
                   { id: 'all', label: `${t.miniHud.filterAll} ${allSessions.length}` },
@@ -1341,7 +1352,9 @@ export function MiniHudDetailCard({
             )}
 
             {filteredGlobalSessions.length === 0 ? (
-              <div className={`rounded-xl border border-dashed px-3 py-5 text-center text-[11px] ${subSurface} ${muted}`}>
+              <div
+                className={`rounded-xl border border-dashed px-3 py-5 text-center text-[11px] ${subSurface} ${muted}`}
+              >
                 {t.miniHud.noMatchingSessions}
               </div>
             ) : (
@@ -1408,7 +1421,11 @@ export function MiniHudDetailCard({
                     onChangeTab('agent');
                   }}
                   className={`flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1 transition ${
-                    dark ? 'hover:bg-white/6' : alabaster ? 'hover:bg-[#F6F4EF]' : 'hover:bg-slate-50'
+                    dark
+                      ? 'hover:bg-white/6'
+                      : alabaster
+                        ? 'hover:bg-[#F6F4EF]'
+                        : 'hover:bg-slate-50'
                   }`}
                 >
                   <LivingAgentBot
@@ -1422,7 +1439,9 @@ export function MiniHudDetailCard({
                     customSvg={s.customSvg}
                     accentColor={s.spec.accent}
                   />
-                  <span className="w-20 shrink-0 truncate text-[11px] font-medium">{s.spec.name}</span>
+                  <span className="w-20 shrink-0 truncate text-[11px] font-medium">
+                    {s.spec.name}
+                  </span>
                   <div
                     className={`h-1.5 flex-1 overflow-hidden rounded-full ${
                       dark ? 'bg-white/10' : alabaster ? 'bg-[#E5DEC9]/75' : 'bg-slate-200/80'
@@ -1438,7 +1457,9 @@ export function MiniHudDetailCard({
                       />
                     )}
                   </div>
-                  <span className={`w-9 shrink-0 text-right font-mono text-[10.5px] tabular-nums ${muted}`}>
+                  <span
+                    className={`w-9 shrink-0 text-right font-mono text-[10.5px] tabular-nums ${muted}`}
+                  >
                     {s.quotaPercentUsed !== null ? `${100 - s.quotaPercentUsed}%` : '--'}
                   </span>
                 </div>

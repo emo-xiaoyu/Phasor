@@ -1,5 +1,4 @@
 import os from 'node:os';
-import path from 'node:path';
 import {
   type AgentId,
   AgentIdSchema,
@@ -942,7 +941,8 @@ export function registerSystemRoutes(
     const cfg = getEffectiveAccessControl();
     const remoteAddress = getRequestRemoteAddress(c);
     const isProxied = isProxiedRequestHeaders((name) => c.req.header(name));
-    const isDirectLoopback = (!remoteAddress || isLoopbackRemoteAddress(remoteAddress)) && !isProxied;
+    const isDirectLoopback =
+      (!remoteAddress || isLoopbackRemoteAddress(remoteAddress)) && !isProxied;
     const remoteAccessAvailable = cfg.allowLanAccess || Boolean(cfg.remoteTunnelActive);
 
     if (isDirectLoopback) {
@@ -1022,7 +1022,8 @@ export function registerSystemRoutes(
     const cfg = runtime.getAccessControlConfig();
     const settings = runtime.getSanitizedSettings();
     const hasActiveTunnel = ctx.tunnelManager?.hasActiveTunnel() ?? false;
-    const shouldEnableLan = enableLanOpt !== undefined ? enableLanOpt : !hasActiveTunnel || cfg.allowLanAccess;
+    const shouldEnableLan =
+      enableLanOpt !== undefined ? enableLanOpt : !hasActiveTunnel || cfg.allowLanAccess;
     const nextAllowLan = shouldEnableLan ? true : cfg.allowLanAccess;
 
     let token = cfg.accessToken;
@@ -1141,7 +1142,8 @@ export function registerSystemRoutes(
     const cfg = getEffectiveAccessControl();
     const remoteAddress = getRequestRemoteAddress(c);
     const isProxied = isProxiedRequestHeaders((name) => c.req.header(name));
-    const isDirectLoopback = (!remoteAddress || isLoopbackRemoteAddress(remoteAddress)) && !isProxied;
+    const isDirectLoopback =
+      (!remoteAddress || isLoopbackRemoteAddress(remoteAddress)) && !isProxied;
     const remoteAllowed = cfg.allowLanAccess || Boolean(cfg.remoteTunnelActive);
     if (!isDirectLoopback && !remoteAllowed) {
       return c.json({ error: 'LAN access is disabled' }, 403);
@@ -1194,7 +1196,9 @@ export function registerSystemRoutes(
     const queryToken = c.req.query('token') ?? '';
     const provided = bearer || queryToken;
     const clientIp = extractClientIp(getRequestRemoteAddress(c), (name) => c.req.header(name));
-    const verified = provided ? verifyAccessCredential(provided, cfg, clientIp) : { ok: false as const };
+    const verified = provided
+      ? verifyAccessCredential(provided, cfg, clientIp)
+      : { ok: false as const };
     const ticket = pairing.createWsTicket({
       sessionId: verified.ok ? (verified.session?.id ?? null) : null
     });
@@ -1431,10 +1435,14 @@ export function registerSystemRoutes(
     const mode: 'quick' | 'named' = body.mode === 'named' ? 'named' : 'quick';
     const token =
       mode === 'named'
-        ? (body.token && body.token !== '••••••••' ? body.token : rawChannels.cloudflareNamedToken) ?? ''
+        ? ((body.token && body.token !== '••••••••'
+            ? body.token
+            : rawChannels.cloudflareNamedToken) ?? '')
         : undefined;
     const publicUrl =
-      mode === 'named' ? (body.publicUrl?.trim() || rawChannels.cloudflarePublicUrl || '') : undefined;
+      mode === 'named'
+        ? body.publicUrl?.trim() || rawChannels.cloudflarePublicUrl || ''
+        : undefined;
 
     const status = await ctx.tunnelManager.startCloudflared({ mode, token, publicUrl });
     const rawSettings = runtime.getRawSettings();
@@ -1556,10 +1564,7 @@ export function registerSystemRoutes(
       }
       const settings = runtime.getRawSettings();
       const task = parsed.data.taskId ? runtime.getTask(parsed.data.taskId) : undefined;
-      const hotwords = [
-        ...collectProjectHotwords(settings, task),
-        ...parsed.data.extraHotwords
-      ];
+      const hotwords = [...collectProjectHotwords(settings, task), ...parsed.data.extraHotwords];
       return c.json(applyVoiceHotwords(parsed.data.text, hotwords));
     } catch (err) {
       return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);

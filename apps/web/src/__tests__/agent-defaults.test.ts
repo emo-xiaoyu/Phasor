@@ -1,4 +1,9 @@
-import { DEFAULT_SETTINGS, type AgentDetection, type PhasorSettings, type QuotaProfile } from '@phasor/protocol';
+import {
+  type AgentDetection,
+  DEFAULT_SETTINGS,
+  type PhasorSettings,
+  type QuotaProfile
+} from '@phasor/protocol';
 import { describe, expect, it } from 'vitest';
 import { resolveAgentSelectionDefaults } from '../lib/agent-defaults';
 
@@ -11,7 +16,14 @@ describe('resolveAgentSelectionDefaults', () => {
       mode: 'cli',
       authStatus: 'ready',
       defaultModel: 'claude-sonnet-4-6',
-      models: [{ id: 'claude-sonnet-4-6', label: 'Claude Sonnet 4.6', isDefault: true, supportedEfforts: [] }],
+      models: [
+        {
+          id: 'claude-sonnet-4-6',
+          label: 'Claude Sonnet 4.6',
+          isDefault: true,
+          supportedEfforts: []
+        }
+      ],
       hasQuotaData: false
     } as unknown as AgentDetection
   ];

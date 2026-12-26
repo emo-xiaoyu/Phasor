@@ -74,15 +74,26 @@ function sanitizeSvg(rawSvg: string | null | undefined): string | null {
   return trimmed;
 }
 
-function toBilingual(val: string | { zh: string; en: string } | undefined, fallback = ''): { zh: string; en: string } {
+function toBilingual(
+  val: string | { zh: string; en: string } | undefined,
+  fallback = ''
+): { zh: string; en: string } {
   if (!val) return { zh: fallback, en: fallback };
   if (typeof val === 'string') return { zh: val, en: val };
   return { zh: val.zh || val.en || fallback, en: val.en || val.zh || fallback };
 }
 
 function compareSemVer(candidate: string, current: string): number {
-  const a = candidate.replace(/^v/i, '').split('-')[0]!.split('.').map((n) => Number(n) || 0);
-  const b = current.replace(/^v/i, '').split('-')[0]!.split('.').map((n) => Number(n) || 0);
+  const a = candidate
+    .replace(/^v/i, '')
+    .split('-')[0]!
+    .split('.')
+    .map((n) => Number(n) || 0);
+  const b = current
+    .replace(/^v/i, '')
+    .split('-')[0]!
+    .split('.')
+    .map((n) => Number(n) || 0);
   for (let i = 0; i < 3; i += 1) {
     const av = a[i] ?? 0;
     const bv = b[i] ?? 0;
@@ -282,6 +293,210 @@ function createWorkspaceApi(rootDir, permissions) {
           const [sha, subject, author, date] = line.split('\\x1f');
           return { sha: sha || '', subject: subject || '', author: author || '', date: date || '' };
         });
+    },
+    gitHotspots(limitCommits = 120) {
+      const base = requirePerm();
+      const n = Math.min(Math.max(Number(limitCommits || 120), 10), 300);
+      const raw = runGit(base, ['log', '-n', String(n), '--name-only', '--pretty=format:__COMMIT__%h%x1f%ad', '--date=short']);
+      const counts = new Map();
+      let curSha = '';
+      let curDate = '';
+      for (const line of raw.split(/\\r?\\n/)) {
+        const trimmed = line.trim();
+        if (!trimmed) continue;
+        if (trimmed.startsWith('__COMMIT__')) {
+          const [sha, date] = trimmed.slice('__COMMIT__'.length).split('\\x1f');
+          curSha = sha || '';
+          curDate = date || '';
+          continue;
+        }
+        const rec = counts.get(trimmed) || { path: trimmed, commits: 0, lastSha: curSha, lastDate: curDate };
+        rec.commits += 1;
+        counts.set(trimmed, rec);
+      }
+      return [...counts.values()]
+        .filter((item) => {
+          try {
+            const full = resolveInside(base, item.path);
+            return fs.existsSync(full) && fs.statSync(full).isFile();
+          } catch {
+            return false;
+          }
+        })
+        .sort((a, b) => b.commits - a.commits)
+        .slice(0, 20);
+    },
+    gitFileStory(relPath, limit = 30) {
+      const base = requirePerm();
+      const target = resolveInside(base, relPath);
+      if (!fs.existsSync(target) || !fs.statSync(target).isFile()) {
+        throw new Error(\`File not found in workspace: \${relPath}\`);
+      }
+      const safeRel = path.relative(base, target).replace(/\\\\/g, '/');
+      const n = Math.min(Math.max(Number(limit || 30), 1), 80);
+      const logRaw = runGit(base, [
+        'log', '--follow', '-n', String(n), '--numstat',
+        '--pretty=format:__COMMIT__%h%x1f%H%x1f%an%x1f%ad%x1f%s',
+        '--date=short', '--', safeRel
+      ]);
+      const timeline = [];
+      let current = null;
+      let totalAdditions = 0;
+      let totalDeletions = 0;
+      for (const line of logRaw.split(/\\r?\\n/)) {
+        if (line.startsWith('__COMMIT__')) {
+          if (current) timeline.push(current);
+          const [shortSha, sha, author, date, subject] = line.slice('__COMMIT__'.length).split('\\x1f');
+          current = {
+            shortSha: shortSha || '',
+            sha: sha || '',
+            author: author || '',
+            date: date || '',
+            subject: subject || '',
+            additions: 0,
+            deletions: 0
+          };
+        } else if (current && /^\\d+\\t\\d+\\t/.test(line)) {
+          const [addStr, delStr] = line.split('\\t');
+          const add = Number(addStr) || 0;
+          const del = Number(delStr) || 0;
+          current.additions += add;
+          current.deletions += del;
+          totalAdditions += add;
+          totalDeletions += del;
+        }
+      }
+      if (current) timeline.push(current);
+
+      const blameRaw = runGit(base, ['blame', '--line-porcelain', '-L', '1,400', '--', safeRel]);
+      const authorLines = new Map();
+      let blamedTotal = 0;
+      for (const line of blameRaw.split(/\\r?\\n/)) {
+        if (line.startsWith('author ')) {
+          const author = line.slice('author '.length).trim() || 'Unknown';
+          authorLines.set(author, (authorLines.get(author) || 0) + 1);
+          blamedTotal += 1;
+        }
+      }
+      const ownership = [...authorLines.entries()]
+        .map(([author, lines]) => ({
+          author,
+          lines,
+          percent: blamedTotal > 0 ? Math.round((lines / blamedTotal) * 100) : 0
+        }))
+        .sort((a, b) => b.lines - a.lines)
+        .slice(0, 6);
+
+      const oldest = timeline.length > 0 ? timeline[timeline.length - 1] : null;
+      return {
+        path: safeRel,
+        totalCommitsShown: timeline.length,
+        totalAdditions,
+        totalDeletions,
+        createdBy: oldest ? oldest.author : null,
+        createdDate: oldest ? oldest.date : null,
+        ownership,
+        timeline
+      };
+    },
+    async inspectSqlite(relPath, opts = {}) {
+      const base = requirePerm();
+      const target = resolveInside(base, relPath);
+      if (!fs.existsSync(target) || !fs.statSync(target).isFile()) {
+        throw new Error(\`Database file not found: \${relPath}\`);
+      }
+      const safeRel = path.relative(base, target).replace(/\\\\/g, '/');
+      const stat = fs.statSync(target);
+      const sqliteMod = await import('node:sqlite');
+      const quoteIdent = (ident) => '"' + String(ident).replace(/"/g, '""') + '"';
+      const normVal = (v) => {
+        if (v === null || v === undefined) return null;
+        if (typeof v === 'bigint') return v.toString();
+        if (v instanceof Uint8Array || Buffer.isBuffer(v)) {
+          return '<BLOB ' + v.byteLength + 'B>';
+        }
+        return v;
+      };
+      const db = new sqliteMod.DatabaseSync(target, { readOnly: true });
+      try {
+        const rawTables = db
+          .prepare("SELECT name, type FROM sqlite_master WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%' ORDER BY type ASC, name ASC")
+          .all();
+        const tables = rawTables.map((t) => {
+          let rowCount = null;
+          let columns = [];
+          try {
+            const cnt = db.prepare('SELECT COUNT(*) AS cnt FROM ' + quoteIdent(t.name)).get();
+            if (cnt && cnt.cnt !== undefined) rowCount = Number(cnt.cnt);
+          } catch {}
+          try {
+            columns = db.prepare('PRAGMA table_info(' + quoteIdent(t.name) + ')').all().map((c) => ({
+              name: String(c.name || ''),
+              type: String(c.type || 'ANY'),
+              notNull: Boolean(c.notnull),
+              primaryKey: Boolean(c.pk)
+            }));
+          } catch {}
+          return { name: String(t.name), type: t.type === 'view' ? 'view' : 'table', rowCount, columns };
+        });
+
+        const safeLimit = Math.min(Math.max(Number(opts.limit || 50), 1), 150);
+        const customSql = typeof opts.query === 'string' ? opts.query.trim() : '';
+        if (customSql) {
+          const stripped = customSql.replace(/;\\s*$/, '');
+          if (stripped.includes(';')) {
+            throw new Error('Only single read-only SELECT/WITH/EXPLAIN statements are permitted');
+          }
+          if (!/^\\s*(SELECT|WITH|EXPLAIN)\\b/i.test(stripped) ||
+              /\\b(INSERT|UPDATE|DELETE|DROP|ALTER|CREATE|REPLACE|ATTACH|DETACH|VACUUM|REINDEX|PRAGMA)\\b/i.test(stripped)) {
+            throw new Error('Only read-only SELECT / WITH / EXPLAIN queries are permitted in DB Lens');
+          }
+          const rawRows = db.prepare(stripped).all();
+          const truncated = rawRows.length > safeLimit;
+          const rows = (truncated ? rawRows.slice(0, safeLimit) : rawRows).map((r) => {
+            const out = {};
+            for (const [k, v] of Object.entries(r || {})) out[k] = normVal(v);
+            return out;
+          });
+          const columns = rows[0] ? Object.keys(rows[0]) : [];
+          return {
+            path: safeRel,
+            sizeBytes: stat.size,
+            tables,
+            activeTable: opts.table || null,
+            executedQuery: stripped,
+            columns,
+            rows,
+            truncated
+          };
+        }
+
+        const active = (opts.table ? tables.find((t) => t.name === opts.table) : null) || tables[0] || null;
+        if (!active) {
+          return { path: safeRel, sizeBytes: stat.size, tables: [], activeTable: null, columns: [], rows: [], truncated: false };
+        }
+        const rawRows = db.prepare('SELECT * FROM ' + quoteIdent(active.name) + ' LIMIT ' + (safeLimit + 1)).all();
+        const truncated = rawRows.length > safeLimit;
+        const rows = (truncated ? rawRows.slice(0, safeLimit) : rawRows).map((r) => {
+          const out = {};
+          for (const [k, v] of Object.entries(r || {})) out[k] = normVal(v);
+          return out;
+        });
+        const columns = active.columns.length > 0
+          ? active.columns.map((c) => c.name)
+          : (rows[0] ? Object.keys(rows[0]) : []);
+        return {
+          path: safeRel,
+          sizeBytes: stat.size,
+          tables,
+          activeTable: active.name,
+          columns,
+          rows,
+          truncated
+        };
+      } finally {
+        db.close();
+      }
     }
   };
 }
@@ -502,7 +717,7 @@ export class PluginManager {
           let iconSvg: string | null = null;
           if (manifest.icon) {
             const iconPath = this.resolveSafeInside(dirPath, manifest.icon);
-            if (iconPath && iconPath.toLowerCase().endsWith('.svg') && fs.existsSync(iconPath)) {
+            if (iconPath?.toLowerCase().endsWith('.svg') && fs.existsSync(iconPath)) {
               iconSvg = sanitizeSvg(fs.readFileSync(iconPath, 'utf8'));
             }
           }
@@ -558,7 +773,10 @@ export class PluginManager {
     }
     return {
       registryVersion: 1,
-      updatedAt: primary.updatedAt >= secondary.updatedAt ? primary.updatedAt : secondary.updatedAt,
+      updatedAt:
+        primary.updatedAt.localeCompare(secondary.updatedAt) >= 0
+          ? primary.updatedAt
+          : secondary.updatedAt,
       plugins: [...byId.values()]
     };
   }
@@ -847,7 +1065,7 @@ export class PluginManager {
     const disk = this.discovered.get(id);
     if (!disk) return false;
     const st = this.getPluginStates()[id];
-    const trusted = st?.trusted ?? (disk.source !== 'local-workspace');
+    const trusted = st?.trusted ?? disk.source !== 'local-workspace';
     const enabled = st?.enabled ?? true;
     return trusted && enabled;
   }
@@ -935,14 +1153,18 @@ export class PluginManager {
     }
     fs.mkdirSync(targetDir, { recursive: true });
 
-    const shortSlug = input.id.split('.').pop()!.replace(/[^a-z0-9_-]/g, '-');
+    const shortSlug = input.id
+      .split('.')
+      .pop()!
+      .replace(/[^a-z0-9_-]/g, '-');
     const toolName = `${shortSlug.replace(/-/g, '_')}_hello`;
     const desc = input.description.trim() || `${input.name.trim()} custom Phasor plugin`;
     const isZeroCode = input.template === 'skill-pack' || input.template === 'theme-pack';
-    const customHandle = (input.specialistHandle?.trim() || shortSlug)
-      .toLowerCase()
-      .replace(/[^a-z0-9_-]/g, '-')
-      .replace(/^[^a-z0-9]+/, '') || shortSlug;
+    const customHandle =
+      (input.specialistHandle?.trim() || shortSlug)
+        .toLowerCase()
+        .replace(/[^a-z0-9_-]/g, '-')
+        .replace(/^[^a-z0-9]+/, '') || shortSlug;
     const customCmd = (input.slashCommand?.trim() || '')
       .toLowerCase()
       .replace(/^\//, '')
@@ -1406,7 +1628,10 @@ export default {
         const sub = fs
           .readdirSync(tmpExtract, { withFileTypes: true })
           .filter((d) => d.isDirectory());
-        if (sub.length === 1 && fs.existsSync(path.join(tmpExtract, sub[0]!.name, 'phasor-plugin.json'))) {
+        if (
+          sub.length === 1 &&
+          fs.existsSync(path.join(tmpExtract, sub[0]!.name, 'phasor-plugin.json'))
+        ) {
           rootDir = path.join(tmpExtract, sub[0]!.name);
         }
       }
@@ -1505,21 +1730,24 @@ export default {
         finish(new Error(`Plugin "${params.pluginId}" timed out after ${WORKER_TIMEOUT_MS}ms`));
       }, WORKER_TIMEOUT_MS);
 
-      worker.on('message', (msg: {
-        ok: boolean;
-        result?: T;
-        error?: string;
-        logs?: Array<{ level: 'info' | 'warn' | 'error'; msg: string }>;
-      }) => {
-        for (const l of msg.logs ?? []) {
-          this.onLog(l.level, `[plugin:${params.pluginId}] ${l.msg}`);
+      worker.on(
+        'message',
+        (msg: {
+          ok: boolean;
+          result?: T;
+          error?: string;
+          logs?: Array<{ level: 'info' | 'warn' | 'error'; msg: string }>;
+        }) => {
+          for (const l of msg.logs ?? []) {
+            this.onLog(l.level, `[plugin:${params.pluginId}] ${l.msg}`);
+          }
+          if (msg.ok) {
+            finish(null, msg.result);
+          } else {
+            finish(new Error(msg.error || 'Plugin execution failed'));
+          }
         }
-        if (msg.ok) {
-          finish(null, msg.result);
-        } else {
-          finish(new Error(msg.error || 'Plugin execution failed'));
-        }
-      });
+      );
       worker.on('error', (err) => finish(err instanceof Error ? err : new Error(String(err))));
       worker.on('exit', (code) => {
         if (!settled && code !== 0) {

@@ -127,7 +127,9 @@ describe('remote access security, sessions & tunnel integration', () => {
     expect(isTailscaleHostname('workstation.tailnet-abc.ts.net')).toBe(true);
 
     expect(isAllowedOrigin('http://100.88.12.5:4318', true)).toBe(true);
-    expect(isAllowedOrigin('https://workstation.tailnet-abc.ts.net', false, { remoteTunnelActive: true })).toBe(true);
+    expect(
+      isAllowedOrigin('https://workstation.tailnet-abc.ts.net', false, { remoteTunnelActive: true })
+    ).toBe(true);
     expect(
       isAllowedOrigin('https://live-slug.trycloudflare.com', false, {
         remoteTunnelActive: true,
@@ -140,7 +142,9 @@ describe('remote access security, sessions & tunnel integration', () => {
         allowedOrigins: ['https://live-slug.trycloudflare.com']
       })
     ).toBe(false);
-    expect(isAllowedOrigin('https://evil.example.com', true, { remoteTunnelActive: true })).toBe(false);
+    expect(isAllowedOrigin('https://evil.example.com', true, { remoteTunnelActive: true })).toBe(
+      false
+    );
   });
 
   it('persists per-device paired sessions, revokes individual devices, and enforces one-time WS tickets', async () => {
@@ -185,7 +189,9 @@ describe('remote access security, sessions & tunnel integration', () => {
     expect(info.needsRebind).toBe(false);
 
     // Pair Device A
-    const pairA = (await (await app.request('/api/auth/pair/create', { method: 'POST' })).json()) as {
+    const pairA = (await (
+      await app.request('/api/auth/pair/create', { method: 'POST' })
+    ).json()) as {
       code: string;
       pairEndpoints: Array<{ url: string; channel: string }>;
     };
@@ -199,7 +205,8 @@ describe('remote access security, sessions & tunnel integration', () => {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             code: pairA.code,
-            deviceName: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1'
+            deviceName:
+              'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1'
           })
         },
         { incoming: { socket: { remoteAddress: '192.168.1.44' } } } as never
@@ -211,7 +218,9 @@ describe('remote access security, sessions & tunnel integration', () => {
     expect(exA.sessionId).toMatch(/^sess_/);
 
     // Pair Device B
-    const pairB = (await (await app.request('/api/auth/pair/create', { method: 'POST' })).json()) as {
+    const pairB = (await (
+      await app.request('/api/auth/pair/create', { method: 'POST' })
+    ).json()) as {
       code: string;
     };
     const exB = (await (
@@ -312,15 +321,21 @@ describe('remote access security, sessions & tunnel integration', () => {
       '2026-12-18T01:00:00Z INF |  https://solar-prism-wave.trycloudflare.com                |',
       '2026-12-18T01:00:00Z INF +------------------------------------------------------------+'
     ].join('\n');
-    expect(extractCloudflaredPublicUrl(cfBanner)).toBe('https://solar-prism-wave.trycloudflare.com');
+    expect(extractCloudflaredPublicUrl(cfBanner)).toBe(
+      'https://solar-prism-wave.trycloudflare.com'
+    );
     expect(extractCloudflaredPublicUrl('no url here')).toBeNull();
 
     expect(normalizeHttpsPublicUrl('phasor.example.com')).toBe('https://phasor.example.com');
-    expect(normalizeHttpsPublicUrl('https://phasor.example.com/path')).toBe('https://phasor.example.com');
+    expect(normalizeHttpsPublicUrl('https://phasor.example.com/path')).toBe(
+      'https://phasor.example.com'
+    );
     expect(normalizeHttpsPublicUrl('http://phasor.example.com')).toBeNull();
     expect(normalizeHttpsPublicUrl('https://localhost:4318')).toBeNull();
     expect(
-      isCloudflaredNamedConnected('2026-12-18T02:00:00Z INF Registered tunnel connection connIndex=0')
+      isCloudflaredNamedConnected(
+        '2026-12-18T02:00:00Z INF Registered tunnel connection connIndex=0'
+      )
     ).toBe(true);
     expect(
       parseQuickTunnelProvisionResponse(

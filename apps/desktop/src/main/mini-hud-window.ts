@@ -20,7 +20,8 @@ export function computeMiniHudBounds(
   edge: MiniHudDesktopConfig['edge'],
   edgeOffsetPercent: number
 ): { x: number; y: number; width: number; height: number } {
-  const pct = Math.max(5, Math.min(95, Number.isFinite(edgeOffsetPercent) ? edgeOffsetPercent : 50)) / 100;
+  const pct =
+    Math.max(5, Math.min(95, Number.isFinite(edgeOffsetPercent) ? edgeOffsetPercent : 50)) / 100;
   const isVertical = edge === 'left' || edge === 'right';
   const width = Math.min(isVertical ? 640 : 820, workArea.width);
   const height = Math.min(isVertical ? 660 : 620, workArea.height);
@@ -64,11 +65,16 @@ export class MiniHudWindowController {
 
   updateConfig(partial: Partial<MiniHudDesktopConfig>): void {
     const nextEdge =
-      partial.edge === 'left' || partial.edge === 'right' || partial.edge === 'top' || partial.edge === 'bottom'
+      partial.edge === 'left' ||
+      partial.edge === 'right' ||
+      partial.edge === 'top' ||
+      partial.edge === 'bottom'
         ? partial.edge
         : this.config.edge;
     const nextVis =
-      partial.visibility === 'on-minimize' || partial.visibility === 'always' || partial.visibility === 'off'
+      partial.visibility === 'on-minimize' ||
+      partial.visibility === 'always' ||
+      partial.visibility === 'off'
         ? partial.visibility
         : this.config.visibility;
     const nextOffset =
@@ -120,7 +126,10 @@ export class MiniHudWindowController {
   setIgnoreMouseEvents(ignore: boolean, forward = true): void {
     if (!this.hudWindow || this.hudWindow.isDestroyed()) return;
     try {
-      this.hudWindow.setIgnoreMouseEvents(ignore, ignore && forward ? { forward: true } : undefined);
+      this.hudWindow.setIgnoreMouseEvents(
+        ignore,
+        ignore && forward ? { forward: true } : undefined
+      );
     } catch {
       // Ignore unsupported platform option errors
     }
@@ -141,7 +150,11 @@ export class MiniHudWindowController {
     if (!this.hudWindow || this.hudWindow.isDestroyed()) return;
     try {
       const display = screen.getPrimaryDisplay();
-      const bounds = computeMiniHudBounds(display.workArea, this.config.edge, this.config.edgeOffsetPercent);
+      const bounds = computeMiniHudBounds(
+        display.workArea,
+        this.config.edge,
+        this.config.edgeOffsetPercent
+      );
       // Temporarily allow programmatic bounds resize on Windows when switching between vertical & horizontal edges
       this.hudWindow.setResizable(true);
       this.hudWindow.setBounds(bounds, false);
@@ -173,7 +186,11 @@ export class MiniHudWindowController {
       return this.hudWindow;
     }
     const display = screen.getPrimaryDisplay();
-    const bounds = computeMiniHudBounds(display.workArea, this.config.edge, this.config.edgeOffsetPercent);
+    const bounds = computeMiniHudBounds(
+      display.workArea,
+      this.config.edge,
+      this.config.edgeOffsetPercent
+    );
     const isMac = process.platform === 'darwin';
 
     const win = new BrowserWindow({

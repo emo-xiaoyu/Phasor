@@ -65,7 +65,10 @@ async function inspectSqliteWithBuiltin(
       filename: string,
       opts?: { readOnly?: boolean }
     ) => {
-      prepare: (sql: string) => { all: (...args: unknown[]) => unknown[]; get: (...args: unknown[]) => unknown };
+      prepare: (sql: string) => {
+        all: (...args: unknown[]) => unknown[];
+        get: (...args: unknown[]) => unknown;
+      };
       close: () => void;
     };
   };
@@ -82,9 +85,9 @@ async function inspectSqliteWithBuiltin(
       let rowCount: number | null = null;
       let columns: DatabaseColumnInfo[] = [];
       try {
-        const cntRow = db
-          .prepare(`SELECT COUNT(*) AS cnt FROM ${quoteIdent(t.name)}`)
-          .get() as { cnt?: number | bigint } | undefined;
+        const cntRow = db.prepare(`SELECT COUNT(*) AS cnt FROM ${quoteIdent(t.name)}`).get() as
+          | { cnt?: number | bigint }
+          | undefined;
         if (cntRow && cntRow.cnt !== undefined) {
           rowCount = Number(cntRow.cnt);
         }
@@ -92,9 +95,12 @@ async function inspectSqliteWithBuiltin(
         rowCount = null;
       }
       try {
-        const pragmaRows = db
-          .prepare(`PRAGMA table_info(${quoteIdent(t.name)})`)
-          .all() as Array<{ name: string; type?: string; notnull?: number; pk?: number }>;
+        const pragmaRows = db.prepare(`PRAGMA table_info(${quoteIdent(t.name)})`).all() as Array<{
+          name: string;
+          type?: string;
+          notnull?: number;
+          pk?: number;
+        }>;
         columns = pragmaRows.map((c) => ({
           name: c.name,
           type: c.type || 'ANY',
@@ -181,7 +187,11 @@ async function inspectDuckDbWithCli(
     );
     const tables: DatabaseTableInfo[] = rawTables.map((t) => ({
       name: String(t.name ?? ''),
-      type: String(t.type ?? '').toUpperCase().includes('VIEW') ? 'view' : 'table',
+      type: String(t.type ?? '')
+        .toUpperCase()
+        .includes('VIEW')
+        ? 'view'
+        : 'table',
       rowCount: null,
       columns: []
     }));

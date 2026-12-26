@@ -1,8 +1,4 @@
-import type {
-  MiniHudArtStyle,
-  MiniHudCollabMode,
-  MiniHudDeepSeekPersona
-} from '@phasor/protocol';
+import type { MiniHudArtStyle, MiniHudCollabMode, MiniHudDeepSeekPersona } from '@phasor/protocol';
 import { useEffect, useId, useMemo, useState } from 'react';
 import { LivingAgentBot } from './LivingAgentBot';
 import { getLivingBotSpec, type MiniHudCollabDialogueTurn } from './living-bot-meta';
@@ -87,7 +83,9 @@ export function MultiAgentCollabTheater({
     const isHandoff = mode === 'handoff';
     const filamentMid = isHandoff ? '#2E6F5E' : silkAccent;
     return (
-      <div className={`relative w-full overflow-hidden rounded-xl border ${stageBg} ${stageHeight}`}>
+      <div
+        className={`relative w-full overflow-hidden rounded-xl border ${stageBg} ${stageHeight}`}
+      >
         <svg viewBox="0 0 460 190" className="h-full w-full overflow-visible" aria-hidden="true">
           <defs>
             <linearGradient id={`${uid}-silk-arc`} x1="0" y1="0" x2="1" y2="0">
@@ -103,12 +101,7 @@ export function MultiAgentCollabTheater({
           </defs>
 
           {/* Subtle porcelain hairline guide */}
-          <path
-            d="M 108 104 Q 230 34 352 104"
-            fill="none"
-            stroke={guideStroke}
-            strokeWidth={1.1}
-          />
+          <path d="M 108 104 Q 230 34 352 104" fill="none" stroke={guideStroke} strokeWidth={1.1} />
 
           {/* Flowing tapered silk light filament */}
           <path
@@ -155,12 +148,10 @@ export function MultiAgentCollabTheater({
           onClick={() => onSelectAgent?.(A.id)}
           className="absolute top-[54%] left-[23%] flex -translate-x-1/2 -translate-y-1/2 flex-col items-center gap-1"
         >
-          <span className={`max-w-[118px] truncate rounded-full px-2.5 py-0.5 text-[10.5px] font-medium ${pillCls}`}>
-            {isHandoff
-              ? isZh
-                ? '上下文封存 ✓'
-                : 'Context Sealed ✓'
-              : `@${B.name}`}
+          <span
+            className={`max-w-[118px] truncate rounded-full px-2.5 py-0.5 text-[10.5px] font-medium ${pillCls}`}
+          >
+            {isHandoff ? (isZh ? '上下文封存 ✓' : 'Context Sealed ✓') : `@${B.name}`}
           </span>
           <div className="phb-silk-sender">
             <LivingAgentBot
@@ -184,7 +175,9 @@ export function MultiAgentCollabTheater({
           onClick={() => onSelectAgent?.(B.id)}
           className="absolute top-[54%] left-[77%] flex -translate-x-1/2 -translate-y-1/2 flex-col items-center gap-1"
         >
-          <span className={`max-w-[126px] truncate rounded-full px-2.5 py-0.5 text-[10.5px] font-medium ${pillCls}`}>
+          <span
+            className={`max-w-[126px] truncate rounded-full px-2.5 py-0.5 text-[10.5px] font-medium ${pillCls}`}
+          >
             {headline ||
               (isHandoff
                 ? isZh
@@ -218,7 +211,9 @@ export function MultiAgentCollabTheater({
   if (mode === 'collab') {
     const fanSize = compact ? 31 : 42;
     return (
-      <div className={`relative w-full overflow-hidden rounded-xl border ${stageBg} ${stageHeight}`}>
+      <div
+        className={`relative w-full overflow-hidden rounded-xl border ${stageBg} ${stageHeight}`}
+      >
         <svg viewBox="0 0 460 190" className="h-full w-full overflow-visible" aria-hidden="true">
           <defs>
             <linearGradient id={`${uid}-fan-g1`} x1="0" y1="0" x2="1" y2="0">
@@ -234,8 +229,18 @@ export function MultiAgentCollabTheater({
           </defs>
 
           {/* Clean dual S-curve base hairlines */}
-          <path d="M 104 98 C 192 98, 238 48, 348 48" fill="none" stroke={guideStroke} strokeWidth={1} />
-          <path d="M 104 98 C 192 98, 238 148, 348 148" fill="none" stroke={guideStroke} strokeWidth={1} />
+          <path
+            d="M 104 98 C 192 98, 238 48, 348 48"
+            fill="none"
+            stroke={guideStroke}
+            strokeWidth={1}
+          />
+          <path
+            d="M 104 98 C 192 98, 238 148, 348 148"
+            fill="none"
+            stroke={guideStroke}
+            strokeWidth={1}
+          />
 
           {/* Flowing silk filaments */}
           <path
@@ -260,8 +265,24 @@ export function MultiAgentCollabTheater({
           />
 
           {/* Arrival ripples on parallel workers */}
-          <circle cx={348} cy={48} r={14} fill="none" stroke={B.accent} strokeWidth={1.3} className="phb-silk-arrival" />
-          <circle cx={348} cy={148} r={14} fill="none" stroke={C.accent} strokeWidth={1.3} className="phb-silk-arrival" />
+          <circle
+            cx={348}
+            cy={48}
+            r={14}
+            fill="none"
+            stroke={B.accent}
+            strokeWidth={1.3}
+            className="phb-silk-arrival"
+          />
+          <circle
+            cx={348}
+            cy={148}
+            r={14}
+            fill="none"
+            stroke={C.accent}
+            strokeWidth={1.3}
+            className="phb-silk-arrival"
+          />
 
           {/* Staggered spline-eased pearls */}
           <g>
@@ -379,9 +400,7 @@ export function MultiAgentCollabTheater({
   // 4. Group Roundtable / Agent Chatroom — 3-Bar Vector Soundwave Equalizer & Spotlight Underline
   const members = [A, B, C, D];
   const hasRealTurns = Boolean(liveDialogue && liveDialogue.length > 0);
-  const activeRealTurn = hasRealTurns
-    ? liveDialogue![speakerIdx % liveDialogue!.length]
-    : null;
+  const activeRealTurn = hasRealTurns ? liveDialogue![speakerIdx % liveDialogue!.length] : null;
   const sp = activeRealTurn
     ? getLivingBotSpec(activeRealTurn.agentId, activeRealTurn.senderName)
     : members[speakerIdx % members.length];
@@ -423,16 +442,11 @@ export function MultiAgentCollabTheater({
           style={{ backgroundColor: sp.accent }}
         />
         {roomName && (
-          <span
-            className="shrink-0 font-medium"
-            style={{ color: silkAccent }}
-          >
+          <span className="shrink-0 font-medium" style={{ color: silkAccent }}>
             [{roomName}]
           </span>
         )}
-        <span className="shrink-0 font-semibold">
-          {activeRealTurn?.senderName || sp.name}:
-        </span>
+        <span className="shrink-0 font-semibold">{activeRealTurn?.senderName || sp.name}:</span>
         <span className="truncate opacity-85">{spokenLine}</span>
       </div>
 

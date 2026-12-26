@@ -58,7 +58,7 @@ export function listLocalDirectories(
   }
 
   let targetPath = '';
-  if (requestedPath && requestedPath.trim()) {
+  if (requestedPath?.trim()) {
     const candidate = path.resolve(requestedPath.trim());
     try {
       if (fs.existsSync(candidate) && fs.statSync(candidate).isDirectory()) {
@@ -135,7 +135,7 @@ export function listLocalDirectories(
 
 export async function pickLocalFolderDialog(initialPath?: string): Promise<PickFolderResponse> {
   let startDir = os.homedir();
-  if (initialPath && initialPath.trim()) {
+  if (initialPath?.trim()) {
     const candidate = path.resolve(initialPath.trim());
     try {
       if (fs.existsSync(candidate) && fs.statSync(candidate).isDirectory()) {

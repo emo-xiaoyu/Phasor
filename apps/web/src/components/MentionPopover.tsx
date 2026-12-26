@@ -1,8 +1,8 @@
 import {
-  getSlashCommandsForAgent,
   type AgentDetection,
   type AgentId,
   type AgentSlashCommand,
+  getSlashCommandsForAgent,
   type PromptSnippet,
   type QuotaProfile,
   type SpecialistPreset
@@ -65,7 +65,10 @@ export function getAgentBadgeColor(id: string): string {
   }
 }
 
-function categoryMeta(cat: AgentSlashCommand['category'], isZh: boolean): { label: string; cls: string } {
+function categoryMeta(
+  cat: AgentSlashCommand['category'],
+  isZh: boolean
+): { label: string; cls: string } {
   switch (cat) {
     case 'context':
       return {
@@ -90,7 +93,10 @@ function categoryMeta(cat: AgentSlashCommand['category'], isZh: boolean): { labe
   }
 }
 
-function sourceMeta(source: AgentSlashCommand['source'] | undefined, isZh: boolean): { label: string; cls: string } {
+function sourceMeta(
+  source: AgentSlashCommand['source'] | undefined,
+  isZh: boolean
+): { label: string; cls: string } {
   if (source === 'native') {
     return {
       label: isZh ? '原生' : 'Native',
@@ -127,9 +133,10 @@ export function buildMentionItems(params: {
 } {
   const q = params.query.trim().toLowerCase();
   const changedSet = new Set(params.changedFiles);
-  const catalog = params.commands && params.commands.length > 0
-    ? params.commands
-    : getSlashCommandsForAgent(params.activeAgentId);
+  const catalog =
+    params.commands && params.commands.length > 0
+      ? params.commands
+      : getSlashCommandsForAgent(params.activeAgentId);
 
   const commandMatches: MentionItem[] = catalog
     .filter((cmd) => {
@@ -229,7 +236,12 @@ export function MentionPopover({
           : snippetItems;
 
   const tabSpecs: Array<{ id: MentionTab; label: string; count: number; showCmdIcon?: boolean }> = [
-    { id: 'commands', label: isZh ? '斜杠命令' : 'Commands', count: commandItems.length, showCmdIcon: true },
+    {
+      id: 'commands',
+      label: isZh ? '斜杠命令' : 'Commands',
+      count: commandItems.length,
+      showCmdIcon: true
+    },
     { id: 'agents', label: t.mention.agentsTab, count: agentItems.length },
     { id: 'files', label: t.mention.filesTab, count: fileItems.length },
     { id: 'snippets', label: t.mention.snippetsTab, count: snippetItems.length }
@@ -261,9 +273,7 @@ export function MentionPopover({
                       setActiveIndex(0);
                     }}
                     className={`relative inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 font-medium transition ${
-                      isTabActive
-                        ? 'text-slate-900'
-                        : 'text-slate-500 hover:text-slate-800'
+                      isTabActive ? 'text-slate-900' : 'text-slate-500 hover:text-slate-800'
                     }`}
                   >
                     {isTabActive && (
@@ -328,11 +338,15 @@ export function MentionPopover({
                           {title.toLowerCase() !== command.name.toLowerCase() && (
                             <span className="font-semibold text-slate-800">{title}</span>
                           )}
-                          <span className={`rounded border px-1.5 py-0.2 text-[9.5px] font-semibold ${src.cls}`}>
+                          <span
+                            className={`rounded border px-1.5 py-0.2 text-[9.5px] font-semibold ${src.cls}`}
+                          >
                             {src.label}
                           </span>
                           {command.source !== 'skill' && (
-                            <span className={`rounded border px-1.5 py-0.2 text-[9.5px] font-medium ${cat.cls}`}>
+                            <span
+                              className={`rounded border px-1.5 py-0.2 text-[9.5px] font-medium ${cat.cls}`}
+                            >
                               {cat.label}
                             </span>
                           )}
@@ -407,7 +421,9 @@ export function MentionPopover({
                       </div>
                       <span className="shrink-0 text-[11px] text-slate-400">
                         {agent.statusDetail || t.mention.externalAgent}
-                        {quotaPercent !== null && quotaPercent > 0 ? ` · ${t.mention.usedLabel} ${quotaPercent}%` : ''}
+                        {quotaPercent !== null && quotaPercent > 0
+                          ? ` · ${t.mention.usedLabel} ${quotaPercent}%`
+                          : ''}
                       </span>
                     </button>
                   );
@@ -432,7 +448,9 @@ export function MentionPopover({
                         <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-700">
                           /{snippet.trigger}
                         </span>
-                        <span className="truncate font-semibold text-slate-900">{snippet.title}</span>
+                        <span className="truncate font-semibold text-slate-900">
+                          {snippet.title}
+                        </span>
                       </div>
                       <span className="max-w-[200px] truncate text-[11px] text-slate-400">
                         {snippet.content}

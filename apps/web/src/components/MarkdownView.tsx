@@ -3,13 +3,13 @@ import { Fragment, lazy, Suspense, useEffect, useMemo, useRef, useState } from '
 import { buildRawMediaUrl } from '../api';
 import { useI18n } from '../i18n';
 import { isLikelyCodeFileRef, parseFileReference } from '../lib/file-ref';
+import { isGfmHtmlBlockStart, sanitizeGfmHtmlSnippet } from '../lib/markdown-html';
 import {
   classifyMediaUrlKind,
   extractInlineDocumentRefs,
   isInlineDocumentKind,
   shouldAutoPreviewHtmlBlock
 } from '../lib/previewUtils';
-import { isGfmHtmlBlockStart, sanitizeGfmHtmlSnippet } from '../lib/markdown-html';
 import { useHighlightedCode } from '../lib/syntaxHighlight';
 import { usePhasorStore } from '../store';
 
@@ -143,10 +143,10 @@ function renderInlineSegment(
     }
     const lineRefRe = /#L(\d+)(?:-L?(\d+))?/g;
     let cursor = 0;
-    let lm: RegExpExecArray | null;
-    while ((lm = lineRefRe.exec(plain)) !== null) {
-      if (lm.index > cursor) {
-        tokens.push(plain.slice(cursor, lm.index));
+    for (const lm of plain.matchAll(lineRefRe)) {
+      const lmIdx = lm.index ?? 0;
+      if (lmIdx > cursor) {
+        tokens.push(plain.slice(cursor, lmIdx));
       }
       const lineTok = lm[0];
       const targetHref = `${lastFileBasePath}${lineTok}`;
@@ -161,14 +161,15 @@ function renderInlineSegment(
           {lineTok}
         </button>
       );
-      cursor = lineRefRe.lastIndex;
+      cursor = lmIdx + lineTok.length;
     }
     if (cursor < plain.length) {
       tokens.push(plain.slice(cursor));
     }
   };
 
-  while ((match = pattern.exec(text)) !== null) {
+  match = pattern.exec(text);
+  while (match !== null) {
     if (match.index > lastIndex) {
       pushPlainTextWithLineRefs(text.slice(lastIndex, match.index));
     }
@@ -337,6 +338,7 @@ function renderInlineSegment(
       }
     }
     lastIndex = pattern.lastIndex;
+    match = pattern.exec(text);
   }
 
   if (lastIndex < text.length) {
@@ -368,17 +370,18 @@ function splitTableRow(line: string): string[] {
 function isTableSeparator(line: string): boolean {
   const t = line.trim();
   if (!t.includes('|') && !t.includes('-')) return false;
-  return /^\|?(\s*:?-{2,}:?\s*\|)+\s*:?-{2,}:?\s*\|?$/.test(t) || /^\|(\s*:?-{2,}:?\s*\|)+$/.test(t);
+  return (
+    /^\|?(\s*:?-{2,}:?\s*\|)+\s*:?-{2,}:?\s*\|?$/.test(t) || /^\|(\s*:?-{2,}:?\s*\|)+$/.test(t)
+  );
 }
 
-function renderProseBlock(
-  block: string,
-  blockKey: number,
-  ctx: InlineRenderCtx
-) {
+function renderProseBlock(block: string, blockKey: number, ctx: InlineRenderCtx) {
   const lines = block.split('\n');
   const elements: React.ReactNode[] = [];
-  const containerStack: Array<{ align: 'center' | 'right' | 'left' | null; children: React.ReactNode[] }> = [];
+  const containerStack: Array<{
+    align: 'center' | 'right' | 'left' | null;
+    children: React.ReactNode[];
+  }> = [];
   let ulBuffer: string[] = [];
   let olBuffer: string[] = [];
   const pushElement = (el: React.ReactNode) => {
@@ -494,11 +497,7 @@ function renderProseBlock(
       }
     }
 
-    if (
-      trimmed.includes('|') &&
-      i + 1 < lines.length &&
-      isTableSeparator(lines[i + 1])
-    ) {
+    if (trimmed.includes('|') && i + 1 < lines.length && isTableSeparator(lines[i + 1])) {
       flushAll();
       const headers = splitTableRow(trimmed);
       const rows: string[][] = [];
@@ -570,12 +569,15 @@ function renderProseBlock(
     // GFM layout wrapper: <div align="center"> ... </div>
     const divOpenMatch = trimmed.match(/^<div(?:\s+[^>]*)?>$/i);
     if (divOpenMatch && !trimmed.includes('</div>')) {
-      const alignMatch = trimmed.match(/\balign\s*=\s*(?:"(center|right|left)"|'(center|right|left)'|(center|right|left))/i);
-      const align = (alignMatch?.[1] ?? alignMatch?.[2] ?? alignMatch?.[3] ?? null)?.toLowerCase() as
-        | 'center'
-        | 'right'
-        | 'left'
-        | null;
+      const alignMatch = trimmed.match(
+        /\balign\s*=\s*(?:"(center|right|left)"|'(center|right|left)'|(center|right|left))/i
+      );
+      const align = (
+        alignMatch?.[1] ??
+        alignMatch?.[2] ??
+        alignMatch?.[3] ??
+        null
+      )?.toLowerCase() as 'center' | 'right' | 'left' | null;
       containerStack.push({ align, children: [] });
       continue;
     }
@@ -599,7 +601,8 @@ function renderProseBlock(
     if (isGfmHtmlBlockStart(trimmed)) {
       const tagMatch = trimmed.match(/^<([a-z][a-z0-9]*)\b/i);
       const tagName = tagMatch?.[1]?.toLowerCase() ?? '';
-      const isVoid = tagName === 'img' || tagName === 'hr' || tagName === 'br' || tagName === 'source';
+      const isVoid =
+        tagName === 'img' || tagName === 'hr' || tagName === 'br' || tagName === 'source';
       const isSelfClosed = /\/>$/.test(trimmed);
       const closeRe = new RegExp(`</${tagName}\\s*>`, 'i');
       const htmlLines = [line];
@@ -622,7 +625,9 @@ function renderProseBlock(
           <div
             key={`gfm-html-${i}`}
             className={`my-2 text-[13.5px] leading-relaxed text-slate-700 [&_a]:inline-flex [&_a]:items-center [&_img]:max-w-full ${
-              hasImages ? '[&_p]:flex [&_p]:flex-wrap [&_p]:items-center [&_p]:justify-center [&_p]:gap-1.5' : ''
+              hasImages
+                ? '[&_p]:flex [&_p]:flex-wrap [&_p]:items-center [&_p]:justify-center [&_p]:gap-1.5'
+                : ''
             }`}
             dangerouslySetInnerHTML={{ __html: sanitized }}
           />
@@ -678,7 +683,9 @@ function renderProseBlock(
     elements.push(
       <div
         key={`gfm-div-tail-${containerStack.length}`}
-        className={popped.align === 'center' ? 'my-3 flex flex-col items-center text-center' : 'my-2'}
+        className={
+          popped.align === 'center' ? 'my-3 flex flex-col items-center text-center' : 'my-2'
+        }
       >
         {popped.children}
       </div>
@@ -709,7 +716,7 @@ export function MarkdownView({
     if (!resolvedTaskId) return '';
     const runs = s.runsByTask[resolvedTaskId];
     const lastEnded = runs
-      ? [...runs].reverse().find((r) => Boolean(r.endedAt))?.endedAt ?? ''
+      ? ([...runs].reverse().find((r) => Boolean(r.endedAt))?.endedAt ?? '')
       : '';
     const fileCount = s.filesByTask[resolvedTaskId]?.length ?? 0;
     const diffEntry = s.diffByTask[resolvedTaskId];
@@ -759,7 +766,12 @@ export function MarkdownView({
         const target = targetLenRef.current;
         if (prev >= target) return target;
         const backlog = target - prev;
-        const chunk = backlog > 240 ? Math.ceil(backlog / 4) : backlog > 60 ? Math.ceil(backlog / 6) : Math.max(2, Math.ceil(backlog / 8));
+        const chunk =
+          backlog > 240
+            ? Math.ceil(backlog / 4)
+            : backlog > 60
+              ? Math.ceil(backlog / 6)
+              : Math.max(2, Math.ceil(backlog / 8));
         const next = Math.min(target, prev + chunk);
         if (next < target) {
           rafId = requestAnimationFrame(step);
@@ -774,23 +786,23 @@ export function MarkdownView({
   const renderedContent = isStreaming ? sanitizedContent.slice(0, visibleLen) : sanitizedContent;
 
   const autoDocRefs = useMemo(
-    () =>
-      !isStreaming && resolvedTaskId ? extractInlineDocumentRefs(sanitizedContent) : [],
+    () => (!isStreaming && resolvedTaskId ? extractInlineDocumentRefs(sanitizedContent) : []),
     [isStreaming, resolvedTaskId, sanitizedContent]
   );
 
   const segments = useMemo(() => {
-    const out: Array<{ kind: 'prose' | 'code'; lang?: string; body: string; unclosed?: boolean }> = [];
+    const out: Array<{ kind: 'prose' | 'code'; lang?: string; body: string; unclosed?: boolean }> =
+      [];
     const fencePattern = /```([^\n`]*)\n([\s\S]*?)```/g;
     let lastIndex = 0;
-    let match: RegExpExecArray | null;
 
-    while ((match = fencePattern.exec(renderedContent)) !== null) {
-      if (match.index > lastIndex) {
-        out.push({ kind: 'prose', body: renderedContent.slice(lastIndex, match.index) });
+    for (const match of renderedContent.matchAll(fencePattern)) {
+      const matchIdx = match.index ?? 0;
+      if (matchIdx > lastIndex) {
+        out.push({ kind: 'prose', body: renderedContent.slice(lastIndex, matchIdx) });
       }
       out.push({ kind: 'code', lang: match[1].trim(), body: match[2].replace(/\n$/, '') });
-      lastIndex = fencePattern.lastIndex;
+      lastIndex = matchIdx + match[0].length;
     }
 
     if (lastIndex < renderedContent.length) {
@@ -901,7 +913,10 @@ export function MarkdownView({
         if (lowerLang === 'openapi' || lowerLang === 'swagger') {
           const guessedFormat = seg.body.trim().startsWith('{') ? 'json' : 'yaml';
           return (
-            <div key={idx} className="my-2 max-h-[520px] overflow-hidden rounded-2xl border border-slate-200/90 shadow-2xs">
+            <div
+              key={idx}
+              className="my-2 max-h-[520px] overflow-hidden rounded-2xl border border-slate-200/90 shadow-2xs"
+            >
               <Suspense
                 fallback={
                   <div className="flex items-center gap-2 bg-slate-50/70 px-3.5 py-4 text-xs text-slate-400">

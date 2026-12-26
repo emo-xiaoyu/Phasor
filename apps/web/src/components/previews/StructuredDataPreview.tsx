@@ -60,7 +60,10 @@ function stripJsonComments(raw: string): string {
   return out;
 }
 
-function detectFormat(filePath?: string | null, explicit?: 'json' | 'yaml' | 'toml'): 'json' | 'yaml' | 'toml' {
+function detectFormat(
+  filePath?: string | null,
+  explicit?: 'json' | 'yaml' | 'toml'
+): 'json' | 'yaml' | 'toml' {
   if (explicit) return explicit;
   const lower = (filePath ?? '').toLowerCase();
   if (lower.endsWith('.yaml') || lower.endsWith('.yml')) return 'yaml';
@@ -146,7 +149,8 @@ function JsonTreeNode({
 
   const renderPrimitive = (v: unknown) => {
     if (v === null) return <span className="font-mono text-rose-500">null</span>;
-    if (typeof v === 'boolean') return <span className="font-mono text-amber-600">{String(v)}</span>;
+    if (typeof v === 'boolean')
+      return <span className="font-mono text-amber-600">{String(v)}</span>;
     if (typeof v === 'number') return <span className="font-mono text-sky-600">{String(v)}</span>;
     const str = String(v);
     return (
@@ -202,7 +206,11 @@ function JsonTreeNode({
             title={isZh ? `复制路径: ${jsonPath}` : `Copy JSONPath: ${jsonPath}`}
             className="inline-flex items-center gap-0.5 rounded bg-white px-1.5 py-0.5 font-mono text-[10px] text-slate-500 ring-1 ring-slate-200 hover:text-sky-600"
           >
-            {isCopied ? <Check className="h-2.5 w-2.5 text-emerald-600" /> : <Copy className="h-2.5 w-2.5" />}
+            {isCopied ? (
+              <Check className="h-2.5 w-2.5 text-emerald-600" />
+            ) : (
+              <Copy className="h-2.5 w-2.5" />
+            )}
             <span>Path</span>
           </button>
           <button
@@ -317,7 +325,9 @@ function OpenApiInteractiveView({
           tag: tags,
           summary: String(op.summary ?? ''),
           description: String(op.description ?? ''),
-          parameters: Array.isArray(op.parameters) ? (op.parameters as Array<Record<string, unknown>>) : [],
+          parameters: Array.isArray(op.parameters)
+            ? (op.parameters as Array<Record<string, unknown>>)
+            : [],
           requestBody: op.requestBody,
           responses: (op.responses as Record<string, unknown> | undefined) ?? undefined
         });
@@ -326,7 +336,9 @@ function OpenApiInteractiveView({
     return list;
   }, [spec]);
 
-  const [openIds, setOpenIds] = useState<Set<string>>(() => new Set(endpoints.slice(0, 2).map((e) => e.id)));
+  const [openIds, setOpenIds] = useState<Set<string>>(
+    () => new Set(endpoints.slice(0, 2).map((e) => e.id))
+  );
 
   const filtered = useMemo(() => {
     if (!query) return endpoints;

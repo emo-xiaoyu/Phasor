@@ -38,7 +38,10 @@ const MODEL_PRICING_RULES: Array<{ pattern: RegExp; price: ModelPricePerMillion 
   // Google Gemini family
   { pattern: /gemini.*flash-lite/i, price: { inputUsd: 0.1, outputUsd: 0.4 } },
   { pattern: /gemini.*flash/i, price: { inputUsd: 0.3, outputUsd: 2.5 } },
-  { pattern: /gemini.*pro|gemini.*neon|gemini-3|gemini-4/i, price: { inputUsd: 1.25, outputUsd: 10 } },
+  {
+    pattern: /gemini.*pro|gemini.*neon|gemini-3|gemini-4/i,
+    price: { inputUsd: 1.25, outputUsd: 10 }
+  },
   // DeepSeek family
   { pattern: /deepseek.*r1|deepseek-reasoner/i, price: { inputUsd: 0.55, outputUsd: 2.19 } },
   { pattern: /deepseek/i, price: { inputUsd: 0.27, outputUsd: 1.1 } },
@@ -52,7 +55,10 @@ const MODEL_PRICING_RULES: Array<{ pattern: RegExp; price: ModelPricePerMillion 
 
 const DEFAULT_FALLBACK_PRICE: ModelPricePerMillion = { inputUsd: 2, outputUsd: 8 };
 
-export function resolveReferencePricing(agentId: string, model: string | null | undefined): ModelPricePerMillion {
+export function resolveReferencePricing(
+  agentId: string,
+  model: string | null | undefined
+): ModelPricePerMillion {
   if (agentId === 'simulator') {
     return { inputUsd: 0, outputUsd: 0 };
   }
@@ -79,7 +85,8 @@ export function estimateRunCostUsd(
 ): number {
   if (inputTokens <= 0 && outputTokens <= 0) return 0;
   const price = resolveReferencePricing(agentId, model);
-  const usd = (inputTokens / 1_000_000) * price.inputUsd + (outputTokens / 1_000_000) * price.outputUsd;
+  const usd =
+    (inputTokens / 1_000_000) * price.inputUsd + (outputTokens / 1_000_000) * price.outputUsd;
   return Number.isFinite(usd) ? usd : 0;
 }
 
@@ -97,12 +104,14 @@ function getRepoName(repoPath: string): string {
 }
 
 function classifyToolKind(node: EventNode): string {
-  const rawAcpKind = typeof node.meta?.acpKind === 'string' ? node.meta.acpKind.trim().toLowerCase() : '';
+  const rawAcpKind =
+    typeof node.meta?.acpKind === 'string' ? node.meta.acpKind.trim().toLowerCase() : '';
   if (rawAcpKind) return rawAcpKind;
   const title = `${String(node.meta?.toolName ?? '')} ${node.title}`.toLowerCase();
   if (/(read|view|open|cat|ls|list|stat|outline)/.test(title)) return 'read';
   if (/(edit|write|patch|replace|create|delete|modify|save)/.test(title)) return 'edit';
-  if (/(exec|run|bash|shell|cmd|command|terminal|powershell|npm|pnpm|git)/.test(title)) return 'execute';
+  if (/(exec|run|bash|shell|cmd|command|terminal|powershell|npm|pnpm|git)/.test(title))
+    return 'execute';
   if (/(search|grep|find|glob|web|fetch|browse)/.test(title)) return 'search';
   if (/(think|plan|step|focus)/.test(title)) return 'think';
   return 'other';
@@ -154,7 +163,7 @@ function readTaskTreeStats(treesDir: string, taskId: string): Map<string, Cached
       if (!line.trim()) continue;
       try {
         const node = JSON.parse(line) as EventNode;
-        if (!node || !node.runId) continue;
+        if (!node?.runId) continue;
         if (node.type === 'delegation') {
           const st = ensure(node.runId);
           st.isDelegation = true;
@@ -506,13 +515,12 @@ export function computeUsageAnalytics(params: {
       if (runTree.isDelegation) {
         delegatedRunsCount += 1;
         if (
-        runTree.delegationMode === 'pipeline' ||
-        runTree.delegationMode === 'dag' ||
-        runTree.delegationMode === 'loop'
-      ) {
-        pipelineDelegationsCount += 1;
-      }
-        else parallelDelegationsCount += 1;
+          runTree.delegationMode === 'pipeline' ||
+          runTree.delegationMode === 'dag' ||
+          runTree.delegationMode === 'loop'
+        ) {
+          pipelineDelegationsCount += 1;
+        } else parallelDelegationsCount += 1;
       }
       for (const [kind, cnt] of Object.entries(runTree.toolKinds)) {
         toolKindMap.set(kind, (toolKindMap.get(kind) ?? 0) + cnt);
@@ -614,7 +622,8 @@ export function computeUsageAnalytics(params: {
         completedRuns: st.completedRuns,
         failedRuns: st.failedRuns,
         rateLimitedRuns: st.rateLimitedRuns,
-        successRate: agFinished > 0 ? Number(((st.completedRuns / agFinished) * 100).toFixed(1)) : 0,
+        successRate:
+          agFinished > 0 ? Number(((st.completedRuns / agFinished) * 100).toFixed(1)) : 0,
         inputTokens: st.inputTokens,
         outputTokens: st.outputTokens,
         totalTokens: st.inputTokens + st.outputTokens,
@@ -688,7 +697,8 @@ export function computeUsageAnalytics(params: {
       estimatedCostUsd: roundedUsd,
       estimatedCostCny: roundedCny,
       totalDurationMs,
-      avgDurationMs: durationSampleCount > 0 ? Math.round(totalDurationMs / durationSampleCount) : 0,
+      avgDurationMs:
+        durationSampleCount > 0 ? Math.round(totalDurationMs / durationSampleCount) : 0,
       avgContextUsagePercent:
         contextPctCount > 0 ? Number((contextPctSum / contextPctCount).toFixed(1)) : null,
       activeTasksCount,

@@ -47,11 +47,7 @@ export function buildMobileDiffChunks(
     }
 
     if (!current) continue;
-    if (
-      rawLine.startsWith('index ') ||
-      rawLine.startsWith('--- ') ||
-      rawLine.startsWith('+++ ')
-    ) {
+    if (rawLine.startsWith('index ') || rawLine.startsWith('--- ') || rawLine.startsWith('+++ ')) {
       continue;
     }
 

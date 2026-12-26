@@ -17,7 +17,11 @@ function defaultRunCommand(cmd: string, args: string[], timeoutMs = 10_000): Pro
     try {
       execFile(cmd, args, { timeout: timeoutMs, windowsHide: true }, (err, stdout, stderr) => {
         if (err) {
-          resolve({ ok: false, stdout: String(stdout ?? ''), stderr: String(stderr ?? err.message) });
+          resolve({
+            ok: false,
+            stdout: String(stdout ?? ''),
+            stderr: String(stderr ?? err.message)
+          });
           return;
         }
         resolve({ ok: true, stdout: String(stdout ?? ''), stderr: String(stderr ?? '') });
@@ -71,7 +75,11 @@ export class SandboxDesktopManager {
   }
 
   async getStatus(): Promise<SandboxDesktopStatus> {
-    const dockerVer = await this.runCmd('docker', ['version', '--format', '{{.Server.Version}}'], 3000);
+    const dockerVer = await this.runCmd(
+      'docker',
+      ['version', '--format', '{{.Server.Version}}'],
+      3000
+    );
     if (!dockerVer.ok) {
       return {
         backend: 'none',
@@ -84,7 +92,8 @@ export class SandboxDesktopManager {
         noVncPort: this.noVncPort,
         previewUrl: null,
         startedAt: null,
-        detail: 'Docker daemon not detected. Install/start Docker Desktop to launch an isolated noVNC virtual desktop sandbox.'
+        detail:
+          'Docker daemon not detected. Install/start Docker Desktop to launch an isolated noVNC virtual desktop sandbox.'
       };
     }
 

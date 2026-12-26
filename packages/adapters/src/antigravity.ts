@@ -37,7 +37,9 @@ function resolveAntigravityCliModel(
 ): string {
   const raw = modelInput ? (LEGACY_MODEL_MAP[modelInput] ?? modelInput) : 'gemini-4-neon';
   const discoveredModels =
-    getCachedAgents()?.find((a) => a.id === 'antigravity')?.models ?? antigravityAdapter.models ?? [];
+    getCachedAgents()?.find((a) => a.id === 'antigravity')?.models ??
+    antigravityAdapter.models ??
+    [];
 
   const matchedFamily = discoveredModels.find((m) => m.id === raw);
   if (matchedFamily?.effortVariantMap) {
@@ -145,8 +147,18 @@ export const antigravityAdapter: AgentAdapter = {
         high: 'claude-sonnet-5-5-high'
       }
     },
-    { id: 'gemini-pro-orchestrator-neon', label: 'Orchestrator (Neon)', isDefault: false, supportedEfforts: [] },
-    { id: 'gemini-pro-orchestrator', label: 'Orchestrator (Carbon)', isDefault: false, supportedEfforts: [] }
+    {
+      id: 'gemini-pro-orchestrator-neon',
+      label: 'Orchestrator (Neon)',
+      isDefault: false,
+      supportedEfforts: []
+    },
+    {
+      id: 'gemini-pro-orchestrator',
+      label: 'Orchestrator (Carbon)',
+      isDefault: false,
+      supportedEfforts: []
+    }
   ],
   async run(ctx) {
     // Never spawn agy when discovery already knows it is signed out: native print mode
@@ -332,7 +344,10 @@ export const antigravityAdapter: AgentAdapter = {
                   step.name ??
                   stepType
               );
-              const detail = JSON.stringify(step.tool_info ?? step.input ?? step, null, 2).slice(0, 4000);
+              const detail = JSON.stringify(step.tool_info ?? step.input ?? step, null, 2).slice(
+                0,
+                4000
+              );
               const hasError = Boolean(step.error) || state === 'ERROR' || state === 'FAILED';
               const stepMeta: Record<string, unknown> = {
                 toolName,
@@ -362,28 +377,42 @@ export const antigravityAdapter: AgentAdapter = {
           }
 
           if (evKind === 'result') {
-            const resObj = obj.result as {
-              response?: string;
-              conversation_id?: string;
-              status?: string;
-              usage?: { input_tokens?: number; output_tokens?: number };
-            } | undefined;
+            const resObj = obj.result as
+              | {
+                  response?: string;
+                  conversation_id?: string;
+                  status?: string;
+                  usage?: { input_tokens?: number; output_tokens?: number };
+                }
+              | undefined;
             if (resObj?.conversation_id) {
               ctx.onSessionId?.(resObj.conversation_id);
             }
             if (resObj?.usage) {
-              const inTok = typeof resObj.usage.input_tokens === 'number' ? resObj.usage.input_tokens : null;
-              const outTok = typeof resObj.usage.output_tokens === 'number' ? resObj.usage.output_tokens : null;
+              const inTok =
+                typeof resObj.usage.input_tokens === 'number' ? resObj.usage.input_tokens : null;
+              const outTok =
+                typeof resObj.usage.output_tokens === 'number' ? resObj.usage.output_tokens : null;
               if (inTok !== null || outTok !== null) {
                 ctx.onUsage?.({ inputTokens: inTok, outputTokens: outTok });
               }
             }
             if (streamedThought && ctx.emitDelta) {
-              ctx.emitDelta({ channel: 'thought', title: 'Antigravity Thinking', delta: '', done: true });
+              ctx.emitDelta({
+                channel: 'thought',
+                title: 'Antigravity Thinking',
+                delta: '',
+                done: true
+              });
               streamedThought = false;
             }
             if (streamedResponse && ctx.emitDelta) {
-              ctx.emitDelta({ channel: 'message', title: 'Antigravity Response', delta: '', done: true });
+              ctx.emitDelta({
+                channel: 'message',
+                title: 'Antigravity Response',
+                delta: '',
+                done: true
+              });
               streamedResponse = false;
               return;
             }

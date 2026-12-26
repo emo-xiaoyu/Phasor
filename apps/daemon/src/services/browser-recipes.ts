@@ -141,7 +141,7 @@ export class BrowserRecipeStore {
   }
 
   private resolveTargetDir(worktreePath?: string | null): string {
-    if (worktreePath && worktreePath.trim() && fs.existsSync(worktreePath.trim())) {
+    if (worktreePath?.trim() && fs.existsSync(worktreePath.trim())) {
       return path.join(worktreePath.trim(), '.phasor', 'browser-recipes');
     }
     return this.globalDir;
@@ -178,7 +178,7 @@ export class BrowserRecipeStore {
     for (const r of this.scanDir(this.globalDir)) {
       byName.set(r.name, r);
     }
-    if (worktreePath && worktreePath.trim()) {
+    if (worktreePath?.trim()) {
       for (const r of this.scanDir(this.resolveTargetDir(worktreePath))) {
         byName.set(r.name, r);
       }
@@ -209,7 +209,9 @@ export class BrowserRecipeStore {
       ' */'
     ];
     const hasHeader = /^\s*\/\*\*[\s\S]*?\*\//.test(params.code);
-    const content = hasHeader ? params.code : `${headerLines.join('\n')}\n\n${params.code.trim()}\n`;
+    const content = hasHeader
+      ? params.code
+      : `${headerLines.join('\n')}\n\n${params.code.trim()}\n`;
 
     fs.writeFileSync(filePath, content, 'utf8');
     const stat = fs.statSync(filePath);
@@ -224,7 +226,10 @@ export class BrowserRecipeStore {
     };
   }
 
-  readRecipe(name: string, worktreePath?: string | null): { summary: BrowserRecipeSummary; code: string } {
+  readRecipe(
+    name: string,
+    worktreePath?: string | null
+  ): { summary: BrowserRecipeSummary; code: string } {
     const slug = sanitizeRecipeName(name);
     const candidates = [
       ...(worktreePath ? [path.join(this.resolveTargetDir(worktreePath), `${slug}.mjs`)] : []),

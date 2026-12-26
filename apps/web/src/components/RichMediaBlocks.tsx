@@ -33,13 +33,13 @@ import {
 } from 'lucide-react';
 import { lazy, type ReactNode, Suspense, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { api } from '../api';
 import {
   buildSandboxedWidgetSrcDoc,
   type InlineDocumentUrlKind,
   parseCsvTable,
   sanitizeSvgMarkup
 } from '../lib/previewUtils';
-import { api } from '../api';
 import { usePhasorStore } from '../store';
 import { ContextMenu, type ContextMenuState } from './ContextMenu';
 import { MultiCursorOverlay } from './MultiCursorOverlay';
@@ -52,7 +52,9 @@ export function InlinePreviewCursorLayer({
   code?: string;
 }) {
   const selectedTaskId = usePhasorStore((s) => s.selectedTaskId);
-  const taskRuns = usePhasorStore((s) => (selectedTaskId ? s.runsByTask[selectedTaskId] : undefined));
+  const taskRuns = usePhasorStore((s) =>
+    selectedTaskId ? s.runsByTask[selectedTaskId] : undefined
+  );
   const activeRun = taskRuns?.find((r) => r.status === 'running') ?? null;
   return (
     <MultiCursorOverlay
@@ -257,7 +259,9 @@ export function PreviewModalPortal({
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 bg-[var(--surface-inspector)] px-4 py-2.5 text-xs">
-          <div className="flex min-w-0 items-center gap-2 font-semibold text-slate-800">{title}</div>
+          <div className="flex min-w-0 items-center gap-2 font-semibold text-slate-800">
+            {title}
+          </div>
           <div className="flex flex-wrap items-center gap-1.5">
             {toolbar}
             <button
@@ -412,7 +416,11 @@ export function MermaidDiagramBlock({
             {tab === 'preview' && isStreaming && (
               <div className="flex items-center gap-1.5 border-b border-slate-200/70 bg-slate-50 px-3 py-1.5 text-[10.5px] text-slate-500">
                 <Sparkles className="h-3 w-3 animate-pulse text-indigo-500" />
-                <span>{isZh ? '图表生成中，完成后自动渲染...' : 'Generating diagram, will render once complete...'}</span>
+                <span>
+                  {isZh
+                    ? '图表生成中，完成后自动渲染...'
+                    : 'Generating diagram, will render once complete...'}
+                </span>
               </div>
             )}
             {tab === 'preview' && !isStreaming && error && (
@@ -476,7 +484,9 @@ export function MermaidDiagramBlock({
           onWheel={(e) => {
             if (e.ctrlKey || e.metaKey) {
               e.preventDefault();
-              setZoom((z) => Math.max(0.4, Math.min(3, +(z + (e.deltaY < 0 ? 0.15 : -0.15)).toFixed(2))));
+              setZoom((z) =>
+                Math.max(0.4, Math.min(3, +(z + (e.deltaY < 0 ? 0.15 : -0.15)).toFixed(2)))
+              );
             }
           }}
           className="flex flex-1 items-start justify-center overflow-auto bg-[var(--surface-inspector)] bg-[radial-gradient(var(--color-slate-200)_1px,transparent_1px)] [background-size:18px_18px] p-8"
@@ -523,8 +533,20 @@ export function MermaidDiagramBlock({
             : []),
           {
             id: 'mmd-toggle-tab',
-            label: tab === 'preview' ? (isZh ? '查看源码' : 'View Source') : isZh ? '切换预览' : 'Show Preview',
-            icon: tab === 'preview' ? <Code2 className="h-3.5 w-3.5 text-slate-500" /> : <Eye className="h-3.5 w-3.5 text-sky-600" />,
+            label:
+              tab === 'preview'
+                ? isZh
+                  ? '查看源码'
+                  : 'View Source'
+                : isZh
+                  ? '切换预览'
+                  : 'Show Preview',
+            icon:
+              tab === 'preview' ? (
+                <Code2 className="h-3.5 w-3.5 text-slate-500" />
+              ) : (
+                <Eye className="h-3.5 w-3.5 text-sky-600" />
+              ),
             onSelect: () => setTab((cur) => (cur === 'preview' ? 'code' : 'preview'))
           },
           { kind: 'separator' },
@@ -540,7 +562,8 @@ export function MermaidDiagramBlock({
                   id: 'mmd-download',
                   label: isZh ? '下载为 SVG' : 'Download SVG',
                   icon: <Download className="h-3.5 w-3.5 text-slate-500" />,
-                  onSelect: () => downloadBlobText(svg, `diagram-${Date.now()}.svg`, 'image/svg+xml')
+                  onSelect: () =>
+                    downloadBlobText(svg, `diagram-${Date.now()}.svg`, 'image/svg+xml')
                 }
               ]
             : []),
@@ -550,7 +573,8 @@ export function MermaidDiagramBlock({
                   id: 'mmd-save-ws',
                   label: isZh ? '保存为工作区文件...' : 'Save to Workspace File...',
                   icon: <Save className="h-3.5 w-3.5 text-emerald-600" />,
-                  onSelect: () => void savePreviewToWorkspaceFile(selectedTaskId, 'diagram.mmd', code, isZh)
+                  onSelect: () =>
+                    void savePreviewToWorkspaceFile(selectedTaskId, 'diagram.mmd', code, isZh)
                 }
               ]
             : [])
@@ -619,7 +643,9 @@ export function SvgPreviewBlock({
                   type="button"
                   onClick={() => setTab('preview')}
                   className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-medium transition ${
-                    tab === 'preview' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-500 hover:text-slate-800'
+                    tab === 'preview'
+                      ? 'bg-white text-slate-900 shadow-2xs'
+                      : 'text-slate-500 hover:text-slate-800'
                   }`}
                 >
                   <Eye className="h-3 w-3" />
@@ -629,7 +655,9 @@ export function SvgPreviewBlock({
                   type="button"
                   onClick={() => setTab('code')}
                   className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-medium transition ${
-                    tab === 'code' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-500 hover:text-slate-800'
+                    tab === 'code'
+                      ? 'bg-white text-slate-900 shadow-2xs'
+                      : 'text-slate-500 hover:text-slate-800'
                   }`}
                 >
                   <Code2 className="h-3 w-3" />
@@ -654,7 +682,9 @@ export function SvgPreviewBlock({
               )}
               <button
                 type="button"
-                onClick={() => downloadBlobText(safeSvg, `graphic-${Date.now()}.svg`, 'image/svg+xml')}
+                onClick={() =>
+                  downloadBlobText(safeSvg, `graphic-${Date.now()}.svg`, 'image/svg+xml')
+                }
                 className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium text-slate-500 transition hover:bg-slate-100 hover:text-slate-800"
               >
                 <Download className="h-3 w-3" />
@@ -665,7 +695,11 @@ export function SvgPreviewBlock({
                 onClick={() => void handleCopy()}
                 className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium text-slate-500 transition hover:bg-slate-100 hover:text-slate-800"
               >
-                {copied ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
+                {copied ? (
+                  <Check className="h-3 w-3 text-emerald-600" />
+                ) : (
+                  <Copy className="h-3 w-3" />
+                )}
                 <span>{copied ? (isZh ? '已复制' : 'Copied') : isZh ? '复制' : 'Copy'}</span>
               </button>
             </div>
@@ -712,7 +746,9 @@ export function SvgPreviewBlock({
             )}
             <button
               type="button"
-              onClick={() => downloadBlobText(safeSvg, `graphic-${Date.now()}.svg`, 'image/svg+xml')}
+              onClick={() =>
+                downloadBlobText(safeSvg, `graphic-${Date.now()}.svg`, 'image/svg+xml')
+              }
               title={isZh ? '导出 SVG' : 'Export SVG'}
               className="inline-flex items-center rounded-full p-1 text-slate-500 transition hover:bg-slate-100 hover:text-slate-900"
             >
@@ -724,7 +760,11 @@ export function SvgPreviewBlock({
               title={copied ? (isZh ? '已复制' : 'Copied') : isZh ? '复制源码' : 'Copy'}
               className="inline-flex items-center rounded-full p-1 text-slate-500 transition hover:bg-slate-100 hover:text-slate-900"
             >
-              {copied ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
+              {copied ? (
+                <Check className="h-3 w-3 text-emerald-600" />
+              ) : (
+                <Copy className="h-3 w-3" />
+              )}
             </button>
           </FloatingPreviewCapsule>
         )}
@@ -773,7 +813,9 @@ export function SvgPreviewBlock({
                   type="button"
                   onClick={() => setBgMode(mode)}
                   className={`rounded-md px-2 py-0.5 font-medium transition ${
-                    bgMode === mode ? 'bg-violet-50 text-violet-700' : 'text-slate-500 hover:text-slate-800'
+                    bgMode === mode
+                      ? 'bg-violet-50 text-violet-700'
+                      : 'text-slate-500 hover:text-slate-800'
                   }`}
                 >
                   {mode === 'dot'
@@ -813,7 +855,9 @@ export function SvgPreviewBlock({
             </button>
             <button
               type="button"
-              onClick={() => downloadBlobText(safeSvg, `graphic-${Date.now()}.svg`, 'image/svg+xml')}
+              onClick={() =>
+                downloadBlobText(safeSvg, `graphic-${Date.now()}.svg`, 'image/svg+xml')
+              }
               className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 transition hover:bg-slate-100"
             >
               <Download className="h-3.5 w-3.5" />
@@ -826,7 +870,9 @@ export function SvgPreviewBlock({
           onWheel={(e) => {
             if (e.ctrlKey || e.metaKey) {
               e.preventDefault();
-              setZoom((z) => Math.max(0.25, Math.min(4, +(z + (e.deltaY < 0 ? 0.15 : -0.15)).toFixed(2))));
+              setZoom((z) =>
+                Math.max(0.25, Math.min(4, +(z + (e.deltaY < 0 ? 0.15 : -0.15)).toFixed(2)))
+              );
             }
           }}
           className={`flex flex-1 items-center justify-center overflow-auto p-8 ${stageBgClass}`}
@@ -870,8 +916,20 @@ export function SvgPreviewBlock({
           },
           {
             id: 'svg-toggle-tab',
-            label: tab === 'preview' ? (isZh ? '查看源码' : 'View Source') : isZh ? '切换预览' : 'Show Preview',
-            icon: tab === 'preview' ? <Code2 className="h-3.5 w-3.5 text-slate-500" /> : <Eye className="h-3.5 w-3.5 text-sky-600" />,
+            label:
+              tab === 'preview'
+                ? isZh
+                  ? '查看源码'
+                  : 'View Source'
+                : isZh
+                  ? '切换预览'
+                  : 'Show Preview',
+            icon:
+              tab === 'preview' ? (
+                <Code2 className="h-3.5 w-3.5 text-slate-500" />
+              ) : (
+                <Eye className="h-3.5 w-3.5 text-sky-600" />
+              ),
             onSelect: () => setTab((cur) => (cur === 'preview' ? 'code' : 'preview'))
           },
           { kind: 'separator' },
@@ -893,7 +951,8 @@ export function SvgPreviewBlock({
                   id: 'svg-save-ws',
                   label: isZh ? '保存为工作区文件...' : 'Save to Workspace File...',
                   icon: <Save className="h-3.5 w-3.5 text-emerald-600" />,
-                  onSelect: () => void savePreviewToWorkspaceFile(selectedTaskId, 'graphic.svg', code, isZh)
+                  onSelect: () =>
+                    void savePreviewToWorkspaceFile(selectedTaskId, 'graphic.svg', code, isZh)
                 }
               ]
             : [])
@@ -927,7 +986,9 @@ export function HtmlWidgetPreviewBlock({
   const [reloadNonce, setReloadNonce] = useState(0);
   const [copied, setCopied] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
-  const [modalViewport, setModalViewport] = useState<'auto' | 'desktop' | 'tablet' | 'mobile'>('auto');
+  const [modalViewport, setModalViewport] = useState<'auto' | 'desktop' | 'tablet' | 'mobile'>(
+    'auto'
+  );
   const [modalZoom, setModalZoom] = useState(1);
   const [modalTab, setModalTab] = useState<'preview' | 'code'>('preview');
   const selectedTaskId = usePhasorStore((s) => s.selectedTaskId);
@@ -943,7 +1004,8 @@ export function HtmlWidgetPreviewBlock({
   }, [defaultPreview]);
 
   const inlineSrcDoc = useMemo(
-    () => buildSandboxedWidgetSrcDoc(code, widgetId, { mode: fillHeight ? 'fullscreen' : 'inline' }),
+    () =>
+      buildSandboxedWidgetSrcDoc(code, widgetId, { mode: fillHeight ? 'fullscreen' : 'inline' }),
     [code, widgetId, fillHeight]
   );
 
@@ -956,7 +1018,11 @@ export function HtmlWidgetPreviewBlock({
     if (fillHeight) return;
     const onMessage = (evt: MessageEvent) => {
       const data = evt.data as { type?: string; id?: string; height?: number } | null;
-      if (data?.type === 'phasor-widget-height' && data.id === widgetId && typeof data.height === 'number') {
+      if (
+        data?.type === 'phasor-widget-height' &&
+        data.id === widgetId &&
+        typeof data.height === 'number'
+      ) {
         const clamped = Math.max(120, Math.min(680, Math.ceil(data.height)));
         setHeight((prev) => (Math.abs(prev - clamped) > 2 ? clamped : prev));
       }
@@ -1012,7 +1078,9 @@ export function HtmlWidgetPreviewBlock({
                     setTab('preview');
                   }}
                   className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-medium transition ${
-                    tab === 'preview' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-500 hover:text-slate-800'
+                    tab === 'preview'
+                      ? 'bg-white text-slate-900 shadow-2xs'
+                      : 'text-slate-500 hover:text-slate-800'
                   }`}
                 >
                   <Eye className="h-3 w-3" />
@@ -1025,7 +1093,9 @@ export function HtmlWidgetPreviewBlock({
                     setTab('code');
                   }}
                   className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-medium transition ${
-                    tab === 'code' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-500 hover:text-slate-800'
+                    tab === 'code'
+                      ? 'bg-white text-slate-900 shadow-2xs'
+                      : 'text-slate-500 hover:text-slate-800'
                   }`}
                 >
                   <Code2 className="h-3 w-3" />
@@ -1066,7 +1136,11 @@ export function HtmlWidgetPreviewBlock({
                 onClick={() => void handleCopy()}
                 className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium text-slate-500 transition hover:bg-slate-100 hover:text-slate-800"
               >
-                {copied ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
+                {copied ? (
+                  <Check className="h-3 w-3 text-emerald-600" />
+                ) : (
+                  <Copy className="h-3 w-3" />
+                )}
                 <span>{copied ? (isZh ? '已复制' : 'Copied') : isZh ? '复制' : 'Copy'}</span>
               </button>
             </div>
@@ -1135,7 +1209,11 @@ export function HtmlWidgetPreviewBlock({
               title={copied ? (isZh ? '已复制' : 'Copied') : isZh ? '复制源码' : 'Copy'}
               className="inline-flex items-center rounded-full p-1 text-slate-500 transition hover:bg-slate-100 hover:text-slate-900"
             >
-              {copied ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
+              {copied ? (
+                <Check className="h-3 w-3 text-emerald-600" />
+              ) : (
+                <Copy className="h-3 w-3" />
+              )}
             </button>
           </FloatingPreviewCapsule>
         )}
@@ -1168,11 +1246,19 @@ export function HtmlWidgetPreviewBlock({
             <InlinePreviewCursorLayer isStreaming={isStreaming} code={code} />
           </div>
         ) : (
-          <div className={fillHeight ? 'relative flex min-h-0 flex-1 flex-col bg-slate-50/70' : 'relative bg-slate-50/70'}>
+          <div
+            className={
+              fillHeight
+                ? 'relative flex min-h-0 flex-1 flex-col bg-slate-50/70'
+                : 'relative bg-slate-50/70'
+            }
+          >
             {tab === 'preview' && isStreaming && (
               <div className="flex items-center gap-1.5 border-b border-slate-200/70 bg-slate-50 px-3 py-1.5 pr-28 text-[10.5px] text-slate-500">
                 <Sparkles className="h-3 w-3 animate-pulse text-indigo-500" />
-                <span>{isZh ? '交互组件生成中，完成后自动渲染...' : 'Generating interactive preview...'}</span>
+                <span>
+                  {isZh ? '交互组件生成中，完成后自动渲染...' : 'Generating interactive preview...'}
+                </span>
               </div>
             )}
             {isStreaming && <InlinePreviewCursorLayer isStreaming={isStreaming} code={code} />}
@@ -1193,7 +1279,9 @@ export function HtmlWidgetPreviewBlock({
         title={
           <>
             <Sparkles className="h-3.5 w-3.5 text-sky-600" />
-            <span>{isZh ? '交互式 UI 预览（沙箱隔离）' : 'Interactive UI Preview (Sandboxed)'}</span>
+            <span>
+              {isZh ? '交互式 UI 预览（沙箱隔离）' : 'Interactive UI Preview (Sandboxed)'}
+            </span>
           </>
         }
         toolbar={
@@ -1203,7 +1291,9 @@ export function HtmlWidgetPreviewBlock({
                 type="button"
                 onClick={() => setModalTab('preview')}
                 className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-medium transition ${
-                  modalTab === 'preview' ? 'bg-sky-50 text-sky-700' : 'text-slate-500 hover:text-slate-800'
+                  modalTab === 'preview'
+                    ? 'bg-sky-50 text-sky-700'
+                    : 'text-slate-500 hover:text-slate-800'
                 }`}
               >
                 <Eye className="h-3 w-3" />
@@ -1213,7 +1303,9 @@ export function HtmlWidgetPreviewBlock({
                 type="button"
                 onClick={() => setModalTab('code')}
                 className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-medium transition ${
-                  modalTab === 'code' ? 'bg-slate-100 text-slate-900' : 'text-slate-500 hover:text-slate-800'
+                  modalTab === 'code'
+                    ? 'bg-slate-100 text-slate-900'
+                    : 'text-slate-500 hover:text-slate-800'
                 }`}
               >
                 <Code2 className="h-3 w-3" />
@@ -1355,8 +1447,20 @@ export function HtmlWidgetPreviewBlock({
           },
           {
             id: 'html-toggle-tab',
-            label: tab === 'preview' ? (isZh ? '查看 HTML 源码' : 'View HTML Source') : isZh ? '切换交互预览' : 'Show Preview',
-            icon: tab === 'preview' ? <Code2 className="h-3.5 w-3.5 text-slate-500" /> : <Eye className="h-3.5 w-3.5 text-sky-600" />,
+            label:
+              tab === 'preview'
+                ? isZh
+                  ? '查看 HTML 源码'
+                  : 'View HTML Source'
+                : isZh
+                  ? '切换交互预览'
+                  : 'Show Preview',
+            icon:
+              tab === 'preview' ? (
+                <Code2 className="h-3.5 w-3.5 text-slate-500" />
+              ) : (
+                <Eye className="h-3.5 w-3.5 text-sky-600" />
+              ),
             onSelect: () => {
               userToggledTabRef.current = true;
               setTab((cur) => (cur === 'preview' ? 'code' : 'preview'));
@@ -1381,7 +1485,8 @@ export function HtmlWidgetPreviewBlock({
                   id: 'html-save-ws',
                   label: isZh ? '保存为工作区文件...' : 'Save to Workspace File...',
                   icon: <Save className="h-3.5 w-3.5 text-emerald-600" />,
-                  onSelect: () => void savePreviewToWorkspaceFile(selectedTaskId, 'preview.html', code, isZh)
+                  onSelect: () =>
+                    void savePreviewToWorkspaceFile(selectedTaskId, 'preview.html', code, isZh)
                 }
               ]
             : [])
@@ -1412,7 +1517,9 @@ export function InlineImageCard({
   const [bgMode, setBgMode] = useState<'checker' | 'light' | 'dark'>('checker');
   const [naturalSize, setNaturalSize] = useState<{ w: number; h: number } | null>(null);
   const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
-  const dragRef = useRef<{ startX: number; startY: number; origX: number; origY: number } | null>(null);
+  const dragRef = useRef<{ startX: number; startY: number; origX: number; origY: number } | null>(
+    null
+  );
 
   if (failed) {
     return (
@@ -1522,7 +1629,9 @@ export function InlineImageCard({
         title={
           <>
             <ImageIcon className="h-3.5 w-3.5 shrink-0 text-sky-600" />
-            <span className="truncate">{alt || rawPath || (isZh ? '图片预览' : 'Image Preview')}</span>
+            <span className="truncate">
+              {alt || rawPath || (isZh ? '图片预览' : 'Image Preview')}
+            </span>
             {naturalSize && (
               <span className="rounded-md bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-normal text-slate-500">
                 {naturalSize.w} × {naturalSize.h}
@@ -1539,7 +1648,9 @@ export function InlineImageCard({
                   type="button"
                   onClick={() => setBgMode(mode)}
                   className={`rounded-md px-2 py-0.5 font-medium transition ${
-                    bgMode === mode ? 'bg-sky-50 text-sky-700' : 'text-slate-500 hover:text-slate-800'
+                    bgMode === mode
+                      ? 'bg-sky-50 text-sky-700'
+                      : 'text-slate-500 hover:text-slate-800'
                   }`}
                 >
                   {mode === 'checker'
@@ -1673,7 +1784,12 @@ export function InlineVideoCard({
           <span>{isZh ? '下载' : 'Download'}</span>
         </a>
       </div>
-      <video src={src} controls preload="metadata" className="block max-h-[420px] w-full bg-slate-950" />
+      <video
+        src={src}
+        controls
+        preload="metadata"
+        className="block max-h-[420px] w-full bg-slate-950"
+      />
     </div>
   );
 }
@@ -1754,7 +1870,9 @@ export function MathFormula({
   return html ? (
     <span className="mx-0.5 inline-block align-middle" dangerouslySetInnerHTML={{ __html: html }} />
   ) : (
-    <code className="rounded bg-slate-100 px-1 py-0.5 font-mono text-[12px] text-slate-800">{expr}</code>
+    <code className="rounded bg-slate-100 px-1 py-0.5 font-mono text-[12px] text-slate-800">
+      {expr}
+    </code>
   );
 }
 
@@ -1807,7 +1925,8 @@ export function CsvTablePreview({
         <span className="inline-flex items-center gap-1.5 font-medium text-slate-600">
           <Table2 className="h-3.5 w-3.5 text-emerald-600" />
           <span>
-            {parsed.rows.length} {isZh ? '行' : 'rows'} × {parsed.headers.length} {isZh ? '列' : 'cols'}
+            {parsed.rows.length} {isZh ? '行' : 'rows'} × {parsed.headers.length}{' '}
+            {isZh ? '列' : 'cols'}
           </span>
         </span>
         <div className="relative w-52">
@@ -2083,7 +2202,7 @@ export function InlineDocumentPreviewCard({
       .replace(/[#?].*$/, '')
       .split(/[/\\]/)
       .pop() || 'document';
-  const displayTitle = label && label.trim() ? label.trim() : fileName;
+  const displayTitle = label?.trim() ? label.trim() : fileName;
   const meta = DOC_BADGE_META[kind];
   const needsHeaderDownload = kind === 'word' || kind === 'pdf' || kind === 'csv';
 
@@ -2098,7 +2217,12 @@ export function InlineDocumentPreviewCard({
             </div>
           }
         >
-          <LazyExcelPreview src={effectiveSrc} fileName={fileName} embedded={!isModal} isZh={isZh} />
+          <LazyExcelPreview
+            src={effectiveSrc}
+            fileName={fileName}
+            embedded={!isModal}
+            isZh={isZh}
+          />
         </Suspense>
       );
     }
@@ -2112,7 +2236,12 @@ export function InlineDocumentPreviewCard({
             </div>
           }
         >
-          <LazyWordDocxPreview src={effectiveSrc} fileName={fileName} embedded={!isModal} isZh={isZh} />
+          <LazyWordDocxPreview
+            src={effectiveSrc}
+            fileName={fileName}
+            embedded={!isModal}
+            isZh={isZh}
+          />
         </Suspense>
       );
     }
@@ -2131,7 +2260,9 @@ export function InlineDocumentPreviewCard({
       );
     }
     if (kind === 'pdf') {
-      return <PdfEmbedPreview src={effectiveSrc} fileName={fileName} embedded={!isModal} isZh={isZh} />;
+      return (
+        <PdfEmbedPreview src={effectiveSrc} fileName={fileName} embedded={!isModal} isZh={isZh} />
+      );
     }
     return <InlineCsvUrlPreview src={effectiveSrc} fileName={fileName} isZh={isZh} />;
   };
@@ -2153,7 +2284,10 @@ export function InlineDocumentPreviewCard({
               )}
               {meta.tag}
             </span>
-            <span className="truncate text-[12px] font-medium text-slate-800" title={rawPath ?? fileName}>
+            <span
+              className="truncate text-[12px] font-medium text-slate-800"
+              title={rawPath ?? fileName}
+            >
               {displayTitle}
             </span>
           </div>
@@ -2197,7 +2331,15 @@ export function InlineDocumentPreviewCard({
             <button
               type="button"
               onClick={() => setCollapsed((v) => !v)}
-              title={collapsed ? (isZh ? '展开预览' : 'Expand preview') : isZh ? '折叠预览' : 'Collapse preview'}
+              title={
+                collapsed
+                  ? isZh
+                    ? '展开预览'
+                    : 'Expand preview'
+                  : isZh
+                    ? '折叠预览'
+                    : 'Collapse preview'
+              }
               className="inline-flex items-center gap-0.5 rounded-lg border border-transparent px-1.5 py-0.5 text-[11px] font-medium text-slate-500 transition hover:border-slate-200 hover:bg-white hover:text-slate-800"
             >
               <ChevronDown

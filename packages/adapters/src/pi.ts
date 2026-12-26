@@ -325,7 +325,10 @@ export function ensurePhasorPiSubagentExtensionFile(): string {
   const extDir = path.join(os.homedir(), '.phasor', 'pi-extensions');
   fs.mkdirSync(extDir, { recursive: true });
   const extFile = path.join(extDir, 'phasor-subagent.mjs');
-  if (!fs.existsSync(extFile) || fs.readFileSync(extFile, 'utf8') !== PHASOR_PI_SUBAGENT_EXTENSION_SOURCE) {
+  if (
+    !fs.existsSync(extFile) ||
+    fs.readFileSync(extFile, 'utf8') !== PHASOR_PI_SUBAGENT_EXTENSION_SOURCE
+  ) {
     fs.writeFileSync(extFile, PHASOR_PI_SUBAGENT_EXTENSION_SOURCE, 'utf8');
   }
   return extFile;
@@ -983,14 +986,17 @@ export function ensurePhasorPiWorkbenchExtensionFile(): string {
   const extDir = path.join(os.homedir(), '.phasor', 'pi-extensions');
   fs.mkdirSync(extDir, { recursive: true });
   const extFile = path.join(extDir, 'phasor-workbench.mjs');
-  if (!fs.existsSync(extFile) || fs.readFileSync(extFile, 'utf8') !== PHASOR_PI_WORKBENCH_EXTENSION_SOURCE) {
+  if (
+    !fs.existsSync(extFile) ||
+    fs.readFileSync(extFile, 'utf8') !== PHASOR_PI_WORKBENCH_EXTENSION_SOURCE
+  ) {
     fs.writeFileSync(extFile, PHASOR_PI_WORKBENCH_EXTENSION_SOURCE, 'utf8');
   }
   return extFile;
 }
 
 function resolvePiSessionFile(resumeSessionId?: string | null): string {
-  if (resumeSessionId && resumeSessionId.trim()) {
+  if (resumeSessionId?.trim()) {
     return resumeSessionId;
   }
   const sessionsDir = path.join(os.homedir(), '.phasor', 'pi-sessions');
@@ -1017,10 +1023,30 @@ export const piAdapter: AgentAdapter = {
   commandName: 'pi',
   defaultModel: 'sonnet',
   models: [
-    { id: 'sonnet', label: 'Claude Sonnet', isDefault: true, supportedEfforts: ['low', 'medium', 'high', 'xhigh'] },
-    { id: 'sonnet:high', label: 'Sonnet · High Thinking', isDefault: false, supportedEfforts: ['low', 'medium', 'high', 'xhigh'] },
-    { id: 'openai/gpt-5.4', label: 'GPT-5.4', isDefault: false, supportedEfforts: ['low', 'medium', 'high', 'xhigh'] },
-    { id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro', isDefault: false, supportedEfforts: ['low', 'medium', 'high', 'xhigh'] }
+    {
+      id: 'sonnet',
+      label: 'Claude Sonnet',
+      isDefault: true,
+      supportedEfforts: ['low', 'medium', 'high', 'xhigh']
+    },
+    {
+      id: 'sonnet:high',
+      label: 'Sonnet · High Thinking',
+      isDefault: false,
+      supportedEfforts: ['low', 'medium', 'high', 'xhigh']
+    },
+    {
+      id: 'openai/gpt-5.4',
+      label: 'GPT-5.4',
+      isDefault: false,
+      supportedEfforts: ['low', 'medium', 'high', 'xhigh']
+    },
+    {
+      id: 'gemini-2.5-pro',
+      label: 'Gemini 2.5 Pro',
+      isDefault: false,
+      supportedEfforts: ['low', 'medium', 'high', 'xhigh']
+    }
   ],
   async run(ctx) {
     ctx.onTransportUsed?.('stream-json');
@@ -1107,7 +1133,7 @@ export const piAdapter: AgentAdapter = {
       piEnvOverrides.PHASOR_PROVIDER_API_KEY = ctx.providerConfig.apiKey;
     } else {
       const explicitProvider = ctx.envOverrides.PHASOR_PI_PROVIDER?.trim();
-      if (ctx.model && ctx.model.includes('/')) {
+      if (ctx.model?.includes('/')) {
         const slash = ctx.model.indexOf('/');
         const modelProvider = ctx.model.slice(0, slash);
         const modelId = ctx.model.slice(slash + 1);
@@ -1131,7 +1157,9 @@ export const piAdapter: AgentAdapter = {
     if (ctx.reasoningEffort && allowThinkingFlag) {
       args.push(
         '--thinking',
-        ctx.reasoningEffort === 'max' || ctx.reasoningEffort === 'ultra' ? 'xhigh' : ctx.reasoningEffort
+        ctx.reasoningEffort === 'max' || ctx.reasoningEffort === 'ultra'
+          ? 'xhigh'
+          : ctx.reasoningEffort
       );
     }
 
@@ -1182,17 +1210,28 @@ export const piAdapter: AgentAdapter = {
               fatalPiError = null;
               sawRateLimit = false;
             }
-          } else if (type === 'message_end' || type === 'turn_end' || type === 'assistant_message') {
+          } else if (
+            type === 'message_end' ||
+            type === 'turn_end' ||
+            type === 'assistant_message'
+          ) {
             const hadStreamed = streamedMessage;
             flushStreams();
 
-            const msg = obj.message as {
-              role?: string;
-              stopReason?: string;
-              errorMessage?: string;
-              usage?: { input?: number; output?: number; input_tokens?: number; output_tokens?: number };
-              content?: Array<{ type?: string; text?: string; thinking?: string }>;
-            } | undefined;
+            const msg = obj.message as
+              | {
+                  role?: string;
+                  stopReason?: string;
+                  errorMessage?: string;
+                  usage?: {
+                    input?: number;
+                    output?: number;
+                    input_tokens?: number;
+                    output_tokens?: number;
+                  };
+                  content?: Array<{ type?: string; text?: string; thinking?: string }>;
+                }
+              | undefined;
 
             if (msg?.role && msg.role !== 'assistant') {
               return;
@@ -1322,7 +1361,9 @@ export const piAdapter: AgentAdapter = {
                 }
               | undefined;
             const subEv = partial?.details?.subagentEvent;
-            const subRole = partial?.details?.role ? String(partial.details.role).trim() : undefined;
+            const subRole = partial?.details?.role
+              ? String(partial.details.role).trim()
+              : undefined;
             if (parentToolUseId && subEv?.kind) {
               if (subEv.kind === 'tool_call' && subEv.toolName) {
                 ctx.emit({
@@ -1375,7 +1416,10 @@ export const piAdapter: AgentAdapter = {
           } else if (type === 'tool_execution_end') {
             const toolName = String(obj.toolName ?? 'tool');
             const toolCallId = obj.toolCallId ? String(obj.toolCallId) : undefined;
-            const rawResult = obj.result as { content?: Array<{ text?: string }>; details?: { role?: string } } | string | undefined;
+            const rawResult = obj.result as
+              | { content?: Array<{ text?: string }>; details?: { role?: string } }
+              | string
+              | undefined;
             const subRole =
               rawResult && typeof rawResult === 'object' && rawResult.details?.role
                 ? String(rawResult.details.role).trim()

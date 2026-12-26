@@ -2,8 +2,8 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { type EventNode, type Task, TaskSchema, UnifiedProviderSchema } from '@phasor/protocol';
 import { afterEach, describe, expect, it } from 'vitest';
-import { TaskSchema, UnifiedProviderSchema, type EventNode, type Task } from '@phasor/protocol';
 import {
   buildAgentSwitchContextPrompt,
   captureGitDiff,
@@ -56,7 +56,10 @@ describe('LocalSecretVault', () => {
   });
 
   it('refuses to regenerate when an existing master key file cannot be read', () => {
-    if (process.platform === 'win32' || (typeof process.getuid === 'function' && process.getuid() === 0)) {
+    if (
+      process.platform === 'win32' ||
+      (typeof process.getuid === 'function' && process.getuid() === 0)
+    ) {
       return;
     }
     const dir = makeTempDir();
@@ -107,7 +110,10 @@ describe('PhasorStore', () => {
   });
 
   it('retains dirty flag when flushSync fails and persists cleanly once writable again', () => {
-    if (process.platform === 'win32' || (typeof process.getuid === 'function' && process.getuid() === 0)) {
+    if (
+      process.platform === 'win32' ||
+      (typeof process.getuid === 'function' && process.getuid() === 0)
+    ) {
       return;
     }
     const dir = makeTempDir();

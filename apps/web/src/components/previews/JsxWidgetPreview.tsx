@@ -314,7 +314,9 @@ export function JsxWidgetPreview({
   const [nonce, setNonce] = useState(0);
   const [copied, setCopied] = useState(false);
   const [expanded, setExpanded] = useState(false);
-  const [modalViewport, setModalViewport] = useState<'auto' | 'desktop' | 'tablet' | 'mobile'>('auto');
+  const [modalViewport, setModalViewport] = useState<'auto' | 'desktop' | 'tablet' | 'mobile'>(
+    'auto'
+  );
   const [modalZoom, setModalZoom] = useState(1);
   const [modalTab, setModalTab] = useState<'preview' | 'code'>('preview');
 
@@ -460,7 +462,9 @@ ${
                   type="button"
                   onClick={() => setTab('preview')}
                   className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-medium transition ${
-                    tab === 'preview' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-500 hover:text-slate-800'
+                    tab === 'preview'
+                      ? 'bg-white text-slate-900 shadow-2xs'
+                      : 'text-slate-500 hover:text-slate-800'
                   }`}
                 >
                   <Eye className="h-3 w-3" />
@@ -470,7 +474,9 @@ ${
                   type="button"
                   onClick={() => setTab('code')}
                   className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-medium transition ${
-                    tab === 'code' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-500 hover:text-slate-800'
+                    tab === 'code'
+                      ? 'bg-white text-slate-900 shadow-2xs'
+                      : 'text-slate-500 hover:text-slate-800'
                   }`}
                 >
                   <Code2 className="h-3 w-3" />
@@ -511,12 +517,18 @@ ${
                 title={isZh ? '复制源码' : 'Copy Code'}
                 className="rounded-md p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
               >
-                {copied ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
+                {copied ? (
+                  <Check className="h-3.5 w-3.5 text-emerald-600" />
+                ) : (
+                  <Copy className="h-3.5 w-3.5" />
+                )}
               </button>
             </div>
           </div>
         ) : (
-          <FloatingPreviewCapsule alwaysVisible={tab === 'code' || isStreaming || Boolean(compileError)}>
+          <FloatingPreviewCapsule
+            alwaysVisible={tab === 'code' || isStreaming || Boolean(compileError)}
+          >
             <button
               type="button"
               onClick={() => setTab('preview')}
@@ -573,7 +585,11 @@ ${
               title={copied ? (isZh ? '已复制' : 'Copied') : isZh ? '复制源码' : 'Copy Code'}
               className="inline-flex items-center rounded-full p-1 text-slate-500 transition hover:bg-slate-100 hover:text-slate-900"
             >
-              {copied ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
+              {copied ? (
+                <Check className="h-3 w-3 text-emerald-600" />
+              ) : (
+                <Copy className="h-3 w-3" />
+              )}
             </button>
           </FloatingPreviewCapsule>
         )}
@@ -588,7 +604,9 @@ ${
           </pre>
         ) : compileError ? (
           <div className="p-3 pt-10 text-xs text-rose-700">
-            <div className="font-semibold">{isZh ? 'JSX/TSX 编译错误' : 'JSX/TSX Compile Error'}</div>
+            <div className="font-semibold">
+              {isZh ? 'JSX/TSX 编译错误' : 'JSX/TSX Compile Error'}
+            </div>
             <pre className="mt-1 overflow-auto rounded-lg bg-rose-50 p-2 font-mono text-[11px]">
               {compileError}
             </pre>
@@ -645,7 +663,9 @@ ${
                 type="button"
                 onClick={() => setModalTab('preview')}
                 className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-medium transition ${
-                  modalTab === 'preview' ? 'bg-sky-50 text-sky-700' : 'text-slate-500 hover:text-slate-800'
+                  modalTab === 'preview'
+                    ? 'bg-sky-50 text-sky-700'
+                    : 'text-slate-500 hover:text-slate-800'
                 }`}
               >
                 <Eye className="h-3 w-3" />
@@ -655,7 +675,9 @@ ${
                 type="button"
                 onClick={() => setModalTab('code')}
                 className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-medium transition ${
-                  modalTab === 'code' ? 'bg-slate-100 text-slate-900' : 'text-slate-500 hover:text-slate-800'
+                  modalTab === 'code'
+                    ? 'bg-slate-100 text-slate-900'
+                    : 'text-slate-500 hover:text-slate-800'
                 }`}
               >
                 <Code2 className="h-3 w-3" />

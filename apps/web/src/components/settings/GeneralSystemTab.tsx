@@ -35,12 +35,12 @@ import {
   TRACE_ICON_PRESETS,
   type TraceIconCategory
 } from '../../lib/trace-icons';
+import { playPhasorChime, usePhasorStore } from '../../store';
 import {
   DELEGATION_HUB_PRESETS,
   DelegationHubIcon,
   type DelegationHubState
 } from '../DelegationHubIcon';
-import { playPhasorChime, usePhasorStore } from '../../store';
 
 export function GeneralSystemTab() {
   const { settings, saveSettings, refreshAgents } = usePhasorStore();
@@ -252,7 +252,9 @@ export function GeneralSystemTab() {
           <div className="flex items-start gap-2">
             <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-violet-600" />
             <div>
-              <div className="font-semibold text-slate-900">{t.settings.generalTab.traceIconLabel}</div>
+              <div className="font-semibold text-slate-900">
+                {t.settings.generalTab.traceIconLabel}
+              </div>
               <div className="mt-0.5 text-[11px] text-slate-500">
                 {t.settings.generalTab.traceIconDesc}
               </div>
@@ -321,9 +323,7 @@ export function GeneralSystemTab() {
                   </div>
                   <span
                     className={`flex h-4 w-4 items-center justify-center rounded-full border ${
-                      active
-                        ? 'border-sky-600 bg-sky-600 text-white'
-                        : 'border-slate-300 bg-white'
+                      active ? 'border-sky-600 bg-sky-600 text-white' : 'border-slate-300 bg-white'
                     }`}
                   >
                     {active && <Check className="h-2.5 w-2.5" />}
@@ -361,12 +361,14 @@ export function GeneralSystemTab() {
               <span className="font-semibold text-slate-700">
                 {locale === 'zh'
                   ? `当前预设「${
-                      TRACE_ICON_PRESETS.find((p) => p.id === (gen.traceIconPreset ?? 'porcelain-mono'))
-                        ?.nameZh ?? '瓷白极简'
+                      TRACE_ICON_PRESETS.find(
+                        (p) => p.id === (gen.traceIconPreset ?? 'porcelain-mono')
+                      )?.nameZh ?? '瓷白极简'
                     }」全部过程图标`
                   : `All trace icons for "${
-                      TRACE_ICON_PRESETS.find((p) => p.id === (gen.traceIconPreset ?? 'porcelain-mono'))
-                        ?.nameEn ?? 'Porcelain Mono'
+                      TRACE_ICON_PRESETS.find(
+                        (p) => p.id === (gen.traceIconPreset ?? 'porcelain-mono')
+                      )?.nameEn ?? 'Porcelain Mono'
                     }"`}
               </span>
               <span className="text-[10.5px] text-slate-400">
@@ -500,7 +502,12 @@ export function GeneralSystemTab() {
         </div>
         <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
           {(
-            ['porcelain-card', 'porcelain-pill', 'editorial-strip', 'editorial-quote'] as ChatBubbleStyle[]
+            [
+              'porcelain-card',
+              'porcelain-pill',
+              'editorial-strip',
+              'editorial-quote'
+            ] as ChatBubbleStyle[]
           ).map((styleId) => {
             const current: ChatBubbleStyle = gen.chatBubbleStyle ?? 'porcelain-card';
             const active = current === styleId;
@@ -586,7 +593,9 @@ export function GeneralSystemTab() {
           {(['tick-minimap', 'numbered-badges', 'off'] as ChatTurnNavStyle[]).map((navId) => {
             const rawCurrent = gen.chatTurnNavStyle ?? 'tick-minimap';
             const current: ChatTurnNavStyle =
-              rawCurrent === 'numbered-badges' || rawCurrent === 'off' ? rawCurrent : 'tick-minimap';
+              rawCurrent === 'numbered-badges' || rawCurrent === 'off'
+                ? rawCurrent
+                : 'tick-minimap';
             const active = current === navId;
             const meta = t.settings.generalTab.chatTurnNavStyles[navId];
             return (
@@ -672,7 +681,9 @@ export function GeneralSystemTab() {
           <div className="flex items-center gap-3">
             <button
               type="button"
-              onClick={() => playPhasorChime(settings.notifications.chimePreset ?? 'crystal', 'milestone')}
+              onClick={() =>
+                playPhasorChime(settings.notifications.chimePreset ?? 'crystal', 'milestone')
+              }
               className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100"
             >
               {t.settings.generalTab.testSound}
@@ -833,7 +844,9 @@ export function GeneralSystemTab() {
             <ShieldCheck className="h-4 w-4 text-emerald-600" />
             <div>
               <div className="font-semibold text-slate-900">
-                {locale === 'zh' ? '系统钥匙串加密保护 (OS Keychain)' : 'OS Keychain Vault Protection'}
+                {locale === 'zh'
+                  ? '系统钥匙串加密保护 (OS Keychain)'
+                  : 'OS Keychain Vault Protection'}
               </div>
               <div className="mt-0.5 text-[11px] text-slate-500">
                 {locale === 'zh'
@@ -864,7 +877,9 @@ export function GeneralSystemTab() {
             <Link2 className="h-4 w-4 text-sky-600" />
             <div>
               <div className="font-semibold text-slate-900">
-                {locale === 'zh' ? '自定义协议深度链接 (phasor://)' : 'Deep Link Protocol (phasor://)'}
+                {locale === 'zh'
+                  ? '自定义协议深度链接 (phasor://)'
+                  : 'Deep Link Protocol (phasor://)'}
               </div>
               <div className="mt-0.5 text-[11px] text-slate-500">
                 {locale === 'zh'

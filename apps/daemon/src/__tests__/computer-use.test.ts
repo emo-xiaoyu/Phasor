@@ -1,8 +1,8 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { type ComputerUseSettings, DEFAULT_SETTINGS } from '@phasor/protocol';
 import { afterEach, describe, expect, it } from 'vitest';
-import { DEFAULT_SETTINGS, type ComputerUseSettings } from '@phasor/protocol';
 import { PhasorRuntime } from '../runtime.js';
 import { createDaemonApp } from '../server.js';
 import {
@@ -204,7 +204,9 @@ describe('Phasor Computer Control & Safety Guardrails', () => {
 
     const resumeRes = await app.request('/api/computer/resume', { method: 'POST' });
     expect(resumeRes.status).toBe(200);
-    expect(((await resumeRes.json()) as { emergencyStopped: boolean }).emergencyStopped).toBe(false);
+    expect(((await resumeRes.json()) as { emergencyStopped: boolean }).emergencyStopped).toBe(
+      false
+    );
 
     // Live skill guide reflects policy
     const guideRes = await app.request('/api/skills/builtin/phasor-computer/guide');

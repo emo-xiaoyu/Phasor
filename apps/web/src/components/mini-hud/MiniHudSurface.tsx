@@ -106,7 +106,14 @@ function QuotaMiniRing({
       className="pointer-events-none absolute inset-0 -rotate-90"
       aria-hidden="true"
     >
-      <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke={trackStroke} strokeWidth={1.55} />
+      <circle
+        cx={size / 2}
+        cy={size / 2}
+        r={r}
+        fill="none"
+        stroke={trackStroke}
+        strokeWidth={1.55}
+      />
       <circle
         cx={size / 2}
         cy={size / 2}
@@ -122,7 +129,13 @@ function QuotaMiniRing({
   );
 }
 
-function MoodStatusDot({ mood, accentHex }: { mood: MiniHudAgentSnapshot['mood']; accentHex: string }) {
+function MoodStatusDot({
+  mood,
+  accentHex
+}: {
+  mood: MiniHudAgentSnapshot['mood'];
+  accentHex: string;
+}) {
   if (mood === 'working') {
     return (
       <span
@@ -163,9 +176,18 @@ function VectorEqualizerBadge({
             : 'bg-white ring-1 ring-slate-200/90'
       }`}
     >
-      <span className="phb-eq-1 inline-block h-2 w-[2px] rounded-full" style={{ backgroundColor: accent }} />
-      <span className="phb-eq-2 inline-block h-2.5 w-[2px] rounded-full" style={{ backgroundColor: accent }} />
-      <span className="phb-eq-3 inline-block h-1.5 w-[2px] rounded-full" style={{ backgroundColor: accent }} />
+      <span
+        className="phb-eq-1 inline-block h-2 w-[2px] rounded-full"
+        style={{ backgroundColor: accent }}
+      />
+      <span
+        className="phb-eq-2 inline-block h-2.5 w-[2px] rounded-full"
+        style={{ backgroundColor: accent }}
+      />
+      <span
+        className="phb-eq-3 inline-block h-1.5 w-[2px] rounded-full"
+        style={{ backgroundColor: accent }}
+      />
     </span>
   );
 }
@@ -538,9 +560,7 @@ export function MiniHudSurface({
                 dark ? 'ring-[#131722]' : alabaster ? 'ring-[#FFFDF9]' : 'ring-white'
               } ${snap.mood === 'approval' ? 'bg-amber-500 animate-pulse' : 'animate-pulse'}`}
               style={
-                snap.mood === 'approval'
-                  ? undefined
-                  : { backgroundColor: skinTokens.accentHex }
+                snap.mood === 'approval' ? undefined : { backgroundColor: skinTokens.accentHex }
               }
             />
           )
@@ -574,8 +594,12 @@ export function MiniHudSurface({
         {tInfo.target && <span className="truncate opacity-85">{tInfo.target}</span>}
         {(tInfo.additions > 0 || tInfo.deletions > 0) && (
           <span className="inline-flex shrink-0 items-center gap-0.5 font-semibold">
-            {tInfo.additions > 0 && <span className="text-emerald-600 dark:text-emerald-400">+{tInfo.additions}</span>}
-            {tInfo.deletions > 0 && <span className="text-rose-600 dark:text-rose-400">-{tInfo.deletions}</span>}
+            {tInfo.additions > 0 && (
+              <span className="text-emerald-600 dark:text-emerald-400">+{tInfo.additions}</span>
+            )}
+            {tInfo.deletions > 0 && (
+              <span className="text-rose-600 dark:text-rose-400">-{tInfo.deletions}</span>
+            )}
           </span>
         )}
       </span>
@@ -639,7 +663,11 @@ export function MiniHudSurface({
             : 'text-slate-300 hover:text-slate-500'
       }`}
     >
-      {isVerticalEdge ? <GripHorizontal className="h-3.5 w-3.5" /> : <GripVertical className="h-3.5 w-3.5" />}
+      {isVerticalEdge ? (
+        <GripHorizontal className="h-3.5 w-3.5" />
+      ) : (
+        <GripVertical className="h-3.5 w-3.5" />
+      )}
     </div>
   );
 
@@ -807,7 +835,7 @@ export function MiniHudSurface({
       const minChord = slotSize + 8;
       const outerCount = Math.max(1, outerItems.length);
       const spanDeg = outerCount <= 1 ? 0 : Math.min(142, Math.max(82, (outerCount - 1) * 26));
-      const stepRad = outerCount <= 1 ? 1 : ((spanDeg * Math.PI) / 180) / (outerCount - 1);
+      const stepRad = outerCount <= 1 ? 1 : (spanDeg * Math.PI) / 180 / (outerCount - 1);
       const arcRadius = dualTrack
         ? 112
         : outerCount <= 1
@@ -851,7 +879,11 @@ export function MiniHudSurface({
           const px = cx + Math.cos(rad) * radius - slotSize / 2;
           const py = cy + Math.sin(rad) * radius - slotSize / 2;
           return (
-            <div key={s.agentId} className="absolute" style={{ left: Math.round(px), top: Math.round(py) }}>
+            <div
+              key={s.agentId}
+              className="absolute"
+              style={{ left: Math.round(px), top: Math.round(py) }}
+            >
               {renderSlotButton(s, baseIndex + idx, botSize)}
             </div>
           );
@@ -933,7 +965,10 @@ export function MiniHudSurface({
       const orbitR =
         satellites.length <= 1
           ? 52
-          : Math.min(68, Math.max(54, Math.ceil(minSatChord / (2 * Math.sin(Math.PI / satellites.length)))));
+          : Math.min(
+              68,
+              Math.max(54, Math.ceil(minSatChord / (2 * Math.sin(Math.PI / satellites.length))))
+            );
       const diam = (orbitR + 24) * 2;
       const cPos = diam / 2;
 
@@ -947,7 +982,14 @@ export function MiniHudSurface({
             className="pointer-events-none absolute inset-0 h-full w-full"
             aria-hidden="true"
           >
-            <circle cx={cPos} cy={cPos} r={orbitR} fill="none" stroke={skinTokens.borderHex} strokeWidth={1} />
+            <circle
+              cx={cPos}
+              cy={cPos}
+              r={orbitR}
+              fill="none"
+              stroke={skinTokens.borderHex}
+              strokeWidth={1}
+            />
             {satellites.map((s, idx) => {
               const rad = ((idx / Math.max(1, satellites.length)) * 360 - 90) * (Math.PI / 180);
               const x2 = cPos + Math.cos(rad) * orbitR;
@@ -1048,7 +1090,9 @@ export function MiniHudSurface({
                 </div>
               </div>
             ))}
-            {split && <div className={isVerticalEdge ? 'mt-1.5' : 'ml-1.5'}>{hubTriggerButton(true)}</div>}
+            {split && (
+              <div className={isVerticalEdge ? 'mt-1.5' : 'ml-1.5'}>{hubTriggerButton(true)}</div>
+            )}
           </div>
         </div>
       );
@@ -1174,7 +1218,9 @@ export function MiniHudSurface({
 
     if (isVerticalEdge) {
       return (
-        <div className={`flex w-[102px] flex-col items-center gap-2 rounded-2xl border p-2.5 backdrop-blur-2xl ${shellCls}`}>
+        <div
+          className={`flex w-[102px] flex-col items-center gap-2 rounded-2xl border p-2.5 backdrop-blur-2xl ${shellCls}`}
+        >
           {featured && renderSlotButton(featured, 0, 28)}
           {featured?.telemetry && (
             <div className="w-full truncate text-center font-mono text-[9px] opacity-80">
@@ -1209,7 +1255,9 @@ export function MiniHudSurface({
     }
 
     return (
-      <div className={`flex items-center gap-2.5 rounded-2xl border px-3 py-2 backdrop-blur-2xl ${shellCls}`}>
+      <div
+        className={`flex items-center gap-2.5 rounded-2xl border px-3 py-2 backdrop-blur-2xl ${shellCls}`}
+      >
         {featured && renderSlotButton(featured, 0, 28)}
         <div className="flex flex-col gap-1">
           <div className="flex items-center gap-1">
@@ -1245,7 +1293,9 @@ export function MiniHudSurface({
                       ? featured.spec.actionsZh[featured.mood]
                       : featured.spec.actionsEn[featured.mood]}
               </span>
-              {featured.quotaPercentUsed !== null && <span>{100 - featured.quotaPercentUsed}%</span>}
+              {featured.quotaPercentUsed !== null && (
+                <span>{100 - featured.quotaPercentUsed}%</span>
+              )}
             </div>
           )}
         </div>
@@ -1256,8 +1306,7 @@ export function MiniHudSurface({
 
   // Focus-Aware 4px Magnetic Breathing Porcelain Edge Line
   if (isFolded) {
-    const edgeGlow =
-      approvalCount > 0 ? '#D97706' : skinTokens.accentHex;
+    const edgeGlow = approvalCount > 0 ? '#D97706' : skinTokens.accentHex;
     const alignCls =
       settings.edge === 'right'
         ? 'justify-end pr-0 pl-2.5 py-2'
@@ -1311,8 +1360,7 @@ export function MiniHudSurface({
           ? 'bottom-full mb-2 left-1/2 -translate-x-1/2'
           : 'right-full mr-2 top-1/2 -translate-y-1/2';
 
-  const filamentColor =
-    collabScene?.mode === 'handoff' ? '#2E6F5E' : skinTokens.accentHex;
+  const filamentColor = collabScene?.mode === 'handoff' ? '#2E6F5E' : skinTokens.accentHex;
 
   return (
     <div

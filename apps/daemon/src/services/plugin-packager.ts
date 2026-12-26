@@ -3,11 +3,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
-import type {
-  PhasorPluginManifest,
-  PluginAuditCheck,
-  PluginPackageResult
-} from '@phasor/protocol';
+import type { PhasorPluginManifest, PluginAuditCheck, PluginPackageResult } from '@phasor/protocol';
 
 const CRC_TABLE = (() => {
   const table = new Uint32Array(256);
@@ -38,7 +34,11 @@ const SKIP_PACKAGE_NAMES = new Set([
   '.env.local'
 ]);
 
-function collectFilesRecursively(rootDir: string, currentDir = rootDir, out: Array<{ rel: string; abs: string }> = []) {
+function collectFilesRecursively(
+  rootDir: string,
+  currentDir = rootDir,
+  out: Array<{ rel: string; abs: string }> = []
+) {
   const entries = fs.readdirSync(currentDir, { withFileTypes: true });
   for (const ent of entries) {
     if (SKIP_PACKAGE_NAMES.has(ent.name)) continue;
@@ -224,9 +224,7 @@ export function packageLocalPluginForMarketplace(opts: {
   const registryEntry = {
     id: manifest.id,
     name:
-      typeof manifest.name === 'string'
-        ? { zh: manifest.name, en: manifest.name }
-        : manifest.name,
+      typeof manifest.name === 'string' ? { zh: manifest.name, en: manifest.name } : manifest.name,
     description:
       typeof manifest.description === 'string'
         ? { zh: manifest.description, en: manifest.description }
@@ -270,7 +268,6 @@ export function packageLocalPluginForMarketplace(opts: {
     auditPassed: !checks.some((c) => c.status === 'fail'),
     checks,
     registryEntryJson: JSON.stringify(registryEntry, null, 2),
-    prGuideUrl:
-      'https://github.com/emo-xiaoyu/Phasor/edit/main/marketplace/registry.json'
+    prGuideUrl: 'https://github.com/emo-xiaoyu/Phasor/edit/main/marketplace/registry.json'
   };
 }

@@ -34,7 +34,10 @@ describe('subagent-trace', () => {
         output_tokens: 340,
         thinking: 'Checking storage.ts for path traversal issues',
         tool_calls: [
-          { name: 'read_file', args: { Path: 'D:/Phasor/packages/core/src/storage.ts', StartLine: 1, EndLine: 80 } },
+          {
+            name: 'read_file',
+            args: { Path: 'D:/Phasor/packages/core/src/storage.ts', StartLine: 1, EndLine: 80 }
+          },
           { name: 'edit_file', args: { Path: 'D:/Phasor/packages/core/src/storage.ts' } },
           { name: 'run_command', args: { CommandLine: 'pnpm test' } }
         ]
@@ -45,9 +48,7 @@ describe('subagent-trace', () => {
         status: 'DONE',
         input_tokens: 400,
         output_tokens: 120,
-        tool_calls: [
-          { name: 'send_message', args: { Message: 'Audit complete: 2 findings.' } }
-        ]
+        tool_calls: [{ name: 'send_message', args: { Message: 'Audit complete: 2 findings.' } }]
       })
     ].join('\n');
 
@@ -213,7 +214,10 @@ describe('subagent-trace', () => {
       JSON.stringify({ type: 'event_msg', payload: { type: 'task_complete' } })
     ].join('\n');
 
-    fs.writeFileSync(path.join(dayDir, `rollout-2026-12-10T10-00-00-${childThreadId}.jsonl`), rolloutJsonl);
+    fs.writeFileSync(
+      path.join(dayDir, `rollout-2026-12-10T10-00-00-${childThreadId}.jsonl`),
+      rolloutJsonl
+    );
 
     const direct = parseCodexRolloutJsonl(rolloutJsonl, {
       threadId: childThreadId,

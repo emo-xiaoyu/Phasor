@@ -80,7 +80,8 @@ export function matchesHotkeyCombo(e: KeyboardEvent, spec: string): boolean {
 
   for (const part of parts) {
     if (part === 'ctrl' || part === 'control') wantCtrl = true;
-    else if (part === 'meta' || part === 'cmd' || part === 'command' || part === 'super') wantMeta = true;
+    else if (part === 'meta' || part === 'cmd' || part === 'command' || part === 'super')
+      wantMeta = true;
     else if (part === 'commandorcontrol' || part === 'cmdorctrl') wantCmdOrCtrl = true;
     else if (part === 'alt' || part === 'option') wantAlt = true;
     else if (part === 'shift') wantShift = true;
@@ -107,7 +108,7 @@ export function matchesHotkeyCombo(e: KeyboardEvent, spec: string): boolean {
 
 export function speakPhasorNotice(text: string, settings?: VoiceSettings): void {
   if (!text.trim()) return;
-  if (!settings || !settings.enabled || settings.ttsEngine !== 'browser-tts') return;
+  if (!settings?.enabled || settings.ttsEngine !== 'browser-tts') return;
   if (!isBrowserTtsSupported()) return;
 
   try {
@@ -120,7 +121,9 @@ export function speakPhasorNotice(text: string, settings?: VoiceSettings): void 
     utterance.rate = Math.max(0.6, Math.min(1.8, settings.ttsRate ?? 1.05));
     if (settings.ttsVoice) {
       const voices = synth.getVoices();
-      const matched = voices.find((v) => v.name === settings.ttsVoice || v.voiceURI === settings.ttsVoice);
+      const matched = voices.find(
+        (v) => v.name === settings.ttsVoice || v.voiceURI === settings.ttsVoice
+      );
       if (matched) utterance.voice = matched;
     }
     synth.speak(utterance);
@@ -308,7 +311,7 @@ export function useVoiceInput(options: UseVoiceInputOptions): UseVoiceInputState
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       acquiringRef.current = false;
       if (!mountedRef.current || seq !== sessionSeqRef.current) {
-        stream.getTracks().forEach((t) => t.stop());
+        for (const t of stream.getTracks()) t.stop();
         return;
       }
       streamRef.current = stream;
@@ -441,7 +444,14 @@ export function useVoiceInput(options: UseVoiceInputOptions): UseVoiceInputState
     } else {
       void startMediaRecorder();
     }
-  }, [listening, settings.enabled, settings.sttEngine, startBrowserSpeech, startMediaRecorder, transcribing]);
+  }, [
+    listening,
+    settings.enabled,
+    settings.sttEngine,
+    startBrowserSpeech,
+    startMediaRecorder,
+    transcribing
+  ]);
 
   const toggle = useCallback(() => {
     if (listening) {

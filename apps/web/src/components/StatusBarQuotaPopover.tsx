@@ -5,13 +5,25 @@ import {
   resolveProviderEndpointForAgent,
   type UnifiedProvider
 } from '@phasor/protocol';
-import { Check, Clock, Cloud, ExternalLink, Loader2, RefreshCw, RotateCcw, SlidersHorizontal, UserCheck, Wallet, X } from 'lucide-react';
+import {
+  Check,
+  Clock,
+  Cloud,
+  ExternalLink,
+  Loader2,
+  RefreshCw,
+  RotateCcw,
+  SlidersHorizontal,
+  UserCheck,
+  Wallet,
+  X
+} from 'lucide-react';
 import { motion } from 'motion/react';
 import { useEffect, useRef, useState } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { api, openExternalBrowserUrl } from '../api';
 import { useI18n } from '../i18n';
 import { popoverUpVariants } from '../lib/motion';
-import { useShallow } from 'zustand/react/shallow';
 import { usePhasorStore } from '../store';
 import { AgentBrandIcon } from './AgentBrandIcon';
 
@@ -70,18 +82,25 @@ export function StatusBarQuotaPopover({
   profiles: QuotaProfile[];
   onClose: () => void;
 }) {
-  const { settings, tasks, selectedTaskId, providerBalances, refreshAgents, bootstrap, openSettings } =
-    usePhasorStore(
-      useShallow((s) => ({
-        settings: s.settings,
-        tasks: s.tasks,
-        selectedTaskId: s.selectedTaskId,
-        providerBalances: s.providerBalances,
-        refreshAgents: s.refreshAgents,
-        bootstrap: s.bootstrap,
-        openSettings: s.openSettings
-      }))
-    );
+  const {
+    settings,
+    tasks,
+    selectedTaskId,
+    providerBalances,
+    refreshAgents,
+    bootstrap,
+    openSettings
+  } = usePhasorStore(
+    useShallow((s) => ({
+      settings: s.settings,
+      tasks: s.tasks,
+      selectedTaskId: s.selectedTaskId,
+      providerBalances: s.providerBalances,
+      refreshAgents: s.refreshAgents,
+      bootstrap: s.bootstrap,
+      openSettings: s.openSettings
+    }))
+  );
   const { t, locale } = useI18n();
   const isZh = locale === 'zh';
   const qText = t.app.quotaPopover;
@@ -128,8 +147,7 @@ export function StatusBarQuotaPopover({
       await api.setDefaultQuota(profile.id);
       if (currentTask && currentTaskMatchesAgent) {
         const modelIsNative =
-          !currentTask.activeModel ||
-          agent.models.some((m) => m.id === currentTask.activeModel);
+          !currentTask.activeModel || agent.models.some((m) => m.id === currentTask.activeModel);
         await api.updateTask(currentTask.id, {
           activeProfileId: profile.id,
           ...(modelIsNative ? {} : { activeModel: agent.defaultModel ?? null })
@@ -316,16 +334,9 @@ export function StatusBarQuotaPopover({
             const remaining = Math.max(0, 100 - used);
             const resetText = formatResetTimestamp(data.resetsAt, locale);
             const barCls =
-              used >= 100
-                ? 'bg-rose-500'
-                : used >= warnThreshold
-                  ? 'bg-amber-500'
-                  : 'bg-sky-500';
+              used >= 100 ? 'bg-rose-500' : used >= warnThreshold ? 'bg-amber-500' : 'bg-sky-500';
             return (
-              <div
-                key={key}
-                className="rounded-xl border border-slate-200/80 bg-slate-50/60 p-2.5"
-              >
+              <div key={key} className="rounded-xl border border-slate-200/80 bg-slate-50/60 p-2.5">
                 <div className="mb-1.5 flex items-center justify-between gap-2">
                   <span className="font-semibold text-slate-800">{title}</span>
                   <span className="font-mono text-[11px] font-semibold text-slate-700">
@@ -386,7 +397,8 @@ export function StatusBarQuotaPopover({
             <div className="mb-1.5 flex items-center justify-between gap-2">
               <span className="font-semibold text-slate-800">{qText.overallQuota}</span>
               <span className="font-mono text-[11px] font-semibold text-slate-700">
-                {qText.usedLabel} {overallUsed}% · {qText.remainingLabel} {Math.max(0, 100 - overallUsed)}%
+                {qText.usedLabel} {overallUsed}% · {qText.remainingLabel}{' '}
+                {Math.max(0, 100 - overallUsed)}%
               </span>
             </div>
             <div className="h-2 w-full overflow-hidden rounded-full bg-slate-200/90">
@@ -471,9 +483,7 @@ export function StatusBarQuotaPopover({
                     className="inline-flex items-center gap-1 rounded-md border border-sky-200 bg-white px-2 py-0.5 text-[10.5px] font-semibold text-sky-700 transition hover:bg-sky-50 disabled:cursor-not-allowed disabled:border-slate-200 disabled:text-slate-400 disabled:hover:bg-white"
                   >
                     {redeemingReset && <Loader2 className="h-2.5 w-2.5 animate-spin" />}
-                    <span>
-                      {redeemingReset ? qText.resetCardRedeeming : qText.resetCardAction}
-                    </span>
+                    <span>{redeemingReset ? qText.resetCardRedeeming : qText.resetCardAction}</span>
                   </button>
                 )}
               </div>
@@ -524,7 +534,9 @@ export function StatusBarQuotaPopover({
                 );
                 const isActive = currentTaskMatchesAgent
                   ? !isProviderActiveOnTask &&
-                    (currentTask?.activeProfileId ? currentTask.activeProfileId === p.id : p.isDefault)
+                    (currentTask?.activeProfileId
+                      ? currentTask.activeProfileId === p.id
+                      : p.isDefault)
                   : p.isDefault;
                 const isSwitching = switchingId === p.id;
                 const dotCls =
@@ -576,7 +588,8 @@ export function StatusBarQuotaPopover({
                       <span className="max-w-[116px] truncate font-mono text-[10px] text-slate-500">
                         {p.balanceInfo?.currency === 'credits' && p.balanceInfo.totalBalance != null
                           ? `${p.balanceInfo.totalBalance} ${isZh ? '积分' : 'pts'}`
-                          : p.balanceInfo?.currency === 'credits' && p.balanceInfo.usedAmount != null
+                          : p.balanceInfo?.currency === 'credits' &&
+                              p.balanceInfo.usedAmount != null
                             ? `${p.balanceInfo.usedAmount} ${isZh ? '积分' : 'pts'}`
                             : (p.balanceInfo?.summaryText ?? `${pct}%`)}
                       </span>

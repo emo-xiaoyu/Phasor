@@ -2,8 +2,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { discoverAgentsAsync } from '../discovery.js';
 import { antigravityAdapter } from '../antigravity.js';
+import { discoverAgentsAsync } from '../discovery.js';
 import {
   buildLocalTokenPlanBalance,
   buildOpenCodeLoginArgs,
@@ -24,7 +24,8 @@ function mockFetchJson(
   responder: (url: string, init?: RequestInit) => { status: number; body: unknown }
 ): typeof fetch {
   return (async (input: RequestInfo | URL, init?: RequestInit) => {
-    const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+    const url =
+      typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
     const { status, body } = responder(url, init);
     return {
       ok: status >= 200 && status < 300,
@@ -42,9 +43,15 @@ describe('live balance and token-plan prober', () => {
   it('detects provider kinds accurately', () => {
     expect(detectBalanceProviderKind('https://api.deepseek.com/anthropic', 'dsh')).toBe('deepseek');
     expect(detectBalanceProviderKind('https://api.z.ai/api/anthropic', 'zai-glm')).toBe('zai');
-    expect(detectBalanceProviderKind('https://open.bigmodel.cn/api/anthropic', 'zhipu-glm')).toBe('zhipu');
-    expect(detectBalanceProviderKind('https://api.minimaxi.com/anthropic', 'minimax-cn')).toBe('minimax-cn');
-    expect(detectBalanceProviderKind('https://openrouter.ai/api/v1', 'openrouter')).toBe('openrouter');
+    expect(detectBalanceProviderKind('https://open.bigmodel.cn/api/anthropic', 'zhipu-glm')).toBe(
+      'zhipu'
+    );
+    expect(detectBalanceProviderKind('https://api.minimaxi.com/anthropic', 'minimax-cn')).toBe(
+      'minimax-cn'
+    );
+    expect(detectBalanceProviderKind('https://openrouter.ai/api/v1', 'openrouter')).toBe(
+      'openrouter'
+    );
   });
 
   it('parses DeepSeek pay-as-you-go balance response', async () => {
@@ -297,7 +304,9 @@ describe('official auth capabilities & Pi provider unlocking', () => {
     expect(pi.oauthProviders.some((p) => p.id === 'google-ai-ultra')).toBe(true);
 
     const opencode = getAgentLifecycleMeta('opencode');
-    expect(opencode.oauthProviders.some((p) => p.id === 'Google AI Ultra plan' && p.method === 'google')).toBe(true);
+    expect(
+      opencode.oauthProviders.some((p) => p.id === 'Google AI Ultra plan' && p.method === 'google')
+    ).toBe(true);
     expect(opencode.oauthProviders.some((p) => p.id === 'openai')).toBe(true);
     expect(opencode.oauthProviders.some((p) => p.id === 'anthropic')).toBe(true);
   });
@@ -406,12 +415,14 @@ deepseek    deepseek-v4-pro          1M       384K     yes       no
   });
 
   it('preserves valid JSON when serializing large multi-agent phasor_delegate_agents payloads', () => {
-    const bigTasks = ['omp', 'pi', 'claude', 'codex', 'agy', 'opencode', 'codebuddy'].map((agent) => ({
-      agent,
-      ref: `${agent}-greet`,
-      capability: 'readOnly',
-      prompt: `Please greet the user as ${agent}. `.repeat(40)
-    }));
+    const bigTasks = ['omp', 'pi', 'claude', 'codex', 'agy', 'opencode', 'codebuddy'].map(
+      (agent) => ({
+        agent,
+        ref: `${agent}-greet`,
+        capability: 'readOnly',
+        prompt: `Please greet the user as ${agent}. `.repeat(40)
+      })
+    );
     const serialized = serializeToolPayloadSafely(
       'mcp__phasor-workbench__phasor_delegate_agents',
       {

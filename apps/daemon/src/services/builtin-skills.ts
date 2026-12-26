@@ -13,10 +13,10 @@ import type {
   OrchestrationSettings
 } from '@phasor/protocol';
 import {
-  ORCHESTRATION_SKILL_NAME,
-  ORCHESTRATION_SKILL_VERSION,
   buildOrchestrationGuide,
-  buildOrchestrationSkillStub
+  buildOrchestrationSkillStub,
+  ORCHESTRATION_SKILL_NAME,
+  ORCHESTRATION_SKILL_VERSION
 } from './orchestration.js';
 
 export const WORKBENCH_SKILL_NAME = 'phasor-workbench';

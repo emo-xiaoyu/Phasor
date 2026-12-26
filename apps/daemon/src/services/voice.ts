@@ -90,10 +90,7 @@ export function collectProjectHotwords(settings: PhasorSettings, task?: Task): s
   return [...result].slice(0, 60);
 }
 
-export function applyVoiceHotwords(
-  rawText: string,
-  hotwords: string[]
-): VoiceCorrectResult {
+export function applyVoiceHotwords(rawText: string, hotwords: string[]): VoiceCorrectResult {
   let text = rawText;
   const applied = new Set<string>();
 
@@ -112,7 +109,10 @@ export function applyVoiceHotwords(
     }
 
     if (/^[a-zA-Z0-9._ -]+$/.test(canonical) && canonical.length >= 2) {
-      const boundaryRx = new RegExp(`(?<![a-zA-Z0-9])${escapeRegExp(canonical)}(?![a-zA-Z0-9])`, 'gi');
+      const boundaryRx = new RegExp(
+        `(?<![a-zA-Z0-9])${escapeRegExp(canonical)}(?![a-zA-Z0-9])`,
+        'gi'
+      );
       text = text.replace(boundaryRx, (match) => {
         if (match !== canonical) {
           applied.add(canonical);
@@ -154,7 +154,7 @@ function resolveSttEndpoint(
       (voice.sttProviderId
         ? settings.providers.find((p) => p.id === voice.sttProviderId)
         : undefined) ?? settings.providers.find((p) => p.enabled && p.apiKey.trim().length > 0);
-    if (!provider || !provider.baseUrl.trim() || !provider.apiKey.trim()) {
+    if (!provider?.baseUrl.trim() || !provider.apiKey.trim()) {
       return null;
     }
     const base = provider.baseUrl.trim().replace(/\/+$/, '');
@@ -186,7 +186,9 @@ export function getVoiceStatus(settings: PhasorSettings, task?: Task): VoiceStat
   const hotwords = collectProjectHotwords(settings, task);
   const endpoint = resolveSttEndpoint(settings);
   const localBin = findLocalWhisperBinary(voice?.localWhisperCmd);
-  const modelReady = Boolean(voice?.localWhisperModelPath?.trim() && fs.existsSync(voice.localWhisperModelPath.trim()));
+  const modelReady = Boolean(
+    voice?.localWhisperModelPath?.trim() && fs.existsSync(voice.localWhisperModelPath.trim())
+  );
   const localHttpConfigured = Boolean(voice?.localWhisperUrl?.trim());
   const localWhisperAvailable = Boolean((localBin && modelReady) || localHttpConfigured);
   const localWhisperDetail =

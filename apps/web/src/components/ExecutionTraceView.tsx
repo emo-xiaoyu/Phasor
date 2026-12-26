@@ -7,16 +7,16 @@ import {
   ChevronDown,
   ChevronRight,
   Copy,
-  FileDiff,
-  MessageSquarePlus,
-  Pin,
   FileCode2,
+  FileDiff,
   FilePenLine,
   FileText,
   GitFork,
   Layers,
   Loader2,
   MessageSquare,
+  MessageSquarePlus,
+  Pin,
   Search,
   Sparkles,
   SquareTerminal,
@@ -29,9 +29,9 @@ import { api } from '../api';
 import { useI18n } from '../i18n';
 import {
   extractEditStepDiff,
+  type FileDiffSummary,
   lookupFileGitDiff,
-  parseUnifiedGitDiffByFile,
-  type FileDiffSummary
+  parseUnifiedGitDiffByFile
 } from '../lib/diff-utils';
 import { applePanelSpring } from '../lib/motion';
 import {
@@ -84,6 +84,7 @@ function ScrollableThoughtBox({
     </div>
   );
 }
+
 import { type OpenFileOptions, usePhasorStore } from '../store';
 import { AgentBrandIcon } from './AgentBrandIcon';
 import { MarkdownView } from './MarkdownView';
@@ -235,7 +236,12 @@ function formatDuration(ms: number, locale: 'zh' | 'en'): string {
 function formatClock(ms: number): string {
   const d = new Date(ms);
   if (Number.isNaN(d.getTime())) return '';
-  return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
+  return d.toLocaleTimeString([], {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false
+  });
 }
 
 function normalizeDelegatedAgentId(raw: string): string {
@@ -313,7 +319,9 @@ function sliceShellCommandSegment(text: string, startIdx: number): string {
       if (ch === '\n' || ch === '\r') {
         const lineSegment = text.slice(startIdx, i);
         // Support heredoc payloads such as `mcp__phasor_workbench_phasor_delegate_agents - <<'EOF'\n{...}\nEOF`
-        const heredocMatch = lineSegment.match(/<<-?\s*(?:'([^']+)'|"([^"]+)"|([A-Za-z0-9_]+))\s*$/);
+        const heredocMatch = lineSegment.match(
+          /<<-?\s*(?:'([^']+)'|"([^"]+)"|([A-Za-z0-9_]+))\s*$/
+        );
         if (heredocMatch) {
           const delim = heredocMatch[1] || heredocMatch[2] || heredocMatch[3];
           const bodyStart = ch === '\r' && text[i + 1] === '\n' ? i + 2 : i + 1;
@@ -447,12 +455,11 @@ export function extractAllShellWrappedPhasorDelegations(
   const cmdRe =
     /(?:^|[\s;|&])(?:mcp__phasor[_-]workbench[_-]+)?(phasor_delegate_agents|phasor_spawn_worker|phasor_spawn_subtopic)\b/gi;
   const results: WrappedPhasorDelegationCall[] = [];
-  let match: RegExpExecArray | null;
-  while ((match = cmdRe.exec(normalized)) !== null) {
+  for (const match of normalized.matchAll(cmdRe)) {
     const rawMatched = match[1].toLowerCase();
     const matchedTool: 'phasor_delegate_agents' | 'phasor_spawn_worker' =
       rawMatched === 'phasor_delegate_agents' ? 'phasor_delegate_agents' : 'phasor_spawn_worker';
-    const tailStart = match.index + match[0].length;
+    const tailStart = (match.index ?? 0) + match[0].length;
     const segment = sliceShellCommandSegment(normalized, tailStart);
     // Ignore --help / -h inspection probes
     if (/^\s*(?:--help|-h)(?:\s|$)/i.test(segment)) continue;
@@ -512,7 +519,9 @@ export function extractAllResultWrappedPhasorDelegations(
   const parsed = tryParseJson(resultContent);
   if (!parsed) return [];
   const outputObj =
-    parsed.output && typeof parsed.output === 'object' ? (parsed.output as Record<string, unknown>) : parsed;
+    parsed.output && typeof parsed.output === 'object'
+      ? (parsed.output as Record<string, unknown>)
+      : parsed;
   const metaObj =
     outputObj.metadata && typeof outputObj.metadata === 'object'
       ? (outputObj.metadata as Record<string, unknown>)
@@ -571,7 +580,9 @@ function buildPhasorDelegationStepFields(
     const workerAgent = normalizeDelegatedAgentId(
       String(effectiveParams.agentId ?? effectiveParams.agent ?? '')
     );
-    const workerPrompt = String(effectiveParams.prompt ?? effectiveParams.initialPrompt ?? '').trim();
+    const workerPrompt = String(
+      effectiveParams.prompt ?? effectiveParams.initialPrompt ?? ''
+    ).trim();
     const target = workerTitle
       ? `${workerTitle}${workerAgent ? ` (@${workerAgent})` : ''}`
       : workerAgent
@@ -607,9 +618,7 @@ function buildPhasorDelegationStepFields(
       return { agentId: normAgent, ref, capability, prompt };
     })
     .filter((x): x is NonNullable<typeof x> => x !== null);
-  const labels = delegatedTasks
-    .map((tk) => tk.ref || `@${tk.agentId}`)
-    .filter(Boolean);
+  const labels = delegatedTasks.map((tk) => tk.ref || `@${tk.agentId}`).filter(Boolean);
   const hasExplicitDeps = taskItems.some((tk) => {
     const deps = Array.isArray(tk.dependsOn)
       ? tk.dependsOn
@@ -750,11 +759,12 @@ export function classifyToolCall(
       ? extractShellWrappedPhasorDelegation(shellCommandCandidate)
       : null;
 
-  const effectiveToolLower =
-    shellWrappedDelegation?.toolName || unwrappedMcpToolName || lowerName;
+  const effectiveToolLower = shellWrappedDelegation?.toolName || unwrappedMcpToolName || lowerName;
   const effectiveParams: Record<string, unknown> = shellWrappedDelegation
     ? shellWrappedDelegation.params
-    : params.tool_input && typeof params.tool_input === 'object' && !Array.isArray(params.tool_input)
+    : params.tool_input &&
+        typeof params.tool_input === 'object' &&
+        !Array.isArray(params.tool_input)
       ? (params.tool_input as Record<string, unknown>)
       : params.params && typeof params.params === 'object' && !Array.isArray(params.params)
         ? (params.params as Record<string, unknown>)
@@ -857,7 +867,9 @@ export function classifyToolCall(
 
   // 0c. Plan / step checklist updates
   if (
-    /^(update_steps|update_focus|todowrite|todo_write|enterplanmode|exitplanmode)$/i.test(lowerName) ||
+    /^(update_steps|update_focus|todowrite|todo_write|enterplanmode|exitplanmode)$/i.test(
+      lowerName
+    ) ||
     acpKind === 'think'
   ) {
     const rawSteps = Array.isArray(params.steps) ? params.steps : [];
@@ -877,7 +889,9 @@ export function classifyToolCall(
     const target = activeStep
       ? `${activeStep.title}${planSteps.length > 0 ? ` (${doneCount}/${planSteps.length})` : ''}`
       : focusStr ||
-        (planSteps.length > 0 ? `${planSteps[planSteps.length - 1].title} (${doneCount}/${planSteps.length})` : rawName);
+        (planSteps.length > 0
+          ? `${planSteps[planSteps.length - 1].title} (${doneCount}/${planSteps.length})`
+          : rawName);
 
     return {
       category: 'plan',
@@ -929,7 +943,10 @@ export function classifyToolCall(
   }
 
   // 0e. Context compaction / automatic retry
-  if (/compact|summarize_context|compress_context|prune_context/i.test(lowerName) || stepType === 'compact') {
+  if (
+    /compact|summarize_context|compress_context|prune_context/i.test(lowerName) ||
+    stepType === 'compact'
+  ) {
     const target = String(params.reason ?? params.summary ?? rawName).trim();
     return {
       category: 'compact',
@@ -988,8 +1005,11 @@ export function classifyToolCall(
 
   // 0d. Phasor Computer Control & Built-in Browser (MCP, wrapped MCP, skill/guide loads, or direct HTTP)
   const guideSkillId =
-    effectiveToolLower.includes('phasor_get_skill_guide') || lowerName.includes('phasor_get_skill_guide')
-      ? String(effectiveParams.skillId ?? params.skillId ?? '').trim().toLowerCase()
+    effectiveToolLower.includes('phasor_get_skill_guide') ||
+    lowerName.includes('phasor_get_skill_guide')
+      ? String(effectiveParams.skillId ?? params.skillId ?? '')
+          .trim()
+          .toLowerCase()
       : '';
   const acpDisplayLower = acpDisplayTitle.toLowerCase();
   const isPhasorComputerAction =
@@ -1010,7 +1030,8 @@ export function classifyToolCall(
     const target = formatPhasorComputerTarget({
       actionKey: computerActionKey,
       params: effectiveParams,
-      isSkillGuide: guideSkillId === 'phasor-computer' || relPath.toLowerCase().includes('phasor-computer'),
+      isSkillGuide:
+        guideSkillId === 'phasor-computer' || relPath.toLowerCase().includes('phasor-computer'),
       fallbackName: rawName,
       isZh
     });
@@ -1042,7 +1063,8 @@ export function classifyToolCall(
     const target = formatPhasorBrowserTarget({
       actionKey: browserActionKey,
       params: effectiveParams,
-      isSkillGuide: guideSkillId === 'phasor-browser' || relPath.toLowerCase().includes('phasor-browser'),
+      isSkillGuide:
+        guideSkillId === 'phasor-browser' || relPath.toLowerCase().includes('phasor-browser'),
       fallbackName: rawName,
       isZh
     });
@@ -1115,7 +1137,9 @@ export function classifyToolCall(
       lowerName
     )
   ) {
-    const target = String(params.url ?? params.Url ?? params.selector ?? params.action ?? rawName).trim();
+    const target = String(
+      params.url ?? params.Url ?? params.selector ?? params.action ?? rawName
+    ).trim();
     return {
       category: 'browser',
       isSearch: false,
@@ -1192,13 +1216,13 @@ export function classifyToolCall(
       inputPreview: JSON.stringify(params, null, 2)
     };
   }
-  if (
-    acpKind === 'move' ||
-    /^(move_file|rename_file|mv_file|move_path)$/i.test(lowerName)
-  ) {
-    const dest = String(params.destination ?? params.to ?? params.newPath ?? params.targetPath ?? '').trim();
+  if (acpKind === 'move' || /^(move_file|rename_file|mv_file|move_path)$/i.test(lowerName)) {
+    const dest = String(
+      params.destination ?? params.to ?? params.newPath ?? params.targetPath ?? ''
+    ).trim();
     const destRel = dest ? stripWorkspacePrefix(dest, worktreePath) : '';
-    const moveTarget = relPath && destRel ? `${relPath} → ${destRel}` : relPath || destRel || rawName;
+    const moveTarget =
+      relPath && destRel ? `${relPath} → ${destRel}` : relPath || destRel || rawName;
     return {
       category: 'file_move',
       isSearch: false,
@@ -1211,13 +1235,16 @@ export function classifyToolCall(
 
   // 3. File read / workspace search
   const isSearchTool =
-    acpKind === 'search' || /grep|find_by_name|glob|search|list_dir|workspace_scan/i.test(lowerName);
+    acpKind === 'search' ||
+    /grep|find_by_name|glob|search|list_dir|workspace_scan/i.test(lowerName);
   if (
     acpKind === 'read' ||
     isSearchTool ||
     /^(read_file|view_file|read_text_file|cat|open_file)$/i.test(lowerName)
   ) {
-    const queryStr = String(params.Query ?? params.query ?? params.Pattern ?? params.pattern ?? '').trim();
+    const queryStr = String(
+      params.Query ?? params.query ?? params.Pattern ?? params.pattern ?? ''
+    ).trim();
     const target = relPath ? `${relPath}${lineSuffix}` : queryStr || rawName;
     return {
       category: 'file_read',
@@ -1277,9 +1304,7 @@ export function classifyToolCall(
 
   // 6. Generic tool
   const fallbackTarget =
-    relPath ||
-    String(params.url ?? params.query ?? params.prompt ?? '').trim() ||
-    rawName;
+    relPath || String(params.url ?? params.query ?? params.prompt ?? '').trim() || rawName;
   return {
     category: 'tool',
     isSearch: false,
@@ -1294,17 +1319,17 @@ function extractResultSummary(resultNode: EventNode): { text: string; hasError: 
   const parsed = tryParseJson(resultNode.content);
   const errObj = parsed?.error as { message?: string } | string | undefined;
   const hasError =
-    Boolean(resultNode.meta?.hasError) ||
-    Boolean(errObj) ||
-    /error|failed/i.test(resultNode.title);
+    Boolean(resultNode.meta?.hasError) || Boolean(errObj) || /error|failed/i.test(resultNode.title);
 
   if (errObj) {
-    const msg = typeof errObj === 'string' ? errObj : String(errObj.message ?? JSON.stringify(errObj));
+    const msg =
+      typeof errObj === 'string' ? errObj : String(errObj.message ?? JSON.stringify(errObj));
     return { text: msg, hasError: true };
   }
   if (parsed?.output !== undefined) {
     return {
-      text: typeof parsed.output === 'string' ? parsed.output : JSON.stringify(parsed.output, null, 2),
+      text:
+        typeof parsed.output === 'string' ? parsed.output : JSON.stringify(parsed.output, null, 2),
       hasError
     };
   }
@@ -1312,7 +1337,9 @@ function extractResultSummary(resultNode: EventNode): { text: string; hasError: 
 }
 
 function SubagentStepIcon({ kind }: { kind: SubagentTraceStep['kind'] }) {
-  const traceIconPreset = usePhasorStore((s) => s.settings.general?.traceIconPreset ?? 'porcelain-mono');
+  const traceIconPreset = usePhasorStore(
+    (s) => s.settings.general?.traceIconPreset ?? 'porcelain-mono'
+  );
   switch (kind) {
     case 'thought':
       return <Brain className="mt-0.5 h-3 w-3 shrink-0 text-violet-500" />;
@@ -1511,7 +1538,11 @@ export function ExecutionTraceView({
         });
       } else if (node.type === 'tool_call') {
         const info = classifyToolCall(node, worktreePath, t.trace.subagentWakeupTarget, isZh);
-        if (info.category === 'subagent_wakeup' && !isContinuationSegment && !sawSubagentInSegment) {
+        if (
+          info.category === 'subagent_wakeup' &&
+          !isContinuationSegment &&
+          !sawSubagentInSegment
+        ) {
           continue;
         }
         if (info.category === 'subagent') {
@@ -1528,7 +1559,9 @@ export function ExecutionTraceView({
           );
           if (existingPending) {
             const incomingEmpty =
-              !info.inputPreview || info.inputPreview.trim() === '{}' || info.inputPreview.trim() === '""';
+              !info.inputPreview ||
+              info.inputPreview.trim() === '{}' ||
+              info.inputPreview.trim() === '""';
             const existingHasInput =
               Boolean(existingPending.inputPreview) &&
               existingPending.inputPreview.trim() !== '{}' &&
@@ -1540,9 +1573,12 @@ export function ExecutionTraceView({
               existingPending.toolName = info.toolName;
               existingPending.target = info.target || existingPending.target;
               existingPending.planSteps = info.planSteps ?? existingPending.planSteps;
-              existingPending.delegatedTasks = info.delegatedTasks ?? existingPending.delegatedTasks;
-              existingPending.delegationMode = info.delegationMode ?? existingPending.delegationMode;
-              existingPending.filePathToOpen = info.filePathToOpen ?? existingPending.filePathToOpen;
+              existingPending.delegatedTasks =
+                info.delegatedTasks ?? existingPending.delegatedTasks;
+              existingPending.delegationMode =
+                info.delegationMode ?? existingPending.delegationMode;
+              existingPending.filePathToOpen =
+                info.filePathToOpen ?? existingPending.filePathToOpen;
               existingPending.lineStart = info.lineStart ?? existingPending.lineStart;
               existingPending.lineEnd = info.lineEnd ?? existingPending.lineEnd;
               existingPending.inputPreview = info.inputPreview;
@@ -1551,7 +1587,7 @@ export function ExecutionTraceView({
               info.diffSummary ??
               (info.category === 'file_write' || info.category === 'file_delete'
                 ? lookupFileGitDiff(gitDiffByFile, info.filePathToOpen || info.target)
-                : existingPending.diffSummary ?? null);
+                : (existingPending.diffSummary ?? null));
             if (parsedErr) {
               existingPending.outputPreview = JSON.stringify(parsedErr, null, 2);
               existingPending.status = 'error';
@@ -1822,7 +1858,11 @@ export function ExecutionTraceView({
             category: isCompact ? 'compact' : 'retry',
             isSearch: false,
             toolName: isCompact ? 'compact' : 'retry',
-            target: (node.title || node.content || (isCompact ? t.trace.contextCompact : t.trace.retryStep)).slice(0, 80),
+            target: (
+              node.title ||
+              node.content ||
+              (isCompact ? t.trace.contextCompact : t.trace.retryStep)
+            ).slice(0, 80),
             filePathToOpen: null,
             inputPreview: node.content || node.title,
             outputPreview: '',
@@ -1897,7 +1937,9 @@ export function ExecutionTraceView({
         withThinkingGaps.push({
           kind: 'thinking',
           id: `${lastItem.id}-tail-think`,
-          title: activePlanTitle ? `${t.trace.executingPlanPrefix}${activePlanTitle}...` : t.trace.thinkingNow,
+          title: activePlanTitle
+            ? `${t.trace.executingPlanPrefix}${activePlanTitle}...`
+            : t.trace.thinkingNow,
           content: '',
           implicit: true,
           startMs: lastItem.endMs,
@@ -1992,8 +2034,7 @@ export function ExecutionTraceView({
       const delegateInlineCount = subagentSteps.filter((s) =>
         s.toolName.toLowerCase().includes('phasor_delegate_agents')
       ).length;
-      const otherSubagentCount =
-        subagentSteps.length - spawnSubtopicCount - delegateInlineCount;
+      const otherSubagentCount = subagentSteps.length - spawnSubtopicCount - delegateInlineCount;
       const c = {
         plan: steps.filter((s) => s.category === 'plan').length,
         spawnSubtopic: spawnSubtopicCount,
@@ -2005,13 +2046,15 @@ export function ExecutionTraceView({
         edit: steps.filter((s) => s.category === 'file_write').length,
         del: steps.filter((s) => s.category === 'file_delete').length,
         move: steps.filter((s) => s.category === 'file_move').length,
-        skill: steps.filter((s) => s.category === 'skill_read' || s.category === 'skill_call').length,
+        skill: steps.filter((s) => s.category === 'skill_read' || s.category === 'skill_call')
+          .length,
         mcp: steps.filter((s) => s.category === 'mcp_read' || s.category === 'mcp_call').length,
         web: steps.filter((s) => s.category === 'web_search' || s.category === 'web_fetch').length,
         browser: steps.filter((s) => s.category === 'browser').length,
         computer: steps.filter((s) => s.category === 'computer').length,
         media: steps.filter((s) => s.category === 'media').length,
-        approval: steps.filter((s) => s.category === 'approval' || s.category === 'ask_user').length,
+        approval: steps.filter((s) => s.category === 'approval' || s.category === 'ask_user')
+          .length,
         compact: steps.filter((s) => s.category === 'compact').length,
         retry: steps.filter((s) => s.category === 'retry').length,
         tool: steps.filter((s) => s.category === 'tool').length
@@ -2083,7 +2126,21 @@ export function ExecutionTraceView({
       liveStatusText: liveStatus,
       categorySummaryText: summarizeSteps(allTools)
     };
-  }, [run, traceNodes, isActive, segmentStartMs, segmentEndMs, activePlanTitle, activeSubagents, streamingNodeIds, worktreePath, gitDiffByFile, nowMs, locale, t.trace]);
+  }, [
+    run,
+    traceNodes,
+    isActive,
+    segmentStartMs,
+    segmentEndMs,
+    activePlanTitle,
+    activeSubagents,
+    streamingNodeIds,
+    worktreePath,
+    gitDiffByFile,
+    nowMs,
+    locale,
+    t.trace
+  ]);
 
   const hasOpenSubagentStep = useMemo(
     () => subagentStepIds.some((id) => Boolean(openStepIds[id])),
@@ -2134,8 +2191,7 @@ export function ExecutionTraceView({
     const delegateInlineCount = subagentSteps.filter((s) =>
       s.toolName.toLowerCase().includes('phasor_delegate_agents')
     ).length;
-    const otherSubagentCount =
-      subagentSteps.length - spawnSubtopicCount - delegateInlineCount;
+    const otherSubagentCount = subagentSteps.length - spawnSubtopicCount - delegateInlineCount;
     const c = {
       plan: steps.filter((s) => s.category === 'plan').length,
       spawnSubtopic: spawnSubtopicCount,
@@ -2274,7 +2330,9 @@ export function ExecutionTraceView({
             ? 'text-emerald-700'
             : 'text-slate-700';
     return (
-      <span className={`inline-flex shrink-0 items-center gap-1.5 text-[12px] font-medium ${labelColor}`}>
+      <span
+        className={`inline-flex shrink-0 items-center gap-1.5 text-[12px] font-medium ${labelColor}`}
+      >
         {!hideIcon && getStepCategoryIcon(step, 'h-3.5 w-3.5 shrink-0')}
         <span>{getStepCategoryText(step)}</span>
       </span>
@@ -2333,7 +2391,9 @@ export function ExecutionTraceView({
           const normTarget = step.target.toLowerCase();
           const byRole = subagentTraces.find((tr) => {
             const r = tr.role.trim().toLowerCase();
-            return r && (normTarget === r || normTarget.startsWith(`${r} (`) || normTarget.includes(r));
+            return (
+              r && (normTarget === r || normTarget.startsWith(`${r} (`) || normTarget.includes(r))
+            );
           });
           if (byRole) return byRole;
           if (subagentOrdIdx >= 0 && subagentTraces[subagentOrdIdx]) {
@@ -2404,9 +2464,7 @@ export function ExecutionTraceView({
     return (
       <div key={step.id} className="phasor-step-in space-y-1">
         <div
-          onClick={() =>
-            setOpenStepIds((prev) => ({ ...prev, [step.id]: !prev[step.id] }))
-          }
+          onClick={() => setOpenStepIds((prev) => ({ ...prev, [step.id]: !prev[step.id] }))}
           onContextMenu={(e) => {
             e.preventDefault();
             e.stopPropagation();
@@ -2426,7 +2484,8 @@ export function ExecutionTraceView({
                 type="button"
                 onClick={(e) => {
                   e.stopPropagation();
-                  const isEdited = step.category === 'file_write' || step.category === 'file_delete';
+                  const isEdited =
+                    step.category === 'file_write' || step.category === 'file_delete';
                   onOpenFile(step.filePathToOpen!, {
                     lineStart: step.lineStart ?? null,
                     lineEnd: step.lineEnd ?? null,
@@ -2474,7 +2533,8 @@ export function ExecutionTraceView({
             ) : (
               <span className="truncate font-mono text-[11.5px] text-slate-500">{step.target}</span>
             )}
-            {step.diffSummary && renderDiffCounters(step.diffSummary.added, step.diffSummary.removed)}
+            {step.diffSummary &&
+              renderDiffCounters(step.diffSummary.added, step.diffSummary.removed)}
             <ChevronRight
               className={`h-3 w-3 shrink-0 text-slate-400 transition-transform duration-200 ease-out ${
                 isStepOpen ? 'rotate-90 text-slate-600' : 'opacity-45 group-hover/row:opacity-100'
@@ -2519,272 +2579,313 @@ export function ExecutionTraceView({
               className="overflow-hidden"
             >
               <div className="ml-5 space-y-2 border-l-2 border-slate-200/80 py-1.5 pl-3 text-[11px]">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5 font-mono text-[10px] text-slate-500">
-                <span>{step.toolName}</span>
-                <span>·</span>
-                <span
-                  className={
-                    step.status === 'error'
-                      ? 'font-semibold text-rose-600'
-                      : step.status === 'running'
-                        ? 'font-semibold text-sky-600'
-                        : 'text-emerald-600'
-                  }
-                >
-                  {step.status === 'error'
-                    ? t.trace.statusError
-                    : step.status === 'running'
-                      ? t.trace.statusRunning
-                      : t.trace.statusDone}
-                </span>
-              </div>
-              <div className="flex items-center gap-1.5">
-                {isSubagentStep && matchedChildTask && (
-                  <button
-                    type="button"
-                    onClick={() => void selectTask(matchedChildTask.id)}
-                    className="inline-flex items-center gap-1 rounded-md border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[10px] font-medium text-indigo-700 hover:bg-indigo-100"
-                  >
-                    <Bot className="h-3 w-3" />
-                    {t.trace.subagentOpenSession}
-                    <ArrowUpRight className="h-3 w-3" />
-                  </button>
-                )}
-                {step.filePathToOpen && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const isEdited = step.category === 'file_write' || step.category === 'file_delete';
-                      onOpenFile(step.filePathToOpen!, {
-                        lineStart: step.lineStart ?? null,
-                        lineEnd: step.lineEnd ?? null,
-                        preferDiff: isEdited,
-                        stepDiff: isEdited ? (step.diffSummary ?? null) : null
-                      });
-                    }}
-                    className="inline-flex items-center gap-1 rounded-md border border-sky-200 bg-sky-50 px-2 py-0.5 text-[10px] font-medium text-sky-700 hover:bg-sky-100"
-                  >
-                    <FileCode2 className="h-3 w-3" />
-                    {step.category === 'file_write'
-                      ? isZh
-                        ? '在文件中查看变动'
-                        : 'View Diff in Files'
-                      : t.trace.openInFiles}
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => onTraceNode(step.callNode.id)}
-                  className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-medium text-slate-600 hover:bg-slate-50"
-                >
-                  <GitFork className="h-3 w-3" />
-                  {locale === 'zh' ? '溯源' : 'Trace'}
-                </button>
-              </div>
-            </div>
-
-            {isSubagentStep && step.delegatedTasks && step.delegatedTasks.length > 0 ? (
-              <div className="space-y-2">
-                {step.delegatedTasks.map((dt, dtIdx) => {
-                  const agLabel =
-                    agents.find((a) => a.id === dt.agentId)?.label ?? `@${dt.agentId}`;
-                  return (
-                    <div
-                      key={`${dt.agentId}-${dt.ref ?? dtIdx}`}
-                      className="rounded-xl border border-slate-200/80 bg-slate-50/60 px-3 py-2 text-[11.5px]"
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 font-mono text-[10px] text-slate-500">
+                    <span>{step.toolName}</span>
+                    <span>·</span>
+                    <span
+                      className={
+                        step.status === 'error'
+                          ? 'font-semibold text-rose-600'
+                          : step.status === 'running'
+                            ? 'font-semibold text-sky-600'
+                            : 'text-emerald-600'
+                      }
                     >
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md border border-slate-200/80 bg-white">
-                          <AgentBrandIcon agentId={dt.agentId as never} size={13} />
-                        </span>
-                        <span className="font-semibold text-slate-800">{agLabel}</span>
-                        {dt.ref && (
-                          <span className="rounded bg-white px-1.5 py-0.5 font-mono text-[10px] text-slate-500 ring-1 ring-slate-200/70">
-                            {dt.ref}
-                          </span>
-                        )}
-                        {dt.capability === 'readOnly' && (
-                          <span className="rounded bg-sky-50 px-1.5 py-0.5 text-[10px] font-medium text-sky-700">
-                            {t.delegationCard.readOnlyBadge}
-                          </span>
-                        )}
-                      </div>
-                      {dt.prompt && (
-                        <p className="mt-1.5 max-h-40 overflow-y-auto whitespace-pre-wrap break-words text-[11.5px] leading-relaxed text-slate-600">
-                          {dt.prompt}
-                        </p>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            ) : isSubagentStep ? (
-              <div className="rounded-xl border border-indigo-200/75 bg-indigo-50/35 p-2.5 space-y-2">
-                <div className="flex items-center justify-between gap-2 text-[10.5px]">
-                  <span className="inline-flex items-center gap-1.5 font-semibold text-indigo-900">
-                    <Bot className="h-3.5 w-3.5 text-indigo-600" />
-                    {t.trace.subagentStepsTitle}
-                    {drilldownSteps.length > 0 && (
-                      <span className="rounded-full bg-white px-1.5 py-0 font-mono text-[9.5px] font-medium text-indigo-700 ring-1 ring-indigo-200/70">
-                        {drilldownSteps.length} {t.trace.stepsUnit}
-                      </span>
-                    )}
-                  </span>
-                  {matchedSubagentTrace?.outputTokens != null && (
-                    <span className="font-mono text-[9.5px] text-slate-400">
-                      {matchedSubagentTrace.outputTokens.toLocaleString()} tok
+                      {step.status === 'error'
+                        ? t.trace.statusError
+                        : step.status === 'running'
+                          ? t.trace.statusRunning
+                          : t.trace.statusDone}
                     </span>
-                  )}
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    {isSubagentStep && matchedChildTask && (
+                      <button
+                        type="button"
+                        onClick={() => void selectTask(matchedChildTask.id)}
+                        className="inline-flex items-center gap-1 rounded-md border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[10px] font-medium text-indigo-700 hover:bg-indigo-100"
+                      >
+                        <Bot className="h-3 w-3" />
+                        {t.trace.subagentOpenSession}
+                        <ArrowUpRight className="h-3 w-3" />
+                      </button>
+                    )}
+                    {step.filePathToOpen && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const isEdited =
+                            step.category === 'file_write' || step.category === 'file_delete';
+                          onOpenFile(step.filePathToOpen!, {
+                            lineStart: step.lineStart ?? null,
+                            lineEnd: step.lineEnd ?? null,
+                            preferDiff: isEdited,
+                            stepDiff: isEdited ? (step.diffSummary ?? null) : null
+                          });
+                        }}
+                        className="inline-flex items-center gap-1 rounded-md border border-sky-200 bg-sky-50 px-2 py-0.5 text-[10px] font-medium text-sky-700 hover:bg-sky-100"
+                      >
+                        <FileCode2 className="h-3 w-3" />
+                        {step.category === 'file_write'
+                          ? isZh
+                            ? '在文件中查看变动'
+                            : 'View Diff in Files'
+                          : t.trace.openInFiles}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => onTraceNode(step.callNode.id)}
+                      className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-medium text-slate-600 hover:bg-slate-50"
+                    >
+                      <GitFork className="h-3 w-3" />
+                      {locale === 'zh' ? '溯源' : 'Trace'}
+                    </button>
+                  </div>
                 </div>
 
-                {subagentTracesLoading && drilldownSteps.length === 0 ? (
-                  <div className="flex items-center gap-1.5 py-1 text-[10.5px] text-slate-500">
-                    <Loader2 className="h-3 w-3 animate-spin text-indigo-500" />
-                    <span>{t.trace.subagentLoadingTrace}</span>
-                  </div>
-                ) : drilldownSteps.length > 0 ? (
-                  <div className="max-h-64 space-y-1 overflow-y-auto rounded-lg border border-indigo-100/90 bg-white/95 p-2">
-                    {drilldownSteps.map((s) => (
-                      <div
-                        key={s.id}
-                        className="flex items-start gap-1.5 rounded-md px-1.5 py-1 hover:bg-slate-50/90"
-                      >
-                        <SubagentStepIcon kind={s.kind} />
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-1.5">
-                            <span className="shrink-0 text-[9.5px] font-semibold text-slate-500">
-                              {subagentStepKindLabel(s.kind, isZh)}
+                {isSubagentStep && step.delegatedTasks && step.delegatedTasks.length > 0 ? (
+                  <div className="space-y-2">
+                    {step.delegatedTasks.map((dt, dtIdx) => {
+                      const agLabel =
+                        agents.find((a) => a.id === dt.agentId)?.label ?? `@${dt.agentId}`;
+                      return (
+                        <div
+                          key={`${dt.agentId}-${dt.ref ?? dtIdx}`}
+                          className="rounded-xl border border-slate-200/80 bg-slate-50/60 px-3 py-2 text-[11.5px]"
+                        >
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md border border-slate-200/80 bg-white">
+                              <AgentBrandIcon agentId={dt.agentId as never} size={13} />
                             </span>
-                            {s.filePath ? (
-                              <button
-                                type="button"
-                                onClick={() => onOpenFile(s.filePath!)}
-                                title={s.filePath}
-                                className="truncate font-mono text-[10px] font-medium text-sky-700 underline-offset-2 hover:underline"
-                              >
-                                {stripWorkspacePrefix(s.filePath, worktreePath)}
-                              </button>
-                            ) : (
-                              <span className="truncate text-[10px] text-slate-700">{s.title}</span>
+                            <span className="font-semibold text-slate-800">{agLabel}</span>
+                            {dt.ref && (
+                              <span className="rounded bg-white px-1.5 py-0.5 font-mono text-[10px] text-slate-500 ring-1 ring-slate-200/70">
+                                {dt.ref}
+                              </span>
+                            )}
+                            {dt.capability === 'readOnly' && (
+                              <span className="rounded bg-sky-50 px-1.5 py-0.5 text-[10px] font-medium text-sky-700">
+                                {t.delegationCard.readOnlyBadge}
+                              </span>
                             )}
                           </div>
-                          {s.kind === 'thought' && s.detail && (
-                            <div className="mt-0.5 line-clamp-3 whitespace-pre-wrap text-[10px] leading-relaxed text-slate-500">
-                              {s.detail}
-                            </div>
-                          )}
-                          {s.kind === 'command' && s.detail && (
-                            <div className="mt-0.5 truncate rounded bg-slate-100/90 px-1.5 py-0.5 font-mono text-[9.5px] text-slate-700">
-                              {s.detail}
-                            </div>
-                          )}
-                          {s.kind === 'message' && s.detail && (
-                            <div className="mt-0.5 line-clamp-4 whitespace-pre-wrap rounded bg-emerald-50/70 px-1.5 py-1 text-[10px] text-emerald-900">
-                              {s.detail}
-                            </div>
+                          {dt.prompt && (
+                            <p className="mt-1.5 max-h-40 overflow-y-auto whitespace-pre-wrap break-words text-[11.5px] leading-relaxed text-slate-600">
+                              {dt.prompt}
+                            </p>
                           )}
                         </div>
+                      );
+                    })}
+                  </div>
+                ) : isSubagentStep ? (
+                  <div className="rounded-xl border border-indigo-200/75 bg-indigo-50/35 p-2.5 space-y-2">
+                    <div className="flex items-center justify-between gap-2 text-[10.5px]">
+                      <span className="inline-flex items-center gap-1.5 font-semibold text-indigo-900">
+                        <Bot className="h-3.5 w-3.5 text-indigo-600" />
+                        {t.trace.subagentStepsTitle}
+                        {drilldownSteps.length > 0 && (
+                          <span className="rounded-full bg-white px-1.5 py-0 font-mono text-[9.5px] font-medium text-indigo-700 ring-1 ring-indigo-200/70">
+                            {drilldownSteps.length} {t.trace.stepsUnit}
+                          </span>
+                        )}
+                      </span>
+                      {matchedSubagentTrace?.outputTokens != null && (
+                        <span className="font-mono text-[9.5px] text-slate-400">
+                          {matchedSubagentTrace.outputTokens.toLocaleString()} tok
+                        </span>
+                      )}
+                    </div>
+
+                    {subagentTracesLoading && drilldownSteps.length === 0 ? (
+                      <div className="flex items-center gap-1.5 py-1 text-[10.5px] text-slate-500">
+                        <Loader2 className="h-3 w-3 animate-spin text-indigo-500" />
+                        <span>{t.trace.subagentLoadingTrace}</span>
+                      </div>
+                    ) : drilldownSteps.length > 0 ? (
+                      <div className="max-h-64 space-y-1 overflow-y-auto rounded-lg border border-indigo-100/90 bg-white/95 p-2">
+                        {drilldownSteps.map((s) => (
+                          <div
+                            key={s.id}
+                            className="flex items-start gap-1.5 rounded-md px-1.5 py-1 hover:bg-slate-50/90"
+                          >
+                            <SubagentStepIcon kind={s.kind} />
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-1.5">
+                                <span className="shrink-0 text-[9.5px] font-semibold text-slate-500">
+                                  {subagentStepKindLabel(s.kind, isZh)}
+                                </span>
+                                {s.filePath ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => onOpenFile(s.filePath!)}
+                                    title={s.filePath}
+                                    className="truncate font-mono text-[10px] font-medium text-sky-700 underline-offset-2 hover:underline"
+                                  >
+                                    {stripWorkspacePrefix(s.filePath, worktreePath)}
+                                  </button>
+                                ) : (
+                                  <span className="truncate text-[10px] text-slate-700">
+                                    {s.title}
+                                  </span>
+                                )}
+                              </div>
+                              {s.kind === 'thought' && s.detail && (
+                                <div className="mt-0.5 line-clamp-3 whitespace-pre-wrap text-[10px] leading-relaxed text-slate-500">
+                                  {s.detail}
+                                </div>
+                              )}
+                              {s.kind === 'command' && s.detail && (
+                                <div className="mt-0.5 truncate rounded bg-slate-100/90 px-1.5 py-0.5 font-mono text-[9.5px] text-slate-700">
+                                  {s.detail}
+                                </div>
+                              )}
+                              {s.kind === 'message' && s.detail && (
+                                <div className="mt-0.5 line-clamp-4 whitespace-pre-wrap rounded bg-emerald-50/70 px-1.5 py-1 text-[10px] text-emerald-900">
+                                  {s.detail}
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <div className="rounded-lg bg-white/80 px-2.5 py-2 text-[10px] text-slate-500">
+                        {t.trace.subagentNoTraceYet}
+                      </div>
+                    )}
+                  </div>
+                ) : null}
+
+                {step.diffSummary && step.diffSummary.lines.length > 0 && (
+                  <div className="overflow-hidden rounded-lg border border-slate-200/80 bg-white">
+                    <div className="flex items-center justify-between gap-2 border-b border-slate-100 bg-slate-50/80 px-2.5 py-1 text-[10.5px]">
+                      <span className="truncate font-mono font-medium text-slate-700">
+                        {step.filePathToOpen || step.target}
+                      </span>
+                      {renderDiffCounters(step.diffSummary.added, step.diffSummary.removed)}
+                    </div>
+                    <div className="max-h-64 overflow-auto font-mono text-[10.5px] leading-[1.55]">
+                      {step.diffSummary.lines.slice(0, 160).map((line, i) => (
+                        <div
+                          key={i}
+                          className={`whitespace-pre-wrap break-all px-2.5 py-0 ${
+                            line.kind === 'add'
+                              ? 'bg-emerald-50/80 text-emerald-900'
+                              : line.kind === 'del'
+                                ? 'bg-rose-50/80 text-rose-900'
+                                : line.kind === 'hunk'
+                                  ? 'bg-slate-100/80 text-slate-500'
+                                  : 'text-slate-600'
+                          }`}
+                        >
+                          <span className="mr-2 inline-block w-2.5 select-none opacity-65">
+                            {line.kind === 'add'
+                              ? '+'
+                              : line.kind === 'del'
+                                ? '-'
+                                : line.kind === 'hunk'
+                                  ? ''
+                                  : ' '}
+                          </span>
+                          {line.text}
+                        </div>
+                      ))}
+                      {step.diffSummary.lines.length > 160 && (
+                        <div className="border-t border-slate-100 bg-slate-50 px-2.5 py-1 text-[10px] text-slate-400">
+                          {isZh
+                            ? `... 还有 ${step.diffSummary.lines.length - 160} 行变更，点击右上角「在文件树打开」查看完整内容`
+                            : `... ${step.diffSummary.lines.length - 160} more lines`}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {step.planSteps && step.planSteps.length > 0 ? (
+                  <div className="space-y-1.5">
+                    {step.planSteps.map((ps, idx) => (
+                      <div key={idx} className="flex items-center gap-2 text-[11px]">
+                        {ps.status === 'done' ? (
+                          <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-emerald-100 text-emerald-700">
+                            <Check className="h-2.5 w-2.5" />
+                          </span>
+                        ) : ps.status === 'in_progress' ? (
+                          <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-sky-100">
+                            <span className="h-2 w-2 rounded-full bg-sky-500 phasor-orb-pulse" />
+                          </span>
+                        ) : (
+                          <span className="h-4 w-4 shrink-0 rounded-full border border-slate-300 bg-slate-50" />
+                        )}
+                        <span
+                          className={
+                            ps.status === 'done'
+                              ? 'text-slate-500 line-through'
+                              : ps.status === 'in_progress'
+                                ? 'font-medium text-slate-900'
+                                : 'text-slate-600'
+                          }
+                        >
+                          {ps.title}
+                        </span>
                       </div>
                     ))}
                   </div>
+                ) : isSubagentStep || (step.diffSummary && step.diffSummary.lines.length > 0) ? (
+                  <details className="group/raw">
+                    <summary className="cursor-pointer select-none text-[10px] font-medium text-slate-400 hover:text-slate-600">
+                      {t.trace.subagentRawPayload}
+                    </summary>
+                    <div className="mt-1.5 space-y-2">
+                      <div>
+                        <div className="mb-1 text-[10px] font-semibold text-slate-400 uppercase">
+                          {t.trace.inputParams}
+                        </div>
+                        <pre className="max-h-36 overflow-auto rounded-lg border border-slate-200/70 bg-slate-50/80 p-2 font-mono text-[10.5px] leading-relaxed whitespace-pre-wrap break-words text-slate-700">
+                          {step.inputPreview}
+                        </pre>
+                      </div>
+                      {step.outputPreview && (
+                        <div>
+                          <div className="mb-1 text-[10px] font-semibold text-slate-400 uppercase">
+                            {t.trace.outputResult}
+                          </div>
+                          <pre
+                            className={`max-h-48 overflow-auto rounded-lg border p-2 font-mono text-[10.5px] leading-relaxed whitespace-pre-wrap break-words ${
+                              step.status === 'error'
+                                ? 'border-rose-200/70 bg-rose-50 text-rose-800'
+                                : 'border-slate-200/70 bg-slate-50/80 text-slate-700'
+                            }`}
+                          >
+                            {step.outputPreview}
+                          </pre>
+                        </div>
+                      )}
+                    </div>
+                  </details>
                 ) : (
-                  <div className="rounded-lg bg-white/80 px-2.5 py-2 text-[10px] text-slate-500">
-                    {t.trace.subagentNoTraceYet}
-                  </div>
-                )}
-              </div>
-            ) : null}
-
-            {step.diffSummary && step.diffSummary.lines.length > 0 && (
-              <div className="overflow-hidden rounded-lg border border-slate-200/80 bg-white">
-                <div className="flex items-center justify-between gap-2 border-b border-slate-100 bg-slate-50/80 px-2.5 py-1 text-[10.5px]">
-                  <span className="truncate font-mono font-medium text-slate-700">
-                    {step.filePathToOpen || step.target}
-                  </span>
-                  {renderDiffCounters(step.diffSummary.added, step.diffSummary.removed)}
-                </div>
-                <div className="max-h-64 overflow-auto font-mono text-[10.5px] leading-[1.55]">
-                  {step.diffSummary.lines.slice(0, 160).map((line, i) => (
-                    <div
-                      key={i}
-                      className={`whitespace-pre-wrap break-all px-2.5 py-0 ${
-                        line.kind === 'add'
-                          ? 'bg-emerald-50/80 text-emerald-900'
-                          : line.kind === 'del'
-                            ? 'bg-rose-50/80 text-rose-900'
-                            : line.kind === 'hunk'
-                              ? 'bg-slate-100/80 text-slate-500'
-                              : 'text-slate-600'
-                      }`}
-                    >
-                      <span className="mr-2 inline-block w-2.5 select-none opacity-65">
-                        {line.kind === 'add' ? '+' : line.kind === 'del' ? '-' : line.kind === 'hunk' ? '' : ' '}
-                      </span>
-                      {line.text}
-                    </div>
-                  ))}
-                  {step.diffSummary.lines.length > 160 && (
-                    <div className="border-t border-slate-100 bg-slate-50 px-2.5 py-1 text-[10px] text-slate-400">
-                      {isZh
-                        ? `... 还有 ${step.diffSummary.lines.length - 160} 行变更，点击右上角「在文件树打开」查看完整内容`
-                        : `... ${step.diffSummary.lines.length - 160} more lines`}
-                    </div>
-                  )}
-                </div>
-              </div>
-            )}
-
-            {step.planSteps && step.planSteps.length > 0 ? (
-              <div className="space-y-1.5">
-                {step.planSteps.map((ps, idx) => (
-                  <div key={idx} className="flex items-center gap-2 text-[11px]">
-                    {ps.status === 'done' ? (
-                      <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-emerald-100 text-emerald-700">
-                        <Check className="h-2.5 w-2.5" />
-                      </span>
-                    ) : ps.status === 'in_progress' ? (
-                      <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-sky-100">
-                        <span className="h-2 w-2 rounded-full bg-sky-500 phasor-orb-pulse" />
-                      </span>
-                    ) : (
-                      <span className="h-4 w-4 shrink-0 rounded-full border border-slate-300 bg-slate-50" />
-                    )}
-                    <span
-                      className={
-                        ps.status === 'done'
-                          ? 'text-slate-500 line-through'
-                          : ps.status === 'in_progress'
-                            ? 'font-medium text-slate-900'
-                            : 'text-slate-600'
-                      }
-                    >
-                      {ps.title}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            ) : isSubagentStep || (step.diffSummary && step.diffSummary.lines.length > 0) ? (
-              <details className="group/raw">
-                <summary className="cursor-pointer select-none text-[10px] font-medium text-slate-400 hover:text-slate-600">
-                  {t.trace.subagentRawPayload}
-                </summary>
-                <div className="mt-1.5 space-y-2">
                   <div>
                     <div className="mb-1 text-[10px] font-semibold text-slate-400 uppercase">
                       {t.trace.inputParams}
                     </div>
-                    <pre className="max-h-36 overflow-auto rounded-lg border border-slate-200/70 bg-slate-50/80 p-2 font-mono text-[10.5px] leading-relaxed whitespace-pre-wrap break-words text-slate-700">
+                    <pre className="max-h-40 overflow-auto rounded-lg border border-slate-200/70 bg-slate-50/80 p-2 font-mono text-[10.5px] leading-relaxed whitespace-pre-wrap break-words text-slate-700">
                       {step.inputPreview}
                     </pre>
                   </div>
-                  {step.outputPreview && (
+                )}
+
+                {step.outputPreview &&
+                  !step.planSteps &&
+                  !isSubagentStep &&
+                  !(step.diffSummary && step.diffSummary.lines.length > 0) && (
                     <div>
                       <div className="mb-1 text-[10px] font-semibold text-slate-400 uppercase">
                         {t.trace.outputResult}
                       </div>
                       <pre
-                        className={`max-h-48 overflow-auto rounded-lg border p-2 font-mono text-[10.5px] leading-relaxed whitespace-pre-wrap break-words ${
+                        className={`max-h-56 overflow-auto rounded-lg border p-2 font-mono text-[10.5px] leading-relaxed whitespace-pre-wrap break-words ${
                           step.status === 'error'
                             ? 'border-rose-200/70 bg-rose-50 text-rose-800'
                             : 'border-slate-200/70 bg-slate-50/80 text-slate-700'
@@ -2794,38 +2895,6 @@ export function ExecutionTraceView({
                       </pre>
                     </div>
                   )}
-                </div>
-              </details>
-            ) : (
-              <div>
-                <div className="mb-1 text-[10px] font-semibold text-slate-400 uppercase">
-                  {t.trace.inputParams}
-                </div>
-                <pre className="max-h-40 overflow-auto rounded-lg border border-slate-200/70 bg-slate-50/80 p-2 font-mono text-[10.5px] leading-relaxed whitespace-pre-wrap break-words text-slate-700">
-                  {step.inputPreview}
-                </pre>
-              </div>
-            )}
-
-            {step.outputPreview &&
-              !step.planSteps &&
-              !isSubagentStep &&
-              !(step.diffSummary && step.diffSummary.lines.length > 0) && (
-              <div>
-                <div className="mb-1 text-[10px] font-semibold text-slate-400 uppercase">
-                  {t.trace.outputResult}
-                </div>
-                <pre
-                  className={`max-h-56 overflow-auto rounded-lg border p-2 font-mono text-[10.5px] leading-relaxed whitespace-pre-wrap break-words ${
-                    step.status === 'error'
-                      ? 'border-rose-200/70 bg-rose-50 text-rose-800'
-                      : 'border-slate-200/70 bg-slate-50/80 text-slate-700'
-                  }`}
-                >
-                  {step.outputPreview}
-                </pre>
-              </div>
-            )}
               </div>
             </motion.div>
           )}
@@ -2849,7 +2918,9 @@ export function ExecutionTraceView({
           }`}
         >
           <Wrench className="h-3.5 w-3.5 shrink-0 text-slate-400 transition-colors group-hover/trace:text-slate-600" />
-          <span className={`truncate font-medium ${expanded ? 'text-slate-700' : 'text-slate-600'}`}>
+          <span
+            className={`truncate font-medium ${expanded ? 'text-slate-700' : 'text-slate-600'}`}
+          >
             {totalStepCount} {t.trace.stepsUnit}
             {!expanded && categorySummaryText ? ` · ${categorySummaryText}` : ''}
           </span>
@@ -2881,267 +2952,301 @@ export function ExecutionTraceView({
                 entries.length > 6 ? 'max-h-[420px] overflow-y-auto pr-1' : ''
               }`}
             >
-          {/* Optical Spine Rail (center X = 10px, matching 20px icons at left=0px) */}
-          <div
-            className={`absolute top-2.5 bottom-2.5 left-[9.5px] w-px ${
-              isActive ? 'phasor-spine-laser' : 'bg-slate-200/90'
-            }`}
-          />
+              {/* Optical Spine Rail (center X = 10px, matching 20px icons at left=0px) */}
+              <div
+                className={`absolute top-2.5 bottom-2.5 left-[9.5px] w-px ${
+                  isActive ? 'phasor-spine-laser' : 'bg-slate-200/90'
+                }`}
+              />
 
-          {entries.map((entry) => {
-            if (entry.kind === 'thinking') {
-              const isActiveThinking = entry.isStreaming && isActive;
-              const hasActiveSubagents = Boolean(
-                entry.implicit && isActiveThinking && activeSubagents && activeSubagents.length > 0
-              );
-              const hasPlaintextThought = !entry.implicit && entry.content.trim().length > 0;
-              // Auto-collapse finished thinking steps; only auto-expand while actively streaming or waiting on subagents
-              const isOpen =
-                openStepIds[entry.id] ?? (isActiveThinking && (hasPlaintextThought || hasActiveSubagents));
-              const timeRange =
-                entry.startMs && entry.endMs && entry.endMs > entry.startMs
-                  ? `${formatClock(entry.startMs)} → ${formatClock(entry.endMs)}`
-                  : '';
-              return (
-                <div key={entry.id} className="phasor-step-in relative">
-                  <span
-                    className={`absolute top-[3px] -left-[28px] flex h-5 w-5 items-center justify-center rounded-full border transition-all duration-200 ${getTraceThinkingSpineClasses(
-                      traceIconPreset,
-                      isActiveThinking
-                    )}`}
-                  >
-                    {traceIconPreset === 'classic-minimal' ? (
-                      <Sparkles className="h-3 w-3" />
-                    ) : (
-                      <Brain className="h-3 w-3" />
-                    )}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setOpenStepIds((prev) => ({ ...prev, [entry.id]: !isOpen }))
-                    }
-                    className={`group/think inline-flex min-h-[26px] max-w-full items-center gap-1.5 rounded-md px-1.5 py-0.5 text-left text-[12px] transition-colors duration-150 ${
-                      isOpen
-                        ? 'bg-slate-100/70 text-slate-800'
-                        : 'text-slate-500 hover:bg-slate-100/60 hover:text-slate-800'
-                    }`}
-                  >
-                    <span className={isActiveThinking ? 'font-medium phasor-shimmer-text' : 'font-normal'}>
-                      {entry.implicit
-                        ? isActiveThinking
-                          ? entry.title
-                          : `${t.trace.thoughtFor} ${formatDuration(entry.durationMs, locale)}`
-                        : isActiveThinking
-                          ? t.trace.thinkingLive
-                          : entry.durationMs >= 200
-                            ? `${t.trace.thoughtFor} ${formatDuration(entry.durationMs, locale)}`
-                            : entry.title}
-                    </span>
-                    {entry.implicit && isActiveThinking && (
-                      <span className="font-mono text-[10.5px] text-slate-400">
-                        {formatDuration(entry.durationMs, locale)}
-                      </span>
-                    )}
-                    <ChevronRight
-                      className={`h-3 w-3 shrink-0 text-slate-400 transition-transform duration-200 ease-out ${
-                        isOpen ? 'rotate-90 text-slate-600' : 'opacity-50 group-hover/think:opacity-100'
-                      }`}
-                    />
-                  </button>
-
-                  <AnimatePresence initial={false}>
-                    {isOpen && (
-                      <motion.div
-                        key={`${entry.id}-thought`}
-                        initial={{ height: 0, opacity: 0 }}
-                        animate={{ height: 'auto', opacity: 1 }}
-                        exit={{ height: 0, opacity: 0 }}
-                        transition={TRACE_ACCORDION_TRANSITION}
-                        className="overflow-hidden"
+              {entries.map((entry) => {
+                if (entry.kind === 'thinking') {
+                  const isActiveThinking = entry.isStreaming && isActive;
+                  const hasActiveSubagents = Boolean(
+                    entry.implicit &&
+                      isActiveThinking &&
+                      activeSubagents &&
+                      activeSubagents.length > 0
+                  );
+                  const hasPlaintextThought = !entry.implicit && entry.content.trim().length > 0;
+                  // Auto-collapse finished thinking steps; only auto-expand while actively streaming or waiting on subagents
+                  const isOpen =
+                    openStepIds[entry.id] ??
+                    (isActiveThinking && (hasPlaintextThought || hasActiveSubagents));
+                  const timeRange =
+                    entry.startMs && entry.endMs && entry.endMs > entry.startMs
+                      ? `${formatClock(entry.startMs)} → ${formatClock(entry.endMs)}`
+                      : '';
+                  return (
+                    <div key={entry.id} className="phasor-step-in relative">
+                      <span
+                        className={`absolute top-[3px] -left-[28px] flex h-5 w-5 items-center justify-center rounded-full border transition-all duration-200 ${getTraceThinkingSpineClasses(
+                          traceIconPreset,
+                          isActiveThinking
+                        )}`}
                       >
-                        {hasPlaintextThought ? (
-                        <ScrollableThoughtBox
-                          content={entry.content}
-                          isStreaming={isActiveThinking}
-                          onOpenFile={onOpenFile}
+                        {traceIconPreset === 'classic-minimal' ? (
+                          <Sparkles className="h-3 w-3" />
+                        ) : (
+                          <Brain className="h-3 w-3" />
+                        )}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setOpenStepIds((prev) => ({ ...prev, [entry.id]: !isOpen }))}
+                        className={`group/think inline-flex min-h-[26px] max-w-full items-center gap-1.5 rounded-md px-1.5 py-0.5 text-left text-[12px] transition-colors duration-150 ${
+                          isOpen
+                            ? 'bg-slate-100/70 text-slate-800'
+                            : 'text-slate-500 hover:bg-slate-100/60 hover:text-slate-800'
+                        }`}
+                      >
+                        <span
+                          className={
+                            isActiveThinking ? 'font-medium phasor-shimmer-text' : 'font-normal'
+                          }
+                        >
+                          {entry.implicit
+                            ? isActiveThinking
+                              ? entry.title
+                              : `${t.trace.thoughtFor} ${formatDuration(entry.durationMs, locale)}`
+                            : isActiveThinking
+                              ? t.trace.thinkingLive
+                              : entry.durationMs >= 200
+                                ? `${t.trace.thoughtFor} ${formatDuration(entry.durationMs, locale)}`
+                                : entry.title}
+                        </span>
+                        {entry.implicit && isActiveThinking && (
+                          <span className="font-mono text-[10.5px] text-slate-400">
+                            {formatDuration(entry.durationMs, locale)}
+                          </span>
+                        )}
+                        <ChevronRight
+                          className={`h-3 w-3 shrink-0 text-slate-400 transition-transform duration-200 ease-out ${
+                            isOpen
+                              ? 'rotate-90 text-slate-600'
+                              : 'opacity-50 group-hover/think:opacity-100'
+                          }`}
                         />
-                      ) : hasActiveSubagents && activeSubagents ? (
-                        <div className="mt-1 ml-2 rounded-xl border border-slate-200/80 bg-white/95 p-2.5 text-xs shadow-2xs">
-                          <div className="space-y-2 text-[11px]">
-                            <p className="text-slate-600">{t.trace.subagentWaitingNote}</p>
-                            {activeSubagents.map((sa) => (
-                              <div
-                                key={sa.id}
-                                className="rounded-lg border border-indigo-100 bg-indigo-50/40 p-2"
-                              >
-                                <div className="mb-1 flex items-center gap-1.5 font-medium text-indigo-900">
-                                  <Bot className="h-3 w-3 text-indigo-600" />
-                                  <span>{sa.role}</span>
-                                  {sa.typeName && (
-                                    <span className="rounded bg-white px-1.5 py-0.5 font-mono text-[10px] text-indigo-700">
-                                      {sa.typeName}
+                      </button>
+
+                      <AnimatePresence initial={false}>
+                        {isOpen && (
+                          <motion.div
+                            key={`${entry.id}-thought`}
+                            initial={{ height: 0, opacity: 0 }}
+                            animate={{ height: 'auto', opacity: 1 }}
+                            exit={{ height: 0, opacity: 0 }}
+                            transition={TRACE_ACCORDION_TRANSITION}
+                            className="overflow-hidden"
+                          >
+                            {hasPlaintextThought ? (
+                              <ScrollableThoughtBox
+                                content={entry.content}
+                                isStreaming={isActiveThinking}
+                                onOpenFile={onOpenFile}
+                              />
+                            ) : hasActiveSubagents && activeSubagents ? (
+                              <div className="mt-1 ml-2 rounded-xl border border-slate-200/80 bg-white/95 p-2.5 text-xs shadow-2xs">
+                                <div className="space-y-2 text-[11px]">
+                                  <p className="text-slate-600">{t.trace.subagentWaitingNote}</p>
+                                  {activeSubagents.map((sa) => (
+                                    <div
+                                      key={sa.id}
+                                      className="rounded-lg border border-indigo-100 bg-indigo-50/40 p-2"
+                                    >
+                                      <div className="mb-1 flex items-center gap-1.5 font-medium text-indigo-900">
+                                        <Bot className="h-3 w-3 text-indigo-600" />
+                                        <span>{sa.role}</span>
+                                        {sa.typeName && (
+                                          <span className="rounded bg-white px-1.5 py-0.5 font-mono text-[10px] text-indigo-700">
+                                            {sa.typeName}
+                                          </span>
+                                        )}
+                                      </div>
+                                      {sa.prompt && (
+                                        <>
+                                          <div className="mb-0.5 text-[10px] font-semibold text-slate-400">
+                                            {t.trace.subagentTaskBrief}
+                                          </div>
+                                          <div className="max-h-36 overflow-y-auto whitespace-pre-wrap break-words rounded bg-white/90 p-2 text-[11px] leading-relaxed text-slate-700">
+                                            {sa.prompt}
+                                          </div>
+                                        </>
+                                      )}
+                                    </div>
+                                  ))}
+                                </div>
+                              </div>
+                            ) : (
+                              <div className="mt-1 ml-2 space-y-1 rounded-xl border border-slate-200/75 bg-slate-50/75 px-3 py-2 text-[11px] text-slate-500">
+                                <div className="flex flex-wrap items-center gap-2 text-[10.5px] text-slate-600">
+                                  {timeRange && (
+                                    <span className="rounded bg-white px-1.5 py-0.5 font-mono text-[10px] text-slate-500 ring-1 ring-slate-200/70">
+                                      {timeRange}
+                                    </span>
+                                  )}
+                                  {entry.nextActionSummary && (
+                                    <span className="truncate">
+                                      <span className="text-slate-400">
+                                        {t.trace.reasoningIntervalNext}:{' '}
+                                      </span>
+                                      <span className="font-mono text-slate-700">
+                                        {entry.nextActionSummary}
+                                      </span>
                                     </span>
                                   )}
                                 </div>
-                                {sa.prompt && (
-                                  <>
-                                    <div className="mb-0.5 text-[10px] font-semibold text-slate-400">
-                                      {t.trace.subagentTaskBrief}
-                                    </div>
-                                    <div className="max-h-36 overflow-y-auto whitespace-pre-wrap break-words rounded bg-white/90 p-2 text-[11px] leading-relaxed text-slate-700">
-                                      {sa.prompt}
-                                    </div>
-                                  </>
-                                )}
+                                <p className="text-[10.5px] text-slate-400">
+                                  {entry.content || t.trace.reasoningSilentDetail}
+                                </p>
                               </div>
-                            ))}
-                          </div>
-                        </div>
-                      ) : (
-                        <div className="mt-1 ml-2 space-y-1 rounded-xl border border-slate-200/75 bg-slate-50/75 px-3 py-2 text-[11px] text-slate-500">
-                          <div className="flex flex-wrap items-center gap-2 text-[10.5px] text-slate-600">
-                            {timeRange && (
-                              <span className="rounded bg-white px-1.5 py-0.5 font-mono text-[10px] text-slate-500 ring-1 ring-slate-200/70">
-                                {timeRange}
-                              </span>
                             )}
-                            {entry.nextActionSummary && (
-                              <span className="truncate">
-                                <span className="text-slate-400">{t.trace.reasoningIntervalNext}: </span>
-                                <span className="font-mono text-slate-700">{entry.nextActionSummary}</span>
-                              </span>
-                            )}
-                          </div>
-                          <p className="text-[10.5px] text-slate-400">
-                            {entry.content || t.trace.reasoningSilentDetail}
-                          </p>
-                        </div>
-                      )}
-                      </motion.div>
-                    )}
-                  </AnimatePresence>
-                </div>
-              );
-            }
+                          </motion.div>
+                        )}
+                      </AnimatePresence>
+                    </div>
+                  );
+                }
 
-            // Tool Batch (single or multiple tools grouped cleanly; auto-collapsed once finished)
-            const singleStep = entry.steps.length === 1 ? entry.steps[0] : null;
-            const batchExpanded = openBatchIds[entry.id] ?? false;
+                // Tool Batch (single or multiple tools grouped cleanly; auto-collapsed once finished)
+                const singleStep = entry.steps.length === 1 ? entry.steps[0] : null;
+                const batchExpanded = openBatchIds[entry.id] ?? false;
 
-            if (singleStep) {
-              return (
-                <div key={entry.id} className="relative">
-                  <span
-                    className={`absolute top-[3px] -left-[28px] flex h-5 w-5 items-center justify-center rounded-full border bg-white transition-all duration-200 ${
-                      singleStep.status === 'running'
-                        ? 'border-sky-400 text-sky-600 phasor-orb-pulse'
-                        : singleStep.status === 'error'
-                          ? 'border-rose-300 text-rose-600'
-                          : 'border-slate-200/90 text-slate-500'
-                    }`}
-                  >
-                    {getStepCategoryIcon(singleStep, 'h-3 w-3', false)}
-                  </span>
-                  {renderToolStepRow(singleStep, { isSpineRoot: true })}
-                </div>
-              );
-            }
-
-            const batchPrimaryStep =
-              [...entry.steps].reverse().find((s) => s.status === 'running') ??
-              entry.steps.find((s) => s.category === 'computer' || s.category === 'browser') ??
-              entry.steps[0];
-            const batchRunningStep = [...entry.steps].reverse().find((s) => s.status === 'running');
-            const batchDiffAdded = entry.steps.reduce((acc, s) => acc + (s.diffSummary?.added ?? 0), 0);
-            const batchDiffRemoved = entry.steps.reduce((acc, s) => acc + (s.diffSummary?.removed ?? 0), 0);
-
-            return (
-              <div key={entry.id} className="phasor-step-in relative">
-                <span
-                  className={`absolute top-[3px] -left-[28px] flex h-5 w-5 items-center justify-center rounded-full border bg-white transition-all duration-200 ${
-                    entry.hasRunning
-                      ? 'border-sky-400 text-sky-600 phasor-orb-pulse'
-                      : 'border-slate-200/90 text-slate-500'
-                  }`}
-                >
-                  {batchPrimaryStep ? getStepCategoryIcon(batchPrimaryStep, 'h-3 w-3', false) : <Layers className="h-3 w-3" />}
-                </span>
-
-                <button
-                  type="button"
-                  onClick={() =>
-                    setOpenBatchIds((prev) => ({
-                      ...prev,
-                      [entry.id]: !(prev[entry.id] ?? batchExpanded)
-                    }))
-                  }
-                  className={`group/batch flex min-h-[26px] w-full items-center justify-between gap-2 rounded-md px-1.5 py-0.5 text-left text-[12px] transition-colors duration-150 ${
-                    batchExpanded
-                      ? 'bg-slate-100/70 text-slate-800'
-                      : 'text-slate-600 hover:bg-slate-100/60 hover:text-slate-900'
-                  }`}
-                >
-                  <span className="flex min-w-0 items-center gap-1.5">
-                    <span className={entry.hasRunning ? 'font-medium text-slate-800' : 'font-normal text-slate-600'}>
-                      {formatBatchSummary(entry.steps)}
-                    </span>
-                    {renderDiffCounters(batchDiffAdded, batchDiffRemoved)}
-                    {!batchExpanded && batchRunningStep && (
-                      <span className="min-w-0 truncate font-mono text-[11px] text-slate-400">
-                        {batchRunningStep.target}
+                if (singleStep) {
+                  return (
+                    <div key={entry.id} className="relative">
+                      <span
+                        className={`absolute top-[3px] -left-[28px] flex h-5 w-5 items-center justify-center rounded-full border bg-white transition-all duration-200 ${
+                          singleStep.status === 'running'
+                            ? 'border-sky-400 text-sky-600 phasor-orb-pulse'
+                            : singleStep.status === 'error'
+                              ? 'border-rose-300 text-rose-600'
+                              : 'border-slate-200/90 text-slate-500'
+                        }`}
+                      >
+                        {getStepCategoryIcon(singleStep, 'h-3 w-3', false)}
                       </span>
-                    )}
-                    <ChevronRight
-                      className={`h-3 w-3 shrink-0 text-slate-400 transition-transform duration-200 ease-out ${
-                        batchExpanded ? 'rotate-90 text-slate-600' : 'opacity-50 group-hover/batch:opacity-100'
-                      }`}
-                    />
-                  </span>
-                  {batchRunningStep && (
-                    <span className="flex shrink-0 items-center gap-1.5 font-mono text-[10.5px] text-slate-400">
-                      <Loader2 className="h-3 w-3 animate-spin text-sky-500" />
-                      {formatDuration(batchRunningStep.durationMs, locale)}
-                    </span>
-                  )}
-                </button>
+                      {renderToolStepRow(singleStep, { isSpineRoot: true })}
+                    </div>
+                  );
+                }
 
-                <AnimatePresence initial={false}>
-                  {batchExpanded && (
-                    <motion.div
-                      key={`${entry.id}-batch`}
-                      initial={{ height: 0, opacity: 0 }}
-                      animate={{ height: 'auto', opacity: 1 }}
-                      exit={{ height: 0, opacity: 0 }}
-                      transition={TRACE_ACCORDION_TRANSITION}
-                      className="overflow-hidden"
+                const batchPrimaryStep =
+                  [...entry.steps].reverse().find((s) => s.status === 'running') ??
+                  entry.steps.find((s) => s.category === 'computer' || s.category === 'browser') ??
+                  entry.steps[0];
+                const batchRunningStep = [...entry.steps]
+                  .reverse()
+                  .find((s) => s.status === 'running');
+                const batchDiffAdded = entry.steps.reduce(
+                  (acc, s) => acc + (s.diffSummary?.added ?? 0),
+                  0
+                );
+                const batchDiffRemoved = entry.steps.reduce(
+                  (acc, s) => acc + (s.diffSummary?.removed ?? 0),
+                  0
+                );
+
+                return (
+                  <div key={entry.id} className="phasor-step-in relative">
+                    <span
+                      className={`absolute top-[3px] -left-[28px] flex h-5 w-5 items-center justify-center rounded-full border bg-white transition-all duration-200 ${
+                        entry.hasRunning
+                          ? 'border-sky-400 text-sky-600 phasor-orb-pulse'
+                          : 'border-slate-200/90 text-slate-500'
+                      }`}
                     >
-                      <div className="mt-1 ml-1.5 max-h-72 space-y-0.5 overflow-y-auto border-l border-slate-200/80 pr-1 pl-2.5">
-                        {entry.steps.map((step) => renderToolStepRow(step))}
-                      </div>
-                    </motion.div>
-                  )}
-                </AnimatePresence>
-              </div>
-            );
-          })}
-          {isActive && liveStatusText && (
-            <div className="relative pt-0.5">
-              <span className="absolute top-[5px] -left-[28px] flex h-5 w-5 items-center justify-center rounded-full border border-sky-400 bg-white text-sky-600 phasor-orb-pulse">
-                <Loader2 className="h-3 w-3 animate-spin" />
-              </span>
-              <div
-                key={liveStatusText}
-                className="inline-flex min-h-[26px] max-w-full items-center gap-2 px-1.5 py-0.5 text-[12px] text-slate-500"
-              >
-                <span className="shrink-0 font-mono text-[11px] text-slate-400">
-                  {formatDuration(totalDurationMs, locale)}
-                </span>
-                <span className="text-slate-300">·</span>
-                <span className="truncate font-medium phasor-shimmer-text">{liveStatusText}</span>
-              </div>
-            </div>
-          )}
+                      {batchPrimaryStep ? (
+                        getStepCategoryIcon(batchPrimaryStep, 'h-3 w-3', false)
+                      ) : (
+                        <Layers className="h-3 w-3" />
+                      )}
+                    </span>
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setOpenBatchIds((prev) => ({
+                          ...prev,
+                          [entry.id]: !(prev[entry.id] ?? batchExpanded)
+                        }))
+                      }
+                      className={`group/batch flex min-h-[26px] w-full items-center justify-between gap-2 rounded-md px-1.5 py-0.5 text-left text-[12px] transition-colors duration-150 ${
+                        batchExpanded
+                          ? 'bg-slate-100/70 text-slate-800'
+                          : 'text-slate-600 hover:bg-slate-100/60 hover:text-slate-900'
+                      }`}
+                    >
+                      <span className="flex min-w-0 items-center gap-1.5">
+                        <span
+                          className={
+                            entry.hasRunning
+                              ? 'font-medium text-slate-800'
+                              : 'font-normal text-slate-600'
+                          }
+                        >
+                          {formatBatchSummary(entry.steps)}
+                        </span>
+                        {renderDiffCounters(batchDiffAdded, batchDiffRemoved)}
+                        {!batchExpanded && batchRunningStep && (
+                          <span className="min-w-0 truncate font-mono text-[11px] text-slate-400">
+                            {batchRunningStep.target}
+                          </span>
+                        )}
+                        <ChevronRight
+                          className={`h-3 w-3 shrink-0 text-slate-400 transition-transform duration-200 ease-out ${
+                            batchExpanded
+                              ? 'rotate-90 text-slate-600'
+                              : 'opacity-50 group-hover/batch:opacity-100'
+                          }`}
+                        />
+                      </span>
+                      {batchRunningStep && (
+                        <span className="flex shrink-0 items-center gap-1.5 font-mono text-[10.5px] text-slate-400">
+                          <Loader2 className="h-3 w-3 animate-spin text-sky-500" />
+                          {formatDuration(batchRunningStep.durationMs, locale)}
+                        </span>
+                      )}
+                    </button>
+
+                    <AnimatePresence initial={false}>
+                      {batchExpanded && (
+                        <motion.div
+                          key={`${entry.id}-batch`}
+                          initial={{ height: 0, opacity: 0 }}
+                          animate={{ height: 'auto', opacity: 1 }}
+                          exit={{ height: 0, opacity: 0 }}
+                          transition={TRACE_ACCORDION_TRANSITION}
+                          className="overflow-hidden"
+                        >
+                          <div className="mt-1 ml-1.5 max-h-72 space-y-0.5 overflow-y-auto border-l border-slate-200/80 pr-1 pl-2.5">
+                            {entry.steps.map((step) => renderToolStepRow(step))}
+                          </div>
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
+                  </div>
+                );
+              })}
+              {isActive && liveStatusText && (
+                <div className="relative pt-0.5">
+                  <span className="absolute top-[5px] -left-[28px] flex h-5 w-5 items-center justify-center rounded-full border border-sky-400 bg-white text-sky-600 phasor-orb-pulse">
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                  </span>
+                  <div
+                    key={liveStatusText}
+                    className="inline-flex min-h-[26px] max-w-full items-center gap-2 px-1.5 py-0.5 text-[12px] text-slate-500"
+                  >
+                    <span className="shrink-0 font-mono text-[11px] text-slate-400">
+                      {formatDuration(totalDurationMs, locale)}
+                    </span>
+                    <span className="text-slate-300">·</span>
+                    <span className="truncate font-medium phasor-shimmer-text">
+                      {liveStatusText}
+                    </span>
+                  </div>
+                </div>
+              )}
             </div>
             <MultiCursorOverlay
               surface="process"

@@ -117,7 +117,7 @@ describe('per-agent slash commands and daemon execution', () => {
     // 1. With an active Claude CLI session ID, /compact dispatches native /compact without resetting sessionIds
     task.sessionIds = { claude: 'sess-live-123' };
     runtime.updateTask(task.id, {});
-    const startRunSpy = vi.spyOn(runtime, 'startRun').mockImplementation(() => ({} as never));
+    const startRunSpy = vi.spyOn(runtime, 'startRun').mockImplementation(() => ({}) as never);
 
     const nativeCompactRes = await runtime.executeSlashCommand(task.id, {
       input: '/compact 重点保留 OAuth 流程'
@@ -191,7 +191,7 @@ describe('per-agent slash commands and daemon execution', () => {
       previewUrl: null
     });
 
-    const startRunSpy = vi.spyOn(runtime, 'startRun').mockImplementation(() => ({} as never));
+    const startRunSpy = vi.spyOn(runtime, 'startRun').mockImplementation(() => ({}) as never);
 
     // Antigravity /boost is passed verbatim with isNativeSlashCommand: true (never rewritten)
     const boostRes = await runtime.executeSlashCommand(task.id, {
@@ -256,7 +256,6 @@ describe('per-agent slash commands and daemon execution', () => {
     const cbCompactRes = await runtime.executeSlashCommand(task.id, { input: '/compact' });
     expect(cbCompactRes.ok).toBe(true);
     expect(cbCompactRes.action).toBe('compact_native');
-
 
     // OMP native /review & /compact passthrough + .omp/commands discovery
     fs.mkdirSync(path.join(repoDir, '.omp', 'commands'), { recursive: true });
@@ -324,7 +323,11 @@ describe('per-agent slash commands and daemon execution', () => {
 
     const deleted = runtime.deleteQuotaProfile(acct1.id);
     expect(deleted).toBe(true);
-    expect(events.some((e) => e.event === 'quota.deleted' && (e.payload as { id?: string })?.id === acct1.id)).toBe(true);
+    expect(
+      events.some(
+        (e) => e.event === 'quota.deleted' && (e.payload as { id?: string })?.id === acct1.id
+      )
+    ).toBe(true);
 
     const remainingCodex = runtime.listQuotaProfiles().filter((p) => p.agentId === 'codex');
     expect(remainingCodex.some((p) => p.id === acct1.id)).toBe(false);
@@ -353,7 +356,9 @@ describe('per-agent slash commands and daemon execution', () => {
     expect(runtime.listTasks().find((t) => t.id === task.id)?.contextSummary).toBeNull();
 
     // Seed a completed run with token usage
-    const store = (runtime as unknown as { store: { upsertRun: (r: unknown) => void; flushSync: () => void } }).store;
+    const store = (
+      runtime as unknown as { store: { upsertRun: (r: unknown) => void; flushSync: () => void } }
+    ).store;
     store.upsertRun({
       id: 'run-usage-1',
       taskId: task.id,

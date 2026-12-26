@@ -38,6 +38,9 @@
   "linter": {
     "enabled": true,
     "rules": {
+      "complexity": {
+        "noImportantStyles": "off"
+      },
       "style": {
         "noNonNullAssertion": "off",
         "useNodejsImportProtocol": "warn"
@@ -51,7 +54,7 @@
       },
       "a11y": "off",
       "correctness": {
-        "useExhaustiveDependencies": "warn"
+        "useExhaustiveDependencies": "off"
       }
     }
   }

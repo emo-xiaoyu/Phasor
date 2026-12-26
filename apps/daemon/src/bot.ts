@@ -258,11 +258,14 @@ export class PhasorBotController {
       busyBotIds,
       lastPatrolAt: this.lastPatrolAt,
       activeAlertsCount,
-      telegramConnected: Boolean(botCfg.enabled && botCfg.im.telegramEnabled && botCfg.im.telegramBotToken.trim()),
+      telegramConnected: Boolean(
+        botCfg.enabled && botCfg.im.telegramEnabled && botCfg.im.telegramBotToken.trim()
+      ),
       feishuReady: Boolean(
         botCfg.enabled &&
           botCfg.im.feishuEnabled &&
-          (botCfg.im.feishuWebhookUrl.trim() || (botCfg.im.feishuAppId.trim() && botCfg.im.feishuAppSecret.trim()))
+          (botCfg.im.feishuWebhookUrl.trim() ||
+            (botCfg.im.feishuAppId.trim() && botCfg.im.feishuAppSecret.trim()))
       ),
       feishuWsConnected: Boolean(this.feishuWsClient?.isConnected()),
       memoriesCount: this.store.listBotMemories().length,
@@ -379,7 +382,13 @@ export class PhasorBotController {
     botId?: string;
     secretOverride?: string;
   }): Promise<
-    | { ok: true; event: BotInboundEvent; job: BotJob | null; deduplicated: boolean; ignored: boolean }
+    | {
+        ok: true;
+        event: BotInboundEvent;
+        job: BotJob | null;
+        deduplicated: boolean;
+        ignored: boolean;
+      }
     | { ok: false; status: 400 | 401; error: string }
   > {
     const secret = input.secretOverride ?? this.resolveWebhookSecret('github');
@@ -410,7 +419,13 @@ export class PhasorBotController {
     botId?: string;
     secretOverride?: string;
   }): Promise<
-    | { ok: true; event: BotInboundEvent; job: BotJob | null; deduplicated: boolean; ignored: boolean }
+    | {
+        ok: true;
+        event: BotInboundEvent;
+        job: BotJob | null;
+        deduplicated: boolean;
+        ignored: boolean;
+      }
     | { ok: false; status: 400 | 401; error: string }
   > {
     const secret = input.secretOverride ?? this.resolveWebhookSecret('generic');
@@ -427,8 +442,10 @@ export class PhasorBotController {
       input.botId ?? (typeof body.botId === 'string' ? body.botId : undefined)
     );
     const res = await this.eventBus.ingestGenericWebhook({
-      eventType: input.eventType || (typeof body.eventType === 'string' ? body.eventType : 'webhook.event'),
-      deliveryId: input.deliveryId ?? (typeof body.deliveryId === 'string' ? body.deliveryId : null),
+      eventType:
+        input.eventType || (typeof body.eventType === 'string' ? body.eventType : 'webhook.event'),
+      deliveryId:
+        input.deliveryId ?? (typeof body.deliveryId === 'string' ? body.deliveryId : null),
       botId: profile.id,
       actor: typeof body.actor === 'string' ? body.actor : 'webhook',
       title: typeof body.title === 'string' ? body.title : undefined,
@@ -572,10 +589,18 @@ export class PhasorBotController {
     if (input.channelKind === 'group' || input.groupId) {
       const gid = input.groupId || input.channelId;
       if (!gid) throw new Error('Missing groupId');
-      return this.fleet.sendGroupMessage(gid, input.message, source, input.defaultReplyBotId, input.repoPath);
+      return this.fleet.sendGroupMessage(
+        gid,
+        input.message,
+        source,
+        input.defaultReplyBotId,
+        input.repoPath
+      );
     }
     const targetBotId =
-      input.botId || (input.channelKind === 'direct' ? input.channelId : undefined) || 'default-bot';
+      input.botId ||
+      (input.channelKind === 'direct' ? input.channelId : undefined) ||
+      'default-bot';
     if (this.fleet.getProfile(targetBotId)) {
       return this.fleet.sendDirectMessage(targetBotId, input.message, source, input.repoPath);
     }
@@ -610,7 +635,9 @@ export class PhasorBotController {
       role: input.role,
       senderKind: input.role === 'user' ? 'user' : input.role === 'assistant' ? 'bot' : 'system',
       senderBotId: input.senderBotId ?? (input.role === 'assistant' ? 'default-bot' : null),
-      senderName: input.senderName ?? (input.role === 'user' ? 'You' : input.role === 'assistant' ? defaultName : 'System'),
+      senderName:
+        input.senderName ??
+        (input.role === 'user' ? 'You' : input.role === 'assistant' ? defaultName : 'System'),
       mentionedBotIds: [],
       hopDepth: 0,
       source: input.source,
@@ -731,7 +758,10 @@ export class PhasorBotController {
     return process.cwd();
   }
 
-  private pickSmartAgent(excludeAgentId?: AgentId, taskHint = ''): {
+  private pickSmartAgent(
+    excludeAgentId?: AgentId,
+    taskHint = ''
+  ): {
     agentId: AgentId;
     profileId: string | null;
     reason: string;
@@ -746,7 +776,11 @@ export class PhasorBotController {
       const memLower = mem.content.toLowerCase();
       for (const agent of available) {
         if (agent.id === 'simulator' || agent.id === excludeAgentId) continue;
-        if (memLower.includes(agent.id) && (hintLower === '' || memLower.split(/\W+/).some((w) => w.length > 2 && hintLower.includes(w)))) {
+        if (
+          memLower.includes(agent.id) &&
+          (hintLower === '' ||
+            memLower.split(/\W+/).some((w) => w.length > 2 && hintLower.includes(w)))
+        ) {
           const prof = profiles.find((p) => p.agentId === agent.id && p.status !== 'exhausted');
           if (prof || !profiles.some((p) => p.agentId === agent.id)) {
             return {
@@ -767,7 +801,9 @@ export class PhasorBotController {
           agentProfiles.find((p) => p.isDefault && p.status !== 'exhausted') ??
           agentProfiles.find((p) => p.status !== 'exhausted');
         const usedPercent = agent.liveQuotaPercent ?? healthyProfile?.quotaUsedPercent ?? 0;
-        const exhausted = healthyProfile ? healthyProfile.status === 'exhausted' : agentProfiles.length > 0;
+        const exhausted = healthyProfile
+          ? healthyProfile.status === 'exhausted'
+          : agentProfiles.length > 0;
         return { agent, healthyProfile, usedPercent, exhausted };
       })
       .filter((c) => !c.exhausted)
@@ -799,7 +835,9 @@ export class PhasorBotController {
   }
 
   private tryLearnMemoryFromMessage(text: string): BotMemoryItem | null {
-    const match = text.match(/^(?:记住|记忆|偏好|规范|分工|remember|preference|convention)\s*[:：]\s*(.+)$/i);
+    const match = text.match(
+      /^(?:记住|记忆|偏好|规范|分工|remember|preference|convention)\s*[:：]\s*(.+)$/i
+    );
     if (!match?.[1]) return null;
     const content = match[1].trim();
     if (!content) return null;
@@ -807,7 +845,11 @@ export class PhasorBotController {
     let category: BotMemoryCategory = 'preference';
     if (/^(?:规范|convention)|ts|typescript|eslint|test|测试|代码风格/i.test(text)) {
       category = 'convention';
-    } else if (/^(?:分工)|agent|codex|claude|antigravity|gemini|opencode|codebuddy|workbuddy|omp|grok/i.test(text)) {
+    } else if (
+      /^(?:分工)|agent|codex|claude|antigravity|gemini|opencode|codebuddy|workbuddy|omp|grok/i.test(
+        text
+      )
+    ) {
       category = 'routing';
     } else if (/[a-zA-Z]:\\|\/Users\/|\/home\/|仓库|repo/i.test(content)) {
       category = 'repo';
@@ -820,7 +862,11 @@ export class PhasorBotController {
     });
   }
 
-  async runPlaybook(playbookId: string, topic?: string, repoOverride?: string): Promise<{
+  async runPlaybook(
+    playbookId: string,
+    topic?: string,
+    repoOverride?: string
+  ): Promise<{
     playbook: BotPlaybook;
     tasks: Task[];
     summary: string;
@@ -838,8 +884,10 @@ export class PhasorBotController {
         ? {
             agentId: step.preferredAgentId,
             profileId:
-              this.host.listQuotaProfiles().find((p) => p.agentId === step.preferredAgentId && p.status !== 'exhausted')
-                ?.id ?? null,
+              this.host
+                .listQuotaProfiles()
+                .find((p) => p.agentId === step.preferredAgentId && p.status !== 'exhausted')?.id ??
+              null,
             reason: '剧本指定 Agent'
           }
         : this.pickSmartAgent(undefined, `${step.title} ${step.prompt}`);
@@ -859,7 +907,11 @@ export class PhasorBotController {
         previewUrl: null,
         tags: ['bot-playbook', pb.name]
       });
-      this.host.startRun(task.id, { prompt: fullPrompt, agentId: smart.agentId, profileId: smart.profileId });
+      this.host.startRun(task.id, {
+        prompt: fullPrompt,
+        agentId: smart.agentId,
+        profileId: smart.profileId
+      });
       createdTasks.push(task);
     }
 
@@ -906,7 +958,9 @@ export class PhasorBotController {
       for (const t of review.slice(0, 6)) {
         const diff = this.host.getDiff(t.id);
         const filesCount = diff?.changedFiles.length ?? 0;
-        lines.push(`- **${t.title}**（${t.activeAgentId} · 分支 \`${t.branchName}\` · 变更 ${filesCount} 个文件）`);
+        lines.push(
+          `- **${t.title}**（${t.activeAgentId} · 分支 \`${t.branchName}\` · 变更 ${filesCount} 个文件）`
+        );
       }
     }
 
@@ -914,7 +968,9 @@ export class PhasorBotController {
       lines.push('', '#### ⚠️ 异常 / 需救援任务');
       for (const t of failed.slice(0, 5)) {
         const lastRun = this.host.listRuns(t.id).slice(-1)[0];
-        lines.push(`- **${t.title}**（${t.activeAgentId}）：${lastRun?.errorMessage || '执行异常'}`);
+        lines.push(
+          `- **${t.title}**（${t.activeAgentId}）：${lastRun?.errorMessage || '执行异常'}`
+        );
       }
     }
 
@@ -927,7 +983,10 @@ export class PhasorBotController {
 
     const healthySummary = quotas
       .filter((q) => q.isDefault && q.agentId !== 'simulator')
-      .map((q) => `${q.agentId}:${q.status === 'exhausted' ? '已耗尽' : `${Math.max(0, 100 - Math.round(q.quotaUsedPercent))}%余量`}`)
+      .map(
+        (q) =>
+          `${q.agentId}:${q.status === 'exhausted' ? '已耗尽' : `${Math.max(0, 100 - Math.round(q.quotaUsedPercent))}%余量`}`
+      )
       .join(' · ');
     if (healthySummary) {
       lines.push('', `**额度健康度**：${healthySummary}`);
@@ -983,9 +1042,15 @@ export class PhasorBotController {
     actionId?: string;
     kind: BotActionKind;
     payload: Record<string, unknown>;
-  }): Promise<{ ok: boolean; resultText: string; taskId?: string; jobId?: string; runId?: string }> {
+  }): Promise<{
+    ok: boolean;
+    resultText: string;
+    taskId?: string;
+    jobId?: string;
+    runId?: string;
+  }> {
     const msgBotId = input.messageId
-      ? this.store.getBotMessage(input.messageId)?.senderBotId ?? undefined
+      ? (this.store.getBotMessage(input.messageId)?.senderBotId ?? undefined)
       : undefined;
     const profile = this.resolveExecutionProfile(input.botId ?? msgBotId);
     const idempotencyKey = input.actionId ? `action:${input.actionId}` : null;
@@ -1000,7 +1065,10 @@ export class PhasorBotController {
           sourceRef: input.actionId ?? input.messageId ?? null,
           idempotencyKey,
           policy: {
-            workMode: input.kind === 'generate_briefing' || input.kind === 'open_task' ? 'look_around' : 'execute',
+            workMode:
+              input.kind === 'generate_briefing' || input.kind === 'open_task'
+                ? 'look_around'
+                : 'execute',
             requireApprovalForWrites: true
           },
           payload: input.payload
@@ -1011,11 +1079,13 @@ export class PhasorBotController {
 
           if (input.kind === 'create_task') {
             const title = String(input.payload.title ?? 'Bot Task').trim();
-            const prompt = String(input.payload.prompt ?? input.payload.description ?? title).trim();
+            const prompt = String(
+              input.payload.prompt ?? input.payload.description ?? title
+            ).trim();
             const repoPath = this.resolveTargetRepo(
               typeof input.payload.repoPath === 'string'
                 ? input.payload.repoPath
-                : profile.boundProjectPath ?? undefined
+                : (profile.boundProjectPath ?? undefined)
             );
             const requestedAgent =
               typeof input.payload.agentId === 'string' ? (input.payload.agentId as AgentId) : null;
@@ -1052,15 +1122,21 @@ export class PhasorBotController {
             const prompt = String(input.payload.prompt ?? '继续推进当前任务').trim();
             const run = this.host.startRun(taskId, {
               prompt,
-              agentId: typeof input.payload.agentId === 'string' ? (input.payload.agentId as AgentId) : undefined
+              agentId:
+                typeof input.payload.agentId === 'string'
+                  ? (input.payload.agentId as AgentId)
+                  : undefined
             });
             relatedTaskId = taskId;
             resultText = `已启动执行 (${run.agentId})`;
           } else if (input.kind === 'handover_task') {
             const taskId = String(input.payload.taskId ?? '');
-            const targetAgentId = (input.payload.targetAgentId as AgentId) ?? this.pickSmartAgent().agentId;
+            const targetAgentId =
+              (input.payload.targetAgentId as AgentId) ?? this.pickSmartAgent().agentId;
             const targetProfileId =
-              typeof input.payload.targetProfileId === 'string' ? input.payload.targetProfileId : null;
+              typeof input.payload.targetProfileId === 'string'
+                ? input.payload.targetProfileId
+                : null;
             const note = String(input.payload.note ?? 'Phasor Bot 调度交棒续跑');
             const run = this.host.handoverTask(taskId, {
               targetAgentId,
@@ -1075,13 +1151,15 @@ export class PhasorBotController {
             if (!task) throw new Error('Task not found');
             const lastRun = this.host.listRuns(taskId).slice(-1)[0];
             const run = this.host.startRun(taskId, {
-              prompt: lastRun?.prompt || task.description || 'Retry failed task and fix the root cause.'
+              prompt:
+                lastRun?.prompt || task.description || 'Retry failed task and fix the root cause.'
             });
             relatedTaskId = taskId;
             resultText = `已使用 ${run.agentId} 重新启动`;
           } else if (input.kind === 'resolve_approval') {
             const approvalId = String(input.payload.approvalId ?? '');
-            const decision = (input.payload.decision as ResolveApprovalInput['decision']) ?? 'allow_once';
+            const decision =
+              (input.payload.decision as ResolveApprovalInput['decision']) ?? 'allow_once';
             const resolved = this.host.resolveApproval(approvalId, { decision });
             if (!resolved) throw new Error('Approval already resolved or expired');
             relatedTaskId = resolved.taskId;
@@ -1149,7 +1227,10 @@ export class PhasorBotController {
 
     if (evt.event === 'run.updated') {
       const run = evt.payload;
-      if ((run.status === 'failed' || run.status === 'rate_limited') && !this.seenRunAlerts.has(run.id)) {
+      if (
+        (run.status === 'failed' || run.status === 'rate_limited') &&
+        !this.seenRunAlerts.has(run.id)
+      ) {
         this.seenRunAlerts.add(run.id);
         void this.handleRunFailureAlert(run);
       }
@@ -1173,7 +1254,9 @@ export class PhasorBotController {
     if (/timeout|etimedout|econn|network|socket|proxy/i.test(err)) {
       return '网络连接超时或代理不可达，建议检查网络代理或换引擎重试。';
     }
-    return err ? `执行返回异常：${err.slice(0, 180)}` : '子进程非零退出，建议查看过程树或换 Agent 交棒续跑。';
+    return err
+      ? `执行返回异常：${err.slice(0, 180)}`
+      : '子进程非零退出，建议查看过程树或换 Agent 交棒续跑。';
   }
 
   private async handleRunFailureAlert(run: Run): Promise<void> {
@@ -1185,7 +1268,11 @@ export class PhasorBotController {
     const diagnosis = this.diagnoseFailure(run);
     const smart = this.pickSmartAgent(run.agentId, task.title);
 
-    if (botCfg.autoHealOnFailure && botCfg.autonomyLevel === 'autopilot' && !this.autoHealedTasks.has(task.id)) {
+    if (
+      botCfg.autoHealOnFailure &&
+      botCfg.autonomyLevel === 'autopilot' &&
+      !this.autoHealedTasks.has(task.id)
+    ) {
       this.autoHealedTasks.add(task.id);
       try {
         this.host.handoverTask(task.id, {
@@ -1321,7 +1408,9 @@ export class PhasorBotController {
     }
 
     if (manual && alertsCreated === 0) {
-      const runningCount = this.host.listTasks().filter((t) => !t.archived && t.status === 'running').length;
+      const runningCount = this.host
+        .listTasks()
+        .filter((t) => !t.archived && t.status === 'running').length;
       const summary = `🛡️ **主动巡检完成**：所有运行中任务（${runningCount} 个）与审批队列均健康，暂无异常卡点。`;
       this.appendMessage({
         role: 'assistant',
@@ -1422,7 +1511,7 @@ export class PhasorBotController {
     const activeBotCfg = this.store.getSettings().bot;
     const chosenEngine = detected.find((a) => a.id === activeBotCfg.agentId);
     const canUseExternalCli = Boolean(
-      chosenEngine && chosenEngine.available && chosenEngine.id !== 'simulator'
+      chosenEngine?.available && chosenEngine.id !== 'simulator'
     );
 
     if (canUseExternalCli) {
@@ -1441,7 +1530,10 @@ export class PhasorBotController {
 
   private buildOrchestratorPrompt(userText: string, targetRepo: string): string {
     const botCfg = this.store.getSettings().bot;
-    const tasks = this.host.listTasks().filter((t) => !t.archived).slice(0, 12);
+    const tasks = this.host
+      .listTasks()
+      .filter((t) => !t.archived)
+      .slice(0, 12);
     const approvals = this.host.listApprovals();
     const memories = this.store.listBotMemories().slice(0, 15);
     const playbooks = this.store.listBotPlaybooks().slice(0, 8);
@@ -1460,9 +1552,15 @@ export class PhasorBotController {
       `[Identity] ${botCfg.name}: ${personaDesc}`,
       `[TargetRepo] ${targetRepo}`,
       `[Tasks (${tasks.length})]`,
-      tasks.map((t) => `- id=${t.id} title="${t.title}" status=${t.status} agent=${t.activeAgentId} branch=${t.branchName}`).join('\n') || '(none)',
+      tasks
+        .map(
+          (t) =>
+            `- id=${t.id} title="${t.title}" status=${t.status} agent=${t.activeAgentId} branch=${t.branchName}`
+        )
+        .join('\n') || '(none)',
       `[PendingApprovals (${approvals.length})]`,
-      approvals.map((a) => `- id=${a.id} task=${a.taskId} title="${a.title}"`).join('\n') || '(none)',
+      approvals.map((a) => `- id=${a.id} task=${a.taskId} title="${a.title}"`).join('\n') ||
+        '(none)',
       `[Quotas] ${quotas.map((q) => `${q.agentId}:${q.status}(${q.quotaUsedPercent}%)`).join(', ')}`,
       `[Memories]`,
       memories.map((m) => `- [${m.category}] ${m.content}`).join('\n') || '(none)',
@@ -1643,7 +1741,10 @@ export class PhasorBotController {
 
   private splitCompoundTasks(text: string): Array<{ title: string; prompt: string }> {
     const cleaned = text
-      .replace(/^(?:请|帮我|帮忙|请帮我|麻烦)?(?:拆解|拆分|创建|新建|启动|安排|并行)?(?:多个|几个|\d+个)?(?:任务|工单|分支)?[:：\s]*/i, '')
+      .replace(
+        /^(?:请|帮我|帮忙|请帮我|麻烦)?(?:拆解|拆分|创建|新建|启动|安排|并行)?(?:多个|几个|\d+个)?(?:任务|工单|分支)?[:：\s]*/i,
+        ''
+      )
       .trim();
 
     const numbered = cleaned
@@ -1695,9 +1796,16 @@ export class PhasorBotController {
         const count = diff?.changedFiles.length ?? 0;
         if (count > 0 || t.status === 'review') {
           related.push(t.id);
-          lines.push(`- **${t.title}**（\`${t.branchName}\` · ${t.activeAgentId}）：**${count}** 个变更文件`);
+          lines.push(
+            `- **${t.title}**（\`${t.branchName}\` · ${t.activeAgentId}）：**${count}** 个变更文件`
+          );
           if (diff?.changedFiles.length) {
-            lines.push(`  - ${diff.changedFiles.slice(0, 5).map((f) => `\`${f}\``).join(', ')}`);
+            lines.push(
+              `  - ${diff.changedFiles
+                .slice(0, 5)
+                .map((f) => `\`${f}\``)
+                .join(', ')}`
+            );
           }
         }
       }
@@ -1713,7 +1821,9 @@ export class PhasorBotController {
     }
 
     // Intent B: Decompose / Create & Execute parallel tasks
-    if (/拆解|拆分|建卡|创建任务|新建任务|并行|帮我实现|帮我做|开发|修复|重构|review|审查/i.test(text)) {
+    if (
+      /拆解|拆分|建卡|创建任务|新建任务|并行|帮我实现|帮我做|开发|修复|重构|review|审查/i.test(text)
+    ) {
       const specs = this.splitCompoundTasks(text);
       const cards: BotActionCard[] = [];
       const createdLines: string[] = [];
@@ -1839,7 +1949,12 @@ export class PhasorBotController {
       const chatId = this.lastTelegramChatId || botCfg.im.telegramAllowedChatId.trim();
       if (chatId) {
         const payload = buildTelegramApprovalPayload(approval, taskTitle);
-        void this.sendTelegramMessage(botCfg.im.telegramBotToken.trim(), chatId, payload.text, payload.reply_markup);
+        void this.sendTelegramMessage(
+          botCfg.im.telegramBotToken.trim(),
+          chatId,
+          payload.text,
+          payload.reply_markup
+        );
       }
     }
     if (botCfg.im.feishuEnabled) {
@@ -2133,7 +2248,9 @@ export class PhasorBotController {
     const botCfg = this.store.getSettings().bot;
     const im = botCfg.im;
     const expectedToken = im.feishuVerificationToken.trim();
-    const header = body.header as { event_id?: string; event_type?: string; token?: string } | undefined;
+    const header = body.header as
+      | { event_id?: string; event_type?: string; token?: string }
+      | undefined;
     const bodyToken = typeof body.token === 'string' ? body.token : '';
     const headerToken = typeof header?.token === 'string' ? header.token : '';
     const providedToken = headerToken || bodyToken;
@@ -2142,7 +2259,10 @@ export class PhasorBotController {
       return { error: 'Feishu verification token is not configured' };
     }
 
-    if (expectedToken && (opts?.requireVerificationToken || providedToken || typeof body.challenge === 'string')) {
+    if (
+      expectedToken &&
+      (opts?.requireVerificationToken || providedToken || typeof body.challenge === 'string')
+    ) {
       if (!timingSafeTokenEqual(providedToken, expectedToken)) {
         return { error: 'Invalid verification token' };
       }

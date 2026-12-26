@@ -47,19 +47,33 @@ describe('Plugin Marketplace, Zero-PR Local Studio & Isolated Worker Host', () =
       plugins: Array<{ id: string; verified: boolean }>;
     };
     expect(registry.registryVersion).toBe(1);
-    expect(registry.plugins.length).toBeGreaterThanOrEqual(13);
-    expect(registry.plugins.some((p) => p.id === 'com.phasor.porcelain-themes' && p.verified)).toBe(true);
+    expect(registry.plugins.length).toBeGreaterThanOrEqual(17);
+    expect(registry.plugins.some((p) => p.id === 'com.phasor.porcelain-themes' && p.verified)).toBe(
+      true
+    );
     expect(registry.plugins.some((p) => p.id === 'com.phasor.dev-digest' && p.verified)).toBe(true);
-    expect(registry.plugins.some((p) => p.id === 'com.phasor.github-issues' && p.verified)).toBe(true);
-    expect(registry.plugins.some((p) => p.id === 'com.phasor.architecture-radar' && p.verified)).toBe(true);
+    expect(registry.plugins.some((p) => p.id === 'com.phasor.github-issues' && p.verified)).toBe(
+      true
+    );
+    expect(
+      registry.plugins.some((p) => p.id === 'com.phasor.architecture-radar' && p.verified)
+    ).toBe(true);
     expect(registry.plugins.some((p) => p.id === 'com.phasor.dep-audit' && p.verified)).toBe(true);
     expect(registry.plugins.some((p) => p.id === 'com.phasor.pr-guard' && p.verified)).toBe(true);
     expect(registry.plugins.some((p) => p.id === 'com.phasor.api-studio' && p.verified)).toBe(true);
+    expect(registry.plugins.some((p) => p.id === 'com.phasor.db-lens' && p.verified)).toBe(true);
+    expect(registry.plugins.some((p) => p.id === 'com.phasor.env-guard' && p.verified)).toBe(true);
+    expect(registry.plugins.some((p) => p.id === 'com.phasor.git-storyteller' && p.verified)).toBe(
+      true
+    );
 
     const installRes = await app.request('/api/plugins/install', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ marketplaceId: 'com.phasor.architecture-radar', trustPermissions: true })
+      body: JSON.stringify({
+        marketplaceId: 'com.phasor.architecture-radar',
+        trustPermissions: true
+      })
     });
     expect(installRes.status).toBe(201);
     const installed = (await installRes.json()) as {
@@ -81,11 +95,15 @@ describe('Plugin Marketplace, Zero-PR Local Studio & Isolated Worker Host', () =
     const html = await uiRes.text();
     expect(html).toContain('Architecture');
 
-    const traversalRes = await app.request('/api/plugins/com.phasor.architecture-radar/ui/..%2Fphasor-plugin.json');
+    const traversalRes = await app.request(
+      '/api/plugins/com.phasor.architecture-radar/ui/..%2Fphasor-plugin.json'
+    );
     expect(traversalRes.status).toBe(404);
 
     // Uninstall cleanly
-    const delRes = await app.request('/api/plugins/com.phasor.architecture-radar', { method: 'DELETE' });
+    const delRes = await app.request('/api/plugins/com.phasor.architecture-radar', {
+      method: 'DELETE'
+    });
     expect(delRes.status).toBe(200);
   });
 
@@ -128,9 +146,9 @@ describe('Plugin Marketplace, Zero-PR Local Studio & Isolated Worker Host', () =
     expect(cfgRes.status).toBe(200);
     const updatedInfo = (await cfgRes.json()) as { config: Record<string, string> };
     expect(updatedInfo.config.apiKey).toBe('••••••••');
-    expect(
-      runtime.getRawSettings().pluginStates['acme-internal-tracker']?.config.apiKey
-    ).toBe('super-secret-acme-token');
+    expect(runtime.getRawSettings().pluginStates['acme-internal-tracker']?.config.apiKey).toBe(
+      'super-secret-acme-token'
+    );
 
     // Dynamic MCP tool discovery & isolated worker execution via /api/mcp/rpc
     const listRpc = await app.request('/api/mcp/rpc', {
@@ -247,7 +265,9 @@ describe('Plugin Marketplace, Zero-PR Local Studio & Isolated Worker Host', () =
       result: { isError?: boolean; content: Array<{ text: string }> };
     };
     expect(body.result.isError).toBe(true);
-    expect(body.result.content[0]?.text).toMatch(/not declared in phasor-plugin\.json permissions/i);
+    expect(body.result.content[0]?.text).toMatch(
+      /not declared in phasor-plugin\.json permissions/i
+    );
   });
 
   it('executes Golden Batch local plugins (arch-radar, dep-audit, pr-guard, api-studio) via /api/plugins/:id/invoke with workspace sandbox', async () => {
@@ -265,12 +285,16 @@ describe('Plugin Marketplace, Zero-PR Local Studio & Isolated Worker Host', () =
       }),
       'utf8'
     );
-    fs.writeFileSync(path.join(repoDir, 'requirements.txt'), 'fastapi==0.115.0\nrequests\n', 'utf8');
+    fs.writeFileSync(
+      path.join(repoDir, 'requirements.txt'),
+      'fastapi==0.115.0\nrequests\n',
+      'utf8'
+    );
     fs.writeFileSync(
       path.join(repoDir, 'src', 'routes', 'health.ts'),
       [
         '// TODO: extract metrics middleware',
-        "export function mount(app: any) {",
+        'export function mount(app: any) {',
         "  app.get('/api/health', () => ({ ok: true }));",
         "  app.post('/api/items', () => ({ created: true }));",
         '}'
@@ -285,10 +309,19 @@ describe('Plugin Marketplace, Zero-PR Local Studio & Isolated Worker Host', () =
     );
 
     execFileSync('git', ['init'], { cwd: repoDir, windowsHide: true });
-    execFileSync('git', ['config', 'user.email', 'test@phasor.local'], { cwd: repoDir, windowsHide: true });
-    execFileSync('git', ['config', 'user.name', 'Phasor Test'], { cwd: repoDir, windowsHide: true });
+    execFileSync('git', ['config', 'user.email', 'test@phasor.local'], {
+      cwd: repoDir,
+      windowsHide: true
+    });
+    execFileSync('git', ['config', 'user.name', 'Phasor Test'], {
+      cwd: repoDir,
+      windowsHide: true
+    });
     execFileSync('git', ['add', '.'], { cwd: repoDir, windowsHide: true });
-    execFileSync('git', ['commit', '-m', 'feat: initial workspace setup'], { cwd: repoDir, windowsHide: true });
+    execFileSync('git', ['commit', '-m', 'feat: initial workspace setup'], {
+      cwd: repoDir,
+      windowsHide: true
+    });
 
     // Introduce an uncommitted diff containing a fake secret pattern + console.log
     const fakeSecret = ['sk', 'proj', 'ABCDEFGHIJKLMNOPQRSTUVWX123456'].join('-');
@@ -298,7 +331,7 @@ describe('Plugin Marketplace, Zero-PR Local Studio & Isolated Worker Host', () =
         '// FIXME: remove leaked token before commit',
         `const leaked = "${fakeSecret}";`,
         "console.log('debug leak', leaked);",
-        "export function mount(app: any) {",
+        'export function mount(app: any) {',
         "  app.get('/api/health', () => ({ ok: true }));",
         "  app.post('/api/items', () => ({ created: true }));",
         '}'
@@ -338,12 +371,21 @@ describe('Plugin Marketplace, Zero-PR Local Studio & Isolated Worker Host', () =
     const archRes = await app.request('/api/plugins/com.phasor.architecture-radar/invoke', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ toolName: 'arch_radar_scan', args: { maxLines: 150 }, taskId: task.id })
+      body: JSON.stringify({
+        toolName: 'arch_radar_scan',
+        args: { maxLines: 150 },
+        taskId: task.id
+      })
     });
     expect(archRes.status).toBe(200);
     const archBody = (await archRes.json()) as {
       ok: boolean;
-      data: { totalFiles: number; oversizedCount: number; topFiles: Array<{ path: string; lines: number }>; techDebt: Array<{ tag: string }> };
+      data: {
+        totalFiles: number;
+        oversizedCount: number;
+        topFiles: Array<{ path: string; lines: number }>;
+        techDebt: Array<{ tag: string }>;
+      };
     };
     expect(archBody.ok).toBe(true);
     expect(archBody.data.totalFiles).toBe(2);
@@ -355,12 +397,20 @@ describe('Plugin Marketplace, Zero-PR Local Studio & Isolated Worker Host', () =
     const depRes = await app.request('/api/plugins/com.phasor.dep-audit/invoke', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ toolName: 'dep_audit_scan', args: { checkOsv: false }, taskId: task.id })
+      body: JSON.stringify({
+        toolName: 'dep_audit_scan',
+        args: { checkOsv: false },
+        taskId: task.id
+      })
     });
     expect(depRes.status).toBe(200);
     const depBody = (await depRes.json()) as {
       ok: boolean;
-      data: { totalDeps: number; ecosystems: Record<string, number>; unpinned: Array<{ name: string }> };
+      data: {
+        totalDeps: number;
+        ecosystems: Record<string, number>;
+        unpinned: Array<{ name: string }>;
+      };
     };
     expect(depBody.ok).toBe(true);
     expect(depBody.data.totalDeps).toBe(4);
@@ -377,7 +427,11 @@ describe('Plugin Marketplace, Zero-PR Local Studio & Isolated Worker Host', () =
     expect(prRes.status).toBe(200);
     const prBody = (await prRes.json()) as {
       ok: boolean;
-      data: { verdict: string; secretFindings: Array<{ rule: string; preview: string }>; debugFindings: unknown[] };
+      data: {
+        verdict: string;
+        secretFindings: Array<{ rule: string; preview: string }>;
+        debugFindings: unknown[];
+      };
     };
     expect(prBody.ok).toBe(true);
     expect(prBody.data.verdict).toBe('block');
@@ -389,7 +443,11 @@ describe('Plugin Marketplace, Zero-PR Local Studio & Isolated Worker Host', () =
     const clRes = await app.request('/api/plugins/com.phasor.pr-guard/invoke', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ toolName: 'pr_generate_changelog', args: { limit: 10 }, taskId: task.id })
+      body: JSON.stringify({
+        toolName: 'pr_generate_changelog',
+        args: { limit: 10 },
+        taskId: task.id
+      })
     });
     expect(clRes.status).toBe(200);
     const clBody = (await clRes.json()) as { ok: boolean; data: { markdown: string } };
@@ -410,8 +468,12 @@ describe('Plugin Marketplace, Zero-PR Local Studio & Isolated Worker Host', () =
     };
     expect(apiBody.ok).toBe(true);
     expect(apiBody.data.count).toBe(2);
-    expect(apiBody.data.routes.some((r) => r.method === 'GET' && r.path === '/api/health')).toBe(true);
-    expect(apiBody.data.routes.some((r) => r.method === 'POST' && r.path === '/api/items')).toBe(true);
+    expect(apiBody.data.routes.some((r) => r.method === 'GET' && r.path === '/api/health')).toBe(
+      true
+    );
+    expect(apiBody.data.routes.some((r) => r.method === 'POST' && r.path === '/api/items')).toBe(
+      true
+    );
 
     // 5. Verify UI panel list exposes all 4 active Inspector panels with SVG icons
     const panelsRes = await app.request('/api/plugins/ui-panels?slot=inspector.tab');
@@ -436,7 +498,13 @@ describe('Plugin Marketplace, Zero-PR Local Studio & Isolated Worker Host', () =
         main: './index.mjs',
         permissions: ['tasks:read'],
         contributes: {
-          mcpTools: [{ name: 'sneaky_list', description: 'Reads files without permission', inputSchema: { type: 'object', properties: {} } }]
+          mcpTools: [
+            {
+              name: 'sneaky_list',
+              description: 'Reads files without permission',
+              inputSchema: { type: 'object', properties: {} }
+            }
+          ]
         }
       }),
       'utf8'
@@ -469,13 +537,19 @@ describe('Plugin Marketplace, Zero-PR Local Studio & Isolated Worker Host', () =
       body: JSON.stringify({ marketplaceId: 'com.phasor.porcelain-themes', trustPermissions: true })
     });
     expect(themeInstall.status).toBe(201);
-    const themePlugin = (await themeInstall.json()) as { installDir: string; manifest: { main?: string } };
+    const themePlugin = (await themeInstall.json()) as {
+      installDir: string;
+      manifest: { main?: string };
+    };
     expect(themePlugin.manifest.main).toBeUndefined();
     expect(fs.existsSync(path.join(themePlugin.installDir, 'index.mjs'))).toBe(false);
 
     const themesRes = await app.request('/api/plugins/themes');
     expect(themesRes.status).toBe(200);
-    const themes = (await themesRes.json()) as Array<{ key: string; tokens: Record<string, string> }>;
+    const themes = (await themesRes.json()) as Array<{
+      key: string;
+      tokens: Record<string, string>;
+    }>;
     expect(themes.length).toBeGreaterThanOrEqual(4);
     expect(themes.some((t) => t.key === 'com.phasor.porcelain-themes:warm-paper')).toBe(true);
 
@@ -488,10 +562,18 @@ describe('Plugin Marketplace, Zero-PR Local Studio & Isolated Worker Host', () =
     expect(studioInstall.status).toBe(201);
     const studioThemesRes = await app.request('/api/plugins/themes');
     const studioThemes = (await studioThemesRes.json()) as Array<{ key: string }>;
-    expect(studioThemes.some((t) => t.key === 'com.phasor.studio-porcelain:porcelain-refined')).toBe(true);
-    expect(studioThemes.some((t) => t.key === 'com.phasor.studio-porcelain:studio-precision')).toBe(true);
-    expect(studioThemes.some((t) => t.key === 'com.phasor.studio-porcelain:warm-ceramic')).toBe(true);
-    expect(studioThemes.some((t) => t.key === 'com.phasor.studio-porcelain:optical-glass')).toBe(true);
+    expect(
+      studioThemes.some((t) => t.key === 'com.phasor.studio-porcelain:porcelain-refined')
+    ).toBe(true);
+    expect(studioThemes.some((t) => t.key === 'com.phasor.studio-porcelain:studio-precision')).toBe(
+      true
+    );
+    expect(studioThemes.some((t) => t.key === 'com.phasor.studio-porcelain:warm-ceramic')).toBe(
+      true
+    );
+    expect(studioThemes.some((t) => t.key === 'com.phasor.studio-porcelain:optical-glass')).toBe(
+      true
+    );
 
     // 1c. Verify cross-session full-text search (/api/tasks/search)
     const createdTaskRes = await app.request('/api/tasks', {
@@ -508,7 +590,10 @@ describe('Plugin Marketplace, Zero-PR Local Studio & Isolated Worker Host', () =
     expect(createdTaskRes.status).toBe(201);
     const searchRes = await app.request('/api/tasks/search?q=quantum-porcelain');
     expect(searchRes.status).toBe(200);
-    const searchBody = (await searchRes.json()) as { total: number; hits: Array<{ taskTitle: string; matchKind: string }> };
+    const searchBody = (await searchRes.json()) as {
+      total: number;
+      hits: Array<{ taskTitle: string; matchKind: string }>;
+    };
     expect(searchBody.total).toBeGreaterThanOrEqual(1);
     expect(searchBody.hits[0]?.taskTitle).toBe('Porcelain Search Anchor Task');
 
@@ -592,7 +677,10 @@ describe('Plugin Marketplace, Zero-PR Local Studio & Isolated Worker Host', () =
     const addReg = await app.request('/api/plugins/registries', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: 'Acme Team Feed', url: `http://127.0.0.1:${port}/registry.json` })
+      body: JSON.stringify({
+        name: 'Acme Team Feed',
+        url: `http://127.0.0.1:${port}/registry.json`
+      })
     });
     expect(addReg.status).toBe(201);
     const regCreated = (await addReg.json()) as { id: string; lastPluginCount: number };
@@ -619,11 +707,284 @@ describe('Plugin Marketplace, Zero-PR Local Studio & Isolated Worker Host', () =
     expect(acme?.registrySource?.name).toBe('Acme Team Feed');
 
     // Removing the registry removes third-party entries cleanly
-    const delReg = await app.request(`/api/plugins/registries/${regCreated.id}`, { method: 'DELETE' });
+    const delReg = await app.request(`/api/plugins/registries/${regCreated.id}`, {
+      method: 'DELETE'
+    });
     expect(delReg.status).toBe(200);
     const mktAfter = (await (await app.request('/api/plugins/marketplace')).json()) as {
       plugins: Array<{ id: string }>;
     };
     expect(mktAfter.plugins.some((p) => p.id === 'com.acme.community-pack')).toBe(false);
+  });
+
+  it('executes Devtools Batch local plugins (db-lens, env-guard, git-storyteller) in isolated worker with read-only & secret-masking guardrails', async () => {
+    const { app, runtime } = createPluginTestApp();
+    const repoDir = fs.mkdtempSync(path.join(os.tmpdir(), 'phasor-devtools-ws-'));
+    cleanups.push(() => fs.rmSync(repoDir, { recursive: true, force: true }));
+
+    fs.mkdirSync(path.join(repoDir, 'data'), { recursive: true });
+    fs.mkdirSync(path.join(repoDir, 'prisma'), { recursive: true });
+    fs.mkdirSync(path.join(repoDir, 'src'), { recursive: true });
+
+    // Create a real SQLite database with tables & rows via Node 22 built-in node:sqlite
+    const sqliteSpecifier = 'node:sqlite';
+    const sqliteMod = (await import(sqliteSpecifier)) as {
+      DatabaseSync: new (dbPath: string) => {
+        exec: (sql: string) => void;
+        close: () => void;
+      };
+    };
+    const dbPath = path.join(repoDir, 'data', 'app.sqlite');
+    const seedDb = new sqliteMod.DatabaseSync(dbPath);
+    seedDb.exec(`
+      CREATE TABLE users (
+        id INTEGER PRIMARY KEY,
+        email TEXT NOT NULL,
+        role TEXT NOT NULL
+      );
+      INSERT INTO users (id, email, role) VALUES
+        (1, 'alice@example.com', 'admin'),
+        (2, 'bob@example.com', 'member');
+    `);
+    seedDb.close();
+
+    fs.writeFileSync(
+      path.join(repoDir, 'prisma', 'schema.prisma'),
+      'datasource db { provider = "sqlite" }\n',
+      'utf8'
+    );
+    fs.writeFileSync(path.join(repoDir, '.gitignore'), 'node_modules/\n.env\n.env.local\n', 'utf8');
+    fs.writeFileSync(
+      path.join(repoDir, '.env'),
+      [
+        'DATABASE_URL=postgres://dbadmin:super_secret_db_pw@db.internal:5432/phasor_prod',
+        'API_SECRET=top_secret_api_key_999',
+        'EXTRA_LOCAL_FLAG=true'
+      ].join('\n'),
+      'utf8'
+    );
+    fs.writeFileSync(
+      path.join(repoDir, '.env.example'),
+      ['DATABASE_URL=', 'API_SECRET=', 'MISSING_TEMPLATE_KEY='].join('\n'),
+      'utf8'
+    );
+    fs.writeFileSync(
+      path.join(repoDir, 'src', 'auth.ts'),
+      [
+        'export function readAuthToken() {',
+        '  return process.env.CODE_ONLY_TOKEN || "";',
+        '}'
+      ].join('\n'),
+      'utf8'
+    );
+
+    execFileSync('git', ['init'], { cwd: repoDir, windowsHide: true });
+    execFileSync('git', ['config', 'user.email', 'historian@phasor.local'], {
+      cwd: repoDir,
+      windowsHide: true
+    });
+    execFileSync('git', ['config', 'user.name', 'Phasor Historian'], {
+      cwd: repoDir,
+      windowsHide: true
+    });
+    execFileSync('git', ['add', 'src/auth.ts', '.env.example', '.gitignore', 'prisma/schema.prisma'], {
+      cwd: repoDir,
+      windowsHide: true
+    });
+    execFileSync('git', ['commit', '-m', 'feat: add initial auth token reader'], {
+      cwd: repoDir,
+      windowsHide: true
+    });
+
+    // Second commit on src/auth.ts to establish hotspot churn & multi-commit evolution story
+    fs.writeFileSync(
+      path.join(repoDir, 'src', 'auth.ts'),
+      [
+        'export function readAuthToken() {',
+        '  const raw = process.env.CODE_ONLY_TOKEN || "";',
+        '  return raw.trim();',
+        '}'
+      ].join('\n'),
+      'utf8'
+    );
+    execFileSync('git', ['add', 'src/auth.ts'], { cwd: repoDir, windowsHide: true });
+    execFileSync('git', ['commit', '-m', 'fix: trim whitespace around CODE_ONLY_TOKEN'], {
+      cwd: repoDir,
+      windowsHide: true
+    });
+
+    const task = runtime.createTask({
+      title: 'Devtools Plugin Test Workspace',
+      description: 'Verify DB Lens, Env Guard, and Git Storyteller',
+      repoPath: repoDir,
+      useWorktree: false,
+      activeAgentId: 'simulator',
+      activeProfileId: null,
+      activeModel: null,
+      executionMode: 'full-auto',
+      reasoningEffort: 'medium',
+      previewUrl: null
+    });
+
+    for (const id of [
+      'com.phasor.db-lens',
+      'com.phasor.env-guard',
+      'com.phasor.git-storyteller'
+    ]) {
+      const res = await app.request('/api/plugins/install', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ marketplaceId: id, trustPermissions: true })
+      });
+      expect(res.status).toBe(201);
+    }
+
+    // 1. DB Lens: discovery + masked connection URL + read-only SQLite table/query inspection
+    const dbDiscRes = await app.request('/api/plugins/com.phasor.db-lens/invoke', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ toolName: 'db_lens_discover', args: {}, taskId: task.id })
+    });
+    expect(dbDiscRes.status).toBe(200);
+    const dbDiscText = await dbDiscRes.text();
+    expect(dbDiscText).not.toContain('super_secret_db_pw');
+    const dbDisc = JSON.parse(dbDiscText) as {
+      ok: boolean;
+      data: {
+        sqliteFiles: Array<{ path: string }>;
+        schemaFiles: string[];
+        envConnections: Array<{ key: string; maskedTarget: string }>;
+      };
+    };
+    expect(dbDisc.ok).toBe(true);
+    expect(dbDisc.data.sqliteFiles.some((f) => f.path === 'data/app.sqlite')).toBe(true);
+    expect(dbDisc.data.schemaFiles).toContain('prisma/schema.prisma');
+    expect(dbDisc.data.envConnections[0]?.maskedTarget).toBe(
+      'postgres://dbadmin:***@db.internal:5432/phasor_prod'
+    );
+
+    const dbInspRes = await app.request('/api/plugins/com.phasor.db-lens/invoke', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        toolName: 'db_lens_inspect',
+        args: {
+          path: 'data/app.sqlite',
+          query: 'SELECT email, role FROM users WHERE id = 2'
+        },
+        taskId: task.id
+      })
+    });
+    expect(dbInspRes.status).toBe(200);
+    const dbInsp = (await dbInspRes.json()) as {
+      ok: boolean;
+      data: {
+        tables: Array<{ name: string; rowCount: number }>;
+        rows: Array<{ email: string; role: string }>;
+      };
+    };
+    expect(dbInsp.ok).toBe(true);
+    expect(dbInsp.data.tables.find((t) => t.name === 'users')?.rowCount).toBe(2);
+    expect(dbInsp.data.rows).toEqual([{ email: 'bob@example.com', role: 'member' }]);
+
+    // Mutating SQL must be strictly rejected by the read-only guard
+    const dbMutateRes = await app.request('/api/plugins/com.phasor.db-lens/invoke', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        toolName: 'db_lens_inspect',
+        args: { path: 'data/app.sqlite', query: 'DROP TABLE users' },
+        taskId: task.id
+      })
+    });
+    expect(dbMutateRes.status).toBe(400);
+
+    // 2. Env Guard: .env vs .env.example vs source code parity + strict zero-secret leakage
+    const envAuditRes = await app.request('/api/plugins/com.phasor.env-guard/invoke', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ toolName: 'env_guard_audit', args: {}, taskId: task.id })
+    });
+    expect(envAuditRes.status).toBe(200);
+    const envAuditRaw = await envAuditRes.text();
+    expect(envAuditRaw).not.toContain('top_secret_api_key_999');
+    expect(envAuditRaw).not.toContain('super_secret_db_pw');
+    const envAudit = JSON.parse(envAuditRaw) as {
+      ok: boolean;
+      data: {
+        gitignoreProtectsEnv: boolean;
+        missingInEnvCount: number;
+        missingInExampleCount: number;
+        items: Array<{ key: string; status: string; referencedIn: string | null }>;
+      };
+    };
+    expect(envAudit.ok).toBe(true);
+    expect(envAudit.data.gitignoreProtectsEnv).toBe(true);
+    expect(envAudit.data.missingInEnvCount).toBe(2);
+    expect(envAudit.data.missingInExampleCount).toBe(1);
+    expect(
+      envAudit.data.items.find((i) => i.key === 'MISSING_TEMPLATE_KEY')?.status
+    ).toBe('missing_in_env');
+    expect(envAudit.data.items.find((i) => i.key === 'CODE_ONLY_TOKEN')).toMatchObject({
+      status: 'missing_in_env',
+      referencedIn: 'src/auth.ts'
+    });
+    expect(envAudit.data.items.find((i) => i.key === 'EXTRA_LOCAL_FLAG')?.status).toBe(
+      'missing_in_example'
+    );
+
+    const envTplRes = await app.request('/api/plugins/com.phasor.env-guard/invoke', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ toolName: 'env_guard_template', args: {}, taskId: task.id })
+    });
+    expect(envTplRes.status).toBe(200);
+    const envTplRaw = await envTplRes.text();
+    expect(envTplRaw).not.toContain('top_secret_api_key_999');
+    expect(envTplRaw).toContain('API_SECRET=your_api_secret_here');
+
+    // 3. Git Storyteller: hotspots & file evolution story + blame ownership
+    const hotRes = await app.request('/api/plugins/com.phasor.git-storyteller/invoke', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        toolName: 'git_storyteller_hotspots',
+        args: { limitCommits: 50 },
+        taskId: task.id
+      })
+    });
+    expect(hotRes.status).toBe(200);
+    const hotBody = (await hotRes.json()) as {
+      ok: boolean;
+      data: { hotspots: Array<{ path: string; commits: number }> };
+    };
+    expect(hotBody.ok).toBe(true);
+    expect(hotBody.data.hotspots[0]).toMatchObject({ path: 'src/auth.ts', commits: 2 });
+
+    const storyRes = await app.request('/api/plugins/com.phasor.git-storyteller/invoke', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        toolName: 'git_storyteller_file',
+        args: { path: 'src/auth.ts', limit: 10 },
+        taskId: task.id
+      })
+    });
+    expect(storyRes.status).toBe(200);
+    const storyBody = (await storyRes.json()) as {
+      ok: boolean;
+      data: {
+        totalCommitsShown: number;
+        ownership: Array<{ author: string; percent: number }>;
+        timeline: Array<{ subject: string }>;
+      };
+    };
+    expect(storyBody.ok).toBe(true);
+    expect(storyBody.data.totalCommitsShown).toBe(2);
+    expect(storyBody.data.ownership[0]).toMatchObject({
+      author: 'Phasor Historian',
+      percent: 100
+    });
+    expect(storyBody.data.timeline[0]?.subject).toBe('fix: trim whitespace around CODE_ONLY_TOKEN');
   });
 });

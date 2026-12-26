@@ -52,7 +52,9 @@ export function ExcelPreview({
   embedded?: boolean;
   isZh?: boolean;
 }) {
-  const [sheets, setSheets] = useState<Array<{ name: string; rows: string[][]; totalRawRows: number }>>([]);
+  const [sheets, setSheets] = useState<
+    Array<{ name: string; rows: string[][]; totalRawRows: number }>
+  >([]);
   const [activeSheet, setActiveSheet] = useState(0);
   const [query, setQuery] = useState('');
   const [sortCol, setSortCol] = useState<number | null>(null);
@@ -82,9 +84,13 @@ export function ExcelPreview({
             defval: '',
             blankrows: false
           });
-          const rows = rawRows.slice(0, 10000).map((r) =>
-            Array.isArray(r) ? r.map((cell) => (cell === null || cell === undefined ? '' : String(cell))) : []
-          );
+          const rows = rawRows
+            .slice(0, 10000)
+            .map((r) =>
+              Array.isArray(r)
+                ? r.map((cell) => (cell === null || cell === undefined ? '' : String(cell)))
+                : []
+            );
           return { name, rows, totalRawRows: rawRows.length };
         });
         if (!cancelled) {
@@ -416,7 +422,9 @@ export function DatabasePreview({
   isZh?: boolean;
 }) {
   const [selectedTable, setSelectedTable] = useState<string | undefined>(undefined);
-  const [data, setData] = useState<Awaited<ReturnType<typeof api.inspectTaskDatabase>> | null>(null);
+  const [data, setData] = useState<Awaited<ReturnType<typeof api.inspectTaskDatabase>> | null>(
+    null
+  );
   const [query, setQuery] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -450,7 +458,11 @@ export function DatabasePreview({
     const q = query.trim().toLowerCase();
     if (!q) return rows;
     return rows.filter((row) =>
-      Object.values(row).some((v) => String(v ?? '').toLowerCase().includes(q))
+      Object.values(row).some((v) =>
+        String(v ?? '')
+          .toLowerCase()
+          .includes(q)
+      )
     );
   }, [data?.rows, query]);
 
@@ -585,7 +597,9 @@ export function DatabasePreview({
             </div>
             {data?.truncated && (
               <div className="border-t border-slate-100 bg-slate-50 px-3 py-1 text-[10.5px] text-slate-500">
-                {isZh ? '为保障性能，仅展示前 100 行只读预览。' : 'Showing first 100 rows (read-only).'}
+                {isZh
+                  ? '为保障性能，仅展示前 100 行只读预览。'
+                  : 'Showing first 100 rows (read-only).'}
               </div>
             )}
           </div>
@@ -696,7 +710,8 @@ export function Model3DPreview({
             meshes += 1;
             const geo = mesh.geometry;
             if (geo?.index) triangles += Math.floor(geo.index.count / 3);
-            else if (geo?.attributes?.position) triangles += Math.floor(geo.attributes.position.count / 3);
+            else if (geo?.attributes?.position)
+              triangles += Math.floor(geo.attributes.position.count / 3);
             if (Array.isArray(mesh.material)) {
               for (const m of mesh.material) {
                 if ('wireframe' in m) (m as { wireframe: boolean }).wireframe = wireframe;
@@ -750,8 +765,11 @@ export function Model3DPreview({
             const m = obj as import('three').Mesh;
             if (m.isMesh) {
               m.geometry?.dispose();
-              if (Array.isArray(m.material)) m.material.forEach((mat) => mat.dispose());
-              else m.material?.dispose();
+              if (Array.isArray(m.material)) {
+                for (const mat of m.material) mat.dispose();
+              } else {
+                m.material?.dispose();
+              }
             }
           });
           renderer.dispose();
@@ -915,7 +933,11 @@ export function FontPreview({
 
           <div
             className="rounded-2xl border border-slate-200/80 bg-slate-50/40 p-5 text-slate-900"
-            style={{ fontFamily: family ? `"${family}", sans-serif` : undefined, fontSize: `${fontSize}px`, lineHeight: 1.35 }}
+            style={{
+              fontFamily: family ? `"${family}", sans-serif` : undefined,
+              fontSize: `${fontSize}px`,
+              lineHeight: 1.35
+            }}
           >
             {sampleText || 'Aa Bb Cc 0123456789'}
           </div>
@@ -925,11 +947,17 @@ export function FontPreview({
               {isZh ? '字号瀑布流' : 'Size Waterfall'}
             </div>
             {[14, 18, 24, 32, 44].map((sz) => (
-              <div key={sz} className="flex items-baseline gap-3 border-b border-slate-100 pb-2 last:border-0">
+              <div
+                key={sz}
+                className="flex items-baseline gap-3 border-b border-slate-100 pb-2 last:border-0"
+              >
                 <span className="w-10 shrink-0 font-mono text-[10px] text-slate-400">{sz}px</span>
                 <div
                   className="truncate text-slate-800"
-                  style={{ fontFamily: family ? `"${family}", sans-serif` : undefined, fontSize: `${sz}px` }}
+                  style={{
+                    fontFamily: family ? `"${family}", sans-serif` : undefined,
+                    fontSize: `${sz}px`
+                  }}
                 >
                   ABCDEFGHIJKLMNOPQRSTUVWXYZ abcdefghijklmnopqrstuvwxyz 0123456789 你好世界
                 </div>
@@ -1026,7 +1054,9 @@ export function ArchivePreview({
   const selectedText = useMemo(() => {
     if (!selectedEntry?.data) return null;
     if (selectedEntry.data.byteLength > 256 * 1024) {
-      return isZh ? '文件大于 256 KB，暂不内联预览文本。' : 'File exceeds 256 KB inline text preview limit.';
+      return isZh
+        ? '文件大于 256 KB，暂不内联预览文本。'
+        : 'File exceeds 256 KB inline text preview limit.';
     }
     return new TextDecoder('utf-8', { fatal: false }).decode(selectedEntry.data);
   }, [selectedEntry, isZh]);
@@ -1078,7 +1108,9 @@ export function ArchivePreview({
       </div>
 
       <div className="flex min-h-0 flex-1">
-        <div className={`${selectedEntry ? 'w-1/2 border-r border-slate-200/80' : 'w-full'} overflow-auto`}>
+        <div
+          className={`${selectedEntry ? 'w-1/2 border-r border-slate-200/80' : 'w-full'} overflow-auto`}
+        >
           <table className="w-full text-left text-[11.5px]">
             <thead className="sticky top-0 bg-slate-50 text-slate-500">
               <tr>
@@ -1213,8 +1245,7 @@ export function PptxPreview({
           const targetById = new Map<string, string>();
           if (relsXml) {
             const relRe = /<Relationship\b[^>]*Id="([^"]+)"[^>]*Target="([^"]+)"/gi;
-            let rm: RegExpExecArray | null;
-            while ((rm = relRe.exec(relsXml)) !== null) {
+            for (const rm of relsXml.matchAll(relRe)) {
               if (rm[1] && rm[2]) targetById.set(rm[1], rm[2]);
             }
           }
@@ -1385,9 +1416,19 @@ export function PptxPreview({
                 <table className="w-full border-collapse text-left text-[11.5px]">
                   <tbody>
                     {table.map((row, rIdx) => (
-                      <tr key={rIdx} className={rIdx === 0 ? 'bg-slate-50 font-semibold text-slate-800' : 'border-t border-slate-100 text-slate-700'}>
+                      <tr
+                        key={rIdx}
+                        className={
+                          rIdx === 0
+                            ? 'bg-slate-50 font-semibold text-slate-800'
+                            : 'border-t border-slate-100 text-slate-700'
+                        }
+                      >
                         {row.map((cell, cIdx) => (
-                          <td key={cIdx} className="border-r border-slate-100 px-2.5 py-1.5 last:border-r-0">
+                          <td
+                            key={cIdx}
+                            className="border-r border-slate-100 px-2.5 py-1.5 last:border-r-0"
+                          >
                             {cell}
                           </td>
                         ))}
@@ -1414,7 +1455,9 @@ export function PptxPreview({
               current.tables.length === 0 &&
               current.imageUrls.length === 0 && (
                 <div className="py-10 text-center text-xs text-slate-400">
-                  {isZh ? '（此页无可读文本或图片内容）' : '(No extractable text or images on this slide)'}
+                  {isZh
+                    ? '（此页无可读文本或图片内容）'
+                    : '(No extractable text or images on this slide)'}
                 </div>
               )}
           </div>

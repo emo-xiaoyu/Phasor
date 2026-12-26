@@ -262,7 +262,9 @@ export function GitFileTree({
               {st.letter}
             </span>
             <FileCode2 className="h-3.5 w-3.5 shrink-0 text-slate-400" />
-            <span className={`truncate font-medium ${st.nameCls} ${onSelectFile ? 'group-hover:underline' : ''}`}>
+            <span
+              className={`truncate font-medium ${st.nameCls} ${onSelectFile ? 'group-hover:underline' : ''}`}
+            >
               {node.name}
             </span>
           </div>
@@ -308,7 +310,13 @@ export function GitFileTree({
                 }`}
               >
                 <span className="mr-2 inline-block w-2.5 select-none opacity-65">
-                  {line.kind === 'add' ? '+' : line.kind === 'del' ? '-' : line.kind === 'hunk' ? '' : ' '}
+                  {line.kind === 'add'
+                    ? '+'
+                    : line.kind === 'del'
+                      ? '-'
+                      : line.kind === 'hunk'
+                        ? ''
+                        : ' '}
                 </span>
                 {line.text}
               </div>

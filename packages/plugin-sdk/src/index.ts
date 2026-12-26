@@ -32,7 +32,10 @@ export interface PluginHttpRequestOptions {
 
 export interface PluginHttpClient {
   requestJson<T = unknown>(url: string, options?: PluginHttpRequestOptions): Promise<T>;
-  requestText(url: string, options?: PluginHttpRequestOptions): Promise<{ status: number; text: string }>;
+  requestText(
+    url: string,
+    options?: PluginHttpRequestOptions
+  ): Promise<{ status: number; text: string }>;
 }
 
 export interface SyncedExternalTaskItem {

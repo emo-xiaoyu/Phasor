@@ -180,7 +180,7 @@ export function decodeFeishuFrame(buf: Uint8Array): FeishuWsFrame {
 export interface FeishuLongConnectionOptions {
   appId: string;
   appSecret: string;
-  onEventPayload: (payload: Record<string, unknown>) => Promise<Record<string, unknown> | void>;
+  onEventPayload: (payload: Record<string, unknown>) => Promise<Record<string, unknown> | undefined>;
   onStatusChange?: (connected: boolean) => void;
   onLog?: (level: 'info' | 'warn' | 'error', msg: string) => void;
 }

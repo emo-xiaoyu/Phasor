@@ -1,15 +1,15 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { type AgentDetection, DEFAULT_SETTINGS } from '@phasor/protocol';
 import { afterEach, describe, expect, it } from 'vitest';
-import { DEFAULT_SETTINGS, type AgentDetection } from '@phasor/protocol';
 import { PhasorRuntime } from '../runtime.js';
 import { createDaemonApp } from '../server.js';
 import {
-  ORCHESTRATION_SKILL_VERSION,
   buildOrchestrationGuide,
   inspectOrchestrationStatus,
-  installOrchestrationSkills
+  installOrchestrationSkills,
+  ORCHESTRATION_SKILL_VERSION
 } from '../services/orchestration.js';
 import { TerminalManager } from '../terminal.js';
 
@@ -85,7 +85,9 @@ describe('Phasor Multi-Agent Orchestration Service', () => {
     const claudeTarget = partial.targets.find((t) => t.id === 'claude');
     expect(claudeTarget?.installed).toBe(true);
     expect(claudeTarget?.upToDate).toBe(true);
-    expect(fs.readFileSync(claudeTarget!.skillFilePath, 'utf8')).toContain(ORCHESTRATION_SKILL_VERSION);
+    expect(fs.readFileSync(claudeTarget!.skillFilePath, 'utf8')).toContain(
+      ORCHESTRATION_SKILL_VERSION
+    );
 
     // Overwrite claude skill with outdated content and verify upToDate detects drift
     fs.writeFileSync(claudeTarget!.skillFilePath, '# outdated skill\n', 'utf8');

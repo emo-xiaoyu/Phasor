@@ -69,7 +69,7 @@ export function assertSafeSshTarget(opts: {
   if (!/^[a-zA-Z0-9._:[\]-]+$/.test(host) || host.startsWith('-')) {
     throw new Error(`Invalid SSH host: "${opts.host}"`);
   }
-  if (id && id.startsWith('-')) {
+  if (id?.startsWith('-')) {
     throw new Error('Invalid SSH identityFile starting with "-"');
   }
 }
@@ -401,7 +401,9 @@ export class RemoteBridgeManager {
     return work;
   }
 
-  private async connectTargetInternal(target: RuntimeTarget): Promise<RuntimeTargetConnectionState> {
+  private async connectTargetInternal(
+    target: RuntimeTarget
+  ): Promise<RuntimeTargetConnectionState> {
     const existing = this.connections.get(target.id);
     if (existing?.state.status === 'connected' && existing.state.localUrl) {
       const health = await probeDaemonHealth(existing.state.localUrl, 1500);
@@ -506,7 +508,9 @@ export class RemoteBridgeManager {
         6000
       );
       if (nodeCheck.code !== 0 || !nodeCheck.stdout) {
-        throw new Error(`Node.js was not found inside WSL distro "${distro}". Please install Node.js >= 20 in WSL.`);
+        throw new Error(
+          `Node.js was not found inside WSL distro "${distro}". Please install Node.js >= 20 in WSL.`
+        );
       }
 
       let launchCmd = target.remoteDaemonCommand?.trim() ?? '';
@@ -527,7 +531,9 @@ export class RemoteBridgeManager {
         8000
       );
       if (bootRes.code !== 0) {
-        throw new Error(`Failed to start daemon in WSL "${distro}": ${bootRes.stderr || 'unknown error'}`);
+        throw new Error(
+          `Failed to start daemon in WSL "${distro}": ${bootRes.stderr || 'unknown error'}`
+        );
       }
       this.log('info', `Bootstrapped Phasor daemon inside WSL "${distro}" on port ${targetPort}`);
     }
@@ -599,11 +605,20 @@ export class RemoteBridgeManager {
 
     const tailRes = await runCommand(
       'wsl.exe',
-      ['-d', distro, '--', 'sh', '-lc', `tail -n 8 /tmp/phasor-daemon-${targetPort}.log 2>/dev/null || true`],
+      [
+        '-d',
+        distro,
+        '--',
+        'sh',
+        '-lc',
+        `tail -n 8 /tmp/phasor-daemon-${targetPort}.log 2>/dev/null || true`
+      ],
       3000
     );
     const detail = tailRes.stdout ? ` (${tailRes.stdout.slice(0, 200)})` : '';
-    throw new Error(`Timed out waiting for Phasor daemon in WSL "${distro}" on port ${targetPort}${detail}`);
+    throw new Error(
+      `Timed out waiting for Phasor daemon in WSL "${distro}" on port ${targetPort}${detail}`
+    );
   }
 
   private async connectSshTarget(target: RuntimeTarget): Promise<RuntimeTargetConnectionState> {
@@ -637,7 +652,11 @@ export class RemoteBridgeManager {
           if (existsRes.code !== 0) {
             const localBundle = resolveBundledDaemonPath();
             if (localBundle?.includes('bundle')) {
-              await runCommand('ssh', [...baseArgs, '--', remoteDest, 'mkdir -p "$HOME/.phasor/daemon"'], 6000);
+              await runCommand(
+                'ssh',
+                [...baseArgs, '--', remoteDest, 'mkdir -p "$HOME/.phasor/daemon"'],
+                6000
+              );
               const scpArgs = [
                 '-o',
                 'BatchMode=yes',
@@ -652,9 +671,14 @@ export class RemoteBridgeManager {
               ];
               const scpRes = await runCommand('scp', scpArgs, 20_000);
               if (scpRes.code !== 0) {
-                throw new Error(`Failed to upload daemon bundle via scp: ${scpRes.stderr || 'unknown error'}`);
+                throw new Error(
+                  `Failed to upload daemon bundle via scp: ${scpRes.stderr || 'unknown error'}`
+                );
               }
-              this.log('info', `Uploaded Phasor daemon bundle to ${remoteDest}:~/.phasor/daemon/index.js`);
+              this.log(
+                'info',
+                `Uploaded Phasor daemon bundle to ${remoteDest}:~/.phasor/daemon/index.js`
+              );
             } else {
               throw new Error(
                 'Remote daemon is not running and no local bundle was found. Set "Remote Daemon Command" or run `pnpm --filter @phasor/desktop bundle:daemon` first.'
@@ -668,7 +692,9 @@ export class RemoteBridgeManager {
         const bootScript = `nohup env PHASOR_HOST=127.0.0.1 PHASOR_PORT=${remotePort} PHASOR_DATA_DIR="$HOME/.phasor" ${launchCmd} >${logFile} 2>&1 </dev/null &`;
         const bootRes = await runCommand('ssh', [...baseArgs, '--', remoteDest, bootScript], 8000);
         if (bootRes.code !== 0) {
-          throw new Error(`Failed to bootstrap remote daemon on ${remoteDest}: ${bootRes.stderr || 'unknown error'}`);
+          throw new Error(
+            `Failed to bootstrap remote daemon on ${remoteDest}: ${bootRes.stderr || 'unknown error'}`
+          );
         }
         this.log('info', `Bootstrapped remote daemon on ${remoteDest}:${remotePort}`);
       }
@@ -757,7 +783,9 @@ export class RemoteBridgeManager {
     const deadline = Date.now() + 12_000;
     while (Date.now() < deadline) {
       if (tunnelExited) {
-        throw new Error(`SSH tunnel exited prematurely: ${tunnelStderr.trim() || 'check SSH auth/host'}`);
+        throw new Error(
+          `SSH tunnel exited prematurely: ${tunnelStderr.trim() || 'check SSH auth/host'}`
+        );
       }
       const health = await probeDaemonHealth(localUrl, 1200);
       if (health) {
@@ -771,7 +799,10 @@ export class RemoteBridgeManager {
           error: null,
           connectedAt: new Date().toISOString()
         };
-        this.log('info', `SSH tunnel connected: ${target.id} -> ${localUrl} (remote :${remotePort})`);
+        this.log(
+          'info',
+          `SSH tunnel connected: ${target.id} -> ${localUrl} (remote :${remotePort})`
+        );
         return managed.state;
       }
       await new Promise((r) => setTimeout(r, 400));

@@ -28,7 +28,11 @@ export function buildPairDiff(oldText: string, newText: string): FileDiffSummary
   const newLines = splitLines(newText);
 
   let prefix = 0;
-  while (prefix < oldLines.length && prefix < newLines.length && oldLines[prefix] === newLines[prefix]) {
+  while (
+    prefix < oldLines.length &&
+    prefix < newLines.length &&
+    oldLines[prefix] === newLines[prefix]
+  ) {
     prefix += 1;
   }
 
@@ -55,7 +59,10 @@ export function buildPairDiff(oldText: string, newText: string): FileDiffSummary
   for (const l of addedSlice) {
     lines.push({ kind: 'add', text: l });
   }
-  const ctxAfter = oldLines.slice(oldLines.length - suffix, Math.min(oldLines.length, oldLines.length - suffix + 2));
+  const ctxAfter = oldLines.slice(
+    oldLines.length - suffix,
+    Math.min(oldLines.length, oldLines.length - suffix + 2)
+  );
   for (const l of ctxAfter) {
     lines.push({ kind: 'ctx', text: l });
   }
@@ -72,7 +79,7 @@ export function buildPairDiff(oldText: string, newText: string): FileDiffSummary
  */
 export function parseUnifiedGitDiffByFile(rawDiff: string): Record<string, FileDiffSummary> {
   const map: Record<string, FileDiffSummary> = {};
-  if (!rawDiff || !rawDiff.trim()) return map;
+  if (!rawDiff?.trim()) return map;
 
   const chunks = rawDiff.split(/^diff --git /m).filter((c) => c.trim().length > 0);
   for (const chunk of chunks) {
@@ -143,9 +150,7 @@ export function extractEditStepDiff(
     const lines: DiffLineItem[] = [];
     multiList.forEach((entry, idx) => {
       const obj = entry as Record<string, unknown>;
-      const oldStr = String(
-        obj.Target ?? obj.TargetContent ?? obj.old_string ?? obj.oldText ?? ''
-      );
+      const oldStr = String(obj.Target ?? obj.TargetContent ?? obj.old_string ?? obj.oldText ?? '');
       const newStr = String(
         obj.Replacement ?? obj.ReplacementContent ?? obj.new_string ?? obj.newText ?? ''
       );
@@ -165,7 +170,8 @@ export function extractEditStepDiff(
 
   // 2. Single target/replacement pair (edit_file, Edit, replace_file_content)
   const oldStr = params.old_string ?? params.oldText ?? params.Target ?? params.TargetContent;
-  const newStr = params.new_string ?? params.newText ?? params.Replacement ?? params.ReplacementContent;
+  const newStr =
+    params.new_string ?? params.newText ?? params.Replacement ?? params.ReplacementContent;
   if (typeof oldStr === 'string' || typeof newStr === 'string') {
     const part = buildPairDiff(
       typeof oldStr === 'string' ? oldStr : '',
@@ -210,11 +216,7 @@ export function extractEditStepDiff(
 
   // 4. Full file write (write_file, Write, write_to_file, create_file)
   const contentStr = params.Content ?? params.content ?? params.CodeContent;
-  if (
-    typeof contentStr === 'string' &&
-    contentStr.length > 0 &&
-    /write|create/i.test(toolName)
-  ) {
+  if (typeof contentStr === 'string' && contentStr.length > 0 && /write|create/i.test(toolName)) {
     const addedLines = splitLines(contentStr);
     return {
       added: addedLines.length,
@@ -273,7 +275,7 @@ export interface SplitDiffRow {
  * and per-hunk runnable patches for hunk-level staging or reverting.
  */
 export function parseUnifiedDiffFiles(rawDiff: string): ParsedFileDiff[] {
-  if (!rawDiff || !rawDiff.trim()) return [];
+  if (!rawDiff?.trim()) return [];
 
   const chunks = rawDiff
     .replace(/\r\n/g, '\n')
@@ -318,7 +320,8 @@ export function parseUnifiedDiffFiles(rawDiff: string): ParsedFileDiff[] {
       if (!currentHunk) return;
       const fromLine = oldHeaderLine || `--- ${isNew ? '/dev/null' : `a/${oldPath || newPath}`}`;
       const toLine = newHeaderLine || `+++ ${isDeleted ? '/dev/null' : `b/${newPath || oldPath}`}`;
-      const rawPatch = [fromLine, toLine, currentHunk.header, ...currentHunk.rawBody].join('\n') + '\n';
+      const rawPatch =
+        `${[fromLine, toLine, currentHunk.header, ...currentHunk.rawBody].join('\n')}\n`;
       hunks.push({
         id: `f${chunkIdx}-h${hunks.length}`,
         header: currentHunk.header,
@@ -484,7 +487,7 @@ export function computeInlineDiff(
       if (a[i] === b[j]) {
         dp[i][j] = dp[i + 1][j + 1] + 1;
       } else {
-        dp[i][j] = dp[i + 1][j] >= dp[i][j + 1] ? dp[i + 1][j] : dp[i][j + 1];
+        dp[i][j] = Math.max(dp[i + 1][j] , dp[i][j + 1]);
       }
     }
   }

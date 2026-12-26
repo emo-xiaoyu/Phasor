@@ -2,8 +2,8 @@ import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { type AgentDetection, DEFAULT_SETTINGS } from '@phasor/protocol';
 import { afterEach, describe, expect, it } from 'vitest';
-import { DEFAULT_SETTINGS, type AgentDetection } from '@phasor/protocol';
 import type { WebSocket } from 'ws';
 import { PhasorRuntime } from '../runtime.js';
 import { createDaemonApp } from '../server.js';
@@ -63,7 +63,9 @@ describe('Phasor Built-in Browser Skill & Unified Skills Hub', () => {
     expect(validateBrowserUrl('http://localhost:5173/test')).toBe('http://localhost:5173/test');
     expect(validateBrowserUrl('localhost:3000')).toBe('http://localhost:3000/');
     expect(validateBrowserUrl('https://example.com')).toBe('https://example.com/');
-    expect(() => validateBrowserUrl('file:///C:/Windows/win.ini')).toThrow(/Blocked browser protocol/i);
+    expect(() => validateBrowserUrl('file:///C:/Windows/win.ini')).toThrow(
+      /Blocked browser protocol/i
+    );
     expect(() => validateBrowserUrl('chrome://settings')).toThrow(/Blocked browser protocol/i);
     expect(() => validateBrowserUrl('javascript:alert(1)')).toThrow(/Blocked browser protocol/i);
   });
@@ -120,7 +122,9 @@ describe('Phasor Built-in Browser Skill & Unified Skills Hub', () => {
     // Verify Pi CLI native skills root (~/.pi/agent/skills) is registered in builtin skill targets
     const piTarget = browserSummary?.targets.find((t) => t.id === 'pi');
     expect(piTarget).toBeDefined();
-    expect(piTarget!.skillFilePath.replace(/\\/g, '/')).toContain('/.pi/agent/skills/phasor-browser/SKILL.md');
+    expect(piTarget!.skillFilePath.replace(/\\/g, '/')).toContain(
+      '/.pi/agent/skills/phasor-browser/SKILL.md'
+    );
   });
 
   it('executes browser commands over mock bridge, persists screenshots, and enforces policy guards', async () => {
@@ -160,7 +164,12 @@ describe('Phasor Built-in Browser Skill & Unified Skills Hub', () => {
             type: 'browser.response',
             requestId: cmd.requestId,
             ok: true,
-            result: { base64: tinyPngBase64, width: 1280, height: 720, url: 'http://localhost:5173' }
+            result: {
+              base64: tinyPngBase64,
+              width: 1280,
+              height: 720,
+              url: 'http://localhost:5173'
+            }
           })
         );
       } else {
@@ -189,7 +198,10 @@ describe('Phasor Built-in Browser Skill & Unified Skills Hub', () => {
     );
     const consoleRes = await app.request('/api/browser/console?taskId=t1&level=error');
     expect(consoleRes.status).toBe(200);
-    const consoleJson = (await consoleRes.json()) as { count: number; logs: Array<{ message: string }> };
+    const consoleJson = (await consoleRes.json()) as {
+      count: number;
+      logs: Array<{ message: string }>;
+    };
     expect(consoleJson.count).toBe(1);
     expect(consoleJson.logs[0].message).toContain('ReferenceError');
 
@@ -228,10 +240,22 @@ describe('Phasor Built-in Browser Skill & Unified Skills Hub', () => {
     // Extended automation routes: select, drag, hover, press-key, wait, inspect
     const automationEndpoints = [
       { path: '/api/browser/select', body: { ref: 'e3', label: 'Pro' }, expectedAction: 'select' },
-      { path: '/api/browser/drag', body: { sourceRef: 'e4', targetRef: 'e7', steps: 8 }, expectedAction: 'drag' },
+      {
+        path: '/api/browser/drag',
+        body: { sourceRef: 'e4', targetRef: 'e7', steps: 8 },
+        expectedAction: 'drag'
+      },
       { path: '/api/browser/hover', body: { ref: 'e2' }, expectedAction: 'hover' },
-      { path: '/api/browser/press-key', body: { key: 'Enter', modifiers: ['control'] }, expectedAction: 'press_key' },
-      { path: '/api/browser/wait', body: { text: 'Saved', timeoutMs: 2000 }, expectedAction: 'wait' },
+      {
+        path: '/api/browser/press-key',
+        body: { key: 'Enter', modifiers: ['control'] },
+        expectedAction: 'press_key'
+      },
+      {
+        path: '/api/browser/wait',
+        body: { text: 'Saved', timeoutMs: 2000 },
+        expectedAction: 'wait'
+      },
       { path: '/api/browser/inspect', body: { selector: '#submit-btn' }, expectedAction: 'inspect' }
     ];
 
@@ -285,7 +309,8 @@ describe('Phasor Built-in Browser Skill & Unified Skills Hub', () => {
     const mgr = new BrowserBridgeManager(dir);
     const saved = mgr.saveScreenshot({
       taskId: 'prune_test',
-      base64: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+      base64:
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
       retentionHours: 24
     });
     expect(fs.existsSync(saved.filePath)).toBe(true);

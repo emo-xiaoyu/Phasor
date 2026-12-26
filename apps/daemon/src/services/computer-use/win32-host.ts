@@ -492,7 +492,11 @@ export class Win32UiaDriver implements ComputerDriver {
     return child;
   }
 
-  private async invoke<T>(op: string, params: Record<string, unknown> = {}, timeoutMs = 15000): Promise<T> {
+  private async invoke<T>(
+    op: string,
+    params: Record<string, unknown> = {},
+    timeoutMs = 15000
+  ): Promise<T> {
     const child = await this.ensureHost();
     const id = `cu_${crypto.randomUUID().slice(0, 10)}`;
     return await new Promise<T>((resolve, reject) => {
@@ -525,7 +529,10 @@ export class Win32UiaDriver implements ComputerDriver {
     return await this.invoke<ComputerUiTreeResult>('getUiTree', { hwnd, maxDepth, maxNodes });
   }
 
-  async screenshot(opts?: { hwnd?: number; region?: ComputerRegion }): Promise<ComputerScreenshotRaw> {
+  async screenshot(opts?: {
+    hwnd?: number;
+    region?: ComputerRegion;
+  }): Promise<ComputerScreenshotRaw> {
     return await this.invoke<ComputerScreenshotRaw>('screenshot', {
       hwnd: opts?.hwnd ?? 0,
       region: opts?.region ?? null

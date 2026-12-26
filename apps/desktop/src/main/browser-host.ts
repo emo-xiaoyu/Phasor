@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { BrowserWindow } from 'electron';
-import type { CdpSessionManager } from './browser-cdp';
 import type { CompactSnapshotScope } from './browser-ax-compact';
+import type { CdpSessionManager } from './browser-cdp';
 
 interface ManagedBackgroundTab {
   tabId: string;
@@ -192,9 +192,13 @@ export class DesktopBrowserHost {
     return entry;
   }
 
-  private resolveTab(params: Record<string, unknown>, createIfMissing = false): ManagedBackgroundTab {
+  private resolveTab(
+    params: Record<string, unknown>,
+    createIfMissing = false
+  ): ManagedBackgroundTab {
     const explicitTabId = typeof params.tabId === 'string' ? params.tabId.trim() : '';
-    const taskId = typeof params.taskId === 'string' && params.taskId.trim() ? params.taskId.trim() : null;
+    const taskId =
+      typeof params.taskId === 'string' && params.taskId.trim() ? params.taskId.trim() : null;
 
     if (explicitTabId) {
       const found = this.tabs.get(explicitTabId);
@@ -245,8 +249,12 @@ export class DesktopBrowserHost {
     return items;
   }
 
-  async handleCommand(action: string, params: Record<string, unknown>): Promise<Record<string, unknown>> {
-    const taskId = typeof params.taskId === 'string' && params.taskId.trim() ? params.taskId.trim() : null;
+  async handleCommand(
+    action: string,
+    params: Record<string, unknown>
+  ): Promise<Record<string, unknown>> {
+    const taskId =
+      typeof params.taskId === 'string' && params.taskId.trim() ? params.taskId.trim() : null;
 
     if (action === 'list_tabs') {
       const tabs = this.listTabsSummary(params.allTasks ? null : taskId);
@@ -291,7 +299,13 @@ export class DesktopBrowserHost {
     if (action === 'batch') {
       const rawActions = Array.isArray(params.actions) ? params.actions : [];
       const stopOnError = params.stopOnError !== false;
-      const results: Array<{ index: number; action: string; ok: boolean; result?: Record<string, unknown>; error?: string }> = [];
+      const results: Array<{
+        index: number;
+        action: string;
+        ok: boolean;
+        result?: Record<string, unknown>;
+        error?: string;
+      }> = [];
       for (let i = 0; i < rawActions.length; i += 1) {
         const step = rawActions[i] as Record<string, unknown> | undefined;
         if (!step || typeof step !== 'object') continue;
@@ -308,7 +322,13 @@ export class DesktopBrowserHost {
           const errMsg = err instanceof Error ? err.message : String(err);
           results.push({ index: i, action: stepAction, ok: false, error: errMsg });
           if (stopOnError) {
-            return { ok: false, host: 'desktop-main', executedCount: results.length, results, error: errMsg };
+            return {
+              ok: false,
+              host: 'desktop-main',
+              executedCount: results.length,
+              results,
+              error: errMsg
+            };
           }
         }
       }
@@ -374,9 +394,7 @@ export class DesktopBrowserHost {
     }
     if (action === 'screenshot') {
       const wantsEnhanced =
-        params.mode === 'full_page' ||
-        params.mode === 'element' ||
-        params.annotate === true;
+        params.mode === 'full_page' || params.mode === 'element' || params.annotate === true;
       if (wantsEnhanced) {
         const cdpShot = await this.cdp.executeAction(wcId, 'screenshot', params);
         if (!cdpShot.fallbackRequired) {

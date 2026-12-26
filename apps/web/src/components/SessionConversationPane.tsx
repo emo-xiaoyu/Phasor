@@ -4,8 +4,8 @@ import {
   classifyAgentError,
   type EventNode,
   type ReasoningEffort,
-  resolveProviderEndpointForAgent,
   type Run,
+  resolveProviderEndpointForAgent,
   type Task
 } from '@phasor/protocol';
 import {
@@ -29,11 +29,9 @@ import {
   Pin,
   RotateCcw,
   ShieldAlert,
-  Sparkles,
   StickyNote,
   Terminal,
   Undo2,
-  User,
   Volume2,
   VolumeX,
   X
@@ -42,15 +40,17 @@ import { AnimatePresence, motion } from 'motion/react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api';
 import { useI18n } from '../i18n';
-import { SILK_EXIT_EASE, silkModalSpring, silkPanelSpring } from '../lib/motion';
-import { isBrowserTtsSupported, stopReadAloud, toggleReadAloud } from '../lib/voice';
 import {
   extractEditStepDiff,
+  type FileDiffSummary,
   lookupFileGitDiff,
-  parseUnifiedGitDiffByFile,
-  type FileDiffSummary
+  parseUnifiedGitDiffByFile
 } from '../lib/diff-utils';
 import { parseFileReference, splitDirAndLeaf } from '../lib/file-ref';
+import { extractTurnQuestions, formatUserQuestionReply } from '../lib/hitl-questions';
+import { SILK_EXIT_EASE, silkModalSpring, silkPanelSpring } from '../lib/motion';
+import { extractSubagentWorkers } from '../lib/subagent-tracker';
+import { isBrowserTtsSupported, stopReadAloud, toggleReadAloud } from '../lib/voice';
 import { type OpenFileOptions, usePhasorStore } from '../store';
 import { AgentBrandIcon, ModelBrandIcon } from './AgentBrandIcon';
 import { AskUserQuestionCard } from './AskUserQuestionCard';
@@ -59,7 +59,7 @@ import {
   type UploadedAttachment,
   UserMessageWithAttachments
 } from './AttachmentStrip';
-import { ChatTurnNavigator, type ChatTurnNavItem } from './ChatTurnNavigator';
+import { type ChatTurnNavItem, ChatTurnNavigator } from './ChatTurnNavigator';
 import { ComposerBox } from './ComposerBox';
 import { ContextMenu, type ContextMenuEntry, type ContextMenuState } from './ContextMenu';
 import {
@@ -72,8 +72,6 @@ import {
 import { type ActiveSubagentBrief, ExecutionTraceView } from './ExecutionTraceView';
 import { DispatchedAgentsBanner, LiveSubagentDeck } from './LiveSubagentDeck';
 import { MarkdownView } from './MarkdownView';
-import { extractTurnQuestions, formatUserQuestionReply } from '../lib/hitl-questions';
-import { extractSubagentWorkers } from '../lib/subagent-tracker';
 import { SmoothCollapse } from './ui/SmoothCollapse';
 
 type ChatDisplayItem =
@@ -112,7 +110,12 @@ type TurnSegment =
   | { kind: 'artifact'; node: EventNode }
   | { kind: 'error'; node: EventNode };
 
-const STANDALONE_TYPES = new Set<EventNode['type']>(['prompt', 'delegation', 'handover', 'approval']);
+const STANDALONE_TYPES = new Set<EventNode['type']>([
+  'prompt',
+  'delegation',
+  'handover',
+  'approval'
+]);
 const EMPTY_NODES: EventNode[] = [];
 const EMPTY_RUNS: Run[] = [];
 const LEGACY_DELEGATION_GROUP_WINDOW_MS = 5000;
@@ -126,8 +129,12 @@ function buildChatDisplayItems(
   const delegationByRunId = new Map<string, DelegationRunEntry>();
   const followUpTurnByRunId = new Map<string, DelegationFollowUpTurn>();
   const groupByBatchId = new Map<string, Extract<ChatDisplayItem, { kind: 'delegation_group' }>>();
-  const assistantTurnByRunId = new Map<string, Extract<ChatDisplayItem, { kind: 'assistant_turn' }>>();
-  let activeWorkerSpawnGroup: Extract<ChatDisplayItem, { kind: 'worker_spawn_group' }> | null = null;
+  const assistantTurnByRunId = new Map<
+    string,
+    Extract<ChatDisplayItem, { kind: 'assistant_turn' }>
+  >();
+  let activeWorkerSpawnGroup: Extract<ChatDisplayItem, { kind: 'worker_spawn_group' }> | null =
+    null;
   const workerSpawnGroupByTaskId = new Map<
     string,
     Extract<ChatDisplayItem, { kind: 'worker_spawn_group' }>
@@ -140,7 +147,10 @@ function buildChatDisplayItems(
     if (n.type !== 'approval') continue;
     const aid = typeof n.meta?.approvalId === 'string' ? n.meta.approvalId : '';
     const st = typeof n.meta?.status === 'string' ? n.meta.status : '';
-    if (aid && (st === 'approved' || st === 'rejected' || /^(?:Approved|Rejected)\b/i.test(n.title))) {
+    if (
+      aid &&
+      (st === 'approved' || st === 'rejected' || /^(?:Approved|Rejected)\b/i.test(n.title))
+    ) {
       resolvedApprovalIds.add(aid);
     }
   }
@@ -149,8 +159,7 @@ function buildChatDisplayItems(
     if (node.type === 'approval') {
       const aid = typeof node.meta?.approvalId === 'string' ? node.meta.approvalId : '';
       const st = typeof node.meta?.status === 'string' ? node.meta.status : '';
-      const isPending =
-        st === 'pending' || (!st && /^Approval Required\b/i.test(node.title));
+      const isPending = st === 'pending' || (!st && /^Approval Required\b/i.test(node.title));
       if (aid && isPending && resolvedApprovalIds.has(aid)) {
         continue;
       }
@@ -291,7 +300,7 @@ function buildChatDisplayItems(
     }
 
     // Group "delegate agent to spawn sub-topic" status nodes and attach matching worker reports into one unified timeline
-    if (node.type === 'status' && Boolean(node.meta?.workerStarted)) {
+    if (node.type === 'status' && node.meta?.workerStarted) {
       if (activeWorkerSpawnGroup) {
         activeWorkerSpawnGroup.nodes.push(node);
       } else {
@@ -313,7 +322,7 @@ function buildChatDisplayItems(
       continue;
     }
 
-    if (node.type === 'handover' && Boolean(node.meta?.workerUpdate)) {
+    if (node.type === 'handover' && node.meta?.workerUpdate) {
       const workerTaskId =
         typeof node.meta?.workerTaskId === 'string' && node.meta.workerTaskId
           ? node.meta.workerTaskId
@@ -600,13 +609,17 @@ function AssistantTurnCard({
   const rawModel =
     turn.run?.model ??
     (typeof turn.nodes[0]?.meta?.model === 'string' ? turn.nodes[0].meta.model : null);
-  const friendlyModel =
-    rawModel ? agentObj?.models?.find((m) => m.id === rawModel)?.label ?? rawModel : null;
+  const friendlyModel = rawModel
+    ? (agentObj?.models?.find((m) => m.id === rawModel)?.label ?? rawModel)
+    : null;
   const effort = (turn.run?.reasoningEffort ?? null) as ReasoningEffort | null;
   const effortLabel = effort ? t.composer.shortEfforts[effort] : null;
   const timestamp = formatShortTime(turn.nodes[0]?.createdAt ?? turn.run?.startedAt);
   const lastTraceOrMsgId = turn.nodes[turn.nodes.length - 1]?.id ?? null;
-  const combinedCopyText = messageNodes.map((m) => m.content).join('\n\n').trim();
+  const combinedCopyText = messageNodes
+    .map((m) => m.content)
+    .join('\n\n')
+    .trim();
 
   const runStartMs = turn.run?.startedAt ? Date.parse(turn.run.startedAt) : Date.now();
   const runEndMs = turn.run?.endedAt ? Date.parse(turn.run.endedAt) : undefined;
@@ -649,11 +662,12 @@ function AssistantTurnCard({
     return t.trace.processingLive;
   })();
 
-  const totalTurnMs = runEndMs ? Math.max(0, runEndMs - runStartMs) : Math.max(0, liveNowMs - runStartMs);
+  const totalTurnMs = runEndMs
+    ? Math.max(0, runEndMs - runStartMs)
+    : Math.max(0, liveNowMs - runStartMs);
   const completedTime = formatShortTime(turn.run?.endedAt);
   const hasTokenTelemetry = Boolean(
-    turn.run &&
-      (turn.run.inputTokens || turn.run.outputTokens || turn.run.contextUsedTokens)
+    turn.run && (turn.run.inputTokens || turn.run.outputTokens || turn.run.contextUsedTokens)
   );
   const contextPct =
     turn.run?.contextUsedTokens && turn.run?.contextWindowSize
@@ -710,14 +724,10 @@ function AssistantTurnCard({
               <span className="max-w-[96px] truncate sm:max-w-[180px]">{friendlyModel}</span>
             </span>
           )}
-          {effortLabel && (
-            <span className="hidden text-slate-400 sm:inline">· {effortLabel}</span>
-          )}
+          {effortLabel && <span className="hidden text-slate-400 sm:inline">· {effortLabel}</span>}
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
-          {timestamp && (
-            <span className="font-mono text-[10.5px] text-slate-400">{timestamp}</span>
-          )}
+          {timestamp && <span className="font-mono text-[10.5px] text-slate-400">{timestamp}</span>}
           {isTurnRunning && (
             <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-sky-200 bg-sky-50 px-2 py-0.5 text-[10px] font-semibold text-sky-700">
               <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-sky-500 phasor-orb-pulse" />
@@ -732,9 +742,7 @@ function AssistantTurnCard({
           const prevSeg = segIdx > 0 ? segments[segIdx - 1] : null;
           const nextSeg = segIdx < segments.length - 1 ? segments[segIdx + 1] : null;
           const segStartMs =
-            prevSeg && prevSeg.kind !== 'trace'
-              ? Date.parse(prevSeg.node.createdAt)
-              : runStartMs;
+            prevSeg && prevSeg.kind !== 'trace' ? Date.parse(prevSeg.node.createdAt) : runStartMs;
           const segEndMs = nextSeg
             ? Date.parse(
                 nextSeg.kind === 'trace' ? nextSeg.nodes[0].createdAt : nextSeg.node.createdAt
@@ -774,7 +782,8 @@ function AssistantTurnCard({
         }
 
         if (seg.kind === 'artifact') {
-          const filePath = typeof seg.node.meta?.filePath === 'string' ? seg.node.meta.filePath : null;
+          const filePath =
+            typeof seg.node.meta?.filePath === 'string' ? seg.node.meta.filePath : null;
           return (
             <div
               key={seg.node.id}
@@ -883,12 +892,15 @@ function AssistantTurnCard({
                         onClick={() => {
                           const st = usePhasorStore.getState();
                           const targetAgent = st.agents.find((a) => a.id === seg.node.agentId);
-                          const agentQuotas = st.quotas.filter((q) => q.agentId === seg.node.agentId);
+                          const agentQuotas = st.quotas.filter(
+                            (q) => q.agentId === seg.node.agentId
+                          );
                           const activeProfile =
                             agentQuotas.find((q) => q.isDefault) ?? agentQuotas[0] ?? null;
                           const preferApiKey =
                             !targetAgent?.supportsOAuthLogin ||
-                            (activeProfile?.authKind === 'api_key' && Boolean(targetAgent?.supportsApiKeyInAccounts));
+                            (activeProfile?.authKind === 'api_key' &&
+                              Boolean(targetAgent?.supportsApiKeyInAccounts));
                           const hintHaystack = [
                             turn.run?.model,
                             activeProfile?.planLabel,
@@ -908,7 +920,9 @@ function AssistantTurnCard({
                           openAuthModal({
                             agentId: seg.node.agentId,
                             profileId:
-                              seg.node.agentId === 'antigravity' ? null : (activeProfile?.id ?? null),
+                              seg.node.agentId === 'antigravity'
+                                ? null
+                                : (activeProfile?.id ?? null),
                             createNewSlot: false,
                             initialMode: preferApiKey ? 'apikey' : 'oauth',
                             initialOAuthProvider: matchedOAuth?.id ?? null
@@ -1016,41 +1030,43 @@ function AssistantTurnCard({
       {turnModifiedFiles.length > 0 && (
         <div className="ml-8 overflow-hidden rounded-xl border border-slate-200/85 bg-white/95 shadow-2xs">
           <div className="divide-y divide-slate-100">
-            {(showAllModifiedFiles ? turnModifiedFiles : turnModifiedFiles.slice(0, 4)).map((file) => {
-              const { dirPrefix, leaf } = splitDirAndLeaf(file.path);
-              return (
-                <button
-                  key={file.path}
-                  type="button"
-                  onClick={() =>
-                    onOpenFile(file.path, {
-                      preferDiff: true,
-                      stepDiff: file.stepDiff
-                    })
-                  }
-                  title={
-                    isZh
-                      ? `在右侧「文件」面板中查看 ${file.path} 的红绿代码变动`
-                      : `Open ${file.path} inline diff in Files panel`
-                  }
-                  className="group/mod flex w-full items-center justify-between gap-3 px-3 py-1.5 text-left text-[12px] transition hover:bg-slate-50"
-                >
-                  <span className="flex min-w-0 items-center gap-1.5 font-mono">
-                    <FileDiff className="h-3.5 w-3.5 shrink-0 text-slate-400 group-hover/mod:text-sky-600" />
-                    <span className="min-w-0 truncate">
-                      {dirPrefix && <span className="text-slate-400">{dirPrefix}</span>}
-                      <span className="font-medium text-slate-800 group-hover/mod:text-sky-800">
-                        {leaf}
+            {(showAllModifiedFiles ? turnModifiedFiles : turnModifiedFiles.slice(0, 4)).map(
+              (file) => {
+                const { dirPrefix, leaf } = splitDirAndLeaf(file.path);
+                return (
+                  <button
+                    key={file.path}
+                    type="button"
+                    onClick={() =>
+                      onOpenFile(file.path, {
+                        preferDiff: true,
+                        stepDiff: file.stepDiff
+                      })
+                    }
+                    title={
+                      isZh
+                        ? `在右侧「文件」面板中查看 ${file.path} 的红绿代码变动`
+                        : `Open ${file.path} inline diff in Files panel`
+                    }
+                    className="group/mod flex w-full items-center justify-between gap-3 px-3 py-1.5 text-left text-[12px] transition hover:bg-slate-50"
+                  >
+                    <span className="flex min-w-0 items-center gap-1.5 font-mono">
+                      <FileDiff className="h-3.5 w-3.5 shrink-0 text-slate-400 group-hover/mod:text-sky-600" />
+                      <span className="min-w-0 truncate">
+                        {dirPrefix && <span className="text-slate-400">{dirPrefix}</span>}
+                        <span className="font-medium text-slate-800 group-hover/mod:text-sky-800">
+                          {leaf}
+                        </span>
                       </span>
                     </span>
-                  </span>
-                  <span className="flex shrink-0 items-center gap-1.5 font-mono text-[11.5px] font-semibold">
-                    <span className="text-emerald-600">+{file.added}</span>
-                    <span className="text-rose-500">-{file.removed}</span>
-                  </span>
-                </button>
-              );
-            })}
+                    <span className="flex shrink-0 items-center gap-1.5 font-mono text-[11.5px] font-semibold">
+                      <span className="text-emerald-600">+{file.added}</span>
+                      <span className="text-rose-500">-{file.removed}</span>
+                    </span>
+                  </button>
+                );
+              }
+            )}
           </div>
           {turnModifiedFiles.length > 4 && (
             <button
@@ -1158,7 +1174,11 @@ function AssistantTurnCard({
                 title={t.chat.copyTip}
                 className="rounded-md p-1 text-slate-400 hover:bg-slate-200/60 hover:text-slate-700"
               >
-                {copied ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
+                {copied ? (
+                  <Check className="h-3 w-3 text-emerald-600" />
+                ) : (
+                  <Copy className="h-3 w-3" />
+                )}
               </button>
             )}
             {lastTraceOrMsgId && onForkToSubTopic && (
@@ -1237,7 +1257,8 @@ function parseHandoverOrContextPrompt(node: EventNode): {
       isContextSync: true,
       isSynthesisWake: false,
       fromAgent:
-        (typeof node.meta?.contextSyncedFromAgent === 'string' && node.meta.contextSyncedFromAgent) ||
+        (typeof node.meta?.contextSyncedFromAgent === 'string' &&
+          node.meta.contextSyncedFromAgent) ||
         fromMatch?.[1] ||
         null,
       conciseNote: reqMatch?.[1]?.trim() ?? '',
@@ -1416,7 +1437,7 @@ function WorkerSpawnGroupCard({
         latestWorkerRun?.model ??
         (typeof meta.workerModel === 'string' && meta.workerModel ? meta.workerModel : null);
       const friendlyModel = rawModel
-        ? workerAgentObj?.models?.find((m) => m.id === rawModel)?.label ?? rawModel
+        ? (workerAgentObj?.models?.find((m) => m.id === rawModel)?.label ?? rawModel)
         : null;
 
       const worktreeMode =
@@ -1472,10 +1493,16 @@ function WorkerSpawnGroupCard({
       if (status === 'running') {
         const lastActiveNode = [...workerNodes]
           .reverse()
-          .find((n) => n.type === 'tool_call' || n.type === 'thought' || n.type === 'status' || n.type === 'message');
+          .find(
+            (n) =>
+              n.type === 'tool_call' ||
+              n.type === 'thought' ||
+              n.type === 'status' ||
+              n.type === 'message'
+          );
         if (lastActiveNode) {
           const candidate =
-            (lastActiveNode.title && lastActiveNode.title.trim()) ||
+            (lastActiveNode.title?.trim()) ||
             lastActiveNode.content.trim().split('\n')[0] ||
             '';
           liveActivityText = candidate.length > 96 ? `${candidate.slice(0, 96)}…` : candidate;
@@ -1509,7 +1536,15 @@ function WorkerSpawnGroupCard({
         reportText: reportNode?.content.trim() ?? ''
       };
     });
-  }, [spawnNodes, tasks, runsByTask, nodesByTask, reportsByWorkerTaskId, agents, t.delegationCard.subtopicExecuting]);
+  }, [
+    spawnNodes,
+    tasks,
+    runsByTask,
+    nodesByTask,
+    reportsByWorkerTaskId,
+    agents,
+    t.delegationCard.subtopicExecuting
+  ]);
 
   const runningCount = resolvedItems.filter((item) => item.status === 'running').length;
   const anyRunning = runningCount > 0;
@@ -1639,8 +1674,7 @@ function WorkerSpawnGroupCard({
           const isFailed = item.status === 'failed';
           const isDone = item.status === 'done';
           const reportText = item.reportText;
-          const isLongReport =
-            reportText.length > 260 || reportText.split('\n').length > 5;
+          const isLongReport = reportText.length > 260 || reportText.split('\n').length > 5;
           const isExpanded = Boolean(expandedReports[item.node.id]);
           const formattedDuration = isRunning
             ? formatSubtopicClock(Math.max(0, nowMs - item.startedAtMs))
@@ -1862,7 +1896,8 @@ function EventCard({
   const chatBubbleStyle = usePhasorStore(
     (s) => s.settings.general.chatBubbleStyle ?? 'porcelain-card'
   );
-  const isCollapsible = node.type === 'thought' || node.type === 'tool_call' || node.type === 'tool_result';
+  const isCollapsible =
+    node.type === 'thought' || node.type === 'tool_call' || node.type === 'tool_result';
   const [expanded, setExpanded] = useState(!isCollapsible);
   const [showDetails, setShowDetails] = useState(false);
   const [reportExpanded, setReportExpanded] = useState(false);
@@ -1870,7 +1905,8 @@ function EventCard({
   const [mergingWorker, setMergingWorker] = useState(false);
   const [workerMerged, setWorkerMerged] = useState(false);
   const [workerMergeError, setWorkerMergeError] = useState<string | null>(null);
-  const modelLabel = typeof node.meta?.model === 'string' && node.meta.model ? node.meta.model : null;
+  const modelLabel =
+    typeof node.meta?.model === 'string' && node.meta.model ? node.meta.model : null;
   const agentDisplayName =
     agents.find((a) => a.id === node.agentId)?.label ??
     node.title.replace(/\s+(Response|Output)$/i, '');
@@ -1926,7 +1962,7 @@ function EventCard({
     // Compact cross-agent context sync: show tiny sync pill + clean user message only
     if (parsedPrompt.isContextSync) {
       const fromLabel = parsedPrompt.fromAgent
-        ? agents.find((a) => a.id === parsedPrompt.fromAgent)?.label ?? parsedPrompt.fromAgent
+        ? (agents.find((a) => a.id === parsedPrompt.fromAgent)?.label ?? parsedPrompt.fromAgent)
         : null;
       return (
         <div className="phasor-animate-in group flex flex-col items-end gap-1 py-0.5">
@@ -2041,7 +2077,9 @@ function EventCard({
                     ) : (
                       <ChevronRight className="h-3 w-3" />
                     )}
-                    <span>{showDetails ? (isZh ? '收起' : 'Hide') : isZh ? '上下文' : 'Context'}</span>
+                    <span>
+                      {showDetails ? (isZh ? '收起' : 'Hide') : isZh ? '上下文' : 'Context'}
+                    </span>
                   </button>
                 )}
                 <button
@@ -2091,11 +2129,7 @@ function EventCard({
           title={t.chat.copyTip}
           className="rounded p-0.5 text-slate-400 hover:bg-slate-200/60 hover:text-slate-700"
         >
-          {copied ? (
-            <Check className="h-3 w-3 text-emerald-600" />
-          ) : (
-            <Copy className="h-3 w-3" />
-          )}
+          {copied ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
         </button>
         <button
           type="button"
@@ -2160,14 +2194,19 @@ function EventCard({
   if (node.type === 'handover') {
     const noteText = node.content.trim();
     const isWorkerUpdate = Boolean(node.meta?.workerUpdate);
-    const workerTaskId = typeof node.meta?.workerTaskId === 'string' ? node.meta.workerTaskId : null;
-    const workerTitle = typeof node.meta?.workerTitle === 'string' ? node.meta.workerTitle : node.title;
-    const workerStatus = typeof node.meta?.workerStatus === 'string' ? node.meta.workerStatus : 'completed';
+    const workerTaskId =
+      typeof node.meta?.workerTaskId === 'string' ? node.meta.workerTaskId : null;
+    const workerTitle =
+      typeof node.meta?.workerTitle === 'string' ? node.meta.workerTitle : node.title;
+    const workerStatus =
+      typeof node.meta?.workerStatus === 'string' ? node.meta.workerStatus : 'completed';
 
     if (isWorkerUpdate) {
       const isZh = locale === 'zh';
-      const worktreeMode = typeof node.meta?.worktreeMode === 'string' ? node.meta.worktreeMode : null;
-      const workerBranch = typeof node.meta?.workerBranch === 'string' ? node.meta.workerBranch : null;
+      const worktreeMode =
+        typeof node.meta?.worktreeMode === 'string' ? node.meta.worktreeMode : null;
+      const workerBranch =
+        typeof node.meta?.workerBranch === 'string' ? node.meta.workerBranch : null;
       const changedFilesCount =
         typeof node.meta?.changedFilesCount === 'number' ? node.meta.changedFilesCount : 0;
       const isIsolated = worktreeMode === 'isolated';
@@ -2197,10 +2236,8 @@ function EventCard({
         typeof node.meta?.workerModel === 'string' && node.meta.workerModel
           ? node.meta.workerModel
           : null;
-      const workerDurationMs =
-        typeof node.meta?.durationMs === 'number' ? node.meta.durationMs : 0;
-      const workerStepCount =
-        typeof node.meta?.stepCount === 'number' ? node.meta.stepCount : 0;
+      const workerDurationMs = typeof node.meta?.durationMs === 'number' ? node.meta.durationMs : 0;
+      const workerStepCount = typeof node.meta?.stepCount === 'number' ? node.meta.stepCount : 0;
       const isLongReport = noteText.length > 260 || noteText.split('\n').length > 5;
       const formattedWorkerDuration =
         workerDurationMs > 0
@@ -2369,12 +2406,14 @@ function EventCard({
       );
     }
 
-    if (Boolean(node.meta?.compacted)) {
+    if (node.meta?.compacted) {
       const isNative = Boolean(node.meta?.nativeCompacted);
       const prevTokens =
         typeof node.meta?.previousContextTokens === 'number' ? node.meta.previousContextTokens : 0;
       const nextTokens =
-        typeof node.meta?.estimatedCompactTokens === 'number' ? node.meta.estimatedCompactTokens : 0;
+        typeof node.meta?.estimatedCompactTokens === 'number'
+          ? node.meta.estimatedCompactTokens
+          : 0;
       const isZh = locale === 'zh';
       return (
         <div
@@ -2395,7 +2434,9 @@ function EventCard({
               >
                 <RotateCcw className="h-3.5 w-3.5" />
               </span>
-              <span className={`font-semibold ${isNative ? 'text-emerald-950' : 'text-violet-950'}`}>
+              <span
+                className={`font-semibold ${isNative ? 'text-emerald-950' : 'text-violet-950'}`}
+              >
                 {node.title}
               </span>
               <span
@@ -2483,7 +2524,7 @@ function EventCard({
     );
   }
 
-  if (node.type === 'status' && Boolean(node.meta?.sessionCleared)) {
+  if (node.type === 'status' && node.meta?.sessionCleared) {
     const isZh = locale === 'zh';
     return (
       <div className="phasor-animate-in flex items-center gap-3 py-2">
@@ -2501,7 +2542,7 @@ function EventCard({
     );
   }
 
-  if (node.type === 'status' && Boolean(node.meta?.slashCommand)) {
+  if (node.type === 'status' && node.meta?.slashCommand) {
     const cmdToken = String(node.meta?.slashCommand ?? '');
     return (
       <div className="phasor-animate-in rounded-2xl border border-sky-200/85 bg-gradient-to-br from-sky-50/55 via-white to-slate-50/50 px-4 py-3 text-xs shadow-2xs">
@@ -2526,9 +2567,11 @@ function EventCard({
     );
   }
 
-  if (node.type === 'status' && Boolean(node.meta?.workerStarted)) {
-    const workerTaskId = typeof node.meta?.workerTaskId === 'string' ? node.meta.workerTaskId : null;
-    const workerTitle = typeof node.meta?.workerTitle === 'string' ? node.meta.workerTitle : node.title;
+  if (node.type === 'status' && node.meta?.workerStarted) {
+    const workerTaskId =
+      typeof node.meta?.workerTaskId === 'string' ? node.meta.workerTaskId : null;
+    const workerTitle =
+      typeof node.meta?.workerTitle === 'string' ? node.meta.workerTitle : node.title;
     const isZh = locale === 'zh';
     return (
       <div className="phasor-animate-in">
@@ -2573,7 +2616,11 @@ function EventCard({
                   onClick={() => setShowDetails((v) => !v)}
                   className="mt-1 inline-flex items-center gap-0.5 text-[10px] font-medium text-rose-500 hover:text-rose-700"
                 >
-                  {showDetails ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
+                  {showDetails ? (
+                    <ChevronDown className="h-3 w-3" />
+                  ) : (
+                    <ChevronRight className="h-3 w-3" />
+                  )}
                   <span>{locale === 'zh' ? '原始错误详情' : 'Raw error details'}</span>
                 </button>
               )}
@@ -2590,7 +2637,11 @@ function EventCard({
             title={t.chat.copyTip}
             className="rounded-md p-1 text-rose-400 opacity-0 transition hover:bg-rose-100 hover:text-rose-700 group-hover:opacity-100"
           >
-            {copied ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
+            {copied ? (
+              <Check className="h-3.5 w-3.5 text-emerald-600" />
+            ) : (
+              <Copy className="h-3.5 w-3.5" />
+            )}
           </button>
         </div>
       </div>
@@ -2618,7 +2669,11 @@ function EventCard({
               title={t.chat.copyTip}
               className="rounded-md p-1 text-slate-400 hover:bg-slate-200/60 hover:text-slate-700"
             >
-              {copied ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
+              {copied ? (
+                <Check className="h-3.5 w-3.5 text-emerald-600" />
+              ) : (
+                <Copy className="h-3.5 w-3.5" />
+              )}
             </button>
             <button
               onClick={() => onTrace(node.id)}
@@ -2725,7 +2780,9 @@ function EventCard({
         : 'border-slate-200/90 bg-white shadow-[0_2px_10px_-4px_rgba(15,23,42,0.06)]';
 
   return (
-    <div className={`phasor-animate-in group rounded-2xl border p-3.5 text-xs transition ${cardTheme}`}>
+    <div
+      className={`phasor-animate-in group rounded-2xl border p-3.5 text-xs transition ${cardTheme}`}
+    >
       <div className="flex items-center justify-between gap-2">
         <button
           type="button"
@@ -2764,7 +2821,11 @@ function EventCard({
             title={t.chat.copyTip}
             className="rounded-md p-1 text-slate-400 hover:bg-slate-200/60 hover:text-slate-700"
           >
-            {copied ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
+            {copied ? (
+              <Check className="h-3.5 w-3.5 text-emerald-600" />
+            ) : (
+              <Copy className="h-3.5 w-3.5" />
+            )}
           </button>
           <button
             onClick={() => onTrace(node.id)}
@@ -2836,9 +2897,7 @@ export function SessionConversationPane({
     }
     return ids;
   }, [nodes]);
-  const activeRun = runs.find(
-    (r) => r.status === 'running' && !delegationFollowUpRunIds.has(r.id)
-  );
+  const activeRun = runs.find((r) => r.status === 'running' && !delegationFollowUpRunIds.has(r.id));
   const lastRun = runs.length > 0 ? runs[runs.length - 1] : null;
   const pendingApproval = approvals.find((a) => a.taskId === task.id);
   const pendingQuestion = questions.find((q) => q.taskId === task.id && q.status === 'pending');
@@ -2875,12 +2934,10 @@ export function SessionConversationPane({
   const [handoverNote, setHandoverNote] = useState('');
   const [dismissedRunId, setDismissedRunId] = useState<string | null>(null);
   const [showErrorDetail, setShowErrorDetail] = useState(false);
-  const [chatCtx, setChatCtx] = useState<
-    ContextMenuState<
-      | { kind: 'assistant'; nodeId: string; text: string; agentId: AgentId; selection: string }
-      | { kind: 'single'; node: EventNode; selection: string }
-    > | null
-  >(null);
+  const [chatCtx, setChatCtx] = useState<ContextMenuState<
+    | { kind: 'assistant'; nodeId: string; text: string; agentId: AgentId; selection: string }
+    | { kind: 'single'; node: EventNode; selection: string }
+  > | null>(null);
 
   const extractPreviewSnippet = (
     markdown: string
@@ -2888,8 +2945,7 @@ export function SessionConversationPane({
     const match = markdown.match(/```(html-preview|html|svg|mermaid)\s*\r?\n([\s\S]*?)```/i);
     if (!match?.[2]?.trim()) return null;
     const rawLang = match[1].toLowerCase();
-    const previewLang =
-      rawLang === 'svg' ? 'svg' : rawLang === 'mermaid' ? 'mermaid' : 'html';
+    const previewLang = rawLang === 'svg' ? 'svg' : rawLang === 'mermaid' ? 'mermaid' : 'html';
     return { previewLang, code: match[2].trim() };
   };
   const [approvalBusy, setApprovalBusy] = useState(false);
@@ -3011,7 +3067,8 @@ export function SessionConversationPane({
       const targetTop = targetRect.top - containerRect.top + container.scrollTop - 24;
       isNearBottomRef.current = false;
       container.scrollTo({ top: Math.max(0, targetTop), behavior: 'smooth' });
-      const key = targetEl.dataset.focusKey ?? chatFocusTarget.nodeId ?? chatFocusTarget.runId ?? null;
+      const key =
+        targetEl.dataset.focusKey ?? chatFocusTarget.nodeId ?? chatFocusTarget.runId ?? null;
       if (key) {
         setFocusedKey(key);
         window.setTimeout(() => setFocusedKey((cur) => (cur === key ? null : cur)), 2400);
@@ -3033,7 +3090,12 @@ export function SessionConversationPane({
     const prevHeight = lastScrollHeightRef.current;
     const near = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
     // Content grew while pinned to bottom without user scrolling up -> stay pinned
-    if (isNearBottomRef.current && !near && el.scrollHeight > prevHeight && el.scrollTop >= prevTop - 2) {
+    if (
+      isNearBottomRef.current &&
+      !near &&
+      el.scrollHeight > prevHeight &&
+      el.scrollTop >= prevTop - 2
+    ) {
       pinToBottom();
       return;
     }
@@ -3228,723 +3290,801 @@ export function SessionConversationPane({
 
   return (
     <div className="flex min-h-0 flex-1 overflow-hidden">
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-      {/* Collapsible Handover Panel */}
-      <SmoothCollapse open={showHandover}>
-        <form
-          onSubmit={handleHandover}
-          className={`nodrag nowheel grid grid-cols-1 gap-2.5 border-b border-amber-200/80 bg-amber-50/60 text-xs ${
-            isCanvas ? 'px-3.5 py-2.5' : 'px-3 py-3 sm:px-5 sm:py-3.5 md:grid-cols-3'
-          }`}
-        >
-          <div>
-            <label className="mb-1 block font-medium text-slate-600">{t.chat.targetAgent}</label>
-            <select
-              value={handoverAgent}
-              onChange={(e) => {
-                setHandoverAgent(e.target.value as AgentId);
-                setHandoverProfileId('');
-              }}
-              className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-slate-800 outline-none focus:border-sky-400"
-            >
-              {agents.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.label} {a.available ? '' : t.chat.cliMissing}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div>
-            <label className="mb-1 block font-medium text-slate-600">{t.chat.targetProfile}</label>
-            <select
-              value={handoverProfileId}
-              onChange={(e) => setHandoverProfileId(e.target.value)}
-              className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-slate-800 outline-none focus:border-sky-400"
-            >
-              <option value="">{t.chat.defaultProfile}</option>
-              {targetProfiles.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name} ({p.quotaUsedPercent}{t.chat.usedSuffix})
-                </option>
-              ))}
-              {targetProviders.map((prov) => (
-                <option key={`prov-${prov.id}`} value={`provider:${prov.id}`}>
-                  ☁ {prov.name} ({prov.defaultModelId || prov.models[0]?.id || prov.protocol})
-                </option>
-              ))}
-            </select>
-          </div>
-          <div>
-            <label className="mb-1 block font-medium text-slate-600">{t.chat.handoverNote}</label>
-            <div className="flex gap-1.5">
-              <input
-                value={handoverNote}
-                onChange={(e) => setHandoverNote(e.target.value)}
-                placeholder={t.chat.handoverDefaultNote}
-                className="flex-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-slate-800 outline-none focus:border-sky-400"
-              />
-              <button
-                type="submit"
-                disabled={sending}
-                className="rounded-lg bg-slate-900 px-3 py-1.5 font-semibold text-white hover:bg-slate-800"
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        {/* Collapsible Handover Panel */}
+        <SmoothCollapse open={showHandover}>
+          <form
+            onSubmit={handleHandover}
+            className={`nodrag nowheel grid grid-cols-1 gap-2.5 border-b border-amber-200/80 bg-amber-50/60 text-xs ${
+              isCanvas ? 'px-3.5 py-2.5' : 'px-3 py-3 sm:px-5 sm:py-3.5 md:grid-cols-3'
+            }`}
+          >
+            <div>
+              <label className="mb-1 block font-medium text-slate-600">{t.chat.targetAgent}</label>
+              <select
+                value={handoverAgent}
+                onChange={(e) => {
+                  setHandoverAgent(e.target.value as AgentId);
+                  setHandoverProfileId('');
+                }}
+                className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-slate-800 outline-none focus:border-sky-400"
               >
-                {t.chat.goBtn}
-              </button>
+                {agents.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.label} {a.available ? '' : t.chat.cliMissing}
+                  </option>
+                ))}
+              </select>
             </div>
-          </div>
-        </form>
-      </SmoothCollapse>
+            <div>
+              <label className="mb-1 block font-medium text-slate-600">
+                {t.chat.targetProfile}
+              </label>
+              <select
+                value={handoverProfileId}
+                onChange={(e) => setHandoverProfileId(e.target.value)}
+                className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-slate-800 outline-none focus:border-sky-400"
+              >
+                <option value="">{t.chat.defaultProfile}</option>
+                {targetProfiles.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name} ({p.quotaUsedPercent}
+                    {t.chat.usedSuffix})
+                  </option>
+                ))}
+                {targetProviders.map((prov) => (
+                  <option key={`prov-${prov.id}`} value={`provider:${prov.id}`}>
+                    ☁ {prov.name} ({prov.defaultModelId || prov.models[0]?.id || prov.protocol})
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="mb-1 block font-medium text-slate-600">{t.chat.handoverNote}</label>
+              <div className="flex gap-1.5">
+                <input
+                  value={handoverNote}
+                  onChange={(e) => setHandoverNote(e.target.value)}
+                  placeholder={t.chat.handoverDefaultNote}
+                  className="flex-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-slate-800 outline-none focus:border-sky-400"
+                />
+                <button
+                  type="submit"
+                  disabled={sending}
+                  className="rounded-lg bg-slate-900 px-3 py-1.5 font-semibold text-white hover:bg-slate-800"
+                >
+                  {t.chat.goBtn}
+                </button>
+              </div>
+            </div>
+          </form>
+        </SmoothCollapse>
 
-      {/* Dispatched / Sub-Topic Agents Live Panel */}
-      {(() => {
-        const coordinatorTask =
-          !isCanvas && task.parentTaskId
-            ? (tasks.find((t) => t.id === task.parentTaskId && !t.archived) ?? null)
-            : null;
-        const rootId = coordinatorTask?.id ?? task.id;
-        const childTasks = tasks.filter((ct) => ct.parentTaskId === rootId && !ct.archived);
-        return (
-          <DispatchedAgentsBanner
-            coordinatorTask={coordinatorTask}
-            currentTaskId={task.id}
-            childTasks={childTasks}
-            runsByTask={runsByTask}
-            nodesByTask={nodesByTask}
-            hydratedTaskIds={hydratedTaskIds}
-            onSelectTask={(id) => {
-              if (id === task.id) return;
-              void hydrateTasks([id]);
-              void selectTask(id);
+        {/* Dispatched / Sub-Topic Agents Live Panel */}
+        {(() => {
+          const coordinatorTask =
+            !isCanvas && task.parentTaskId
+              ? (tasks.find((t) => t.id === task.parentTaskId && !t.archived) ?? null)
+              : null;
+          const rootId = coordinatorTask?.id ?? task.id;
+          const childTasks = tasks.filter((ct) => ct.parentTaskId === rootId && !ct.archived);
+          return (
+            <DispatchedAgentsBanner
+              coordinatorTask={coordinatorTask}
+              currentTaskId={task.id}
+              childTasks={childTasks}
+              runsByTask={runsByTask}
+              nodesByTask={nodesByTask}
+              hydratedTaskIds={hydratedTaskIds}
+              onSelectTask={(id) => {
+                if (id === task.id) return;
+                void hydrateTasks([id]);
+                void selectTask(id);
+              }}
+            />
+          );
+        })()}
+
+        {/* Scrollable Conversation Viewport */}
+        <div className="relative flex min-h-0 flex-1 flex-col">
+          {!isCanvas && (
+            <ChatTurnNavigator
+              items={turnNavItems}
+              activeFocusKey={activeTurnFocusKey}
+              style={chatTurnNavStyle}
+              onJump={jumpToTurn}
+              isZh={isZh}
+            />
+          )}
+          <div
+            ref={scrollRef}
+            onScroll={handleScroll}
+            onWheel={(e) => {
+              if (!e.ctrlKey && !e.metaKey && e.deltaY < 0) {
+                isProgrammaticScrollRef.current = false;
+              }
             }}
-          />
-        );
-      })()}
-
-      {/* Scrollable Conversation Viewport */}
-      <div className="relative flex min-h-0 flex-1 flex-col">
-        {!isCanvas && (
-          <ChatTurnNavigator
-            items={turnNavItems}
-            activeFocusKey={activeTurnFocusKey}
-            style={chatTurnNavStyle}
-            onJump={jumpToTurn}
-            isZh={isZh}
-          />
-        )}
-        <div
-          ref={scrollRef}
-          onScroll={handleScroll}
-          onWheel={(e) => {
-            if (!e.ctrlKey && !e.metaKey && e.deltaY < 0) {
-              isProgrammaticScrollRef.current = false;
-            }
-          }}
-          className={`nowheel nodrag flex-1 overflow-y-auto ${
-            isCanvas
-              ? 'space-y-3 px-4 py-3.5'
-              : chatTurnNavStyle !== 'off' && turnNavItems.length >= 2
-                ? 'space-y-3 px-3 py-3.5 sm:py-5 sm:pr-6 sm:pl-14'
-                : 'space-y-3 px-3 py-3.5 sm:px-6 sm:py-5'
-          }`}
-        >
-          {nodes.length === 0 && !activeRun ? (
-            isCanvas ? (
-              <div className="flex h-full min-h-[140px] flex-col items-center justify-center px-4 text-center text-xs text-slate-400">
-                <span className="mb-2 flex h-9 w-9 items-center justify-center rounded-xl bg-slate-100 text-slate-500">
-                  <Bot className="h-4 w-4" />
-                </span>
-                <p className="font-medium text-slate-700">{t.chat.workspaceReady}</p>
-                <p className="mt-1 max-w-full truncate font-mono text-[10px] text-slate-400">
-                  {task.worktreePath}
-                </p>
-              </div>
+            className={`nowheel nodrag flex-1 overflow-y-auto ${
+              isCanvas
+                ? 'space-y-3 px-4 py-3.5'
+                : chatTurnNavStyle !== 'off' && turnNavItems.length >= 2
+                  ? 'space-y-3 px-3 py-3.5 sm:py-5 sm:pr-6 sm:pl-14'
+                  : 'space-y-3 px-3 py-3.5 sm:px-6 sm:py-5'
+            }`}
+          >
+            {nodes.length === 0 && !activeRun ? (
+              isCanvas ? (
+                <div className="flex h-full min-h-[140px] flex-col items-center justify-center px-4 text-center text-xs text-slate-400">
+                  <span className="mb-2 flex h-9 w-9 items-center justify-center rounded-xl bg-slate-100 text-slate-500">
+                    <Bot className="h-4 w-4" />
+                  </span>
+                  <p className="font-medium text-slate-700">{t.chat.workspaceReady}</p>
+                  <p className="mt-1 max-w-full truncate font-mono text-[10px] text-slate-400">
+                    {task.worktreePath}
+                  </p>
+                </div>
+              ) : (
+                <div className="phasor-card mx-auto mt-10 max-w-lg rounded-2xl p-6 text-center text-xs text-slate-500">
+                  <span className="mx-auto mb-3 flex h-11 w-11 items-center justify-center rounded-2xl bg-sky-50 text-sky-600">
+                    <Bot className="h-5 w-5" />
+                  </span>
+                  <p className="text-sm font-semibold text-slate-900">{t.chat.workspaceReady}</p>
+                  <p className="mt-1 font-mono text-[11px] text-slate-400">{task.worktreePath}</p>
+                  <p className="mt-3 leading-relaxed text-slate-600">
+                    {t.chat.composerHintPrefix}{' '}
+                    <code className="rounded bg-slate-100 px-1.5 py-0.5 text-violet-700">
+                      @claude
+                    </code>
+                    、
+                    <code className="rounded bg-slate-100 px-1.5 py-0.5 text-violet-700">
+                      @codex
+                    </code>
+                    、
+                    <code className="rounded bg-slate-100 px-1.5 py-0.5 text-violet-700">@pi</code>
+                    、
+                    <code className="rounded bg-slate-100 px-1.5 py-0.5 text-violet-700">
+                      @simulator
+                    </code>{' '}
+                    {t.chat.composerHintSuffix}
+                  </p>
+                </div>
+              )
             ) : (
-              <div className="phasor-card mx-auto mt-10 max-w-lg rounded-2xl p-6 text-center text-xs text-slate-500">
-                <span className="mx-auto mb-3 flex h-11 w-11 items-center justify-center rounded-2xl bg-sky-50 text-sky-600">
-                  <Bot className="h-5 w-5" />
-                </span>
-                <p className="text-sm font-semibold text-slate-900">{t.chat.workspaceReady}</p>
-                <p className="mt-1 font-mono text-[11px] text-slate-400">{task.worktreePath}</p>
-                <p className="mt-3 leading-relaxed text-slate-600">
-                  {t.chat.composerHintPrefix}{' '}
-                  <code className="rounded bg-slate-100 px-1.5 py-0.5 text-violet-700">@claude</code>、
-                  <code className="rounded bg-slate-100 px-1.5 py-0.5 text-violet-700">@codex</code>、
-                  <code className="rounded bg-slate-100 px-1.5 py-0.5 text-violet-700">@pi</code>、
-                  <code className="rounded bg-slate-100 px-1.5 py-0.5 text-violet-700">@simulator</code>{' '}
-                  {t.chat.composerHintSuffix}
-                </p>
-              </div>
-            )
-          ) : (
-            <div ref={contentRef} className={isCanvas ? 'space-y-3.5' : 'mx-auto max-w-3xl space-y-4'}>
-              {displayItems.map((item, itemIdx) =>
-                item.kind === 'delegation_group' ? (
-                  <div
-                    key={item.id}
-                    data-focus-key={item.id}
-                    className={`transition-all duration-300 ${
-                      !item.entries.some((e) => e.run?.status === 'running') && focusedKey !== item.id
-                        ? 'phasor-turn-cull '
-                        : ''
-                    }${
-                      focusedKey === item.id ? 'rounded-2xl ring-2 ring-sky-400/80 ring-offset-2' : ''
-                    }`}
-                  >
-                    <DelegationGroupCard
-                      entries={item.entries}
-                      delegationMode={item.delegationMode}
-                      mainAgentId={task.activeAgentId}
-                      mainModel={task.activeModel ?? null}
-                      selectedRunId={selectedDelegationRunId}
-                      onOpenDetail={(runId) =>
-                        setSelectedDelegationRunId((prev) => (prev === runId ? null : runId))
-                      }
-                      onTrace={handleTrace}
-                    />
-                  </div>
-                ) : item.kind === 'worker_spawn_group' ? (
-                  <div
-                    key={item.id}
-                    data-focus-key={item.id}
-                    className={`transition-all duration-300 ${
-                      focusedKey !== item.id ? 'phasor-turn-cull ' : ''
-                    }${
-                      focusedKey === item.id ? 'rounded-2xl ring-2 ring-sky-400/80 ring-offset-2' : ''
-                    }`}
-                  >
-                    <WorkerSpawnGroupCard
-                      spawnNodes={item.nodes}
-                      reportsByWorkerTaskId={item.reportsByWorkerTaskId}
-                      onOpenSubTopic={(workerTaskId) => void selectTask(workerTaskId)}
-                      onOpenFile={(filePath, opts) => void openFileInInspector(task.id, filePath, opts)}
-                    />
-                  </div>
-                ) : item.kind === 'delegation_result_group' ? (
-                  <div
-                    key={item.id}
-                    data-focus-key={item.id}
-                    className={`transition-all duration-300 ${
-                      focusedKey !== item.id ? 'phasor-turn-cull ' : ''
-                    }${
-                      focusedKey === item.id ? 'rounded-2xl ring-2 ring-sky-400/80 ring-offset-2' : ''
-                    }`}
-                  >
-                    <DelegationResultGroupCard
-                      resultNodes={item.nodes}
-                      onOpenDetail={(runId) => setSelectedDelegationRunId(runId)}
-                      onOpenFile={(filePath, opts) => void openFileInInspector(task.id, filePath, opts)}
-                    />
-                  </div>
-                ) : item.kind === 'assistant_turn' ? (
-                  (() => {
-                    const hasSubsequentPrompt = displayItems
-                      .slice(itemIdx + 1)
-                      .some((next) => next.kind === 'single' && next.node.type === 'prompt');
-                    const isFinishedTurn = item.run?.status !== 'running';
-                    const turnQuestions =
-                      !activeRun && !pendingQuestion && isFinishedTurn && !hasSubsequentPrompt
-                        ? extractTurnQuestions(item.nodes)
-                        : [];
-                    return (
-                      <div
-                        key={item.id}
-                        data-run-id={item.runId}
-                        data-focus-key={item.id}
-                        onContextMenu={(e) => {
-                          e.preventDefault();
-                          e.stopPropagation();
-                          const msgNodes = item.nodes.filter((n) => n.type === 'message' && n.content.trim());
-                          const fullText = msgNodes.map((n) => n.content).join('\n\n');
-                          const lastId = msgNodes[msgNodes.length - 1]?.id ?? item.nodes[item.nodes.length - 1]?.id ?? '';
-                          const selection = window.getSelection()?.toString().trim() ?? '';
-                          setChatCtx({
-                            x: e.clientX,
-                            y: e.clientY,
-                            data: { kind: 'assistant', nodeId: lastId, text: fullText, agentId: item.agentId, selection }
-                          });
-                        }}
-                        className={`group/dragmsg relative space-y-2.5 transition-all duration-300 ${
-                          isFinishedTurn && turnQuestions.length === 0 && focusedKey !== item.id
-                            ? 'phasor-turn-cull '
-                            : ''
-                        }${
-                          focusedKey === item.id ? 'rounded-2xl ring-2 ring-sky-400/80 ring-offset-2' : ''
-                        }`}
-                      >
-                        {isCanvas && (
-                          <div
-                            draggable
-                            onDragStart={(e) => {
-                              const sel = window.getSelection()?.toString().trim() ?? '';
-                              const msgNodes = item.nodes.filter((n) => n.type === 'message' && n.content.trim());
-                              const raw = sel || msgNodes.map((n) => n.content).join('\n\n').slice(0, 3000);
-                              if (!raw) return;
-                              const payload = `[${task.title} · @${item.agentId}]\n${raw}\n\n`;
-                              e.dataTransfer.setData('application/phasor-message-text', payload);
-                              e.dataTransfer.effectAllowed = 'copy';
-                            }}
-                            title={isZh ? '拖拽到另一画布窗口传递上下文' : 'Drag onto another Canvas window to pass context'}
-                            className="absolute top-1 right-1 z-10 inline-flex cursor-grab items-center gap-0.5 rounded-md border border-slate-200/80 bg-white/90 px-1.5 py-0.5 text-[10px] font-medium text-slate-400 opacity-0 shadow-2xs transition group-hover/dragmsg:opacity-100 hover:border-sky-300 hover:text-sky-600 active:cursor-grabbing"
-                          >
-                            <GripVertical className="h-3 w-3" />
-                            <span>{isZh ? '拖给他窗' : 'Drag'}</span>
-                          </div>
-                        )}
-                        <AssistantTurnCard
-                          turn={item}
-                          worktreePath={task.worktreePath}
-                          streamingNodeIds={streamingNodeIds}
-                          onTrace={handleTrace}
-                          onOpenFile={(filePath, opts) => void openFileInInspector(task.id, filePath, opts)}
-                          onForkToSubTopic={onForkToSubTopic}
-                        />
-                        {turnQuestions.length > 0 && (
-                          <div className="pl-0 sm:pl-8">
-                            <AskUserQuestionCard
-                              key={`turn-q-${item.id}`}
-                              questions={turnQuestions}
-                              isZh={isZh}
-                              onSubmit={async (answers) => {
-                                const reply = formatUserQuestionReply(turnQuestions, answers, isZh);
-                                await api.startRun(task.id, {
-                                  prompt: reply,
-                                  profileId: task.activeProfileId ?? null,
-                                  model: task.activeModel ?? null,
-                                  executionMode: task.executionMode ?? 'full-auto',
-                                  reasoningEffort: task.reasoningEffort ?? 'medium'
-                                });
+              <div
+                ref={contentRef}
+                className={isCanvas ? 'space-y-3.5' : 'mx-auto max-w-3xl space-y-4'}
+              >
+                {displayItems.map((item, itemIdx) =>
+                  item.kind === 'delegation_group' ? (
+                    <div
+                      key={item.id}
+                      data-focus-key={item.id}
+                      className={`transition-all duration-300 ${
+                        !item.entries.some((e) => e.run?.status === 'running') &&
+                        focusedKey !== item.id
+                          ? 'phasor-turn-cull '
+                          : ''
+                      }${
+                        focusedKey === item.id
+                          ? 'rounded-2xl ring-2 ring-sky-400/80 ring-offset-2'
+                          : ''
+                      }`}
+                    >
+                      <DelegationGroupCard
+                        entries={item.entries}
+                        delegationMode={item.delegationMode}
+                        mainAgentId={task.activeAgentId}
+                        mainModel={task.activeModel ?? null}
+                        selectedRunId={selectedDelegationRunId}
+                        onOpenDetail={(runId) =>
+                          setSelectedDelegationRunId((prev) => (prev === runId ? null : runId))
+                        }
+                        onTrace={handleTrace}
+                      />
+                    </div>
+                  ) : item.kind === 'worker_spawn_group' ? (
+                    <div
+                      key={item.id}
+                      data-focus-key={item.id}
+                      className={`transition-all duration-300 ${
+                        focusedKey !== item.id ? 'phasor-turn-cull ' : ''
+                      }${
+                        focusedKey === item.id
+                          ? 'rounded-2xl ring-2 ring-sky-400/80 ring-offset-2'
+                          : ''
+                      }`}
+                    >
+                      <WorkerSpawnGroupCard
+                        spawnNodes={item.nodes}
+                        reportsByWorkerTaskId={item.reportsByWorkerTaskId}
+                        onOpenSubTopic={(workerTaskId) => void selectTask(workerTaskId)}
+                        onOpenFile={(filePath, opts) =>
+                          void openFileInInspector(task.id, filePath, opts)
+                        }
+                      />
+                    </div>
+                  ) : item.kind === 'delegation_result_group' ? (
+                    <div
+                      key={item.id}
+                      data-focus-key={item.id}
+                      className={`transition-all duration-300 ${
+                        focusedKey !== item.id ? 'phasor-turn-cull ' : ''
+                      }${
+                        focusedKey === item.id
+                          ? 'rounded-2xl ring-2 ring-sky-400/80 ring-offset-2'
+                          : ''
+                      }`}
+                    >
+                      <DelegationResultGroupCard
+                        resultNodes={item.nodes}
+                        onOpenDetail={(runId) => setSelectedDelegationRunId(runId)}
+                        onOpenFile={(filePath, opts) =>
+                          void openFileInInspector(task.id, filePath, opts)
+                        }
+                      />
+                    </div>
+                  ) : item.kind === 'assistant_turn' ? (
+                    (() => {
+                      const hasSubsequentPrompt = displayItems
+                        .slice(itemIdx + 1)
+                        .some((next) => next.kind === 'single' && next.node.type === 'prompt');
+                      const isFinishedTurn = item.run?.status !== 'running';
+                      const turnQuestions =
+                        !activeRun && !pendingQuestion && isFinishedTurn && !hasSubsequentPrompt
+                          ? extractTurnQuestions(item.nodes)
+                          : [];
+                      return (
+                        <div
+                          key={item.id}
+                          data-run-id={item.runId}
+                          data-focus-key={item.id}
+                          onContextMenu={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            const msgNodes = item.nodes.filter(
+                              (n) => n.type === 'message' && n.content.trim()
+                            );
+                            const fullText = msgNodes.map((n) => n.content).join('\n\n');
+                            const lastId =
+                              msgNodes[msgNodes.length - 1]?.id ??
+                              item.nodes[item.nodes.length - 1]?.id ??
+                              '';
+                            const selection = window.getSelection()?.toString().trim() ?? '';
+                            setChatCtx({
+                              x: e.clientX,
+                              y: e.clientY,
+                              data: {
+                                kind: 'assistant',
+                                nodeId: lastId,
+                                text: fullText,
+                                agentId: item.agentId,
+                                selection
+                              }
+                            });
+                          }}
+                          className={`group/dragmsg relative space-y-2.5 transition-all duration-300 ${
+                            isFinishedTurn && turnQuestions.length === 0 && focusedKey !== item.id
+                              ? 'phasor-turn-cull '
+                              : ''
+                          }${
+                            focusedKey === item.id
+                              ? 'rounded-2xl ring-2 ring-sky-400/80 ring-offset-2'
+                              : ''
+                          }`}
+                        >
+                          {isCanvas && (
+                            <div
+                              draggable
+                              onDragStart={(e) => {
+                                const sel = window.getSelection()?.toString().trim() ?? '';
+                                const msgNodes = item.nodes.filter(
+                                  (n) => n.type === 'message' && n.content.trim()
+                                );
+                                const raw =
+                                  sel ||
+                                  msgNodes
+                                    .map((n) => n.content)
+                                    .join('\n\n')
+                                    .slice(0, 3000);
+                                if (!raw) return;
+                                const payload = `[${task.title} · @${item.agentId}]\n${raw}\n\n`;
+                                e.dataTransfer.setData('application/phasor-message-text', payload);
+                                e.dataTransfer.effectAllowed = 'copy';
                               }}
-                            />
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })()
-                ) : (
-                  <div
-                    key={item.node.id}
-                    data-node-id={item.node.id}
-                    data-run-id={item.node.runId}
-                    data-focus-key={item.node.id}
-                    onContextMenu={(e) => {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      const selection = window.getSelection()?.toString().trim() ?? '';
-                      setChatCtx({
-                        x: e.clientX,
-                        y: e.clientY,
-                        data: { kind: 'single', node: item.node, selection }
-                      });
-                    }}
-                    className={`group/dragmsg relative transition-all duration-300 ${
-                      focusedKey === item.node.id ? 'rounded-2xl ring-2 ring-sky-400/80 ring-offset-2' : ''
-                    }`}
+                              title={
+                                isZh
+                                  ? '拖拽到另一画布窗口传递上下文'
+                                  : 'Drag onto another Canvas window to pass context'
+                              }
+                              className="absolute top-1 right-1 z-10 inline-flex cursor-grab items-center gap-0.5 rounded-md border border-slate-200/80 bg-white/90 px-1.5 py-0.5 text-[10px] font-medium text-slate-400 opacity-0 shadow-2xs transition group-hover/dragmsg:opacity-100 hover:border-sky-300 hover:text-sky-600 active:cursor-grabbing"
+                            >
+                              <GripVertical className="h-3 w-3" />
+                              <span>{isZh ? '拖给他窗' : 'Drag'}</span>
+                            </div>
+                          )}
+                          <AssistantTurnCard
+                            turn={item}
+                            worktreePath={task.worktreePath}
+                            streamingNodeIds={streamingNodeIds}
+                            onTrace={handleTrace}
+                            onOpenFile={(filePath, opts) =>
+                              void openFileInInspector(task.id, filePath, opts)
+                            }
+                            onForkToSubTopic={onForkToSubTopic}
+                          />
+                          {turnQuestions.length > 0 && (
+                            <div className="pl-0 sm:pl-8">
+                              <AskUserQuestionCard
+                                key={`turn-q-${item.id}`}
+                                questions={turnQuestions}
+                                isZh={isZh}
+                                onSubmit={async (answers) => {
+                                  const reply = formatUserQuestionReply(
+                                    turnQuestions,
+                                    answers,
+                                    isZh
+                                  );
+                                  await api.startRun(task.id, {
+                                    prompt: reply,
+                                    profileId: task.activeProfileId ?? null,
+                                    model: task.activeModel ?? null,
+                                    executionMode: task.executionMode ?? 'full-auto',
+                                    reasoningEffort: task.reasoningEffort ?? 'medium'
+                                  });
+                                }}
+                              />
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()
+                  ) : (
+                    <div
+                      key={item.node.id}
+                      data-node-id={item.node.id}
+                      data-run-id={item.node.runId}
+                      data-focus-key={item.node.id}
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        const selection = window.getSelection()?.toString().trim() ?? '';
+                        setChatCtx({
+                          x: e.clientX,
+                          y: e.clientY,
+                          data: { kind: 'single', node: item.node, selection }
+                        });
+                      }}
+                      className={`group/dragmsg relative transition-all duration-300 ${
+                        focusedKey === item.node.id
+                          ? 'rounded-2xl ring-2 ring-sky-400/80 ring-offset-2'
+                          : ''
+                      }`}
+                    >
+                      {isCanvas && item.node.content.trim() && (
+                        <div
+                          draggable
+                          onDragStart={(e) => {
+                            const sel = window.getSelection()?.toString().trim() ?? '';
+                            const raw = sel || item.node.content.slice(0, 3000);
+                            const payload = `[${task.title}]\n${raw}\n\n`;
+                            e.dataTransfer.setData('application/phasor-message-text', payload);
+                            e.dataTransfer.effectAllowed = 'copy';
+                          }}
+                          title={
+                            isZh
+                              ? '拖拽到另一画布窗口传递上下文'
+                              : 'Drag onto another Canvas window'
+                          }
+                          className="absolute top-1 right-1 z-10 inline-flex cursor-grab items-center gap-0.5 rounded-md border border-slate-200/80 bg-white/90 px-1.5 py-0.5 text-[10px] font-medium text-slate-400 opacity-0 shadow-2xs transition group-hover/dragmsg:opacity-100 hover:border-sky-300 hover:text-sky-600 active:cursor-grabbing"
+                        >
+                          <GripVertical className="h-3 w-3" />
+                          <span>{isZh ? '拖给他窗' : 'Drag'}</span>
+                        </div>
+                      )}
+                      <EventCard
+                        node={item.node}
+                        isStreaming={Boolean(streamingNodeIds[item.node.id])}
+                        turnIndex={turnIndexByNodeId.get(item.node.id)}
+                        onTrace={handleTrace}
+                        onUndo={(nodeId, rawContent) => void handleUndoToNode(nodeId, rawContent)}
+                        onOpenFile={(filePath, opts) =>
+                          void openFileInInspector(task.id, filePath, opts)
+                        }
+                      />
+                    </div>
+                  )
+                )}
+              </div>
+            )}
+          </div>
+
+          <AnimatePresence>
+            {showScrollDown && (
+              <motion.button
+                key="scroll-to-bottom-pill"
+                type="button"
+                initial={{ opacity: 0, y: 8, scale: 0.9 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: 6, scale: 0.92, transition: { duration: 0.11 } }}
+                transition={silkModalSpring}
+                onClick={scrollToBottom}
+                title={t.canvas.scrollBottomTip}
+                className="nodrag absolute bottom-2.5 left-1/2 z-10 flex h-7 w-7 -translate-x-1/2 items-center justify-center rounded-full border border-slate-200 bg-white/95 text-slate-600 shadow-md backdrop-blur-sm transition-colors hover:border-sky-300 hover:text-sky-600"
+              >
+                <ChevronDown className="h-4 w-4" />
+              </motion.button>
+            )}
+          </AnimatePresence>
+        </div>
+
+        {/* Live Blocking Human-in-the-Loop Question Card (from MCP phasor_ask_user) */}
+        <SmoothCollapse open={Boolean(pendingQuestion)}>
+          {pendingQuestion && (
+            <div
+              className={
+                isCanvas ? 'nodrag nowheel mx-3 mb-2' : 'mx-auto mb-2 w-full max-w-3xl px-3 sm:px-6'
+              }
+            >
+              <AskUserQuestionCard
+                key={pendingQuestion.id}
+                title={pendingQuestion.title}
+                questions={pendingQuestion.questions}
+                isLiveBlocking={true}
+                isZh={isZh}
+                onSubmit={async (answers) => {
+                  await api.answerQuestion(pendingQuestion.id, { answers, cancelled: false });
+                }}
+                onCancel={async () => {
+                  await api.answerQuestion(pendingQuestion.id, { answers: {}, cancelled: true });
+                }}
+              />
+            </div>
+          )}
+        </SmoothCollapse>
+
+        {/* Inline Window Banners above Composer */}
+        <SmoothCollapse open={Boolean(isCanvas && pendingApproval)}>
+          {isCanvas && pendingApproval && (
+            <div className="nodrag nowheel mx-3 mb-2 rounded-xl border border-amber-300/90 bg-amber-50/90 px-3 py-2 text-[11px] text-amber-950 shadow-2xs">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex min-w-0 items-center gap-1.5 font-semibold">
+                  <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-amber-600" />
+                  <span className="truncate">{pendingApproval.title}</span>
+                  {pendingApproval.toolName && (
+                    <span className="rounded bg-white/80 px-1.5 py-0.5 font-mono text-[10px] text-amber-800">
+                      {pendingApproval.toolName}
+                    </span>
+                  )}
+                </div>
+                <div className="flex shrink-0 items-center gap-1">
+                  <button
+                    type="button"
+                    disabled={approvalBusy}
+                    onClick={() => void handleResolveApproval('reject')}
+                    className="rounded-md border border-rose-200 bg-white px-2 py-0.5 text-[10px] font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50"
                   >
-                    {isCanvas && item.node.content.trim() && (
-                      <div
-                        draggable
-                        onDragStart={(e) => {
-                          const sel = window.getSelection()?.toString().trim() ?? '';
-                          const raw = sel || item.node.content.slice(0, 3000);
-                          const payload = `[${task.title}]\n${raw}\n\n`;
-                          e.dataTransfer.setData('application/phasor-message-text', payload);
-                          e.dataTransfer.effectAllowed = 'copy';
-                        }}
-                        title={isZh ? '拖拽到另一画布窗口传递上下文' : 'Drag onto another Canvas window'}
-                        className="absolute top-1 right-1 z-10 inline-flex cursor-grab items-center gap-0.5 rounded-md border border-slate-200/80 bg-white/90 px-1.5 py-0.5 text-[10px] font-medium text-slate-400 opacity-0 shadow-2xs transition group-hover/dragmsg:opacity-100 hover:border-sky-300 hover:text-sky-600 active:cursor-grabbing"
-                      >
-                        <GripVertical className="h-3 w-3" />
-                        <span>{isZh ? '拖给他窗' : 'Drag'}</span>
-                      </div>
-                    )}
-                    <EventCard
-                      node={item.node}
-                      isStreaming={Boolean(streamingNodeIds[item.node.id])}
-                      turnIndex={turnIndexByNodeId.get(item.node.id)}
-                      onTrace={handleTrace}
-                      onUndo={(nodeId, rawContent) => void handleUndoToNode(nodeId, rawContent)}
-                      onOpenFile={(filePath, opts) => void openFileInInspector(task.id, filePath, opts)}
-                    />
-                  </div>
-                )
+                    {t.approval.reject}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={approvalBusy}
+                    onClick={() => void handleResolveApproval('allow_always')}
+                    className="rounded-md border border-sky-200 bg-white px-2 py-0.5 text-[10px] font-semibold text-sky-700 hover:bg-sky-50 disabled:opacity-50"
+                  >
+                    {t.approval.allowAlways}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={approvalBusy}
+                    onClick={() => void handleResolveApproval('allow_once')}
+                    className="rounded-md bg-slate-900 px-2 py-0.5 text-[10px] font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+                  >
+                    {t.approval.allowOnce}
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+        </SmoothCollapse>
+
+        <SmoothCollapse
+          open={Boolean(
+            !activeRun && lastRun?.status === 'failed' && dismissedRunId !== lastRun.id
+          )}
+        >
+          {!activeRun && lastRun?.status === 'failed' && dismissedRunId !== lastRun.id && (
+            <div
+              className={`nodrag nowheel ${
+                isCanvas
+                  ? 'mx-3 mb-2 rounded-xl border border-rose-200/90 bg-rose-50/90 px-3 py-2'
+                  : 'border-t border-rose-200 bg-rose-50 px-5 py-2.5'
+              } text-[11px] text-rose-950`}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex min-w-0 items-center gap-1.5">
+                  <AgentBrandIcon agentId={lastRun.agentId} size={13} />
+                  <span className="font-semibold text-rose-900">{t.canvas.errorBannerTitle}</span>
+                  <span className="shrink-0 whitespace-nowrap rounded bg-rose-100 px-1.5 py-0.5 text-[10px] font-semibold text-rose-700">
+                    {t.canvas.failedBadge}
+                  </span>
+                </div>
+                <div className="ml-auto flex shrink-0 items-center gap-1.5">
+                  {lastRun.errorMessage && (
+                    <button
+                      type="button"
+                      onClick={() => setShowErrorDetail((v) => !v)}
+                      className="whitespace-nowrap text-[10px] font-medium text-rose-700 hover:underline"
+                    >
+                      {showErrorDetail ? t.canvas.hideErrorDetail : t.canvas.viewErrorDetail}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={retrying}
+                    onClick={() => void handleRetryFailed()}
+                    className="inline-flex items-center gap-1 whitespace-nowrap rounded-md border border-rose-200 bg-white px-2 py-0.5 text-[10px] font-semibold text-rose-700 hover:bg-rose-100/60 disabled:opacity-50"
+                  >
+                    <RotateCcw className="h-2.5 w-2.5" />
+                    {t.canvas.retryBtn}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setHandoverAgent(task.activeAgentId);
+                      setShowHandover(!showHandover);
+                    }}
+                    className="inline-flex items-center gap-1 whitespace-nowrap rounded-md border border-amber-200 bg-white px-2 py-0.5 text-[10px] font-semibold text-amber-800 hover:bg-amber-50"
+                  >
+                    <ArrowRightLeft className="h-2.5 w-2.5" />
+                    {t.chat.handoverBtn}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDismissedRunId(lastRun.id)}
+                    title={t.canvas.dismissBtn}
+                    className="rounded p-0.5 text-rose-400 hover:bg-rose-100 hover:text-rose-700"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </div>
+              </div>
+              {lastRun.errorMessage && (
+                <p
+                  className={`mt-1 font-mono text-[10px] text-rose-800/90 ${
+                    showErrorDetail ? 'whitespace-pre-wrap break-words' : 'truncate'
+                  }`}
+                >
+                  {lastRun.errorMessage}
+                </p>
               )}
             </div>
           )}
-        </div>
+        </SmoothCollapse>
 
-        <AnimatePresence>
-          {showScrollDown && (
-            <motion.button
-              key="scroll-to-bottom-pill"
-              type="button"
-              initial={{ opacity: 0, y: 8, scale: 0.9 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: 6, scale: 0.92, transition: { duration: 0.11 } }}
-              transition={silkModalSpring}
-              onClick={scrollToBottom}
-              title={t.canvas.scrollBottomTip}
-              className="nodrag absolute bottom-2.5 left-1/2 z-10 flex h-7 w-7 -translate-x-1/2 items-center justify-center rounded-full border border-slate-200 bg-white/95 text-slate-600 shadow-md backdrop-blur-sm transition-colors hover:border-sky-300 hover:text-sky-600"
+        <SmoothCollapse open={Boolean(lastRun?.status === 'rate_limited')}>
+          {lastRun?.status === 'rate_limited' && (
+            <div
+              className={`nodrag nowheel flex items-center justify-between gap-2 text-xs text-amber-900 ${
+                isCanvas
+                  ? 'mx-3 mb-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[11px]'
+                  : 'border-t border-amber-200 bg-amber-50 px-5 py-2.5'
+              }`}
             >
-              <ChevronDown className="h-4 w-4" />
-            </motion.button>
+              <div className="flex min-w-0 items-center gap-2">
+                <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-600" />
+                <span className="truncate">{t.chat.rateLimitBanner}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowHandover(true)}
+                className="shrink-0 rounded-lg bg-amber-500 px-2.5 py-1 text-[11px] font-semibold text-white shadow-xs hover:bg-amber-600"
+              >
+                {t.chat.handoverNow}
+              </button>
+            </div>
           )}
-        </AnimatePresence>
+        </SmoothCollapse>
+
+        <ComposerBox
+          task={task}
+          activeRun={activeRun}
+          variant={variant}
+          restoredDraft={restoredDraft}
+        />
       </div>
 
-      {/* Live Blocking Human-in-the-Loop Question Card (from MCP phasor_ask_user) */}
-      <SmoothCollapse open={Boolean(pendingQuestion)}>
-        {pendingQuestion && (
-          <div className={isCanvas ? 'nodrag nowheel mx-3 mb-2' : 'mx-auto mb-2 w-full max-w-3xl px-3 sm:px-6'}>
-            <AskUserQuestionCard
-              key={pendingQuestion.id}
-              title={pendingQuestion.title}
-              questions={pendingQuestion.questions}
-              isLiveBlocking={true}
-              isZh={isZh}
-              onSubmit={async (answers) => {
-                await api.answerQuestion(pendingQuestion.id, { answers, cancelled: false });
-              }}
-              onCancel={async () => {
-                await api.answerQuestion(pendingQuestion.id, { answers: {}, cancelled: true });
-              }}
+      <AnimatePresence initial={false}>
+        {!isCanvas && selectedDelegationItem && (
+          <motion.div
+            key="delegation-detail-drawer-rail"
+            initial={{ width: 0, opacity: 0 }}
+            animate={{ width: 'auto', opacity: 1 }}
+            exit={{
+              width: 0,
+              opacity: 0,
+              transition: { duration: 0.17, ease: SILK_EXIT_EASE }
+            }}
+            transition={silkPanelSpring}
+            className="flex shrink-0 overflow-hidden"
+          >
+            <DelegationDetailDrawer
+              delegationNode={selectedDelegationItem.delegationNode}
+              executionNodes={selectedDelegationItem.executionNodes}
+              run={selectedDelegationItem.run}
+              followUpTurns={selectedDelegationItem.followUpTurns}
+              delegationMode={selectedDelegationMatch?.delegationMode ?? null}
+              worktreePath={task.worktreePath}
+              streamingNodeIds={streamingNodeIds}
+              onClose={() => setSelectedDelegationRunId(null)}
+              onTrace={handleTrace}
+              onOpenFile={(filePath, opts) => void openFileInInspector(task.id, filePath, opts)}
             />
-          </div>
+          </motion.div>
         )}
-      </SmoothCollapse>
+      </AnimatePresence>
+      <ContextMenu
+        open={Boolean(chatCtx)}
+        x={chatCtx?.x ?? 0}
+        y={chatCtx?.y ?? 0}
+        onClose={() => setChatCtx(null)}
+        minWidth={220}
+        items={(() => {
+          if (!chatCtx) return [] as ContextMenuEntry[];
+          const { data } = chatCtx;
+          const availableAgents = agents.filter((a) => a.available);
+          if (data.kind === 'assistant') {
+            const preview = extractPreviewSnippet(data.text);
+            const copyTarget = data.selection || data.text;
+            return [
+              ...(data.selection
+                ? [
+                    {
+                      id: 'chat-copy-sel',
+                      label: isZh ? '复制选中文本' : 'Copy Selection',
+                      icon: <Copy className="h-3.5 w-3.5 text-slate-500" />,
+                      onSelect: () => void navigator.clipboard?.writeText(data.selection)
+                    } as ContextMenuEntry
+                  ]
+                : []),
+              {
+                id: 'chat-copy-md',
+                label: isZh ? '复制回复 Markdown' : 'Copy Response Markdown',
+                icon: <Copy className="h-3.5 w-3.5 text-slate-500" />,
+                disabled: !data.text,
+                onSelect: () => void navigator.clipboard?.writeText(data.text)
+              },
+              {
+                id: 'chat-quote-composer',
+                label: isZh ? '引用内容到输入框追问' : 'Quote in Composer',
+                icon: <MessageSquarePlus className="h-3.5 w-3.5 text-violet-600" />,
+                disabled: !copyTarget,
+                onSelect: () =>
+                  insertTextIntoComposer(
+                    task.id,
+                    `> ${copyTarget.slice(0, 600).replace(/\n/g, '\n> ')}\n\n`
+                  )
+              },
+              ...(preview
+                ? [
+                    {
+                      id: 'chat-pin-preview',
+                      label: isZh
+                        ? '固定此预览卡片到空间画布'
+                        : 'Pin Preview Card to Spatial Canvas',
+                      icon: <Pin className="h-3.5 w-3.5 text-violet-600" />,
+                      accent: 'violet' as const,
+                      onSelect: () =>
+                        pinPreviewToCanvas({
+                          title: `${task.title} · ${preview.previewLang.toUpperCase()}`,
+                          content: preview.code,
+                          previewLang: preview.previewLang,
+                          sourceTaskId: task.id
+                        })
+                    } as ContextMenuEntry
+                  ]
+                : []),
+              {
+                id: 'chat-sticky-canvas',
+                label: isZh ? '摘录为空间画布便签' : 'Save Excerpt as Canvas Sticky Note',
+                icon: <StickyNote className="h-3.5 w-3.5 text-amber-600" />,
+                disabled: !copyTarget,
+                onSelect: () => {
+                  addCanvasWidget({
+                    kind: 'sticky',
+                    title: task.title,
+                    content: copyTarget.slice(0, 1500),
+                    x: 120,
+                    y: 120,
+                    width: 320,
+                    height: 240,
+                    accent: 'amber',
+                    sourceTaskId: task.id
+                  });
+                  setViewMode('canvas');
+                }
+              },
+              { kind: 'separator' },
+              ...(data.nodeId && onForkToSubTopic
+                ? [
+                    {
+                      id: 'chat-fork-subtopic',
+                      label: isZh ? '从此节点分叉为子主题' : 'Fork to New Sub-Topic',
+                      icon: <GitFork className="h-3.5 w-3.5 text-violet-600" />,
+                      onSelect: () => onForkToSubTopic(data.nodeId)
+                    } as ContextMenuEntry
+                  ]
+                : []),
+              {
+                id: 'chat-handover',
+                label: isZh ? '交接给其他 Agent 继续' : 'Handover to Agent',
+                icon: <ArrowRightLeft className="h-3.5 w-3.5 text-sky-600" />,
+                children: availableAgents.slice(0, 10).map((ag) => ({
+                  id: `c-ho-${ag.id}`,
+                  label: ag.label,
+                  active: task.activeAgentId === ag.id,
+                  onSelect: () =>
+                    void api.handoverTask(task.id, {
+                      targetAgentId: ag.id,
+                      note: isZh
+                        ? `从对话回复交接至 ${ag.label}`
+                        : `Handover from turn to ${ag.label}`
+                    })
+                }))
+              },
+              ...(data.nodeId
+                ? [
+                    {
+                      id: 'chat-trace',
+                      label: isZh ? '在过程树中定位' : 'Locate in Process Tree',
+                      icon: <LayoutGrid className="h-3.5 w-3.5 text-slate-500" />,
+                      onSelect: () => handleTrace(data.nodeId)
+                    } as ContextMenuEntry
+                  ]
+                : [])
+            ];
+          }
 
-      {/* Inline Window Banners above Composer */}
-      <SmoothCollapse open={Boolean(isCanvas && pendingApproval)}>
-        {isCanvas && pendingApproval && (
-          <div className="nodrag nowheel mx-3 mb-2 rounded-xl border border-amber-300/90 bg-amber-50/90 px-3 py-2 text-[11px] text-amber-950 shadow-2xs">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex min-w-0 items-center gap-1.5 font-semibold">
-                <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-amber-600" />
-                <span className="truncate">{pendingApproval.title}</span>
-                {pendingApproval.toolName && (
-                  <span className="rounded bg-white/80 px-1.5 py-0.5 font-mono text-[10px] text-amber-800">
-                    {pendingApproval.toolName}
-                  </span>
-                )}
-              </div>
-              <div className="flex shrink-0 items-center gap-1">
-                <button
-                  type="button"
-                  disabled={approvalBusy}
-                  onClick={() => void handleResolveApproval('reject')}
-                  className="rounded-md border border-rose-200 bg-white px-2 py-0.5 text-[10px] font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50"
-                >
-                  {t.approval.reject}
-                </button>
-                <button
-                  type="button"
-                  disabled={approvalBusy}
-                  onClick={() => void handleResolveApproval('allow_always')}
-                  className="rounded-md border border-sky-200 bg-white px-2 py-0.5 text-[10px] font-semibold text-sky-700 hover:bg-sky-50 disabled:opacity-50"
-                >
-                  {t.approval.allowAlways}
-                </button>
-                <button
-                  type="button"
-                  disabled={approvalBusy}
-                  onClick={() => void handleResolveApproval('allow_once')}
-                  className="rounded-md bg-slate-900 px-2 py-0.5 text-[10px] font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
-                >
-                  {t.approval.allowOnce}
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
-      </SmoothCollapse>
-
-      <SmoothCollapse open={Boolean(!activeRun && lastRun?.status === 'failed' && dismissedRunId !== lastRun.id)}>
-        {!activeRun && lastRun?.status === 'failed' && dismissedRunId !== lastRun.id && (
-          <div
-            className={`nodrag nowheel ${
-              isCanvas ? 'mx-3 mb-2 rounded-xl border border-rose-200/90 bg-rose-50/90 px-3 py-2' : 'border-t border-rose-200 bg-rose-50 px-5 py-2.5'
-            } text-[11px] text-rose-950`}
-          >
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex min-w-0 items-center gap-1.5">
-                <AgentBrandIcon agentId={lastRun.agentId} size={13} />
-                <span className="font-semibold text-rose-900">{t.canvas.errorBannerTitle}</span>
-                <span className="shrink-0 whitespace-nowrap rounded bg-rose-100 px-1.5 py-0.5 text-[10px] font-semibold text-rose-700">
-                  {t.canvas.failedBadge}
-                </span>
-              </div>
-              <div className="ml-auto flex shrink-0 items-center gap-1.5">
-                {lastRun.errorMessage && (
-                  <button
-                    type="button"
-                    onClick={() => setShowErrorDetail((v) => !v)}
-                    className="whitespace-nowrap text-[10px] font-medium text-rose-700 hover:underline"
-                  >
-                    {showErrorDetail ? t.canvas.hideErrorDetail : t.canvas.viewErrorDetail}
-                  </button>
-                )}
-                <button
-                  type="button"
-                  disabled={retrying}
-                  onClick={() => void handleRetryFailed()}
-                  className="inline-flex items-center gap-1 whitespace-nowrap rounded-md border border-rose-200 bg-white px-2 py-0.5 text-[10px] font-semibold text-rose-700 hover:bg-rose-100/60 disabled:opacity-50"
-                >
-                  <RotateCcw className="h-2.5 w-2.5" />
-                  {t.canvas.retryBtn}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setHandoverAgent(task.activeAgentId);
-                    setShowHandover(!showHandover);
-                  }}
-                  className="inline-flex items-center gap-1 whitespace-nowrap rounded-md border border-amber-200 bg-white px-2 py-0.5 text-[10px] font-semibold text-amber-800 hover:bg-amber-50"
-                >
-                  <ArrowRightLeft className="h-2.5 w-2.5" />
-                  {t.chat.handoverBtn}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setDismissedRunId(lastRun.id)}
-                  title={t.canvas.dismissBtn}
-                  className="rounded p-0.5 text-rose-400 hover:bg-rose-100 hover:text-rose-700"
-                >
-                  <X className="h-3 w-3" />
-                </button>
-              </div>
-            </div>
-            {lastRun.errorMessage && (
-              <p
-                className={`mt-1 font-mono text-[10px] text-rose-800/90 ${
-                  showErrorDetail ? 'whitespace-pre-wrap break-words' : 'truncate'
-                }`}
-              >
-                {lastRun.errorMessage}
-              </p>
-            )}
-          </div>
-        )}
-      </SmoothCollapse>
-
-      <SmoothCollapse open={Boolean(lastRun?.status === 'rate_limited')}>
-        {lastRun?.status === 'rate_limited' && (
-          <div
-            className={`nodrag nowheel flex items-center justify-between gap-2 text-xs text-amber-900 ${
-              isCanvas
-                ? 'mx-3 mb-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[11px]'
-                : 'border-t border-amber-200 bg-amber-50 px-5 py-2.5'
-            }`}
-          >
-            <div className="flex min-w-0 items-center gap-2">
-              <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-600" />
-              <span className="truncate">{t.chat.rateLimitBanner}</span>
-            </div>
-            <button
-              type="button"
-              onClick={() => setShowHandover(true)}
-              className="shrink-0 rounded-lg bg-amber-500 px-2.5 py-1 text-[11px] font-semibold text-white shadow-xs hover:bg-amber-600"
-            >
-              {t.chat.handoverNow}
-            </button>
-          </div>
-        )}
-      </SmoothCollapse>
-
-      <ComposerBox
-        task={task}
-        activeRun={activeRun}
-        variant={variant}
-        restoredDraft={restoredDraft}
-      />
-    </div>
-
-    <AnimatePresence initial={false}>
-      {!isCanvas && selectedDelegationItem && (
-        <motion.div
-          key="delegation-detail-drawer-rail"
-          initial={{ width: 0, opacity: 0 }}
-          animate={{ width: 'auto', opacity: 1 }}
-          exit={{
-            width: 0,
-            opacity: 0,
-            transition: { duration: 0.17, ease: SILK_EXIT_EASE }
-          }}
-          transition={silkPanelSpring}
-          className="flex shrink-0 overflow-hidden"
-        >
-          <DelegationDetailDrawer
-            delegationNode={selectedDelegationItem.delegationNode}
-            executionNodes={selectedDelegationItem.executionNodes}
-            run={selectedDelegationItem.run}
-            followUpTurns={selectedDelegationItem.followUpTurns}
-            delegationMode={selectedDelegationMatch?.delegationMode ?? null}
-            worktreePath={task.worktreePath}
-            streamingNodeIds={streamingNodeIds}
-            onClose={() => setSelectedDelegationRunId(null)}
-            onTrace={handleTrace}
-            onOpenFile={(filePath, opts) => void openFileInInspector(task.id, filePath, opts)}
-          />
-        </motion.div>
-      )}
-    </AnimatePresence>
-    <ContextMenu
-      open={Boolean(chatCtx)}
-      x={chatCtx?.x ?? 0}
-      y={chatCtx?.y ?? 0}
-      onClose={() => setChatCtx(null)}
-      minWidth={220}
-      items={(() => {
-        if (!chatCtx) return [] as ContextMenuEntry[];
-        const { data } = chatCtx;
-        const availableAgents = agents.filter((a) => a.available);
-        if (data.kind === 'assistant') {
-          const preview = extractPreviewSnippet(data.text);
-          const copyTarget = data.selection || data.text;
+          const node = data.node;
+          const rawText = data.selection || node.content;
           return [
-            ...(data.selection
-              ? [
-                  {
-                    id: 'chat-copy-sel',
-                    label: isZh ? '复制选中文本' : 'Copy Selection',
-                    icon: <Copy className="h-3.5 w-3.5 text-slate-500" />,
-                    onSelect: () => void navigator.clipboard?.writeText(data.selection)
-                  } as ContextMenuEntry
-                ]
-              : []),
             {
-              id: 'chat-copy-md',
-              label: isZh ? '复制回复 Markdown' : 'Copy Response Markdown',
+              id: 'msg-copy',
+              label: data.selection
+                ? isZh
+                  ? '复制选中文本'
+                  : 'Copy Selection'
+                : isZh
+                  ? '复制消息内容'
+                  : 'Copy Message',
               icon: <Copy className="h-3.5 w-3.5 text-slate-500" />,
-              disabled: !data.text,
-              onSelect: () => void navigator.clipboard?.writeText(data.text)
+              onSelect: () => void navigator.clipboard?.writeText(rawText)
             },
             {
-              id: 'chat-quote-composer',
-              label: isZh ? '引用内容到输入框追问' : 'Quote in Composer',
-              icon: <MessageSquarePlus className="h-3.5 w-3.5 text-violet-600" />,
-              disabled: !copyTarget,
-              onSelect: () =>
-                insertTextIntoComposer(
-                  task.id,
-                  `> ${copyTarget.slice(0, 600).replace(/\n/g, '\n> ')}\n\n`
-                )
-            },
-            ...(preview
-              ? [
-                  {
-                    id: 'chat-pin-preview',
-                    label: isZh ? '固定此预览卡片到空间画布' : 'Pin Preview Card to Spatial Canvas',
-                    icon: <Pin className="h-3.5 w-3.5 text-violet-600" />,
-                    accent: 'violet' as const,
-                    onSelect: () =>
-                      pinPreviewToCanvas({
-                        title: `${task.title} · ${preview.previewLang.toUpperCase()}`,
-                        content: preview.code,
-                        previewLang: preview.previewLang,
-                        sourceTaskId: task.id
-                      })
-                  } as ContextMenuEntry
-                ]
-              : []),
-            {
-              id: 'chat-sticky-canvas',
-              label: isZh ? '摘录为空间画布便签' : 'Save Excerpt as Canvas Sticky Note',
-              icon: <StickyNote className="h-3.5 w-3.5 text-amber-600" />,
-              disabled: !copyTarget,
-              onSelect: () => {
-                addCanvasWidget({
-                  kind: 'sticky',
-                  title: task.title,
-                  content: copyTarget.slice(0, 1500),
-                  x: 120,
-                  y: 120,
-                  width: 320,
-                  height: 240,
-                  accent: 'amber',
-                  sourceTaskId: task.id
-                });
-                setViewMode('canvas');
-              }
+              id: 'msg-reedit',
+              label: isZh ? '填入输入框重新编辑' : 'Edit & Resend in Composer',
+              icon: <MessageSquarePlus className="h-3.5 w-3.5 text-sky-600" />,
+              onSelect: () => insertTextIntoComposer(task.id, node.content)
             },
             { kind: 'separator' },
-            ...(data.nodeId && onForkToSubTopic
+            ...(onForkToSubTopic
               ? [
                   {
-                    id: 'chat-fork-subtopic',
+                    id: 'msg-fork-sub',
                     label: isZh ? '从此节点分叉为子主题' : 'Fork to New Sub-Topic',
                     icon: <GitFork className="h-3.5 w-3.5 text-violet-600" />,
-                    onSelect: () => onForkToSubTopic(data.nodeId)
+                    onSelect: () => onForkToSubTopic(node.id)
                   } as ContextMenuEntry
                 ]
               : []),
             {
-              id: 'chat-handover',
-              label: isZh ? '交接给其他 Agent 继续' : 'Handover to Agent',
-              icon: <ArrowRightLeft className="h-3.5 w-3.5 text-sky-600" />,
-              children: availableAgents.slice(0, 10).map((ag) => ({
-                id: `c-ho-${ag.id}`,
-                label: ag.label,
-                active: task.activeAgentId === ag.id,
-                onSelect: () =>
-                  void api.handoverTask(task.id, {
-                    targetAgentId: ag.id,
-                    note: isZh ? `从对话回复交接至 ${ag.label}` : `Handover from turn to ${ag.label}`
-                  })
-              }))
-            },
-            ...(data.nodeId
-              ? [
-                  {
-                    id: 'chat-trace',
-                    label: isZh ? '在过程树中定位' : 'Locate in Process Tree',
-                    icon: <LayoutGrid className="h-3.5 w-3.5 text-slate-500" />,
-                    onSelect: () => handleTrace(data.nodeId)
-                  } as ContextMenuEntry
-                ]
-              : [])
+              id: 'msg-trace',
+              label: isZh ? '在过程树中定位' : 'Locate in Process Tree',
+              icon: <LayoutGrid className="h-3.5 w-3.5 text-slate-500" />,
+              onSelect: () => handleTrace(node.id)
+            }
           ];
-        }
-
-        const node = data.node;
-        const rawText = data.selection || node.content;
-        return [
-          {
-            id: 'msg-copy',
-            label: data.selection
-              ? isZh
-                ? '复制选中文本'
-                : 'Copy Selection'
-              : isZh
-                ? '复制消息内容'
-                : 'Copy Message',
-            icon: <Copy className="h-3.5 w-3.5 text-slate-500" />,
-            onSelect: () => void navigator.clipboard?.writeText(rawText)
-          },
-          {
-            id: 'msg-reedit',
-            label: isZh ? '填入输入框重新编辑' : 'Edit & Resend in Composer',
-            icon: <MessageSquarePlus className="h-3.5 w-3.5 text-sky-600" />,
-            onSelect: () => insertTextIntoComposer(task.id, node.content)
-          },
-          { kind: 'separator' },
-          ...(onForkToSubTopic
-            ? [
-                {
-                  id: 'msg-fork-sub',
-                  label: isZh ? '从此节点分叉为子主题' : 'Fork to New Sub-Topic',
-                  icon: <GitFork className="h-3.5 w-3.5 text-violet-600" />,
-                  onSelect: () => onForkToSubTopic(node.id)
-                } as ContextMenuEntry
-              ]
-            : []),
-          {
-            id: 'msg-trace',
-            label: isZh ? '在过程树中定位' : 'Locate in Process Tree',
-            icon: <LayoutGrid className="h-3.5 w-3.5 text-slate-500" />,
-            onSelect: () => handleTrace(node.id)
-          }
-        ];
-      })()}
-    />
+        })()}
+      />
     </div>
   );
 }

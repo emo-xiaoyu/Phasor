@@ -15,7 +15,7 @@ import {
   ShieldAlert,
   SlidersHorizontal
 } from 'lucide-react';
-import { Suspense, lazy, useMemo, useState } from 'react';
+import { lazy, Suspense, useMemo, useState } from 'react';
 import { useI18n } from '../i18n';
 import { usePhasorStore } from '../store';
 import { AgentBrandIcon, ModelBrandIcon } from './AgentBrandIcon';
@@ -190,31 +190,31 @@ export function MobileAppHome({
                 <input
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
-                  placeholder={isZh ? '搜索任务、仓库或分支...' : 'Search tasks, repos, branches...'}
+                  placeholder={
+                    isZh ? '搜索任务、仓库或分支...' : 'Search tasks, repos, branches...'
+                  }
                   className="w-full rounded-2xl border border-slate-200/80 bg-slate-100/75 py-2 pr-3 pl-9 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-sky-400 focus:bg-white"
                 />
               </div>
 
               <div className="flex items-center gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-                {(
-                  [
-                    {
-                      id: 'all' as const,
-                      label: isZh ? '全部' : 'All',
-                      count: tasks.filter((item) => !item.archived && !item.parentTaskId).length
-                    },
-                    {
-                      id: 'running' as const,
-                      label: isZh ? '运行中' : 'Running',
-                      count: runningRootCount
-                    },
-                    {
-                      id: 'approval' as const,
-                      label: isZh ? '待审批' : 'Approvals',
-                      count: approvals.length
-                    }
-                  ]
-                ).map((chip) => {
+                {[
+                  {
+                    id: 'all' as const,
+                    label: isZh ? '全部' : 'All',
+                    count: tasks.filter((item) => !item.archived && !item.parentTaskId).length
+                  },
+                  {
+                    id: 'running' as const,
+                    label: isZh ? '运行中' : 'Running',
+                    count: runningRootCount
+                  },
+                  {
+                    id: 'approval' as const,
+                    label: isZh ? '待审批' : 'Approvals',
+                    count: approvals.length
+                  }
+                ].map((chip) => {
                   const active = filter === chip.id;
                   return (
                     <button
@@ -302,7 +302,9 @@ export function MobileAppHome({
                 const children = childMap.get(item.id) ?? [];
                 const isRunning =
                   (runsByTask[item.id] ?? []).some((r) => r.status === 'running') ||
-                  children.some((c) => (runsByTask[c.id] ?? []).some((r) => r.status === 'running'));
+                  children.some((c) =>
+                    (runsByTask[c.id] ?? []).some((r) => r.status === 'running')
+                  );
                 const pendingCount = approvalCountByTask.get(item.id) ?? 0;
                 const changedFiles = diffByTask[item.id]?.changedFiles?.length ?? 0;
                 const agentObj = agentById.get(item.activeAgentId);
@@ -315,7 +317,9 @@ export function MobileAppHome({
                 const taskNodes = nodesByTask[item.id] ?? [];
                 const lastSummaryNode = [...taskNodes]
                   .reverse()
-                  .find((n) => n.type === 'message' || n.type === 'tool_call' || n.type === 'prompt');
+                  .find(
+                    (n) => n.type === 'message' || n.type === 'tool_call' || n.type === 'prompt'
+                  );
                 const previewText =
                   lastSummaryNode?.type === 'tool_call'
                     ? lastSummaryNode.title
@@ -377,7 +381,9 @@ export function MobileAppHome({
                           <span className="inline-flex items-center gap-1 rounded-full bg-violet-50 px-2 py-0.5 text-[10px] font-semibold text-violet-700">
                             <GitFork className="h-2.5 w-2.5 shrink-0" />
                             <span>
-                              {isZh ? `${children.length} 个协作子主题` : `${children.length} workers`}
+                              {isZh
+                                ? `${children.length} 个协作子主题`
+                                : `${children.length} workers`}
                             </span>
                           </span>
                         )}
@@ -473,7 +479,9 @@ export function MobileAppHome({
                       {isZh ? '桌面设置中心' : 'Desktop Settings'}
                     </div>
                     <div className="text-[11px] text-slate-500">
-                      {isZh ? '引擎、模型服务商、权限与配额' : 'Engines, providers, permissions & quotas'}
+                      {isZh
+                        ? '引擎、模型服务商、权限与配额'
+                        : 'Engines, providers, permissions & quotas'}
                     </div>
                   </div>
                 </div>
@@ -494,7 +502,9 @@ export function MobileAppHome({
                       {isZh ? '界面语言' : 'Language'}
                     </div>
                     <div className="text-[11px] text-slate-500">
-                      {isZh ? '当前：简体中文（点击切换 English）' : 'Current: English (tap for 中文)'}
+                      {isZh
+                        ? '当前：简体中文（点击切换 English）'
+                        : 'Current: English (tap for 中文)'}
                     </div>
                   </div>
                 </div>
@@ -524,7 +534,9 @@ export function MobileAppHome({
                         {t.app.tabs.board}
                       </div>
                       <div className="text-[11px] text-slate-500">
-                        {isZh ? '按状态列查看全部任务卡片' : 'Inspect all tasks grouped by status column'}
+                        {isZh
+                          ? '按状态列查看全部任务卡片'
+                          : 'Inspect all tasks grouped by status column'}
                       </div>
                     </div>
                   </div>
@@ -545,7 +557,9 @@ export function MobileAppHome({
                         {t.app.tabs.canvas}
                       </div>
                       <div className="text-[11px] text-slate-500">
-                        {isZh ? '多任务空间画布（推荐桌面宽屏使用）' : 'Spatial multi-task canvas (best on desktop)'}
+                        {isZh
+                          ? '多任务空间画布（推荐桌面宽屏使用）'
+                          : 'Spatial multi-task canvas (best on desktop)'}
                       </div>
                     </div>
                   </div>
@@ -562,28 +576,26 @@ export function MobileAppHome({
         aria-label="Mobile Navigation"
         className="grid shrink-0 grid-cols-3 border-t border-slate-200/80 bg-white/95 px-2 pt-1.5 pb-[max(0.45rem,env(safe-area-inset-bottom))] backdrop-blur-md"
       >
-        {(
-          [
-            {
-              id: 'tasks' as const,
-              icon: MessageSquareText,
-              label: isZh ? '任务' : 'Tasks',
-              badge: approvals.length > 0 ? approvals.length : 0
-            },
-            {
-              id: 'bot' as const,
-              icon: Bot,
-              label: isZh ? '助手' : 'Bot',
-              badge: botActiveAlertsCount
-            },
-            {
-              id: 'more' as const,
-              icon: SlidersHorizontal,
-              label: isZh ? '更多' : 'More',
-              badge: 0
-            }
-          ]
-        ).map((tab) => {
+        {[
+          {
+            id: 'tasks' as const,
+            icon: MessageSquareText,
+            label: isZh ? '任务' : 'Tasks',
+            badge: Math.max(approvals.length , 0)
+          },
+          {
+            id: 'bot' as const,
+            icon: Bot,
+            label: isZh ? '助手' : 'Bot',
+            badge: botActiveAlertsCount
+          },
+          {
+            id: 'more' as const,
+            icon: SlidersHorizontal,
+            label: isZh ? '更多' : 'More',
+            badge: 0
+          }
+        ].map((tab) => {
           const Icon = tab.icon;
           const active = activeTab === tab.id;
           return (

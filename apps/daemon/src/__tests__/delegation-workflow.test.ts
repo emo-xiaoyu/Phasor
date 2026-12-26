@@ -1,8 +1,8 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
 import { CreateTaskInputSchema, type EventNode } from '@phasor/protocol';
+import { afterEach, describe, expect, it } from 'vitest';
 import { collectDelegationRunReport, PhasorRuntime } from '../runtime.js';
 import { createDaemonApp } from '../server.js';
 import { TerminalManager } from '../terminal.js';
@@ -54,7 +54,8 @@ describe('Delegation Workflow, Full Report Aggregation & Interactive Follow-Up',
       makeNode({ type: 'tool_call', content: '{"cmd":"git status"}' }),
       makeNode({
         type: 'message',
-        content: '## Bug Review Report\n1. Null deref in auth.ts:42\n2. Race condition in queue.ts:88'
+        content:
+          '## Bug Review Report\n1. Null deref in auth.ts:42\n2. Race condition in queue.ts:88'
       }),
       makeNode({ type: 'tool_call', content: '{"cmd":"git diff"}' }),
       makeNode({
@@ -72,13 +73,17 @@ describe('Delegation Workflow, Full Report Aggregation & Interactive Follow-Up',
   it('collectDelegationRunReport excludes intermediate step narrations and keeps only the final conclusion', () => {
     const nodes: EventNode[] = [
       makeNode({ type: 'delegation', content: 'Review frontend and backend' }),
-      makeNode({ type: 'message', content: "I'll start by exploring the backend directory structure." }),
+      makeNode({
+        type: 'message',
+        content: "I'll start by exploring the backend directory structure."
+      }),
       makeNode({ type: 'tool_call', content: '{"cmd":"ls"}' }),
       makeNode({ type: 'message', content: 'Let me read all the models and API layer files.' }),
       makeNode({ type: 'tool_call', content: '{"cmd":"rg router"}' }),
       makeNode({
         type: 'message',
-        content: '## 后端 Bug 审查报告（只读）\n1. `auth.py:42` Token 未校验过期\n2. `db.py:88` 连接池泄漏'
+        content:
+          '## 后端 Bug 审查报告（只读）\n1. `auth.py:42` Token 未校验过期\n2. `db.py:88` 连接池泄漏'
       })
     ];
 
@@ -98,7 +103,10 @@ describe('Delegation Workflow, Full Report Aggregation & Interactive Follow-Up',
     expect(collectDelegationRunReport(nodes)).toBe('Repeated paragraph\n\nFinal conclusion');
 
     const longBody = `${'HEADER_FINDING '.repeat(400)}\n${'MIDDLE_DETAIL '.repeat(1200)}\nFINAL_VERDICT_OK`;
-    const capped = collectDelegationRunReport([makeNode({ type: 'message', content: longBody })], 3000);
+    const capped = collectDelegationRunReport(
+      [makeNode({ type: 'message', content: longBody })],
+      3000
+    );
     expect(capped.length).toBeLessThanOrEqual(3200);
     expect(capped).toContain('HEADER_FINDING');
     expect(capped).toContain('FINAL_VERDICT_OK');
@@ -197,7 +205,9 @@ describe('Delegation Workflow, Full Report Aggregation & Interactive Follow-Up',
       const synthNode = nodes.find(
         (n) => n.type === 'status' && n.meta?.isDelegationSynthesis === true
       );
-      const synthRun = synthNode ? runtime.listRuns(task.id).find((r) => r.id === synthNode.runId) : null;
+      const synthRun = synthNode
+        ? runtime.listRuns(task.id).find((r) => r.id === synthNode.runId)
+        : null;
       return resultNodes.length === 2 && synthRun?.status === 'completed';
     });
 
@@ -214,11 +224,14 @@ describe('Delegation Workflow, Full Report Aggregation & Interactive Follow-Up',
     }
 
     // 3. Continue chatting with workerRun1 via POST /api/runs/:runId/follow-up (drawer multi-turn chat)
-    const followUpRes = await app.request(`/api/runs/${encodeURIComponent(workerRun1.runId)}/follow-up`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ prompt: 'Please elaborate on finding #1' })
-    });
+    const followUpRes = await app.request(
+      `/api/runs/${encodeURIComponent(workerRun1.runId)}/follow-up`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ prompt: 'Please elaborate on finding #1' })
+      }
+    );
     expect(followUpRes.status).toBe(201);
     const followUpRun = (await followUpRes.json()) as { id: string; agentId: string };
     expect(followUpRun.agentId).toBe('simulator');
@@ -264,7 +277,12 @@ describe('Delegation Workflow, Full Report Aggregation & Interactive Follow-Up',
       mode: 'pipeline',
       summary: 'Review then fix',
       tasks: [
-        { agent: 'simulator', capability: 'readOnly', ref: 'step-1-review', prompt: 'Step 1 audit' },
+        {
+          agent: 'simulator',
+          capability: 'readOnly',
+          ref: 'step-1-review',
+          prompt: 'Step 1 audit'
+        },
         { agent: 'simulator', capability: 'write', ref: 'step-2-fix', prompt: 'Step 2 apply fix' }
       ]
     });

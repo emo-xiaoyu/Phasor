@@ -101,7 +101,8 @@ export function getTaskGitOverview(task: Task | undefined, branch?: string): Git
   const changedFiles = changedEntries.map((e) => e.path);
 
   const branchRaw =
-    runGit(['branch', '-a', '--format=%(HEAD)|%(refname:short)|%(refname)|%(upstream:short)']) ?? '';
+    runGit(['branch', '-a', '--format=%(HEAD)|%(refname:short)|%(refname)|%(upstream:short)']) ??
+    '';
   const branches: GitBranchInfo[] = branchRaw
     .split(/\r?\n/)
     .filter(Boolean)
@@ -243,7 +244,10 @@ export function getTaskGitBranchDiff(
     aheadCount = Number.parseInt(countRaw ?? '0', 10) || 0;
     if (aheadCount > 0) {
       stat = (runGit(['diff', '--stat', `${baseBranch}...${cleanBranch}`]) ?? '').trim();
-      diff = (runGit(['diff', '--no-color', `${baseBranch}...${cleanBranch}`]) ?? '').slice(0, 120_000);
+      diff = (runGit(['diff', '--no-color', `${baseBranch}...${cleanBranch}`]) ?? '').slice(
+        0,
+        120_000
+      );
     }
   }
 
@@ -274,18 +278,26 @@ export function getTaskGitCommitDiff(
   if (!/^[0-9a-f]{6,40}$/i.test(sha.trim())) return null;
   const cwd = resolveTaskGitCwd(task);
   try {
-    const stat = execFileSync('git', ['show', '-m', '--first-parent', '--stat', '--oneline', sha.trim()], {
-      cwd,
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe'],
-      timeout: 8000
-    });
-    const diff = execFileSync('git', ['show', '-m', '--first-parent', '--patch', '--no-color', sha.trim()], {
-      cwd,
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe'],
-      timeout: 8000
-    }).slice(0, 120_000);
+    const stat = execFileSync(
+      'git',
+      ['show', '-m', '--first-parent', '--stat', '--oneline', sha.trim()],
+      {
+        cwd,
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe'],
+        timeout: 8000
+      }
+    );
+    const diff = execFileSync(
+      'git',
+      ['show', '-m', '--first-parent', '--patch', '--no-color', sha.trim()],
+      {
+        cwd,
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe'],
+        timeout: 8000
+      }
+    ).slice(0, 120_000);
     return { sha: sha.trim(), stat: stat.trim(), diff };
   } catch {
     return null;
@@ -299,7 +311,12 @@ export function addPatternToTaskGitignore(
   if (!task) throw new Error('Task not found');
   const cwd = resolveTaskGitCwd(task);
   const normalized = rawPattern.trim().replace(/\\/g, '/').replace(/^\.\//, '');
-  if (!normalized || /[\r\n]/.test(normalized) || normalized.includes('..') || normalized === '.git') {
+  if (
+    !normalized ||
+    /[\r\n]/.test(normalized) ||
+    normalized.includes('..') ||
+    normalized === '.git'
+  ) {
     throw new Error('Invalid .gitignore pattern');
   }
   const gitignorePath = path.join(cwd, '.gitignore');
@@ -324,14 +341,27 @@ export function getTaskGitFileHistory(
   if (!task) return null;
   const cwd = resolveTaskGitCwd(task);
   const normalized = relPath.trim().replace(/\\/g, '/').replace(/^\.\//, '');
-  if (!normalized || normalized.startsWith('-') || normalized.includes('..') || path.isAbsolute(normalized)) {
+  if (
+    !normalized ||
+    normalized.startsWith('-') ||
+    normalized.includes('..') ||
+    path.isAbsolute(normalized)
+  ) {
     return null;
   }
   const bounded = Math.max(1, Math.min(200, Math.floor(limit) || 40));
   try {
     const raw = execFileSync(
       'git',
-      ['log', '--follow', '-n', String(bounded), '--format=%H%x1f%h%x1f%an%x1f%aI%x1f%s', '--', normalized],
+      [
+        'log',
+        '--follow',
+        '-n',
+        String(bounded),
+        '--format=%H%x1f%h%x1f%an%x1f%aI%x1f%s',
+        '--',
+        normalized
+      ],
       {
         cwd,
         encoding: 'utf8',
@@ -361,7 +391,12 @@ export function getTaskGitCommitFileDiff(
   if (!task) return null;
   if (!/^[0-9a-f]{6,40}$/i.test(sha.trim())) return null;
   const normalized = relPath.trim().replace(/\\/g, '/').replace(/^\.\//, '');
-  if (!normalized || normalized.startsWith('-') || normalized.includes('..') || path.isAbsolute(normalized)) {
+  if (
+    !normalized ||
+    normalized.startsWith('-') ||
+    normalized.includes('..') ||
+    path.isAbsolute(normalized)
+  ) {
     return null;
   }
   const cwd = resolveTaskGitCwd(task);

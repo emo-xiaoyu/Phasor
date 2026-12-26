@@ -17,7 +17,10 @@ const CANONICAL_ACP_KINDS = new Set<AcpToolKind>([
 /**
  * Normalize raw ACP tool kinds or vendor-specific tool names into the canonical Phasor ACP taxonomy.
  */
-export function normalizeAcpToolKind(rawKind?: string | null, toolName?: string | null): AcpToolKind {
+export function normalizeAcpToolKind(
+  rawKind?: string | null,
+  toolName?: string | null
+): AcpToolKind {
   const k = (rawKind ?? '').trim().toLowerCase();
   if (CANONICAL_ACP_KINDS.has(k as AcpToolKind)) {
     return k as AcpToolKind;
@@ -28,10 +31,16 @@ export function normalizeAcpToolKind(rawKind?: string | null, toolName?: string 
   if (new RegExp(`(^|[\\s._/-])(think|plan|reason|todo|todo_write|todowrite)${B}`).test(combined)) {
     return 'think';
   }
-  if (new RegExp(`(^|[\\s._/-])(read|view|cat|list_dir|ls|open_file|get_file)${B}`).test(combined)) {
+  if (
+    new RegExp(`(^|[\\s._/-])(read|view|cat|list_dir|ls|open_file|get_file)${B}`).test(combined)
+  ) {
     return 'read';
   }
-  if (new RegExp(`(^|[\\s._/-])(edit|write|replace|patch|create_file|multi_replace|apply_patch|ast_edit|notebook)${B}`).test(combined)) {
+  if (
+    new RegExp(
+      `(^|[\\s._/-])(edit|write|replace|patch|create_file|multi_replace|apply_patch|ast_edit|notebook)${B}`
+    ).test(combined)
+  ) {
     return 'edit';
   }
   if (new RegExp(`(^|[\\s._/-])(delete|remove|rm|unlink)${B}`).test(combined)) {
@@ -43,10 +52,18 @@ export function normalizeAcpToolKind(rawKind?: string | null, toolName?: string 
   if (new RegExp(`(^|[\\s._/-])(fetch|web|web_search|http|url|browse|curl)${B}`).test(combined)) {
     return 'fetch';
   }
-  if (new RegExp(`(^|[\\s._/-])(search|grep|glob|find|ripgrep|locate|query|lsp|ast_grep)${B}`).test(combined)) {
+  if (
+    new RegExp(`(^|[\\s._/-])(search|grep|glob|find|ripgrep|locate|query|lsp|ast_grep)${B}`).test(
+      combined
+    )
+  ) {
     return 'search';
   }
-  if (new RegExp(`(^|[\\s._/-])(exec|execute|run_command|command|bash|shell|terminal|powershell|cmd|sh|eval)${B}`).test(combined)) {
+  if (
+    new RegExp(
+      `(^|[\\s._/-])(exec|execute|run_command|command|bash|shell|terminal|powershell|cmd|sh|eval)${B}`
+    ).test(combined)
+  ) {
     return 'execute';
   }
   return 'other';

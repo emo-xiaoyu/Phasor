@@ -4,14 +4,14 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
-  AGENT_SKILL_TARGET_SPECS,
   type AdapterApprovalRequest,
   type AdapterNativeCommand,
   type AdapterProviderConfig,
+  AGENT_SKILL_TARGET_SPECS,
   type AgentLoginController,
-  CUSTOM_ACP_AGENT_PRESETS,
   buildAgentApiKeyEnv,
   buildLocalTokenPlanBalance,
+  CUSTOM_ACP_AGENT_PRESETS,
   checkAgentLatestVersion,
   detectAgents,
   detectAgentsLive,
@@ -43,12 +43,12 @@ import {
   buildAgentSwitchContextPrompt,
   buildForkPrompt,
   buildHandoverPrompt,
-  type GitHunkAction,
   captureGitDiff,
   collectAgentSwitchContextNodes,
   commitWorktreeChanges,
   commitWorktreeChangesAsync,
   EventTreeStore,
+  type GitHunkAction,
   listGitChangedFiles,
   listRepoGitBranches,
   mergeWorktreeIntoBranch,
@@ -56,19 +56,6 @@ import {
   provisionWorktree,
   removeWorktree
 } from '@phasor/core';
-import {
-  BuiltinAgentIdSchema,
-  classifyAgentError,
-  computeTaskContextSummaryFromRuns,
-  type AgentSlashCommand,
-  type ExecuteSlashCommandInput,
-  type ExecuteSlashCommandResult,
-  type ResolveUserQuestionInput,
-  type TaskSearchHit,
-  type TaskSearchResponse,
-  type UserQuestionItem,
-  type UserQuestionRequest
-} from '@phasor/protocol';
 import type {
   AccountBalanceInfo,
   AcpProbeResult,
@@ -97,14 +84,13 @@ import type {
   BotStateSnapshot,
   BotTrigger,
   BotWorkspaceFile,
+  BrowserOriginApprovalDecision,
+  BuiltinSkillId,
+  BuiltinSkillsStatusResponse,
+  ChannelWebhook,
   CreateBotGroupInput,
   CreateBotJobInput,
   CreateBotProfileInput,
-  ResolveBotInboxItemInput,
-  UpdateBotGroupInput,
-  UpdateBotProfileInput,
-  UpsertBotSkillInput,
-  ChannelWebhook,
   CreateQuotaProfileInput,
   CreateSkillInput,
   CreateSubTopicInput,
@@ -125,8 +111,6 @@ import type {
   MergeSubTopicBackInput,
   MergeWorktreeInput,
   MergeWorktreeResult,
-  BuiltinSkillId,
-  BuiltinSkillsStatusResponse,
   OrchestrationStatusResponse,
   PhasorSettings,
   PickFolderResponse,
@@ -136,6 +120,7 @@ import type {
   QuotaProfile,
   ReasoningEffort,
   ResolveApprovalInput,
+  ResolveBotInboxItemInput,
   Run,
   SpecialistPreset,
   StartAgentInstallInput,
@@ -147,70 +132,38 @@ import type {
   TestProviderInput,
   TestProviderResult,
   UnifiedProvider,
+  UpdateBotGroupInput,
+  UpdateBotProfileInput,
   UpdateTaskInput,
   UpsertBotMemoryInput,
   UpsertBotPlaybookInput,
+  UpsertBotSkillInput,
   UpsertSpecialistInput,
   UsageAnalyticsResponse,
   UsageTimeRange,
   WebFetchResponse,
-  BrowserOriginApprovalDecision,
+  WebhookEventType,
   WebSearchProvider,
   WebSearchResponse,
-  WebhookEventType,
   WorktreeInfo,
   WsEvent,
   WslDistroInfo
 } from '@phasor/protocol';
-import { resolveProviderEndpointForAgent } from '@phasor/protocol';
+import {
+  type AgentSlashCommand,
+  BuiltinAgentIdSchema,
+  classifyAgentError,
+  computeTaskContextSummaryFromRuns,
+  type ExecuteSlashCommandInput,
+  type ExecuteSlashCommandResult,
+  type ResolveUserQuestionInput,
+  resolveProviderEndpointForAgent,
+  type TaskSearchHit,
+  type TaskSearchResponse,
+  type UserQuestionItem,
+  type UserQuestionRequest
+} from '@phasor/protocol';
 import { PhasorBotController } from './bot.js';
-import { DaemonLogger } from './logger.js';
-import { computeUsageAnalytics } from './services/analytics.js';
-import { inspectDatabaseFile, type DatabaseInspectResult } from './services/db-inspector.js';
-import {
-  clampLoopMaxRounds,
-  type DelegationMode,
-  type DelegationSelectionSource,
-  type DelegationStepInput,
-  detectExplicitDelegationMode,
-  evaluateLoopCriticVerdict,
-  type LoopCriticVerdict,
-  normalizeDelegationPlan
-} from './services/delegation-plan.js';
-import {
-  type BrowserCommandAction,
-  type BrowserConsoleEntry,
-  BrowserBridgeManager,
-  detectSensitiveBrowserPage,
-  extractBrowserOrigin,
-  isLocalBrowserOrigin,
-  validateBrowserUrl
-} from './services/browser-bridge.js';
-import {
-  BrowserRecipeStore,
-  generateRecipeScriptFromTrace
-} from './services/browser-recipes.js';
-import { runBrowserScript } from './services/browser-script-runner.js';
-import {
-  buildBuiltinSkillGuide,
-  inspectAllBuiltinSkills,
-  installBuiltinSkills
-} from './services/builtin-skills.js';
-import {
-  ComputerUseManager,
-  recommendComputerUseLayer
-} from './services/computer-use/index.js';
-import { MobileDeviceRegistry, MobilePushDispatcher } from './services/mobile-push.js';
-import { registerDynamicMcpToolsProvider } from './services/mcp-server.js';
-import { PluginManager } from './services/plugin-manager.js';
-import { SandboxDesktopManager } from './services/sandbox-desktop.js';
-import {
-  buildOrchestrationGuide,
-  inspectOrchestrationStatus,
-  installOrchestrationSkills
-} from './services/orchestration.js';
-import { collectTaskSubagentTraces } from './services/subagent-trace.js';
-import { runUnifiedWebFetch, runUnifiedWebSearch } from './services/web-search.js';
 import {
   type BuiltinMcpTargetStatus,
   createPhasorSkill,
@@ -227,11 +180,41 @@ import {
   syncCustomMcpToLocal,
   testSshHost
 } from './extensions.js';
+import { DaemonLogger } from './logger.js';
+import { computeUsageAnalytics } from './services/analytics.js';
+import {
+  BrowserBridgeManager,
+  type BrowserCommandAction,
+  type BrowserConsoleEntry,
+  detectSensitiveBrowserPage,
+  extractBrowserOrigin,
+  isLocalBrowserOrigin,
+  validateBrowserUrl
+} from './services/browser-bridge.js';
+import { BrowserRecipeStore, generateRecipeScriptFromTrace } from './services/browser-recipes.js';
+import { runBrowserScript } from './services/browser-script-runner.js';
+import {
+  buildBuiltinSkillGuide,
+  inspectAllBuiltinSkills,
+  installBuiltinSkills
+} from './services/builtin-skills.js';
+import { CanvasPipelineRunner } from './services/canvas-pipeline-runner.js';
+import { ComputerUseManager, recommendComputerUseLayer } from './services/computer-use/index.js';
+import { type DatabaseInspectResult, inspectDatabaseFile } from './services/db-inspector.js';
+import {
+  clampLoopMaxRounds,
+  type DelegationMode,
+  type DelegationSelectionSource,
+  type DelegationStepInput,
+  detectExplicitDelegationMode,
+  evaluateLoopCriticVerdict,
+  type LoopCriticVerdict,
+  normalizeDelegationPlan
+} from './services/delegation-plan.js';
 import {
   listLocalDirectories as listLocalDirectoriesImpl,
   pickLocalFolderDialog as pickLocalFolderDialogImpl
 } from './services/fs-service.js';
-import { CanvasPipelineRunner } from './services/canvas-pipeline-runner.js';
 import {
   addPatternToTaskGitignore,
   applyTaskWorktreeGitHunk,
@@ -250,6 +233,15 @@ import {
   ensureWorkbenchMcpBridgeAndSkills,
   getWorkbenchMcpScriptPath as getWorkbenchMcpScriptPathImpl
 } from './services/mcp-bridge-script.js';
+import { registerDynamicMcpToolsProvider } from './services/mcp-server.js';
+import { MobileDeviceRegistry, MobilePushDispatcher } from './services/mobile-push.js';
+import {
+  buildOrchestrationGuide,
+  inspectOrchestrationStatus,
+  installOrchestrationSkills
+} from './services/orchestration.js';
+import { PluginManager } from './services/plugin-manager.js';
+import { SandboxDesktopManager } from './services/sandbox-desktop.js';
 import {
   fetchProviderModelsFromEndpoint,
   mergePhasorSettingsPatch,
@@ -261,6 +253,8 @@ import {
   executeTaskSlashCommand,
   listMergedAgentSlashCommands
 } from './services/slash-command-runner.js';
+import { collectTaskSubagentTraces } from './services/subagent-trace.js';
+import { runUnifiedWebFetch, runUnifiedWebSearch } from './services/web-search.js';
 import {
   createTaskWorkspaceDirectory,
   deleteTaskWorkspacePath,
@@ -518,10 +512,12 @@ export function collectDelegationRunReport(runNodes: EventNode[], maxChars = 24_
     const finalTail = postToolMsgs.join('\n\n').trim();
     // If post-tool reply is only a short closing confirmation (e.g. "报告已完整输出，工作区干净"),
     // rescue the last substantive report produced right before the final verification tool call.
-    if (finalTail.length < 280 && !looksLikeSubstantiveReport(finalTail) && preToolMsgs.length > 0) {
-      const prevSubstantive = [...preToolMsgs]
-        .reverse()
-        .find((m) => looksLikeSubstantiveReport(m));
+    if (
+      finalTail.length < 280 &&
+      !looksLikeSubstantiveReport(finalTail) &&
+      preToolMsgs.length > 0
+    ) {
+      const prevSubstantive = [...preToolMsgs].reverse().find((m) => looksLikeSubstantiveReport(m));
       if (prevSubstantive && prevSubstantive !== finalTail) {
         return capDelegationReportText(`${prevSubstantive}\n\n${finalTail}`, maxChars);
       }
@@ -708,7 +704,10 @@ export class PhasorRuntime {
       fallbackSteps: DelegationStepInput[];
     }
   >();
-  private readonly installJobs = new Map<string, { job: AgentInstallJob; controller: AbortController }>();
+  private readonly installJobs = new Map<
+    string,
+    { job: AgentInstallJob; controller: AbortController }
+  >();
   private readonly loginSessions = new Map<
     string,
     { session: AgentLoginSession; controller: AgentLoginController }
@@ -834,7 +833,11 @@ export class PhasorRuntime {
     this.startupTimer = setTimeout(() => {
       void this.detectAgents(true, { allowAntigravityCliProbe: true })
         .then((list) => {
-          this.log('info', 'discovery', `Probed ${list.filter((a) => a.available).length} available agents`);
+          this.log(
+            'info',
+            'discovery',
+            `Probed ${list.filter((a) => a.available).length} available agents`
+          );
           this.broadcast({ event: 'agents.updated', payload: list });
           if (this.store.getSettings().general.autoCheckAgentUpdates !== false) {
             setTimeout(() => {
@@ -855,11 +858,14 @@ export class PhasorRuntime {
     this.refreshTimer.unref?.();
 
     // Periodically check CLI updates in background every 6 hours when enabled
-    this.updateCheckTimer = setInterval(() => {
-      if (this.store.getSettings().general.autoCheckAgentUpdates !== false) {
-        void this.checkAgentUpdates(undefined, true).catch(() => {});
-      }
-    }, 6 * 60 * 60 * 1000);
+    this.updateCheckTimer = setInterval(
+      () => {
+        if (this.store.getSettings().general.autoCheckAgentUpdates !== false) {
+          void this.checkAgentUpdates(undefined, true).catch(() => {});
+        }
+      },
+      6 * 60 * 60 * 1000
+    );
     this.updateCheckTimer.unref?.();
 
     this.bot = new PhasorBotController(this, this.store, dataDir, (evt) => this.broadcast(evt));
@@ -986,7 +992,11 @@ export class PhasorRuntime {
             worktreePath: task.repoPath,
             useWorktree: false
           });
-          this.log('info', 'worktree', `Healed empty worktree for task "${task.title}" -> ${task.repoPath}`);
+          this.log(
+            'info',
+            'worktree',
+            `Healed empty worktree for task "${task.title}" -> ${task.repoPath}`
+          );
         }
       } catch {
         // Ignore directory inspection errors
@@ -1150,7 +1160,11 @@ export class PhasorRuntime {
     const codexModelIds = new Set((codexAgent?.models ?? []).map((m) => m.id));
 
     for (const task of this.store.listTasks()) {
-      if (task.activeAgentId === 'antigravity' && task.activeModel && legacyModelMigration[task.activeModel]) {
+      if (
+        task.activeAgentId === 'antigravity' &&
+        task.activeModel &&
+        legacyModelMigration[task.activeModel]
+      ) {
         const mig = legacyModelMigration[task.activeModel];
         this.updateTask(task.id, {
           activeModel: mig.model,
@@ -1168,7 +1182,9 @@ export class PhasorRuntime {
       }
     }
 
-    const dismissedAccountIds = new Set(this.store.getSettings().accounts?.dismissedAccountIds ?? []);
+    const dismissedAccountIds = new Set(
+      this.store.getSettings().accounts?.dismissedAccountIds ?? []
+    );
 
     for (const agent of live) {
       const profiles = this.store.listQuotaProfiles();
@@ -1180,7 +1196,10 @@ export class PhasorRuntime {
         const defInspected = inspectQuotaProfileAuth(def, agent);
         if (activeAccount && genericDefaults.has(def.name)) {
           patch.name = activeAccount.label;
-          if (Object.keys(def.envOverrides ?? {}).length === 0 && Object.keys(activeAccount.envOverrides ?? {}).length > 0) {
+          if (
+            Object.keys(def.envOverrides ?? {}).length === 0 &&
+            Object.keys(activeAccount.envOverrides ?? {}).length > 0
+          ) {
             patch.envOverrides = activeAccount.envOverrides;
           }
         }
@@ -1189,7 +1208,7 @@ export class PhasorRuntime {
         const verifiedEmail = defInspected.isolatedSlot
           ? defInspected.accountEmail
           : !def.accountEmail
-            ? activeAccount?.email ?? null
+            ? (activeAccount?.email ?? null)
             : null;
         if (verifiedEmail && def.accountEmail !== verifiedEmail) {
           patch.accountEmail = verifiedEmail;
@@ -1218,7 +1237,12 @@ export class PhasorRuntime {
               : agent.liveQuotaPercent >= 85
                 ? 'warning'
                 : 'healthy';
-        } else if (!agent.hasQuotaData && agent.id !== 'simulator' && def.quotaUsedPercent > 0 && def.status !== 'exhausted') {
+        } else if (
+          !agent.hasQuotaData &&
+          agent.id !== 'simulator' &&
+          def.quotaUsedPercent > 0 &&
+          def.status !== 'exhausted'
+        ) {
           patch.quotaUsedPercent = 0;
           patch.status = 'healthy';
         }
@@ -1258,7 +1282,10 @@ export class PhasorRuntime {
             updatedAt: new Date().toISOString()
           };
           this.store.upsertQuotaProfile(created);
-          this.broadcast({ event: 'quota.updated', payload: this.sanitizeQuotaProfile(created, agent) });
+          this.broadcast({
+            event: 'quota.updated',
+            payload: this.sanitizeQuotaProfile(created, agent)
+          });
         } else {
           const patch: Partial<QuotaProfile> = {};
           if (!existing.accountEmail && acct.email) patch.accountEmail = acct.email;
@@ -1367,9 +1394,7 @@ export class PhasorRuntime {
         const ts = Date.parse(r.startedAt);
         if (!Number.isFinite(ts) || ts < cutoffMonthly) continue;
         const weight =
-          unit === 'tokens'
-            ? Math.max(0, (r.inputTokens ?? 0) + (r.outputTokens ?? 0))
-            : 1;
+          unit === 'tokens' ? Math.max(0, (r.inputTokens ?? 0) + (r.outputTokens ?? 0)) : 1;
         usedMonthly += weight;
         if (ts >= cutoffWeekly) usedWeekly += weight;
         if (ts >= cutoff5h) used5h += weight;
@@ -1502,15 +1527,16 @@ export class PhasorRuntime {
         const provId = task.activeProfileId.slice('provider:'.length);
         const prov = providerById.get(provId);
         const stillValid = Boolean(
-          prov &&
-            prov.enabled &&
+          prov?.enabled &&
             prov.apiKey &&
             prov.targetAgents.includes(task.activeAgentId) &&
             resolveProviderEndpointForAgent(prov, task.activeAgentId)
         );
         if (!stillValid) {
           const fallbackProfile =
-            this.store.listQuotaProfiles().find((q) => q.agentId === task.activeAgentId && q.isDefault)?.id ??
+            this.store
+              .listQuotaProfiles()
+              .find((q) => q.agentId === task.activeAgentId && q.isDefault)?.id ??
             this.store.listQuotaProfiles().find((q) => q.agentId === task.activeAgentId)?.id ??
             null;
           this.updateTask(task.id, {
@@ -1556,7 +1582,11 @@ export class PhasorRuntime {
     this.updateSettings({ customAcpAgents: list });
     const agents = await this.detectAgents(true);
     this.broadcast({ event: 'agents.updated', payload: agents });
-    this.log('info', 'acp', `Registered custom ACP agent "${id}" (${normalized.command} ${normalized.args.join(' ')})`);
+    this.log(
+      'info',
+      'acp',
+      `Registered custom ACP agent "${id}" (${normalized.command} ${normalized.args.join(' ')})`
+    );
     return agents;
   }
 
@@ -1759,11 +1789,7 @@ export class PhasorRuntime {
     return this.bot.deleteGroup(id);
   }
 
-  saveAttachment(input: {
-    name: string;
-    mimeType: string;
-    dataBase64: string;
-  }): {
+  saveAttachment(input: { name: string; mimeType: string; dataBase64: string }): {
     id: string;
     name: string;
     mimeType: string;
@@ -1786,8 +1812,7 @@ export class PhasorRuntime {
     const filePath = path.join(dir, `${id}-${safeName}`);
     fs.writeFileSync(filePath, buffer);
     const isImage =
-      input.mimeType.startsWith('image/') ||
-      /\.(png|jpe?g|gif|webp|bmp|svg)$/i.test(safeName);
+      input.mimeType.startsWith('image/') || /\.(png|jpe?g|gif|webp|bmp|svg)$/i.test(safeName);
     return {
       id,
       name: input.name || safeName,
@@ -1804,7 +1829,13 @@ export class PhasorRuntime {
     actionId?: string;
     kind: BotActionKind;
     payload: Record<string, unknown>;
-  }): Promise<{ ok: boolean; resultText: string; taskId?: string; jobId?: string; runId?: string }> {
+  }): Promise<{
+    ok: boolean;
+    resultText: string;
+    taskId?: string;
+    jobId?: string;
+    runId?: string;
+  }> {
     return this.bot.executeAction(input);
   }
 
@@ -1832,7 +1863,10 @@ export class PhasorRuntime {
     return this.bot.listInbox(options);
   }
 
-  resolveBotInboxItem(id: string, input: ResolveBotInboxItemInput): Promise<BotInboxItem | undefined> {
+  resolveBotInboxItem(
+    id: string,
+    input: ResolveBotInboxItemInput
+  ): Promise<BotInboxItem | undefined> {
     return this.bot.resolveInboxItem(id, input);
   }
 
@@ -1977,7 +2011,9 @@ export class PhasorRuntime {
         runsByTask.set(run.taskId, [run]);
       }
     }
-    return tasks.map((task) => this.enrichTaskWithContextSummary(task, runsByTask.get(task.id) ?? []));
+    return tasks.map((task) =>
+      this.enrichTaskWithContextSummary(task, runsByTask.get(task.id) ?? [])
+    );
   }
 
   searchWorkspaceTasks(
@@ -2161,7 +2197,8 @@ export class PhasorRuntime {
       activeAgentId: input.activeAgentId,
       activeProfileId: defaultProfile,
       activeModel: defaultModel,
-      executionMode: input.executionMode ?? settings.permissions.defaultExecutionMode ?? 'full-auto',
+      executionMode:
+        input.executionMode ?? settings.permissions.defaultExecutionMode ?? 'full-auto',
       reasoningEffort: input.reasoningEffort ?? defaults.reasoningEffort,
       preferredTransport: input.preferredTransport,
       previewUrl: input.previewUrl,
@@ -2288,7 +2325,9 @@ export class PhasorRuntime {
         (subTopicKind === 'delegate' ? 'full-auto' : rawParent.executionMode),
       reasoningEffort:
         input.reasoningEffort ??
-        (agentId === rawParent.activeAgentId ? rawParent.reasoningEffort : agentDefaults.reasoningEffort),
+        (agentId === rawParent.activeAgentId
+          ? rawParent.reasoningEffort
+          : agentDefaults.reasoningEffort),
       preferredTransport: rawParent.preferredTransport,
       previewUrl: parent.previewUrl,
       sessionIds: {},
@@ -2389,7 +2428,11 @@ export class PhasorRuntime {
       );
     }
 
-    this.log('info', 'subtopic', `Created sub-topic "${subTask.title}" under "${parent.title}" (${subTopicKind}, ${worktreeMode})`);
+    this.log(
+      'info',
+      'subtopic',
+      `Created sub-topic "${subTask.title}" under "${parent.title}" (${subTopicKind}, ${worktreeMode})`
+    );
     return this.store.getTask(subTask.id) ?? subTask;
   }
 
@@ -2571,8 +2614,10 @@ export class PhasorRuntime {
     }
 
     const startedAt = Date.now();
-    const taskId = typeof params.taskId === 'string' && params.taskId.trim() ? params.taskId.trim() : null;
-    const hwnd = typeof params.hwnd === 'number' && Number.isFinite(params.hwnd) ? params.hwnd : null;
+    const taskId =
+      typeof params.taskId === 'string' && params.taskId.trim() ? params.taskId.trim() : null;
+    const hwnd =
+      typeof params.hwnd === 'number' && Number.isFinite(params.hwnd) ? params.hwnd : null;
     const isMutating =
       op === 'click' ||
       op === 'type' ||
@@ -2815,7 +2860,9 @@ export class PhasorRuntime {
 
   private validateBrowserUploadFiles(filesRaw: unknown, taskId?: string): string[] {
     if (!Array.isArray(filesRaw) || filesRaw.length === 0) {
-      throw new Error('BROWSER_FILES_REQUIRED: files must be a non-empty array of absolute file paths.');
+      throw new Error(
+        'BROWSER_FILES_REQUIRED: files must be a non-empty array of absolute file paths.'
+      );
     }
     const allowedRoots = [path.resolve(this.dataDir), path.resolve(os.tmpdir())];
     if (taskId) {
@@ -2847,14 +2894,22 @@ export class PhasorRuntime {
     return validated;
   }
 
-  private describeBrowserAction(action: BrowserCommandAction, params: Record<string, unknown>): string {
+  private describeBrowserAction(
+    action: BrowserCommandAction,
+    params: Record<string, unknown>
+  ): string {
     switch (action) {
       case 'navigate':
         return `Navigate ${String(params.url ?? '').slice(0, 64)}`;
       case 'click': {
-        const btn = typeof params.button === 'string' && params.button !== 'left' ? `${params.button}-` : '';
+        const btn =
+          typeof params.button === 'string' && params.button !== 'left' ? `${params.button}-` : '';
         const cnt = params.clickCount === 2 ? 'Double-' : params.clickCount === 3 ? 'Triple-' : '';
-        const target = params.ref ? `[${String(params.ref).replace(/^@/, '')}]` : params.selector ? String(params.selector).slice(0, 32) : `(${params.x ?? '?'}, ${params.y ?? '?'})`;
+        const target = params.ref
+          ? `[${String(params.ref).replace(/^@/, '')}]`
+          : params.selector
+            ? String(params.selector).slice(0, 32)
+            : `(${params.x ?? '?'}, ${params.y ?? '?'})`;
         return `${cnt}${btn}click ${target}`;
       }
       case 'type':
@@ -2862,7 +2917,10 @@ export class PhasorRuntime {
       case 'select':
         return `Select option in ${params.ref ? `[${String(params.ref).replace(/^@/, '')}]` : 'dropdown'}`;
       case 'press_key': {
-        const mods = Array.isArray(params.modifiers) && params.modifiers.length > 0 ? `${params.modifiers.join('+')}+` : '';
+        const mods =
+          Array.isArray(params.modifiers) && params.modifiers.length > 0
+            ? `${params.modifiers.join('+')}+`
+            : '';
         return `Press ${mods}${String(params.key ?? '')}`;
       }
       case 'clipboard':
@@ -2878,7 +2936,9 @@ export class PhasorRuntime {
       case 'pdf':
         return 'Export page PDF';
       case 'emulate':
-        return params.reset ? 'Reset viewport emulation' : `Emulate ${String(params.preset ?? `${params.width ?? ''}x${params.height ?? ''}`)}`;
+        return params.reset
+          ? 'Reset viewport emulation'
+          : `Emulate ${String(params.preset ?? `${params.width ?? ''}x${params.height ?? ''}`)}`;
       case 'network_logs':
         return 'Inspect network logs';
       case 'downloads':
@@ -3006,8 +3066,10 @@ export class PhasorRuntime {
       );
     }
 
-    const taskId = typeof params.taskId === 'string' && params.taskId.trim() ? params.taskId.trim() : undefined;
-    const tabId = typeof params.tabId === 'string' && params.tabId.trim() ? params.tabId.trim() : undefined;
+    const taskId =
+      typeof params.taskId === 'string' && params.taskId.trim() ? params.taskId.trim() : undefined;
+    const tabId =
+      typeof params.tabId === 'string' && params.tabId.trim() ? params.tabId.trim() : undefined;
     this.browserBridge.assertAgentControl(taskId, action);
 
     const { profileId, partition } = this.resolveBrowserPartition(params.profileId, settings);
@@ -3070,7 +3132,10 @@ export class PhasorRuntime {
       action === 'wait' || action === 'downloads'
         ? Math.max(
             15000,
-            Math.min(35000, (typeof params.timeoutMs === 'number' ? params.timeoutMs : 15000) + 5000)
+            Math.min(
+              35000,
+              (typeof params.timeoutMs === 'number' ? params.timeoutMs : 15000) + 5000
+            )
           )
         : action === 'pdf' || (action === 'screenshot' && params.mode === 'full_page')
           ? 25000
@@ -3098,7 +3163,11 @@ export class PhasorRuntime {
 
     const durationMs = Date.now() - startedAtMs;
     const resultUrl = typeof result.url === 'string' ? result.url : null;
-    if (resultUrl && taskId && (action === 'navigate' || action === 'back' || action === 'forward')) {
+    if (
+      resultUrl &&
+      taskId &&
+      (action === 'navigate' || action === 'back' || action === 'forward')
+    ) {
       const task = this.store.getTask(taskId);
       if (task && task.previewUrl !== resultUrl) {
         this.store.upsertTask({
@@ -3176,7 +3245,9 @@ export class PhasorRuntime {
         height: result.height ?? null,
         mode: result.mode ?? 'viewport',
         annotated: Boolean(result.annotated),
-        ...(typeof result.annotatedCount === 'number' ? { annotatedCount: result.annotatedCount } : {}),
+        ...(typeof result.annotatedCount === 'number'
+          ? { annotatedCount: result.annotatedCount }
+          : {}),
         ...(Array.isArray(result.annotatedRefs) ? { annotatedRefs: result.annotatedRefs } : {}),
         url: resultUrl,
         ...(typeof result.tabId === 'string' ? { tabId: result.tabId } : {})
@@ -3232,7 +3303,7 @@ export class PhasorRuntime {
       this.browserBridge.recordTimelineEntry(taskId, {
         action,
         summary: actionLabel,
-        url: resultUrl ?? (taskId ? this.store.getTask(taskId)?.previewUrl ?? null : null),
+        url: resultUrl ?? (taskId ? (this.store.getTask(taskId)?.previewUrl ?? null) : null),
         durationMs,
         ok: true,
         screenshotPath: framePath
@@ -3255,11 +3326,7 @@ export class PhasorRuntime {
         const maxElements = typeof params.maxElements === 'number' ? params.maxElements : 100;
         const snapshot = await this.browserBridge.sendCommand('snapshot', {
           ...(taskId ? { taskId } : {}),
-          ...(typeof result.tabId === 'string'
-            ? { tabId: result.tabId }
-            : tabId
-              ? { tabId }
-              : {}),
+          ...(typeof result.tabId === 'string' ? { tabId: result.tabId } : tabId ? { tabId } : {}),
           ...(typeof params.scope === 'string' ? { scope: params.scope } : {}),
           maxElements
         });
@@ -3271,7 +3338,9 @@ export class PhasorRuntime {
     return result;
   }
 
-  async executeBrowserBatch(params: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
+  async executeBrowserBatch(
+    params: Record<string, unknown> = {}
+  ): Promise<Record<string, unknown>> {
     const settings = this.store.getSettings().browserSkill;
     if (!settings.enabled) {
       throw new Error(
@@ -3284,7 +3353,8 @@ export class PhasorRuntime {
       throw new Error('actions must be a non-empty array of browser actions.');
     }
 
-    const taskId = typeof params.taskId === 'string' && params.taskId.trim() ? params.taskId.trim() : undefined;
+    const taskId =
+      typeof params.taskId === 'string' && params.taskId.trim() ? params.taskId.trim() : undefined;
     this.browserBridge.assertAgentControl(taskId, 'batch');
 
     const allowedBatchActions = new Set<BrowserCommandAction>([
@@ -3442,7 +3512,9 @@ export class PhasorRuntime {
     return batchRes;
   }
 
-  async executeBrowserScript(params: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
+  async executeBrowserScript(
+    params: Record<string, unknown> = {}
+  ): Promise<Record<string, unknown>> {
     const settings = this.store.getSettings().browserSkill;
     if (!settings.enabled) {
       throw new Error(
@@ -3454,7 +3526,8 @@ export class PhasorRuntime {
         'BROWSER_SCRIPT_DISABLED: Programmable browser scripts (phasor_browser_run) are disabled in Phasor Settings.'
       );
     }
-    const taskId = typeof params.taskId === 'string' && params.taskId.trim() ? params.taskId.trim() : undefined;
+    const taskId =
+      typeof params.taskId === 'string' && params.taskId.trim() ? params.taskId.trim() : undefined;
     this.browserBridge.assertAgentControl(taskId, 'eval');
 
     const result = await runBrowserScript(
@@ -3486,7 +3559,8 @@ export class PhasorRuntime {
     waitForResume?: boolean;
     timeoutMs?: number;
   }): Promise<Record<string, unknown>> {
-    const taskId = typeof params.taskId === 'string' && params.taskId.trim() ? params.taskId.trim() : undefined;
+    const taskId =
+      typeof params.taskId === 'string' && params.taskId.trim() ? params.taskId.trim() : undefined;
     // Focus target tab in UI best-effort so the user immediately sees the page needing action
     if (this.browserBridge.isConnected()) {
       void this.browserBridge
@@ -3640,7 +3714,7 @@ export class PhasorRuntime {
     }
 
     const taskId =
-      (params.taskId && params.taskId.trim()) ||
+      (params.taskId?.trim()) ||
       this.store.listTasks().find((t) => t.status === 'running')?.id ||
       this.store.listTasks()[0]?.id ||
       '';
@@ -3652,10 +3726,7 @@ export class PhasorRuntime {
       throw new Error(`Task not found: ${taskId}`);
     }
 
-    const maxSteps = Math.max(
-      3,
-      Math.min(80, params.maxSteps ?? settings.subagentMaxSteps ?? 25)
-    );
+    const maxSteps = Math.max(3, Math.min(80, params.maxSteps ?? settings.subagentMaxSteps ?? 25));
     const preferredAgent =
       settings.subagentAgentId?.trim() ||
       task.activeAgentId ||
@@ -3945,9 +4016,7 @@ export class PhasorRuntime {
         ? input.autoReportToParent
         : orchSettings.autoReportToParent;
     const shouldWake =
-      input.autoWakeParent !== undefined
-        ? input.autoWakeParent
-        : orchSettings.autoWakeCoordinator;
+      input.autoWakeParent !== undefined ? input.autoWakeParent : orchSettings.autoWakeCoordinator;
 
     if (shouldReport) {
       this.autoReportWorkers.set(worker.id, {
@@ -3984,9 +4053,7 @@ export class PhasorRuntime {
       this.pendingWorkerSynthesisParents.delete(parentTaskId);
       return;
     }
-    const parentStillRunning = this.store
-      .listRuns(parent.id)
-      .some((r) => r.status === 'running');
+    const parentStillRunning = this.store.listRuns(parent.id).some((r) => r.status === 'running');
     if (parentStillRunning) return;
 
     const stillRunningSibling = this.store.listTasks().some((t) => {
@@ -4022,7 +4089,9 @@ export class PhasorRuntime {
       return `### Worker: ${w.title} (${w.activeAgentId}, status: ${wStatus})${branchHint}\n${wBody}`;
     });
 
-    const hasIsolatedWorker = siblingWorkers.some((w) => w.worktreeMode === 'isolated' && w.branchName);
+    const hasIsolatedWorker = siblingWorkers.some(
+      (w) => w.worktreeMode === 'isolated' && w.branchName
+    );
     const mergeInstruction = hasIsolatedWorker
       ? ' If any isolated worker branches have ready code changes, review and merge them into the parent branch as appropriate.'
       : '';
@@ -4198,7 +4267,7 @@ export class PhasorRuntime {
     input: MergeSubTopicBackInput
   ): { parentTask: Task; handoverNode: EventNode } {
     const sub = this.store.getTask(subTaskId);
-    if (!sub || !sub.parentTaskId) {
+    if (!sub?.parentTaskId) {
       throw new Error('Sub-topic or parent topic not found');
     }
     const parent = this.store.getTask(sub.parentTaskId);
@@ -4262,7 +4331,9 @@ export class PhasorRuntime {
       parts.push(`Sub-topic "${sub.title}" (${sub.status}) summary merged back.`);
     }
     if (diff && diff.changedFiles.length > 0) {
-      parts.push(`**Changed files (${diff.changedFiles.length})**:\n${diff.changedFiles.map((f) => `- \`${f}\``).join('\n')}`);
+      parts.push(
+        `**Changed files (${diff.changedFiles.length})**:\n${diff.changedFiles.map((f) => `- \`${f}\``).join('\n')}`
+      );
     }
 
     const parentNodes = this.listTreeNodes(parent.id);
@@ -4292,7 +4363,11 @@ export class PhasorRuntime {
       });
     }
 
-    this.log('info', 'subtopic', `Merged sub-topic "${sub.title}" summary back to "${parent.title}"`);
+    this.log(
+      'info',
+      'subtopic',
+      `Merged sub-topic "${sub.title}" summary back to "${parent.title}"`
+    );
     return { parentTask: this.store.getTask(parent.id) ?? parent, handoverNode };
   }
 
@@ -4403,11 +4478,7 @@ export class PhasorRuntime {
     } else if (newStatus === 'review' && boardCfg.autoReviewOnReview) {
       this.boardTriggerCooldown.set(cooldownKey, now);
       const reviewAgent = boardCfg.reviewAgentId ?? task.activeAgentId;
-      this.log(
-        'info',
-        'board',
-        `Auto-handover review for task "${task.title}" -> ${reviewAgent}`
-      );
+      this.log('info', 'board', `Auto-handover review for task "${task.title}" -> ${reviewAgent}`);
       this.startRun(task.id, {
         agentId: reviewAgent,
         prompt: boardCfg.reviewPrompt
@@ -4423,7 +4494,12 @@ export class PhasorRuntime {
     ensureWorkbenchMcpBridgeAndSkills();
   }
 
-  private enqueueDeltaBroadcast(taskId: string, runId: string, nodeId: string, delta: string): void {
+  private enqueueDeltaBroadcast(
+    taskId: string,
+    runId: string,
+    nodeId: string,
+    delta: string
+  ): void {
     const existing = this.pendingDeltas.get(nodeId);
     if (existing) {
       existing.delta += delta;
@@ -4608,13 +4684,21 @@ export class PhasorRuntime {
     url?: string | null;
   }): Promise<McpProbeResult> {
     const res = await probeMcpServer(target);
-    this.log(res.ok ? 'info' : 'warn', 'mcp', `Probed MCP (${target.command || target.url}): ${res.detail}`);
+    this.log(
+      res.ok ? 'info' : 'warn',
+      'mcp',
+      `Probed MCP (${target.command || target.url}): ${res.detail}`
+    );
     return res;
   }
 
   syncMcpToLocal(): { syncedPaths: string[] } {
     const res = syncCustomMcpToLocal(this.store.getSettings().mcp.servers);
-    this.log('info', 'mcp', `Synced custom MCP servers to ${res.syncedPaths.length} local config(s)`);
+    this.log(
+      'info',
+      'mcp',
+      `Synced custom MCP servers to ${res.syncedPaths.length} local config(s)`
+    );
     return res;
   }
 
@@ -4622,7 +4706,11 @@ export class PhasorRuntime {
     scriptPath: string;
     targets: BuiltinMcpTargetStatus[];
   } {
-    const available = new Set(detectAgents().filter((a) => a.available).map((a) => a.id));
+    const available = new Set(
+      detectAgents()
+        .filter((a) => a.available)
+        .map((a) => a.id)
+    );
     return {
       scriptPath: this.getWorkbenchMcpScriptPath(),
       targets: inspectBuiltinMcpTargets(available)
@@ -4634,7 +4722,11 @@ export class PhasorRuntime {
     targets: BuiltinMcpTargetStatus[];
   } {
     this.ensureWorkbenchControlSkill();
-    const available = new Set(detectAgents().filter((a) => a.available).map((a) => a.id));
+    const available = new Set(
+      detectAgents()
+        .filter((a) => a.available)
+        .map((a) => a.id)
+    );
     const res = syncBuiltinMcpToTargets({
       command: 'node',
       args: [this.getWorkbenchMcpScriptPath()],
@@ -4676,7 +4768,9 @@ export class PhasorRuntime {
     };
   }
 
-  async testWebhook(webhook: ChannelWebhook): Promise<{ ok: boolean; status: number | null; detail: string }> {
+  async testWebhook(
+    webhook: ChannelWebhook
+  ): Promise<{ ok: boolean; status: number | null; detail: string }> {
     const saved = this.store.getSettings().channels.webhooks.find((w) => w.id === webhook.id);
     const resolved: ChannelWebhook = {
       ...webhook,
@@ -4687,7 +4781,11 @@ export class PhasorRuntime {
       'Connectivity Test',
       'Phasor webhook delivery check succeeded.'
     );
-    this.log(res.ok ? 'info' : 'warn', 'channels', `Webhook test (${resolved.name}): ${res.detail}`);
+    this.log(
+      res.ok ? 'info' : 'warn',
+      'channels',
+      `Webhook test (${resolved.name}): ${res.detail}`
+    );
     return res;
   }
 
@@ -4705,7 +4803,11 @@ export class PhasorRuntime {
 
   async testSsh(profile: { host: string; port: number; user: string; identityFile?: string }) {
     const res = await testSshHost(profile);
-    this.log(res.ok ? 'info' : 'warn', 'remote', `SSH check (${profile.user}@${profile.host}): ${res.banner}`);
+    this.log(
+      res.ok ? 'info' : 'warn',
+      'remote',
+      `SSH check (${profile.user}@${profile.host}): ${res.banner}`
+    );
     return res;
   }
 
@@ -4937,16 +5039,19 @@ export class PhasorRuntime {
     };
     this.broadcast({ event: 'question.requested', payload: req });
     return new Promise((resolve) => {
-      const timeout = setTimeout(() => {
-        if (this.pendingQuestions.has(questionId)) {
-          this.pendingQuestions.delete(questionId);
-          this.broadcast({
-            event: 'question.resolved',
-            payload: { ...req, status: 'cancelled', resolvedAt: new Date().toISOString() }
-          });
-          resolve({ answers: {}, cancelled: true });
-        }
-      }, params.timeoutMs ?? 10 * 60_000);
+      const timeout = setTimeout(
+        () => {
+          if (this.pendingQuestions.has(questionId)) {
+            this.pendingQuestions.delete(questionId);
+            this.broadcast({
+              event: 'question.resolved',
+              payload: { ...req, status: 'cancelled', resolvedAt: new Date().toISOString() }
+            });
+            resolve({ answers: {}, cancelled: true });
+          }
+        },
+        params.timeoutMs ?? 10 * 60_000
+      );
       timeout.unref?.();
       this.pendingQuestions.set(questionId, {
         request: req,
@@ -4958,7 +5063,10 @@ export class PhasorRuntime {
     });
   }
 
-  resolveUserQuestion(questionId: string, input: ResolveUserQuestionInput): UserQuestionRequest | null {
+  resolveUserQuestion(
+    questionId: string,
+    input: ResolveUserQuestionInput
+  ): UserQuestionRequest | null {
     const entry = this.pendingQuestions.get(questionId);
     if (!entry) return null;
     this.pendingQuestions.delete(questionId);
@@ -4991,7 +5099,9 @@ export class PhasorRuntime {
           ? o.kind === (rememberAlways ? 'allow_always' : 'allow_once')
           : o.kind === 'reject_once' || o.kind === 'reject_always'
       )?.optionId ??
-      entry.request.options.find((o) => (approved ? o.kind.startsWith('allow') : o.kind.startsWith('reject')))?.optionId;
+      entry.request.options.find((o) =>
+        approved ? o.kind.startsWith('allow') : o.kind.startsWith('reject')
+      )?.optionId;
 
     if (rememberAlways && entry.request.toolName) {
       const key = `${entry.request.taskId}:${entry.request.agentId}`;
@@ -5091,11 +5201,17 @@ export class PhasorRuntime {
     return getTaskGitBranchDiff(this.store.getTask(taskId), branchName);
   }
 
-  getGitCommitDiff(taskId: string, sha: string): { sha: string; stat: string; diff: string } | null {
+  getGitCommitDiff(
+    taskId: string,
+    sha: string
+  ): { sha: string; stat: string; diff: string } | null {
     return getTaskGitCommitDiff(this.store.getTask(taskId), sha);
   }
 
-  addToGitignore(taskId: string, rawPattern: string): { ok: true; added: boolean; pattern: string } {
+  addToGitignore(
+    taskId: string,
+    rawPattern: string
+  ): { ok: true; added: boolean; pattern: string } {
     return addPatternToTaskGitignore(this.store.getTask(taskId), rawPattern);
   }
 
@@ -5105,7 +5221,13 @@ export class PhasorRuntime {
     limit = 40
   ): {
     path: string;
-    commits: Array<{ sha: string; shortSha: string; author: string; date: string; message: string }>;
+    commits: Array<{
+      sha: string;
+      shortSha: string;
+      author: string;
+      date: string;
+      message: string;
+    }>;
   } | null {
     return getTaskGitFileHistory(this.store.getTask(taskId), relPath, limit);
   }
@@ -5159,12 +5281,16 @@ export class PhasorRuntime {
     return testProviderEndpointConnection(input, this.store.getSettings().providers ?? []);
   }
 
-  async syncTaskPlugin(pluginId: string): Promise<{ ok: boolean; importedCount: number; detail: string }> {
+  async syncTaskPlugin(
+    pluginId: string
+  ): Promise<{ ok: boolean; importedCount: number; detail: string }> {
     const settings = this.store.getSettings();
     const defaultRepo = settings.projects[0]?.repoPath || process.cwd();
     const existingTitles = new Set(this.store.listTasks().map((t) => t.title.trim()));
 
-    const installedManaged = this.plugins.listInstalledPlugins(false).find((p) => p.id === pluginId);
+    const installedManaged = this.plugins
+      .listInstalledPlugins(false)
+      .find((p) => p.id === pluginId);
     if (installedManaged) {
       const drafts = await this.plugins.pullTasksFromPlugin(pluginId);
       let createdCount = 0;
@@ -5213,14 +5339,22 @@ export class PhasorRuntime {
       if (plugin.config.token) {
         headers.Authorization = `Bearer ${plugin.config.token}`;
       }
-      const res = await fetch(`https://api.github.com/repos/${repo}/issues?state=open&per_page=10`, {
-        headers,
-        signal: AbortSignal.timeout(10_000)
-      });
+      const res = await fetch(
+        `https://api.github.com/repos/${repo}/issues?state=open&per_page=10`,
+        {
+          headers,
+          signal: AbortSignal.timeout(10_000)
+        }
+      );
       if (!res.ok) {
         throw new Error(`GitHub API HTTP ${res.status}`);
       }
-      const issues = (await res.json()) as Array<{ number: number; title: string; body?: string; pull_request?: unknown }>;
+      const issues = (await res.json()) as Array<{
+        number: number;
+        title: string;
+        body?: string;
+        pull_request?: unknown;
+      }>;
       for (const issue of issues) {
         if (issue.pull_request) continue;
         imported.push({
@@ -5235,14 +5369,21 @@ export class PhasorRuntime {
       if (plugin.config.token) {
         headers['PRIVATE-TOKEN'] = plugin.config.token;
       }
-      const res = await fetch(`${base}/api/v4/projects/${project}/issues?state=opened&per_page=10`, {
-        headers,
-        signal: AbortSignal.timeout(10_000)
-      });
+      const res = await fetch(
+        `${base}/api/v4/projects/${project}/issues?state=opened&per_page=10`,
+        {
+          headers,
+          signal: AbortSignal.timeout(10_000)
+        }
+      );
       if (!res.ok) {
         throw new Error(`GitLab API HTTP ${res.status}`);
       }
-      const issues = (await res.json()) as Array<{ iid: number; title: string; description?: string }>;
+      const issues = (await res.json()) as Array<{
+        iid: number;
+        title: string;
+        description?: string;
+      }>;
       for (const issue of issues) {
         imported.push({
           title: `[GL #${issue.iid}] ${issue.title}`,
@@ -5297,9 +5438,13 @@ export class PhasorRuntime {
     return captureTaskDiffAsync(this.store.getTask(taskId));
   }
 
-  private sanitizeQuotaProfile(profile: QuotaProfile, detectedOverride?: AgentDetection): QuotaProfile {
+  private sanitizeQuotaProfile(
+    profile: QuotaProfile,
+    detectedOverride?: AgentDetection
+  ): QuotaProfile {
     const detected =
-      detectedOverride ?? (getCachedAgents() ?? detectAgents()).find((a) => a.id === profile.agentId);
+      detectedOverride ??
+      (getCachedAgents() ?? detectAgents()).find((a) => a.id === profile.agentId);
     const inspected = inspectQuotaProfileAuth(profile, detected);
     const maskedEnv: Record<string, string> = {};
     for (const [k, v] of Object.entries(profile.envOverrides ?? {})) {
@@ -5319,7 +5464,9 @@ export class PhasorRuntime {
 
   listQuotaProfiles(): QuotaProfile[] {
     const detectedById = new Map((getCachedAgents() ?? detectAgents()).map((a) => [a.id, a]));
-    return this.store.listQuotaProfiles().map((p) => this.sanitizeQuotaProfile(p, detectedById.get(p.agentId)));
+    return this.store
+      .listQuotaProfiles()
+      .map((p) => this.sanitizeQuotaProfile(p, detectedById.get(p.agentId)));
   }
 
   createQuotaProfile(input: CreateQuotaProfileInput): QuotaProfile {
@@ -5348,7 +5495,12 @@ export class PhasorRuntime {
     this.store.upsertQuotaProfile(profile);
     const sanitized = this.sanitizeQuotaProfile(profile);
     this.broadcast({ event: 'quota.updated', payload: sanitized });
-    if (input.isDefault || input.agentId === 'pi' || input.agentId === 'omp' || input.agentId === 'dsh') {
+    if (
+      input.isDefault ||
+      input.agentId === 'pi' ||
+      input.agentId === 'omp' ||
+      input.agentId === 'dsh'
+    ) {
       void this.detectAgents(true, { allowAntigravityCliProbe: input.agentId === 'antigravity' })
         .then((list) => this.broadcast({ event: 'agents.updated', payload: list }))
         .catch(() => {});
@@ -5462,11 +5614,7 @@ export class PhasorRuntime {
   async checkAgentUpdates(agentId?: AgentId, force = true): Promise<AgentDetection[]> {
     const current = await this.detectAgents(false);
     const targets = current.filter(
-      (a) =>
-        a.mode === 'cli' &&
-        a.canInstall &&
-        a.available &&
-        (!agentId || a.id === agentId)
+      (a) => a.mode === 'cli' && a.canInstall && a.available && (!agentId || a.id === agentId)
     );
     await Promise.all(
       targets.map((a) => checkAgentLatestVersion(a.id, a.version, { force }).catch(() => null))
@@ -5531,14 +5679,20 @@ export class PhasorRuntime {
           flushTimer = null;
         }
         lastBroadcastAt = now;
-        this.broadcast({ event: 'agent.install.updated', payload: { ...job, logs: [...job.logs] } });
+        this.broadcast({
+          event: 'agent.install.updated',
+          payload: { ...job, logs: [...job.logs] }
+        });
         return;
       }
       if (!flushTimer) {
         flushTimer = setTimeout(() => {
           flushTimer = null;
           lastBroadcastAt = Date.now();
-          this.broadcast({ event: 'agent.install.updated', payload: { ...job, logs: [...job.logs] } });
+          this.broadcast({
+            event: 'agent.install.updated',
+            payload: { ...job, logs: [...job.logs] }
+          });
         }, 120);
         flushTimer.unref?.();
       }
@@ -5756,7 +5910,8 @@ export class PhasorRuntime {
             agentId === 'codebuddy'
               ? (() => {
                   const prov = (session.oauthProvider?.trim() || 'internal').toLowerCase();
-                  const internetEnv = prov === 'ioa' ? 'ioa' : prov === 'external' ? 'external' : 'internal';
+                  const internetEnv =
+                    prov === 'ioa' ? 'ioa' : prov === 'external' ? 'external' : 'internal';
                   return {
                     CODEBUDDY_INTERNET_ENVIRONMENT: internetEnv,
                     CODEBUDDY_BASE_URL:
@@ -5769,8 +5924,12 @@ export class PhasorRuntime {
           const finalEnvOverrides: Record<string, string> = {
             ...envOverrides,
             ...cbRegionEnv,
-            ...(agentId === 'pi' && session.oauthProvider ? { PHASOR_PI_PROVIDER: session.oauthProvider } : {}),
-            ...(agentId === 'omp' && session.oauthProvider ? { PHASOR_OMP_PROVIDER: session.oauthProvider } : {})
+            ...(agentId === 'pi' && session.oauthProvider
+              ? { PHASOR_PI_PROVIDER: session.oauthProvider }
+              : {}),
+            ...(agentId === 'omp' && session.oauthProvider
+              ? { PHASOR_OMP_PROVIDER: session.oauthProvider }
+              : {})
           };
           const labelName =
             input.labelHint?.trim() ||
@@ -5779,7 +5938,9 @@ export class PhasorRuntime {
               : session.oauthProvider
                 ? `${session.oauthProvider} (${detected.label})`
                 : `${detected.label} Account`);
-          const existing = resolvedProfileId ? this.store.getQuotaProfile(resolvedProfileId) : undefined;
+          const existing = resolvedProfileId
+            ? this.store.getQuotaProfile(resolvedProfileId)
+            : undefined;
           const preservePreviousEmail = !(agentId === 'antigravity' && Boolean(input.forceReauth));
           const savedProfile: QuotaProfile = existing
             ? {
@@ -5788,7 +5949,8 @@ export class PhasorRuntime {
                 envOverrides: finalEnvOverrides,
                 quotaUsedPercent: 0,
                 status: 'healthy',
-                accountEmail: finalEmail ?? (preservePreviousEmail ? existing.accountEmail ?? null : null),
+                accountEmail:
+                  finalEmail ?? (preservePreviousEmail ? (existing.accountEmail ?? null) : null),
                 planLabel: finalPlan ?? existing.planLabel ?? null,
                 ...(!preservePreviousEmail
                   ? {
@@ -5836,7 +5998,10 @@ export class PhasorRuntime {
           if (session.setAsDefault) {
             this.setDefaultQuotaProfile(savedProfile.id);
           } else {
-            this.broadcast({ event: 'quota.updated', payload: this.sanitizeQuotaProfile(savedProfile) });
+            this.broadcast({
+              event: 'quota.updated',
+              payload: this.sanitizeQuotaProfile(savedProfile)
+            });
           }
           // Always trigger an immediate fresh agent & quota probe after OAuth binding so UI reflects live windows/balance automatically
           void this.detectAgents(true, { allowAntigravityCliProbe: agentId === 'antigravity' })
@@ -5851,7 +6016,11 @@ export class PhasorRuntime {
               }
             })
             .catch(() => {});
-          this.log('info', 'login', `Completed OAuth login for ${agentId} (${finalEmail ?? savedProfile.name})`);
+          this.log(
+            'info',
+            'login',
+            `Completed OAuth login for ${agentId} (${finalEmail ?? savedProfile.name})`
+          );
         } else if (session.status === 'failed' || session.status === 'cancelled') {
           session.endedAt = new Date().toISOString();
         }
@@ -5864,7 +6033,10 @@ export class PhasorRuntime {
     });
 
     this.loginSessions.set(session.id, { session, controller });
-    this.broadcast({ event: 'agent.login.updated', payload: { ...session, logs: [...session.logs] } });
+    this.broadcast({
+      event: 'agent.login.updated',
+      payload: { ...session, logs: [...session.logs] }
+    });
     return { ...session, logs: [...session.logs] };
   }
 
@@ -5949,7 +6121,10 @@ export class PhasorRuntime {
     }
 
     for (const [questionId, entry] of this.pendingQuestions.entries()) {
-      if (entry.request.runId === runId || (!entry.request.runId && entry.request.taskId === existing.taskId)) {
+      if (
+        entry.request.runId === runId ||
+        (!entry.request.runId && entry.request.taskId === existing.taskId)
+      ) {
         this.resolveUserQuestion(questionId, { answers: {}, cancelled: true });
       }
     }
@@ -6175,16 +6350,16 @@ export class PhasorRuntime {
 
       const mentionMatches: Array<{ rawMention: string; index: number; end: number }> = [];
       const tokenRegex = /(?:^|\s|->|→|=>)@([a-zA-Z0-9_-]+)(?=\s|$)/g;
-      let m: RegExpExecArray | null;
-      while ((m = tokenRegex.exec(rawTrimmed)) !== null) {
+      for (const m of rawTrimmed.matchAll(tokenRegex)) {
         const rawMention = m[1];
         const lower = rawMention.toLowerCase();
         if (!specialistHandles.has(lower) && !knownAgentIds.has(lower)) continue;
-        const atIdx = m.index + m[0].indexOf('@');
+        const mIdx = m.index ?? 0;
+        const atIdx = mIdx + m[0].indexOf('@');
         mentionMatches.push({
           rawMention,
           index: atIdx,
-          end: m.index + m[0].length
+          end: mIdx + m[0].length
         });
       }
 
@@ -6200,7 +6375,9 @@ export class PhasorRuntime {
             hasExplicitConnector = true;
           }
           const cleanBody =
-            idx + 1 < mentionMatches.length ? rawBody.replace(connectorTailRegex, '').trim() : rawBody;
+            idx + 1 < mentionMatches.length
+              ? rawBody.replace(connectorTailRegex, '').trim()
+              : rawBody;
           return {
             rawMention: entry.rawMention,
             body: cleanBody
@@ -6232,7 +6409,8 @@ export class PhasorRuntime {
         }
 
         // Detect natural sequential pipeline dependencies (e.g. find bug -> fix plan, review -> fix, implement -> test)
-        const reviewPlanRe = /(审查|检查|review|audit|分析|排查|定位|找出|找\s*bug|查找|扫描|规划|设计|诊断)/i;
+        const reviewPlanRe =
+          /(审查|检查|review|audit|分析|排查|定位|找出|找\s*bug|查找|扫描|规划|设计|诊断)/i;
         const fixImplRe = /(修改|修复|方案|解决|fix|改代码|改动|实现|重构|编写|落地)/i;
         const verifyTestRe = /(测试|验证|回归|跑一下|test|verify)/i;
         let hasSequentialDependency = false;
@@ -6383,7 +6561,8 @@ export class PhasorRuntime {
       this.store.getSettings().engines[agentId]?.reasoningEffort ??
       'medium';
     let isDelegation = false;
-    let specialistMeta: { id: string; handle: string; nameZh: string; nameEn: string } | null = null;
+    let specialistMeta: { id: string; handle: string; nameZh: string; nameEn: string } | null =
+      null;
     let specialistPreferredModel: string | null = null;
 
     const specialistMatch = internalOpts?.isDelegationFollowUp
@@ -6523,10 +6702,11 @@ export class PhasorRuntime {
     }
 
     const latestNode = this.trees.getLatestNode(taskId);
-    const baseParentId = input.parentNodeId !== undefined ? input.parentNodeId : (latestNode?.id ?? null);
+    const baseParentId =
+      input.parentNodeId !== undefined ? input.parentNodeId : (latestNode?.id ?? null);
     // Pre-run quota-aware auto-switch when explicitly enabled by user and active account is already exhausted
     const accountSettings = this.store.getSettings().accounts;
-    if (Boolean(accountSettings?.autoSwitchOnExhausted) && profileId) {
+    if (accountSettings?.autoSwitchOnExhausted && profileId) {
       const selectedProfile = this.store.listQuotaProfiles().find((p) => p.id === profileId);
       const isQuotaDepleted =
         selectedProfile &&
@@ -6545,7 +6725,12 @@ export class PhasorRuntime {
             agentId: alt.agentId,
             title: `Quota Auto-Switch → ${alt.agentId}`,
             content: `Active account "${selectedProfile.name}" is depleted; automatically routed to healthy backup profile before starting.`,
-            meta: { fromAgentId: agentId, fromProfileId: profileId, toAgentId: alt.agentId, toProfileId: alt.profileId }
+            meta: {
+              fromAgentId: agentId,
+              fromProfileId: profileId,
+              toAgentId: alt.agentId,
+              toProfileId: alt.profileId
+            }
           });
           agentId = alt.agentId;
           profileId = alt.profileId;
@@ -6846,9 +7031,7 @@ export class PhasorRuntime {
             : {}),
           isFork: Boolean(internalOpts?.isFork),
           isHandover: Boolean(internalOpts?.isHandover),
-          ...(autoContextSynced
-            ? { autoContextSynced: true, contextSyncedFromAgent }
-            : {}),
+          ...(autoContextSynced ? { autoContextSynced: true, contextSyncedFromAgent } : {}),
           resumeSessionId
         }
       });
@@ -6866,17 +7049,10 @@ export class PhasorRuntime {
     const isolatedDelegationSession = Boolean(isDelegation || internalOpts?.isDelegationFollowUp);
     const delegationThreadRootRunId =
       internalOpts?.delegationThreadRootRunId ?? (isDelegation ? runId : undefined);
-    void this.executeRun(
-      task,
-      run,
-      entryNodeId,
-      resumeSessionId,
-      internalOpts?.autoHopCount ?? 0,
-      {
-        isolatedDelegationSession,
-        delegationThreadRootRunId
-      }
-    );
+    void this.executeRun(task, run, entryNodeId, resumeSessionId, internalOpts?.autoHopCount ?? 0, {
+      isolatedDelegationSession,
+      delegationThreadRootRunId
+    });
     return run;
   }
 
@@ -7058,7 +7234,10 @@ export class PhasorRuntime {
 
     if (exhaustedProfile?.fallbackProfileId) {
       const explicit = allProfiles.find(
-        (p) => p.id === exhaustedProfile.fallbackProfileId && p.status !== 'exhausted' && availableAgents.has(p.agentId)
+        (p) =>
+          p.id === exhaustedProfile.fallbackProfileId &&
+          p.status !== 'exhausted' &&
+          availableAgents.has(p.agentId)
       );
       if (explicit) {
         return { agentId: explicit.agentId, profileId: explicit.id };
@@ -7080,7 +7259,10 @@ export class PhasorRuntime {
       return { agentId: sameAgentAlt.agentId, profileId: sameAgentAlt.id };
     }
 
-    if (exhaustedProfile?.fallbackAgentId && availableAgents.has(exhaustedProfile.fallbackAgentId)) {
+    if (
+      exhaustedProfile?.fallbackAgentId &&
+      availableAgents.has(exhaustedProfile.fallbackAgentId)
+    ) {
       const targetProfile = allProfiles.find(
         (p) => p.agentId === exhaustedProfile.fallbackAgentId && p.status !== 'exhausted'
       );
@@ -7102,7 +7284,9 @@ export class PhasorRuntime {
     }
 
     if (currentAgentId !== 'simulator' && availableAgents.has('simulator')) {
-      const simProfile = allProfiles.find((p) => p.agentId === 'simulator' && p.status !== 'exhausted');
+      const simProfile = allProfiles.find(
+        (p) => p.agentId === 'simulator' && p.status !== 'exhausted'
+      );
       return { agentId: 'simulator', profileId: simProfile?.id ?? null };
     }
 
@@ -7174,7 +7358,7 @@ export class PhasorRuntime {
       m: string | null | undefined,
       pid: string | null | undefined
     ): m is string => {
-      if (!m || !m.trim()) return false;
+      if (!m?.trim()) return false;
       if (pid?.startsWith('provider:')) return validProviderIds.has(pid);
       if (nativeModelIds.size > 0 && nativeModelIds.has(m)) return true;
       return !foreignProviderModels.has(m);
@@ -7261,7 +7445,9 @@ export class PhasorRuntime {
     const settings = this.store.getSettings();
     const existing = settings.engines[agentId];
     const nextProfileId =
-      selection.profileId !== undefined ? selection.profileId : (existing?.defaultProfileId ?? null);
+      selection.profileId !== undefined
+        ? selection.profileId
+        : (existing?.defaultProfileId ?? null);
     const nextModel =
       selection.model !== undefined ? selection.model : (existing?.defaultModel ?? null);
     const nextEffort =
@@ -7292,7 +7478,9 @@ export class PhasorRuntime {
       reasoningEffort: nextEffort,
       defaultExecutionMode: existing?.defaultExecutionMode ?? 'full-auto',
       ...(existing?.preferredTransport ? { preferredTransport: existing.preferredTransport } : {}),
-      ...(existing?.autoAcpFallback !== undefined ? { autoAcpFallback: existing.autoAcpFallback } : {})
+      ...(existing?.autoAcpFallback !== undefined
+        ? { autoAcpFallback: existing.autoAcpFallback }
+        : {})
     };
 
     this.store.saveSettings({
@@ -7305,7 +7493,10 @@ export class PhasorRuntime {
     this.broadcast({ event: 'settings.updated', payload: this.getSanitizedSettings() });
   }
 
-  private resolveUnifiedProvider(agentId: AgentId, profileId: string | null): UnifiedProvider | undefined {
+  private resolveUnifiedProvider(
+    agentId: AgentId,
+    profileId: string | null
+  ): UnifiedProvider | undefined {
     const providers = this.store.getSettings().providers ?? [];
     if (profileId?.startsWith('provider:')) {
       const provId = profileId.slice('provider:'.length);
@@ -7633,8 +7824,7 @@ export class PhasorRuntime {
 
           // Auto-approve reading Phasor's own built-in skill files without interrupting the user
           const isPhasorBuiltinSkillRead =
-            !matchedPattern &&
-            isSafePhasorBuiltinSkillReadApproval(req, { dataDir: this.dataDir });
+            !matchedPattern && isSafePhasorBuiltinSkillReadApproval(req, { dataDir: this.dataDir });
           if (isPhasorBuiltinSkillRead) {
             return { approved: true, rememberAlways: false };
           }
@@ -7694,35 +7884,41 @@ export class PhasorRuntime {
           currentParentId = reqNode.id;
           this.broadcast({ event: 'approval.requested', payload: approvalReq });
           this.log('info', 'approval', `Approval requested for ${run.agentId}: ${req.title}`);
-          this.fireWebhooks('approval.requested', `Approval Needed (${task.title})`, `${req.title}\n${req.description}`);
-
-          const result = await new Promise<{ approved: boolean; optionId?: string; rememberAlways?: boolean }>(
-            (resolve) => {
-              const onAbort = () => {
-                if (this.pendingApprovals.has(approvalId)) {
-                  this.pendingApprovals.delete(approvalId);
-                  this.broadcast({
-                    event: 'approval.resolved',
-                    payload: {
-                      ...approvalReq,
-                      status: 'rejected',
-                      resolvedAt: new Date().toISOString()
-                    }
-                  });
-                  resolve({ approved: false });
-                }
-              };
-              controller.signal.addEventListener('abort', onAbort, { once: true });
-
-              this.pendingApprovals.set(approvalId, {
-                request: approvalReq,
-                resolve: (res) => {
-                  controller.signal.removeEventListener('abort', onAbort);
-                  resolve(res);
-                }
-              });
-            }
+          this.fireWebhooks(
+            'approval.requested',
+            `Approval Needed (${task.title})`,
+            `${req.title}\n${req.description}`
           );
+
+          const result = await new Promise<{
+            approved: boolean;
+            optionId?: string;
+            rememberAlways?: boolean;
+          }>((resolve) => {
+            const onAbort = () => {
+              if (this.pendingApprovals.has(approvalId)) {
+                this.pendingApprovals.delete(approvalId);
+                this.broadcast({
+                  event: 'approval.resolved',
+                  payload: {
+                    ...approvalReq,
+                    status: 'rejected',
+                    resolvedAt: new Date().toISOString()
+                  }
+                });
+                resolve({ approved: false });
+              }
+            };
+            controller.signal.addEventListener('abort', onAbort, { once: true });
+
+            this.pendingApprovals.set(approvalId, {
+              request: approvalReq,
+              resolve: (res) => {
+                controller.signal.removeEventListener('abort', onAbort);
+                resolve(res);
+              }
+            });
+          });
 
           const decisionNode = this.appendNode({
             taskId: task.id,
@@ -7809,7 +8005,10 @@ export class PhasorRuntime {
       // max_tokens purely inside thinking before emitting the final response or html-preview).
       const finishedRunNodes = this.trees
         .list(task.id)
-        .filter((n) => n.runId === run.id && !(n.meta && (n.meta as Record<string, unknown>).parentToolUseId));
+        .filter(
+          (n) =>
+            n.runId === run.id && !(n.meta && (n.meta as Record<string, unknown>).parentToolUseId)
+        );
       const hasVisibleAssistantMsg = finishedRunNodes.some(
         (n) => n.type === 'message' && typeof n.content === 'string' && n.content.trim().length > 0
       );
@@ -7819,9 +8018,14 @@ export class PhasorRuntime {
         .reduce((sum, n) => sum + (n.content?.length ?? 0), 0);
       const toolStepCount = finishedRunNodes.filter((n) => n.type === 'tool_call').length;
 
-      if (!hasVisibleAssistantMsg && !hasErrorNode && (totalThoughtChars > 0 || toolStepCount > 0)) {
+      if (
+        !hasVisibleAssistantMsg &&
+        !hasErrorNode &&
+        (totalThoughtChars > 0 || toolStepCount > 0)
+      ) {
         const looksLikeThinkingTruncation =
-          totalThoughtChars >= 8000 || (typeof run.outputTokens === 'number' && run.outputTokens >= 15500);
+          totalThoughtChars >= 8000 ||
+          (typeof run.outputTokens === 'number' && run.outputTokens >= 15500);
         const noticeText = looksLikeThinkingTruncation
           ? `> ⚠️ **本轮思考内容过长（约 ${(totalThoughtChars / 1000).toFixed(1)}k 字符${
               run.outputTokens ? ` / 输出 ${run.outputTokens.toLocaleString()} tokens` : ''
@@ -7855,7 +8059,10 @@ export class PhasorRuntime {
       this.invalidateWorkspaceFilesCache(task.id);
       const afterFiles = listGitChangedFiles(task.worktreePath);
       const existingArtifacts = new Set(
-        this.store.listArtifacts(task.id).filter((a) => a.runId === run.id).map((a) => a.filePath)
+        this.store
+          .listArtifacts(task.id)
+          .filter((a) => a.runId === run.id)
+          .map((a) => a.filePath)
       );
       for (const file of afterFiles) {
         if (!beforeFiles.has(file) && !existingArtifacts.has(file)) {
@@ -8011,7 +8218,11 @@ export class PhasorRuntime {
       this.store.upsertRun(finalRun);
       this.broadcast({ event: 'run.updated', payload: finalRun });
       this.clearBrowserActivityIfRunEnded(task.id, finalRun.id);
-      this.log(aborted ? 'warn' : 'error', 'run', `Run ${run.id.slice(0, 8)} ${aborted ? 'cancelled' : 'failed'}: ${message}`);
+      this.log(
+        aborted ? 'warn' : 'error',
+        'run',
+        `Run ${run.id.slice(0, 8)} ${aborted ? 'cancelled' : 'failed'}: ${message}`
+      );
       if (!aborted) {
         this.fireWebhooks('run.failed', `${task.title} (failed)`, `${run.agentId}: ${message}`);
       }
@@ -8061,9 +8272,13 @@ export class PhasorRuntime {
     specialistMeta: { id: string; handle: string; nameZh: string; nameEn: string } | null;
   } {
     let agentId: AgentId = normalizeMentionAlias(rawMention) as AgentId;
-    let specialistMeta: { id: string; handle: string; nameZh: string; nameEn: string } | null = null;
+    let specialistMeta: { id: string; handle: string; nameZh: string; nameEn: string } | null =
+      null;
     let specialistPreferredModel: string | null = null;
-    const specialistMatch = matchSpecialistMention(`@${rawMention} ${body}`, this.listSpecialists());
+    const specialistMatch = matchSpecialistMention(
+      `@${rawMention} ${body}`,
+      this.listSpecialists()
+    );
     if (specialistMatch) {
       const { preset } = specialistMatch;
       const availableSet = new Set(
@@ -8086,7 +8301,9 @@ export class PhasorRuntime {
     }
     const defaults = this.resolveAgentDefaults(agentId);
     const sameAsTask = task && agentId === task.activeAgentId;
-    const profileId = sameAsTask ? (task.activeProfileId ?? defaults.profileId) : defaults.profileId;
+    const profileId = sameAsTask
+      ? (task.activeProfileId ?? defaults.profileId)
+      : defaults.profileId;
     const model = sameAsTask
       ? (task.activeModel ?? defaults.model ?? specialistPreferredModel ?? null)
       : (defaults.model ?? specialistPreferredModel ?? null);
@@ -8104,7 +8321,10 @@ export class PhasorRuntime {
       const snap = captureGitDiff(worktreePath);
       if (snap.changedFiles.length === 0) return '';
       const statTrimmed = snap.stat.trim().slice(0, 1200);
-      const fileList = snap.changedFiles.slice(0, 20).map((f) => `- ${f}`).join('\n');
+      const fileList = snap.changedFiles
+        .slice(0, 20)
+        .map((f) => `- ${f}`)
+        .join('\n');
       return `[工作区代码变更摘要 (${snap.changedFiles.length} 个文件)]\n${statTrimmed || fileList}`;
     } catch {
       return '';
@@ -8160,7 +8380,7 @@ export class PhasorRuntime {
     });
 
     let batchId: string | undefined;
-    if (normalizedSteps.length >= 2 || hasCrossAgentTarget || Boolean(callerRunId)) {
+    if (normalizedSteps.length >= 2 || hasCrossAgentTarget || callerRunId) {
       batchId = crypto.randomUUID();
       this.delegationBatches.set(batchId, {
         batchId,
@@ -8424,8 +8644,15 @@ export class PhasorRuntime {
     fallbackMode: DelegationMode,
     fallbackSteps: DelegationStepInput[],
     explicitMode: DelegationMode | null = null
-  ): { mode: DelegationMode; maxRounds?: number; steps: DelegationStepInput[]; rationale?: string } {
-    const tagMatch = rawText.match(/<phasor_delegation_plan>\s*([\s\S]*?)\s*<\/phasor_delegation_plan>/i);
+  ): {
+    mode: DelegationMode;
+    maxRounds?: number;
+    steps: DelegationStepInput[];
+    rationale?: string;
+  } {
+    const tagMatch = rawText.match(
+      /<phasor_delegation_plan>\s*([\s\S]*?)\s*<\/phasor_delegation_plan>/i
+    );
     if (!tagMatch) {
       return { mode: explicitMode ?? fallbackMode, steps: fallbackSteps };
     }
@@ -8452,9 +8679,7 @@ export class PhasorRuntime {
           : undefined;
       const maxRounds =
         typeof parsed.maxRounds === 'number' ? clampLoopMaxRounds(parsed.maxRounds) : undefined;
-      const allowedHandles = new Set(
-        fallbackSteps.map((s) => normalizeMentionAlias(s.rawMention))
-      );
+      const allowedHandles = new Set(fallbackSteps.map((s) => normalizeMentionAlias(s.rawMention)));
       const specialists = this.listSpecialists();
       for (const s of specialists) allowedHandles.add(s.handle.toLowerCase());
       for (const a of detectAgents()) allowedHandles.add(a.id.toLowerCase());
@@ -8469,7 +8694,9 @@ export class PhasorRuntime {
       const parsedSteps: DelegationStepInput[] = [];
       if (Array.isArray(parsed.steps)) {
         for (const st of parsed.steps) {
-          const rawAgent = String(st?.agent ?? '').replace(/^@/, '').trim();
+          const rawAgent = String(st?.agent ?? '')
+            .replace(/^@/, '')
+            .trim();
           const body = String(st?.prompt ?? '').trim();
           if (!rawAgent || !body) continue;
           const norm = normalizeMentionAlias(rawAgent);
@@ -8480,9 +8707,7 @@ export class PhasorRuntime {
             : Array.isArray(st?.depends_on)
               ? st.depends_on
               : [];
-          const dependsOn = rawDeps
-            .map((d) => String(d ?? '').trim())
-            .filter((d) => d.length > 0);
+          const dependsOn = rawDeps.map((d) => String(d ?? '').trim()).filter((d) => d.length > 0);
           parsedSteps.push({
             rawMention: rawAgent,
             body,
@@ -8681,7 +8906,8 @@ export class PhasorRuntime {
 
     const startMs = Date.parse(run.startedAt);
     const endMs = run.endedAt ? Date.parse(run.endedAt) : Date.now();
-    const durationMs = !Number.isNaN(startMs) && !Number.isNaN(endMs) ? Math.max(0, endMs - startMs) : 0;
+    const durationMs =
+      !Number.isNaN(startMs) && !Number.isNaN(endMs) ? Math.max(0, endMs - startMs) : 0;
     const toolCalls = runNodes.filter((n) => n.type === 'tool_call').length;
     const thoughts = runNodes.filter((n) => n.type === 'thought').length;
     const stepCount = toolCalls > 0 ? toolCalls : thoughts;
@@ -8689,7 +8915,9 @@ export class PhasorRuntime {
     const existingResultIdx = batch.results.findIndex((r) => r.runId === run.id);
     const stepId =
       batch.stepIdByRunId.get(run.id) ??
-      (typeof delNode?.meta?.delegationStepId === 'string' ? delNode.meta.delegationStepId : undefined);
+      (typeof delNode?.meta?.delegationStepId === 'string'
+        ? delNode.meta.delegationStepId
+        : undefined);
     const stepIndex =
       typeof delNode?.meta?.pipelineStepIndex === 'number'
         ? delNode.meta.pipelineStepIndex
@@ -8789,7 +9017,9 @@ export class PhasorRuntime {
 
       if (readySteps.length > 0) {
         const readyRunIds = new Set(readySteps.map((st) => st.queuedRunId));
-        batch.remainingSteps = batch.remainingSteps.filter((st) => !readyRunIds.has(st.queuedRunId));
+        batch.remainingSteps = batch.remainingSteps.filter(
+          (st) => !readyRunIds.has(st.queuedRunId)
+        );
 
         for (const nextStep of readySteps) {
           // Mark pending synchronously before setTimeout so concurrent completions cannot trigger premature synthesis
@@ -8891,7 +9121,11 @@ export class PhasorRuntime {
         .reverse()
         .find((r) => r.loopRound === currentRound && r.loopRole === 'critic');
 
-      if (latestCritic && latestCritic.status === 'completed' && latestCritic.loopVerdict === 'revise') {
+      if (
+        latestCritic &&
+        latestCritic.status === 'completed' &&
+        latestCritic.loopVerdict === 'revise'
+      ) {
         const nextRound = currentRound + 1;
         batch.loopCurrentRound = nextRound;
         const roundPlan = normalizeDelegationPlan('loop', batch.loopTemplateSteps);
@@ -9045,7 +9279,9 @@ export class PhasorRuntime {
               loopMaxRounds: maxRounds,
               loopRole: stRole,
               ...(batch.rationale ? { delegationRationale: batch.rationale } : {}),
-              ...(batch.selectionSource ? { delegationSelectionSource: batch.selectionSource } : {}),
+              ...(batch.selectionSource
+                ? { delegationSelectionSource: batch.selectionSource }
+                : {}),
               rawMention: st.rawMention,
               ...(st.capability ? { capability: st.capability } : {}),
               ...(st.ref ? { ref: st.ref } : {})
@@ -9331,7 +9567,7 @@ export class PhasorRuntime {
     }>;
   } {
     const taskId =
-      (params.taskId && params.taskId.trim()) ||
+      (params.taskId?.trim()) ||
       this.store.listTasks().find((t) => t.status === 'running')?.id ||
       this.store.listTasks()[0]?.id ||
       '';
@@ -9380,7 +9616,9 @@ export class PhasorRuntime {
           .filter((a) => a.available)
           .map((a) => a.id)
           .join(', ');
-        throw new Error(`Unknown agent "${item.agent}". Available agents: ${availableList || 'simulator'}`);
+        throw new Error(
+          `Unknown agent "${item.agent}". Available agents: ${availableList || 'simulator'}`
+        );
       }
       steps.push({
         id: item.id,
@@ -9579,7 +9817,8 @@ export class PhasorRuntime {
       delNode.content.trim() ||
       existingRun.prompt.replace(GENERIC_LEADING_MENTION_REGEX, '').trim();
     const priorContext = this.delegationPriorContextByRunId.get(runId);
-    const stepIndex = typeof meta.pipelineStepIndex === 'number' ? meta.pipelineStepIndex : undefined;
+    const stepIndex =
+      typeof meta.pipelineStepIndex === 'number' ? meta.pipelineStepIndex : undefined;
 
     this.appendNode({
       taskId: existingRun.taskId,
@@ -9604,7 +9843,8 @@ export class PhasorRuntime {
         existingQueuedNodeId: delNode.id,
         pipelineStepIndex: stepIndex,
         delegationStepId: stepId,
-        delegationStage: typeof meta.delegationStage === 'number' ? meta.delegationStage : undefined,
+        delegationStage:
+          typeof meta.delegationStage === 'number' ? meta.delegationStage : undefined,
         dependsOnStepIds: Array.isArray(meta.dependsOnStepIds)
           ? (meta.dependsOnStepIds as string[])
           : undefined,

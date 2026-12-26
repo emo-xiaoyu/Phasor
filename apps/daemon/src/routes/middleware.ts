@@ -45,9 +45,7 @@ function normalizeHostHeaderHostname(hostHeader: string | undefined): string {
 }
 
 function getHeaderValue(
-  headers:
-    | Record<string, string | string[] | undefined>
-    | ((name: string) => string | undefined),
+  headers: Record<string, string | string[] | undefined> | ((name: string) => string | undefined),
   name: string
 ): string | undefined {
   if (typeof headers === 'function') {
@@ -62,9 +60,7 @@ function getHeaderValue(
  * Such requests have socket.remoteAddress === 127.0.0.1, but MUST be treated as remote and authenticated.
  */
 export function isProxiedRequestHeaders(
-  headers:
-    | Record<string, string | string[] | undefined>
-    | ((name: string) => string | undefined)
+  headers: Record<string, string | string[] | undefined> | ((name: string) => string | undefined)
 ): boolean {
   if (
     getHeaderValue(headers, 'cf-connecting-ip') ||
@@ -85,9 +81,7 @@ export function isProxiedRequestHeaders(
 
 export function extractClientIp(
   remoteAddress: string | undefined,
-  headers:
-    | Record<string, string | string[] | undefined>
-    | ((name: string) => string | undefined)
+  headers: Record<string, string | string[] | undefined> | ((name: string) => string | undefined)
 ): string {
   const cfIp = getHeaderValue(headers, 'cf-connecting-ip')?.trim();
   if (cfIp) return cfIp;
@@ -100,9 +94,7 @@ export function extractClientIp(
 }
 
 export function detectRequestChannel(
-  headers:
-    | Record<string, string | string[] | undefined>
-    | ((name: string) => string | undefined),
+  headers: Record<string, string | string[] | undefined> | ((name: string) => string | undefined),
   remoteAddress: string | undefined
 ): 'lan' | 'tailscale' | 'cloudflare' | 'proxy' | 'local' {
   const host = normalizeHostHeaderHostname(
@@ -291,7 +283,8 @@ export function createAuthMiddleware(
     const remoteAddress = getRequestRemoteAddress(c);
     const isProxied = isProxiedRequestHeaders((name) => c.req.header(name));
     // In unit tests using app.request() without a Node socket, remoteAddress is undefined.
-    const isDirectLoopback = (!remoteAddress || isLoopbackRemoteAddress(remoteAddress)) && !isProxied;
+    const isDirectLoopback =
+      (!remoteAddress || isLoopbackRemoteAddress(remoteAddress)) && !isProxied;
 
     if (!isDirectLoopback) {
       const remoteAllowed = cfg.allowLanAccess || Boolean(cfg.remoteTunnelActive);

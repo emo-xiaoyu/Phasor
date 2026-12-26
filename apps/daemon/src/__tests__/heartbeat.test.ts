@@ -5,11 +5,7 @@ import { CreateTaskInputSchema } from '@phasor/protocol';
 import { afterEach, describe, expect, it } from 'vitest';
 import { PhasorRuntime } from '../runtime.js';
 import { createDaemonApp } from '../server.js';
-import {
-  HeartbeatScheduler,
-  matchesCron,
-  validateCronExpression
-} from '../services/heartbeat.js';
+import { HeartbeatScheduler, matchesCron, validateCronExpression } from '../services/heartbeat.js';
 import { TerminalManager } from '../terminal.js';
 
 const cleanups: Array<() => void> = [];

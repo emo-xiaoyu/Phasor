@@ -24,7 +24,9 @@ function fileToBase64(file: File): Promise<string> {
   });
 }
 
-export async function uploadFilesToDaemon(fileList: FileList | File[]): Promise<UploadedAttachment[]> {
+export async function uploadFilesToDaemon(
+  fileList: FileList | File[]
+): Promise<UploadedAttachment[]> {
   const files = Array.from(fileList);
   const uploaded: UploadedAttachment[] = [];
   for (const file of files) {
@@ -282,11 +284,7 @@ export function UserMessageWithAttachments({ content }: { content: string }) {
               className="overflow-hidden rounded-xl border border-white/20 bg-white/10 transition hover:opacity-90"
               title={img.name}
             >
-              <img
-                src={img.url}
-                alt={img.name}
-                className="max-h-40 max-w-[200px] object-cover"
-              />
+              <img src={img.url} alt={img.name} className="max-h-40 max-w-[200px] object-cover" />
             </button>
           ))}
         </div>
@@ -306,11 +304,7 @@ export function UserMessageWithAttachments({ content }: { content: string }) {
       )}
       {cleanText && <div className="whitespace-pre-wrap">{cleanText}</div>}
       {preview && (
-        <ImageLightbox
-          src={preview.src}
-          alt={preview.alt}
-          onClose={() => setPreview(null)}
-        />
+        <ImageLightbox src={preview.src} alt={preview.alt} onClose={() => setPreview(null)} />
       )}
     </div>
   );

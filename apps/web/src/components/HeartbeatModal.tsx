@@ -197,7 +197,9 @@ export function HeartbeatModal({ onClose }: { onClose: () => void }) {
               <input
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                placeholder={isZh ? '任务名称（如：每日 CI 巡检）' : 'Job name (e.g. Daily CI Patrol)'}
+                placeholder={
+                  isZh ? '任务名称（如：每日 CI 巡检）' : 'Job name (e.g. Daily CI Patrol)'
+                }
                 className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-[11px] outline-none focus:border-sky-400 focus:bg-white"
                 required
               />

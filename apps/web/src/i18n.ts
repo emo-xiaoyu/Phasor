@@ -109,7 +109,8 @@ export const MESSAGES = {
         subTopicsWarnPrefix: '该任务包含 ',
         subTopicsWarnSuffix: ' 个关联子主题',
         archiveOptionTitle: '归档（推荐 · 可随时恢复）',
-        archiveOptionDesc: '从活跃列表隐藏，保留完整对话记录、过程树与工作区；随时可在侧边栏「已归档」一键恢复。',
+        archiveOptionDesc:
+          '从活跃列表隐藏，保留完整对话记录、过程树与工作区；随时可在侧边栏「已归档」一键恢复。',
         permanentOptionTitle: '彻底删除（不可恢复）',
         permanentOptionDesc: '永久清除该任务记录、运行历史与隔离 Worktree，删除后无法找回。',
         confirmArchive: '归档保留',
@@ -220,7 +221,8 @@ export const MESSAGES = {
     chat: {
       welcomeBadge: '本地优先 · 多 Agent 协同工作台',
       welcomeTitle: '以光学精度编排你的 AI 编程团队',
-      welcomeDesc: '在聊天流、任务看板与空间画布之间无缝切换，并在右侧工作台随时查看激光过程树与交付物。',
+      welcomeDesc:
+        '在聊天流、任务看板与空间画布之间无缝切换，并在右侧工作台随时查看激光过程树与交付物。',
       agentReady: '就绪',
       agentMissing: '未安装',
       demoTreeTitle: '体验激光过程树',
@@ -436,7 +438,8 @@ export const MESSAGES = {
       zoomResetTip: '重置为 100%',
       zoomInTip: '放大画布',
       emptyCanvasTitle: '无限会话画布',
-      emptyCanvasDesc: '将多个会话同时铺开在画布中，支持独立流式对话、八向缩放、2×2 排版与并发广播对比。',
+      emptyCanvasDesc:
+        '将多个会话同时铺开在画布中，支持独立流式对话、八向缩放、2×2 排版与并发广播对比。',
       populateRecentBtn: '一键载入最近会话'
     },
     inspector: {
@@ -701,7 +704,8 @@ export const MESSAGES = {
       reasoningSilentDetail: '该推理阶段模型未推送明文思考流，已自动记录耗时与后续步骤',
       subagentRunningSingle: '后台子智能体执行中：{role}',
       subagentRunningMulti: '{n} 个后台子智能体并行执行中：{roles}',
-      subagentWaitingNote: '子智能体正在独立子会话中检索与分析代码，完成后将自动唤醒主会话输出完整结果（CLI 子会话中间步骤不单独流式推送）。',
+      subagentWaitingNote:
+        '子智能体正在独立子会话中检索与分析代码，完成后将自动唤醒主会话输出完整结果（CLI 子会话中间步骤不单独流式推送）。',
       subagentTaskBrief: '委派任务说明',
       subagentWakeupBadge: '子任务返回',
       subagentWakeupTarget: '已接收后台子智能体汇报，继续汇总分析',
@@ -846,7 +850,14 @@ export const MESSAGES = {
         configDesc: '设置此 Agent 新建任务时的默认模型、推理强度与权限模式。',
         defaultModel: '默认模型',
         reasoningEffort: '推理强度',
-        efforts: { low: '低', medium: '中', high: '高', xhigh: '超高', max: '极高', ultra: '超极高' },
+        efforts: {
+          low: '低',
+          medium: '中',
+          high: '高',
+          xhigh: '超高',
+          max: '极高',
+          ultra: '超极高'
+        },
         defaultMode: '默认权限模式',
         openConfigFile: '打开配置文件',
         transportLabel: '通信协议通道',
@@ -895,7 +906,8 @@ export const MESSAGES = {
         acpBadgeCustom: '自定义 ACP',
         acpBadgeBuiltin: '内置引擎',
         customAcpModalTitle: '注册标准 ACP 智能体',
-        customAcpModalSubtitle: '遵循 Phasor ACP 标准（JSON-RPC 2.0 / stdio），无需改代码即可接入任意 ACP 兼容 CLI。',
+        customAcpModalSubtitle:
+          '遵循 Phasor ACP 标准（JSON-RPC 2.0 / stdio），无需改代码即可接入任意 ACP 兼容 CLI。',
         customAcpPresetsLabel: '快速模板（点击填充）',
         customAcpIdLabel: '智能体 ID',
         customAcpNameLabel: '显示名称',
@@ -1026,7 +1038,8 @@ export const MESSAGES = {
       },
       projectsTab: {
         title: '项目库与快捷指令',
-        subtitle: '收藏常用 Git 仓库以在新建任务时一键填充，并管理可在聊天框通过 / 唤起的提示词模板。',
+        subtitle:
+          '收藏常用 Git 仓库以在新建任务时一键填充，并管理可在聊天框通过 / 唤起的提示词模板。',
         projectsTitle: '常用项目仓库',
         addProject: '添加项目',
         projName: '项目名称',
@@ -1043,7 +1056,8 @@ export const MESSAGES = {
       },
       skillsTab: {
         title: '技能管理 (Skills)',
-        subtitle: '自动扫描本机 ~/.agents、~/.claude、~/.codex、~/.gemini、~/.pi、~/.codebuddy、~/.workbuddy、~/.omp、~/.grok 与 Phasor 自定义技能包，支持预览与一键转为 /快捷指令。',
+        subtitle:
+          '自动扫描本机 ~/.agents、~/.claude、~/.codex、~/.gemini、~/.pi、~/.codebuddy、~/.workbuddy、~/.omp、~/.grok 与 Phasor 自定义技能包，支持预览与一键转为 /快捷指令。',
         searchPlaceholder: '搜索技能名称或描述...',
         allSources: '全部来源',
         newSkill: '新建自定义 Skill',
@@ -1061,7 +1075,8 @@ export const MESSAGES = {
       },
       mcpTab: {
         title: 'MCP 服务管理',
-        subtitle: '汇总展示各本机 CLI 已配置的 MCP 服务（自动脱敏密钥），支持实时握手探测与自定义 MCP 一键同步。',
+        subtitle:
+          '汇总展示各本机 CLI 已配置的 MCP 服务（自动脱敏密钥），支持实时握手探测与自定义 MCP 一键同步。',
         refreshBtn: '重新扫描',
         syncBtn: '一键同步至本机 CLI',
         syncSuccess: '已同步至：',
@@ -1079,9 +1094,11 @@ export const MESSAGES = {
       },
       channelsTab: {
         title: '手机与远程访问',
-        subtitle: '在手机浏览器或 PWA 上实时查看并操控本机桌面任务会话，所有 Agent 仍在桌面端执行。',
+        subtitle:
+          '在手机浏览器或 PWA 上实时查看并操控本机桌面任务会话，所有 Agent 仍在桌面端执行。',
         lanTitle: '局域网直连（同 Wi-Fi）',
-        lanDesc: '开启后自动无损热切换监听 0.0.0.0（无需重启桌面端，不中断运行中任务），同 Wi-Fi 下扫码即连。',
+        lanDesc:
+          '开启后自动无损热切换监听 0.0.0.0（无需重启桌面端，不中断运行中任务），同 Wi-Fi 下扫码即连。',
         allowLanLabel: '允许局域网 (0.0.0.0) 访问',
         requireTokenLabel: '强制配对令牌校验（推荐）',
         tokenPlaceholder: '访问令牌（可选）',
@@ -1093,15 +1110,18 @@ export const MESSAGES = {
         rebinding: '正在热切换网络监听...',
         rebindNow: '立即同步监听',
         needsRebindHint: '监听地址与配置不一致，点击立即生效。',
-        firewallHint: 'Windows 提示：若同 Wi-Fi 下手机仍无法打开局域网地址，请在 Windows 防火墙放行入站 TCP 端口，或直接使用下方外网 HTTPS 隧道（无需放行防火墙）。',
+        firewallHint:
+          'Windows 提示：若同 Wi-Fi 下手机仍无法打开局域网地址，请在 Windows 防火墙放行入站 TCP 端口，或直接使用下方外网 HTTPS 隧道（无需放行防火墙）。',
         physicalNic: '局域网',
         tailscaleNic: 'Tailscale',
         virtualNic: '虚拟网卡',
         tunnelsTitle: '离开局域网：外网 HTTPS 穿透（4G / 5G 随时连）',
-        tunnelsDesc: '无需公网 IP 或自建服务器，直接将本机桌面 Daemon 代理为受配对令牌保护的 HTTPS 入口。',
+        tunnelsDesc:
+          '无需公网 IP 或自建服务器，直接将本机桌面 Daemon 代理为受配对令牌保护的 HTTPS 入口。',
         probeTunnels: '刷新状态',
         cfTitle: 'Cloudflare HTTPS 隧道',
-        cfDesc: '支持免注册临时公网地址，或填入自有 Named Tunnel Token 绑定永久固定域名（桌面重启免重扫）。',
+        cfDesc:
+          '支持免注册临时公网地址，或填入自有 Named Tunnel Token 绑定永久固定域名（桌面重启免重扫）。',
         cfQuickTab: '临时地址（免配置）',
         cfNamedTab: '固定域名（免重扫）',
         cfPublicUrlPlaceholder: '固定公网域名，如 https://phasor.yourdomain.com',
@@ -1126,7 +1146,8 @@ export const MESSAGES = {
         tsNotConnected: '未连接',
         tsNotFound: '未安装',
         pairTitle: '手机扫码一键配对',
-        pairDesc: '生成 5 分钟有效的一次性 6 位配对码与二维码；可切换外网 HTTPS 或局域网地址，手机扫码自动换取独立设备会话。',
+        pairDesc:
+          '生成 5 分钟有效的一次性 6 位配对码与二维码；可切换外网 HTTPS 或局域网地址，手机扫码自动换取独立设备会话。',
         generatePairQr: '生成配对二维码',
         refreshPairQr: '刷新配对码',
         rotateToken: '吊销全部设备',
@@ -1141,7 +1162,8 @@ export const MESSAGES = {
           lan: '局域网 Wi-Fi',
           loopback: '本机回环'
         },
-        pwaTip: '小技巧：在手机 Safari / Chrome 打开并配对后，点击浏览器菜单「添加到主屏幕」，即可像原生 App 一样全屏运行。',
+        pwaTip:
+          '小技巧：在手机 Safari / Chrome 打开并配对后，点击浏览器菜单「添加到主屏幕」，即可像原生 App 一样全屏运行。',
         pairedDevicesTitle: '已配对设备管理',
         pairedDevicesDesc: '每台手机拥有独立加密会话令牌，可随时单独踢下线而不影响其他设备。',
         noPairedDevices: '暂无已配对的远程设备。生成二维码并用手机扫码后将显示在此处。',
@@ -1167,7 +1189,8 @@ export const MESSAGES = {
         title: '远程连接 (WSL / SSH)',
         subtitle: '探测本机 WSL2 发行版、管理 SSH 远程主机，并一键桥接拉起远端 Phasor Daemon。',
         targetsTitle: '运行环境目标（RuntimeTarget）',
-        targetsSubtitle: '点击即可通过 WSL 桥接或 SSH 隧道拉起并切换至对应环境的 Daemon，无缝操作远端仓库与 Agent CLI。',
+        targetsSubtitle:
+          '点击即可通过 WSL 桥接或 SSH 隧道拉起并切换至对应环境的 Daemon，无缝操作远端仓库与 Agent CLI。',
         refreshTargets: '刷新目标',
         localLabel: '本机 Daemon',
         activeBadge: '当前使用中',
@@ -1238,9 +1261,11 @@ export const MESSAGES = {
         traceIconLabel: '执行过程图标预设',
         traceIconDesc: '自定义对话流中思考、命令、文件编辑、Skill、MCP 等中间步骤的图标与配色风格',
         delegationHubLabel: '主会话派发图标样式',
-        delegationHubDesc: '自定义多智能体派发卡片左侧主会话节点图标，支持执行中 / 已完成 / 执行失败 / 限流中断四态联动',
+        delegationHubDesc:
+          '自定义多智能体派发卡片左侧主会话节点图标，支持执行中 / 已完成 / 执行失败 / 限流中断四态联动',
         chatBubbleStyleLabel: '用户消息气泡样式',
-        chatBubbleStyleDesc: '自定义对话流中用户提问气泡的视觉风格（气泡下方不再重复展示 Agent 与模型）',
+        chatBubbleStyleDesc:
+          '自定义对话流中用户提问气泡的视觉风格（气泡下方不再重复展示 Agent 与模型）',
         chatBubbleStyles: {
           'porcelain-pill': { name: '瓷感柔雾胶囊', desc: '柔和冷灰底、右下微收角' },
           'porcelain-card': { name: '白瓷轻浮雕卡', desc: '纯白底 + 细瓷边 + 柔和阴影（默认）' },
@@ -1279,7 +1304,8 @@ export const MESSAGES = {
       },
       botTab: {
         title: 'Phasor Bot 个人助手中枢',
-        subtitle: '可一键启停的私人调度官：全局拆解建卡、按额度智能指派、后台主动巡检自愈与桌面/IM 双向分身。',
+        subtitle:
+          '可一键启停的私人调度官：全局拆解建卡、按额度智能指派、后台主动巡检自愈与桌面/IM 双向分身。',
         masterTitle: '启用常驻个人助手 (Phasor Bot)',
         masterDesc: '开启后将在后台运行主动巡检与 IM 监听；关闭时零后台资源占用，可随时一键恢复。',
         onlineBadge: '在线值守中',
@@ -1322,7 +1348,8 @@ export const MESSAGES = {
         autoHealLabel: '异常/限流自动诊断与自愈交棒',
         autoBriefingLabel: '支持随时一键生成研发进展简报',
         imTitle: '桌面端 + 飞书 / Telegram 双向分身同步',
-        imDesc: '桌面端与手机 IM 共享同一助手上下文，在飞书或 Telegram 发消息即可建卡、查进度与批权限。',
+        imDesc:
+          '桌面端与手机 IM 共享同一助手上下文，在飞书或 Telegram 发消息即可建卡、查进度与批权限。',
         syncLabel: '桌面端与 IM 通道共享同一助手上下文与主动告警推送',
         telegramTitle: 'Telegram Bot (Long Polling 长连接，免公网 IP)',
         telegramEnable: '启用 Telegram 同步',
@@ -1338,7 +1365,8 @@ export const MESSAGES = {
         feishuLongConnLabel: '启用飞书 WebSocket 长连接（免公网 IP，自动接收消息与审批卡片点击）',
         feishuChatIdLabel: '默认飞书群 / 会话 chat_id（可选）',
         feishuWsLive: '长连接在线',
-        approvalCardHint: '权限审批请求将自动推送为交互式按钮卡片（支持一键允许 / 始终允许 / 拒绝）。',
+        approvalCardHint:
+          '权限审批请求将自动推送为交互式按钮卡片（支持一键允许 / 始终允许 / 拒绝）。',
         testBtn: '测试连通性',
         saveBtn: '保存助手配置'
       }
@@ -1382,7 +1410,8 @@ export const MESSAGES = {
         '记住：默认使用 TypeScript 严格模式并保持中文注释精简'
       ],
       repoTargetLabel: '目标仓库',
-      inputPlaceholder: '对 Phasor Bot 说一句话（支持自然语言拆解建卡、/brief、/patrol、记住：...）',
+      inputPlaceholder:
+        '对 Phasor Bot 说一句话（支持自然语言拆解建卡、/brief、/patrol、记住：...）',
       sendBtn: '发送',
       stopBtn: '停止',
       executedBadge: '已执行',
@@ -1459,7 +1488,8 @@ export const MESSAGES = {
         settingsTip: '无法完成设置'
       },
       group: {
-        emptyHint: '在协作群组中直接提出目标，主协调 Bot 会自动分派成员协同，或用 @名称 / @everyone 点名。',
+        emptyHint:
+          '在协作群组中直接提出目标，主协调 Bot 会自动分派成员协同，或用 @名称 / @everyone 点名。',
         inputPlaceholder: '有问题尽管问，@ 提及成员或 / 执行快捷指令',
         replyTarget: '协调官',
         members: '群成员',
@@ -1580,16 +1610,21 @@ export const MESSAGES = {
       finish: '开始使用 Phasor',
       welcomeBadge: '首次开启 · 入门引导',
       welcomeTitle: '欢迎来到 Phasor',
-      welcomeSubtitle: '本地优先的多 Agent 编排与交付工作台。统一调度多引擎、隔离 Git Worktree、实时掌控每一步执行。',
+      welcomeSubtitle:
+        '本地优先的多 Agent 编排与交付工作台。统一调度多引擎、隔离 Git Worktree、实时掌控每一步执行。',
       languageLabel: '界面语言',
       feature1Title: '多引擎统一接入',
-      feature1Desc: '原生 ACP 与混合桥接并存，一键管理 Antigravity、Claude Code、Codex、Gemini 等引擎与账号池。',
+      feature1Desc:
+        '原生 ACP 与混合桥接并存，一键管理 Antigravity、Claude Code、Codex、Gemini 等引擎与账号池。',
       feature2Title: '并行编排与协作子主题',
-      feature2Desc: '用 @agent 发起并行/串行/DAG 委派，或一键派生隔离 Git Worktree 子主题分屏协同。',
+      feature2Desc:
+        '用 @agent 发起并行/串行/DAG 委派，或一键派生隔离 Git Worktree 子主题分屏协同。',
       feature3Title: '全链路可观测工作台',
-      feature3Desc: '聊天流、任务看板、空间画布三视图同步，右下角 5 合 1 检查器集成文件、Git、过程树、浏览器与终端。',
+      feature3Desc:
+        '聊天流、任务看板、空间画布三视图同步，右下角 5 合 1 检查器集成文件、Git、过程树、浏览器与终端。',
       enginesTitle: '检测你的 Agent 引擎',
-      enginesSubtitle: 'Phasor 已自动扫描本机可用的 Agent CLI。你可以直接继续，或随时前往设置安装与登录更多引擎。',
+      enginesSubtitle:
+        'Phasor 已自动扫描本机可用的 Agent CLI。你可以直接继续，或随时前往设置安装与登录更多引擎。',
       enginesReadyCount: '已就绪 {count} 个引擎',
       enginesNoneReady: '暂未检测到已登录的外部引擎，可先体验设置安装或配置服务商 API Key',
       engineStatusReady: '已就绪',
@@ -1600,15 +1635,20 @@ export const MESSAGES = {
       workflowsTitle: '核心工作流速览',
       workflowsSubtitle: '掌握以下 4 个高频能力，即可高效驾驭多 Agent 协同开发。',
       wf1Title: '轻量会话 vs 工程任务',
-      wf1Desc: '「会话」适合随时提问与轻量调试；「任务」自动创建隔离 Git Worktree 分支，安全修改代码并一键合并。',
+      wf1Desc:
+        '「会话」适合随时提问与轻量调试；「任务」自动创建隔离 Git Worktree 分支，安全修改代码并一键合并。',
       wf2Title: '@agent 委派与分屏子主题',
-      wf2Desc: '在输入框中 @claude @codex 同时委派多引擎并查看详情抽屉；复杂改动可「+ 新建子主题」并行交付。',
+      wf2Desc:
+        '在输入框中 @claude @codex 同时委派多引擎并查看详情抽屉；复杂改动可「+ 新建子主题」并行交付。',
       wf3Title: '三视图与 5 合 1 检查器',
-      wf3Desc: '顶部切换聊天流 / 看板 / 空间画布，底部状态栏随时呼出文件、Git Diff、过程树、内置浏览器与终端。',
+      wf3Desc:
+        '顶部切换聊天流 / 看板 / 空间画布，底部状态栏随时呼出文件、Git Diff、过程树、内置浏览器与终端。',
       wf4Title: '个人助手 Bot 与内置生态',
-      wf4Desc: '内置 47 项 MCP 工具与自动同步 Skills，开启 Bot 即可定时巡检、生成日报并联动桌面/移动端。',
+      wf4Desc:
+        '内置 47 项 MCP 工具与自动同步 Skills，开启 Bot 即可定时巡检、生成日报并联动桌面/移动端。',
       readyTitle: '一切就绪，开启首次任务',
-      readySubtitle: '选择一个快捷入口立即开始，或直接进入工作台。随时可从左下角菜单重温「入门引导」与查看「里程碑」。',
+      readySubtitle:
+        '选择一个快捷入口立即开始，或直接进入工作台。随时可从左下角菜单重温「入门引导」与查看「里程碑」。',
       actionNewSessionTitle: '新建轻量会话',
       actionNewSessionDesc: '立刻和 Agent 开始对话、探索代码或委派分析。',
       actionNewTaskTitle: '新建工程任务',
@@ -1680,7 +1720,8 @@ export const MESSAGES = {
     },
     miniHud: {
       title: '桌面浮窗与灵动 Bot (Mini HUD)',
-      subtitle: '最小化或后台运行时，在桌面边缘展示可交互的 12 品牌灵动小灵与 8 种精选浮窗形态，支持丝滑展开预览、内联委派/子主题联动与聊天室围观插话。',
+      subtitle:
+        '最小化或后台运行时，在桌面边缘展示可交互的 12 品牌灵动小灵与 8 种精选浮窗形态，支持丝滑展开预览、内联委派/子主题联动与聊天室围观插话。',
       showDesktopPreview: '弹出桌面悬窗试看',
       hideDesktopPreview: '收起桌面悬窗',
       openWebPreview: '新窗口试看浮窗',
@@ -1720,19 +1761,22 @@ export const MESSAGES = {
       toggleCollabTheater: '多 Agent 并发/传话时展示宣瓷光丝流剧场',
       toggleAutoFold: '全员闲置时自动收拢为 4px 磁吸呼吸边线',
       formsTitle: '8 种精选桌面最小化浮窗形态（图形化预览 · 一键切换）',
-      formsDesc: '点击任意形态卡片立即切换并在上方舞台实时预览；所有 8 种形态均已适配四条屏幕边缘、拖拽投喂与宣瓷光丝流协作。',
+      formsDesc:
+        '点击任意形态卡片立即切换并在上方舞台实时预览；所有 8 种形态均已适配四条屏幕边缘、拖拽投喂与宣瓷光丝流协作。',
       formGroupClassic: '经典核心形态（4 款）',
       formGroupDesktop: '桌面创意形态（6 款）',
       formGroupExperimental: '灵动实验形态（6 款）',
       agentsRosterTitle: '自定义展示 Agent 与排序',
-      agentsRosterDesc: '自由勾选要在桌面浮窗中亮相的品牌 Agent（含 Qwen 与自定义 ACP 智能体）并调整先后顺序。',
+      agentsRosterDesc:
+        '自由勾选要在桌面浮窗中亮相的品牌 Agent（含 Qwen 与自定义 ACP 智能体）并调整先后顺序。',
       filterPinned: '按勾选展示',
       filterActiveFirst: '活跃优先置顶',
       filterActiveOnly: '仅显示活跃',
       moveUp: '前移',
       moveDown: '后移',
       collabPreviewTitle: '多 Agent 宣瓷光丝流协作剧场',
-      collabPreviewDesc: '当 Agent 之间互相委派、接力交棒、多路并行或圆桌群聊时，自动播放渐变光丝流与矢量声纹联动演出。',
+      collabPreviewDesc:
+        '当 Agent 之间互相委派、接力交棒、多路并行或圆桌群聊时，自动播放渐变光丝流与矢量声纹联动演出。',
       collabRelay: '宣瓷光丝委派',
       collabHandoff: '光珠接力交棒',
       collabParallel: '多路扇出协同',
@@ -1875,7 +1919,8 @@ export const MESSAGES = {
       loadingView: 'Loading module...',
       errorBoundary: {
         title: 'View failed to render',
-        subtitle: 'The error is isolated to this panel; background runs and other views remain unaffected.',
+        subtitle:
+          'The error is isolated to this panel; background runs and other views remain unaffected.',
         retry: 'Retry View',
         reload: 'Reload Workbench'
       },
@@ -1930,7 +1975,8 @@ export const MESSAGES = {
       emptyArchived: 'No archived items',
       deletePermanently: 'Delete permanently',
       archivedBannerTitle: 'This item is archived',
-      archivedBannerDesc: 'Hidden from your active sidebar list while keeping full chat history and workspace intact.',
+      archivedBannerDesc:
+        'Hidden from your active sidebar list while keeping full chat history and workspace intact.',
       restoreAllArchived: 'Restore All',
       taskDeleteModal: {
         titleTask: 'Remove Task',
@@ -1938,14 +1984,17 @@ export const MESSAGES = {
         archivedTitleTask: 'Permanently Delete Archived Task',
         archivedTitleSession: 'Permanently Delete Archived Session',
         subtitle: 'Choose to archive safely (recommended) or permanently delete:',
-        archivedSubtitle: 'This item is currently archived. You can restore it or delete it permanently:',
+        archivedSubtitle:
+          'This item is currently archived. You can restore it or delete it permanently:',
         runningWarn: 'An agent run is currently active and will be stopped.',
         subTopicsWarnPrefix: 'This task has ',
         subTopicsWarnSuffix: ' linked sub-topic(s)',
         archiveOptionTitle: 'Archive (Recommended · Restorable)',
-        archiveOptionDesc: 'Hides from the active list while preserving chat history, process tree, and workspace. Restore anytime from Archived.',
+        archiveOptionDesc:
+          'Hides from the active list while preserving chat history, process tree, and workspace. Restore anytime from Archived.',
         permanentOptionTitle: 'Delete Permanently (Irreversible)',
-        permanentOptionDesc: 'Permanently deletes this record, run history, and isolated worktree. This cannot be undone.',
+        permanentOptionDesc:
+          'Permanently deletes this record, run history, and isolated worktree. This cannot be undone.',
         confirmArchive: 'Archive',
         confirmDelete: 'Delete Permanently',
         restoreNow: 'Restore to Active',
@@ -2054,26 +2103,33 @@ export const MESSAGES = {
     chat: {
       welcomeBadge: 'Local-First Multi-Agent Workbench',
       welcomeTitle: 'Orchestrate Coding Agents with Precision',
-      welcomeDesc: 'Switch effortlessly between Chat, Task Board, and Spatial Canvas with the Laser Process Tree always at hand on the right.',
+      welcomeDesc:
+        'Switch effortlessly between Chat, Task Board, and Spatial Canvas with the Laser Process Tree always at hand on the right.',
       agentReady: 'Ready',
       agentMissing: 'Not found',
       demoTreeTitle: 'Try Laser Process Tree',
-      demoTreeDesc: 'Launch a live run and watch the laser beam flow & deliverable lineage in real time.',
+      demoTreeDesc:
+        'Launch a live run and watch the laser beam flow & deliverable lineage in real time.',
       demoQuotaTitle: 'Test Quota Handover',
       demoQuotaDesc: 'Simulate a rate-limit alert and hand off context smoothly to a backup agent.',
       demoCustomTitle: 'New Custom Task',
-      demoCustomDesc: 'Point to any local Git repo, spin up an isolated worktree, and pick Claude / Codex / Pi.',
+      demoCustomDesc:
+        'Point to any local Git repo, spin up an isolated worktree, and pick Claude / Codex / Pi.',
       demoTreeTaskTitle: 'Laser Tree & Deliverable Demo',
-      demoTreeTaskDesc: 'Run a live simulated agent step, inspect the laser process tree, and trace deliverables.',
-      demoTreePrompt: 'Analyze the workspace architecture and generate a structured deliverable summary.',
+      demoTreeTaskDesc:
+        'Run a live simulated agent step, inspect the laser process tree, and trace deliverables.',
+      demoTreePrompt:
+        'Analyze the workspace architecture and generate a structured deliverable summary.',
       demoQuotaTaskTitle: 'Quota Limit Handover Drill',
-      demoQuotaTaskDesc: 'Trigger a simulated quota limit and practice continuous handover to another profile.',
+      demoQuotaTaskDesc:
+        'Trigger a simulated quota limit and practice continuous handover to another profile.',
       demoQuotaPrompt: 'Simulate quota limit exhaustion so I can test continuous handover.',
       handoverBtn: 'Handover / Switch',
       stopBtn: 'Stop',
       steerBtn: 'Steer',
       queueBtn: 'Queue',
-      rateLimitBanner: 'Active agent hit quota limit. Switch profile or hand off to another agent without losing context.',
+      rateLimitBanner:
+        'Active agent hit quota limit. Switch profile or hand off to another agent without losing context.',
       handoverNow: 'Handover Now',
       targetAgent: 'Target Agent',
       targetProfile: 'Quota / Env Profile',
@@ -2097,18 +2153,22 @@ export const MESSAGES = {
       undoToHere: 'Undo to this point',
       errorRecovery: {
         authExpiredTitle: 'Authentication Required',
-        authExpiredHint: 'Account credentials may have expired or are missing. Re-authenticate or switch accounts and retry.',
+        authExpiredHint:
+          'Account credentials may have expired or are missing. Re-authenticate or switch accounts and retry.',
         reloginBtn: 'Re-authenticate',
         contextOverflowTitle: 'Context Window Exceeded',
-        contextOverflowHint: 'Conversation history exceeds the model context window. Compact context first and continue.',
+        contextOverflowHint:
+          'Conversation history exceeds the model context window. Compact context first and continue.',
         compactBtn: 'Compact Context (/compact)',
         compactingBtn: 'Compacting...',
         modelUnavailableTitle: 'Model Unavailable',
-        modelUnavailableHint: 'The selected model is unavailable on this account or provider. Reset to default model and retry.',
+        modelUnavailableHint:
+          'The selected model is unavailable on this account or provider. Reset to default model and retry.',
         resetModelBtn: 'Reset to Default Model',
         modelResetDone: 'Reset to default model',
         rateLimitedTitle: 'Rate Limit / Quota Exhausted',
-        rateLimitedHint: 'This account hit a rate limit or exhausted quota. Check account quotas or switch accounts.',
+        rateLimitedHint:
+          'This account hit a rate limit or exhausted quota. Check account quotas or switch accounts.',
         openAccountsBtn: 'Check Accounts & Quotas'
       }
     },
@@ -2270,7 +2330,8 @@ export const MESSAGES = {
       zoomResetTip: 'Reset to 100%',
       zoomInTip: 'Zoom In',
       emptyCanvasTitle: 'Infinite Session Canvas',
-      emptyCanvasDesc: 'Arrange multiple live agent sessions side by side with independent streaming, resizing, 2×2 auto-layout, and parallel broadcast.',
+      emptyCanvasDesc:
+        'Arrange multiple live agent sessions side by side with independent streaming, resizing, 2×2 auto-layout, and parallel broadcast.',
       populateRecentBtn: 'Load Recent Sessions'
     },
     inspector: {
@@ -2286,12 +2347,16 @@ export const MESSAGES = {
       refreshBtn: 'Refresh',
       noDiff: 'No unstaged git diff in this worktree.',
       openBtn: 'Open',
-      previewEmpty: 'Enter a local dev server URL (e.g. http://localhost:3000) to preview live changes side by side.',
+      previewEmpty:
+        'Enter a local dev server URL (e.g. http://localhost:3000) to preview live changes side by side.',
       pickElementBtn: 'Pick Element',
-      pickElementTip: 'Pick any page element to send its exact source location, styles, and DOM to the agent',
-      pickingElementHint: 'Picker active: click any element in the page below (press Esc to cancel)',
+      pickElementTip:
+        'Pick any page element to send its exact source location, styles, and DOM to the agent',
+      pickingElementHint:
+        'Picker active: click any element in the page below (press Esc to cancel)',
       pickElementCancel: 'Cancel',
-      pickElementUnsupported: 'Element picking is only available in the Phasor desktop built-in browser.',
+      pickElementUnsupported:
+        'Element picking is only available in the Phasor desktop built-in browser.',
       pickedSendToAgent: 'Send to Agent',
       pickedSentBadge: 'Attached to chat',
       pickedContinueBtn: 'Pick another',
@@ -2300,14 +2365,17 @@ export const MESSAGES = {
       pickedOpenSourceTip: 'Open source file in Files panel',
       pickedContextChipLabel: 'Browser element',
       browserTakeControlBtn: 'Take Control',
-      browserTakeControlTip: 'Pause agent browser actions for this task so you can interact manually',
+      browserTakeControlTip:
+        'Pause agent browser actions for this task so you can interact manually',
       browserResumeAgentBtn: 'Resume Agent',
-      browserHandoffDefaultReason: 'Agent requested manual interaction on this page (e.g. login or verification)',
+      browserHandoffDefaultReason:
+        'Agent requested manual interaction on this page (e.g. login or verification)',
       browserUserControlNotice: 'You are in control — mutating agent browser actions are locked',
       browserAgentTabBadge: 'Agent',
       browserProfileLabel: 'Profile',
       browserSaveRecipeBtn: 'Save Recipe',
-      browserSaveRecipeTip: 'Save recent browser actions from this task as a reusable automation recipe',
+      browserSaveRecipeTip:
+        'Save recent browser actions from this task as a reusable automation recipe',
       browserSaveRecipeSaved: 'Recipe saved',
       browserSaveRecipeEmpty: 'No recorded browser steps for this task yet',
       browserRecipesSection: 'Saved Recipes',
@@ -2404,7 +2472,8 @@ export const MESSAGES = {
       defaultAccount: 'Default Account',
       refreshAgents: 'Refresh Local Agents',
       refreshingAgents: 'Probing...',
-      agentSwitchAutoContextHint: 'Switching automatically carries prior context & changed files on next send',
+      agentSwitchAutoContextHint:
+        'Switching automatically carries prior context & changed files on next send',
       agentSwitchContextBadge: 'Next send will auto-include prior context & changed files',
       loginInTerminal: 'Sign in via Terminal',
       effortTip: 'Reasoning Effort',
@@ -2530,12 +2599,15 @@ export const MESSAGES = {
       waitingNextStep: 'Continuing reasoning, waiting for subagents or tools...',
       executingPlanPrefix: 'Executing: ',
       thoughtFor: 'Thought for',
-      internalReasoningNote: 'Raw chain-of-thought text is hidden by the model/CLI; only reasoning duration and tool steps are reported',
+      internalReasoningNote:
+        'Raw chain-of-thought text is hidden by the model/CLI; only reasoning duration and tool steps are reported',
       reasoningIntervalNext: 'Followed by',
-      reasoningSilentDetail: 'No plaintext thought stream was emitted in this interval; duration and next step were captured',
+      reasoningSilentDetail:
+        'No plaintext thought stream was emitted in this interval; duration and next step were captured',
       subagentRunningSingle: 'Subagent running in background: {role}',
       subagentRunningMulti: '{n} subagents running in parallel: {roles}',
-      subagentWaitingNote: 'Subagent is analyzing in an isolated child session and will wake the main session with full results upon completion (intermediate child steps are not streamed separately by the CLI).',
+      subagentWaitingNote:
+        'Subagent is analyzing in an isolated child session and will wake the main session with full results upon completion (intermediate child steps are not streamed separately by the CLI).',
       subagentTaskBrief: 'Delegated Task Brief',
       subagentWakeupBadge: 'Subagent Wakeup',
       subagentWakeupTarget: 'Received background subagent report, resuming synthesis',
@@ -2595,7 +2667,8 @@ export const MESSAGES = {
       subagentStepsTitle: 'Subagent Execution Trace',
       subagentOpenSession: 'Open Child Session',
       subagentLoadingTrace: 'Loading subagent execution trace...',
-      subagentNoTraceYet: 'No internal subagent steps captured yet (some CLIs only return a summary).',
+      subagentNoTraceYet:
+        'No internal subagent steps captured yet (some CLIs only return a summary).',
       subagentRawPayload: 'Raw Input & Output',
       inputParams: 'Input',
       outputResult: 'Output',
@@ -2680,7 +2753,14 @@ export const MESSAGES = {
         configDesc: 'Default model, reasoning effort, and permission mode for new tasks.',
         defaultModel: 'Default Model',
         reasoningEffort: 'Reasoning Effort',
-        efforts: { low: 'Low', medium: 'Medium', high: 'High', xhigh: 'XHigh', max: 'Max', ultra: 'Ultra' },
+        efforts: {
+          low: 'Low',
+          medium: 'Medium',
+          high: 'High',
+          xhigh: 'XHigh',
+          max: 'Max',
+          ultra: 'Ultra'
+        },
         defaultMode: 'Default Permission Mode',
         openConfigFile: 'Open Config File',
         transportLabel: 'Transport Protocol',
@@ -2691,7 +2771,8 @@ export const MESSAGES = {
         transportHintNativeDefault:
           'Recommended: Native. Both channels support live thinking & tools; ACP requires an external bridge and auto-falls back to Native if absent.',
         installCardTitle: 'CLI Runtime Not Installed',
-        installCardDesc: 'Download and install the official CLI locally with 1 click; Phasor will auto-detect it immediately.',
+        installCardDesc:
+          'Download and install the official CLI locally with 1 click; Phasor will auto-detect it immediately.',
         oneClickInstall: 'One-Click Install',
         reinstallCli: 'Reinstall / Update',
         installingCli: 'Installing...',
@@ -2719,7 +2800,8 @@ export const MESSAGES = {
         newVersionBadge: 'Update',
         upToDateBadge: 'Up to date',
         updateCardTitle: 'New Version Available',
-        updateCardDesc: 'A newer CLI version is available upstream. Click to upgrade automatically.',
+        updateCardDesc:
+          'A newer CLI version is available upstream. Click to upgrade automatically.',
         addCustomAcpBtn: 'Add ACP Agent',
         removeCustomAcpBtn: 'Remove Custom Agent',
         probeAcpBtn: 'Test ACP Handshake',
@@ -2729,7 +2811,8 @@ export const MESSAGES = {
         acpBadgeCustom: 'Custom ACP',
         acpBadgeBuiltin: 'Built-in',
         customAcpModalTitle: 'Register Standard ACP Agent',
-        customAcpModalSubtitle: 'Follow the Phasor ACP Standard (JSON-RPC 2.0 over stdio) to plug in any ACP-compatible CLI with zero code.',
+        customAcpModalSubtitle:
+          'Follow the Phasor ACP Standard (JSON-RPC 2.0 over stdio) to plug in any ACP-compatible CLI with zero code.',
         customAcpPresetsLabel: 'Quick Templates (click to fill)',
         customAcpIdLabel: 'Agent ID',
         customAcpNameLabel: 'Display Name',
@@ -2742,10 +2825,12 @@ export const MESSAGES = {
       },
       agentAuthModal: {
         titleSuffix: 'Account Sign-In',
-        subtitle: 'Open your system browser for OAuth sign-in or add an API key account for multi-account switching.',
+        subtitle:
+          'Open your system browser for OAuth sign-in or add an API key account for multi-account switching.',
         oauthTab: 'Browser OAuth',
         apiKeyTab: 'API Key Account',
-        isolatedSlotLabel: 'Create an isolated account slot (keep existing accounts signed in for switching)',
+        isolatedSlotLabel:
+          'Create an isolated account slot (keep existing accounts signed in for switching)',
         setDefaultLabel: 'Set as active default account after sign-in',
         loginMethodLabel: 'Sign-In Method',
         methodBrowser: 'Browser Redirect Sign-In (Recommended)',
@@ -2823,23 +2908,27 @@ export const MESSAGES = {
       },
       permissionsTab: {
         title: 'Execution & Permissions',
-        subtitle: 'Configure global default execution mode, destructive command guards, and remembered allowlist rules.',
+        subtitle:
+          'Configure global default execution mode, destructive command guards, and remembered allowlist rules.',
         defaultModeTitle: 'Default Execution Mode for New Tasks',
         defaultModeDesc: 'Permission policy selected automatically when creating tasks.',
         destructiveTitle: 'Block & Confirm Destructive Commands',
-        destructiveDesc: 'Always pause for manual approval when a command matches destructive patterns, even in auto mode.',
+        destructiveDesc:
+          'Always pause for manual approval when a command matches destructive patterns, even in auto mode.',
         patternsTitle: 'Destructive Command Patterns (RegExp)',
         patternPlaceholder: 'Enter regex (e.g. rm\\s+-rf|drop\\s+table)...',
         addPattern: 'Add Rule',
         invalidRegex: 'Invalid regular expression',
         allowlistTitle: 'Remembered "Always Allow" Rules',
-        allowlistDesc: 'Tools granted persistent permission during approvals. Revoke any rule below.',
+        allowlistDesc:
+          'Tools granted persistent permission during approvals. Revoke any rule below.',
         noAllowlist: 'No remembered "Always Allow" rules yet.',
         revoke: 'Revoke'
       },
       gitTab: {
         title: 'Git & Worktrees',
-        subtitle: 'Configure isolated worktree defaults, branch prefix, commit author, and manage active worktrees.',
+        subtitle:
+          'Configure isolated worktree defaults, branch prefix, commit author, and manage active worktrees.',
         defaultWorktreeTitle: 'Enable Git Worktree Isolation by Default',
         defaultWorktreeDesc: 'Provision an isolated branch and directory for each parallel task.',
         branchPrefixLabel: 'Worktree Branch Prefix',
@@ -2860,7 +2949,8 @@ export const MESSAGES = {
       },
       projectsTab: {
         title: 'Projects & Snippets',
-        subtitle: 'Save favorite Git repositories for 1-click task creation and manage reusable /slash prompt snippets.',
+        subtitle:
+          'Save favorite Git repositories for 1-click task creation and manage reusable /slash prompt snippets.',
         projectsTitle: 'Saved Favorite Repositories',
         addProject: 'Add Project',
         projName: 'Project Name',
@@ -2877,7 +2967,8 @@ export const MESSAGES = {
       },
       skillsTab: {
         title: 'Skills Registry',
-        subtitle: 'Discover local skills across ~/.agents, ~/.claude, ~/.codex, ~/.gemini, ~/.pi, ~/.codebuddy, ~/.workbuddy, ~/.omp, ~/.grok, and Phasor custom skills.',
+        subtitle:
+          'Discover local skills across ~/.agents, ~/.claude, ~/.codex, ~/.gemini, ~/.pi, ~/.codebuddy, ~/.workbuddy, ~/.omp, ~/.grok, and Phasor custom skills.',
         searchPlaceholder: 'Search skill name or description...',
         allSources: 'All Sources',
         newSkill: 'Create Custom Skill',
@@ -2895,7 +2986,8 @@ export const MESSAGES = {
       },
       mcpTab: {
         title: 'MCP Servers',
-        subtitle: 'Inspect MCP servers across local CLIs (secrets redacted), probe tools live, and sync custom servers.',
+        subtitle:
+          'Inspect MCP servers across local CLIs (secrets redacted), probe tools live, and sync custom servers.',
         refreshBtn: 'Re-scan',
         syncBtn: 'Sync Custom to Local CLIs',
         syncSuccess: 'Synced to:',
@@ -2913,9 +3005,11 @@ export const MESSAGES = {
       },
       channelsTab: {
         title: 'Mobile & Remote Access',
-        subtitle: 'View and steer your desktop sessions from any phone browser or PWA while all agents keep executing on your desktop.',
+        subtitle:
+          'View and steer your desktop sessions from any phone browser or PWA while all agents keep executing on your desktop.',
         lanTitle: 'LAN Direct Access (Same Wi-Fi)',
-        lanDesc: 'Hot-rebinds the daemon to 0.0.0.0 immediately without restarting or interrupting active runs.',
+        lanDesc:
+          'Hot-rebinds the daemon to 0.0.0.0 immediately without restarting or interrupting active runs.',
         allowLanLabel: 'Allow LAN (0.0.0.0) Access',
         requireTokenLabel: 'Require Pairing Token (Recommended)',
         tokenPlaceholder: 'Access Token (optional)',
@@ -2927,15 +3021,18 @@ export const MESSAGES = {
         rebinding: 'Rebinding network listener...',
         rebindNow: 'Sync Listener',
         needsRebindHint: 'Active listener differs from setting. Click to sync.',
-        firewallHint: 'Windows tip: if your phone still cannot reach the LAN URL on the same Wi-Fi, allow inbound TCP for this port in Windows Firewall, or use an HTTPS Tunnel below (no firewall changes needed).',
+        firewallHint:
+          'Windows tip: if your phone still cannot reach the LAN URL on the same Wi-Fi, allow inbound TCP for this port in Windows Firewall, or use an HTTPS Tunnel below (no firewall changes needed).',
         physicalNic: 'LAN',
         tailscaleNic: 'Tailscale',
         virtualNic: 'Virtual',
         tunnelsTitle: 'Out-of-LAN HTTPS Tunnels (4G / 5G Access)',
-        tunnelsDesc: 'Access your desktop daemon from anywhere over HTTPS protected by device pairing tokens — zero server hosting required.',
+        tunnelsDesc:
+          'Access your desktop daemon from anywhere over HTTPS protected by device pairing tokens — zero server hosting required.',
         probeTunnels: 'Refresh Status',
         cfTitle: 'Cloudflare HTTPS Tunnel',
-        cfDesc: 'Use an instant zero-account quick URL, or enter your own Named Tunnel Token for a permanent fixed domain (no re-pairing on reboot).',
+        cfDesc:
+          'Use an instant zero-account quick URL, or enter your own Named Tunnel Token for a permanent fixed domain (no re-pairing on reboot).',
         cfQuickTab: 'Quick (Zero Config)',
         cfNamedTab: 'Fixed Domain',
         cfPublicUrlPlaceholder: 'Fixed HTTPS URL, e.g. https://phasor.yourdomain.com',
@@ -2960,7 +3057,8 @@ export const MESSAGES = {
         tsNotConnected: 'Disconnected',
         tsNotFound: 'Not Found',
         pairTitle: 'Mobile One-Time QR Pairing',
-        pairDesc: 'Generate a 5-minute single-use 6-digit code and QR code; switch between HTTPS tunnel and LAN URLs to issue a dedicated per-device session.',
+        pairDesc:
+          'Generate a 5-minute single-use 6-digit code and QR code; switch between HTTPS tunnel and LAN URLs to issue a dedicated per-device session.',
         generatePairQr: 'Generate Pairing QR',
         refreshPairQr: 'Refresh Code',
         rotateToken: 'Revoke All Devices',
@@ -2975,14 +3073,18 @@ export const MESSAGES = {
           lan: 'LAN Wi-Fi',
           loopback: 'Loopback'
         },
-        pwaTip: 'Tip: after pairing on Safari / Chrome, choose "Add to Home Screen" to use Phasor as a full-screen mobile app.',
+        pwaTip:
+          'Tip: after pairing on Safari / Chrome, choose "Add to Home Screen" to use Phasor as a full-screen mobile app.',
         pairedDevicesTitle: 'Paired Devices',
-        pairedDevicesDesc: 'Each phone receives its own hashed session token and can be revoked individually.',
-        noPairedDevices: 'No paired mobile devices yet. Generate a QR code and scan it from your phone.',
+        pairedDevicesDesc:
+          'Each phone receives its own hashed session token and can be revoked individually.',
+        noPairedDevices:
+          'No paired mobile devices yet. Generate a QR code and scan it from your phone.',
         revokeDevice: 'Revoke',
         lastSeen: 'Last active',
         webhookTitle: 'Outbound IM Webhooks',
-        webhookDesc: 'Push real-time alerts when runs finish, fail, need approval, or exhaust quota.',
+        webhookDesc:
+          'Push real-time alerts when runs finish, fail, need approval, or exhaust quota.',
         whName: 'Channel Name (e.g. Feishu Dev)',
         whKind: 'Provider',
         whUrl: 'Webhook URL',
@@ -2999,9 +3101,11 @@ export const MESSAGES = {
       },
       remoteTab: {
         title: 'Remote (WSL / SSH)',
-        subtitle: 'Inspect local WSL2 distributions, configure SSH hosts, and bridge remote Phasor Daemons seamlessly.',
+        subtitle:
+          'Inspect local WSL2 distributions, configure SSH hosts, and bridge remote Phasor Daemons seamlessly.',
         targetsTitle: 'Runtime Targets',
-        targetsSubtitle: 'Bootstrap and switch to a WSL or SSH remote daemon over a local loopback tunnel to operate remote repos and Agent CLIs natively.',
+        targetsSubtitle:
+          'Bootstrap and switch to a WSL or SSH remote daemon over a local loopback tunnel to operate remote repos and Agent CLIs natively.',
         refreshTargets: 'Refresh Targets',
         localLabel: 'Local Daemon',
         activeBadge: 'Active',
@@ -3035,7 +3139,8 @@ export const MESSAGES = {
       },
       generalTab: {
         title: 'General, Theme & Logs',
-        subtitle: 'Customize workbench appearance, desktop notifications, keyboard shortcuts, and daemon diagnostics.',
+        subtitle:
+          'Customize workbench appearance, desktop notifications, keyboard shortcuts, and daemon diagnostics.',
         appearanceTitle: 'Appearance & Motion',
         themeLabel: 'Surface Theme',
         themes: {
@@ -3070,22 +3175,44 @@ export const MESSAGES = {
           off: 'Off'
         },
         traceIconLabel: 'Execution Trace Icon Preset',
-        traceIconDesc: 'Choose the icon set and color style for thinking, command, file edit, skill, and MCP steps',
+        traceIconDesc:
+          'Choose the icon set and color style for thinking, command, file edit, skill, and MCP steps',
         delegationHubLabel: 'Main Session Hub Icon',
-        delegationHubDesc: 'Choose the main session dispatch hub style with 4-state visuals (running, completed, failed, interrupted)',
+        delegationHubDesc:
+          'Choose the main session dispatch hub style with 4-state visuals (running, completed, failed, interrupted)',
         chatBubbleStyleLabel: 'User Message Bubble Style',
-        chatBubbleStyleDesc: 'Customize how user prompts appear in chat (agent & model metadata hidden below bubbles)',
+        chatBubbleStyleDesc:
+          'Customize how user prompts appear in chat (agent & model metadata hidden below bubbles)',
         chatBubbleStyles: {
-          'porcelain-pill': { name: 'Porcelain Soft Pill', desc: 'Soft cool gray pill with tapered corner' },
-          'porcelain-card': { name: 'Porcelain Card', desc: 'Crisp white card with subtle shadow (default)' },
-          'editorial-strip': { name: 'Editorial Strip', desc: 'Full-width left-aligned strip with sky accent bar' },
-          'editorial-quote': { name: 'Editorial Quote', desc: 'Frameless magazine typography with bottom hairline' }
+          'porcelain-pill': {
+            name: 'Porcelain Soft Pill',
+            desc: 'Soft cool gray pill with tapered corner'
+          },
+          'porcelain-card': {
+            name: 'Porcelain Card',
+            desc: 'Crisp white card with subtle shadow (default)'
+          },
+          'editorial-strip': {
+            name: 'Editorial Strip',
+            desc: 'Full-width left-aligned strip with sky accent bar'
+          },
+          'editorial-quote': {
+            name: 'Editorial Quote',
+            desc: 'Frameless magazine typography with bottom hairline'
+          }
         },
         chatTurnNavLabel: 'Side Turn Navigator',
-        chatTurnNavDesc: 'Quick-jump rail on the left edge of chat; hover to preview any turn and click to jump',
+        chatTurnNavDesc:
+          'Quick-jump rail on the left edge of chat; hover to preview any turn and click to jump',
         chatTurnNavStyles: {
-          'tick-minimap': { name: 'Optical Ruler', desc: 'Frameless magnetic ticks with hover jump (default)' },
-          'numbered-badges': { name: 'Numbered Porcelain', desc: 'Frosted porcelain pill with clear 1 2 3 badges' },
+          'tick-minimap': {
+            name: 'Optical Ruler',
+            desc: 'Frameless magnetic ticks with hover jump (default)'
+          },
+          'numbered-badges': {
+            name: 'Numbered Porcelain',
+            desc: 'Frosted porcelain pill with clear 1 2 3 badges'
+          },
           off: { name: 'Hidden', desc: 'Hide the side quick-jump navigator' }
         },
         langLabel: 'Interface Language',
@@ -3113,9 +3240,11 @@ export const MESSAGES = {
       },
       botTab: {
         title: 'Phasor Bot Personal Assistant Hub',
-        subtitle: 'One-click personal orchestrator for NL task splitting, quota-aware routing, proactive patrol self-healing, and Desktop/IM sync.',
+        subtitle:
+          'One-click personal orchestrator for NL task splitting, quota-aware routing, proactive patrol self-healing, and Desktop/IM sync.',
         masterTitle: 'Enable Persistent Personal Assistant (Phasor Bot)',
-        masterDesc: 'Runs proactive patrol & IM listeners when enabled; zero background overhead when turned off.',
+        masterDesc:
+          'Runs proactive patrol & IM listeners when enabled; zero background overhead when turned off.',
         onlineBadge: 'On Duty',
         offlineBadge: 'Sleeping',
         lastPatrol: 'Last Patrol',
@@ -3135,7 +3264,8 @@ export const MESSAGES = {
           custom: 'Custom Persona'
         },
         customInstructionLabel: 'Custom System Instruction',
-        customInstructionPlaceholder: 'e.g. Always prioritize test coverage when splitting tasks...',
+        customInstructionPlaceholder:
+          'e.g. Always prioritize test coverage when splitting tasks...',
         autonomyTitle: 'Autonomy & Self-Healing Policy',
         autonomyLabel: 'Autonomy Level',
         autonomyLevels: {
@@ -3156,7 +3286,8 @@ export const MESSAGES = {
         autoHealLabel: 'Auto-diagnose & self-heal on failure / rate-limit',
         autoBriefingLabel: 'Enable on-demand & patrol progress briefings',
         imTitle: 'Desktop + Feishu / Telegram Bi-Directional Sync',
-        imDesc: 'Share one continuous assistant context between Desktop and mobile IM to dispatch tasks, check status, and approve actions.',
+        imDesc:
+          'Share one continuous assistant context between Desktop and mobile IM to dispatch tasks, check status, and approve actions.',
         syncLabel: 'Sync Desktop & IM conversation context and push proactive alerts',
         telegramTitle: 'Telegram Bot (Long Polling, no public IP required)',
         telegramEnable: 'Enable Telegram Sync',
@@ -3169,10 +3300,12 @@ export const MESSAGES = {
         feishuAppSecretLabel: 'Feishu App Secret (optional)',
         feishuVerifyLabel: 'Event Verification Token (optional)',
         feishuCallbackHint: 'Inbound Event Callback Endpoint:',
-        feishuLongConnLabel: 'Enable Feishu WebSocket Long Connection (no public IP needed for messages & approval cards)',
+        feishuLongConnLabel:
+          'Enable Feishu WebSocket Long Connection (no public IP needed for messages & approval cards)',
         feishuChatIdLabel: 'Default Feishu chat_id (optional)',
         feishuWsLive: 'WS Connected',
-        approvalCardHint: 'Approval requests are pushed immediately as interactive button cards (Allow Once / Always / Reject).',
+        approvalCardHint:
+          'Approval requests are pushed immediately as interactive button cards (Allow Once / Always / Reject).',
         testBtn: 'Test Connection',
         saveBtn: 'Save Bot Settings'
       }
@@ -3208,7 +3341,8 @@ export const MESSAGES = {
         briefing: 'Briefing'
       },
       emptyTitle: 'Your Personal Multi-Agent Orchestrator is Ready',
-      emptyDesc: 'Split goals into isolated worktrees, auto-heal stalled runs, or generate a live progress briefing.',
+      emptyDesc:
+        'Split goals into isolated worktrees, auto-heal stalled runs, or generate a live progress briefing.',
       quickPrompts: [
         'Generate today’s progress & review briefing',
         'Summarize git diffs across all active tasks',
@@ -3293,7 +3427,8 @@ export const MESSAGES = {
         settingsTip: 'Setup incomplete'
       },
       group: {
-        emptyHint: 'Describe your goal and the lead coordinator will delegate, or mention @name / @everyone directly.',
+        emptyHint:
+          'Describe your goal and the lead coordinator will delegate, or mention @name / @everyone directly.',
         inputPlaceholder: 'Ask anything, @ mention a bot or / for commands',
         replyTarget: 'Lead',
         members: 'Members',
@@ -3303,7 +3438,8 @@ export const MESSAGES = {
         policyMention: 'Mention or Lead',
         policyParallel: 'Parallel Broadcast',
         policyPipeline: 'Ordered Pipeline',
-        policyDescCoordinator: 'Lead analyzes the goal and @mentions specialists in parallel as needed',
+        policyDescCoordinator:
+          'Lead analyzes the goal and @mentions specialists in parallel as needed',
         policyDescMention: 'Only mentioned bots reply; lead answers when no one is mentioned',
         policyDescParallel: 'All members analyze simultaneously from their own specialty',
         policyDescPipeline: 'Members run sequentially in order, each building on the last',
@@ -3311,7 +3447,8 @@ export const MESSAGES = {
         autoSynthesizeHint: 'Lead summarizes consensus, conflicts, and next steps',
         boundProject: 'Shared Project Repo',
         systemPrompt: 'Group Mission & Standing Rules',
-        systemPromptPlaceholder: 'e.g. Always cite files and run verification tests before concluding...',
+        systemPromptPlaceholder:
+          'e.g. Always cite files and run verification tests before concluding...',
         maxHops: 'Max bot-to-bot hops',
         deleteGroup: 'Delete Group',
         stopAll: 'Stop all'
@@ -3414,41 +3551,54 @@ export const MESSAGES = {
       finish: 'Start Using Phasor',
       welcomeBadge: 'First Launch · Getting Started',
       welcomeTitle: 'Welcome to Phasor',
-      welcomeSubtitle: 'A local-first multi-agent orchestration workbench. Unify engines, isolate Git worktrees, and observe every step in real time.',
+      welcomeSubtitle:
+        'A local-first multi-agent orchestration workbench. Unify engines, isolate Git worktrees, and observe every step in real time.',
       languageLabel: 'Language',
       feature1Title: 'Unified Multi-Engine Access',
-      feature1Desc: 'Native ACP and hybrid bridges for Antigravity, Claude Code, Codex, Gemini, and more with isolated account pools.',
+      feature1Desc:
+        'Native ACP and hybrid bridges for Antigravity, Claude Code, Codex, Gemini, and more with isolated account pools.',
       feature2Title: 'Parallel Delegation & Sub-Topics',
-      feature2Desc: 'Orchestrate parallel, sequential, or DAG runs via @agent mentions, or spawn isolated Git worktree sub-topics.',
+      feature2Desc:
+        'Orchestrate parallel, sequential, or DAG runs via @agent mentions, or spawn isolated Git worktree sub-topics.',
       feature3Title: 'Synchronized Workbench Views',
-      feature3Desc: 'Switch seamlessly across Chat, Board, and Spatial Canvas with the 5-in-1 Files, Git, Tree, Browser & Terminal inspector.',
+      feature3Desc:
+        'Switch seamlessly across Chat, Board, and Spatial Canvas with the 5-in-1 Files, Git, Tree, Browser & Terminal inspector.',
       enginesTitle: 'Detect Your Agent Engines',
-      enginesSubtitle: 'Phasor scanned your local machine for Agent CLIs. You can continue right away or configure engines and providers anytime.',
+      enginesSubtitle:
+        'Phasor scanned your local machine for Agent CLIs. You can continue right away or configure engines and providers anytime.',
       enginesReadyCount: '{count} engine(s) ready',
-      enginesNoneReady: 'No authenticated external engine detected yet. You can install CLIs or add API providers in Settings.',
+      enginesNoneReady:
+        'No authenticated external engine detected yet. You can install CLIs or add API providers in Settings.',
       engineStatusReady: 'Ready',
       engineStatusNeedAuth: 'Installed · Sign in needed',
       engineStatusNotInstalled: 'Not installed',
       openEnginesSettings: 'Open Engine Settings',
       openProvidersSettings: 'Configure API Providers',
       workflowsTitle: 'Core Workflows at a Glance',
-      workflowsSubtitle: 'Master these four workflows to get the most out of multi-agent collaboration.',
+      workflowsSubtitle:
+        'Master these four workflows to get the most out of multi-agent collaboration.',
       wf1Title: 'Sessions vs Engineering Tasks',
-      wf1Desc: 'Use Sessions for fast Q&A and exploration; use Tasks to provision isolated Git worktree branches with safe merge-back.',
+      wf1Desc:
+        'Use Sessions for fast Q&A and exploration; use Tasks to provision isolated Git worktree branches with safe merge-back.',
       wf2Title: '@agent Delegation & Split Sub-Topics',
-      wf2Desc: 'Mention @claude @codex inline to run agents in parallel with live drawers, or create sub-topics for split-screen delivery.',
+      wf2Desc:
+        'Mention @claude @codex inline to run agents in parallel with live drawers, or create sub-topics for split-screen delivery.',
       wf3Title: 'Three Views & 5-in-1 Inspector',
-      wf3Desc: 'Jump between Chat, Board, and Canvas up top, and toggle Files, Git Diff, Process Tree, Browser, and Terminal below.',
+      wf3Desc:
+        'Jump between Chat, Board, and Canvas up top, and toggle Files, Git Diff, Process Tree, Browser, and Terminal below.',
       wf4Title: 'Personal Bot & Built-in MCP/Skills',
-      wf4Desc: '47 built-in MCP tools and auto-synced skills out of the box. Enable Bot for patrols, briefings, and scheduled automation.',
+      wf4Desc:
+        '47 built-in MCP tools and auto-synced skills out of the box. Enable Bot for patrols, briefings, and scheduled automation.',
       readyTitle: 'You Are Ready to Launch',
-      readySubtitle: 'Pick a quick action below or jump straight into the workspace. You can revisit Getting Started and Milestones anytime from the bottom-left menu.',
+      readySubtitle:
+        'Pick a quick action below or jump straight into the workspace. You can revisit Getting Started and Milestones anytime from the bottom-left menu.',
       actionNewSessionTitle: 'Start a Quick Session',
       actionNewSessionDesc: 'Chat with an agent immediately to explore code or delegate tasks.',
       actionNewTaskTitle: 'Create an Engineering Task',
       actionNewTaskDesc: 'Bind a local repository with an isolated Git worktree branch.',
       actionConfigureAgentsTitle: 'Manage Engines & Accounts',
-      actionConfigureAgentsDesc: 'Install CLIs, sign in to official accounts, or configure custom providers.',
+      actionConfigureAgentsDesc:
+        'Install CLIs, sign in to official accounts, or configure custom providers.',
       footerTip: 'Tip: Click the bottom-left menu icon anytime to reopen Getting Started.'
     },
     milestones: {
@@ -3497,7 +3647,8 @@ export const MESSAGES = {
     },
     feedback: {
       title: 'Send Feedback',
-      subtitle: 'Found a bug or have a feature idea? Open a pre-filled GitHub Issue or copy a diagnostic report.',
+      subtitle:
+        'Found a bug or have a feature idea? Open a pre-filled GitHub Issue or copy a diagnostic report.',
       categoryLabel: 'Category',
       catBug: 'Bug Report',
       catFeature: 'Feature Request',
@@ -3506,7 +3657,8 @@ export const MESSAGES = {
       titlePlaceholder: 'e.g. Support custom keyboard shortcut for...',
       detailLabel: 'Details',
       detailPlaceholder: 'Describe reproduction steps, expected behavior, or your workflow...',
-      includeDiag: 'Include environment diagnostics (version, OS platform, ready engines count — no keys or code)',
+      includeDiag:
+        'Include environment diagnostics (version, OS platform, ready engines count — no keys or code)',
       copyReport: 'Copy Report',
       copied: 'Copied',
       submitGithub: 'Open GitHub Issue',
@@ -3514,11 +3666,13 @@ export const MESSAGES = {
     },
     miniHud: {
       title: 'Desktop Mini HUD & Living Bots',
-      subtitle: 'Keep 12 bespoke brand bots and 8 curated floating HUD form factors docked on your desktop when minimized, with silky peek-to-summon, live delegation/sub-topics, and Agent Chatroom chime-in.',
+      subtitle:
+        'Keep 12 bespoke brand bots and 8 curated floating HUD form factors docked on your desktop when minimized, with silky peek-to-summon, live delegation/sub-topics, and Agent Chatroom chime-in.',
       showDesktopPreview: 'Preview Desktop HUD',
       hideDesktopPreview: 'Hide Desktop HUD',
       openWebPreview: 'Open HUD Preview',
-      livePreviewTitle: 'Live Interactive Preview (click any bot to inspect, move cursor for eye tracking)',
+      livePreviewTitle:
+        'Live Interactive Preview (click any bot to inspect, move cursor for eye tracking)',
       behaviorSection: 'Visibility & Docking',
       visualSection: 'Art Style, Skin & Interactions',
       visibilityLabel: 'Show Mini HUD',
@@ -3554,26 +3708,30 @@ export const MESSAGES = {
       toggleCollabTheater: 'Show Porcelain Silk Filament collaboration theater in card',
       toggleAutoFold: 'Auto-fold into 4px breathing edge line when all agents are idle',
       formsTitle: '8 Curated Desktop HUD Form Factors (Live Visual Previews)',
-      formsDesc: 'Click any visual card to switch and preview live; all 8 forms support all 4 screen edges, drag-to-feed, and Silk Filament collaboration.',
+      formsDesc:
+        'Click any visual card to switch and preview live; all 8 forms support all 4 screen edges, drag-to-feed, and Silk Filament collaboration.',
       formGroupClassic: 'Classic Core Forms (4)',
       formGroupDesktop: 'Desktop Creative Forms (6)',
       formGroupExperimental: 'Experimental Kinetic Forms (6)',
       agentsRosterTitle: 'Visible Agents & Ordering',
-      agentsRosterDesc: 'Toggle which agents appear in your Mini HUD (including Qwen & custom ACP agents) and customize their order.',
+      agentsRosterDesc:
+        'Toggle which agents appear in your Mini HUD (including Qwen & custom ACP agents) and customize their order.',
       filterPinned: 'Pinned List',
       filterActiveFirst: 'Active First',
       filterActiveOnly: 'Active Only',
       moveUp: 'Move earlier',
       moveDown: 'Move later',
       collabPreviewTitle: 'Porcelain Silk Filament Collaboration Theater',
-      collabPreviewDesc: 'Plays tapered silk light filaments, luminous pearls, and vector soundwaves when agents delegate, hand off, fan out, or hold roundtables.',
+      collabPreviewDesc:
+        'Plays tapered silk light filaments, luminous pearls, and vector soundwaves when agents delegate, hand off, fan out, or hold roundtables.',
       collabRelay: 'Silk Relay',
       collabHandoff: 'Silk Handoff',
       collabParallel: 'Parallel Fan-Out',
       collabGroup: 'Soundwave Roundtable',
       collabLiveTitle: 'Live Multi-Agent Sync',
       pokeHint: 'Click to trigger signature playful animation',
-      dragHint: 'Drag to reposition · Drop text/files onto an agent to feed · Shift+Click to multi-select',
+      dragHint:
+        'Drag to reposition · Drop text/files onto an agent to feed · Shift+Click to multi-select',
       overviewHubHint: 'Toggle all sessions, approvals & quota panel (double-click to open Phasor)',
       subagentsShort: 'sub',
       quotaWindow: 'Current Quota Window',

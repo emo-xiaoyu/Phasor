@@ -6,7 +6,10 @@ export function isBotInboxItemExpired(item: BotInboxItem, nowMs = Date.now()): b
   return Number.isFinite(expiresAtMs) && expiresAtMs <= nowMs;
 }
 
-export function expireStaleBotInboxItems(items: BotInboxItem[], nowMs = Date.now()): {
+export function expireStaleBotInboxItems(
+  items: BotInboxItem[],
+  nowMs = Date.now()
+): {
   items: BotInboxItem[];
   changed: boolean;
 } {
@@ -28,10 +31,10 @@ export function expireStaleBotInboxItems(items: BotInboxItem[], nowMs = Date.now
 
 export function findDuplicatePendingInboxItem(
   items: BotInboxItem[],
-  candidate: Pick<
-    BotInboxItem,
-    'botId' | 'kind' | 'linkedApprovalId' | 'relatedJobId'
-  > & { relatedTaskId?: string | null; title?: string }
+  candidate: Pick<BotInboxItem, 'botId' | 'kind' | 'linkedApprovalId' | 'relatedJobId'> & {
+    relatedTaskId?: string | null;
+    title?: string;
+  }
 ): BotInboxItem | undefined {
   return items.find((item) => {
     if (item.status !== 'pending') return false;

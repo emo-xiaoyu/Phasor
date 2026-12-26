@@ -9,7 +9,10 @@ export const LocalizedTextSchema = z.union([
 ]);
 export type LocalizedText = z.infer<typeof LocalizedTextSchema>;
 
-export function resolveLocalizedText(value: LocalizedText | undefined | null, locale: 'zh' | 'en' = 'zh'): string {
+export function resolveLocalizedText(
+  value: LocalizedText | undefined | null,
+  locale: 'zh' | 'en' = 'zh'
+): string {
   if (!value) return '';
   if (typeof value === 'string') return value;
   return locale === 'en' ? value.en || value.zh : value.zh || value.en;
@@ -19,7 +22,10 @@ export const PluginIdSchema = z
   .string()
   .min(2)
   .max(96)
-  .regex(/^[a-z0-9][a-z0-9._-]*$/, 'Plugin ID must be a lowercase slug or reverse-domain identifier');
+  .regex(
+    /^[a-z0-9][a-z0-9._-]*$/,
+    'Plugin ID must be a lowercase slug or reverse-domain identifier'
+  );
 export type PluginId = z.infer<typeof PluginIdSchema>;
 
 export const PluginCategorySchema = z.enum([
@@ -48,7 +54,11 @@ export const PluginConfigFieldOptionSchema = z.object({
 export type PluginConfigFieldOption = z.infer<typeof PluginConfigFieldOptionSchema>;
 
 export const PluginConfigFieldSchema = z.object({
-  key: z.string().min(1).max(64).regex(/^[a-zA-Z0-9_.-]+$/),
+  key: z
+    .string()
+    .min(1)
+    .max(64)
+    .regex(/^[a-zA-Z0-9_.-]+$/),
   type: z.enum(['string', 'secret', 'number', 'boolean', 'select']).default('string'),
   label: LocalizedTextSchema,
   description: LocalizedTextSchema.optional(),
@@ -67,7 +77,11 @@ export const PluginTaskSourceContributionSchema = z.object({
 export type PluginTaskSourceContribution = z.infer<typeof PluginTaskSourceContributionSchema>;
 
 export const PluginMcpToolContributionSchema = z.object({
-  name: z.string().min(1).max(80).regex(/^[a-zA-Z0-9_-]+$/),
+  name: z
+    .string()
+    .min(1)
+    .max(80)
+    .regex(/^[a-zA-Z0-9_-]+$/),
   description: z.string().min(1).max(600),
   inputSchema: z
     .object({
@@ -80,7 +94,11 @@ export const PluginMcpToolContributionSchema = z.object({
 export type PluginMcpToolContribution = z.infer<typeof PluginMcpToolContributionSchema>;
 
 export const PluginMcpServerContributionSchema = z.object({
-  name: z.string().min(1).max(64).regex(/^[a-zA-Z0-9_-]+$/),
+  name: z
+    .string()
+    .min(1)
+    .max(64)
+    .regex(/^[a-zA-Z0-9_-]+$/),
   transport: z.enum(['stdio', 'http']).default('stdio'),
   command: z.string().default(''),
   args: z.array(z.string()).default([]),
@@ -90,7 +108,11 @@ export const PluginMcpServerContributionSchema = z.object({
 export type PluginMcpServerContribution = z.infer<typeof PluginMcpServerContributionSchema>;
 
 export const PluginSpecialistContributionSchema = z.object({
-  handle: z.string().min(1).max(48).regex(/^[a-z0-9][a-z0-9_-]*$/),
+  handle: z
+    .string()
+    .min(1)
+    .max(48)
+    .regex(/^[a-z0-9][a-z0-9_-]*$/),
   name: LocalizedTextSchema,
   description: LocalizedTextSchema.optional(),
   systemPrompt: z.string().default(''),
@@ -100,7 +122,11 @@ export const PluginSpecialistContributionSchema = z.object({
 export type PluginSpecialistContribution = z.infer<typeof PluginSpecialistContributionSchema>;
 
 export const PluginSlashCommandContributionSchema = z.object({
-  name: z.string().min(1).max(48).regex(/^[a-z0-9][a-z0-9_-]*$/),
+  name: z
+    .string()
+    .min(1)
+    .max(48)
+    .regex(/^[a-z0-9][a-z0-9_-]*$/),
   title: LocalizedTextSchema,
   description: LocalizedTextSchema.optional(),
   promptTemplate: z.string().min(1)
@@ -108,7 +134,11 @@ export const PluginSlashCommandContributionSchema = z.object({
 export type PluginSlashCommandContribution = z.infer<typeof PluginSlashCommandContributionSchema>;
 
 export const PluginAcpAgentContributionSchema = z.object({
-  id: z.string().min(1).max(48).regex(/^[a-z0-9][a-z0-9_-]*$/),
+  id: z
+    .string()
+    .min(1)
+    .max(48)
+    .regex(/^[a-z0-9][a-z0-9_-]*$/),
   label: z.string().min(1).max(80),
   command: z.string().min(1),
   args: z.array(z.string()).default(['acp']),
@@ -122,21 +152,25 @@ export const PluginAcpAgentContributionSchema = z.object({
 export type PluginAcpAgentContribution = z.infer<typeof PluginAcpAgentContributionSchema>;
 
 export const PluginWorkflowNodeContributionSchema = z.object({
-  id: z.string().min(1).max(64).regex(/^[a-z0-9][a-z0-9_-]*$/),
+  id: z
+    .string()
+    .min(1)
+    .max(64)
+    .regex(/^[a-z0-9][a-z0-9_-]*$/),
   label: LocalizedTextSchema,
   description: LocalizedTextSchema.optional()
 });
 export type PluginWorkflowNodeContribution = z.infer<typeof PluginWorkflowNodeContributionSchema>;
 
-export const PluginUiSlotSchema = z.enum([
-  'inspector.tab',
-  'task.header.action',
-  'settings.card'
-]);
+export const PluginUiSlotSchema = z.enum(['inspector.tab', 'task.header.action', 'settings.card']);
 export type PluginUiSlot = z.infer<typeof PluginUiSlotSchema>;
 
 export const PluginUiPanelContributionSchema = z.object({
-  id: z.string().min(1).max(64).regex(/^[a-z0-9][a-z0-9_-]*$/),
+  id: z
+    .string()
+    .min(1)
+    .max(64)
+    .regex(/^[a-z0-9][a-z0-9_-]*$/),
   slot: PluginUiSlotSchema.default('inspector.tab'),
   title: LocalizedTextSchema,
   entry: z.string().min(1),
@@ -145,7 +179,11 @@ export const PluginUiPanelContributionSchema = z.object({
 export type PluginUiPanelContribution = z.infer<typeof PluginUiPanelContributionSchema>;
 
 export const PluginThemeContributionSchema = z.object({
-  id: z.string().min(1).max(64).regex(/^[a-z0-9][a-z0-9_-]*$/),
+  id: z
+    .string()
+    .min(1)
+    .max(64)
+    .regex(/^[a-z0-9][a-z0-9_-]*$/),
   name: LocalizedTextSchema,
   mode: z.enum(['light', 'dark']).default('light'),
   tokens: z.record(z.string(), z.string()).default({})
@@ -292,7 +330,10 @@ export const MarketplacePluginEntrySchema = z.object({
   gitTag: z.string().min(1),
   commitSha: z.string().regex(/^[0-9a-f]{40}$/i, 'commitSha must be a pinned 40-char Git SHA'),
   archiveUrl: z.string().url().optional(),
-  sha256: z.string().regex(/^[0-9a-f]{64}$/i, 'sha256 must be a 64-char hex digest').optional(),
+  sha256: z
+    .string()
+    .regex(/^[0-9a-f]{64}$/i, 'sha256 must be a 64-char hex digest')
+    .optional(),
   subpath: z.string().optional(),
   categories: z.array(PluginCategorySchema).min(1),
   permissions: z.array(PluginPermissionSchema).default([]),

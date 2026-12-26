@@ -262,7 +262,9 @@ export function AskUserQuestionCard({
                             void handleSubmit();
                           }
                         }}
-                        placeholder={isZh ? '输入你的具体方向或补充说明…' : 'Describe your preference…'}
+                        placeholder={
+                          isZh ? '输入你的具体方向或补充说明…' : 'Describe your preference…'
+                        }
                         className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11.5px] text-slate-800 outline-none focus:border-sky-400"
                         autoFocus
                       />

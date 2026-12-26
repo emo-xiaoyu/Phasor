@@ -5,10 +5,7 @@ import path from 'node:path';
 import { LocalSecretVault } from '@phasor/core';
 import { createDefaultSettings, type Task, TaskSchema } from '@phasor/protocol';
 import { describe, expect, it } from 'vitest';
-import {
-  attributeProcessesToTasks,
-  evaluateResourceAlerts
-} from '../services/resource-monitor.js';
+import { attributeProcessesToTasks, evaluateResourceAlerts } from '../services/resource-monitor.js';
 import { evaluateRelayStatus, generateRelayCredentials } from '../services/tunnel.js';
 import {
   applyVoiceHotwords,
@@ -45,11 +42,46 @@ describe('Phase 5 daemon services', () => {
       tasks: [taskA],
       terminalPids: new Map([['task-a', 200]]),
       rawProcesses: [
-        { pid: 100, parentPid: 1, name: 'node.exe', cpuPercent: 1.2, memoryBytes: 80_000_000, command: 'node daemon' },
-        { pid: 200, parentPid: 100, name: 'powershell.exe', cpuPercent: 0.5, memoryBytes: 40_000_000, command: 'powershell' },
-        { pid: 201, parentPid: 200, name: 'vitest.exe', cpuPercent: 18.5, memoryBytes: 320_000_000, command: 'vitest run' },
-        { pid: 300, parentPid: 100, name: 'codex.exe', cpuPercent: 4.0, memoryBytes: 150_000_000, command: 'codex --cwd D:/Phasor/.worktrees/task-a' },
-        { pid: 999, parentPid: 1, name: 'chrome.exe', cpuPercent: 10.0, memoryBytes: 900_000_000, command: 'chrome' }
+        {
+          pid: 100,
+          parentPid: 1,
+          name: 'node.exe',
+          cpuPercent: 1.2,
+          memoryBytes: 80_000_000,
+          command: 'node daemon'
+        },
+        {
+          pid: 200,
+          parentPid: 100,
+          name: 'powershell.exe',
+          cpuPercent: 0.5,
+          memoryBytes: 40_000_000,
+          command: 'powershell'
+        },
+        {
+          pid: 201,
+          parentPid: 200,
+          name: 'vitest.exe',
+          cpuPercent: 18.5,
+          memoryBytes: 320_000_000,
+          command: 'vitest run'
+        },
+        {
+          pid: 300,
+          parentPid: 100,
+          name: 'codex.exe',
+          cpuPercent: 4.0,
+          memoryBytes: 150_000_000,
+          command: 'codex --cwd D:/Phasor/.worktrees/task-a'
+        },
+        {
+          pid: 999,
+          parentPid: 1,
+          name: 'chrome.exe',
+          cpuPercent: 10.0,
+          memoryBytes: 900_000_000,
+          command: 'chrome'
+        }
       ]
     });
 
@@ -98,7 +130,10 @@ describe('Phase 5 daemon services', () => {
 
     const task = makeTask('t1', 'Voice Check', 'D:/Phasor');
     const hotwords = collectProjectHotwords(settings, task);
-    const corrected = applyVoiceHotwords('请用飞瑟的我吹跑一下 vi test 和 typescript 检查', hotwords);
+    const corrected = applyVoiceHotwords(
+      '请用飞瑟的我吹跑一下 vi test 和 typescript 检查',
+      hotwords
+    );
     expect(corrected.text).toContain('Phasor');
     expect(corrected.text).toContain('Worktree');
     expect(corrected.text).toContain('Vitest');

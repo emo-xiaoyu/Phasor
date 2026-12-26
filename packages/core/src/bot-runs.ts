@@ -64,9 +64,7 @@ export class BotRunJournal {
       }
     }
 
-    const filtered = options?.jobId
-      ? all.filter((run) => run.jobId === options.jobId)
-      : all;
+    const filtered = options?.jobId ? all.filter((run) => run.jobId === options.jobId) : all;
 
     filtered.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
     if (options?.limit && options.limit > 0) {

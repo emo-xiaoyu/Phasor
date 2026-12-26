@@ -30,11 +30,11 @@ import { useI18n } from '../i18n';
 import { extractSubagentWorkers } from '../lib/subagent-tracker';
 import { type OpenFileOptions, usePhasorStore } from '../store';
 import { AgentBrandIcon } from './AgentBrandIcon';
+import { ContextMenu, type ContextMenuEntry, type ContextMenuState } from './ContextMenu';
 import { DelegationHubIcon, type DelegationHubState } from './DelegationHubIcon';
 import { type ActiveSubagentBrief, ExecutionTraceView } from './ExecutionTraceView';
 import { LiveSubagentDeck } from './LiveSubagentDeck';
 import { MarkdownView } from './MarkdownView';
-import { ContextMenu, type ContextMenuEntry, type ContextMenuState } from './ContextMenu';
 
 type DelegatedSegment =
   | { kind: 'trace'; id: string; nodes: EventNode[] }
@@ -77,7 +77,10 @@ function extractFinalConclusionPreview(nodes: EventNode[]): string {
     }
     return tail;
   }
-  return [...preTool].reverse().find((m) => looksLikeSubstantiveConclusion(m)) ?? preTool[preTool.length - 1];
+  return (
+    [...preTool].reverse().find((m) => looksLikeSubstantiveConclusion(m)) ??
+    preTool[preTool.length - 1]
+  );
 }
 
 function buildDelegatedSegments(nodes: EventNode[]): DelegatedSegment[] {
@@ -268,7 +271,8 @@ function DelegatedAgentCard({
   const isRateLimited = !isRunning && run?.status === 'rate_limited';
   const isReadOnly = delegationNode.meta?.capability === 'readOnly';
   const loopRound =
-    typeof delegationNode.meta?.loopRound === 'number' && Number.isFinite(delegationNode.meta.loopRound)
+    typeof delegationNode.meta?.loopRound === 'number' &&
+    Number.isFinite(delegationNode.meta.loopRound)
       ? delegationNode.meta.loopRound
       : null;
   const loopMaxRounds =
@@ -334,9 +338,9 @@ function DelegatedAgentCard({
   const targetAgentObj = agents.find((a) => a.id === delegationNode.agentId);
   const roleLabel = specialist
     ? locale === 'zh'
-      ? specialist.nameZh ?? `@${delegationNode.agentId}`
-      : specialist.nameEn ?? `@${delegationNode.agentId}`
-    : targetAgentObj?.label ?? `@${delegationNode.agentId}`;
+      ? (specialist.nameZh ?? `@${delegationNode.agentId}`)
+      : (specialist.nameEn ?? `@${delegationNode.agentId}`)
+    : (targetAgentObj?.label ?? `@${delegationNode.agentId}`);
 
   const rawModel =
     run?.model ??
@@ -344,7 +348,7 @@ function DelegatedAgentCard({
       ? delegationNode.meta.model
       : null);
   const friendlyModel = rawModel
-    ? targetAgentObj?.models?.find((m) => m.id === rawModel)?.label ?? rawModel
+    ? (targetAgentObj?.models?.find((m) => m.id === rawModel)?.label ?? rawModel)
     : null;
 
   const effort = (run?.reasoningEffort ?? null) as ReasoningEffort | null;
@@ -374,10 +378,7 @@ function DelegatedAgentCard({
     : isRunning
       ? Math.max(0, liveNowMs - runStartMs)
       : executionNodes.length > 0
-        ? Math.max(
-            0,
-            Date.parse(executionNodes[executionNodes.length - 1].createdAt) - runStartMs
-          )
+        ? Math.max(0, Date.parse(executionNodes[executionNodes.length - 1].createdAt) - runStartMs)
         : 0;
 
   const toolCallCount = executionNodes.filter((n) => n.type === 'tool_call').length;
@@ -420,7 +421,16 @@ function DelegatedAgentCard({
       return summaryParts.join(' · ');
     }
     return t.delegationCard.noEventsYet;
-  }, [isQueued, isRunning, activePlanTitle, executionNodes, messageNodes, errorNodes, summaryParts, t]);
+  }, [
+    isQueued,
+    isRunning,
+    activePlanTitle,
+    executionNodes,
+    messageNodes,
+    errorNodes,
+    summaryParts,
+    t
+  ]);
 
   const statusMeta = isRunning
     ? {
@@ -493,7 +503,9 @@ function DelegatedAgentCard({
         <div className="flex items-center justify-between gap-1.5 whitespace-nowrap text-[11px]">
           <span className="inline-flex min-w-0 items-center gap-1 overflow-hidden font-medium text-slate-400">
             <GitFork className="h-3 w-3 shrink-0 text-slate-400" />
-            {!compact && <span className="shrink-0 whitespace-nowrap">{t.delegationCard.badge}</span>}
+            {!compact && (
+              <span className="shrink-0 whitespace-nowrap">{t.delegationCard.badge}</span>
+            )}
             {stepNumber != null && (
               <span
                 className={`shrink-0 whitespace-nowrap rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${
@@ -839,13 +851,7 @@ function DelegatedAgentCard({
 
 type PipelineRelayState = 'active' | 'charging' | 'done' | 'blocked' | 'pending';
 
-function PipelineRelayConnector({
-  state,
-  label
-}: {
-  state: PipelineRelayState;
-  label: string;
-}) {
+function PipelineRelayConnector({ state, label }: { state: PipelineRelayState; label: string }) {
   return (
     <div className="relative flex items-stretch" title={label} aria-label={label}>
       <div className="hidden w-12 shrink-0 sm:block md:w-16" aria-hidden="true" />
@@ -1613,7 +1619,7 @@ export function DelegationGroupCard({
         ? (mainModel ?? null)
         : null;
   const fromModelLabel = rawFromModel
-    ? fromAgentObj?.models?.find((m) => m.id === rawFromModel)?.label ?? rawFromModel
+    ? (fromAgentObj?.models?.find((m) => m.id === rawFromModel)?.label ?? rawFromModel)
     : null;
 
   const dispatchTime = formatShortTime(firstNode.createdAt ?? firstEntry.run?.startedAt);
@@ -1819,189 +1825,185 @@ export function DelegationGroupCard({
             className={`relative flex min-w-0 flex-1 flex-col ${isOrderedFlowGroup ? 'py-1.5' : ''}`}
           >
             {/* Unified Precision Fiber SVG connecting Main Session trunk to every row with smooth rounded corners */}
-            {fiberGeom && fiberGeom.rowYs.length > 0 && (() => {
-              const { height, branchWidth, trunkY, rowYs } = fiberGeom;
-              type FiberRowState = 'running' | 'completed' | 'failed' | 'warning' | 'queued';
-              const rowStates: Array<{ state: FiberRowState; hideEndDot: boolean }> = isDagGroup
-                ? dagStages.map((stage) => {
-                    const se = stage.items.map((it) => it.entry);
-                    const sRun = se.some((e) => e.run?.status === 'running');
-                    const sFail = !sRun && se.some((e) => e.run?.status === 'failed');
-                    const sWarn =
-                      !sRun &&
-                      !sFail &&
-                      se.some(
-                        (e) => e.run?.status === 'rate_limited' || e.run?.status === 'cancelled'
-                      );
-                    const sDone =
-                      !sRun && !sFail && !sWarn && se.every((e) => e.run?.status === 'completed');
-                    const state: FiberRowState = sRun
-                      ? 'running'
-                      : sFail
-                        ? 'failed'
-                        : sWarn
-                          ? 'warning'
-                          : sDone
-                            ? 'completed'
-                            : 'queued';
-                    const isCentered = stage.items.length === 1 && hasParallelDagStage;
-                    return { state, hideEndDot: isCentered };
-                  })
-                : entries.map((entry) => {
-                    const st = entry.run?.status;
-                    const state: FiberRowState =
-                      st === 'running'
+            {fiberGeom &&
+              fiberGeom.rowYs.length > 0 &&
+              (() => {
+                const { height, branchWidth, trunkY, rowYs } = fiberGeom;
+                type FiberRowState = 'running' | 'completed' | 'failed' | 'warning' | 'queued';
+                const rowStates: Array<{ state: FiberRowState; hideEndDot: boolean }> = isDagGroup
+                  ? dagStages.map((stage) => {
+                      const se = stage.items.map((it) => it.entry);
+                      const sRun = se.some((e) => e.run?.status === 'running');
+                      const sFail = !sRun && se.some((e) => e.run?.status === 'failed');
+                      const sWarn =
+                        !sRun &&
+                        !sFail &&
+                        se.some(
+                          (e) => e.run?.status === 'rate_limited' || e.run?.status === 'cancelled'
+                        );
+                      const sDone =
+                        !sRun && !sFail && !sWarn && se.every((e) => e.run?.status === 'completed');
+                      const state: FiberRowState = sRun
                         ? 'running'
-                        : st === 'completed'
-                          ? 'completed'
-                          : st === 'failed'
-                            ? 'failed'
-                            : st === 'rate_limited' || st === 'cancelled'
-                              ? 'warning'
+                        : sFail
+                          ? 'failed'
+                          : sWarn
+                            ? 'warning'
+                            : sDone
+                              ? 'completed'
                               : 'queued';
-                    return { state, hideEndDot: false };
-                  });
+                      const isCentered = stage.items.length === 1 && hasParallelDagStage;
+                      return { state, hideEndDot: isCentered };
+                    })
+                  : entries.map((entry) => {
+                      const st = entry.run?.status;
+                      const state: FiberRowState =
+                        st === 'running'
+                          ? 'running'
+                          : st === 'completed'
+                            ? 'completed'
+                            : st === 'failed'
+                              ? 'failed'
+                              : st === 'rate_limited' || st === 'cancelled'
+                                ? 'warning'
+                                : 'queued';
+                      return { state, hideEndDot: false };
+                    });
 
-              const orderRank: Record<FiberRowState, number> = {
-                queued: 0,
-                warning: 1,
-                failed: 2,
-                completed: 3,
-                running: 4
-              };
-              const branches = rowYs
-                .map((y, idx) => ({
-                  idx,
-                  y,
-                  state: rowStates[idx]?.state ?? 'queued',
-                  hideEndDot: rowStates[idx]?.hideEndDot ?? false
-                }))
-                .sort((a, b) => orderRank[a.state] - orderRank[b.state]);
+                const orderRank: Record<FiberRowState, number> = {
+                  queued: 0,
+                  warning: 1,
+                  failed: 2,
+                  completed: 3,
+                  running: 4
+                };
+                const branches = rowYs
+                  .map((y, idx) => ({
+                    idx,
+                    y,
+                    state: rowStates[idx]?.state ?? 'queued',
+                    hideEndDot: rowStates[idx]?.hideEndDot ?? false
+                  }))
+                  .sort((a, b) => orderRank[a.state] - orderRank[b.state]);
 
-              const strokeFor = (st: FiberRowState) => {
-                if (st === 'running') return '#bae6fd';
-                if (st === 'completed') return '#34d399';
-                if (st === 'failed') return '#fb7185';
-                if (st === 'warning') return '#fbbf24';
-                return '#e2e8f0';
-              };
-              const dotFillFor = (st: FiberRowState) => {
-                if (st === 'running') return '#0ea5e9';
-                if (st === 'completed') return '#10b981';
-                if (st === 'failed') return '#f43f5e';
-                if (st === 'warning') return '#f59e0b';
-                return '#cbd5e1';
-              };
-              const junctionFill =
-                hubState === 'running'
-                  ? '#0ea5e9'
-                  : hubState === 'failed'
-                    ? '#f43f5e'
-                    : hubState === 'warning'
-                      ? '#f59e0b'
-                      : '#10b981';
+                const strokeFor = (st: FiberRowState) => {
+                  if (st === 'running') return '#bae6fd';
+                  if (st === 'completed') return '#34d399';
+                  if (st === 'failed') return '#fb7185';
+                  if (st === 'warning') return '#fbbf24';
+                  return '#e2e8f0';
+                };
+                const dotFillFor = (st: FiberRowState) => {
+                  if (st === 'running') return '#0ea5e9';
+                  if (st === 'completed') return '#10b981';
+                  if (st === 'failed') return '#f43f5e';
+                  if (st === 'warning') return '#f59e0b';
+                  return '#cbd5e1';
+                };
+                const junctionFill =
+                  hubState === 'running'
+                    ? '#0ea5e9'
+                    : hubState === 'failed'
+                      ? '#f43f5e'
+                      : hubState === 'warning'
+                        ? '#f59e0b'
+                        : '#10b981';
 
-              return (
-                <svg
-                  aria-hidden="true"
-                  width={branchWidth}
-                  height={height}
-                  viewBox={`0 0 ${branchWidth} ${height}`}
-                  className="pointer-events-none absolute top-0 left-0 z-10 hidden overflow-visible sm:block"
-                >
-                  <defs>
-                    <linearGradient
-                      id={`fiber-grad-${fiberSvgId}`}
-                      x1="0"
-                      y1="0"
-                      x2="1"
-                      y2="1"
-                    >
-                      <stop offset="0%" stopColor="#38bdf8" />
-                      <stop offset="55%" stopColor="#6366f1" />
-                      <stop offset="100%" stopColor="#22d3ee" />
-                    </linearGradient>
-                  </defs>
+                return (
+                  <svg
+                    aria-hidden="true"
+                    width={branchWidth}
+                    height={height}
+                    viewBox={`0 0 ${branchWidth} ${height}`}
+                    className="pointer-events-none absolute top-0 left-0 z-10 hidden overflow-visible sm:block"
+                  >
+                    <defs>
+                      <linearGradient id={`fiber-grad-${fiberSvgId}`} x1="0" y1="0" x2="1" y2="1">
+                        <stop offset="0%" stopColor="#38bdf8" />
+                        <stop offset="55%" stopColor="#6366f1" />
+                        <stop offset="100%" stopColor="#22d3ee" />
+                      </linearGradient>
+                    </defs>
 
-                  {branches.map((b) => {
-                    const dy = b.y - trunkY;
-                    const absDy = Math.abs(dy);
-                    const d =
-                      absDy < 4
-                        ? `M 0 ${trunkY} H ${branchWidth}`
-                        : (() => {
-                            const dir = dy > 0 ? 1 : -1;
-                            const r = Math.min(12, absDy / 2, branchWidth * 0.36);
-                            return `M 0 ${trunkY} V ${b.y - dir * r} Q 0 ${b.y} ${r} ${b.y} H ${branchWidth}`;
-                          })();
-                    const isRunning = b.state === 'running';
-                    const isQueued = b.state === 'queued';
-                    return (
-                      <g key={`fiber-branch-${b.idx}`}>
-                        <path
-                          d={d}
-                          fill="none"
-                          stroke={strokeFor(b.state)}
-                          strokeWidth={isRunning ? 1.75 : isQueued ? 1.3 : 1.6}
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                          strokeDasharray={isQueued ? '3 4' : undefined}
-                        />
-                        {isRunning && (
-                          <>
-                            <path
-                              d={d}
-                              fill="none"
-                              stroke={`url(#fiber-grad-${fiberSvgId})`}
-                              strokeWidth={2.2}
-                              strokeLinecap="round"
-                              strokeLinejoin="round"
-                              pathLength={100}
-                              className="phasor-fiber-comet"
-                            />
-                            <path
-                              d={d}
-                              fill="none"
-                              stroke="#ffffff"
-                              strokeWidth={0.9}
-                              strokeLinecap="round"
-                              strokeLinejoin="round"
-                              pathLength={100}
-                              opacity={0.92}
-                              className="phasor-fiber-comet"
-                            />
-                          </>
-                        )}
-                      </g>
-                    );
-                  })}
+                    {branches.map((b) => {
+                      const dy = b.y - trunkY;
+                      const absDy = Math.abs(dy);
+                      const d =
+                        absDy < 4
+                          ? `M 0 ${trunkY} H ${branchWidth}`
+                          : (() => {
+                              const dir = dy > 0 ? 1 : -1;
+                              const r = Math.min(12, absDy / 2, branchWidth * 0.36);
+                              return `M 0 ${trunkY} V ${b.y - dir * r} Q 0 ${b.y} ${r} ${b.y} H ${branchWidth}`;
+                            })();
+                      const isRunning = b.state === 'running';
+                      const isQueued = b.state === 'queued';
+                      return (
+                        <g key={`fiber-branch-${b.idx}`}>
+                          <path
+                            d={d}
+                            fill="none"
+                            stroke={strokeFor(b.state)}
+                            strokeWidth={isRunning ? 1.75 : isQueued ? 1.3 : 1.6}
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            strokeDasharray={isQueued ? '3 4' : undefined}
+                          />
+                          {isRunning && (
+                            <>
+                              <path
+                                d={d}
+                                fill="none"
+                                stroke={`url(#fiber-grad-${fiberSvgId})`}
+                                strokeWidth={2.2}
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
+                                pathLength={100}
+                                className="phasor-fiber-comet"
+                              />
+                              <path
+                                d={d}
+                                fill="none"
+                                stroke="#ffffff"
+                                strokeWidth={0.9}
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
+                                pathLength={100}
+                                opacity={0.92}
+                                className="phasor-fiber-comet"
+                              />
+                            </>
+                          )}
+                        </g>
+                      );
+                    })}
 
-                  {/* Terminal micro-dots at card entry */}
-                  {branches.map((b) => (
+                    {/* Terminal micro-dots at card entry */}
+                    {branches.map((b) => (
+                      <circle
+                        key={`fiber-dot-${b.idx}`}
+                        cx={branchWidth - 1.5}
+                        cy={b.y}
+                        r={b.state === 'running' ? 2.9 : b.state === 'queued' ? 2.1 : 2.5}
+                        fill={dotFillFor(b.state)}
+                        stroke={b.state === 'queued' ? 'none' : '#ffffff'}
+                        strokeWidth={1.25}
+                        className={b.hideEndDot ? 'lg:hidden' : undefined}
+                      />
+                    ))}
+
+                    {/* Trunk-to-spine junction micro-dot */}
                     <circle
-                      key={`fiber-dot-${b.idx}`}
-                      cx={branchWidth - 1.5}
-                      cy={b.y}
-                      r={b.state === 'running' ? 2.9 : b.state === 'queued' ? 2.1 : 2.5}
-                      fill={dotFillFor(b.state)}
-                      stroke={b.state === 'queued' ? 'none' : '#ffffff'}
+                      cx={0}
+                      cy={trunkY}
+                      r={2.7}
+                      fill={junctionFill}
+                      stroke="#ffffff"
                       strokeWidth={1.25}
-                      className={b.hideEndDot ? 'lg:hidden' : undefined}
                     />
-                  ))}
-
-                  {/* Trunk-to-spine junction micro-dot */}
-                  <circle
-                    cx={0}
-                    cy={trunkY}
-                    r={2.7}
-                    fill={junctionFill}
-                    stroke="#ffffff"
-                    strokeWidth={1.25}
-                  />
-                </svg>
-              );
-            })()}
+                  </svg>
+                );
+              })()}
 
             {isDagGroup
               ? dagStages.map((stage, stagePos) => {
@@ -2087,7 +2089,9 @@ export function DelegationGroupCard({
                           {stage.items.length === 1 ? (
                             (() => {
                               const { entry, originalIndex } = stage.items[0];
-                              const depNums = Array.isArray(entry.delegationNode.meta?.dependsOnStepNumbers)
+                              const depNums = Array.isArray(
+                                entry.delegationNode.meta?.dependsOnStepNumbers
+                              )
                                 ? (entry.delegationNode.meta?.dependsOnStepNumbers as number[])
                                 : [];
                               const singleCard = (
@@ -2194,7 +2198,8 @@ export function DelegationGroupCard({
                   const entryRunning = entryStatus === 'running';
                   const entryCompleted = entryStatus === 'completed';
                   const entryFailed = entryStatus === 'failed';
-                  const entryWarning = entryStatus === 'rate_limited' || entryStatus === 'cancelled';
+                  const entryWarning =
+                    entryStatus === 'rate_limited' || entryStatus === 'cancelled';
                   const isPipeline = delegationMode === 'pipeline';
                   const isLoop = delegationMode === 'loop';
                   const isSequential = isPipeline || isLoop;
@@ -2207,7 +2212,8 @@ export function DelegationGroupCard({
                         ? 'charging'
                         : entryCompleted && nextStatus && nextStatus !== 'queued'
                           ? 'done'
-                          : (entryFailed || entryWarning) && (!nextStatus || nextStatus === 'queued')
+                          : (entryFailed || entryWarning) &&
+                              (!nextStatus || nextStatus === 'queued')
                             ? 'blocked'
                             : 'pending';
                   const entryLoopRound =
@@ -2218,7 +2224,8 @@ export function DelegationGroupCard({
                     typeof nextEntry?.delegationNode.meta?.loopRound === 'number'
                       ? nextEntry.delegationNode.meta.loopRound
                       : entryLoopRound;
-                  const isRoundLoopBack = isLoop && nextEntry != null && nextLoopRound > entryLoopRound;
+                  const isRoundLoopBack =
+                    isLoop && nextEntry != null && nextLoopRound > entryLoopRound;
 
                   return (
                     <div key={entry.runId} className="flex flex-col">
@@ -2253,7 +2260,8 @@ export function DelegationGroupCard({
                       </div>
 
                       {/* Pipeline Vertical Optical Relay or Bounded-Loop Feedback Return Rail */}
-                      {isSequential && !isLast &&
+                      {isSequential &&
+                        !isLast &&
                         (isRoundLoopBack ? (
                           <LoopFeedbackConnector
                             nextRound={nextLoopRound}
@@ -2323,16 +2331,13 @@ export function DelegationResultGroupCard({
     const targetAgentId = (
       typeof meta.targetAgentId === 'string' ? meta.targetAgentId : node.agentId
     ) as AgentId;
-    const specialist = meta.specialist as
-      | { nameZh?: string; nameEn?: string }
-      | null
-      | undefined;
+    const specialist = meta.specialist as { nameZh?: string; nameEn?: string } | null | undefined;
     const targetAgentObj = agents.find((a) => a.id === targetAgentId);
     const label = specialist
       ? locale === 'zh'
-        ? specialist.nameZh ?? `@${targetAgentId}`
-        : specialist.nameEn ?? `@${targetAgentId}`
-      : targetAgentObj?.label ?? `@${targetAgentId}`;
+        ? (specialist.nameZh ?? `@${targetAgentId}`)
+        : (specialist.nameEn ?? `@${targetAgentId}`)
+      : (targetAgentObj?.label ?? `@${targetAgentId}`);
     const status = typeof meta.status === 'string' ? meta.status : 'completed';
     const delegationRunId =
       typeof meta.delegationRunId === 'string' ? meta.delegationRunId : node.runId;
@@ -2375,10 +2380,7 @@ export function DelegationResultGroupCard({
           {resultNodes.map((node) => {
             const info = resolveWorkerMeta(node);
             return (
-              <span
-                key={node.id}
-                className="inline-flex items-center gap-1 text-[12px]"
-              >
+              <span key={node.id} className="inline-flex items-center gap-1 text-[12px]">
                 <AgentBrandIcon agentId={info.targetAgentId} size={14} />
                 <span className="font-medium text-slate-700">{info.label}</span>
                 <span className={`font-medium ${info.statusInfo.textClass}`}>
@@ -2522,14 +2524,10 @@ function DelegatedTurnSegments({
           const prevSeg = segIdx > 0 ? segments[segIdx - 1] : null;
           const nextSeg = segIdx < segments.length - 1 ? segments[segIdx + 1] : null;
           const segStartMs =
-            prevSeg && prevSeg.kind !== 'trace'
-              ? Date.parse(prevSeg.node.createdAt)
-              : runStartMs;
+            prevSeg && prevSeg.kind !== 'trace' ? Date.parse(prevSeg.node.createdAt) : runStartMs;
           const segEndMs = nextSeg
             ? Date.parse(
-                nextSeg.kind === 'trace'
-                  ? nextSeg.nodes[0].createdAt
-                  : nextSeg.node.createdAt
+                nextSeg.kind === 'trace' ? nextSeg.nodes[0].createdAt : nextSeg.node.createdAt
               )
             : runEndMs;
           const isSegActive = isRunning && segIdx === segments.length - 1;
@@ -2556,8 +2554,10 @@ function DelegatedTurnSegments({
 
         if (seg.kind === 'approval') {
           const titleLower = seg.node.title.toLowerCase();
-          const isApproved = titleLower.startsWith('approved') || seg.node.meta?.status === 'approved';
-          const isRejected = titleLower.startsWith('rejected') || seg.node.meta?.status === 'rejected';
+          const isApproved =
+            titleLower.startsWith('approved') || seg.node.meta?.status === 'approved';
+          const isRejected =
+            titleLower.startsWith('rejected') || seg.node.meta?.status === 'rejected';
           const cleanAction = seg.node.title
             .replace(/^(?:Approval Required|Approved(?:\s*\(Always\))?|Rejected)\s*:\s*/i, '')
             .trim();
@@ -2599,11 +2599,7 @@ function DelegatedTurnSegments({
 
         if (seg.kind === 'message') {
           return (
-            <div
-              key={seg.node.id}
-              data-node-id={seg.node.id}
-              className="px-0.5 py-0.5"
-            >
+            <div key={seg.node.id} data-node-id={seg.node.id} className="px-0.5 py-0.5">
               <MarkdownView
                 content={seg.node.content}
                 isStreaming={Boolean(streamingNodeIds[seg.node.id])}
@@ -2670,11 +2666,7 @@ function DelegatedTurnSegments({
       })}
 
       {subagentWorkers.length > 0 && (
-        <LiveSubagentDeck
-          taskId={taskId}
-          workers={subagentWorkers}
-          isTurnActive={isRunning}
-        />
+        <LiveSubagentDeck taskId={taskId} workers={subagentWorkers} isTurnActive={isRunning} />
       )}
     </div>
   );
@@ -2734,8 +2726,7 @@ export function DelegationDetailDrawer({
   const isFailed = !isThreadRunning && run?.status === 'failed';
   const isCancelled = !isThreadRunning && run?.status === 'cancelled';
   const isRateLimited = !isThreadRunning && run?.status === 'rate_limited';
-  const isCompleted =
-    !isThreadRunning && !isQueued && !isFailed && !isCancelled && !isRateLimited;
+  const isCompleted = !isThreadRunning && !isQueued && !isFailed && !isCancelled && !isRateLimited;
   const isReadOnly = delegationNode.meta?.capability === 'readOnly';
 
   const targetAgentObj = agents.find((a) => a.id === delegationNode.agentId);
@@ -2745,9 +2736,9 @@ export function DelegationDetailDrawer({
     | undefined;
   const roleLabel = specialist
     ? locale === 'zh'
-      ? specialist.nameZh ?? `@${delegationNode.agentId}`
-      : specialist.nameEn ?? `@${delegationNode.agentId}`
-    : targetAgentObj?.label ?? `@${delegationNode.agentId}`;
+      ? (specialist.nameZh ?? `@${delegationNode.agentId}`)
+      : (specialist.nameEn ?? `@${delegationNode.agentId}`)
+    : (targetAgentObj?.label ?? `@${delegationNode.agentId}`);
 
   const rawModel =
     run?.model ??
@@ -2755,7 +2746,7 @@ export function DelegationDetailDrawer({
       ? delegationNode.meta.model
       : null);
   const friendlyModel = rawModel
-    ? targetAgentObj?.models?.find((m) => m.id === rawModel)?.label ?? rawModel
+    ? (targetAgentObj?.models?.find((m) => m.id === rawModel)?.label ?? rawModel)
     : null;
 
   const isLongInstruction =
@@ -2795,15 +2786,11 @@ export function DelegationDetailDrawer({
     : isRootRunning
       ? Math.max(0, liveNowMs - runStartMs)
       : executionNodes.length > 0
-        ? Math.max(
-            0,
-            Date.parse(executionNodes[executionNodes.length - 1].createdAt) - runStartMs
-          )
+        ? Math.max(0, Date.parse(executionNodes[executionNodes.length - 1].createdAt) - runStartMs)
         : 0;
 
   const totalNodeCount =
-    executionNodes.length +
-    followUpTurns.reduce((sum, ft) => sum + ft.executionNodes.length, 0);
+    executionNodes.length + followUpTurns.reduce((sum, ft) => sum + ft.executionNodes.length, 0);
   const lastTurnNodes =
     followUpTurns.length > 0
       ? followUpTurns[followUpTurns.length - 1].executionNodes
@@ -3036,9 +3023,7 @@ export function DelegationDetailDrawer({
             value={draft}
             disabled={isQueued || sendingFollowUp}
             placeholder={
-              isQueued
-                ? t.delegationCard.waitingPriorStep
-                : t.delegationCard.followUpPlaceholder
+              isQueued ? t.delegationCard.waitingPriorStep : t.delegationCard.followUpPlaceholder
             }
             onChange={(e) => {
               setDraft(e.target.value);
@@ -3154,7 +3139,9 @@ export function DelegationDetailDrawer({
                 disabled={actionBusy !== null}
                 onClick={() => {
                   setActionBusy('retry');
-                  void api.retryDelegationRun(delegationNode.runId).finally(() => setActionBusy(null));
+                  void api
+                    .retryDelegationRun(delegationNode.runId)
+                    .finally(() => setActionBusy(null));
                 }}
                 className="inline-flex items-center gap-1 rounded-md border border-sky-200/80 bg-white px-2 py-0.5 text-[10.5px] font-medium text-sky-700 transition hover:bg-sky-50 disabled:opacity-50"
               >
@@ -3171,7 +3158,9 @@ export function DelegationDetailDrawer({
                   disabled={actionBusy !== null}
                   onClick={() => {
                     setActionBusy('skip');
-                    void api.skipDelegationRun(delegationNode.runId).finally(() => setActionBusy(null));
+                    void api
+                      .skipDelegationRun(delegationNode.runId)
+                      .finally(() => setActionBusy(null));
                   }}
                   className="inline-flex items-center gap-1 rounded-md border border-amber-200/80 bg-white px-2 py-0.5 text-[10.5px] font-medium text-amber-700 transition hover:bg-amber-50 disabled:opacity-50"
                 >
@@ -3190,9 +3179,7 @@ export function DelegationDetailDrawer({
                 ) : (
                   <Copy className="h-3 w-3" />
                 )}
-                <span>
-                  {copied ? t.delegationCard.copiedResult : t.delegationCard.copyResult}
-                </span>
+                <span>{copied ? t.delegationCard.copiedResult : t.delegationCard.copyResult}</span>
               </button>
             )}
           </div>

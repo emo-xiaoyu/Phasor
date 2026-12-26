@@ -1,13 +1,6 @@
 import { z } from 'zod';
 
-export const TaskStatusSchema = z.enum([
-  'todo',
-  'planning',
-  'running',
-  'review',
-  'done',
-  'failed'
-]);
+export const TaskStatusSchema = z.enum(['todo', 'planning', 'running', 'review', 'done', 'failed']);
 export type TaskStatus = z.infer<typeof TaskStatusSchema>;
 
 export const BuiltinAgentIdSchema = z.enum([
@@ -54,13 +47,7 @@ export const AcpProtocolModeSchema = z.enum([
 ]);
 export type AcpProtocolMode = z.infer<typeof AcpProtocolModeSchema>;
 
-export const TransportKindSchema = z.enum([
-  'stream-json',
-  'acp',
-  'jsonrpc',
-  'http-sse',
-  'builtin'
-]);
+export const TransportKindSchema = z.enum(['stream-json', 'acp', 'jsonrpc', 'http-sse', 'builtin']);
 export type TransportKind = z.infer<typeof TransportKindSchema>;
 
 export const TransportPreferenceSchema = z.enum(['native', 'acp']);
@@ -77,12 +64,7 @@ export const AgentCapabilitiesSchema = z.object({
 });
 export type AgentCapabilities = z.infer<typeof AgentCapabilitiesSchema>;
 
-export const ExecutionModeSchema = z.enum([
-  'accept-edits',
-  'full-auto',
-  'plan',
-  'ask'
-]);
+export const ExecutionModeSchema = z.enum(['accept-edits', 'full-auto', 'plan', 'ask']);
 export type ExecutionMode = z.infer<typeof ExecutionModeSchema>;
 
 export const ReasoningEffortSchema = z.enum(['low', 'medium', 'high', 'xhigh', 'max', 'ultra']);

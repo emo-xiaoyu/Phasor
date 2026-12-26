@@ -109,7 +109,12 @@ describe('HITL interactive question extraction across agents', () => {
 describe('IDEA-style hierarchical GitFileTree & /clear context reset', () => {
   it('builds compact nested folder hierarchy matching IDEA Git tree', () => {
     const tree = buildGitFileTree([
-      { path: 'apps/daemon/src/__tests__/slash-commands.test.ts', status: 'A', added: 116, removed: 0 },
+      {
+        path: 'apps/daemon/src/__tests__/slash-commands.test.ts',
+        status: 'A',
+        added: 116,
+        removed: 0
+      },
       { path: 'apps/daemon/src/routes/tasks.ts', status: 'M', added: 15, removed: 0 },
       { path: 'apps/daemon/src/runtime.ts', status: 'M', added: 436, removed: 21 },
       { path: 'apps/web/src/api.ts', status: 'M', added: 7, removed: 0 },
@@ -154,7 +159,9 @@ describe('IDEA-style hierarchical GitFileTree & /clear context reset', () => {
       startedAt: new Date().toISOString(),
       endedAt: new Date().toISOString()
     };
-    expect(computeTaskContextUsage({ activeModel: 'gemini-4-neon' }, [baseRun])?.usedTokens).toBe(21800);
+    expect(computeTaskContextUsage({ activeModel: 'gemini-4-neon' }, [baseRun])?.usedTokens).toBe(
+      21800
+    );
 
     const clearMarker: Run = {
       ...baseRun,
@@ -164,6 +171,8 @@ describe('IDEA-style hierarchical GitFileTree & /clear context reset', () => {
       outputTokens: 0,
       contextUsedTokens: 0
     };
-    expect(computeTaskContextUsage({ activeModel: 'gemini-4-neon' }, [baseRun, clearMarker])).toBeNull();
+    expect(
+      computeTaskContextUsage({ activeModel: 'gemini-4-neon' }, [baseRun, clearMarker])
+    ).toBeNull();
   });
 });

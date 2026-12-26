@@ -248,7 +248,9 @@ describe('Usage Analytics Service', () => {
     expect(result.daily).toHaveLength(7);
     expect(result.heatmap).toHaveLength(84);
     expect(result.byAgent).toHaveLength(2);
-    expect(result.byModel.some((m) => m.sourceLabel === 'Z.ai GLM Coding Plan' && m.isProvider)).toBe(true);
+    expect(
+      result.byModel.some((m) => m.sourceLabel === 'Z.ai GLM Coding Plan' && m.isProvider)
+    ).toBe(true);
     expect(result.byRepo[0]?.repoName).toBe('Phasor');
     expect(result.byToolKind.find((t) => t.kind === 'read')?.count).toBe(1);
     expect(result.byToolKind.find((t) => t.kind === 'edit')?.count).toBe(1);

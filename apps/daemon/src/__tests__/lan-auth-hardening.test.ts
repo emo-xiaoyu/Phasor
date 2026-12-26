@@ -48,18 +48,14 @@ describe('LAN auth hardening', () => {
     app.use('/api/*', middleware);
     app.get('/api/tasks', (c) => c.json({ ok: true }));
 
-    const remoteRes = await app.request(
-      '/api/tasks',
-      { method: 'GET' },
-      { incoming: { socket: { remoteAddress: '192.168.1.50' } } } as never
-    );
+    const remoteRes = await app.request('/api/tasks', { method: 'GET' }, {
+      incoming: { socket: { remoteAddress: '192.168.1.50' } }
+    } as never);
     expect(remoteRes.status).toBe(401);
 
-    const localRes = await app.request(
-      '/api/tasks',
-      { method: 'GET' },
-      { incoming: { socket: { remoteAddress: '127.0.0.1' } } } as never
-    );
+    const localRes = await app.request('/api/tasks', { method: 'GET' }, {
+      incoming: { socket: { remoteAddress: '127.0.0.1' } }
+    } as never);
     expect(localRes.status).toBe(200);
   });
 
@@ -69,11 +65,11 @@ describe('LAN auth hardening', () => {
       socket: { remoteAddress: '192.168.1.50' }
     } as unknown as IncomingMessage;
 
-    const wsEmptyToken = verifyWsUpgrade(
-      req,
-      new URL('ws://192.168.1.10:4318/ws'),
-      { allowLanAccess: true, requireAccessToken: true, accessToken: '' }
-    );
+    const wsEmptyToken = verifyWsUpgrade(req, new URL('ws://192.168.1.10:4318/ws'), {
+      allowLanAccess: true,
+      requireAccessToken: true,
+      accessToken: ''
+    });
     expect(wsEmptyToken).toEqual({ ok: false, statusCode: 401, reason: 'Unauthorized' });
 
     const termEmptyToken = verifyWsUpgrade(
@@ -85,7 +81,9 @@ describe('LAN auth hardening', () => {
 
     const maskedToken = verifyWsUpgrade(
       req,
-      new URL(`ws://192.168.1.10:4318/ws/terminal?taskId=t1&token=${encodeURIComponent('••••••••')}`),
+      new URL(
+        `ws://192.168.1.10:4318/ws/terminal?taskId=t1&token=${encodeURIComponent('••••••••')}`
+      ),
       { allowLanAccess: true, requireAccessToken: true, accessToken: 'real-secret-123' }
     );
     expect(maskedToken).toEqual({ ok: false, statusCode: 401, reason: 'Unauthorized' });
@@ -115,11 +113,9 @@ describe('LAN auth hardening', () => {
       }
     });
 
-    const res = await app.request(
-      '/api/auth/status',
-      { method: 'GET' },
-      { incoming: { socket: { remoteAddress: '192.168.1.50' } } } as never
-    );
+    const res = await app.request('/api/auth/status', { method: 'GET' }, {
+      incoming: { socket: { remoteAddress: '192.168.1.50' } }
+    } as never);
     expect(res.status).toBe(200);
     const body = (await res.json()) as { authenticated: boolean; requireAccessToken: boolean };
     expect(body.requireAccessToken).toBe(true);

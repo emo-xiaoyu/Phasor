@@ -1,9 +1,4 @@
-import type {
-  BotGroup,
-  BotGroupTurnPolicy,
-  BotProfile,
-  BotWorkspaceFile
-} from '@phasor/protocol';
+import type { BotGroup, BotGroupTurnPolicy, BotProfile, BotWorkspaceFile } from '@phasor/protocol';
 import {
   AlertCircle,
   ArrowUp,
@@ -46,10 +41,10 @@ import { AgentSelectDropdown } from './AgentSelectDropdown';
 import {
   AttachmentStrip,
   formatAttachmentsForPrompt,
-  uploadFilesToDaemon,
-  type UploadedAttachment
+  type UploadedAttachment,
+  uploadFilesToDaemon
 } from './AttachmentStrip';
-import { BotAvatarBadge, BotGroupAvatar, type BotAvatarMood } from './BotAvatarBadge';
+import { BotAvatarBadge, type BotAvatarMood, BotGroupAvatar } from './BotAvatarBadge';
 import { BotGroupInspectorPanel } from './BotGroupInspectorPanel';
 import { BotHomePanel } from './BotHomePanel';
 import { BotMessageItem, formatMessageTimestamp } from './BotMessageItem';
@@ -68,17 +63,52 @@ interface SlashCommandItem {
 }
 
 const BOT_SLASH_COMMANDS: SlashCommandItem[] = [
-  { cmd: '/brief', labelZh: '生成当前工作区进度简报', labelEn: 'Generate workspace briefing', insertText: '/brief' },
-  { cmd: '/patrol', labelZh: '立即执行异常与审批巡检', labelEn: 'Run patrol scan now', insertText: '/patrol' },
-  { cmd: '/remember', labelZh: '写入长期偏好记忆 (MEMORY.md)', labelEn: 'Save preference to MEMORY.md', insertText: '/remember ' },
-  { cmd: '/reset', labelZh: '重置当前 CLI 上下文', labelEn: 'Reset active CLI session context', insertText: '/reset' },
-  { cmd: '/approve', labelZh: '放行队首待审批请求', labelEn: 'Approve next pending request', insertText: '/approve' },
-  { cmd: '/reject', labelZh: '拒绝队首待审批请求', labelEn: 'Reject next pending request', insertText: '/reject' }
+  {
+    cmd: '/brief',
+    labelZh: '生成当前工作区进度简报',
+    labelEn: 'Generate workspace briefing',
+    insertText: '/brief'
+  },
+  {
+    cmd: '/patrol',
+    labelZh: '立即执行异常与审批巡检',
+    labelEn: 'Run patrol scan now',
+    insertText: '/patrol'
+  },
+  {
+    cmd: '/remember',
+    labelZh: '写入长期偏好记忆 (MEMORY.md)',
+    labelEn: 'Save preference to MEMORY.md',
+    insertText: '/remember '
+  },
+  {
+    cmd: '/reset',
+    labelZh: '重置当前 CLI 上下文',
+    labelEn: 'Reset active CLI session context',
+    insertText: '/reset'
+  },
+  {
+    cmd: '/approve',
+    labelZh: '放行队首待审批请求',
+    labelEn: 'Approve next pending request',
+    insertText: '/approve'
+  },
+  {
+    cmd: '/reject',
+    labelZh: '拒绝队首待审批请求',
+    labelEn: 'Reject next pending request',
+    insertText: '/reject'
+  }
 ];
 
 function repoBaseName(repoPath: string | null | undefined): string {
   if (!repoPath) return '';
-  return repoPath.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || repoPath;
+  return (
+    repoPath
+      .replace(/[\\/]+$/, '')
+      .split(/[\\/]/)
+      .pop() || repoPath
+  );
 }
 
 export function BotFleetWorkspace() {
@@ -143,9 +173,7 @@ export function BotFleetWorkspace() {
   const activeBot: BotProfile | null = useMemo(() => {
     if (activeBotTarget.kind !== 'bot') return null;
     return (
-      botState.profiles.find((p) => p.id === activeBotTarget.id) ??
-      botState.profiles[0] ??
-      null
+      botState.profiles.find((p) => p.id === activeBotTarget.id) ?? botState.profiles[0] ?? null
     );
   }, [activeBotTarget, botState.profiles]);
 
@@ -172,9 +200,7 @@ export function BotFleetWorkspace() {
 
   const scopedWorkItems = useMemo(() => {
     const scopeKind = activeGroup ? 'group' : 'bot';
-    return botState.workItems.filter(
-      (w) => w.scopeKind === scopeKind && w.scopeId === channelId
-    );
+    return botState.workItems.filter((w) => w.scopeKind === scopeKind && w.scopeId === channelId);
   }, [botState.workItems, activeGroup, channelId]);
 
   const busyBotIds = useMemo(
@@ -194,14 +220,15 @@ export function BotFleetWorkspace() {
   const pendingInboxCount = useMemo(() => {
     if (!activeBot) return 0;
     return (botState.inbox ?? []).filter(
-      (item) => item.status === 'pending' && (item.botId === activeBot.id || item.kind === 'approval')
+      (item) =>
+        item.status === 'pending' && (item.botId === activeBot.id || item.kind === 'approval')
     ).length;
   }, [botState.inbox, activeBot]);
 
   const selectedTask = tasks.find((tk) => tk.id === selectedTaskId);
   const effectiveBoundProject = activeGroup
     ? activeGroup.boundProjectPath
-    : activeBot?.boundProjectPath ?? null;
+    : (activeBot?.boundProjectPath ?? null);
   const effectiveRepo =
     effectiveBoundProject || selectedTask?.repoPath || settings.projects[0]?.repoPath || undefined;
 
@@ -220,7 +247,10 @@ export function BotFleetWorkspace() {
     if (effectiveBoundProject) {
       const key = effectiveBoundProject.toLowerCase();
       if (!map.has(key)) {
-        map.set(key, { name: repoBaseName(effectiveBoundProject), repoPath: effectiveBoundProject });
+        map.set(key, {
+          name: repoBaseName(effectiveBoundProject),
+          repoPath: effectiveBoundProject
+        });
       }
     }
     return Array.from(map.values());
@@ -265,7 +295,10 @@ export function BotFleetWorkspace() {
     void api.listBotFiles(activeBot.id).then((list) => {
       if (cancelled) return;
       setFiles(list);
-      if (list.length > 0 && (!selectedFilePath || !list.some((f) => f.path === selectedFilePath))) {
+      if (
+        list.length > 0 &&
+        (!selectedFilePath || !list.some((f) => f.path === selectedFilePath))
+      ) {
         const first = list[0].path;
         setSelectedFilePath(first);
         void api.readBotFile(activeBot.id, first).then((f) => {
@@ -423,12 +456,18 @@ export function BotFleetWorkspace() {
     if (runningJobs.some((j) => j.policy?.workMode === 'look_around')) return 'patrol';
     if (runningJobs.some((j) => j.policy?.workMode === 'memory_upkeep')) return 'memory';
     if (runningJobs.some((j) => Boolean(j.linkedTaskId))) return 'delegating';
-    if (runningJobs.length > 0 || busyBotIds.has(activeBot.id) || sending || runningAutoId !== null) {
+    if (
+      runningJobs.length > 0 ||
+      busyBotIds.has(activeBot.id) ||
+      sending ||
+      runningAutoId !== null
+    ) {
       return 'working';
     }
     if (pendingInboxCount > 0) return 'needs';
     const latestJob = (botState.jobs ?? []).find((j) => j.botId === activeBot.id);
-    if (latestJob?.status === 'failed' || latestJob?.status === 'recoverable_failed') return 'failed';
+    if (latestJob?.status === 'failed' || latestJob?.status === 'recoverable_failed')
+      return 'failed';
     return 'idle';
   }, [activeBot, botState.jobs, busyBotIds, pendingInboxCount, sending, runningAutoId]);
 
@@ -614,7 +653,8 @@ export function BotFleetWorkspace() {
                     <span className="text-[11px] text-slate-400">@{activeBot.handle}</span>
                   </div>
                   <div className="truncate text-[11px] text-slate-400">
-                    {activeBot.roleSummary || `${activeBot.agentId}${activeBot.model ? ` · ${activeBot.model}` : ''}`}
+                    {activeBot.roleSummary ||
+                      `${activeBot.agentId}${activeBot.model ? ` · ${activeBot.model}` : ''}`}
                   </div>
                 </div>
               </>
@@ -673,14 +713,19 @@ export function BotFleetWorkspace() {
         {/* Centered Calm Reading Column */}
         <div ref={scrollRef} className="flex-1 overflow-y-auto">
           <div className="mx-auto flex min-h-full w-full max-w-[760px] flex-col gap-6 px-6 py-7">
-            {!activeGroup && activeBot && activeBot.bootstrapState !== 'ready' && channelMessages.length === 0 ? (
+            {!activeGroup &&
+            activeBot &&
+            activeBot.bootstrapState !== 'ready' &&
+            channelMessages.length === 0 ? (
               renderBootstrapCard(activeBot)
             ) : channelMessages.length === 0 ? (
               <div className="mx-auto my-auto flex max-w-md flex-col items-center text-center">
                 {activeGroup ? (
                   <>
                     <BotGroupAvatar members={groupMembers} size="md" />
-                    <h3 className="mt-3 text-base font-semibold text-slate-900">{activeGroup.name}</h3>
+                    <h3 className="mt-3 text-base font-semibold text-slate-900">
+                      {activeGroup.name}
+                    </h3>
                     <p className="mt-1.5 text-xs leading-relaxed text-slate-400">
                       {t.botFleet.group.emptyHint}
                     </p>
@@ -708,7 +753,9 @@ export function BotFleetWorkspace() {
                       playBoot
                       mood={activeBotMood}
                     />
-                    <h3 className="mt-3 text-base font-semibold text-slate-900">{activeBot.name}</h3>
+                    <h3 className="mt-3 text-base font-semibold text-slate-900">
+                      {activeBot.name}
+                    </h3>
                     <p className="mt-1.5 text-xs leading-relaxed text-slate-400">
                       {activeBot.roleSummary || t.botFleet.direct.inputPlaceholder}
                     </p>
@@ -722,9 +769,11 @@ export function BotFleetWorkspace() {
                 const curTs = Date.parse(msg.createdAt);
                 const showTimeDivider =
                   idx === 0 ||
-                  (Number.isFinite(curTs) && Number.isFinite(prevTs) && curTs - prevTs > 5 * 60_000);
+                  (Number.isFinite(curTs) &&
+                    Number.isFinite(prevTs) &&
+                    curTs - prevTs > 5 * 60_000);
                 const senderBot = msg.senderBotId
-                  ? botState.profiles.find((p) => p.id === msg.senderBotId) ?? null
+                  ? (botState.profiles.find((p) => p.id === msg.senderBotId) ?? null)
                   : activeBot;
                 return (
                   <Fragment key={msg.id}>
@@ -949,7 +998,9 @@ export function BotFleetWorkspace() {
                                     </div>
                                     <div className="text-[10.5px] text-slate-400">{meta.desc}</div>
                                   </div>
-                                  {active && <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-900" />}
+                                  {active && (
+                                    <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-900" />
+                                  )}
                                 </button>
                               );
                             })}
@@ -983,10 +1034,26 @@ export function BotFleetWorkspace() {
                           <div className="absolute bottom-full left-0 z-30 mb-1.5 w-64 rounded-xl border border-slate-200/90 bg-white p-1 shadow-xl">
                             {(
                               [
-                                ['coordinator', t.botFleet.group.policyCoordinator, t.botFleet.group.policyDescCoordinator],
-                                ['parallel_broadcast', t.botFleet.group.policyParallel, t.botFleet.group.policyDescParallel],
-                                ['ordered_pipeline', t.botFleet.group.policyPipeline, t.botFleet.group.policyDescPipeline],
-                                ['mention_or_default', t.botFleet.group.policyMention, t.botFleet.group.policyDescMention]
+                                [
+                                  'coordinator',
+                                  t.botFleet.group.policyCoordinator,
+                                  t.botFleet.group.policyDescCoordinator
+                                ],
+                                [
+                                  'parallel_broadcast',
+                                  t.botFleet.group.policyParallel,
+                                  t.botFleet.group.policyDescParallel
+                                ],
+                                [
+                                  'ordered_pipeline',
+                                  t.botFleet.group.policyPipeline,
+                                  t.botFleet.group.policyDescPipeline
+                                ],
+                                [
+                                  'mention_or_default',
+                                  t.botFleet.group.policyMention,
+                                  t.botFleet.group.policyDescMention
+                                ]
                               ] as const
                             ).map(([id, label, desc]) => {
                               const active = activeGroup.turnPolicy === id;
@@ -1003,10 +1070,16 @@ export function BotFleetWorkspace() {
                                   }`}
                                 >
                                   <div className="min-w-0">
-                                    <div className="text-xs font-semibold text-slate-800">{label}</div>
-                                    <div className="text-[10px] leading-snug text-slate-400">{desc}</div>
+                                    <div className="text-xs font-semibold text-slate-800">
+                                      {label}
+                                    </div>
+                                    <div className="text-[10px] leading-snug text-slate-400">
+                                      {desc}
+                                    </div>
                                   </div>
-                                  {active && <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-900" />}
+                                  {active && (
+                                    <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-900" />
+                                  )}
                                 </button>
                               );
                             })}
@@ -1132,7 +1205,9 @@ export function BotFleetWorkspace() {
                           }`}
                         >
                           <span>{isZh ? '独立工作区（不绑定仓库）' : 'Standalone workspace'}</span>
-                          {!effectiveBoundProject && <Check className="h-3.5 w-3.5 text-slate-900" />}
+                          {!effectiveBoundProject && (
+                            <Check className="h-3.5 w-3.5 text-slate-900" />
+                          )}
                         </button>
                         <div className="mt-1 max-h-48 space-y-0.5 overflow-y-auto">
                           {availableProjects.map((p) => {
@@ -1155,7 +1230,9 @@ export function BotFleetWorkspace() {
                                     {p.repoPath}
                                   </div>
                                 </div>
-                                {active && <Check className="h-3.5 w-3.5 shrink-0 text-slate-900" />}
+                                {active && (
+                                  <Check className="h-3.5 w-3.5 shrink-0 text-slate-900" />
+                                )}
                               </button>
                             );
                           })}
@@ -1331,7 +1408,9 @@ export function BotFleetWorkspace() {
                       <BotAvatarBadge bot={activeBot} size="sm" />
                       <div className="min-w-0 flex-1">
                         <div className="truncate font-bold text-slate-900">{activeBot.name}</div>
-                        <div className="truncate text-[10px] text-slate-400">@{activeBot.handle}</div>
+                        <div className="truncate text-[10px] text-slate-400">
+                          @{activeBot.handle}
+                        </div>
                       </div>
                     </div>
 
@@ -1399,7 +1478,9 @@ export function BotFleetWorkspace() {
                             }
                             className="bg-transparent text-right text-[11px] font-semibold text-slate-800 outline-none"
                           >
-                            <option value="suggest">{isZh ? '计划只读' : 'Plan (Read-only)'}</option>
+                            <option value="suggest">
+                              {isZh ? '计划只读' : 'Plan (Read-only)'}
+                            </option>
                             <option value="assist">{isZh ? '协作编辑' : 'Accept Edits'}</option>
                             <option value="autopilot">{isZh ? '全自动执行' : 'Autopilot'}</option>
                           </select>
@@ -1407,8 +1488,12 @@ export function BotFleetWorkspace() {
 
                         <div className="flex items-center justify-between px-3 py-2">
                           <span className="text-slate-700">{isZh ? '已启用' : 'Enabled'}</span>
-                          {renderToggle(activeBot.enabled ?? true, () =>
-                            void updateBotProfile(activeBot.id, { enabled: !(activeBot.enabled ?? true) })
+                          {renderToggle(
+                            activeBot.enabled ?? true,
+                            () =>
+                              void updateBotProfile(activeBot.id, {
+                                enabled: !(activeBot.enabled ?? true)
+                              })
                           )}
                         </div>
                       </div>
@@ -1442,7 +1527,9 @@ export function BotFleetWorkspace() {
                           }
                           className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] font-medium text-slate-800 outline-none"
                         >
-                          <option value="">{isZh ? '无（独立文件夹 Bot）' : 'None (standalone)'}</option>
+                          <option value="">
+                            {isZh ? '无（独立文件夹 Bot）' : 'None (standalone)'}
+                          </option>
                           {availableProjects.map((p) => (
                             <option key={p.repoPath} value={p.repoPath}>
                               {p.name} ({p.repoPath})
@@ -1459,7 +1546,10 @@ export function BotFleetWorkspace() {
                       </div>
                       <div className="divide-y divide-slate-100 rounded-xl border border-slate-200/80 bg-white">
                         {activeBot.automations.map((rule) => (
-                          <div key={rule.id} className="flex items-center justify-between gap-2 px-3 py-2">
+                          <div
+                            key={rule.id}
+                            className="flex items-center justify-between gap-2 px-3 py-2"
+                          >
                             <span className="inline-flex items-center gap-1.5 text-slate-700">
                               {rule.kind === 'patrol' ? (
                                 <Eye className="h-3.5 w-3.5 text-sky-600" />
@@ -1582,10 +1672,13 @@ export function BotFleetWorkspace() {
                                 : 'Mute host global skills for this bot'}
                             </div>
                           </div>
-                          {renderToggle(activeBot.skillScope === 'exclusive', () =>
-                            void updateBotProfile(activeBot.id, {
-                              skillScope: activeBot.skillScope === 'exclusive' ? 'inherit' : 'exclusive'
-                            })
+                          {renderToggle(
+                            activeBot.skillScope === 'exclusive',
+                            () =>
+                              void updateBotProfile(activeBot.id, {
+                                skillScope:
+                                  activeBot.skillScope === 'exclusive' ? 'inherit' : 'exclusive'
+                              })
                           )}
                         </div>
                       </div>
@@ -1610,10 +1703,12 @@ export function BotFleetWorkspace() {
                               <Bell className="h-3 w-3 text-slate-400" />
                               <span>{label}</span>
                             </span>
-                            {renderToggle(Boolean(activeBot.notifications?.[key]), () =>
-                              void updateBotProfile(activeBot.id, {
-                                notifications: { [key]: !activeBot.notifications?.[key] }
-                              })
+                            {renderToggle(
+                              Boolean(activeBot.notifications?.[key]),
+                              () =>
+                                void updateBotProfile(activeBot.id, {
+                                  notifications: { [key]: !activeBot.notifications?.[key] }
+                                })
                             )}
                           </div>
                         ))}
@@ -1645,7 +1740,9 @@ export function BotFleetWorkspace() {
                             mood={activeBotMood}
                           />
                           <div className="min-w-0">
-                            <div className="truncate font-bold text-slate-900">{activeBot.name}</div>
+                            <div className="truncate font-bold text-slate-900">
+                              {activeBot.name}
+                            </div>
                             <div className="truncate text-[10.5px] text-slate-400">
                               {activeBot.bootstrapState === 'failed'
                                 ? t.botFleet.failed
@@ -1702,7 +1799,9 @@ export function BotFleetWorkspace() {
                           <Plug className="h-3 w-3 text-emerald-600" />
                           <span>
                             {isZh ? '应用' : 'Apps'}
-                            {activeBot.connectors.length > 0 ? ` (${activeBot.connectors.length})` : ''}
+                            {activeBot.connectors.length > 0
+                              ? ` (${activeBot.connectors.length})`
+                              : ''}
                           </span>
                         </button>
                       </div>
@@ -1925,10 +2024,7 @@ export function BotFleetWorkspace() {
       </AnimatePresence>
 
       {showConnectorModal && activeBot && (
-        <BotConnectorGalleryModal
-          bot={activeBot}
-          onClose={() => setShowConnectorModal(false)}
-        />
+        <BotConnectorGalleryModal bot={activeBot} onClose={() => setShowConnectorModal(false)} />
       )}
       {showSkillsModal && activeBot && (
         <BotSkillsModal

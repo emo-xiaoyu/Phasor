@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
 import type { EventNode } from '@phasor/protocol';
+import { describe, expect, it } from 'vitest';
 import {
   classifyToolCall,
   extractAllResultWrappedPhasorDelegations,
@@ -153,10 +153,9 @@ EOF`;
     const extracted = extractResultWrappedPhasorDelegation(resultJson);
     expect(extracted?.toolName).toBe('phasor_delegate_agents');
     expect(extracted?.params.mode).toBe('pipeline');
-    expect(((extracted?.params.tasks ?? []) as Array<{ agent: string }>).map((t) => t.agent)).toEqual([
-      'omp',
-      'antigravity'
-    ]);
+    expect(
+      ((extracted?.params.tasks ?? []) as Array<{ agent: string }>).map((t) => t.agent)
+    ).toEqual(['omp', 'antigravity']);
   });
 
   it('classifies staged fan-out/fan-in phasor_delegate_agents calls as "dag"', () => {
@@ -534,7 +533,9 @@ mcp__phasor_workbench_phasor_spawn_worker \\
       type: 'tool_call',
       agentId: 'codex',
       title: 'run_command',
-      content: JSON.stringify({ CommandLine: 'curl -s http://127.0.0.1:4318/api/computer/windows' }),
+      content: JSON.stringify({
+        CommandLine: 'curl -s http://127.0.0.1:4318/api/computer/windows'
+      }),
       meta: { toolName: 'run_command', acpKind: 'execute' },
       createdAt: new Date().toISOString()
     };

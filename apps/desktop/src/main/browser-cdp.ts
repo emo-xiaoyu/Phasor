@@ -5,14 +5,14 @@ import path from 'node:path';
 import { clipboard, session as electronSession, webContents } from 'electron';
 import {
   type CompactSnapshotScope,
+  compactAxSnapshotTree,
+  createRefRegistryState,
   type FrameAxPayload,
   type NodeBoxRect,
   type RawCdpAxNode,
   type RefRegistryState,
-  type SnapshotRefEntry,
-  compactAxSnapshotTree,
-  createRefRegistryState,
-  resetRefRegistryState
+  resetRefRegistryState,
+  type SnapshotRefEntry
 } from './browser-ax-compact';
 
 export interface PendingDialogInfo {
@@ -241,14 +241,18 @@ export class CdpSessionManager {
   private getWebContents(webContentsId: number): Electron.WebContents {
     const wc = webContents.fromId(webContentsId);
     if (!wc || wc.isDestroyed()) {
-      throw new Error(`BROWSER_WEBCONTENTS_UNAVAILABLE: webContents ${webContentsId} is not available.`);
+      throw new Error(
+        `BROWSER_WEBCONTENTS_UNAVAILABLE: webContents ${webContentsId} is not available.`
+      );
     }
     return wc;
   }
 
   async ensureAttached(
     webContentsId: number
-  ): Promise<{ ok: true; session: ManagedCdpSession } | { ok: false; fallbackRequired: true; reason: string }> {
+  ): Promise<
+    { ok: true; session: ManagedCdpSession } | { ok: false; fallbackRequired: true; reason: string }
+  > {
     const existing = this.sessions.get(webContentsId);
     const wc = this.getWebContents(webContentsId);
 
@@ -390,7 +394,9 @@ export class CdpSessionManager {
         }
       } else if (method === 'Target.attachedToTarget') {
         const childSid = typeof params.sessionId === 'string' ? params.sessionId : '';
-        const targetInfo = params.targetInfo as { targetId?: string; type?: string; url?: string } | undefined;
+        const targetInfo = params.targetInfo as
+          | { targetId?: string; type?: string; url?: string }
+          | undefined;
         if (childSid && targetInfo?.type === 'iframe' && targetInfo.targetId) {
           managed.oopifs.set(childSid, {
             sessionId: childSid,
@@ -468,12 +474,9 @@ export class CdpSessionManager {
       await Promise.all(
         slice.map(async (backendNodeId) => {
           try {
-            const boxRes = await this.sendRaw<{ model?: { border?: number[]; content?: number[] } }>(
-              wc,
-              'DOM.getBoxModel',
-              { backendNodeId },
-              sessionId
-            );
+            const boxRes = await this.sendRaw<{
+              model?: { border?: number[]; content?: number[] };
+            }>(wc, 'DOM.getBoxModel', { backendNodeId }, sessionId);
             const quad = boxRes?.model?.border ?? boxRes?.model?.content;
             if (!quad) return;
             const rect = quadToRect(quad);
@@ -591,7 +594,14 @@ export class CdpSessionManager {
     });
 
     if (scope === 'viewport') {
-      await this.collectFrameRects(wc, mainFrameId, mainNodes, undefined, { x: 0, y: 0 }, boxesByNodeKey);
+      await this.collectFrameRects(
+        wc,
+        mainFrameId,
+        mainNodes,
+        undefined,
+        { x: 0, y: 0 },
+        boxesByNodeKey
+      );
     }
 
     // Same-origin child frames
@@ -824,7 +834,10 @@ export class CdpSessionManager {
     throw new Error('Provide ref or selector to target an element.');
   }
 
-  private async getFrameOffset(wc: Electron.WebContents, target: ResolvedTarget): Promise<{ x: number; y: number }> {
+  private async getFrameOffset(
+    wc: Electron.WebContents,
+    target: ResolvedTarget
+  ): Promise<{ x: number; y: number }> {
     if (!target.frameId || target.frameId === 'main') return { x: 0, y: 0 };
     try {
       const owner = await this.sendRaw<{ backendNodeId?: number }>(wc, 'DOM.getFrameOwner', {
@@ -844,7 +857,11 @@ export class CdpSessionManager {
   private async computeTargetPoint(
     wc: Electron.WebContents,
     target: ResolvedTarget
-  ): Promise<{ x: number; y: number; rect: { left: number; top: number; width: number; height: number } }> {
+  ): Promise<{
+    x: number;
+    y: number;
+    rect: { left: number; top: number; width: number; height: number };
+  }> {
     try {
       await this.sendRaw(
         wc,
@@ -893,7 +910,9 @@ export class CdpSessionManager {
     );
     const objectId = resolved?.object?.objectId;
     if (!objectId) {
-      throw new Error(`Unable to resolve JS object for target ${target.ref ?? target.backendNodeId}`);
+      throw new Error(
+        `Unable to resolve JS object for target ${target.ref ?? target.backendNodeId}`
+      );
     }
     return objectId;
   }
@@ -968,7 +987,8 @@ export class CdpSessionManager {
             `ELEMENT_DISABLED: Target ${target.ref ?? params.selector} is disabled and cannot be clicked.`
           );
         }
-        targetSummary = stateCheck?.result?.value?.summary ?? `${target.role ?? ''} ${target.name ?? ''}`.trim();
+        targetSummary =
+          stateCheck?.result?.value?.summary ?? `${target.role ?? ''} ${target.name ?? ''}`.trim();
         const pt = await this.computeTargetPoint(wc, target);
         x = pt.x;
         y = pt.y;
@@ -977,12 +997,16 @@ export class CdpSessionManager {
         // Verify hit-target on top frame if not forced
         if (!target.sessionId && !params.force) {
           try {
-            const hit = await this.sendRaw<{ backendNodeId?: number }>(wc, 'DOM.getNodeForLocation', {
-              x,
-              y,
-              includeUserAgentShadowDOM: true,
-              ignorePointerEventsNone: true
-            });
+            const hit = await this.sendRaw<{ backendNodeId?: number }>(
+              wc,
+              'DOM.getNodeForLocation',
+              {
+                x,
+                y,
+                includeUserAgentShadowDOM: true,
+                ignorePointerEventsNone: true
+              }
+            );
             if (hit?.backendNodeId && hit.backendNodeId !== target.backendNodeId) {
               // Verify hit node is at least a descendant of target (e.g. <span> inside <button>)
               const hitObj = await this.sendRaw<{ object?: { objectId?: string } }>(
@@ -991,13 +1015,12 @@ export class CdpSessionManager {
                 { backendNodeId: hit.backendNodeId }
               );
               if (hitObj?.object?.objectId) {
-                const relation = await this.sendRaw<{ result?: { value?: { ok: boolean; blocker?: string } } }>(
-                  wc,
-                  'Runtime.callFunctionOn',
-                  {
-                    objectId,
-                    arguments: [{ objectId: hitObj.object.objectId }],
-                    functionDeclaration: `function(hitEl) {
+                const relation = await this.sendRaw<{
+                  result?: { value?: { ok: boolean; blocker?: string } };
+                }>(wc, 'Runtime.callFunctionOn', {
+                  objectId,
+                  arguments: [{ objectId: hitObj.object.objectId }],
+                  functionDeclaration: `function(hitEl) {
                       if (!hitEl || hitEl === this || this.contains(hitEl) || hitEl.contains(this)) {
                         return { ok: true };
                       }
@@ -1006,9 +1029,8 @@ export class CdpSessionManager {
                         (typeof hitEl.className === 'string' && hitEl.className.trim() ? '.' + hitEl.className.trim().split(/\\s+/).slice(0, 2).join('.') : '');
                       return { ok: false, blocker: desc };
                     }`,
-                    returnByValue: true
-                  }
-                );
+                  returnByValue: true
+                });
                 if (relation?.result?.value && !relation.result.value.ok) {
                   throw new Error(
                     `ELEMENT_OBSCURED: Target ${target.ref ?? params.selector} at (${x}, ${y}) is covered by "${relation.result.value.blocker}".`
@@ -1032,7 +1054,8 @@ export class CdpSessionManager {
       const button: 'left' | 'right' | 'middle' =
         rawButton === 'right' || rawButton === 'middle' ? rawButton : 'left';
       const buttonsMask = button === 'right' ? 2 : button === 'middle' ? 4 : 1;
-      const rawClickCount = typeof params.clickCount === 'number' ? Math.round(params.clickCount) : 1;
+      const rawClickCount =
+        typeof params.clickCount === 'number' ? Math.round(params.clickCount) : 1;
       const clickCount = Math.max(1, Math.min(3, rawClickCount));
       const modifiers = Array.isArray(params.modifiers)
         ? params.modifiers.filter((m): m is string => typeof m === 'string')
@@ -1085,7 +1108,13 @@ export class CdpSessionManager {
       const text = String(params.text ?? '');
       const clear = params.clear !== false;
       const pressEnter = Boolean(params.pressEnter);
-      let pt: { x: number; y: number; rect: { left: number; top: number; width: number; height: number } } | undefined;
+      let pt:
+        | {
+            x: number;
+            y: number;
+            rect: { left: number; top: number; width: number; height: number };
+          }
+        | undefined;
 
       if (params.ref || params.selector) {
         const target = await this.resolveTarget(wc, session, {
@@ -1094,7 +1123,11 @@ export class CdpSessionManager {
         });
         pt = await this.computeTargetPoint(wc, target);
         // Click & focus target so Monaco / CodeMirror / contenteditable / controlled inputs receive real keyboard focus
-        await this.sendRaw(wc, 'Input.dispatchMouseEvent', { type: 'mouseMoved', x: pt.x, y: pt.y });
+        await this.sendRaw(wc, 'Input.dispatchMouseEvent', {
+          type: 'mouseMoved',
+          x: pt.x,
+          y: pt.y
+        });
         await this.sendRaw(wc, 'Input.dispatchMouseEvent', {
           type: 'mousePressed',
           x: pt.x,
@@ -1216,7 +1249,12 @@ export class CdpSessionManager {
           selector: typeof params.selector === 'string' ? params.selector : undefined
         });
         try {
-          await this.sendRaw(wc, 'DOM.focus', { backendNodeId: target.backendNodeId }, target.sessionId);
+          await this.sendRaw(
+            wc,
+            'DOM.focus',
+            { backendNodeId: target.backendNodeId },
+            target.sessionId
+          );
         } catch {
           // Ignore focus error
         }
@@ -1313,7 +1351,11 @@ export class CdpSessionManager {
             selector: typeof params.selector === 'string' ? params.selector : undefined
           });
           const pt = await this.computeTargetPoint(wc, target);
-          await this.sendRaw(wc, 'Input.dispatchMouseEvent', { type: 'mouseMoved', x: pt.x, y: pt.y });
+          await this.sendRaw(wc, 'Input.dispatchMouseEvent', {
+            type: 'mouseMoved',
+            x: pt.x,
+            y: pt.y
+          });
           await this.sendRaw(wc, 'Input.dispatchMouseEvent', {
             type: 'mousePressed',
             x: pt.x,
@@ -1335,7 +1377,9 @@ export class CdpSessionManager {
         await new Promise((r) => setTimeout(r, 40));
         return { ok: true, mode: 'paste' };
       }
-      throw new Error(`Unsupported clipboard mode "${mode}". Expected read, write, copy_selection, or paste.`);
+      throw new Error(
+        `Unsupported clipboard mode "${mode}". Expected read, write, copy_selection, or paste.`
+      );
     }
 
     if (action === 'select_text') {
@@ -1414,7 +1458,9 @@ export class CdpSessionManager {
         });
         selectedText = selRes?.result?.value ?? '';
       } else {
-        throw new Error('Provide ref/selector or (fromX, fromY, toX, toY) coordinates for select_text.');
+        throw new Error(
+          'Provide ref/selector or (fromX, fromY, toX, toY) coordinates for select_text.'
+        );
       }
 
       if (params.copy === true) {
@@ -1433,7 +1479,8 @@ export class CdpSessionManager {
       const query = typeof params.text === 'string' ? params.text.trim() : '';
       if (!query) throw new Error('text is required for browser find');
       const matchCase = Boolean(params.matchCase);
-      const occurrence = typeof params.occurrence === 'number' ? Math.max(0, Math.floor(params.occurrence)) : 0;
+      const occurrence =
+        typeof params.occurrence === 'number' ? Math.max(0, Math.floor(params.occurrence)) : 0;
       const evalRes = await this.sendRaw<{
         result?: {
           value?: {
@@ -1511,7 +1558,11 @@ export class CdpSessionManager {
         session.networkIndex.clear();
         return { ok: true, cleared: true, entries: [] };
       }
-      if (typeof params.requestId === 'string' && params.requestId.trim() && params.includeBody === true) {
+      if (
+        typeof params.requestId === 'string' &&
+        params.requestId.trim() &&
+        params.includeBody === true
+      ) {
         const reqId = params.requestId.trim();
         const entry = session.networkIndex.get(reqId);
         let body = '';
@@ -1570,7 +1621,10 @@ export class CdpSessionManager {
         const rt = params.resourceType.trim().toLowerCase();
         list = list.filter((e) => e.resourceType.toLowerCase() === rt);
       }
-      const limit = Math.max(1, Math.min(200, typeof params.limit === 'number' ? params.limit : 50));
+      const limit = Math.max(
+        1,
+        Math.min(200, typeof params.limit === 'number' ? params.limit : 50)
+      );
       const entries = list.slice(-limit).map((e) => ({
         requestId: e.requestId,
         url: e.url,
@@ -1585,7 +1639,12 @@ export class CdpSessionManager {
         startedAt: e.startedAt,
         finishedAt: e.finishedAt
       }));
-      return { ok: true, count: entries.length, totalCaptured: session.networkEntries.length, entries };
+      return {
+        ok: true,
+        count: entries.length,
+        totalCaptured: session.networkEntries.length,
+        entries
+      };
     }
 
     if (action === 'downloads') {
@@ -1602,12 +1661,10 @@ export class CdpSessionManager {
             : Date.now() - 5000;
         const startedAt = Date.now();
         while (Date.now() - startedAt < timeoutMs) {
-          const matched = [...this.recentDownloads]
-            .reverse()
-            .find((d) => {
-              const dStart = Date.parse(d.startedAt) || 0;
-              return dStart >= sinceMs && d.state !== 'progressing';
-            });
+          const matched = [...this.recentDownloads].reverse().find((d) => {
+            const dStart = Date.parse(d.startedAt) || 0;
+            return dStart >= sinceMs && d.state !== 'progressing';
+          });
           if (matched) {
             return {
               ok: matched.state === 'completed',
@@ -1701,7 +1758,9 @@ export class CdpSessionManager {
         const rawTargets = Array.isArray(params.targets)
           ? params.targets.map((t) => String(t).toLowerCase())
           : ['cookies', 'localstorage', 'sessionstorage', 'cache'];
-        const storages: Array<'cookies' | 'localstorage' | 'shadercache' | 'cachestorage' | 'serviceworkers'> = [];
+        const storages: Array<
+          'cookies' | 'localstorage' | 'shadercache' | 'cachestorage' | 'serviceworkers'
+        > = [];
         if (rawTargets.includes('cookies')) storages.push('cookies');
         if (rawTargets.includes('localstorage')) storages.push('localstorage');
         if (rawTargets.includes('cache')) storages.push('cachestorage');
@@ -1754,7 +1813,8 @@ export class CdpSessionManager {
       const mode =
         params.mode === 'full_page' || params.mode === 'element' ? params.mode : 'viewport';
       const annotate = params.annotate === true;
-      let annotatedRefs: Array<{ ref: string; role: string; name: string; x: number; y: number }> = [];
+      let annotatedRefs: Array<{ ref: string; role: string; name: string; x: number; y: number }> =
+        [];
 
       if (annotate) {
         if (session.registry.byRef.size === 0) {
@@ -1762,7 +1822,15 @@ export class CdpSessionManager {
             () => {}
           );
         }
-        const markers: Array<{ ref: string; role: string; name: string; x: number; y: number; w: number; h: number }> = [];
+        const markers: Array<{
+          ref: string;
+          role: string;
+          name: string;
+          x: number;
+          y: number;
+          w: number;
+          h: number;
+        }> = [];
         for (const entry of session.registry.byRef.values()) {
           if (entry.sessionId || !entry.box) continue;
           if (entry.box.width <= 0 || entry.box.height <= 0) continue;
@@ -1807,7 +1875,9 @@ export class CdpSessionManager {
       }
 
       try {
-        let clip: { x: number; y: number; width: number; height: number; scale: number } | undefined;
+        let clip:
+          | { x: number; y: number; width: number; height: number; scale: number }
+          | undefined;
         if (mode === 'element') {
           if (!params.ref && !params.selector) {
             throw new Error('Provide ref or selector when screenshot mode="element".');
@@ -1817,7 +1887,10 @@ export class CdpSessionManager {
             selector: typeof params.selector === 'string' ? params.selector : undefined
           });
           const pt = await this.computeTargetPoint(wc, target);
-          const pad = Math.max(0, Math.min(64, typeof params.padding === 'number' ? params.padding : 8));
+          const pad = Math.max(
+            0,
+            Math.min(64, typeof params.padding === 'number' ? params.padding : 8)
+          );
           clip = {
             x: Math.max(0, pt.rect.left - pad),
             y: Math.max(0, pt.rect.top - pad),
@@ -1829,7 +1902,9 @@ export class CdpSessionManager {
 
         const shotRes = await this.sendRaw<{ data?: string }>(wc, 'Page.captureScreenshot', {
           format: 'png',
-          ...(mode === 'full_page' ? { captureBeyondViewport: true, fromSurface: true } : { fromSurface: true }),
+          ...(mode === 'full_page'
+            ? { captureBeyondViewport: true, fromSurface: true }
+            : { fromSurface: true }),
           ...(clip ? { clip } : {})
         });
         const base64 = shotRes?.data ?? '';
@@ -1888,15 +1963,12 @@ export class CdpSessionManager {
       } else if (session.pendingFileChooser?.backendNodeId) {
         backendNodeId = session.pendingFileChooser.backendNodeId;
       } else {
-        throw new Error('Provide ref/selector for <input type="file"> or trigger a file chooser first.');
+        throw new Error(
+          'Provide ref/selector for <input type="file"> or trigger a file chooser first.'
+        );
       }
 
-      await this.sendRaw(
-        wc,
-        'DOM.setFileInputFiles',
-        { backendNodeId, files },
-        sessionId
-      );
+      await this.sendRaw(wc, 'DOM.setFileInputFiles', { backendNodeId, files }, sessionId);
       session.pendingFileChooser = null;
       return {
         ok: true,

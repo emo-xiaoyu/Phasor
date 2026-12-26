@@ -10,9 +10,14 @@ export default defineConfig({
         manualChunks(id) {
           if (!id.includes('node_modules')) return undefined;
           if (id.includes('@xyflow/react')) return 'vendor-xyflow';
+          if (id.includes('@xterm/')) return 'vendor-xterm';
           if (id.includes('gsap')) return 'vendor-gsap';
           if (id.includes('lucide-react')) return 'vendor-icons';
-          if (id.includes('/motion/') || id.includes('\\motion\\') || id.includes('framer-motion')) {
+          if (
+            id.includes('/motion/') ||
+            id.includes('\\motion\\') ||
+            id.includes('framer-motion')
+          ) {
             return 'vendor-motion';
           }
           if (id.includes('/zod/') || id.includes('\\zod\\')) {

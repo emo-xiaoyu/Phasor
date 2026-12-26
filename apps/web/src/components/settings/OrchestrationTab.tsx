@@ -113,8 +113,7 @@ export function OrchestrationTab() {
   );
   const targets = orchSummary?.targets ?? [];
   const detectedTargets = targets.filter((t) => t.detected);
-  const allUpToDate =
-    detectedTargets.length > 0 && detectedTargets.every((t) => t.upToDate);
+  const allUpToDate = detectedTargets.length > 0 && detectedTargets.every((t) => t.upToDate);
 
   const scenarios = [
     {
@@ -186,14 +185,14 @@ export function OrchestrationTab() {
             <div>
               <div className="flex items-center gap-2">
                 <span className="text-sm font-semibold text-slate-900">
-                  {isZh ? '多智能体编排技能 (phasor-orchestration)' : 'Orchestration Skill (phasor-orchestration)'}
+                  {isZh
+                    ? '多智能体编排技能 (phasor-orchestration)'
+                    : 'Orchestration Skill (phasor-orchestration)'}
                 </span>
                 {orchSummary && (
                   <span
                     className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ${
-                      allUpToDate
-                        ? 'bg-emerald-50 text-emerald-700'
-                        : 'bg-amber-50 text-amber-700'
+                      allUpToDate ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'
                     }`}
                   >
                     {allUpToDate ? (
@@ -403,7 +402,9 @@ export function OrchestrationTab() {
           <div className="flex items-center justify-between gap-4">
             <div>
               <div className="text-xs font-semibold text-slate-800">
-                {isZh ? '全部 Worker 完成后自动唤醒主控' : 'Auto-wake coordinator when all workers finish'}
+                {isZh
+                  ? '全部 Worker 完成后自动唤醒主控'
+                  : 'Auto-wake coordinator when all workers finish'}
               </div>
               <div className="mt-0.5 text-xs text-slate-500">
                 {isZh

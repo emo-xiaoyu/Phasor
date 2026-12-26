@@ -1,5 +1,4 @@
 import { useGSAP } from '@gsap/react';
-import gsap from 'gsap';
 import type {
   ChimePreset,
   DanmakuMode,
@@ -7,6 +6,7 @@ import type {
   DanmakuSkin,
   DanmakuStyle
 } from '@phasor/protocol';
+import gsap from 'gsap';
 import {
   Bell,
   Check,
@@ -233,14 +233,18 @@ export function NotificationsDanmakuTab() {
       },
       {
         badge: isZh ? '名场面' : 'EPIC',
-        text: isZh ? 'Claude 完成多文件并发重构与单测' : 'Claude completed parallel refactor & tests',
+        text: isZh
+          ? 'Claude 完成多文件并发重构与单测'
+          : 'Claude completed parallel refactor & tests',
         kind: 'milestone',
         agentId: 'claude',
         metrics: '↑18k ↓2.1k'
       },
       {
         badge: isZh ? '暴击' : 'CRIT',
-        text: isZh ? 'Codex 校验通过：0 错误 · 全量绿灯！' : 'Codex verified: 0 errors · All green!',
+        text: isZh
+          ? 'Codex 校验通过：0 错误 · 全量绿灯！'
+          : 'Codex verified: 0 errors · All green!',
         kind: 'crit',
         agentId: 'codex',
         metrics: '100%'
@@ -301,7 +305,9 @@ export function NotificationsDanmakuTab() {
                   {isZh ? '系统桌面通知' : 'Desktop Notifications'}
                 </div>
                 <div className="text-[11px] text-slate-500">
-                  {isZh ? '在后台运行完成、等待审批或触发限流时弹出系统提醒' : 'Show OS notifications for key task events'}
+                  {isZh
+                    ? '在后台运行完成、等待审批或触发限流时弹出系统提醒'
+                    : 'Show OS notifications for key task events'}
                 </div>
               </div>
             </div>
@@ -322,7 +328,9 @@ export function NotificationsDanmakuTab() {
                     {isZh ? '多声道和弦提示音' : 'Harmonic Chime Synth'}
                   </div>
                   <div className="text-[11px] text-slate-500">
-                    {isZh ? '使用内置 WebAudio 合成器为完成、审批与暴击播放不同音程' : 'Synthesizes distinct intervals for completion, approvals, and alerts'}
+                    {isZh
+                      ? '使用内置 WebAudio 合成器为完成、审批与暴击播放不同音程'
+                      : 'Synthesizes distinct intervals for completion, approvals, and alerts'}
                   </div>
                 </div>
               </div>
@@ -348,7 +356,9 @@ export function NotificationsDanmakuTab() {
               />
               <button
                 type="button"
-                onClick={() => playPhasorChime(chimePreset === 'mute' ? 'crystal' : chimePreset, 'milestone')}
+                onClick={() =>
+                  playPhasorChime(chimePreset === 'mute' ? 'crystal' : chimePreset, 'milestone')
+                }
                 className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 font-medium text-slate-700 hover:border-sky-300 hover:bg-sky-50 hover:text-sky-700"
               >
                 <Play className="h-3 w-3" />
@@ -395,7 +405,9 @@ export function NotificationsDanmakuTab() {
                 if (window.phasorDesktop?.showNotification) {
                   void window.phasorDesktop.showNotification(
                     'Phasor',
-                    isZh ? '这是一条桌面端测试通知。' : 'This is a Phasor desktop test notification.'
+                    isZh
+                      ? '这是一条桌面端测试通知。'
+                      : 'This is a Phasor desktop test notification.'
                   );
                 } else if (typeof Notification !== 'undefined') {
                   void Notification.requestPermission().then((perm) => {
@@ -428,7 +440,9 @@ export function NotificationsDanmakuTab() {
                   onClick={() =>
                     fireSample({
                       badge: isZh ? '推进' : 'STEP',
-                      text: isZh ? 'Antigravity 正在分析工作区依赖树...' : 'Scanning workspace dependencies...',
+                      text: isZh
+                        ? 'Antigravity 正在分析工作区依赖树...'
+                        : 'Scanning workspace dependencies...',
                       kind: 'progress',
                       agentId: 'antigravity',
                       metrics: '6.2s'
@@ -443,7 +457,9 @@ export function NotificationsDanmakuTab() {
                   onClick={() =>
                     fireSample({
                       badge: isZh ? '名场面' : 'EPIC',
-                      text: isZh ? 'Claude 一口气干完一轮重构，点击验收！' : 'Claude finished a full refactor pass!',
+                      text: isZh
+                        ? 'Claude 一口气干完一轮重构，点击验收！'
+                        : 'Claude finished a full refactor pass!',
                       kind: 'milestone',
                       agentId: 'claude',
                       taskId: 'demo',
@@ -459,7 +475,9 @@ export function NotificationsDanmakuTab() {
                   onClick={() =>
                     fireSample({
                       badge: isZh ? '暴击' : 'CRIT',
-                      text: isZh ? '单测 100% 全绿通过，零警告交付！' : '100% tests green, zero warnings!',
+                      text: isZh
+                        ? '单测 100% 全绿通过，零警告交付！'
+                        : '100% tests green, zero warnings!',
                       kind: 'crit',
                       agentId: 'codex',
                       metrics: '100%'
@@ -474,7 +492,9 @@ export function NotificationsDanmakuTab() {
                   onClick={() =>
                     fireSample({
                       badge: isZh ? '审批' : 'APPROVE',
-                      text: isZh ? 'Codex 请求执行 pnpm test --filter web' : 'Codex requests permission for pnpm test',
+                      text: isZh
+                        ? 'Codex 请求执行 pnpm test --filter web'
+                        : 'Codex requests permission for pnpm test',
                       kind: 'warning',
                       agentId: 'codex',
                       approvalId: 'demo-approval',
@@ -512,7 +532,9 @@ export function NotificationsDanmakuTab() {
                 className="pointer-events-none absolute top-0 right-0 left-0 border-b border-dashed border-sky-300/70 bg-sky-50/20"
               >
                 <span className="absolute right-2 bottom-1 rounded bg-white/90 px-1.5 py-0.5 text-[10px] font-medium text-sky-700 shadow-2xs">
-                  {isZh ? `轨道高度 ${notif.danmakuHeightPercent}%` : `Coverage ${notif.danmakuHeightPercent}%`}
+                  {isZh
+                    ? `轨道高度 ${notif.danmakuHeightPercent}%`
+                    : `Coverage ${notif.danmakuHeightPercent}%`}
                 </span>
               </div>
 
@@ -571,7 +593,9 @@ export function NotificationsDanmakuTab() {
                 <MousePointerClick className="h-4 w-4 text-sky-600" />
                 <div>
                   <div className="font-semibold text-slate-900">
-                    {isZh ? '胶囊内联快捷交互（直达 / 一键允许）' : 'Inline Capsule Actions (Jump / Quick Approve)'}
+                    {isZh
+                      ? '胶囊内联快捷交互（直达 / 一键允许）'
+                      : 'Inline Capsule Actions (Jump / Quick Approve)'}
                   </div>
                   <div className="text-[11px] text-slate-500">
                     {isZh
@@ -599,7 +623,9 @@ export function NotificationsDanmakuTab() {
 
             <div className="flex flex-wrap items-center justify-between gap-3 py-3.5">
               <div>
-                <div className="font-semibold text-slate-900">{isZh ? '播报范围' : 'Broadcast Scope'}</div>
+                <div className="font-semibold text-slate-900">
+                  {isZh ? '播报范围' : 'Broadcast Scope'}
+                </div>
                 <div className="text-[11px] text-slate-500">
                   {isZh
                     ? '全局模式下，后台任务完成或等待审批也会在窗口顶部实时提醒。'
@@ -619,7 +645,9 @@ export function NotificationsDanmakuTab() {
             <div className="space-y-2.5 py-3.5">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <div className="font-semibold text-slate-900">{isZh ? '播报风格与人设' : 'Tone & Persona'}</div>
+                  <div className="font-semibold text-slate-900">
+                    {isZh ? '播报风格与人设' : 'Tone & Persona'}
+                  </div>
                   <div className="text-[11px] text-slate-500">
                     {isZh
                       ? '决定事件播报的语气风格，也可以自定义专属解说人设。'
@@ -641,7 +669,11 @@ export function NotificationsDanmakuTab() {
                 <input
                   value={notif.danmakuCustomPersona}
                   onChange={(e) => updateNotif({ danmakuCustomPersona: e.target.value })}
-                  placeholder={isZh ? '例如：像电竞解说一样激情播报每次提交与单测结果' : 'Describe custom commentary persona...'}
+                  placeholder={
+                    isZh
+                      ? '例如：像电竞解说一样激情播报每次提交与单测结果'
+                      : 'Describe custom commentary persona...'
+                  }
                   className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-[11px] outline-none focus:border-sky-400 focus:bg-white"
                 />
               )}
@@ -741,7 +773,9 @@ export function NotificationsDanmakuTab() {
                   {isZh ? '流光轨覆盖高度' : 'Stream Coverage Height'}
                 </div>
                 <div className="text-[11px] text-slate-500">
-                  {isZh ? '控制视差流光轨占据窗口上方的高度比例，默认 50%。' : 'Percentage of top window height used for stream lanes.'}
+                  {isZh
+                    ? '控制视差流光轨占据窗口上方的高度比例，默认 50%。'
+                    : 'Percentage of top window height used for stream lanes.'}
                 </div>
               </div>
               <div className="flex items-center gap-3">
@@ -755,7 +789,9 @@ export function NotificationsDanmakuTab() {
                   className="w-36 accent-sky-600"
                 />
                 <span className="w-16 text-right font-mono text-[11px] font-semibold text-slate-700">
-                  {isZh ? `上方 ${notif.danmakuHeightPercent}%` : `Top ${notif.danmakuHeightPercent}%`}
+                  {isZh
+                    ? `上方 ${notif.danmakuHeightPercent}%`
+                    : `Top ${notif.danmakuHeightPercent}%`}
                 </span>
               </div>
             </div>

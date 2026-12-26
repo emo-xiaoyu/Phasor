@@ -1,7 +1,6 @@
 import type { AccountBalanceInfo } from '@phasor/protocol';
 import {
   CheckCircle2,
-  Cloud,
   Download,
   ExternalLink,
   Globe,
@@ -21,7 +20,8 @@ import { TokenPlanUsageStrip } from './TokenPlanUsageStrip';
 
 function formatMoneyText(amount: number, currency: string | null | undefined): string {
   const c = (currency ?? '').trim().toUpperCase();
-  const sym = c === 'CNY' || c === 'RMB' ? '¥' : c === 'USD' ? '$' : c === 'EUR' ? '€' : c ? `${c} ` : '';
+  const sym =
+    c === 'CNY' || c === 'RMB' ? '¥' : c === 'USD' ? '$' : c === 'EUR' ? '€' : c ? `${c} ` : '';
   return `${sym}${amount.toFixed(2)}`;
 }
 
@@ -82,7 +82,6 @@ export function AccountsPoolTab() {
     installJobs,
     providerBalances,
     saveSettings,
-    bootstrap,
     refreshAgents,
     refreshProviderBalances,
     openSettings,
@@ -111,9 +110,7 @@ export function AccountsPoolTab() {
     <div className="space-y-5 text-xs">
       <div className="flex items-start justify-between gap-3">
         <div>
-          <h3 className="text-base font-bold text-slate-900">
-            {isZh ? '账号' : 'Accounts'}
-          </h3>
+          <h3 className="text-base font-bold text-slate-900">{isZh ? '账号' : 'Accounts'}</h3>
           <p className="mt-0.5 text-[11px] text-slate-500">
             {isZh
               ? '按官方登录方式管理各 Agent 账号：支持浏览器 OAuth 登录、DeepSeek 按量密钥与 Pi 多厂商官方密钥，并实时查看余额与 Token Plan 额度。'
@@ -199,7 +196,8 @@ export function AccountsPoolTab() {
         {visibleAgents.map((agent) => {
           const agentProfiles = quotas.filter((q) => q.agentId === agent.id);
           const distributed = (settings.providers ?? []).filter(
-            (p) => p.enabled && (p.hasApiKey || Boolean(p.apiKey)) && p.targetAgents.includes(agent.id)
+            (p) =>
+              p.enabled && (p.hasApiKey || Boolean(p.apiKey)) && p.targetAgents.includes(agent.id)
           );
           const primaryRemaining =
             agent.quotaWindowPrimary !== null && agent.quotaWindowPrimary !== undefined
@@ -244,8 +242,9 @@ export function AccountsPoolTab() {
                   )}
                 </div>
                 <div className="flex flex-wrap items-center gap-1.5">
-                  {!agent.available && agent.canInstall && (
-                    isInstalling && installJob ? (
+                  {!agent.available &&
+                    agent.canInstall &&
+                    (isInstalling && installJob ? (
                       <button
                         type="button"
                         onClick={() => void cancelAgentInstall(installJob.id)}
@@ -263,8 +262,7 @@ export function AccountsPoolTab() {
                         <Download className="h-3 w-3" />
                         <span>{t.settings.engines.oneClickInstall}</span>
                       </button>
-                    )
-                  )}
+                    ))}
                   {agent.available && agent.supportsOAuthLogin && (
                     <button
                       type="button"
@@ -317,29 +315,30 @@ export function AccountsPoolTab() {
               </div>
 
               {/* Inline Install Progress Card */}
-              {installJob && (installJob.status === 'running' || installJob.status === 'failed') && (
-                <div className="space-y-1.5 rounded-2xl border border-sky-200 bg-sky-50/50 px-3.5 py-2.5">
-                  {installJob.status === 'running' ? (
-                    <>
-                      <div className="flex items-center gap-2 text-[11px] font-medium text-sky-900">
-                        <Loader2 className="h-3.5 w-3.5 animate-spin text-sky-600" />
-                        <span>
-                          {isZh
-                            ? `正在下载并安装 ${agent.label}，安装完成后将自动就绪...`
-                            : `Downloading and installing ${agent.label}...`}
-                        </span>
+              {installJob &&
+                (installJob.status === 'running' || installJob.status === 'failed') && (
+                  <div className="space-y-1.5 rounded-2xl border border-sky-200 bg-sky-50/50 px-3.5 py-2.5">
+                    {installJob.status === 'running' ? (
+                      <>
+                        <div className="flex items-center gap-2 text-[11px] font-medium text-sky-900">
+                          <Loader2 className="h-3.5 w-3.5 animate-spin text-sky-600" />
+                          <span>
+                            {isZh
+                              ? `正在下载并安装 ${agent.label}，安装完成后将自动就绪...`
+                              : `Downloading and installing ${agent.label}...`}
+                          </span>
+                        </div>
+                        <div className="h-1.5 w-full overflow-hidden rounded-full bg-sky-100">
+                          <div className="h-full w-2/3 animate-pulse rounded-full bg-gradient-to-r from-sky-400 via-sky-500 to-indigo-500" />
+                        </div>
+                      </>
+                    ) : (
+                      <div className="text-[11px] text-rose-800">
+                        {t.settings.engines.installFailed}: {installJob.errorMessage ?? ''}
                       </div>
-                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-sky-100">
-                        <div className="h-full w-2/3 animate-pulse rounded-full bg-gradient-to-r from-sky-400 via-sky-500 to-indigo-500" />
-                      </div>
-                    </>
-                  ) : (
-                    <div className="text-[11px] text-rose-800">
-                      {t.settings.engines.installFailed}: {installJob.errorMessage ?? ''}
-                    </div>
-                  )}
-                </div>
-              )}
+                    )}
+                  </div>
+                )}
 
               {/* Account Cards */}
               <div className="space-y-2">
@@ -359,7 +358,9 @@ export function AccountsPoolTab() {
                               baseUrl={prov.baseUrl}
                               size={15}
                             />
-                            <span className="truncate font-semibold text-slate-900">{prov.name}</span>
+                            <span className="truncate font-semibold text-slate-900">
+                              {prov.name}
+                            </span>
                             <span className="rounded bg-sky-100 px-1.5 py-0.5 text-[10px] font-semibold text-sky-800">
                               {isZh ? '服务商分发套餐' : 'Distributed Provider'}
                             </span>
@@ -391,7 +392,9 @@ export function AccountsPoolTab() {
                 })}
                 {agentProfiles.length === 0 && distributed.length === 0 ? (
                   <div className="rounded-2xl border border-dashed border-slate-200 bg-white/70 px-4 py-3 text-[11px] text-slate-400">
-                    {isZh ? '尚未配置账号，点击右上角添加或登录本机 CLI。' : 'No accounts configured yet.'}
+                    {isZh
+                      ? '尚未配置账号，点击右上角添加或登录本机 CLI。'
+                      : 'No accounts configured yet.'}
                   </div>
                 ) : (
                   agentProfiles.map((q) => {
@@ -411,7 +414,10 @@ export function AccountsPoolTab() {
                     const cardWeeklyRemain =
                       q.windowWeeklyRemainingPercent ??
                       (cardBalance?.quotaWindowSecondary
-                        ? Math.max(0, Math.round(100 - cardBalance.quotaWindowSecondary.usedPercent))
+                        ? Math.max(
+                            0,
+                            Math.round(100 - cardBalance.quotaWindowSecondary.usedPercent)
+                          )
                         : q.isDefault
                           ? weeklyRemaining
                           : null);
@@ -448,7 +454,13 @@ export function AccountsPoolTab() {
                                     : 'bg-amber-50 text-amber-700'
                                 }`}
                               >
-                                {isLoggedIn ? (isZh ? '已登录' : 'Signed in') : isZh ? '未登录' : 'Signed out'}
+                                {isLoggedIn
+                                  ? isZh
+                                    ? '已登录'
+                                    : 'Signed in'
+                                  : isZh
+                                    ? '未登录'
+                                    : 'Signed out'}
                               </span>
                               {q.isolatedSlot && (
                                 <span className="rounded bg-sky-50 px-1.5 py-0.5 text-[10px] font-medium text-sky-700">
@@ -470,49 +482,56 @@ export function AccountsPoolTab() {
                           </div>
 
                           <div className="flex shrink-0 items-center gap-1.5">
-                            {!isLoggedIn && (agent.supportsOAuthLogin || agent.supportsApiKeyInAccounts) && (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  openAuthModal({
-                                    agentId: agent.id,
-                                    profileId: q.id,
-                                    createNewSlot: false,
-                                    initialMode: agent.available && agent.supportsOAuthLogin ? 'oauth' : 'apikey'
-                                  })
-                                }
-                                className="inline-flex items-center gap-1 rounded-lg bg-sky-600 px-2.5 py-0.5 text-[10px] font-semibold text-white hover:bg-sky-700"
-                              >
-                                {agent.available && agent.supportsOAuthLogin ? (
-                                  <ExternalLink className="h-3 w-3" />
-                                ) : (
-                                  <KeyRound className="h-3 w-3" />
-                                )}
-                                {agent.available && agent.supportsOAuthLogin
-                                  ? isZh
-                                    ? '去浏览器登录'
-                                    : 'Sign in'
-                                  : isZh
-                                    ? '配置密钥'
-                                    : 'Add Key'}
-                              </button>
-                            )}
-                            {isLoggedIn && agent.available && agent.supportsOAuthLogin && q.authKind !== 'api_key' && (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  openAuthModal({
-                                    agentId: agent.id,
-                                    profileId: q.id,
-                                    createNewSlot: false,
-                                    initialMode: 'oauth'
-                                  })
-                                }
-                                className="rounded-lg border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-medium text-slate-600 hover:bg-slate-50"
-                              >
-                                {t.settings.engines.reloginAccountBtn}
-                              </button>
-                            )}
+                            {!isLoggedIn &&
+                              (agent.supportsOAuthLogin || agent.supportsApiKeyInAccounts) && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    openAuthModal({
+                                      agentId: agent.id,
+                                      profileId: q.id,
+                                      createNewSlot: false,
+                                      initialMode:
+                                        agent.available && agent.supportsOAuthLogin
+                                          ? 'oauth'
+                                          : 'apikey'
+                                    })
+                                  }
+                                  className="inline-flex items-center gap-1 rounded-lg bg-sky-600 px-2.5 py-0.5 text-[10px] font-semibold text-white hover:bg-sky-700"
+                                >
+                                  {agent.available && agent.supportsOAuthLogin ? (
+                                    <ExternalLink className="h-3 w-3" />
+                                  ) : (
+                                    <KeyRound className="h-3 w-3" />
+                                  )}
+                                  {agent.available && agent.supportsOAuthLogin
+                                    ? isZh
+                                      ? '去浏览器登录'
+                                      : 'Sign in'
+                                    : isZh
+                                      ? '配置密钥'
+                                      : 'Add Key'}
+                                </button>
+                              )}
+                            {isLoggedIn &&
+                              agent.available &&
+                              agent.supportsOAuthLogin &&
+                              q.authKind !== 'api_key' && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    openAuthModal({
+                                      agentId: agent.id,
+                                      profileId: q.id,
+                                      createNewSlot: false,
+                                      initialMode: 'oauth'
+                                    })
+                                  }
+                                  className="rounded-lg border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-medium text-slate-600 hover:bg-slate-50"
+                                >
+                                  {t.settings.engines.reloginAccountBtn}
+                                </button>
+                              )}
                             {!q.isDefault && (
                               <button
                                 type="button"
@@ -537,7 +556,10 @@ export function AccountsPoolTab() {
                               onClick={async () => {
                                 setResettingId(q.id);
                                 try {
-                                  await api.updateQuota(q.id, { quotaUsedPercent: 0, status: 'healthy' });
+                                  await api.updateQuota(q.id, {
+                                    quotaUsedPercent: 0,
+                                    status: 'healthy'
+                                  });
                                   await refreshAgents();
                                 } finally {
                                   setResettingId(null);
@@ -545,7 +567,9 @@ export function AccountsPoolTab() {
                               }}
                               className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-medium text-slate-600 hover:bg-slate-50 disabled:opacity-50"
                             >
-                              {resettingId === q.id && <Loader2 className="h-2.5 w-2.5 animate-spin" />}
+                              {resettingId === q.id && (
+                                <Loader2 className="h-2.5 w-2.5 animate-spin" />
+                              )}
                               {isZh ? '重置' : 'Reset'}
                             </button>
                             {confirmDeleteId === q.id ? (
@@ -564,7 +588,9 @@ export function AccountsPoolTab() {
                                   }}
                                   className="inline-flex items-center gap-1 rounded bg-rose-600 px-1.5 py-0.5 text-[10px] font-semibold text-white hover:bg-rose-700 disabled:opacity-50"
                                 >
-                                  {deletingId === q.id && <Loader2 className="h-2.5 w-2.5 animate-spin" />}
+                                  {deletingId === q.id && (
+                                    <Loader2 className="h-2.5 w-2.5 animate-spin" />
+                                  )}
                                   <span>{isZh ? '确认删除' : 'Confirm'}</span>
                                 </button>
                                 <button
@@ -579,7 +605,11 @@ export function AccountsPoolTab() {
                             ) : (
                               <button
                                 type="button"
-                                title={isZh ? `删除账号「${q.accountEmail || q.name}」` : `Delete account ${q.accountEmail || q.name}`}
+                                title={
+                                  isZh
+                                    ? `删除账号「${q.accountEmail || q.name}」`
+                                    : `Delete account ${q.accountEmail || q.name}`
+                                }
                                 onClick={() => setConfirmDeleteId(q.id)}
                                 className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-500"
                               >
@@ -590,7 +620,8 @@ export function AccountsPoolTab() {
                         </div>
 
                         {/* Dual-Window Quota Bars / Token Plan Strip */}
-                        {cardBalance && (cardBalance.quotaWindowPrimary || cardBalance.quotaWindowSecondary) ? (
+                        {cardBalance &&
+                        (cardBalance.quotaWindowPrimary || cardBalance.quotaWindowSecondary) ? (
                           <div className="mt-3">
                             <TokenPlanUsageStrip balance={cardBalance} isZh={isZh} compact />
                           </div>
@@ -651,7 +682,9 @@ export function AccountsPoolTab() {
                               </div>
                             )}
                           </div>
-                        ) : cardBalance && cardBalance.totalBalance !== null && cardBalance.totalBalance !== undefined ? (
+                        ) : cardBalance &&
+                          cardBalance.totalBalance !== null &&
+                          cardBalance.totalBalance !== undefined ? (
                           <div className="mt-2.5 flex flex-wrap items-center gap-3 text-[11px] text-slate-600">
                             <span className="font-semibold text-emerald-700">
                               {isZh ? '账户余额：' : 'Balance: '}
@@ -659,18 +692,26 @@ export function AccountsPoolTab() {
                                 {formatMoneyText(cardBalance.totalBalance, cardBalance.currency)}
                               </span>
                             </span>
-                            {cardBalance.toppedUpBalance !== null && cardBalance.toppedUpBalance !== undefined && (
-                              <span className="text-[10px] text-slate-400">
-                                {isZh ? '充值 ' : 'Topped up '}
-                                {formatMoneyText(cardBalance.toppedUpBalance, cardBalance.currency)}
-                              </span>
-                            )}
-                            {cardBalance.grantedBalance !== null && cardBalance.grantedBalance !== undefined && (
-                              <span className="text-[10px] text-slate-400">
-                                {isZh ? '赠送 ' : 'Granted '}
-                                {formatMoneyText(cardBalance.grantedBalance, cardBalance.currency)}
-                              </span>
-                            )}
+                            {cardBalance.toppedUpBalance !== null &&
+                              cardBalance.toppedUpBalance !== undefined && (
+                                <span className="text-[10px] text-slate-400">
+                                  {isZh ? '充值 ' : 'Topped up '}
+                                  {formatMoneyText(
+                                    cardBalance.toppedUpBalance,
+                                    cardBalance.currency
+                                  )}
+                                </span>
+                              )}
+                            {cardBalance.grantedBalance !== null &&
+                              cardBalance.grantedBalance !== undefined && (
+                                <span className="text-[10px] text-slate-400">
+                                  {isZh ? '赠送 ' : 'Granted '}
+                                  {formatMoneyText(
+                                    cardBalance.grantedBalance,
+                                    cardBalance.currency
+                                  )}
+                                </span>
+                              )}
                           </div>
                         ) : (
                           <div className="mt-2.5 flex items-center gap-2 text-[11px] text-slate-400">

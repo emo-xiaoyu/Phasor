@@ -565,7 +565,9 @@ export function DeviceControlTab() {
           <div className="flex items-center justify-between gap-4">
             <div>
               <div className="text-xs font-semibold text-slate-800">
-                {isZh ? '允许页面 JS 调试求值 (browser_eval)' : 'Allow JavaScript evaluation (browser_eval)'}
+                {isZh
+                  ? '允许页面 JS 调试求值 (browser_eval)'
+                  : 'Allow JavaScript evaluation (browser_eval)'}
               </div>
               <div className="mt-0.5 text-xs text-slate-500">
                 {isZh
@@ -605,7 +607,9 @@ export function DeviceControlTab() {
               type="button"
               role="switch"
               aria-checked={browserCfg.backgroundTaskTabs !== false}
-              onClick={() => updateBrowserCfg({ backgroundTaskTabs: !(browserCfg.backgroundTaskTabs !== false) })}
+              onClick={() =>
+                updateBrowserCfg({ backgroundTaskTabs: !(browserCfg.backgroundTaskTabs !== false) })
+              }
               className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${
                 browserCfg.backgroundTaskTabs !== false ? 'bg-slate-900' : 'bg-slate-200'
               }`}
@@ -621,7 +625,9 @@ export function DeviceControlTab() {
           <div className="flex items-center justify-between gap-4">
             <div>
               <div className="text-xs font-semibold text-slate-800">
-                {isZh ? '允许可编程浏览器脚本 (phasor_browser_run)' : 'Allow programmable browser scripts (phasor_browser_run)'}
+                {isZh
+                  ? '允许可编程浏览器脚本 (phasor_browser_run)'
+                  : 'Allow programmable browser scripts (phasor_browser_run)'}
               </div>
               <div className="mt-0.5 text-xs text-slate-500">
                 {isZh
@@ -633,7 +639,9 @@ export function DeviceControlTab() {
               type="button"
               role="switch"
               aria-checked={browserCfg.allowScriptRunner !== false}
-              onClick={() => updateBrowserCfg({ allowScriptRunner: !(browserCfg.allowScriptRunner !== false) })}
+              onClick={() =>
+                updateBrowserCfg({ allowScriptRunner: !(browserCfg.allowScriptRunner !== false) })
+              }
               className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${
                 browserCfg.allowScriptRunner !== false ? 'bg-slate-900' : 'bg-slate-200'
               }`}
@@ -649,7 +657,9 @@ export function DeviceControlTab() {
           <div className="flex items-center justify-between gap-4">
             <div>
               <div className="text-xs font-semibold text-slate-800">
-                {isZh ? '默认浏览器持久化档案 (Session Partition)' : 'Default persistent browser profile'}
+                {isZh
+                  ? '默认浏览器持久化档案 (Session Partition)'
+                  : 'Default persistent browser profile'}
               </div>
               <div className="mt-0.5 text-xs text-slate-500">
                 {isZh
@@ -657,7 +667,9 @@ export function DeviceControlTab() {
                   : 'Persist cookies and login sessions per profile; switch or clear profile storage anytime'}
               </div>
               {partitionNotice && (
-                <div className="mt-1 text-[11px] font-medium text-emerald-700">{partitionNotice}</div>
+                <div className="mt-1 text-[11px] font-medium text-emerald-700">
+                  {partitionNotice}
+                </div>
               )}
             </div>
             <div className="flex items-center gap-2">
@@ -666,10 +678,12 @@ export function DeviceControlTab() {
                 onChange={(e) => updateBrowserCfg({ defaultProfileId: e.target.value })}
                 className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800 focus:border-slate-400 focus:outline-none"
               >
-                {(browserCfg.profiles ?? [
-                  { id: 'default', name: 'Default', partition: 'persist:phasor-default' },
-                  { id: 'clean', name: 'Clean Sandbox', partition: 'persist:phasor-clean' }
-                ]).map((p) => (
+                {(
+                  browserCfg.profiles ?? [
+                    { id: 'default', name: 'Default', partition: 'persist:phasor-default' },
+                    { id: 'clean', name: 'Clean Sandbox', partition: 'persist:phasor-clean' }
+                  ]
+                ).map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.name}
                   </option>
@@ -880,16 +894,16 @@ export function DeviceControlTab() {
                 <option value="allow_all">
                   {isZh ? '全部允许（仅拦敏感页）' : 'Allow all origins'}
                 </option>
-                <option value="allowlist">
-                  {isZh ? '仅允许白名单域名' : 'Allowlist only'}
-                </option>
+                <option value="allowlist">{isZh ? '仅允许白名单域名' : 'Allowlist only'}</option>
               </select>
             </div>
 
             <div className="flex items-center justify-between gap-4">
               <div>
                 <div className="text-xs font-semibold text-slate-800">
-                  {isZh ? '支付/结账敏感页自动暂停交给人' : 'Auto-handoff on payment / checkout pages'}
+                  {isZh
+                    ? '支付/结账敏感页自动暂停交给人'
+                    : 'Auto-handoff on payment / checkout pages'}
                 </div>
                 <div className="mt-0.5 text-xs text-slate-500">
                   {isZh
@@ -935,7 +949,9 @@ export function DeviceControlTab() {
                       type="button"
                       onClick={() =>
                         updateBrowserCfg({
-                          allowedOrigins: (browserCfg.allowedOrigins ?? []).filter((o) => o !== origin)
+                          allowedOrigins: (browserCfg.allowedOrigins ?? []).filter(
+                            (o) => o !== origin
+                          )
                         })
                       }
                       className="text-slate-400 hover:text-rose-600"
@@ -964,7 +980,9 @@ export function DeviceControlTab() {
                     if (!raw) return;
                     let normalized = raw;
                     try {
-                      normalized = new URL(/^https?:\/\//i.test(raw) ? raw : `https://${raw}`).origin.toLowerCase();
+                      normalized = new URL(
+                        /^https?:\/\//i.test(raw) ? raw : `https://${raw}`
+                      ).origin.toLowerCase();
                     } catch {
                       return;
                     }
@@ -1023,7 +1041,9 @@ export function DeviceControlTab() {
           <div className="flex items-center justify-between gap-4">
             <div>
               <div className="text-xs font-semibold text-slate-800">
-                {isZh ? '启用计算机控制（默认关闭）' : 'Enable Computer Control (disabled by default)'}
+                {isZh
+                  ? '启用计算机控制（默认关闭）'
+                  : 'Enable Computer Control (disabled by default)'}
               </div>
               <div className="mt-0.5 text-xs text-slate-500">
                 {isZh
@@ -1185,11 +1205,21 @@ export function DeviceControlTab() {
               }
               className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800 focus:border-slate-400 focus:outline-none"
             >
-              <option value="auto">{isZh ? '自动优选 (本机原生优先)' : 'Auto (Native Preferred)'}</option>
-              <option value="native-rust">{isZh ? 'Windows Rust 原生 Win32' : 'Windows Rust Native Win32'}</option>
-              <option value="powershell-uia">{isZh ? 'Windows PowerShell UIA' : 'Windows PowerShell UIA'}</option>
-              <option value="macos-swift">{isZh ? 'macOS Swift (AXUIElement)' : 'macOS Swift (AXUIElement)'}</option>
-              <option value="linux-atspi">{isZh ? 'Linux AT-SPI2 (X11/Wayland)' : 'Linux AT-SPI2 (X11/Wayland)'}</option>
+              <option value="auto">
+                {isZh ? '自动优选 (本机原生优先)' : 'Auto (Native Preferred)'}
+              </option>
+              <option value="native-rust">
+                {isZh ? 'Windows Rust 原生 Win32' : 'Windows Rust Native Win32'}
+              </option>
+              <option value="powershell-uia">
+                {isZh ? 'Windows PowerShell UIA' : 'Windows PowerShell UIA'}
+              </option>
+              <option value="macos-swift">
+                {isZh ? 'macOS Swift (AXUIElement)' : 'macOS Swift (AXUIElement)'}
+              </option>
+              <option value="linux-atspi">
+                {isZh ? 'Linux AT-SPI2 (X11/Wayland)' : 'Linux AT-SPI2 (X11/Wayland)'}
+              </option>
             </select>
           </div>
 
@@ -1197,7 +1227,11 @@ export function DeviceControlTab() {
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-3">
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-2 text-xs font-medium text-slate-900">
-                <span>{isZh ? '沙盒虚拟桌面无打扰执行 (Xvfb / noVNC)' : 'Isolated Sandbox Virtual Desktop (Xvfb / noVNC)'}</span>
+                <span>
+                  {isZh
+                    ? '沙盒虚拟桌面无打扰执行 (Xvfb / noVNC)'
+                    : 'Isolated Sandbox Virtual Desktop (Xvfb / noVNC)'}
+                </span>
                 {sandboxStatus && (
                   <span
                     className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
@@ -1334,7 +1368,9 @@ export function DeviceControlTab() {
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-3">
             <div>
               <div className="text-xs font-medium text-slate-900">
-                {isZh ? '网页任务优先走 L1 内置浏览器桥' : 'Prefer L1 Browser Bridge for Web Targets'}
+                {isZh
+                  ? '网页任务优先走 L1 内置浏览器桥'
+                  : 'Prefer L1 Browser Bridge for Web Targets'}
               </div>
               <div className="mt-0.5 text-xs text-slate-500">
                 {isZh
@@ -1381,12 +1417,11 @@ export function DeviceControlTab() {
                     {rec.elementRef && (
                       <span className="font-mono text-sky-700">@{rec.elementRef}</span>
                     )}
-                    {rec.processName && (
-                      <span className="text-slate-500">· {rec.processName}</span>
-                    )}
+                    {rec.processName && <span className="text-slate-500">· {rec.processName}</span>}
                   </div>
                   <div className="mt-0.5 text-[10px] text-slate-400">
-                    {rec.durationMs}ms · {rec.approvedBy} · {new Date(rec.createdAt).toLocaleTimeString()}
+                    {rec.durationMs}ms · {rec.approvedBy} ·{' '}
+                    {new Date(rec.createdAt).toLocaleTimeString()}
                     {rec.error ? ` · ${rec.error}` : ''}
                   </div>
                 </div>

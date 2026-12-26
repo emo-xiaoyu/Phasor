@@ -62,7 +62,10 @@ async function prepareCodexProvider(ctx: AdapterRunContext): Promise<{
     signal: ctx.signal
   });
   const noProxy = appendLocalNoProxy(
-    ctx.envOverrides.NO_PROXY ?? ctx.envOverrides.no_proxy ?? process.env.NO_PROXY ?? process.env.no_proxy
+    ctx.envOverrides.NO_PROXY ??
+      ctx.envOverrides.no_proxy ??
+      process.env.NO_PROXY ??
+      process.env.no_proxy
   );
   return {
     configArgs: [
@@ -105,7 +108,10 @@ function mapSandboxPolicy(mode: AdapterRunContext['executionMode']): string {
   return 'workspace-write';
 }
 
-async function runCodexAppServer(ctx: AdapterRunContext, effectiveModel: string | null): Promise<void> {
+async function runCodexAppServer(
+  ctx: AdapterRunContext,
+  effectiveModel: string | null
+): Promise<void> {
   if (ctx.signal.aborted) {
     throw new Error('Run cancelled by user');
   }
@@ -157,374 +163,426 @@ async function runCodexAppServer(ctx: AdapterRunContext, effectiveModel: string 
       cwd: ctx.cwd,
       envOverrides: providerSetup.envOverrides,
       label: 'Codex app-server',
-    onNotification(method, params) {
-      if (method === 'item/agentMessage/delta') {
-        const delta = typeof params.delta === 'string' ? params.delta : '';
-        if (delta && ctx.emitDelta) {
-          streamedMessage = true;
-          ctx.emitDelta({ channel: 'message', title: 'Codex Response', delta });
-        }
-        return;
-      }
-
-      if (method === 'item/reasoning/summaryTextDelta' || method === 'item/reasoning/textDelta') {
-        const delta = typeof params.delta === 'string' ? params.delta : '';
-        if (delta && ctx.emitDelta) {
-          streamedThought = true;
-          ctx.emitDelta({ channel: 'thought', title: 'Codex Reasoning', delta });
-        }
-        return;
-      }
-
-      if (method === 'item/reasoning/summaryPartAdded') {
-        if (streamedThought && ctx.emitDelta) {
-          ctx.emitDelta({ channel: 'thought', title: 'Codex Reasoning', delta: '\n\n' });
-        }
-        return;
-      }
-
-      if (method === 'item/started') {
-        const item = params.item as Record<string, unknown> | undefined;
-        const itemType = String(item?.type ?? '');
-        if (itemType === 'collabAgentToolCall' || itemType === 'collab_agent_tool_call') {
-          flushStreams();
-          const toolCallId = item?.id ? String(item.id) : undefined;
-          const collabTool = String(item?.tool ?? 'spawn_agent');
-          const isSpawnTool = collabTool === 'spawnAgent' || collabTool === 'spawn_agent';
-          const toolName = isSpawnTool
-            ? 'spawn_agent'
-            : collabTool === 'sendInput' || collabTool === 'send_input'
-              ? 'send_message'
-              : collabTool === 'closeAgent' || collabTool === 'close_agent'
-                ? 'manage_subagents'
-                : collabTool === 'wait' || collabTool === 'waitAgent' || collabTool === 'wait_agent'
-                  ? 'subagent_supervisor'
-                  : 'subagent';
-          const promptStr = typeof item?.prompt === 'string' ? item.prompt : '';
-          const agentRole = String(
-            item?.agentName ?? item?.agent_name ?? item?.nickname ?? item?.role ?? collabTool
-          ).trim();
-          const rawReceivers = item?.receiverThreadIds ?? item?.receiver_thread_ids;
-          const receiverThreadIds = Array.isArray(rawReceivers)
-            ? rawReceivers.filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
-            : [];
-          ctx.emit({
-            type: 'tool_call',
-            title: isSpawnTool ? `Codex Subagent: ${agentRole}` : `Codex Tool: ${toolName}`,
-            content: JSON.stringify(
-              {
-                tool: collabTool,
-                role: agentRole,
-                prompt: promptStr.slice(0, 1200),
-                receiverThreadIds
-              },
-              null,
-              2
-            ),
-            meta: {
-              ...(toolCallId ? { toolCallId } : {}),
-              toolName,
-              ...(isSpawnTool
-                ? {
-                    stepType: 'subagent',
-                    subagentRole: agentRole,
-                    subagentType: 'codex-subagent'
-                  }
-                : {}),
-              ...(receiverThreadIds.length > 0 ? { receiverThreadIds } : {}),
-              acpKind: 'other'
-            }
-          });
+      onNotification(method, params) {
+        if (method === 'item/agentMessage/delta') {
+          const delta = typeof params.delta === 'string' ? params.delta : '';
+          if (delta && ctx.emitDelta) {
+            streamedMessage = true;
+            ctx.emitDelta({ channel: 'message', title: 'Codex Response', delta });
+          }
           return;
         }
-        if (itemType === 'webSearch' || itemType === 'web_search') {
-          flushStreams();
-          const toolCallId = item?.id ? String(item.id) : undefined;
-          const query = String(item?.query ?? '').trim();
-          ctx.emit({
-            type: 'tool_call',
-            title: `Codex Web Search: ${query || 'web'}`,
-            content: JSON.stringify({ query }, null, 2),
-            meta: {
-              ...(toolCallId ? { toolCallId } : {}),
-              toolName: 'web_search',
-              acpKind: 'fetch'
-            }
-          });
+
+        if (method === 'item/reasoning/summaryTextDelta' || method === 'item/reasoning/textDelta') {
+          const delta = typeof params.delta === 'string' ? params.delta : '';
+          if (delta && ctx.emitDelta) {
+            streamedThought = true;
+            ctx.emitDelta({ channel: 'thought', title: 'Codex Reasoning', delta });
+          }
           return;
         }
-        if (itemType === 'commandExecution' || itemType === 'mcpToolCall' || itemType === 'fileChange') {
-          flushStreams();
-          const toolCallId = item?.id ? String(item.id) : undefined;
-          const toolName =
-            itemType === 'commandExecution'
-              ? 'run_command'
-              : itemType === 'fileChange'
-                ? 'edit_file'
-                : String(item?.tool ?? item?.name ?? 'mcp');
-          ctx.emit({
-            type: 'tool_call',
-            title:
-              itemType === 'commandExecution'
-                ? `Codex Command: ${String(item?.command ?? 'exec')}`
-                : itemType === 'fileChange'
-                  ? 'Codex File Edit'
-                  : `Codex Tool: ${String(item?.tool ?? item?.name ?? 'mcp')}`,
-            content: serializeToolPayloadSafely(toolName, item, 1200),
-            meta: {
-              ...(toolCallId ? { toolCallId } : {}),
-              toolName,
-              acpKind: normalizeAcpToolKind(
-                itemType === 'commandExecution' ? 'execute' : itemType === 'fileChange' ? 'edit' : null,
-                toolName
-              )
-            }
-          });
-        }
-        return;
-      }
 
-      if (method === 'item/completed') {
-        const item = params.item as Record<string, unknown> | undefined;
-        const itemType = String(item?.type ?? '');
-        if (itemType === 'agentMessage') {
-          if (streamedMessage) {
-            ctx.emitDelta?.({ channel: 'message', title: 'Codex Response', delta: '', done: true });
-            streamedMessage = false;
-          } else if (typeof item?.text === 'string' && item.text.trim()) {
-            ctx.emit({ type: 'message', title: 'Codex Response', content: item.text });
+        if (method === 'item/reasoning/summaryPartAdded') {
+          if (streamedThought && ctx.emitDelta) {
+            ctx.emitDelta({ channel: 'thought', title: 'Codex Reasoning', delta: '\n\n' });
           }
-        } else if (itemType === 'reasoning') {
-          if (streamedThought) {
-            ctx.emitDelta?.({ channel: 'thought', title: 'Codex Reasoning', delta: '', done: true });
-            streamedThought = false;
-          } else {
-            const collect = (val: unknown): string[] => {
-              if (!Array.isArray(val)) return typeof val === 'string' && val.trim() ? [val] : [];
-              return val
-                .map((part) =>
-                  typeof part === 'string'
-                    ? part
-                    : part && typeof part === 'object' && typeof (part as { text?: unknown }).text === 'string'
-                      ? String((part as { text: string }).text)
-                      : ''
-                )
-                .filter((s) => s.trim().length > 0);
-            };
-            const parts = [...collect(item?.summary), ...collect(item?.content)];
-            const text = parts.join('\n\n').trim();
-            if (text) {
-              ctx.emit({ type: 'thought', title: 'Codex Reasoning', content: text });
-            }
-          }
-        } else if (itemType === 'collabAgentToolCall' || itemType === 'collab_agent_tool_call') {
-          const toolCallId = item?.id ? String(item.id) : undefined;
-          const collabTool = String(item?.tool ?? 'spawn_agent');
-          const toolName =
-            collabTool === 'spawnAgent' || collabTool === 'spawn_agent'
+          return;
+        }
+
+        if (method === 'item/started') {
+          const item = params.item as Record<string, unknown> | undefined;
+          const itemType = String(item?.type ?? '');
+          if (itemType === 'collabAgentToolCall' || itemType === 'collab_agent_tool_call') {
+            flushStreams();
+            const toolCallId = item?.id ? String(item.id) : undefined;
+            const collabTool = String(item?.tool ?? 'spawn_agent');
+            const isSpawnTool = collabTool === 'spawnAgent' || collabTool === 'spawn_agent';
+            const toolName = isSpawnTool
               ? 'spawn_agent'
               : collabTool === 'sendInput' || collabTool === 'send_input'
                 ? 'send_message'
                 : collabTool === 'closeAgent' || collabTool === 'close_agent'
                   ? 'manage_subagents'
-                  : 'subagent';
-          const agentsStates = item?.agentsStates ?? item?.agents_states ?? item?.receiverThreadIds ?? {};
-          const rawReceivers = item?.receiverThreadIds ?? item?.receiver_thread_ids;
-          const receiverThreadIds: string[] = Array.isArray(rawReceivers)
-            ? rawReceivers.filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
-            : agentsStates && typeof agentsStates === 'object' && !Array.isArray(agentsStates)
-              ? Object.keys(agentsStates as Record<string, unknown>)
+                  : collabTool === 'wait' ||
+                      collabTool === 'waitAgent' ||
+                      collabTool === 'wait_agent'
+                    ? 'subagent_supervisor'
+                    : 'subagent';
+            const promptStr = typeof item?.prompt === 'string' ? item.prompt : '';
+            const agentRole = String(
+              item?.agentName ?? item?.agent_name ?? item?.nickname ?? item?.role ?? collabTool
+            ).trim();
+            const rawReceivers = item?.receiverThreadIds ?? item?.receiver_thread_ids;
+            const receiverThreadIds = Array.isArray(rawReceivers)
+              ? rawReceivers.filter(
+                  (x): x is string => typeof x === 'string' && x.trim().length > 0
+                )
               : [];
-          ctx.emit({
-            type: 'tool_result',
-            title: `Codex Subagent Result (${String(item?.status ?? 'done')})`,
-            content: JSON.stringify(
-              {
-                status: item?.status ?? 'completed',
-                tool: collabTool,
-                receiverThreadIds,
-                agentsStates
-              },
-              null,
-              2
-            ).slice(0, 1800),
-            meta: {
-              ...(toolCallId ? { toolCallId } : {}),
-              toolName,
-              stepType: 'subagent',
-              ...(receiverThreadIds.length > 0 ? { receiverThreadIds } : {}),
-              acpKind: 'other'
-            }
-          });
-        } else if (itemType === 'webSearch' || itemType === 'web_search') {
-          const toolCallId = item?.id ? String(item.id) : undefined;
-          ctx.emit({
-            type: 'tool_result',
-            title: 'Web Search Result',
-            content: JSON.stringify(item?.action ?? item?.results ?? item, null, 2).slice(0, 900),
-            meta: {
-              ...(toolCallId ? { toolCallId } : {}),
-              toolName: 'web_search',
-              acpKind: 'fetch'
-            }
-          });
-        } else if (itemType === 'commandExecution') {
-          const toolCallId = item?.id ? String(item.id) : undefined;
-          ctx.emit({
-            type: 'tool_result',
-            title: `Command Result (${String(item?.status ?? 'done')})`,
-            content: String(item?.aggregatedOutput ?? item?.output ?? 'Completed').slice(0, 900),
-            meta: {
-              ...(toolCallId ? { toolCallId } : {}),
-              toolName: 'run_command',
-              acpKind: 'execute'
-            }
-          });
-        } else if (itemType === 'fileChange') {
-          const toolCallId = item?.id ? String(item.id) : undefined;
-          const changes = Array.isArray(item?.changes) ? item.changes : [];
-          ctx.emit({
-            type: 'tool_result',
-            title: `File Changes (${changes.length})`,
-            content: JSON.stringify(changes, null, 2).slice(0, 900),
-            meta: {
-              ...(toolCallId ? { toolCallId } : {}),
-              toolName: 'edit_file',
-              acpKind: 'edit'
-            }
-          });
-        } else if (itemType === 'mcpToolCall') {
-          const toolCallId = item?.id ? String(item.id) : undefined;
-          const toolName = String(item?.tool ?? item?.name ?? 'mcp');
-          const status = String(item?.status ?? 'completed');
-          const hasError = status === 'failed' || status === 'error' || Boolean(item?.error);
-          const resultObj = item?.error ?? item?.result ?? { status };
-          const resultText =
-            typeof resultObj === 'string' ? resultObj : JSON.stringify(resultObj, null, 2);
-          ctx.emit({
-            type: 'tool_result',
-            title: `Codex Tool Result: ${toolName}`,
-            content: resultText.slice(0, 1400),
-            meta: {
-              ...(toolCallId ? { toolCallId } : {}),
-              toolName,
-              acpKind: normalizeAcpToolKind(null, toolName),
-              hasError
-            }
-          });
+            ctx.emit({
+              type: 'tool_call',
+              title: isSpawnTool ? `Codex Subagent: ${agentRole}` : `Codex Tool: ${toolName}`,
+              content: JSON.stringify(
+                {
+                  tool: collabTool,
+                  role: agentRole,
+                  prompt: promptStr.slice(0, 1200),
+                  receiverThreadIds
+                },
+                null,
+                2
+              ),
+              meta: {
+                ...(toolCallId ? { toolCallId } : {}),
+                toolName,
+                ...(isSpawnTool
+                  ? {
+                      stepType: 'subagent',
+                      subagentRole: agentRole,
+                      subagentType: 'codex-subagent'
+                    }
+                  : {}),
+                ...(receiverThreadIds.length > 0 ? { receiverThreadIds } : {}),
+                acpKind: 'other'
+              }
+            });
+            return;
+          }
+          if (itemType === 'webSearch' || itemType === 'web_search') {
+            flushStreams();
+            const toolCallId = item?.id ? String(item.id) : undefined;
+            const query = String(item?.query ?? '').trim();
+            ctx.emit({
+              type: 'tool_call',
+              title: `Codex Web Search: ${query || 'web'}`,
+              content: JSON.stringify({ query }, null, 2),
+              meta: {
+                ...(toolCallId ? { toolCallId } : {}),
+                toolName: 'web_search',
+                acpKind: 'fetch'
+              }
+            });
+            return;
+          }
+          if (
+            itemType === 'commandExecution' ||
+            itemType === 'mcpToolCall' ||
+            itemType === 'fileChange'
+          ) {
+            flushStreams();
+            const toolCallId = item?.id ? String(item.id) : undefined;
+            const toolName =
+              itemType === 'commandExecution'
+                ? 'run_command'
+                : itemType === 'fileChange'
+                  ? 'edit_file'
+                  : String(item?.tool ?? item?.name ?? 'mcp');
+            ctx.emit({
+              type: 'tool_call',
+              title:
+                itemType === 'commandExecution'
+                  ? `Codex Command: ${String(item?.command ?? 'exec')}`
+                  : itemType === 'fileChange'
+                    ? 'Codex File Edit'
+                    : `Codex Tool: ${String(item?.tool ?? item?.name ?? 'mcp')}`,
+              content: serializeToolPayloadSafely(toolName, item, 1200),
+              meta: {
+                ...(toolCallId ? { toolCallId } : {}),
+                toolName,
+                acpKind: normalizeAcpToolKind(
+                  itemType === 'commandExecution'
+                    ? 'execute'
+                    : itemType === 'fileChange'
+                      ? 'edit'
+                      : null,
+                  toolName
+                )
+              }
+            });
+          }
+          return;
         }
-        return;
-      }
 
-      if (method === 'thread/tokenUsage/updated') {
-        const usage = (params.tokenUsage as Record<string, unknown> | undefined) ?? params;
-        const inTok = typeof usage.inputTokens === 'number' ? usage.inputTokens : typeof usage.input_tokens === 'number' ? usage.input_tokens : null;
-        const outTok = typeof usage.outputTokens === 'number' ? usage.outputTokens : typeof usage.output_tokens === 'number' ? usage.output_tokens : null;
-        if (inTok !== null || outTok !== null) {
-          ctx.onUsage?.({ inputTokens: inTok, outputTokens: outTok });
+        if (method === 'item/completed') {
+          const item = params.item as Record<string, unknown> | undefined;
+          const itemType = String(item?.type ?? '');
+          if (itemType === 'agentMessage') {
+            if (streamedMessage) {
+              ctx.emitDelta?.({
+                channel: 'message',
+                title: 'Codex Response',
+                delta: '',
+                done: true
+              });
+              streamedMessage = false;
+            } else if (typeof item?.text === 'string' && item.text.trim()) {
+              ctx.emit({ type: 'message', title: 'Codex Response', content: item.text });
+            }
+          } else if (itemType === 'reasoning') {
+            if (streamedThought) {
+              ctx.emitDelta?.({
+                channel: 'thought',
+                title: 'Codex Reasoning',
+                delta: '',
+                done: true
+              });
+              streamedThought = false;
+            } else {
+              const collect = (val: unknown): string[] => {
+                if (!Array.isArray(val)) return typeof val === 'string' && val.trim() ? [val] : [];
+                return val
+                  .map((part) =>
+                    typeof part === 'string'
+                      ? part
+                      : part &&
+                          typeof part === 'object' &&
+                          typeof (part as { text?: unknown }).text === 'string'
+                        ? String((part as { text: string }).text)
+                        : ''
+                  )
+                  .filter((s) => s.trim().length > 0);
+              };
+              const parts = [...collect(item?.summary), ...collect(item?.content)];
+              const text = parts.join('\n\n').trim();
+              if (text) {
+                ctx.emit({ type: 'thought', title: 'Codex Reasoning', content: text });
+              }
+            }
+          } else if (itemType === 'collabAgentToolCall' || itemType === 'collab_agent_tool_call') {
+            const toolCallId = item?.id ? String(item.id) : undefined;
+            const collabTool = String(item?.tool ?? 'spawn_agent');
+            const toolName =
+              collabTool === 'spawnAgent' || collabTool === 'spawn_agent'
+                ? 'spawn_agent'
+                : collabTool === 'sendInput' || collabTool === 'send_input'
+                  ? 'send_message'
+                  : collabTool === 'closeAgent' || collabTool === 'close_agent'
+                    ? 'manage_subagents'
+                    : 'subagent';
+            const agentsStates =
+              item?.agentsStates ?? item?.agents_states ?? item?.receiverThreadIds ?? {};
+            const rawReceivers = item?.receiverThreadIds ?? item?.receiver_thread_ids;
+            const receiverThreadIds: string[] = Array.isArray(rawReceivers)
+              ? rawReceivers.filter(
+                  (x): x is string => typeof x === 'string' && x.trim().length > 0
+                )
+              : agentsStates && typeof agentsStates === 'object' && !Array.isArray(agentsStates)
+                ? Object.keys(agentsStates as Record<string, unknown>)
+                : [];
+            ctx.emit({
+              type: 'tool_result',
+              title: `Codex Subagent Result (${String(item?.status ?? 'done')})`,
+              content: JSON.stringify(
+                {
+                  status: item?.status ?? 'completed',
+                  tool: collabTool,
+                  receiverThreadIds,
+                  agentsStates
+                },
+                null,
+                2
+              ).slice(0, 1800),
+              meta: {
+                ...(toolCallId ? { toolCallId } : {}),
+                toolName,
+                stepType: 'subagent',
+                ...(receiverThreadIds.length > 0 ? { receiverThreadIds } : {}),
+                acpKind: 'other'
+              }
+            });
+          } else if (itemType === 'webSearch' || itemType === 'web_search') {
+            const toolCallId = item?.id ? String(item.id) : undefined;
+            ctx.emit({
+              type: 'tool_result',
+              title: 'Web Search Result',
+              content: JSON.stringify(item?.action ?? item?.results ?? item, null, 2).slice(0, 900),
+              meta: {
+                ...(toolCallId ? { toolCallId } : {}),
+                toolName: 'web_search',
+                acpKind: 'fetch'
+              }
+            });
+          } else if (itemType === 'commandExecution') {
+            const toolCallId = item?.id ? String(item.id) : undefined;
+            ctx.emit({
+              type: 'tool_result',
+              title: `Command Result (${String(item?.status ?? 'done')})`,
+              content: String(item?.aggregatedOutput ?? item?.output ?? 'Completed').slice(0, 900),
+              meta: {
+                ...(toolCallId ? { toolCallId } : {}),
+                toolName: 'run_command',
+                acpKind: 'execute'
+              }
+            });
+          } else if (itemType === 'fileChange') {
+            const toolCallId = item?.id ? String(item.id) : undefined;
+            const changes = Array.isArray(item?.changes) ? item.changes : [];
+            ctx.emit({
+              type: 'tool_result',
+              title: `File Changes (${changes.length})`,
+              content: JSON.stringify(changes, null, 2).slice(0, 900),
+              meta: {
+                ...(toolCallId ? { toolCallId } : {}),
+                toolName: 'edit_file',
+                acpKind: 'edit'
+              }
+            });
+          } else if (itemType === 'mcpToolCall') {
+            const toolCallId = item?.id ? String(item.id) : undefined;
+            const toolName = String(item?.tool ?? item?.name ?? 'mcp');
+            const status = String(item?.status ?? 'completed');
+            const hasError = status === 'failed' || status === 'error' || Boolean(item?.error);
+            const resultObj = item?.error ?? item?.result ?? { status };
+            const resultText =
+              typeof resultObj === 'string' ? resultObj : JSON.stringify(resultObj, null, 2);
+            ctx.emit({
+              type: 'tool_result',
+              title: `Codex Tool Result: ${toolName}`,
+              content: resultText.slice(0, 1400),
+              meta: {
+                ...(toolCallId ? { toolCallId } : {}),
+                toolName,
+                acpKind: normalizeAcpToolKind(null, toolName),
+                hasError
+              }
+            });
+          }
+          return;
         }
-        return;
-      }
 
-      if (method === 'turn/completed') {
-        flushStreams();
-        const turn = params.turn as { status?: string; error?: { message?: string }; usage?: Record<string, unknown> } | undefined;
-        const turnUsage = (turn?.usage ?? params.usage) as Record<string, unknown> | undefined;
-        if (turnUsage) {
-          const inTok = typeof turnUsage.inputTokens === 'number' ? turnUsage.inputTokens : typeof turnUsage.input_tokens === 'number' ? turnUsage.input_tokens : null;
-          const outTok = typeof turnUsage.outputTokens === 'number' ? turnUsage.outputTokens : typeof turnUsage.output_tokens === 'number' ? turnUsage.output_tokens : null;
+        if (method === 'thread/tokenUsage/updated') {
+          const usage = (params.tokenUsage as Record<string, unknown> | undefined) ?? params;
+          const inTok =
+            typeof usage.inputTokens === 'number'
+              ? usage.inputTokens
+              : typeof usage.input_tokens === 'number'
+                ? usage.input_tokens
+                : null;
+          const outTok =
+            typeof usage.outputTokens === 'number'
+              ? usage.outputTokens
+              : typeof usage.output_tokens === 'number'
+                ? usage.output_tokens
+                : null;
           if (inTok !== null || outTok !== null) {
             ctx.onUsage?.({ inputTokens: inTok, outputTokens: outTok });
           }
+          return;
         }
-        if (turn?.status === 'failed' && turn.error?.message) {
-          const msg = turn.error.message;
+
+        if (method === 'turn/completed') {
+          flushStreams();
+          const turn = params.turn as
+            | { status?: string; error?: { message?: string }; usage?: Record<string, unknown> }
+            | undefined;
+          const turnUsage = (turn?.usage ?? params.usage) as Record<string, unknown> | undefined;
+          if (turnUsage) {
+            const inTok =
+              typeof turnUsage.inputTokens === 'number'
+                ? turnUsage.inputTokens
+                : typeof turnUsage.input_tokens === 'number'
+                  ? turnUsage.input_tokens
+                  : null;
+            const outTok =
+              typeof turnUsage.outputTokens === 'number'
+                ? turnUsage.outputTokens
+                : typeof turnUsage.output_tokens === 'number'
+                  ? turnUsage.output_tokens
+                  : null;
+            if (inTok !== null || outTok !== null) {
+              ctx.onUsage?.({ inputTokens: inTok, outputTokens: outTok });
+            }
+          }
+          if (turn?.status === 'failed' && turn.error?.message) {
+            const msg = turn.error.message;
+            if (isRateLimitText(msg)) {
+              sawRateLimit = true;
+              ctx.emit({ type: 'rate_limited', title: 'Codex Quota Limit', content: msg });
+              resolveTurn();
+              return;
+            }
+            rejectTurn(new Error(msg));
+            return;
+          }
+          resolveTurn();
+          return;
+        }
+
+        if (method === 'error') {
+          const msg = String(
+            (params.error as { message?: string } | undefined)?.message ??
+              params.message ??
+              JSON.stringify(params)
+          );
           if (isRateLimitText(msg)) {
             sawRateLimit = true;
             ctx.emit({ type: 'rate_limited', title: 'Codex Quota Limit', content: msg });
-            resolveTurn();
-            return;
+          } else {
+            ctx.emit({ type: 'thought', title: 'Codex Notice', content: msg });
           }
-          rejectTurn(new Error(msg));
-          return;
         }
-        resolveTurn();
-        return;
-      }
+      },
+      async onServerRequest(_id, method, params) {
+        const isCommandApproval =
+          method === 'item/commandExecution/requestApproval' || method === 'execCommandApproval';
+        const isFileApproval =
+          method === 'item/fileChange/requestApproval' || method === 'applyPatchApproval';
+        if (isCommandApproval || isFileApproval) {
+          flushStreams();
+          const isCmd = isCommandApproval;
+          const toolName = isCmd ? 'codex:command' : 'codex:file_edit';
+          const rawCmd = Array.isArray(params.command)
+            ? params.command.join(' ')
+            : String(params.command ?? params.callId ?? 'shell');
+          const title = isCmd ? `Codex Command: ${rawCmd}` : 'Codex File Modification';
+          const description = isCmd
+            ? `Codex requests permission to execute command in ${String(params.cwd ?? ctx.cwd)}`
+            : 'Codex requests permission to apply file changes in the workspace';
 
-      if (method === 'error') {
-        const msg = String((params.error as { message?: string } | undefined)?.message ?? params.message ?? JSON.stringify(params));
-        if (isRateLimitText(msg)) {
+          const legacyFormat = method === 'execCommandApproval' || method === 'applyPatchApproval';
+          if (ctx.requestApproval && (ctx.executionMode ?? 'full-auto') !== 'full-auto') {
+            const options: ApprovalOption[] = [
+              { optionId: 'accept', label: 'Allow Once', kind: 'allow_once' },
+              { optionId: 'acceptForSession', label: 'Always Allow', kind: 'allow_always' },
+              { optionId: 'decline', label: 'Reject', kind: 'reject_once' }
+            ];
+            const decision = await ctx.requestApproval({
+              title,
+              description,
+              toolName,
+              acpKind: isCmd ? 'execute' : 'edit',
+              rawInput: params,
+              options
+            });
+            if (!decision.approved) {
+              return { decision: legacyFormat ? 'denied' : 'decline' };
+            }
+            if (legacyFormat) {
+              return { decision: decision.rememberAlways ? 'approved_for_session' : 'approved' };
+            }
+            return { decision: decision.rememberAlways ? 'acceptForSession' : 'accept' };
+          }
+          return { decision: legacyFormat ? 'approved' : 'accept' };
+        }
+
+        return {};
+      },
+      onStderrLine(line) {
+        if (isRateLimitText(line)) {
           sawRateLimit = true;
-          ctx.emit({ type: 'rate_limited', title: 'Codex Quota Limit', content: msg });
-        } else {
-          ctx.emit({ type: 'thought', title: 'Codex Notice', content: msg });
+          ctx.emit({ type: 'rate_limited', title: 'Codex Quota Limit', content: line });
+        }
+      },
+      onExit(code, err) {
+        if (!turnSettled) {
+          rejectTurn(
+            err ??
+              new Error(
+                `Codex app-server exited unexpectedly before turn completion (code ${code ?? -1})`
+              )
+          );
         }
       }
-    },
-    async onServerRequest(_id, method, params) {
-      const isCommandApproval =
-        method === 'item/commandExecution/requestApproval' ||
-        method === 'execCommandApproval';
-      const isFileApproval =
-        method === 'item/fileChange/requestApproval' ||
-        method === 'applyPatchApproval';
-      if (isCommandApproval || isFileApproval) {
-        flushStreams();
-        const isCmd = isCommandApproval;
-        const toolName = isCmd ? 'codex:command' : 'codex:file_edit';
-        const rawCmd = Array.isArray(params.command)
-          ? params.command.join(' ')
-          : String(params.command ?? params.callId ?? 'shell');
-        const title = isCmd
-          ? `Codex Command: ${rawCmd}`
-          : 'Codex File Modification';
-        const description = isCmd
-          ? `Codex requests permission to execute command in ${String(params.cwd ?? ctx.cwd)}`
-          : 'Codex requests permission to apply file changes in the workspace';
-
-        const legacyFormat = method === 'execCommandApproval' || method === 'applyPatchApproval';
-        if (ctx.requestApproval && (ctx.executionMode ?? 'full-auto') !== 'full-auto') {
-          const options: ApprovalOption[] = [
-            { optionId: 'accept', label: 'Allow Once', kind: 'allow_once' },
-            { optionId: 'acceptForSession', label: 'Always Allow', kind: 'allow_always' },
-            { optionId: 'decline', label: 'Reject', kind: 'reject_once' }
-          ];
-          const decision = await ctx.requestApproval({
-            title,
-            description,
-            toolName,
-            acpKind: isCmd ? 'execute' : 'edit',
-            rawInput: params,
-            options
-          });
-          if (!decision.approved) {
-            return { decision: legacyFormat ? 'denied' : 'decline' };
-          }
-          if (legacyFormat) {
-            return { decision: decision.rememberAlways ? 'approved_for_session' : 'approved' };
-          }
-          return { decision: decision.rememberAlways ? 'acceptForSession' : 'accept' };
-        }
-        return { decision: legacyFormat ? 'approved' : 'accept' };
-      }
-
-      return {};
-    },
-    onStderrLine(line) {
-      if (isRateLimitText(line)) {
-        sawRateLimit = true;
-        ctx.emit({ type: 'rate_limited', title: 'Codex Quota Limit', content: line });
-      }
-    },
-    onExit(code, err) {
-      if (!turnSettled) {
-        rejectTurn(
-          err ?? new Error(`Codex app-server exited unexpectedly before turn completion (code ${code ?? -1})`)
-        );
-      }
-    }
-  });
+    });
   } catch (err) {
     await providerSetup.close();
     throw err;
@@ -533,7 +591,9 @@ async function runCodexAppServer(ctx: AdapterRunContext, effectiveModel: string 
   const onAbort = () => {
     if (activeThreadId && activeTurnId) {
       client.notify('turn/interrupt', { threadId: activeThreadId, turnId: activeTurnId });
-      void client.request('turn/interrupt', { threadId: activeThreadId, turnId: activeTurnId }).catch(() => {});
+      void client
+        .request('turn/interrupt', { threadId: activeThreadId, turnId: activeTurnId })
+        .catch(() => {});
     }
     rejectTurn(new Error('Run cancelled by user'));
     client.abort('Run cancelled by user');
@@ -608,7 +668,10 @@ async function runCodexAppServer(ctx: AdapterRunContext, effectiveModel: string 
   }
 }
 
-async function runCodexExecFallback(ctx: AdapterRunContext, effectiveModel: string | null): Promise<void> {
+async function runCodexExecFallback(
+  ctx: AdapterRunContext,
+  effectiveModel: string | null
+): Promise<void> {
   const modelArgs = effectiveModel ? ['-m', effectiveModel] : [];
   const codexEffort =
     ctx.reasoningEffort === 'max' || ctx.reasoningEffort === 'ultra'
@@ -648,84 +711,88 @@ async function runCodexExecFallback(ctx: AdapterRunContext, effectiveModel: stri
   let exitCode: number;
   try {
     exitCode = await spawnLineStream({
-    command: 'codex',
-    args,
-    cwd: ctx.cwd,
-    envOverrides: providerSetup.envOverrides,
-    signal: ctx.signal,
-    onStdoutLine(line) {
-      const trimmed = line.trim();
-      if (!trimmed) return;
-      try {
-        const obj = JSON.parse(trimmed) as Record<string, unknown>;
-        if (typeof obj.thread_id === 'string' && obj.thread_id) {
-          ctx.onSessionId?.(obj.thread_id);
-        } else if (typeof obj.session_id === 'string' && obj.session_id) {
-          ctx.onSessionId?.(obj.session_id);
-        }
-        const type = String(obj.type ?? '');
-        const item = obj.item as Record<string, unknown> | undefined;
-        if (type === 'item.completed' && item) {
-          const itemType = String(item.type ?? '');
-          if (itemType === 'agent_message' && typeof item.text === 'string') {
-            ctx.emit({ type: 'message', title: 'Codex Response', content: item.text });
-          } else if (itemType === 'reasoning' && typeof item.text === 'string') {
-            ctx.emit({ type: 'thought', title: 'Codex Reasoning', content: item.text });
-          } else if (itemType === 'collab_agent_tool_call' || itemType === 'collabAgentToolCall') {
-            const collabTool = String(item.tool ?? 'spawn_agent');
-            ctx.emit({
-              type: 'tool_call',
-              title: `Codex Subagent: ${collabTool}`,
-              content: JSON.stringify(item, null, 2).slice(0, 1200),
-              meta: {
-                toolName: 'spawn_agent',
-                stepType: 'subagent',
-                acpKind: 'other'
-              }
-            });
-          } else if (itemType === 'command_execution') {
-            ctx.emit({
-              type: 'tool_call',
-              title: `Command: ${String(item.command ?? 'exec')}`,
-              content: String(item.aggregated_output ?? '')
-            });
-          } else if (itemType === 'error' && typeof item.message === 'string') {
-            if (!/Code Mode is unavailable|Skill descriptions were shortened/i.test(item.message)) {
-              ctx.emit({ type: 'thought', title: 'Codex Notice', content: item.message });
-            }
+      command: 'codex',
+      args,
+      cwd: ctx.cwd,
+      envOverrides: providerSetup.envOverrides,
+      signal: ctx.signal,
+      onStdoutLine(line) {
+        const trimmed = line.trim();
+        if (!trimmed) return;
+        try {
+          const obj = JSON.parse(trimmed) as Record<string, unknown>;
+          if (typeof obj.thread_id === 'string' && obj.thread_id) {
+            ctx.onSessionId?.(obj.thread_id);
+          } else if (typeof obj.session_id === 'string' && obj.session_id) {
+            ctx.onSessionId?.(obj.session_id);
           }
-        } else if (type === 'turn.failed') {
-          const errObj = obj.error as { message?: string } | undefined;
-          const msg = errObj?.message ?? String(obj.message ?? 'Codex turn failed');
-          turnFailedMsg = msg;
-          ctx.emit({
-            type: isRateLimitText(msg) ? 'rate_limited' : 'error',
-            title: 'Codex Turn Failed',
-            content: msg
-          });
-        } else if (type === 'error') {
-          const msg = String(obj.message ?? trimmed);
-          ctx.emit({
-            type: isRateLimitText(msg) ? 'rate_limited' : 'error',
-            title: 'Codex Event',
-            content: msg
-          });
+          const type = String(obj.type ?? '');
+          const item = obj.item as Record<string, unknown> | undefined;
+          if (type === 'item.completed' && item) {
+            const itemType = String(item.type ?? '');
+            if (itemType === 'agent_message' && typeof item.text === 'string') {
+              ctx.emit({ type: 'message', title: 'Codex Response', content: item.text });
+            } else if (itemType === 'reasoning' && typeof item.text === 'string') {
+              ctx.emit({ type: 'thought', title: 'Codex Reasoning', content: item.text });
+            } else if (
+              itemType === 'collab_agent_tool_call' ||
+              itemType === 'collabAgentToolCall'
+            ) {
+              const collabTool = String(item.tool ?? 'spawn_agent');
+              ctx.emit({
+                type: 'tool_call',
+                title: `Codex Subagent: ${collabTool}`,
+                content: JSON.stringify(item, null, 2).slice(0, 1200),
+                meta: {
+                  toolName: 'spawn_agent',
+                  stepType: 'subagent',
+                  acpKind: 'other'
+                }
+              });
+            } else if (itemType === 'command_execution') {
+              ctx.emit({
+                type: 'tool_call',
+                title: `Command: ${String(item.command ?? 'exec')}`,
+                content: String(item.aggregated_output ?? '')
+              });
+            } else if (itemType === 'error' && typeof item.message === 'string') {
+              if (
+                !/Code Mode is unavailable|Skill descriptions were shortened/i.test(item.message)
+              ) {
+                ctx.emit({ type: 'thought', title: 'Codex Notice', content: item.message });
+              }
+            }
+          } else if (type === 'turn.failed') {
+            const errObj = obj.error as { message?: string } | undefined;
+            const msg = errObj?.message ?? String(obj.message ?? 'Codex turn failed');
+            turnFailedMsg = msg;
+            ctx.emit({
+              type: isRateLimitText(msg) ? 'rate_limited' : 'error',
+              title: 'Codex Turn Failed',
+              content: msg
+            });
+          } else if (type === 'error') {
+            const msg = String(obj.message ?? trimmed);
+            ctx.emit({
+              type: isRateLimitText(msg) ? 'rate_limited' : 'error',
+              title: 'Codex Event',
+              content: msg
+            });
+          }
+        } catch {
+          ctx.emit({ type: 'message', title: 'Codex Output', content: trimmed });
         }
-      } catch {
-        ctx.emit({ type: 'message', title: 'Codex Output', content: trimmed });
+      },
+      onStderrLine(line) {
+        const trimmed = line.trim();
+        if (!trimmed) return;
+        if (isRateLimitText(trimmed)) {
+          ctx.emit({ type: 'rate_limited', title: 'Quota / Rate Limit', content: trimmed });
+        } else {
+          ctx.emit({ type: 'thought', title: 'Codex Stderr', content: trimmed });
+        }
       }
-    },
-    onStderrLine(line) {
-      const trimmed = line.trim();
-      if (!trimmed) return;
-      if (isRateLimitText(trimmed)) {
-        ctx.emit({ type: 'rate_limited', title: 'Quota / Rate Limit', content: trimmed });
-      } else {
-        ctx.emit({ type: 'thought', title: 'Codex Stderr', content: trimmed });
-      }
-    }
-  });
-
+    });
   } finally {
     await providerSetup.close();
   }
@@ -754,14 +821,54 @@ export const codexAdapter: AgentAdapter = {
   commandName: 'codex',
   defaultModel: 'gpt-6.2-sol',
   models: [
-    { id: 'gpt-6.2-sol', label: 'GPT-6.2-Sol', isDefault: true, supportedEfforts: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'] },
-    { id: 'gpt-6.2-astra', label: 'GPT-6.2-Astra', isDefault: false, supportedEfforts: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'] },
-    { id: 'gpt-6.1-terra', label: 'GPT-6.1 Terra', isDefault: false, supportedEfforts: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'] },
-    { id: 'gpt-6.1-sol', label: 'GPT-6.1-Sol', isDefault: false, supportedEfforts: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'] },
-    { id: 'gpt-6-astra', label: 'GPT-6-Astra', isDefault: false, supportedEfforts: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'] },
-    { id: 'gpt-6-sol', label: 'GPT-6-Sol', isDefault: false, supportedEfforts: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'] },
-    { id: 'gpt-6-luna', label: 'GPT-6-Luna', isDefault: false, supportedEfforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
-    { id: 'gpt-5.6-luna', label: 'GPT-5.6-Luna', isDefault: false, supportedEfforts: ['low', 'medium', 'high', 'xhigh', 'max'] }
+    {
+      id: 'gpt-6.2-sol',
+      label: 'GPT-6.2-Sol',
+      isDefault: true,
+      supportedEfforts: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra']
+    },
+    {
+      id: 'gpt-6.2-astra',
+      label: 'GPT-6.2-Astra',
+      isDefault: false,
+      supportedEfforts: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra']
+    },
+    {
+      id: 'gpt-6.1-terra',
+      label: 'GPT-6.1 Terra',
+      isDefault: false,
+      supportedEfforts: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra']
+    },
+    {
+      id: 'gpt-6.1-sol',
+      label: 'GPT-6.1-Sol',
+      isDefault: false,
+      supportedEfforts: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra']
+    },
+    {
+      id: 'gpt-6-astra',
+      label: 'GPT-6-Astra',
+      isDefault: false,
+      supportedEfforts: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra']
+    },
+    {
+      id: 'gpt-6-sol',
+      label: 'GPT-6-Sol',
+      isDefault: false,
+      supportedEfforts: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra']
+    },
+    {
+      id: 'gpt-6-luna',
+      label: 'GPT-6-Luna',
+      isDefault: false,
+      supportedEfforts: ['low', 'medium', 'high', 'xhigh', 'max']
+    },
+    {
+      id: 'gpt-5.6-luna',
+      label: 'GPT-5.6-Luna',
+      isDefault: false,
+      supportedEfforts: ['low', 'medium', 'high', 'xhigh', 'max']
+    }
   ],
   async run(ctx) {
     const effectiveModel =
@@ -809,7 +916,10 @@ export const codexAdapter: AgentAdapter = {
         return;
       }
       // Never re-run via exec fallback once a turn already started (non-idempotent edits/delegations)
-      if (err instanceof Error && (err as Error & { codexTurnStarted?: boolean }).codexTurnStarted) {
+      if (
+        err instanceof Error &&
+        (err as Error & { codexTurnStarted?: boolean }).codexTurnStarted
+      ) {
         throw err;
       }
       ctx.emit({

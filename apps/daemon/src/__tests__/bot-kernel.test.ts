@@ -1,15 +1,11 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PhasorStore } from '@phasor/core';
 import type { ApprovalRequest, BotTrigger, Task, WsEvent } from '@phasor/protocol';
-import {
-  BotFleetService,
-  mapAutonomyToExecutionMode,
-  parseMentionedBots
-} from '../bot-fleet.js';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { BotRuntimeHost } from '../bot.js';
+import { BotFleetService, mapAutonomyToExecutionMode, parseMentionedBots } from '../bot-fleet.js';
 import { classifyBotError } from '../services/bot-error-classifier.js';
 import { BotInboxService } from '../services/bot-inbox-service.js';
 import { BotJobQueue } from '../services/bot-job-queue.js';
@@ -144,7 +140,12 @@ describe('Phase 0 Bot Runtime Kernel', () => {
       idempotencyKey: null,
       status: 'running',
       priority: 'normal',
-      policy: { workMode: 'look_around', maxRetries: 2, maxTokenBudget: null, requireApprovalForWrites: true },
+      policy: {
+        workMode: 'look_around',
+        maxRetries: 2,
+        maxTokenBudget: null,
+        requireApprovalForWrites: true
+      },
       triggerId: null,
       linkedTaskId: null,
       linkedApprovalId: null,
@@ -337,12 +338,20 @@ describe('Phase 0 Bot Runtime Kernel', () => {
 
   it('classifies common engine errors into unified BotErrorCategory', () => {
     expect(classifyBotError(new Error('HTTP 429 Too Many Requests')).category).toBe('rate_limited');
-    expect(classifyBotError(new Error('401 Unauthorized: token expired')).category).toBe('auth_expired');
+    expect(classifyBotError(new Error('401 Unauthorized: token expired')).category).toBe(
+      'auth_expired'
+    );
     expect(classifyBotError(new Error('model_not_found: foo')).category).toBe('model_unavailable');
-    expect(classifyBotError(new Error('maximum context length exceeded')).category).toBe('context_overflow');
-    expect(classifyBotError(new Error('Permission denied in look_around mode')).category).toBe('permission_denied');
+    expect(classifyBotError(new Error('maximum context length exceeded')).category).toBe(
+      'context_overflow'
+    );
+    expect(classifyBotError(new Error('Permission denied in look_around mode')).category).toBe(
+      'permission_denied'
+    );
     expect(classifyBotError(new Error('ETIMEDOUT waiting for response')).category).toBe('timeout');
-    expect(classifyBotError(new Error('Daemon restarted: process_lost')).category).toBe('process_lost');
+    expect(classifyBotError(new Error('Daemon restarted: process_lost')).category).toBe(
+      'process_lost'
+    );
   });
 
   it('Memory Upkeep generates a Diff proposal in Inbox and only writes to disk after user approval', async () => {
@@ -678,7 +687,12 @@ describe('Phase 0 Bot Runtime Kernel', () => {
           idempotencyKey: null,
           status: 'waiting_user',
           priority: 'normal',
-          policy: { workMode: 'execute', maxRetries: 2, maxTokenBudget: null, requireApprovalForWrites: true },
+          policy: {
+            workMode: 'execute',
+            maxRetries: 2,
+            maxTokenBudget: null,
+            requireApprovalForWrites: true
+          },
           triggerId: null,
           linkedTaskId: 'task-1',
           linkedApprovalId: null,

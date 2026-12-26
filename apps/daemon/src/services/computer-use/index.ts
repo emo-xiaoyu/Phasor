@@ -20,13 +20,16 @@ import type {
 } from './types.js';
 import { Win32UiaDriver } from './win32-host.js';
 
+export {
+  NativeWin32ComputerDriver,
+  resolveNativeWin32ComputerBinary
+} from './native-win32-driver.js';
 export type {
   ComputerDriver,
   ComputerRegion,
   ComputerUiNodeRef,
   DesktopWindowInfo
 } from './types.js';
-export { NativeWin32ComputerDriver, resolveNativeWin32ComputerBinary } from './native-win32-driver.js';
 
 const ALWAYS_DENIED_PROCESSES = new Set([
   '1password',
@@ -40,7 +43,10 @@ const ALWAYS_DENIED_PROCESSES = new Set([
 const MAX_AUDIT_RECORDS = 100;
 
 export function normalizeProcessName(raw: string): string {
-  return raw.trim().toLowerCase().replace(/\.exe$/i, '');
+  return raw
+    .trim()
+    .toLowerCase()
+    .replace(/\.exe$/i, '');
 }
 
 export function isProcessAllowed(processName: string, settings: ComputerUseSettings): boolean {
@@ -101,13 +107,15 @@ export function recommendComputerUseLayer(opts: {
   ) {
     return {
       layer: 'L1_browser',
-      reason: 'Use built-in browser DOM/CDP bridge for web targets (faster and more reliable than OS input).'
+      reason:
+        'Use built-in browser DOM/CDP bridge for web targets (faster and more reliable than OS input).'
     };
   }
   if (opts.hasUiRefs !== false) {
     return {
       layer: 'L2_accessibility',
-      reason: 'Inspect UI Automation tree and act by element ref (u1, u2...) before falling back to raw coordinates.'
+      reason:
+        'Inspect UI Automation tree and act by element ref (u1, u2...) before falling back to raw coordinates.'
     };
   }
   return {
@@ -211,7 +219,11 @@ export class ComputerUseManager {
 
   resolveCaptureFile(filename: string): string | null {
     const safeName = path.basename(filename.trim());
-    if (!safeName || safeName !== filename.trim() || !/^screen_[a-zA-Z0-9_.-]+\.png$/i.test(safeName)) {
+    if (
+      !safeName ||
+      safeName !== filename.trim() ||
+      !/^screen_[a-zA-Z0-9_.-]+\.png$/i.test(safeName)
+    ) {
       return null;
     }
     const resolved = path.resolve(this.capturesDir, safeName);
@@ -249,7 +261,9 @@ export class ComputerUseManager {
     }
     const driver = this.resolveDriver(settings);
     if (!driver.supported) {
-      throw new Error(`COMPUTER_USE_UNSUPPORTED: Computer control is not supported on ${process.platform}.`);
+      throw new Error(
+        `COMPUTER_USE_UNSUPPORTED: Computer control is not supported on ${process.platform}.`
+      );
     }
     return driver;
   }
@@ -297,7 +311,10 @@ export class ComputerUseManager {
     return match;
   }
 
-  async listWindows(settings: ComputerUseSettings, includeMinimized = false): Promise<DesktopWindowInfo[]> {
+  async listWindows(
+    settings: ComputerUseSettings,
+    includeMinimized = false
+  ): Promise<DesktopWindowInfo[]> {
     const driver = this.assertReady(settings);
     this.lastActionAt = Date.now();
     const windows = await driver.listWindows(includeMinimized);
@@ -319,12 +336,7 @@ export class ComputerUseManager {
     return { ok };
   }
 
-  async getUiTree(
-    settings: ComputerUseSettings,
-    hwnd: number,
-    maxDepth = 5,
-    maxNodes?: number
-  ) {
+  async getUiTree(settings: ComputerUseSettings, hwnd: number, maxDepth = 5, maxNodes?: number) {
     const driver = this.assertReady(settings);
     await this.assertWindowAllowed(driver, hwnd, settings);
     this.lastActionAt = Date.now();
@@ -370,7 +382,9 @@ export class ComputerUseManager {
       node = this.uiRefCache.get(opts.hwnd)?.get(opts.ref);
     }
     if (!node) {
-      throw new Error(`COMPUTER_USE_REF_NOT_FOUND: Element ref "${opts.ref}" not found for hwnd ${opts.hwnd}.`);
+      throw new Error(
+        `COMPUTER_USE_REF_NOT_FOUND: Element ref "${opts.ref}" not found for hwnd ${opts.hwnd}.`
+      );
     }
 
     const x = Math.round(node.bounds.x + node.bounds.width / 2);
@@ -378,7 +392,11 @@ export class ComputerUseManager {
     this.lastActionAt = Date.now();
 
     if (opts.action === 'click') {
-      if (driver.invokeAtPoint && (opts.button ?? 'left') === 'left' && (opts.clickCount ?? 1) === 1) {
+      if (
+        driver.invokeAtPoint &&
+        (opts.button ?? 'left') === 'left' &&
+        (opts.clickCount ?? 1) === 1
+      ) {
         const invoked = await driver.invokeAtPoint(x, y).catch(() => false);
         if (invoked) {
           return { ok: true, ref: opts.ref, x, y, invokedInBackground: true };
@@ -410,7 +428,14 @@ export class ComputerUseManager {
   async screenshot(
     settings: ComputerUseSettings,
     opts?: { hwnd?: number; region?: ComputerRegion }
-  ): Promise<{ filePath: string; fileName: string; url: string; width: number; height: number; bytes: number }> {
+  ): Promise<{
+    filePath: string;
+    fileName: string;
+    url: string;
+    width: number;
+    height: number;
+    bytes: number;
+  }> {
     const driver = this.assertReady(settings);
     if (opts?.hwnd) {
       await this.assertWindowAllowed(driver, opts.hwnd, settings);
@@ -434,7 +459,13 @@ export class ComputerUseManager {
 
   async click(
     settings: ComputerUseSettings,
-    opts: { x: number; y: number; button?: 'left' | 'right' | 'middle'; clickCount?: number; hwnd?: number }
+    opts: {
+      x: number;
+      y: number;
+      button?: 'left' | 'right' | 'middle';
+      clickCount?: number;
+      hwnd?: number;
+    }
   ): Promise<{ ok: boolean }> {
     const driver = this.assertReady(settings);
     if (opts.hwnd) {
@@ -446,7 +477,10 @@ export class ComputerUseManager {
     return { ok };
   }
 
-  async type(settings: ComputerUseSettings, opts: { text: string; hwnd?: number }): Promise<{ ok: boolean }> {
+  async type(
+    settings: ComputerUseSettings,
+    opts: { text: string; hwnd?: number }
+  ): Promise<{ ok: boolean }> {
     const driver = this.assertReady(settings);
     if (opts.hwnd) {
       await this.assertWindowAllowed(driver, opts.hwnd, settings);
@@ -499,13 +533,17 @@ export class ComputerUseManager {
     this.lastActionAt = Date.now();
     if (opts.mode === 'get') {
       if (!driver.clipboardGet) {
-        throw new Error('COMPUTER_USE_UNSUPPORTED: Clipboard get is not supported by the active driver.');
+        throw new Error(
+          'COMPUTER_USE_UNSUPPORTED: Clipboard get is not supported by the active driver.'
+        );
       }
       const res = await driver.clipboardGet();
       return { ok: true, text: res.text };
     }
     if (!driver.clipboardSet) {
-      throw new Error('COMPUTER_USE_UNSUPPORTED: Clipboard set is not supported by the active driver.');
+      throw new Error(
+        'COMPUTER_USE_UNSUPPORTED: Clipboard set is not supported by the active driver.'
+      );
     }
     const res = await driver.clipboardSet(opts.text ?? '');
     return { ok: res.ok };

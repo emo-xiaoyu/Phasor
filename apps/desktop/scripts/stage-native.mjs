@@ -48,4 +48,6 @@ for (const item of candidates) {
   }
 }
 
-console.log(`[stage-native] Staged ${staged.length} native helper(s): ${staged.join(', ') || '(none)'}`);
+console.log(
+  `[stage-native] Staged ${staged.length} native helper(s): ${staged.join(', ') || '(none)'}`
+);

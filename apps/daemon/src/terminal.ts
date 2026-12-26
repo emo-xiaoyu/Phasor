@@ -57,7 +57,8 @@ export class TerminalManager {
   private hostPid: number | null = null;
 
   constructor(opts?: { enableNativeHost?: boolean; nativeHostBin?: string | null }) {
-    const enabled = opts?.enableNativeHost !== false && process.env.PHASOR_DISABLE_RUST_TERMINAL_HOST !== '1';
+    const enabled =
+      opts?.enableNativeHost !== false && process.env.PHASOR_DISABLE_RUST_TERMINAL_HOST !== '1';
     this.nativeHostBin = enabled
       ? opts?.nativeHostBin !== undefined
         ? opts.nativeHostBin
@@ -67,7 +68,12 @@ export class TerminalManager {
 
   getStatus(): TerminalHostStatus {
     return {
-      mode: this.hostProc && !this.hostProc.killed ? 'rust-host' : this.nativeHostBin ? 'rust-host' : 'node-direct',
+      mode:
+        this.hostProc && !this.hostProc.killed
+          ? 'rust-host'
+          : this.nativeHostBin
+            ? 'rust-host'
+            : 'node-direct',
       nativeBinaryAvailable: Boolean(this.nativeHostBin),
       hostPid: this.hostPid,
       activeSessions: this.sessions.size
@@ -114,7 +120,10 @@ export class TerminalManager {
             this.pushOutput(session, msg.data);
           } else if (msg.event === 'exit') {
             session.remotePid = null;
-            this.pushOutput(session, `\r\n[phasor-terminal-host] Shell exited with code ${msg.code ?? 0}\r\n`);
+            this.pushOutput(
+              session,
+              `\r\n[phasor-terminal-host] Shell exited with code ${msg.code ?? 0}\r\n`
+            );
           } else if (msg.event === 'error' && msg.message) {
             this.pushOutput(session, `\r\n[phasor-terminal-host] Error: ${msg.message}\r\n`);
           }
@@ -204,9 +213,14 @@ export class TerminalManager {
     }
 
     const isWindows = process.platform === 'win32';
-    const command = isWindows ? 'powershell.exe' : (process.env.SHELL || '/bin/bash');
+    const command = isWindows ? 'powershell.exe' : process.env.SHELL || '/bin/bash';
     const args = isWindows
-      ? ['-NoLogo', '-NoExit', '-Command', '[Console]::OutputEncoding = [System.Text.Encoding]::UTF8']
+      ? [
+          '-NoLogo',
+          '-NoExit',
+          '-Command',
+          '[Console]::OutputEncoding = [System.Text.Encoding]::UTF8'
+        ]
       : ['-i'];
 
     const child = spawn(command, args, {

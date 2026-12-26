@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import {
-  BuiltinSkillIdSchema,
   type BuiltinSkillId,
+  BuiltinSkillIdSchema,
   CreatePrInputSchema,
   CreateSubTopicInputSchema,
   CreateTaskInputSchema,
@@ -164,7 +164,10 @@ export function registerTaskRoutes(
     };
     const decision = body.decision;
     if (decision !== 'allow_once' && decision !== 'allow_always' && decision !== 'deny') {
-      return c.json({ error: 'Invalid decision. Expected allow_once, allow_always, or deny.' }, 400);
+      return c.json(
+        { error: 'Invalid decision. Expected allow_once, allow_always, or deny.' },
+        400
+      );
     }
     try {
       return c.json(runtime.decideBrowserOriginApproval(requestId, decision));
@@ -476,9 +479,7 @@ export function registerTaskRoutes(
         ...(typeof body.autoReportToParent === 'boolean'
           ? { autoReportToParent: body.autoReportToParent }
           : {}),
-        ...(typeof body.autoWakeParent === 'boolean'
-          ? { autoWakeParent: body.autoWakeParent }
-          : {})
+        ...(typeof body.autoWakeParent === 'boolean' ? { autoWakeParent: body.autoWakeParent } : {})
       });
       return c.json({ worker, run }, 201);
     } catch (err) {
@@ -492,7 +493,8 @@ export function registerTaskRoutes(
     const q = (c.req.query('q') ?? '').trim();
     const limitRaw = Number(c.req.query('limit') ?? 30);
     const limit = Number.isFinite(limitRaw) ? Math.min(80, Math.max(1, Math.floor(limitRaw))) : 30;
-    const includeArchived = c.req.query('includeArchived') === '1' || c.req.query('includeArchived') === 'true';
+    const includeArchived =
+      c.req.query('includeArchived') === '1' || c.req.query('includeArchived') === 'true';
     return c.json(runtime.searchWorkspaceTasks(q, { limit, includeArchived }));
   });
 

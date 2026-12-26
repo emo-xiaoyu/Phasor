@@ -213,7 +213,8 @@ async function resolveGitContext(cwd: string): Promise<{
 
   let headBranch = 'HEAD';
   try {
-    headBranch = (await execCli('git', ['rev-parse', '--abbrev-ref', 'HEAD'], cwd)).stdout.trim() || 'HEAD';
+    headBranch =
+      (await execCli('git', ['rev-parse', '--abbrev-ref', 'HEAD'], cwd)).stdout.trim() || 'HEAD';
   } catch {
     headBranch = 'HEAD';
   }
@@ -284,18 +285,24 @@ export async function generatePrDraft(
   let diffStat = '';
   try {
     if (ctx.headBranch !== ctx.baseBranch) {
-      const filesRaw = (await execCli('git', ['diff', '--name-only', `${ctx.baseBranch}...HEAD`], cwd)).stdout;
+      const filesRaw = (
+        await execCli('git', ['diff', '--name-only', `${ctx.baseBranch}...HEAD`], cwd)
+      ).stdout;
       for (const f of filesRaw.split(/\r?\n/)) {
         if (f.trim()) changedSet.add(f.trim());
       }
-      diffStat = (await execCli('git', ['diff', '--stat', `${ctx.baseBranch}...HEAD`], cwd)).stdout.trim();
+      diffStat = (
+        await execCli('git', ['diff', '--stat', `${ctx.baseBranch}...HEAD`], cwd)
+      ).stdout.trim();
     }
   } catch {
     // Ignore when base branch isn't locally resolvable
   }
 
   try {
-    const statusRaw = (await execCli('git', ['-c', 'core.quotepath=false', 'status', '--porcelain'], cwd)).stdout;
+    const statusRaw = (
+      await execCli('git', ['-c', 'core.quotepath=false', 'status', '--porcelain'], cwd)
+    ).stdout;
     for (const line of statusRaw.split(/\r?\n/)) {
       if (line.length < 4) continue;
       const f = line.slice(3).trim();
@@ -336,15 +343,14 @@ export async function generatePrDraft(
   };
 }
 
-export async function createTaskPr(
-  task: Task,
-  input: CreatePrInput
-): Promise<CreatePrResponse> {
+export async function createTaskPr(task: Task, input: CreatePrInput): Promise<CreatePrResponse> {
   const cwd = task.worktreePath;
   const ctx = await resolveGitContext(cwd);
 
   if (ctx.headBranch === 'HEAD') {
-    throw new Error('Cannot create a Pull Request from a detached HEAD. Checkout a feature branch first.');
+    throw new Error(
+      'Cannot create a Pull Request from a detached HEAD. Checkout a feature branch first.'
+    );
   }
   const targetBase = input.baseBranch?.trim() || ctx.baseBranch;
   if (ctx.headBranch === targetBase) {
@@ -431,7 +437,11 @@ export async function getTaskPrStatus(task: Task): Promise<PrStatusResponse> {
 
   if (ctx.provider === 'gitlab') {
     try {
-      const { stdout } = await execCli('glab', ['mr', 'view', ctx.headBranch, '--output', 'json'], cwd);
+      const { stdout } = await execCli(
+        'glab',
+        ['mr', 'view', ctx.headBranch, '--output', 'json'],
+        cwd
+      );
       const parsed = JSON.parse(stdout) as {
         iid?: number;
         title?: string;
@@ -541,7 +551,9 @@ export async function getTaskPrStatus(task: Task): Promise<PrStatusResponse> {
           }
         : null;
 
-    let checks = normalizeGithubChecks(Array.isArray(parsed.statusCheckRollup) ? parsed.statusCheckRollup : []);
+    let checks = normalizeGithubChecks(
+      Array.isArray(parsed.statusCheckRollup) ? parsed.statusCheckRollup : []
+    );
 
     // Fallback to `gh pr checks --json` if statusCheckRollup is empty on an open PR
     if (pr && checks.length === 0) {
@@ -665,7 +677,10 @@ export async function triggerPrCiAutoFix(
     '',
     ...(logSections.length > 0
       ? ['## Failing CI Logs', ...logSections, '']
-      : ['(No raw log tail could be retrieved; inspect the failing check names and reproduce locally.)', '']),
+      : [
+          '(No raw log tail could be retrieved; inspect the failing check names and reproduce locally.)',
+          ''
+        ]),
     '## Required Action',
     '1. Diagnose the root cause of every failing CI check above.',
     '2. Implement the minimal, clean fix in this workspace.',

@@ -1,6 +1,12 @@
 import type { BotPersonaStyle, CanvasAccent } from '@phasor/protocol';
 
-export type BotTemplateCategory = 'coding' | 'release' | 'planning' | 'ops' | 'support' | 'assistant';
+export type BotTemplateCategory =
+  | 'coding'
+  | 'release'
+  | 'planning'
+  | 'ops'
+  | 'support'
+  | 'assistant';
 
 export interface BotTemplateSpec {
   id: string;
@@ -35,13 +41,19 @@ export const BOT_TEMPLATES: BotTemplateSpec[] = [
     accent: 'sky',
     personaStyle: 'chief-of-staff',
     summaryZh: '持续监控任务失败、阻塞、审批卡点与项目进度；默认只读巡检，创建隔离 Worker 前询问',
-    summaryEn: 'Monitors failed runs, blockers, pending approvals, and progress; read-only patrol, asks before spawning workers',
-    sampleChatZh: '今日值班巡检完成：发现 1 个失败任务与 2 项待审批，已整理根因诊断并放入「需要我处理」。',
-    sampleChatEn: 'On-call patrol complete: found 1 failed task and 2 pending approvals; diagnosis queued in Needs You.',
+    summaryEn:
+      'Monitors failed runs, blockers, pending approvals, and progress; read-only patrol, asks before spawning workers',
+    sampleChatZh:
+      '今日值班巡检完成：发现 1 个失败任务与 2 项待审批，已整理根因诊断并放入「需要我处理」。',
+    sampleChatEn:
+      'On-call patrol complete: found 1 failed task and 2 pending approvals; diagnosis queued in Needs You.',
     firstActionZh: '只读扫描当前工作区任务、失败运行与审批队列，输出今日研发简报',
-    firstActionEn: 'Scans active tasks, failed runs, and approvals read-only to produce a daily brief',
-    instructionZh: '你是长期研发值班员。默认先报告发现和计划（Look Around），不直接改写主分支代码；遇到真实故障时给出根因诊断，并在「需要我处理」中请求用户批准创建独立 Worktree Worker 修复。',
-    instructionEn: 'You are an Engineering On-Call digital employee. Always report findings first in read-only mode and ask user approval before creating an isolated worktree worker.',
+    firstActionEn:
+      'Scans active tasks, failed runs, and approvals read-only to produce a daily brief',
+    instructionZh:
+      '你是长期研发值班员。默认先报告发现和计划（Look Around），不直接改写主分支代码；遇到真实故障时给出根因诊断，并在「需要我处理」中请求用户批准创建独立 Worktree Worker 修复。',
+    instructionEn:
+      'You are an Engineering On-Call digital employee. Always report findings first in read-only mode and ask user approval before creating an isolated worktree worker.',
     recommendedConnectors: ['github', 'feishu', 'linear'],
     scheduleLabelZh: '每小时只读巡检 + 每日简报',
     scheduleLabelEn: 'Hourly Look Around + Daily Brief'
@@ -56,13 +68,18 @@ export const BOT_TEMPLATES: BotTemplateSpec[] = [
     accent: 'amber',
     personaStyle: 'concise',
     summaryZh: '判断 CI/测试失败是否真实，归并重复抖动失败；默认只读，修复前询问用户',
-    summaryEn: 'Triages CI failures, separates real regressions from flakes; read-only, asks before fixing',
-    sampleChatZh: '已排查最近 3 次 CI 失败：2 次为网络超时抖动，1 次为 auth.test.ts 真实回归，已准备隔离修复提案。',
-    sampleChatEn: 'Triaged 3 CI failures: 2 transient timeouts, 1 real regression in auth.test.ts; fix proposal ready.',
+    summaryEn:
+      'Triages CI failures, separates real regressions from flakes; read-only, asks before fixing',
+    sampleChatZh:
+      '已排查最近 3 次 CI 失败：2 次为网络超时抖动，1 次为 auth.test.ts 真实回归，已准备隔离修复提案。',
+    sampleChatEn:
+      'Triaged 3 CI failures: 2 transient timeouts, 1 real regression in auth.test.ts; fix proposal ready.',
     firstActionZh: '分析近期失败记录与测试输出，区分偶发抖动与真实代码回归',
     firstActionEn: 'Analyzes recent failure logs to separate flaky tests from real regressions',
-    instructionZh: '你是 CI 巡检员。专注区分真实回归与环境抖动，汇总重复失败模式；不直接提交代码，给出修复方案后等待用户审批创建 Worker。',
-    instructionEn: 'Triage CI failures into real regressions vs flakes. Never push directly; request approval to spawn a fix worker.',
+    instructionZh:
+      '你是 CI 巡检员。专注区分真实回归与环境抖动，汇总重复失败模式；不直接提交代码，给出修复方案后等待用户审批创建 Worker。',
+    instructionEn:
+      'Triage CI failures into real regressions vs flakes. Never push directly; request approval to spawn a fix worker.',
     recommendedConnectors: ['github', 'gitlab', 'sentry'],
     scheduleLabelZh: '失败事件触发 / 定时巡检',
     scheduleLabelEn: 'On CI failure / scheduled'
@@ -77,13 +94,17 @@ export const BOT_TEMPLATES: BotTemplateSpec[] = [
     accent: 'sage',
     personaStyle: 'chief-of-staff',
     summaryZh: '生成日报、周报与阻塞清单，持续跟踪里程碑与跨任务依赖；默认只读，可更新内部任务',
-    summaryEn: 'Generates daily/weekly briefs and blocker lists, tracking milestones and internal tasks',
+    summaryEn:
+      'Generates daily/weekly briefs and blocker lists, tracking milestones and internal tasks',
     sampleChatZh: '本周推进简报：已完成 8 项任务，2 项处于审批等待，建议优先解除部署配置阻塞。',
-    sampleChatEn: 'Weekly brief: 8 tasks shipped, 2 waiting on approval; recommend unblocking deploy config first.',
+    sampleChatEn:
+      'Weekly brief: 8 tasks shipped, 2 waiting on approval; recommend unblocking deploy config first.',
     firstActionZh: '汇总当前进行中、阻塞中与已完成任务，输出结构化研发日报',
     firstActionEn: 'Aggregates active, blocked, and completed tasks into a structured daily brief',
-    instructionZh: '你是项目推进员。按【已完成 / 进行中 / 阻塞与需决策】三段式生成日报与周报，主动提醒超期未决的审批与阻塞项。',
-    instructionEn: 'Produce concise daily/weekly briefs grouped by Shipped, In Progress, and Blockers/Decisions.',
+    instructionZh:
+      '你是项目推进员。按【已完成 / 进行中 / 阻塞与需决策】三段式生成日报与周报，主动提醒超期未决的审批与阻塞项。',
+    instructionEn:
+      'Produce concise daily/weekly briefs grouped by Shipped, In Progress, and Blockers/Decisions.',
     recommendedConnectors: ['feishu', 'linear', 'notion'],
     scheduleLabelZh: '工作日早 9:30 生成简报',
     scheduleLabelEn: 'Weekdays 9:30 AM Brief'
@@ -98,13 +119,19 @@ export const BOT_TEMPLATES: BotTemplateSpec[] = [
     accent: 'rose',
     personaStyle: 'concise',
     summaryZh: '汇总发布变更、测试通过率与回滚风险清单；默认只读，发布动作必须人工审批',
-    summaryEn: 'Compiles release readiness checklists, diff risks, and test status; requires approval before release',
-    sampleChatZh: 'v0.3.0 发布检查完成：构建与单测全绿，但检测到 1 处配置破坏性变更，已提交发布审批。',
-    sampleChatEn: 'v0.3.0 release check: build & tests green, 1 breaking config note flagged for release approval.',
+    summaryEn:
+      'Compiles release readiness checklists, diff risks, and test status; requires approval before release',
+    sampleChatZh:
+      'v0.3.0 发布检查完成：构建与单测全绿，但检测到 1 处配置破坏性变更，已提交发布审批。',
+    sampleChatEn:
+      'v0.3.0 release check: build & tests green, 1 breaking config note flagged for release approval.',
     firstActionZh: '扫描未发布提交、Changelog 与构建状态，生成发布风险核对单',
-    firstActionEn: 'Scans unreleased commits, changelog, and build checks to generate a release checklist',
-    instructionZh: '你是发布协调员。任何发布、打 Tag、推送外部通知都必须先进入审批队列等待人工确认，报告中必须列出变更范围与回滚方案。',
-    instructionEn: 'Audit release readiness and rollback plans. Always require human approval before any release action.',
+    firstActionEn:
+      'Scans unreleased commits, changelog, and build checks to generate a release checklist',
+    instructionZh:
+      '你是发布协调员。任何发布、打 Tag、推送外部通知都必须先进入审批队列等待人工确认，报告中必须列出变更范围与回滚方案。',
+    instructionEn:
+      'Audit release readiness and rollback plans. Always require human approval before any release action.',
     recommendedConnectors: ['github', 'feishu'],
     scheduleLabelZh: '发版前只读核查',
     scheduleLabelEn: 'Pre-release audit'
@@ -119,13 +146,17 @@ export const BOT_TEMPLATES: BotTemplateSpec[] = [
     accent: 'violet',
     personaStyle: 'coach',
     summaryZh: '沉淀架构决策、开发规范与长期记忆；采用无工具 Memory Upkeep，写入前先生成 Diff 确认',
-    summaryEn: 'Curates architecture decisions, conventions, and memory; generates diffs for approval before writing',
+    summaryEn:
+      'Curates architecture decisions, conventions, and memory; generates diffs for approval before writing',
     sampleChatZh: '已整理本周 4 条关键架构约定并生成 MEMORY.md 更新 Diff，确认后即可落盘。',
-    sampleChatEn: 'Prepared a MEMORY.md diff with 4 new architecture conventions awaiting your confirmation.',
+    sampleChatEn:
+      'Prepared a MEMORY.md diff with 4 new architecture conventions awaiting your confirmation.',
     firstActionZh: '整理近期对话与任务交付物中的项目规范，生成记忆更新 Diff 提案',
     firstActionEn: 'Distills recent conversations and deliverables into a memory diff proposal',
-    instructionZh: '你是知识整理员。整理记忆与规范时坚持只读分析、写入前生成 Diff 交由用户确认，保持文档精炼无冗余。',
-    instructionEn: 'Curate project conventions and memory concisely. Always propose diffs for user confirmation before writing.',
+    instructionZh:
+      '你是知识整理员。整理记忆与规范时坚持只读分析、写入前生成 Diff 交由用户确认，保持文档精炼无冗余。',
+    instructionEn:
+      'Curate project conventions and memory concisely. Always propose diffs for user confirmation before writing.',
     recommendedConnectors: ['notion', 'feishu'],
     scheduleLabelZh: '每日记忆整理提案',
     scheduleLabelEn: 'Daily Memory Upkeep'
@@ -141,12 +172,15 @@ export const BOT_TEMPLATES: BotTemplateSpec[] = [
     personaStyle: 'coach',
     summaryZh: '审查待合并的 PR，重点标出架构风险、边界漏测与性能隐患',
     summaryEn: 'Reviews pull requests and highlights risky diffs, edge cases, and regressions',
-    sampleChatZh: '刚扫完 #142：auth.ts 里的 token 刷新存在并发竞态，建议加单飞锁；其余 4 个文件无阻塞。',
+    sampleChatZh:
+      '刚扫完 #142：auth.ts 里的 token 刷新存在并发竞态，建议加单飞锁；其余 4 个文件无阻塞。',
     sampleChatEn: 'Reviewed #142: concurrent refresh race in auth.ts; 4 other files look clean.',
     firstActionZh: '读取当前仓库近期变更与未合并分支，输出结构化评审清单',
     firstActionEn: 'Inspects recent repository diffs and open branches for a structured review',
-    instructionZh: '你负责代码评审。按【高风险阻塞 / 建议优化 / 验收结论】三段式输出，优先定位并发、安全、类型与回退风险。',
-    instructionEn: 'Act as a strict code reviewer. Group findings into Blocking, Suggestions, and Verdict.',
+    instructionZh:
+      '你负责代码评审。按【高风险阻塞 / 建议优化 / 验收结论】三段式输出，优先定位并发、安全、类型与回退风险。',
+    instructionEn:
+      'Act as a strict code reviewer. Group findings into Blocking, Suggestions, and Verdict.',
     recommendedConnectors: ['github', 'gitlab']
   },
   {
@@ -160,12 +194,16 @@ export const BOT_TEMPLATES: BotTemplateSpec[] = [
     personaStyle: 'concise',
     summaryZh: '复现线上或测试报告的 Bug，追踪根因并给出最小修复补丁',
     summaryEn: 'Reproduces reported bugs, traces root causes, and proposes minimal fixes',
-    sampleChatZh: '已定位到根因：WebSocket 断线重连后未清理旧订阅，导致消息双倍渲染。已准备好最小修复方案。',
-    sampleChatEn: 'Root cause isolated: stale WS listener after reconnect caused duplicate renders.',
+    sampleChatZh:
+      '已定位到根因：WebSocket 断线重连后未清理旧订阅，导致消息双倍渲染。已准备好最小修复方案。',
+    sampleChatEn:
+      'Root cause isolated: stale WS listener after reconnect caused duplicate renders.',
     firstActionZh: '收集错误堆栈与关联提交记录，建立复现步骤与根因假设树',
     firstActionEn: 'Collects stack traces and recent commits to build a reproduction plan',
-    instructionZh: '你专注故障排查。每次分析必须给出：复现路径、根因代码定位、最小修复方案及回归测试用例。',
-    instructionEn: 'Focus on root-cause analysis: always provide repro steps, exact file/line cause, and minimal fix.',
+    instructionZh:
+      '你专注故障排查。每次分析必须给出：复现路径、根因代码定位、最小修复方案及回归测试用例。',
+    instructionEn:
+      'Focus on root-cause analysis: always provide repro steps, exact file/line cause, and minimal fix.',
     recommendedConnectors: ['github', 'sentry', 'linear']
   },
   {
@@ -180,11 +218,14 @@ export const BOT_TEMPLATES: BotTemplateSpec[] = [
     summaryZh: '定期检查过期与存在安全漏洞的依赖包，提议平滑升级方案',
     summaryEn: 'Checks outdated or vulnerable packages and proposes safe upgrade paths',
     sampleChatZh: '发现 2 个中危依赖更新与 3 个 minor 可升级项，全部兼容当前 Node 22 与 TS 5.8。',
-    sampleChatEn: 'Found 2 medium advisories and 3 safe minor bumps compatible with current runtime.',
+    sampleChatEn:
+      'Found 2 medium advisories and 3 safe minor bumps compatible with current runtime.',
     firstActionZh: '扫描 package.json 与锁文件，整理安全公告与破坏性变更提示',
     firstActionEn: 'Scans package manifests and lockfiles for advisories and breaking changes',
-    instructionZh: '定期巡检项目依赖健康度，区分安全补丁、次版本与大版本破坏性升级，避免盲目全量升级。',
-    instructionEn: 'Audit dependency health, separating security patches from breaking major upgrades.',
+    instructionZh:
+      '定期巡检项目依赖健康度，区分安全补丁、次版本与大版本破坏性升级，避免盲目全量升级。',
+    instructionEn:
+      'Audit dependency health, separating security patches from breaking major upgrades.',
     recommendedConnectors: ['github'],
     scheduleLabelZh: '每周一早上 9 点',
     scheduleLabelEn: 'Mondays 9:00 AM'
@@ -201,11 +242,13 @@ export const BOT_TEMPLATES: BotTemplateSpec[] = [
     summaryZh: '排查代码中的密钥泄露、路径穿越、注入风险与越权问题',
     summaryEn: 'Scans diffs for leaked secrets, path traversal, injection, and auth gaps',
     sampleChatZh: '检查通过：未发现硬编码凭据；建议在 /api/files 接口补充符号链接解析校验。',
-    sampleChatEn: 'No hardcoded secrets found; recommend adding symlink resolution checks on file reads.',
+    sampleChatEn:
+      'No hardcoded secrets found; recommend adding symlink resolution checks on file reads.',
     firstActionZh: '扫描环境变量处理、文件读写路由与外部输入校验边界',
     firstActionEn: 'Audits env handling, file-read routes, and external input boundaries',
     instructionZh: '以安全工程师视角审视变更，重点关注凭据泄露、路径穿越、命令注入与权限绕过。',
-    instructionEn: 'Audit changes for secret leaks, path traversal, command injection, and privilege boundaries.',
+    instructionEn:
+      'Audit changes for secret leaks, path traversal, command injection, and privilege boundaries.',
     recommendedConnectors: ['github', 'cloudflare']
   },
   {
@@ -219,12 +262,15 @@ export const BOT_TEMPLATES: BotTemplateSpec[] = [
     personaStyle: 'concise',
     summaryZh: '根据已合并的提交与 PR 自动起草中英双语 Changelog 与发布清单',
     summaryEn: 'Drafts crisp bilingual changelogs and release checklists from merged commits',
-    sampleChatZh: '已按「新特性 / 体验优化 / 问题修复」整理完 v0.2.0 发行说明，并标出 1 处配置迁移提示。',
+    sampleChatZh:
+      '已按「新特性 / 体验优化 / 问题修复」整理完 v0.2.0 发行说明，并标出 1 处配置迁移提示。',
     sampleChatEn: 'Drafted v0.2.0 release notes grouped by Features, Improvements, and Fixes.',
     firstActionZh: '读取自上一个 Tag 以来的提交历史，过滤噪音并提炼面向用户的变更',
     firstActionEn: 'Reads commit history since last tag and distills user-facing highlights',
-    instructionZh: '把技术提交翻译为清晰易读的产品更新日志，按功能、优化、修复分类并注明破坏性变更。',
-    instructionEn: 'Translate technical commits into clear, user-facing release notes with migration callouts.',
+    instructionZh:
+      '把技术提交翻译为清晰易读的产品更新日志，按功能、优化、修复分类并注明破坏性变更。',
+    instructionEn:
+      'Translate technical commits into clear, user-facing release notes with migration callouts.',
     recommendedConnectors: ['github', 'vercel', 'slack']
   },
   {
@@ -260,7 +306,8 @@ export const BOT_TEMPLATES: BotTemplateSpec[] = [
     sampleChatZh: '本周共 12 条告警、2 起事件已恢复，仍有 3 项跟进事项待下周验证。',
     sampleChatEn: '12 alerts and 2 resolved incidents this week; 3 follow-up items remain open.',
     firstActionZh: '汇总近期告警渠道、异常任务与待审批卡点，输出结构化交接纪要',
-    firstActionEn: 'Aggregates recent alerts, failed runs, and open follow-ups into a handover brief',
+    firstActionEn:
+      'Aggregates recent alerts, failed runs, and open follow-ups into a handover brief',
     instructionZh: '以值班协调官身份整理时间线、影响面、已采取缓解措施及待跟进责任项。',
     instructionEn: 'Compile clear incident timelines, mitigations, and remaining follow-ups.',
     recommendedConnectors: ['slack', 'sentry', 'datadog', 'linear'],
@@ -277,13 +324,15 @@ export const BOT_TEMPLATES: BotTemplateSpec[] = [
     accent: 'slate',
     personaStyle: 'coach',
     summaryZh: '拆解复杂需求为清晰模块边界、协议契约与分阶段落地计划',
-    summaryEn: 'Breaks complex requirements into clean module boundaries, contracts, and phased plans',
+    summaryEn:
+      'Breaks complex requirements into clean module boundaries, contracts, and phased plans',
     sampleChatZh: '建议将新功能拆成协议层、Daemon 调度层和前端视图层三步推进，降低回归风险。',
     sampleChatEn: 'Recommend splitting into Protocol, Daemon orchestration, and Web UI phases.',
     firstActionZh: '阅读项目架构文档与核心目录，给出方案权衡与任务拆分建议',
     firstActionEn: 'Reviews repository architecture and proposes trade-offs plus task breakdown',
     instructionZh: '先澄清边界与不变量，再给出可落地的模块设计与分阶段任务清单。',
-    instructionEn: 'Clarify invariants and boundaries first, then deliver a phased implementation plan.',
+    instructionEn:
+      'Clarify invariants and boundaries first, then deliver a phased implementation plan.',
     recommendedConnectors: ['notion', 'linear', 'github']
   },
   {
@@ -302,7 +351,8 @@ export const BOT_TEMPLATES: BotTemplateSpec[] = [
     firstActionZh: '盘点当前工作区所有活跃任务、待审批请求与各引擎额度健康度',
     firstActionEn: 'Surveys active tasks, pending approvals, and engine quota health',
     instructionZh: '作为研发总管，主动跟踪全局进度、及时发现阻塞并协调合适引擎推进交付。',
-    instructionEn: 'Act as engineering chief of staff: track progress, surface blockers, and dispatch work.',
+    instructionEn:
+      'Act as engineering chief of staff: track progress, surface blockers, and dispatch work.',
     recommendedConnectors: ['feishu', 'slack', 'telegram', 'github'],
     scheduleLabelZh: '每 1 小时巡视',
     scheduleLabelEn: 'Hourly patrol'
@@ -338,7 +388,8 @@ export const BOT_TEMPLATES: BotTemplateSpec[] = [
     summaryZh: '定位渲染卡顿、慢查询、打包体积膨胀与内存泄漏瓶颈',
     summaryEn: 'Profiles render jank, slow queries, bundle bloat, and memory leaks',
     sampleChatZh: '发现前端 bundle 中 2 个重型依赖可懒加载，首屏 JS 体积预计减少 32%。',
-    sampleChatEn: 'Found 2 heavy dependencies eligible for lazy import, trimming initial JS by 32%.',
+    sampleChatEn:
+      'Found 2 heavy dependencies eligible for lazy import, trimming initial JS by 32%.',
     firstActionZh: '分析构建产物分布、高频重渲染组件与慢接口耗时',
     firstActionEn: 'Audits bundle chunks, frequent re-renders, and slow endpoint timings',
     instructionZh: '以量化指标驱动优化，给出改动前后的预期收益与最小侵入方案。',
@@ -431,7 +482,8 @@ export const BOT_TEMPLATES: BotTemplateSpec[] = [
     accent: 'slate',
     personaStyle: 'coach',
     summaryZh: '定期盘点 TODO/FIXME、重复逻辑与过长模块，整理可执行的偿还排期',
-    summaryEn: 'Catalogs TODOs, duplicated code, and oversized modules into actionable backlog items',
+    summaryEn:
+      'Catalogs TODOs, duplicated code, and oversized modules into actionable backlog items',
     sampleChatZh: '本周新增 3 处 TODO，建议优先拆分 runtime.ts 中的设置脱敏与终端管理模块。',
     sampleChatEn: '3 new TODOs this week; recommend extracting settings sanitizer from runtime.ts.',
     firstActionZh: '扫描仓库热点大文件与遗留 TODO，按影响面与改造成本排序',
@@ -452,7 +504,8 @@ export const BOT_TEMPLATES: BotTemplateSpec[] = [
     summaryZh: '快速检索聚合异常日志、报错聚类与高频失败请求',
     summaryEn: 'Clusters noisy logs, isolates recurring errors, and surfaces failing endpoints',
     sampleChatZh: '过去 2 小时内 87% 的告警来自同一超时接口 /api/agents，已定位到阻塞调用链。',
-    sampleChatEn: '87% of errors in the last 2h came from /api/agents timeout; call chain isolated.',
+    sampleChatEn:
+      '87% of errors in the last 2h came from /api/agents timeout; call chain isolated.',
     firstActionZh: '拉取最近错误日志与诊断信息，按频次与严重度聚类',
     firstActionEn: 'Pulls recent error logs and clusters them by frequency and severity',
     instructionZh: '先聚类去噪再定位根因，每次输出必须附带关键错误行与排查命令。',
@@ -470,12 +523,15 @@ export const BOT_TEMPLATES: BotTemplateSpec[] = [
     personaStyle: 'concise',
     summaryZh: '阅读新提交的 Issue，自动打标、查重并分配给合适的子 Agent 或成员',
     summaryEn: 'Reads incoming issues, detects duplicates, labels severity, and routes owners',
-    sampleChatZh: '新 Issue #218 与 #195 根因相同（Windows 路径斜杠问题），已标记 duplicate 并关联修复分支。',
-    sampleChatEn: 'Issue #218 duplicates #195 (Windows path separator); linked existing fix branch.',
+    sampleChatZh:
+      '新 Issue #218 与 #195 根因相同（Windows 路径斜杠问题），已标记 duplicate 并关联修复分支。',
+    sampleChatEn:
+      'Issue #218 duplicates #195 (Windows path separator); linked existing fix branch.',
     firstActionZh: '拉取未分类 Issue 列表，按 Bug/需求/咨询分类并评估优先级',
     firstActionEn: 'Fetches untriaged issues, classifies type, and assigns priority',
     instructionZh: '对每条新问题快速给出：分类、优先级、是否重复、缺失的复现信息清单。',
-    instructionEn: 'Classify every issue with type, priority, duplicate check, and missing repro info.',
+    instructionEn:
+      'Classify every issue with type, priority, duplicate check, and missing repro info.',
     recommendedConnectors: ['github', 'linear', 'atlassian', 'feishu']
   },
   {
@@ -489,8 +545,10 @@ export const BOT_TEMPLATES: BotTemplateSpec[] = [
     personaStyle: 'chief-of-staff',
     summaryZh: '汇总群聊、工单与社区里的用户吐槽，提炼高频痛点与产品改进建议',
     summaryEn: 'Synthesizes user feedback from chats and tickets into top product priorities',
-    sampleChatZh: '本周呼声最高的 3 个诉求：1. 快捷模板预选 2. 本机 Skill 一键导入 3. 品牌图标可视化。',
-    sampleChatEn: 'Top 3 requests this week: template gallery, local skill import, and brand icons.',
+    sampleChatZh:
+      '本周呼声最高的 3 个诉求：1. 快捷模板预选 2. 本机 Skill 一键导入 3. 品牌图标可视化。',
+    sampleChatEn:
+      'Top 3 requests this week: template gallery, local skill import, and brand icons.',
     firstActionZh: '整理近期用户反馈渠道，按主题聚类并输出需求优先级卡片',
     firstActionEn: 'Aggregates recent user feedback into clustered priority themes',
     instructionZh: '保留用户原始痛点语境，把零散反馈转化为清晰可落地的产品需求。',
@@ -509,7 +567,8 @@ export const BOT_TEMPLATES: BotTemplateSpec[] = [
     summaryZh: '每天定时整理昨日完成、今日计划与需要拍板的卡点，同步到飞书/Slack',
     summaryEn: 'Compiles yesterday wins, today goals, and blockers to Feishu/Slack daily',
     sampleChatZh: '早安！昨日合并 5 个提交，今日重点推进多 Bot 群聊联调，无阻塞审批。',
-    sampleChatEn: 'Morning! 5 commits merged yesterday; today focuses on group chat QA, 0 blockers.',
+    sampleChatEn:
+      'Morning! 5 commits merged yesterday; today focuses on group chat QA, 0 blockers.',
     firstActionZh: '读取最近 24 小时提交记录与任务状态，生成 30 秒可读完的站会播报',
     firstActionEn: 'Reads last 24h commits and task updates to draft a 30-second standup brief',
     instructionZh: '语言简洁有力，控制在 10 行以内，突出重点与需要人介入的事项。',
@@ -743,7 +802,8 @@ export const BOT_SKILL_PRESETS: BotSkillPreset[] = [
     nameZh: 'PR 深度审查清单',
     nameEn: 'PR Deep Review Checklist',
     descZh: '按并发、安全、类型、性能与回退风险五维度结构化评审变更',
-    descEn: 'Structured 5-dimension diff review covering concurrency, security, types, perf, and regressions',
+    descEn:
+      'Structured 5-dimension diff review covering concurrency, security, types, perf, and regressions',
     triggers: ['pr', 'review', '审查', 'diff', '合并'],
     contentZh:
       '## 执行步骤\n1. 先梳理本次改动涉及的模块边界与协议契约。\n2. 逐项排查：竞态条件、错误处理遗漏、类型断言隐患、路径/权限边界。\n3. 输出格式固定为：【阻塞项】/【建议优化】/【验收结论】三段。',

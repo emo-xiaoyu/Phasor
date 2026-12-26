@@ -140,10 +140,16 @@ export function translateResponsesRequestToChatWithMap(
       const tool = rawTool as Record<string, unknown>;
       if (tool.type === 'function') {
         directFunctions.push(tool);
-      } else if (tool.type === 'namespace' && typeof tool.name === 'string' && Array.isArray(tool.tools)) {
+      } else if (
+        tool.type === 'namespace' &&
+        typeof tool.name === 'string' &&
+        Array.isArray(tool.tools)
+      ) {
         const nsName = tool.name.trim();
         if (!nsName || isCloudAppsNamespace(nsName)) continue;
-        const subTools = tool.tools.filter((st): st is Record<string, unknown> => Boolean(st && typeof st === 'object'));
+        const subTools = tool.tools.filter((st): st is Record<string, unknown> =>
+          Boolean(st && typeof st === 'object')
+        );
         if (subTools.length === 0) continue;
         if (isPhasorWorkbenchNamespace(nsName)) {
           phasorNamespaces.push({ name: nsName, tools: subTools });
@@ -220,11 +226,17 @@ export function translateResponsesRequestToChatWithMap(
       }
 
       if (itemType === 'function_call') {
-        const callId = String(item.call_id ?? item.id ?? `call_${crypto.randomBytes(6).toString('hex')}`);
+        const callId = String(
+          item.call_id ?? item.id ?? `call_${crypto.randomBytes(6).toString('hex')}`
+        );
         const rawName = String(item.name ?? '');
         const rawNs = typeof item.namespace === 'string' ? item.namespace : '';
-        const name = (rawNs ? reverseNamespaceMap.get(`${rawNs}\0${rawName}`) : undefined) ?? rawName;
-        const args = typeof item.arguments === 'string' ? item.arguments : JSON.stringify(item.arguments ?? {});
+        const name =
+          (rawNs ? reverseNamespaceMap.get(`${rawNs}\0${rawName}`) : undefined) ?? rawName;
+        const args =
+          typeof item.arguments === 'string'
+            ? item.arguments
+            : JSON.stringify(item.arguments ?? {});
         const toolCall = {
           id: callId,
           type: 'function' as const,
@@ -247,9 +259,11 @@ export function translateResponsesRequestToChatWithMap(
             ? item.output
             : Array.isArray(item.output)
               ? item.output
-                  .map((p) => (p && typeof p === 'object' && typeof (p as { text?: unknown }).text === 'string'
-                    ? (p as { text: string }).text
-                    : JSON.stringify(p)))
+                  .map((p) =>
+                    p && typeof p === 'object' && typeof (p as { text?: unknown }).text === 'string'
+                      ? (p as { text: string }).text
+                      : JSON.stringify(p)
+                  )
                   .join('\n')
               : JSON.stringify(item.output ?? '');
         messages.push({
@@ -300,11 +314,17 @@ export function translateResponsesRequestToChatWithMap(
   return { chatBody, namespaceMap };
 }
 
-export function translateResponsesRequestToChat(reqBody: Record<string, unknown>): Record<string, unknown> {
+export function translateResponsesRequestToChat(
+  reqBody: Record<string, unknown>
+): Record<string, unknown> {
   return translateResponsesRequestToChatWithMap(reqBody).chatBody;
 }
 
-function writeSseEvent(res: http.ServerResponse, eventType: string, payload: Record<string, unknown>): void {
+function writeSseEvent(
+  res: http.ServerResponse,
+  eventType: string,
+  payload: Record<string, unknown>
+): void {
   if (res.writableEnded) return;
   res.write(`event: ${eventType}\ndata: ${JSON.stringify(payload)}\n\n`);
 }
@@ -321,11 +341,19 @@ async function streamChatToResponsesSse(
   let nextOutputIndex = 0;
   const completedItems: Array<Record<string, unknown>> = [];
 
-  let reasoningItem: { id: string; outputIndex: number; text: string; closed: boolean } | null = null;
+  let reasoningItem: { id: string; outputIndex: number; text: string; closed: boolean } | null =
+    null;
   let messageItem: { id: string; outputIndex: number; text: string; closed: boolean } | null = null;
   const toolCalls = new Map<
     number,
-    { id: string; outputIndex: number; callId: string; name: string; arguments: string; closed: boolean }
+    {
+      id: string;
+      outputIndex: number;
+      callId: string;
+      name: string;
+      arguments: string;
+      closed: boolean;
+    }
   >();
   let usage: { input_tokens: number; output_tokens: number; total_tokens: number } | undefined;
 
@@ -473,7 +501,10 @@ async function streamChatToResponsesSse(
     closeReasoning();
     closeMessage();
     const index = typeof rawTc.index === 'number' ? rawTc.index : 0;
-    const fn = rawTc.function && typeof rawTc.function === 'object' ? (rawTc.function as Record<string, unknown>) : {};
+    const fn =
+      rawTc.function && typeof rawTc.function === 'object'
+        ? (rawTc.function as Record<string, unknown>)
+        : {};
     let entry = toolCalls.get(index);
     if (!entry) {
       const id = `fc_${crypto.randomBytes(10).toString('hex')}`;
@@ -645,7 +676,9 @@ export async function startOpenAiResponsesBridge(
     const urlPath = (req.url ?? '/').split('?')[0];
     if (req.method !== 'POST' || !/\/responses$/i.test(urlPath)) {
       res.writeHead(404, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ error: { message: `Unsupported route: ${req.method} ${urlPath}` } }));
+      res.end(
+        JSON.stringify({ error: { message: `Unsupported route: ${req.method} ${urlPath}` } })
+      );
       return;
     }
 
@@ -727,7 +760,9 @@ export async function startOpenAiResponsesBridge(
         res.writeHead(chatRes.status, {
           'Content-Type': chatRes.headers.get('content-type') ?? 'application/json'
         });
-        res.end(errText || JSON.stringify({ error: { message: `Upstream HTTP ${chatRes.status}` } }));
+        res.end(
+          errText || JSON.stringify({ error: { message: `Upstream HTTP ${chatRes.status}` } })
+        );
         return;
       }
 
@@ -736,7 +771,9 @@ export async function startOpenAiResponsesBridge(
       if (!res.headersSent) {
         const message = err instanceof Error ? err.message : String(err);
         res.writeHead(502, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ error: { message: `Phasor Responses Bridge error: ${message}` } }));
+        res.end(
+          JSON.stringify({ error: { message: `Phasor Responses Bridge error: ${message}` } })
+        );
       } else if (!res.writableEnded) {
         res.end();
       }

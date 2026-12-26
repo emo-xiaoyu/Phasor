@@ -1,8 +1,4 @@
-import type {
-  MiniHudArtStyle,
-  MiniHudBotMood,
-  MiniHudDeepSeekPersona
-} from '@phasor/protocol';
+import type { MiniHudArtStyle, MiniHudBotMood, MiniHudDeepSeekPersona } from '@phasor/protocol';
 import { type ReactNode, type RefObject, useEffect, useId, useMemo, useState } from 'react';
 import { AgentBrandIcon } from '../AgentBrandIcon';
 import './living-bot-keyframes.css';
@@ -78,7 +74,14 @@ export function useCursorEyeOffset(
   return offset;
 }
 
-function buildLobePath(cx: number, cy: number, lobes: number, rBase: number, rAmp: number, phase = 0): string {
+function buildLobePath(
+  cx: number,
+  cy: number,
+  lobes: number,
+  rBase: number,
+  rAmp: number,
+  phase = 0
+): string {
   const pts: string[] = [];
   const total = lobes * 10;
   for (let i = 0; i < total; i++) {
@@ -169,7 +172,16 @@ function ApprovalTag({ dark }: { dark: boolean }) {
   const strokeBg = dark ? '#11131A' : '#F3F3EF';
   return (
     <g>
-      <rect x={23.2} y={1} width={7} height={10} rx={3.5} fill="#F59E0B" stroke={strokeBg} strokeWidth={1.4} />
+      <rect
+        x={23.2}
+        y={1}
+        width={7}
+        height={10}
+        rx={3.5}
+        fill="#F59E0B"
+        stroke={strokeBg}
+        strokeWidth={1.4}
+      />
       <rect x={26} y={2.9} width={1.4} height={3.5} rx={0.7} fill="#FFFFFF" />
       <circle cx={26.7} cy={8.4} r={0.85} fill="#FFFFFF" />
     </g>
@@ -210,11 +222,7 @@ export function LivingAgentBot({
         : 'rgba(15,23,42,0.13)';
     const monoInk = dark ? '#E2E8F0' : '#1F1D1A';
     const spinCls =
-      mood === 'working'
-        ? 'phb-glyph-spin-med'
-        : mood === 'thinking'
-          ? 'phb-glyph-spin-slow'
-          : '';
+      mood === 'working' ? 'phb-glyph-spin-med' : mood === 'thinking' ? 'phb-glyph-spin-slow' : '';
     const bodyAnim =
       animOverride ??
       (mood === 'working'
@@ -321,7 +329,9 @@ export function LivingAgentBot({
             <path
               d="M24 11 Q25.2 22.8 37 24 Q25.2 25.2 24 37 Q22.8 25.2 11 24 Q22.8 22.8 24 11 Z"
               fill={`url(#${uid}-gm-g)`}
-              className={mood === 'working' || mood === 'thinking' ? 'phb-glyph-breathe' : undefined}
+              className={
+                mood === 'working' || mood === 'thinking' ? 'phb-glyph-breathe' : undefined
+              }
             />
             <g transform="translate(24,24)">
               <g className={mood === 'working' ? 'phb-glyph-orbit' : undefined}>
@@ -530,7 +540,13 @@ export function LivingAgentBot({
         className={`relative inline-flex shrink-0 items-center justify-center ${className}`}
         style={{ width: size, height: size }}
       >
-        <svg viewBox="0 0 48 48" width={size} height={size} className="overflow-visible" aria-hidden="true">
+        <svg
+          viewBox="0 0 48 48"
+          width={size}
+          height={size}
+          className="overflow-visible"
+          aria-hidden="true"
+        >
           <circle
             cx={24}
             cy={24}
@@ -563,12 +579,26 @@ export function LivingAgentBot({
                 opacity={0.55}
                 className="phb-ring-pulse"
               />
-              <circle cx={37.5} cy={10.5} r={4.4} fill="#D97706" stroke={medalFill} strokeWidth={1.5} />
+              <circle
+                cx={37.5}
+                cy={10.5}
+                r={4.4}
+                fill="#D97706"
+                stroke={medalFill}
+                strokeWidth={1.5}
+              />
             </>
           )}
           {!noProps && mood === 'done' && (
             <>
-              <circle cx={37.5} cy={10.5} r={4.4} fill="#2E6F5E" stroke={medalFill} strokeWidth={1.5} />
+              <circle
+                cx={37.5}
+                cy={10.5}
+                r={4.4}
+                fill="#2E6F5E"
+                stroke={medalFill}
+                strokeWidth={1.5}
+              />
               <path
                 d="M35.7 10.5 l1.3 1.3 l2.4 -2.4"
                 fill="none"
@@ -580,11 +610,20 @@ export function LivingAgentBot({
             </>
           )}
           {!noProps && mood === 'error' && (
-            <circle cx={37.5} cy={10.5} r={4.4} fill="#B42318" stroke={medalFill} strokeWidth={1.5} />
+            <circle
+              cx={37.5}
+              cy={10.5}
+              r={4.4}
+              fill="#B42318"
+              stroke={medalFill}
+              strokeWidth={1.5}
+            />
           )}
           <g
             transform={
-              eyeShiftX || eyeShiftY ? `translate(${eyeShiftX.toFixed(2)},${eyeShiftY.toFixed(2)})` : undefined
+              eyeShiftX || eyeShiftY
+                ? `translate(${eyeShiftX.toFixed(2)},${eyeShiftY.toFixed(2)})`
+                : undefined
             }
             opacity={mood === 'sleeping' ? 0.68 : 1}
           >
@@ -613,7 +652,12 @@ export function LivingAgentBot({
           agentId={agentId}
           size={logoSize}
           customSvg={customSvg}
-          className={dark && (agentId === 'grok' || agentId === 'pi' || agentId === 'opencode' || agentId === 'kimi') ? 'brightness-0 invert' : ''}
+          className={
+            dark &&
+            (agentId === 'grok' || agentId === 'pi' || agentId === 'opencode' || agentId === 'kimi')
+              ? 'brightness-0 invert'
+              : ''
+          }
         />
         {mood === 'approval' && !noProps && (
           <span className="absolute -top-0.5 -right-0.5 flex h-3.5 w-3.5 items-center justify-center rounded-full bg-amber-500 text-[9px] font-bold text-white shadow-xs">
@@ -663,7 +707,15 @@ export function LivingAgentBot({
             </g>
           )}
           {!noProps && mood === 'approval' && (
-            <circle className="phb-ring-pulse" cx={16} cy={16} r={11} fill="none" stroke="#F59E0B" strokeWidth={1.6} />
+            <circle
+              className="phb-ring-pulse"
+              cx={16}
+              cy={16}
+              r={11}
+              fill="none"
+              stroke="#F59E0B"
+              strokeWidth={1.6}
+            />
           )}
           {!noProps && mood === 'done' && (
             <g fill="#34D399">
@@ -673,7 +725,13 @@ export function LivingAgentBot({
             </g>
           )}
           {!noProps && mood === 'error' && (
-            <path className="phb-rise-a" d="M24 9l3-3m0 3l-3-3" stroke="#F59E0B" strokeWidth={1.6} strokeLinecap="round" />
+            <path
+              className="phb-rise-a"
+              d="M24 9l3-3m0 3l-3-3"
+              stroke="#F59E0B"
+              strokeWidth={1.6}
+              strokeLinecap="round"
+            />
           )}
           {!noProps && mood === 'playful' && (
             <ellipse cx={16} cy={28.5} rx={5.5} ry={1.2} fill="#10A37F" opacity={0.28} />
@@ -757,20 +815,53 @@ export function LivingAgentBot({
             <g fill="#DA7758" shapeRendering={pixel ? 'crispEdges' : undefined}>
               <g transform="translate(6.6,14.8)">
                 <g className={cL}>
-                  <rect x={mood === 'sleeping' ? -2 : -3.8} y={-2.4} width={3.8} height={4.8} rx={pixel ? 0 : 1.4} />
+                  <rect
+                    x={mood === 'sleeping' ? -2 : -3.8}
+                    y={-2.4}
+                    width={3.8}
+                    height={4.8}
+                    rx={pixel ? 0 : 1.4}
+                  />
                 </g>
               </g>
               <g transform="translate(25.4,14.8)">
                 <g className={cR}>
-                  <rect x={mood === 'sleeping' ? -1.8 : 0} y={-2.4} width={3.8} height={4.8} rx={pixel ? 0 : 1.4} />
+                  <rect
+                    x={mood === 'sleeping' ? -1.8 : 0}
+                    y={-2.4}
+                    width={3.8}
+                    height={4.8}
+                    rx={pixel ? 0 : 1.4}
+                  />
                 </g>
               </g>
               <rect x={6} y={8} width={20} height={13.5} rx={rx} />
               <g transform={legsTransform}>
                 <rect className={lA} x={7.8} y={21} width={2.8} height={4.6} rx={pixel ? 0 : 1.1} />
-                <rect className={lB} x={11.8} y={21} width={2.8} height={4.6} rx={pixel ? 0 : 1.1} />
-                <rect className={lA} x={17.4} y={21} width={2.8} height={4.6} rx={pixel ? 0 : 1.1} />
-                <rect className={lB} x={21.4} y={21} width={2.8} height={4.6} rx={pixel ? 0 : 1.1} />
+                <rect
+                  className={lB}
+                  x={11.8}
+                  y={21}
+                  width={2.8}
+                  height={4.6}
+                  rx={pixel ? 0 : 1.1}
+                />
+                <rect
+                  className={lA}
+                  x={17.4}
+                  y={21}
+                  width={2.8}
+                  height={4.6}
+                  rx={pixel ? 0 : 1.1}
+                />
+                <rect
+                  className={lB}
+                  x={21.4}
+                  y={21}
+                  width={2.8}
+                  height={4.6}
+                  rx={pixel ? 0 : 1.1}
+                />
               </g>
               <PillEyes
                 cfg={{ ex1: 11.4, ex2: 20.6, ey: 13.8, ew: 2.3, eh: 4.1, ink: darkEye }}
@@ -803,7 +894,10 @@ export function LivingAgentBot({
                     : mood === 'sleeping'
                       ? 'phb-sleep-br'
                       : 'phb-zg-float');
-        const wag = mood === 'working' || mood === 'approval' || mood === 'done' || mood === 'playful' ? 'phb-tail-wag' : '';
+        const wag =
+          mood === 'working' || mood === 'approval' || mood === 'done' || mood === 'playful'
+            ? 'phb-tail-wag'
+            : '';
         return (
           <>
             <CenterWrap cls={wrapCls}>
@@ -839,12 +933,33 @@ export function LivingAgentBot({
                     d="M4.5 17.6 C4.5 10.6 9.8 8.2 15.5 8.8 C20 9.2 22.8 12.2 23 16.8 C23 21.8 19 24.4 13.6 24.4 C7.8 24.4 4.5 21.6 4.5 17.6 Z"
                     fill="#4D6BFE"
                   />
-                  <ellipse cx={13.2} cy={24} rx={9.2} ry={4.5} fill="#DCE6FF" clipPath={`url(#${uid}-wh)`} />
-                  <ellipse cx={14.5} cy={21} rx={3.2} ry={1.5} transform="rotate(-18 14.5 21)" fill="#3854E8" />
+                  <ellipse
+                    cx={13.2}
+                    cy={24}
+                    rx={9.2}
+                    ry={4.5}
+                    fill="#DCE6FF"
+                    clipPath={`url(#${uid}-wh)`}
+                  />
+                  <ellipse
+                    cx={14.5}
+                    cy={21}
+                    rx={3.2}
+                    ry={1.5}
+                    transform="rotate(-18 14.5 21)"
+                    fill="#3854E8"
+                  />
                 </>
               )}
               <PillEyes
-                cfg={{ ex1: pixel ? 10.2 : 9.8, ex2: pixel ? 15.8 : 15.2, ey: 14.7, ew: 2, eh: 4, ink: darkEye }}
+                cfg={{
+                  ex1: pixel ? 10.2 : 9.8,
+                  ex2: pixel ? 15.8 : 15.2,
+                  ey: 14.7,
+                  ew: 2,
+                  eh: 4,
+                  ink: darkEye
+                }}
                 mood={mood}
                 pixel={pixel}
                 offset={eyeOffset}
@@ -857,7 +972,16 @@ export function LivingAgentBot({
               </g>
             )}
             {!noProps && mood === 'sleeping' && (
-              <circle className="phb-bub-inf" cx={5.2} cy={13.5} r={2.6} fill="#38BDF8" opacity={0.45} stroke="#38BDF8" strokeWidth={0.9} />
+              <circle
+                className="phb-bub-inf"
+                cx={5.2}
+                cy={13.5}
+                r={2.6}
+                fill="#38BDF8"
+                opacity={0.45}
+                stroke="#38BDF8"
+                strokeWidth={0.9}
+              />
             )}
             {ask}
           </>
@@ -896,16 +1020,33 @@ export function LivingAgentBot({
             : mood === 'working' || mood === 'playful' || mood === 'done'
               ? 'phb-fin-r'
               : '';
-      const ahoCls = mood === 'working' || mood === 'thinking' || mood === 'playful' || mood === 'done' ? 'phb-aho-wag' : '';
-      const tailCls = mood === 'working' || mood === 'playful' || mood === 'done' || mood === 'approval' ? 'phb-tail-wag' : '';
+      const ahoCls =
+        mood === 'working' || mood === 'thinking' || mood === 'playful' || mood === 'done'
+          ? 'phb-aho-wag'
+          : '';
+      const tailCls =
+        mood === 'working' || mood === 'playful' || mood === 'done' || mood === 'approval'
+          ? 'phb-tail-wag'
+          : '';
       const huggingPlushie = !noProps && (mood === 'done' || mood === 'sleeping');
       const ox = eyeOffset?.x ?? 0;
       const oy = eyeOffset?.y ?? 0;
 
       const plushieEl = huggingPlushie ? (
         <g transform="translate(0, 0.6)">
-          <ellipse cx={14.2} cy={24.2} rx={7.6} ry={4.6} fill="#4669C9" stroke="#1E2D5A" strokeWidth={0.65} />
-          <path d="M7.2 25.4 Q14.2 22.8 21.2 25.4 C20 27.6 17.4 28.6 14.2 28.6 C11 28.6 8.4 27.6 7.2 25.4 Z" fill="#E8F0FF" />
+          <ellipse
+            cx={14.2}
+            cy={24.2}
+            rx={7.6}
+            ry={4.6}
+            fill="#4669C9"
+            stroke="#1E2D5A"
+            strokeWidth={0.65}
+          />
+          <path
+            d="M7.2 25.4 Q14.2 22.8 21.2 25.4 C20 27.6 17.4 28.6 14.2 28.6 C11 28.6 8.4 27.6 7.2 25.4 Z"
+            fill="#E8F0FF"
+          />
           <line x1={11.2} y1={24.8} x2={11.2} y2={28.1} stroke="#B6CBEF" strokeWidth={0.5} />
           <line x1={14.2} y1={24.4} x2={14.2} y2={28.4} stroke="#B6CBEF" strokeWidth={0.5} />
           <line x1={17.2} y1={24.8} x2={17.2} y2={28.1} stroke="#B6CBEF" strokeWidth={0.5} />
@@ -952,8 +1093,24 @@ export function LivingAgentBot({
               <rect x={ex2 - 1.3} y={ey - 0.3} width={2.6} height={2.2} rx={0.9} fill="#3B6CE0" />
               <rect x={ex1 - 1.2} y={ey + 0.9} width={2.4} height={1} rx={0.5} fill="#7DD3FC" />
               <rect x={ex2 - 1.2} y={ey + 0.9} width={2.4} height={1} rx={0.5} fill="#7DD3FC" />
-              <line x1={ex1 - 1.7} y1={ey - 0.3} x2={ex1 + 1.7} y2={ey - 0.3} stroke="#1E294B" strokeWidth={1.35} strokeLinecap="round" />
-              <line x1={ex2 - 1.7} y1={ey - 0.3} x2={ex2 + 1.7} y2={ey - 0.3} stroke="#1E294B" strokeWidth={1.35} strokeLinecap="round" />
+              <line
+                x1={ex1 - 1.7}
+                y1={ey - 0.3}
+                x2={ex1 + 1.7}
+                y2={ey - 0.3}
+                stroke="#1E294B"
+                strokeWidth={1.35}
+                strokeLinecap="round"
+              />
+              <line
+                x1={ex2 - 1.7}
+                y1={ey - 0.3}
+                x2={ex2 + 1.7}
+                y2={ey - 0.3}
+                stroke="#1E294B"
+                strokeWidth={1.35}
+                strokeLinecap="round"
+              />
             </g>
           );
         }
@@ -970,8 +1127,22 @@ export function LivingAgentBot({
               </linearGradient>
             </defs>
             <g className="phb-blink">
-              <rect x={ex1 - ew / 2 + ox} y={ey - eh / 2 + oy} width={ew} height={eh} rx={rx} fill={`url(#${uid}-eg)`} />
-              <rect x={ex2 - ew / 2 + ox} y={ey - eh / 2 + oy} width={ew} height={eh} rx={rx} fill={`url(#${uid}-eg)`} />
+              <rect
+                x={ex1 - ew / 2 + ox}
+                y={ey - eh / 2 + oy}
+                width={ew}
+                height={eh}
+                rx={rx}
+                fill={`url(#${uid}-eg)`}
+              />
+              <rect
+                x={ex2 - ew / 2 + ox}
+                y={ey - eh / 2 + oy}
+                width={ew}
+                height={eh}
+                rx={rx}
+                fill={`url(#${uid}-eg)`}
+              />
               <circle cx={ex1 - 0.55 + ox} cy={ey - eh / 2 + 1.05 + oy} r={0.72} fill="#FFFFFF" />
               <circle cx={ex2 - 0.55 + ox} cy={ey - eh / 2 + 1.05 + oy} r={0.72} fill="#FFFFFF" />
             </g>
@@ -1077,22 +1248,59 @@ export function LivingAgentBot({
                 </g>
                 <g transform="translate(7.8,14.2)">
                   <g className={finL}>
-                    <path d="M0.8 -1.2 C-2 -0.6 -5.4 1.5 -6.2 3.1 C-4.2 3.6 -1.4 2.5 0.9 1.2 Z" fill="#283C74" stroke="#1E2D5A" strokeWidth={0.55} />
-                    <path d="M-5.2 2.8 C-3.5 3.3 -1.4 2.4 0.4 1.3 L-0.3 0.6 C-2 1.5 -3.8 2.2 -5.2 2.8 Z" fill="#E2ECFF" />
-                    <path d="M-1.5 -2.2 L0.5 -1.1 L-1.4 0.1 Z M2.2 -2.2 L0.5 -1.1 L2.1 0.1 Z" fill="#60A5FA" stroke="#1E2D5A" strokeWidth={0.4} />
+                    <path
+                      d="M0.8 -1.2 C-2 -0.6 -5.4 1.5 -6.2 3.1 C-4.2 3.6 -1.4 2.5 0.9 1.2 Z"
+                      fill="#283C74"
+                      stroke="#1E2D5A"
+                      strokeWidth={0.55}
+                    />
+                    <path
+                      d="M-5.2 2.8 C-3.5 3.3 -1.4 2.4 0.4 1.3 L-0.3 0.6 C-2 1.5 -3.8 2.2 -5.2 2.8 Z"
+                      fill="#E2ECFF"
+                    />
+                    <path
+                      d="M-1.5 -2.2 L0.5 -1.1 L-1.4 0.1 Z M2.2 -2.2 L0.5 -1.1 L2.1 0.1 Z"
+                      fill="#60A5FA"
+                      stroke="#1E2D5A"
+                      strokeWidth={0.4}
+                    />
                   </g>
                 </g>
                 <g transform="translate(24.2,14.2)">
                   <g className={finR}>
-                    <path d="M-0.8 -1.2 C2 -0.6 5.4 1.5 6.2 3.1 C4.2 3.6 1.4 2.5 -0.9 1.2 Z" fill="#283C74" stroke="#1E2D5A" strokeWidth={0.55} />
-                    <path d="M5.2 2.8 C3.5 3.3 1.4 2.4 -0.4 1.3 L0.3 0.6 C2 1.5 3.8 2.2 5.2 2.8 Z" fill="#E2ECFF" />
-                    <path d="M1.5 -2.2 L-0.5 -1.1 L1.4 0.1 Z M-2.2 -2.2 L-0.5 -1.1 L-2.1 0.1 Z" fill="#60A5FA" stroke="#1E2D5A" strokeWidth={0.4} />
+                    <path
+                      d="M-0.8 -1.2 C2 -0.6 5.4 1.5 6.2 3.1 C4.2 3.6 1.4 2.5 -0.9 1.2 Z"
+                      fill="#283C74"
+                      stroke="#1E2D5A"
+                      strokeWidth={0.55}
+                    />
+                    <path
+                      d="M5.2 2.8 C3.5 3.3 1.4 2.4 -0.4 1.3 L0.3 0.6 C2 1.5 3.8 2.2 5.2 2.8 Z"
+                      fill="#E2ECFF"
+                    />
+                    <path
+                      d="M1.5 -2.2 L-0.5 -1.1 L1.4 0.1 Z M-2.2 -2.2 L-0.5 -1.1 L-2.1 0.1 Z"
+                      fill="#60A5FA"
+                      stroke="#1E2D5A"
+                      strokeWidth={0.4}
+                    />
                   </g>
                 </g>
-                <path d="M10.4 22.4 H21.6 L23.4 28.6 C20.8 29.6 11.2 29.6 8.6 28.6 Z" fill="#22305A" stroke="#1E2D5A" strokeWidth={0.55} />
+                <path
+                  d="M10.4 22.4 H21.6 L23.4 28.6 C20.8 29.6 11.2 29.6 8.6 28.6 Z"
+                  fill="#22305A"
+                  stroke="#1E2D5A"
+                  strokeWidth={0.55}
+                />
                 <path d="M12.2 22.5 H19.8 L20.8 28.2 C18.6 29 13.4 29 11.2 28.2 Z" fill="#FFFFFF" />
-                <path d="M13.5 22.4 L16 23.8 L13.5 24.9 Z M18.5 22.4 L16 23.8 L18.5 24.9 Z" fill="#22305A" />
-                <path d="M8.8 13.8 C8.8 10.6 11.6 9.6 16 9.6 C20.4 9.6 23.2 10.6 23.2 13.8 V18.2 C23.2 21.6 20 23.2 16 23.2 C12 23.2 8.8 21.6 8.8 18.2 Z" fill="#FFF1E8" />
+                <path
+                  d="M13.5 22.4 L16 23.8 L13.5 24.9 Z M18.5 22.4 L16 23.8 L18.5 24.9 Z"
+                  fill="#22305A"
+                />
+                <path
+                  d="M8.8 13.8 C8.8 10.6 11.6 9.6 16 9.6 C20.4 9.6 23.2 10.6 23.2 13.8 V18.2 C23.2 21.6 20 23.2 16 23.2 C12 23.2 8.8 21.6 8.8 18.2 Z"
+                  fill="#FFF1E8"
+                />
                 <path
                   d="M7.6 15.2 C7.6 9.4 11 7.2 16 7.2 C21 7.2 24.4 9.4 24.4 15.2 L22 12.2 L20.2 14.8 L18.1 11.4 L16 15.1 L13.9 11.5 L11.8 14.8 L10 12.2 Z"
                   fill={`url(#${uid}-bh)`}
@@ -1101,22 +1309,71 @@ export function LivingAgentBot({
                   strokeLinejoin="round"
                 />
                 <ellipse cx={14.5} cy={9.6} rx={2.6} ry={0.8} fill="#93C5FD" opacity={0.55} />
-                <ellipse cx={10.4} cy={19.6} rx={1.5} ry={0.85} fill="#FDA4AF" opacity={mood === 'done' || mood === 'playful' ? 0.92 : 0.72} />
-                <ellipse cx={21.6} cy={19.6} rx={1.5} ry={0.85} fill="#FDA4AF" opacity={mood === 'done' || mood === 'playful' ? 0.92 : 0.72} />
+                <ellipse
+                  cx={10.4}
+                  cy={19.6}
+                  rx={1.5}
+                  ry={0.85}
+                  fill="#FDA4AF"
+                  opacity={mood === 'done' || mood === 'playful' ? 0.92 : 0.72}
+                />
+                <ellipse
+                  cx={21.6}
+                  cy={19.6}
+                  rx={1.5}
+                  ry={0.85}
+                  fill="#FDA4AF"
+                  opacity={mood === 'done' || mood === 'playful' ? 0.92 : 0.72}
+                />
                 {mood === 'thinking' ? (
                   <>
-                    <line x1={15} y1={20.8} x2={17.2} y2={20.8} stroke="#64748B" strokeWidth={0.95} strokeLinecap="round" />
-                    <circle cx={15.2} cy={22.4} r={1.25} fill="#FFF1E8" stroke="#1E2D5A" strokeWidth={0.45} />
+                    <line
+                      x1={15}
+                      y1={20.8}
+                      x2={17.2}
+                      y2={20.8}
+                      stroke="#64748B"
+                      strokeWidth={0.95}
+                      strokeLinecap="round"
+                    />
+                    <circle
+                      cx={15.2}
+                      cy={22.4}
+                      r={1.25}
+                      fill="#FFF1E8"
+                      stroke="#1E2D5A"
+                      strokeWidth={0.45}
+                    />
                   </>
                 ) : mood === 'error' || mood === 'sleeping' ? (
-                  <path d="M15 21 Q16 20.3 17 21" fill="none" stroke="#64748B" strokeWidth={0.9} strokeLinecap="round" />
+                  <path
+                    d="M15 21 Q16 20.3 17 21"
+                    fill="none"
+                    stroke="#64748B"
+                    strokeWidth={0.9}
+                    strokeLinecap="round"
+                  />
                 ) : (
                   <path d="M14.7 19.9 H17.3 C17.3 21.6 14.7 21.6 14.7 19.9 Z" fill="#E87979" />
                 )}
                 {(mood === 'working' || mood === 'approval' || mood === 'playful') && (
                   <>
-                    <circle cx={12.2} cy={24.2} r={1.4} fill="#FFF1E8" stroke="#1E2D5A" strokeWidth={0.5} />
-                    <circle cx={19.8} cy={24.2} r={1.4} fill="#FFF1E8" stroke="#1E2D5A" strokeWidth={0.5} />
+                    <circle
+                      cx={12.2}
+                      cy={24.2}
+                      r={1.4}
+                      fill="#FFF1E8"
+                      stroke="#1E2D5A"
+                      strokeWidth={0.5}
+                    />
+                    <circle
+                      cx={19.8}
+                      cy={24.2}
+                      r={1.4}
+                      fill="#FFF1E8"
+                      stroke="#1E2D5A"
+                      strokeWidth={0.5}
+                    />
                   </>
                 )}
               </>
@@ -1125,13 +1382,28 @@ export function LivingAgentBot({
             {plushieEl}
           </CenterWrap>
           {!noProps && mood === 'working' && (
-            <path className="phb-rise-a" d="M25.5 6.8 C25.5 5.6 27 5.2 27.5 6.3 C28 5.2 29.5 5.6 29.5 6.8 C29.5 8 27.5 9.2 27.5 9.2 C27.5 9.2 25.5 8 25.5 6.8 Z" fill="#F87171" />
+            <path
+              className="phb-rise-a"
+              d="M25.5 6.8 C25.5 5.6 27 5.2 27.5 6.3 C28 5.2 29.5 5.6 29.5 6.8 C29.5 8 27.5 9.2 27.5 9.2 C27.5 9.2 25.5 8 25.5 6.8 Z"
+              fill="#F87171"
+            />
           )}
           {!noProps && mood === 'thinking' && (
-            <path className="phb-scr-jig" d="M23.5 6.5 C24.5 4.2 26.8 4.4 26.2 6.4 C25.6 8 28.4 7.8 28.4 5.8" fill="none" stroke="#94A3B8" strokeWidth={1.25} strokeLinecap="round" />
+            <path
+              className="phb-scr-jig"
+              d="M23.5 6.5 C24.5 4.2 26.8 4.4 26.2 6.4 C25.6 8 28.4 7.8 28.4 5.8"
+              fill="none"
+              stroke="#94A3B8"
+              strokeWidth={1.25}
+              strokeLinecap="round"
+            />
           )}
           {!noProps && mood === 'done' && (
-            <path className="phb-rise-a" d="M4.2 13 C4.2 11.7 5.8 11.2 6.3 12.4 C6.8 11.2 8.4 11.7 8.4 13 C8.4 14.4 6.3 15.8 6.3 15.8 C6.3 15.8 4.2 14.4 4.2 13 Z" fill="#F87171" />
+            <path
+              className="phb-rise-a"
+              d="M4.2 13 C4.2 11.7 5.8 11.2 6.3 12.4 C6.8 11.2 8.4 11.7 8.4 13 C8.4 14.4 6.3 15.8 6.3 15.8 C6.3 15.8 4.2 14.4 4.2 13 Z"
+              fill="#F87171"
+            />
           )}
           {!noProps && mood === 'error' && (
             <g fill="#38BDF8">
@@ -1140,12 +1412,23 @@ export function LivingAgentBot({
             </g>
           )}
           {!noProps && mood === 'sleeping' && (
-            <text className="phb-rise-a" x={23.5} y={7.5} fontSize={6.8} fontWeight={700} fill="#94A3B8">
+            <text
+              className="phb-rise-a"
+              x={23.5}
+              y={7.5}
+              fontSize={6.8}
+              fontWeight={700}
+              fill="#94A3B8"
+            >
               z
             </text>
           )}
           {!noProps && mood === 'playful' && (
-            <path className="phb-rise-a" d="M25.5 7.5 C25.5 6.4 26.8 6 27.3 7 C27.8 6 29.1 6.4 29.1 7.5 C29.1 8.6 27.3 9.8 27.3 9.8 C27.3 9.8 25.5 8.6 25.5 7.5 Z" fill="#F87171" />
+            <path
+              className="phb-rise-a"
+              d="M25.5 7.5 C25.5 6.4 26.8 6 27.3 7 C27.8 6 29.1 6.4 29.1 7.5 C29.1 8.6 27.3 9.8 27.3 9.8 C27.3 9.8 25.5 8.6 25.5 7.5 Z"
+              fill="#F87171"
+            />
           )}
           {ask}
         </>
@@ -1171,9 +1454,20 @@ export function LivingAgentBot({
       return (
         <>
           {!noProps && mood === 'working' && (
-            <ellipse className="phb-ring-pulse" cx={16} cy={27.2} rx={6.8} ry={1.8} fill="none" stroke="#3186FF" strokeWidth={1.6} />
+            <ellipse
+              className="phb-ring-pulse"
+              cx={16}
+              cy={27.2}
+              rx={6.8}
+              ry={1.8}
+              fill="none"
+              stroke="#3186FF"
+              strokeWidth={1.6}
+            />
           )}
-          {!noProps && mood === 'approval' && <polygon points="12,24 20,24 23,31 9,31" fill="#F59E0B" opacity={0.28} />}
+          {!noProps && mood === 'approval' && (
+            <polygon points="12,24 20,24 23,31 9,31" fill="#F59E0B" opacity={0.28} />
+          )}
           {!noProps && mood === 'done' && (
             <g>
               <circle className="phb-rise-a" cx={7} cy={7} r={1.4} fill="#FC413D" />
@@ -1183,13 +1477,23 @@ export function LivingAgentBot({
             </g>
           )}
           {!noProps && mood !== 'working' && mood !== 'approval' && (
-            <ellipse cx={16} cy={27.4} rx={mood === 'error' ? 6 : 5} ry={1.2} fill={mood === 'error' ? '#EF4444' : '#3186FF'} opacity={mood === 'sleeping' ? 0.18 : 0.38} />
+            <ellipse
+              cx={16}
+              cy={27.4}
+              rx={mood === 'error' ? 6 : 5}
+              ry={1.2}
+              fill={mood === 'error' ? '#EF4444' : '#3186FF'}
+              opacity={mood === 'sleeping' ? 0.18 : 0.38}
+            />
           )}
           <CenterWrap cls={wrapCls}>
             <defs>
               <clipPath id={`${uid}-ag`}>
                 {pixel ? (
-                  <path shapeRendering="crispEdges" d="M13 4h6v3h3v4h2v5h2v6h-6v-2h-8v2H6v-6h2v-5h2V7h3V4z" />
+                  <path
+                    shapeRendering="crispEdges"
+                    d="M13 4h6v3h3v4h2v5h2v6h-6v-2h-8v2H6v-6h2v-5h2V7h3V4z"
+                  />
                 ) : (
                   <path d="M16 4.4 C21.2 4.4 25.2 14.8 25.6 20.6 C25.9 23.8 23 24.8 20.5 23.8 C18.4 22.9 17.5 22.2 16 22.2 C14.5 22.2 13.6 22.9 11.5 23.8 C9 24.8 6.1 23.8 6.4 20.6 C6.8 14.8 10.8 4.4 16 4.4 Z" />
                 )}
@@ -1253,7 +1557,10 @@ export function LivingAgentBot({
             <defs>
               <clipPath id={`${uid}-gm`}>
                 {pixel ? (
-                  <path shapeRendering="crispEdges" d="M13 4h6v3h3v3h3v3h3v6h-3v3h-3v3h-3v3h-6v-3h-3v-3H7v-3H4v-6h3v-3h3V7h3V4z" />
+                  <path
+                    shapeRendering="crispEdges"
+                    d="M13 4h6v3h3v3h3v3h3v6h-3v3h-3v3h-3v3h-6v-3h-3v-3H7v-3H4v-6h3v-3h3V7h3V4z"
+                  />
                 ) : (
                   <path d={GEMINI_STAR_PATH} />
                 )}
@@ -1296,11 +1603,17 @@ export function LivingAgentBot({
             <g transform="translate(23.5,22) scale(0.85)">{starlet}</g>
           ) : mood === 'done' && !noProps ? (
             <g>
-              <g className="phb-rise-a" transform="translate(7,6) scale(0.8)">{starlet}</g>
-              <g className="phb-rise-b" transform="translate(25,6) scale(0.9)">{starlet}</g>
+              <g className="phb-rise-a" transform="translate(7,6) scale(0.8)">
+                {starlet}
+              </g>
+              <g className="phb-rise-b" transform="translate(25,6) scale(0.9)">
+                {starlet}
+              </g>
             </g>
           ) : (
-            <g transform={mood === 'error' ? 'translate(26,23) rotate(25)' : 'translate(26,7.5)'}>{starlet}</g>
+            <g transform={mood === 'error' ? 'translate(26,23) rotate(25)' : 'translate(26,7.5)'}>
+              {starlet}
+            </g>
           )}
           {ask}
         </>
@@ -1328,7 +1641,10 @@ export function LivingAgentBot({
                   : mood === 'sleeping'
                     ? 'phb-cat-loaf'
                     : 'phb-crab-run');
-      const tailCls = mood === 'working' || mood === 'done' || mood === 'playful' || mood === 'approval' ? 'phb-tail-wag' : '';
+      const tailCls =
+        mood === 'working' || mood === 'done' || mood === 'playful' || mood === 'approval'
+          ? 'phb-tail-wag'
+          : '';
       const tailD =
         mood === 'sleeping'
           ? 'M0 0 C3 1 5 2 2 3'
@@ -1346,7 +1662,13 @@ export function LivingAgentBot({
           {!noProps && mood === 'working' && !isCB && (
             <g className="phb-rise-a" transform="translate(24,7)">
               <circle r={3.6} fill="#10B981" />
-              <path d="M-1.5 0l1.1 1.2 2-2.2" fill="none" stroke="#FFFFFF" strokeWidth={1.3} strokeLinecap="round" />
+              <path
+                d="M-1.5 0l1.1 1.2 2-2.2"
+                fill="none"
+                stroke="#FFFFFF"
+                strokeWidth={1.3}
+                strokeLinecap="round"
+              />
             </g>
           )}
           {!noProps && mood === 'done' && (
@@ -1377,7 +1699,14 @@ export function LivingAgentBot({
               stroke={darkRim}
               strokeWidth={0.7}
             />
-            <rect x={8.3} y={11.4} width={15.4} height={13.4} rx={pixel ? 2 : 5.8} fill={`url(#${uid}-cat)`} />
+            <rect
+              x={8.3}
+              y={11.4}
+              width={15.4}
+              height={13.4}
+              rx={pixel ? 2 : 5.8}
+              fill={`url(#${uid}-cat)`}
+            />
             <polygon points="15.2,21.4 16.8,21.4 16,22.3" fill={darkEye} opacity={0.65} />
             <PillEyes
               cfg={{ ex1: 13.2, ex2: 18.8, ey: 17.6, ew: 2.1, eh: 4.3, ink: darkEye }}
@@ -1393,7 +1722,14 @@ export function LivingAgentBot({
     }
 
     if (agentId === 'grok') {
-      const rInk = mood === 'approval' ? '#F59E0B' : mood === 'error' ? '#EF4444' : dark ? '#E4E4E7' : '#18181B';
+      const rInk =
+        mood === 'approval'
+          ? '#F59E0B'
+          : mood === 'error'
+            ? '#EF4444'
+            : dark
+              ? '#E4E4E7'
+              : '#18181B';
       const ringCls = mood === 'playful' ? 'phb-gk-hula' : mood === 'error' ? 'phb-gk-glitch' : '';
       const wrapCls =
         animOverride ??
@@ -1442,7 +1778,14 @@ export function LivingAgentBot({
                 )}
               </g>
             </g>
-            <circle cx={16} cy={16} r={9.4} fill={`url(#${uid}-gk)`} stroke={darkRim} strokeWidth={0.8} />
+            <circle
+              cx={16}
+              cy={16}
+              r={9.4}
+              fill={`url(#${uid}-gk)`}
+              stroke={darkRim}
+              strokeWidth={0.8}
+            />
             <g transform="translate(16,17.2)">
               <g className={ringCls}>
                 <path
@@ -1490,13 +1833,34 @@ export function LivingAgentBot({
                 : mood === 'sleeping'
                   ? 'phb-sleep-br'
                   : '');
-      const lidCls = mood === 'working' ? 'phb-lid-pop' : mood === 'approval' || mood === 'thinking' || mood === 'done' ? 'phb-lid-open' : '';
+      const lidCls =
+        mood === 'working'
+          ? 'phb-lid-pop'
+          : mood === 'approval' || mood === 'thinking' || mood === 'done'
+            ? 'phb-lid-open'
+            : '';
       return (
         <>
           {!noProps && mood === 'working' && (
             <>
-              <rect className="phb-rise-a" x={11} y={5} width={4} height={1.6} rx={0.6} fill="#22C55E" />
-              <rect className="phb-rise-b" x={17} y={4} width={5} height={1.6} rx={0.6} fill="#38BDF8" />
+              <rect
+                className="phb-rise-a"
+                x={11}
+                y={5}
+                width={4}
+                height={1.6}
+                rx={0.6}
+                fill="#22C55E"
+              />
+              <rect
+                className="phb-rise-b"
+                x={17}
+                y={4}
+                width={5}
+                height={1.6}
+                rx={0.6}
+                fill="#38BDF8"
+              />
             </>
           )}
           <CenterWrap cls={wrapCls}>
@@ -1506,15 +1870,52 @@ export function LivingAgentBot({
                   <rect x={0} y={-2.5} width={20} height={5.2} rx={pixel ? 0 : 1} fill="#C7C7CC" />
                 </g>
               </g>
-              <rect x={7} y={10.6} width={18} height={13.6} rx={pixel ? 0 : 1.2} fill={darkBody} stroke={darkRim} strokeWidth={0.7} />
-              <rect className={mood === 'working' ? 'phb-leg-a' : ''} x={9.5} y={24} width={3.5} height={2.8} fill={darkBody} />
-              <rect className={mood === 'working' ? 'phb-leg-b' : ''} x={19} y={24} width={3.5} height={2.8} fill={darkBody} />
+              <rect
+                x={7}
+                y={10.6}
+                width={18}
+                height={13.6}
+                rx={pixel ? 0 : 1.2}
+                fill={darkBody}
+                stroke={darkRim}
+                strokeWidth={0.7}
+              />
+              <rect
+                className={mood === 'working' ? 'phb-leg-a' : ''}
+                x={9.5}
+                y={24}
+                width={3.5}
+                height={2.8}
+                fill={darkBody}
+              />
+              <rect
+                className={mood === 'working' ? 'phb-leg-b' : ''}
+                x={19}
+                y={24}
+                width={3.5}
+                height={2.8}
+                fill={darkBody}
+              />
               {mood === 'working' ? (
-                <rect className="phb-cur-blink" x={11} y={20.2} width={10} height={2} rx={0.5} fill="#22C55E" />
+                <rect
+                  className="phb-cur-blink"
+                  x={11}
+                  y={20.2}
+                  width={10}
+                  height={2}
+                  rx={0.5}
+                  fill="#22C55E"
+                />
               ) : mood === 'error' ? (
                 <rect x={11} y={20.2} width={10} height={2} rx={0.5} fill="#EF4444" />
               ) : mood === 'done' ? (
-                <path d="M11.6 20.4 Q16 23.2 20.4 20.4" fill="none" stroke="#C7C7CC" strokeWidth={1.6} strokeLinecap="round" />
+                <path
+                  d="M11.6 20.4 Q16 23.2 20.4 20.4"
+                  fill="none"
+                  stroke="#C7C7CC"
+                  strokeWidth={1.6}
+                  strokeLinecap="round"
+                />
               ) : (
                 <rect
                   className={mood === 'thinking' ? 'phb-cur-blink' : ''}
@@ -1561,8 +1962,22 @@ export function LivingAgentBot({
                     : isOmp
                       ? 'phb-omp-flip'
                       : 'phb-pi-inv');
-      const lA = mood === 'working' ? (isOmp ? 'phb-leg-turbo-a' : 'phb-leg-a') : mood === 'approval' ? 'phb-leg-a' : '';
-      const lB = mood === 'working' ? (isOmp ? 'phb-leg-turbo-b' : 'phb-leg-b') : mood === 'approval' ? 'phb-leg-b' : '';
+      const lA =
+        mood === 'working'
+          ? isOmp
+            ? 'phb-leg-turbo-a'
+            : 'phb-leg-a'
+          : mood === 'approval'
+            ? 'phb-leg-a'
+            : '';
+      const lB =
+        mood === 'working'
+          ? isOmp
+            ? 'phb-leg-turbo-b'
+            : 'phb-leg-b'
+          : mood === 'approval'
+            ? 'phb-leg-b'
+            : '';
       return (
         <>
           {!noProps && isOmp && mood === 'working' && (
@@ -1593,16 +2008,51 @@ export function LivingAgentBot({
               strokeWidth={0.7}
               shapeRendering={pixel ? 'crispEdges' : undefined}
             >
-              <rect x={4.5} y={mood === 'sleeping' ? 11.5 : 7.5} width={23} height={8.2} rx={pixel ? 0 : 1.3} />
-              <g transform={mood === 'thinking' ? 'translate(0,-3)' : mood === 'done' ? 'rotate(12 11 15)' : undefined}>
-                <rect className={lA} x={8.5} y={mood === 'sleeping' ? 19 : 15} width={5.2} height={mood === 'sleeping' ? 6 : 11} rx={pixel ? 0 : 0.9} />
+              <rect
+                x={4.5}
+                y={mood === 'sleeping' ? 11.5 : 7.5}
+                width={23}
+                height={8.2}
+                rx={pixel ? 0 : 1.3}
+              />
+              <g
+                transform={
+                  mood === 'thinking'
+                    ? 'translate(0,-3)'
+                    : mood === 'done'
+                      ? 'rotate(12 11 15)'
+                      : undefined
+                }
+              >
+                <rect
+                  className={lA}
+                  x={8.5}
+                  y={mood === 'sleeping' ? 19 : 15}
+                  width={5.2}
+                  height={mood === 'sleeping' ? 6 : 11}
+                  rx={pixel ? 0 : 0.9}
+                />
               </g>
               <g transform={mood === 'done' ? 'rotate(-12 21 15)' : undefined}>
-                <rect className={lB} x={18.3} y={mood === 'sleeping' ? 19 : 15} width={5.2} height={mood === 'sleeping' ? 6 : 11} rx={pixel ? 0 : 0.9} />
+                <rect
+                  className={lB}
+                  x={18.3}
+                  y={mood === 'sleeping' ? 19 : 15}
+                  width={5.2}
+                  height={mood === 'sleeping' ? 6 : 11}
+                  rx={pixel ? 0 : 0.9}
+                />
               </g>
             </g>
             <PillEyes
-              cfg={{ ex1: 13.6, ex2: 18.4, ey: mood === 'sleeping' ? 15.6 : 11.6, ew: 1.9, eh: 3.1, ink: isOmp ? '#0F0A14' : lightEye }}
+              cfg={{
+                ex1: 13.6,
+                ex2: 18.4,
+                ey: mood === 'sleeping' ? 15.6 : 11.6,
+                ew: 1.9,
+                eh: 3.1,
+                ink: isOmp ? '#0F0A14' : lightEye
+              }}
               mood={mood}
               pixel={pixel}
               offset={eyeOffset}
@@ -1628,7 +2078,16 @@ export function LivingAgentBot({
       return (
         <>
           <CenterWrap cls={wrapCls}>
-            <rect x={5.5} y={11} width={16.5} height={14.5} rx={pixel ? 2.5 : 6.8} fill={darkBody} stroke={darkRim} strokeWidth={0.7} />
+            <rect
+              x={5.5}
+              y={11}
+              width={16.5}
+              height={14.5}
+              rx={pixel ? 2.5 : 6.8}
+              fill={darkBody}
+              stroke={darkRim}
+              strokeWidth={0.7}
+            />
             <PillEyes
               cfg={{ ex1: 11.6, ex2: 16.4, ey: 18.4, ew: 2, eh: 4.3, ink: lightEye }}
               mood={mood}
@@ -1658,10 +2117,24 @@ export function LivingAgentBot({
             </g>
           ) : (
             <g>
-              {mood === 'approval' && <circle className="phb-ring-pulse" cx={24.6} cy={7.6} r={3.6} fill="none" stroke="#1783FF" strokeWidth={1.3} />}
+              {mood === 'approval' && (
+                <circle
+                  className="phb-ring-pulse"
+                  cx={24.6}
+                  cy={7.6}
+                  r={3.6}
+                  fill="none"
+                  stroke="#1783FF"
+                  strokeWidth={1.3}
+                />
+              )}
               <circle cx={24.6} cy={7.6} r={2.8} fill="#1783FF" />
               {!noProps && mood === 'done' && (
-                <path className="phb-rise-a" d="M24.6 2.5 L25.2 4.3 L27 4.9 L25.2 5.5 L24.6 7.3 L24 5.5 L22.2 4.9 L24 4.3 Z" fill="#93C5FD" />
+                <path
+                  className="phb-rise-a"
+                  d="M24.6 2.5 L25.2 4.3 L27 4.9 L25.2 5.5 L24.6 7.3 L24 5.5 L22.2 4.9 L24 4.3 Z"
+                  fill="#93C5FD"
+                />
               )}
             </g>
           )}
@@ -1722,8 +2195,18 @@ export function LivingAgentBot({
           {!noProps && mood !== 'sleeping' && (
             <g transform="translate(25.2,6.8)">
               <g className={mood === 'working' ? 'phb-glyph-spin-med' : 'phb-glyph-breathe'}>
-                <polygon points="0,-3.4 3,1.8 -3,1.8" fill="none" stroke="#A78BFA" strokeWidth={1.15} />
-                <polygon points="0,3.4 -3,-1.8 3,-1.8" fill="none" stroke="#C4B5FD" strokeWidth={1} />
+                <polygon
+                  points="0,-3.4 3,1.8 -3,1.8"
+                  fill="none"
+                  stroke="#A78BFA"
+                  strokeWidth={1.15}
+                />
+                <polygon
+                  points="0,3.4 -3,-1.8 3,-1.8"
+                  fill="none"
+                  stroke="#C4B5FD"
+                  strokeWidth={1}
+                />
               </g>
             </g>
           )}
@@ -1758,7 +2241,15 @@ export function LivingAgentBot({
             strokeWidth={0.7}
           />
           {mood === 'working' && (
-            <circle className="phb-ring-pulse" cx={16} cy={16} r={11.5} fill="none" stroke={accentColor} strokeWidth={1.4} />
+            <circle
+              className="phb-ring-pulse"
+              cx={16}
+              cy={16}
+              r={11.5}
+              fill="none"
+              stroke={accentColor}
+              strokeWidth={1.4}
+            />
           )}
           <PillEyes
             cfg={{ ex1: 13.4, ex2: 18.6, ey: 16, ew: 2.1, eh: 4.2, ink: lightEye }}
@@ -1777,7 +2268,13 @@ export function LivingAgentBot({
       className={`relative inline-flex shrink-0 items-center justify-center ${className}`}
       style={{ width: size, height: size }}
     >
-      <svg viewBox="0 0 32 32" width={size} height={size} className="overflow-visible" aria-hidden="true">
+      <svg
+        viewBox="0 0 32 32"
+        width={size}
+        height={size}
+        className="overflow-visible"
+        aria-hidden="true"
+      >
         {renderBrandSvgContent()}
       </svg>
     </span>

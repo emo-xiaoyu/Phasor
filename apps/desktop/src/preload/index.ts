@@ -22,8 +22,7 @@ contextBridge.exposeInMainWorld('phasorDesktop', {
   sendWebviewInput: (
     webContentsId: number,
     inputEvent: Record<string, unknown>
-  ): Promise<boolean> =>
-    ipcRenderer.invoke('phasor:webview-input', { webContentsId, inputEvent }),
+  ): Promise<boolean> => ipcRenderer.invoke('phasor:webview-input', { webContentsId, inputEvent }),
   cdpSnapshot: (payload: {
     webContentsId: number;
     scope?: 'viewport' | 'full_page' | 'subtree';
@@ -36,8 +35,7 @@ contextBridge.exposeInMainWorld('phasorDesktop', {
     webContentsId: number;
     action: string;
     params?: Record<string, unknown>;
-  }): Promise<Record<string, unknown>> =>
-    ipcRenderer.invoke('phasor:webview-cdp-action', payload),
+  }): Promise<Record<string, unknown>> => ipcRenderer.invoke('phasor:webview-cdp-action', payload),
   clearBrowserPartition: (
     partition: string
   ): Promise<{ ok: boolean; partition: string; error?: string }> =>

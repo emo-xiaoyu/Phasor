@@ -25,10 +25,12 @@ function inferModelWindow(modelId?: string | null): number {
   if (!raw) return 200_000;
   const slash = raw.lastIndexOf('/');
   const id = slash >= 0 ? raw.slice(slash + 1) : raw;
-  if (/gemini|glm-5\.[2-9]|glm-[6-9]|gpt-4\.1|hy4|deepseek-v4|kimi-k3|kimi-k2\.8/.test(id)) return 1_000_000;
+  if (/gemini|glm-5\.[2-9]|glm-[6-9]|gpt-4\.1|hy4|deepseek-v4|kimi-k3|kimi-k2\.8/.test(id))
+    return 1_000_000;
   if (/minimax-m3/.test(id)) return 512_000;
   if (/doubao|kimi|qwen3|ark-code/.test(id)) return 256_000;
-  if (/claude|sonnet|opus|haiku|glm-5|glm-4\.7|minimax|gpt-5|gpt-6|codex|hy3|o[134]/.test(id)) return 200_000;
+  if (/claude|sonnet|opus|haiku|glm-5|glm-4\.7|minimax|gpt-5|gpt-6|codex|hy3|o[134]/.test(id))
+    return 200_000;
   return 128_000;
 }
 
@@ -187,11 +189,10 @@ export function ContextUsageRing({
           ? 'text-amber-600'
           : 'text-slate-500';
     return (
-      <span
-        title={tooltip}
-        className="inline-flex w-7 shrink-0 flex-col items-end gap-0.5 py-0.5"
-      >
-        <span className={`font-mono text-[9.5px] font-semibold leading-none tabular-nums ${barTextClass}`}>
+      <span title={tooltip} className="inline-flex w-7 shrink-0 flex-col items-end gap-0.5 py-0.5">
+        <span
+          className={`font-mono text-[9.5px] font-semibold leading-none tabular-nums ${barTextClass}`}
+        >
           {usage.percent}%
         </span>
         <span className="h-[3px] w-full overflow-hidden rounded-full bg-slate-200/80">
@@ -210,14 +211,7 @@ export function ContextUsageRing({
       className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2 py-0.5 text-[10.5px] font-medium ${palette.pill}`}
     >
       <svg viewBox="0 0 18 18" className="h-3.5 w-3.5 shrink-0 -rotate-90" aria-hidden="true">
-        <circle
-          cx="9"
-          cy="9"
-          r={radius}
-          fill="none"
-          stroke={palette.track}
-          strokeWidth="2.4"
-        />
+        <circle cx="9" cy="9" r={radius} fill="none" stroke={palette.track} strokeWidth="2.4" />
         <circle
           cx="9"
           cy="9"
@@ -231,7 +225,9 @@ export function ContextUsageRing({
         />
       </svg>
       <span className="whitespace-nowrap font-mono text-[10px]">
-        {compact ? `${usedLabel}/${windowLabel} · ${usage.percent}%` : `${usedLabel} / ${windowLabel} · ${usage.percent}%`}
+        {compact
+          ? `${usedLabel}/${windowLabel} · ${usage.percent}%`
+          : `${usedLabel} / ${windowLabel} · ${usage.percent}%`}
       </span>
     </span>
   );

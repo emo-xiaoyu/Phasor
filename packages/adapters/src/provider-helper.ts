@@ -67,8 +67,7 @@ export function stripProviderPrefix(modelId: string, providerSlug: string): stri
 
 const KNOWN_REASONING_MODEL_REGEX =
   /^(glm-(4\.[6-9]|5)|deepseek-(reasoner|r1)|kimi|qwen3|doubao-seed|ark-code|minimax-m2|claude|gpt-[56]|o[134]|gemini)/i;
-const KNOWN_VISION_MODEL_REGEX =
-  /^(glm-(4v|5\.[34])|doubao-seed|kimi|claude|gpt-[456]|gemini)/i;
+const KNOWN_VISION_MODEL_REGEX = /^(glm-(4v|5\.[34])|doubao-seed|kimi|claude|gpt-[456]|gemini)/i;
 
 function normalizeModelLookupId(modelId?: string | null): string {
   const raw = (modelId ?? '').trim().toLowerCase();
@@ -80,10 +79,12 @@ function normalizeModelLookupId(modelId?: string | null): string {
 export function inferModelContextWindowTokens(modelId?: string | null): number {
   const id = normalizeModelLookupId(modelId);
   if (!id) return 200_000;
-  if (/gemini|glm-5\.[2-9]|glm-[6-9]|gpt-4\.1|hy4|deepseek-v4|kimi-k3|kimi-k2\.8/.test(id)) return 1_000_000;
+  if (/gemini|glm-5\.[2-9]|glm-[6-9]|gpt-4\.1|hy4|deepseek-v4|kimi-k3|kimi-k2\.8/.test(id))
+    return 1_000_000;
   if (/minimax-m3/.test(id)) return 512_000;
   if (/doubao|kimi|qwen3|ark-code/.test(id)) return 256_000;
-  if (/claude|sonnet|opus|haiku|glm-5|glm-4\.7|minimax|gpt-5|gpt-6|codex|hy3|o[134]/.test(id)) return 200_000;
+  if (/claude|sonnet|opus|haiku|glm-5|glm-4\.7|minimax|gpt-5|gpt-6|codex|hy3|o[134]/.test(id))
+    return 200_000;
   return 128_000;
 }
 

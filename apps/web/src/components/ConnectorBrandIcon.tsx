@@ -1,10 +1,4 @@
-export function ConnectorBrandIcon({
-  appId,
-  size = 28
-}: {
-  appId: string;
-  size?: number;
-}) {
+export function ConnectorBrandIcon({ appId, size = 28 }: { appId: string; size?: number }) {
   const boxStyle = { width: size, height: size };
   const svgSize = Math.round(size * 0.62);
 
@@ -63,7 +57,16 @@ export function ConnectorBrandIcon({
     case 'context7':
       return wrap(
         'bg-[#065F46] text-white',
-        <svg width={svgSize} height={svgSize} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+        <svg
+          width={svgSize}
+          height={svgSize}
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2.4"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        >
           <path d="M4 6h10a4 4 0 0 1 0 8H8" />
           <path d="M12 18h8l-4-8" />
         </svg>
@@ -103,7 +106,16 @@ export function ConnectorBrandIcon({
     case 'sentry':
       return wrap(
         'bg-[#362D59] text-white',
-        <svg width={svgSize} height={svgSize} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+        <svg
+          width={svgSize}
+          height={svgSize}
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2.1"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        >
           <path d="M12 4 3 19h5a8 8 0 0 1 8 0h5L12 4Z" />
           <path d="M12 11a4 4 0 0 1 4 4" />
         </svg>
@@ -118,14 +130,29 @@ export function ConnectorBrandIcon({
     case 'posthog':
       return wrap(
         'bg-[#EFF6FF] text-[#1D4AFF]',
-        <svg width={svgSize} height={svgSize} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round">
+        <svg
+          width={svgSize}
+          height={svgSize}
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2.2"
+          strokeLinecap="round"
+        >
           <path d="M4 18V10M9 18V6M14 18V12M19 18V8" />
         </svg>
       );
     case 'linear':
       return wrap(
         'bg-[#5E6AD2] text-white',
-        <svg width={svgSize} height={svgSize} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
+        <svg
+          width={svgSize}
+          height={svgSize}
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2.2"
+        >
           <circle cx="12" cy="12" r="8.5" />
           <path d="M6 15.5 15.5 6M9 18.5 18.5 9" />
         </svg>
@@ -147,7 +174,16 @@ export function ConnectorBrandIcon({
     case 'clickup':
       return wrap(
         'bg-[#FDF2F8] text-[#7B68EE]',
-        <svg width={svgSize} height={svgSize} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+        <svg
+          width={svgSize}
+          height={svgSize}
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2.5"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        >
           <path d="m5 11 7-6 7 6" stroke="#FF02F0" />
           <path d="M6 16.5c1.8 2 4 3 6 3s4.2-1 6-3" stroke="#49CCF9" />
         </svg>
@@ -155,7 +191,16 @@ export function ConnectorBrandIcon({
     default:
       return wrap(
         'bg-sky-600 text-white',
-        <svg width={svgSize} height={svgSize} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+        <svg
+          width={svgSize}
+          height={svgSize}
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2.2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        >
           <path d="M10 13a5 5 0 0 0 7.5.5l2.5-2.5a5 5 0 0 0-7-7L11.5 5.5" />
           <path d="M14 11a5 5 0 0 0-7.5-.5L4 13a5 5 0 0 0 7 7l1.5-1.5" />
         </svg>

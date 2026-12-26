@@ -1,5 +1,5 @@
-import antigravityIcon from '@lobehub/icons-static-svg/icons/antigravity-color.svg';
 import anthropicIcon from '@lobehub/icons-static-svg/icons/anthropic.svg';
+import antigravityIcon from '@lobehub/icons-static-svg/icons/antigravity-color.svg';
 import bailianIcon from '@lobehub/icons-static-svg/icons/bailian-color.svg';
 import claudeIcon from '@lobehub/icons-static-svg/icons/claude-color.svg';
 import codebuddyIcon from '@lobehub/icons-static-svg/icons/codebuddy-color.svg';
@@ -49,9 +49,14 @@ const AGENT_SVG_MAP: Record<string, string> = {
   qwen: qwenIcon
 };
 
-export function AgentBrandIcon({ agentId, size = 16, className = '', customSvg }: AgentBrandIconProps) {
+export function AgentBrandIcon({
+  agentId,
+  size = 16,
+  className = '',
+  customSvg
+}: AgentBrandIconProps) {
   const customDataUri =
-    customSvg && customSvg.trim().startsWith('<svg')
+    customSvg?.trim().startsWith('<svg')
       ? `data:image/svg+xml;utf8,${encodeURIComponent(customSvg.trim())}`
       : null;
   const src = customDataUri ?? AGENT_SVG_MAP[agentId];
@@ -76,7 +81,15 @@ export function AgentBrandIcon({ agentId, size = 16, className = '', customSvg }
       className={`shrink-0 ${className}`}
       aria-hidden="true"
     >
-      <circle cx="12" cy="12" r="9.2" fill="#0EA5E9" fillOpacity="0.12" stroke="#0EA5E9" strokeWidth="1.6" />
+      <circle
+        cx="12"
+        cy="12"
+        r="9.2"
+        fill="#0EA5E9"
+        fillOpacity="0.12"
+        stroke="#0EA5E9"
+        strokeWidth="1.6"
+      />
       <path
         d="M5.5 12h3l2-4.2 3 8.4 2-4.2h3"
         stroke="#0EA5E9"
@@ -102,13 +115,23 @@ export function resolveProviderBrandSvg(
   baseUrl?: string | null
 ): string | null {
   const hay = `${presetId ?? ''} ${name ?? ''} ${baseUrl ?? ''}`.toLowerCase();
-  if (hay.includes('volcengine') || hay.includes('volces.com') || hay.includes('火山') || hay.includes('doubao')) {
+  if (
+    hay.includes('volcengine') ||
+    hay.includes('volces.com') ||
+    hay.includes('火山') ||
+    hay.includes('doubao')
+  ) {
     return volcengineIcon;
   }
   if (hay.includes('z.ai') || hay.includes('zai-glm') || hay.includes('zai ')) {
     return zaiIcon;
   }
-  if (hay.includes('zhipu') || hay.includes('bigmodel.cn') || hay.includes('智谱') || hay.includes('glm')) {
+  if (
+    hay.includes('zhipu') ||
+    hay.includes('bigmodel.cn') ||
+    hay.includes('智谱') ||
+    hay.includes('glm')
+  ) {
     return zhipuIcon;
   }
   if (hay.includes('kimi') || hay.includes('moonshot')) {
@@ -135,7 +158,12 @@ export function resolveProviderBrandSvg(
   if (hay.includes('silicon')) {
     return siliconcloudIcon;
   }
-  if (hay.includes('cliproxy') || hay.includes('newapi') || hay.includes('oneapi') || hay.includes('127.0.0.1:8317')) {
+  if (
+    hay.includes('cliproxy') ||
+    hay.includes('newapi') ||
+    hay.includes('oneapi') ||
+    hay.includes('127.0.0.1:8317')
+  ) {
     return newapiIcon;
   }
   if (hay.includes('anthropic') || hay.includes('claude')) {
@@ -193,13 +221,17 @@ export function ProviderBrandIcon({
       className={`shrink-0 ${className}`}
       aria-hidden="true"
     >
-      <rect x="2.5" y="2.5" width="19" height="19" rx="5.5" fill="#F1F5F9" stroke="#CBD5E1" strokeWidth="1.4" />
-      <path
-        d="M12 7.5v9M7.5 12h9"
-        stroke="#475569"
-        strokeWidth="1.8"
-        strokeLinecap="round"
+      <rect
+        x="2.5"
+        y="2.5"
+        width="19"
+        height="19"
+        rx="5.5"
+        fill="#F1F5F9"
+        stroke="#CBD5E1"
+        strokeWidth="1.4"
       />
+      <path d="M12 7.5v9M7.5 12h9" stroke="#475569" strokeWidth="1.8" strokeLinecap="round" />
     </svg>
   );
 }
@@ -220,7 +252,12 @@ export function ModelBrandIcon({
   const id = (modelId ?? '').toLowerCase();
   let src: string | null = null;
 
-  if (id.includes('claude') || id.includes('sonnet') || id.includes('opus') || id.includes('haiku')) {
+  if (
+    id.includes('claude') ||
+    id.includes('sonnet') ||
+    id.includes('opus') ||
+    id.includes('haiku')
+  ) {
     src = claudeIcon;
   } else if (id.includes('gpt') || id.includes('codex') || /\bo[134](?:-|$)/.test(id)) {
     src = openaiIcon;

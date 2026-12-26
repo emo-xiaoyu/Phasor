@@ -54,7 +54,10 @@ describe('IM interactive approval cards', () => {
   it('builds Feishu interactive approval cards and parses v2 & legacy callbacks', () => {
     const pendingCard = buildFeishuApprovalCard(SAMPLE_APPROVAL, { taskTitle: 'Refactor API' });
     expect((pendingCard.header as { template: string }).template).toBe('orange');
-    const elements = pendingCard.elements as Array<{ tag: string; actions?: Array<{ value: Record<string, unknown> }> }>;
+    const elements = pendingCard.elements as Array<{
+      tag: string;
+      actions?: Array<{ value: Record<string, unknown> }>;
+    }>;
     const actionEl = elements.find((el) => el.tag === 'action');
     expect(actionEl?.actions?.length).toBe(3);
 
@@ -113,7 +116,11 @@ describe('Feishu pbbp2.Frame protobuf codec', () => {
 
     const eventJson = JSON.stringify({
       header: { event_id: 'evt-1', event_type: 'card.action.trigger' },
-      event: { action: { value: { phasorAction: 'resolve_approval', approvalId: 'appr-1', decision: 'allow_once' } } }
+      event: {
+        action: {
+          value: { phasorAction: 'resolve_approval', approvalId: 'appr-1', decision: 'allow_once' }
+        }
+      }
     });
     const dataFrame = encodeFeishuFrame({
       seqId: 9876543210n,

@@ -48,7 +48,7 @@ function timingSafeDigestEqual(a: Buffer, b: Buffer): boolean {
 }
 
 function sendJson(ws: WebSocket | null, payload: Record<string, unknown>): void {
-  if (!ws || ws.readyState !== 1) return;
+  if (ws?.readyState !== 1) return;
   try {
     ws.send(JSON.stringify(payload));
   } catch {

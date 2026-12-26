@@ -99,11 +99,18 @@ export class PairingManager {
       for (const item of parsed) {
         if (!item || typeof item !== 'object') continue;
         const rec = item as Partial<StoredPairedSession>;
-        if (typeof rec.id === 'string' && typeof rec.tokenHash === 'string' && rec.tokenHash.length === 64) {
+        if (
+          typeof rec.id === 'string' &&
+          typeof rec.tokenHash === 'string' &&
+          rec.tokenHash.length === 64
+        ) {
           this.sessions.set(rec.id, {
             id: rec.id,
             tokenHash: rec.tokenHash,
-            deviceName: typeof rec.deviceName === 'string' && rec.deviceName ? rec.deviceName : 'Remote Device',
+            deviceName:
+              typeof rec.deviceName === 'string' && rec.deviceName
+                ? rec.deviceName
+                : 'Remote Device',
             userAgent: typeof rec.userAgent === 'string' ? rec.userAgent : '',
             channel:
               rec.channel === 'lan' ||
@@ -114,7 +121,8 @@ export class PairingManager {
                 ? rec.channel
                 : 'lan',
             createdAt: typeof rec.createdAt === 'string' ? rec.createdAt : new Date().toISOString(),
-            lastSeenAt: typeof rec.lastSeenAt === 'string' ? rec.lastSeenAt : new Date().toISOString(),
+            lastSeenAt:
+              typeof rec.lastSeenAt === 'string' ? rec.lastSeenAt : new Date().toISOString(),
             lastIp: typeof rec.lastIp === 'string' ? rec.lastIp : ''
           });
         }
@@ -346,7 +354,10 @@ export class PairingManager {
   } {
     const nowMs = Date.now();
     this.pruneExpired(nowMs);
-    const ttlSec = Math.min(Math.max(Math.floor(opts?.ttlSec ?? DEFAULT_WS_TICKET_TTL_SEC), 10), 120);
+    const ttlSec = Math.min(
+      Math.max(Math.floor(opts?.ttlSec ?? DEFAULT_WS_TICKET_TTL_SEC), 10),
+      120
+    );
     const ticket = `wst_${crypto.randomBytes(20).toString('hex')}`;
     const ticketHash = sha256Hex(ticket);
     const expiresAtMs = nowMs + ttlSec * 1000;

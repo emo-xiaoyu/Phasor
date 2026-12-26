@@ -93,7 +93,13 @@ async function buildUntrackedFilePatches(worktreePath: string): Promise<string[]
 async function captureContestantDiff(
   worktreePath: string,
   baseBranch: string | null
-): Promise<{ stat: string; diff: string; changedFiles: string[]; additions: number; deletions: number }> {
+): Promise<{
+  stat: string;
+  diff: string;
+  changedFiles: string[];
+  additions: number;
+  deletions: number;
+}> {
   if (!worktreePath || !fs.existsSync(worktreePath)) {
     return { stat: '', diff: '', changedFiles: [], additions: 0, deletions: 0 };
   }
@@ -116,9 +122,7 @@ async function captureContestantDiff(
       ).trim();
       const aheadCount = Number.parseInt(aheadCountRaw, 10);
       if (Number.isFinite(aheadCount) && aheadCount > 0) {
-        const branchStat = (
-          await runGitOutput(['diff', '--stat', cleanBase], worktreePath)
-        ).trim();
+        const branchStat = (await runGitOutput(['diff', '--stat', cleanBase], worktreePath)).trim();
         const branchDiff = await runGitOutput(['diff', cleanBase], worktreePath);
         const branchFilesRaw = await runGitOutput(['diff', '--name-only', cleanBase], worktreePath);
         for (const f of branchFilesRaw.split(/\r?\n/)) {
@@ -194,7 +198,10 @@ async function runVerificationCommand(
       clearTimeout(timer);
       resolve({
         exitCode: 1,
-        summary: `Failed to spawn verification command: ${err.message}`.slice(0, MAX_TEST_SUMMARY_CHARS)
+        summary: `Failed to spawn verification command: ${err.message}`.slice(
+          0,
+          MAX_TEST_SUMMARY_CHARS
+        )
       });
     });
 
@@ -208,7 +215,8 @@ async function runVerificationCommand(
       if (timedOut) {
         resolve({
           exitCode: 124,
-          summary: `Verification timed out after ${Math.round(ARENA_TEST_TIMEOUT_MS / 1000)}s.\n${tail}`.trim()
+          summary:
+            `Verification timed out after ${Math.round(ARENA_TEST_TIMEOUT_MS / 1000)}s.\n${tail}`.trim()
         });
         return;
       }
@@ -349,7 +357,7 @@ export class ArenaManager {
 
   async executeContestantTest(arenaId: string, taskId: string): Promise<ArenaSession | null> {
     const arena = this.arenas.get(arenaId);
-    if (!arena || !arena.testCommand) return arena ?? null;
+    if (!arena?.testCommand) return arena ?? null;
     const contestant = arena.contestants.find((c) => c.taskId === taskId);
     if (!contestant) return arena;
 
@@ -380,7 +388,8 @@ export class ArenaManager {
     const resolvedRepo = path.resolve(input.repoPath);
     const repoGitInfo = listRepoGitBranches(resolvedRepo);
     const resolvedBaseBranch =
-      input.baseBranch?.trim() || (repoGitInfo.isGitRepo ? repoGitInfo.currentBranch || null : null);
+      input.baseBranch?.trim() ||
+      (repoGitInfo.isGitRepo ? repoGitInfo.currentBranch || null : null);
     const testCommand = input.testCommand?.trim() || null;
 
     const contestants: ArenaContestant[] = [];
@@ -416,7 +425,12 @@ export class ArenaManager {
         });
         runId = run.id;
         startedAt = run.startedAt;
-        status = run.status === 'running' ? 'running' : run.status === 'completed' ? 'completed' : 'queued';
+        status =
+          run.status === 'running'
+            ? 'running'
+            : run.status === 'completed'
+              ? 'completed'
+              : 'queued';
       } catch (err) {
         status = 'failed';
         errorMessage = err instanceof Error ? err.message : String(err);
@@ -544,7 +558,9 @@ export class ArenaManager {
         return {
           ...c,
           model,
-          ...(includeDiff ? { stat: stat ?? '', diff: diff ?? '' } : { stat: undefined, diff: undefined })
+          ...(includeDiff
+            ? { stat: stat ?? '', diff: diff ?? '' }
+            : { stat: undefined, diff: undefined })
         };
       })
     );
@@ -611,7 +627,10 @@ export class ArenaManager {
         }
       }
       if (shouldCleanup) {
-        if (contestant.isolated && path.resolve(contestant.worktreePath) !== path.resolve(arena.repoPath)) {
+        if (
+          contestant.isolated &&
+          path.resolve(contestant.worktreePath) !== path.resolve(arena.repoPath)
+        ) {
           removeWorktree(arena.repoPath, contestant.worktreePath);
           // Best-effort cleanup of the discarded arena branch
           if (contestant.branchName && contestant.branchName !== mergeResult.targetBranch) {

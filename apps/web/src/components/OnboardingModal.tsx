@@ -424,9 +424,7 @@ export function OnboardingModal({ onClose }: OnboardingModalProps) {
                   <h2 className="text-[18px] font-bold tracking-tight text-slate-900">
                     {t.onboarding.readyTitle}
                   </h2>
-                  <p className="mt-1 text-[12.5px] text-slate-600">
-                    {t.onboarding.readySubtitle}
-                  </p>
+                  <p className="mt-1 text-[12.5px] text-slate-600">{t.onboarding.readySubtitle}</p>
                 </div>
 
                 <div className="grid gap-3 sm:grid-cols-3">

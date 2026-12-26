@@ -1,4 +1,4 @@
-import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import { type ChildProcessWithoutNullStreams, spawn } from 'node:child_process';
 import readline from 'node:readline';
 import { buildSubprocessEnv, killChildProcessTree, resolveSpawnTarget } from '../process-helper.js';
 

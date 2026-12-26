@@ -119,7 +119,14 @@ export function formatPipelinePrompt(
 
 export interface CanvasQuickJumpItem {
   id: string;
-  kind: 'session' | 'off-canvas-session' | 'section' | 'sticky' | 'preview' | 'file-diff' | 'browser';
+  kind:
+    | 'session'
+    | 'off-canvas-session'
+    | 'section'
+    | 'sticky'
+    | 'preview'
+    | 'file-diff'
+    | 'browser';
   title: string;
   subtitle?: string;
   bounds?: CanvasRect;
@@ -155,10 +162,7 @@ export interface ViewportRect {
   height: number;
 }
 
-export function isRectCenteredInViewport(
-  cardRect: ViewportRect,
-  paneRect: ViewportRect
-): boolean {
+export function isRectCenteredInViewport(cardRect: ViewportRect, paneRect: ViewportRect): boolean {
   if (paneRect.width <= 0 || paneRect.height <= 0) return false;
   const margin = 12;
   const fullyVisible =

@@ -22,8 +22,8 @@ import {
   Loader2,
   MessageSquarePlus,
   Pencil,
-  Plus,
   Pin,
+  Plus,
   RefreshCw,
   RotateCcw,
   Search,
@@ -40,10 +40,10 @@ import { useI18n } from '../i18n';
 import { parseUnifiedGitDiffByFile } from '../lib/diff-utils';
 import { usePhasorStore } from '../store';
 import { CodeDiffViewer } from './CodeDiffViewer';
-import { GitFileTree, type GitTreeFileEntry } from './GitFileTree';
-import { MergeWorktreeModal } from './MergeWorktreeModal';
 import { ContextMenu, type ContextMenuEntry, type ContextMenuState } from './ContextMenu';
 import { GitFileHistoryModal } from './GitFileHistoryModal';
+import { GitFileTree, type GitTreeFileEntry } from './GitFileTree';
+import { MergeWorktreeModal } from './MergeWorktreeModal';
 import { PrCiStatusStrip } from './PrCiStatusStrip';
 
 const GRAPH_COLORS = ['#0284c7', '#10b981', '#8b5cf6', '#f59e0b', '#ec4899', '#06b6d4'];
@@ -160,10 +160,13 @@ function computeCommitGraphLayout(commits: GitCommitInfo[]): {
   return { rows, maxLanes: Math.min(maxLanes, 7) };
 }
 
-function statusBadgeStyle(status: string): { label: string; cls: string } {
+function _statusBadgeStyle(status: string): { label: string; cls: string } {
   const s = status.trim().toUpperCase();
   if (s === '??' || s.includes('A')) {
-    return { label: s === '??' ? 'U' : 'A', cls: 'bg-emerald-50 text-emerald-700 ring-emerald-200' };
+    return {
+      label: s === '??' ? 'U' : 'A',
+      cls: 'bg-emerald-50 text-emerald-700 ring-emerald-200'
+    };
   }
   if (s.includes('D')) {
     return { label: 'D', cls: 'bg-rose-50 text-rose-700 ring-rose-200' };
@@ -275,10 +278,7 @@ export function GitWorkbenchPane({
 
     const seq = ++loadSeqRef.current;
     setLoading(true);
-    void Promise.all([
-      api.getGitOverview(taskId),
-      onRefreshDiffRef.current().catch(() => {})
-    ])
+    void Promise.all([api.getGitOverview(taskId), onRefreshDiffRef.current().catch(() => {})])
       .then(([ov]) => {
         if (seq !== loadSeqRef.current) return;
         setOverview(ov);
@@ -351,13 +351,11 @@ export function GitWorkbenchPane({
   const pinFileToCanvas = usePhasorStore((s) => s.pinFileToCanvas);
   const [historyFilePath, setHistoryFilePath] = useState<string | null>(null);
   const [copiedSha, setCopiedSha] = useState(false);
-  const [ctxMenu, setCtxMenu] = useState<
-    ContextMenuState<
-      | { kind: 'branch'; name: string; isRemote: boolean; isCurrent: boolean }
-      | { kind: 'commit'; commit: GitCommitInfo }
-      | { kind: 'file'; entry: GitTreeFileEntry }
-    > | null
-  >(null);
+  const [ctxMenu, setCtxMenu] = useState<ContextMenuState<
+    | { kind: 'branch'; name: string; isRemote: boolean; isCurrent: boolean }
+    | { kind: 'commit'; commit: GitCommitInfo }
+    | { kind: 'file'; entry: GitTreeFileEntry }
+  > | null>(null);
 
   const copyToClipboard = useCallback(
     (text: string, label: string) => {
@@ -502,7 +500,8 @@ export function GitWorkbenchPane({
               id: 'git-stash-push',
               label: isZh ? '储藏当前更改 (Stash Push)' : 'Stash Changes',
               icon: <Archive className="h-3.5 w-3.5 text-amber-600" />,
-              onSelect: () => void runAction('stash-push', `WIP on ${overview?.currentBranch ?? 'HEAD'}`)
+              onSelect: () =>
+                void runAction('stash-push', `WIP on ${overview?.currentBranch ?? 'HEAD'}`)
             },
             {
               id: 'git-stash-pop',
@@ -527,7 +526,10 @@ export function GitWorkbenchPane({
             label: isZh ? '重命名分支...' : 'Rename Branch...',
             icon: <Pencil className="h-3.5 w-3.5 text-slate-500" />,
             onSelect: () => {
-              const next = window.prompt(isZh ? `重命名分支 ${name} 为：` : `Rename ${name} to:`, name);
+              const next = window.prompt(
+                isZh ? `重命名分支 ${name} 为：` : `Rename ${name} to:`,
+                name
+              );
               if (next?.trim() && next.trim() !== name) {
                 void runAction('rename-branch', name, next.trim());
               }
@@ -585,7 +587,9 @@ export function GitWorkbenchPane({
           icon: <GitBranchPlus className="h-3.5 w-3.5 text-emerald-600" />,
           onSelect: () => {
             const next = window.prompt(
-              isZh ? `基于提交 ${commit.shortSha} 创建分支：` : `New branch from ${commit.shortSha}:`,
+              isZh
+                ? `基于提交 ${commit.shortSha} 创建分支：`
+                : `New branch from ${commit.shortSha}:`,
               `fix/from-${commit.shortSha}`
             );
             if (next?.trim()) void runAction('create-branch-from', commit.sha, next.trim());
@@ -805,7 +809,19 @@ export function GitWorkbenchPane({
         onSelect: () => copyToClipboard(absPath, isZh ? '绝对路径' : 'absolute path')
       }
     ];
-  }, [ctxMenu, isZh, overview?.currentBranch, task, taskId, copyToClipboard, resolveAbsFilePath, openFileInInspector, insertTextIntoComposer, selectTask, pinFileToCanvas]);
+  }, [
+    ctxMenu,
+    isZh,
+    overview?.currentBranch,
+    task,
+    taskId,
+    copyToClipboard,
+    resolveAbsFilePath,
+    openFileInInspector,
+    insertTextIntoComposer,
+    selectTask,
+    pinFileToCanvas
+  ]);
   const projectOptions = useMemo(() => {
     const map = new Map<string, { repoPath: string; label: string; taskId: string }>();
     for (const tk of tasks) {
@@ -822,12 +838,20 @@ export function GitWorkbenchPane({
   }, [tasks, taskId]);
 
   const activeProject = useMemo(() => {
-    const norm = (task?.repoPath || task?.worktreePath || '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
-    return projectOptions.find((p) => p.repoPath.toLowerCase() === norm) ?? projectOptions[0] ?? null;
+    const norm = (task?.repoPath || task?.worktreePath || '')
+      .replace(/\\/g, '/')
+      .replace(/\/+$/, '')
+      .toLowerCase();
+    return (
+      projectOptions.find((p) => p.repoPath.toLowerCase() === norm) ?? projectOptions[0] ?? null
+    );
   }, [projectOptions, task]);
 
   const selectedCommitObj = useMemo(
-    () => (selectedCommitSha ? (overview?.commits ?? []).find((c) => c.sha === selectedCommitSha) ?? null : null),
+    () =>
+      selectedCommitSha
+        ? ((overview?.commits ?? []).find((c) => c.sha === selectedCommitSha) ?? null)
+        : null,
     [overview, selectedCommitSha]
   );
 
@@ -836,7 +860,12 @@ export function GitWorkbenchPane({
     const parsed = parseUnifiedGitDiffByFile(commitDetail.diff);
     return Object.entries(parsed).map(([filePath, info]) => ({
       path: filePath,
-      status: info.added > 0 && info.removed === 0 ? 'A' : info.removed > 0 && info.added === 0 ? 'D' : 'M',
+      status:
+        info.added > 0 && info.removed === 0
+          ? 'A'
+          : info.removed > 0 && info.added === 0
+            ? 'D'
+            : 'M',
       added: info.added,
       removed: info.removed,
       lines: info.lines
@@ -848,7 +877,12 @@ export function GitWorkbenchPane({
     const parsed = parseUnifiedGitDiffByFile(branchDiff.diff);
     return Object.entries(parsed).map(([filePath, info]) => ({
       path: filePath,
-      status: info.added > 0 && info.removed === 0 ? 'A' : info.removed > 0 && info.added === 0 ? 'D' : 'M',
+      status:
+        info.added > 0 && info.removed === 0
+          ? 'A'
+          : info.removed > 0 && info.added === 0
+            ? 'D'
+            : 'M',
       added: info.added,
       removed: info.removed,
       lines: info.lines
@@ -876,7 +910,12 @@ export function GitWorkbenchPane({
       if (seq !== commitSeqRef.current) return;
       setNotice({
         ok: false,
-        text: err instanceof Error ? err.message : isZh ? '加载提交变动失败' : 'Failed to load commit diff'
+        text:
+          err instanceof Error
+            ? err.message
+            : isZh
+              ? '加载提交变动失败'
+              : 'Failed to load commit diff'
       });
     } finally {
       if (seq === commitSeqRef.current) {
@@ -916,7 +955,12 @@ export function GitWorkbenchPane({
       if (diffSeq !== branchDiffSeqRef.current) return;
       setNotice({
         ok: false,
-        text: err instanceof Error ? err.message : isZh ? '加载分支改动失败' : 'Failed to load branch diff'
+        text:
+          err instanceof Error
+            ? err.message
+            : isZh
+              ? '加载分支改动失败'
+              : 'Failed to load branch diff'
       });
     } finally {
       if (diffSeq === branchDiffSeqRef.current) {
@@ -955,10 +999,7 @@ export function GitWorkbenchPane({
     );
   }, [overview, commitFilter]);
 
-  const graphLayout = useMemo(
-    () => computeCommitGraphLayout(filteredCommits),
-    [filteredCommits]
-  );
+  const graphLayout = useMemo(() => computeCommitGraphLayout(filteredCommits), [filteredCommits]);
 
   const changedEntries = useMemo(() => {
     if (overview?.changedEntries && overview.changedEntries.length > 0) {
@@ -1062,8 +1103,14 @@ export function GitWorkbenchPane({
 
         {/* Status Summary Line */}
         <div className="flex items-center gap-2 text-[11.5px] text-slate-500">
-          <span className="font-mono font-semibold text-slate-800">{overview?.currentBranch ?? '...'}</span>
-          <span className={changedEntries.length === 0 ? 'text-emerald-600' : 'text-amber-600 font-medium'}>
+          <span className="font-mono font-semibold text-slate-800">
+            {overview?.currentBranch ?? '...'}
+          </span>
+          <span
+            className={
+              changedEntries.length === 0 ? 'text-emerald-600' : 'text-amber-600 font-medium'
+            }
+          >
             {changedEntries.length === 0
               ? isZh
                 ? '干净'
@@ -1097,7 +1144,9 @@ export function GitWorkbenchPane({
             onClick={() => void runAction('fetch')}
             className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
           >
-            <RefreshCw className={`h-3 w-3 text-slate-500 ${busyAction === 'fetch' ? 'animate-spin' : ''}`} />
+            <RefreshCw
+              className={`h-3 w-3 text-slate-500 ${busyAction === 'fetch' ? 'animate-spin' : ''}`}
+            />
             <span>Fetch</span>
           </button>
           <button
@@ -1160,7 +1209,9 @@ export function GitWorkbenchPane({
             <input
               value={newBranchName}
               onChange={(e) => setNewBranchName(e.target.value)}
-              placeholder={isZh ? '输入新分支名，如 feat/login' : 'New branch name (e.g. feat/login)'}
+              placeholder={
+                isZh ? '输入新分支名，如 feat/login' : 'New branch name (e.g. feat/login)'
+              }
               className="min-w-0 flex-1 rounded-lg border border-sky-300 bg-white px-2.5 py-1 font-mono text-[11px] outline-none"
               autoFocus
             />
@@ -1210,9 +1261,7 @@ export function GitWorkbenchPane({
                     className="flex w-full items-center justify-between rounded-lg px-2 py-1 text-left font-mono text-[10.5px] text-slate-700 hover:bg-violet-50 hover:text-violet-800"
                   >
                     <span className="truncate">{b.name}</span>
-                    <span className="text-[9.5px] text-violet-600">
-                      {isZh ? '合并' : 'Merge'}
-                    </span>
+                    <span className="text-[9.5px] text-violet-600">{isZh ? '合并' : 'Merge'}</span>
                   </button>
                 ))}
             </div>
@@ -1277,343 +1326,363 @@ export function GitWorkbenchPane({
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
           {!selectedCommitSha && !showBranchDiffView && (
             <>
-          {/* Collapsible Branch Tree */}
-          <div className="shrink-0 border-b border-slate-200/80">
-            <button
-              type="button"
-              onClick={() => setBranchesExpanded((v) => !v)}
-              className="flex w-full items-center justify-between px-3 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
-            >
-              <span className="inline-flex items-center gap-1">
-                {branchesExpanded ? (
-                  <ChevronDown className="h-3.5 w-3.5 text-slate-400" />
-                ) : (
-                  <ChevronRight className="h-3.5 w-3.5 text-slate-400" />
-                )}
-                <span>
-                  {isZh ? '分支树' : 'Branches'} ({overview?.branches.length ?? 0})
-                </span>
-              </span>
-            </button>
-
-            {branchesExpanded && (
-              <div className="space-y-1.5 px-3 pb-2.5">
-                <div className="relative">
-                  <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3 w-3 -translate-y-1/2 text-slate-400" />
-                  <input
-                    value={branchFilter}
-                    onChange={(e) => setBranchFilter(e.target.value)}
-                    placeholder={isZh ? '筛选本地或远程分支...' : 'Filter branches...'}
-                    className="w-full rounded-lg border border-slate-200 bg-slate-50 py-1 pr-2.5 pl-7 text-[11px] outline-none focus:border-sky-400 focus:bg-white"
-                  />
-                </div>
-
-                <div className="max-h-36 space-y-1 overflow-y-auto pr-0.5">
-                  {/* Local Group */}
-                  <div>
-                    <button
-                      type="button"
-                      onClick={() => setLocalExpanded((v) => !v)}
-                      className="flex w-full items-center gap-1 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-slate-400 hover:text-slate-700"
-                    >
-                      {localExpanded ? (
-                        <ChevronDown className="h-3 w-3" />
-                      ) : (
-                        <ChevronRight className="h-3 w-3" />
-                      )}
-                      <span>Local ({localBranches.length})</span>
-                    </button>
-                    {localExpanded && (
-                      <div className="space-y-0.5 pl-2">
-                        {localBranches.map((b) => (
-                          <div
-                            key={b.name}
-                            onClick={() => void handleSelectBranch(b.name)}
-                            onContextMenu={(e) => {
-                              e.preventDefault();
-                              e.stopPropagation();
-                              setCtxMenu({
-                                x: e.clientX,
-                                y: e.clientY,
-                                data: { kind: 'branch', name: b.name, isRemote: false, isCurrent: b.isCurrent }
-                              });
-                            }}
-                            className={`group flex cursor-pointer items-center justify-between gap-1 rounded-lg px-2 py-1 font-mono text-[11.5px] ${
-                              selectedBranch === b.name
-                                ? 'bg-violet-50 font-semibold text-violet-900 ring-1 ring-violet-200/80'
-                                : b.isCurrent
-                                  ? 'bg-sky-50 font-semibold text-sky-900'
-                                  : 'text-slate-700 hover:bg-slate-100/80'
-                            }`}
-                          >
-                            <span className="flex min-w-0 items-center gap-1.5">
-                              {b.isCurrent ? (
-                                <Star className="h-3 w-3 shrink-0 fill-amber-400 text-amber-500" />
-                              ) : (
-                                <GitBranch className="h-3 w-3 shrink-0 text-slate-400" />
-                              )}
-                              <span className="truncate">{b.name}</span>
-                            </span>
-                            {!b.isCurrent && (
-                              <span className="hidden shrink-0 items-center gap-1 group-hover:inline-flex">
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    void runAction('checkout', b.name);
-                                  }}
-                                  className="rounded bg-white px-1.5 py-0.5 font-sans text-[10px] font-medium text-sky-700 ring-1 ring-slate-200 hover:bg-sky-50"
-                                >
-                                  {isZh ? '检出' : 'Checkout'}
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    void runAction('merge', b.name);
-                                  }}
-                                  className="rounded bg-white px-1.5 py-0.5 font-sans text-[10px] font-medium text-violet-700 ring-1 ring-slate-200 hover:bg-violet-50"
-                                >
-                                  {isZh ? '合并' : 'Merge'}
-                                </button>
-                              </span>
-                            )}
-                          </div>
-                        ))}
-                      </div>
+              {/* Collapsible Branch Tree */}
+              <div className="shrink-0 border-b border-slate-200/80">
+                <button
+                  type="button"
+                  onClick={() => setBranchesExpanded((v) => !v)}
+                  className="flex w-full items-center justify-between px-3 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  <span className="inline-flex items-center gap-1">
+                    {branchesExpanded ? (
+                      <ChevronDown className="h-3.5 w-3.5 text-slate-400" />
+                    ) : (
+                      <ChevronRight className="h-3.5 w-3.5 text-slate-400" />
                     )}
-                  </div>
+                    <span>
+                      {isZh ? '分支树' : 'Branches'} ({overview?.branches.length ?? 0})
+                    </span>
+                  </span>
+                </button>
 
-                  {/* Remote Group */}
-                  {remoteBranches.length > 0 && (
-                    <div>
-                      <button
-                        type="button"
-                        onClick={() => setRemoteExpanded((v) => !v)}
-                        className="flex w-full items-center gap-1 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-slate-400 hover:text-slate-700"
-                      >
-                        {remoteExpanded ? (
-                          <ChevronDown className="h-3 w-3" />
-                        ) : (
-                          <ChevronRight className="h-3 w-3" />
+                {branchesExpanded && (
+                  <div className="space-y-1.5 px-3 pb-2.5">
+                    <div className="relative">
+                      <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3 w-3 -translate-y-1/2 text-slate-400" />
+                      <input
+                        value={branchFilter}
+                        onChange={(e) => setBranchFilter(e.target.value)}
+                        placeholder={isZh ? '筛选本地或远程分支...' : 'Filter branches...'}
+                        className="w-full rounded-lg border border-slate-200 bg-slate-50 py-1 pr-2.5 pl-7 text-[11px] outline-none focus:border-sky-400 focus:bg-white"
+                      />
+                    </div>
+
+                    <div className="max-h-36 space-y-1 overflow-y-auto pr-0.5">
+                      {/* Local Group */}
+                      <div>
+                        <button
+                          type="button"
+                          onClick={() => setLocalExpanded((v) => !v)}
+                          className="flex w-full items-center gap-1 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-slate-400 hover:text-slate-700"
+                        >
+                          {localExpanded ? (
+                            <ChevronDown className="h-3 w-3" />
+                          ) : (
+                            <ChevronRight className="h-3 w-3" />
+                          )}
+                          <span>Local ({localBranches.length})</span>
+                        </button>
+                        {localExpanded && (
+                          <div className="space-y-0.5 pl-2">
+                            {localBranches.map((b) => (
+                              <div
+                                key={b.name}
+                                onClick={() => void handleSelectBranch(b.name)}
+                                onContextMenu={(e) => {
+                                  e.preventDefault();
+                                  e.stopPropagation();
+                                  setCtxMenu({
+                                    x: e.clientX,
+                                    y: e.clientY,
+                                    data: {
+                                      kind: 'branch',
+                                      name: b.name,
+                                      isRemote: false,
+                                      isCurrent: b.isCurrent
+                                    }
+                                  });
+                                }}
+                                className={`group flex cursor-pointer items-center justify-between gap-1 rounded-lg px-2 py-1 font-mono text-[11.5px] ${
+                                  selectedBranch === b.name
+                                    ? 'bg-violet-50 font-semibold text-violet-900 ring-1 ring-violet-200/80'
+                                    : b.isCurrent
+                                      ? 'bg-sky-50 font-semibold text-sky-900'
+                                      : 'text-slate-700 hover:bg-slate-100/80'
+                                }`}
+                              >
+                                <span className="flex min-w-0 items-center gap-1.5">
+                                  {b.isCurrent ? (
+                                    <Star className="h-3 w-3 shrink-0 fill-amber-400 text-amber-500" />
+                                  ) : (
+                                    <GitBranch className="h-3 w-3 shrink-0 text-slate-400" />
+                                  )}
+                                  <span className="truncate">{b.name}</span>
+                                </span>
+                                {!b.isCurrent && (
+                                  <span className="hidden shrink-0 items-center gap-1 group-hover:inline-flex">
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        void runAction('checkout', b.name);
+                                      }}
+                                      className="rounded bg-white px-1.5 py-0.5 font-sans text-[10px] font-medium text-sky-700 ring-1 ring-slate-200 hover:bg-sky-50"
+                                    >
+                                      {isZh ? '检出' : 'Checkout'}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        void runAction('merge', b.name);
+                                      }}
+                                      className="rounded bg-white px-1.5 py-0.5 font-sans text-[10px] font-medium text-violet-700 ring-1 ring-slate-200 hover:bg-violet-50"
+                                    >
+                                      {isZh ? '合并' : 'Merge'}
+                                    </button>
+                                  </span>
+                                )}
+                              </div>
+                            ))}
+                          </div>
                         )}
-                        <span>Remote ({remoteBranches.length})</span>
-                      </button>
-                      {remoteExpanded && (
-                        <div className="space-y-0.5 pl-2">
-                          {remoteBranches.map((b) => (
-                            <div
-                              key={b.name}
-                              onClick={() => void handleSelectBranch(b.name)}
-                              onContextMenu={(e) => {
-                                e.preventDefault();
-                                e.stopPropagation();
-                                setCtxMenu({
-                                  x: e.clientX,
-                                  y: e.clientY,
-                                  data: { kind: 'branch', name: b.name, isRemote: true, isCurrent: false }
-                                });
-                              }}
-                              className={`group flex cursor-pointer items-center justify-between gap-1 rounded-lg px-2 py-1 font-mono text-[10.5px] ${
-                                selectedBranch === b.name
-                                  ? 'bg-violet-50 font-semibold text-violet-900 ring-1 ring-violet-200/80'
-                                  : 'text-slate-600 hover:bg-slate-100/80'
-                              }`}
-                            >
-                              <span className="truncate">{b.name}</span>
-                              <span className="hidden shrink-0 items-center gap-1 group-hover:inline-flex">
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
+                      </div>
+
+                      {/* Remote Group */}
+                      {remoteBranches.length > 0 && (
+                        <div>
+                          <button
+                            type="button"
+                            onClick={() => setRemoteExpanded((v) => !v)}
+                            className="flex w-full items-center gap-1 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-slate-400 hover:text-slate-700"
+                          >
+                            {remoteExpanded ? (
+                              <ChevronDown className="h-3 w-3" />
+                            ) : (
+                              <ChevronRight className="h-3 w-3" />
+                            )}
+                            <span>Remote ({remoteBranches.length})</span>
+                          </button>
+                          {remoteExpanded && (
+                            <div className="space-y-0.5 pl-2">
+                              {remoteBranches.map((b) => (
+                                <div
+                                  key={b.name}
+                                  onClick={() => void handleSelectBranch(b.name)}
+                                  onContextMenu={(e) => {
+                                    e.preventDefault();
                                     e.stopPropagation();
-                                    void runAction('merge', b.name);
+                                    setCtxMenu({
+                                      x: e.clientX,
+                                      y: e.clientY,
+                                      data: {
+                                        kind: 'branch',
+                                        name: b.name,
+                                        isRemote: true,
+                                        isCurrent: false
+                                      }
+                                    });
                                   }}
-                                  className="rounded bg-white px-1.5 py-0.5 font-sans text-[10px] font-medium text-violet-700 ring-1 ring-slate-200 hover:bg-violet-50"
+                                  className={`group flex cursor-pointer items-center justify-between gap-1 rounded-lg px-2 py-1 font-mono text-[10.5px] ${
+                                    selectedBranch === b.name
+                                      ? 'bg-violet-50 font-semibold text-violet-900 ring-1 ring-violet-200/80'
+                                      : 'text-slate-600 hover:bg-slate-100/80'
+                                  }`}
                                 >
-                                  {isZh ? '合并' : 'Merge'}
-                                </button>
-                              </span>
+                                  <span className="truncate">{b.name}</span>
+                                  <span className="hidden shrink-0 items-center gap-1 group-hover:inline-flex">
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        void runAction('merge', b.name);
+                                      }}
+                                      className="rounded bg-white px-1.5 py-0.5 font-sans text-[10px] font-medium text-violet-700 ring-1 ring-slate-200 hover:bg-violet-50"
+                                    >
+                                      {isZh ? '合并' : 'Merge'}
+                                    </button>
+                                  </span>
+                                </div>
+                              ))}
                             </div>
-                          ))}
+                          )}
                         </div>
                       )}
                     </div>
-                  )}
-                </div>
+                  </div>
+                )}
               </div>
-            )}
-          </div>
 
-          {/* Commit Search Bar + Active Branch Filter Chip */}
-          <div className="shrink-0 space-y-1.5 border-b border-slate-100 bg-slate-50/50 px-3 py-1.5">
-            {selectedBranch && (
-              <div className="flex items-center justify-between gap-2 rounded-lg border border-violet-200/80 bg-violet-50/70 px-2 py-1 text-[10.5px] text-violet-900">
-                <span className="inline-flex min-w-0 items-center gap-1 font-mono font-semibold">
-                  <GitBranch className="h-3 w-3 shrink-0 text-violet-600" />
-                  <span className="truncate">{selectedBranch}</span>
-                </span>
-                <div className="flex shrink-0 items-center gap-1">
-                  <button
-                    type="button"
-                    onClick={() => setShowBranchDiffView(true)}
-                    className="rounded bg-white px-1.5 py-0.5 font-sans text-[10px] font-medium text-violet-700 ring-1 ring-violet-200 hover:bg-violet-100"
-                  >
-                    {isZh ? '查看改动' : 'View Diff'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSelectedBranch(null);
-                      setBranchDiff(null);
-                      void loadOverview(null);
-                    }}
-                    className="rounded p-0.5 text-violet-500 hover:bg-violet-100"
-                    title={isZh ? '清除分支筛选' : 'Clear branch filter'}
-                  >
-                    <X className="h-3 w-3" />
-                  </button>
-                </div>
-              </div>
-            )}
-            <div className="relative">
-              <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3 w-3 -translate-y-1/2 text-slate-400" />
-              <input
-                value={commitFilter}
-                onChange={(e) => setCommitFilter(e.target.value)}
-                placeholder={isZh ? '搜索提交信息、作者、分支或 SHA...' : 'Text, author, branch, or hash...'}
-                className="w-full rounded-lg border border-slate-200 bg-white py-1 pr-2.5 pl-7 text-[11px] outline-none focus:border-sky-400"
-              />
-            </div>
-          </div>
-
-          {/* Multi-Lane Colored Subway Commit Graph */}
-          <div className="min-h-0 flex-1 overflow-y-auto">
-            {graphLayout.rows.length === 0 ? (
-              <div className="p-6 text-center text-slate-400">
-                {isZh ? '暂无匹配的提交记录' : 'No matching commits'}
-              </div>
-            ) : (
-              <div className="divide-y divide-slate-100/80">
-                {graphLayout.rows.map((row) => {
-                  const { commit, lane, color, activeLanes, edges } = row;
-                  const isSelected = selectedCommitSha === commit.sha;
-                  const cx = GRAPH_PAD_X + lane * LANE_WIDTH;
-                  const cy = ROW_HEIGHT / 2;
-                  const isMergeCommit = (commit.parents?.length ?? 0) > 1;
-
-                  return (
-                    <button
-                      key={commit.sha}
-                      type="button"
-                      onClick={() => void handleSelectCommit(commit.sha)}
-                      onContextMenu={(e) => {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        setCtxMenu({ x: e.clientX, y: e.clientY, data: { kind: 'commit', commit } });
-                      }}
-                      className={`flex w-full items-center gap-1.5 pr-2.5 text-left transition ${
-                        isSelected ? 'bg-sky-50/90' : 'hover:bg-slate-50'
-                      }`}
-                      style={{ height: ROW_HEIGHT }}
-                    >
-                      {/* Subway Rail SVG Cell */}
-                      <svg
-                        width={graphSvgWidth}
-                        height={ROW_HEIGHT}
-                        className="shrink-0 overflow-visible"
+              {/* Commit Search Bar + Active Branch Filter Chip */}
+              <div className="shrink-0 space-y-1.5 border-b border-slate-100 bg-slate-50/50 px-3 py-1.5">
+                {selectedBranch && (
+                  <div className="flex items-center justify-between gap-2 rounded-lg border border-violet-200/80 bg-violet-50/70 px-2 py-1 text-[10.5px] text-violet-900">
+                    <span className="inline-flex min-w-0 items-center gap-1 font-mono font-semibold">
+                      <GitBranch className="h-3 w-3 shrink-0 text-violet-600" />
+                      <span className="truncate">{selectedBranch}</span>
+                    </span>
+                    <div className="flex shrink-0 items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => setShowBranchDiffView(true)}
+                        className="rounded bg-white px-1.5 py-0.5 font-sans text-[10px] font-medium text-violet-700 ring-1 ring-violet-200 hover:bg-violet-100"
                       >
-                        {/* Vertical pass-through rails */}
-                        {activeLanes.map((al) => {
-                          const x = GRAPH_PAD_X + al.lane * LANE_WIDTH;
-                          return (
-                            <line
-                              key={`rail-${al.lane}`}
-                              x1={x}
-                              y1={0}
-                              x2={x}
-                              y2={ROW_HEIGHT}
-                              stroke={al.color}
-                              strokeWidth={1.75}
-                              strokeOpacity={0.65}
-                            />
-                          );
-                        })}
-
-                        {/* Branch / merge curves to parents */}
-                        {edges.map((edge, idx) => {
-                          const x1 = GRAPH_PAD_X + edge.fromLane * LANE_WIDTH;
-                          const x2 = GRAPH_PAD_X + edge.toLane * LANE_WIDTH;
-                          if (x1 === x2) {
-                            return (
-                              <line
-                                key={`e-${idx}`}
-                                x1={x1}
-                                y1={cy}
-                                x2={x2}
-                                y2={ROW_HEIGHT}
-                                stroke={edge.color}
-                                strokeWidth={1.75}
-                              />
-                            );
-                          }
-                          return (
-                            <path
-                              key={`e-${idx}`}
-                              d={`M ${x1} ${cy} C ${x1} ${ROW_HEIGHT - 3}, ${x2} ${cy + 3}, ${x2} ${ROW_HEIGHT}`}
-                              fill="none"
-                              stroke={edge.color}
-                              strokeWidth={1.75}
-                            />
-                          );
-                        })}
-
-                        {/* Commit Node Dot */}
-                        <circle
-                          cx={cx}
-                          cy={cy}
-                          r={isMergeCommit ? 4.2 : 3.5}
-                          fill={isMergeCommit ? '#ffffff' : color}
-                          stroke={color}
-                          strokeWidth={isMergeCommit ? 2 : 1.5}
-                        />
-                      </svg>
-
-                      {/* Ref Badges + Commit Message */}
-                      <div className="flex min-w-0 flex-1 items-center gap-1">
-                        {commit.refs.slice(0, 2).map((ref) => {
-                          const isHead = ref.includes('HEAD');
-                          const isRemote = ref.startsWith('origin/');
-                          return (
-                            <span
-                              key={ref}
-                              className={`shrink-0 rounded px-1.5 py-0 font-mono text-[9.5px] font-semibold ${
-                                isHead
-                                  ? 'bg-emerald-100 text-emerald-800 ring-1 ring-emerald-300/80'
-                                  : isRemote
-                                    ? 'bg-violet-50 text-violet-700 ring-1 ring-violet-200/80'
-                                    : 'bg-sky-50 text-sky-700 ring-1 ring-sky-200/80'
-                              }`}
-                            >
-                              {ref.replace(/^HEAD -> /, '')}
-                            </span>
-                          );
-                        })}
-                        <span className="truncate text-[11px] font-medium text-slate-800">
-                          {commit.message}
-                        </span>
-                      </div>
-
-                      {/* Author & Date */}
-                      <div className="flex shrink-0 items-center gap-1.5 text-[10px] text-slate-400">
-                        <span className="hidden max-w-16 truncate sm:inline">{commit.author}</span>
-                        <span className="font-mono">{commit.date.slice(5)}</span>
-                      </div>
-                    </button>
-                  );
-                })}
+                        {isZh ? '查看改动' : 'View Diff'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedBranch(null);
+                          setBranchDiff(null);
+                          void loadOverview(null);
+                        }}
+                        className="rounded p-0.5 text-violet-500 hover:bg-violet-100"
+                        title={isZh ? '清除分支筛选' : 'Clear branch filter'}
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    </div>
+                  </div>
+                )}
+                <div className="relative">
+                  <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3 w-3 -translate-y-1/2 text-slate-400" />
+                  <input
+                    value={commitFilter}
+                    onChange={(e) => setCommitFilter(e.target.value)}
+                    placeholder={
+                      isZh
+                        ? '搜索提交信息、作者、分支或 SHA...'
+                        : 'Text, author, branch, or hash...'
+                    }
+                    className="w-full rounded-lg border border-slate-200 bg-white py-1 pr-2.5 pl-7 text-[11px] outline-none focus:border-sky-400"
+                  />
+                </div>
               </div>
-            )}
-          </div>
+
+              {/* Multi-Lane Colored Subway Commit Graph */}
+              <div className="min-h-0 flex-1 overflow-y-auto">
+                {graphLayout.rows.length === 0 ? (
+                  <div className="p-6 text-center text-slate-400">
+                    {isZh ? '暂无匹配的提交记录' : 'No matching commits'}
+                  </div>
+                ) : (
+                  <div className="divide-y divide-slate-100/80">
+                    {graphLayout.rows.map((row) => {
+                      const { commit, lane, color, activeLanes, edges } = row;
+                      const isSelected = selectedCommitSha === commit.sha;
+                      const cx = GRAPH_PAD_X + lane * LANE_WIDTH;
+                      const cy = ROW_HEIGHT / 2;
+                      const isMergeCommit = (commit.parents?.length ?? 0) > 1;
+
+                      return (
+                        <button
+                          key={commit.sha}
+                          type="button"
+                          onClick={() => void handleSelectCommit(commit.sha)}
+                          onContextMenu={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            setCtxMenu({
+                              x: e.clientX,
+                              y: e.clientY,
+                              data: { kind: 'commit', commit }
+                            });
+                          }}
+                          className={`flex w-full items-center gap-1.5 pr-2.5 text-left transition ${
+                            isSelected ? 'bg-sky-50/90' : 'hover:bg-slate-50'
+                          }`}
+                          style={{ height: ROW_HEIGHT }}
+                        >
+                          {/* Subway Rail SVG Cell */}
+                          <svg
+                            width={graphSvgWidth}
+                            height={ROW_HEIGHT}
+                            className="shrink-0 overflow-visible"
+                          >
+                            {/* Vertical pass-through rails */}
+                            {activeLanes.map((al) => {
+                              const x = GRAPH_PAD_X + al.lane * LANE_WIDTH;
+                              return (
+                                <line
+                                  key={`rail-${al.lane}`}
+                                  x1={x}
+                                  y1={0}
+                                  x2={x}
+                                  y2={ROW_HEIGHT}
+                                  stroke={al.color}
+                                  strokeWidth={1.75}
+                                  strokeOpacity={0.65}
+                                />
+                              );
+                            })}
+
+                            {/* Branch / merge curves to parents */}
+                            {edges.map((edge, idx) => {
+                              const x1 = GRAPH_PAD_X + edge.fromLane * LANE_WIDTH;
+                              const x2 = GRAPH_PAD_X + edge.toLane * LANE_WIDTH;
+                              if (x1 === x2) {
+                                return (
+                                  <line
+                                    key={`e-${idx}`}
+                                    x1={x1}
+                                    y1={cy}
+                                    x2={x2}
+                                    y2={ROW_HEIGHT}
+                                    stroke={edge.color}
+                                    strokeWidth={1.75}
+                                  />
+                                );
+                              }
+                              return (
+                                <path
+                                  key={`e-${idx}`}
+                                  d={`M ${x1} ${cy} C ${x1} ${ROW_HEIGHT - 3}, ${x2} ${cy + 3}, ${x2} ${ROW_HEIGHT}`}
+                                  fill="none"
+                                  stroke={edge.color}
+                                  strokeWidth={1.75}
+                                />
+                              );
+                            })}
+
+                            {/* Commit Node Dot */}
+                            <circle
+                              cx={cx}
+                              cy={cy}
+                              r={isMergeCommit ? 4.2 : 3.5}
+                              fill={isMergeCommit ? '#ffffff' : color}
+                              stroke={color}
+                              strokeWidth={isMergeCommit ? 2 : 1.5}
+                            />
+                          </svg>
+
+                          {/* Ref Badges + Commit Message */}
+                          <div className="flex min-w-0 flex-1 items-center gap-1">
+                            {commit.refs.slice(0, 2).map((ref) => {
+                              const isHead = ref.includes('HEAD');
+                              const isRemote = ref.startsWith('origin/');
+                              return (
+                                <span
+                                  key={ref}
+                                  className={`shrink-0 rounded px-1.5 py-0 font-mono text-[9.5px] font-semibold ${
+                                    isHead
+                                      ? 'bg-emerald-100 text-emerald-800 ring-1 ring-emerald-300/80'
+                                      : isRemote
+                                        ? 'bg-violet-50 text-violet-700 ring-1 ring-violet-200/80'
+                                        : 'bg-sky-50 text-sky-700 ring-1 ring-sky-200/80'
+                                  }`}
+                                >
+                                  {ref.replace(/^HEAD -> /, '')}
+                                </span>
+                              );
+                            })}
+                            <span className="truncate text-[11px] font-medium text-slate-800">
+                              {commit.message}
+                            </span>
+                          </div>
+
+                          {/* Author & Date */}
+                          <div className="flex shrink-0 items-center gap-1.5 text-[10px] text-slate-400">
+                            <span className="hidden max-w-16 truncate sm:inline">
+                              {commit.author}
+                            </span>
+                            <span className="font-mono">{commit.date.slice(5)}</span>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
             </>
           )}
 
@@ -1631,16 +1700,17 @@ export function GitWorkbenchPane({
                     <span>{isZh ? '查看该分支提交' : 'Branch Commits'}</span>
                   </button>
                   <div className="flex items-center gap-1.5">
-                    {selectedBranch !== overview?.currentBranch && !selectedBranch.startsWith('origin/') && (
-                      <button
-                        type="button"
-                        disabled={Boolean(busyAction)}
-                        onClick={() => void runAction('checkout', selectedBranch)}
-                        className="rounded-lg border border-sky-200 bg-sky-50 px-2 py-1 text-[11px] font-medium text-sky-700 hover:bg-sky-100 disabled:opacity-50"
-                      >
-                        {isZh ? '检出此分支' : 'Checkout'}
-                      </button>
-                    )}
+                    {selectedBranch !== overview?.currentBranch &&
+                      !selectedBranch.startsWith('origin/') && (
+                        <button
+                          type="button"
+                          disabled={Boolean(busyAction)}
+                          onClick={() => void runAction('checkout', selectedBranch)}
+                          className="rounded-lg border border-sky-200 bg-sky-50 px-2 py-1 text-[11px] font-medium text-sky-700 hover:bg-sky-100 disabled:opacity-50"
+                        >
+                          {isZh ? '检出此分支' : 'Checkout'}
+                        </button>
+                      )}
                     <button
                       type="button"
                       onClick={() => {
@@ -1735,7 +1805,11 @@ export function GitWorkbenchPane({
                       className="inline-flex items-center gap-1 rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-slate-700 hover:bg-slate-200"
                     >
                       <span>{selectedCommitSha.slice(0, 8)}</span>
-                      {copiedSha ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3 text-slate-400" />}
+                      {copiedSha ? (
+                        <Check className="h-3 w-3 text-emerald-600" />
+                      ) : (
+                        <Copy className="h-3 w-3 text-slate-400" />
+                      )}
                     </button>
                     {selectedCommitObj && (
                       <>
@@ -1862,7 +1936,9 @@ export function GitWorkbenchPane({
                 />
               ) : (
                 <div className="p-6 text-center text-[11px] text-slate-400">
-                  {isZh ? '当前工作区暂无未提交的代码变更' : 'No uncommitted changes in working tree'}
+                  {isZh
+                    ? '当前工作区暂无未提交的代码变更'
+                    : 'No uncommitted changes in working tree'}
                 </div>
               )}
             </div>
@@ -1884,7 +1960,9 @@ export function GitWorkbenchPane({
             <div className="flex items-center gap-2">
               <button
                 type="button"
-                disabled={!commitMessage.trim() || changedEntries.length === 0 || Boolean(busyAction)}
+                disabled={
+                  !commitMessage.trim() || changedEntries.length === 0 || Boolean(busyAction)
+                }
                 onClick={() => void handleCommit(false)}
                 className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-sky-200/95 bg-sky-50 px-3 py-1.5 text-[11.5px] font-semibold text-sky-700 transition hover:bg-sky-100 disabled:opacity-45"
               >
@@ -1893,7 +1971,9 @@ export function GitWorkbenchPane({
               </button>
               <button
                 type="button"
-                disabled={!commitMessage.trim() || changedEntries.length === 0 || Boolean(busyAction)}
+                disabled={
+                  !commitMessage.trim() || changedEntries.length === 0 || Boolean(busyAction)
+                }
                 onClick={() => void handleCommit(true)}
                 className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-indigo-200/95 bg-indigo-50 px-3 py-1.5 text-[11.5px] font-semibold text-indigo-700 transition hover:bg-indigo-100 disabled:opacity-45"
               >

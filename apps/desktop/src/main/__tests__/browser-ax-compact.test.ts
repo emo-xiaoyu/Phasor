@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
-  type FrameAxPayload,
-  type NodeBoxRect,
   compactAxSnapshotTree,
   createRefRegistryState,
+  type FrameAxPayload,
+  type NodeBoxRect,
   resetRefRegistryState
 } from '../browser-ax-compact';
 
@@ -59,7 +59,9 @@ describe('Electron CDP Compact AX Snapshot & Persistent Ref Registry', () => {
       name: 'Save Changes',
       stableLocator: 'role:button[name="Save Changes"]'
     });
-    expect(first.treeText).toContain('[e1] button "Save Changes" loc=role:button[name="Save Changes"]');
+    expect(first.treeText).toContain(
+      '[e1] button "Save Changes" loc=role:button[name="Save Changes"]'
+    );
     expect(first.treeText).toContain('group');
     expect(first.treeText).toContain('text "Status: Ready"');
     expect(first.treeText).toContain('image "Avatar"');
@@ -184,8 +186,18 @@ describe('Electron CDP Compact AX Snapshot & Persistent Ref Registry', () => {
         isMainFrame: true,
         nodes: [
           { nodeId: '1', role: { value: 'RootWebArea' }, childIds: ['2', '3'] },
-          { nodeId: '2', role: { value: 'button' }, name: { value: 'Visible Btn' }, backendDOMNodeId: 10 },
-          { nodeId: '3', role: { value: 'button' }, name: { value: 'Below Fold Btn' }, backendDOMNodeId: 11 }
+          {
+            nodeId: '2',
+            role: { value: 'button' },
+            name: { value: 'Visible Btn' },
+            backendDOMNodeId: 10
+          },
+          {
+            nodeId: '3',
+            role: { value: 'button' },
+            name: { value: 'Below Fold Btn' },
+            backendDOMNodeId: 11
+          }
         ]
       }
     ];

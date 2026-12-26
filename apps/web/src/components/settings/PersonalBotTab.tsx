@@ -48,14 +48,16 @@ export function PersonalBotTab() {
   }, [settings.bot, isDirty]);
 
   useEffect(() => {
-    void api.getChannelsInfo().then(setLanInfo).catch(() => {});
+    void api
+      .getChannelsInfo()
+      .then(setLanInfo)
+      .catch(() => {});
   }, []);
 
   const selectedEngine = agents.find((a) => a.id === draft.agentId);
-  const callbackUrl =
-    lanInfo?.lanUrls[0]
-      ? `${lanInfo.lanUrls[0]}/api/bot/im/feishu/webhook`
-      : `http://127.0.0.1:${lanInfo?.port ?? 4318}/api/bot/im/feishu/webhook`;
+  const callbackUrl = lanInfo?.lanUrls[0]
+    ? `${lanInfo.lanUrls[0]}/api/bot/im/feishu/webhook`
+    : `http://127.0.0.1:${lanInfo?.port ?? 4318}/api/bot/im/feishu/webhook`;
 
   const handleSave = async () => {
     await saveSettings({ bot: draft });
@@ -127,7 +129,9 @@ export function PersonalBotTab() {
                     : t.settings.botTab.offlineBadge}
                 </span>
               </div>
-              <div className="mt-0.5 text-[11px] text-slate-500">{t.settings.botTab.masterDesc}</div>
+              <div className="mt-0.5 text-[11px] text-slate-500">
+                {t.settings.botTab.masterDesc}
+              </div>
             </div>
           </div>
           <button
@@ -169,7 +173,11 @@ export function PersonalBotTab() {
             <div className="text-[10px] text-slate-400">{t.settings.botTab.imStatus}</div>
             <div className="mt-0.5 font-mono text-[11px] font-semibold text-slate-800">
               {botState.status.telegramConnected ? 'TG ' : ''}
-              {botState.status.feishuReady ? 'Feishu' : !botState.status.telegramConnected ? '—' : ''}
+              {botState.status.feishuReady
+                ? 'Feishu'
+                : !botState.status.telegramConnected
+                  ? '—'
+                  : ''}
             </div>
           </div>
         </div>
@@ -195,7 +203,9 @@ export function PersonalBotTab() {
             <span className="text-[11px] text-slate-500">{t.settings.botTab.engineLabel}</span>
             <select
               value={draft.agentId}
-              onChange={(e) => setDraft({ ...draft, agentId: e.target.value as AgentId, model: null })}
+              onChange={(e) =>
+                setDraft({ ...draft, agentId: e.target.value as AgentId, model: null })
+              }
               className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs outline-none focus:border-sky-400"
             >
               {agents.map((a) => (
@@ -214,7 +224,13 @@ export function PersonalBotTab() {
             >
               <option value="">Default</option>
               {(settings.providers ?? [])
-                .filter((p) => p.enabled && (p.hasApiKey || Boolean(p.apiKey)) && p.targetAgents.includes(draft.agentId) && p.models.length > 0)
+                .filter(
+                  (p) =>
+                    p.enabled &&
+                    (p.hasApiKey || Boolean(p.apiKey)) &&
+                    p.targetAgents.includes(draft.agentId) &&
+                    p.models.length > 0
+                )
                 .map((p) => (
                   <optgroup key={p.id} label={p.name}>
                     {p.models.map((m) => (
@@ -315,7 +331,10 @@ export function PersonalBotTab() {
               max={3600}
               value={draft.patrolIntervalSec}
               onChange={(e) =>
-                setDraft({ ...draft, patrolIntervalSec: Math.max(15, Number(e.target.value) || 60) })
+                setDraft({
+                  ...draft,
+                  patrolIntervalSec: Math.max(15, Number(e.target.value) || 60)
+                })
               }
               className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 font-mono text-xs outline-none focus:border-sky-400"
             />
@@ -336,7 +355,9 @@ export function PersonalBotTab() {
               onChange={(e) => setDraft({ ...draft, autoBriefingEnabled: e.target.checked })}
               className="h-4 w-4 accent-sky-600"
             />
-            <span className="text-[11px] text-slate-700">{t.settings.botTab.autoBriefingLabel}</span>
+            <span className="text-[11px] text-slate-700">
+              {t.settings.botTab.autoBriefingLabel}
+            </span>
           </label>
         </div>
       </div>
@@ -409,7 +430,9 @@ export function PersonalBotTab() {
               </button>
             </div>
           </div>
-          {tgTestResult && <div className="font-mono text-[10px] text-slate-600">{tgTestResult}</div>}
+          {tgTestResult && (
+            <div className="font-mono text-[10px] text-slate-600">{tgTestResult}</div>
+          )}
         </div>
 
         {/* Feishu */}
@@ -489,7 +512,10 @@ export function PersonalBotTab() {
                 type="password"
                 value={draft.im.feishuVerificationToken}
                 onChange={(e) =>
-                  setDraft({ ...draft, im: { ...draft.im, feishuVerificationToken: e.target.value } })
+                  setDraft({
+                    ...draft,
+                    im: { ...draft.im, feishuVerificationToken: e.target.value }
+                  })
                 }
                 placeholder={t.settings.botTab.feishuVerifyLabel}
                 className="flex-1 rounded-xl border border-slate-200 bg-white px-3 py-1.5 font-mono text-[11px] outline-none focus:border-sky-400"
@@ -507,7 +533,9 @@ export function PersonalBotTab() {
           <div className="text-[10px] text-sky-700">{t.settings.botTab.approvalCardHint}</div>
           <div className="flex flex-wrap items-center gap-2 pt-0.5 text-[10px] text-slate-500">
             <span>{t.settings.botTab.feishuCallbackHint}</span>
-            <code className="rounded bg-white px-1.5 py-0.5 font-mono text-slate-700">{callbackUrl}</code>
+            <code className="rounded bg-white px-1.5 py-0.5 font-mono text-slate-700">
+              {callbackUrl}
+            </code>
             <button
               type="button"
               onClick={() => void copyCallback()}

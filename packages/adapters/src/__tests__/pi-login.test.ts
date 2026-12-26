@@ -55,9 +55,7 @@ describe('Pi OAuth login driver & URL picker', () => {
       'https://accounts.google.com/o/oauth2/v2/auth?client_id=abc&redirect_uri=http%3A%2F%2F127.0.0.1%3A53509%2Foauth2callback'
     );
 
-    expect(
-      pickAuthLoginUrl(['https://ai.google.dev/gemini-api/terms#unpaid-services'])
-    ).toBeNull();
+    expect(pickAuthLoginUrl(['https://ai.google.dev/gemini-api/terms#unpaid-services'])).toBeNull();
     expect(pickAuthLoginUrl(['https://example.com/privacy'])).toBeNull();
     expect(pickAuthLoginUrl(['http://localhost:8080/callback'])).toBeNull();
   });

@@ -28,7 +28,10 @@ export function resolveMacComputerBinary(): string | null {
         : process.cwd();
   const candidates = [
     process.env.PHASOR_COMPUTER_USE_MAC_BIN?.trim() || '',
-    path.resolve(currentDir, '../../../../../native/computer-use-mac/.build/release/phasor-computer-use-mac'),
+    path.resolve(
+      currentDir,
+      '../../../../../native/computer-use-mac/.build/release/phasor-computer-use-mac'
+    ),
     path.resolve(process.cwd(), 'native/computer-use-mac/.build/release/phasor-computer-use-mac'),
     path.resolve(currentDir, '../../native/phasor-computer-use-mac')
   ].filter(Boolean);
@@ -71,7 +74,12 @@ export class MacOsSwiftComputerDriver implements ComputerDriver {
     rl.on('line', (line) => {
       if (!line.trim()) return;
       try {
-        const msg = JSON.parse(line) as { id?: string; ok?: boolean; result?: unknown; error?: string };
+        const msg = JSON.parse(line) as {
+          id?: string;
+          ok?: boolean;
+          result?: unknown;
+          error?: string;
+        };
         if (!msg.id) return;
         const call = this.pending.get(msg.id);
         if (!call) return;
@@ -105,7 +113,11 @@ export class MacOsSwiftComputerDriver implements ComputerDriver {
     return child;
   }
 
-  private call<T>(op: string, params: Record<string, unknown> = {}, timeoutMs = 15_000): Promise<T> {
+  private call<T>(
+    op: string,
+    params: Record<string, unknown> = {},
+    timeoutMs = 15_000
+  ): Promise<T> {
     if (!this.supported) {
       return Promise.reject(new Error('macOS Swift Computer Use driver is unavailable.'));
     }
@@ -139,7 +151,12 @@ export class MacOsSwiftComputerDriver implements ComputerDriver {
       ...(opts?.region ? { region: opts.region } : {})
     });
   }
-  click(opts: { x: number; y: number; button?: 'left' | 'right' | 'middle'; clickCount?: number }): Promise<boolean> {
+  click(opts: {
+    x: number;
+    y: number;
+    button?: 'left' | 'right' | 'middle';
+    clickCount?: number;
+  }): Promise<boolean> {
     return this.call<boolean>('click', opts);
   }
   type(text: string): Promise<boolean> {
