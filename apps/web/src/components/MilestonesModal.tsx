@@ -12,11 +12,7 @@ interface MilestonesModalProps {
   onOpenOnboarding: () => void;
 }
 
-export function MilestonesModal({
-  summary,
-  onClose,
-  onOpenOnboarding
-}: MilestonesModalProps) {
+export function MilestonesModal({ summary, onClose, onOpenOnboarding }: MilestonesModalProps) {
   const { t } = useI18n();
   const openSettings = usePhasorStore((s) => s.openSettings);
   const createQuickSession = usePhasorStore((s) => s.createQuickSession);

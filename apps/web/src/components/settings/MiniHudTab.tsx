@@ -223,7 +223,8 @@ export function MiniHudTab() {
   const [demoMood, setDemoMood] = useState<'live' | MiniHudBotMood>('working');
   const [previewCollab, setPreviewCollab] = useState<PreviewCollabScenario>('none');
   const [selectedPreviewAgent, setSelectedPreviewAgent] = useState<string | null>(null);
-  const [collabPreviewMode, setCollabPreviewMode] = useState<Exclude<MiniHudCollabMode, 'none'>>('group');
+  const [collabPreviewMode, setCollabPreviewMode] =
+    useState<Exclude<MiniHudCollabMode, 'none'>>('group');
   const [desktopPreviewVisible, setDesktopPreviewVisible] = useState(false);
 
   const patchMiniHud = (patch: Partial<MiniHudSettings>) => {
@@ -261,9 +262,8 @@ export function MiniHudTab() {
     return liveSnapshots.map((snap, idx) => ({
       ...snap,
       mood: demoMood === 'live' ? snap.mood : demoMood,
-      quotaPercentUsed: snap.quotaPercentUsed ?? (24 + ((idx * 17) % 58)),
-      activeSubTopicCount:
-        previewCollab === 'subtopic' && idx === 0 ? 2 : snap.activeSubTopicCount
+      quotaPercentUsed: snap.quotaPercentUsed ?? 24 + ((idx * 17) % 58),
+      activeSubTopicCount: previewCollab === 'subtopic' && idx === 0 ? 2 : snap.activeSubTopicCount
     }));
   }, [liveSnapshots, demoMood, previewCollab]);
 
@@ -399,7 +399,11 @@ export function MiniHudTab() {
           onClick={() => void handleToggleDesktopPreview()}
           className="inline-flex items-center gap-1.5 rounded-xl border border-sky-200/95 bg-sky-50 px-3 py-1.5 text-xs font-medium text-sky-700 shadow-2xs transition hover:bg-sky-100"
         >
-          {isElectron ? <MonitorSmartphone className="h-3.5 w-3.5" /> : <ExternalLink className="h-3.5 w-3.5" />}
+          {isElectron ? (
+            <MonitorSmartphone className="h-3.5 w-3.5" />
+          ) : (
+            <ExternalLink className="h-3.5 w-3.5" />
+          )}
           <span>
             {isElectron
               ? desktopPreviewVisible
@@ -559,7 +563,9 @@ export function MiniHudTab() {
           <div className="text-xs font-semibold text-slate-800">{t.miniHud.behaviorSection}</div>
 
           <div>
-            <div className="mb-1.5 text-[11px] font-medium text-slate-500">{t.miniHud.visibilityLabel}</div>
+            <div className="mb-1.5 text-[11px] font-medium text-slate-500">
+              {t.miniHud.visibilityLabel}
+            </div>
             <div className="grid grid-cols-3 gap-1.5">
               {(
                 [
@@ -585,7 +591,9 @@ export function MiniHudTab() {
           </div>
 
           <div>
-            <div className="mb-1.5 text-[11px] font-medium text-slate-500">{t.miniHud.edgeLabel}</div>
+            <div className="mb-1.5 text-[11px] font-medium text-slate-500">
+              {t.miniHud.edgeLabel}
+            </div>
             <div className="grid grid-cols-4 gap-1.5">
               {(
                 [
@@ -614,7 +622,9 @@ export function MiniHudTab() {
           <label className="block">
             <div className="mb-1 flex items-center justify-between text-[11px] text-slate-500">
               <span>{t.miniHud.offsetLabel}</span>
-              <span className="font-mono tabular-nums text-slate-700">{miniHud.edgeOffsetPercent}%</span>
+              <span className="font-mono tabular-nums text-slate-700">
+                {miniHud.edgeOffsetPercent}%
+              </span>
             </div>
             <input
               type="range"
@@ -662,7 +672,9 @@ export function MiniHudTab() {
           <div className="text-xs font-semibold text-slate-800">{t.miniHud.visualSection}</div>
 
           <div>
-            <div className="mb-1.5 text-[11px] font-medium text-slate-500">{t.miniHud.artStyleLabel}</div>
+            <div className="mb-1.5 text-[11px] font-medium text-slate-500">
+              {t.miniHud.artStyleLabel}
+            </div>
             <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
               {(
                 [
@@ -690,7 +702,9 @@ export function MiniHudTab() {
 
           <div className="space-y-3">
             <div>
-              <div className="mb-1.5 text-[11px] font-medium text-slate-500">{t.miniHud.skinLabel}</div>
+              <div className="mb-1.5 text-[11px] font-medium text-slate-500">
+                {t.miniHud.skinLabel}
+              </div>
               <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
                 {(
                   [
@@ -717,7 +731,9 @@ export function MiniHudTab() {
             </div>
 
             <div>
-              <div className="mb-1.5 text-[11px] font-medium text-slate-500">{t.miniHud.quotaStyleLabel}</div>
+              <div className="mb-1.5 text-[11px] font-medium text-slate-500">
+                {t.miniHud.quotaStyleLabel}
+              </div>
               <div className="grid grid-cols-3 gap-1.5">
                 {(
                   [
@@ -744,7 +760,9 @@ export function MiniHudTab() {
           </div>
 
           <div>
-            <div className="mb-1.5 text-[11px] font-medium text-slate-500">{t.miniHud.idleDisplayLabel}</div>
+            <div className="mb-1.5 text-[11px] font-medium text-slate-500">
+              {t.miniHud.idleDisplayLabel}
+            </div>
             <div className="grid grid-cols-2 gap-1.5">
               {(
                 [
@@ -769,7 +787,9 @@ export function MiniHudTab() {
           </div>
 
           <div>
-            <div className="mb-1.5 text-[11px] font-medium text-slate-500">{t.miniHud.deepseekPersonaLabel}</div>
+            <div className="mb-1.5 text-[11px] font-medium text-slate-500">
+              {t.miniHud.deepseekPersonaLabel}
+            </div>
             <div className="grid grid-cols-2 gap-1.5">
               {(
                 [
@@ -801,7 +821,10 @@ export function MiniHudTab() {
                 { key: 'autoFoldIdle', label: t.miniHud.toggleAutoFold }
               ] as const
             ).map((item) => (
-              <label key={item.key} className="flex cursor-pointer items-center justify-between gap-2">
+              <label
+                key={item.key}
+                className="flex cursor-pointer items-center justify-between gap-2"
+              >
                 <span className="text-slate-600">{item.label}</span>
                 <input
                   type="checkbox"
@@ -819,7 +842,9 @@ export function MiniHudTab() {
       <div className="space-y-3 rounded-2xl border border-slate-200/90 bg-white p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <div className="text-xs font-semibold text-slate-800">{t.miniHud.agentsRosterTitle}</div>
+            <div className="text-xs font-semibold text-slate-800">
+              {t.miniHud.agentsRosterTitle}
+            </div>
             <p className="mt-0.5 text-[11px] text-slate-500">{t.miniHud.agentsRosterDesc}</p>
           </div>
           <div className="flex items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 p-0.5 text-[11px]">
@@ -878,7 +903,9 @@ export function MiniHudTab() {
                   />
                   <div className="min-w-0">
                     <div className="flex items-center gap-1.5">
-                      <span className="truncate text-xs font-semibold text-slate-900">{item.spec.name}</span>
+                      <span className="truncate text-xs font-semibold text-slate-900">
+                        {item.spec.name}
+                      </span>
                       {checked && (
                         <span className="rounded bg-sky-50 px-1 font-mono text-[10px] text-sky-700">
                           #{visibleIdx + 1}
@@ -939,7 +966,9 @@ export function MiniHudTab() {
           <div className="flex items-center gap-1.5">
             <Sparkles className="h-4 w-4 text-sky-600" />
             <div>
-              <div className="text-xs font-semibold text-slate-800">{t.miniHud.collabPreviewTitle}</div>
+              <div className="text-xs font-semibold text-slate-800">
+                {t.miniHud.collabPreviewTitle}
+              </div>
               <p className="text-[11px] text-slate-500">{t.miniHud.collabPreviewDesc}</p>
             </div>
           </div>

@@ -19,7 +19,11 @@ export function evaluateLoopCriticVerdict(rawReport: string): LoopCriticVerdict 
   if (!text) return 'pass';
 
   // 1. Explicit structured VERDICT markers (prefer the last occurrence in case prompt examples are quoted)
-  const verdictMatches = [...text.matchAll(/\bVERDICT\s*[:：]\s*(PASS|APPROVED|LGTM|REVISE|FAIL|FAILED|REJECT|NEEDS[_\s-]?CHANGES|FIX)\b/gi)];
+  const verdictMatches = [
+    ...text.matchAll(
+      /\bVERDICT\s*[:：]\s*(PASS|APPROVED|LGTM|REVISE|FAIL|FAILED|REJECT|NEEDS[_\s-]?CHANGES|FIX)\b/gi
+    )
+  ];
   if (verdictMatches.length > 0) {
     const lastVerdict = verdictMatches[verdictMatches.length - 1][1].toUpperCase();
     return lastVerdict === 'PASS' || lastVerdict === 'APPROVED' || lastVerdict === 'LGTM'
@@ -138,7 +142,10 @@ export function normalizeDelegationPlan(
 
   for (let i = 0; i < rawSteps.length; i++) {
     const step = rawSteps[i];
-    const baseCandidate = (step.id?.trim() || step.ref?.trim() || `step-${i + 1}`).replace(/\s+/g, '-');
+    const baseCandidate = (step.id?.trim() || step.ref?.trim() || `step-${i + 1}`).replace(
+      /\s+/g,
+      '-'
+    );
     let canonical = baseCandidate;
     if (usedIds.has(canonical.toLowerCase())) {
       canonical = `${baseCandidate}-${i + 1}`;
@@ -161,7 +168,9 @@ export function normalizeDelegationPlan(
   }
 
   const hasExplicitDeps = rawSteps.some(
-    (s) => Array.isArray(s.dependsOn) && s.dependsOn.some((d) => typeof d === 'string' && d.trim().length > 0)
+    (s) =>
+      Array.isArray(s.dependsOn) &&
+      s.dependsOn.some((d) => typeof d === 'string' && d.trim().length > 0)
   );
 
   // 2. Build dependency index lists
@@ -265,11 +274,11 @@ export function normalizeDelegationPlan(
     } else {
       const isStrictLinearPipeline =
         stageCount === normalizedSteps.length &&
-        normalizedSteps.every(
-          (s, idx) =>
-            idx === 0
-              ? s.dependsOnStepIds.length === 0
-              : s.dependsOnStepIds.length === 1 && s.dependsOnStepIds[0] === normalizedSteps[idx - 1].stepId
+        normalizedSteps.every((s, idx) =>
+          idx === 0
+            ? s.dependsOnStepIds.length === 0
+            : s.dependsOnStepIds.length === 1 &&
+              s.dependsOnStepIds[0] === normalizedSteps[idx - 1].stepId
         );
       effectiveMode = isStrictLinearPipeline ? 'pipeline' : 'dag';
     }

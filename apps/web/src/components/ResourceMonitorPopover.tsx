@@ -50,13 +50,22 @@ function Sparkline({
     const y = height - (pct / 100) * (height - 4) - 2;
     return { x, y };
   });
-  const linePath = coords.map((c, i) => `${i === 0 ? 'M' : 'L'}${c.x.toFixed(1)},${c.y.toFixed(1)}`).join(' ');
+  const linePath = coords
+    .map((c, i) => `${i === 0 ? 'M' : 'L'}${c.x.toFixed(1)},${c.y.toFixed(1)}`)
+    .join(' ');
   const areaPath = `${linePath} L${width},${height} L0,${height} Z`;
 
   return (
     <svg viewBox={`0 0 ${width} ${height}`} className="h-[38px] w-full overflow-visible">
       <path d={areaPath} fill={fill} />
-      <path d={linePath} fill="none" stroke={stroke} strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" />
+      <path
+        d={linePath}
+        fill="none"
+        stroke={stroke}
+        strokeWidth="1.75"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
     </svg>
   );
 }
@@ -136,7 +145,8 @@ export function ResourceMonitorPopover({
               </span>
             </div>
             <div className="text-[10px] text-slate-400">
-              {snapshot.platform} · {snapshot.cpuCores} {isZh ? '核' : 'cores'} · Daemon PID {snapshot.daemonPid} ({formatBytes(snapshot.daemonMemoryBytes)})
+              {snapshot.platform} · {snapshot.cpuCores} {isZh ? '核' : 'cores'} · Daemon PID{' '}
+              {snapshot.daemonPid} ({formatBytes(snapshot.daemonMemoryBytes)})
             </div>
           </div>
         </div>
@@ -228,7 +238,8 @@ export function ResourceMonitorPopover({
             <span className="font-mono text-[10px] text-slate-400">{snapshot.diskPath}</span>
           </span>
           <span className="font-mono text-[11px] font-semibold text-slate-800">
-            {formatBytes(snapshot.diskFreeBytes)} {isZh ? '可用' : 'free'} ({snapshot.diskUsedPercent.toFixed(0)}%)
+            {formatBytes(snapshot.diskFreeBytes)} {isZh ? '可用' : 'free'} (
+            {snapshot.diskUsedPercent.toFixed(0)}%)
           </span>
         </div>
         <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
@@ -260,7 +271,8 @@ export function ResourceMonitorPopover({
                 <div className="min-w-0">
                   <div className="truncate font-medium text-slate-800">{task.taskTitle}</div>
                   <div className="text-[10px] text-slate-400">
-                    {task.processCount} {isZh ? '个子进程' : 'proc(s)'} · PID {task.rootPids.join(', ')}
+                    {task.processCount} {isZh ? '个子进程' : 'proc(s)'} · PID{' '}
+                    {task.rootPids.join(', ')}
                   </div>
                 </div>
                 <div className="shrink-0 text-right font-mono text-[10px] text-slate-600">

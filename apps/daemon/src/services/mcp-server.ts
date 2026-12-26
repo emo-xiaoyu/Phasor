@@ -173,18 +173,28 @@ export const PHASOR_MCP_TOOLS: McpToolDefinition[] = [
   {
     name: 'phasor_browser_navigate',
     description:
-      'Navigate the Phasor built-in preview browser to an http:// or https:// URL inside this task\'s isolated tab. Set includeSnapshot=true to return a compact CDP Accessibility/DOM ref tree in the same call (saves a round-trip). Prefer for local dev previews and user-visible web interaction inside Phasor; allow CLI-native browsers for external headless scraping or deep DevTools profiling.',
+      "Navigate the Phasor built-in preview browser to an http:// or https:// URL inside this task's isolated tab. Set includeSnapshot=true to return a compact CDP Accessibility/DOM ref tree in the same call (saves a round-trip). Prefer for local dev previews and user-visible web interaction inside Phasor; allow CLI-native browsers for external headless scraping or deep DevTools profiling.",
     inputSchema: {
       type: 'object',
       properties: {
         url: { type: 'string', description: 'Target URL (http:// or https://)' },
-        taskId: { type: 'string', description: 'Optional task ID to bind/route to a task-scoped tab' },
+        taskId: {
+          type: 'string',
+          description: 'Optional task ID to bind/route to a task-scoped tab'
+        },
         tabId: { type: 'string', description: 'Optional specific tab ID to navigate' },
-        newTab: { type: 'boolean', description: 'When true, open in a new tab instead of reusing the task tab' },
-        profileId: { type: 'string', description: 'Optional persistent browser profile ID (e.g. "default" or "clean")' },
+        newTab: {
+          type: 'boolean',
+          description: 'When true, open in a new tab instead of reusing the task tab'
+        },
+        profileId: {
+          type: 'string',
+          description: 'Optional persistent browser profile ID (e.g. "default" or "clean")'
+        },
         includeSnapshot: {
           type: 'boolean',
-          description: 'When true, also return a compact viewport DOM/ARIA snapshot immediately after navigation'
+          description:
+            'When true, also return a compact viewport DOM/ARIA snapshot immediately after navigation'
         },
         scope: {
           type: 'string',
@@ -279,14 +289,18 @@ export const PHASOR_MCP_TOOLS: McpToolDefinition[] = [
         },
         includeFinalSnapshot: {
           type: 'boolean',
-          description: 'When true, append a final compact interactive snapshot after the last action'
+          description:
+            'When true, append a final compact interactive snapshot after the last action'
         },
         scope: {
           type: 'string',
           enum: ['viewport', 'full_page', 'subtree'],
           description: 'Final snapshot scope when includeFinalSnapshot=true (default "viewport")'
         },
-        maxElements: { type: 'number', description: 'Max elements for includeFinalSnapshot (default 100)' },
+        maxElements: {
+          type: 'number',
+          description: 'Max elements for includeFinalSnapshot (default 100)'
+        },
         taskId: { type: 'string', description: 'Optional task ID' },
         tabId: { type: 'string', description: 'Optional tab ID' }
       },
@@ -296,19 +310,26 @@ export const PHASOR_MCP_TOOLS: McpToolDefinition[] = [
   {
     name: 'phasor_browser_run',
     description:
-      'Execute a programmable async JavaScript workflow inside an isolated VM sandbox against Phasor\'s built-in browser in ONE turn. Ideal for conditional branches, loops, dynamic data extraction, in-page fetch(), and parallel multi-tab workflows (Promise.all). Preloaded globals: `page` (goto, snapshot, click, fill, select, waitForSelector, waitForText, waitForURL, waitForNetworkIdle, evaluate, fetch, setFiles, handleDialog, screenshot), `task` (listTabs, newTab, tab, closeTab, focusTab, handoff), `vars`, `console`, `sleep`.',
+      "Execute a programmable async JavaScript workflow inside an isolated VM sandbox against Phasor's built-in browser in ONE turn. Ideal for conditional branches, loops, dynamic data extraction, in-page fetch(), and parallel multi-tab workflows (Promise.all). Preloaded globals: `page` (goto, snapshot, click, fill, select, waitForSelector, waitForText, waitForURL, waitForNetworkIdle, evaluate, fetch, setFiles, handleDialog, screenshot), `task` (listTabs, newTab, tab, closeTab, focusTab, handoff), `vars`, `console`, `sleep`.",
     inputSchema: {
       type: 'object',
       properties: {
         code: {
           type: 'string',
-          description: 'Async JavaScript snippet body (top-level await supported). Return a JSON-serializable summary.'
+          description:
+            'Async JavaScript snippet body (top-level await supported). Return a JSON-serializable summary.'
         },
         taskId: { type: 'string', description: 'Optional task ID' },
         tabId: { type: 'string', description: 'Optional target tab ID' },
-        vars: { type: 'object', description: 'Optional read-only input variables accessible via `vars`' },
+        vars: {
+          type: 'object',
+          description: 'Optional read-only input variables accessible via `vars`'
+        },
         timeoutMs: { type: 'number', description: 'Hard timeout in ms (default 30000, max 60000)' },
-        maxOps: { type: 'number', description: 'Maximum browser operations in this script (default 40, max 80)' }
+        maxOps: {
+          type: 'number',
+          description: 'Maximum browser operations in this script (default 40, max 80)'
+        }
       },
       required: ['code']
     }
@@ -325,13 +346,18 @@ export const PHASOR_MCP_TOOLS: McpToolDefinition[] = [
         scope: {
           type: 'string',
           enum: ['viewport', 'full_page', 'subtree'],
-          description: 'Capture scope: "viewport" (default), "full_page", or "subtree" (requires root ref)'
+          description:
+            'Capture scope: "viewport" (default), "full_page", or "subtree" (requires root ref)'
         },
         root: {
           type: 'string',
-          description: 'Existing element/iframe ref (e.g. "e7" or "@e7") to scope capture when scope="subtree"'
+          description:
+            'Existing element/iframe ref (e.g. "e7" or "@e7") to scope capture when scope="subtree"'
         },
-        maxElements: { type: 'number', description: 'Maximum interactive refs to return (default 140)' }
+        maxElements: {
+          type: 'number',
+          description: 'Maximum interactive refs to return (default 140)'
+        }
       }
     }
   },
@@ -349,10 +375,14 @@ export const PHASOR_MCP_TOOLS: McpToolDefinition[] = [
         },
         ref: { type: 'string', description: 'Element ref to crop when mode="element"' },
         selector: { type: 'string', description: 'CSS selector to crop when mode="element"' },
-        padding: { type: 'number', description: 'Optional padding in px around element crop (default 8)' },
+        padding: {
+          type: 'number',
+          description: 'Optional padding in px around element crop (default 8)'
+        },
         annotate: {
           type: 'boolean',
-          description: 'Overlay numbered Set-of-Marks boxes ([e1], [e2]...) onto the screenshot for visual grounding'
+          description:
+            'Overlay numbered Set-of-Marks boxes ([e1], [e2]...) onto the screenshot for visual grounding'
         },
         taskId: { type: 'string', description: 'Optional task ID' },
         tabId: { type: 'string', description: 'Optional tab ID' }
@@ -368,7 +398,11 @@ export const PHASOR_MCP_TOOLS: McpToolDefinition[] = [
       properties: {
         landscape: { type: 'boolean', description: 'Use landscape orientation (default false)' },
         printBackground: { type: 'boolean', description: 'Include CSS backgrounds (default true)' },
-        pageSize: { type: 'string', enum: ['A4', 'Letter', 'Legal'], description: 'Page size (default A4)' },
+        pageSize: {
+          type: 'string',
+          enum: ['A4', 'Letter', 'Legal'],
+          description: 'Page size (default A4)'
+        },
         taskId: { type: 'string', description: 'Optional task ID' },
         tabId: { type: 'string', description: 'Optional tab ID' }
       }
@@ -418,7 +452,10 @@ export const PHASOR_MCP_TOOLS: McpToolDefinition[] = [
     inputSchema: {
       type: 'object',
       properties: {
-        ref: { type: 'string', description: 'Element ref from phasor_browser_snapshot (e.g. "e3")' },
+        ref: {
+          type: 'string',
+          description: 'Element ref from phasor_browser_snapshot (e.g. "e3")'
+        },
         selector: { type: 'string', description: 'CSS selector fallback' },
         x: { type: 'number', description: 'Optional viewport X coordinate' },
         y: { type: 'number', description: 'Optional viewport Y coordinate' },
@@ -456,7 +493,10 @@ export const PHASOR_MCP_TOOLS: McpToolDefinition[] = [
         ref: { type: 'string', description: 'Element ref from phasor_browser_snapshot' },
         selector: { type: 'string', description: 'CSS selector fallback' },
         text: { type: 'string', description: 'Text to type' },
-        clear: { type: 'boolean', description: 'Clear existing value before typing (default true)' },
+        clear: {
+          type: 'boolean',
+          description: 'Clear existing value before typing (default true)'
+        },
         pressEnter: { type: 'boolean', description: 'Dispatch Enter key after typing' },
         taskId: { type: 'string', description: 'Optional task ID' }
       },
@@ -470,7 +510,10 @@ export const PHASOR_MCP_TOOLS: McpToolDefinition[] = [
     inputSchema: {
       type: 'object',
       properties: {
-        ref: { type: 'string', description: 'Dropdown element ref from phasor_browser_snapshot (e.g. "e5")' },
+        ref: {
+          type: 'string',
+          description: 'Dropdown element ref from phasor_browser_snapshot (e.g. "e5")'
+        },
         selector: { type: 'string', description: 'CSS selector fallback for the dropdown' },
         value: { type: 'string', description: 'Option value attribute to select' },
         label: { type: 'string', description: 'Visible option label/text to select' },
@@ -486,19 +529,29 @@ export const PHASOR_MCP_TOOLS: McpToolDefinition[] = [
     inputSchema: {
       type: 'object',
       properties: {
-        sourceRef: { type: 'string', description: 'Source element ref from phasor_browser_snapshot' },
+        sourceRef: {
+          type: 'string',
+          description: 'Source element ref from phasor_browser_snapshot'
+        },
         sourceSelector: { type: 'string', description: 'Source element CSS selector' },
         fromX: { type: 'number', description: 'Optional start viewport X coordinate' },
         fromY: { type: 'number', description: 'Optional start viewport Y coordinate' },
-        targetRef: { type: 'string', description: 'Target drop element ref from phasor_browser_snapshot' },
+        targetRef: {
+          type: 'string',
+          description: 'Target drop element ref from phasor_browser_snapshot'
+        },
         targetSelector: { type: 'string', description: 'Target drop element CSS selector' },
         toX: { type: 'number', description: 'Optional destination viewport X coordinate' },
         toY: { type: 'number', description: 'Optional destination viewport Y coordinate' },
-        steps: { type: 'number', description: 'Intermediate pointer move steps for smooth dragging (default 12)' },
+        steps: {
+          type: 'number',
+          description: 'Intermediate pointer move steps for smooth dragging (default 12)'
+        },
         mode: {
           type: 'string',
           enum: ['auto', 'pointer', 'html5'],
-          description: 'Drag strategy: auto (default), pointer mouse trajectory, or HTML5 DataTransfer events'
+          description:
+            'Drag strategy: auto (default), pointer mouse trajectory, or HTML5 DataTransfer events'
         },
         taskId: { type: 'string', description: 'Optional task ID' }
       }
@@ -526,7 +579,10 @@ export const PHASOR_MCP_TOOLS: McpToolDefinition[] = [
     inputSchema: {
       type: 'object',
       properties: {
-        key: { type: 'string', description: 'Key name (e.g. "Enter", "Escape", "Tab", "ArrowDown", "Backspace", "a")' },
+        key: {
+          type: 'string',
+          description: 'Key name (e.g. "Enter", "Escape", "Tab", "ArrowDown", "Backspace", "a")'
+        },
         modifiers: {
           type: 'array',
           items: { type: 'string', enum: ['shift', 'control', 'alt', 'meta'] },
@@ -556,10 +612,14 @@ export const PHASOR_MCP_TOOLS: McpToolDefinition[] = [
         url: { type: 'string', description: 'Wait until page URL includes this substring' },
         networkIdleMs: {
           type: 'number',
-          description: 'Wait until zero in-flight network requests persist for this many ms (e.g. 500)'
+          description:
+            'Wait until zero in-flight network requests persist for this many ms (e.g. 500)'
         },
         ms: { type: 'number', description: 'Fixed delay in milliseconds (max 15000)' },
-        timeoutMs: { type: 'number', description: 'Maximum wait timeout in milliseconds (default 10000, max 30000)' },
+        timeoutMs: {
+          type: 'number',
+          description: 'Maximum wait timeout in milliseconds (default 10000, max 30000)'
+        },
         taskId: { type: 'string', description: 'Optional task ID' },
         tabId: { type: 'string', description: 'Optional specific tab ID' }
       }
@@ -606,12 +666,17 @@ export const PHASOR_MCP_TOOLS: McpToolDefinition[] = [
   },
   {
     name: 'phasor_browser_console_logs',
-    description: 'Read recent console messages and runtime errors captured from the Phasor built-in browser.',
+    description:
+      'Read recent console messages and runtime errors captured from the Phasor built-in browser.',
     inputSchema: {
       type: 'object',
       properties: {
         taskId: { type: 'string', description: 'Optional task ID filter' },
-        level: { type: 'string', enum: ['log', 'info', 'warn', 'error'], description: 'Optional log level filter' },
+        level: {
+          type: 'string',
+          enum: ['log', 'info', 'warn', 'error'],
+          description: 'Optional log level filter'
+        },
         limit: { type: 'number', description: 'Maximum entries (default 50)' }
       }
     }
@@ -630,7 +695,10 @@ export const PHASOR_MCP_TOOLS: McpToolDefinition[] = [
         },
         url: { type: 'string', description: 'Initial URL when action="new"' },
         tabId: { type: 'string', description: 'Target tab ID when action="close" or "focus"' },
-        profileId: { type: 'string', description: 'Optional persistent profile ID when action="new"' },
+        profileId: {
+          type: 'string',
+          description: 'Optional persistent profile ID when action="new"'
+        },
         allTasks: { type: 'boolean', description: 'List tabs across all tasks when action="list"' },
         taskId: { type: 'string', description: 'Optional task ID' }
       },
@@ -646,7 +714,8 @@ export const PHASOR_MCP_TOOLS: McpToolDefinition[] = [
       properties: {
         reason: {
           type: 'string',
-          description: 'Clear human-readable explanation of what the user should complete in the browser'
+          description:
+            'Clear human-readable explanation of what the user should complete in the browser'
         },
         waitForResume: {
           type: 'boolean',
@@ -686,8 +755,14 @@ export const PHASOR_MCP_TOOLS: McpToolDefinition[] = [
     inputSchema: {
       type: 'object',
       properties: {
-        accept: { type: 'boolean', description: 'True to accept/OK (default), false to dismiss/Cancel' },
-        promptText: { type: 'string', description: 'Optional text to enter for window.prompt() dialogs' },
+        accept: {
+          type: 'boolean',
+          description: 'True to accept/OK (default), false to dismiss/Cancel'
+        },
+        promptText: {
+          type: 'string',
+          description: 'Optional text to enter for window.prompt() dialogs'
+        },
         taskId: { type: 'string', description: 'Optional task ID' },
         tabId: { type: 'string', description: 'Optional tab ID' }
       }
@@ -721,14 +796,32 @@ export const PHASOR_MCP_TOOLS: McpToolDefinition[] = [
         action: {
           type: 'string',
           enum: ['list', 'save', 'run'],
-          description: 'Recipe operation: list saved recipes, save a recipe (explicit code or fromTrace), or run a recipe'
+          description:
+            'Recipe operation: list saved recipes, save a recipe (explicit code or fromTrace), or run a recipe'
         },
         name: { type: 'string', description: 'Recipe slug name (required for save/run)' },
-        description: { type: 'string', description: 'Human-readable description when action="save"' },
-        code: { type: 'string', description: 'Explicit script body when action="save" (omit with fromTrace=true to export recent recorded steps)' },
-        fromTrace: { type: 'boolean', description: 'Generate recipe from recent recorded browser steps when code is omitted' },
-        variables: { type: 'array', items: { type: 'string' }, description: 'Declared variable names when action="save"' },
-        vars: { type: 'object', description: 'Runtime variables injected into `vars` when action="run"' },
+        description: {
+          type: 'string',
+          description: 'Human-readable description when action="save"'
+        },
+        code: {
+          type: 'string',
+          description:
+            'Explicit script body when action="save" (omit with fromTrace=true to export recent recorded steps)'
+        },
+        fromTrace: {
+          type: 'boolean',
+          description: 'Generate recipe from recent recorded browser steps when code is omitted'
+        },
+        variables: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Declared variable names when action="save"'
+        },
+        vars: {
+          type: 'object',
+          description: 'Runtime variables injected into `vars` when action="run"'
+        },
         taskId: { type: 'string', description: 'Optional task ID' },
         tabId: { type: 'string', description: 'Optional tab ID' }
       },
@@ -747,8 +840,15 @@ export const PHASOR_MCP_TOOLS: McpToolDefinition[] = [
           enum: ['read', 'write', 'copy_selection', 'paste'],
           description: 'Clipboard operation'
         },
-        text: { type: 'string', description: 'Text to write (for mode="write") or paste (optional override for mode="paste")' },
-        ref: { type: 'string', description: 'Optional element ref to focus/select before copy_selection or paste' },
+        text: {
+          type: 'string',
+          description:
+            'Text to write (for mode="write") or paste (optional override for mode="paste")'
+        },
+        ref: {
+          type: 'string',
+          description: 'Optional element ref to focus/select before copy_selection or paste'
+        },
         selector: { type: 'string', description: 'Optional CSS selector fallback' },
         taskId: { type: 'string', description: 'Optional task ID' },
         tabId: { type: 'string', description: 'Optional tab ID' }
@@ -781,8 +881,15 @@ export const PHASOR_MCP_TOOLS: McpToolDefinition[] = [
     inputSchema: {
       type: 'object',
       properties: {
-        action: { type: 'string', enum: ['back', 'forward', 'reload'], description: 'History operation' },
-        includeSnapshot: { type: 'boolean', description: 'Return compact viewport snapshot after navigation' },
+        action: {
+          type: 'string',
+          enum: ['back', 'forward', 'reload'],
+          description: 'History operation'
+        },
+        includeSnapshot: {
+          type: 'boolean',
+          description: 'Return compact viewport snapshot after navigation'
+        },
         taskId: { type: 'string', description: 'Optional task ID' },
         tabId: { type: 'string', description: 'Optional tab ID' }
       },
@@ -791,13 +898,17 @@ export const PHASOR_MCP_TOOLS: McpToolDefinition[] = [
   },
   {
     name: 'phasor_browser_find',
-    description: 'Find visible text occurrences in the active browser page, highlight and scroll the matched occurrence into view.',
+    description:
+      'Find visible text occurrences in the active browser page, highlight and scroll the matched occurrence into view.',
     inputSchema: {
       type: 'object',
       properties: {
         text: { type: 'string', description: 'Search text to locate on the page' },
         matchCase: { type: 'boolean', description: 'Case-sensitive search (default false)' },
-        occurrence: { type: 'number', description: 'Zero-based match index to highlight (default 0)' },
+        occurrence: {
+          type: 'number',
+          description: 'Zero-based match index to highlight (default 0)'
+        },
         taskId: { type: 'string', description: 'Optional task ID' },
         tabId: { type: 'string', description: 'Optional tab ID' }
       },
@@ -824,13 +935,25 @@ export const PHASOR_MCP_TOOLS: McpToolDefinition[] = [
     inputSchema: {
       type: 'object',
       properties: {
-        failedOnly: { type: 'boolean', description: 'Only return failed requests or HTTP >= 400 responses' },
+        failedOnly: {
+          type: 'boolean',
+          description: 'Only return failed requests or HTTP >= 400 responses'
+        },
         statusMin: { type: 'number', description: 'Minimum HTTP status code filter (e.g. 400)' },
         urlContains: { type: 'string', description: 'Case-insensitive URL substring filter' },
-        resourceType: { type: 'string', description: 'Resource type filter (e.g. Fetch, XHR, Document, Script)' },
+        resourceType: {
+          type: 'string',
+          description: 'Resource type filter (e.g. Fetch, XHR, Document, Script)'
+        },
         limit: { type: 'number', description: 'Maximum entries to return (default 50, max 200)' },
-        requestId: { type: 'string', description: 'Specific requestId to inspect with includeBody=true' },
-        includeBody: { type: 'boolean', description: 'Fetch truncated response body for requestId (max 16KB)' },
+        requestId: {
+          type: 'string',
+          description: 'Specific requestId to inspect with includeBody=true'
+        },
+        includeBody: {
+          type: 'boolean',
+          description: 'Fetch truncated response body for requestId (max 16KB)'
+        },
         clear: { type: 'boolean', description: 'Clear captured network logs' },
         taskId: { type: 'string', description: 'Optional task ID' },
         tabId: { type: 'string', description: 'Optional tab ID' }
@@ -844,10 +967,20 @@ export const PHASOR_MCP_TOOLS: McpToolDefinition[] = [
     inputSchema: {
       type: 'object',
       properties: {
-        mode: { type: 'string', enum: ['list', 'wait'], description: 'Operation mode (default "list")' },
+        mode: {
+          type: 'string',
+          enum: ['list', 'wait'],
+          description: 'Operation mode (default "list")'
+        },
         limit: { type: 'number', description: 'Maximum records to return (default 15)' },
-        timeoutMs: { type: 'number', description: 'Max wait time in ms when mode="wait" (default 15000)' },
-        sinceTimestamp: { type: 'string', description: 'Optional ISO timestamp lower bound when mode="wait"' },
+        timeoutMs: {
+          type: 'number',
+          description: 'Max wait time in ms when mode="wait" (default 15000)'
+        },
+        sinceTimestamp: {
+          type: 'string',
+          description: 'Optional ISO timestamp lower bound when mode="wait"'
+        },
         taskId: { type: 'string', description: 'Optional task ID' },
         tabId: { type: 'string', description: 'Optional tab ID' }
       }
@@ -860,13 +993,24 @@ export const PHASOR_MCP_TOOLS: McpToolDefinition[] = [
     inputSchema: {
       type: 'object',
       properties: {
-        preset: { type: 'string', enum: ['desktop', 'tablet', 'mobile'], description: 'Device preset' },
+        preset: {
+          type: 'string',
+          enum: ['desktop', 'tablet', 'mobile'],
+          description: 'Device preset'
+        },
         width: { type: 'number', description: 'Custom viewport width in px' },
         height: { type: 'number', description: 'Custom viewport height in px' },
         deviceScaleFactor: { type: 'number', description: 'Device pixel ratio (default 1-3)' },
         mobile: { type: 'boolean', description: 'Emulate mobile viewport/touch behavior' },
-        colorScheme: { type: 'string', enum: ['light', 'dark', 'no-preference'], description: 'Emulated prefers-color-scheme' },
-        reset: { type: 'boolean', description: 'Reset emulation back to default viewport and theme' },
+        colorScheme: {
+          type: 'string',
+          enum: ['light', 'dark', 'no-preference'],
+          description: 'Emulated prefers-color-scheme'
+        },
+        reset: {
+          type: 'boolean',
+          description: 'Reset emulation back to default viewport and theme'
+        },
         taskId: { type: 'string', description: 'Optional task ID' },
         tabId: { type: 'string', description: 'Optional tab ID' }
       }
@@ -879,13 +1023,20 @@ export const PHASOR_MCP_TOOLS: McpToolDefinition[] = [
     inputSchema: {
       type: 'object',
       properties: {
-        mode: { type: 'string', enum: ['inspect', 'clear'], description: 'Inspect or clear site storage' },
+        mode: {
+          type: 'string',
+          enum: ['inspect', 'clear'],
+          description: 'Inspect or clear site storage'
+        },
         targets: {
           type: 'array',
           items: { type: 'string', enum: ['cookies', 'localStorage', 'sessionStorage', 'cache'] },
           description: 'Storage targets to clear when mode="clear" (default all)'
         },
-        includeValues: { type: 'boolean', description: 'Include truncated cookie values when mode="inspect" (default false)' },
+        includeValues: {
+          type: 'boolean',
+          description: 'Include truncated cookie values when mode="inspect" (default false)'
+        },
         taskId: { type: 'string', description: 'Optional task ID' },
         tabId: { type: 'string', description: 'Optional tab ID' }
       },
@@ -899,13 +1050,20 @@ export const PHASOR_MCP_TOOLS: McpToolDefinition[] = [
     inputSchema: {
       type: 'object',
       properties: {
-        goal: { type: 'string', description: 'Clear description of what the browser subagent should accomplish' },
+        goal: {
+          type: 'string',
+          description: 'Clear description of what the browser subagent should accomplish'
+        },
         startUrl: { type: 'string', description: 'Optional URL to open first' },
-        expectedOutcome: { type: 'string', description: 'Explicit completion/verification criteria' },
+        expectedOutcome: {
+          type: 'string',
+          description: 'Explicit completion/verification criteria'
+        },
         maxSteps: { type: 'number', description: 'Optional step budget override (3-80)' },
         requireVisualVerification: {
           type: 'boolean',
-          description: 'Require final screenshot/visual verification and console/network error check'
+          description:
+            'Require final screenshot/visual verification and console/network error check'
         },
         taskId: { type: 'string', description: 'Optional task ID' }
       },
@@ -919,7 +1077,10 @@ export const PHASOR_MCP_TOOLS: McpToolDefinition[] = [
     inputSchema: {
       type: 'object',
       properties: {
-        includeMinimized: { type: 'boolean', description: 'Include minimized windows (default false)' }
+        includeMinimized: {
+          type: 'boolean',
+          description: 'Include minimized windows (default false)'
+        }
       }
     }
   },
@@ -929,7 +1090,10 @@ export const PHASOR_MCP_TOOLS: McpToolDefinition[] = [
     inputSchema: {
       type: 'object',
       properties: {
-        hwnd: { type: 'number', description: 'Window handle (HWND) from phasor_computer_list_windows' }
+        hwnd: {
+          type: 'number',
+          description: 'Window handle (HWND) from phasor_computer_list_windows'
+        }
       },
       required: ['hwnd']
     }
@@ -978,14 +1142,18 @@ export const PHASOR_MCP_TOOLS: McpToolDefinition[] = [
         y: { type: 'number' },
         button: { type: 'string', enum: ['left', 'right', 'middle'] },
         clickCount: { type: 'number', description: '1 for single click, 2 for double click' },
-        hwnd: { type: 'number', description: 'Optional window handle to focus and policy-check first' }
+        hwnd: {
+          type: 'number',
+          description: 'Optional window handle to focus and policy-check first'
+        }
       },
       required: ['x', 'y']
     }
   },
   {
     name: 'phasor_computer_type',
-    description: 'Type Unicode text into the currently focused desktop control (supports English & CJK).',
+    description:
+      'Type Unicode text into the currently focused desktop control (supports English & CJK).',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1022,8 +1190,7 @@ export const PHASOR_MCP_TOOLS: McpToolDefinition[] = [
   },
   {
     name: 'phasor_computer_drag',
-    description:
-      'Smoothly drag the mouse from (fromX, fromY) to (toX, toY) using native OS input.',
+    description: 'Smoothly drag the mouse from (fromX, fromY) to (toX, toY) using native OS input.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1059,7 +1226,10 @@ export const PHASOR_MCP_TOOLS: McpToolDefinition[] = [
       type: 'object',
       properties: {
         hwnd: { type: 'number', description: 'Target window HWND' },
-        ref: { type: 'string', description: 'Element ref from phasor_computer_ui_tree (e.g. "u12")' },
+        ref: {
+          type: 'string',
+          description: 'Element ref from phasor_computer_ui_tree (e.g. "u12")'
+        },
         action: { type: 'string', enum: ['click', 'type'] },
         text: { type: 'string', description: 'Text to type when action is "type"' },
         taskId: { type: 'string', description: 'Optional task ID for Process Tree audit replay' }
@@ -1089,7 +1259,8 @@ export const PHASOR_MCP_TOOLS: McpToolDefinition[] = [
       properties: {
         taskId: {
           type: 'string',
-          description: 'Optional current task ID (automatically inferred from PHASOR_TASK_ID when omitted)'
+          description:
+            'Optional current task ID (automatically inferred from PHASOR_TASK_ID when omitted)'
         },
         mode: {
           type: 'string',
@@ -1145,11 +1316,13 @@ export const PHASOR_MCP_TOOLS: McpToolDefinition[] = [
               },
               model: {
                 type: 'string',
-                description: 'Optional model override; omit to use the agent\'s configured default model'
+                description:
+                  "Optional model override; omit to use the agent's configured default model"
               },
               ref: {
                 type: 'string',
-                description: 'Optional short reference slug for this delegation (e.g. "codebuddy-review-bugs-1")'
+                description:
+                  'Optional short reference slug for this delegation (e.g. "codebuddy-review-bugs-1")'
               }
             },
             required: ['agent', 'prompt']
@@ -1167,7 +1340,10 @@ export const PHASOR_MCP_TOOLS: McpToolDefinition[] = [
       type: 'object',
       properties: {
         parentTaskId: { type: 'string', description: 'Parent coordinator task ID' },
-        title: { type: 'string', description: 'Short worker role name (e.g. tax-rules, promo-tests)' },
+        title: {
+          type: 'string',
+          description: 'Short worker role name (e.g. tax-rules, promo-tests)'
+        },
         agentId: {
           type: 'string',
           description:
@@ -1179,16 +1355,26 @@ export const PHASOR_MCP_TOOLS: McpToolDefinition[] = [
           enum: ['shared_parent', 'isolated'],
           description: 'Defaults to shared_parent so workers collaborate in the same worktree'
         },
-        model: { type: 'string', description: 'Optional model override; omit to use the agent saved default' },
-        autoReportToParent: { type: 'boolean', description: 'Report result back to parent when done (default true)' },
-        autoWakeParent: { type: 'boolean', description: 'Wake coordinator parent once all workers finish (default true)' }
+        model: {
+          type: 'string',
+          description: 'Optional model override; omit to use the agent saved default'
+        },
+        autoReportToParent: {
+          type: 'boolean',
+          description: 'Report result back to parent when done (default true)'
+        },
+        autoWakeParent: {
+          type: 'boolean',
+          description: 'Wake coordinator parent once all workers finish (default true)'
+        }
       },
       required: ['parentTaskId', 'title', 'agentId', 'prompt']
     }
   },
   {
     name: 'phasor_list_workers',
-    description: 'List all collaborating worker sub-topics spawned under a parent task with their live status and latest reply.',
+    description:
+      'List all collaborating worker sub-topics spawned under a parent task with their live status and latest reply.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1346,7 +1532,9 @@ async function executeToolCall(
         ...(typeof args.useWorktree === 'boolean' ? { useWorktree: args.useWorktree } : {})
       });
       if (!parsed.success) {
-        return toolError(`Invalid create_task arguments: ${JSON.stringify(parsed.error.flatten())}`);
+        return toolError(
+          `Invalid create_task arguments: ${JSON.stringify(parsed.error.flatten())}`
+        );
       }
       const task = runtime.createTask(parsed.data);
       let run = null;
@@ -1354,7 +1542,9 @@ async function executeToolCall(
         run = runtime.startRun(task.id, {
           agentId: task.activeAgentId,
           prompt: promptText,
-          ...(typeof args.model === 'string' && args.model.trim() ? { model: args.model.trim() } : {})
+          ...(typeof args.model === 'string' && args.model.trim()
+            ? { model: args.model.trim() }
+            : {})
         });
       }
       return toolSuccess({ task, run });
@@ -1398,9 +1588,7 @@ async function executeToolCall(
       const parsed = HandoverInputSchema.safeParse({
         targetAgentId: args.targetAgentId,
         ...(args.reason ? { reason: args.reason } : {}),
-        ...(args.additionalInstruction
-          ? { additionalInstruction: args.additionalInstruction }
-          : {})
+        ...(args.additionalInstruction ? { additionalInstruction: args.additionalInstruction } : {})
       });
       if (!parsed.success) {
         return toolError(`Invalid handover arguments: ${JSON.stringify(parsed.error.flatten())}`);
@@ -1420,7 +1608,9 @@ async function executeToolCall(
         skillId !== 'phasor-browser' &&
         skillId !== 'phasor-computer'
       ) {
-        return toolError('Invalid skillId. Expected phasor-orchestration, phasor-browser, or phasor-computer.');
+        return toolError(
+          'Invalid skillId. Expected phasor-orchestration, phasor-browser, or phasor-computer.'
+        );
       }
       return toolSuccess(runtime.getBuiltinSkillGuide(skillId));
     }
@@ -1666,7 +1856,9 @@ async function executeToolCall(
           agentId,
           prompt,
           worktreeMode: args.worktreeMode === 'isolated' ? 'isolated' : 'shared_parent',
-          ...(typeof args.model === 'string' && args.model.trim() ? { model: args.model.trim() } : {}),
+          ...(typeof args.model === 'string' && args.model.trim()
+            ? { model: args.model.trim() }
+            : {}),
           autoReportToParent: args.autoReportToParent !== false,
           autoWakeParent: args.autoWakeParent !== false
         });
@@ -1678,7 +1870,7 @@ async function executeToolCall(
           model: worker.activeModel,
           worktreeMode: worker.worktreeMode,
           worktreePath: worker.worktreePath,
-          note: 'Sub-topic worker started asynchronously. Do NOT poll phasor_list_workers or sleep — briefly tell the user what sub-topics were opened and end your turn immediately. Phasor will automatically deliver all workers\' reports and wake you up for final synthesis once all finish.'
+          note: "Sub-topic worker started asynchronously. Do NOT poll phasor_list_workers or sleep — briefly tell the user what sub-topics were opened and end your turn immediately. Phasor will automatically deliver all workers' reports and wake you up for final synthesis once all finish."
         });
       } catch (err) {
         return toolError(err instanceof Error ? err.message : String(err));
@@ -1695,7 +1887,9 @@ async function executeToolCall(
           const runs = runtime.listRuns(w.id);
           const latestRun = runs[runs.length - 1] ?? null;
           const nodes = runtime.listTreeNodes(w.id);
-          const lastMsg = [...nodes].reverse().find((n) => n.type === 'message' && n.content.trim());
+          const lastMsg = [...nodes]
+            .reverse()
+            .find((n) => n.type === 'message' && n.content.trim());
           return {
             workerTaskId: w.id,
             title: w.title,
@@ -1737,12 +1931,29 @@ async function executeToolCall(
       const query = typeof args.query === 'string' ? args.query.trim() : '';
       if (!query) return toolError('Missing required argument: query');
       const providerRaw = typeof args.provider === 'string' ? args.provider : undefined;
-      const validProviders = new Set(['auto', 'bing', 'duckduckgo', 'tavily', 'bocha', 'brave', 'searxng']);
+      const validProviders = new Set([
+        'auto',
+        'bing',
+        'duckduckgo',
+        'tavily',
+        'bocha',
+        'brave',
+        'searxng'
+      ]);
       const res = await runtime.executeWebSearch({
         query,
         ...(typeof args.maxResults === 'number' ? { maxResults: args.maxResults } : {}),
         ...(providerRaw && validProviders.has(providerRaw)
-          ? { provider: providerRaw as 'auto' | 'bing' | 'duckduckgo' | 'tavily' | 'bocha' | 'brave' | 'searxng' }
+          ? {
+              provider: providerRaw as
+                | 'auto'
+                | 'bing'
+                | 'duckduckgo'
+                | 'tavily'
+                | 'bocha'
+                | 'brave'
+                | 'searxng'
+            }
           : {})
       });
       if (!res.ok) return toolError(res.error || 'Web search failed');
@@ -1763,13 +1974,17 @@ async function executeToolCall(
     case 'phasor_delegate_agents': {
       const rawTasks = Array.isArray(args.tasks) ? args.tasks : [];
       if (rawTasks.length === 0) {
-        return toolError('Missing required argument: tasks (must be a non-empty array of { agent, prompt })');
+        return toolError(
+          'Missing required argument: tasks (must be a non-empty array of { agent, prompt })'
+        );
       }
       const normalizedTasks = rawTasks
         .map((item) => {
           if (!item || typeof item !== 'object') return null;
           const obj = item as Record<string, unknown>;
-          const agent = String(obj.agent ?? obj.agentId ?? '').replace(/^@/, '').trim();
+          const agent = String(obj.agent ?? obj.agentId ?? '')
+            .replace(/^@/, '')
+            .trim();
           const prompt = String(obj.prompt ?? obj.instruction ?? '').trim();
           if (!agent || !prompt) return null;
           const id = typeof obj.id === 'string' && obj.id.trim() ? obj.id.trim() : undefined;
@@ -1778,9 +1993,7 @@ async function executeToolCall(
             : Array.isArray(obj.depends_on)
               ? obj.depends_on
               : [];
-          const dependsOn = rawDeps
-            .map((d) => String(d ?? '').trim())
-            .filter((d) => d.length > 0);
+          const dependsOn = rawDeps.map((d) => String(d ?? '').trim()).filter((d) => d.length > 0);
           const capability: 'readOnly' | 'write' =
             obj.capability === 'readOnly' || obj.readOnly === true ? 'readOnly' : 'write';
           const model = typeof obj.model === 'string' && obj.model.trim() ? obj.model.trim() : null;
@@ -1801,7 +2014,9 @@ async function executeToolCall(
         return toolError('Each item in tasks must include non-empty "agent" and "prompt" fields.');
       }
 
-      const hasDeps = normalizedTasks.some((t) => Array.isArray(t.dependsOn) && t.dependsOn.length > 0);
+      const hasDeps = normalizedTasks.some(
+        (t) => Array.isArray(t.dependsOn) && t.dependsOn.length > 0
+      );
       const mode: 'parallel' | 'pipeline' | 'dag' | 'loop' =
         args.mode === 'loop'
           ? 'loop'
@@ -1824,8 +2039,7 @@ async function executeToolCall(
         });
         return toolSuccess({
           ...result,
-          note:
-            'Delegated worker(s) are now running in the background. Conclude this turn briefly without polling; Phasor will deliver each worker\'s complete report and automatically wake you once all delegated workers finish.'
+          note: "Delegated worker(s) are now running in the background. Conclude this turn briefly without polling; Phasor will deliver each worker's complete report and automatically wake you once all delegated workers finish."
         });
       } catch (err) {
         return toolError(err instanceof Error ? err.message : String(err));
@@ -1889,7 +2103,7 @@ export async function handleMcpJsonRpc(
 ): Promise<McpJsonRpcResponse | null> {
   const id = req.id ?? null;
 
-  if (!req || req.jsonrpc !== '2.0' || typeof req.method !== 'string') {
+  if (req?.jsonrpc !== '2.0' || typeof req.method !== 'string') {
     return {
       jsonrpc: '2.0',
       id,

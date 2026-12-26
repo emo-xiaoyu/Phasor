@@ -41,13 +41,7 @@ interface CommandPaletteItem {
   onSelect: () => void;
 }
 
-export function CommandPaletteModal({
-  open,
-  onClose
-}: {
-  open: boolean;
-  onClose: () => void;
-}) {
+export function CommandPaletteModal({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { locale, toggleLocale } = useI18n();
   const isZh = locale === 'zh';
 
@@ -177,7 +171,9 @@ export function CommandPaletteModal({
         id: 'act-new-task',
         section: 'actions',
         title: isZh ? '新建任务（隔离 Worktree）' : 'New Task (Isolated Worktree)',
-        subtitle: isZh ? '创建带分支与仓库隔离的新任务' : 'Create a workspace task with optional Git Worktree',
+        subtitle: isZh
+          ? '创建带分支与仓库隔离的新任务'
+          : 'Create a workspace task with optional Git Worktree',
         shortcut: 'Ctrl+N',
         icon: <Plus className="h-3.5 w-3.5 text-sky-600" />,
         keywords: 'new task create worktree 新建 任务',
@@ -321,9 +317,24 @@ export function CommandPaletteModal({
       en: string;
       swatches: string[];
     }> = [
-      { id: 'porcelain', zh: '宣瓷暖雾 (Warm Alabaster)', en: 'Warm Alabaster', swatches: ['#F6F4EF', '#FFFDF9', '#9A5B25'] },
-      { id: 'frost', zh: '曜瓷冰蓝 (Obsidian Frost)', en: 'Obsidian Frost', swatches: ['#EEF2F7', '#FFFFFF', '#2563EB'] },
-      { id: 'slate', zh: '瑞士石墨 (Swiss Graphite)', en: 'Swiss Graphite', swatches: ['#F3F3F1', '#FFFFFF', '#27272A'] }
+      {
+        id: 'porcelain',
+        zh: '宣瓷暖雾 (Warm Alabaster)',
+        en: 'Warm Alabaster',
+        swatches: ['#F6F4EF', '#FFFDF9', '#9A5B25']
+      },
+      {
+        id: 'frost',
+        zh: '曜瓷冰蓝 (Obsidian Frost)',
+        en: 'Obsidian Frost',
+        swatches: ['#EEF2F7', '#FFFFFF', '#2563EB']
+      },
+      {
+        id: 'slate',
+        zh: '瑞士石墨 (Swiss Graphite)',
+        en: 'Swiss Graphite',
+        swatches: ['#F3F3F1', '#FFFFFF', '#27272A']
+      }
     ];
     for (const surf of builtinSurfaces) {
       const label = isZh ? `主题：${surf.zh}` : `Theme: ${surf.en}`;
@@ -350,7 +361,12 @@ export function CommandPaletteModal({
       }
     }
     for (const th of pluginThemes) {
-      const thName = typeof th.name === 'string' ? th.name : isZh ? th.name.zh || th.name.en : th.name.en || th.name.zh;
+      const thName =
+        typeof th.name === 'string'
+          ? th.name
+          : isZh
+            ? th.name.zh || th.name.en
+            : th.name.en || th.name.zh;
       const label = isZh ? `插件主题：${thName}` : `Plugin Theme: ${thName}`;
       if (matchText(`${label} ${th.pluginId} ${th.themeId} theme 主题 配色`)) {
         const isCurrent = activePluginKey === th.key;
@@ -384,7 +400,9 @@ export function CommandPaletteModal({
     const candidateTasks = tasks
       .filter((tItem) => includeArchived || !tItem.archived)
       .filter((tItem) =>
-        matchText(`${tItem.title} ${tItem.description} ${tItem.branchName} ${tItem.activeAgentId} ${tItem.repoPath}`)
+        matchText(
+          `${tItem.title} ${tItem.description} ${tItem.branchName} ${tItem.activeAgentId} ${tItem.repoPath}`
+        )
       )
       .slice(0, q ? 8 : 5);
 
@@ -491,7 +509,9 @@ export function CommandPaletteModal({
         setSelectedIndex((prev) => (items.length === 0 ? 0 : (prev + 1) % items.length));
       } else if (e.key === 'ArrowUp') {
         e.preventDefault();
-        setSelectedIndex((prev) => (items.length === 0 ? 0 : (prev - 1 + items.length) % items.length));
+        setSelectedIndex((prev) =>
+          items.length === 0 ? 0 : (prev - 1 + items.length) % items.length
+        );
       } else if (e.key === 'Enter' && items[selectedIndex]) {
         e.preventDefault();
         items[selectedIndex].onSelect();

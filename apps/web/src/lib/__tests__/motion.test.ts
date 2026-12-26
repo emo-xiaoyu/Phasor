@@ -14,9 +14,9 @@ import {
   modalPanelVariants,
   popoverDownVariants,
   popoverUpVariants,
-  sheetBottomVariants,
   SILK_EASE,
   SILK_EXIT_EASE,
+  sheetBottomVariants,
   silkGentleSpring,
   silkModalSpring,
   silkPanelSpring,
@@ -28,12 +28,7 @@ import {
 
 describe('Porcelain Silk Motion System primitives', () => {
   it('defines high-damping zero-wobble springs in the Crisp & Taut tier', () => {
-    for (const spring of [
-      silkSnappySpring,
-      silkPanelSpring,
-      silkModalSpring,
-      silkGentleSpring
-    ]) {
+    for (const spring of [silkSnappySpring, silkPanelSpring, silkModalSpring, silkGentleSpring]) {
       expect(spring).toMatchObject({ type: 'spring' });
       const s = spring as { stiffness: number; damping: number; mass: number };
       expect(s.stiffness).toBeGreaterThanOrEqual(300);

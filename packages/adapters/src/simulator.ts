@@ -38,8 +38,18 @@ export const simulatorAdapter: AgentAdapter = {
   },
   defaultModel: 'sim-standard',
   models: [
-    { id: 'sim-standard', label: 'Phasor Sim Standard', isDefault: true, supportedEfforts: ['low', 'medium', 'high'] },
-    { id: 'sim-deep', label: 'Phasor Sim DeepCheck', isDefault: false, supportedEfforts: ['low', 'medium', 'high'] }
+    {
+      id: 'sim-standard',
+      label: 'Phasor Sim Standard',
+      isDefault: true,
+      supportedEfforts: ['low', 'medium', 'high']
+    },
+    {
+      id: 'sim-deep',
+      label: 'Phasor Sim DeepCheck',
+      isDefault: false,
+      supportedEfforts: ['low', 'medium', 'high']
+    }
   ],
   async run(ctx) {
     const activeModel = ctx.model ?? 'sim-standard';
@@ -55,7 +65,8 @@ export const simulatorAdapter: AgentAdapter = {
       ctx.emit({
         type: 'rate_limited',
         title: 'Simulated Quota Ceiling',
-        content: 'Active profile hit simulated rate limit. Use Handover to switch profile or agent seamlessly.'
+        content:
+          'Active profile hit simulated rate limit. Use Handover to switch profile or agent seamlessly.'
       });
       return;
     }

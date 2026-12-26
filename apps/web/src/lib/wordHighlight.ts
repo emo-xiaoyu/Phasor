@@ -138,7 +138,7 @@ export function splitSegmentByWordMatches(
   fullLineText: string,
   segmentStartOffset: number
 ): WordMatchSpan[] {
-  if (!word || !segmentText || !segmentText.includes(word)) {
+  if (!word || !segmentText?.includes(word)) {
     return [{ text: segmentText, isMatch: false, startOffset: segmentStartOffset }];
   }
 
@@ -155,7 +155,9 @@ export function splitSegmentByWordMatches(
     const absEnd = absStart + wordLen;
     const prevChar = absStart > 0 ? fullLineText[absStart - 1] : undefined;
     const nextChar = absEnd < fullLineText.length ? fullLineText[absEnd] : undefined;
-    const boundaryOk = isCjkWord ? true : !ASCII_WORD_CHAR.test(prevChar ?? '') && !ASCII_WORD_CHAR.test(nextChar ?? '');
+    const boundaryOk = isCjkWord
+      ? true
+      : !ASCII_WORD_CHAR.test(prevChar ?? '') && !ASCII_WORD_CHAR.test(nextChar ?? '');
 
     if (boundaryOk) {
       if (idx > cursor) {
@@ -203,7 +205,7 @@ export function findWordOccurrencesInLines(
   const lineNumbers: number[] = [];
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i];
-    if (!line || !line.includes(word)) continue;
+    if (!line?.includes(word)) continue;
     const parts = splitSegmentByWordMatches(line, word, line, 0);
     let lineHits = 0;
     for (const p of parts) {

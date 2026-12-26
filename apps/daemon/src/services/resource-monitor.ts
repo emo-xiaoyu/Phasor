@@ -265,7 +265,7 @@ export function evaluateResourceAlerts(
   }
 
   if (snapshot.diskUsedPercent >= settings.diskWarnPercent) {
-    const freeGb = (snapshot.diskFreeBytes / (1024 ** 3)).toFixed(1);
+    const freeGb = (snapshot.diskFreeBytes / 1024 ** 3).toFixed(1);
     alerts.push({
       level: snapshot.diskUsedPercent >= 96 ? 'critical' : 'warning',
       kind: 'disk',
@@ -274,7 +274,7 @@ export function evaluateResourceAlerts(
   }
 
   for (const task of snapshot.tasks) {
-    const memGb = task.memoryBytes / (1024 ** 3);
+    const memGb = task.memoryBytes / 1024 ** 3;
     if (memGb >= 4) {
       alerts.push({
         level: memGb >= 8 ? 'critical' : 'warning',
@@ -516,8 +516,7 @@ export class ResourceMonitorService {
     let total = 0;
     for (const cpu of cpus) {
       idle += cpu.times.idle;
-      total +=
-        cpu.times.user + cpu.times.nice + cpu.times.sys + cpu.times.irq + cpu.times.idle;
+      total += cpu.times.user + cpu.times.nice + cpu.times.sys + cpu.times.irq + cpu.times.idle;
     }
 
     let cpuPercent = 0;
@@ -545,9 +544,7 @@ export class ResourceMonitorService {
       // Ignore unsupported statfs environments
     }
     const diskUsedPercent =
-      diskTotalBytes > 0
-        ? clampPct(((diskTotalBytes - diskFreeBytes) / diskTotalBytes) * 100)
-        : 0;
+      diskTotalBytes > 0 ? clampPct(((diskTotalBytes - diskFreeBytes) / diskTotalBytes) * 100) : 0;
 
     const daemonMem = process.memoryUsage().rss;
     const timestamp = new Date().toISOString();

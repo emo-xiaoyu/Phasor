@@ -115,7 +115,9 @@ export function computeMilestones(input: ComputeMilestonesInput): MilestoneSumma
     input.tasks.some((t) => Boolean(t.repoPath && t.repoPath.trim().length > 0));
 
   const spatialViewDone =
-    input.canvasItemsCount > 0 || Boolean(flags.visitedBoardOrCanvas) || Boolean(flags.openedInspector);
+    input.canvasItemsCount > 0 ||
+    Boolean(flags.visitedBoardOrCanvas) ||
+    Boolean(flags.openedInspector);
 
   const personalBotDone =
     Boolean(input.botState.status.enabled) || (input.botState.messages ?? []).length > 0;

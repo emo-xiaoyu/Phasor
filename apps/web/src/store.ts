@@ -89,7 +89,13 @@ export type SidebarTab = 'bot' | 'sessions' | 'tasks';
 export type BotSectionTab = 'chat' | 'alerts' | 'briefings' | 'playbooks' | 'memories';
 export type BotTargetSelection = { kind: 'bot'; id: string } | { kind: 'group'; id: string };
 export type InspectorTab = 'files' | 'diff' | 'tree' | 'preview' | 'terminal';
-export const INSPECTOR_PANEL_ORDER: InspectorTab[] = ['files', 'diff', 'tree', 'preview', 'terminal'];
+export const INSPECTOR_PANEL_ORDER: InspectorTab[] = [
+  'files',
+  'diff',
+  'tree',
+  'preview',
+  'terminal'
+];
 export type SettingsTab =
   | 'bot'
   | 'agents'
@@ -157,7 +163,13 @@ export function playPhasorChime(
     }
     const t0 = ctx.currentTime;
 
-    const scheduleNote = (freq: number, start: number, dur: number, peak: number, type: OscillatorType = 'sine') => {
+    const scheduleNote = (
+      freq: number,
+      start: number,
+      dur: number,
+      peak: number,
+      type: OscillatorType = 'sine'
+    ) => {
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
       osc.type = type;
@@ -173,7 +185,9 @@ export function playPhasorChime(
 
     if (preset === 'harmonic') {
       const freqs = kind === 'warning' ? [440, 523.25, 659.25] : [523.25, 659.25, 783.99];
-      freqs.forEach((f, i) => scheduleNote(f, t0 + i * 0.045, 0.34, 0.035, 'triangle'));
+      freqs.forEach((f, i) => {
+        scheduleNote(f, t0 + i * 0.045, 0.34, 0.035, 'triangle');
+      });
     } else if (preset === 'sonar') {
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
@@ -195,7 +209,9 @@ export function playPhasorChime(
           : kind === 'warning'
             ? [587.33, 493.88]
             : [587.33, 880];
-      notes.forEach((f, i) => scheduleNote(f, t0 + i * 0.075, 0.24, 0.045, 'sine'));
+      notes.forEach((f, i) => {
+        scheduleNote(f, t0 + i * 0.075, 0.24, 0.045, 'sine');
+      });
     }
   } catch {
     // Ignore audio errors
@@ -227,10 +243,7 @@ function maybeNotifyUser(
   }
 }
 
-export function normalizeOpticalSkin(
-  pref: DanmakuSkin,
-  kind: DanmakuItem['kind']
-): OpticalSkin {
+export function normalizeOpticalSkin(pref: DanmakuSkin, kind: DanmakuItem['kind']): OpticalSkin {
   if (pref === 'prism' || pref === 'glass') return 'prism';
   if (pref === 'cyber' || pref === 'neon') return 'cyber';
   if (pref === 'aurora' || pref === 'banner') return 'aurora';
@@ -241,10 +254,7 @@ export function normalizeOpticalSkin(
   return 'prism';
 }
 
-export function normalizeOpticalMode(
-  pref: DanmakuMode,
-  kind: DanmakuItem['kind']
-): OpticalMode {
+export function normalizeOpticalMode(pref: DanmakuMode, kind: DanmakuItem['kind']): OpticalMode {
   if (pref === 'island' || pref === 'popup') return 'island';
   if (pref === 'stream' || pref === 'floating') return 'stream';
   if (pref === 'stack') return 'stack';
@@ -264,7 +274,12 @@ function bumpTaskWsVersion(taskId: string): void {
   taskWsVersion.set(taskId, (taskWsVersion.get(taskId) ?? 0) + 1);
 }
 
-const TERMINAL_RUN_STATUSES = new Set<Run['status']>(['completed', 'failed', 'cancelled', 'rate_limited']);
+const TERMINAL_RUN_STATUSES = new Set<Run['status']>([
+  'completed',
+  'failed',
+  'cancelled',
+  'rate_limited'
+]);
 
 export function mergeFetchedRunsWithLive(fetched: Run[], live: Run[] | undefined): Run[] {
   if (!live || live.length === 0) return fetched;
@@ -279,7 +294,10 @@ export function mergeFetchedRunsWithLive(fetched: Run[], live: Run[] | undefined
     if (lTerminal && !fTerminal) return lRun;
     if (!lTerminal && fTerminal) return fRun;
     if (lRun.endedAt && !fRun.endedAt) return lRun;
-    if ((lRun.outputTokens ?? 0) > (fRun.outputTokens ?? 0) || (lRun.contextUsedTokens ?? 0) > (fRun.contextUsedTokens ?? 0)) {
+    if (
+      (lRun.outputTokens ?? 0) > (fRun.outputTokens ?? 0) ||
+      (lRun.contextUsedTokens ?? 0) > (fRun.contextUsedTokens ?? 0)
+    ) {
       return lRun;
     }
     return fRun;
@@ -292,7 +310,10 @@ export function mergeFetchedRunsWithLive(fetched: Run[], live: Run[] | undefined
   return merged;
 }
 
-export function mergeFetchedNodesWithLive(fetched: EventNode[], live: EventNode[] | undefined): EventNode[] {
+export function mergeFetchedNodesWithLive(
+  fetched: EventNode[],
+  live: EventNode[] | undefined
+): EventNode[] {
   if (!live || live.length === 0) return fetched;
   const liveById = new Map(live.map((n) => [n.id, n]));
   const seen = new Set<string>();
@@ -333,15 +354,8 @@ function evictInactiveTaskPayloads(params: {
   filesByTask: Record<string, string[]>;
   hydratedTaskIds: Record<string, boolean>;
 } {
-  const {
-    accessOrder,
-    touchedIds,
-    selectedTaskId,
-    viewMode,
-    tasks,
-    runsByTask,
-    canvasItems
-  } = params;
+  const { accessOrder, touchedIds, selectedTaskId, viewMode, tasks, runsByTask, canvasItems } =
+    params;
 
   const nextOrder = [
     ...touchedIds.filter(Boolean),
@@ -366,10 +380,7 @@ function evictInactiveTaskPayloads(params: {
     }
   }
   for (const t of tasks) {
-    if (
-      t.status === 'running' ||
-      (runsByTask[t.id] ?? []).some((r) => r.status === 'running')
-    ) {
+    if (t.status === 'running' || (runsByTask[t.id] ?? []).some((r) => r.status === 'running')) {
       pinned.add(t.id);
     }
   }
@@ -512,7 +523,9 @@ function loadPersistedCanvasState(): PersistedCanvasState {
   }
 }
 
-function loadPersistedCanvasBoards(fallbackItems: CanvasWindowLayout[]): PersistedCanvasBoardsState {
+function loadPersistedCanvasBoards(
+  fallbackItems: CanvasWindowLayout[]
+): PersistedCanvasBoardsState {
   try {
     const raw = window.localStorage.getItem(CANVAS_BOARDS_STORAGE_KEY);
     if (raw) {
@@ -734,7 +747,12 @@ interface PhasorUiState {
   showInspector: boolean;
   showTerminal: boolean;
   highlightedNodeId: string | null;
-  chatFocusTarget: { taskId: string; nodeId: string | null; runId: string | null; seq: number } | null;
+  chatFocusTarget: {
+    taskId: string;
+    nodeId: string | null;
+    runId: string | null;
+    seq: number;
+  } | null;
   showQuotaModal: boolean;
   showCreateModal: boolean;
   createModalDefaultRepo: string | null;
@@ -787,7 +805,10 @@ interface PhasorUiState {
   createQuickSession: (repoPath?: string) => Promise<Task>;
   promoteSessionToTask: (taskId: string) => Promise<void>;
   createSubTopic: (parentId: string, input?: Partial<CreateSubTopicInput>) => Promise<Task>;
-  mergeSubTopicToParent: (subTaskId: string, input?: Partial<MergeSubTopicBackInput>) => Promise<void>;
+  mergeSubTopicToParent: (
+    subTaskId: string,
+    input?: Partial<MergeSubTopicBackInput>
+  ) => Promise<void>;
   promoteSubTopic: (subTaskId: string) => Promise<void>;
   openTopicTreeOnCanvas: (parentId: string) => void;
   setInspectorTab: (tab: InspectorTab) => void;
@@ -798,7 +819,12 @@ interface PhasorUiState {
   closeInspectorPanel: (tab: InspectorTab) => void;
   soloInspectorPanel: (tab: InspectorTab) => void;
   setShowTerminal: (open: boolean) => void;
-  pushDanmaku: (item: Omit<DanmakuItem, 'id' | 'skin' | 'mode' | 'lane' | 'createdAt'> & { skin?: OpticalSkin; mode?: OpticalMode }) => void;
+  pushDanmaku: (
+    item: Omit<DanmakuItem, 'id' | 'skin' | 'mode' | 'lane' | 'createdAt'> & {
+      skin?: OpticalSkin;
+      mode?: OpticalMode;
+    }
+  ) => void;
   dismissDanmaku: (id: string) => void;
   clearDanmaku: () => void;
   setHighlightedNodeId: (id: string | null) => void;
@@ -835,7 +861,11 @@ interface PhasorUiState {
   deleteQuota: (profileId: string) => Promise<void>;
   saveSettings: (patch: Partial<PhasorSettings>) => Promise<void>;
   setPreviewFile: (file: PreviewFileState | null) => void;
-  openFileInInspector: (taskId: string, filePath: string, options?: OpenFileOptions) => Promise<void>;
+  openFileInInspector: (
+    taskId: string,
+    filePath: string,
+    options?: OpenFileOptions
+  ) => Promise<void>;
   attachPickedBrowserElement: (taskId: string, element: PickedBrowserElement) => void;
   removePickedBrowserElement: (taskId: string, elementId: string) => void;
   clearPickedBrowserElements: (taskId: string) => void;
@@ -859,7 +889,11 @@ interface PhasorUiState {
   ensureCanvasInitialized: () => void;
   addTaskToCanvas: (taskId: string, position?: { x: number; y: number }, focus?: boolean) => void;
   removeTaskFromCanvas: (taskId: string) => void;
-  updateCanvasWindow: (taskId: string, patch: Partial<CanvasWindowLayout>, recordUndo?: boolean) => void;
+  updateCanvasWindow: (
+    taskId: string,
+    patch: Partial<CanvasWindowLayout>,
+    recordUndo?: boolean
+  ) => void;
   commitCanvasPositions: (
     updates: Array<{ taskId: string; x: number; y: number; width?: number; height?: number }>,
     recordUndo?: boolean
@@ -884,18 +918,23 @@ interface PhasorUiState {
     previewLang: 'html' | 'svg' | 'mermaid';
     sourceTaskId?: string | null;
   }) => void;
-  pinFileToCanvas: (input: {
-    taskId: string;
-    filePath: string;
-    diffMode?: boolean;
+  pinFileToCanvas: (input: { taskId: string; filePath: string; diffMode?: boolean }) => void;
+  pinBrowserToCanvas: (input: {
+    title?: string;
+    url: string;
+    sourceTaskId?: string | null;
   }) => void;
-  pinBrowserToCanvas: (input: { title?: string; url: string; sourceTaskId?: string | null }) => void;
   addCanvasPipeline: (sourceTaskId: string, targetTaskId: string, promptPrefix?: string) => void;
   removeCanvasPipeline: (id: string) => void;
   toggleCanvasPipeline: (id: string) => void;
   updateCanvasPipeline: (
     id: string,
-    patch: Partial<Pick<CanvasPipelineEdge, 'promptPrefix' | 'enabled' | 'lastTriggeredAt' | 'lastTriggeredRunId'>>
+    patch: Partial<
+      Pick<
+        CanvasPipelineEdge,
+        'promptPrefix' | 'enabled' | 'lastTriggeredAt' | 'lastTriggeredRunId'
+      >
+    >
   ) => void;
   triggerCanvasPipelineNow: (id: string) => Promise<boolean>;
   setCanvasBoardViewport: (boardId: string, viewport: CanvasBoardViewport) => void;
@@ -921,10 +960,16 @@ interface PhasorUiState {
   updateBotProfile: (id: string, patch: UpdateBotProfileInput) => Promise<BotProfile>;
   deleteBotProfile: (id: string) => Promise<void>;
   retryBotBootstrap: (id: string) => Promise<void>;
-  runBotAutomation: (botId: string, automationId: string) => Promise<{ ok: boolean; summary: string }>;
+  runBotAutomation: (
+    botId: string,
+    automationId: string
+  ) => Promise<{ ok: boolean; summary: string }>;
   retryBotJob: (jobId: string) => Promise<void>;
   cancelBotJob: (jobId: string) => Promise<void>;
-  resolveBotInboxItem: (id: string, input: { optionId?: string; decision?: string; note?: string }) => Promise<void>;
+  resolveBotInboxItem: (
+    id: string,
+    input: { optionId?: string; decision?: string; note?: string }
+  ) => Promise<void>;
   dismissBotInboxItem: (id: string) => Promise<void>;
   createBotGroup: (input: CreateBotGroupInput) => Promise<BotGroup>;
   updateBotGroup: (id: string, patch: UpdateBotGroupInput) => Promise<BotGroup>;
@@ -1115,7 +1160,8 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
   },
   showBotDock: false,
   showBotInspector:
-    typeof window !== 'undefined' && window.localStorage.getItem('phasor_bot_inspector_open') === '1',
+    typeof window !== 'undefined' &&
+    window.localStorage.getItem('phasor_bot_inspector_open') === '1',
   botDockTab: 'chat',
   activeBotTarget: { kind: 'bot', id: 'default-bot' },
 
@@ -1150,7 +1196,7 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
   setConnected: (connected) => set({ connected }),
   setViewMode: (viewMode) => set({ viewMode }),
   setSidebarTab: (sidebarTab) =>
-    set((state) => ({
+    set((_state) => ({
       sidebarTab,
       ...(sidebarTab === 'bot' ? { viewMode: 'chat' as const, showBotDock: false } : {})
     })),
@@ -1242,7 +1288,8 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
       }
       return { showInspector };
     }),
-  setInspectorWidth: (inspectorWidth) => set({ inspectorWidth: Math.max(380, Math.min(1120, inspectorWidth)) }),
+  setInspectorWidth: (inspectorWidth) =>
+    set({ inspectorWidth: Math.max(380, Math.min(1120, inspectorWidth)) }),
   setInspectorMaximized: (inspectorMaximized) => set({ inspectorMaximized }),
   toggleInspectorDockTab: (tab) =>
     set((state) => {
@@ -1256,7 +1303,9 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
         }
         return { inspectorPanels: next, inspectorTab: next[0] };
       }
-      const next = INSPECTOR_PANEL_ORDER.filter((p) => p === tab || state.inspectorPanels.includes(p));
+      const next = INSPECTOR_PANEL_ORDER.filter(
+        (p) => p === tab || state.inspectorPanels.includes(p)
+      );
       return { showInspector: true, inspectorPanels: next, inspectorTab: tab };
     }),
   closeInspectorPanel: (tab) =>
@@ -1270,7 +1319,8 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
         inspectorTab: state.inspectorTab === tab ? next[0] : state.inspectorTab
       };
     }),
-  soloInspectorPanel: (tab) => set({ showInspector: true, inspectorPanels: [tab], inspectorTab: tab }),
+  soloInspectorPanel: (tab) =>
+    set({ showInspector: true, inspectorPanels: [tab], inspectorTab: tab }),
   setShowTerminal: (showTerminal) => set({ showTerminal }),
   pushDanmaku: (item) => {
     const notif = get().settings.notifications;
@@ -1477,7 +1527,10 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
     set((state) => ({
       quotas: state.quotas.filter((q) => q.id !== profileId)
     }));
-    void api.listQuotas().then((quotas) => set({ quotas })).catch(() => {});
+    void api
+      .listQuotas()
+      .then((quotas) => set({ quotas }))
+      .catch(() => {});
   },
   async saveSettings(patch) {
     const res = await api.updateSettings(patch);
@@ -1487,7 +1540,9 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
   attachPickedBrowserElement: (taskId, element) =>
     set((s) => {
       const prev = s.pickedBrowserElementsByTask[taskId] ?? [];
-      const deduped = prev.filter((item) => item.id !== element.id && item.selector !== element.selector);
+      const deduped = prev.filter(
+        (item) => item.id !== element.id && item.selector !== element.selector
+      );
       return {
         pickedBrowserElementsByTask: {
           ...s.pickedBrowserElementsByTask,
@@ -1523,8 +1578,7 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
   async openFileInInspector(taskId, filePath, options) {
     const stateNow = get();
     const task = stateNow.tasks.find((t) => t.id === taskId);
-    const workspaceFiles =
-      stateNow.filesByTask[taskId] ?? (await get().refreshTaskFiles(taskId));
+    const workspaceFiles = stateNow.filesByTask[taskId] ?? (await get().refreshTaskFiles(taskId));
     const parsed = parseFileReference(filePath, {
       worktreePath: task?.worktreePath,
       repoPath: task?.repoPath,
@@ -1575,16 +1629,17 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
   },
 
   async bootstrap() {
-    const [agents, specialists, tasks, quotas, approvals, questions, settingsRes, botState] = await Promise.all([
-      api.getAgents(),
-      api.getSpecialists(),
-      api.listTasks(),
-      api.listQuotas(),
-      api.listApprovals(),
-      api.listQuestions(),
-      api.getSettings(),
-      api.getBotState()
-    ]);
+    const [agents, specialists, tasks, quotas, approvals, questions, settingsRes, botState] =
+      await Promise.all([
+        api.getAgents(),
+        api.getSpecialists(),
+        api.listTasks(),
+        api.listQuotas(),
+        api.listApprovals(),
+        api.listQuestions(),
+        api.getSettings(),
+        api.getBotState()
+      ]);
     const currentSelected = get().selectedTaskId;
     const nextSelected =
       currentSelected && tasks.some((t) => t.id === currentSelected)
@@ -1843,7 +1898,7 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
     );
     if (toFetch.length === 0) return;
 
-    toFetch.forEach((id) => inFlightHydrations.add(id));
+    for (const id of toFetch) inFlightHydrations.add(id);
     try {
       const results = await Promise.all(
         toFetch.map(async (id) => {
@@ -1910,7 +1965,7 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
         };
       });
     } finally {
-      toFetch.forEach((id) => inFlightHydrations.delete(id));
+      for (const id of toFetch) inFlightHydrations.delete(id);
     }
   },
 
@@ -2103,9 +2158,7 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
       set((state) => {
         const list = state.runsByTask[run.taskId] ?? [];
         const exists = list.some((r) => r.id === run.id);
-        const next = exists
-          ? list.map((r) => (r.id === run.id ? run : r))
-          : [...list, run];
+        const next = exists ? list.map((r) => (r.id === run.id ? run : r)) : [...list, run];
         return {
           runsByTask: { ...state.runsByTask, [run.taskId]: next }
         };
@@ -2129,7 +2182,11 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
             `${run.agentId}${run.model ? ` (${run.model})` : ''}`,
             s.general,
             s.notifications,
-            run.status === 'completed' ? 'milestone' : run.status === 'rate_limited' ? 'warning' : 'crit'
+            run.status === 'completed'
+              ? 'milestone'
+              : run.status === 'rate_limited'
+                ? 'warning'
+                : 'crit'
           );
         }
         if (s.voice?.ttsEngine === 'browser-tts') {
@@ -2157,10 +2214,20 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
           const isWitty = s.notifications.danmakuStyle === 'witty';
           const durSec =
             run.startedAt && run.endedAt
-              ? Math.max(1, Math.round((Date.parse(run.endedAt) - Date.parse(run.startedAt)) / 1000))
+              ? Math.max(
+                  1,
+                  Math.round((Date.parse(run.endedAt) - Date.parse(run.startedAt)) / 1000)
+                )
               : null;
           get().pushDanmaku({
-            badge: run.status === 'completed' ? (isWitty ? '名场面' : '完成') : run.status === 'rate_limited' ? '限流' : '异常',
+            badge:
+              run.status === 'completed'
+                ? isWitty
+                  ? '名场面'
+                  : '完成'
+                : run.status === 'rate_limited'
+                  ? '限流'
+                  : '异常',
             text:
               run.status === 'completed'
                 ? isWitty
@@ -2169,7 +2236,12 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
                 : run.status === 'rate_limited'
                   ? `${run.agentId} 触发额度上限，准备切换备用账号`
                   : `${run.agentId} 执行遇到异常，请查看过程树`,
-            kind: run.status === 'completed' ? 'milestone' : run.status === 'rate_limited' ? 'warning' : 'crit',
+            kind:
+              run.status === 'completed'
+                ? 'milestone'
+                : run.status === 'rate_limited'
+                  ? 'warning'
+                  : 'crit',
             agentId: run.agentId,
             taskId: run.taskId,
             metrics: durSec ? `${durSec}s` : undefined
@@ -2217,7 +2289,13 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
       });
       const s = get().settings;
       if (s.notifications.notifyOnApproval) {
-        maybeNotifyUser(`Phasor · Approval Required`, req.title, s.general, s.notifications, 'warning');
+        maybeNotifyUser(
+          `Phasor · Approval Required`,
+          req.title,
+          s.general,
+          s.notifications,
+          'warning'
+        );
       }
       if (s.voice?.ttsEngine === 'browser-tts' && s.voice.announceOnApproval) {
         speakPhasorNotice(
@@ -2282,7 +2360,10 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
       }));
     } else if (evt.event === 'agents.updated') {
       set({ agents: evt.payload });
-      void api.listQuotas().then((quotas) => set({ quotas })).catch(() => {});
+      void api
+        .listQuotas()
+        .then((quotas) => set({ quotas }))
+        .catch(() => {});
       void get().refreshProviderBalances(true);
     } else if (evt.event === 'agent.install.updated') {
       const job = evt.payload;
@@ -2595,7 +2676,10 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
   },
   async executeBotAction(input) {
     const res = await api.executeBotAction(input);
-    if (res.taskId && (input.kind === 'open_task' || input.kind === 'create_task' || input.kind === 'handover_task')) {
+    if (
+      res.taskId &&
+      (input.kind === 'open_task' || input.kind === 'create_task' || input.kind === 'handover_task')
+    ) {
       await get().selectTask(res.taskId);
       set({ viewMode: 'chat' });
     }
@@ -2642,7 +2726,9 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
         const nextTasks =
           updatedRun.status === 'cancelled' && !stillRunning
             ? state.tasks.map((t) =>
-                t.id === updatedRun.taskId && t.status === 'running' ? { ...t, status: 'review' as const } : t
+                t.id === updatedRun.taskId && t.status === 'running'
+                  ? { ...t, status: 'review' as const }
+                  : t
               )
             : state.tasks;
         return {
@@ -2733,9 +2819,7 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
         canvasInitialized: true,
         selectedTaskId: taskId,
         canvasLayoutVersion: state.canvasLayoutVersion + 1,
-        ...(focus
-          ? { canvasFocusSeq: { taskId, seq: (state.canvasFocusSeq?.seq ?? 0) + 1 } }
-          : {})
+        ...(focus ? { canvasFocusSeq: { taskId, seq: (state.canvasFocusSeq?.seq ?? 0) + 1 } } : {})
       });
       savePersistedCanvasState({
         items: nextItems,
@@ -2770,9 +2854,7 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
       canvasFuture: [],
       selectedTaskId: taskId,
       canvasLayoutVersion: state.canvasLayoutVersion + 1,
-      ...(focus
-        ? { canvasFocusSeq: { taskId, seq: (state.canvasFocusSeq?.seq ?? 0) + 1 } }
-        : {})
+      ...(focus ? { canvasFocusSeq: { taskId, seq: (state.canvasFocusSeq?.seq ?? 0) + 1 } } : {})
     });
     savePersistedCanvasState({
       items: nextItems,
@@ -2813,9 +2895,7 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
       ? [...state.canvasPast.slice(-(CANVAS_MAX_UNDO - 1)), state.canvasItems]
       : state.canvasPast;
     const needsSync =
-      patch.accent !== undefined ||
-      patch.minimized !== undefined ||
-      patch.zIndex !== undefined;
+      patch.accent !== undefined || patch.minimized !== undefined || patch.zIndex !== undefined;
 
     set({
       canvasItems: nextItems,
@@ -2899,7 +2979,8 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
         y: 40,
         width: 620,
         height: 520,
-        accent: prev?.accent ?? CANVAS_DEFAULT_ACCENTS[idx % CANVAS_DEFAULT_ACCENTS.length] ?? 'slate',
+        accent:
+          prev?.accent ?? CANVAS_DEFAULT_ACCENTS[idx % CANVAS_DEFAULT_ACCENTS.length] ?? 'slate',
         minimized: false,
         zIndex: idx + 1
       };
@@ -3040,7 +3121,8 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
 
   addCanvasWidget(input) {
     const state = get();
-    const id = input.id ?? `widget-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+    const id =
+      input.id ?? `widget-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
     const nextWidget: CanvasWidgetItem = { ...input, id };
     const nextWidgets = [...state.canvasWidgets, nextWidget];
     const nextBoards = state.canvasBoards.map((b) =>
@@ -3204,9 +3286,7 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
 
   updateCanvasPipeline(id, patch) {
     const state = get();
-    const nextPipelines = state.canvasPipelines.map((p) =>
-      p.id === id ? { ...p, ...patch } : p
-    );
+    const nextPipelines = state.canvasPipelines.map((p) => (p.id === id ? { ...p, ...patch } : p));
     const nextBoards = state.canvasBoards.map((b) =>
       b.id === state.activeCanvasBoardId
         ? { ...b, items: state.canvasItems, widgets: state.canvasWidgets, pipelines: nextPipelines }
@@ -3260,9 +3340,7 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
     ) {
       return;
     }
-    const nextBoards = state.canvasBoards.map((b) =>
-      b.id === boardId ? { ...b, viewport } : b
-    );
+    const nextBoards = state.canvasBoards.map((b) => (b.id === boardId ? { ...b, viewport } : b));
     set({ canvasBoards: nextBoards });
     savePersistedCanvasBoards({ activeBoardId: state.activeCanvasBoardId, boards: nextBoards });
   },
@@ -3272,7 +3350,12 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
     const cleanName = name.trim() || `画布 ${state.canvasBoards.length + 1}`;
     const savedBoards = state.canvasBoards.map((b) =>
       b.id === state.activeCanvasBoardId
-        ? { ...b, items: state.canvasItems, widgets: state.canvasWidgets, pipelines: state.canvasPipelines }
+        ? {
+            ...b,
+            items: state.canvasItems,
+            widgets: state.canvasWidgets,
+            pipelines: state.canvasPipelines
+          }
         : b
     );
     const nextBoard: CanvasBoardWorkspace = {
@@ -3302,7 +3385,12 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
     if (boardId === state.activeCanvasBoardId) return;
     const savedBoards = state.canvasBoards.map((b) =>
       b.id === state.activeCanvasBoardId
-        ? { ...b, items: state.canvasItems, widgets: state.canvasWidgets, pipelines: state.canvasPipelines }
+        ? {
+            ...b,
+            items: state.canvasItems,
+            widgets: state.canvasWidgets,
+            pipelines: state.canvasPipelines
+          }
         : b
     );
     const target = savedBoards.find((b) => b.id === boardId);
@@ -3336,7 +3424,9 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
     const clean = name.trim();
     if (!clean) return;
     const state = get();
-    const nextBoards = state.canvasBoards.map((b) => (b.id === boardId ? { ...b, name: clean } : b));
+    const nextBoards = state.canvasBoards.map((b) =>
+      b.id === boardId ? { ...b, name: clean } : b
+    );
     set({ canvasBoards: nextBoards });
     savePersistedCanvasBoards({ activeBoardId: state.activeCanvasBoardId, boards: nextBoards });
   },
@@ -3348,7 +3438,7 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
     const nextActive =
       state.activeCanvasBoardId === boardId
         ? nextBoards[0]
-        : nextBoards.find((b) => b.id === state.activeCanvasBoardId) ?? nextBoards[0];
+        : (nextBoards.find((b) => b.id === state.activeCanvasBoardId) ?? nextBoards[0]);
     set({
       canvasBoards: nextBoards,
       activeCanvasBoardId: nextActive.id,

@@ -1,6 +1,9 @@
-import { describe, expect, it, vi } from 'vitest';
 import { getSlashCommandsForAgent, resolveProviderEndpointForAgent } from '@phasor/protocol';
+import { describe, expect, it, vi } from 'vitest';
 import {
+  type AdapterDeltaEvent,
+  type AdapterRunContext,
+  type AdapterStreamEvent,
   buildWorkBuddyMcpConfigJson,
   createWorkBuddyStreamState,
   detectAgents,
@@ -9,10 +12,7 @@ import {
   processWorkBuddyStreamLine,
   readWorkBuddyLocalCatalog,
   resolveWorkBuddyCliPath,
-  workbuddyAdapter,
-  type AdapterDeltaEvent,
-  type AdapterRunContext,
-  type AdapterStreamEvent
+  workbuddyAdapter
 } from '../index.js';
 
 function makeMockCtx() {
@@ -73,9 +73,11 @@ describe('WorkBuddy Adapter & Protocol Registration', () => {
     const { ctx } = makeMockCtx();
     const raw = buildWorkBuddyMcpConfigJson(ctx);
     expect(raw).toBeTruthy();
-    const parsed = JSON.parse(raw!) as { mcpServers: Record<string, { env?: Record<string, string> }> };
+    const parsed = JSON.parse(raw!) as {
+      mcpServers: Record<string, { env?: Record<string, string> }>;
+    };
     expect(parsed.mcpServers['phasor-workbench']).toBeDefined();
-    expect(parsed.mcpServers['phasor_workbench']).toBeUndefined();
+    expect(parsed.mcpServers.phasor_workbench).toBeUndefined();
     expect(parsed.mcpServers['phasor-workbench'].env?.PHASOR_TASK_ID).toBe('task-42');
   });
 
@@ -101,7 +103,10 @@ describe('WorkBuddy Adapter & Protocol Registration', () => {
     processWorkBuddyStreamLine(
       JSON.stringify({
         type: 'stream_event',
-        event: { type: 'content_block_delta', delta: { type: 'thinking_delta', thinking: 'Checking files...' } }
+        event: {
+          type: 'content_block_delta',
+          delta: { type: 'thinking_delta', thinking: 'Checking files...' }
+        }
       }),
       state,
       ctx
@@ -256,7 +261,11 @@ describe('WorkBuddy Adapter & Protocol Registration', () => {
               name: 'DeferExecuteTool',
               input: {
                 toolName: 'mcp__phasor-workbench__phasor_delegate_agents',
-                params: { mode: 'dag', summary: 'Create and review', tasks: [{ id: 't1', agent: 'claude' }] }
+                params: {
+                  mode: 'dag',
+                  summary: 'Create and review',
+                  tasks: [{ id: 't1', agent: 'claude' }]
+                }
               }
             }
           ]

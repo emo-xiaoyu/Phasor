@@ -2,8 +2,8 @@ import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
 import { DEFAULT_SETTINGS } from '@phasor/protocol';
+import { afterEach, describe, expect, it } from 'vitest';
 import type { WebSocket } from 'ws';
 import { PhasorRuntime } from '../runtime.js';
 import { createDaemonApp } from '../server.js';
@@ -112,10 +112,19 @@ describe('Phasor Built-in Browser P0/P1/P2 Architecture Upgrades', () => {
               index: 2,
               action: 'screenshot',
               ok: true,
-              result: { base64: tinyPngBase64, width: 1280, height: 800, url: 'http://localhost:5173' }
+              result: {
+                base64: tinyPngBase64,
+                width: 1280,
+                height: 800,
+                url: 'http://localhost:5173'
+              }
             }
           ],
-          finalSnapshot: { url: 'http://localhost:5173', elementCount: 4, treeText: '[e1] button "OK"' }
+          finalSnapshot: {
+            url: 'http://localhost:5173',
+            elementCount: 4,
+            treeText: '[e1] button "OK"'
+          }
         });
       }
     };
@@ -163,7 +172,12 @@ describe('Phasor Built-in Browser P0/P1/P2 Architecture Upgrades', () => {
         tabCounter += 1;
         mockWs.replyOk(cmd.requestId, { ok: true, tabId: `tab-${tabCounter}`, url: p.url ?? '' });
       } else if (cmd.action === 'navigate') {
-        mockWs.replyOk(cmd.requestId, { ok: true, url: p.url, title: 'Demo', tabId: p.tabId ?? 'tab-1' });
+        mockWs.replyOk(cmd.requestId, {
+          ok: true,
+          url: p.url,
+          title: 'Demo',
+          tabId: p.tabId ?? 'tab-1'
+        });
       } else if (cmd.action === 'snapshot') {
         mockWs.replyOk(cmd.requestId, {
           url: 'http://localhost:3000',
@@ -302,7 +316,9 @@ describe('Phasor Built-in Browser P0/P1/P2 Architecture Upgrades', () => {
     });
 
     await new Promise((r) => setTimeout(r, 30));
-    expect(runtime.browserBridge.getControlState('task-handoff').owner).toBe('user_requested_handoff');
+    expect(runtime.browserBridge.getControlState('task-handoff').owner).toBe(
+      'user_requested_handoff'
+    );
 
     const resumeRes = await app.request('/api/browser/control/resume', {
       method: 'POST',
@@ -325,10 +341,17 @@ describe('Phasor Built-in Browser P0/P1/P2 Architecture Upgrades', () => {
     const hostWs = new MockBridgeSocket();
 
     rendererWs.onSend = (cmd) => {
-      rendererWs.replyErr(cmd.requestId, 'WEBVIEW_NOT_MOUNTED: Built-in browser webview is not mounted yet.');
+      rendererWs.replyErr(
+        cmd.requestId,
+        'WEBVIEW_NOT_MOUNTED: Built-in browser webview is not mounted yet.'
+      );
     };
     hostWs.onSend = (cmd) => {
-      hostWs.replyOk(cmd.requestId, { ok: true, host: 'desktop-main', url: 'http://localhost:5173' });
+      hostWs.replyOk(cmd.requestId, {
+        ok: true,
+        host: 'desktop-main',
+        url: 'http://localhost:5173'
+      });
     };
 
     runtime.browserBridge.attachClient(rendererWs as unknown as WebSocket, 'renderer');
@@ -348,7 +371,11 @@ describe('Phasor Built-in Browser P0/P1/P2 Architecture Upgrades', () => {
     const mockWs = new MockBridgeSocket();
     mockWs.onSend = (cmd) => {
       if (cmd.action === 'snapshot') {
-        mockWs.replyOk(cmd.requestId, { url: 'http://localhost:3000/done', title: 'Done', elementCount: 1 });
+        mockWs.replyOk(cmd.requestId, {
+          url: 'http://localhost:3000/done',
+          title: 'Done',
+          elementCount: 1
+        });
       } else {
         mockWs.replyOk(cmd.requestId, { ok: true, url: 'http://localhost:3000/login' });
       }
@@ -370,13 +397,19 @@ describe('Phasor Built-in Browser P0/P1/P2 Architecture Upgrades', () => {
     ).rejects.toThrow(/BROWSER_FILE_ACCESS_DENIED/);
 
     // Record trace actions and export as a parameterized recipe
-    await runtime.executeBrowserAction('navigate', { taskId: 'task-rec', url: 'http://localhost:3000/login' });
+    await runtime.executeBrowserAction('navigate', {
+      taskId: 'task-rec',
+      url: 'http://localhost:3000/login'
+    });
     await runtime.executeBrowserAction('type', {
       taskId: 'task-rec',
       selector: 'input[name="password"]',
       text: 'super-secret-value'
     });
-    await runtime.executeBrowserAction('click', { taskId: 'task-rec', selector: 'button[type="submit"]' });
+    await runtime.executeBrowserAction('click', {
+      taskId: 'task-rec',
+      selector: 'button[type="submit"]'
+    });
 
     const saveRes = await app.request('/api/browser/recipes', {
       method: 'POST',
@@ -462,15 +495,25 @@ describe('Phasor Built-in Browser P0/P1/P2 Architecture Upgrades', () => {
         mockWs.replyOk(cmd.requestId, {
           ok: true,
           count: 1,
-          entries: [{ requestId: 'r1', url: 'http://localhost:3000/api/fail', status: 500, failed: true }]
+          entries: [
+            { requestId: 'r1', url: 'http://localhost:3000/api/fail', status: 500, failed: true }
+          ]
         });
       } else if (cmd.action === 'downloads') {
         mockWs.replyOk(cmd.requestId, {
           ok: true,
-          downloads: [{ id: 'dl1', filename: 'report.csv', state: 'completed', filePath: '/tmp/report.csv' }]
+          downloads: [
+            { id: 'dl1', filename: 'report.csv', state: 'completed', filePath: '/tmp/report.csv' }
+          ]
         });
       } else if (cmd.action === 'emulate') {
-        mockWs.replyOk(cmd.requestId, { ok: true, preset: p.preset, width: 390, height: 844, mobile: true });
+        mockWs.replyOk(cmd.requestId, {
+          ok: true,
+          preset: p.preset,
+          width: 390,
+          height: 844,
+          mobile: true
+        });
       } else if (cmd.action === 'screenshot') {
         mockWs.replyOk(cmd.requestId, {
           ok: true,
@@ -478,7 +521,9 @@ describe('Phasor Built-in Browser P0/P1/P2 Architecture Upgrades', () => {
           mode: p.mode ?? 'viewport',
           annotated: Boolean(p.annotate),
           annotatedCount: p.annotate ? 2 : 0,
-          annotatedRefs: p.annotate ? [{ ref: 'e1', role: 'button', name: 'Run', x: 50, y: 60 }] : undefined,
+          annotatedRefs: p.annotate
+            ? [{ ref: 'e1', role: 'button', name: 'Run', x: 50, y: 60 }]
+            : undefined,
           url: 'http://localhost:3000'
         });
       } else if (cmd.action === 'pdf') {
@@ -507,7 +552,11 @@ describe('Phasor Built-in Browser P0/P1/P2 Architecture Upgrades', () => {
       })
     });
     expect(clickRes.status).toBe(200);
-    const clickJson = (await clickRes.json()) as { button: string; clickCount: number; modifiers: string[] };
+    const clickJson = (await clickRes.json()) as {
+      button: string;
+      clickCount: number;
+      modifiers: string[];
+    };
     expect(clickJson.button).toBe('right');
     expect(clickJson.clickCount).toBe(2);
     expect(clickJson.modifiers).toEqual(['shift']);

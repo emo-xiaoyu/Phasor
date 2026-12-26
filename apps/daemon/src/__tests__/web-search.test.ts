@@ -84,11 +84,16 @@ describe('Unified Web Search Service', () => {
     expect(isBlockedFetchHost('192.168.1.10')).toBe(true);
     expect(isBlockedFetchHost('example.com')).toBe(false);
 
-    const blocked = await runUnifiedWebFetch(BASE_SETTINGS, { url: 'http://127.0.0.1:4318/api/health' });
+    const blocked = await runUnifiedWebFetch(BASE_SETTINGS, {
+      url: 'http://127.0.0.1:4318/api/health'
+    });
     expect(blocked.ok).toBe(false);
     expect(blocked.error).toContain('blocked');
 
-    const disabled = await runUnifiedWebSearch({ ...BASE_SETTINGS, enabled: false }, { query: 'test' });
+    const disabled = await runUnifiedWebSearch(
+      { ...BASE_SETTINGS, enabled: false },
+      { query: 'test' }
+    );
     expect(disabled.ok).toBe(false);
     expect(disabled.providerUsed).toBe('disabled');
 

@@ -12,9 +12,9 @@ import {
   CanvasPipelineEdgeSchema,
   createDefaultSettings,
   getSlashCommandsForAgent,
-  StoredPluginStateSchema,
   type Run,
   type StartRunInput,
+  StoredPluginStateSchema,
   type Task
 } from '@phasor/protocol';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -233,9 +233,7 @@ describe('Architecture Decoupling & Domain Modularization', () => {
     expect(dispatchedPrompts[0]?.prompt).toContain('Conclusion from task-a');
   });
 
-  it(
-    'executes Daemon-owned canvasPipelines end-to-end across PhasorRuntime without any web client',
-    async () => {
+  it('executes Daemon-owned canvasPipelines end-to-end across PhasorRuntime without any web client', async () => {
     const dataDir = makeTempDir('phasor-rt-pipe-');
     const repoDir = makeTempDir('phasor-repo-pipe-');
     const runtime = new PhasorRuntime(dataDir);
@@ -304,7 +302,5 @@ describe('Architecture Decoupling & Domain Modularization', () => {
     } finally {
       runtime.dispose();
     }
-    },
-    25_000
-  );
+  }, 25_000);
 });

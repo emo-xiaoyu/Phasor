@@ -1,14 +1,14 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
 import {
   BuiltinAgentIdSchema,
   DiscoveredMcpServerSchema,
-  SkillSourceSchema,
   getSlashCommandsForAgent,
-  resolveProviderEndpointForAgent
+  resolveProviderEndpointForAgent,
+  SkillSourceSchema
 } from '@phasor/protocol';
+import { describe, expect, it } from 'vitest';
 import {
   buildOmpLaunchArgs,
   buildOmpProviderSpec,
@@ -87,7 +87,9 @@ describe('OMP built-in agent onboarding', () => {
     const tmpDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'phasor-omp-slot-'));
     try {
       const slotEnv = provisionIsolatedAccountSlot(tmpDataDir, 'omp', 'acct-ultra-1');
-      expect(slotEnv.PI_CODING_AGENT_DIR).toBe(path.join(tmpDataDir, 'accounts', 'omp', 'acct-ultra-1'));
+      expect(slotEnv.PI_CODING_AGENT_DIR).toBe(
+        path.join(tmpDataDir, 'accounts', 'omp', 'acct-ultra-1')
+      );
       expect(fs.existsSync(slotEnv.PI_CODING_AGENT_DIR)).toBe(true);
 
       const endpointAnthropic = resolveProviderEndpointForAgent(
@@ -113,7 +115,16 @@ describe('OMP built-in agent onboarding', () => {
           protocol: 'openai',
           baseUrl: 'https://relay.example.com/v1',
           apiKey: 'sk-test-secret',
-          models: [{ id: 'glm-5.3', label: 'GLM-5.3', contextWindow: '200k', maxOutput: '16k', reasoningEfforts: ['high'], supportsVision: true }],
+          models: [
+            {
+              id: 'glm-5.3',
+              label: 'GLM-5.3',
+              contextWindow: '200k',
+              maxOutput: '16k',
+              reasoningEfforts: ['high'],
+              supportsVision: true
+            }
+          ],
           defaultModelId: 'glm-5.3'
         },
         'glm-5.3'

@@ -106,7 +106,9 @@ export function ProjectsSnippetsTab() {
                     </span>
                   )}
                 </div>
-                <div className="mt-0.5 truncate font-mono text-[10px] text-slate-400">{p.repoPath}</div>
+                <div className="mt-0.5 truncate font-mono text-[10px] text-slate-400">
+                  {p.repoPath}
+                </div>
               </div>
               <div className="flex items-center gap-1.5">
                 <button
@@ -129,7 +131,10 @@ export function ProjectsSnippetsTab() {
           ))}
         </div>
 
-        <form onSubmit={handleAddProject} className="mt-3 grid grid-cols-1 gap-2.5 border-t border-slate-100 pt-3 sm:grid-cols-2">
+        <form
+          onSubmit={handleAddProject}
+          className="mt-3 grid grid-cols-1 gap-2.5 border-t border-slate-100 pt-3 sm:grid-cols-2"
+        >
           <input
             value={projName}
             onChange={(e) => setProjName(e.target.value)}
@@ -155,7 +160,10 @@ export function ProjectsSnippetsTab() {
                   if (res.path) {
                     setProjPath(res.path);
                     if (!projName.trim()) {
-                      const base = res.path.replace(/[\\/]+$/, '').split(/[\\/]/).pop();
+                      const base = res.path
+                        .replace(/[\\/]+$/, '')
+                        .split(/[\\/]/)
+                        .pop();
                       if (base) setProjName(base);
                     }
                   } else if (res.fallbackToBrowserModal) {
@@ -234,7 +242,10 @@ export function ProjectsSnippetsTab() {
           ))}
         </div>
 
-        <form onSubmit={handleAddSnippet} className="mt-3 space-y-2.5 border-t border-slate-100 pt-3">
+        <form
+          onSubmit={handleAddSnippet}
+          className="mt-3 space-y-2.5 border-t border-slate-100 pt-3"
+        >
           <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
             <input
               value={snipTrigger}
@@ -277,7 +288,10 @@ export function ProjectsSnippetsTab() {
         onSelect={(chosen) => {
           setProjPath(chosen);
           if (!projName.trim()) {
-            const base = chosen.replace(/[\\/]+$/, '').split(/[\\/]/).pop();
+            const base = chosen
+              .replace(/[\\/]+$/, '')
+              .split(/[\\/]/)
+              .pop();
             if (base) setProjName(base);
           }
         }}

@@ -222,11 +222,7 @@ export function extractRealRunActivity(
     const titleLower = (node.title || '').toLowerCase();
     const acpKind = String(meta.acpKind ?? '').toLowerCase();
 
-    if (
-      node.type === 'tool_call' ||
-      node.type === 'tool_result' ||
-      node.type === 'delegation'
-    ) {
+    if (node.type === 'tool_call' || node.type === 'tool_result' || node.type === 'delegation') {
       const isBrowserTool =
         titleLower.includes('browser') ||
         acpKind === 'browser' ||
@@ -341,7 +337,7 @@ export interface DeriveCursorsInput {
 }
 
 function formatAgentShortName(agentId?: string, fallback?: string): string {
-  if (fallback && fallback.trim()) return fallback.trim();
+  if (fallback?.trim()) return fallback.trim();
   if (!agentId) return 'Agent';
   const map: Record<string, string> = {
     antigravity: 'Antigravity',
@@ -453,7 +449,8 @@ export function getDemoRoleBadges(
   surface: MultiCursorSurface,
   locale: 'zh' | 'en'
 ): string[] {
-  const pool = surface === 'process' || surface === 'demo' ? DEMO_PROCESS_ROLES : DEMO_PREVIEW_ROLES;
+  const pool =
+    surface === 'process' || surface === 'demo' ? DEMO_PROCESS_ROLES : DEMO_PREVIEW_ROLES;
   const found = pool.find((item) => item.role === role);
   if (found) {
     return locale === 'zh' ? found.demoBadgesZh : found.demoBadgesEn;
@@ -461,7 +458,10 @@ export function getDemoRoleBadges(
   return locale === 'zh' ? ['实时执行中'] : ['Running'];
 }
 
-export function getStickyNoteSuggestions(surface: MultiCursorSurface, locale: 'zh' | 'en'): string[] {
+export function getStickyNoteSuggestions(
+  surface: MultiCursorSurface,
+  locale: 'zh' | 'en'
+): string[] {
   if (surface !== 'demo') return [];
   return locale === 'zh'
     ? ['已对齐 16px 网格', '对比度达标 AA+', '微投影已优化']
@@ -550,8 +550,7 @@ export function deriveActiveCursors(input: DeriveCursorsInput): CursorActor[] {
     } else {
       // Back every additional swarm cursor with a real action from this run (no fake labels!)
       const extraActions = realActions.slice(1, 4);
-      const templates =
-        input.surface === 'process' ? DEMO_PROCESS_ROLES : DEMO_PREVIEW_ROLES;
+      const templates = input.surface === 'process' ? DEMO_PROCESS_ROLES : DEMO_PREVIEW_ROLES;
       extraActions.forEach((actionText, idx) => {
         if (actors.length >= 4) return;
         const tpl = templates[idx % templates.length]!;

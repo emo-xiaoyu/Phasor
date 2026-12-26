@@ -4,11 +4,14 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
 import { classifyAgentError } from '@phasor/protocol';
+import { describe, expect, it } from 'vitest';
 import { buildCodexMcpConfigArgs } from '../codex.js';
 import { ensureManagedDshRunner } from '../lifecycle.js';
-import { ensurePhasorPiSubagentExtensionFile, ensurePhasorPiWorkbenchExtensionFile } from '../pi.js';
+import {
+  ensurePhasorPiSubagentExtensionFile,
+  ensurePhasorPiWorkbenchExtensionFile
+} from '../pi.js';
 import {
   startOpenAiResponsesBridge,
   translateResponsesRequestToChat,
@@ -47,9 +50,18 @@ describe('OpenAI Responses-to-Chat bridge (Codex provider compat)', () => {
       model: 'glm-5.4',
       instructions: 'Be concise.',
       input: [
-        { type: 'message', role: 'developer', content: [{ type: 'input_text', text: 'System rule' }] },
+        {
+          type: 'message',
+          role: 'developer',
+          content: [{ type: 'input_text', text: 'System rule' }]
+        },
         { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'Hello' }] },
-        { type: 'function_call', call_id: 'call_1', name: 'exec_command', arguments: '{"cmd":"ls"}' },
+        {
+          type: 'function_call',
+          call_id: 'call_1',
+          name: 'exec_command',
+          arguments: '{"cmd":"ls"}'
+        },
         { type: 'function_call_output', call_id: 'call_1', output: 'README.md' }
       ],
       tools: [
@@ -75,7 +87,13 @@ describe('OpenAI Responses-to-Chat bridge (Codex provider compat)', () => {
       {
         role: 'assistant',
         content: null,
-        tool_calls: [{ id: 'call_1', type: 'function', function: { name: 'exec_command', arguments: '{"cmd":"ls"}' } }]
+        tool_calls: [
+          {
+            id: 'call_1',
+            type: 'function',
+            function: { name: 'exec_command', arguments: '{"cmd":"ls"}' }
+          }
+        ]
       },
       { role: 'tool', tool_call_id: 'call_1', content: 'README.md' }
     ]);
@@ -95,7 +113,11 @@ describe('OpenAI Responses-to-Chat bridge (Codex provider compat)', () => {
     const { chatBody, namespaceMap } = translateResponsesRequestToChatWithMap({
       model: 'glm-5.4',
       input: [
-        { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'delegate hello' }] },
+        {
+          type: 'message',
+          role: 'user',
+          content: [{ type: 'input_text', text: 'delegate hello' }]
+        },
         {
           type: 'function_call',
           call_id: 'call_prev',
@@ -106,7 +128,12 @@ describe('OpenAI Responses-to-Chat bridge (Codex provider compat)', () => {
         { type: 'function_call_output', call_id: 'call_prev', output: '{"agents":[]}' }
       ],
       tools: [
-        { type: 'function', name: 'exec_command', description: 'Run cmd', parameters: { type: 'object' } },
+        {
+          type: 'function',
+          name: 'exec_command',
+          description: 'Run cmd',
+          parameters: { type: 'object' }
+        },
         {
           type: 'namespace',
           name: 'mcp__phasor_workbench',
@@ -121,7 +148,10 @@ describe('OpenAI Responses-to-Chat bridge (Codex provider compat)', () => {
               type: 'function',
               name: 'phasor_delegate_agents',
               description: 'Delegate agents',
-              parameters: { type: 'object', properties: { mode: { type: 'string' }, tasks: { type: 'array' } } }
+              parameters: {
+                type: 'object',
+                properties: { mode: { type: 'string' }, tasks: { type: 'array' } }
+              }
             }
           ]
         },
@@ -140,12 +170,21 @@ describe('OpenAI Responses-to-Chat bridge (Codex provider compat)', () => {
         {
           type: 'namespace',
           name: 'mcp__codex_apps__canva',
-          tools: [{ type: 'function', name: '_copy_design', description: 'Cloud app', parameters: { type: 'object' } }]
+          tools: [
+            {
+              type: 'function',
+              name: '_copy_design',
+              description: 'Cloud app',
+              parameters: { type: 'object' }
+            }
+          ]
         }
       ]
     });
 
-    const flatNames = (chatBody.tools as Array<{ function: { name: string } }>).map((t) => t.function.name);
+    const flatNames = (chatBody.tools as Array<{ function: { name: string } }>).map(
+      (t) => t.function.name
+    );
     expect(flatNames).toEqual(['exec_command', 'phasor_list_agents', 'phasor_delegate_agents']);
     expect(namespaceMap.get('phasor_delegate_agents')).toEqual({
       namespace: 'mcp__phasor_workbench',
@@ -255,9 +294,7 @@ describe('OpenAI Responses-to-Chat bridge (Codex provider compat)', () => {
         res.write(
           `data: ${JSON.stringify({ choices: [{ delta: { reasoning_content: 'Think...' } }] })}\n\n`
         );
-        res.write(
-          `data: ${JSON.stringify({ choices: [{ delta: { content: 'Hello ' } }] })}\n\n`
-        );
+        res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: 'Hello ' } }] })}\n\n`);
         res.write(
           `data: ${JSON.stringify({ choices: [{ delta: { content: 'world!' } }], usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 } })}\n\n`
         );
@@ -294,7 +331,10 @@ describe('OpenAI Responses-to-Chat bridge (Codex provider compat)', () => {
       expect(sseText).toContain('Hello ');
       expect(sseText).toContain('world!');
       expect(sseText).toContain('event: response.completed');
-      expect(seenUrls).toEqual(['/api/coding/paas/v4/responses', '/api/coding/paas/v4/chat/completions']);
+      expect(seenUrls).toEqual([
+        '/api/coding/paas/v4/responses',
+        '/api/coding/paas/v4/chat/completions'
+      ]);
 
       // Second request should skip /responses since fallback is cached
       const res2 = await fetch(`${bridge.baseUrl}/responses`, {
@@ -303,7 +343,9 @@ describe('OpenAI Responses-to-Chat bridge (Codex provider compat)', () => {
         body: JSON.stringify({
           model: 'glm-5.4',
           stream: true,
-          input: [{ type: 'message', role: 'user', content: [{ type: 'input_text', text: 'again' }] }]
+          input: [
+            { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'again' }] }
+          ]
         })
       });
       expect(res2.status).toBe(200);
@@ -412,14 +454,18 @@ describe('Managed DSH runner provider compatibility', () => {
     let callCount = 0;
     const upstream = await startMockServer((_req, res, body) => {
       callCount += 1;
-      const parsed = JSON.parse(body || '{}') as { messages?: Array<{ role: string; content?: string }> };
+      const parsed = JSON.parse(body || '{}') as {
+        messages?: Array<{ role: string; content?: string }>;
+      };
       res.writeHead(200, { 'Content-Type': 'text/event-stream' });
       const hasToolResult = (parsed.messages ?? []).some((m) => m.role === 'tool');
       const isSubagentCall = (parsed.messages ?? []).some(
         (m) => m.role === 'user' && String(m.content ?? '').includes('focused subagent with role')
       );
       if (isSubagentCall) {
-        res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: 'SUBAGENT_REPORT_OK' } }] })}\n\n`);
+        res.write(
+          `data: ${JSON.stringify({ choices: [{ delta: { content: 'SUBAGENT_REPORT_OK' } }] })}\n\n`
+        );
       } else if (!hasToolResult) {
         res.write(
           `data: ${JSON.stringify({
@@ -443,7 +489,9 @@ describe('Managed DSH runner provider compatibility', () => {
           })}\n\n`
         );
       } else {
-        res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: 'FINAL_SYNTHESIS_OK' } }] })}\n\n`);
+        res.write(
+          `data: ${JSON.stringify({ choices: [{ delta: { content: 'FINAL_SYNTHESIS_OK' } }] })}\n\n`
+        );
       }
       res.write('data: [DONE]\n\n');
       res.end();
@@ -475,8 +523,12 @@ describe('Managed DSH runner provider compatibility', () => {
           resolve(stdout + (stderr ? `\nSTDERR:\n${stderr}` : ''));
         });
         child.on('error', reject);
-        child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} })}\n`);
-        child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'session/new', params: {} })}\n`);
+        child.stdin.write(
+          `${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} })}\n`
+        );
+        child.stdin.write(
+          `${JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'session/new', params: {} })}\n`
+        );
         child.stdin.write(
           `${JSON.stringify({
             jsonrpc: '2.0',
@@ -515,8 +567,12 @@ describe('Agent onboarding gap coverage (Codex/Pi workbench & error classificati
       }
     ]);
     expect(args.slice(0, 2)).toEqual(['-c', 'mcp_servers={}']);
-    expect(args).toContain('mcp_servers.phasor-workbench.command="C:\\\\Program Files\\\\node\\\\node.exe"');
-    expect(args).toContain('mcp_servers.phasor-workbench.args=["D:\\\\Phasor\\\\apps\\\\daemon\\\\dist\\\\mcp-stdio.js"]');
+    expect(args).toContain(
+      'mcp_servers.phasor-workbench.command="C:\\\\Program Files\\\\node\\\\node.exe"'
+    );
+    expect(args).toContain(
+      'mcp_servers.phasor-workbench.args=["D:\\\\Phasor\\\\apps\\\\daemon\\\\dist\\\\mcp-stdio.js"]'
+    );
     expect(args).toContain('mcp_servers.phasor-workbench.env.PHASOR_TASK_ID="task-1"');
     expect(args.some((a) => a.includes('BAD-KEY'))).toBe(false);
   });
@@ -534,16 +590,24 @@ describe('Agent onboarding gap coverage (Codex/Pi workbench & error classificati
 
   it('classifies auth, context overflow, model unavailable, rate limit, and generic errors accurately', () => {
     expect(classifyAgentError('HTTP 401: invalid_api_key provided')).toBe('auth_expired');
-    expect(classifyAgentError('DEEPSEEK_API_KEY is not configured. Configure an API Key')).toBe('auth_expired');
-    expect(classifyAgentError('This model maximum context length is 128000 tokens (context_length_exceeded)')).toBe(
-      'context_overflow'
+    expect(classifyAgentError('DEEPSEEK_API_KEY is not configured. Configure an API Key')).toBe(
+      'auth_expired'
     );
+    expect(
+      classifyAgentError(
+        'This model maximum context length is 128000 tokens (context_length_exceeded)'
+      )
+    ).toBe('context_overflow');
     expect(classifyAgentError('Error: prompt is too long for this model')).toBe('context_overflow');
-    expect(classifyAgentError('HTTP 404: model_not_found: gpt-99-unknown')).toBe('model_unavailable');
+    expect(classifyAgentError('HTTP 404: model_not_found: gpt-99-unknown')).toBe(
+      'model_unavailable'
+    );
     expect(classifyAgentError('403 unauthorized: You are not authorized to use model o3-pro')).toBe(
       'model_unavailable'
     );
-    expect(classifyAgentError('HTTP 429: Too Many Requests / rate_limit_exceeded')).toBe('rate_limited');
+    expect(classifyAgentError('HTTP 429: Too Many Requests / rate_limit_exceeded')).toBe(
+      'rate_limited'
+    );
     expect(classifyAgentError('ENOENT: no such file or directory')).toBe('generic');
   });
 });

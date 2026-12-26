@@ -44,7 +44,11 @@ export function ChatTurnNavigator({
   onJump: (focusKey: string) => void;
   isZh?: boolean;
 }) {
-  const [hovered, setHovered] = useState<{ item: ChatTurnNavItem; idx: number; top: number } | null>(null);
+  const [hovered, setHovered] = useState<{
+    item: ChatTurnNavItem;
+    idx: number;
+    top: number;
+  } | null>(null);
 
   if (style === 'off' || items.length < 2) return null;
 

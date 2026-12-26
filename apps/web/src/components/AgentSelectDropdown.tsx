@@ -72,9 +72,7 @@ export function AgentSelectDropdown({
                 </span>
                 <span className="flex shrink-0 items-center gap-1.5">
                   {!agent.available && (
-                    <span className="text-[10px] text-slate-400">
-                      {isZh ? '未检测' : 'N/A'}
-                    </span>
+                    <span className="text-[10px] text-slate-400">{isZh ? '未检测' : 'N/A'}</span>
                   )}
                   {selected && <Check className="h-3.5 w-3.5 text-sky-600" />}
                 </span>

@@ -133,8 +133,7 @@ export function PluginsHubTab() {
   const [importing, setImporting] = useState(false);
 
   const activeTask = tasks.find((t) => t.id === selectedTaskId);
-  const defaultWorkspacePath =
-    activeTask?.repoPath || settings.projects[0]?.repoPath || '';
+  const defaultWorkspacePath = activeTask?.repoPath || settings.projects[0]?.repoPath || '';
   const activePluginThemeId = settings.general.activePluginThemeId ?? null;
 
   const loadData = useCallback(async (refreshRemote = false) => {
@@ -185,7 +184,8 @@ export function PluginsHubTab() {
       if (sourceFilter === 'third-party' && isOff) return false;
       if (!q) return true;
       const name = `${pickText(entry.name, true)} ${pickText(entry.name, false)}`.toLowerCase();
-      const desc = `${pickText(entry.description, true)} ${pickText(entry.description, false)}`.toLowerCase();
+      const desc =
+        `${pickText(entry.description, true)} ${pickText(entry.description, false)}`.toLowerCase();
       const tags = (entry.tags ?? []).join(' ').toLowerCase();
       return (
         entry.id.toLowerCase().includes(q) ||
@@ -203,8 +203,10 @@ export function PluginsHubTab() {
         return false;
       }
       if (!q) return true;
-      const name = `${pickText(pl.manifest.name, true)} ${pickText(pl.manifest.name, false)}`.toLowerCase();
-      const desc = `${pickText(pl.manifest.description, true)} ${pickText(pl.manifest.description, false)}`.toLowerCase();
+      const name =
+        `${pickText(pl.manifest.name, true)} ${pickText(pl.manifest.name, false)}`.toLowerCase();
+      const desc =
+        `${pickText(pl.manifest.description, true)} ${pickText(pl.manifest.description, false)}`.toLowerCase();
       return pl.id.toLowerCase().includes(q) || name.includes(q) || desc.includes(q);
     });
   }, [installed, category, q]);
@@ -541,8 +543,12 @@ export function PluginsHubTab() {
                 : 'text-slate-500 hover:text-slate-800'
             }`}
           >
-            <Store className={`h-3.5 w-3.5 ${tab === 'marketplace' ? 'text-sky-600' : 'text-slate-400'}`} />
-            <span>{isZh ? `社区商店 · ${marketplace.length}` : `Store · ${marketplace.length}`}</span>
+            <Store
+              className={`h-3.5 w-3.5 ${tab === 'marketplace' ? 'text-sky-600' : 'text-slate-400'}`}
+            />
+            <span>
+              {isZh ? `社区商店 · ${marketplace.length}` : `Store · ${marketplace.length}`}
+            </span>
           </button>
           <button
             type="button"
@@ -553,7 +559,9 @@ export function PluginsHubTab() {
                 : 'text-slate-500 hover:text-slate-800'
             }`}
           >
-            <Package className={`h-3.5 w-3.5 ${tab === 'installed' ? 'text-sky-600' : 'text-slate-400'}`} />
+            <Package
+              className={`h-3.5 w-3.5 ${tab === 'installed' ? 'text-sky-600' : 'text-slate-400'}`}
+            />
             <span>{isZh ? `已安装 · ${installed.length}` : `Installed · ${installed.length}`}</span>
           </button>
           <button
@@ -620,7 +628,9 @@ export function PluginsHubTab() {
                   type="button"
                   onClick={() => setSourceFilter(id)}
                   className={`rounded-md px-2 py-0.5 font-medium transition ${
-                    sourceFilter === id ? 'bg-sky-50 text-sky-700' : 'text-slate-500 hover:text-slate-800'
+                    sourceFilter === id
+                      ? 'bg-sky-50 text-sky-700'
+                      : 'text-slate-500 hover:text-slate-800'
                   }`}
                 >
                   {label}
@@ -717,7 +727,9 @@ export function PluginsHubTab() {
                           ) : (
                             <span className="inline-flex items-center gap-0.5 rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-medium text-amber-700">
                               <Rss className="h-3 w-3" />
-                              <span>{entry.registrySource?.name || (isZh ? '第三方源' : '3rd-Party')}</span>
+                              <span>
+                                {entry.registrySource?.name || (isZh ? '第三方源' : '3rd-Party')}
+                              </span>
                             </span>
                           )}
                         </div>
@@ -922,12 +934,14 @@ export function PluginsHubTab() {
                           )}
                           {pl.manifest.contributes.specialists.length > 0 && (
                             <span className="rounded bg-slate-100 px-1.5 py-0.5 text-slate-600">
-                              @{pl.manifest.contributes.specialists.map((s) => s.handle).join(', @')}
+                              @
+                              {pl.manifest.contributes.specialists.map((s) => s.handle).join(', @')}
                             </span>
                           )}
                           {pl.manifest.contributes.slashCommands.length > 0 && (
                             <span className="rounded bg-amber-50 px-1.5 py-0.5 text-amber-700">
-                              /{pl.manifest.contributes.slashCommands.map((c) => c.name).join(', /')}
+                              /
+                              {pl.manifest.contributes.slashCommands.map((c) => c.name).join(', /')}
                             </span>
                           )}
                           {pl.manifest.contributes.uiPanels.length > 0 && (
@@ -1048,7 +1062,13 @@ export function PluginsHubTab() {
                                 : 'bg-slate-100 text-slate-500 hover:bg-slate-200'
                             }`}
                           >
-                            {pl.enabled ? (isZh ? '已启用' : 'Enabled') : isZh ? '已停用' : 'Disabled'}
+                            {pl.enabled
+                              ? isZh
+                                ? '已启用'
+                                : 'Enabled'
+                              : isZh
+                                ? '已停用'
+                                : 'Disabled'}
                           </button>
                         </>
                       )}
@@ -1358,10 +1378,14 @@ export function PluginsHubTab() {
                   {scafMode === 'zero-code' ? (
                     <>
                       <option value="skill-pack">
-                        {isZh ? '零代码 @专家角色 + Skill + /快捷指令包' : 'Zero-Code @Specialist + Skill + /Command Pack'}
+                        {isZh
+                          ? '零代码 @专家角色 + Skill + /快捷指令包'
+                          : 'Zero-Code @Specialist + Skill + /Command Pack'}
                       </option>
                       <option value="theme-pack">
-                        {isZh ? '零代码白瓷主题配色包 (CSS Tokens)' : 'Zero-Code Theme Palette Pack (CSS Tokens)'}
+                        {isZh
+                          ? '零代码白瓷主题配色包 (CSS Tokens)'
+                          : 'Zero-Code Theme Palette Pack (CSS Tokens)'}
                       </option>
                     </>
                   ) : (
@@ -1370,13 +1394,17 @@ export function PluginsHubTab() {
                         {isZh ? 'MCP 工具扩展（向所有 Agent 暴露新工具）' : 'MCP Tools Extension'}
                       </option>
                       <option value="task-source">
-                        {isZh ? '外部任务源同步（拉取内部工单到看板）' : 'External Task Source Sync'}
+                        {isZh
+                          ? '外部任务源同步（拉取内部工单到看板）'
+                          : 'External Task Source Sync'}
                       </option>
                       <option value="ui-inspector">
                         {isZh ? 'Inspector 右下角可视化沙盒面板' : 'Inspector Sandboxed UI Panel'}
                       </option>
                       <option value="full-featured">
-                        {isZh ? '全功能模板（任务源 + MCP + Skill + UI 面板）' : 'Full-Featured Starter'}
+                        {isZh
+                          ? '全功能模板（任务源 + MCP + Skill + UI 面板）'
+                          : 'Full-Featured Starter'}
                       </option>
                     </>
                   )}
@@ -1411,7 +1439,9 @@ export function PluginsHubTab() {
                 <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                   <div>
                     <label className="mb-1 block text-[10.5px] font-medium text-slate-700">
-                      {isZh ? '@专家 Handle（可选，默认取插件后缀）' : '@Specialist Handle (optional)'}
+                      {isZh
+                        ? '@专家 Handle（可选，默认取插件后缀）'
+                        : '@Specialist Handle (optional)'}
                     </label>
                     <input
                       value={scafHandle}
@@ -1514,7 +1544,9 @@ export function PluginsHubTab() {
                 value={scafDesc}
                 onChange={(e) => setScafDesc(e.target.value)}
                 placeholder={
-                  isZh ? '描述该插件提供的业务能力、配色气质或自动化目标...' : 'Describe what this plugin does...'
+                  isZh
+                    ? '描述该插件提供的业务能力、配色气质或自动化目标...'
+                    : 'Describe what this plugin does...'
                 }
                 className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs outline-none focus:border-sky-400 focus:bg-white"
               />
@@ -1588,7 +1620,9 @@ export function PluginsHubTab() {
                 className="inline-flex items-center gap-1.5 rounded-xl border border-sky-200/90 bg-sky-50/85 px-3.5 py-1.5 text-xs font-semibold text-sky-700 transition hover:border-sky-500 hover:bg-sky-600 hover:text-white disabled:opacity-40"
               >
                 <Download className="h-3.5 w-3.5" />
-                <span>{importing ? (isZh ? '导入中...' : 'Importing...') : isZh ? '导入插件' : 'Import'}</span>
+                <span>
+                  {importing ? (isZh ? '导入中...' : 'Importing...') : isZh ? '导入插件' : 'Import'}
+                </span>
               </button>
             </div>
           </form>

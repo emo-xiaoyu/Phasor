@@ -52,7 +52,13 @@ export interface ComputerDriver {
     button?: 'left' | 'right' | 'middle';
     clickCount?: number;
   }): Promise<boolean>;
-  drag?(opts: { fromX: number; fromY: number; toX: number; toY: number; steps?: number }): Promise<boolean>;
+  drag?(opts: {
+    fromX: number;
+    fromY: number;
+    toX: number;
+    toY: number;
+    steps?: number;
+  }): Promise<boolean>;
   clipboardGet?(): Promise<{ text: string }>;
   clipboardSet?(text: string): Promise<{ ok: boolean }>;
   type(text: string): Promise<boolean>;

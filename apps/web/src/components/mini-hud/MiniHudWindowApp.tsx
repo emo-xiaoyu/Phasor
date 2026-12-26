@@ -16,18 +16,15 @@ import { useShallow } from 'zustand/react/shallow';
 import { api, connectWs } from '../../api';
 import { usePhasorStore } from '../../store';
 import {
-  type HudActivityBubble,
-  MiniHudActivityToasts
-} from './MiniHudActivityToasts';
-import { MiniHudDetailCard, type MiniHudPanelTab } from './MiniHudDetailCard';
-import { isFlushEdgeForm, MiniHudSurface } from './MiniHudSurface';
-import {
   getLivingBotSpec,
   type MiniHudCollabScene,
   type MiniHudSessionItem,
   resolveMiniHudAgentSnapshots,
   resolveMiniHudCollabScene
 } from './living-bot-meta';
+import { type HudActivityBubble, MiniHudActivityToasts } from './MiniHudActivityToasts';
+import { MiniHudDetailCard, type MiniHudPanelTab } from './MiniHudDetailCard';
+import { isFlushEdgeForm, MiniHudSurface } from './MiniHudSurface';
 
 /**
  * Forward-compatible custom event payload for any standalone Agent Chatroom module.
@@ -99,7 +96,9 @@ export function MiniHudWindowApp() {
   const [externalRoomScene, setExternalRoomScene] = useState<MiniHudCollabScene | null>(null);
   const [hoveringToasts, setHoveringToasts] = useState(false);
   const [prefersDark, setPrefersDark] = useState<boolean>(() =>
-    typeof window !== 'undefined' ? window.matchMedia('(prefers-color-scheme: dark)').matches : false
+    typeof window !== 'undefined'
+      ? window.matchMedia('(prefers-color-scheme: dark)').matches
+      : false
   );
   const ignoreMouseRef = useRef<boolean>(true);
   const dragActiveRef = useRef<boolean>(false);
@@ -170,7 +169,11 @@ export function MiniHudWindowApp() {
           });
           return;
         }
-        if (run.status === 'completed' || run.status === 'failed' || run.status === 'rate_limited') {
+        if (
+          run.status === 'completed' ||
+          run.status === 'failed' ||
+          run.status === 'rate_limited'
+        ) {
           dismissedRunningRef.current.delete(run.id);
           const nodes = store.nodesByTask[run.taskId] ?? [];
           const latestReply = [...nodes]
@@ -178,7 +181,10 @@ export function MiniHudWindowApp() {
             .find((n) => n.type === 'message' || n.type === 'status');
           const durSec =
             run.startedAt && run.endedAt
-              ? Math.max(1, Math.round((Date.parse(run.endedAt) - Date.parse(run.startedAt)) / 1000))
+              ? Math.max(
+                  1,
+                  Math.round((Date.parse(run.endedAt) - Date.parse(run.startedAt)) / 1000)
+                )
               : null;
           const fallbackDetail =
             run.status === 'completed'
@@ -212,9 +218,7 @@ export function MiniHudWindowApp() {
           const targetId =
             (typeof node.meta?.targetAgentId === 'string' && node.meta.targetAgentId) ||
             node.agentId;
-          const fromSpec = getLivingBotSpec(
-            getTask(node.taskId)?.activeAgentId || node.agentId
-          );
+          const fromSpec = getLivingBotSpec(getTask(node.taskId)?.activeAgentId || node.agentId);
           const toSpec = getLivingBotSpec(targetId);
           upsertBubble({
             id: `collab:${node.id}`,
@@ -243,7 +247,9 @@ export function MiniHudWindowApp() {
           taskId: node.taskId,
           agentId: node.agentId || activeRun.agentId,
           phase: node.type === 'thought' ? 'thinking' : 'running',
-          taskTitle: task?.parentTaskId ? `⑂ ${getTaskTitle(node.taskId)}` : getTaskTitle(node.taskId),
+          taskTitle: task?.parentTaskId
+            ? `⑂ ${getTaskTitle(node.taskId)}`
+            : getTaskTitle(node.taskId),
           detailText: detail,
           updatedAt: Date.now()
         });
@@ -289,9 +295,7 @@ export function MiniHudWindowApp() {
         const { channelKind, channelId, senderBotId, delta, messageId } = evt.payload;
         if (channelKind !== 'group' || !channelId || !delta.trim()) return;
         const grp = store.botState.groups.find((g) => g.id === channelId);
-        const prof = senderBotId
-          ? store.botState.profiles.find((p) => p.id === senderBotId)
-          : null;
+        const prof = senderBotId ? store.botState.profiles.find((p) => p.id === senderBotId) : null;
         const existingMsg = store.botState.messages.find((m) => m.id === messageId);
         const agentId = existingMsg?.engineId || prof?.agentId || 'claude';
         const fullText = cleanSnippet((existingMsg?.content ?? '') + delta, 72);
@@ -344,7 +348,7 @@ export function MiniHudWindowApp() {
   useEffect(() => {
     const onExternalChatroom = (e: Event) => {
       const detail = (e as CustomEvent<ExternalAgentChatroomEventDetail>).detail;
-      if (!detail || !detail.roomId || !detail.text) return;
+      if (!detail?.roomId || !detail.text) return;
       const members = detail.memberAgentIds?.length
         ? detail.memberAgentIds
         : [detail.agentId, 'claude', 'codex', 'dsh'];
@@ -455,7 +459,9 @@ export function MiniHudWindowApp() {
             id: running.id,
             taskId,
             agentId: running.agentId,
-            phase: (last?.type === 'thought' ? 'thinking' : 'running') as HudActivityBubble['phase'],
+            phase: (last?.type === 'thought'
+              ? 'thinking'
+              : 'running') as HudActivityBubble['phase'],
             taskTitle: task?.parentTaskId ? `⑂ ${taskTitle}` : taskTitle,
             detailText:
               cleanSnippet(last?.title || last?.content) ||
@@ -527,8 +533,7 @@ export function MiniHudWindowApp() {
     };
   }, []);
 
-  const dark =
-    miniHud.skin === 'obsidian' || (miniHud.skin === 'system' && prefersDark);
+  const dark = miniHud.skin === 'obsidian' || (miniHud.skin === 'system' && prefersDark);
 
   const snapshots = useMemo(
     () =>
@@ -547,9 +552,7 @@ export function MiniHudWindowApp() {
   );
 
   const collabScene = useMemo(
-    () =>
-      externalRoomScene ??
-      resolveMiniHudCollabScene(snapshots, tasks, botState, nodesByTask),
+    () => externalRoomScene ?? resolveMiniHudCollabScene(snapshots, tasks, botState, nodesByTask),
     [externalRoomScene, snapshots, tasks, botState, nodesByTask]
   );
 
@@ -605,7 +608,8 @@ export function MiniHudWindowApp() {
           parentTaskId: t.parentTaskId ?? null,
           hasPendingApproval: apTaskIds.has(t.id),
           hasPendingQuestion: qTaskIds.has(t.id),
-          previewText: cleanSnippet(latestNode?.content || latestNode?.title || t.description) || null
+          previewText:
+            cleanSnippet(latestNode?.content || latestNode?.title || t.description) || null
         };
       })
       .sort((a, b) => {
@@ -640,7 +644,10 @@ export function MiniHudWindowApp() {
 
     const onMove = (ev: PointerEvent) => {
       const delta = isVertical ? ev.screenY - startY : ev.screenX - startX;
-      latestOffset = Math.max(8, Math.min(92, Math.round(startOffset + (delta / screenSpan) * 100)));
+      latestOffset = Math.max(
+        8,
+        Math.min(92, Math.round(startOffset + (delta / screenSpan) * 100))
+      );
       void window.phasorDesktop?.syncMiniHudConfig?.({
         visibility: miniHud.visibility,
         edge: miniHud.edge,
@@ -696,10 +703,7 @@ export function MiniHudWindowApp() {
     await api.resolveApproval(approvalId, { decision });
   };
 
-  const handleResolveQuestion = async (
-    questionId: string,
-    payload: ResolveUserQuestionInput
-  ) => {
+  const handleResolveQuestion = async (questionId: string, payload: ResolveUserQuestionInput) => {
     await api.answerQuestion(questionId, payload);
   };
 

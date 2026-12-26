@@ -55,9 +55,23 @@ export function resolveWorkBuddyInstallDir(): string | null {
   }
 
   for (const dir of candidates) {
-    const winEntry = path.join(dir, 'resources', 'app.asar.unpacked', 'cli', 'dist', 'codebuddy-lite-wb.mjs');
+    const winEntry = path.join(
+      dir,
+      'resources',
+      'app.asar.unpacked',
+      'cli',
+      'dist',
+      'codebuddy-lite-wb.mjs'
+    );
     if (fs.existsSync(winEntry)) return dir;
-    const macEntry = path.join(dir, 'Resources', 'app.asar.unpacked', 'cli', 'dist', 'codebuddy-lite-wb.mjs');
+    const macEntry = path.join(
+      dir,
+      'Resources',
+      'app.asar.unpacked',
+      'cli',
+      'dist',
+      'codebuddy-lite-wb.mjs'
+    );
     if (fs.existsSync(macEntry)) return dir;
   }
   return null;
@@ -69,9 +83,23 @@ export function resolveWorkBuddyCliPath(customPath?: string | null): string | nu
   }
   const installDir = resolveWorkBuddyInstallDir();
   if (!installDir) return null;
-  const winPath = path.join(installDir, 'resources', 'app.asar.unpacked', 'cli', 'dist', 'codebuddy-lite-wb.mjs');
+  const winPath = path.join(
+    installDir,
+    'resources',
+    'app.asar.unpacked',
+    'cli',
+    'dist',
+    'codebuddy-lite-wb.mjs'
+  );
   if (fs.existsSync(winPath)) return winPath;
-  const macPath = path.join(installDir, 'Resources', 'app.asar.unpacked', 'cli', 'dist', 'codebuddy-lite-wb.mjs');
+  const macPath = path.join(
+    installDir,
+    'Resources',
+    'app.asar.unpacked',
+    'cli',
+    'dist',
+    'codebuddy-lite-wb.mjs'
+  );
   if (fs.existsSync(macPath)) return macPath;
   return null;
 }
@@ -110,7 +138,9 @@ export interface WorkBuddyAuthRecord {
   expiresAt?: number;
 }
 
-export function readWorkBuddySlotAuth(slotDir: string | null | undefined): WorkBuddyAuthRecord | null {
+export function readWorkBuddySlotAuth(
+  slotDir: string | null | undefined
+): WorkBuddyAuthRecord | null {
   if (!slotDir) return null;
   const authPath = path.join(slotDir, 'workbuddy-auth.json');
   if (!fs.existsSync(authPath)) return null;
@@ -168,7 +198,9 @@ export function findAnyWorkBuddySlotAuth(
   return null;
 }
 
-export function readCodeBuddySlotAuth(slotDir: string | null | undefined): WorkBuddyAuthRecord | null {
+export function readCodeBuddySlotAuth(
+  slotDir: string | null | undefined
+): WorkBuddyAuthRecord | null {
   if (!slotDir) return null;
   const authPath = path.join(slotDir, 'codebuddy-auth.json');
   if (!fs.existsSync(authPath)) return null;
@@ -259,10 +291,12 @@ interface RawWorkBuddyModelEntry {
   };
 }
 
-function normalizeWorkBuddyEfforts(entry: RawWorkBuddyModelEntry): Array<'low' | 'medium' | 'high' | 'xhigh' | 'max'> {
+function normalizeWorkBuddyEfforts(
+  entry: RawWorkBuddyModelEntry
+): Array<'low' | 'medium' | 'high' | 'xhigh' | 'max'> {
   const allowed = new Set(['low', 'medium', 'high', 'xhigh', 'max']);
-  const explicit = (entry.reasoning?.supportedEfforts ?? []).filter((e): e is 'low' | 'medium' | 'high' | 'xhigh' | 'max' =>
-    allowed.has(e)
+  const explicit = (entry.reasoning?.supportedEfforts ?? []).filter(
+    (e): e is 'low' | 'medium' | 'high' | 'xhigh' | 'max' => allowed.has(e)
   );
   if (explicit.length > 0) return explicit;
   if (entry.supportsReasoning === false) return [];
@@ -284,7 +318,12 @@ export function readWorkBuddyLocalCatalog(
         .filter((f) => /^(wb_)?entry_[a-f0-9]+\.info$/i.test(f))
         .map((f) => {
           const full = path.join(lsDir, f);
-          return { full, isWb: f.startsWith('wb_'), mtime: fs.statSync(full).mtimeMs, size: fs.statSync(full).size };
+          return {
+            full,
+            isWb: f.startsWith('wb_'),
+            mtime: fs.statSync(full).mtimeMs,
+            size: fs.statSync(full).size
+          };
         })
         .filter((f) => f.size > 1000 && f.size < 2 * 1024 * 1024)
         .sort((a, b) => (a.isWb !== b.isWb ? (a.isWb ? -1 : 1) : b.mtime - a.mtime));
@@ -322,7 +361,10 @@ export function readWorkBuddyLocalCatalog(
         const cfgFiles = fs
           .readdirSync(cacheDir)
           .filter((f) => f.startsWith('acc-product-config') && f.endsWith('.json'))
-          .map((f) => ({ full: path.join(cacheDir, f), mtime: fs.statSync(path.join(cacheDir, f)).mtimeMs }))
+          .map((f) => ({
+            full: path.join(cacheDir, f),
+            mtime: fs.statSync(path.join(cacheDir, f)).mtimeMs
+          }))
           .sort((a, b) => b.mtime - a.mtime);
         for (const cfg of cfgFiles) {
           try {
@@ -370,7 +412,10 @@ export function readWorkBuddyLocalCatalog(
     const name = (typeof item.name === 'string' && item.name.trim()) || id;
     const rawCredit = typeof item.credits === 'string' ? item.credits.trim() : '';
     const localizedCredit = rawCredit
-      ? rawCredit.replace(/\bcredits?\b/gi, '积分').replace(/\s+/g, ' ').trim()
+      ? rawCredit
+          .replace(/\bcredits?\b/gi, '积分')
+          .replace(/\s+/g, ' ')
+          .trim()
       : '';
     const creditHint = localizedCredit
       ? localizedCredit.includes('积分')
@@ -395,7 +440,9 @@ export function readWorkBuddyLocalCatalog(
       const parsed = JSON.parse(fs.readFileSync(customModelsPath, 'utf8')) as unknown;
       const list = Array.isArray(parsed)
         ? parsed
-        : parsed && typeof parsed === 'object' && Array.isArray((parsed as { models?: unknown }).models)
+        : parsed &&
+            typeof parsed === 'object' &&
+            Array.isArray((parsed as { models?: unknown }).models)
           ? (parsed as { models: unknown[] }).models
           : [];
       for (const entry of list) {
@@ -524,7 +571,12 @@ export async function fetchWorkBuddyResourceSummary(
       }
       const rawEnd = pkg.CycleEndTime ?? pkg.EndTime;
       if (!resetAt && rawEnd) {
-        const ms = typeof rawEnd === 'number' ? (rawEnd < 1e12 ? rawEnd * 1000 : rawEnd) : Date.parse(String(rawEnd));
+        const ms =
+          typeof rawEnd === 'number'
+            ? rawEnd < 1e12
+              ? rawEnd * 1000
+              : rawEnd
+            : Date.parse(String(rawEnd));
         if (Number.isFinite(ms) && ms > Date.now()) {
           resetAt = new Date(ms).toISOString();
         }
@@ -533,7 +585,10 @@ export async function fetchWorkBuddyResourceSummary(
 
     if (total <= 0 && remain <= 0 && used <= 0) return null;
     const effectiveTotal = total > 0 ? total : remain + used;
-    const remainingPercent = effectiveTotal > 0 ? Math.max(0, Math.min(100, Math.round((remain / effectiveTotal) * 100))) : 0;
+    const remainingPercent =
+      effectiveTotal > 0
+        ? Math.max(0, Math.min(100, Math.round((remain / effectiveTotal) * 100)))
+        : 0;
     const usedPercent = Math.max(0, Math.min(100, 100 - remainingPercent));
     const round2 = (n: number) => Math.round(n * 100) / 100;
     const remainR = round2(remain);
@@ -593,7 +648,9 @@ export function buildWorkBuddyMcpConfigJson(ctx: AdapterRunContext): string | nu
   return JSON.stringify({ mcpServers });
 }
 
-function extractToolLocations(input: Record<string, unknown>): Array<{ path: string; line?: number }> {
+function extractToolLocations(
+  input: Record<string, unknown>
+): Array<{ path: string; line?: number }> {
   const filePath =
     (typeof input.file_path === 'string' && input.file_path) ||
     (typeof input.path === 'string' && input.path) ||
@@ -649,7 +706,7 @@ export function processWorkBuddyStreamLine(
   ctx: AdapterRunContext
 ): void {
   const trimmed = line.trim();
-  if (!trimmed || !trimmed.startsWith('{')) return;
+  if (!trimmed?.startsWith('{')) return;
   let obj: Record<string, unknown>;
   try {
     obj = JSON.parse(trimmed) as Record<string, unknown>;
@@ -668,7 +725,10 @@ export function processWorkBuddyStreamLine(
     const cmds = Array.isArray(obj.slash_commands)
       ? obj.slash_commands
           .filter((c): c is string => typeof c === 'string' && c.trim().length > 0)
-          .map((name) => ({ name: name.replace(/^\//, ''), description: `WorkBuddy /${name.replace(/^\//, '')}` }))
+          .map((name) => ({
+            name: name.replace(/^\//, ''),
+            description: `WorkBuddy /${name.replace(/^\//, '')}`
+          }))
       : [];
     if (cmds.length > 0) {
       ctx.onCommandsUpdate?.(cmds);
@@ -696,7 +756,9 @@ export function processWorkBuddyStreamLine(
 
   if (type === 'assistant') {
     const msg = (obj.message ?? {}) as Record<string, unknown>;
-    const content = Array.isArray(msg.content) ? (msg.content as Array<Record<string, unknown>>) : [];
+    const content = Array.isArray(msg.content)
+      ? (msg.content as Array<Record<string, unknown>>)
+      : [];
     const parentToolUseId =
       typeof obj.parent_tool_use_id === 'string' ? obj.parent_tool_use_id : undefined;
 
@@ -768,7 +830,9 @@ export function processWorkBuddyStreamLine(
 
   if (type === 'user') {
     const msg = (obj.message ?? {}) as Record<string, unknown>;
-    const content = Array.isArray(msg.content) ? (msg.content as Array<Record<string, unknown>>) : [];
+    const content = Array.isArray(msg.content)
+      ? (msg.content as Array<Record<string, unknown>>)
+      : [];
     const parentToolUseId =
       typeof obj.parent_tool_use_id === 'string' ? obj.parent_tool_use_id : undefined;
 
@@ -777,9 +841,7 @@ export function processWorkBuddyStreamLine(
         const toolCallId = String(block.tool_use_id ?? '');
         const toolName = state.toolNamesById.get(toolCallId) ?? 'tool';
         const rawContent =
-          typeof block.content === 'string'
-            ? block.content
-            : JSON.stringify(block.content ?? '');
+          typeof block.content === 'string' ? block.content : JSON.stringify(block.content ?? '');
         ctx.emit({
           type: 'tool_result',
           title: toolName,
@@ -891,7 +953,11 @@ export const workbuddyAdapter: AgentAdapter = {
       const slotFound = findAnyWorkBuddySlotAuth(ctx.envOverrides.PHASOR_WORKBUDDY_AUTH_DIR);
       const slotAuth = slotFound?.auth ?? null;
       unsetEnvKeys = [...CONFLICTING_THIRD_PARTY_ENV_KEYS];
-      if (!ctx.envOverrides.CODEBUDDY_API_KEY && !ctx.envOverrides.CODEBUDDY_AUTH_TOKEN && !slotAuth?.accessToken) {
+      if (
+        !ctx.envOverrides.CODEBUDDY_API_KEY &&
+        !ctx.envOverrides.CODEBUDDY_AUTH_TOKEN &&
+        !slotAuth?.accessToken
+      ) {
         unsetEnvKeys.push('CODEBUDDY_API_KEY', 'CODEBUDDY_AUTH_TOKEN');
       }
       const defaultNoProxy =
@@ -992,7 +1058,11 @@ export const workbuddyAdapter: AgentAdapter = {
     if (state.sawStreamDelta) {
       effectiveCtx.emitDelta?.({ channel: 'message', title: 'WorkBuddy', delta: '', done: true });
     } else if (state.accumulatedText.trim() && !state.hadError && !state.emittedFinalMessage) {
-      effectiveCtx.emit({ type: 'message', title: 'WorkBuddy', content: state.accumulatedText.trim() });
+      effectiveCtx.emit({
+        type: 'message',
+        title: 'WorkBuddy',
+        content: state.accumulatedText.trim()
+      });
     }
 
     if (state.hadError || (exitCode !== null && exitCode !== 0)) {

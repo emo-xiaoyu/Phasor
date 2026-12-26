@@ -1,4 +1,4 @@
-import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
+import { type ChildProcess, execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -39,7 +39,10 @@ function getPosixLoginShellPathDirs(): string[] {
   const markerEnd = '__PHASOR_PATH_END__';
   const cmd = `printf "${markerStart}%s${markerEnd}" "$PATH"`;
 
-  for (const flags of [['-ilc', cmd], ['-lc', cmd]]) {
+  for (const flags of [
+    ['-ilc', cmd],
+    ['-lc', cmd]
+  ]) {
     try {
       const out = execFileSync(shell, flags, {
         encoding: 'utf8',
@@ -225,7 +228,12 @@ export function unwrapWindowsCandidate(candidatePath: string): ResolvedBinaryTar
               displayPath: candidatePath
             };
           }
-          return { command: candidatePath, prefixArgs: [], shell: true, displayPath: candidatePath };
+          return {
+            command: candidatePath,
+            prefixArgs: [],
+            shell: true,
+            displayPath: candidatePath
+          };
         }
         return {
           command: resolveNodeExecutable(),
@@ -261,7 +269,7 @@ function resolveBestBinary(command: string): ResolvedBinaryTarget | null {
   }
 
   const customPath = customCommandPaths[command];
-  if (customPath && customPath.trim()) {
+  if (customPath?.trim()) {
     const trimmedCustom = customPath.trim();
     if (fs.existsSync(trimmedCustom)) {
       const target = unwrapWindowsCandidate(trimmedCustom);
@@ -280,7 +288,10 @@ function resolveBestBinary(command: string): ResolvedBinaryTarget | null {
       windowsHide: true,
       stdio: ['ignore', 'pipe', 'ignore']
     });
-    candidates = out.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+    candidates = out
+      .split(/\r?\n/)
+      .map((s) => s.trim())
+      .filter(Boolean);
   } catch {
     candidates = [];
   }
@@ -594,7 +605,12 @@ export function buildSubprocessEnv(
 
   const existingNoProxy = env.NO_PROXY || env.no_proxy || '';
   const parts = new Set(
-    [...existingNoProxy.split(','), ...runtimeProxySettings.noProxy.split(','), '127.0.0.1', 'localhost']
+    [
+      ...existingNoProxy.split(','),
+      ...runtimeProxySettings.noProxy.split(','),
+      '127.0.0.1',
+      'localhost'
+    ]
       .map((s) => s.trim())
       .filter(Boolean)
   );

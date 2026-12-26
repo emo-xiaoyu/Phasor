@@ -73,8 +73,12 @@ export function GitWorktreeTab() {
       <div className="divide-y divide-slate-100 rounded-2xl border border-slate-200/90 bg-white shadow-2xs">
         <div className="flex items-center justify-between gap-4 p-4">
           <div>
-            <div className="font-semibold text-slate-900">{t.settings.gitTab.defaultWorktreeTitle}</div>
-            <div className="mt-0.5 text-[11px] text-slate-500">{t.settings.gitTab.defaultWorktreeDesc}</div>
+            <div className="font-semibold text-slate-900">
+              {t.settings.gitTab.defaultWorktreeTitle}
+            </div>
+            <div className="mt-0.5 text-[11px] text-slate-500">
+              {t.settings.gitTab.defaultWorktreeDesc}
+            </div>
           </div>
           <input
             type="checkbox"
@@ -89,7 +93,9 @@ export function GitWorktreeTab() {
         <div className="flex items-center justify-between gap-4 p-4">
           <div>
             <div className="font-semibold text-slate-900">{t.settings.gitTab.autoCleanupTitle}</div>
-            <div className="mt-0.5 text-[11px] text-slate-500">{t.settings.gitTab.autoCleanupDesc}</div>
+            <div className="mt-0.5 text-[11px] text-slate-500">
+              {t.settings.gitTab.autoCleanupDesc}
+            </div>
           </div>
           <input
             type="checkbox"
@@ -104,7 +110,9 @@ export function GitWorktreeTab() {
         <div className="space-y-3 p-4">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
-              <label className="mb-1 block font-medium text-slate-700">{t.settings.gitTab.branchPrefixLabel}</label>
+              <label className="mb-1 block font-medium text-slate-700">
+                {t.settings.gitTab.branchPrefixLabel}
+              </label>
               <input
                 value={branchPrefix}
                 onChange={(e) => setBranchPrefix(e.target.value)}
@@ -113,7 +121,9 @@ export function GitWorktreeTab() {
               />
             </div>
             <div>
-              <label className="mb-1 block font-medium text-slate-700">{t.settings.gitTab.worktreesRootLabel}</label>
+              <label className="mb-1 block font-medium text-slate-700">
+                {t.settings.gitTab.worktreesRootLabel}
+              </label>
               <div className="flex items-center gap-1.5">
                 <input
                   value={worktreesRoot}
@@ -145,7 +155,9 @@ export function GitWorktreeTab() {
               </div>
             </div>
             <div>
-              <label className="mb-1 block font-medium text-slate-700">{t.settings.gitTab.authorNameLabel}</label>
+              <label className="mb-1 block font-medium text-slate-700">
+                {t.settings.gitTab.authorNameLabel}
+              </label>
               <input
                 value={authorName}
                 onChange={(e) => setAuthorName(e.target.value)}
@@ -154,7 +166,9 @@ export function GitWorktreeTab() {
               />
             </div>
             <div>
-              <label className="mb-1 block font-medium text-slate-700">{t.settings.gitTab.authorEmailLabel}</label>
+              <label className="mb-1 block font-medium text-slate-700">
+                {t.settings.gitTab.authorEmailLabel}
+              </label>
               <input
                 value={authorEmail}
                 onChange={(e) => setAuthorEmail(e.target.value)}
@@ -204,18 +218,21 @@ export function GitWorktreeTab() {
         ) : (
           <div className="divide-y divide-slate-100 rounded-xl border border-slate-200/80">
             {worktrees.map((wt) => (
-              <div key={wt.taskId} className="flex flex-wrap items-center justify-between gap-3 p-3">
+              <div
+                key={wt.taskId}
+                className="flex flex-wrap items-center justify-between gap-3 p-3"
+              >
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-2">
                     <span className="truncate font-semibold text-slate-900">{wt.taskTitle}</span>
                     <span
                       className={`rounded-md px-1.5 py-0.5 text-[10px] font-medium ${
-                        wt.isolated
-                          ? 'bg-violet-50 text-violet-700'
-                          : 'bg-slate-100 text-slate-600'
+                        wt.isolated ? 'bg-violet-50 text-violet-700' : 'bg-slate-100 text-slate-600'
                       }`}
                     >
-                      {wt.isolated ? t.settings.gitTab.isolatedBadge : t.settings.gitTab.directBadge}
+                      {wt.isolated
+                        ? t.settings.gitTab.isolatedBadge
+                        : t.settings.gitTab.directBadge}
                     </span>
                     <span className="rounded bg-sky-50 px-1.5 py-0.5 font-mono text-[10px] text-sky-700">
                       {wt.branchName}

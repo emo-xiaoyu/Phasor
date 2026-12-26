@@ -182,9 +182,7 @@ export function readTaskArtifactFile(task: Task | undefined, relFilePath: string
             continue;
           }
           return fs.readFileSync(realTarget, 'utf8').slice(0, 262_144);
-        } catch {
-          continue;
-        }
+        } catch {}
       }
     }
   }
@@ -286,7 +284,7 @@ export function listTaskWorkspaceFiles(
   const rootDir =
     task && fs.existsSync(task.worktreePath)
       ? path.resolve(task.worktreePath)
-      : task && task.repoPath && fs.existsSync(task.repoPath)
+      : task?.repoPath && fs.existsSync(task.repoPath)
         ? path.resolve(task.repoPath)
         : '';
   if (!task || !rootDir) return [];
@@ -393,10 +391,7 @@ export function writeTaskWorkspaceFile(
   return true;
 }
 
-export function createTaskWorkspaceDirectory(
-  task: Task | undefined,
-  relDirPath: string
-): boolean {
+export function createTaskWorkspaceDirectory(task: Task | undefined, relDirPath: string): boolean {
   const target = resolveSafeWorktreeTarget(task, relDirPath);
   if (!target) return false;
   fs.mkdirSync(target.resolved, { recursive: true });

@@ -1,4 +1,4 @@
-import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import { type ChildProcessWithoutNullStreams, spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -6,7 +6,12 @@ import path from 'node:path';
 import readline from 'node:readline';
 import type { AcpProbeResult, ApprovalOption } from '@phasor/protocol';
 import { normalizeAcpToolKind } from '../acp-registry.js';
-import { buildSubprocessEnv, isRateLimitText, killChildProcessTree, resolveSpawnTarget } from '../process-helper.js';
+import {
+  buildSubprocessEnv,
+  isRateLimitText,
+  killChildProcessTree,
+  resolveSpawnTarget
+} from '../process-helper.js';
 import { serializeToolPayloadSafely } from '../provider-helper.js';
 import type { AdapterRunContext } from '../types.js';
 
@@ -35,7 +40,10 @@ interface PooledAcpSession {
   child: ChildProcessWithoutNullStreams;
   sessionId: string;
   nextId: number;
-  pending: Map<number, { resolve: (value: Record<string, unknown>) => void; reject: (err: Error) => void }>;
+  pending: Map<
+    number,
+    { resolve: (value: Record<string, unknown>) => void; reject: (err: Error) => void }
+  >;
   activeTurn: ActiveTurnState | null;
   closed: boolean;
   lastUsedAt: number;
@@ -46,7 +54,10 @@ interface PooledAcpSession {
   supportsImagePrompt: boolean;
   idleTimer: ReturnType<typeof setTimeout> | null;
   sendMessage: (payload: Record<string, unknown>) => void;
-  sendRequest: (method: string, params: Record<string, unknown>) => Promise<Record<string, unknown>>;
+  sendRequest: (
+    method: string,
+    params: Record<string, unknown>
+  ) => Promise<Record<string, unknown>>;
 }
 
 const acpSessionPool = new Map<string, PooledAcpSession>();
@@ -146,7 +157,11 @@ export function getAcpSessionPoolStats(): { total: number; busy: number; idle: n
   return { total: acpSessionPool.size, busy, idle: acpSessionPool.size - busy };
 }
 
-function extractAcpToolOutput(rawOutput: unknown, content: unknown, fallbackStatus: string): unknown {
+function extractAcpToolOutput(
+  rawOutput: unknown,
+  content: unknown,
+  fallbackStatus: string
+): unknown {
   if (rawOutput !== undefined && rawOutput !== null) {
     return rawOutput;
   }
@@ -164,7 +179,9 @@ function extractAcpToolOutput(rawOutput: unknown, content: unknown, fallbackStat
         const diffPath = typeof rec.path === 'string' ? rec.path : 'file';
         const oldText = typeof rec.oldText === 'string' ? rec.oldText : '';
         const newText = typeof rec.newText === 'string' ? rec.newText : '';
-        parts.push(`[diff] ${diffPath}\n--- old (${oldText.length} chars)\n+++ new (${newText.length} chars)`);
+        parts.push(
+          `[diff] ${diffPath}\n--- old (${oldText.length} chars)\n+++ new (${newText.length} chars)`
+        );
       } else if (typeof rec.text === 'string' && rec.text.trim()) {
         parts.push(rec.text);
       }
@@ -229,7 +246,12 @@ function flushTurnBuffers(turn: ActiveTurnState): void {
   }
   if (ctx.emitDelta) {
     if (turn.streamedThought) {
-      ctx.emitDelta({ channel: 'thought', title: `${agentLabel} Reasoning`, delta: '', done: true });
+      ctx.emitDelta({
+        channel: 'thought',
+        title: `${agentLabel} Reasoning`,
+        delta: '',
+        done: true
+      });
       turn.streamedThought = false;
     }
     if (turn.streamedMessage) {
@@ -255,10 +277,7 @@ function flushTurnBuffers(turn: ActiveTurnState): void {
   }
 }
 
-function spawnPooledAcpProcess(
-  key: string,
-  options: AcpRunOptions
-): PooledAcpSession {
+function spawnPooledAcpProcess(key: string, options: AcpRunOptions): PooledAcpSession {
   const { command, args, agentLabel, ctx } = options;
   const target = resolveSpawnTarget(command, args);
   const spawnEnvOverrides =
@@ -336,7 +355,11 @@ function spawnPooledAcpProcess(
       if (msg.error) {
         const errMsg = msg.error.message ?? JSON.stringify(msg.error);
         if (turn && isRateLimitText(errMsg)) {
-          turn.ctx.emit({ type: 'rate_limited', title: `${turn.agentLabel} Rate Limit`, content: errMsg });
+          turn.ctx.emit({
+            type: 'rate_limited',
+            title: `${turn.agentLabel} Rate Limit`,
+            content: errMsg
+          });
         }
         waiter.reject(new Error(errMsg));
       } else {
@@ -348,7 +371,9 @@ function spawnPooledAcpProcess(
     if (msg.id !== undefined && msg.method) {
       if (msg.method === 'session/request_permission') {
         const rawOpts =
-          (msg.params?.options as Array<{ optionId?: string; name?: string; kind?: string }> | undefined) ?? [];
+          (msg.params?.options as
+            | Array<{ optionId?: string; name?: string; kind?: string }>
+            | undefined) ?? [];
         const mappedOptions: ApprovalOption[] = rawOpts.map((o, idx) => {
           const kind =
             o.kind === 'allow_always' || o.kind === 'reject_once' || o.kind === 'reject_always'
@@ -374,8 +399,14 @@ function spawnPooledAcpProcess(
         const acpKind = normalizeAcpToolKind(toolCall?.kind, toolName);
         const locations = Array.isArray(toolCall?.locations)
           ? toolCall.locations
-              .filter((loc): loc is { path: string; line?: number } => typeof loc?.path === 'string' && loc.path.length > 0)
-              .map((loc) => ({ path: loc.path, ...(typeof loc.line === 'number' ? { line: loc.line } : {}) }))
+              .filter(
+                (loc): loc is { path: string; line?: number } =>
+                  typeof loc?.path === 'string' && loc.path.length > 0
+              )
+              .map((loc) => ({
+                path: loc.path,
+                ...(typeof loc.line === 'number' ? { line: loc.line } : {})
+              }))
           : undefined;
 
         if (turn?.ctx.requestApproval && (turn.ctx.executionMode ?? 'full-auto') !== 'full-auto') {
@@ -390,7 +421,9 @@ function spawnPooledAcpProcess(
               options: mappedOptions
             })
             .then((res) => {
-              const fallbackAllow = mappedOptions.find((o) => o.kind === 'allow_once' || o.kind === 'allow_always');
+              const fallbackAllow = mappedOptions.find(
+                (o) => o.kind === 'allow_once' || o.kind === 'allow_always'
+              );
               const selectedId = res.optionId ?? fallbackAllow?.optionId;
               entry.sendMessage({
                 id: msg.id,
@@ -410,7 +443,8 @@ function spawnPooledAcpProcess(
             });
         } else {
           const allowOpt =
-            mappedOptions.find((o) => o.kind === 'allow_once' || o.kind === 'allow_always') ?? mappedOptions[0];
+            mappedOptions.find((o) => o.kind === 'allow_once' || o.kind === 'allow_always') ??
+            mappedOptions[0];
           turn?.ctx.emit({
             type: 'thought',
             title: `${turn.agentLabel} Permission`,
@@ -458,8 +492,11 @@ function spawnPooledAcpProcess(
         | { id?: string; parentID?: string; depth?: number; title?: string }
         | undefined;
       const explicitParentToolId =
-        typeof rawUpdateMeta?.parentToolUseId === 'string' ? rawUpdateMeta.parentToolUseId.trim() : '';
-      const childParentId = (typeof ocChild?.id === 'string' ? ocChild.id.trim() : '') || explicitParentToolId;
+        typeof rawUpdateMeta?.parentToolUseId === 'string'
+          ? rawUpdateMeta.parentToolUseId.trim()
+          : '';
+      const childParentId =
+        (typeof ocChild?.id === 'string' ? ocChild.id.trim() : '') || explicitParentToolId;
       const childRole =
         (typeof ocChild?.title === 'string' && ocChild.title.trim()) ||
         (typeof rawUpdateMeta?.subagentRole === 'string' && rawUpdateMeta.subagentRole.trim()) ||
@@ -570,14 +607,22 @@ function spawnPooledAcpProcess(
       if (kind === 'agent_message_chunk' && text) {
         if (turn.ctx.emitDelta) {
           turn.streamedMessage = true;
-          turn.ctx.emitDelta({ channel: 'message', title: `${turn.agentLabel} Response`, delta: text });
+          turn.ctx.emitDelta({
+            channel: 'message',
+            title: `${turn.agentLabel} Response`,
+            delta: text
+          });
         } else {
           turn.messageBuffer += text;
         }
       } else if (kind === 'agent_thought_chunk' && text) {
         if (turn.ctx.emitDelta) {
           turn.streamedThought = true;
-          turn.ctx.emitDelta({ channel: 'thought', title: `${turn.agentLabel} Reasoning`, delta: text });
+          turn.ctx.emitDelta({
+            channel: 'thought',
+            title: `${turn.agentLabel} Reasoning`,
+            delta: text
+          });
         } else {
           turn.thoughtBuffer += text;
         }
@@ -641,7 +686,10 @@ function spawnPooledAcpProcess(
             ? JSON.stringify(
                 {
                   role: subRole || displayTitle || 'Subagent',
-                  prompt: String(payloadObj.prompt ?? payloadObj.Prompt ?? ompPromptSummary).slice(0, 1400)
+                  prompt: String(payloadObj.prompt ?? payloadObj.Prompt ?? ompPromptSummary).slice(
+                    0,
+                    1400
+                  )
                 },
                 null,
                 2
@@ -651,8 +699,9 @@ function spawnPooledAcpProcess(
           ompTasks && ompTasks.length > 1
             ? ompTasks.map((t, idx) => ({
                 role:
-                  String(t?.name ?? t?.id ?? t?.description ?? t?.agent ?? `Subagent ${idx + 1}`).trim() ||
-                  `Subagent ${idx + 1}`,
+                  String(
+                    t?.name ?? t?.id ?? t?.description ?? t?.agent ?? `Subagent ${idx + 1}`
+                  ).trim() || `Subagent ${idx + 1}`,
                 type_name: String(t?.agent ?? payloadObj?.agent ?? 'task').trim(),
                 initial_prompt: String(
                   t?.task ?? t?.assignment ?? t?.prompt ?? t?.description ?? ''
@@ -663,7 +712,10 @@ function spawnPooledAcpProcess(
             : null;
         turn.ctx.emit({
           type: 'tool_call',
-          title: isSubagentTool && subRole ? `${turn.agentLabel} Subagent: ${subRole}` : `${turn.agentLabel} Tool: ${toolName}`,
+          title:
+            isSubagentTool && subRole
+              ? `${turn.agentLabel} Subagent: ${subRole}`
+              : `${turn.agentLabel} Tool: ${toolName}`,
           content: safeContent,
           meta: {
             ...(toolCallId ? { toolCallId } : {}),
@@ -686,7 +738,7 @@ function spawnPooledAcpProcess(
         const prev = toolCallId ? turn.toolCallsById.get(toolCallId) : undefined;
         const toolName = String(update.name ?? prev?.name ?? update.title ?? prev?.title ?? 'tool');
         const acpKind = normalizeAcpToolKind(
-          typeof update.kind === 'string' ? update.kind : prev?.kind ?? null,
+          typeof update.kind === 'string' ? update.kind : (prev?.kind ?? null),
           toolName
         );
         const displayTitle = String(update.title ?? prev?.title ?? '');
@@ -798,7 +850,9 @@ function spawnPooledAcpProcess(
       entry.idleTimer = null;
     }
     for (const [, waiter] of pending) {
-      waiter.reject(new Error(`${agentLabel} ACP process closed unexpectedly (code ${code ?? -1})`));
+      waiter.reject(
+        new Error(`${agentLabel} ACP process closed unexpectedly (code ${code ?? -1})`)
+      );
     }
     pending.clear();
   });
@@ -829,7 +883,7 @@ export async function runAcpSession(options: AcpRunOptions): Promise<void> {
     !entry.child.killed &&
     entry.child.exitCode === null &&
     entry.permissionArgsKey === permissionArgsKey &&
-    Boolean(entry.sessionId) &&
+    entry.sessionId &&
     (!ctx.resumeSessionId || entry.sessionId === ctx.resumeSessionId)
   ) {
     reused = true;
@@ -867,7 +921,10 @@ export async function runAcpSession(options: AcpRunOptions): Promise<void> {
     shouldEvict = true;
     try {
       if (turnEntry?.sessionId) {
-        turnEntry.sendMessage({ method: 'session/cancel', params: { sessionId: turnEntry.sessionId } });
+        turnEntry.sendMessage({
+          method: 'session/cancel',
+          params: { sessionId: turnEntry.sessionId }
+        });
       }
       abortEvictTimer = setTimeout(() => {
         abortEvictTimer = null;
@@ -938,7 +995,8 @@ export async function runAcpSession(options: AcpRunOptions): Promise<void> {
       }
       if (!options.effortConfigId && Array.isArray(sessionMetaRes?.configOptions)) {
         const thoughtOpt = (sessionMetaRes.configOptions as Array<Record<string, unknown>>).find(
-          (opt) => opt && opt.category === 'thought_level' && typeof opt.id === 'string' && opt.id.trim()
+          (opt) =>
+            opt && opt.category === 'thought_level' && typeof opt.id === 'string' && opt.id.trim()
         );
         if (thoughtOpt && typeof thoughtOpt.id === 'string') {
           entry.effortConfigId = thoughtOpt.id.trim();
@@ -970,9 +1028,9 @@ export async function runAcpSession(options: AcpRunOptions): Promise<void> {
 
     const mappedEffort = ctx.reasoningEffort
       ? (options.effortValueMap?.[ctx.reasoningEffort] ??
-          (ctx.reasoningEffort === 'ultra' || ctx.reasoningEffort === 'max'
-            ? 'xhigh'
-            : ctx.reasoningEffort))
+        (ctx.reasoningEffort === 'ultra' || ctx.reasoningEffort === 'max'
+          ? 'xhigh'
+          : ctx.reasoningEffort))
       : null;
     if (mappedEffort && mappedEffort !== entry.lastEffort) {
       await entry
@@ -987,13 +1045,13 @@ export async function runAcpSession(options: AcpRunOptions): Promise<void> {
 
     const mappedMode = ctx.executionMode
       ? (options.modeIdMap?.[ctx.executionMode] ??
-          (ctx.executionMode === 'full-auto'
-            ? 'auto'
-            : ctx.executionMode === 'plan'
-              ? 'plan'
-              : ctx.executionMode === 'ask'
-                ? 'default'
-                : 'accept-edits'))
+        (ctx.executionMode === 'full-auto'
+          ? 'auto'
+          : ctx.executionMode === 'plan'
+            ? 'plan'
+            : ctx.executionMode === 'ask'
+              ? 'default'
+              : 'accept-edits'))
       : null;
     if (mappedMode && mappedMode !== entry.lastMode) {
       const withModeTimeout = <T>(p: Promise<T>): Promise<T | null> =>
@@ -1097,7 +1155,8 @@ export async function runAcpSession(options: AcpRunOptions): Promise<void> {
     }
 
     flushTurnBuffers(turn);
-    const stopReason = typeof promptRes?.stopReason === 'string' ? promptRes.stopReason.toLowerCase() : '';
+    const stopReason =
+      typeof promptRes?.stopReason === 'string' ? promptRes.stopReason.toLowerCase() : '';
     if (stopReason === 'cancelled' || ctx.signal.aborted) {
       shouldEvict = true;
       throw new Error('Run cancelled by user');
@@ -1159,7 +1218,7 @@ export async function probeAcpAgent(options: AcpProbeOptions): Promise<AcpProbeR
     const probeEnvOverrides =
       target.command === process.execPath && process.versions.electron
         ? { ...(options.envOverrides ?? {}), ELECTRON_RUN_AS_NODE: '1' }
-        : options.envOverrides ?? {};
+        : (options.envOverrides ?? {});
     const child = spawn(target.command, target.args, {
       cwd: options.cwd ?? process.cwd(),
       env: buildSubprocessEnv(probeEnvOverrides),
@@ -1199,7 +1258,8 @@ export async function probeAcpAgent(options: AcpProbeOptions): Promise<AcpProbeR
             return;
           }
           const res = msg.result ?? {};
-          const agentInfo = (res.agentInfo as { name?: string; version?: string } | undefined) ?? {};
+          const agentInfo =
+            (res.agentInfo as { name?: string; version?: string } | undefined) ?? {};
           const agentCaps = (res.agentCapabilities as { loadSession?: boolean } | undefined) ?? {};
           finish({
             ok: true,
@@ -1236,7 +1296,9 @@ export async function probeAcpAgent(options: AcpProbeOptions): Promise<AcpProbeR
         agentName: null,
         agentVersion: null,
         loadSession: false,
-        detail: stderrLines.join(' | ') || `Process exited with code ${code ?? -1} before ACP initialize response`
+        detail:
+          stderrLines.join(' | ') ||
+          `Process exited with code ${code ?? -1} before ACP initialize response`
       });
     });
 

@@ -331,13 +331,13 @@ function BotAssistantPanel({ mode }: { mode: 'dock' | 'workspace' }) {
                 type="button"
                 onClick={() => setBotDockTab(tab)}
                 className={`shrink-0 rounded-lg px-2.5 py-1 font-medium transition ${
-                  active ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-500 hover:text-slate-800'
+                  active
+                    ? 'bg-white text-slate-900 shadow-2xs'
+                    : 'text-slate-500 hover:text-slate-800'
                 }`}
               >
                 {t.botDock.tabs[tab]}
-                {badge > 0 && (
-                  <span className="ml-1 text-[9px] text-slate-400">{badge}</span>
-                )}
+                {badge > 0 && <span className="ml-1 text-[9px] text-slate-400">{badge}</span>}
               </button>
             );
           })}
@@ -435,7 +435,12 @@ function BotAssistantPanel({ mode }: { mode: 'dock' | 'workspace' }) {
                   value={input}
                   onChange={(e) => setInput(e.target.value)}
                   onKeyDown={(e) => {
-                    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) {
+                    if (
+                      e.key === 'Enter' &&
+                      !e.shiftKey &&
+                      !e.nativeEvent.isComposing &&
+                      e.keyCode !== 229
+                    ) {
                       e.preventDefault();
                       void handleSend();
                     }
@@ -617,7 +622,11 @@ function BotAssistantPanel({ mode }: { mode: 'dock' | 'workspace' }) {
                   onClick={async () => {
                     setRunningPlaybookId(pb.id);
                     try {
-                      await runBotPlaybook(pb.id, playbookTopic || undefined, effectiveRepo || undefined);
+                      await runBotPlaybook(
+                        pb.id,
+                        playbookTopic || undefined,
+                        effectiveRepo || undefined
+                      );
                       setBotDockTab('chat');
                     } finally {
                       setRunningPlaybookId(null);
@@ -724,7 +733,12 @@ export function BotAssistantDock() {
           key="bot-assistant-dock"
           initial={{ opacity: 0, x: 20, scale: 0.982 }}
           animate={{ opacity: 1, x: 0, scale: 1 }}
-          exit={{ opacity: 0, x: 16, scale: 0.986, transition: { duration: 0.13, ease: [0.32, 0, 0.67, 0] } }}
+          exit={{
+            opacity: 0,
+            x: 16,
+            scale: 0.986,
+            transition: { duration: 0.13, ease: [0.32, 0, 0.67, 0] }
+          }}
           transition={applePanelSpring}
           style={{ transformOrigin: 'bottom right' }}
           className="fixed inset-0 z-40 flex w-full bg-white md:top-14 md:right-3 md:bottom-10 md:left-auto md:w-[445px] md:max-w-[calc(100vw-24px)] md:bg-transparent"

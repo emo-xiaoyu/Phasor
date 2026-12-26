@@ -1,4 +1,3 @@
-import { useEffect, useMemo, useState } from 'react';
 import {
   ArrowDownToLine,
   Bug,
@@ -12,7 +11,8 @@ import {
   Wrench,
   X
 } from 'lucide-react';
-import { api, type AppUpdateCheckInfo, type AppUpdateDownloadInfo } from '../api';
+import { useEffect, useMemo, useState } from 'react';
+import { type AppUpdateCheckInfo, type AppUpdateDownloadInfo, api } from '../api';
 import { useI18n } from '../i18n';
 import { parseReleaseNotes, type ReleaseSectionKind } from '../lib/releaseNotes';
 
@@ -48,7 +48,10 @@ export function AppUpdateModal({ updateInfo, onClose, onRechecked }: AppUpdateMo
   const hasExpandableDetails = useMemo(
     () =>
       parsedNotes.sections.some((sec) =>
-        sec.items.some((item) => Boolean(item.title && item.detail) || item.children.some((c) => Boolean(c.detail)))
+        sec.items.some(
+          (item) =>
+            Boolean(item.title && item.detail) || item.children.some((c) => Boolean(c.detail))
+        )
       ),
     [parsedNotes]
   );
@@ -275,11 +278,12 @@ export function AppUpdateModal({ updateInfo, onClose, onRechecked }: AppUpdateMo
               </div>
 
               <div className="max-h-64 space-y-3 overflow-y-auto rounded-xl border border-slate-200/80 bg-slate-50/60 px-3.5 py-3">
-                {parsedNotes.headline && (isZh || !/[\u4e00-\u9fa5]/.test(parsedNotes.headline)) && (
-                  <div className="rounded-lg bg-white/90 px-2.5 py-1.5 text-[11.5px] font-medium text-slate-700 ring-1 ring-slate-200/70">
-                    {parsedNotes.headline}
-                  </div>
-                )}
+                {parsedNotes.headline &&
+                  (isZh || !/[\u4e00-\u9fa5]/.test(parsedNotes.headline)) && (
+                    <div className="rounded-lg bg-white/90 px-2.5 py-1.5 text-[11.5px] font-medium text-slate-700 ring-1 ring-slate-200/70">
+                      {parsedNotes.headline}
+                    </div>
+                  )}
 
                 {parsedNotes.sections.length > 0 ? (
                   parsedNotes.sections.map((section) => {
@@ -322,8 +326,8 @@ export function AppUpdateModal({ updateInfo, onClose, onRechecked }: AppUpdateMo
                                   </div>
                                 )}
 
-                                {item.children.length > 0 && (
-                                  showFullNotes ? (
+                                {item.children.length > 0 &&
+                                  (showFullNotes ? (
                                     <ul className="mt-1 space-y-1 border-l border-slate-200 pl-2.5">
                                       {item.children.map((child, cIdx) => (
                                         <li key={cIdx} className="text-[11.5px] text-slate-600">
@@ -348,8 +352,7 @@ export function AppUpdateModal({ updateInfo, onClose, onRechecked }: AppUpdateMo
                                         </span>
                                       ))}
                                     </div>
-                                  )
-                                )}
+                                  ))}
                               </div>
                             </li>
                           ))}

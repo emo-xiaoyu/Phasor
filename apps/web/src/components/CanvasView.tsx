@@ -3,10 +3,16 @@ import {
   applyNodeChanges,
   Background,
   BaseEdge,
+  type Connection,
+  type Edge,
   EdgeLabelRenderer,
+  type EdgeProps,
   getSmoothStepPath,
   Handle,
   MiniMap,
+  type Node,
+  type NodeChange,
+  type NodeProps,
   NodeResizer,
   Position,
   ReactFlow,
@@ -14,13 +20,7 @@ import {
   SelectionMode,
   useReactFlow,
   useStore as useRfStore,
-  useViewport,
-  type Connection,
-  type Edge,
-  type EdgeProps,
-  type Node,
-  type NodeChange,
-  type NodeProps
+  useViewport
 } from '@xyflow/react';
 import {
   AlignHorizontalJustifyCenter,
@@ -36,8 +36,8 @@ import {
   GitFork,
   Globe,
   Grid,
-  HelpCircle,
   Hand,
+  HelpCircle,
   Layers,
   LayoutGrid,
   Magnet,
@@ -46,13 +46,13 @@ import {
   Minus,
   Pause,
   Pencil,
-  Play,
   Pin,
+  Play,
   Plus,
   Radio,
   Redo2,
-  Search,
   RefreshCw,
+  Search,
   Send,
   ShieldAlert,
   Sparkles,
@@ -102,7 +102,14 @@ const ACCENT_ORDER: CanvasAccent[] = ['slate', 'violet', 'sage', 'sky', 'amber',
 
 const ACCENT_HEADER_STYLE: Record<
   CanvasAccent,
-  { headerBg: string; border: string; dot: string; activeRing: string; labelZh: string; labelEn: string }
+  {
+    headerBg: string;
+    border: string;
+    dot: string;
+    activeRing: string;
+    labelZh: string;
+    labelEn: string;
+  }
 > = {
   slate: {
     headerBg: 'bg-slate-50/90',
@@ -176,7 +183,11 @@ const CanvasZoomPercentText = memo(function CanvasZoomPercentText() {
   return <>{zoomPercent}%</>;
 });
 
-const CanvasSemanticOverviewBadge = memo(function CanvasSemanticOverviewBadge({ isZh }: { isZh: boolean }) {
+const CanvasSemanticOverviewBadge = memo(function CanvasSemanticOverviewBadge({
+  isZh
+}: {
+  isZh: boolean;
+}) {
   const isSemanticOverview = useRfStore(selectSemanticOverview);
   if (!isSemanticOverview) return null;
   return (
@@ -306,9 +317,7 @@ const SessionWindowNode = memo(function SessionWindowNode({
   const palette = ACCENT_HEADER_STYLE[data.accent] ?? ACCENT_HEADER_STYLE.slate;
   const agentObj = agents.find((a) => a.id === task.activeAgentId);
   const lastActivityIso =
-    nodes[nodes.length - 1]?.createdAt ??
-    runs[runs.length - 1]?.startedAt ??
-    task.updatedAt;
+    nodes[nodes.length - 1]?.createdAt ?? runs[runs.length - 1]?.startedAt ?? task.updatedAt;
   const timeText = formatShortTime(lastActivityIso);
   const latestNode = nodes[nodes.length - 1];
   const ctxUsage = computeTaskContextUsage(task, runs, providers);
@@ -419,7 +428,10 @@ const SessionWindowNode = memo(function SessionWindowNode({
       }}
       onFocusCapture={(e) => {
         const target = e.target as HTMLElement | null;
-        if (target?.tagName === 'TEXTAREA' && Date.now() - pointerDownInComposerAtRef.current >= 250) {
+        if (
+          target?.tagName === 'TEXTAREA' &&
+          Date.now() - pointerDownInComposerAtRef.current >= 250
+        ) {
           handleFocusWindow();
           triggerAutoCenterIfNeeded();
         }
@@ -470,7 +482,11 @@ const SessionWindowNode = memo(function SessionWindowNode({
         type="source"
         position={Position.Right}
         className="!h-3.5 !w-3.5 !border-2 !border-white !bg-violet-500 opacity-0 shadow-sm transition-opacity group-hover/win:opacity-100"
-        title={isZh ? '拖拽连线到另一窗口触发交接或自动流水线' : 'Drag to another window for Handover or Auto-Pipeline'}
+        title={
+          isZh
+            ? '拖拽连线到另一窗口触发交接或自动流水线'
+            : 'Drag to another window for Handover or Auto-Pipeline'
+        }
       />
 
       <NodeResizer
@@ -653,7 +669,11 @@ const SessionWindowNode = memo(function SessionWindowNode({
             title={data.minimized ? t.canvas.expandTip : t.canvas.minimizeTip}
             className="flex h-6 w-6 items-center justify-center rounded-md text-slate-400 transition hover:bg-white/80 hover:text-slate-800"
           >
-            {data.minimized ? <ChevronDown className="h-3.5 w-3.5" /> : <Minus className="h-3.5 w-3.5" />}
+            {data.minimized ? (
+              <ChevronDown className="h-3.5 w-3.5" />
+            ) : (
+              <Minus className="h-3.5 w-3.5" />
+            )}
           </button>
 
           <button
@@ -704,7 +724,9 @@ const SessionWindowNode = memo(function SessionWindowNode({
                       : 'Latest Activity'}
                 </div>
                 <div className="line-clamp-3 font-medium">
-                  {latestNode?.title || latestNode?.content?.slice(0, 140) || (isZh ? '点击放大查看会话详情' : 'Click to zoom in')}
+                  {latestNode?.title ||
+                    latestNode?.content?.slice(0, 140) ||
+                    (isZh ? '点击放大查看会话详情' : 'Click to zoom in')}
                 </div>
               </div>
             </div>
@@ -758,7 +780,9 @@ const SessionWindowNode = memo(function SessionWindowNode({
                 <div className="flex items-center justify-between gap-2 rounded-xl border-2 border-violet-300 bg-violet-50 p-3.5 text-sm font-bold text-violet-900">
                   <span className="flex items-center gap-2 truncate">
                     <HelpCircle className="h-5 w-5 shrink-0 text-violet-600" />
-                    <span className="truncate">{pendingQuestion.title || (isZh ? '等待用户回答问题' : 'Waiting for answer')}</span>
+                    <span className="truncate">
+                      {pendingQuestion.title || (isZh ? '等待用户回答问题' : 'Waiting for answer')}
+                    </span>
                   </span>
                   <span className="shrink-0 rounded-lg bg-violet-600 px-3 py-1 text-xs text-white">
                     {isZh ? '点击放大回答' : 'Zoom to Answer'}
@@ -877,7 +901,13 @@ function OpticalPipelineEdge({
         }}
       />
       {pulsing && (
-        <circle r="4.5" fill="#7c3aed" stroke="#ffffff" strokeWidth="1.5" className="pointer-events-none">
+        <circle
+          r="4.5"
+          fill="#7c3aed"
+          stroke="#ffffff"
+          strokeWidth="1.5"
+          className="pointer-events-none"
+        >
           <animateMotion dur="1.5s" repeatCount="indefinite" path={edgePath} />
         </circle>
       )}
@@ -928,7 +958,9 @@ function OpticalPipelineEdge({
                   e.stopPropagation();
                   data.onToggle(data.pipelineId);
                 }}
-                title={enabled ? (isZh ? '暂停自动触发' : 'Pause') : isZh ? '恢复自动触发' : 'Resume'}
+                title={
+                  enabled ? (isZh ? '暂停自动触发' : 'Pause') : isZh ? '恢复自动触发' : 'Resume'
+                }
                 className="rounded p-0.5 text-slate-500 hover:bg-slate-100 hover:text-amber-600"
               >
                 {enabled ? <Pause className="h-2.5 w-2.5" /> : <Play className="h-2.5 w-2.5" />}
@@ -996,7 +1028,13 @@ function SubtopicRelationEdge({
         }}
       />
       {running && (
-        <circle r="4" fill="#0ea5e9" stroke="#ffffff" strokeWidth="1.5" className="pointer-events-none">
+        <circle
+          r="4"
+          fill="#0ea5e9"
+          stroke="#ffffff"
+          strokeWidth="1.5"
+          className="pointer-events-none"
+        >
           <animateMotion dur="1.6s" repeatCount="indefinite" path={edgePath} />
         </circle>
       )}
@@ -1097,8 +1135,16 @@ function CanvasWorkspace() {
   } = usePhasorStore();
   const { t, locale } = useI18n();
   const isZh = locale === 'zh';
-  const { fitView, fitBounds, zoomIn, zoomOut, zoomTo, setViewport, getViewport, screenToFlowPosition } =
-    useReactFlow();
+  const {
+    fitView,
+    fitBounds,
+    zoomIn,
+    zoomOut,
+    zoomTo,
+    setViewport,
+    getViewport,
+    screenToFlowPosition
+  } = useReactFlow();
 
   const [rfNodes, setRfNodes] = useState<Node[]>([]);
   const [openMenu, setOpenMenu] = useState<'sessions' | 'layout' | 'layers' | null>(null);
@@ -1123,21 +1169,21 @@ function CanvasWorkspace() {
     sourceTaskId: string;
     targetTaskId: string;
   } | null>(null);
-  const [canvasCtx, setCanvasCtx] = useState<
-    ContextMenuState<
-      | { kind: 'pane'; flowPos: { x: number; y: number } }
-      | { kind: 'window'; taskId: string }
-      | { kind: 'multi'; taskIds: string[] }
-      | { kind: 'edge'; pipelineId: string }
-      | { kind: 'board'; boardId: string; boardName: string }
-    > | null
-  >(null);
+  const [canvasCtx, setCanvasCtx] = useState<ContextMenuState<
+    | { kind: 'pane'; flowPos: { x: number; y: number } }
+    | { kind: 'window'; taskId: string }
+    | { kind: 'multi'; taskIds: string[] }
+    | { kind: 'edge'; pipelineId: string }
+    | { kind: 'board'; boardId: string; boardName: string }
+  > | null>(null);
 
   const hudRef = useRef<HTMLDivElement>(null);
   const canvasContainerRef = useRef<HTMLDivElement>(null);
   const didInitialFitRef = useRef(false);
   const lastHandledFocusSeqRef = useRef<number>(canvasFocusSeq?.seq ?? 0);
-  const sectionDragOriginRef = useRef<Record<string, { x: number; y: number; childIds: string[] }>>({});
+  const sectionDragOriginRef = useRef<Record<string, { x: number; y: number; childIds: string[] }>>(
+    {}
+  );
   const lastBoardIdRef = useRef<string>(activeCanvasBoardId);
   const rfNodesRef = useRef<Node[]>(rfNodes);
   rfNodesRef.current = rfNodes;
@@ -1168,7 +1214,7 @@ function CanvasWorkspace() {
       const pointerX = lastClientX - rect.left;
       const pointerY = lastClientY - rect.top;
       const vp = rfApiRef.current.getViewport();
-      const factor = Math.pow(2, -clampedDelta * 0.002);
+      const factor = 2 ** (-clampedDelta * 0.002);
       const nextZoom = Math.min(1.6, Math.max(0.2, vp.zoom * factor));
       if (Math.abs(nextZoom - vp.zoom) < 1e-4) return;
 
@@ -1237,9 +1283,7 @@ function CanvasWorkspace() {
   useEffect(() => {
     if (lastBoardIdRef.current === activeCanvasBoardId) return;
     lastBoardIdRef.current = activeCanvasBoardId;
-    const board = usePhasorStore
-      .getState()
-      .canvasBoards.find((b) => b.id === activeCanvasBoardId);
+    const board = usePhasorStore.getState().canvasBoards.find((b) => b.id === activeCanvasBoardId);
     requestAnimationFrame(() => {
       if (board?.viewport) {
         void setViewport(board.viewport, { duration: 240 });
@@ -1356,14 +1400,17 @@ function CanvasWorkspace() {
     [handleFocusSessionWindow]
   );
 
-  const handleSpotlightToggle = useCallback((taskId: string) => {
-    if (spotlightTaskIdRef.current === taskId && rfApiRef.current.getViewport().zoom > 0.72) {
-      setSpotlightTaskId(null);
-      void rfApiRef.current.fitView({ padding: 0.14, duration: 280 });
-      return;
-    }
-    handleFocusSessionWindow(taskId);
-  }, [handleFocusSessionWindow]);
+  const handleSpotlightToggle = useCallback(
+    (taskId: string) => {
+      if (spotlightTaskIdRef.current === taskId && rfApiRef.current.getViewport().zoom > 0.72) {
+        setSpotlightTaskId(null);
+        void rfApiRef.current.fitView({ padding: 0.14, duration: 280 });
+        return;
+      }
+      handleFocusSessionWindow(taskId);
+    },
+    [handleFocusSessionWindow]
+  );
 
   const handleRevealRelatedTasks = useCallback(
     (anchorTaskId: string, relatedTaskIds: string[]) => {
@@ -1406,9 +1453,7 @@ function CanvasWorkspace() {
       const target = e.target as HTMLElement | null;
       if (
         target &&
-        (target.tagName === 'INPUT' ||
-          target.tagName === 'TEXTAREA' ||
-          target.isContentEditable)
+        (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)
       ) {
         return;
       }
@@ -1459,7 +1504,11 @@ function CanvasWorkspace() {
       .filter((n) => n.type === 'sessionWindow' && n.selected)
       .map((n) => n.id);
     if (selectedWinIds.length >= 2 && selectedWinIds.includes(taskId)) {
-      setCanvasCtx({ x: e.clientX, y: e.clientY, data: { kind: 'multi', taskIds: selectedWinIds } });
+      setCanvasCtx({
+        x: e.clientX,
+        y: e.clientY,
+        data: { kind: 'multi', taskIds: selectedWinIds }
+      });
     } else {
       setCanvasCtx({ x: e.clientX, y: e.clientY, data: { kind: 'window', taskId } });
     }
@@ -1597,7 +1646,9 @@ function CanvasWorkspace() {
     for (const pipe of canvasPipelines) {
       if (!onCanvasSet.has(pipe.sourceTaskId) || !onCanvasSet.has(pipe.targetTaskId)) continue;
       const srcRunning = (runsByTask[pipe.sourceTaskId] ?? []).some((r) => r.status === 'running');
-      const recentlyFired = Boolean(pipe.lastTriggeredAt && pulseClock - pipe.lastTriggeredAt < 12000);
+      const recentlyFired = Boolean(
+        pipe.lastTriggeredAt && pulseClock - pipe.lastTriggeredAt < 12000
+      );
       result.push({
         id: pipe.id,
         source: pipe.sourceTaskId,
@@ -1713,10 +1764,7 @@ function CanvasWorkspace() {
         agents.find((a) => a.available) ??
         agents[0];
       const activeTask = tasks.find((item) => item.id === selectedTaskId);
-      const repoPath =
-        activeTask?.repoPath ??
-        settings.projects[0]?.repoPath ??
-        'D:\\Phasor';
+      const repoPath = activeTask?.repoPath ?? settings.projects[0]?.repoPath ?? 'D:\\Phasor';
       const agentId = preferredAgent?.id ?? 'simulator';
       const created = await api.createTask({
         title: `${t.canvas.newSessionDefaultTitle} ${tasks.length + 1}`,
@@ -1782,7 +1830,9 @@ function CanvasWorkspace() {
     if (!srcTask || !dstTask) return;
     const srcNodes = usePhasorStore.getState().nodesByTask[sourceTaskId] ?? [];
     const lastMsg = [...srcNodes].reverse().find((n) => n.type === 'message' && n.content.trim());
-    const body = lastMsg?.content?.trim().slice(0, 6000) || `Upstream task "${srcTask.title}" context handover.`;
+    const body =
+      lastMsg?.content?.trim().slice(0, 6000) ||
+      `Upstream task "${srcTask.title}" context handover.`;
     await api.startRun(dstTask.id, {
       prompt: `[Handover ← ${srcTask.title} (${srcTask.activeAgentId})]\n\n${body}`,
       profileId: dstTask.activeProfileId ?? null,
@@ -1819,7 +1869,10 @@ function CanvasWorkspace() {
           label: isZh ? '重命名画布...' : 'Rename Board...',
           icon: <Pencil className="h-3.5 w-3.5 text-slate-500" />,
           onSelect: () => {
-            const next = window.prompt(isZh ? '输入画布新名称：' : 'New board name:', data.boardName);
+            const next = window.prompt(
+              isZh ? '输入画布新名称：' : 'New board name:',
+              data.boardName
+            );
             if (next?.trim()) renameCanvasBoard(data.boardId, next.trim());
           }
         },
@@ -1830,7 +1883,13 @@ function CanvasWorkspace() {
           danger: true,
           disabled: canvasBoards.length <= 1,
           onSelect: () => {
-            if (window.confirm(isZh ? `确定删除画布 "${data.boardName}"？（不会删除会话本身）` : `Delete board "${data.boardName}"?`)) {
+            if (
+              window.confirm(
+                isZh
+                  ? `确定删除画布 "${data.boardName}"？（不会删除会话本身）`
+                  : `Delete board "${data.boardName}"?`
+              )
+            ) {
               deleteCanvasBoard(data.boardId);
             }
           }
@@ -1969,9 +2028,21 @@ function CanvasWorkspace() {
           label: isZh ? '自动排版布局' : 'Auto Layout',
           icon: <LayoutGrid className="h-3.5 w-3.5 text-slate-500" />,
           children: [
-            { id: 'lay-2x2', label: t.canvas.layoutGrid2x2, onSelect: () => handleApplyPreset('grid-2x2') },
-            { id: 'lay-col2', label: t.canvas.layoutCols2, onSelect: () => handleApplyPreset('columns-2') },
-            { id: 'lay-3col', label: t.canvas.layoutGrid3, onSelect: () => handleApplyPreset('grid-3col') },
+            {
+              id: 'lay-2x2',
+              label: t.canvas.layoutGrid2x2,
+              onSelect: () => handleApplyPreset('grid-2x2')
+            },
+            {
+              id: 'lay-col2',
+              label: t.canvas.layoutCols2,
+              onSelect: () => handleApplyPreset('columns-2')
+            },
+            {
+              id: 'lay-3col',
+              label: t.canvas.layoutGrid3,
+              onSelect: () => handleApplyPreset('grid-3col')
+            },
             { kind: 'separator' },
             {
               id: 'lay-repo',
@@ -2043,7 +2114,12 @@ function CanvasWorkspace() {
       const minX = Math.min(...selectedItems.map((i) => i.x));
       const minY = Math.min(...selectedItems.map((i) => i.y));
       return [
-        { kind: 'label', label: isZh ? `已框选 ${selectedItems.length} 个窗口` : `${selectedItems.length} Windows Selected` },
+        {
+          kind: 'label',
+          label: isZh
+            ? `已框选 ${selectedItems.length} 个窗口`
+            : `${selectedItems.length} Windows Selected`
+        },
         {
           id: 'm-broadcast',
           label: isZh ? '全部加入广播队列' : 'Add Selected to Broadcast',
@@ -2116,7 +2192,9 @@ function CanvasWorkspace() {
           children: ACCENT_ORDER.map((accent) => ({
             id: `m-c-${accent}`,
             label: isZh ? ACCENT_HEADER_STYLE[accent].labelZh : ACCENT_HEADER_STYLE[accent].labelEn,
-            icon: <span className={`h-2.5 w-2.5 rounded-full ${ACCENT_HEADER_STYLE[accent].dot}`} />,
+            icon: (
+              <span className={`h-2.5 w-2.5 rounded-full ${ACCENT_HEADER_STYLE[accent].dot}`} />
+            ),
             onSelect: () => batchUpdateCanvasWindows(data.taskIds, { accent })
           }))
         },
@@ -2207,11 +2285,7 @@ function CanvasWorkspace() {
               worktreeMode: 'shared_parent'
             })
             .then((child) => {
-              addTaskToCanvas(
-                child.id,
-                { x: winItem.x + winItem.width + 36, y: winItem.y },
-                false
-              );
+              addTaskToCanvas(child.id, { x: winItem.x + winItem.width + 36, y: winItem.y }, false);
             });
         }
       },
@@ -2260,7 +2334,11 @@ function CanvasWorkspace() {
           : isZh
             ? '最小化窗口'
             : 'Minimize Window',
-        icon: winItem.minimized ? <ChevronDown className="h-3.5 w-3.5" /> : <Minus className="h-3.5 w-3.5" />,
+        icon: winItem.minimized ? (
+          <ChevronDown className="h-3.5 w-3.5" />
+        ) : (
+          <Minus className="h-3.5 w-3.5" />
+        ),
         onSelect: () => updateCanvasWindow(targetTask.id, { minimized: !winItem.minimized }, true)
       },
       ...(activeRun
@@ -2297,7 +2375,9 @@ function CanvasWorkspace() {
     .map((i) => (runsByTask[i.taskId] ?? []).find((r) => r.status === 'running'))
     .filter((r): r is NonNullable<typeof r> => Boolean(r));
   const pendingCanvasApprovals = approvals.filter((a) => onCanvasIds.has(a.taskId));
-  const pendingCanvasQuestions = questions.filter((q) => q.status === 'pending' && onCanvasIds.has(q.taskId));
+  const pendingCanvasQuestions = questions.filter(
+    (q) => q.status === 'pending' && onCanvasIds.has(q.taskId)
+  );
 
   return (
     <div
@@ -2378,7 +2458,9 @@ function CanvasWorkspace() {
           >
             <ShieldAlert className="h-3.5 w-3.5 text-amber-600" />
             <span>
-              {isZh ? `待审批 ${pendingCanvasApprovals.length}` : `${pendingCanvasApprovals.length} Approvals`}
+              {isZh
+                ? `待审批 ${pendingCanvasApprovals.length}`
+                : `${pendingCanvasApprovals.length} Approvals`}
             </span>
           </button>
         )}
@@ -2390,7 +2472,9 @@ function CanvasWorkspace() {
           >
             <HelpCircle className="h-3.5 w-3.5 text-violet-600" />
             <span>
-              {isZh ? `待回答 ${pendingCanvasQuestions.length}` : `${pendingCanvasQuestions.length} Questions`}
+              {isZh
+                ? `待回答 ${pendingCanvasQuestions.length}`
+                : `${pendingCanvasQuestions.length} Questions`}
             </span>
           </button>
         )}
@@ -2419,7 +2503,14 @@ function CanvasWorkspace() {
               const files = parseUnifiedDiffFiles(raw);
               return tk && files.length > 0 ? { task: tk, files } : null;
             })
-            .filter((x): x is { task: (typeof tasks)[number]; files: ReturnType<typeof parseUnifiedDiffFiles> } => Boolean(x));
+            .filter(
+              (
+                x
+              ): x is {
+                task: (typeof tasks)[number];
+                files: ReturnType<typeof parseUnifiedDiffFiles>;
+              } => Boolean(x)
+            );
           const totalFiles = canvasDiffEntries.reduce((sum, g) => sum + g.files.length, 0);
           const totalAdd = canvasDiffEntries.reduce(
             (sum, g) => sum + g.files.reduce((s, f) => s + f.added, 0),
@@ -2457,7 +2548,11 @@ function CanvasWorkspace() {
                   setAggregateDiffOpen(next);
                   if (next) void refreshAllCanvasDiffs();
                 }}
-                title={isZh ? '汇总当前画布所有窗口的代码变更 Diff' : 'Aggregate Diff across all Canvas windows'}
+                title={
+                  isZh
+                    ? '汇总当前画布所有窗口的代码变更 Diff'
+                    : 'Aggregate Diff across all Canvas windows'
+                }
                 className={`apple-glass-pill inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold transition ${
                   aggregateDiffOpen
                     ? 'text-emerald-700 ring-1 ring-emerald-300'
@@ -2492,7 +2587,9 @@ function CanvasWorkspace() {
                         className="rounded p-1 text-slate-400 hover:bg-white hover:text-slate-700"
                         title={isZh ? '刷新全部 Diff' : 'Refresh all diffs'}
                       >
-                        <RefreshCw className={`h-3 w-3 ${aggregateDiffLoading ? 'animate-spin' : ''}`} />
+                        <RefreshCw
+                          className={`h-3 w-3 ${aggregateDiffLoading ? 'animate-spin' : ''}`}
+                        />
                       </button>
                       <button
                         type="button"
@@ -2516,7 +2613,10 @@ function CanvasWorkspace() {
                       </div>
                     ) : (
                       canvasDiffEntries.map(({ task: tk, files }) => (
-                        <div key={tk.id} className="rounded-xl border border-slate-200/80 bg-slate-50/50 p-2">
+                        <div
+                          key={tk.id}
+                          className="rounded-xl border border-slate-200/80 bg-slate-50/50 p-2"
+                        >
                           <button
                             type="button"
                             onClick={() => requestCanvasFocus(tk.id)}
@@ -2538,7 +2638,9 @@ function CanvasWorkspace() {
                                   onClick={() => {
                                     setAggregateDiffOpen(false);
                                     setViewMode('chat');
-                                    void openFileInInspector(tk.id, f.filePath, { preferDiff: true });
+                                    void openFileInInspector(tk.id, f.filePath, {
+                                      preferDiff: true
+                                    });
                                   }}
                                   className="min-w-0 flex-1 truncate text-left font-mono text-slate-700 hover:text-sky-700 hover:underline"
                                   title={f.filePath}
@@ -2552,7 +2654,11 @@ function CanvasWorkspace() {
                                 <button
                                   type="button"
                                   onClick={() => {
-                                    pinFileToCanvas({ taskId: tk.id, filePath: f.filePath, diffMode: true });
+                                    pinFileToCanvas({
+                                      taskId: tk.id,
+                                      filePath: f.filePath,
+                                      diffMode: true
+                                    });
                                     setAggregateDiffOpen(false);
                                   }}
                                   title={isZh ? '钉到空间画布' : 'Pin Diff to Canvas'}
@@ -2577,7 +2683,9 @@ function CanvasWorkspace() {
           onClick={() => setSnapEnabled((v) => !v)}
           title={isZh ? '网格磁吸对齐开关' : 'Toggle Snap to Grid'}
           className={`apple-glass-pill pointer-events-auto flex h-7 w-7 items-center justify-center rounded-full transition ${
-            snapEnabled ? 'text-sky-600 ring-1 ring-sky-300/80' : 'text-slate-400 hover:text-slate-700'
+            snapEnabled
+              ? 'text-sky-600 ring-1 ring-sky-300/80'
+              : 'text-slate-400 hover:text-slate-700'
           }`}
         >
           <Magnet className="h-3.5 w-3.5" />
@@ -2704,7 +2812,11 @@ function CanvasWorkspace() {
           onEdgeContextMenu={(e, edge) => {
             if (!edge.id.startsWith('pipe-')) return;
             e.preventDefault();
-            setCanvasCtx({ x: e.clientX, y: e.clientY, data: { kind: 'edge', pipelineId: edge.id } });
+            setCanvasCtx({
+              x: e.clientX,
+              y: e.clientY,
+              data: { kind: 'edge', pipelineId: edge.id }
+            });
           }}
           snapToGrid={snapEnabled}
           snapGrid={[20, 20]}
@@ -2882,141 +2994,163 @@ function CanvasWorkspace() {
       )}
 
       {/* Canvas Quick-Jump Search Palette (Ctrl+K) */}
-      {quickJumpOpen && (() => {
-        const candidates: CanvasQuickJumpItem[] = [
-          ...canvasItems.map((item) => {
-            const tk = tasks.find((x) => x.id === item.taskId);
-            return {
-              id: `win:${item.taskId}`,
-              kind: 'session' as const,
-              title: tk?.title ?? item.taskId,
-              subtitle: tk ? `@${tk.activeAgentId} · ${tk.branchName || tk.repoPath}` : undefined,
-              taskId: item.taskId,
-              bounds: { x: item.x, y: item.y, width: item.width, height: item.minimized ? 46 : item.height }
-            };
-          }),
-          ...canvasWidgets.map((w) => ({
-            id: `wid:${w.id}`,
-            kind: w.kind,
-            title: w.title,
-            subtitle: w.filePath || w.url || w.kind,
-            bounds: { x: w.x, y: w.y, width: w.width, height: w.collapsed ? 46 : w.height }
-          })),
-          ...tasks
-            .filter((tk) => !tk.archived && !onCanvasIds.has(tk.id))
-            .map((tk) => ({
-              id: `off:${tk.id}`,
-              kind: 'off-canvas-session' as const,
-              title: tk.title,
-              subtitle: isZh ? `未在画布 · 点击加入 (@${tk.activeAgentId})` : `Off canvas · click to add (@${tk.activeAgentId})`,
-              taskId: tk.id
-            }))
-        ];
-        const filtered = filterCanvasQuickJumpItems(quickJumpQuery, candidates);
-        const safeIdx = Math.min(quickJumpIdx, Math.max(0, filtered.length - 1));
-        const activate = (entry: CanvasQuickJumpItem | undefined) => {
-          if (!entry) return;
-          setQuickJumpOpen(false);
-          if (entry.kind === 'off-canvas-session' && entry.taskId) {
-            addTaskToCanvas(entry.taskId, undefined, true);
-            void selectTask(entry.taskId);
-            return;
-          }
-          if (entry.taskId) void selectTask(entry.taskId);
-          if (entry.bounds) {
-            void fitBounds(entry.bounds, { padding: 0.16, duration: 280 });
-          }
-        };
-        return (
-          <div
-            className="fixed inset-0 z-[110] flex items-start justify-center bg-slate-900/20 pt-20 backdrop-blur-[2px]"
-            onMouseDown={(e) => {
-              if (e.target === e.currentTarget) setQuickJumpOpen(false);
-            }}
-          >
-            <div className="phasor-animate-in w-full max-w-lg overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
-              <div className="flex items-center gap-2 border-b border-slate-100 px-3.5 py-2.5">
-                <Search className="h-4 w-4 shrink-0 text-sky-600" />
-                <input
-                  autoFocus
-                  value={quickJumpQuery}
-                  onChange={(e) => {
-                    setQuickJumpQuery(e.target.value);
-                    setQuickJumpIdx(0);
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Escape') {
-                      e.preventDefault();
-                      setQuickJumpOpen(false);
-                    } else if (e.key === 'ArrowDown') {
-                      e.preventDefault();
-                      setQuickJumpIdx((i) => Math.min(filtered.length - 1, i + 1));
-                    } else if (e.key === 'ArrowUp') {
-                      e.preventDefault();
-                      setQuickJumpIdx((i) => Math.max(0, i - 1));
-                    } else if (e.key === 'Enter') {
-                      e.preventDefault();
-                      activate(filtered[safeIdx]);
+      {quickJumpOpen &&
+        (() => {
+          const candidates: CanvasQuickJumpItem[] = [
+            ...canvasItems.map((item) => {
+              const tk = tasks.find((x) => x.id === item.taskId);
+              return {
+                id: `win:${item.taskId}`,
+                kind: 'session' as const,
+                title: tk?.title ?? item.taskId,
+                subtitle: tk ? `@${tk.activeAgentId} · ${tk.branchName || tk.repoPath}` : undefined,
+                taskId: item.taskId,
+                bounds: {
+                  x: item.x,
+                  y: item.y,
+                  width: item.width,
+                  height: item.minimized ? 46 : item.height
+                }
+              };
+            }),
+            ...canvasWidgets.map((w) => ({
+              id: `wid:${w.id}`,
+              kind: w.kind,
+              title: w.title,
+              subtitle: w.filePath || w.url || w.kind,
+              bounds: { x: w.x, y: w.y, width: w.width, height: w.collapsed ? 46 : w.height }
+            })),
+            ...tasks
+              .filter((tk) => !tk.archived && !onCanvasIds.has(tk.id))
+              .map((tk) => ({
+                id: `off:${tk.id}`,
+                kind: 'off-canvas-session' as const,
+                title: tk.title,
+                subtitle: isZh
+                  ? `未在画布 · 点击加入 (@${tk.activeAgentId})`
+                  : `Off canvas · click to add (@${tk.activeAgentId})`,
+                taskId: tk.id
+              }))
+          ];
+          const filtered = filterCanvasQuickJumpItems(quickJumpQuery, candidates);
+          const safeIdx = Math.min(quickJumpIdx, Math.max(0, filtered.length - 1));
+          const activate = (entry: CanvasQuickJumpItem | undefined) => {
+            if (!entry) return;
+            setQuickJumpOpen(false);
+            if (entry.kind === 'off-canvas-session' && entry.taskId) {
+              addTaskToCanvas(entry.taskId, undefined, true);
+              void selectTask(entry.taskId);
+              return;
+            }
+            if (entry.taskId) void selectTask(entry.taskId);
+            if (entry.bounds) {
+              void fitBounds(entry.bounds, { padding: 0.16, duration: 280 });
+            }
+          };
+          return (
+            <div
+              className="fixed inset-0 z-[110] flex items-start justify-center bg-slate-900/20 pt-20 backdrop-blur-[2px]"
+              onMouseDown={(e) => {
+                if (e.target === e.currentTarget) setQuickJumpOpen(false);
+              }}
+            >
+              <div className="phasor-animate-in w-full max-w-lg overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
+                <div className="flex items-center gap-2 border-b border-slate-100 px-3.5 py-2.5">
+                  <Search className="h-4 w-4 shrink-0 text-sky-600" />
+                  <input
+                    autoFocus
+                    value={quickJumpQuery}
+                    onChange={(e) => {
+                      setQuickJumpQuery(e.target.value);
+                      setQuickJumpIdx(0);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Escape') {
+                        e.preventDefault();
+                        setQuickJumpOpen(false);
+                      } else if (e.key === 'ArrowDown') {
+                        e.preventDefault();
+                        setQuickJumpIdx((i) => Math.min(filtered.length - 1, i + 1));
+                      } else if (e.key === 'ArrowUp') {
+                        e.preventDefault();
+                        setQuickJumpIdx((i) => Math.max(0, i - 1));
+                      } else if (e.key === 'Enter') {
+                        e.preventDefault();
+                        activate(filtered[safeIdx]);
+                      }
+                    }}
+                    placeholder={
+                      isZh
+                        ? '快速跳转画布会话、分组框、便签、文件/浏览器卡...'
+                        : 'Jump to canvas session, section, sticky note, file or browser card...'
                     }
-                  }}
-                  placeholder={
-                    isZh
-                      ? '快速跳转画布会话、分组框、便签、文件/浏览器卡...'
-                      : 'Jump to canvas session, section, sticky note, file or browser card...'
-                  }
-                  className="min-w-0 flex-1 bg-transparent text-xs text-slate-900 outline-none placeholder:text-slate-400"
-                />
-                <kbd className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-400">
-                  ESC
-                </kbd>
-              </div>
-              <div className="max-h-80 overflow-y-auto p-1.5">
-                {filtered.length === 0 ? (
-                  <div className="py-8 text-center text-xs text-slate-400">
-                    {isZh ? '未找到匹配的画布节点或会话' : 'No matching canvas nodes or sessions'}
-                  </div>
-                ) : (
-                  filtered.slice(0, 20).map((entry, idx) => (
-                    <button
-                      key={entry.id}
-                      type="button"
-                      onMouseEnter={() => setQuickJumpIdx(idx)}
-                      onClick={() => activate(entry)}
-                      className={`flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-xs transition ${
-                        idx === safeIdx ? 'bg-sky-50 text-sky-900' : 'text-slate-700 hover:bg-slate-50'
-                      }`}
-                    >
-                      <div className="min-w-0 flex-1">
-                        <div className="truncate font-semibold">{entry.title}</div>
-                        {entry.subtitle && (
-                          <div className="truncate font-mono text-[10.5px] text-slate-400">
-                            {entry.subtitle}
-                          </div>
-                        )}
-                      </div>
-                      <span className="shrink-0 rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-slate-500">
-                        {entry.kind === 'session'
-                          ? isZh ? '会话窗口' : 'Window'
-                          : entry.kind === 'off-canvas-session'
-                            ? isZh ? '加入画布' : 'Add'
-                            : entry.kind === 'section'
-                              ? isZh ? '分组框' : 'Section'
-                              : entry.kind === 'sticky'
-                                ? isZh ? '便签' : 'Sticky'
-                                : entry.kind === 'file-diff'
-                                  ? 'File/Diff'
-                                  : entry.kind === 'browser'
-                                    ? isZh ? '浏览器' : 'Browser'
-                                    : isZh ? '预览卡' : 'Preview'}
-                      </span>
-                    </button>
-                  ))
-                )}
+                    className="min-w-0 flex-1 bg-transparent text-xs text-slate-900 outline-none placeholder:text-slate-400"
+                  />
+                  <kbd className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-400">
+                    ESC
+                  </kbd>
+                </div>
+                <div className="max-h-80 overflow-y-auto p-1.5">
+                  {filtered.length === 0 ? (
+                    <div className="py-8 text-center text-xs text-slate-400">
+                      {isZh ? '未找到匹配的画布节点或会话' : 'No matching canvas nodes or sessions'}
+                    </div>
+                  ) : (
+                    filtered.slice(0, 20).map((entry, idx) => (
+                      <button
+                        key={entry.id}
+                        type="button"
+                        onMouseEnter={() => setQuickJumpIdx(idx)}
+                        onClick={() => activate(entry)}
+                        className={`flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-xs transition ${
+                          idx === safeIdx
+                            ? 'bg-sky-50 text-sky-900'
+                            : 'text-slate-700 hover:bg-slate-50'
+                        }`}
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate font-semibold">{entry.title}</div>
+                          {entry.subtitle && (
+                            <div className="truncate font-mono text-[10.5px] text-slate-400">
+                              {entry.subtitle}
+                            </div>
+                          )}
+                        </div>
+                        <span className="shrink-0 rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-slate-500">
+                          {entry.kind === 'session'
+                            ? isZh
+                              ? '会话窗口'
+                              : 'Window'
+                            : entry.kind === 'off-canvas-session'
+                              ? isZh
+                                ? '加入画布'
+                                : 'Add'
+                              : entry.kind === 'section'
+                                ? isZh
+                                  ? '分组框'
+                                  : 'Section'
+                                : entry.kind === 'sticky'
+                                  ? isZh
+                                    ? '便签'
+                                    : 'Sticky'
+                                  : entry.kind === 'file-diff'
+                                    ? 'File/Diff'
+                                    : entry.kind === 'browser'
+                                      ? isZh
+                                        ? '浏览器'
+                                        : 'Browser'
+                                      : isZh
+                                        ? '预览卡'
+                                        : 'Preview'}
+                        </span>
+                      </button>
+                    ))
+                  )}
+                </div>
               </div>
             </div>
-          </div>
-        );
-      })()}
+          );
+        })()}
 
       {/* Empty Canvas Welcome Overlay */}
       {rfNodes.length === 0 && (
@@ -3071,7 +3205,10 @@ function CanvasWorkspace() {
                   {t.canvas.broadcastTitle}
                 </span>
                 <span className="rounded-full bg-sky-50 px-2 py-0.5 font-medium text-sky-700">
-                  {t.canvas.broadcastSelectedCount.replace('{n}', String(canvasBroadcastTaskIds.length))}
+                  {t.canvas.broadcastSelectedCount.replace(
+                    '{n}',
+                    String(canvasBroadcastTaskIds.length)
+                  )}
                 </span>
               </div>
               <div className="flex items-center gap-2">
@@ -3116,9 +3253,7 @@ function CanvasWorkspace() {
               <button
                 type="submit"
                 disabled={
-                  broadcastSending ||
-                  !broadcastPrompt.trim() ||
-                  canvasBroadcastTaskIds.length === 0
+                  broadcastSending || !broadcastPrompt.trim() || canvasBroadcastTaskIds.length === 0
                 }
                 className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-slate-800 disabled:bg-slate-200 disabled:text-slate-400"
               >

@@ -18,9 +18,36 @@ describe('DAG validator', () => {
   it('computes topological order for valid DAGs and rejects cycles', () => {
     const valid = validateDag(
       [
-        { id: 'a', kind: 'agent_step', label: 'A', agentId: 'simulator', prompt: '', conditionExpr: '', x: 0, y: 0 },
-        { id: 'b', kind: 'agent_step', label: 'B', agentId: 'simulator', prompt: '', conditionExpr: '', x: 0, y: 0 },
-        { id: 'c', kind: 'agent_step', label: 'C', agentId: 'simulator', prompt: '', conditionExpr: '', x: 0, y: 0 }
+        {
+          id: 'a',
+          kind: 'agent_step',
+          label: 'A',
+          agentId: 'simulator',
+          prompt: '',
+          conditionExpr: '',
+          x: 0,
+          y: 0
+        },
+        {
+          id: 'b',
+          kind: 'agent_step',
+          label: 'B',
+          agentId: 'simulator',
+          prompt: '',
+          conditionExpr: '',
+          x: 0,
+          y: 0
+        },
+        {
+          id: 'c',
+          kind: 'agent_step',
+          label: 'C',
+          agentId: 'simulator',
+          prompt: '',
+          conditionExpr: '',
+          x: 0,
+          y: 0
+        }
       ],
       [
         { id: 'e1', source: 'a', target: 'b', condition: 'on_success' },
@@ -34,8 +61,26 @@ describe('DAG validator', () => {
 
     const cyclic = validateDag(
       [
-        { id: 'a', kind: 'agent_step', label: 'A', agentId: 'simulator', prompt: '', conditionExpr: '', x: 0, y: 0 },
-        { id: 'b', kind: 'agent_step', label: 'B', agentId: 'simulator', prompt: '', conditionExpr: '', x: 0, y: 0 }
+        {
+          id: 'a',
+          kind: 'agent_step',
+          label: 'A',
+          agentId: 'simulator',
+          prompt: '',
+          conditionExpr: '',
+          x: 0,
+          y: 0
+        },
+        {
+          id: 'b',
+          kind: 'agent_step',
+          label: 'B',
+          agentId: 'simulator',
+          prompt: '',
+          conditionExpr: '',
+          x: 0,
+          y: 0
+        }
       ],
       [
         { id: 'e1', source: 'a', target: 'b', condition: 'always' },
@@ -65,8 +110,26 @@ describe('WorkflowEngine budget circuit breaker', () => {
       builtIn: false,
       budgetLimit: { maxRuns: 1, maxDurationSec: 300, maxEstimatedCostUsd: 5 },
       nodes: [
-        { id: 'step1', kind: 'agent_step', label: 'Step 1', agentId: 'simulator', prompt: 'Hello {{topic}}', conditionExpr: '', x: 0, y: 0 },
-        { id: 'step2', kind: 'agent_step', label: 'Step 2', agentId: 'simulator', prompt: 'Next {{topic}}', conditionExpr: '', x: 200, y: 0 }
+        {
+          id: 'step1',
+          kind: 'agent_step',
+          label: 'Step 1',
+          agentId: 'simulator',
+          prompt: 'Hello {{topic}}',
+          conditionExpr: '',
+          x: 0,
+          y: 0
+        },
+        {
+          id: 'step2',
+          kind: 'agent_step',
+          label: 'Step 2',
+          agentId: 'simulator',
+          prompt: 'Next {{topic}}',
+          conditionExpr: '',
+          x: 200,
+          y: 0
+        }
       ],
       edges: [{ id: 'e1', source: 'step1', target: 'step2', condition: 'on_success' }],
       createdAt: '',

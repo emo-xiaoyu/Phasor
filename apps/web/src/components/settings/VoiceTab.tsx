@@ -1,12 +1,5 @@
 import type { VoiceSettings, VoiceSttEngine, VoiceTtsEngine } from '@phasor/protocol';
-import {
-  Check,
-  Mic,
-  Plus,
-  Sparkles,
-  Volume2,
-  X
-} from 'lucide-react';
+import { Check, Mic, Plus, Sparkles, Volume2, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { api } from '../../api';
 import { useI18n } from '../../i18n';
@@ -467,7 +460,11 @@ export function VoiceTab() {
                 addHotword();
               }
             }}
-            placeholder={isZh ? '添加自定义术语（如 Supabase、Kubernetes、Hono）' : 'Add custom term (e.g. Hono, Kubernetes)'}
+            placeholder={
+              isZh
+                ? '添加自定义术语（如 Supabase、Kubernetes、Hono）'
+                : 'Add custom term (e.g. Hono, Kubernetes)'
+            }
             className="flex-1 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-800 outline-none focus:border-sky-400"
           />
           <button

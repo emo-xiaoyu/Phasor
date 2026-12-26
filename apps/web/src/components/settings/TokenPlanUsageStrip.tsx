@@ -3,7 +3,8 @@ import { Clock, Layers, Sparkles, Wallet } from 'lucide-react';
 
 function formatMoney(amount: number, currency: string | null | undefined): string {
   const c = (currency ?? '').trim().toUpperCase();
-  const sym = c === 'CNY' || c === 'RMB' ? '¥' : c === 'USD' ? '$' : c === 'EUR' ? '€' : c ? `${c} ` : '';
+  const sym =
+    c === 'CNY' || c === 'RMB' ? '¥' : c === 'USD' ? '$' : c === 'EUR' ? '€' : c ? `${c} ` : '';
   return `${sym}${amount.toFixed(2)}`;
 }
 
@@ -21,7 +22,11 @@ function formatUnitSuffix(unit: QuotaWindow['unit'], isZh: boolean): string {
   return '';
 }
 
-function formatReset(resetsAt: number | null | undefined, windowMins: number, isZh: boolean): string {
+function formatReset(
+  resetsAt: number | null | undefined,
+  windowMins: number,
+  isZh: boolean
+): string {
   if (!resetsAt) {
     if (windowMins >= 40000) return isZh ? '近 30 天滚动统计' : 'Rolling 30d window';
     if (windowMins >= 10000) return isZh ? '近 7 天滚动统计' : 'Rolling 7d window';
@@ -171,11 +176,7 @@ export function TokenPlanUsageStrip({
                   : null;
             const unitStr = formatUnitSuffix(win.unit, isZh);
             const barCls =
-              usedPct >= 85
-                ? 'bg-rose-500'
-                : usedPct >= 60
-                  ? 'bg-amber-500'
-                  : 'bg-sky-600';
+              usedPct >= 85 ? 'bg-rose-500' : usedPct >= 60 ? 'bg-amber-500' : 'bg-sky-600';
 
             return (
               <div
@@ -185,7 +186,9 @@ export function TokenPlanUsageStrip({
                 <div className="flex items-center justify-between gap-1.5 text-[10.5px]">
                   <span className="font-semibold text-slate-700">{title}</span>
                   <span className="font-mono font-semibold text-slate-700">
-                    {isZh ? `用 ${usedPct}% · 余 ${remainPct}%` : `${usedPct}% used · ${remainPct}% left`}
+                    {isZh
+                      ? `用 ${usedPct}% · 余 ${remainPct}%`
+                      : `${usedPct}% used · ${remainPct}% left`}
                   </span>
                 </div>
 
@@ -208,7 +211,9 @@ export function TokenPlanUsageStrip({
                       {unitStr ? ` ${unitStr}` : ''}
                       {remainVal !== null && (
                         <span className="ml-1.5 font-semibold text-emerald-700">
-                          {isZh ? `余 ${formatCompact(remainVal)}` : `${formatCompact(remainVal)} left`}
+                          {isZh
+                            ? `余 ${formatCompact(remainVal)}`
+                            : `${formatCompact(remainVal)} left`}
                         </span>
                       )}
                     </span>

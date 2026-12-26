@@ -92,7 +92,10 @@ export function formatPhasorComputerTarget(opts: {
   const isZh = opts.isZh !== false;
   const p = opts.params;
   const formattedKeys = Array.isArray(p.keys)
-    ? p.keys.map((k) => String(k).trim()).filter(Boolean).join('+')
+    ? p.keys
+        .map((k) => String(k).trim())
+        .filter(Boolean)
+        .join('+')
     : p.keys !== undefined && p.keys !== null
       ? String(p.keys).trim()
       : '';

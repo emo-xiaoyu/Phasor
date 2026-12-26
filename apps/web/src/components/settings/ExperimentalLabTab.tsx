@@ -30,11 +30,7 @@ function SwitchPill({
   accent?: 'violet' | 'sky' | 'emerald';
 }) {
   const activeBg =
-    accent === 'sky'
-      ? 'bg-sky-600'
-      : accent === 'emerald'
-        ? 'bg-emerald-600'
-        : 'bg-violet-600';
+    accent === 'sky' ? 'bg-sky-600' : accent === 'emerald' ? 'bg-emerald-600' : 'bg-violet-600';
   return (
     <button
       type="button"
@@ -255,9 +251,7 @@ export function ExperimentalLabTab() {
               <Sparkles className="h-3.5 w-3.5 text-violet-600" />
               <div>
                 <div className="font-semibold text-slate-800">
-                  {isZh
-                    ? '光学协同连线与瞬时便签'
-                    : 'Optical Collaboration Links & Sticky Notes'}
+                  {isZh ? '光学协同连线与瞬时便签' : 'Optical Collaboration Links & Sticky Notes'}
                 </div>
                 <div className="text-[10.5px] text-slate-500">
                   {isZh

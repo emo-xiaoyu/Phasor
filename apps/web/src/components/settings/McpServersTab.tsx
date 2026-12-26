@@ -68,7 +68,10 @@ export function McpServersTab() {
 
   useEffect(() => {
     void loadServers();
-    void api.getMcpServerInfo().then(setBuiltinMcp).catch(() => {});
+    void api
+      .getMcpServerInfo()
+      .then(setBuiltinMcp)
+      .catch(() => {});
   }, [settings.mcp.servers]);
 
   const copySnippet = async (key: string, value: string) => {
@@ -375,15 +378,17 @@ export function McpServersTab() {
               )}
             </div>
             <div className="flex flex-wrap gap-1.5">
-              {(showAllBuiltinTools ? builtinMcp.tools : builtinMcp.tools.slice(0, 12)).map((tool) => (
-                <span
-                  key={tool.name}
-                  title={tool.description}
-                  className="rounded-md border border-sky-200/70 bg-white px-2 py-0.5 font-mono text-[10px] text-slate-700"
-                >
-                  {tool.name}
-                </span>
-              ))}
+              {(showAllBuiltinTools ? builtinMcp.tools : builtinMcp.tools.slice(0, 12)).map(
+                (tool) => (
+                  <span
+                    key={tool.name}
+                    title={tool.description}
+                    className="rounded-md border border-sky-200/70 bg-white px-2 py-0.5 font-mono text-[10px] text-slate-700"
+                  >
+                    {tool.name}
+                  </span>
+                )
+              )}
               {!showAllBuiltinTools && builtinMcp.tools.length > 12 && (
                 <button
                   type="button"
@@ -437,7 +442,10 @@ export function McpServersTab() {
                         <KeyRound className="h-3 w-3 text-amber-500" />
                         <span>{t.settings.mcpTab.envKeysLabel}</span>
                         {srv.envKeys.map((k) => (
-                          <span key={k} className="rounded bg-amber-50 px-1.5 py-0.5 font-mono text-amber-800">
+                          <span
+                            key={k}
+                            className="rounded bg-amber-50 px-1.5 py-0.5 font-mono text-amber-800"
+                          >
                             {k}
                           </span>
                         ))}
@@ -453,7 +461,9 @@ export function McpServersTab() {
                       className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50"
                     >
                       <Activity className="h-3 w-3 text-emerald-600" />
-                      {probingId === srv.id ? t.settings.mcpTab.probing : t.settings.mcpTab.probeBtn}
+                      {probingId === srv.id
+                        ? t.settings.mcpTab.probing
+                        : t.settings.mcpTab.probeBtn}
                     </button>
                     {srv.configPath && (
                       <button
@@ -486,7 +496,9 @@ export function McpServersTab() {
                   >
                     <div className="flex items-center justify-between font-medium">
                       <span>
-                        {probe.serverName ? `${probe.serverName} ${probe.serverVersion ?? ''} · ` : ''}
+                        {probe.serverName
+                          ? `${probe.serverName} ${probe.serverVersion ?? ''} · `
+                          : ''}
                         {probe.detail}
                       </span>
                       <span className="font-mono">{probe.latencyMs}ms</span>
@@ -494,7 +506,10 @@ export function McpServersTab() {
                     {probe.toolNames.length > 0 && (
                       <div className="mt-1 flex flex-wrap gap-1">
                         {probe.toolNames.slice(0, 12).map((tn) => (
-                          <span key={tn} className="rounded bg-white/80 px-1.5 py-0.5 font-mono text-[10px]">
+                          <span
+                            key={tn}
+                            className="rounded bg-white/80 px-1.5 py-0.5 font-mono text-[10px]"
+                          >
                             {tn}
                           </span>
                         ))}
@@ -512,7 +527,10 @@ export function McpServersTab() {
       )}
 
       {/* Add Custom MCP Server */}
-      <form onSubmit={handleAdd} className="space-y-3 rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs">
+      <form
+        onSubmit={handleAdd}
+        className="space-y-3 rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs"
+      >
         <div className="font-semibold text-slate-900">{t.settings.mcpTab.addTitle}</div>
         <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
           <input

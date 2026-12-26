@@ -26,7 +26,7 @@ function formatResetCountdown(
     target.getFullYear() === nowDate.getFullYear() &&
     target.getMonth() === nowDate.getMonth() &&
     target.getDate() === nowDate.getDate();
-  const dayLabel = isToday ? todayLabel : weekdays[target.getDay()] ?? '';
+  const dayLabel = isToday ? todayLabel : (weekdays[target.getDay()] ?? '');
   const clockPart = `${dayLabel} ${hh}:${mm}`.trim();
 
   if (locale === 'zh') {
@@ -60,7 +60,11 @@ export function QuotasDisplayTab() {
       ? `${Math.max(0, 100 - used)}% ${t.settings.quotasTab.remainingOpt}`
       : `${used}% ${t.settings.quotasTab.usedOpt}`;
 
-  const toggleStatusBarForAgent = async (agentId: AgentId, checked: boolean, defaultModel: string | null) => {
+  const toggleStatusBarForAgent = async (
+    agentId: AgentId,
+    checked: boolean,
+    defaultModel: string | null
+  ) => {
     const existing = settings.engines[agentId];
     const nextEngine: AgentEngineConfig = existing
       ? { ...existing, showInStatusBar: checked }
@@ -97,7 +101,9 @@ export function QuotasDisplayTab() {
         <div className="flex items-center justify-between gap-4 p-4">
           <div>
             <div className="font-semibold text-slate-900">{t.settings.quotasTab.showBarTitle}</div>
-            <div className="mt-0.5 text-[11px] text-slate-500">{t.settings.quotasTab.showBarDesc}</div>
+            <div className="mt-0.5 text-[11px] text-slate-500">
+              {t.settings.quotasTab.showBarDesc}
+            </div>
           </div>
           <input
             type="checkbox"
@@ -113,8 +119,12 @@ export function QuotasDisplayTab() {
 
         <div className="flex items-center justify-between gap-4 p-4">
           <div>
-            <div className="font-semibold text-slate-900">{t.settings.quotasTab.percentModeTitle}</div>
-            <div className="mt-0.5 text-[11px] text-slate-500">{t.settings.quotasTab.percentModeDesc}</div>
+            <div className="font-semibold text-slate-900">
+              {t.settings.quotasTab.percentModeTitle}
+            </div>
+            <div className="mt-0.5 text-[11px] text-slate-500">
+              {t.settings.quotasTab.percentModeDesc}
+            </div>
           </div>
           <div className="flex items-center gap-1 rounded-xl border border-slate-200 bg-slate-100/80 p-1">
             {(['used', 'remaining'] as const).map((mode) => (
@@ -202,12 +212,19 @@ export function QuotasDisplayTab() {
               const prof =
                 quotas.find((q) => q.agentId === agent.id && q.isDefault) ??
                 quotas.find((q) => q.agentId === agent.id);
-              const primaryUsed = agent.quotaWindowPrimary?.usedPercent ?? agent.liveQuotaPercent ?? prof?.quotaUsedPercent ?? 0;
+              const primaryUsed =
+                agent.quotaWindowPrimary?.usedPercent ??
+                agent.liveQuotaPercent ??
+                prof?.quotaUsedPercent ??
+                0;
               const secondaryUsed = agent.quotaWindowSecondary?.usedPercent ?? null;
               const showInBar = settings.engines[agent.id]?.showInStatusBar ?? true;
 
               return (
-                <div key={agent.id} className="flex flex-wrap items-center justify-between gap-4 p-4">
+                <div
+                  key={agent.id}
+                  className="flex flex-wrap items-center justify-between gap-4 p-4"
+                >
                   <div className="flex min-w-[180px] items-center gap-2.5">
                     <AgentBrandIcon agentId={agent.id} size={18} />
                     <div>
@@ -229,12 +246,16 @@ export function QuotasDisplayTab() {
                           <div className="min-w-[160px]">
                             <div className="mb-1 flex items-center justify-between text-[10px] text-slate-500">
                               <span>{t.settings.quotasTab.primaryWin}</span>
-                              <span className="font-mono font-semibold text-slate-700">{formatPct(primaryUsed)}</span>
+                              <span className="font-mono font-semibold text-slate-700">
+                                {formatPct(primaryUsed)}
+                              </span>
                             </div>
                             <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
                               <div
                                 className={`h-full rounded-full ${
-                                  primaryUsed >= qd.warnThresholdPercent ? 'bg-amber-500' : 'bg-sky-500'
+                                  primaryUsed >= qd.warnThresholdPercent
+                                    ? 'bg-amber-500'
+                                    : 'bg-sky-500'
                                 }`}
                                 style={{ width: `${primaryUsed}%` }}
                               />
@@ -255,7 +276,9 @@ export function QuotasDisplayTab() {
                             <div className="min-w-[160px]">
                               <div className="mb-1 flex items-center justify-between text-[10px] text-slate-500">
                                 <span>{t.settings.quotasTab.secondaryWin}</span>
-                                <span className="font-mono font-semibold text-slate-700">{formatPct(secondaryUsed)}</span>
+                                <span className="font-mono font-semibold text-slate-700">
+                                  {formatPct(secondaryUsed)}
+                                </span>
                               </div>
                               <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
                                 <div

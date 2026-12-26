@@ -77,8 +77,12 @@ export function PermissionsTab() {
       <div className="divide-y divide-slate-100 rounded-2xl border border-slate-200/90 bg-white shadow-2xs">
         <div className="flex flex-wrap items-center justify-between gap-4 p-4">
           <div>
-            <div className="font-semibold text-slate-900">{t.settings.permissionsTab.defaultModeTitle}</div>
-            <div className="mt-0.5 text-[11px] text-slate-500">{t.settings.permissionsTab.defaultModeDesc}</div>
+            <div className="font-semibold text-slate-900">
+              {t.settings.permissionsTab.defaultModeTitle}
+            </div>
+            <div className="mt-0.5 text-[11px] text-slate-500">
+              {t.settings.permissionsTab.defaultModeDesc}
+            </div>
           </div>
           <div className="flex items-center gap-1 rounded-xl border border-slate-200 bg-slate-100/80 p-1">
             {EXECUTION_MODES.map((mode) => (
@@ -106,8 +110,12 @@ export function PermissionsTab() {
           <div className="flex items-start gap-2.5">
             <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-amber-500" />
             <div>
-              <div className="font-semibold text-slate-900">{t.settings.permissionsTab.destructiveTitle}</div>
-              <div className="mt-0.5 text-[11px] text-slate-500">{t.settings.permissionsTab.destructiveDesc}</div>
+              <div className="font-semibold text-slate-900">
+                {t.settings.permissionsTab.destructiveTitle}
+              </div>
+              <div className="mt-0.5 text-[11px] text-slate-500">
+                {t.settings.permissionsTab.destructiveDesc}
+              </div>
             </div>
           </div>
           <input
@@ -124,7 +132,9 @@ export function PermissionsTab() {
 
         {/* Destructive Pattern List */}
         <div className="space-y-3 p-4">
-          <div className="font-semibold text-slate-800">{t.settings.permissionsTab.patternsTitle}</div>
+          <div className="font-semibold text-slate-800">
+            {t.settings.permissionsTab.patternsTitle}
+          </div>
           <div className="flex flex-wrap gap-1.5">
             {perms.blockedCommandPatterns.map((pat) => (
               <span
@@ -176,8 +186,12 @@ export function PermissionsTab() {
         <div className="mb-3 flex items-center gap-2">
           <Shield className="h-4 w-4 text-sky-600" />
           <div>
-            <div className="font-semibold text-slate-900">{t.settings.permissionsTab.allowlistTitle}</div>
-            <div className="text-[11px] text-slate-500">{t.settings.permissionsTab.allowlistDesc}</div>
+            <div className="font-semibold text-slate-900">
+              {t.settings.permissionsTab.allowlistTitle}
+            </div>
+            <div className="text-[11px] text-slate-500">
+              {t.settings.permissionsTab.allowlistDesc}
+            </div>
           </div>
         </div>
 

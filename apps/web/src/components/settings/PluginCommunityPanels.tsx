@@ -42,7 +42,9 @@ export function describePluginPermission(perm: string, isZh: boolean): string {
     return isZh ? '向 Phasor 看板导入/同步新任务卡' : 'Import or sync tasks into the Phasor board';
   }
   if (perm === 'secrets:plugin') {
-    return isZh ? '使用本机加密存储保存插件专属 Token/密钥' : 'Store plugin-scoped secrets encrypted locally';
+    return isZh
+      ? '使用本机加密存储保存插件专属 Token/密钥'
+      : 'Store plugin-scoped secrets encrypted locally';
   }
   if (perm === 'filesystem:worktree-read') {
     return isZh
@@ -74,13 +76,7 @@ export function describePluginPermission(perm: string, isZh: boolean): string {
   return perm;
 }
 
-export function AuthorAvatarChip({
-  name,
-  github
-}: {
-  name: string;
-  github?: string;
-}) {
+export function AuthorAvatarChip({ name, github }: { name: string; github?: string }) {
   const [imgErr, setImgErr] = useState(false);
   const initial = (name || github || 'P').trim().charAt(0).toUpperCase();
   return (
@@ -286,7 +282,11 @@ export function PluginDetailDrawer({
           <div className="flex flex-wrap items-center justify-between gap-2 text-[10.5px] text-slate-400">
             <span>
               {isZh ? '来源：' : 'Source: '}
-              {isOfficial ? (isZh ? 'Phasor 官方商店' : 'Phasor Official') : entry.registrySource?.name}
+              {isOfficial
+                ? isZh
+                  ? 'Phasor 官方商店'
+                  : 'Phasor Official'
+                : entry.registrySource?.name}
             </span>
             <span className="font-mono">
               min Phasor v{entry.minPhasorVersion} · {entry.gitTag}
@@ -424,9 +424,7 @@ export function PluginPublishModal({
               </span>
               <span
                 className={`rounded-full px-2 py-0.5 text-[10.5px] font-semibold ${
-                  result.auditPassed
-                    ? 'bg-emerald-50 text-emerald-700'
-                    : 'bg-rose-50 text-rose-700'
+                  result.auditPassed ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'
                 }`}
               >
                 {result.auditPassed
@@ -503,7 +501,11 @@ export function PluginPublishModal({
                 onClick={() => void copyText(result.registryEntryJson, 'json')}
                 className="inline-flex items-center gap-1 rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-1 text-[10.5px] font-semibold text-sky-700 hover:bg-sky-100"
               >
-                {copiedKey === 'json' ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                {copiedKey === 'json' ? (
+                  <Check className="h-3 w-3" />
+                ) : (
+                  <Copy className="h-3 w-3" />
+                )}
                 <span>
                   {copiedKey === 'json'
                     ? isZh
@@ -578,7 +580,11 @@ export function PluginRegistriesPanel({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-1.5 font-semibold text-slate-900">
           <Rss className="h-3.5 w-3.5 text-sky-600" />
-          <span>{isZh ? '社区与团队第三方订阅源（类似 Homebrew Tap）' : 'Community & Team Registry Sources'}</span>
+          <span>
+            {isZh
+              ? '社区与团队第三方订阅源（类似 Homebrew Tap）'
+              : 'Community & Team Registry Sources'}
+          </span>
         </div>
         <span className="text-[10.5px] text-slate-500">
           {isZh
@@ -656,7 +662,9 @@ export function PluginRegistriesPanel({
         <input
           value={name}
           onChange={(e) => setName(e.target.value)}
-          placeholder={isZh ? '订阅源名称（如：团队内网插件源）' : 'Source name (e.g. Team Plugins)'}
+          placeholder={
+            isZh ? '订阅源名称（如：团队内网插件源）' : 'Source name (e.g. Team Plugins)'
+          }
           className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] outline-none focus:border-sky-400 sm:col-span-4"
         />
         <input

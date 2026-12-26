@@ -153,7 +153,15 @@ export function parseTarBuffer(bytes: Uint8Array): ArchiveEntryItem[] {
   return entries;
 }
 
-export type InlineMediaUrlKind = 'image' | 'video' | 'audio' | 'excel' | 'word' | 'pptx' | 'pdf' | 'csv';
+export type InlineMediaUrlKind =
+  | 'image'
+  | 'video'
+  | 'audio'
+  | 'excel'
+  | 'word'
+  | 'pptx'
+  | 'pdf'
+  | 'csv';
 export type InlineDocumentUrlKind = 'excel' | 'word' | 'pptx' | 'pdf' | 'csv';
 
 export function classifyMediaUrlKind(rawUrl: string): InlineMediaUrlKind {
@@ -173,13 +181,7 @@ export function classifyMediaUrlKind(rawUrl: string): InlineMediaUrlKind {
 }
 
 export function isInlineDocumentKind(kind: InlineMediaUrlKind): kind is InlineDocumentUrlKind {
-  return (
-    kind === 'excel' ||
-    kind === 'word' ||
-    kind === 'pptx' ||
-    kind === 'pdf' ||
-    kind === 'csv'
-  );
+  return kind === 'excel' || kind === 'word' || kind === 'pptx' || kind === 'pdf' || kind === 'csv';
 }
 
 export interface ParsedPptxSlide {
@@ -205,13 +207,11 @@ function decodeXmlEntities(text: string): string {
 function extractParagraphTexts(xmlFragment: string): string[] {
   const paragraphs: string[] = [];
   const pRe = /<a:p\b[^>]*>([\s\S]*?)<\/a:p>/gi;
-  let pm: RegExpExecArray | null;
-  while ((pm = pRe.exec(xmlFragment)) !== null) {
+  for (const pm of xmlFragment.matchAll(pRe)) {
     const pInner = pm[1] ?? '';
     const runs: string[] = [];
     const tRe = /<a:t\b[^>]*>([\s\S]*?)<\/a:t>/gi;
-    let tm: RegExpExecArray | null;
-    while ((tm = tRe.exec(pInner)) !== null) {
+    for (const tm of pInner.matchAll(tRe)) {
       runs.push(decodeXmlEntities(tm[1] ?? ''));
     }
     const joined = runs.join('').replace(/\s+/g, ' ').trim();
@@ -233,12 +233,10 @@ export function parsePptxSlideXml(
   const withoutTables = slideXml.replace(/<a:tbl\b[^>]*>([\s\S]*?)<\/a:tbl>/gi, (tableBlock) => {
     const rows: string[][] = [];
     const trRe = /<a:tr\b[^>]*>([\s\S]*?)<\/a:tr>/gi;
-    let trm: RegExpExecArray | null;
-    while ((trm = trRe.exec(tableBlock)) !== null) {
+    for (const trm of tableBlock.matchAll(trRe)) {
       const cells: string[] = [];
       const tcRe = /<a:tc\b[^>]*>([\s\S]*?)<\/a:tc>/gi;
-      let tcm: RegExpExecArray | null;
-      while ((tcm = tcRe.exec(trm[1] ?? '')) !== null) {
+      for (const tcm of (trm[1] ?? '').matchAll(tcRe)) {
         cells.push(extractParagraphTexts(tcm[1] ?? '').join(' '));
       }
       if (cells.length > 0) rows.push(cells);
@@ -250,9 +248,8 @@ export function parsePptxSlideXml(
   let title = '';
   const bodyParagraphs: string[] = [];
   const spRe = /<p:sp\b[^>]*>([\s\S]*?)<\/p:sp>/gi;
-  let spm: RegExpExecArray | null;
   let matchedAnyShape = false;
-  while ((spm = spRe.exec(withoutTables)) !== null) {
+  for (const spm of withoutTables.matchAll(spRe)) {
     matchedAnyShape = true;
     const shapeXml = spm[1] ?? '';
     const texts = extractParagraphTexts(shapeXml);
@@ -276,8 +273,7 @@ export function parsePptxSlideXml(
 
   const imageRIds: string[] = [];
   const blipRe = /<a:blip\b[^>]*r:embed="([^"]+)"/gi;
-  let bm: RegExpExecArray | null;
-  while ((bm = blipRe.exec(slideXml)) !== null) {
+  for (const bm of slideXml.matchAll(blipRe)) {
     const rid = bm[1]?.trim();
     if (rid && !imageRIds.includes(rid)) imageRIds.push(rid);
   }
@@ -313,9 +309,12 @@ export function extractInlineDocumentRefs(
 
   const embedded = new Set<string>();
   const embedRe = /!\[[^\]]*\]\(([^)\s]+)\)/g;
-  let m: RegExpExecArray | null;
-  while ((m = embedRe.exec(withoutFences)) !== null) {
-    const p = (m[1] ?? '').trim().replace(/^file:\/\/\/?/i, '').replace(/[#?].*$/, '').toLowerCase();
+  for (const m of withoutFences.matchAll(embedRe)) {
+    const p = (m[1] ?? '')
+      .trim()
+      .replace(/^file:\/\/\/?/i, '')
+      .replace(/[#?].*$/, '')
+      .toLowerCase();
     if (p) embedded.add(p);
   }
 
@@ -327,7 +326,11 @@ export function extractInlineDocumentRefs(
     if (!raw || raw.length > 260 || /\s/.test(raw) || /^https?:\/\//i.test(raw)) return;
     const kind = classifyMediaUrlKind(raw);
     if (!isInlineDocumentKind(kind)) return;
-    const normKey = raw.replace(/^file:\/\/\/?/i, '').replace(/[#?].*$/, '').replace(/\\/g, '/').toLowerCase();
+    const normKey = raw
+      .replace(/^file:\/\/\/?/i, '')
+      .replace(/[#?].*$/, '')
+      .replace(/\\/g, '/')
+      .toLowerCase();
     if (!normKey || embedded.has(normKey) || seen.has(normKey)) return;
     seen.add(normKey);
     results.push({ rawPath: raw, kind });
@@ -335,7 +338,7 @@ export function extractInlineDocumentRefs(
 
   // Match Markdown links `[label](href)` (skipping `![...]` embeds) and inline code spans `` `path` ``
   const refRe = /(?<!!)\[[^\]]+\]\(([^)\s]+)\)|`([^`\n]+)`/g;
-  while ((m = refRe.exec(withoutFences)) !== null) {
+  for (const m of withoutFences.matchAll(refRe)) {
     const target = m[1] ?? m[2] ?? '';
     pushIfDoc(target);
     if (results.length >= maxItems) break;
@@ -689,7 +692,10 @@ export function sanitizeSvgMarkup(rawSvg: string): string {
   if (typeof DOMParser !== 'undefined' && typeof XMLSerializer !== 'undefined') {
     try {
       const doc = new DOMParser().parseFromString(rawSvg, 'image/svg+xml');
-      if (!doc.querySelector('parsererror') && doc.documentElement?.tagName.toLowerCase() === 'svg') {
+      if (
+        !doc.querySelector('parsererror') &&
+        doc.documentElement?.tagName.toLowerCase() === 'svg'
+      ) {
         const cleanElement = (el: Element) => {
           for (const child of Array.from(el.children)) {
             if (BLOCKED_SVG_TAGS.has(child.tagName.toLowerCase())) {
@@ -734,7 +740,7 @@ export function sanitizeSvgMarkup(rawSvg: string): string {
   // Strip unsafe href / xlink:href URIs (including entity-obfuscated javascript: / data:)
   svg = svg.replace(
     /\b((?:xlink:)?href)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s/>]+))/gi,
-    (full, name: string, dq?: string, sq?: string, bare?: string) => {
+    (_full, name: string, dq?: string, sq?: string, bare?: string) => {
       const val = dq ?? sq ?? bare ?? '';
       return isUnsafeSvgUri(val) ? '' : `${name}="${val.replace(/"/g, '&quot;')}"`;
     }

@@ -151,9 +151,7 @@ export const UsageAnalyticsResponseSchema = z.object({
   generatedAt: z.string(),
   exchangeRateUsdToCny: z.number().default(7.25),
   availableAgents: z.array(z.string()).default([]),
-  availableRepos: z
-    .array(z.object({ repoPath: z.string(), repoName: z.string() }))
-    .default([]),
+  availableRepos: z.array(z.object({ repoPath: z.string(), repoName: z.string() })).default([]),
   summary: UsageAnalyticsSummarySchema,
   daily: z.array(UsageDailyPointSchema).default([]),
   heatmap: z.array(UsageHeatmapCellSchema).default([]),

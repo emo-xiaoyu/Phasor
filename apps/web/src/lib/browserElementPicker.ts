@@ -540,7 +540,7 @@ export function buildElementPickerStopScript(): string {
 }
 
 export function parsePickerConsoleMessage(message: string): PickerConsoleEvent | null {
-  if (!message || !message.startsWith(PICKER_CONSOLE_PREFIX)) return null;
+  if (!message?.startsWith(PICKER_CONSOLE_PREFIX)) return null;
   const raw = message.slice(PICKER_CONSOLE_PREFIX.length);
   try {
     const parsed = JSON.parse(raw) as PickerConsoleEvent;
@@ -586,7 +586,9 @@ export function formatPickedElementForPrompt(
         : `### Picked Browser Element: ${formatPickedElementSummary(el)}`;
 
   const lines: string[] = [heading];
-  lines.push(`- ${isZh ? '页面 URL' : 'Page URL'}: \`${el.url}\`${el.pageTitle ? ` (${el.pageTitle})` : ''}`);
+  lines.push(
+    `- ${isZh ? '页面 URL' : 'Page URL'}: \`${el.url}\`${el.pageTitle ? ` (${el.pageTitle})` : ''}`
+  );
 
   const sourceLoc = formatSourceLocation(el.frameworkSource);
   if (el.frameworkSource) {

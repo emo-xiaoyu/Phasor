@@ -4,11 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { CreateTaskInputSchema } from '@phasor/protocol';
 import { afterEach, describe, expect, it } from 'vitest';
-import {
-  isAllowedOrigin,
-  timingSafeTokenEqual,
-  verifyWsUpgrade
-} from '../routes/middleware.js';
+import { isAllowedOrigin, timingSafeTokenEqual, verifyWsUpgrade } from '../routes/middleware.js';
 import { isSafePhasorBuiltinSkillReadApproval, PhasorRuntime } from '../runtime.js';
 import { createDaemonApp } from '../server.js';
 import { PairingManager } from '../services/pairing.js';
@@ -71,11 +67,11 @@ describe('daemon security helpers', () => {
     const url = new URL('http://127.0.0.1:4318/ws/terminal?taskId=t1');
 
     // Malicious cross-site origin blocked even on loopback
-    const badOrigin = verifyWsUpgrade(
-      mkReq('127.0.0.1', { origin: 'https://attacker.tld' }),
-      url,
-      { allowLanAccess: false, requireAccessToken: false, accessToken: '' }
-    );
+    const badOrigin = verifyWsUpgrade(mkReq('127.0.0.1', { origin: 'https://attacker.tld' }), url, {
+      allowLanAccess: false,
+      requireAccessToken: false,
+      accessToken: ''
+    });
     expect(badOrigin.ok).toBe(false);
 
     // Remote IP blocked when LAN disabled
@@ -94,7 +90,9 @@ describe('daemon security helpers', () => {
     });
     expect(missingToken.ok).toBe(false);
 
-    const validTokenUrl = new URL('http://192.168.1.10:4318/ws/terminal?taskId=t1&token=top-secret');
+    const validTokenUrl = new URL(
+      'http://192.168.1.10:4318/ws/terminal?taskId=t1&token=top-secret'
+    );
     const allowed = verifyWsUpgrade(mkReq('192.168.1.99'), validTokenUrl, {
       allowLanAccess: true,
       requireAccessToken: true,
@@ -191,7 +189,9 @@ describe('daemon HTTP app', () => {
         activeAgentId: 'simulator'
       })
     );
-    expect(runtime.writeWorkspaceFile(task.id, '.git/config', '[core]\nfsmonitor=calc\n')).toBe(false);
+    expect(runtime.writeWorkspaceFile(task.id, '.git/config', '[core]\nfsmonitor=calc\n')).toBe(
+      false
+    );
     expect(runtime.writeWorkspaceFile(task.id, 'GIT~1/config', 'bad')).toBe(false);
     expect(runtime.writeWorkspaceFile(task.id, 'safe/hello.txt', 'ok')).toBe(true);
 
@@ -265,7 +265,9 @@ describe('daemon HTTP app', () => {
     };
     const db = new sqliteMod.DatabaseSync(dbPath);
     try {
-      db.exec("CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT); INSERT INTO users VALUES (1, 'Alice'), (2, 'Bob');");
+      db.exec(
+        "CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT); INSERT INTO users VALUES (1, 'Alice'), (2, 'Bob');"
+      );
     } finally {
       db.close();
     }
@@ -294,7 +296,9 @@ describe('daemon HTTP app', () => {
     expect(body.rows).toHaveLength(2);
     expect(body.rows[0]?.name).toBe('Alice');
 
-    const traversalRes = await app.request(`/api/tasks/${task.id}/db-inspect?path=../outside.sqlite`);
+    const traversalRes = await app.request(
+      `/api/tasks/${task.id}/db-inspect?path=../outside.sqlite`
+    );
     expect(traversalRes.status).toBe(404);
   });
 

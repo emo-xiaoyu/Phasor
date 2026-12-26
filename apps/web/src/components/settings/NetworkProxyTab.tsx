@@ -40,9 +40,14 @@ export function NetworkProxyTab() {
         <p className="mt-0.5 text-[11px] text-slate-500">{t.settings.proxyTab.subtitle}</p>
       </div>
 
-      <form onSubmit={handleSave} className="space-y-4 rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs">
+      <form
+        onSubmit={handleSave}
+        className="space-y-4 rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs"
+      >
         <div>
-          <label className="mb-2 block font-semibold text-slate-800">{t.settings.proxyTab.modeLabel}</label>
+          <label className="mb-2 block font-semibold text-slate-800">
+            {t.settings.proxyTab.modeLabel}
+          </label>
           <div className="grid grid-cols-3 gap-2">
             {(['system', 'manual', 'direct'] as const).map((mode) => (
               <button

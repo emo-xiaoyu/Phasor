@@ -255,7 +255,9 @@ export function GitFileHistoryModal({ taskId, filePath, onClose }: GitFileHistor
               <div className="rounded-lg bg-rose-50 p-3 text-xs text-rose-600">{error}</div>
             ) : commits.length === 0 ? (
               <div className="py-10 text-center text-xs text-slate-400">
-                {isZh ? '该文件暂无 Git 提交历史（可能是未跟踪文件）' : 'No Git history found for this file'}
+                {isZh
+                  ? '该文件暂无 Git 提交历史（可能是未跟踪文件）'
+                  : 'No Git history found for this file'}
               </div>
             ) : (
               <div className="space-y-1">
@@ -322,13 +324,19 @@ export function GitFileHistoryModal({ taskId, filePath, onClose }: GitFileHistor
                 </div>
               ) : !diffText ? (
                 <div className="py-12 text-center text-xs text-slate-400">
-                  {isZh ? '选择左侧提交以查看该文件的变更内容' : 'Select a commit to inspect file diff'}
+                  {isZh
+                    ? '选择左侧提交以查看该文件的变更内容'
+                    : 'Select a commit to inspect file diff'}
                 </div>
               ) : (
                 <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
                   {diffText.split(/\r?\n/).map((line, idx) => {
                     let cls = 'text-slate-700';
-                    if (line.startsWith('+++') || line.startsWith('---') || line.startsWith('diff ')) {
+                    if (
+                      line.startsWith('+++') ||
+                      line.startsWith('---') ||
+                      line.startsWith('diff ')
+                    ) {
                       cls = 'bg-slate-100 font-semibold text-slate-600';
                     } else if (line.startsWith('@@')) {
                       cls = 'bg-sky-50 text-sky-700 font-medium';

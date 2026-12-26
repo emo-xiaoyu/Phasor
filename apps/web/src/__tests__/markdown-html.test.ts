@@ -3,7 +3,8 @@ import { isGfmHtmlBlockStart, sanitizeGfmHtmlSnippet } from '../lib/markdown-htm
 
 describe('MarkdownView GFM HTML sanitizer & relative media resolver', () => {
   it('rewrites relative local image paths via daemon raw-file URL and preserves external badges', () => {
-    const logoHtml = '<img src="./apps/desktop/assets/icon.png" alt="Phasor Logo" width="92" height="92" />';
+    const logoHtml =
+      '<img src="./apps/desktop/assets/icon.png" alt="Phasor Logo" width="92" height="92" />';
     const out = sanitizeGfmHtmlSnippet(logoHtml, 'task-123');
     expect(out).toContain('/api/tasks/task-123/raw-file?path=apps%2Fdesktop%2Fassets%2Ficon.png');
     expect(out).toContain('width="92"');

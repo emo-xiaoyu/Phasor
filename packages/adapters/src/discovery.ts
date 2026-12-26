@@ -5,18 +5,27 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import {
-  PI_OFFICIAL_API_PROVIDERS,
   type AccountBalanceInfo,
   type AgentDetection,
   type AgentId,
   type AgentModelOption,
   type DetectedAccount,
+  PI_OFFICIAL_API_PROVIDERS,
   type QuotaResetCardInfo,
   type QuotaResetRedeemResult,
   type QuotaWindow,
   type ReasoningEffort
 } from '@phasor/protocol';
 import { probeApiBalance } from './balance-probe.js';
+import { getAgentLifecycleMeta, getCachedVersionCheck, isNewerSemver } from './lifecycle.js';
+import {
+  buildSubprocessEnv,
+  clearResolvedBinaryCache,
+  killChildProcessTree,
+  resolveCommand,
+  resolveSpawnTarget
+} from './process-helper.js';
+import type { AgentAdapter } from './types.js';
 import {
   fetchWorkBuddyResourceSummary,
   findAnyCodeBuddySlotAuth,
@@ -25,15 +34,6 @@ import {
   resolveWorkBuddyCliPath,
   resolveWorkBuddyVersion
 } from './workbuddy.js';
-import {
-  buildSubprocessEnv,
-  clearResolvedBinaryCache,
-  killChildProcessTree,
-  resolveCommand,
-  resolveSpawnTarget
-} from './process-helper.js';
-import { getAgentLifecycleMeta, getCachedVersionCheck, isNewerSemver } from './lifecycle.js';
-import type { AgentAdapter } from './types.js';
 
 interface DiscoveryCacheEntry {
   agents: AgentDetection[];
@@ -313,7 +313,9 @@ async function probeCodex(
             result?: Record<string, unknown>;
           };
           if (msg.id === 1) {
-            child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'initialized', params: {} })}\n`);
+            child.stdin.write(
+              `${JSON.stringify({ jsonrpc: '2.0', method: 'initialized', params: {} })}\n`
+            );
             child.stdin.write(
               `${JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'model/list', params: { limit: 100 } })}\n`
             );
@@ -321,22 +323,21 @@ async function probeCodex(
               `${JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'account/rateLimits/read', params: {} })}\n`
             );
           } else if (msg.id === 2) {
-            const items = (msg.result?.data as Array<{
-              id?: string;
-              displayName?: string;
-              description?: string;
-              isDefault?: boolean;
-              supportedReasoningEfforts?: Array<string | { reasoningEffort?: string }>;
-            }>) ?? [];
+            const items =
+              (msg.result?.data as Array<{
+                id?: string;
+                displayName?: string;
+                description?: string;
+                isDefault?: boolean;
+                supportedReasoningEfforts?: Array<string | { reasoningEffort?: string }>;
+              }>) ?? [];
             const utilityIds = new Set(['codex-auto-review', 'gpt-reserve']);
             for (const item of items) {
               if (!item.id || utilityIds.has(item.id)) continue;
               if (item.isDefault) defaultModel = item.id;
               const rawEfforts = (item.supportedReasoningEfforts ?? [])
-                .map((e) => (typeof e === 'string' ? e : e.reasoningEffort ?? ''))
-                .filter((e): e is ReasoningEffort =>
-                  EFFORT_ORDER.includes(e as ReasoningEffort)
-                );
+                .map((e) => (typeof e === 'string' ? e : (e.reasoningEffort ?? '')))
+                .filter((e): e is ReasoningEffort => EFFORT_ORDER.includes(e as ReasoningEffort));
               const supportedEfforts: ReasoningEffort[] =
                 rawEfforts.length > 0 ? rawEfforts : ['low', 'medium', 'high', 'xhigh'];
               liveModels.push({
@@ -356,8 +357,16 @@ async function probeCodex(
           } else if (msg.id === 3) {
             const rateLimits = msg.result?.rateLimits as
               | {
-                  primary?: { usedPercent?: number; windowDurationMins?: number; resetsAt?: number };
-                  secondary?: { usedPercent?: number; windowDurationMins?: number; resetsAt?: number };
+                  primary?: {
+                    usedPercent?: number;
+                    windowDurationMins?: number;
+                    resetsAt?: number;
+                  };
+                  secondary?: {
+                    usedPercent?: number;
+                    windowDurationMins?: number;
+                    resetsAt?: number;
+                  };
                   planType?: string;
                 }
               | undefined;
@@ -469,7 +478,8 @@ async function probeCodex(
     authStatus: 'ready',
     accounts,
     activeAccountLabel: activeLabel,
-    hasQuotaData: liveQuotaPercent !== null || quotaWindowPrimary !== null || quotaWindowSecondary !== null,
+    hasQuotaData:
+      liveQuotaPercent !== null || quotaWindowPrimary !== null || quotaWindowSecondary !== null,
     liveQuotaPercent,
     quotaWindowPrimary,
     quotaWindowSecondary,
@@ -535,11 +545,12 @@ async function probeOpenCode(
                 })}\n`
               );
             } else if (msg.id === 2) {
-              const configOpts = (msg.result?.configOptions as Array<{
-                id?: string;
-                currentValue?: string;
-                options?: Array<{ value?: string; name?: string }>;
-              }>) ?? [];
+              const configOpts =
+                (msg.result?.configOptions as Array<{
+                  id?: string;
+                  currentValue?: string;
+                  options?: Array<{ value?: string; name?: string }>;
+                }>) ?? [];
               const modelOpt = configOpts.find((o) => o.id === 'model');
               if (modelOpt?.currentValue) {
                 defaultModel = modelOpt.currentValue;
@@ -568,7 +579,10 @@ async function probeOpenCode(
           method: 'initialize',
           params: {
             protocolVersion: 1,
-            clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
+            clientCapabilities: {
+              fs: { readTextFile: false, writeTextFile: false },
+              terminal: false
+            },
             clientInfo: { name: 'phasor', version: '0.1.0' }
           }
         })}\n`
@@ -653,9 +667,7 @@ async function probeOpenCode(
     const provSlug = provider.replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
     return dismissedOpenCodeSlugs.some(
       (slug) =>
-        slug === provSlug ||
-        slug.startsWith(`${provSlug}-`) ||
-        provSlug.startsWith(`${slug}-`)
+        slug === provSlug || slug.startsWith(`${provSlug}-`) || provSlug.startsWith(`${slug}-`)
     );
   };
 
@@ -674,7 +686,10 @@ async function probeOpenCode(
 
   return {
     ...base,
-    authStatus: filteredAccounts.length > 0 || dismissedOpenCodeSlugs.length === 0 ? 'ready' : 'unauthenticated',
+    authStatus:
+      filteredAccounts.length > 0 || dismissedOpenCodeSlugs.length === 0
+        ? 'ready'
+        : 'unauthenticated',
     accounts: filteredAccounts,
     activeAccountLabel: activeLabel,
     statusDetail: activeLabel
@@ -687,7 +702,9 @@ async function probeOpenCode(
   };
 }
 
-export function parsePiListModelsOutput(stdout: string): Array<{ provider: string; model: string }> {
+export function parsePiListModelsOutput(
+  stdout: string
+): Array<{ provider: string; model: string }> {
   const rows: Array<{ provider: string; model: string }> = [];
   const seen = new Set<string>();
   for (const rawLine of stdout.split(/\r?\n/)) {
@@ -709,8 +726,20 @@ export function parsePiListModelsOutput(stdout: string): Array<{ provider: strin
 
 export function extractPiEnvProviders(
   env: Record<string, string | undefined>
-): Array<{ providerId: string; label: string; envKey: string; apiKey: string; baseUrlHint?: string }> {
-  const found: Array<{ providerId: string; label: string; envKey: string; apiKey: string; baseUrlHint?: string }> = [];
+): Array<{
+  providerId: string;
+  label: string;
+  envKey: string;
+  apiKey: string;
+  baseUrlHint?: string;
+}> {
+  const found: Array<{
+    providerId: string;
+    label: string;
+    envKey: string;
+    apiKey: string;
+    baseUrlHint?: string;
+  }> = [];
   const seen = new Set<string>();
   const explicitProv = env.PHASOR_PI_PROVIDER?.trim();
 
@@ -785,7 +814,8 @@ async function probePi(
     if (v?.trim()) mergedProbeEnv[k] = v;
   }
 
-  const isDismissedPiProvider = (prov: string): boolean => dismissedAccountIds.has(`acct-pi-${prov}`);
+  const isDismissedPiProvider = (prov: string): boolean =>
+    dismissedAccountIds.has(`acct-pi-${prov}`);
   const activeEnvProviders = extractPiEnvProviders(envOverrides).filter(
     (p) => !isDismissedPiProvider(p.providerId)
   );
@@ -794,9 +824,7 @@ async function probePi(
     ...mergedProbeEnv
   }).filter((p) => !isDismissedPiProvider(p.providerId));
   const rawPreferredPiProvider =
-    envOverrides.PHASOR_PI_PROVIDER?.trim() ||
-    activeEnvProviders[0]?.providerId ||
-    undefined;
+    envOverrides.PHASOR_PI_PROVIDER?.trim() || activeEnvProviders[0]?.providerId || undefined;
   const preferredPiProvider =
     rawPreferredPiProvider && !isDismissedPiProvider(rawPreferredPiProvider)
       ? rawPreferredPiProvider
@@ -917,7 +945,9 @@ async function probePi(
       email: null,
       plan: isGoogleUltra ? 'Google AI Ultra OAuth' : 'Pi OAuth',
       source: 'pi-auth',
-      isActive: preferredPiProvider ? prov === preferredPiProvider : prov === settings?.defaultProvider,
+      isActive: preferredPiProvider
+        ? prov === preferredPiProvider
+        : prov === settings?.defaultProvider,
       envOverrides: { PHASOR_PI_PROVIDER: prov }
     });
   }
@@ -939,15 +969,14 @@ async function probePi(
 
   const finalModels = models.length > 0 ? models : base.models;
   const finalDefault =
-    (preferredPiProvider ? finalModels.find((m) => m.id.startsWith(`${preferredPiProvider}/`))?.id : null) ??
+    (preferredPiProvider
+      ? finalModels.find((m) => m.id.startsWith(`${preferredPiProvider}/`))?.id
+      : null) ??
     defaultFull ??
     finalModels[0]?.id ??
     base.defaultModel;
   const activeLabel =
-    activeKeyProv?.label ??
-    accounts.find((a) => a.isActive)?.label ??
-    accounts[0]?.label ??
-    null;
+    activeKeyProv?.label ?? accounts.find((a) => a.isActive)?.label ?? accounts[0]?.label ?? null;
 
   const effectiveProviderCount = Math.max(accounts.length, activeEnvProviders.length);
   const hasAuth = effectiveProviderCount > 0;
@@ -1035,7 +1064,11 @@ async function probeClaude(
   }>(path.join(claudeDir, 'settings.json'));
   const claudeRoot = readJsonSafe<{
     oauthAccount?: { emailAddress?: string; organizationName?: string; billingType?: string };
-  }>(envOverrides.CLAUDE_CONFIG_DIR ? path.join(claudeDir, '.claude.json') : path.join(home, '.claude.json'));
+  }>(
+    envOverrides.CLAUDE_CONFIG_DIR
+      ? path.join(claudeDir, '.claude.json')
+      : path.join(home, '.claude.json')
+  );
 
   const authRes = await runQuickCommand('claude', ['auth', 'status'], 3000, envOverrides);
   let loggedIn = false;
@@ -1136,16 +1169,12 @@ async function probeClaude(
   add('haiku', 'Claude Haiku (CLI 别名)');
 
   const activeLabel = accounts.find((a) => a.isActive)?.label ?? accounts[0]?.label ?? null;
-  const authStatus = loggedIn
-    ? 'ready'
-    : proxyOffline
-      ? 'proxy_offline'
-      : 'unauthenticated';
+  const authStatus = loggedIn ? 'ready' : proxyOffline ? 'proxy_offline' : 'unauthenticated';
   const statusDetail =
     loggedIn && proxyOffline
       ? `OAuth 已登录 (本地路由 ${baseUrl} 未启动)`
       : loggedIn
-        ? activeLabel ?? 'Claude OAuth 已连接'
+        ? (activeLabel ?? 'Claude OAuth 已连接')
         : proxyOffline
           ? `本地路由 ${baseUrl} 未启动`
           : '需执行 claude 登录';
@@ -1172,7 +1201,9 @@ async function probeClaude(
   };
 }
 
-function groupAntigravityModels(rawModels: Array<{ id: string; label: string }>): AgentModelOption[] {
+function groupAntigravityModels(
+  rawModels: Array<{ id: string; label: string }>
+): AgentModelOption[] {
   const familyBuckets = new Map<
     string,
     {
@@ -1191,7 +1222,8 @@ function groupAntigravityModels(rawModels: Array<{ id: string; label: string }>)
     }
     const baseId = match[1];
     const effort = match[2].toLowerCase() as ReasoningEffort;
-    const cleanLabel = m.label.replace(/\s*\((Low|Medium|High|XHigh|Max)\)\s*$/i, '').trim() || baseId;
+    const cleanLabel =
+      m.label.replace(/\s*\((Low|Medium|High|XHigh|Max)\)\s*$/i, '').trim() || baseId;
     const bucket = familyBuckets.get(baseId) ?? { baseId, cleanLabel, variants: [] };
     if (!bucket.variants.some((v) => v.effort === effort)) {
       bucket.variants.push({ effort, id: m.id, label: m.label });
@@ -1248,9 +1280,7 @@ const AGY_PROBE_TTL_MS = 2 * 60_000;
 
 function buildPassiveAntigravityDetection(base: AgentDetection): AgentDetection {
   const cached =
-    agyProbeCache?.result ??
-    discoveryCache?.agents.find((a) => a.id === 'antigravity') ??
-    null;
+    agyProbeCache?.result ?? discoveryCache?.agents.find((a) => a.id === 'antigravity') ?? null;
   if (cached) {
     return {
       ...cached,
@@ -1424,7 +1454,8 @@ async function probeAntigravityUncached(
     authStatus: needsLogin ? 'unauthenticated' : 'ready',
     accounts,
     activeAccountLabel: activeLabel,
-    hasQuotaData: liveQuotaPercent !== null || quotaWindowPrimary !== null || quotaWindowSecondary !== null,
+    hasQuotaData:
+      liveQuotaPercent !== null || quotaWindowPrimary !== null || quotaWindowSecondary !== null,
     liveQuotaPercent,
     quotaWindowPrimary,
     quotaWindowSecondary,
@@ -1536,7 +1567,10 @@ async function probeGemini(
         method: 'initialize',
         params: {
           protocolVersion: 1,
-          clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
+          clientCapabilities: {
+            fs: { readTextFile: false, writeTextFile: false },
+            terminal: false
+          },
           clientInfo: { name: 'phasor', version: '0.1.0' }
         }
       })}\n`
@@ -1545,7 +1579,12 @@ async function probeGemini(
 
   const models: AgentModelOption[] = [];
   if (configuredModel) {
-    models.push({ id: configuredModel, label: `${configuredModel} (本机默认)`, isDefault: true, supportedEfforts: [] });
+    models.push({
+      id: configuredModel,
+      label: `${configuredModel} (本机默认)`,
+      isDefault: true,
+      supportedEfforts: []
+    });
   }
   for (const m of base.models) {
     if (!models.some((x) => x.id === m.id)) {
@@ -1563,7 +1602,7 @@ async function probeGemini(
     activeAccountLabel: activeLabel,
     statusDetail: unauth
       ? `${activeLabel ? `${activeLabel} · ` : ''}需配置 GEMINI_API_KEY 或切换 OAuth`
-      : activeLabel ?? 'Gemini ACP Ready',
+      : (activeLabel ?? 'Gemini ACP Ready'),
     models,
     defaultModel: models[0]?.id ?? base.defaultModel
   };
@@ -1580,7 +1619,9 @@ function readCodeBuddyPackagedModels(
     candidates.push(path.resolve(dir, '..'));
   }
   if (process.env.APPDATA) {
-    candidates.push(path.join(process.env.APPDATA, 'npm', 'node_modules', '@tencent-ai', 'codebuddy-code'));
+    candidates.push(
+      path.join(process.env.APPDATA, 'npm', 'node_modules', '@tencent-ai', 'codebuddy-code')
+    );
   }
   const preferExternal = envOverrides.CODEBUDDY_INTERNET_ENVIRONMENT?.toLowerCase() === 'external';
   const fileNames = preferExternal
@@ -1638,10 +1679,22 @@ function readCodeBuddyPackagedModels(
 
 function readCodeBuddyCustomModels(configDir: string): AgentModelOption[] {
   const raw = readJsonSafe<
-    | { models?: Array<{ id?: string; name?: string; reasoning?: { supportedEfforts?: string[] }; supportsReasoning?: boolean }> }
-    | Array<{ id?: string; name?: string; reasoning?: { supportedEfforts?: string[] }; supportsReasoning?: boolean }>
+    | {
+        models?: Array<{
+          id?: string;
+          name?: string;
+          reasoning?: { supportedEfforts?: string[] };
+          supportsReasoning?: boolean;
+        }>;
+      }
+    | Array<{
+        id?: string;
+        name?: string;
+        reasoning?: { supportedEfforts?: string[] };
+        supportsReasoning?: boolean;
+      }>
   >(path.join(configDir, 'models.json'));
-  const items = Array.isArray(raw) ? raw : raw?.models ?? [];
+  const items = Array.isArray(raw) ? raw : (raw?.models ?? []);
   const out: AgentModelOption[] = [];
   for (const item of items) {
     const rawId = item?.id?.trim();
@@ -1714,7 +1767,7 @@ export function readCodeBuddyLocalCreditUsage(
     }
     if (!raw.includes('credit')) continue;
     for (const line of raw.split(/\r?\n/)) {
-      if (!line || !line.includes('credit')) continue;
+      if (!line?.includes('credit')) continue;
       try {
         const row = JSON.parse(line) as {
           type?: string;
@@ -1728,9 +1781,7 @@ export function readCodeBuddyLocalCreditUsage(
         };
         const pd = row.providerData;
         const creditVal =
-          row.type === 'credit-usage'
-            ? pd?.credit
-            : pd?.rawUsage?.credit ?? pd?.credit;
+          row.type === 'credit-usage' ? pd?.credit : (pd?.rawUsage?.credit ?? pd?.credit);
         if (typeof creditVal !== 'number' || !Number.isFinite(creditVal) || creditVal < 0) {
           continue;
         }
@@ -1802,7 +1853,9 @@ async function probeWorkBuddy(
       ? { accessToken: activeEnv.CODEBUDDY_AUTH_TOKEN.trim(), domain: 'https://www.workbuddy.cn' }
       : null);
   const slotAuthDir = slotFound?.slotDir ?? activeEnv?.PHASOR_WORKBUDDY_AUTH_DIR;
-  const hasApiKey = Boolean(activeEnv?.CODEBUDDY_API_KEY?.trim() || process.env.CODEBUDDY_API_KEY?.trim());
+  const hasApiKey = Boolean(
+    activeEnv?.CODEBUDDY_API_KEY?.trim() || process.env.CODEBUDDY_API_KEY?.trim()
+  );
   const hasKeyblob = fs.existsSync(path.join(wbDir, 'keyblob'));
   const authenticated = Boolean(slotAuth?.accessToken || hasApiKey || hasKeyblob);
 
@@ -1813,8 +1866,11 @@ async function probeWorkBuddy(
 
   const accounts: DetectedAccount[] = [];
   if (slotAuth?.accessToken) {
-    const shortUid = slotAuth.uid ? slotAuth.uid.replace(/-/g, '').slice(0, 8) : catalog.shortUserId;
-    const label = slotAuth.nickname || slotAuth.email || (shortUid ? `账号 ${shortUid}` : 'WorkBuddy');
+    const shortUid = slotAuth.uid
+      ? slotAuth.uid.replace(/-/g, '').slice(0, 8)
+      : catalog.shortUserId;
+    const label =
+      slotAuth.nickname || slotAuth.email || (shortUid ? `账号 ${shortUid}` : 'WorkBuddy');
     accounts.push({
       id: shortUid ? `acct-workbuddy-${shortUid}` : 'acct-workbuddy-oauth',
       agentId: 'workbuddy',
@@ -1838,7 +1894,9 @@ async function probeWorkBuddy(
     });
   } else if (hasKeyblob) {
     accounts.push({
-      id: catalog.shortUserId ? `acct-workbuddy-local-${catalog.shortUserId}` : 'acct-workbuddy-desktop',
+      id: catalog.shortUserId
+        ? `acct-workbuddy-local-${catalog.shortUserId}`
+        : 'acct-workbuddy-desktop',
       agentId: 'workbuddy',
       label: catalog.shortUserId ? `本机账号 ${catalog.shortUserId}` : 'WorkBuddy Desktop',
       email: null,
@@ -1849,7 +1907,8 @@ async function probeWorkBuddy(
     });
   }
 
-  const localCreditUsage = !resourceSummary && authenticated ? readCodeBuddyLocalCreditUsage(wbDir) : null;
+  const localCreditUsage =
+    !resourceSummary && authenticated ? readCodeBuddyLocalCreditUsage(wbDir) : null;
   let hasQuotaData = false;
   let liveQuotaPercent: number | null = null;
   let quotaWindowPrimary: QuotaWindow | null = null;
@@ -1858,7 +1917,9 @@ async function probeWorkBuddy(
   if (resourceSummary) {
     hasQuotaData = true;
     liveQuotaPercent = resourceSummary.usedPercent;
-    const resetsAtSec = resourceSummary.resetAt ? Math.floor(Date.parse(resourceSummary.resetAt) / 1000) : null;
+    const resetsAtSec = resourceSummary.resetAt
+      ? Math.floor(Date.parse(resourceSummary.resetAt) / 1000)
+      : null;
     quotaWindowPrimary = {
       usedPercent: resourceSummary.usedPercent,
       windowMins: 43200,
@@ -1887,7 +1948,10 @@ async function probeWorkBuddy(
       checkedAt: new Date().toISOString(),
       error: null
     };
-  } else if (localCreditUsage && (localCreditUsage.monthCredits > 0 || localCreditUsage.todayCredits > 0)) {
+  } else if (
+    localCreditUsage &&
+    (localCreditUsage.monthCredits > 0 || localCreditUsage.todayCredits > 0)
+  ) {
     balanceInfo = {
       kind: 'credit',
       source: 'local_estimate',
@@ -1947,7 +2011,9 @@ async function probeCodeBuddy(
   envOverrides: Record<string, string> = {}
 ): Promise<AgentDetection> {
   const configDir = envOverrides.CODEBUDDY_CONFIG_DIR || path.join(os.homedir(), '.codebuddy');
-  const internetEnv = (envOverrides.CODEBUDDY_INTERNET_ENVIRONMENT || 'internal').trim().toLowerCase();
+  const internetEnv = (envOverrides.CODEBUDDY_INTERNET_ENVIRONMENT || 'internal')
+    .trim()
+    .toLowerCase();
   const isInternational = internetEnv === 'external';
   const effectiveProbeEnv: Record<string, string> = {
     ...envOverrides,
@@ -1957,14 +2023,16 @@ async function probeCodeBuddy(
       (isInternational ? 'https://www.codebuddy.ai/v2' : 'https://www.codebuddy.cn/v2'),
     ...(!isInternational
       ? {
-          NO_PROXY: 'localhost,127.0.0.1,::1,.codebuddy.cn,www.codebuddy.cn,.tencent.com,copilot.tencent.com,.workbuddy.cn',
-          no_proxy: 'localhost,127.0.0.1,::1,.codebuddy.cn,www.codebuddy.cn,.tencent.com,copilot.tencent.com,.workbuddy.cn',
+          NO_PROXY:
+            'localhost,127.0.0.1,::1,.codebuddy.cn,www.codebuddy.cn,.tencent.com,copilot.tencent.com,.workbuddy.cn',
+          no_proxy:
+            'localhost,127.0.0.1,::1,.codebuddy.cn,www.codebuddy.cn,.tencent.com,copilot.tencent.com,.workbuddy.cn',
           PHASOR_DISABLE_SYSTEM_PROXY: '1'
         }
       : {})
   };
   let authError: string | null = null;
-  let liveModels: AgentModelOption[] = [];
+  const liveModels: AgentModelOption[] = [];
   let liveDefaultModel: string | null = null;
   let userDisplayName: string | null = null;
 
@@ -2058,7 +2126,10 @@ async function probeCodeBuddy(
                   .filter((e): e is ReasoningEffort => EFFORT_ORDER.includes(e as ReasoningEffort));
                 const rawCredit = item._meta?.credits?.trim() ?? '';
                 const localizedCredit = rawCredit
-                  ? rawCredit.replace(/\bcredits?\b/gi, '积分').replace(/\s+/g, ' ').trim()
+                  ? rawCredit
+                      .replace(/\bcredits?\b/gi, '积分')
+                      .replace(/\s+/g, ' ')
+                      .trim()
                   : '';
                 const creditHint = localizedCredit ? ` · ${localizedCredit}` : '';
                 liveModels.push({
@@ -2066,7 +2137,8 @@ async function probeCodeBuddy(
                   label: `${item.name?.trim() || id}${creditHint}`,
                   description: item.description ?? undefined,
                   isDefault: id === liveDefaultModel,
-                  supportedEfforts: efforts.length > 0 ? efforts : item._meta?.supportsReasoning ? ['high'] : []
+                  supportedEfforts:
+                    efforts.length > 0 ? efforts : item._meta?.supportsReasoning ? ['high'] : []
                 });
               }
             }
@@ -2093,7 +2165,10 @@ async function probeCodeBuddy(
         method: 'initialize',
         params: {
           protocolVersion: 1,
-          clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
+          clientCapabilities: {
+            fs: { readTextFile: false, writeTextFile: false },
+            terminal: false
+          },
           clientInfo: { name: 'phasor', version: '0.1.0' }
         }
       })}\n`
@@ -2102,7 +2177,9 @@ async function probeCodeBuddy(
 
   const unauth = Boolean(authError && /auth|login|sign in|credential/i.test(authError));
   const accounts: DetectedAccount[] = [];
-  const hasApiKey = Boolean(envOverrides.CODEBUDDY_API_KEY?.trim() || process.env.CODEBUDDY_API_KEY?.trim());
+  const hasApiKey = Boolean(
+    envOverrides.CODEBUDDY_API_KEY?.trim() || process.env.CODEBUDDY_API_KEY?.trim()
+  );
   const regionTag =
     envOverrides.CODEBUDDY_INTERNET_ENVIRONMENT?.toLowerCase() === 'external'
       ? 'Global'
@@ -2124,7 +2201,9 @@ async function probeCodeBuddy(
   if (cbSlotAuth?.accessToken) {
     cbResourceSummary = await fetchWorkBuddyResourceSummary({
       ...cbSlotAuth,
-      domain: cbSlotAuth.domain || (isInternational ? 'https://www.codebuddy.ai' : 'https://www.codebuddy.cn')
+      domain:
+        cbSlotAuth.domain ||
+        (isInternational ? 'https://www.codebuddy.ai' : 'https://www.codebuddy.cn')
     }).catch(() => null);
   }
 
@@ -2137,7 +2216,9 @@ async function probeCodeBuddy(
   if (cbResourceSummary) {
     hasQuotaData = true;
     liveQuotaPercent = cbResourceSummary.usedPercent;
-    const resetsAtSec = cbResourceSummary.resetAt ? Math.floor(Date.parse(cbResourceSummary.resetAt) / 1000) : null;
+    const resetsAtSec = cbResourceSummary.resetAt
+      ? Math.floor(Date.parse(cbResourceSummary.resetAt) / 1000)
+      : null;
     quotaWindowPrimary = {
       usedPercent: cbResourceSummary.usedPercent,
       windowMins: 43200,
@@ -2363,11 +2444,22 @@ export function parseOmpUsageJson(rawJson: string): ParsedOmpUsageResult {
         limits?: Array<{
           label?: string;
           name?: string;
-          amount?: { usedPercent?: number; remainingPercent?: number; used?: number; limit?: number; unit?: string };
+          amount?: {
+            usedPercent?: number;
+            remainingPercent?: number;
+            used?: number;
+            limit?: number;
+            unit?: string;
+          };
           window?: { label?: string; resetAt?: string; resetsAt?: string };
         }>;
       }>;
-      accountsWithoutUsage?: Array<{ provider?: string; account?: string; email?: string; plan?: string }>;
+      accountsWithoutUsage?: Array<{
+        provider?: string;
+        account?: string;
+        email?: string;
+        plan?: string;
+      }>;
     };
 
     const accounts: DetectedAccount[] = [];
@@ -2380,7 +2472,8 @@ export function parseOmpUsageJson(rawJson: string): ParsedOmpUsageResult {
       if (!r || typeof r !== 'object') continue;
       const provider = typeof r.provider === 'string' ? r.provider.trim() : '';
       const email = typeof r.email === 'string' && r.email.trim() ? r.email.trim() : null;
-      const accountName = typeof r.account === 'string' && r.account.trim() ? r.account.trim() : null;
+      const accountName =
+        typeof r.account === 'string' && r.account.trim() ? r.account.trim() : null;
       const plan =
         (typeof r.plan === 'string' && r.plan.trim()) ||
         (typeof r.tier === 'string' && r.tier.trim()) ||
@@ -2408,8 +2501,15 @@ export function parseOmpUsageJson(rawJson: string): ParsedOmpUsageResult {
           usedPct = Math.max(0, Math.min(100, Math.round(lim.amount.usedPercent)));
         } else if (typeof lim.amount?.remainingPercent === 'number') {
           usedPct = Math.max(0, Math.min(100, Math.round(100 - lim.amount.remainingPercent)));
-        } else if (typeof lim.amount?.used === 'number' && typeof lim.amount?.limit === 'number' && lim.amount.limit > 0) {
-          usedPct = Math.max(0, Math.min(100, Math.round((lim.amount.used / lim.amount.limit) * 100)));
+        } else if (
+          typeof lim.amount?.used === 'number' &&
+          typeof lim.amount?.limit === 'number' &&
+          lim.amount.limit > 0
+        ) {
+          usedPct = Math.max(
+            0,
+            Math.min(100, Math.round((lim.amount.used / lim.amount.limit) * 100))
+          );
         }
         if (usedPct === null) continue;
         const rawReset =
@@ -2441,7 +2541,8 @@ export function parseOmpUsageJson(rawJson: string): ParsedOmpUsageResult {
       if (!a || typeof a !== 'object') continue;
       const provider = typeof a.provider === 'string' ? a.provider.trim() : '';
       const email = typeof a.email === 'string' && a.email.trim() ? a.email.trim() : null;
-      const accountName = typeof a.account === 'string' && a.account.trim() ? a.account.trim() : null;
+      const accountName =
+        typeof a.account === 'string' && a.account.trim() ? a.account.trim() : null;
       const key = `${provider}:${email ?? accountName ?? 'default'}`;
       if (seenAcct.has(key)) continue;
       seenAcct.add(key);
@@ -2450,7 +2551,8 @@ export function parseOmpUsageJson(rawJson: string): ParsedOmpUsageResult {
         agentId: 'omp',
         label: email || accountName || (provider ? `OMP (${provider})` : 'OMP Local'),
         email,
-        plan: (typeof a.plan === 'string' && a.plan.trim()) || (provider ? `OMP (${provider})` : 'OMP'),
+        plan:
+          (typeof a.plan === 'string' && a.plan.trim()) || (provider ? `OMP (${provider})` : 'OMP'),
         source: 'omp-usage',
         isActive: accounts.length === 0,
         envOverrides: {}
@@ -2562,7 +2664,7 @@ async function probeOmp(
     quotaWindowSecondary: parsedUsage.quotaWindowSecondary,
     balanceInfo,
     statusDetail: hasCreds
-      ? activeLabel ?? `OMP ACP Ready (${parsedModels.models.length} models)`
+      ? (activeLabel ?? `OMP ACP Ready (${parsedModels.models.length} models)`)
       : '需通过 omp login 登录官方 OAuth 或配置 API Key',
     models,
     defaultModel
@@ -2601,14 +2703,17 @@ export function parseGrokModelsOutput(stdout: string): {
       const id = itemMatch[2].trim();
       if (!id || seen.has(id)) continue;
       seen.add(id);
-      const isDef = itemMatch[1] === '*' || /default/i.test(itemMatch[3] ?? '') || id === defaultModel;
+      const isDef =
+        itemMatch[1] === '*' || /default/i.test(itemMatch[3] ?? '') || id === defaultModel;
       if (isDef && !defaultModel) defaultModel = id;
       const supportsXhigh = /4\.6|heavy|reasoning|build/i.test(id);
       models.push({
         id,
         label: formatGrokModelLabel(id),
         isDefault: isDef,
-        supportedEfforts: supportsXhigh ? ['low', 'medium', 'high', 'xhigh'] : ['low', 'medium', 'high']
+        supportedEfforts: supportsXhigh
+          ? ['low', 'medium', 'high', 'xhigh']
+          : ['low', 'medium', 'high']
       });
     }
   }
@@ -2653,7 +2758,10 @@ async function probeGrok(
 
   const models = parsed.models.length > 0 ? parsed.models : base.models;
   const defaultModel =
-    parsed.defaultModel ?? models.find((m) => m.isDefault)?.id ?? models[0]?.id ?? base.defaultModel;
+    parsed.defaultModel ??
+    models.find((m) => m.isDefault)?.id ??
+    models[0]?.id ??
+    base.defaultModel;
 
   const accounts: DetectedAccount[] = [];
   if (hasApiKey) {
@@ -2681,7 +2789,10 @@ async function probeGrok(
     });
   }
 
-  const authenticated = hasApiKey || hasAuthFile || (!parsed.unauthenticated && modelsRes.code === 0 && parsed.models.length > 0);
+  const authenticated =
+    hasApiKey ||
+    hasAuthFile ||
+    (!parsed.unauthenticated && modelsRes.code === 0 && parsed.models.length > 0);
   const activeLabel = accounts[0]?.label ?? (authenticated ? 'Grok (grok.com)' : null);
 
   return {
@@ -2690,7 +2801,7 @@ async function probeGrok(
     accounts,
     activeAccountLabel: activeLabel,
     statusDetail: authenticated
-      ? activeLabel ?? `Grok ACP Ready (${models.length} models)`
+      ? (activeLabel ?? `Grok ACP Ready (${models.length} models)`)
       : '需通过 grok login 登录 grok.com 或配置 XAI_API_KEY',
     models,
     defaultModel
@@ -2853,7 +2964,12 @@ export async function discoverAgentsAsync(
         case 'claude':
           return probeClaude(base, activeEnv);
         case 'antigravity':
-          return probeAntigravity(base, activeEnv, allowAgyProbe, Boolean(opts?.forceRefresh && allowAgyProbe));
+          return probeAntigravity(
+            base,
+            activeEnv,
+            allowAgyProbe,
+            Boolean(opts?.forceRefresh && allowAgyProbe)
+          );
         case 'gemini':
           return probeGemini(base, activeEnv);
         case 'codebuddy':
@@ -2880,7 +2996,11 @@ export async function discoverAgentsAsync(
     try {
       fs.mkdirSync(path.dirname(cacheFilePath), { recursive: true });
       const tmp = `${cacheFilePath}.tmp`;
-      fs.writeFileSync(tmp, JSON.stringify({ updatedAt: new Date().toISOString(), agents: results }, null, 2), 'utf8');
+      fs.writeFileSync(
+        tmp,
+        JSON.stringify({ updatedAt: new Date().toISOString(), agents: results }, null, 2),
+        'utf8'
+      );
       fs.renameSync(tmp, cacheFilePath);
     } catch {
       // Ignore cache write errors

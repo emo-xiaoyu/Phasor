@@ -103,7 +103,9 @@ export async function runBrowserScript(
     params: Record<string, unknown>
   ): Promise<Record<string, unknown>> => {
     if (aborted) {
-      throw new Error(abortReason || `BROWSER_SCRIPT_ABORTED: Script timed out after ${timeoutMs}ms.`);
+      throw new Error(
+        abortReason || `BROWSER_SCRIPT_ABORTED: Script timed out after ${timeoutMs}ms.`
+      );
     }
     opsCount += 1;
     if (opsCount > maxOps) {
@@ -183,7 +185,11 @@ export async function runBrowserScript(
       clickAt: async (
         x: number,
         y: number,
-        opts?: { button?: 'left' | 'right' | 'middle'; clickCount?: 1 | 2 | 3; modifiers?: string[] }
+        opts?: {
+          button?: 'left' | 'right' | 'middle';
+          clickCount?: 1 | 2 | 3;
+          modifiers?: string[];
+        }
       ) => await guardAndRun('click', { ...tabArg, x, y, ...(opts ?? {}) }),
       clipboard: async (
         mode: 'read' | 'write' | 'copy_selection' | 'paste',
@@ -195,7 +201,10 @@ export async function runBrowserScript(
           ...(opts?.text !== undefined ? { text: opts.text } : {}),
           ...(opts?.target ? parseTarget(opts.target) : {})
         }),
-      selectText: async (targetOrCoords: string | { fromX: number; fromY: number; toX: number; toY: number }, opts?: { copy?: boolean }) =>
+      selectText: async (
+        targetOrCoords: string | { fromX: number; fromY: number; toX: number; toY: number },
+        opts?: { copy?: boolean }
+      ) =>
         await guardAndRun('select_text', {
           ...tabArg,
           ...(typeof targetOrCoords === 'string' ? parseTarget(targetOrCoords) : targetOrCoords),
@@ -225,8 +234,11 @@ export async function runBrowserScript(
         colorScheme?: 'light' | 'dark' | 'no-preference';
         reset?: boolean;
       }) => await guardAndRun('emulate', { ...tabArg, ...opts }),
-      storage: async (opts: { mode: 'inspect' | 'clear'; targets?: string[]; includeValues?: boolean }) =>
-        await guardAndRun('storage', { ...tabArg, ...opts }),
+      storage: async (opts: {
+        mode: 'inspect' | 'clear';
+        targets?: string[];
+        includeValues?: boolean;
+      }) => await guardAndRun('storage', { ...tabArg, ...opts }),
       fill: async (
         target: string,
         text: string,
@@ -337,7 +349,12 @@ export async function runBrowserScript(
       },
       fetch: async (
         url: string,
-        init?: { method?: string; headers?: Record<string, string>; body?: string; timeoutMs?: number }
+        init?: {
+          method?: string;
+          headers?: Record<string, string>;
+          body?: string;
+          timeoutMs?: number;
+        }
       ) => await guardAndRun('fetch', { ...tabArg, url, ...(init ?? {}) }),
       consoleLogs: (opts?: { level?: string; limit?: number }) =>
         deps.getConsoleLogs({

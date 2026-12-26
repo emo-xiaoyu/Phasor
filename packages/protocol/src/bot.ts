@@ -480,12 +480,7 @@ export const BotInboxItemKindSchema = z.enum([
 ]);
 export type BotInboxItemKind = z.infer<typeof BotInboxItemKindSchema>;
 
-export const BotInboxItemStatusSchema = z.enum([
-  'pending',
-  'resolved',
-  'dismissed',
-  'expired'
-]);
+export const BotInboxItemStatusSchema = z.enum(['pending', 'resolved', 'dismissed', 'expired']);
 export type BotInboxItemStatus = z.infer<typeof BotInboxItemStatusSchema>;
 
 export const BotInboxOptionSchema = z.object({

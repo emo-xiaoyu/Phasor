@@ -71,7 +71,12 @@ describe('Canvas P3 pipeline prompt formatting & Quick-Jump filtering', () => {
     const items = [
       { id: '1', kind: 'session' as const, title: 'Backend API', subtitle: 'auth module' },
       { id: '2', kind: 'section' as const, title: 'Auth Refactor', subtitle: 'group' },
-      { id: '3', kind: 'browser' as const, title: 'Local Preview', subtitle: 'http://localhost:5173' }
+      {
+        id: '3',
+        kind: 'browser' as const,
+        title: 'Local Preview',
+        subtitle: 'http://localhost:5173'
+      }
     ];
     const hits = filterCanvasQuickJumpItems('auth', items);
     expect(hits.map((h) => h.id)).toEqual(['2', '1']);
@@ -89,7 +94,14 @@ describe('Canvas viewport centering check', () => {
 
   it('returns false when the card is clipped on the left edge, off-center, or zoomed out', () => {
     const clippedLeft = { left: 80, right: 580, top: 140, bottom: 780, width: 500, height: 640 };
-    const offCenterRight = { left: 680, right: 1180, top: 140, bottom: 780, width: 500, height: 640 };
+    const offCenterRight = {
+      left: 680,
+      right: 1180,
+      top: 140,
+      bottom: 780,
+      width: 500,
+      height: 640
+    };
     const zoomedOut = { left: 600, right: 800, top: 360, bottom: 560, width: 200, height: 200 };
     expect(isRectCenteredInViewport(clippedLeft, pane)).toBe(false);
     expect(isRectCenteredInViewport(offCenterRight, pane)).toBe(false);

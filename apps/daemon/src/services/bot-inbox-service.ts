@@ -1,8 +1,5 @@
 import crypto from 'node:crypto';
-import {
-  findDuplicatePendingInboxItem,
-  type PhasorStore
-} from '@phasor/core';
+import { findDuplicatePendingInboxItem, type PhasorStore } from '@phasor/core';
 import type {
   ApprovalRequest,
   BotInboxItem,
@@ -15,7 +12,10 @@ import type {
 
 export interface BotInboxApprovalBridge {
   listApprovals(): ApprovalRequest[];
-  resolveApproval(approvalId: string, input: ResolveApprovalInput): ApprovalRequest | null | undefined;
+  resolveApproval(
+    approvalId: string,
+    input: ResolveApprovalInput
+  ): ApprovalRequest | null | undefined;
 }
 
 export interface CreateBotInboxItemInput {
@@ -35,7 +35,7 @@ export interface CreateBotInboxItemInput {
 export type BotInboxDecisionHandler = (
   item: BotInboxItem,
   decision: string
-) => Promise<{ relatedTaskId?: string | null; note?: string } | void>;
+) => Promise<{ relatedTaskId?: string | null; note?: string } | undefined>;
 
 export class BotInboxService {
   private onRetryJobCallback: ((jobId: string) => Promise<void>) | null = null;
@@ -67,9 +67,7 @@ export class BotInboxService {
   list(options?: { botId?: string; status?: BotInboxItem['status'] }): BotInboxItem[] {
     const persisted = this.store.listBotInboxItems(options?.botId);
     const trackedApprovalIds = new Set(
-      persisted
-        .map((item) => item.linkedApprovalId)
-        .filter((id): id is string => Boolean(id))
+      persisted.map((item) => item.linkedApprovalId).filter((id): id is string => Boolean(id))
     );
 
     const liveApprovals = this.approvalBridge.listApprovals();
@@ -86,9 +84,27 @@ export class BotInboxService {
         title: `审批请求：${approval.toolName}`,
         detail: approval.description || '等待用户批准工具调用',
         options: [
-          { id: 'allow_once', label: '仅此次允许', description: '放行当前操作', recommended: true, action: 'allow_once' },
-          { id: 'allow_always', label: '始终允许', description: '将此类操作加入白名单', recommended: false, action: 'allow_always' },
-          { id: 'reject_once', label: '拒绝', description: '拦截当前操作', recommended: false, action: 'reject_once' }
+          {
+            id: 'allow_once',
+            label: '仅此次允许',
+            description: '放行当前操作',
+            recommended: true,
+            action: 'allow_once'
+          },
+          {
+            id: 'allow_always',
+            label: '始终允许',
+            description: '将此类操作加入白名单',
+            recommended: false,
+            action: 'allow_always'
+          },
+          {
+            id: 'reject_once',
+            label: '拒绝',
+            description: '拦截当前操作',
+            recommended: false,
+            action: 'reject_once'
+          }
         ],
         status: 'pending',
         resolution: null,

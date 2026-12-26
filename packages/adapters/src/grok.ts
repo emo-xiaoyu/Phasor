@@ -1,9 +1,5 @@
 import type { ExecutionMode, ReasoningEffort } from '@phasor/protocol';
-import {
-  normalizeOpenAiBaseUrl,
-  stripProviderPrefix,
-  toProviderSlug
-} from './provider-helper.js';
+import { normalizeOpenAiBaseUrl, stripProviderPrefix, toProviderSlug } from './provider-helper.js';
 import { runAcpSession } from './transports/acp.js';
 import type { AdapterRunContext, AgentAdapter } from './types.js';
 

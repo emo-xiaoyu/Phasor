@@ -1,11 +1,6 @@
 import crypto from 'node:crypto';
 import { BotEventJournal } from '@phasor/core';
-import type {
-  BotInboundEvent,
-  BotInboundEventSource,
-  BotJob,
-  WsEvent
-} from '@phasor/protocol';
+import type { BotInboundEvent, BotInboundEventSource, BotJob, WsEvent } from '@phasor/protocol';
 import type { BotInboxService } from './bot-inbox-service.js';
 import type { BotJobQueue } from './bot-job-queue.js';
 
@@ -62,7 +57,10 @@ export interface NormalizedEventDispatchResult {
   ignored: boolean;
 }
 
-export type BotEventNotifyCallback = (event: BotInboundEvent, job: BotJob | null) => Promise<void> | void;
+export type BotEventNotifyCallback = (
+  event: BotInboundEvent,
+  job: BotJob | null
+) => Promise<void> | void;
 
 export class BotEventBus {
   readonly journal: BotEventJournal;
@@ -100,7 +98,7 @@ export class BotEventBus {
       if (existing) {
         return {
           event: { ...existing, status: 'deduplicated' },
-          job: existing.jobId ? this.jobQueue.getJob(existing.jobId) ?? null : null,
+          job: existing.jobId ? (this.jobQueue.getJob(existing.jobId) ?? null) : null,
           deduplicated: true,
           ignored: false
         };
@@ -205,7 +203,7 @@ export class BotEventBus {
       if (existing) {
         return {
           event: { ...existing, status: 'deduplicated' },
-          job: existing.jobId ? this.jobQueue.getJob(existing.jobId) ?? null : null,
+          job: existing.jobId ? (this.jobQueue.getJob(existing.jobId) ?? null) : null,
           deduplicated: true,
           ignored: false
         };
@@ -244,7 +242,7 @@ export class BotEventBus {
       if (existing) {
         return {
           event: { ...existing, status: 'deduplicated' },
-          job: existing.jobId ? this.jobQueue.getJob(existing.jobId) ?? null : null,
+          job: existing.jobId ? (this.jobQueue.getJob(existing.jobId) ?? null) : null,
           deduplicated: true,
           ignored: false
         };
@@ -324,13 +322,8 @@ export class BotEventBus {
     payload: Record<string, unknown>;
     overrideStatus?: 'accepted' | 'replayed';
   }): Promise<NormalizedEventDispatchResult> {
-    const jobSource =
-      params.source === 'github'
-        ? 'webhook'
-        : params.source;
-    const idempotencyKey = params.deliveryId
-      ? `${params.source}:${params.deliveryId}`
-      : null;
+    const jobSource = params.source === 'github' ? 'webhook' : params.source;
+    const idempotencyKey = params.deliveryId ? `${params.source}:${params.deliveryId}` : null;
 
     const runRes = await this.jobQueue.runImmediate(
       {
@@ -368,7 +361,8 @@ export class BotEventBus {
             botId: params.botId,
             kind: 'decision',
             title: params.title,
-            detail: params.summary || '外部事件触发只读分析，是否创建隔离 Worktree Worker 进行修复？',
+            detail:
+              params.summary || '外部事件触发只读分析，是否创建隔离 Worktree Worker 进行修复？',
             relatedJobId: ctx.job.id,
             relatedRunId: ctx.run.id,
             metadata: {

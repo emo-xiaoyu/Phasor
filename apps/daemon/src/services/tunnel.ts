@@ -3,14 +3,11 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { buildSubprocessEnv } from '@phasor/adapters';
-import type {
-  RelaySettings,
-  RemoteAccessOverview,
-  RemoteTunnelToolStatus
-} from '@phasor/protocol';
+import type { RelaySettings, RemoteAccessOverview, RemoteTunnelToolStatus } from '@phasor/protocol';
 
 const CLOUDFLARED_URL_REGEX = /https:\/\/[a-z0-9-]+\.trycloudflare\.com/i;
-const CLOUDFLARED_NAMED_CONNECTED_REGEX = /Registered tunnel connection|Connection [a-f0-9-]+ registered/i;
+const CLOUDFLARED_NAMED_CONNECTED_REGEX =
+  /Registered tunnel connection|Connection [a-f0-9-]+ registered/i;
 const TAILSCALE_ENABLE_SERVE_URL_REGEX = /https:\/\/login\.tailscale\.com\/[^\s]+/i;
 
 export function normalizeHttpsPublicUrl(raw: string): string | null {
@@ -54,7 +51,11 @@ export function parseQuickTunnelProvisionResponse(rawJson: string): ProvisionedQ
     };
     if (!parsed?.success || !parsed.result) return null;
     const id = parsed.result.id?.trim() ?? '';
-    const rawHost = parsed.result.hostname?.trim().replace(/^https?:\/\//i, '').replace(/\/+$/, '') ?? '';
+    const rawHost =
+      parsed.result.hostname
+        ?.trim()
+        .replace(/^https?:\/\//i, '')
+        .replace(/\/+$/, '') ?? '';
     const accountTag = parsed.result.account_tag?.trim() ?? '';
     const secret = parsed.result.secret?.trim() ?? '';
     if (!id || !rawHost || !accountTag || !secret) return null;
@@ -169,7 +170,10 @@ export function parseTailscaleServeStatus(
     if (!web || typeof web !== 'object') {
       return { running: false, httpsUrl: null };
     }
-    const targetPattern = new RegExp(`https?:\\/\\/(127\\.0\\.0\\.1|localhost):${port}(\\/|$)`, 'i');
+    const targetPattern = new RegExp(
+      `https?:\\/\\/(127\\.0\\.0\\.1|localhost):${port}(\\/|$)`,
+      'i'
+    );
     for (const [hostPort, cfg] of Object.entries(web)) {
       const handlers = cfg?.Handlers;
       if (!handlers || typeof handlers !== 'object') continue;
@@ -208,7 +212,8 @@ export function getCloudflaredInstallAsset(
     return { url: `${base}/${asset}`, fileName: 'cloudflared', isTgz: false };
   }
   if (platform === 'darwin') {
-    const asset = arch === 'arm64' ? 'cloudflared-darwin-arm64.tgz' : 'cloudflared-darwin-amd64.tgz';
+    const asset =
+      arch === 'arm64' ? 'cloudflared-darwin-arm64.tgz' : 'cloudflared-darwin-amd64.tgz';
     return { url: `${base}/${asset}`, fileName: 'cloudflared', isTgz: true };
   }
   return null;
@@ -556,7 +561,11 @@ export class TunnelManager {
           130_000,
           subprocessEnv
         );
-        if (curlRes.ok && fs.existsSync(downloadPath) && fs.statSync(downloadPath).size >= 1024 * 1024) {
+        if (
+          curlRes.ok &&
+          fs.existsSync(downloadPath) &&
+          fs.statSync(downloadPath).size >= 1024 * 1024
+        ) {
           downloaded = true;
           break;
         }
@@ -570,7 +579,10 @@ export class TunnelManager {
         for (const url of candidateUrls) {
           try {
             const controller = new AbortController();
-            const timer = setTimeout(() => controller.abort(new Error('Download timed out (45s)')), 45_000);
+            const timer = setTimeout(
+              () => controller.abort(new Error('Download timed out (45s)')),
+              45_000
+            );
             try {
               const res = await fetch(url, { redirect: 'follow', signal: controller.signal });
               if (!res.ok) {
@@ -643,7 +655,7 @@ export class TunnelManager {
     publicUrl?: string;
   }): Promise<RemoteTunnelToolStatus> {
     const requestedMode: 'quick' | 'named' =
-      options?.mode === 'named' || Boolean(options?.token?.trim()) ? 'named' : 'quick';
+      options?.mode === 'named' || options?.token?.trim() ? 'named' : 'quick';
 
     if (
       this.cloudflaredProc &&
@@ -751,10 +763,18 @@ export class TunnelManager {
               'run',
               provisionedQuick.id
             ]
-          : ['tunnel', '--protocol', 'http2', '--url', `http://127.0.0.1:${this.port}`, '--no-autoupdate'];
+          : [
+              'tunnel',
+              '--protocol',
+              'http2',
+              '--url',
+              `http://127.0.0.1:${this.port}`,
+              '--no-autoupdate'
+            ];
 
     const waitForRegistration = requestedMode === 'named' || Boolean(provisionedQuick);
-    const expectedPublicUrl = requestedMode === 'named' ? namedPublicUrl : provisionedQuick?.publicUrl ?? null;
+    const expectedPublicUrl =
+      requestedMode === 'named' ? namedPublicUrl : (provisionedQuick?.publicUrl ?? null);
 
     this.onLog?.(
       'info',
@@ -840,10 +860,7 @@ export class TunnelManager {
             .filter(Boolean)
             .slice(-2)
             .join(' ');
-          finish(
-            null,
-            tail || `cloudflared exited unexpectedly (code ${code ?? 'unknown'}).`
-          );
+          finish(null, tail || `cloudflared exited unexpectedly (code ${code ?? 'unknown'}).`);
         } else {
           this.onLog?.('warn', `Cloudflare tunnel exited (code ${code ?? 'unknown'})`);
         }
@@ -931,11 +948,12 @@ export class TunnelManager {
       installing: this.cloudflaredInstalling,
       error: this.cloudflaredError,
       startedAt: running ? this.cloudflaredStartedAt : null,
-      detail: running && activeUrl
-        ? `${this.cloudflaredMode === 'named' ? 'Fixed' : 'Quick'} HTTPS tunnel active: ${activeUrl}`
-        : this.cloudflaredInstalling
-          ? 'Downloading cloudflared binary...'
-          : this.cloudflaredError || base.detail
+      detail:
+        running && activeUrl
+          ? `${this.cloudflaredMode === 'named' ? 'Fixed' : 'Quick'} HTTPS tunnel active: ${activeUrl}`
+          : this.cloudflaredInstalling
+            ? 'Downloading cloudflared binary...'
+            : this.cloudflaredError || base.detail
     };
   }
 
@@ -1032,11 +1050,7 @@ export class TunnelManager {
   async stopTailscaleServe(httpsPort?: number): Promise<RemoteTunnelToolStatus> {
     this.tailscaleServeError = null;
     const targetPort = httpsPort ?? this.tailscaleServePort;
-    const res = await runCommandSafe(
-      'tailscale',
-      ['serve', `--https=${targetPort}`, 'off'],
-      6000
-    );
+    const res = await runCommandSafe('tailscale', ['serve', `--https=${targetPort}`, 'off'], 6000);
     if (!res.ok) {
       await runCommandSafe('tailscale', ['serve', 'reset'], 6000);
     }

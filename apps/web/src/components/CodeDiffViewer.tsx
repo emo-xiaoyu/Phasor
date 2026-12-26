@@ -10,16 +10,16 @@ import {
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { useI18n } from '../i18n';
-import { usePhasorStore } from '../store';
 import {
+  buildSplitDiffRows,
+  computeInlineDiff,
   type InlineDiffSegment,
   type ParsedDiffHunk,
   type ParsedFileDiff,
-  buildSplitDiffRows,
-  computeInlineDiff,
   parseUnifiedDiffFiles
 } from '../lib/diff-utils';
 import { type HighlightToken, useHighlightedCode } from '../lib/syntaxHighlight';
+import { usePhasorStore } from '../store';
 
 interface CodeDiffViewerProps {
   patch: string;
@@ -95,11 +95,7 @@ function renderTokensWithInlineSegments(
         };
         if (runChanged) {
           pieces.push(
-            <mark
-              key={keyCounter++}
-              style={style}
-              className={`${highlightClass} rounded-[2px]`}
-            >
+            <mark key={keyCounter++} style={style} className={`${highlightClass} rounded-[2px]`}>
               {slice}
             </mark>
           );
@@ -426,10 +422,10 @@ export function CodeDiffViewer({
   const files = useMemo(() => parseUnifiedDiffFiles(patch), [patch]);
   const totalStats = useMemo(
     () =>
-      files.reduce(
-        (acc, f) => ({ added: acc.added + f.added, removed: acc.removed + f.removed }),
-        { added: 0, removed: 0 }
-      ),
+      files.reduce((acc, f) => ({ added: acc.added + f.added, removed: acc.removed + f.removed }), {
+        added: 0,
+        removed: 0
+      }),
     [files]
   );
 

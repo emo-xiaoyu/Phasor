@@ -1,4 +1,9 @@
-import { appendQueryToken, buildPhasorWsUrl, PhasorClient, PhasorWsClient } from '@phasor/client-sdk';
+import {
+  appendQueryToken,
+  buildPhasorWsUrl,
+  PhasorClient,
+  PhasorWsClient
+} from '@phasor/client-sdk';
 
 export interface AppUpdateCheckInfo {
   currentVersion: string;
@@ -25,6 +30,7 @@ export interface AppUpdateDownloadInfo {
   error: string | null;
   updatedAt: string;
 }
+
 import type {
   AcpProbeResult,
   ActivePluginTheme,
@@ -60,9 +66,10 @@ import type {
   BrowserControlState,
   BrowserOriginApprovalDecision,
   BrowserOriginApprovalRequest,
-  BrowserTimelineEntry,
-  TaskSearchResponse,
   BrowserRecipeSummary,
+  BrowserTimelineEntry,
+  BuiltinSkillId,
+  BuiltinSkillsStatusResponse,
   ChannelWebhook,
   ComputerActionAuditRecord,
   ConnectRuntimeTargetInput,
@@ -98,8 +105,6 @@ import type {
   MergeWorktreeInput,
   MergeWorktreeResult,
   MobileDeviceRegistration,
-  BuiltinSkillId,
-  BuiltinSkillsStatusResponse,
   OrchestrationStatusResponse,
   PairExchangeResponse,
   PairedSession,
@@ -110,16 +115,15 @@ import type {
   PluginRegistrySource,
   PluginUiSlot,
   PrDraftResponse,
-  PrStatusResponse,
   ProviderBalanceSnapshot,
   ProviderModelSpec,
+  PrStatusResponse,
   QuotaProfile,
   QuotaResetRedeemResult,
   RemoteAccessOverview,
   RemoteTunnelToolStatus,
   ResolveApprovalInput,
   ResolveUserQuestionInput,
-  ResourceSnapshot,
   Run,
   RuntimePluginInfo,
   RuntimeTargetConnectionState,
@@ -130,6 +134,7 @@ import type {
   StartRunInput,
   SystemDiagnostics,
   Task,
+  TaskSearchResponse,
   TaskSubagentTracesResponse,
   TerminalHostStatus,
   TestProviderInput,
@@ -146,19 +151,16 @@ import type {
   UsageTimeRange,
   UserQuestionRequest,
   VoiceCorrectInput,
+  VoiceTranscribeInput,
   WebFetchResponse,
   WebSearchProvider,
   WebSearchResponse,
-  VoiceCorrectResult,
-  VoiceStatusResponse,
-  VoiceTranscribeInput,
-  VoiceTranscribeResult,
   WorkflowRun,
   WorkflowTemplate,
   WorktreeInfo,
   WsEvent,
-  WsTicketResponse,
-  WslDistroInfo
+  WslDistroInfo,
+  WsTicketResponse
 } from '@phasor/protocol';
 
 declare global {
@@ -423,7 +425,8 @@ async function controlRequest<T>(path: string, init?: ApiRequestInit): Promise<T
 }
 
 export const api = {
-  getAgents: (refresh = false) => request<AgentDetection[]>(`/api/agents${refresh ? '?refresh=1' : ''}`),
+  getAgents: (refresh = false) =>
+    request<AgentDetection[]>(`/api/agents${refresh ? '?refresh=1' : ''}`),
   getAcpPresets: () =>
     request<
       Array<{
@@ -456,7 +459,8 @@ export const api = {
     request<SpecialistPreset>('/api/specialists', { method: 'POST', body: JSON.stringify(input) }),
   deleteSpecialist: (id: string) =>
     request<{ ok: boolean }>(`/api/specialists/${id}`, { method: 'DELETE' }),
-  getSettings: () => request<{ settings: PhasorSettings; systemProxy: string | null }>('/api/settings'),
+  getSettings: () =>
+    request<{ settings: PhasorSettings; systemProxy: string | null }>('/api/settings'),
   updateSettings: (patch: Partial<PhasorSettings>) =>
     request<{ settings: PhasorSettings; systemProxy: string | null }>('/api/settings', {
       method: 'PATCH',
@@ -467,10 +471,7 @@ export const api = {
       '/api/settings/test-endpoint',
       { method: 'POST', body: JSON.stringify({ url }) }
     ),
-  openLocalPath: (
-    path: string,
-    app?: 'explorer' | 'default' | 'vscode' | 'cursor' | 'notepad'
-  ) =>
+  openLocalPath: (path: string, app?: 'explorer' | 'default' | 'vscode' | 'cursor' | 'notepad') =>
     request<{ ok: boolean }>('/api/settings/open-path', {
       method: 'POST',
       body: JSON.stringify({ path, ...(app ? { app } : {}) })
@@ -524,9 +525,12 @@ export const api = {
       body: JSON.stringify({ code })
     }),
   cancelAgentLogin: (sessionId: string) =>
-    request<AgentLoginSession>(`/api/agents/login-sessions/${encodeURIComponent(sessionId)}/cancel`, {
-      method: 'POST'
-    }),
+    request<AgentLoginSession>(
+      `/api/agents/login-sessions/${encodeURIComponent(sessionId)}/cancel`,
+      {
+        method: 'POST'
+      }
+    ),
   listDirectories: (dirPath?: string) =>
     request<DirectoryListingResponse>(
       dirPath ? `/api/fs/directories?path=${encodeURIComponent(dirPath)}` : '/api/fs/directories'
@@ -567,8 +571,7 @@ export const api = {
     request<Task>('/api/tasks', { method: 'POST', body: JSON.stringify(input) }),
   updateTask: (id: string, patch: UpdateTaskInput) =>
     request<Task>(`/api/tasks/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }),
-  deleteTask: (id: string) =>
-    request<{ ok: boolean }>(`/api/tasks/${id}`, { method: 'DELETE' }),
+  deleteTask: (id: string) => request<{ ok: boolean }>(`/api/tasks/${id}`, { method: 'DELETE' }),
   createSubTopic: (parentId: string, input: Partial<CreateSubTopicInput>) =>
     request<Task>(`/api/tasks/${encodeURIComponent(parentId)}/subtopics`, {
       method: 'POST',
@@ -620,7 +623,9 @@ export const api = {
       }
     ),
   listApprovals: (taskId?: string) =>
-    request<ApprovalRequest[]>(taskId ? `/api/approvals?taskId=${encodeURIComponent(taskId)}` : '/api/approvals'),
+    request<ApprovalRequest[]>(
+      taskId ? `/api/approvals?taskId=${encodeURIComponent(taskId)}` : '/api/approvals'
+    ),
   resolveApproval: (id: string, input: ResolveApprovalInput) =>
     request<ApprovalRequest>(`/api/approvals/${id}/resolve`, {
       method: 'POST',
@@ -677,15 +682,13 @@ export const api = {
     request<{ isGitRepo: boolean; currentBranch: string; branches: string[] }>(
       `/api/git/branches?repoPath=${encodeURIComponent(repoPath)}`
     ),
-  getOrchestrationStatus: () =>
-    request<OrchestrationStatusResponse>('/api/orchestration/status'),
+  getOrchestrationStatus: () => request<OrchestrationStatusResponse>('/api/orchestration/status'),
   installOrchestrationSkill: (targetIds?: string[]) =>
     request<OrchestrationStatusResponse>('/api/orchestration/install', {
       method: 'POST',
       body: JSON.stringify(targetIds ? { targetIds } : {})
     }),
-  getBuiltinSkillsStatus: () =>
-    request<BuiltinSkillsStatusResponse>('/api/skills/builtin/status'),
+  getBuiltinSkillsStatus: () => request<BuiltinSkillsStatusResponse>('/api/skills/builtin/status'),
   installBuiltinSkills: (opts?: { skillIds?: BuiltinSkillId[]; targetIds?: string[] }) =>
     request<BuiltinSkillsStatusResponse>('/api/skills/builtin/install', {
       method: 'POST',
@@ -752,17 +755,26 @@ export const api = {
   getGitFileHistory: (taskId: string, filePath: string, limit = 40) =>
     request<{
       path: string;
-      commits: Array<{ sha: string; shortSha: string; author: string; date: string; message: string }>;
+      commits: Array<{
+        sha: string;
+        shortSha: string;
+        author: string;
+        date: string;
+        message: string;
+      }>;
     }>(`/api/tasks/${taskId}/git/file-history?path=${encodeURIComponent(filePath)}&limit=${limit}`),
   getGitCommitFileDiff: (taskId: string, sha: string, filePath: string) =>
     request<{ sha: string; path: string; diff: string }>(
       `/api/tasks/${taskId}/git/commit/${encodeURIComponent(sha)}/file?path=${encodeURIComponent(filePath)}`
     ),
   addToGitignore: (taskId: string, pattern: string) =>
-    request<{ ok: boolean; added: boolean; pattern: string }>(`/api/tasks/${taskId}/git/gitignore`, {
-      method: 'POST',
-      body: JSON.stringify({ pattern })
-    }),
+    request<{ ok: boolean; added: boolean; pattern: string }>(
+      `/api/tasks/${taskId}/git/gitignore`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ pattern })
+      }
+    ),
   applyGitHunk: (
     taskId: string,
     payload: { patch: string; action: 'stage' | 'unstage' | 'discard' }
@@ -903,13 +915,18 @@ export const api = {
       body: JSON.stringify(input)
     }),
   commitTaskGit: (taskId: string, message: string) =>
-    request<{ ok: boolean; commitSha: string; summary: string }>(`/api/tasks/${taskId}/git/commit`, {
-      method: 'POST',
-      body: JSON.stringify({ message })
-    }),
+    request<{ ok: boolean; commitSha: string; summary: string }>(
+      `/api/tasks/${taskId}/git/commit`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ message })
+      }
+    ),
   listSkills: () => request<DiscoveredSkill[]>('/api/skills'),
   readSkillContent: (filePath: string) =>
-    request<{ path: string; content: string }>(`/api/skills/content?path=${encodeURIComponent(filePath)}`),
+    request<{ path: string; content: string }>(
+      `/api/skills/content?path=${encodeURIComponent(filePath)}`
+    ),
   createSkill: (input: CreateSkillInput) =>
     request<DiscoveredSkill>('/api/skills', { method: 'POST', body: JSON.stringify(input) }),
   deleteSkill: (slug: string) =>
@@ -920,8 +937,7 @@ export const api = {
     command?: string | null;
     args?: string[];
     url?: string | null;
-  }) =>
-    request<McpProbeResult>('/api/mcp/probe', { method: 'POST', body: JSON.stringify(target) }),
+  }) => request<McpProbeResult>('/api/mcp/probe', { method: 'POST', body: JSON.stringify(target) }),
   syncMcpToLocal: () => request<{ syncedPaths: string[] }>('/api/mcp/sync', { method: 'POST' }),
   syncBuiltinMcp: (targetIds?: string[]) =>
     request<{
@@ -1113,8 +1129,7 @@ export const api = {
     request<QuotaProfile>(`/api/quotas/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }),
   setDefaultQuota: (id: string) =>
     request<QuotaProfile>(`/api/quotas/${id}/set-default`, { method: 'POST' }),
-  deleteQuota: (id: string) =>
-    request<{ ok: boolean }>(`/api/quotas/${id}`, { method: 'DELETE' }),
+  deleteQuota: (id: string) => request<{ ok: boolean }>(`/api/quotas/${id}`, { method: 'DELETE' }),
 
   // Phase 2.7: Phasor Bot
   getBotState: () => request<BotStateSnapshot>('/api/bot/state'),
@@ -1163,7 +1178,9 @@ export const api = {
   deleteBotProfile: (id: string) =>
     request<{ ok: boolean }>(`/api/bot/profiles/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   retryBotBootstrap: (id: string) =>
-    request<BotProfile>(`/api/bot/profiles/${encodeURIComponent(id)}/retry-bootstrap`, { method: 'POST' }),
+    request<BotProfile>(`/api/bot/profiles/${encodeURIComponent(id)}/retry-bootstrap`, {
+      method: 'POST'
+    }),
   runBotAutomation: (botId: string, automationId: string) =>
     request<{ ok: boolean; summary: string }>(
       `/api/bot/profiles/${encodeURIComponent(botId)}/automations/${encodeURIComponent(automationId)}/run`,
@@ -1248,7 +1265,9 @@ export const api = {
   retryBotJob: (jobId: string) =>
     request<BotJob>(`/api/bot/jobs/${encodeURIComponent(jobId)}/retry`, { method: 'POST' }),
   cancelBotJob: (jobId: string) =>
-    request<{ ok: boolean }>(`/api/bot/jobs/${encodeURIComponent(jobId)}/cancel`, { method: 'POST' }),
+    request<{ ok: boolean }>(`/api/bot/jobs/${encodeURIComponent(jobId)}/cancel`, {
+      method: 'POST'
+    }),
   listBotRuns: (options?: { botId?: string; jobId?: string; limit?: number }) => {
     const params = new URLSearchParams();
     if (options?.botId) params.set('botId', options.botId);
@@ -1264,7 +1283,10 @@ export const api = {
     const qs = params.toString() ? `?${params.toString()}` : '';
     return request<BotInboxItem[]>(`/api/bot/inbox${qs}`);
   },
-  resolveBotInboxItem: (id: string, input: { optionId?: string; decision?: string; note?: string }) =>
+  resolveBotInboxItem: (
+    id: string,
+    input: { optionId?: string; decision?: string; note?: string }
+  ) =>
     request<BotInboxItem>(`/api/bot/inbox/${encodeURIComponent(id)}/resolve`, {
       method: 'POST',
       body: JSON.stringify(input)
@@ -1275,7 +1297,8 @@ export const api = {
     request<BotTrigger[]>(
       botId ? `/api/bot/triggers?botId=${encodeURIComponent(botId)}` : '/api/bot/triggers'
     ),
-  runBotPatrol: () => request<{ alertsCreated: number; summary: string }>('/api/bot/patrol', { method: 'POST' }),
+  runBotPatrol: () =>
+    request<{ alertsCreated: number; summary: string }>('/api/bot/patrol', { method: 'POST' }),
   generateBotBriefing: () => request<BotMessage>('/api/bot/briefing', { method: 'POST' }),
   upsertBotMemory: (input: UpsertBotMemoryInput) =>
     request<BotMemoryItem>('/api/bot/memories', { method: 'POST', body: JSON.stringify(input) }),

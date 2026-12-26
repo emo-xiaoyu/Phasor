@@ -23,7 +23,6 @@ import {
   CopyCheck,
   CornerDownRight,
   ExternalLink,
-  LayoutGrid,
   FileDiff,
   FilePenLine,
   FileText,
@@ -34,6 +33,7 @@ import {
   GitFork,
   GripVertical,
   Layers,
+  LayoutGrid,
   ListChecks,
   Maximize2,
   MessageSquare,
@@ -64,10 +64,10 @@ import {
   silkPanelSpring,
   silkSnappySpring
 } from '../lib/motion';
-import { ContextMenu, type ContextMenuEntry, type ContextMenuState } from './ContextMenu';
 import { usePhasorStore } from '../store';
 import { AgentBrandIcon } from './AgentBrandIcon';
-import { computeTaskContextUsage, ContextUsageRing } from './ContextUsageRing';
+import { ContextMenu, type ContextMenuEntry, type ContextMenuState } from './ContextMenu';
+import { ContextUsageRing, computeTaskContextUsage } from './ContextUsageRing';
 import { HeartbeatModal } from './HeartbeatModal';
 import { SessionConversationPane } from './SessionConversationPane';
 import { SmoothCollapse } from './ui/SmoothCollapse';
@@ -166,12 +166,22 @@ function classifyBoardNodeStep(node: EventNode, isZh: boolean): BoardLiveStep | 
     let filePath = locations[0]?.path ? String(locations[0].path) : '';
     let cmdPreview = '';
     let searchPreview = '';
-    if (!filePath || lower.includes('command') || lower.includes('bash') || lower.includes('grep') || lower.includes('search')) {
+    if (
+      !filePath ||
+      lower.includes('command') ||
+      lower.includes('bash') ||
+      lower.includes('grep') ||
+      lower.includes('search')
+    ) {
       try {
         const parsed = JSON.parse(node.content) as Record<string, unknown>;
         if (!filePath) {
           const cand =
-            parsed.Path ?? parsed.path ?? parsed.file_path ?? parsed.AbsolutePath ?? parsed.TargetFile;
+            parsed.Path ??
+            parsed.path ??
+            parsed.file_path ??
+            parsed.AbsolutePath ??
+            parsed.TargetFile;
           if (typeof cand === 'string') filePath = cand;
         }
         const cmd = parsed.CommandLine ?? parsed.command ?? parsed.cmd;
@@ -186,10 +196,7 @@ function classifyBoardNodeStep(node: EventNode, isZh: boolean): BoardLiveStep | 
       ? filePath.replace(/\\/g, '/').split('/').filter(Boolean).slice(-2).join('/')
       : '';
 
-    if (
-      acpKind === 'read' ||
-      /read_file|view_file|list_dir|^read$/i.test(lower)
-    ) {
+    if (acpKind === 'read' || /read_file|view_file|list_dir|^read$/i.test(lower)) {
       return {
         id: node.id,
         kind: 'read',
@@ -307,9 +314,7 @@ function LiveCardTraceFeed({
       <div className="flex items-center justify-between gap-1.5 border-b border-sky-100/90 px-2 py-1 text-[10px]">
         <div className="flex min-w-0 items-center gap-1.5">
           <span className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-sky-500" />
-          <span className="font-semibold text-sky-800">
-            {isZh ? '实时执行过程' : 'Live Trace'}
-          </span>
+          <span className="font-semibold text-sky-800">{isZh ? '实时执行过程' : 'Live Trace'}</span>
           {readCount > 0 && (
             <span className="rounded bg-white/90 px-1 text-[9px] text-sky-700">
               {isZh ? `读 ${readCount}` : `R ${readCount}`}
@@ -337,10 +342,7 @@ function LiveCardTraceFeed({
         </button>
       </div>
 
-      <div
-        ref={scrollRef}
-        className="max-h-32 space-y-1 overflow-y-auto px-2 py-1.5 text-[10px]"
-      >
+      <div ref={scrollRef} className="max-h-32 space-y-1 overflow-y-auto px-2 py-1.5 text-[10px]">
         {steps.length === 0 ? (
           <div className="flex items-center gap-1.5 text-sky-700/80">
             <Brain className="h-3 w-3 animate-pulse text-sky-500" />
@@ -502,7 +504,9 @@ function BoardTaskCard({
   };
 
   const toggleChecklistItem = async (itemId: string) => {
-    const next = checklist.map((item) => (item.id === itemId ? { ...item, done: !item.done } : item));
+    const next = checklist.map((item) =>
+      item.id === itemId ? { ...item, done: !item.done } : item
+    );
     await api.updateTask(task.id, { checklist: next });
   };
 
@@ -511,7 +515,11 @@ function BoardTaskCard({
     if (!newCheckText.trim()) return;
     const next: TaskChecklistItem[] = [
       ...checklist,
-      { id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, text: newCheckText.trim(), done: false }
+      {
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        text: newCheckText.trim(),
+        done: false
+      }
     ];
     setNewCheckText('');
     await api.updateTask(task.id, { checklist: next });
@@ -631,418 +639,433 @@ function BoardTaskCard({
       exit={{ opacity: 0, scale: 0.975, transition: { duration: 0.11, ease: SILK_EXIT_EASE } }}
       transition={silkGentleSpring}
     >
-    <div
-      draggable
-      onDragStart={(e) => onDragStart(e, task.id)}
-      onDragEnd={onDragEnd}
-      onClick={() => onOpenChat(task.id)}
-      onContextMenu={(e) => {
-        if (!onContextMenu) return;
-        e.preventDefault();
-        e.stopPropagation();
-        onContextMenu(e, task);
-      }}
-      className={`group phasor-card phasor-card-hover cursor-pointer rounded-xl p-3 text-left transition-[border-color,background-color,box-shadow,opacity] duration-150 ${
-        activeRun
-          ? 'phasor-node-running border-sky-300'
-          : isDrawerActive
-            ? 'border-slate-300 bg-slate-50/40 shadow-[0_4px_16px_-6px_rgba(15,23,42,0.14)] ring-1 ring-slate-900/10'
-            : pendingApproval
-              ? 'border-amber-300 bg-amber-50/30'
-              : isFailed
-                ? 'border-rose-300 bg-rose-50/30'
-                : 'border-slate-200/80'
-      } ${parentTopic ? 'border-l-[2.5px] border-l-slate-300' : ''} ${
-        selected && !isDrawerActive ? 'ring-2 ring-slate-900/20' : ''
-      } ${isDragging ? 'opacity-50' : ''} ${
-        task.archived ? 'opacity-70' : ''
-      }`}
-    >
-      {/* Top Row: Checkbox + Project Badge + Priority + Title + Grip/Archive */}
-      <div className="flex items-start justify-between gap-1.5">
-        <div className="flex min-w-0 flex-1 items-start gap-1.5">
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onToggleSelect(task.id);
-            }}
-            className="mt-0.5 shrink-0 text-slate-300 transition hover:text-sky-600"
-          >
-            {selected ? (
-              <CheckSquare className="h-3.5 w-3.5 text-sky-600" />
-            ) : (
-              <Square className="h-3.5 w-3.5 opacity-60 group-hover:opacity-100" />
-            )}
-          </button>
-          <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-1">
-              {(() => {
-                const projStyle = getProjectBadgeStyle(projectName);
-                return (
-                  <span
-                    title={task.repoPath}
-                    className={`inline-flex max-w-[120px] items-center gap-1 truncate rounded-md border px-1.5 py-0 text-[9.5px] font-semibold ${projStyle.badge}`}
-                  >
-                    <Folder className={`h-2.5 w-2.5 shrink-0 ${projStyle.icon}`} />
-                    <span className="truncate">{projectName}</span>
-                  </span>
-                );
-              })()}
-              <button
-                type="button"
-                onClick={cyclePriority}
-                className={`rounded border px-1.5 py-0 text-[9px] font-semibold transition ${PRIORITY_STYLES[priority]}`}
-              >
-                {t.board.priorities[priority]}
-              </button>
-              {isFailed && (
-                <span className="inline-flex items-center gap-0.5 rounded bg-rose-100 px-1.5 py-0 text-[9px] font-semibold text-rose-700">
-                  <AlertTriangle className="h-2.5 w-2.5" />
-                  {t.board.badges.failed}
-                </span>
-              )}
-              {isRateLimited && (
-                <span className="inline-flex items-center gap-0.5 rounded bg-amber-100 px-1.5 py-0 text-[9px] font-semibold text-amber-800">
-                  <Zap className="h-2.5 w-2.5" />
-                  {t.board.badges.rateLimited}
-                </span>
-              )}
-              {pendingApproval && (
-                <span className="inline-flex items-center gap-0.5 rounded bg-amber-100 px-1.5 py-0 text-[9px] font-semibold text-amber-800">
-                  <ShieldAlert className="h-2.5 w-2.5 animate-pulse" />
-                  {t.board.badges.pendingApproval}
-                </span>
-              )}
-            </div>
-            {parentTopic && (
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onOpenChat(parentTopic.id);
-                }}
-                title={isZh ? `打开父主题：${parentTopic.title}` : `Open parent: ${parentTopic.title}`}
-                className="mt-1 inline-flex max-w-full items-center gap-1 truncate rounded-md bg-slate-100/80 px-1.5 py-0.5 text-[9.5px] font-medium text-slate-600 transition hover:bg-slate-200/70"
-              >
-                <CornerDownRight className="h-2.5 w-2.5 shrink-0 text-slate-400" />
-                <span className="shrink-0 text-slate-400">{isZh ? '属于' : 'In'}</span>
-                <span className="truncate font-semibold text-slate-700">{parentTopic.title}</span>
-              </button>
-            )}
-            <div className="mt-1 line-clamp-2 text-xs font-semibold text-slate-900">{task.title}</div>
-          </div>
-        </div>
-
-        <div className="flex shrink-0 items-center gap-0.5">
-          <button
-            type="button"
-            title={task.archived ? t.board.actions.unarchive : t.board.actions.archive}
-            onClick={(e) => {
-              e.stopPropagation();
-              void api.updateTask(task.id, { archived: !task.archived });
-            }}
-            className="rounded p-1 text-slate-300 opacity-0 transition group-hover:opacity-100 hover:bg-slate-100 hover:text-slate-600"
-          >
-            {task.archived ? <ArchiveRestore className="h-3 w-3" /> : <Archive className="h-3 w-3" />}
-          </button>
-          <GripVertical className="h-3.5 w-3.5 text-slate-300" />
-        </div>
-      </div>
-
-      {task.description && (
-        <p className="mt-1 line-clamp-2 text-[11px] leading-snug text-slate-500">{task.description}</p>
-      )}
-
-      {/* Live Execution / Blocker Micro-Ticker */}
-      {pendingApproval && (
-        <div
-          onClick={(e) => e.stopPropagation()}
-          className="mt-2 rounded-lg border border-amber-200 bg-amber-50/90 p-2 text-[10px] text-amber-900"
-        >
-          <div className="truncate font-semibold">{pendingApproval.title}</div>
-          <div className="mt-1.5 flex items-center justify-end gap-1">
-            <button
-              type="button"
-              onClick={() => void api.resolveApproval(pendingApproval.id, { decision: 'reject' })}
-              className="rounded border border-rose-200 bg-white px-2 py-0.5 font-semibold text-rose-700 hover:bg-rose-50"
-            >
-              {t.approval.reject}
-            </button>
-            <button
-              type="button"
-              onClick={() => void api.resolveApproval(pendingApproval.id, { decision: 'allow_once' })}
-              className="rounded bg-slate-900 px-2 py-0.5 font-semibold text-white hover:bg-slate-800"
-            >
-              {t.approval.allowOnce}
-            </button>
-          </div>
-        </div>
-      )}
-
-      {activeRun && !pendingApproval && (
-        <LiveCardTraceFeed
-          nodes={nodes}
-          activeRunId={activeRun.id}
-          busyAction={busyAction}
-          onStop={handleStop}
-        />
-      )}
-
-      {/* Linked Child Sub-topics Strip for Parent Topics */}
-      {childTopics.length > 0 && (
-        <div className="mt-2 space-y-1 rounded-lg border border-slate-200/70 bg-slate-50/65 px-2 py-1.5 text-[10px]">
-          <div className="flex items-center gap-1 font-semibold text-slate-600">
-            <GitFork className="h-2.5 w-2.5 text-slate-400" />
-            <span>
-              {isZh ? `关联子主题 (${childTopics.length})` : `Sub-topics (${childTopics.length})`}
-            </span>
-          </div>
-          <div className="space-y-0.5">
-            {childTopics.slice(0, 3).map((child) => (
-              <button
-                key={child.id}
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onOpenChat(child.id);
-                }}
-                className="flex w-full items-center justify-between gap-1.5 rounded-md px-1.5 py-0.5 text-left text-slate-700 transition hover:bg-white"
-              >
-                <span className="flex min-w-0 items-center gap-1">
-                  <CornerDownRight className="h-2.5 w-2.5 shrink-0 text-slate-400" />
-                  <AgentBrandIcon agentId={child.activeAgentId} size={11} />
-                  <span className="truncate font-medium">{child.title}</span>
-                </span>
-                <span
-                  className={`shrink-0 rounded-full px-1.5 py-0 text-[9px] font-medium ${
-                    child.status === 'running'
-                      ? 'bg-sky-100 text-sky-700'
-                      : child.status === 'done'
-                        ? 'bg-emerald-100 text-emerald-700'
-                        : child.status === 'failed'
-                          ? 'bg-rose-100 text-rose-700'
-                          : 'bg-slate-200/70 text-slate-500'
-                  }`}
-                >
-                  {t.board.cols[
-                    child.status === 'planning'
-                      ? 'todo'
-                      : child.status === 'failed'
-                        ? 'review'
-                        : child.status
-                  ] ?? child.status}
-                </span>
-              </button>
-            ))}
-            {childTopics.length > 3 && (
-              <div className="pl-4 text-[9.5px] text-slate-400">
-                +{childTopics.length - 3} {isZh ? '更多子主题' : 'more'}
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-
-      {!activeRun && isFailed && !pendingApproval && (
-        <div className="mt-2 flex items-center justify-between gap-2 rounded-lg border border-rose-200/90 bg-rose-50/80 px-2 py-1 text-[10px] text-rose-800">
-          <span className="truncate">{lastRun?.errorMessage ?? t.board.badges.failed}</span>
-          <button
-            type="button"
-            disabled={busyAction}
-            onClick={(e) => {
-              e.stopPropagation();
-              void handleQuickStart(e);
-            }}
-            className="inline-flex shrink-0 items-center gap-0.5 rounded bg-rose-600 px-1.5 py-0.5 text-[9px] font-semibold text-white hover:bg-rose-500"
-          >
-            <RotateCcw className="h-2.5 w-2.5" />
-            {t.board.actions.retry}
-          </button>
-        </div>
-      )}
-
-      {/* Checklist Progress & Inline Editor */}
-      <div className="mt-2">
-        <div className="flex items-center justify-between text-[10px]">
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              setChecklistOpen((v) => !v);
-            }}
-            className={`inline-flex items-center gap-1 rounded px-1 py-0.5 font-medium transition ${
-              checklist.length > 0
-                ? 'text-slate-600 hover:bg-slate-100'
-                : 'text-slate-400 opacity-0 group-hover:opacity-100 hover:bg-slate-100 hover:text-slate-600'
-            }`}
-          >
-            <ListChecks className="h-3 w-3 text-sky-600" />
-            <span>
-              {checklist.length > 0 ? `${doneChecks}/${checklist.length}` : t.board.actions.addChecklist}
-            </span>
-            {checklistOpen ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
-          </button>
-
-          {checklist.length > 0 && (
-            <div className="h-1.5 w-20 overflow-hidden rounded-full bg-slate-100">
-              <div
-                className="h-full bg-emerald-500 transition-all"
-                style={{ width: `${Math.round((doneChecks / checklist.length) * 100)}%` }}
-              />
-            </div>
-          )}
-        </div>
-
-        <SmoothCollapse open={checklistOpen}>
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="mt-1.5 space-y-1 rounded-lg border border-slate-200/80 bg-slate-50/70 p-2 text-[11px]"
-          >
-            {checklist.map((item) => (
-              <div
-                key={item.id}
-                className="group/sub flex items-center justify-between gap-1.5 rounded-md px-1 py-0.5 transition hover:bg-white"
-              >
-                <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-slate-700">
-                  <input
-                    type="checkbox"
-                    checked={item.done}
-                    onChange={() => void toggleChecklistItem(item.id)}
-                    className="h-3 w-3 shrink-0 accent-emerald-600"
-                  />
-                  <span className={`truncate ${item.done ? 'line-through text-slate-400' : ''}`}>
-                    {item.text}
-                  </span>
-                </label>
-                <div className="flex shrink-0 items-center gap-0.5">
-                  <button
-                    type="button"
-                    disabled={busyAction}
-                    onClick={() => void dispatchSubtaskItem(item)}
-                    title={isZh ? '发送此子任务执行' : 'Send subtask to execute'}
-                    className="inline-flex items-center gap-0.5 rounded bg-sky-50 px-1.5 py-0.5 text-[9.5px] font-semibold text-sky-700 transition hover:bg-sky-600 hover:text-white disabled:opacity-40"
-                  >
-                    <Send className="h-2.5 w-2.5" />
-                    <span>{isZh ? '发送' : 'Run'}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void removeChecklistItem(item.id)}
-                    title={isZh ? '删除' : 'Remove'}
-                    className="rounded p-0.5 text-slate-300 opacity-0 transition hover:bg-rose-50 hover:text-rose-500 group-hover/sub:opacity-100"
-                  >
-                    <X className="h-2.5 w-2.5" />
-                  </button>
-                </div>
-              </div>
-            ))}
-            <form onSubmit={addChecklistItem} className="flex items-center gap-1 pt-1">
-              <input
-                value={newCheckText}
-                onChange={(e) => setNewCheckText(e.target.value)}
-                placeholder={t.board.actions.addChecklist}
-                className="min-w-0 flex-1 rounded border border-slate-200 bg-white px-2 py-0.5 text-[10px] outline-none focus:border-sky-400"
-              />
-              <button
-                type="submit"
-                disabled={!newCheckText.trim()}
-                className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-semibold text-white disabled:opacity-40"
-              >
-                <Plus className="h-3 w-3" />
-              </button>
-            </form>
-            {checklist.some((c) => !c.done) && (
-              <button
-                type="button"
-                disabled={busyAction}
-                onClick={() => void dispatchAllPendingSubtasks()}
-                className="mt-1 flex w-full items-center justify-center gap-1 rounded-md bg-slate-900 py-1 text-[10px] font-semibold text-white transition hover:bg-slate-800 disabled:opacity-40"
-              >
-                <Send className="h-2.5 w-2.5" />
-                <span>
-                  {isZh
-                    ? `发送全部待执行子任务 (${checklist.filter((c) => !c.done).length})`
-                    : `Send all pending subtasks (${checklist.filter((c) => !c.done).length})`}
-                </span>
-              </button>
-            )}
-          </div>
-        </SmoothCollapse>
-      </div>
-
-      {/* Footer Telemetry & Inline Actions */}
-      <div className="mt-2.5 flex flex-wrap items-center justify-between gap-1.5 border-t border-slate-100 pt-2 text-[10px]">
-        <div className="flex min-w-0 items-center gap-1.5">
-          <span
-            title={task.branchName}
-            className={`inline-flex max-w-[122px] items-center gap-1 truncate rounded-md border px-1.5 py-0 font-mono text-[9.5px] font-medium ${getBranchBadgeStyle(task.branchName)}`}
-          >
-            <GitBranch className="h-2.5 w-2.5 shrink-0" />
-            <span className="truncate">{task.branchName}</span>
-          </span>
-          {changedCount > 0 && (
+      <div
+        draggable
+        onDragStart={(e) => onDragStart(e, task.id)}
+        onDragEnd={onDragEnd}
+        onClick={() => onOpenChat(task.id)}
+        onContextMenu={(e) => {
+          if (!onContextMenu) return;
+          e.preventDefault();
+          e.stopPropagation();
+          onContextMenu(e, task);
+        }}
+        className={`group phasor-card phasor-card-hover cursor-pointer rounded-xl p-3 text-left transition-[border-color,background-color,box-shadow,opacity] duration-150 ${
+          activeRun
+            ? 'phasor-node-running border-sky-300'
+            : isDrawerActive
+              ? 'border-slate-300 bg-slate-50/40 shadow-[0_4px_16px_-6px_rgba(15,23,42,0.14)] ring-1 ring-slate-900/10'
+              : pendingApproval
+                ? 'border-amber-300 bg-amber-50/30'
+                : isFailed
+                  ? 'border-rose-300 bg-rose-50/30'
+                  : 'border-slate-200/80'
+        } ${parentTopic ? 'border-l-[2.5px] border-l-slate-300' : ''} ${
+          selected && !isDrawerActive ? 'ring-2 ring-slate-900/20' : ''
+        } ${isDragging ? 'opacity-50' : ''} ${task.archived ? 'opacity-70' : ''}`}
+      >
+        {/* Top Row: Checkbox + Project Badge + Priority + Title + Grip/Archive */}
+        <div className="flex items-start justify-between gap-1.5">
+          <div className="flex min-w-0 flex-1 items-start gap-1.5">
             <button
               type="button"
               onClick={(e) => {
                 e.stopPropagation();
-                onInspect(task.id);
+                onToggleSelect(task.id);
               }}
-              title={t.board.actions.inspect}
-              className="inline-flex items-center gap-0.5 rounded bg-sky-50 px-1.5 py-0.5 font-mono font-semibold text-sky-700 hover:bg-sky-100"
+              className="mt-0.5 shrink-0 text-slate-300 transition hover:text-sky-600"
             >
-              <FileDiff className="h-2.5 w-2.5" />
-              ±{changedCount}
+              {selected ? (
+                <CheckSquare className="h-3.5 w-3.5 text-sky-600" />
+              ) : (
+                <Square className="h-3.5 w-3.5 opacity-60 group-hover:opacity-100" />
+              )}
             </button>
-          )}
-          <ContextUsageRing usage={contextUsage} variant="sidebar" />
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-1">
+                {(() => {
+                  const projStyle = getProjectBadgeStyle(projectName);
+                  return (
+                    <span
+                      title={task.repoPath}
+                      className={`inline-flex max-w-[120px] items-center gap-1 truncate rounded-md border px-1.5 py-0 text-[9.5px] font-semibold ${projStyle.badge}`}
+                    >
+                      <Folder className={`h-2.5 w-2.5 shrink-0 ${projStyle.icon}`} />
+                      <span className="truncate">{projectName}</span>
+                    </span>
+                  );
+                })()}
+                <button
+                  type="button"
+                  onClick={cyclePriority}
+                  className={`rounded border px-1.5 py-0 text-[9px] font-semibold transition ${PRIORITY_STYLES[priority]}`}
+                >
+                  {t.board.priorities[priority]}
+                </button>
+                {isFailed && (
+                  <span className="inline-flex items-center gap-0.5 rounded bg-rose-100 px-1.5 py-0 text-[9px] font-semibold text-rose-700">
+                    <AlertTriangle className="h-2.5 w-2.5" />
+                    {t.board.badges.failed}
+                  </span>
+                )}
+                {isRateLimited && (
+                  <span className="inline-flex items-center gap-0.5 rounded bg-amber-100 px-1.5 py-0 text-[9px] font-semibold text-amber-800">
+                    <Zap className="h-2.5 w-2.5" />
+                    {t.board.badges.rateLimited}
+                  </span>
+                )}
+                {pendingApproval && (
+                  <span className="inline-flex items-center gap-0.5 rounded bg-amber-100 px-1.5 py-0 text-[9px] font-semibold text-amber-800">
+                    <ShieldAlert className="h-2.5 w-2.5 animate-pulse" />
+                    {t.board.badges.pendingApproval}
+                  </span>
+                )}
+              </div>
+              {parentTopic && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onOpenChat(parentTopic.id);
+                  }}
+                  title={
+                    isZh ? `打开父主题：${parentTopic.title}` : `Open parent: ${parentTopic.title}`
+                  }
+                  className="mt-1 inline-flex max-w-full items-center gap-1 truncate rounded-md bg-slate-100/80 px-1.5 py-0.5 text-[9.5px] font-medium text-slate-600 transition hover:bg-slate-200/70"
+                >
+                  <CornerDownRight className="h-2.5 w-2.5 shrink-0 text-slate-400" />
+                  <span className="shrink-0 text-slate-400">{isZh ? '属于' : 'In'}</span>
+                  <span className="truncate font-semibold text-slate-700">{parentTopic.title}</span>
+                </button>
+              )}
+              <div className="mt-1 line-clamp-2 text-xs font-semibold text-slate-900">
+                {task.title}
+              </div>
+            </div>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-0.5">
+            <button
+              type="button"
+              title={task.archived ? t.board.actions.unarchive : t.board.actions.archive}
+              onClick={(e) => {
+                e.stopPropagation();
+                void api.updateTask(task.id, { archived: !task.archived });
+              }}
+              className="rounded p-1 text-slate-300 opacity-0 transition group-hover:opacity-100 hover:bg-slate-100 hover:text-slate-600"
+            >
+              {task.archived ? (
+                <ArchiveRestore className="h-3 w-3" />
+              ) : (
+                <Archive className="h-3 w-3" />
+              )}
+            </button>
+            <GripVertical className="h-3.5 w-3.5 text-slate-300" />
+          </div>
         </div>
 
-        <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
-          {!activeRun && (task.status === 'todo' || task.status === 'planning') && (
-            <button
-              type="button"
-              disabled={busyAction}
-              onClick={handleQuickStart}
-              title={t.board.actions.start}
-              className="inline-flex items-center gap-0.5 rounded-md bg-slate-900 px-1.5 py-0.5 text-[10px] font-semibold text-white hover:bg-slate-800"
-            >
-              <Play className="h-2.5 w-2.5 fill-current" />
-              {t.board.actions.start}
-            </button>
-          )}
+        {task.description && (
+          <p className="mt-1 line-clamp-2 text-[11px] leading-snug text-slate-500">
+            {task.description}
+          </p>
+        )}
 
-          {task.status === 'done' && changedCount > 0 && (
-            <button
-              type="button"
-              disabled={busyAction}
-              onClick={handleQuickCommit}
-              className="inline-flex items-center gap-0.5 rounded-md border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 hover:bg-emerald-100"
-            >
-              <GitCommit className="h-2.5 w-2.5" />
-              {t.board.actions.commit}
-            </button>
-          )}
+        {/* Live Execution / Blocker Micro-Ticker */}
+        {pendingApproval && (
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="mt-2 rounded-lg border border-amber-200 bg-amber-50/90 p-2 text-[10px] text-amber-900"
+          >
+            <div className="truncate font-semibold">{pendingApproval.title}</div>
+            <div className="mt-1.5 flex items-center justify-end gap-1">
+              <button
+                type="button"
+                onClick={() => void api.resolveApproval(pendingApproval.id, { decision: 'reject' })}
+                className="rounded border border-rose-200 bg-white px-2 py-0.5 font-semibold text-rose-700 hover:bg-rose-50"
+              >
+                {t.approval.reject}
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  void api.resolveApproval(pendingApproval.id, { decision: 'allow_once' })
+                }
+                className="rounded bg-slate-900 px-2 py-0.5 font-semibold text-white hover:bg-slate-800"
+              >
+                {t.approval.allowOnce}
+              </button>
+            </div>
+          </div>
+        )}
 
-          {task.status === 'done' && task.useWorktree && (
-            <button
-              type="button"
-              disabled={busyAction}
-              onClick={handleCleanupWorktree}
-              className="inline-flex items-center gap-0.5 rounded-md border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-medium text-slate-600 hover:bg-slate-100"
-            >
-              {t.board.actions.cleanupWorktree}
-            </button>
-          )}
-
-          <BoardAgentPicker
-            value={task.activeAgentId}
-            agents={agents}
-            onChange={(nextAgent) => void handleAgentChange(nextAgent)}
+        {activeRun && !pendingApproval && (
+          <LiveCardTraceFeed
+            nodes={nodes}
+            activeRunId={activeRun.id}
+            busyAction={busyAction}
+            onStop={handleStop}
           />
+        )}
+
+        {/* Linked Child Sub-topics Strip for Parent Topics */}
+        {childTopics.length > 0 && (
+          <div className="mt-2 space-y-1 rounded-lg border border-slate-200/70 bg-slate-50/65 px-2 py-1.5 text-[10px]">
+            <div className="flex items-center gap-1 font-semibold text-slate-600">
+              <GitFork className="h-2.5 w-2.5 text-slate-400" />
+              <span>
+                {isZh ? `关联子主题 (${childTopics.length})` : `Sub-topics (${childTopics.length})`}
+              </span>
+            </div>
+            <div className="space-y-0.5">
+              {childTopics.slice(0, 3).map((child) => (
+                <button
+                  key={child.id}
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onOpenChat(child.id);
+                  }}
+                  className="flex w-full items-center justify-between gap-1.5 rounded-md px-1.5 py-0.5 text-left text-slate-700 transition hover:bg-white"
+                >
+                  <span className="flex min-w-0 items-center gap-1">
+                    <CornerDownRight className="h-2.5 w-2.5 shrink-0 text-slate-400" />
+                    <AgentBrandIcon agentId={child.activeAgentId} size={11} />
+                    <span className="truncate font-medium">{child.title}</span>
+                  </span>
+                  <span
+                    className={`shrink-0 rounded-full px-1.5 py-0 text-[9px] font-medium ${
+                      child.status === 'running'
+                        ? 'bg-sky-100 text-sky-700'
+                        : child.status === 'done'
+                          ? 'bg-emerald-100 text-emerald-700'
+                          : child.status === 'failed'
+                            ? 'bg-rose-100 text-rose-700'
+                            : 'bg-slate-200/70 text-slate-500'
+                    }`}
+                  >
+                    {t.board.cols[
+                      child.status === 'planning'
+                        ? 'todo'
+                        : child.status === 'failed'
+                          ? 'review'
+                          : child.status
+                    ] ?? child.status}
+                  </span>
+                </button>
+              ))}
+              {childTopics.length > 3 && (
+                <div className="pl-4 text-[9.5px] text-slate-400">
+                  +{childTopics.length - 3} {isZh ? '更多子主题' : 'more'}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {!activeRun && isFailed && !pendingApproval && (
+          <div className="mt-2 flex items-center justify-between gap-2 rounded-lg border border-rose-200/90 bg-rose-50/80 px-2 py-1 text-[10px] text-rose-800">
+            <span className="truncate">{lastRun?.errorMessage ?? t.board.badges.failed}</span>
+            <button
+              type="button"
+              disabled={busyAction}
+              onClick={(e) => {
+                e.stopPropagation();
+                void handleQuickStart(e);
+              }}
+              className="inline-flex shrink-0 items-center gap-0.5 rounded bg-rose-600 px-1.5 py-0.5 text-[9px] font-semibold text-white hover:bg-rose-500"
+            >
+              <RotateCcw className="h-2.5 w-2.5" />
+              {t.board.actions.retry}
+            </button>
+          </div>
+        )}
+
+        {/* Checklist Progress & Inline Editor */}
+        <div className="mt-2">
+          <div className="flex items-center justify-between text-[10px]">
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setChecklistOpen((v) => !v);
+              }}
+              className={`inline-flex items-center gap-1 rounded px-1 py-0.5 font-medium transition ${
+                checklist.length > 0
+                  ? 'text-slate-600 hover:bg-slate-100'
+                  : 'text-slate-400 opacity-0 group-hover:opacity-100 hover:bg-slate-100 hover:text-slate-600'
+              }`}
+            >
+              <ListChecks className="h-3 w-3 text-sky-600" />
+              <span>
+                {checklist.length > 0
+                  ? `${doneChecks}/${checklist.length}`
+                  : t.board.actions.addChecklist}
+              </span>
+              {checklistOpen ? (
+                <ChevronDown className="h-3 w-3" />
+              ) : (
+                <ChevronRight className="h-3 w-3" />
+              )}
+            </button>
+
+            {checklist.length > 0 && (
+              <div className="h-1.5 w-20 overflow-hidden rounded-full bg-slate-100">
+                <div
+                  className="h-full bg-emerald-500 transition-all"
+                  style={{ width: `${Math.round((doneChecks / checklist.length) * 100)}%` }}
+                />
+              </div>
+            )}
+          </div>
+
+          <SmoothCollapse open={checklistOpen}>
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="mt-1.5 space-y-1 rounded-lg border border-slate-200/80 bg-slate-50/70 p-2 text-[11px]"
+            >
+              {checklist.map((item) => (
+                <div
+                  key={item.id}
+                  className="group/sub flex items-center justify-between gap-1.5 rounded-md px-1 py-0.5 transition hover:bg-white"
+                >
+                  <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-slate-700">
+                    <input
+                      type="checkbox"
+                      checked={item.done}
+                      onChange={() => void toggleChecklistItem(item.id)}
+                      className="h-3 w-3 shrink-0 accent-emerald-600"
+                    />
+                    <span className={`truncate ${item.done ? 'line-through text-slate-400' : ''}`}>
+                      {item.text}
+                    </span>
+                  </label>
+                  <div className="flex shrink-0 items-center gap-0.5">
+                    <button
+                      type="button"
+                      disabled={busyAction}
+                      onClick={() => void dispatchSubtaskItem(item)}
+                      title={isZh ? '发送此子任务执行' : 'Send subtask to execute'}
+                      className="inline-flex items-center gap-0.5 rounded bg-sky-50 px-1.5 py-0.5 text-[9.5px] font-semibold text-sky-700 transition hover:bg-sky-600 hover:text-white disabled:opacity-40"
+                    >
+                      <Send className="h-2.5 w-2.5" />
+                      <span>{isZh ? '发送' : 'Run'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void removeChecklistItem(item.id)}
+                      title={isZh ? '删除' : 'Remove'}
+                      className="rounded p-0.5 text-slate-300 opacity-0 transition hover:bg-rose-50 hover:text-rose-500 group-hover/sub:opacity-100"
+                    >
+                      <X className="h-2.5 w-2.5" />
+                    </button>
+                  </div>
+                </div>
+              ))}
+              <form onSubmit={addChecklistItem} className="flex items-center gap-1 pt-1">
+                <input
+                  value={newCheckText}
+                  onChange={(e) => setNewCheckText(e.target.value)}
+                  placeholder={t.board.actions.addChecklist}
+                  className="min-w-0 flex-1 rounded border border-slate-200 bg-white px-2 py-0.5 text-[10px] outline-none focus:border-sky-400"
+                />
+                <button
+                  type="submit"
+                  disabled={!newCheckText.trim()}
+                  className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-semibold text-white disabled:opacity-40"
+                >
+                  <Plus className="h-3 w-3" />
+                </button>
+              </form>
+              {checklist.some((c) => !c.done) && (
+                <button
+                  type="button"
+                  disabled={busyAction}
+                  onClick={() => void dispatchAllPendingSubtasks()}
+                  className="mt-1 flex w-full items-center justify-center gap-1 rounded-md bg-slate-900 py-1 text-[10px] font-semibold text-white transition hover:bg-slate-800 disabled:opacity-40"
+                >
+                  <Send className="h-2.5 w-2.5" />
+                  <span>
+                    {isZh
+                      ? `发送全部待执行子任务 (${checklist.filter((c) => !c.done).length})`
+                      : `Send all pending subtasks (${checklist.filter((c) => !c.done).length})`}
+                  </span>
+                </button>
+              )}
+            </div>
+          </SmoothCollapse>
+        </div>
+
+        {/* Footer Telemetry & Inline Actions */}
+        <div className="mt-2.5 flex flex-wrap items-center justify-between gap-1.5 border-t border-slate-100 pt-2 text-[10px]">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <span
+              title={task.branchName}
+              className={`inline-flex max-w-[122px] items-center gap-1 truncate rounded-md border px-1.5 py-0 font-mono text-[9.5px] font-medium ${getBranchBadgeStyle(task.branchName)}`}
+            >
+              <GitBranch className="h-2.5 w-2.5 shrink-0" />
+              <span className="truncate">{task.branchName}</span>
+            </span>
+            {changedCount > 0 && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onInspect(task.id);
+                }}
+                title={t.board.actions.inspect}
+                className="inline-flex items-center gap-0.5 rounded bg-sky-50 px-1.5 py-0.5 font-mono font-semibold text-sky-700 hover:bg-sky-100"
+              >
+                <FileDiff className="h-2.5 w-2.5" />±{changedCount}
+              </button>
+            )}
+            <ContextUsageRing usage={contextUsage} variant="sidebar" />
+          </div>
+
+          <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
+            {!activeRun && (task.status === 'todo' || task.status === 'planning') && (
+              <button
+                type="button"
+                disabled={busyAction}
+                onClick={handleQuickStart}
+                title={t.board.actions.start}
+                className="inline-flex items-center gap-0.5 rounded-md bg-slate-900 px-1.5 py-0.5 text-[10px] font-semibold text-white hover:bg-slate-800"
+              >
+                <Play className="h-2.5 w-2.5 fill-current" />
+                {t.board.actions.start}
+              </button>
+            )}
+
+            {task.status === 'done' && changedCount > 0 && (
+              <button
+                type="button"
+                disabled={busyAction}
+                onClick={handleQuickCommit}
+                className="inline-flex items-center gap-0.5 rounded-md border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 hover:bg-emerald-100"
+              >
+                <GitCommit className="h-2.5 w-2.5" />
+                {t.board.actions.commit}
+              </button>
+            )}
+
+            {task.status === 'done' && task.useWorktree && (
+              <button
+                type="button"
+                disabled={busyAction}
+                onClick={handleCleanupWorktree}
+                className="inline-flex items-center gap-0.5 rounded-md border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-medium text-slate-600 hover:bg-slate-100"
+              >
+                {t.board.actions.cleanupWorktree}
+              </button>
+            )}
+
+            <BoardAgentPicker
+              value={task.activeAgentId}
+              agents={agents}
+              onChange={(nextAgent) => void handleAgentChange(nextAgent)}
+            />
+          </div>
         </div>
       </div>
-    </div>
     </motion.div>
   );
 }
@@ -1068,12 +1091,10 @@ export function BoardView() {
   } = usePhasorStore();
   const { locale, t } = useI18n();
   const stopRun = usePhasorStore((s) => s.stopRun);
-  const [boardCtx, setBoardCtx] = useState<
-    ContextMenuState<
-      | { kind: 'card'; task: Task }
-      | { kind: 'column'; colId: TaskStatus; colLabel: string; count: number }
-    > | null
-  >(null);
+  const [boardCtx, setBoardCtx] = useState<ContextMenuState<
+    | { kind: 'card'; task: Task }
+    | { kind: 'column'; colId: TaskStatus; colLabel: string; count: number }
+  > | null>(null);
 
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [showHeartbeatModal, setShowHeartbeatModal] = useState(false);
@@ -1236,12 +1257,22 @@ export function BoardView() {
         if (!isBlocked) return false;
       }
       if (q) {
-        const hay = `${item.title}\n${item.description}\n${item.branchName}\n${item.activeAgentId}`.toLowerCase();
+        const hay =
+          `${item.title}\n${item.description}\n${item.branchName}\n${item.activeAgentId}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
-  }, [tasks, showArchived, projectFilter, agentFilter, blockedOnly, searchQuery, runsByTask, approvalByTask]);
+  }, [
+    tasks,
+    showArchived,
+    projectFilter,
+    agentFilter,
+    blockedOnly,
+    searchQuery,
+    runsByTask,
+    approvalByTask
+  ]);
 
   const runningCount = useMemo(
     () => filteredTasks.filter((item) => item.status === 'running').length,
@@ -1262,10 +1293,30 @@ export function BoardView() {
   );
 
   const columns: Array<{ id: TaskStatus; label: string; dot: string; countBg: string }> = [
-    { id: 'todo', label: t.board.cols.todo, dot: 'bg-slate-400', countBg: 'bg-slate-200/80 text-slate-700' },
-    { id: 'running', label: t.board.cols.running, dot: 'bg-sky-500', countBg: 'bg-sky-100 text-sky-700' },
-    { id: 'review', label: t.board.cols.review, dot: 'bg-violet-500', countBg: 'bg-violet-100 text-violet-700' },
-    { id: 'done', label: t.board.cols.done, dot: 'bg-emerald-500', countBg: 'bg-emerald-100 text-emerald-700' }
+    {
+      id: 'todo',
+      label: t.board.cols.todo,
+      dot: 'bg-slate-400',
+      countBg: 'bg-slate-200/80 text-slate-700'
+    },
+    {
+      id: 'running',
+      label: t.board.cols.running,
+      dot: 'bg-sky-500',
+      countBg: 'bg-sky-100 text-sky-700'
+    },
+    {
+      id: 'review',
+      label: t.board.cols.review,
+      dot: 'bg-violet-500',
+      countBg: 'bg-violet-100 text-violet-700'
+    },
+    {
+      id: 'done',
+      label: t.board.cols.done,
+      dot: 'bg-emerald-500',
+      countBg: 'bg-emerald-100 text-emerald-700'
+    }
   ];
 
   const sortColumnTasks = (list: Task[]): Task[] => {
@@ -1399,425 +1450,444 @@ export function BoardView() {
   return (
     <div className="phasor-grid-bg flex flex-1 overflow-hidden">
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden p-2.5 sm:p-4 xl:p-5">
-      {/* Header Row */}
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <div className="flex flex-wrap items-center gap-2">
-            <h2 className="text-sm font-bold text-slate-900">{t.board.title}</h2>
-            {runningCount > 0 && (
-              <span className="rounded-full bg-sky-100 px-2 py-0.5 text-[10px] font-semibold text-sky-700">
-                {runningCount} {t.board.badges.running}
-              </span>
-            )}
-            {pendingApprovalCount > 0 && (
-              <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-800">
-                {pendingApprovalCount} {t.board.badges.pendingApproval}
-              </span>
-            )}
-            {failedCount > 0 && (
-              <span className="rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-semibold text-rose-700">
-                {failedCount} {t.board.badges.failed}
-              </span>
-            )}
-          </div>
-          <p className="text-xs text-slate-500">{t.board.subtitle}</p>
-        </div>
-
-        <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
-          {/* Column Automation Pills */}
-          <div className="flex max-w-full items-center gap-1 overflow-x-auto rounded-xl border border-slate-200/80 bg-white/90 px-2 py-1 text-[10.5px] whitespace-nowrap shadow-2xs [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:flex-wrap">
-            <span className="inline-flex items-center gap-1 px-1 font-medium text-slate-400">
-              <Sparkles className="h-3 w-3 text-slate-400" />
-              {t.board.automation.title}
-            </span>
-            <button
-              type="button"
-              onClick={() => toggleAutomation({ autoStartOnRunning: !boardCfg.autoStartOnRunning })}
-              className={`rounded-lg px-2 py-0.5 font-medium transition ${
-                boardCfg.autoStartOnRunning
-                  ? 'bg-slate-900/[0.07] text-slate-900'
-                  : 'text-slate-400 hover:bg-slate-100 hover:text-slate-700'
-              }`}
-            >
-              {t.board.automation.autoStart}
-            </button>
-            <button
-              type="button"
-              onClick={() => toggleAutomation({ autoReviewOnReview: !boardCfg.autoReviewOnReview })}
-              className={`rounded-lg px-2 py-0.5 font-medium transition ${
-                boardCfg.autoReviewOnReview
-                  ? 'bg-slate-900/[0.07] text-slate-900'
-                  : 'text-slate-400 hover:bg-slate-100 hover:text-slate-700'
-              }`}
-            >
-              {t.board.automation.autoReview}
-            </button>
-            <button
-              type="button"
-              onClick={() => toggleAutomation({ pinBlockedFirst: !boardCfg.pinBlockedFirst })}
-              className={`rounded-lg px-2 py-0.5 font-medium transition ${
-                boardCfg.pinBlockedFirst
-                  ? 'bg-slate-900/[0.07] text-slate-900'
-                  : 'text-slate-400 hover:bg-slate-100 hover:text-slate-700'
-              }`}
-            >
-              {t.board.automation.pinBlocked}
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowHeartbeatModal(true)}
-              className="rounded-lg bg-slate-900 px-2 py-0.5 font-medium text-white transition hover:bg-slate-800"
-            >
-              {locale === 'zh'
-                ? `心跳巡检 (${boardCfg.heartbeatJobs?.length ?? 0})`
-                : `Heartbeat (${boardCfg.heartbeatJobs?.length ?? 0})`}
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowWorkflowModal(true)}
-              className="rounded-lg bg-sky-600 px-2 py-0.5 font-medium text-white transition hover:bg-sky-700"
-            >
-              {locale === 'zh' ? 'DAG 工作流' : 'DAG Workflows'}
-            </button>
-          </div>
-
-          <button
-            onClick={() => setShowCreateModal(true)}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-medium text-white shadow-xs transition hover:bg-slate-800"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            {t.board.newTask}
-          </button>
-        </div>
-      </div>
-
-      {/* Filter, Swimlane & Batch Governance Bar */}
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200/80 bg-white/85 px-3 py-2 text-[11px] backdrop-blur-md">
-        <div className="flex flex-wrap items-center gap-1.5">
-          <div className="relative w-full sm:w-auto">
-            <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
-            <input
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder={t.board.searchPlaceholder}
-              className="w-full rounded-lg border border-slate-200 bg-slate-50/80 py-1 pr-2.5 pl-7 text-[11px] outline-none focus:border-sky-400 focus:bg-white sm:w-44"
-            />
-          </div>
-
-          {distinctProjects.length > 1 && (
-            <div className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] text-slate-700 focus-within:border-sky-400">
-              <Folder className="h-3.5 w-3.5 shrink-0 text-sky-600/80" />
-              <select
-                value={projectFilter}
-                onChange={(e) => setProjectFilter(e.target.value)}
-                className="bg-transparent text-[11px] font-medium text-slate-700 outline-none"
-              >
-                <option value="all">{t.board.allProjects}</option>
-                {distinctProjects.map((repo) => (
-                  <option key={repo} value={repo}>
-                    {repoBasename(repo)}
-                  </option>
-                ))}
-              </select>
-            </div>
-          )}
-
-          {distinctAgents.length > 1 && (
-            <div className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] text-slate-700 focus-within:border-sky-400">
-              {agentFilter !== 'all' ? (
-                <AgentBrandIcon agentId={agentFilter} size={13} />
-              ) : (
-                <Sparkles className="h-3 w-3 shrink-0 text-sky-500" />
-              )}
-              <select
-                value={agentFilter}
-                onChange={(e) => setAgentFilter(e.target.value)}
-                className="bg-transparent text-[11px] font-medium text-slate-700 outline-none"
-              >
-                <option value="all">{t.board.allAgents}</option>
-                {distinctAgents.map((aid) => (
-                  <option key={aid} value={aid}>
-                    {agents.find((a) => a.id === aid)?.label ?? aid}
-                  </option>
-                ))}
-              </select>
-            </div>
-          )}
-
-          <button
-            type="button"
-            onClick={() => setBlockedOnly((v) => !v)}
-            className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 font-medium transition ${
-              blockedOnly
-                ? 'border-rose-300 bg-rose-50 text-rose-700'
-                : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
-            }`}
-          >
-            <Filter className="h-3 w-3" />
-            {t.board.blockedOnly}
-          </button>
-
-          {archivedCount > 0 && (
-            <button
-              type="button"
-              onClick={() => setShowArchived((v) => !v)}
-              className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 font-medium transition ${
-                showArchived
-                  ? 'border-slate-400 bg-slate-100 text-slate-800'
-                  : 'border-slate-200 bg-white text-slate-500 hover:bg-slate-50'
-              }`}
-            >
-              <Archive className="h-3 w-3" />
-              {t.board.showArchived} ({archivedCount})
-            </button>
-          )}
-        </div>
-
-        <div className="flex flex-wrap items-center gap-1.5">
-          {/* Swimlane Switcher */}
-          <div className="inline-flex rounded-lg border border-slate-200 bg-slate-100/80 p-0.5 text-[10px]">
-            {(['none', 'project', 'agent'] as SwimlaneMode[]).map((mode) => {
-              const active = swimlaneMode === mode;
-              return (
-                <button
-                  key={mode}
-                  type="button"
-                  onClick={() => setSwimlaneMode(mode)}
-                  className={`relative inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-medium transition-colors ${
-                    active ? 'text-sky-700' : 'text-slate-500 hover:text-slate-800'
-                  }`}
-                >
-                  {active && (
-                    <motion.span
-                      layoutId="board-swimlane-pill"
-                      transition={silkSnappySpring}
-                      className="pointer-events-none absolute inset-0 rounded-md bg-white shadow-2xs"
-                    />
-                  )}
-                  <Layers className="relative z-10 h-3 w-3" />
-                  <span className="relative z-10">{t.board.swimlanes[mode]}</span>
-                </button>
-              );
-            })}
-          </div>
-
-          <button
-            type="button"
-            onClick={selectDuplicateTasks}
-            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[10px] font-medium text-slate-600 hover:border-sky-300 hover:text-sky-700"
-          >
-            <CopyCheck className="h-3 w-3" />
-            {t.board.actions.selectDuplicates}
-          </button>
-
-          <button
-            type="button"
-            disabled={batchBusy}
-            onClick={() => void archiveAllDone()}
-            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[10px] font-medium text-slate-600 hover:border-emerald-300 hover:text-emerald-700 disabled:opacity-40"
-          >
-            <Check className="h-3 w-3" />
-            {t.board.actions.archiveDone}
-          </button>
-        </div>
-      </div>
-
-      {/* Batch Action Bar */}
-      <SmoothCollapse open={selectedTaskIds.length > 0}>
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-sky-200 bg-sky-50/90 px-3.5 py-2 text-xs text-sky-900">
-          <span className="font-semibold">
-            {t.board.badges.selectedCount}: {selectedTaskIds.length}
-          </span>
-          <div className="flex flex-wrap items-center gap-1.5">
-            <button
-              type="button"
-              disabled={batchBusy}
-              onClick={() => void runBatchAction('start')}
-              className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
-            >
-              <Play className="h-3 w-3" />
-              {t.board.actions.batchStart}
-            </button>
-            <button
-              type="button"
-              disabled={batchBusy}
-              onClick={() => void runBatchAction('archive')}
-              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
-            >
-              <Archive className="h-3 w-3" />
-              {t.board.actions.batchArchive}
-            </button>
-            <button
-              type="button"
-              disabled={batchBusy}
-              onClick={() => void runBatchAction('delete')}
-              className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50"
-            >
-              <Trash2 className="h-3 w-3" />
-              {t.board.actions.batchDelete}
-            </button>
-            <button
-              type="button"
-              onClick={() => setSelectedIds({})}
-              className="rounded-lg px-2 py-1 text-[11px] text-slate-500 hover:bg-white"
-            >
-              {t.board.actions.clearSelection}
-            </button>
-          </div>
-        </div>
-      </SmoothCollapse>
-
-      {/* Swimlanes + 4 Columns */}
-      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto">
-        {swimlanes.map((lane) => (
-          <div key={lane.key} className="flex flex-col">
-            {swimlaneMode !== 'none' && (
-              <div className="mb-2 flex items-center gap-2 px-1 text-xs font-bold text-slate-700">
-                <span className="rounded-md bg-white px-2 py-0.5 shadow-2xs ring-1 ring-slate-200/80">
-                  {lane.label}
+        {/* Header Row */}
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-sm font-bold text-slate-900">{t.board.title}</h2>
+              {runningCount > 0 && (
+                <span className="rounded-full bg-sky-100 px-2 py-0.5 text-[10px] font-semibold text-sky-700">
+                  {runningCount} {t.board.badges.running}
                 </span>
-                <span className="text-[11px] font-normal text-slate-400">({lane.items.length})</span>
+              )}
+              {pendingApprovalCount > 0 && (
+                <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-800">
+                  {pendingApprovalCount} {t.board.badges.pendingApproval}
+                </span>
+              )}
+              {failedCount > 0 && (
+                <span className="rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-semibold text-rose-700">
+                  {failedCount} {t.board.badges.failed}
+                </span>
+              )}
+            </div>
+            <p className="text-xs text-slate-500">{t.board.subtitle}</p>
+          </div>
+
+          <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+            {/* Column Automation Pills */}
+            <div className="flex max-w-full items-center gap-1 overflow-x-auto rounded-xl border border-slate-200/80 bg-white/90 px-2 py-1 text-[10.5px] whitespace-nowrap shadow-2xs [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:flex-wrap">
+              <span className="inline-flex items-center gap-1 px-1 font-medium text-slate-400">
+                <Sparkles className="h-3 w-3 text-slate-400" />
+                {t.board.automation.title}
+              </span>
+              <button
+                type="button"
+                onClick={() =>
+                  toggleAutomation({ autoStartOnRunning: !boardCfg.autoStartOnRunning })
+                }
+                className={`rounded-lg px-2 py-0.5 font-medium transition ${
+                  boardCfg.autoStartOnRunning
+                    ? 'bg-slate-900/[0.07] text-slate-900'
+                    : 'text-slate-400 hover:bg-slate-100 hover:text-slate-700'
+                }`}
+              >
+                {t.board.automation.autoStart}
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  toggleAutomation({ autoReviewOnReview: !boardCfg.autoReviewOnReview })
+                }
+                className={`rounded-lg px-2 py-0.5 font-medium transition ${
+                  boardCfg.autoReviewOnReview
+                    ? 'bg-slate-900/[0.07] text-slate-900'
+                    : 'text-slate-400 hover:bg-slate-100 hover:text-slate-700'
+                }`}
+              >
+                {t.board.automation.autoReview}
+              </button>
+              <button
+                type="button"
+                onClick={() => toggleAutomation({ pinBlockedFirst: !boardCfg.pinBlockedFirst })}
+                className={`rounded-lg px-2 py-0.5 font-medium transition ${
+                  boardCfg.pinBlockedFirst
+                    ? 'bg-slate-900/[0.07] text-slate-900'
+                    : 'text-slate-400 hover:bg-slate-100 hover:text-slate-700'
+                }`}
+              >
+                {t.board.automation.pinBlocked}
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowHeartbeatModal(true)}
+                className="rounded-lg bg-slate-900 px-2 py-0.5 font-medium text-white transition hover:bg-slate-800"
+              >
+                {locale === 'zh'
+                  ? `心跳巡检 (${boardCfg.heartbeatJobs?.length ?? 0})`
+                  : `Heartbeat (${boardCfg.heartbeatJobs?.length ?? 0})`}
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowWorkflowModal(true)}
+                className="rounded-lg bg-sky-600 px-2 py-0.5 font-medium text-white transition hover:bg-sky-700"
+              >
+                {locale === 'zh' ? 'DAG 工作流' : 'DAG Workflows'}
+              </button>
+            </div>
+
+            <button
+              onClick={() => setShowCreateModal(true)}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-medium text-white shadow-xs transition hover:bg-slate-800"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              {t.board.newTask}
+            </button>
+          </div>
+        </div>
+
+        {/* Filter, Swimlane & Batch Governance Bar */}
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200/80 bg-white/85 px-3 py-2 text-[11px] backdrop-blur-md">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <div className="relative w-full sm:w-auto">
+              <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+              <input
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder={t.board.searchPlaceholder}
+                className="w-full rounded-lg border border-slate-200 bg-slate-50/80 py-1 pr-2.5 pl-7 text-[11px] outline-none focus:border-sky-400 focus:bg-white sm:w-44"
+              />
+            </div>
+
+            {distinctProjects.length > 1 && (
+              <div className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] text-slate-700 focus-within:border-sky-400">
+                <Folder className="h-3.5 w-3.5 shrink-0 text-sky-600/80" />
+                <select
+                  value={projectFilter}
+                  onChange={(e) => setProjectFilter(e.target.value)}
+                  className="bg-transparent text-[11px] font-medium text-slate-700 outline-none"
+                >
+                  <option value="all">{t.board.allProjects}</option>
+                  {distinctProjects.map((repo) => (
+                    <option key={repo} value={repo}>
+                      {repoBasename(repo)}
+                    </option>
+                  ))}
+                </select>
               </div>
             )}
 
-            <div
-              className={
-                drawerTask
-                  ? 'flex gap-3.5 overflow-x-auto pb-2'
-                  : 'grid grid-cols-1 gap-3.5 md:grid-cols-4'
-              }
-            >
-              {columns.map((col) => {
-                const colTasks = sortColumnTasks(
-                  lane.items.filter((item) => {
-                    if (col.id === 'todo') return item.status === 'todo' || item.status === 'planning';
-                    if (col.id === 'running') return item.status === 'running' || item.status === 'failed';
-                    return item.status === col.id;
-                  })
-                );
-                const dropKey = `${lane.key}:${col.id}`;
-                const isOver = dragOverKey === dropKey;
+            {distinctAgents.length > 1 && (
+              <div className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] text-slate-700 focus-within:border-sky-400">
+                {agentFilter !== 'all' ? (
+                  <AgentBrandIcon agentId={agentFilter} size={13} />
+                ) : (
+                  <Sparkles className="h-3 w-3 shrink-0 text-sky-500" />
+                )}
+                <select
+                  value={agentFilter}
+                  onChange={(e) => setAgentFilter(e.target.value)}
+                  className="bg-transparent text-[11px] font-medium text-slate-700 outline-none"
+                >
+                  <option value="all">{t.board.allAgents}</option>
+                  {distinctAgents.map((aid) => (
+                    <option key={aid} value={aid}>
+                      {agents.find((a) => a.id === aid)?.label ?? aid}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
 
+            <button
+              type="button"
+              onClick={() => setBlockedOnly((v) => !v)}
+              className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 font-medium transition ${
+                blockedOnly
+                  ? 'border-rose-300 bg-rose-50 text-rose-700'
+                  : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+              }`}
+            >
+              <Filter className="h-3 w-3" />
+              {t.board.blockedOnly}
+            </button>
+
+            {archivedCount > 0 && (
+              <button
+                type="button"
+                onClick={() => setShowArchived((v) => !v)}
+                className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 font-medium transition ${
+                  showArchived
+                    ? 'border-slate-400 bg-slate-100 text-slate-800'
+                    : 'border-slate-200 bg-white text-slate-500 hover:bg-slate-50'
+                }`}
+              >
+                <Archive className="h-3 w-3" />
+                {t.board.showArchived} ({archivedCount})
+              </button>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            {/* Swimlane Switcher */}
+            <div className="inline-flex rounded-lg border border-slate-200 bg-slate-100/80 p-0.5 text-[10px]">
+              {(['none', 'project', 'agent'] as SwimlaneMode[]).map((mode) => {
+                const active = swimlaneMode === mode;
                 return (
-                  <div
-                    key={col.id}
-                    onDragOver={(e) => {
-                      e.preventDefault();
-                      setDragOverKey(dropKey);
-                    }}
-                    onDragLeave={() => setDragOverKey((cur) => (cur === dropKey ? null : cur))}
-                    onDrop={async (e) => {
-                      e.preventDefault();
-                      const droppedId = e.dataTransfer.getData('text/plain') || draggingId;
-                      setDragOverKey(null);
-                      setDraggingId(null);
-                      if (droppedId) {
-                        await handleDropToColumn(droppedId, col.id);
-                      }
-                    }}
-                    className={`flex min-h-[220px] flex-col rounded-2xl border p-3 transition-[border-color,background-color,box-shadow] duration-150 ${
-                      drawerTask ? 'w-[270px] shrink-0 xl:w-[290px]' : ''
-                    } ${
-                      isOver
-                        ? 'border-sky-400 bg-sky-50/60 ring-2 ring-sky-400/20'
-                        : 'border-slate-200/80 bg-white/70 backdrop-blur-md'
+                  <button
+                    key={mode}
+                    type="button"
+                    onClick={() => setSwimlaneMode(mode)}
+                    className={`relative inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-medium transition-colors ${
+                      active ? 'text-sky-700' : 'text-slate-500 hover:text-slate-800'
                     }`}
                   >
-                    <div
-                      onContextMenu={(e) => {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        setBoardCtx({
-                          x: e.clientX,
-                          y: e.clientY,
-                          data: { kind: 'column', colId: col.id, colLabel: col.label, count: colTasks.length }
-                        });
-                      }}
-                      className="mb-2.5 flex items-center justify-between gap-1.5 px-1"
-                    >
-                      <div className="flex min-w-0 items-center gap-1.5 text-xs font-semibold text-slate-800">
-                        <span className={`h-2 w-2 shrink-0 rounded-full ${col.dot}`} />
-                        <span className="truncate">{col.label}</span>
-                        <span className={`rounded-full px-1.5 py-0 text-[10px] font-semibold ${col.countBg}`}>
-                          {colTasks.length}
-                        </span>
-                      </div>
-                      <select
-                        value={settings.board.columnAgents?.[col.id] ?? ''}
-                        onChange={(e) => {
-                          const nextAgent = e.target.value || null;
-                          void saveSettings({
-                            board: {
-                              ...settings.board,
-                              columnAgents: {
-                                ...(settings.board.columnAgents ?? {}),
-                                [col.id]: nextAgent
-                              }
-                            }
-                          });
-                        }}
-                        title="Column Auto-Handoff Agent"
-                        className="max-w-[96px] truncate rounded-md border border-slate-200/80 bg-white/90 px-1.5 py-0.5 text-[10px] font-medium text-slate-600 outline-none focus:border-sky-400"
-                      >
-                        <option value="">自动接棒…</option>
-                        {availableAgents.map((ag) => (
-                          <option key={ag.id} value={ag.id}>
-                            → {ag.label}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-
-                    <div className="flex-1 space-y-2.5">
-                      {colTasks.length === 0 ? (
-                        <div className="flex h-24 items-center justify-center rounded-xl border border-dashed border-slate-200/80 text-[11px] text-slate-400">
-                          {t.board.emptyCol}
-                        </div>
-                      ) : (
-                        <AnimatePresence initial={false}>
-                          {colTasks.map((task) => (
-                            <BoardTaskCard
-                              key={task.id}
-                              task={task}
-                              runs={runsByTask[task.id] ?? []}
-                              nodes={nodesByTask[task.id] ?? []}
-                              diff={diffByTask[task.id]}
-                              pendingApproval={approvalByTask.get(task.id)}
-                              agents={agents}
-                              selected={Boolean(selectedIds[task.id])}
-                              isDrawerActive={drawerTaskId === task.id}
-                              isDragging={draggingId === task.id}
-                              onToggleSelect={toggleSelect}
-                              onContextMenu={(e, target) =>
-                                setBoardCtx({ x: e.clientX, y: e.clientY, data: { kind: 'card', task: target } })
-                              }
-                              onDragStart={(e, id) => {
-                                setDraggingId(id);
-                                e.dataTransfer.setData('text/plain', id);
-                                e.dataTransfer.effectAllowed = 'move';
-                              }}
-                              onDragEnd={() => {
-                                setDraggingId(null);
-                                setDragOverKey(null);
-                              }}
-                              onOpenChat={(id) => {
-                                prevSelectedTaskIdRef.current = id;
-                                setDrawerTaskId(id);
-                                void selectTask(id);
-                              }}
-                              onInspect={(id) => void openTaskReviewInInspector(id)}
-                            />
-                          ))}
-                        </AnimatePresence>
-                      )}
-                    </div>
-                  </div>
+                    {active && (
+                      <motion.span
+                        layoutId="board-swimlane-pill"
+                        transition={silkSnappySpring}
+                        className="pointer-events-none absolute inset-0 rounded-md bg-white shadow-2xs"
+                      />
+                    )}
+                    <Layers className="relative z-10 h-3 w-3" />
+                    <span className="relative z-10">{t.board.swimlanes[mode]}</span>
+                  </button>
                 );
               })}
             </div>
+
+            <button
+              type="button"
+              onClick={selectDuplicateTasks}
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[10px] font-medium text-slate-600 hover:border-sky-300 hover:text-sky-700"
+            >
+              <CopyCheck className="h-3 w-3" />
+              {t.board.actions.selectDuplicates}
+            </button>
+
+            <button
+              type="button"
+              disabled={batchBusy}
+              onClick={() => void archiveAllDone()}
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[10px] font-medium text-slate-600 hover:border-emerald-300 hover:text-emerald-700 disabled:opacity-40"
+            >
+              <Check className="h-3 w-3" />
+              {t.board.actions.archiveDone}
+            </button>
           </div>
-        ))}
-      </div>
+        </div>
+
+        {/* Batch Action Bar */}
+        <SmoothCollapse open={selectedTaskIds.length > 0}>
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-sky-200 bg-sky-50/90 px-3.5 py-2 text-xs text-sky-900">
+            <span className="font-semibold">
+              {t.board.badges.selectedCount}: {selectedTaskIds.length}
+            </span>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                disabled={batchBusy}
+                onClick={() => void runBatchAction('start')}
+                className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+              >
+                <Play className="h-3 w-3" />
+                {t.board.actions.batchStart}
+              </button>
+              <button
+                type="button"
+                disabled={batchBusy}
+                onClick={() => void runBatchAction('archive')}
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+              >
+                <Archive className="h-3 w-3" />
+                {t.board.actions.batchArchive}
+              </button>
+              <button
+                type="button"
+                disabled={batchBusy}
+                onClick={() => void runBatchAction('delete')}
+                className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50"
+              >
+                <Trash2 className="h-3 w-3" />
+                {t.board.actions.batchDelete}
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelectedIds({})}
+                className="rounded-lg px-2 py-1 text-[11px] text-slate-500 hover:bg-white"
+              >
+                {t.board.actions.clearSelection}
+              </button>
+            </div>
+          </div>
+        </SmoothCollapse>
+
+        {/* Swimlanes + 4 Columns */}
+        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto">
+          {swimlanes.map((lane) => (
+            <div key={lane.key} className="flex flex-col">
+              {swimlaneMode !== 'none' && (
+                <div className="mb-2 flex items-center gap-2 px-1 text-xs font-bold text-slate-700">
+                  <span className="rounded-md bg-white px-2 py-0.5 shadow-2xs ring-1 ring-slate-200/80">
+                    {lane.label}
+                  </span>
+                  <span className="text-[11px] font-normal text-slate-400">
+                    ({lane.items.length})
+                  </span>
+                </div>
+              )}
+
+              <div
+                className={
+                  drawerTask
+                    ? 'flex gap-3.5 overflow-x-auto pb-2'
+                    : 'grid grid-cols-1 gap-3.5 md:grid-cols-4'
+                }
+              >
+                {columns.map((col) => {
+                  const colTasks = sortColumnTasks(
+                    lane.items.filter((item) => {
+                      if (col.id === 'todo')
+                        return item.status === 'todo' || item.status === 'planning';
+                      if (col.id === 'running')
+                        return item.status === 'running' || item.status === 'failed';
+                      return item.status === col.id;
+                    })
+                  );
+                  const dropKey = `${lane.key}:${col.id}`;
+                  const isOver = dragOverKey === dropKey;
+
+                  return (
+                    <div
+                      key={col.id}
+                      onDragOver={(e) => {
+                        e.preventDefault();
+                        setDragOverKey(dropKey);
+                      }}
+                      onDragLeave={() => setDragOverKey((cur) => (cur === dropKey ? null : cur))}
+                      onDrop={async (e) => {
+                        e.preventDefault();
+                        const droppedId = e.dataTransfer.getData('text/plain') || draggingId;
+                        setDragOverKey(null);
+                        setDraggingId(null);
+                        if (droppedId) {
+                          await handleDropToColumn(droppedId, col.id);
+                        }
+                      }}
+                      className={`flex min-h-[220px] flex-col rounded-2xl border p-3 transition-[border-color,background-color,box-shadow] duration-150 ${
+                        drawerTask ? 'w-[270px] shrink-0 xl:w-[290px]' : ''
+                      } ${
+                        isOver
+                          ? 'border-sky-400 bg-sky-50/60 ring-2 ring-sky-400/20'
+                          : 'border-slate-200/80 bg-white/70 backdrop-blur-md'
+                      }`}
+                    >
+                      <div
+                        onContextMenu={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          setBoardCtx({
+                            x: e.clientX,
+                            y: e.clientY,
+                            data: {
+                              kind: 'column',
+                              colId: col.id,
+                              colLabel: col.label,
+                              count: colTasks.length
+                            }
+                          });
+                        }}
+                        className="mb-2.5 flex items-center justify-between gap-1.5 px-1"
+                      >
+                        <div className="flex min-w-0 items-center gap-1.5 text-xs font-semibold text-slate-800">
+                          <span className={`h-2 w-2 shrink-0 rounded-full ${col.dot}`} />
+                          <span className="truncate">{col.label}</span>
+                          <span
+                            className={`rounded-full px-1.5 py-0 text-[10px] font-semibold ${col.countBg}`}
+                          >
+                            {colTasks.length}
+                          </span>
+                        </div>
+                        <select
+                          value={settings.board.columnAgents?.[col.id] ?? ''}
+                          onChange={(e) => {
+                            const nextAgent = e.target.value || null;
+                            void saveSettings({
+                              board: {
+                                ...settings.board,
+                                columnAgents: {
+                                  ...(settings.board.columnAgents ?? {}),
+                                  [col.id]: nextAgent
+                                }
+                              }
+                            });
+                          }}
+                          title="Column Auto-Handoff Agent"
+                          className="max-w-[96px] truncate rounded-md border border-slate-200/80 bg-white/90 px-1.5 py-0.5 text-[10px] font-medium text-slate-600 outline-none focus:border-sky-400"
+                        >
+                          <option value="">自动接棒…</option>
+                          {availableAgents.map((ag) => (
+                            <option key={ag.id} value={ag.id}>
+                              → {ag.label}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div className="flex-1 space-y-2.5">
+                        {colTasks.length === 0 ? (
+                          <div className="flex h-24 items-center justify-center rounded-xl border border-dashed border-slate-200/80 text-[11px] text-slate-400">
+                            {t.board.emptyCol}
+                          </div>
+                        ) : (
+                          <AnimatePresence initial={false}>
+                            {colTasks.map((task) => (
+                              <BoardTaskCard
+                                key={task.id}
+                                task={task}
+                                runs={runsByTask[task.id] ?? []}
+                                nodes={nodesByTask[task.id] ?? []}
+                                diff={diffByTask[task.id]}
+                                pendingApproval={approvalByTask.get(task.id)}
+                                agents={agents}
+                                selected={Boolean(selectedIds[task.id])}
+                                isDrawerActive={drawerTaskId === task.id}
+                                isDragging={draggingId === task.id}
+                                onToggleSelect={toggleSelect}
+                                onContextMenu={(e, target) =>
+                                  setBoardCtx({
+                                    x: e.clientX,
+                                    y: e.clientY,
+                                    data: { kind: 'card', task: target }
+                                  })
+                                }
+                                onDragStart={(e, id) => {
+                                  setDraggingId(id);
+                                  e.dataTransfer.setData('text/plain', id);
+                                  e.dataTransfer.effectAllowed = 'move';
+                                }}
+                                onDragEnd={() => {
+                                  setDraggingId(null);
+                                  setDragOverKey(null);
+                                }}
+                                onOpenChat={(id) => {
+                                  prevSelectedTaskIdRef.current = id;
+                                  setDrawerTaskId(id);
+                                  void selectTask(id);
+                                }}
+                                onInspect={(id) => void openTaskReviewInInspector(id)}
+                              />
+                            ))}
+                          </AnimatePresence>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
+        </div>
       </div>
 
       {/* Right Resizable Slide-Out Task Detail Drawer */}
@@ -1939,7 +2009,9 @@ export function BoardView() {
                   <select
                     value={activeDrawerTask.status}
                     onChange={(e) =>
-                      void api.updateTask(activeDrawerTask.id, { status: e.target.value as TaskStatus })
+                      void api.updateTask(activeDrawerTask.id, {
+                        status: e.target.value as TaskStatus
+                      })
                     }
                     className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10.5px] font-medium text-slate-700 outline-none focus:border-sky-400"
                   >
@@ -2132,9 +2204,21 @@ export function BoardView() {
               icon: <ExternalLink className="h-3.5 w-3.5 text-slate-500" />,
               disabled: !workDir,
               children: [
-                { id: 'b-exp', label: isZh ? '资源管理器' : 'Explorer', onSelect: () => void api.openLocalPath(workDir, 'explorer') },
-                { id: 'b-vs', label: 'VS Code', onSelect: () => void api.openLocalPath(workDir, 'vscode') },
-                { id: 'b-cur', label: 'Cursor', onSelect: () => void api.openLocalPath(workDir, 'cursor') }
+                {
+                  id: 'b-exp',
+                  label: isZh ? '资源管理器' : 'Explorer',
+                  onSelect: () => void api.openLocalPath(workDir, 'explorer')
+                },
+                {
+                  id: 'b-vs',
+                  label: 'VS Code',
+                  onSelect: () => void api.openLocalPath(workDir, 'vscode')
+                },
+                {
+                  id: 'b-cur',
+                  label: 'Cursor',
+                  onSelect: () => void api.openLocalPath(workDir, 'cursor')
+                }
               ]
             },
             {

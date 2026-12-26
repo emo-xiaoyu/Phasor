@@ -48,7 +48,10 @@ function getSkillRoots(
   return roots;
 }
 
-function parseSkillMetadata(content: string, fallbackName: string): { name: string; description: string } {
+function parseSkillMetadata(
+  content: string,
+  fallbackName: string
+): { name: string; description: string } {
   let name = fallbackName;
   let description = '';
 
@@ -212,8 +215,7 @@ function readJsonSafe<T>(filePath: string): T | null {
 function parseTomlStringArray(raw: string): string[] {
   const out: string[] = [];
   const regex = /["']([^"']*)["']/g;
-  let m: RegExpExecArray | null;
-  while ((m = regex.exec(raw)) !== null) {
+  for (const m of raw.matchAll(regex)) {
     out.push(m[1]);
   }
   return out;
@@ -265,7 +267,8 @@ export function discoverLocalMcpServers(customServers: CustomMcpServer[]): Disco
         command = cfg.command;
         args = Array.isArray(cfg.args) ? cfg.args.map(String) : [];
       }
-      const envObj = cfg.env && typeof cfg.env === 'object' ? (cfg.env as Record<string, unknown>) : {};
+      const envObj =
+        cfg.env && typeof cfg.env === 'object' ? (cfg.env as Record<string, unknown>) : {};
       list.push({
         id: `${src.source}:${name}`,
         name,
@@ -273,7 +276,12 @@ export function discoverLocalMcpServers(customServers: CustomMcpServer[]): Disco
         transport: isHttp ? 'http' : 'stdio',
         command,
         args,
-        url: typeof cfg.url === 'string' ? cfg.url : typeof cfg.serverUrl === 'string' ? cfg.serverUrl : null,
+        url:
+          typeof cfg.url === 'string'
+            ? cfg.url
+            : typeof cfg.serverUrl === 'string'
+              ? cfg.serverUrl
+              : null,
         envKeys: Object.keys(envObj),
         enabled: cfg.enabled !== false && cfg.disabled !== true,
         configPath: src.filePath
@@ -295,7 +303,13 @@ export function discoverLocalMcpServers(customServers: CustomMcpServer[]): Disco
       let currentSub: string | null = null;
       const buckets = new Map<
         string,
-        { command: string | null; args: string[]; url: string | null; envKeys: string[]; enabled: boolean }
+        {
+          command: string | null;
+          args: string[];
+          url: string | null;
+          envKeys: string[];
+          enabled: boolean;
+        }
       >();
 
       for (const rawLine of lines) {
@@ -310,7 +324,13 @@ export function discoverLocalMcpServers(customServers: CustomMcpServer[]): Disco
             currentName = parts[0]?.replace(/^["']|["']$/g, '') ?? null;
             currentSub = parts[1] ?? null;
             if (currentName && !buckets.has(currentName)) {
-              buckets.set(currentName, { command: null, args: [], url: null, envKeys: [], enabled: true });
+              buckets.set(currentName, {
+                command: null,
+                args: [],
+                url: null,
+                envKeys: [],
+                enabled: true
+              });
             }
           } else {
             currentName = null;
@@ -484,8 +504,12 @@ export async function probeMcpServer(target: {
             }
             serverName = msg.result?.serverInfo?.name ?? null;
             serverVersion = msg.result?.serverInfo?.version ?? null;
-            child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized', params: {} })}\n`);
-            child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} })}\n`);
+            child.stdin.write(
+              `${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized', params: {} })}\n`
+            );
+            child.stdin.write(
+              `${JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} })}\n`
+            );
           } else if (msg.id === 2) {
             const tools = (msg.result?.tools ?? [])
               .map((t) => t.name)
@@ -584,7 +608,9 @@ export function syncBuiltinMcpToTargets(params: {
   const home = params.homeDir ?? os.homedir();
   const currentTargets = inspectBuiltinMcpTargets(params.availableAgentIds, home);
   const explicitSet =
-    Array.isArray(params.targetIds) && params.targetIds.length > 0 ? new Set(params.targetIds) : null;
+    Array.isArray(params.targetIds) && params.targetIds.length > 0
+      ? new Set(params.targetIds)
+      : null;
   const syncedPaths: string[] = [];
 
   for (const spec of BUILTIN_MCP_TARGET_SPECS) {
@@ -601,7 +627,10 @@ export function syncBuiltinMcpToTargets(params: {
         const argsLiteral = params.args.map((a) => `"${escapeTomlString(a)}"`).join(', ');
         const block = `${sectionHeader}\ncommand = "${escapeTomlString(params.command)}"\nargs = [${argsLiteral}]\n`;
         const cleaned = existing
-          .replace(/^\[mcp_servers\.(?:"phasor-workbench"|phasor-workbench)\][\s\S]*?(?=^\[|\s*$)/gm, '')
+          .replace(
+            /^\[mcp_servers\.(?:"phasor-workbench"|phasor-workbench)\][\s\S]*?(?=^\[|\s*$)/gm,
+            ''
+          )
           .trimEnd();
         const nextToml = cleaned ? `${cleaned}\n\n${block}` : block;
         fs.writeFileSync(configPath, nextToml, 'utf8');
@@ -616,7 +645,11 @@ export function syncBuiltinMcpToTargets(params: {
           command: [params.command, ...params.args],
           enabled: true
         };
-        fs.writeFileSync(configPath, JSON.stringify({ ...current, mcp: existingMap }, null, 2), 'utf8');
+        fs.writeFileSync(
+          configPath,
+          JSON.stringify({ ...current, mcp: existingMap }, null, 2),
+          'utf8'
+        );
       } else {
         const current = readJsonSafe<Record<string, unknown>>(configPath) ?? {};
         const existingMap =
@@ -686,7 +719,11 @@ export function syncCustomMcpToLocal(customServers: CustomMcpServer[]): { synced
               ? { type: 'remote', url: s.url, enabled: true }
               : { type: 'local', command: [s.command, ...(s.args ?? [])], enabled: true };
         }
-        fs.writeFileSync(filePath, JSON.stringify({ ...current, mcp: existingMap }, null, 2), 'utf8');
+        fs.writeFileSync(
+          filePath,
+          JSON.stringify({ ...current, mcp: existingMap }, null, 2),
+          'utf8'
+        );
         syncedPaths.push(filePath);
       } else {
         const current = readJsonSafe<Record<string, unknown>>(filePath) ?? {};
@@ -700,7 +737,11 @@ export function syncCustomMcpToLocal(customServers: CustomMcpServer[]): { synced
               ? { type: 'http', url: s.url }
               : { type: 'stdio', command: s.command, args: s.args ?? [] };
         }
-        fs.writeFileSync(filePath, JSON.stringify({ ...current, mcpServers: existingMap }, null, 2), 'utf8');
+        fs.writeFileSync(
+          filePath,
+          JSON.stringify({ ...current, mcpServers: existingMap }, null, 2),
+          'utf8'
+        );
         syncedPaths.push(filePath);
       }
     } catch {
@@ -805,7 +846,7 @@ export async function testSshHost(profile: {
   const safeIdentity = profile.identityFile?.trim() ?? '';
   const validSshUser = /^[a-zA-Z0-9._-]+$/.test(safeUser) && !safeUser.startsWith('-');
   const validSshHost = /^[a-zA-Z0-9._:[\]-]+$/.test(safeHost) && !safeHost.startsWith('-');
-  const validIdentity = !safeIdentity || !safeIdentity.startsWith('-');
+  const validIdentity = !safeIdentity?.startsWith('-');
   if (!validSshUser || !validSshHost || !validIdentity) {
     return {
       ok: false,
@@ -982,7 +1023,10 @@ export function getLanInterfaces(port: number): Array<{
     }
   }
   raw.sort((a, b) => scoreLanInterface(a) - scoreLanInterface(b) || a.name.localeCompare(b.name));
-  const best = raw.find((item) => item.kind === 'physical') ?? raw.find((item) => item.kind !== 'virtual') ?? raw[0];
+  const best =
+    raw.find((item) => item.kind === 'physical') ??
+    raw.find((item) => item.kind !== 'virtual') ??
+    raw[0];
   if (best) {
     best.recommended = true;
   }
@@ -992,6 +1036,9 @@ export function getLanInterfaces(port: number): Array<{
 export function getLanUrls(port: number): string[] {
   const ifaces = getLanInterfaces(port);
   const nonVirtual = ifaces.filter((item) => item.kind !== 'virtual');
-  const ordered = nonVirtual.length > 0 ? [...nonVirtual, ...ifaces.filter((item) => item.kind === 'virtual')] : ifaces;
+  const ordered =
+    nonVirtual.length > 0
+      ? [...nonVirtual, ...ifaces.filter((item) => item.kind === 'virtual')]
+      : ifaces;
   return ordered.map((item) => item.url);
 }

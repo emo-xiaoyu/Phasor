@@ -69,11 +69,7 @@ export function buildFeishuApprovalCard(
   }
 ): Record<string, unknown> {
   const resolved = opts?.resolvedDecision;
-  const headerTemplate = resolved
-    ? resolved === 'reject'
-      ? 'red'
-      : 'green'
-    : 'orange';
+  const headerTemplate = resolved ? (resolved === 'reject' ? 'red' : 'green') : 'orange';
   const headerTitle = resolved
     ? `Phasor 审批已处理 · ${formatDecisionLabel(resolved)}`
     : '🛡️ Phasor 权限审批请求';
@@ -171,7 +167,7 @@ export function parseFeishuCardApprovalAction(
   const eventObj = body.event as Record<string, unknown> | undefined;
   const actionObj = (eventObj?.action ?? body.action) as Record<string, unknown> | undefined;
   const val = actionObj?.value as Record<string, unknown> | undefined;
-  if (!val || val.phasorAction !== 'resolve_approval') {
+  if (val?.phasorAction !== 'resolve_approval') {
     return null;
   }
   const approvalId = typeof val.approvalId === 'string' ? val.approvalId.trim() : '';

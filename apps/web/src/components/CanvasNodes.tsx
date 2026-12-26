@@ -1,5 +1,5 @@
 import type { CanvasAccent } from '@phasor/protocol';
-import { NodeResizer, useReactFlow, type Node, type NodeProps } from '@xyflow/react';
+import { type Node, type NodeProps, NodeResizer, useReactFlow } from '@xyflow/react';
 import {
   ChevronDown,
   ChevronUp,
@@ -10,11 +10,11 @@ import {
   Globe,
   Loader2,
   Maximize2,
+  Pencil,
   Pin,
   Radio,
-  Pencil,
-  Send,
   RefreshCw,
+  Send,
   StickyNote,
   Trash2,
   X
@@ -26,11 +26,7 @@ import { getContainedTaskIdsInSection } from '../lib/canvas-geometry';
 import { parseUnifiedDiffFiles } from '../lib/diff-utils';
 import { usePhasorStore } from '../store';
 import { ContextMenu, type ContextMenuEntry, type ContextMenuState } from './ContextMenu';
-import {
-  HtmlWidgetPreviewBlock,
-  MermaidDiagramBlock,
-  SvgPreviewBlock
-} from './RichMediaBlocks';
+import { HtmlWidgetPreviewBlock, MermaidDiagramBlock, SvgPreviewBlock } from './RichMediaBlocks';
 
 const WIDGET_ACCENTS: Record<
   CanvasAccent,
@@ -205,7 +201,11 @@ export function StickyNoteNode({ data }: NodeProps<Node<CanvasWidgetNodeData>>) 
       <textarea
         value={widget.content ?? ''}
         onChange={(e) => updateCanvasWidget(widget.id, { content: e.target.value })}
-        placeholder={isZh ? '输入需求说明、验收清单或架构备忘...' : 'Write notes, acceptance checklist, or architecture ideas...'}
+        placeholder={
+          isZh
+            ? '输入需求说明、验收清单或架构备忘...'
+            : 'Write notes, acceptance checklist, or architecture ideas...'
+        }
         className="nodrag nowheel min-h-0 flex-1 resize-none rounded-b-2xl bg-transparent p-3 text-[12px] leading-relaxed text-slate-800 outline-none placeholder:text-slate-400"
       />
       <ContextMenu
@@ -269,7 +269,8 @@ export function StickyNoteNode({ data }: NodeProps<Node<CanvasWidgetNodeData>>) 
 }
 
 export function PinnedPreviewNode({ data }: NodeProps<Node<CanvasWidgetNodeData>>) {
-  const { canvasWidgets, addCanvasWidget, updateCanvasWidget, removeCanvasWidget } = usePhasorStore();
+  const { canvasWidgets, addCanvasWidget, updateCanvasWidget, removeCanvasWidget } =
+    usePhasorStore();
   const { locale } = useI18n();
   const isZh = locale === 'zh';
   const widget = canvasWidgets.find((w) => w.id === data.widgetId);
@@ -535,10 +536,22 @@ export function SectionFrameNode({ data }: NodeProps<Node<CanvasWidgetNodeData>>
           <button
             type="button"
             onClick={() => updateCanvasWidget(widget.id, { collapsed: !widget.collapsed })}
-            title={widget.collapsed ? (isZh ? '展开分组框' : 'Expand frame') : isZh ? '折叠为胶囊' : 'Collapse frame'}
+            title={
+              widget.collapsed
+                ? isZh
+                  ? '展开分组框'
+                  : 'Expand frame'
+                : isZh
+                  ? '折叠为胶囊'
+                  : 'Collapse frame'
+            }
             className="flex h-6 w-6 items-center justify-center rounded-md text-slate-500 hover:bg-white/75"
           >
-            {widget.collapsed ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronUp className="h-3.5 w-3.5" />}
+            {widget.collapsed ? (
+              <ChevronDown className="h-3.5 w-3.5" />
+            ) : (
+              <ChevronUp className="h-3.5 w-3.5" />
+            )}
           </button>
           <button
             type="button"
@@ -590,7 +603,13 @@ export function SectionFrameNode({ data }: NodeProps<Node<CanvasWidgetNodeData>>
           },
           {
             id: 'sec-collapse',
-            label: widget.collapsed ? (isZh ? '展开分组框' : 'Expand Section') : isZh ? '折叠为胶囊' : 'Collapse Section',
+            label: widget.collapsed
+              ? isZh
+                ? '展开分组框'
+                : 'Expand Section'
+              : isZh
+                ? '折叠为胶囊'
+                : 'Collapse Section',
             onSelect: () => updateCanvasWidget(widget.id, { collapsed: !widget.collapsed })
           },
           {
@@ -646,9 +665,7 @@ export function FileDiffWidgetNode({ data }: NodeProps<Node<CanvasWidgetNodeData
         const matched = files.find(
           (f) => f.filePath.replace(/\\/g, '/').replace(/^\.\//, '') === norm
         );
-        const joinedPatch = matched
-          ? matched.hunks.map((h) => h.rawPatch).join('\n')
-          : '';
+        const joinedPatch = matched ? matched.hunks.map((h) => h.rawPatch).join('\n') : '';
         setText(joinedPatch || diffRes.diff || '');
       } else {
         const res = await api.readArtifact(taskId, filePath);
@@ -698,7 +715,10 @@ export function FileDiffWidgetNode({ data }: NodeProps<Node<CanvasWidgetNodeData
           ) : (
             <FileCode2 className="h-3.5 w-3.5 shrink-0 text-sky-600" />
           )}
-          <span className="truncate font-mono text-[11.5px] font-semibold text-slate-800" title={filePath}>
+          <span
+            className="truncate font-mono text-[11.5px] font-semibold text-slate-800"
+            title={filePath}
+          >
             {filePath || widget.title}
           </span>
         </div>
@@ -761,7 +781,13 @@ export function FileDiffWidgetNode({ data }: NodeProps<Node<CanvasWidgetNodeData
           <div className="p-3 text-xs text-rose-600">{error}</div>
         ) : !text ? (
           <div className="py-10 text-center text-xs text-slate-400">
-            {isDiff ? (isZh ? '该文件暂无未提交 Diff' : 'No uncommitted diff for this file') : isZh ? '空文件' : 'Empty file'}
+            {isDiff
+              ? isZh
+                ? '该文件暂无未提交 Diff'
+                : 'No uncommitted diff for this file'
+              : isZh
+                ? '空文件'
+                : 'Empty file'}
           </div>
         ) : isDiff ? (
           <div className="py-1">
@@ -796,8 +822,18 @@ export function FileDiffWidgetNode({ data }: NodeProps<Node<CanvasWidgetNodeData
           { kind: 'label', label: filePath || widget.title },
           {
             id: 'fd-mode',
-            label: isDiff ? (isZh ? '切换查看完整源码' : 'Switch to Source View') : isZh ? '切换查看 Git Diff' : 'Switch to Diff View',
-            icon: isDiff ? <FileCode2 className="h-3.5 w-3.5 text-sky-600" /> : <FileDiff className="h-3.5 w-3.5 text-emerald-600" />,
+            label: isDiff
+              ? isZh
+                ? '切换查看完整源码'
+                : 'Switch to Source View'
+              : isZh
+                ? '切换查看 Git Diff'
+                : 'Switch to Diff View',
+            icon: isDiff ? (
+              <FileCode2 className="h-3.5 w-3.5 text-sky-600" />
+            ) : (
+              <FileDiff className="h-3.5 w-3.5 text-emerald-600" />
+            ),
             onSelect: () => updateCanvasWidget(widget.id, { diffMode: !isDiff })
           },
           {
@@ -850,7 +886,8 @@ export function FileDiffWidgetNode({ data }: NodeProps<Node<CanvasWidgetNodeData
 }
 
 export function BrowserWidgetNode({ data }: NodeProps<Node<CanvasWidgetNodeData>>) {
-  const { canvasWidgets, addCanvasWidget, updateCanvasWidget, removeCanvasWidget } = usePhasorStore();
+  const { canvasWidgets, addCanvasWidget, updateCanvasWidget, removeCanvasWidget } =
+    usePhasorStore();
   const { locale } = useI18n();
   const isZh = locale === 'zh';
   const widget = canvasWidgets.find((w) => w.id === data.widgetId);
@@ -873,7 +910,8 @@ export function BrowserWidgetNode({ data }: NodeProps<Node<CanvasWidgetNodeData>
     const candidate = /^https?:\/\//i.test(trimmed) ? trimmed : `http://${trimmed}`;
     try {
       const parsed = new URL(candidate);
-      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return 'http://localhost:5173';
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:')
+        return 'http://localhost:5173';
       if (
         typeof window !== 'undefined' &&
         window.location?.origin &&

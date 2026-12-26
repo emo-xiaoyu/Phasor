@@ -145,29 +145,38 @@ function pickPlatformAsset(
   const arch = process.arch; // 'x64' | 'arm64'
   if (process.platform === 'win32') {
     const exe =
-      valid.find((a) => a.name.toLowerCase().endsWith('.exe') && a.name.toLowerCase().includes('setup')) ??
-      valid.find((a) => a.name.toLowerCase().endsWith('.exe'));
-    return exe ? { name: exe.name, browser_download_url: exe.browser_download_url, size: exe.size ?? null } : null;
+      valid.find(
+        (a) => a.name.toLowerCase().endsWith('.exe') && a.name.toLowerCase().includes('setup')
+      ) ?? valid.find((a) => a.name.toLowerCase().endsWith('.exe'));
+    return exe
+      ? { name: exe.name, browser_download_url: exe.browser_download_url, size: exe.size ?? null }
+      : null;
   }
   if (process.platform === 'darwin') {
     const dmgs = valid.filter((a) => a.name.toLowerCase().endsWith('.dmg'));
     const archMatch = dmgs.find((a) => a.name.toLowerCase().includes(arch));
     const chosen = archMatch ?? dmgs[0];
     return chosen
-      ? { name: chosen.name, browser_download_url: chosen.browser_download_url, size: chosen.size ?? null }
+      ? {
+          name: chosen.name,
+          browser_download_url: chosen.browser_download_url,
+          size: chosen.size ?? null
+        }
       : null;
   }
   const appImages = valid.filter((a) => a.name.toLowerCase().endsWith('.appimage'));
   const deb = valid.find((a) => a.name.toLowerCase().endsWith('.deb'));
   const chosen = appImages[0] ?? deb;
   return chosen
-    ? { name: chosen.name, browser_download_url: chosen.browser_download_url, size: chosen.size ?? null }
+    ? {
+        name: chosen.name,
+        browser_download_url: chosen.browser_download_url,
+        size: chosen.size ?? null
+      }
     : null;
 }
 
-export async function checkForUpdates(
-  currentVersionOverride?: string
-): Promise<UpdateCheckResult> {
+export async function checkForUpdates(currentVersionOverride?: string): Promise<UpdateCheckResult> {
   const currentVersion = (currentVersionOverride?.trim() || resolveCurrentVersion()).replace(
     /^v/i,
     ''
@@ -271,7 +280,11 @@ export function startAppUpdateDownload(opts: {
   dataDir?: string;
   useMirror?: boolean;
 }): AppUpdateDownloadState {
-  const safeVersion = opts.version.trim().replace(/^v/i, '').replace(/[^a-zA-Z0-9._-]/g, '') || 'latest';
+  const safeVersion =
+    opts.version
+      .trim()
+      .replace(/^v/i, '')
+      .replace(/[^a-zA-Z0-9._-]/g, '') || 'latest';
   const rawName =
     opts.fileName?.trim() ||
     (() => {
@@ -376,7 +389,9 @@ export function startAppUpdateDownload(opts: {
             if (now - lastTickTime >= 250) {
               const dtSec = Math.max(0.05, (now - lastTickTime) / 1000);
               const speed = Math.round((downloaded - lastTickBytes) / dtSec);
-              const percent = totalBytes ? Math.min(99, Math.round((downloaded / totalBytes) * 100)) : 0;
+              const percent = totalBytes
+                ? Math.min(99, Math.round((downloaded / totalBytes) * 100))
+                : 0;
               updateDownloadState({
                 downloadedBytes: downloaded,
                 totalBytes,
@@ -502,7 +517,10 @@ export function installDownloadedAppUpdate(onBeforeDaemonExit?: () => void): {
       const child = spawn(filePath, [], { detached: true, stdio: 'ignore' });
       child.unref();
     } else {
-      const child = spawn('xdg-open', [path.dirname(filePath)], { detached: true, stdio: 'ignore' });
+      const child = spawn('xdg-open', [path.dirname(filePath)], {
+        detached: true,
+        stdio: 'ignore'
+      });
       child.unref();
     }
     return {

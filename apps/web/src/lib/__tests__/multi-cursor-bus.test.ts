@@ -88,7 +88,10 @@ describe('multiCursorBus & experimental lab defaults', () => {
   });
 
   it('extracts real streaming preview progress from html-preview source code', () => {
-    const stats = extractStreamingPreviewActivity('<style>.card{display:flex}</style><div class="card"></div>', 'zh');
+    const stats = extractStreamingPreviewActivity(
+      '<style>.card{display:flex}</style><div class="card"></div>',
+      'zh'
+    );
     expect(stats.currentAction).toContain('第 1 行');
     expect(stats.recentActions).toContain('生成页面样式');
     expect(stats.recentActions).toContain('构建页面结构');

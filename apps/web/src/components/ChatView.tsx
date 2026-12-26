@@ -25,7 +25,12 @@ import { useEffect, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { api } from '../api';
 import { useI18n } from '../i18n';
-import { SILK_EXIT_EASE, silkPanelSpring, silkSnappySpring, taskSwitchVariants } from '../lib/motion';
+import {
+  SILK_EXIT_EASE,
+  silkPanelSpring,
+  silkSnappySpring,
+  taskSwitchVariants
+} from '../lib/motion';
 import { usePhasorStore } from '../store';
 import { AgentBrandIcon, ModelBrandIcon } from './AgentBrandIcon';
 import { MergeWorktreeModal } from './MergeWorktreeModal';
@@ -80,7 +85,9 @@ export function ChatView({ onMobileBack }: { onMobileBack?: () => void } = {}) {
   const [splitMode, setSplitMode] = useState(false);
 
   const task = tasks.find((item) => item.id === selectedTaskId);
-  const parentTask = task?.parentTaskId ? tasks.find((item) => item.id === task.parentTaskId) : null;
+  const parentTask = task?.parentTaskId
+    ? tasks.find((item) => item.id === task.parentTaskId)
+    : null;
   const rootTopic = parentTask ?? task ?? null;
   const childSubTopics = rootTopic
     ? tasks.filter((item) => item.parentTaskId === rootTopic.id && !item.archived)
@@ -231,7 +238,9 @@ export function ChatView({ onMobileBack }: { onMobileBack?: () => void } = {}) {
               <span className="mb-2 flex h-7 w-7 items-center justify-center rounded-lg bg-slate-100 text-slate-600 transition group-hover:bg-slate-900 group-hover:text-white">
                 <Play className="h-3.5 w-3.5" />
               </span>
-              <div className="text-[12.5px] font-semibold text-slate-800">{t.chat.demoTreeTitle}</div>
+              <div className="text-[12.5px] font-semibold text-slate-800">
+                {t.chat.demoTreeTitle}
+              </div>
               <p className="mt-0.5 line-clamp-2 text-[11.5px] leading-relaxed text-slate-400">
                 {t.chat.demoTreeDesc}
               </p>
@@ -245,7 +254,9 @@ export function ChatView({ onMobileBack }: { onMobileBack?: () => void } = {}) {
               <span className="mb-2 flex h-7 w-7 items-center justify-center rounded-lg bg-slate-100 text-slate-600 transition group-hover:bg-slate-900 group-hover:text-white">
                 <ArrowRightLeft className="h-3.5 w-3.5" />
               </span>
-              <div className="text-[12.5px] font-semibold text-slate-800">{t.chat.demoQuotaTitle}</div>
+              <div className="text-[12.5px] font-semibold text-slate-800">
+                {t.chat.demoQuotaTitle}
+              </div>
               <p className="mt-0.5 line-clamp-2 text-[11.5px] leading-relaxed text-slate-400">
                 {t.chat.demoQuotaDesc}
               </p>
@@ -258,7 +269,9 @@ export function ChatView({ onMobileBack }: { onMobileBack?: () => void } = {}) {
               <span className="mb-2 flex h-7 w-7 items-center justify-center rounded-lg bg-slate-100 text-slate-600 transition group-hover:bg-slate-900 group-hover:text-white">
                 <Plus className="h-3.5 w-3.5" />
               </span>
-              <div className="text-[12.5px] font-semibold text-slate-800">{t.chat.demoCustomTitle}</div>
+              <div className="text-[12.5px] font-semibold text-slate-800">
+                {t.chat.demoCustomTitle}
+              </div>
               <p className="mt-0.5 line-clamp-2 text-[11.5px] leading-relaxed text-slate-400">
                 {t.chat.demoCustomDesc}
               </p>
@@ -536,7 +549,9 @@ export function ChatView({ onMobileBack }: { onMobileBack?: () => void } = {}) {
             <span className="text-slate-300">·</span>
             <span className="inline-flex shrink-0 items-center gap-1 text-slate-500">
               <AgentBrandIcon agentId={task.activeAgentId} size={12} />
-              <span>{agents.find((a) => a.id === task.activeAgentId)?.label ?? task.activeAgentId}</span>
+              <span>
+                {agents.find((a) => a.id === task.activeAgentId)?.label ?? task.activeAgentId}
+              </span>
             </span>
           </div>
 
@@ -602,7 +617,11 @@ export function ChatView({ onMobileBack }: { onMobileBack?: () => void } = {}) {
                 <button
                   type="button"
                   onClick={() => setSplitMode((v) => !v)}
-                  title={locale === 'zh' ? '同工作区分屏并排查看主控与协作 Agent' : 'Split view coordinator & workers'}
+                  title={
+                    locale === 'zh'
+                      ? '同工作区分屏并排查看主控与协作 Agent'
+                      : 'Split view coordinator & workers'
+                  }
                   className={`hidden shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2 py-1 text-[11.5px] font-medium transition md:inline-flex ${
                     splitMode
                       ? 'bg-slate-900 text-white shadow-2xs'
@@ -764,7 +783,9 @@ export function ChatView({ onMobileBack }: { onMobileBack?: () => void } = {}) {
             const isActive = member.id === task.id;
             const isMemberRunning =
               member.status === 'running' ||
-              (runsByTask[member.id] ?? []).some((r) => r.status === 'running' || r.status === 'queued');
+              (runsByTask[member.id] ?? []).some(
+                (r) => r.status === 'running' || r.status === 'queued'
+              );
             return (
               <button
                 key={member.id}
@@ -810,7 +831,9 @@ export function ChatView({ onMobileBack }: { onMobileBack?: () => void } = {}) {
               setForkFromNodeId(null);
               setSubTopicModalOpen(true);
             }}
-            title={locale === 'zh' ? '在当前工作区添加协作 Agent' : 'Add collaborating worker agent'}
+            title={
+              locale === 'zh' ? '在当前工作区添加协作 Agent' : 'Add collaborating worker agent'
+            }
             className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-dashed border-slate-300 px-2 py-1 text-[10.5px] font-medium text-slate-500 transition hover:border-sky-300 hover:bg-white hover:text-sky-700"
           >
             <Plus className="h-3 w-3" />
@@ -865,11 +888,16 @@ export function ChatView({ onMobileBack }: { onMobileBack?: () => void } = {}) {
                         (r) => r.status === 'running'
                       );
                       return (
-                        <div key={worker.id} className="flex min-h-0 flex-1 flex-col overflow-hidden">
+                        <div
+                          key={worker.id}
+                          className="flex min-h-0 flex-1 flex-col overflow-hidden"
+                        >
                           <div className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-200/75 bg-slate-50/90 px-3 py-1.5 text-[11px]">
                             <div className="flex min-w-0 items-center gap-1.5">
                               <AgentBrandIcon agentId={worker.activeAgentId} size={13} />
-                              <span className="truncate font-semibold text-slate-800">{worker.title}</span>
+                              <span className="truncate font-semibold text-slate-800">
+                                {worker.title}
+                              </span>
                               <span className="rounded bg-white px-1.5 py-0 font-mono text-[9.5px] text-slate-500 ring-1 ring-slate-200/70">
                                 {worker.activeAgentId}
                               </span>

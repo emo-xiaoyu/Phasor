@@ -1,4 +1,9 @@
-import type { BrowserProfile, BrowserRecipeSummary, BrowserTabSummary, Task } from '@phasor/protocol';
+import type {
+  BrowserProfile,
+  BrowserRecipeSummary,
+  BrowserTabSummary,
+  Task
+} from '@phasor/protocol';
 import {
   ArrowLeft,
   ArrowRight,
@@ -31,8 +36,8 @@ import { type FormEvent, type ReactNode, useCallback, useEffect, useRef, useStat
 import { api, openExternalBrowserUrl } from '../api';
 import { useI18n } from '../i18n';
 import {
-  type ElectronWebviewElement,
   clearPendingBrowserUrl,
+  type ElectronWebviewElement,
   emitBrowserConsoleEntry,
   getPendingBrowserUrl,
   markWebviewDomReady,
@@ -44,12 +49,12 @@ import {
   formatPickedElementForPrompt,
   formatPickedElementSummary,
   formatSourceLocation,
-  parsePickerConsoleMessage,
   type PickedBrowserElement,
-  type PickerConsoleEvent
+  type PickerConsoleEvent,
+  parsePickerConsoleMessage
 } from '../lib/browserElementPicker';
-import { usePhasorStore } from '../store';
 import { extractRealRunActivity } from '../lib/multiCursorBus';
+import { usePhasorStore } from '../store';
 import {
   BrowserHeatmapReplayLayer,
   BrowserLabToolbarPills,
@@ -320,11 +325,7 @@ interface BrowserWorkbenchPaneProps {
   header?: ReactNode;
 }
 
-export function BrowserWorkbenchPane({
-  task,
-  selectedTaskId,
-  header
-}: BrowserWorkbenchPaneProps) {
+export function BrowserWorkbenchPane({ task, selectedTaskId, header }: BrowserWorkbenchPaneProps) {
   const { locale, t } = useI18n();
   const isZh = locale === 'zh';
   const isElectron = Boolean(window.phasorDesktop?.isElectron);
@@ -337,8 +338,7 @@ export function BrowserWorkbenchPane({
   const defaultProfile =
     profiles.find((p) => p.id === browserSkillSettings?.defaultProfileId) ?? profiles[0]!;
   const [selectedProfileId, setSelectedProfileId] = useState<string>(defaultProfile.id);
-  const activeProfile =
-    profiles.find((p) => p.id === selectedProfileId) ?? defaultProfile;
+  const activeProfile = profiles.find((p) => p.id === selectedProfileId) ?? defaultProfile;
 
   const [tabs, setTabs] = useState<BrowserTabItem[]>(() => {
     const initialUrl = normalizeInputUrl(getPendingBrowserUrl() || task?.previewUrl || '');
@@ -373,7 +373,9 @@ export function BrowserWorkbenchPane({
   const [stoppingBrowser, setStoppingBrowser] = useState(false);
   const [approvalBusyId, setApprovalBusyId] = useState<string | null>(null);
   const [showTimeline, setShowTimeline] = useState(false);
-  const [viewportPreset, setViewportPreset] = useState<'default' | 'desktop' | 'tablet' | 'mobile'>('default');
+  const [viewportPreset, setViewportPreset] = useState<'default' | 'desktop' | 'tablet' | 'mobile'>(
+    'default'
+  );
   const [hudNowMs, setHudNowMs] = useState<number>(() => Date.now());
 
   const browserControlByTask = usePhasorStore((s) => s.browserControlByTask);
@@ -393,8 +395,12 @@ export function BrowserWorkbenchPane({
   const attachPickedBrowserElement = usePhasorStore((s) => s.attachPickedBrowserElement);
   const insertTextIntoComposer = usePhasorStore((s) => s.insertTextIntoComposer);
   const openFileInInspector = usePhasorStore((s) => s.openFileInInspector);
-  const taskRuns = usePhasorStore((s) => (selectedTaskId ? s.runsByTask[selectedTaskId] : undefined));
-  const taskNodes = usePhasorStore((s) => (selectedTaskId ? s.nodesByTask[selectedTaskId] : undefined));
+  const taskRuns = usePhasorStore((s) =>
+    selectedTaskId ? s.runsByTask[selectedTaskId] : undefined
+  );
+  const taskNodes = usePhasorStore((s) =>
+    selectedTaskId ? s.nodesByTask[selectedTaskId] : undefined
+  );
   const activeRun = taskRuns?.find((r) => r.status === 'running') ?? null;
   const hasRealBrowserActivity = Boolean(
     activeRun && extractRealRunActivity(taskNodes, activeRun.id, locale).hasBrowserActivity
@@ -551,7 +557,9 @@ export function BrowserWorkbenchPane({
         : await api.takeBrowserControl({
             taskId: selectedTaskId ?? undefined,
             tabId: activeTab?.id,
-            reason: isZh ? '用户在浏览器面板手动接管页面' : 'User manually took control in browser pane'
+            reason: isZh
+              ? '用户在浏览器面板手动接管页面'
+              : 'User manually took control in browser pane'
           });
       usePhasorStore.setState((s) => ({
         browserControlByTask: {
@@ -585,14 +593,17 @@ export function BrowserWorkbenchPane({
     setSavingRecipe(true);
     setRecipeStatus(null);
     try {
-      const slug = `qa-${(activeTab?.title || 'flow')
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, '-')
-        .replace(/^-|-$/g, '')
-        .slice(0, 24) || 'flow'}-${Date.now().toString(36).slice(-4)}`;
+      const slug = `qa-${
+        (activeTab?.title || 'flow')
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, '-')
+          .replace(/^-|-$/g, '')
+          .slice(0, 24) || 'flow'
+      }-${Date.now().toString(36).slice(-4)}`;
       const saved = await api.saveBrowserRecipe({
         name: slug,
-        description: `${activeTab?.title || 'Browser flow'} (${activeTab?.currentUrl || ''})`.trim(),
+        description:
+          `${activeTab?.title || 'Browser flow'} (${activeTab?.currentUrl || ''})`.trim(),
         fromTrace: true,
         taskId: selectedTaskId ?? undefined
       });
@@ -657,10 +668,38 @@ export function BrowserWorkbenchPane({
       if (prev.length > 0) return prev;
       const now = Date.now();
       return [
-        { id: `demo-1-${now}`, x: 110, y: 74, action: 'inspect', label: isZh ? '检查导航栏' : 'Inspect nav', timestamp: now },
-        { id: `demo-2-${now}`, x: 240, y: 165, action: 'click', label: isZh ? '点击主卡片' : 'Click card', timestamp: now + 1 },
-        { id: `demo-3-${now}`, x: 180, y: 260, action: 'type', label: isZh ? '输入测试数据' : 'Type input', timestamp: now + 2 },
-        { id: `demo-4-${now}`, x: 310, y: 315, action: 'click', label: isZh ? '点击提交按钮' : 'Click submit', timestamp: now + 3 }
+        {
+          id: `demo-1-${now}`,
+          x: 110,
+          y: 74,
+          action: 'inspect',
+          label: isZh ? '检查导航栏' : 'Inspect nav',
+          timestamp: now
+        },
+        {
+          id: `demo-2-${now}`,
+          x: 240,
+          y: 165,
+          action: 'click',
+          label: isZh ? '点击主卡片' : 'Click card',
+          timestamp: now + 1
+        },
+        {
+          id: `demo-3-${now}`,
+          x: 180,
+          y: 260,
+          action: 'type',
+          label: isZh ? '输入测试数据' : 'Type input',
+          timestamp: now + 2
+        },
+        {
+          id: `demo-4-${now}`,
+          x: 310,
+          y: 315,
+          action: 'click',
+          label: isZh ? '点击提交按钮' : 'Click submit',
+          timestamp: now + 3
+        }
       ];
     });
     setReplayingHeatmap(true);
@@ -697,7 +736,9 @@ export function BrowserWorkbenchPane({
 
   const stopElementPicker = useCallback(async () => {
     setIsPicking(false);
-    const wv = webviewMapRef.current.get(activeTabIdRef.current) as unknown as ElectronWebviewElement | null;
+    const wv = webviewMapRef.current.get(
+      activeTabIdRef.current
+    ) as unknown as ElectronWebviewElement | null;
     if (wv?.executeJavaScript) {
       try {
         await wv.executeJavaScript(buildElementPickerStopScript());
@@ -715,7 +756,9 @@ export function BrowserWorkbenchPane({
       setTimeout(() => setPickerNotice(null), 3200);
       return;
     }
-    const wv = webviewMapRef.current.get(activeTabIdRef.current) as unknown as ElectronWebviewElement | null;
+    const wv = webviewMapRef.current.get(
+      activeTabIdRef.current
+    ) as unknown as ElectronWebviewElement | null;
     if (!wv?.executeJavaScript) {
       setPickerNotice(t.inspector.previewEmpty);
       setTimeout(() => setPickerNotice(null), 3000);
@@ -726,7 +769,11 @@ export function BrowserWorkbenchPane({
       setIsPicking(true);
     } catch {
       setIsPicking(false);
-      setPickerNotice(isZh ? '页面尚未加载完成，请稍后重试拾取。' : 'Page is still loading. Try picking again in a moment.');
+      setPickerNotice(
+        isZh
+          ? '页面尚未加载完成，请稍后重试拾取。'
+          : 'Page is still loading. Try picking again in a moment.'
+      );
       setTimeout(() => setPickerNotice(null), 3000);
     }
   }, [isElectron, isZh, t.inspector.pickElementUnsupported, t.inspector.previewEmpty]);
@@ -1086,7 +1133,9 @@ export function BrowserWorkbenchPane({
             targetTabId = boundValid;
             navigateTab(targetTabId, url);
           } else {
-            const currentActiveTab = tabsRef.current.find((tItem) => tItem.id === activeTabIdRef.current);
+            const currentActiveTab = tabsRef.current.find(
+              (tItem) => tItem.id === activeTabIdRef.current
+            );
             // Reuse an empty initial tab; otherwise open a dedicated task-scoped tab without stealing focus
             if (currentActiveTab && !currentActiveTab.srcUrl && currentActiveTab.owner === 'user') {
               targetTabId = currentActiveTab.id;
@@ -1453,7 +1502,8 @@ export function BrowserWorkbenchPane({
               <ShieldAlert className="h-4 w-4 shrink-0 text-sky-600" />
               <div className="min-w-0">
                 <div className="font-semibold text-slate-900">
-                  {t.inspector.browserOriginApprovalTitle} · <span className="font-mono text-sky-700">{req.origin}</span>
+                  {t.inspector.browserOriginApprovalTitle} ·{' '}
+                  <span className="font-mono text-sky-700">{req.origin}</span>
                 </div>
                 <div className="truncate font-mono text-[10px] text-slate-500">{req.url}</div>
               </div>
@@ -1550,7 +1600,10 @@ export function BrowserWorkbenchPane({
                         {item.durationMs}ms
                       </span>
                     </div>
-                    <div className="mt-0.5 line-clamp-2 font-medium text-slate-800" title={item.summary}>
+                    <div
+                      className="mt-0.5 line-clamp-2 font-medium text-slate-800"
+                      title={item.summary}
+                    >
                       {item.summary}
                     </div>
                     {item.error && (
@@ -1559,7 +1612,10 @@ export function BrowserWorkbenchPane({
                       </div>
                     )}
                     {item.url && (
-                      <div className="mt-1 truncate font-mono text-[9px] text-slate-400" title={item.url}>
+                      <div
+                        className="mt-1 truncate font-mono text-[9px] text-slate-400"
+                        title={item.url}
+                      >
                         {item.url}
                       </div>
                     )}
@@ -1598,7 +1654,9 @@ export function BrowserWorkbenchPane({
                             <Play className="h-2.5 w-2.5" />
                           )}
                           <span>
-                            {isRunning ? t.inspector.browserRecipeRunning : t.inspector.browserRecipeReplayBtn}
+                            {isRunning
+                              ? t.inspector.browserRecipeRunning
+                              : t.inspector.browserRecipeReplayBtn}
                           </span>
                         </button>
                       </div>
@@ -1684,7 +1742,9 @@ export function BrowserWorkbenchPane({
                     className="inline-flex max-w-[260px] items-center gap-1 truncate rounded-md border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 font-mono text-[10px] font-medium text-emerald-800 transition hover:bg-emerald-100"
                   >
                     <FileCode2 className="h-3 w-3 shrink-0 text-emerald-600" />
-                    <span className="truncate">{formatSourceLocation(pickedElement.frameworkSource)}</span>
+                    <span className="truncate">
+                      {formatSourceLocation(pickedElement.frameworkSource)}
+                    </span>
                   </button>
                 )}
               </div>
@@ -1720,8 +1780,14 @@ export function BrowserWorkbenchPane({
                   onClick={() => void handleCopyPicked(pickedElement)}
                   className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[10.5px] font-medium text-slate-600 transition hover:bg-slate-100"
                 >
-                  {copiedPicked ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
-                  <span>{copiedPicked ? t.inspector.pickedCopiedBtn : t.inspector.pickedCopyBtn}</span>
+                  {copiedPicked ? (
+                    <Check className="h-3 w-3 text-emerald-600" />
+                  ) : (
+                    <Copy className="h-3 w-3" />
+                  )}
+                  <span>
+                    {copiedPicked ? t.inspector.pickedCopiedBtn : t.inspector.pickedCopyBtn}
+                  </span>
                 </button>
                 <button
                   type="button"
@@ -1737,7 +1803,16 @@ export function BrowserWorkbenchPane({
               <span className="max-w-full truncate rounded bg-white px-1.5 py-0.5 font-mono text-slate-700 ring-1 ring-slate-200/80">
                 {pickedElement.selector}
               </span>
-              {(['display', 'font-size', 'color', 'background-color', 'padding', 'border-radius'] as const)
+              {(
+                [
+                  'display',
+                  'font-size',
+                  'color',
+                  'background-color',
+                  'padding',
+                  'border-radius'
+                ] as const
+              )
                 .filter((prop) => pickedElement.computedStyles[prop])
                 .slice(0, 5)
                 .map((prop) => (
@@ -1840,7 +1915,12 @@ export function BrowserWorkbenchPane({
                 </span>
                 {currentActivity.startedAt && (
                   <span className="shrink-0 font-mono text-[10.5px] text-slate-500">
-                    ({Math.max(0, Math.floor((hudNowMs - Date.parse(currentActivity.startedAt)) / 1000))}s)
+                    (
+                    {Math.max(
+                      0,
+                      Math.floor((hudNowMs - Date.parse(currentActivity.startedAt)) / 1000)
+                    )}
+                    s)
                   </span>
                 )}
                 {currentActivity.stepCount > 0 && (
@@ -1860,7 +1940,9 @@ export function BrowserWorkbenchPane({
                 >
                   <Square className="h-3 w-3 fill-current" />
                   <span>
-                    {stoppingBrowser ? t.inspector.browserHudStopping : t.inspector.browserHudStopBtn}
+                    {stoppingBrowser
+                      ? t.inspector.browserHudStopping
+                      : t.inspector.browserHudStopBtn}
                   </span>
                 </button>
                 <button
@@ -1920,7 +2002,9 @@ export function BrowserWorkbenchPane({
               icon: <RefreshCw className="h-3.5 w-3.5 text-slate-500" />,
               onSelect: () => {
                 setActiveTabId(targetTab.id);
-                const wv = webviewMapRef.current.get(targetTab.id) as unknown as ElectronWebviewElement | undefined;
+                const wv = webviewMapRef.current.get(targetTab.id) as unknown as
+                  | ElectronWebviewElement
+                  | undefined;
                 if (wv?.reload) {
                   wv.reload();
                 } else if (tabUrl) {

@@ -1,6 +1,6 @@
 import {
-  getTokenPlanTiersForPreset,
   type AgentId,
+  getTokenPlanTiersForPreset,
   type ProtocolBaseUrls,
   type ProviderModelSpec,
   type ProviderProtocol,
@@ -11,7 +11,6 @@ import {
 import {
   Activity,
   Check,
-  Cloud,
   Download,
   Layers,
   Plus,
@@ -52,7 +51,14 @@ const PROVIDER_PRESETS: ProviderPreset[] = [
     },
     badge: '火山',
     defaultModels: [
-      { id: 'doubao-seed-code', label: 'Doubao Seed Code', contextWindow: '256k', maxOutput: '16k', reasoningEfforts: ['low', 'high'], supportsVision: true }
+      {
+        id: 'doubao-seed-code',
+        label: 'Doubao Seed Code',
+        contextWindow: '256k',
+        maxOutput: '16k',
+        reasoningEfforts: ['low', 'high'],
+        supportsVision: true
+      }
     ],
     defaultTargets: ['claude', 'codex', 'opencode', 'pi', 'omp', 'dsh', 'codebuddy']
   },
@@ -68,7 +74,14 @@ const PROVIDER_PRESETS: ProviderPreset[] = [
     },
     badge: '火山',
     defaultModels: [
-      { id: 'ark-code-latest', label: 'Ark Code Latest', contextWindow: '256k', maxOutput: '16k', reasoningEfforts: ['low', 'high'], supportsVision: false }
+      {
+        id: 'ark-code-latest',
+        label: 'Ark Code Latest',
+        contextWindow: '256k',
+        maxOutput: '16k',
+        reasoningEfforts: ['low', 'high'],
+        supportsVision: false
+      }
     ],
     defaultTargets: ['claude', 'codex', 'opencode', 'pi', 'omp', 'dsh', 'codebuddy']
   },
@@ -84,8 +97,22 @@ const PROVIDER_PRESETS: ProviderPreset[] = [
     },
     badge: 'GLM',
     defaultModels: [
-      { id: 'glm-5', label: 'GLM-5', contextWindow: '200k', maxOutput: '16k', reasoningEfforts: ['low', 'high'], supportsVision: true },
-      { id: 'glm-4.5-air', label: 'GLM-4.5 Air', contextWindow: '128k', maxOutput: '8k', reasoningEfforts: [], supportsVision: false }
+      {
+        id: 'glm-5',
+        label: 'GLM-5',
+        contextWindow: '200k',
+        maxOutput: '16k',
+        reasoningEfforts: ['low', 'high'],
+        supportsVision: true
+      },
+      {
+        id: 'glm-4.5-air',
+        label: 'GLM-4.5 Air',
+        contextWindow: '128k',
+        maxOutput: '8k',
+        reasoningEfforts: [],
+        supportsVision: false
+      }
     ],
     defaultTargets: ['claude', 'codex', 'opencode', 'pi', 'omp', 'dsh', 'codebuddy']
   },
@@ -101,9 +128,30 @@ const PROVIDER_PRESETS: ProviderPreset[] = [
     },
     badge: 'Z',
     defaultModels: [
-      { id: 'glm-5.4', label: 'GLM-5.4', contextWindow: '1M', maxOutput: '16k', reasoningEfforts: ['low', 'medium', 'high'], supportsVision: true },
-      { id: 'glm-5.3', label: 'GLM-5.3', contextWindow: '1M', maxOutput: '16k', reasoningEfforts: ['low', 'medium', 'high'], supportsVision: true },
-      { id: 'glm-5.3-flash', label: 'GLM-5.3 Flash', contextWindow: '1M', maxOutput: '16k', reasoningEfforts: ['low', 'medium', 'high'], supportsVision: false }
+      {
+        id: 'glm-5.4',
+        label: 'GLM-5.4',
+        contextWindow: '1M',
+        maxOutput: '16k',
+        reasoningEfforts: ['low', 'medium', 'high'],
+        supportsVision: true
+      },
+      {
+        id: 'glm-5.3',
+        label: 'GLM-5.3',
+        contextWindow: '1M',
+        maxOutput: '16k',
+        reasoningEfforts: ['low', 'medium', 'high'],
+        supportsVision: true
+      },
+      {
+        id: 'glm-5.3-flash',
+        label: 'GLM-5.3 Flash',
+        contextWindow: '1M',
+        maxOutput: '16k',
+        reasoningEfforts: ['low', 'medium', 'high'],
+        supportsVision: false
+      }
     ],
     defaultTargets: ['claude', 'codex', 'opencode', 'pi', 'omp', 'dsh', 'codebuddy']
   },
@@ -119,7 +167,14 @@ const PROVIDER_PRESETS: ProviderPreset[] = [
     },
     badge: 'K',
     defaultModels: [
-      { id: 'kimi-for-coding', label: 'Kimi For Coding', contextWindow: '256k', maxOutput: '16k', reasoningEfforts: ['medium', 'high'], supportsVision: true }
+      {
+        id: 'kimi-for-coding',
+        label: 'Kimi For Coding',
+        contextWindow: '256k',
+        maxOutput: '16k',
+        reasoningEfforts: ['medium', 'high'],
+        supportsVision: true
+      }
     ],
     defaultTargets: ['claude', 'codex', 'opencode', 'pi', 'omp', 'dsh', 'codebuddy']
   },
@@ -134,7 +189,14 @@ const PROVIDER_PRESETS: ProviderPreset[] = [
     },
     badge: 'MM',
     defaultModels: [
-      { id: 'MiniMax-M2.5', label: 'MiniMax M2.5', contextWindow: '200k', maxOutput: '16k', reasoningEfforts: ['low', 'high'], supportsVision: false }
+      {
+        id: 'MiniMax-M2.5',
+        label: 'MiniMax M2.5',
+        contextWindow: '200k',
+        maxOutput: '16k',
+        reasoningEfforts: ['low', 'high'],
+        supportsVision: false
+      }
     ],
     defaultTargets: ['claude', 'opencode', 'pi', 'omp', 'dsh', 'codebuddy']
   },
@@ -149,7 +211,14 @@ const PROVIDER_PRESETS: ProviderPreset[] = [
     },
     badge: 'MM',
     defaultModels: [
-      { id: 'MiniMax-M2.5', label: 'MiniMax M2.5', contextWindow: '200k', maxOutput: '16k', reasoningEfforts: ['low', 'high'], supportsVision: false }
+      {
+        id: 'MiniMax-M2.5',
+        label: 'MiniMax M2.5',
+        contextWindow: '200k',
+        maxOutput: '16k',
+        reasoningEfforts: ['low', 'high'],
+        supportsVision: false
+      }
     ],
     defaultTargets: ['claude', 'opencode', 'pi', 'omp', 'dsh', 'codebuddy']
   },
@@ -165,7 +234,14 @@ const PROVIDER_PRESETS: ProviderPreset[] = [
     },
     badge: '百炼',
     defaultModels: [
-      { id: 'qwen3-coder-plus', label: 'Qwen3 Coder Plus', contextWindow: '256k', maxOutput: '16k', reasoningEfforts: ['medium', 'high'], supportsVision: false }
+      {
+        id: 'qwen3-coder-plus',
+        label: 'Qwen3 Coder Plus',
+        contextWindow: '256k',
+        maxOutput: '16k',
+        reasoningEfforts: ['medium', 'high'],
+        supportsVision: false
+      }
     ],
     defaultTargets: ['claude', 'codex', 'opencode', 'pi', 'omp', 'dsh', 'codebuddy']
   },
@@ -180,8 +256,22 @@ const PROVIDER_PRESETS: ProviderPreset[] = [
     },
     badge: 'DS',
     defaultModels: [
-      { id: 'deepseek-chat', label: 'DeepSeek V3', contextWindow: '128k', maxOutput: '8k', reasoningEfforts: [], supportsVision: false },
-      { id: 'deepseek-reasoner', label: 'DeepSeek R1', contextWindow: '128k', maxOutput: '16k', reasoningEfforts: ['high'], supportsVision: false }
+      {
+        id: 'deepseek-chat',
+        label: 'DeepSeek V3',
+        contextWindow: '128k',
+        maxOutput: '8k',
+        reasoningEfforts: [],
+        supportsVision: false
+      },
+      {
+        id: 'deepseek-reasoner',
+        label: 'DeepSeek R1',
+        contextWindow: '128k',
+        maxOutput: '16k',
+        reasoningEfforts: ['high'],
+        supportsVision: false
+      }
     ],
     defaultTargets: ['claude', 'opencode', 'pi', 'omp', 'dsh', 'codebuddy']
   },
@@ -358,7 +448,11 @@ export function ProvidersHubTab() {
           verified: true
         };
         setDraft(updatedDraft);
-        if (updatedDraft.apiKey || updatedDraft.hasApiKey || providers.some((p) => p.id === updatedDraft.id)) {
+        if (
+          updatedDraft.apiKey ||
+          updatedDraft.hasApiKey ||
+          providers.some((p) => p.id === updatedDraft.id)
+        ) {
           const exists = providers.some((p) => p.id === updatedDraft.id);
           const next = exists
             ? providers.map((p) => (p.id === updatedDraft.id ? updatedDraft : p))
@@ -408,7 +502,9 @@ export function ProvidersHubTab() {
       void refreshProviderBalances(true);
       setStatusMsg({
         ok: true,
-        text: isZh ? '服务商配置已保存到本地，已分发给勾选的 Agent' : 'Provider saved locally and distributed'
+        text: isZh
+          ? '服务商配置已保存到本地，已分发给勾选的 Agent'
+          : 'Provider saved locally and distributed'
       });
     } finally {
       setSaving(false);
@@ -506,9 +602,7 @@ export function ProvidersHubTab() {
                   </div>
                   <span
                     className={`shrink-0 rounded px-1.5 py-0.5 text-[9px] font-medium ${
-                      configured
-                        ? 'bg-emerald-50 text-emerald-700'
-                        : 'bg-slate-100 text-slate-400'
+                      configured ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-400'
                     }`}
                   >
                     {configured ? (isZh ? '已配置' : 'Ready') : isZh ? '未配置' : 'Unset'}
@@ -643,10 +737,14 @@ export function ProvidersHubTab() {
           <div className="sm:col-span-2 rounded-xl border border-slate-200/80 bg-slate-50/70 p-3">
             <div className="mb-2 flex items-center justify-between">
               <span className="text-[11px] font-semibold text-slate-700">
-                {isZh ? '多协议接口地址（按 Agent 协议自动路由）' : 'Multi-Protocol Endpoints (Auto-Routed per Agent)'}
+                {isZh
+                  ? '多协议接口地址（按 Agent 协议自动路由）'
+                  : 'Multi-Protocol Endpoints (Auto-Routed per Agent)'}
               </span>
               <span className="text-[10px] text-slate-400">
-                {isZh ? '可同时填写三种协议，自动匹配 Claude / Codex / DSH 等' : 'Configure up to 3 protocols for simultaneous agent distribution'}
+                {isZh
+                  ? '可同时填写三种协议，自动匹配 Claude / Codex / DSH 等'
+                  : 'Configure up to 3 protocols for simultaneous agent distribution'}
               </span>
             </div>
             <div className="grid grid-cols-1 gap-2">
@@ -674,7 +772,10 @@ export function ProvidersHubTab() {
                     ? draft.baseUrl
                     : (draft.protocolBaseUrls?.[entry.key] ?? '');
                 return (
-                  <div key={entry.key} className="flex flex-col gap-1 sm:flex-row sm:items-center sm:gap-2">
+                  <div
+                    key={entry.key}
+                    className="flex flex-col gap-1 sm:flex-row sm:items-center sm:gap-2"
+                  >
                     <div className="w-44 shrink-0 text-[10.5px]">
                       <span className="font-medium text-slate-700">{entry.label}</span>
                       <span className="ml-1 text-[9.5px] text-slate-400">({entry.hint})</span>
@@ -737,7 +838,9 @@ export function ProvidersHubTab() {
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-800">
                   <Layers className="h-3.5 w-3.5 text-indigo-600" />
-                  <span>{isZh ? 'Token Plan 套餐档位与周期额度' : 'Token Plan Tier & Window Limits'}</span>
+                  <span>
+                    {isZh ? 'Token Plan 套餐档位与周期额度' : 'Token Plan Tier & Window Limits'}
+                  </span>
                 </div>
                 <span className="text-[10px] text-slate-400">
                   {isZh
@@ -930,7 +1033,15 @@ export function ProvidersHubTab() {
               className="inline-flex items-center gap-1 rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-1 text-[11px] font-semibold text-sky-700 hover:bg-sky-100 disabled:opacity-40"
             >
               <Download className="h-3 w-3" />
-              <span>{fetchingModels ? (isZh ? '拉取中...' : 'Fetching...') : isZh ? '从接口获取模型' : 'Fetch Models'}</span>
+              <span>
+                {fetchingModels
+                  ? isZh
+                    ? '拉取中...'
+                    : 'Fetching...'
+                  : isZh
+                    ? '从接口获取模型'
+                    : 'Fetch Models'}
+              </span>
             </button>
           </div>
 
@@ -1083,11 +1194,13 @@ export function ProvidersHubTab() {
                 className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 font-mono text-[11px] text-slate-800 outline-none focus:border-sky-400 focus:bg-white"
               >
                 <option value="">{isZh ? '未指定' : 'None'}</option>
-                {draft.models.filter((m) => m.id).map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.id}
-                  </option>
-                ))}
+                {draft.models
+                  .filter((m) => m.id)
+                  .map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.id}
+                    </option>
+                  ))}
               </select>
             </div>
             <div>
@@ -1100,11 +1213,13 @@ export function ProvidersHubTab() {
                 className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 font-mono text-[11px] text-slate-800 outline-none focus:border-sky-400 focus:bg-white"
               >
                 <option value="">{isZh ? '未指定' : 'None'}</option>
-                {draft.models.filter((m) => m.id).map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.id}
-                  </option>
-                ))}
+                {draft.models
+                  .filter((m) => m.id)
+                  .map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.id}
+                    </option>
+                  ))}
               </select>
             </div>
           </div>
@@ -1147,7 +1262,13 @@ export function ProvidersHubTab() {
               className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-4 py-1.5 font-semibold text-white hover:bg-slate-800 disabled:opacity-40"
             >
               <Save className="h-3.5 w-3.5" />
-              {saving ? (isZh ? '保存中...' : 'Saving...') : isZh ? '保存并分发' : 'Save & Distribute'}
+              {saving
+                ? isZh
+                  ? '保存中...'
+                  : 'Saving...'
+                : isZh
+                  ? '保存并分发'
+                  : 'Save & Distribute'}
             </button>
           </div>
         </div>

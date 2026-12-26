@@ -1,6 +1,6 @@
 import {
-  DEFAULT_SETTINGS,
   type ApprovalRequest,
+  DEFAULT_SETTINGS,
   type EventNode,
   type Run,
   type Task,

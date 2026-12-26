@@ -322,7 +322,9 @@ export function compactAxSnapshotTree(opts: CompactSnapshotOptions): CompactSnap
       const raw = nodeMap.get(nodeId);
       if (!raw) return [];
 
-      const rawRoleLower = String(raw.role?.value ?? 'generic').trim().toLowerCase();
+      const rawRoleLower = String(raw.role?.value ?? 'generic')
+        .trim()
+        .toLowerCase();
       const role = normalizeRole(raw.role?.value);
       const backendNodeId =
         typeof raw.backendDOMNodeId === 'number' && raw.backendDOMNodeId > 0
@@ -459,14 +461,7 @@ export function compactAxSnapshotTree(opts: CompactSnapshotOptions): CompactSnap
 
       let assignedRef: string | undefined;
       if (isInteractive && backendNodeId) {
-        const entry = allocateRef(
-          frame.frameId,
-          frame.sessionId,
-          backendNodeId,
-          role,
-          name,
-          box
-        );
+        const entry = allocateRef(frame.frameId, frame.sessionId, backendNodeId, role, name, box);
         assignedRef = entry?.ref;
       }
 

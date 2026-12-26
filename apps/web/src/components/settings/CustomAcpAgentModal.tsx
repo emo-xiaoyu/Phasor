@@ -75,10 +75,7 @@ export function CustomAcpAgentModal({ open, onClose, onSaved }: CustomAcpAgentMo
     setErrorMsg(null);
   };
 
-  const parsedArgs = argsText
-    .trim()
-    .split(/\s+/)
-    .filter(Boolean);
+  const parsedArgs = argsText.trim().split(/\s+/).filter(Boolean);
 
   const handleProbe = async () => {
     if (!command.trim()) return;
@@ -155,8 +152,12 @@ export function CustomAcpAgentModal({ open, onClose, onSaved }: CustomAcpAgentMo
               <Plug className="h-4.5 w-4.5" />
             </div>
             <div>
-              <h3 className="text-sm font-bold text-slate-900">{t.settings.engines.customAcpModalTitle}</h3>
-              <p className="mt-0.5 text-[11px] text-slate-500">{t.settings.engines.customAcpModalSubtitle}</p>
+              <h3 className="text-sm font-bold text-slate-900">
+                {t.settings.engines.customAcpModalTitle}
+              </h3>
+              <p className="mt-0.5 text-[11px] text-slate-500">
+                {t.settings.engines.customAcpModalSubtitle}
+              </p>
             </div>
           </div>
           <button
@@ -310,7 +311,9 @@ export function CustomAcpAgentModal({ open, onClose, onSaved }: CustomAcpAgentMo
               ) : (
                 <Activity className="h-3.5 w-3.5 text-sky-600" />
               )}
-              <span>{probing ? t.settings.engines.probingAcp : t.settings.engines.probeAcpBtn}</span>
+              <span>
+                {probing ? t.settings.engines.probingAcp : t.settings.engines.probeAcpBtn}
+              </span>
             </button>
 
             <div className="flex items-center gap-2">

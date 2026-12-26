@@ -68,17 +68,12 @@ export function BotHomePanel({
   const pendingInbox = useMemo(
     () =>
       inbox.filter(
-        (item) =>
-          item.status === 'pending' &&
-          (item.botId === bot.id || item.kind === 'approval')
+        (item) => item.status === 'pending' && (item.botId === bot.id || item.kind === 'approval')
       ),
     [inbox, bot.id]
   );
 
-  const botJobs = useMemo(
-    () => jobs.filter((job) => job.botId === bot.id),
-    [jobs, bot.id]
-  );
+  const botJobs = useMemo(() => jobs.filter((job) => job.botId === bot.id), [jobs, bot.id]);
 
   const activeJobs = useMemo(
     () =>
@@ -157,9 +152,15 @@ export function BotHomePanel({
       case 'waiting_user':
         return { text: h.statusWaitingUser, cls: 'bg-amber-50 text-amber-700 border-amber-200' };
       case 'waiting_external':
-        return { text: h.statusWaitingExternal, cls: 'bg-violet-50 text-violet-700 border-violet-200' };
+        return {
+          text: h.statusWaitingExternal,
+          cls: 'bg-violet-50 text-violet-700 border-violet-200'
+        };
       case 'succeeded':
-        return { text: h.statusSucceeded, cls: 'bg-emerald-50 text-emerald-700 border-emerald-200' };
+        return {
+          text: h.statusSucceeded,
+          cls: 'bg-emerald-50 text-emerald-700 border-emerald-200'
+        };
       case 'recoverable_failed':
         return { text: h.statusRecoverable, cls: 'bg-amber-50 text-amber-800 border-amber-300' };
       case 'failed':
@@ -253,8 +254,7 @@ export function BotHomePanel({
           <div className="space-y-2">
             {pendingInbox.slice(0, 8).map((item) => {
               const isDiff =
-                item.metadata?.proposalKind === 'memory_upkeep' ||
-                item.detail.startsWith('--- a/');
+                item.metadata?.proposalKind === 'memory_upkeep' || item.detail.startsWith('--- a/');
               const isBusy = busyInboxId === item.id;
               return (
                 <div
@@ -271,8 +271,8 @@ export function BotHomePanel({
                           {item.title}
                         </span>
                       </div>
-                      {item.detail && (
-                        isDiff ? (
+                      {item.detail &&
+                        (isDiff ? (
                           <pre className="mt-1.5 max-h-28 overflow-auto rounded-lg border border-slate-200/80 bg-slate-50 p-2 font-mono text-[10px] leading-relaxed text-slate-700 whitespace-pre-wrap">
                             {item.detail}
                           </pre>
@@ -280,8 +280,7 @@ export function BotHomePanel({
                           <p className="mt-1 text-[10px] leading-relaxed text-slate-500">
                             {item.detail}
                           </p>
-                        )
-                      )}
+                        ))}
                     </div>
                     <button
                       type="button"
@@ -352,15 +351,14 @@ export function BotHomePanel({
             {activeJobs.slice(0, 6).map((job) => {
               const badge = statusBadge(job.status);
               return (
-                <div
-                  key={job.id}
-                  className="rounded-xl border border-slate-200/80 bg-white p-2.5"
-                >
+                <div key={job.id} className="rounded-xl border border-slate-200/80 bg-white p-2.5">
                   <div className="flex items-center justify-between gap-2">
                     <span className="truncate text-[11px] font-semibold text-slate-800">
                       {job.title}
                     </span>
-                    <span className={`shrink-0 rounded border px-1.5 py-0.5 text-[9px] font-semibold ${badge.cls}`}>
+                    <span
+                      className={`shrink-0 rounded border px-1.5 py-0.5 text-[9px] font-semibold ${badge.cls}`}
+                    >
                       {badge.text}
                     </span>
                   </div>
@@ -433,7 +431,9 @@ export function BotHomePanel({
                           ? `${Math.round(rule.intervalSec / 3600)}${isZh ? '小时' : 'h'}`
                           : `${Math.round(rule.intervalSec / 60)}${isZh ? '分钟' : 'm'}`
                         : 'Manual'}
-                      {trigger ? ` · ${h.runsToday} ${trigger.runsToday}/${trigger.maxRunsPerDay}` : ''}
+                      {trigger
+                        ? ` · ${h.runsToday} ${trigger.runsToday}/${trigger.maxRunsPerDay}`
+                        : ''}
                     </div>
                   </div>
                 </div>
@@ -474,10 +474,7 @@ export function BotHomePanel({
               const lastRun = latestRunByJobId.get(job.id);
               const canRetry = job.status === 'failed' || job.status === 'recoverable_failed';
               return (
-                <div
-                  key={job.id}
-                  className="rounded-xl border border-slate-200/80 bg-white p-2.5"
-                >
+                <div key={job.id} className="rounded-xl border border-slate-200/80 bg-white p-2.5">
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex min-w-0 items-center gap-1.5">
                       {job.status === 'succeeded' ? (
@@ -491,7 +488,9 @@ export function BotHomePanel({
                         {job.title}
                       </span>
                     </div>
-                    <span className={`shrink-0 rounded border px-1.5 py-0.5 text-[9px] font-semibold ${badge.cls}`}>
+                    <span
+                      className={`shrink-0 rounded border px-1.5 py-0.5 text-[9px] font-semibold ${badge.cls}`}
+                    >
                       {badge.text}
                     </span>
                   </div>

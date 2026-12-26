@@ -4,12 +4,12 @@ import {
   buildElementPickerStartScript,
   buildElementPickerStopScript,
   formatPickedElementForPrompt,
-  formatPickedElementsBatchForPrompt,
   formatPickedElementSummary,
+  formatPickedElementsBatchForPrompt,
   formatSourceLocation,
-  parsePickerConsoleMessage,
   PICKER_CONSOLE_PREFIX,
-  type PickedBrowserElement
+  type PickedBrowserElement,
+  parsePickerConsoleMessage
 } from '../browserElementPicker';
 
 function makeMockElement(overrides: Partial<PickedBrowserElement> = {}): PickedBrowserElement {
@@ -79,7 +79,9 @@ describe('browserElementPicker', () => {
     });
 
     expect(formatPickedElementSummary(selectEl)).toBe('SaveButton (<select#role-select>)');
-    expect(formatSourceLocation(selectEl.frameworkSource)).toBe('src/components/SaveButton.tsx:42:6');
+    expect(formatSourceLocation(selectEl.frameworkSource)).toBe(
+      'src/components/SaveButton.tsx:42:6'
+    );
 
     const zhPrompt = formatPickedElementForPrompt(selectEl, 'zh');
     expect(zhPrompt).toContain('精确源码位置');

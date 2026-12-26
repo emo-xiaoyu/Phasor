@@ -121,7 +121,9 @@ function pickFocalZonePoint(
   const zone = zones[(cursorIndex + Math.floor(Math.random() * zones.length)) % zones.length]!;
   const left = Math.round(padX + zone.rx * usableW + (Math.random() - 0.5) * 14);
   const top = Math.round(padY + zone.ry * usableH + (Math.random() - 0.5) * 12);
-  const rw = Math.round(clamp(zone.rw * usableW * (0.75 + Math.random() * 0.28), 54, usableW * 0.6));
+  const rw = Math.round(
+    clamp(zone.rw * usableW * (0.75 + Math.random() * 0.28), 54, usableW * 0.6)
+  );
   const rh = Math.round(clamp(zone.rh * usableH * (0.7 + Math.random() * 0.3), 26, usableH * 0.45));
 
   const x = clamp(
@@ -408,7 +410,14 @@ export function MultiCursorOverlay({
     ) {
       pushRipple(targetX, targetY, primary.color);
     }
-  }, [recentBrowserSignal, shouldRender, surface, actors, containerSize.width, containerSize.height]);
+  }, [
+    recentBrowserSignal,
+    shouldRender,
+    surface,
+    actors,
+    containerSize.width,
+    containerSize.height
+  ]);
 
   // Phase 1 (#7): Live Cursor Micro-Chat / Real Thought bubble (budget: strictly 1 active bubble at a time)
   useEffect(() => {
@@ -425,7 +434,11 @@ export function MultiCursorOverlay({
       }
       const primary = actors[0]!;
       const latestThought = realTelemetry.realThoughts[0]!;
-      setChatBubble({ id: `thought-${latestThought.slice(0, 12)}`, actorId: primary.id, text: latestThought });
+      setChatBubble({
+        id: `thought-${latestThought.slice(0, 12)}`,
+        actorId: primary.id,
+        text: latestThought
+      });
       const timer = setTimeout(() => setChatBubble(null), 3200);
       return () => clearTimeout(timer);
     }
@@ -468,7 +481,7 @@ export function MultiCursorOverlay({
 
     return () => {
       cancelled = true;
-      timers.forEach((t) => clearTimeout(t));
+      for (const t of timers) clearTimeout(t);
       setChatBubble(null);
     };
   }, [shouldRender, showCursorChat, actors, surface, locale, realTelemetry.realThoughts]);
@@ -522,8 +535,7 @@ export function MultiCursorOverlay({
             : null;
       } else if (hostEl && (surface === 'process' || surface === 'demo')) {
         const selector =
-          targetSelector ||
-          '[data-cursor-target], button, [role="button"], .trace-step-card, li';
+          targetSelector || '[data-cursor-target], button, [role="button"], .trace-step-card, li';
         const targets = measureDomTargets(hostEl, selector);
         if (targets.length > 0) {
           const picked =
@@ -579,8 +591,15 @@ export function MultiCursorOverlay({
 
           // Phase 1 (#1): Ephemeral sticky note on click — real tool/stream results only on live surfaces
           const notePool =
-            surface === 'demo' ? getStickyNoteSuggestions(surface, locale) : realTelemetry.realNotes;
-          if (showOpticalLinksAndNotes && notePool.length > 0 && index <= 1 && Math.random() < 0.55) {
+            surface === 'demo'
+              ? getStickyNoteSuggestions(surface, locale)
+              : realTelemetry.realNotes;
+          if (
+            showOpticalLinksAndNotes &&
+            notePool.length > 0 &&
+            index <= 1 &&
+            Math.random() < 0.55
+          ) {
             const noteText = pickRandom(notePool);
             const noteId = `note-${Date.now()}`;
             setStickyNote({
@@ -628,8 +647,8 @@ export function MultiCursorOverlay({
 
     return () => {
       cancelled = true;
-      timers.forEach((t) => clearTimeout(t));
-      intervals.forEach((iv) => clearInterval(iv));
+      for (const t of timers) clearTimeout(t);
+      for (const iv of intervals) clearInterval(iv);
     };
   }, [
     shouldRender,
@@ -778,7 +797,11 @@ export function MultiCursorOverlay({
                 6,
                 Math.max(10, containerSize.width - 76)
               ),
-              top: clamp(redlineRect.top + redlineRect.height + 4, 6, Math.max(10, containerSize.height - 20))
+              top: clamp(
+                redlineRect.top + redlineRect.height + 4,
+                6,
+                Math.max(10, containerSize.height - 20)
+              )
             }}
             className="absolute flex items-center gap-1 rounded bg-rose-500 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-white shadow-xs"
           >
@@ -789,7 +812,11 @@ export function MultiCursorOverlay({
           {/* Color swatch chip */}
           <div
             style={{
-              left: clamp(redlineRect.left + redlineRect.width - 54, 6, Math.max(10, containerSize.width - 68)),
+              left: clamp(
+                redlineRect.left + redlineRect.width - 54,
+                6,
+                Math.max(10, containerSize.width - 68)
+              ),
               top: clamp(redlineRect.top - 18, 4, Math.max(10, containerSize.height - 20))
             }}
             className="absolute flex items-center gap-1 rounded-full border border-slate-200/90 bg-white/95 px-1.5 py-0.5 font-mono text-[8.5px] font-semibold text-slate-700 shadow-2xs"

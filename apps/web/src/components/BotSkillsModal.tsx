@@ -230,13 +230,13 @@ export function BotSkillsModal({
               type="button"
               onClick={() => setTab('local')}
               className={`inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
-                tab === 'local'
-                  ? 'bg-slate-900 text-white'
-                  : 'text-slate-600 hover:bg-slate-200/60'
+                tab === 'local' ? 'bg-slate-900 text-white' : 'text-slate-600 hover:bg-slate-200/60'
               }`}
             >
               <FolderSearch className="h-3.5 w-3.5" />
-              <span>{isZh ? `本机已装 (${localSkills.length})` : `Local Skills (${localSkills.length})`}</span>
+              <span>
+                {isZh ? `本机已装 (${localSkills.length})` : `Local Skills (${localSkills.length})`}
+              </span>
             </button>
             <button
               type="button"
@@ -286,7 +286,9 @@ export function BotSkillsModal({
                     onClick={() => setTab('local')}
                     className="rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800"
                   >
-                    {isZh ? `从本机挑选 (${localSkills.length})` : `Pick Local (${localSkills.length})`}
+                    {isZh
+                      ? `从本机挑选 (${localSkills.length})`
+                      : `Pick Local (${localSkills.length})`}
                   </button>
                   <button
                     type="button"
@@ -385,7 +387,9 @@ export function BotSkillsModal({
                 <input
                   value={localQuery}
                   onChange={(e) => setLocalQuery(e.target.value)}
-                  placeholder={isZh ? '搜索本机已安装的 SKILL.md...' : 'Search local installed skills...'}
+                  placeholder={
+                    isZh ? '搜索本机已安装的 SKILL.md...' : 'Search local installed skills...'
+                  }
                   className="w-full rounded-xl border border-slate-200 bg-slate-50/70 py-2 pl-9 pr-3 text-xs text-slate-900 outline-none focus:border-sky-400 focus:bg-white"
                 />
               </div>
@@ -447,7 +451,9 @@ export function BotSkillsModal({
                             )}
                           </div>
                           <div className="mt-2 flex items-center justify-between text-[10px] text-slate-400">
-                            <span className="rounded bg-slate-100 px-1.5 py-0.5 font-medium">{sk.source}</span>
+                            <span className="rounded bg-slate-100 px-1.5 py-0.5 font-medium">
+                              {sk.source}
+                            </span>
                             <span className="truncate pl-2 font-mono">{slugGuess}</span>
                           </div>
                         </div>
@@ -542,14 +548,20 @@ export function BotSkillsModal({
                 <input
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}
-                  placeholder={isZh ? '一句话描述这项技能什么时候使用' : 'When and how this bot should apply this skill'}
+                  placeholder={
+                    isZh
+                      ? '一句话描述这项技能什么时候使用'
+                      : 'When and how this bot should apply this skill'
+                  }
                   className="w-full rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2 text-slate-900 outline-none focus:border-sky-400 focus:bg-white"
                 />
               </div>
 
               <div>
                 <label className="mb-1 block font-semibold text-slate-700">
-                  {isZh ? '技能指令正文（Markdown，写入 SKILL.md）' : 'Skill Instructions (Markdown, saved to SKILL.md)'}
+                  {isZh
+                    ? '技能指令正文（Markdown，写入 SKILL.md）'
+                    : 'Skill Instructions (Markdown, saved to SKILL.md)'}
                 </label>
                 <textarea
                   required

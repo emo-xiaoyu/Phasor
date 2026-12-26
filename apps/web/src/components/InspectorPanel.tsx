@@ -4,7 +4,6 @@ import {
   ArrowLeft,
   ArrowUpFromLine,
   Check,
-  ChevronDown,
   ChevronRight,
   DownloadCloud,
   FileCode2,
@@ -20,18 +19,29 @@ import {
   X
 } from 'lucide-react';
 import { motion } from 'motion/react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { api, getPluginUiUrl, type PluginUiPanelInfo } from '../api';
 import { useI18n } from '../i18n';
 import { silkSnappySpring } from '../lib/motion';
 import { INSPECTOR_PANEL_ORDER, type InspectorTab, usePhasorStore } from '../store';
-import { BrowserWorkbenchPane } from './BrowserWorkbenchPane';
-import { GitWorkbenchPane } from './GitWorkbenchPane';
-import { ProcessTreeView } from './ProcessTreeView';
-import { TerminalWorkbenchPane } from './TerminalWorkbenchPane';
 import { SmoothCollapse } from './ui/SmoothCollapse';
-import { WorkspaceFilesPane } from './WorkspaceFilesPane';
+
+const BrowserWorkbenchPane = lazy(() =>
+  import('./BrowserWorkbenchPane').then((m) => ({ default: m.BrowserWorkbenchPane }))
+);
+const GitWorkbenchPane = lazy(() =>
+  import('./GitWorkbenchPane').then((m) => ({ default: m.GitWorkbenchPane }))
+);
+const ProcessTreeView = lazy(() =>
+  import('./ProcessTreeView').then((m) => ({ default: m.ProcessTreeView }))
+);
+const TerminalWorkbenchPane = lazy(() =>
+  import('./TerminalWorkbenchPane').then((m) => ({ default: m.TerminalWorkbenchPane }))
+);
+const WorkspaceFilesPane = lazy(() =>
+  import('./WorkspaceFilesPane').then((m) => ({ default: m.WorkspaceFilesPane }))
+);
 
 export function InspectorPanel() {
   const {
@@ -104,8 +114,7 @@ export function InspectorPanel() {
   }, [pluginsRevision]);
 
   const activePluginPanel = useMemo(
-    () =>
-      pluginPanels.find((p) => `${p.pluginId}:${p.panelId}` === activePluginPanelKey) ?? null,
+    () => pluginPanels.find((p) => `${p.pluginId}:${p.panelId}` === activePluginPanelKey) ?? null,
     [pluginPanels, activePluginPanelKey]
   );
 
@@ -458,7 +467,7 @@ export function InspectorPanel() {
     </div>
   );
 
-  const renderGitPanel = () => (
+  const _renderGitPanel = () => (
     <div className="flex h-full min-h-0 flex-col overflow-hidden bg-white text-xs">
       {renderSectionHeader(
         'diff',
@@ -640,7 +649,9 @@ export function InspectorPanel() {
                   showBranches ? 'rotate-90' : ''
                 }`}
               />
-              {isZh ? `分支 (${gitOverview?.branches.length ?? 0})` : `Branches (${gitOverview?.branches.length ?? 0})`}
+              {isZh
+                ? `分支 (${gitOverview?.branches.length ?? 0})`
+                : `Branches (${gitOverview?.branches.length ?? 0})`}
             </span>
           </button>
           <SmoothCollapse open={showBranches}>
@@ -768,7 +779,9 @@ export function InspectorPanel() {
               ))
             ) : (
               <span className="text-slate-400">
-                {isZh ? '当前工作区无未提交变更，或在上方选择一个提交来查看改动。' : t.inspector.noDiff}
+                {isZh
+                  ? '当前工作区无未提交变更，或在上方选择一个提交来查看改动。'
+                  : t.inspector.noDiff}
               </span>
             )}
           </div>
@@ -918,7 +931,7 @@ export function InspectorPanel() {
               const key = `${pl.pluginId}:${pl.panelId}`;
               const active = activePluginPanelKey === key;
               const iconUri =
-                pl.icon && pl.icon.trim().startsWith('<svg')
+                pl.icon?.trim().startsWith('<svg')
                   ? `data:image/svg+xml;utf8,${encodeURIComponent(pl.icon.trim())}`
                   : null;
               return (
@@ -933,7 +946,13 @@ export function InspectorPanel() {
                   }`}
                 >
                   {iconUri && (
-                    <img src={iconUri} alt="" width={13} height={13} className="shrink-0 object-contain" />
+                    <img
+                      src={iconUri}
+                      alt=""
+                      width={13}
+                      height={13}
+                      className="shrink-0 object-contain"
+                    />
                   )}
                   <span>{isZh ? pl.title.zh : pl.title.en}</span>
                 </button>
@@ -965,92 +984,100 @@ export function InspectorPanel() {
           />
         </div>
       ) : (
-      /* Vertically Stacked Active Panels (keeps BrowserWorkbenchPane mounted off-screen when switched away) */
-      <div ref={stackContainerRef} className="flex min-h-0 flex-1 flex-col overflow-hidden">
-        {renderedPanels.map((panelId) => {
-          const isVisible = inspectorPanels.includes(panelId);
-          const visibleIdx = inspectorPanels.indexOf(panelId);
-          const prevPanel = visibleIdx > 0 ? inspectorPanels[visibleIdx - 1] : null;
-          return (
-            <div
-              key={panelId}
-              style={isVisible ? { flex: `${panelWeights[panelId] ?? 1} 1 0%` } : undefined}
-              className={
-                isVisible
-                  ? 'flex min-h-[120px] flex-col overflow-hidden'
-                  : 'pointer-events-none invisible fixed -left-[9999px] top-0 h-[800px] w-[1280px] overflow-hidden'
-              }
-            >
-              {isVisible && prevPanel && (
-                <div
-                  onMouseDown={(e) => {
-                    verticalDragRef.current = {
-                      upper: prevPanel,
-                      lower: panelId,
-                      startY: e.clientY,
-                      upperStart: panelWeights[prevPanel] ?? 1,
-                      lowerStart: panelWeights[panelId] ?? 1,
-                      containerHeight: stackContainerRef.current?.clientHeight ?? 600
-                    };
-                    document.body.style.cursor = 'row-resize';
-                    document.body.style.userSelect = 'none';
-                  }}
-                  title={isZh ? '上下拖拽调整面板比例' : 'Drag to resize stacked panels'}
-                  className="h-1 shrink-0 cursor-row-resize border-y border-slate-100 bg-slate-50 transition hover:bg-slate-200"
-                />
-              )}
-
-              <div className="min-h-0 flex-1 overflow-hidden">
-                {panelId === 'files' && (
-                  <WorkspaceFilesPane
-                    task={task}
-                    workspaceFiles={workspaceFiles}
-                    changedFiles={diff?.changedFiles ?? []}
-                    rawDiff={diff?.diff ?? ''}
-                    artifacts={artifacts}
-                    isStacked={isStacked}
-                    onClose={() => closeInspectorPanel('files')}
-                    onSolo={() => soloInspectorPanel('files')}
-                    onTraceNode={(nodeId) => openProcessTreeInInspector(nodeId)}
+        /* Vertically Stacked Active Panels (keeps BrowserWorkbenchPane mounted off-screen when switched away) */
+        <div ref={stackContainerRef} className="flex min-h-0 flex-1 flex-col overflow-hidden">
+          {renderedPanels.map((panelId) => {
+            const isVisible = inspectorPanels.includes(panelId);
+            const visibleIdx = inspectorPanels.indexOf(panelId);
+            const prevPanel = visibleIdx > 0 ? inspectorPanels[visibleIdx - 1] : null;
+            return (
+              <div
+                key={panelId}
+                style={isVisible ? { flex: `${panelWeights[panelId] ?? 1} 1 0%` } : undefined}
+                className={
+                  isVisible
+                    ? 'flex min-h-[120px] flex-col overflow-hidden'
+                    : 'pointer-events-none invisible fixed -left-[9999px] top-0 h-[800px] w-[1280px] overflow-hidden'
+                }
+              >
+                {isVisible && prevPanel && (
+                  <div
+                    onMouseDown={(e) => {
+                      verticalDragRef.current = {
+                        upper: prevPanel,
+                        lower: panelId,
+                        startY: e.clientY,
+                        upperStart: panelWeights[prevPanel] ?? 1,
+                        lowerStart: panelWeights[panelId] ?? 1,
+                        containerHeight: stackContainerRef.current?.clientHeight ?? 600
+                      };
+                      document.body.style.cursor = 'row-resize';
+                      document.body.style.userSelect = 'none';
+                    }}
+                    title={isZh ? '上下拖拽调整面板比例' : 'Drag to resize stacked panels'}
+                    className="h-1 shrink-0 cursor-row-resize border-y border-slate-100 bg-slate-50 transition hover:bg-slate-200"
                   />
                 )}
-                {panelId === 'diff' && (
-                  <div className="flex h-full min-h-0 flex-col overflow-hidden bg-white text-xs">
-                    {isStacked &&
-                      renderSectionHeader(
-                        'diff',
-                        <GitBranch className="h-3.5 w-3.5 text-slate-500" />,
-                        'Git'
-                      )}
-                    {selectedTaskId ? (
-                      <GitWorkbenchPane
-                        key={selectedTaskId}
-                        taskId={selectedTaskId}
-                        diff={diff}
-                        onRefreshDiff={handleRefreshGitDiff}
+
+                <div className="min-h-0 flex-1 overflow-hidden">
+                  <Suspense
+                    fallback={
+                      <div className="flex h-full items-center justify-center text-xs text-slate-400">
+                        {isZh ? '正在加载工作台面板...' : 'Loading workbench pane...'}
+                      </div>
+                    }
+                  >
+                    {panelId === 'files' && (
+                      <WorkspaceFilesPane
+                        task={task}
+                        workspaceFiles={workspaceFiles}
+                        changedFiles={diff?.changedFiles ?? []}
+                        rawDiff={diff?.diff ?? ''}
+                        artifacts={artifacts}
+                        isStacked={isStacked}
+                        onClose={() => closeInspectorPanel('files')}
+                        onSolo={() => soloInspectorPanel('files')}
+                        onTraceNode={(nodeId) => openProcessTreeInInspector(nodeId)}
                       />
-                    ) : (
-                      <div className="flex flex-1 items-center justify-center p-6 text-slate-400">
-                        {isZh ? '请先选择一个任务会话' : 'Select a task first'}
+                    )}
+                    {panelId === 'diff' && (
+                      <div className="flex h-full min-h-0 flex-col overflow-hidden bg-white text-xs">
+                        {isStacked &&
+                          renderSectionHeader(
+                            'diff',
+                            <GitBranch className="h-3.5 w-3.5 text-slate-500" />,
+                            'Git'
+                          )}
+                        {selectedTaskId ? (
+                          <GitWorkbenchPane
+                            key={selectedTaskId}
+                            taskId={selectedTaskId}
+                            diff={diff}
+                            onRefreshDiff={handleRefreshGitDiff}
+                          />
+                        ) : (
+                          <div className="flex flex-1 items-center justify-center p-6 text-slate-400">
+                            {isZh ? '请先选择一个任务会话' : 'Select a task first'}
+                          </div>
+                        )}
                       </div>
                     )}
-                  </div>
-                )}
-                {panelId === 'tree' && (
-                  <ProcessTreeView
-                    embedded
-                    isStacked={isStacked}
-                    onClose={() => closeInspectorPanel('tree')}
-                    onSolo={() => soloInspectorPanel('tree')}
-                  />
-                )}
-                {panelId === 'preview' && renderBrowserPanel()}
-                {panelId === 'terminal' && renderTerminalPanel()}
+                    {panelId === 'tree' && (
+                      <ProcessTreeView
+                        embedded
+                        isStacked={isStacked}
+                        onClose={() => closeInspectorPanel('tree')}
+                        onSolo={() => soloInspectorPanel('tree')}
+                      />
+                    )}
+                    {panelId === 'preview' && renderBrowserPanel()}
+                    {panelId === 'terminal' && renderTerminalPanel()}
+                  </Suspense>
+                </div>
               </div>
-            </div>
-          );
-        })}
-      </div>
+            );
+          })}
+        </div>
       )}
     </aside>
   );

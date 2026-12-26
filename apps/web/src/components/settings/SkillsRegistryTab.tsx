@@ -18,7 +18,20 @@ import { useI18n } from '../../i18n';
 import { usePhasorStore } from '../../store';
 import { AgentBrandIcon } from '../AgentBrandIcon';
 
-const SOURCES: Array<SkillSource | 'all'> = ['all', 'phasor', 'agents', 'claude', 'codex', 'gemini', 'pi', 'opencode', 'codebuddy', 'workbuddy', 'omp', 'grok'];
+const SOURCES: Array<SkillSource | 'all'> = [
+  'all',
+  'phasor',
+  'agents',
+  'claude',
+  'codex',
+  'gemini',
+  'pi',
+  'opencode',
+  'codebuddy',
+  'workbuddy',
+  'omp',
+  'grok'
+];
 
 export function SkillsRegistryTab() {
   const { settings, saveSettings } = usePhasorStore();
@@ -60,9 +73,7 @@ export function SkillsRegistryTab() {
       ]);
       setSkills(list);
       if (builtinStatus) {
-        setWorkbenchSkill(
-          builtinStatus.skills.find((s) => s.id === 'phasor-workbench') ?? null
-        );
+        setWorkbenchSkill(builtinStatus.skills.find((s) => s.id === 'phasor-workbench') ?? null);
       }
     } finally {
       setLoading(false);
@@ -110,9 +121,7 @@ export function SkillsRegistryTab() {
 
   const toggleSkill = async (id: string, nextEnabled: boolean) => {
     const prev = settings.skills.disabledSkillIds;
-    const nextDisabled = nextEnabled
-      ? prev.filter((x) => x !== id)
-      : [...new Set([...prev, id])];
+    const nextDisabled = nextEnabled ? prev.filter((x) => x !== id) : [...new Set([...prev, id])];
     await saveSettings({
       skills: { ...settings.skills, disabledSkillIds: nextDisabled }
     });
@@ -126,10 +135,11 @@ export function SkillsRegistryTab() {
 
   const handleToSnippet = async (sk: DiscoveredSkill) => {
     const res = await api.readSkillContent(sk.skillFilePath);
-    const trigger = sk.name
-      .toLowerCase()
-      .replace(/[^a-z0-9_-]+/g, '-')
-      .replace(/^-+|-+$/g, '') || 'skill';
+    const trigger =
+      sk.name
+        .toLowerCase()
+        .replace(/[^a-z0-9_-]+/g, '-')
+        .replace(/^-+|-+$/g, '') || 'skill';
     await saveSettings({
       snippets: [
         ...settings.snippets,
@@ -295,7 +305,10 @@ export function SkillsRegistryTab() {
       )}
 
       {showCreate && (
-        <form onSubmit={handleCreate} className="space-y-2.5 rounded-2xl border border-sky-200 bg-white p-4 shadow-2xs">
+        <form
+          onSubmit={handleCreate}
+          className="space-y-2.5 rounded-2xl border border-sky-200 bg-white p-4 shadow-2xs"
+        >
           <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
             <input
               value={slug}
@@ -383,7 +396,9 @@ export function SkillsRegistryTab() {
                     {sk.source}
                   </span>
                 </div>
-                <div className="mt-0.5 line-clamp-2 text-[11px] text-slate-500">{sk.description}</div>
+                <div className="mt-0.5 line-clamp-2 text-[11px] text-slate-500">
+                  {sk.description}
+                </div>
               </div>
 
               <div className="flex items-center gap-1.5">

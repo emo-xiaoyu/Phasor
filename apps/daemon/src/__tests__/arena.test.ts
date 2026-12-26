@@ -20,7 +20,10 @@ afterEach(() => {
 function initTempGitRepo(): string {
   const repoDir = fs.mkdtempSync(path.join(os.tmpdir(), 'phasor-arena-repo-'));
   execFileSync('git', ['init', '-b', 'main'], { cwd: repoDir, stdio: 'ignore' });
-  execFileSync('git', ['config', 'user.email', 'arena@phasor.test'], { cwd: repoDir, stdio: 'ignore' });
+  execFileSync('git', ['config', 'user.email', 'arena@phasor.test'], {
+    cwd: repoDir,
+    stdio: 'ignore'
+  });
   execFileSync('git', ['config', 'user.name', 'Phasor Test'], { cwd: repoDir, stdio: 'ignore' });
   fs.writeFileSync(path.join(repoDir, 'README.md'), '# Arena Base\n', 'utf8');
   execFileSync('git', ['add', '-A'], { cwd: repoDir, stdio: 'ignore' });
@@ -101,8 +104,16 @@ describe('Agent Arena (Parallel Isolated Worktree Comparison & Winner Adoption)'
 
     // Simulate distinct implementations inside each isolated worktree
     const [winner, loser] = ready.contestants;
-    fs.writeFileSync(path.join(winner.worktreePath, 'winner-solution.ts'), 'export const winner = 42;\n', 'utf8');
-    fs.writeFileSync(path.join(loser.worktreePath, 'loser-solution.ts'), 'export const loser = 0;\n', 'utf8');
+    fs.writeFileSync(
+      path.join(winner.worktreePath, 'winner-solution.ts'),
+      'export const winner = 42;\n',
+      'utf8'
+    );
+    fs.writeFileSync(
+      path.join(loser.worktreePath, 'loser-solution.ts'),
+      'export const loser = 0;\n',
+      'utf8'
+    );
 
     const detailRes = await app.request(`/api/arenas/${encodeURIComponent(created.id)}`);
     expect(detailRes.status).toBe(200);

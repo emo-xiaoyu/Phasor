@@ -28,14 +28,14 @@ import { AgentBrandIcon } from './AgentBrandIcon';
 import { AgentSelectDropdown } from './AgentSelectDropdown';
 import { BOT_AVATAR_PRESETS, BotAvatarBadge } from './BotAvatarBadge';
 import { BotModelDropdown } from './BotModelDropdown';
-import { ConnectorBrandIcon } from './ConnectorBrandIcon';
 import {
   BOT_TEMPLATES,
-  CONNECTOR_CATALOG,
   type BotTemplateCategory,
   type BotTemplateSpec,
+  CONNECTOR_CATALOG,
   type ConnectorCategory
 } from './bot-catalog';
+import { ConnectorBrandIcon } from './ConnectorBrandIcon';
 
 const ACCENTS: CanvasAccent[] = ['sky', 'violet', 'sage', 'amber', 'rose', 'slate'];
 
@@ -76,8 +76,7 @@ export function BotTemplateGalleryModal({
     );
   });
 
-  const active =
-    filtered.find((t) => t.id === selectedId) ?? filtered[0] ?? BOT_TEMPLATES[0];
+  const active = filtered.find((t) => t.id === selectedId) ?? filtered[0] ?? BOT_TEMPLATES[0];
 
   return createPortal(
     <div
@@ -154,9 +153,7 @@ export function BotTemplateGalleryModal({
                     type="button"
                     onClick={() => setSelectedId(tpl.id)}
                     className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition ${
-                      isSelected
-                        ? 'bg-sky-50/90 ring-1 ring-sky-200'
-                        : 'hover:bg-slate-50'
+                      isSelected ? 'bg-sky-50/90 ring-1 ring-sky-200' : 'hover:bg-slate-50'
                     }`}
                   >
                     <BotAvatarBadge
@@ -194,9 +191,7 @@ export function BotTemplateGalleryModal({
                 <div className="text-base font-bold text-slate-900">
                   {isZh ? active.nameZh : active.nameEn}
                 </div>
-                <div className="text-[11px] text-slate-400">
-                  @{active.handle} · Phasor
-                </div>
+                <div className="text-[11px] text-slate-400">@{active.handle} · Phasor</div>
               </div>
             </div>
 
@@ -242,9 +237,7 @@ export function BotTemplateGalleryModal({
             </div>
 
             <div className="mt-4 space-y-2 border-t border-slate-200/80 pt-3.5 text-xs">
-              <div className="font-semibold text-slate-500">
-                {isZh ? '包含内容' : 'Includes'}
-              </div>
+              <div className="font-semibold text-slate-500">{isZh ? '包含内容' : 'Includes'}</div>
               {active.scheduleLabelZh && (
                 <div className="flex items-center gap-2 text-[11px] text-slate-700">
                   <Clock className="h-3.5 w-3.5 text-sky-600" />
@@ -295,7 +288,11 @@ export function CreateBotModal({
       if (!tk.repoPath) continue;
       const key = tk.repoPath.toLowerCase();
       if (!map.has(key)) {
-        const base = tk.repoPath.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || tk.repoPath;
+        const base =
+          tk.repoPath
+            .replace(/[\\/]+$/, '')
+            .split(/[\\/]/)
+            .pop() || tk.repoPath;
         map.set(key, { name: base, repoPath: tk.repoPath });
       }
     }
@@ -415,9 +412,7 @@ export function CreateBotModal({
       >
         {/* Soft Sky Gradient Header */}
         <div className="flex items-center justify-between bg-gradient-to-b from-sky-50/90 to-white px-5 pb-2 pt-4">
-          <span className="text-xs font-bold text-slate-700">
-            {isZh ? '新建 bot' : 'New bot'}
-          </span>
+          <span className="text-xs font-bold text-slate-700">{isZh ? '新建 bot' : 'New bot'}</span>
           <button
             type="button"
             onClick={onClose}
@@ -481,9 +476,7 @@ export function CreateBotModal({
                       setAccent(item.defaultAccent);
                     }}
                     className={`flex flex-col items-center gap-1 rounded-xl p-1.5 transition ${
-                      preset === item.id
-                        ? 'bg-white ring-2 ring-sky-400'
-                        : 'hover:bg-white/80'
+                      preset === item.id ? 'bg-white ring-2 ring-sky-400' : 'hover:bg-white/80'
                     }`}
                   >
                     <BotAvatarBadge
@@ -589,7 +582,9 @@ export function CreateBotModal({
           </div>
 
           <div className="flex items-center justify-between rounded-xl bg-slate-50 px-3 py-2 text-[11px]">
-            <span className="font-medium text-slate-500">{isZh ? '模型（原生 / 运营商）' : 'Model (Native / Provider)'}</span>
+            <span className="font-medium text-slate-500">
+              {isZh ? '模型（原生 / 运营商）' : 'Model (Native / Provider)'}
+            </span>
             <BotModelDropdown
               agentId={agentId}
               agent={selectedAgent}
@@ -730,7 +725,11 @@ export function BotConnectorGalleryModal({
               <input
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder={isZh ? '搜索应用（如 GitHub、Slack、Linear、Sentry）...' : 'Search apps (GitHub, Slack, Linear...)'}
+                placeholder={
+                  isZh
+                    ? '搜索应用（如 GitHub、Slack、Linear、Sentry）...'
+                    : 'Search apps (GitHub, Slack, Linear...)'
+                }
                 className="w-full rounded-xl border border-slate-200 bg-slate-50/70 py-2 pl-9 pr-3 text-xs text-slate-900 outline-none focus:border-sky-400 focus:bg-white"
               />
             </div>
@@ -869,7 +868,11 @@ export function CreateBotGroupModal({ onClose }: { onClose: () => void }) {
       if (!tk.repoPath) continue;
       const key = tk.repoPath.toLowerCase();
       if (!map.has(key)) {
-        const base = tk.repoPath.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || tk.repoPath;
+        const base =
+          tk.repoPath
+            .replace(/[\\/]+$/, '')
+            .split(/[\\/]/)
+            .pop() || tk.repoPath;
         map.set(key, { name: base, repoPath: tk.repoPath });
       }
     }
@@ -967,7 +970,9 @@ export function CreateBotGroupModal({ onClose }: { onClose: () => void }) {
                 onChange={(e) => setBoundProjectPath(e.target.value)}
                 className="w-full rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-slate-900 outline-none focus:border-sky-400"
               >
-                <option value="">{isZh ? '跟随各 Bot 绑定项目' : 'Inherit each bot project'}</option>
+                <option value="">
+                  {isZh ? '跟随各 Bot 绑定项目' : 'Inherit each bot project'}
+                </option>
                 {mergedProjects.map((p) => (
                   <option key={p.repoPath} value={p.repoPath}>
                     {p.name}
@@ -1078,7 +1083,9 @@ export function CreateBotGroupModal({ onClose }: { onClose: () => void }) {
           <label className="flex cursor-pointer items-center justify-between gap-2 rounded-xl border border-slate-200/80 bg-slate-50/60 px-3 py-2">
             <div>
               <div className="font-semibold text-slate-700">{t.botFleet.group.autoSynthesize}</div>
-              <div className="text-[10px] text-slate-400">{t.botFleet.group.autoSynthesizeHint}</div>
+              <div className="text-[10px] text-slate-400">
+                {t.botFleet.group.autoSynthesizeHint}
+              </div>
             </div>
             <input
               type="checkbox"

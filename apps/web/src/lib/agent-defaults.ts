@@ -57,14 +57,14 @@ export function resolveAgentSelectionDefaults(
   if (!profileId && !provider) {
     if (
       targetAgent &&
-      (targetAgent.authStatus === 'unauthenticated' || targetAgent.authStatus === 'proxy_offline') &&
+      (targetAgent.authStatus === 'unauthenticated' ||
+        targetAgent.authStatus === 'proxy_offline') &&
       enabledProviders.length > 0
     ) {
       provider = enabledProviders[0];
       profileId = `provider:${provider.id}`;
     } else {
-      const defaultNative =
-        agentProfiles.find((q) => q.isDefault) ?? agentProfiles[0];
+      const defaultNative = agentProfiles.find((q) => q.isDefault) ?? agentProfiles[0];
       profileId = defaultNative?.id ?? null;
     }
   }

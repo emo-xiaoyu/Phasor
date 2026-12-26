@@ -1,13 +1,6 @@
 import { ChevronRight } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
-import {
-  type ReactNode,
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState
-} from 'react';
+import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { popoverDownVariants } from '../lib/motion';
 
@@ -64,7 +57,12 @@ const ACCENT_CLASS: Record<NonNullable<ContextMenuActionItem['accent']>, string>
   amber: 'font-medium text-amber-700 hover:bg-amber-50'
 };
 
-function clampMenuPosition(x: number, y: number, width: number, height: number): { left: number; top: number } {
+function clampMenuPosition(
+  x: number,
+  y: number,
+  width: number,
+  height: number
+): { left: number; top: number } {
   const pad = 8;
   const maxLeft = Math.max(pad, window.innerWidth - width - pad);
   const maxTop = Math.max(pad, window.innerHeight - height - pad);
@@ -95,7 +93,9 @@ function MenuPanel({
   const [subAnchor, setSubAnchor] = useState<{ x: number; y: number } | null>(null);
   const [focusIdx, setFocusIdx] = useState<number>(-1);
   const actionableIndices = items
-    .map((item, idx) => (item.kind !== 'separator' && item.kind !== 'label' && !item.disabled ? idx : -1))
+    .map((item, idx) =>
+      item.kind !== 'separator' && item.kind !== 'label' && !item.disabled ? idx : -1
+    )
     .filter((idx) => idx >= 0);
 
   const itemCount = items.length;
@@ -123,8 +123,7 @@ function MenuPanel({
       } else if (e.key === 'ArrowUp') {
         e.preventDefault();
         const curPos = actionableIndices.indexOf(focusIdx);
-        const nextPos =
-          curPos <= 0 ? actionableIndices.length - 1 : curPos - 1;
+        const nextPos = curPos <= 0 ? actionableIndices.length - 1 : curPos - 1;
         setFocusIdx(actionableIndices[nextPos]);
       } else if (e.key === 'Enter' && focusIdx >= 0) {
         const target = items[focusIdx];
@@ -189,7 +188,9 @@ function MenuPanel({
       >
         {items.map((entry, idx) => {
           if (entry.kind === 'separator') {
-            return <div key={entry.id ?? `sep-${idx}`} className="my-1 border-t border-slate-100" />;
+            return (
+              <div key={entry.id ?? `sep-${idx}`} className="my-1 border-t border-slate-100" />
+            );
           }
           if (entry.kind === 'label') {
             return (
@@ -242,7 +243,11 @@ function MenuPanel({
               }`}
             >
               <span className="flex min-w-0 items-center gap-2">
-                {entry.icon && <span className="flex h-3.5 w-3.5 shrink-0 items-center justify-center">{entry.icon}</span>}
+                {entry.icon && (
+                  <span className="flex h-3.5 w-3.5 shrink-0 items-center justify-center">
+                    {entry.icon}
+                  </span>
+                )}
                 <span className="truncate">{entry.label}</span>
               </span>
               <span className="flex shrink-0 items-center gap-1.5">
@@ -320,4 +325,3 @@ export function ContextMenu({ open, x, y, items, onClose, minWidth = 196 }: Cont
     document.body
   );
 }
-

@@ -6,7 +6,13 @@ import path from 'node:path';
 import readline from 'node:readline';
 import type { ApprovalOption } from '@phasor/protocol';
 import { normalizeAcpToolKind } from './acp-registry.js';
-import { buildSubprocessEnv, isRateLimitText, killChildProcessTree, resolveCommand, resolveSpawnTarget } from './process-helper.js';
+import {
+  buildSubprocessEnv,
+  isRateLimitText,
+  killChildProcessTree,
+  resolveCommand,
+  resolveSpawnTarget
+} from './process-helper.js';
 import {
   inferModelContextWindowTokens,
   normalizeAnthropicSdkBaseUrl,
@@ -34,13 +40,48 @@ export const claudeAdapter: AgentAdapter = {
   commandName: 'claude',
   defaultModel: 'claude-sonnet-5-5',
   models: [
-    { id: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5', isDefault: true, supportedEfforts: ['low', 'medium', 'high', 'max'] },
-    { id: 'claude-opus-5-5', label: 'Claude Opus 5.5', isDefault: false, supportedEfforts: ['low', 'medium', 'high', 'max'] },
-    { id: 'claude-haiku-5-5', label: 'Claude Haiku 5.5', isDefault: false, supportedEfforts: ['low', 'medium', 'high', 'max'] },
-    { id: 'claude-opus-5', label: 'Claude Opus 5', isDefault: false, supportedEfforts: ['low', 'medium', 'high', 'max'] },
-    { id: 'claude-sonnet-5', label: 'Claude Sonnet 5', isDefault: false, supportedEfforts: ['low', 'medium', 'high', 'max'] },
-    { id: 'claude-opus-4-8', label: 'Claude Opus 4.8', isDefault: false, supportedEfforts: ['low', 'medium', 'high', 'max'] },
-    { id: 'claude-sonnet-4-6', label: 'Claude Sonnet 4.6', isDefault: false, supportedEfforts: ['low', 'medium', 'high', 'max'] }
+    {
+      id: 'claude-sonnet-5-5',
+      label: 'Claude Sonnet 5.5',
+      isDefault: true,
+      supportedEfforts: ['low', 'medium', 'high', 'max']
+    },
+    {
+      id: 'claude-opus-5-5',
+      label: 'Claude Opus 5.5',
+      isDefault: false,
+      supportedEfforts: ['low', 'medium', 'high', 'max']
+    },
+    {
+      id: 'claude-haiku-5-5',
+      label: 'Claude Haiku 5.5',
+      isDefault: false,
+      supportedEfforts: ['low', 'medium', 'high', 'max']
+    },
+    {
+      id: 'claude-opus-5',
+      label: 'Claude Opus 5',
+      isDefault: false,
+      supportedEfforts: ['low', 'medium', 'high', 'max']
+    },
+    {
+      id: 'claude-sonnet-5',
+      label: 'Claude Sonnet 5',
+      isDefault: false,
+      supportedEfforts: ['low', 'medium', 'high', 'max']
+    },
+    {
+      id: 'claude-opus-4-8',
+      label: 'Claude Opus 4.8',
+      isDefault: false,
+      supportedEfforts: ['low', 'medium', 'high', 'max']
+    },
+    {
+      id: 'claude-sonnet-4-6',
+      label: 'Claude Sonnet 4.6',
+      isDefault: false,
+      supportedEfforts: ['low', 'medium', 'high', 'max']
+    }
   ],
   async run(ctx) {
     if (ctx.preferredTransport === 'acp') {
@@ -96,10 +137,7 @@ export const claudeAdapter: AgentAdapter = {
 
     if (ctx.providerConfig) {
       effectiveModel =
-        ctx.model ||
-        ctx.providerConfig.defaultModelId ||
-        ctx.providerConfig.models[0]?.id ||
-        null;
+        ctx.model || ctx.providerConfig.defaultModelId || ctx.providerConfig.models[0]?.id || null;
       const fastModel = ctx.providerConfig.smallModelId || effectiveModel || '';
       const anthropicBase = normalizeAnthropicSdkBaseUrl(ctx.providerConfig.baseUrl);
       const providerEnv: Record<string, string> = {
@@ -179,7 +217,10 @@ export const claudeAdapter: AgentAdapter = {
 
     let tempSettingsPath: string | null = null;
     if (settingsOverridePayload) {
-      tempSettingsPath = path.join(os.tmpdir(), `phasor-claude-settings-${crypto.randomUUID()}.json`);
+      tempSettingsPath = path.join(
+        os.tmpdir(),
+        `phasor-claude-settings-${crypto.randomUUID()}.json`
+      );
       fs.writeFileSync(tempSettingsPath, JSON.stringify(settingsOverridePayload), {
         encoding: 'utf8',
         mode: 0o600
@@ -463,12 +504,14 @@ export const claudeAdapter: AgentAdapter = {
             typeof obj.parent_tool_use_id === 'string' && obj.parent_tool_use_id
               ? obj.parent_tool_use_id
               : undefined;
-          const ev = obj.event as {
-            type?: string;
-            index?: number;
-            content_block?: { type?: string; id?: string; name?: string; input?: unknown };
-            delta?: { type?: string; text?: string; thinking?: string; partial_json?: string };
-          } | undefined;
+          const ev = obj.event as
+            | {
+                type?: string;
+                index?: number;
+                content_block?: { type?: string; id?: string; name?: string; input?: unknown };
+                delta?: { type?: string; text?: string; thinking?: string; partial_json?: string };
+              }
+            | undefined;
           if (ev?.type === 'content_block_start' && ev.content_block?.type === 'tool_use') {
             const idx = typeof ev.index === 'number' ? ev.index : -1;
             if (idx >= 0) {
@@ -482,7 +525,10 @@ export const claudeAdapter: AgentAdapter = {
             if (ev.content_block.id && hasNonEmptyToolInput(ev.content_block.input)) {
               resolvedToolInputsById.set(ev.content_block.id, ev.content_block.input);
             }
-          } else if (ev?.delta?.type === 'input_json_delta' && typeof ev.delta.partial_json === 'string') {
+          } else if (
+            ev?.delta?.type === 'input_json_delta' &&
+            typeof ev.delta.partial_json === 'string'
+          ) {
             const idx = typeof ev.index === 'number' ? ev.index : -1;
             const tracked = streamingToolBlocks.get(idx);
             if (tracked) {
@@ -506,7 +552,9 @@ export const claudeAdapter: AgentAdapter = {
                         content: serializeToolPayloadSafely(tracked.name, parsed, 1200),
                         meta: {
                           toolCallId: tracked.id,
-                          ...(tracked.parentToolUseId ? { parentToolUseId: tracked.parentToolUseId } : {}),
+                          ...(tracked.parentToolUseId
+                            ? { parentToolUseId: tracked.parentToolUseId }
+                            : {}),
                           toolName: tracked.name
                         }
                       });
@@ -522,7 +570,11 @@ export const claudeAdapter: AgentAdapter = {
             ctx.emitDelta({ channel: 'message', title: 'Claude Response', delta: ev.delta.text });
           } else if (ev?.delta?.type === 'thinking_delta' && ev.delta.thinking && ctx.emitDelta) {
             streamedThought = true;
-            ctx.emitDelta({ channel: 'thought', title: 'Claude Thinking', delta: ev.delta.thinking });
+            ctx.emitDelta({
+              channel: 'thought',
+              title: 'Claude Thinking',
+              delta: ev.delta.thinking
+            });
           }
           return;
         }
@@ -532,20 +584,31 @@ export const claudeAdapter: AgentAdapter = {
             typeof obj.parent_tool_use_id === 'string' && obj.parent_tool_use_id
               ? obj.parent_tool_use_id
               : undefined;
-          const msg = obj.message as {
-            content?: Array<{ id?: string; type?: string; text?: string; thinking?: string; name?: string; input?: unknown }>;
-            usage?: {
-              input_tokens?: number;
-              cache_creation_input_tokens?: number;
-              cache_read_input_tokens?: number;
-              output_tokens?: number;
-            };
-          } | undefined;
+          const msg = obj.message as
+            | {
+                content?: Array<{
+                  id?: string;
+                  type?: string;
+                  text?: string;
+                  thinking?: string;
+                  name?: string;
+                  input?: unknown;
+                }>;
+                usage?: {
+                  input_tokens?: number;
+                  cache_creation_input_tokens?: number;
+                  cache_read_input_tokens?: number;
+                  output_tokens?: number;
+                };
+              }
+            | undefined;
           if (!parentToolUseId && msg?.usage) {
             const u = msg.usage;
             const stepContext =
               (typeof u.input_tokens === 'number' ? u.input_tokens : 0) +
-              (typeof u.cache_creation_input_tokens === 'number' ? u.cache_creation_input_tokens : 0) +
+              (typeof u.cache_creation_input_tokens === 'number'
+                ? u.cache_creation_input_tokens
+                : 0) +
               (typeof u.cache_read_input_tokens === 'number' ? u.cache_read_input_tokens : 0) +
               (typeof u.output_tokens === 'number' ? u.output_tokens : 0);
             if (stepContext > 0) {
@@ -556,7 +619,12 @@ export const claudeAdapter: AgentAdapter = {
           for (const block of msg?.content ?? []) {
             if (block.type === 'thinking' && block.thinking) {
               if (!parentToolUseId && streamedThought) {
-                ctx.emitDelta?.({ channel: 'thought', title: 'Claude Thinking', delta: '', done: true });
+                ctx.emitDelta?.({
+                  channel: 'thought',
+                  title: 'Claude Thinking',
+                  delta: '',
+                  done: true
+                });
                 streamedThought = false;
               } else {
                 ctx.emit({
@@ -569,7 +637,12 @@ export const claudeAdapter: AgentAdapter = {
             } else if (block.type === 'text' && block.text) {
               if (!parentToolUseId) emittedAssistantMessage = true;
               if (!parentToolUseId && streamedMessage) {
-                ctx.emitDelta?.({ channel: 'message', title: 'Claude Response', delta: '', done: true });
+                ctx.emitDelta?.({
+                  channel: 'message',
+                  title: 'Claude Response',
+                  delta: '',
+                  done: true
+                });
                 streamedMessage = false;
               } else if (!obj.error) {
                 ctx.emit({
@@ -585,7 +658,7 @@ export const claudeAdapter: AgentAdapter = {
                 ? block.input
                 : block.id && resolvedToolInputsById.has(block.id)
                   ? resolvedToolInputsById.get(block.id)
-                  : block.input ?? {};
+                  : (block.input ?? {});
               if (block.id) {
                 if (hasNonEmptyToolInput(resolvedInput)) {
                   resolvedToolInputsById.set(block.id, resolvedInput);
@@ -597,7 +670,11 @@ export const claudeAdapter: AgentAdapter = {
               ctx.emit({
                 type: 'tool_call',
                 title: `Claude Tool: ${block.name ?? 'unknown'}`,
-                content: serializeToolPayloadSafely(block.name ?? 'unknown', resolvedInput ?? {}, 1200),
+                content: serializeToolPayloadSafely(
+                  block.name ?? 'unknown',
+                  resolvedInput ?? {},
+                  1200
+                ),
                 meta: {
                   ...(block.id ? { toolCallId: block.id } : {}),
                   ...(parentToolUseId ? { parentToolUseId } : {}),
@@ -614,7 +691,16 @@ export const claudeAdapter: AgentAdapter = {
             typeof obj.parent_tool_use_id === 'string' && obj.parent_tool_use_id
               ? obj.parent_tool_use_id
               : undefined;
-          const msg = obj.message as { content?: Array<{ tool_use_id?: string; type?: string; content?: unknown; is_error?: boolean }> } | undefined;
+          const msg = obj.message as
+            | {
+                content?: Array<{
+                  tool_use_id?: string;
+                  type?: string;
+                  content?: unknown;
+                  is_error?: boolean;
+                }>;
+              }
+            | undefined;
           for (const block of msg?.content ?? []) {
             if (block.type === 'tool_result') {
               const out =
@@ -639,12 +725,14 @@ export const claudeAdapter: AgentAdapter = {
         if (eventType === 'result') {
           flushStreams();
           turnFinished = true;
-          const usage = obj.usage as {
-            input_tokens?: number;
-            output_tokens?: number;
-            cache_creation_input_tokens?: number;
-            cache_read_input_tokens?: number;
-          } | undefined;
+          const usage = obj.usage as
+            | {
+                input_tokens?: number;
+                output_tokens?: number;
+                cache_creation_input_tokens?: number;
+                cache_read_input_tokens?: number;
+              }
+            | undefined;
           const modelUsage = obj.modelUsage as
             | Record<string, { contextWindow?: number }>
             | undefined;
@@ -663,7 +751,9 @@ export const claudeAdapter: AgentAdapter = {
           const isNativeClaudeModel = Boolean(
             resolvedModel && /(claude|sonnet|opus|haiku)/i.test(resolvedModel)
           );
-          const inferredWindow = resolvedModel ? inferModelContextWindowTokens(resolvedModel) : null;
+          const inferredWindow = resolvedModel
+            ? inferModelContextWindowTokens(resolvedModel)
+            : null;
           const contextWindowSize =
             reportedWindow !== null
               ? isNativeClaudeModel
@@ -687,11 +777,18 @@ export const claudeAdapter: AgentAdapter = {
               typeof usage?.cache_read_input_tokens === 'number';
             const inTok = hasInTok ? rawIn + cacheCreate + cacheRead : null;
             const outTok = typeof usage?.output_tokens === 'number' ? usage.output_tokens : null;
-            if (inTok !== null || outTok !== null || lastContextUsedTokens !== null || contextWindowSize !== null) {
+            if (
+              inTok !== null ||
+              outTok !== null ||
+              lastContextUsedTokens !== null ||
+              contextWindowSize !== null
+            ) {
               ctx.onUsage?.({
                 inputTokens: inTok,
                 outputTokens: outTok,
-                ...(lastContextUsedTokens !== null ? { contextUsedTokens: lastContextUsedTokens } : {}),
+                ...(lastContextUsedTokens !== null
+                  ? { contextUsedTokens: lastContextUsedTokens }
+                  : {}),
                 ...(contextWindowSize !== null ? { contextWindowSize } : {})
               });
             }
@@ -707,7 +804,11 @@ export const claudeAdapter: AgentAdapter = {
             } else {
               resultErrorMessage = obj.result;
             }
-          } else if (typeof obj.result === 'string' && obj.result.trim() && !emittedAssistantMessage) {
+          } else if (
+            typeof obj.result === 'string' &&
+            obj.result.trim() &&
+            !emittedAssistantMessage
+          ) {
             emittedAssistantMessage = true;
             ctx.emit({ type: 'message', title: 'Claude Response', content: obj.result });
           }

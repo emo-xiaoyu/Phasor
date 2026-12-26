@@ -165,7 +165,10 @@ function encryptSecretsForDisk(state: PersistedState, vault: LocalSecretVault): 
           ...srcSettings.bot.im,
           telegramBotToken: encryptCached(vault, srcSettings.bot.im.telegramBotToken ?? ''),
           feishuAppSecret: encryptCached(vault, srcSettings.bot.im.feishuAppSecret ?? ''),
-          feishuVerificationToken: encryptCached(vault, srcSettings.bot.im.feishuVerificationToken ?? '')
+          feishuVerificationToken: encryptCached(
+            vault,
+            srcSettings.bot.im.feishuVerificationToken ?? ''
+          )
         }
       },
       webSearch: srcSettings.webSearch
@@ -342,8 +345,9 @@ function migratePersistedState(parsed: Partial<PersistedState>): {
 } {
   const incomingVersion = typeof parsed.schemaVersion === 'number' ? parsed.schemaVersion : 1;
   let migrated = incomingVersion < CURRENT_SCHEMA_VERSION;
-  const rawPermVer = (parsed.settings?.permissions as { defaultExecutionModeVersion?: number } | undefined)
-    ?.defaultExecutionModeVersion;
+  const rawPermVer = (
+    parsed.settings?.permissions as { defaultExecutionModeVersion?: number } | undefined
+  )?.defaultExecutionModeVersion;
   const shouldMigrateExecutionMode = rawPermVer !== 2;
 
   const state: PersistedState = {
@@ -417,15 +421,19 @@ function migratePersistedState(parsed: Partial<PersistedState>): {
       quotaDisplay: { ...DEFAULT_SETTINGS.quotaDisplay, ...(parsed.settings?.quotaDisplay ?? {}) },
       accounts: (() => {
         const merged = { ...DEFAULT_SETTINGS.accounts, ...(parsed.settings?.accounts ?? {}) };
-        const rawVer = (parsed.settings?.accounts as { autoSwitchPolicyVersion?: number } | undefined)
-          ?.autoSwitchPolicyVersion;
+        const rawVer = (
+          parsed.settings?.accounts as { autoSwitchPolicyVersion?: number } | undefined
+        )?.autoSwitchPolicyVersion;
         if (rawVer !== 2) {
           return { ...merged, autoSwitchOnExhausted: false, autoSwitchPolicyVersion: 2 };
         }
         return merged;
       })(),
       providers: Array.isArray(parsed.settings?.providers) ? parsed.settings.providers : [],
-      notifications: { ...DEFAULT_SETTINGS.notifications, ...(parsed.settings?.notifications ?? {}) },
+      notifications: {
+        ...DEFAULT_SETTINGS.notifications,
+        ...(parsed.settings?.notifications ?? {})
+      },
       taskPlugins: Array.isArray(parsed.settings?.taskPlugins) ? parsed.settings.taskPlugins : [],
       pluginStates:
         parsed.settings?.pluginStates && typeof parsed.settings.pluginStates === 'object'
@@ -928,7 +936,8 @@ export class PhasorStore {
         {
           id: 'pb-feature-review',
           name: '并行编码实现 + 独立代码审查',
-          description: '在隔离 Worktree 中先完成功能实现，并同步安排独立审查任务检查架构边界与回归风险。',
+          description:
+            '在隔离 Worktree 中先完成功能实现，并同步安排独立审查任务检查架构边界与回归风险。',
           repoPath: '',
           useWorktree: true,
           parallel: true,
@@ -936,13 +945,15 @@ export class PhasorStore {
             {
               id: 'step-impl',
               title: '功能实现与自测',
-              prompt: '针对当前需求完成核心代码实现，补全必要的类型定义与单元测试，并确保构建通过。',
+              prompt:
+                '针对当前需求完成核心代码实现，补全必要的类型定义与单元测试，并确保构建通过。',
               preferredAgentId: null
             },
             {
               id: 'step-review',
               title: '独立代码审查',
-              prompt: '审查当前仓库的变更与架构边界，重点检查类型安全、异常处理、边界条件及潜在回归风险。',
+              prompt:
+                '审查当前仓库的变更与架构边界，重点检查类型安全、异常处理、边界条件及潜在回归风险。',
               preferredAgentId: null
             }
           ],
@@ -959,7 +970,8 @@ export class PhasorStore {
             {
               id: 'step-check',
               title: '构建与类型检查修复',
-              prompt: '运行项目的全量构建与 TypeScript 类型检查，定位并修复所有报错，直到零错误通过。',
+              prompt:
+                '运行项目的全量构建与 TypeScript 类型检查，定位并修复所有报错，直到零错误通过。',
               preferredAgentId: null
             }
           ],
@@ -976,7 +988,8 @@ export class PhasorStore {
             {
               id: 'step-backend',
               title: '后端协议与接口实现',
-              prompt: '完成后端协议契约、持久化逻辑与 REST/WebSocket 接口实现，并验证类型与构建通过。',
+              prompt:
+                '完成后端协议契约、持久化逻辑与 REST/WebSocket 接口实现，并验证类型与构建通过。',
               preferredAgentId: null
             },
             {
@@ -1034,9 +1047,7 @@ export class PhasorStore {
   }
 
   listRuns(taskId?: string): Run[] {
-    const filtered = taskId
-      ? this.state.runs.filter((r) => r.taskId === taskId)
-      : this.state.runs;
+    const filtered = taskId ? this.state.runs.filter((r) => r.taskId === taskId) : this.state.runs;
     return [...filtered].sort((a, b) => a.startedAt.localeCompare(b.startedAt));
   }
 
@@ -1058,9 +1069,7 @@ export class PhasorStore {
   deleteRunsByIds(taskId: string, runIds: Set<string>): void {
     if (runIds.size === 0) return;
     const before = this.state.runs.length;
-    this.state.runs = this.state.runs.filter(
-      (r) => !(r.taskId === taskId && runIds.has(r.id))
-    );
+    this.state.runs = this.state.runs.filter((r) => !(r.taskId === taskId && runIds.has(r.id)));
     if (this.state.runs.length !== before) {
       this.save();
     }
@@ -1212,7 +1221,8 @@ export class PhasorStore {
           return {
             ...g,
             memberBotIds: members,
-            defaultReplyBotId: g.defaultReplyBotId === id ? (members[0] ?? null) : g.defaultReplyBotId
+            defaultReplyBotId:
+              g.defaultReplyBotId === id ? (members[0] ?? null) : g.defaultReplyBotId
           };
         })
         .filter((g) => g.memberBotIds.length > 0);
@@ -1258,7 +1268,9 @@ export class PhasorStore {
 
   listBotWorkItems(scopeKind?: 'bot' | 'group', scopeId?: string): BotWorkItem[] {
     if (!scopeKind || !scopeId) return [...this.state.botWorkItems];
-    return this.state.botWorkItems.filter((w) => w.scopeKind === scopeKind && w.scopeId === scopeId);
+    return this.state.botWorkItems.filter(
+      (w) => w.scopeKind === scopeKind && w.scopeId === scopeId
+    );
   }
 
   upsertBotWorkItem(item: BotWorkItem): BotWorkItem {
@@ -1284,7 +1296,10 @@ export class PhasorStore {
     return this.state.botJobs.find((j) => j.id === id);
   }
 
-  findIdempotentBotJob(botId: string, idempotencyKey: string | null | undefined): BotJob | undefined {
+  findIdempotentBotJob(
+    botId: string,
+    idempotencyKey: string | null | undefined
+  ): BotJob | undefined {
     return findIdempotentBotJob(this.state.botJobs, botId, idempotencyKey);
   }
 

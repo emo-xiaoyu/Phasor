@@ -1,10 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { WebSocket } from 'ws';
-import {
-  type RelayServerHandle,
-  createRelayServer,
-  deriveRelayAuthToken
-} from '../index.js';
+import { createRelayServer, deriveRelayAuthToken, type RelayServerHandle } from '../index.js';
 
 const handles: RelayServerHandle[] = [];
 

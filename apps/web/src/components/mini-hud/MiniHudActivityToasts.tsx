@@ -18,14 +18,7 @@ export interface HudActivityBubble {
   id: string;
   taskId: string;
   agentId: string;
-  phase:
-    | 'running'
-    | 'thinking'
-    | 'approval'
-    | 'completed'
-    | 'failed'
-    | 'delegation'
-    | 'chatroom';
+  phase: 'running' | 'thinking' | 'approval' | 'completed' | 'failed' | 'delegation' | 'chatroom';
   taskTitle: string;
   detailText: string;
   durationSec?: number | null;
@@ -209,7 +202,9 @@ export function MiniHudActivityToasts({
                   )}
                 </div>
 
-                <div className={`mt-0.5 truncate text-[11px] font-medium ${dark ? 'text-slate-200' : 'text-slate-700'}`}>
+                <div
+                  className={`mt-0.5 truncate text-[11px] font-medium ${dark ? 'text-slate-200' : 'text-slate-700'}`}
+                >
                   {bubble.taskTitle}
                 </div>
 
@@ -256,7 +251,9 @@ export function MiniHudActivityToasts({
                     >
                       <GitMerge className="h-2.5 w-2.5" />
                       <span>
-                        {mergedIds[bubble.id] ? t.miniHud.subTopicMerged : t.miniHud.mergeSubTopicBtn}
+                        {mergedIds[bubble.id]
+                          ? t.miniHud.subTopicMerged
+                          : t.miniHud.mergeSubTopicBtn}
                       </span>
                     </button>
                   )}

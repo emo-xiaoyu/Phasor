@@ -33,7 +33,9 @@ export interface PhasorMobileNativeBridge {
 }
 
 interface CapacitorPluginHandle {
-  [method: string]: ((args?: Record<string, unknown>) => Promise<Record<string, unknown>>) | undefined;
+  [method: string]:
+    | ((args?: Record<string, unknown>) => Promise<Record<string, unknown>>)
+    | undefined;
 }
 
 interface GlobalCapacitorLike {
@@ -67,8 +69,7 @@ export function parsePhasorDeepLink(rawUrl: string): ParsedPhasorDeepLink {
         kind: 'approval',
         approvalId,
         taskId: url.searchParams.get('taskId') ?? undefined,
-        decision:
-          action === 'allow_once' || action === 'reject_once' ? action : undefined
+        decision: action === 'allow_once' || action === 'reject_once' ? action : undefined
       };
     }
 

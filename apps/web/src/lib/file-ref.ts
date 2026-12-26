@@ -63,7 +63,7 @@ export function parseFileReference(
   // 4. Normalize slashes and strip worktree/repo prefix so breadcrumbs and tabs stay repo-relative
   let norm = clean.replace(/\\/g, '/').replace(/^\.\//, '');
   const roots = [opts?.worktreePath, opts?.repoPath]
-    .filter((r): r is string => Boolean(r && r.trim()))
+    .filter((r): r is string => Boolean(r?.trim()))
     .map((r) => r.replace(/\\/g, '/').replace(/\/+$/, ''));
 
   for (const root of roots) {
@@ -84,7 +84,9 @@ export function parseFileReference(
   // 5. Resolve bare filename or suffix against known workspaceFiles when available
   if (opts?.workspaceFiles && opts.workspaceFiles.length > 0) {
     const normLower = norm.toLowerCase();
-    const exact = opts.workspaceFiles.find((f) => f.replace(/\\/g, '/').toLowerCase() === normLower);
+    const exact = opts.workspaceFiles.find(
+      (f) => f.replace(/\\/g, '/').toLowerCase() === normLower
+    );
     if (exact) {
       norm = exact.replace(/\\/g, '/');
     } else if (!norm.includes('/')) {

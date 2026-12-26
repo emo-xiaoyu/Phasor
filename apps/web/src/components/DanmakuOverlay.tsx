@@ -45,13 +45,11 @@ function getOpticalSkinTheme(skin: OpticalSkin): {
       };
     case 'solar':
       return {
-        shell:
-          'apple-glass-pill !bg-amber-50/88 text-amber-950 ring-[0.5px] ring-amber-300/80',
+        shell: 'apple-glass-pill !bg-amber-50/88 text-amber-950 ring-[0.5px] ring-amber-300/80',
         badge: 'bg-amber-500 text-white',
         bar: 'bg-gradient-to-r from-amber-400 via-orange-500 to-rose-500',
         text: 'text-amber-950'
       };
-    case 'prism':
     default:
       return {
         shell: 'apple-glass-pill text-slate-900',
@@ -103,7 +101,9 @@ export function OpticalPulseCapsule({
           )}
         </div>
 
-        <span className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold ${theme.badge}`}>
+        <span
+          className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold ${theme.badge}`}
+        >
           {item.badge}
         </span>
 
@@ -556,14 +556,15 @@ function DynamicIslandHub({
               </div>
 
               <div className="flex shrink-0 items-center gap-1.5">
-                {!urgentApproval && runningSessions.slice(0, 3).map((s) => (
-                  <span
-                    key={s.taskId}
-                    className="flex h-4 w-4 items-center justify-center rounded-full bg-white/12"
-                  >
-                    <AgentBrandIcon agentId={s.agentId} size={10} />
-                  </span>
-                ))}
+                {!urgentApproval &&
+                  runningSessions.slice(0, 3).map((s) => (
+                    <span
+                      key={s.taskId}
+                      className="flex h-4 w-4 items-center justify-center rounded-full bg-white/12"
+                    >
+                      <AgentBrandIcon agentId={s.agentId} size={10} />
+                    </span>
+                  ))}
                 {approvals.length > 1 && (
                   <span className="rounded-full bg-amber-400/25 px-1.5 py-0 text-[10px] font-semibold text-amber-200">
                     +{approvals.length - 1}

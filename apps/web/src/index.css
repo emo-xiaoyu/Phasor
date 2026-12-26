@@ -448,7 +448,9 @@
   }
 
   body {
-    font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    font-family:
+      "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei",
+      sans-serif;
     background-color: var(--surface-bg);
     color: var(--ink-1);
     overflow: hidden;
@@ -473,7 +475,8 @@
 }
 
 .phasor-card-hover {
-  transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1),
+  transition:
+    transform 200ms cubic-bezier(0.22, 1, 0.36, 1),
     box-shadow 200ms cubic-bezier(0.22, 1, 0.36, 1),
     border-color 200ms ease;
 }
@@ -558,7 +561,9 @@
   background-image:
     radial-gradient(circle at 50% 0%, rgba(var(--shadow-tint), 0.02), transparent 55%),
     radial-gradient(rgba(var(--shadow-tint), 0.06) 1px, transparent 1px);
-  background-size: 100% 100%, 24px 24px;
+  background-size:
+    100% 100%,
+    24px 24px;
 }
 
 /* Crisp optical laser beam animation on light canvas */
@@ -572,7 +577,8 @@
 }
 
 @keyframes phasor-node-beam {
-  0%, 100% {
+  0%,
+  100% {
     box-shadow:
       0 0 0 1px var(--phasor-accent-border),
       0 6px 20px -6px var(--phasor-accent-glow);
@@ -585,7 +591,8 @@
 }
 
 @keyframes phasor-highlight-ring {
-  0%, 100% {
+  0%,
+  100% {
     box-shadow:
       0 0 0 2px color-mix(in oklab, var(--status-ok) 85%, transparent),
       0 10px 28px -4px color-mix(in oklab, var(--status-ok) 32%, transparent);
@@ -735,7 +742,8 @@
 }
 
 @keyframes phasor-orb-halo {
-  0%, 100% {
+  0%,
+  100% {
     box-shadow:
       0 0 0 0 color-mix(in oklab, var(--phasor-accent) 34%, transparent),
       0 0 8px var(--phasor-accent-glow);
@@ -810,7 +818,9 @@
   background-color: var(--surface-card) !important;
   border: 1.5px solid var(--ink-4) !important;
   box-shadow: 0 1px 3px rgba(var(--shadow-tint), 0.14);
-  transition: border-color 150ms ease, transform 150ms ease;
+  transition:
+    border-color 150ms ease,
+    transform 150ms ease;
 }
 
 .phasor-resizer-handle:hover,
@@ -864,7 +874,7 @@
     opacity 190ms ease;
 }
 
-.phasor-collapse[data-open='true'] {
+.phasor-collapse[data-open="true"] {
   grid-template-rows: 1fr;
   opacity: 1;
 }
@@ -898,7 +908,7 @@
 }
 
 .phasor-live-banner::after {
-  content: '';
+  content: "";
   position: absolute;
   inset: 0;
   width: 45%;
@@ -917,7 +927,7 @@
 
 /* Main session luminous jade orb & delegation flowing-light animations */
 @property --phasor-beam-angle {
-  syntax: '<angle>';
+  syntax: "<angle>";
   initial-value: 0deg;
   inherits: false;
 }
@@ -1085,7 +1095,8 @@
 }
 
 @keyframes phasor-relay-chevron-cascade {
-  0%, 100% {
+  0%,
+  100% {
     opacity: 0.25;
     transform: translateY(-1.5px);
   }
@@ -1100,7 +1111,8 @@
 }
 
 @keyframes phasor-relay-aura-pulse {
-  0%, 100% {
+  0%,
+  100% {
     opacity: 0.42;
     transform: scaleX(0.92);
   }
@@ -1260,15 +1272,14 @@
 }
 
 .phasor-main-orb {
-  background:
-    radial-gradient(
-      circle at 34% 28%,
-      rgba(255, 253, 249, 0.94) 0%,
-      color-mix(in oklab, var(--status-ok) 28%, white) 18%,
-      color-mix(in oklab, var(--status-ok) 72%, white) 48%,
-      var(--status-ok) 78%,
-      color-mix(in oklab, var(--status-ok) 78%, black) 100%
-    );
+  background: radial-gradient(
+    circle at 34% 28%,
+    rgba(255, 253, 249, 0.94) 0%,
+    color-mix(in oklab, var(--status-ok) 28%, white) 18%,
+    color-mix(in oklab, var(--status-ok) 72%, white) 48%,
+    var(--status-ok) 78%,
+    color-mix(in oklab, var(--status-ok) 78%, black) 100%
+  );
   box-shadow:
     inset 0 2px 5px rgba(255, 255, 255, 0.72),
     inset 0 -4px 8px rgba(14, 33, 28, 0.42),
@@ -1291,109 +1302,244 @@
 }
 
 @keyframes phasor-hub-float {
-  0%, 100% { transform: translateY(0px); }
-  50% { transform: translateY(-2.6px); }
+  0%,
+  100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-2.6px);
+  }
 }
 
 @keyframes phasor-hub-flow {
-  from { stroke-dashoffset: 120; }
-  to { stroke-dashoffset: 0; }
+  from {
+    stroke-dashoffset: 120;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
 }
 
 @keyframes phasor-hub-pulse {
-  0%, 100% { transform: scale(0.95); opacity: 0.65; }
-  50% { transform: scale(1.08); opacity: 1; }
+  0%,
+  100% {
+    transform: scale(0.95);
+    opacity: 0.65;
+  }
+  50% {
+    transform: scale(1.08);
+    opacity: 1;
+  }
 }
 
 @keyframes phasor-hub-twinkle {
-  0%, 100% { transform: scale(0.78); opacity: 0.52; }
-  50% { transform: scale(1.18); opacity: 1; }
+  0%,
+  100% {
+    transform: scale(0.78);
+    opacity: 0.52;
+  }
+  50% {
+    transform: scale(1.18);
+    opacity: 1;
+  }
 }
 
 @keyframes phasor-hub-ripple {
-  0% { transform: scale(0.84); opacity: 0.72; }
-  100% { transform: scale(1.26); opacity: 0; }
+  0% {
+    transform: scale(0.84);
+    opacity: 0.72;
+  }
+  100% {
+    transform: scale(1.26);
+    opacity: 0;
+  }
 }
 
 @keyframes phasor-hub-vortex {
-  from { transform: rotate(0deg) scale(1); }
-  50% { transform: rotate(180deg) scale(1.06); }
-  to { transform: rotate(360deg) scale(1); }
+  from {
+    transform: rotate(0deg) scale(1);
+  }
+  50% {
+    transform: rotate(180deg) scale(1.06);
+  }
+  to {
+    transform: rotate(360deg) scale(1);
+  }
 }
 
 @keyframes phasor-hub-jitter {
-  0%, 84%, 100% { transform: translate(0, 0) rotate(0deg); }
-  88% { transform: translate(-1.2px, 0.6px) rotate(-1.4deg); }
-  92% { transform: translate(1.2px, -0.5px) rotate(1.4deg); }
-  96% { transform: translate(-0.7px, -0.4px) rotate(-0.7deg); }
+  0%,
+  84%,
+  100% {
+    transform: translate(0, 0) rotate(0deg);
+  }
+  88% {
+    transform: translate(-1.2px, 0.6px) rotate(-1.4deg);
+  }
+  92% {
+    transform: translate(1.2px, -0.5px) rotate(1.4deg);
+  }
+  96% {
+    transform: translate(-0.7px, -0.4px) rotate(-0.7deg);
+  }
 }
 
 @keyframes phasor-hub-err-pulse {
-  0%, 100% { transform: scale(0.94); opacity: 0.45; }
-  50% { transform: scale(1.13); opacity: 0.92; }
+  0%,
+  100% {
+    transform: scale(0.94);
+    opacity: 0.45;
+  }
+  50% {
+    transform: scale(1.13);
+    opacity: 0.92;
+  }
 }
 
 @keyframes phasor-hub-spin-ccw {
-  from { transform: rotate(360deg); }
-  to { transform: rotate(0deg); }
+  from {
+    transform: rotate(360deg);
+  }
+  to {
+    transform: rotate(0deg);
+  }
 }
 
 @keyframes phasor-hub-spin-step {
-  0%, 15% { transform: rotate(0deg); }
-  25%, 40% { transform: rotate(90deg); }
-  50%, 65% { transform: rotate(180deg); }
-  75%, 90% { transform: rotate(270deg); }
-  100% { transform: rotate(360deg); }
+  0%,
+  15% {
+    transform: rotate(0deg);
+  }
+  25%,
+  40% {
+    transform: rotate(90deg);
+  }
+  50%,
+  65% {
+    transform: rotate(180deg);
+  }
+  75%,
+  90% {
+    transform: rotate(270deg);
+  }
+  100% {
+    transform: rotate(360deg);
+  }
 }
 
 @keyframes phasor-hub-float-serene {
-  0%, 100% { transform: translateY(0px); }
-  50% { transform: translateY(-1.5px); }
+  0%,
+  100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-1.5px);
+  }
 }
 
 @keyframes phasor-hub-pulse-gentle {
-  0%, 100% { transform: scale(0.96); opacity: 0.44; }
-  50% { transform: scale(1.05); opacity: 0.82; }
+  0%,
+  100% {
+    transform: scale(0.96);
+    opacity: 0.44;
+  }
+  50% {
+    transform: scale(1.05);
+    opacity: 0.82;
+  }
 }
 
 @keyframes phasor-hub-twinkle-soft {
-  0%, 100% { transform: scale(0.88); opacity: 0.56; }
-  50% { transform: scale(1.14); opacity: 1; }
+  0%,
+  100% {
+    transform: scale(0.88);
+    opacity: 0.56;
+  }
+  50% {
+    transform: scale(1.14);
+    opacity: 1;
+  }
 }
 
 @keyframes phasor-hub-ripple-soft {
-  0% { transform: scale(0.86); opacity: 0.52; }
-  100% { transform: scale(1.24); opacity: 0; }
+  0% {
+    transform: scale(0.86);
+    opacity: 0.52;
+  }
+  100% {
+    transform: scale(1.24);
+    opacity: 0;
+  }
 }
 
 @keyframes phasor-hub-glitch {
-  0%, 72%, 100% { transform: translate(0, 0) skewX(0deg); }
-  75% { transform: translate(-1.8px, 0.4px) skewX(-3deg); }
-  78% { transform: translate(1.8px, -0.6px) skewX(2.5deg); }
-  81% { transform: translate(-0.8px, 0.2px) skewX(-1deg); }
-  84% { transform: translate(0, 0) skewX(0deg); }
+  0%,
+  72%,
+  100% {
+    transform: translate(0, 0) skewX(0deg);
+  }
+  75% {
+    transform: translate(-1.8px, 0.4px) skewX(-3deg);
+  }
+  78% {
+    transform: translate(1.8px, -0.6px) skewX(2.5deg);
+  }
+  81% {
+    transform: translate(-0.8px, 0.2px) skewX(-1deg);
+  }
+  84% {
+    transform: translate(0, 0) skewX(0deg);
+  }
 }
 
 @keyframes phasor-hub-spark {
-  0%, 58%, 100% { opacity: 0.42; transform: scale(0.96); }
-  64% { opacity: 1; transform: scale(1.12); }
-  70% { opacity: 0.35; transform: scale(0.98); }
-  76% { opacity: 1; transform: scale(1.08); }
+  0%,
+  58%,
+  100% {
+    opacity: 0.42;
+    transform: scale(0.96);
+  }
+  64% {
+    opacity: 1;
+    transform: scale(1.12);
+  }
+  70% {
+    opacity: 0.35;
+    transform: scale(0.98);
+  }
+  76% {
+    opacity: 1;
+    transform: scale(1.08);
+  }
 }
 
 @keyframes phasor-hub-badge-beat {
-  0%, 100% { transform: scale(1); }
-  50% { transform: scale(1.1); }
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.1);
+  }
 }
 
 @keyframes phasor-hub-warn-sway {
-  0%, 100% { transform: rotate(-3.5deg); }
-  50% { transform: rotate(3.5deg); }
+  0%,
+  100% {
+    transform: rotate(-3.5deg);
+  }
+  50% {
+    transform: rotate(3.5deg);
+  }
 }
 
 @keyframes phasor-hub-warn-dash {
-  from { stroke-dashoffset: 66; }
-  to { stroke-dashoffset: 0; }
+  from {
+    stroke-dashoffset: 66;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
 }
 
 .phasor-hub-spin-fast {
@@ -1514,7 +1660,8 @@
 
 /* Clean porcelain active aura + subtle inner top laser hairline for running delegated cards */
 @keyframes phasor-delegation-aura {
-  0%, 100% {
+  0%,
+  100% {
     box-shadow:
       0 2px 14px -4px var(--phasor-accent-glow),
       0 0 0 1px var(--phasor-accent-border);
@@ -1568,7 +1715,8 @@
 
 /* Clean breathing card highlight for actively running items in the Sidebar */
 @keyframes phasor-sidebar-pulse {
-  0%, 100% {
+  0%,
+  100% {
     background-color: var(--surface-card);
     box-shadow:
       inset 0 0 0 1px var(--phasor-accent-border),
@@ -1651,13 +1799,13 @@
   box-shadow: 0 4px 12px -2px rgba(var(--shadow-tint), 0.1);
 }
 
-.phasor-subtopic-capsule-wrap[data-status='running'] {
+.phasor-subtopic-capsule-wrap[data-status="running"] {
   background: var(--color-slate-200);
   box-shadow: 0 2px 10px -2px var(--phasor-accent-glow);
 }
 
-.phasor-subtopic-capsule-wrap[data-status='running']::before {
-  content: '';
+.phasor-subtopic-capsule-wrap[data-status="running"]::before {
+  content: "";
   position: absolute;
   left: 50%;
   top: 50%;
@@ -1676,7 +1824,7 @@
   pointer-events: none;
 }
 
-.phasor-subtopic-capsule-wrap[data-status='failed'] {
+.phasor-subtopic-capsule-wrap[data-status="failed"] {
   background: var(--color-rose-200);
 }
 
@@ -1691,7 +1839,7 @@
 }
 
 .phasor-radar-dot::after {
-  content: '';
+  content: "";
   position: absolute;
   inset: 0;
   border-radius: 9999px;
@@ -1705,7 +1853,13 @@
   top: 0;
   width: 100%;
   height: 48px;
-  background: linear-gradient(180deg, transparent, var(--phasor-accent-bright), var(--phasor-accent), transparent);
+  background: linear-gradient(
+    180deg,
+    transparent,
+    var(--phasor-accent-bright),
+    var(--phasor-accent),
+    transparent
+  );
   animation: phasor-timeline-fiber-y 2.1s cubic-bezier(0.4, 0, 0.2, 1) infinite;
 }
 
@@ -1719,14 +1873,20 @@
 }
 
 .phasor-scan-bar::after {
-  content: '';
+  content: "";
   position: absolute;
   top: 0;
   left: 0;
   width: 38%;
   height: 100%;
   border-radius: 9999px;
-  background: linear-gradient(90deg, transparent, var(--phasor-accent-bright), var(--phasor-accent), transparent);
+  background: linear-gradient(
+    90deg,
+    transparent,
+    var(--phasor-accent-bright),
+    var(--phasor-accent),
+    transparent
+  );
   animation: phasor-scan-slide 1.7s cubic-bezier(0.4, 0, 0.2, 1) infinite;
 }
 
@@ -1815,14 +1975,20 @@ body,
    ========================================================================== */
 
 /* Tactile press feedback across workbench buttons and explicitly tagged pills/cards */
-#root button:not(:disabled):not([aria-disabled="true"]):not([data-no-press]):not(.react-flow__controls-button),
+#root
+  button:not(:disabled):not([aria-disabled="true"]):not([data-no-press]):not(
+    .react-flow__controls-button
+  ),
 .phasor-press:not(:disabled):not([aria-disabled="true"]) {
   transition-property: color, background-color, border-color, box-shadow, opacity, transform;
   transition-duration: 150ms;
   transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-#root button:not(:disabled):not([aria-disabled="true"]):not([data-no-press]):not(.react-flow__controls-button):active,
+#root
+  button:not(:disabled):not([aria-disabled="true"]):not([data-no-press]):not(
+    .react-flow__controls-button
+  ):active,
 .phasor-press:not(:disabled):not([aria-disabled="true"]):active {
   transform: scale(0.976);
   transition-duration: 75ms;
@@ -1856,4 +2022,3 @@ body,
     transition: none !important;
   }
 }
-

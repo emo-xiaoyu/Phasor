@@ -1,4 +1,5 @@
 import type { MarketplacePluginEntry, PhasorPluginManifest } from '@phasor/protocol';
+import { buildDevtoolBundledPluginSource } from './builtin-plugins-devtools.js';
 
 export interface BundledPluginSource {
   manifest: PhasorPluginManifest;
@@ -124,13 +125,22 @@ export function buildBundledPluginSource(entry: MarketplacePluginEntry): Bundled
     }
   };
 
+  const devtoolBundled = buildDevtoolBundledPluginSource(
+    entry,
+    baseManifest,
+    SHARED_PANEL_CSS,
+    SHARED_RPC_HELPER
+  );
+  if (devtoolBundled) return devtoolBundled;
+
   switch (entry.id) {
     case 'com.phasor.github-issues':
       baseManifest.contributes.taskSources = [{ id: 'github', supportsTwoWaySync: false }];
       baseManifest.contributes.mcpTools = [
         {
           name: 'github_list_repo_issues',
-          description: 'Fetch open GitHub issues from the repository configured in the GitHub Issues plugin.',
+          description:
+            'Fetch open GitHub issues from the repository configured in the GitHub Issues plugin.',
           inputSchema: {
             type: 'object',
             properties: {
@@ -469,7 +479,10 @@ export default {
         {
           name: 'dep-audit',
           title: { zh: '依赖与 CVE 安全体检', en: 'Dependency & CVE Audit' },
-          description: { zh: '扫描工作区依赖清单并检查 OSV 漏洞告警', en: 'Scan workspace manifests against OSV.dev' },
+          description: {
+            zh: '扫描工作区依赖清单并检查 OSV 漏洞告警',
+            en: 'Scan workspace manifests against OSV.dev'
+          },
           promptTemplate:
             '请调用 `dep_audit_scan` 工具扫描当前工作区的依赖清单与 OSV 漏洞状态，按风险级别列出需要升级的依赖与可执行修复建议。'
         }
@@ -477,11 +490,15 @@ export default {
       baseManifest.contributes.mcpTools = [
         {
           name: 'dep_audit_scan',
-          description: 'Scan workspace package manifests (npm, PyPI, crates.io, Go) and check known CVEs against OSV.dev.',
+          description:
+            'Scan workspace package manifests (npm, PyPI, crates.io, Go) and check known CVEs against OSV.dev.',
           inputSchema: {
             type: 'object',
             properties: {
-              checkOsv: { type: 'boolean', description: 'Whether to query free OSV.dev batch API (default true)' }
+              checkOsv: {
+                type: 'boolean',
+                description: 'Whether to query free OSV.dev batch API (default true)'
+              }
             }
           }
         }
@@ -798,14 +815,20 @@ description: Workspace dependency health & CVE vulnerability audit powered by OS
         {
           name: 'pr-check',
           title: { zh: 'PR 提交前风险与密钥体检', en: 'PR Pre-flight & Secret Check' },
-          description: { zh: '扫描当前 Git Diff 密钥泄露、调试残留与大文件风险', en: 'Scan active Git diff for secret leaks and risks' },
+          description: {
+            zh: '扫描当前 Git Diff 密钥泄露、调试残留与大文件风险',
+            en: 'Scan active Git diff for secret leaks and risks'
+          },
           promptTemplate:
             '请先调用 `pr_preflight_check` 扫描当前分支改动，汇总密钥防泄露告警、潜在 Bug 与单测覆盖缺口，并给出清晰的 PR 标题与变更摘要。'
         },
         {
           name: 'release-notes',
           title: { zh: '自动生成版本 Changelog', en: 'Generate Release Changelog' },
-          description: { zh: '按最近 Git 提交历史生成结构化发布日志', en: 'Group recent Git commits into release notes' },
+          description: {
+            zh: '按最近 Git 提交历史生成结构化发布日志',
+            en: 'Group recent Git commits into release notes'
+          },
           promptTemplate:
             '请调用 `pr_generate_changelog` 获取近期提交记录，整理成精炼、面向用户的中英双语 Release Notes。'
         }
@@ -813,16 +836,21 @@ description: Workspace dependency health & CVE vulnerability audit powered by OS
       baseManifest.contributes.mcpTools = [
         {
           name: 'pr_preflight_check',
-          description: 'Run pre-flight checks on current Git Worktree diff: secret leak scan, debug leftover check, oversized files, and test coverage hint.',
+          description:
+            'Run pre-flight checks on current Git Worktree diff: secret leak scan, debug leftover check, oversized files, and test coverage hint.',
           inputSchema: { type: 'object', properties: {} }
         },
         {
           name: 'pr_generate_changelog',
-          description: 'Generate structured Conventional Commit changelog from recent Git history in the active worktree.',
+          description:
+            'Generate structured Conventional Commit changelog from recent Git history in the active worktree.',
           inputSchema: {
             type: 'object',
             properties: {
-              limit: { type: 'number', description: 'Number of commits to inspect (default 25, max 80)' }
+              limit: {
+                type: 'number',
+                description: 'Number of commits to inspect (default 25, max 80)'
+              }
             }
           }
         }
@@ -1096,7 +1124,10 @@ description: Pre-flight PR risk review, secret-leak guard, and Conventional Comm
         {
           name: 'api-smoke',
           title: { zh: '本地接口冒烟回归', en: 'Local API Smoke Test' },
-          description: { zh: '自动发现项目路由并对本地服务发起接口探活验证', en: 'Discover project routes and probe live endpoints' },
+          description: {
+            zh: '自动发现项目路由并对本地服务发起接口探活验证',
+            en: 'Discover project routes and probe live endpoints'
+          },
           promptTemplate:
             '请先调用 `api_discover_routes` 发现项目中的后端接口，并用 `api_probe_endpoint` 对核心 GET/健康检查接口执行冒烟验证，汇报状态码与耗时。'
         }
@@ -1104,19 +1135,30 @@ description: Pre-flight PR risk review, secret-leak guard, and Conventional Comm
       baseManifest.contributes.mcpTools = [
         {
           name: 'api_discover_routes',
-          description: 'Scan the active workspace for OpenAPI/Swagger specs and Hono/Express/FastAPI HTTP route definitions.',
+          description:
+            'Scan the active workspace for OpenAPI/Swagger specs and Hono/Express/FastAPI HTTP route definitions.',
           inputSchema: { type: 'object', properties: {} }
         },
         {
           name: 'api_probe_endpoint',
-          description: 'Send a live HTTP request to a local or remote API endpoint and return status, latency, and JSON/text preview.',
+          description:
+            'Send a live HTTP request to a local or remote API endpoint and return status, latency, and JSON/text preview.',
           inputSchema: {
             type: 'object',
             properties: {
-              method: { type: 'string', description: 'HTTP method (GET, POST, PUT, PATCH, DELETE)' },
-              url: { type: 'string', description: 'Absolute URL or path relative to configured baseUrl' },
+              method: {
+                type: 'string',
+                description: 'HTTP method (GET, POST, PUT, PATCH, DELETE)'
+              },
+              url: {
+                type: 'string',
+                description: 'Absolute URL or path relative to configured baseUrl'
+              },
               headers: { type: 'object', description: 'Optional request headers map' },
-              body: { type: 'string', description: 'Optional request body (JSON string or plain text)' }
+              body: {
+                type: 'string',
+                description: 'Optional request body (JSON string or plain text)'
+              }
             },
             required: ['url']
           }
@@ -1557,14 +1599,20 @@ description: Local HTTP API route discovery and live endpoint probing for fast f
         {
           name: 'daily-report',
           title: { zh: '10 秒生成今日工作日报', en: 'Generate Daily Standup Report' },
-          description: { zh: '汇总今日 Git 提交与进行中改动，输出飞书/钉钉格式日报', en: 'Summarize today commits into a standup report' },
+          description: {
+            zh: '汇总今日 Git 提交与进行中改动，输出飞书/钉钉格式日报',
+            en: 'Summarize today commits into a standup report'
+          },
           promptTemplate:
             '请先调用 `digest_collect_today`（days: 1）获取今日提交与改动，帮我整理一份精炼、可直接发飞书/钉钉群的「今日工作日报」（已完成 / 进行中 / 明日计划）。'
         },
         {
           name: 'weekly-report',
           title: { zh: '自动生成本周研发周报', en: 'Generate Weekly Engineering Report' },
-          description: { zh: '汇总近 7 天 Git 提交，提炼核心交付与亮点', en: 'Summarize past 7 days of commits into a weekly report' },
+          description: {
+            zh: '汇总近 7 天 Git 提交，提炼核心交付与亮点',
+            en: 'Summarize past 7 days of commits into a weekly report'
+          },
           promptTemplate:
             '请先调用 `digest_collect_today`（days: 7）获取近 7 天提交记录，帮我按核心交付模块、问题修复与下周重点整理一份结构化研发周报。'
         }
@@ -1572,11 +1620,15 @@ description: Local HTTP API route discovery and live endpoint probing for fast f
       baseManifest.contributes.mcpTools = [
         {
           name: 'digest_collect_today',
-          description: 'Collect Git commits within the past N days and current worktree status for daily/weekly standup reports.',
+          description:
+            'Collect Git commits within the past N days and current worktree status for daily/weekly standup reports.',
           inputSchema: {
             type: 'object',
             properties: {
-              days: { type: 'number', description: 'Lookback window in days (1 for daily, 7 for weekly)' }
+              days: {
+                type: 'number',
+                description: 'Lookback window in days (1 for daily, 7 for weekly)'
+              }
             }
           }
         }
@@ -1733,7 +1785,10 @@ description: Daily and weekly engineering standup digest generator from Git hist
         {
           name: 'arch-audit',
           title: { zh: '代码仓架构雷达扫描', en: 'Repo Architecture Radar Scan' },
-          description: { zh: '扫描超大巨石文件与技术债分布并给出拆解计划', en: 'Scan oversized files and debt hotspots' },
+          description: {
+            zh: '扫描超大巨石文件与技术债分布并给出拆解计划',
+            en: 'Scan oversized files and debt hotspots'
+          },
           promptTemplate:
             '请调用 `arch_radar_scan` 扫描当前工作区，列出超出单文件行数预算的巨石文件、模块体量分布与高频 TODO/FIXME，并给出分阶段解耦拆解方案。'
         }
@@ -1741,17 +1796,23 @@ description: Daily and weekly engineering standup digest generator from Git hist
       baseManifest.contributes.mcpTools = [
         {
           name: 'arch_radar_scan',
-          description: 'Scan the active workspace to measure file line counts, detect oversized monoliths above budget, map directory sizes, and locate TODO/FIXME debt.',
+          description:
+            'Scan the active workspace to measure file line counts, detect oversized monoliths above budget, map directory sizes, and locate TODO/FIXME debt.',
           inputSchema: {
             type: 'object',
             properties: {
-              maxLines: { type: 'number', description: 'Override max lines per file threshold (default from plugin config or 800)' }
+              maxLines: {
+                type: 'number',
+                description:
+                  'Override max lines per file threshold (default from plugin config or 800)'
+              }
             }
           }
         },
         {
           name: 'arch_radar_budget',
-          description: 'Return the active architectural file-size & coupling budget configured for this workspace.',
+          description:
+            'Return the active architectural file-size & coupling budget configured for this workspace.',
           inputSchema: { type: 'object', properties: {} }
         }
       ];

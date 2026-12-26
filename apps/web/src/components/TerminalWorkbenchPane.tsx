@@ -102,12 +102,7 @@ interface TerminalTabViewportProps {
   onRegister: (tabId: string, handle: TerminalInstanceHandle | null) => void;
 }
 
-function TerminalTabViewport({
-  taskId,
-  tabId,
-  isActive,
-  onRegister
-}: TerminalTabViewportProps) {
+function TerminalTabViewport({ taskId, tabId, isActive, onRegister }: TerminalTabViewportProps) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const handleRef = useRef<TerminalInstanceHandle | null>(null);
 
@@ -274,7 +269,9 @@ function TerminalTabViewport({
   return (
     <div
       className={`absolute inset-0 h-full w-full bg-[var(--surface-inspector)] px-2 py-1.5 ${
-        isActive ? 'z-10 visible opacity-100 pointer-events-auto' : 'z-0 invisible opacity-0 pointer-events-none'
+        isActive
+          ? 'z-10 visible opacity-100 pointer-events-auto'
+          : 'z-0 invisible opacity-0 pointer-events-none'
       }`}
     >
       <div ref={hostRef} className="h-full w-full" />

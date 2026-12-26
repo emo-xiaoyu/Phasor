@@ -57,7 +57,10 @@ export function SpecialistsTab() {
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         {specialists.map((s) => (
-          <div key={s.id} className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs">
+          <div
+            key={s.id}
+            className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs"
+          >
             <div className="flex items-start justify-between gap-2">
               <div className="flex items-center gap-2">
                 <span className="flex h-7 w-7 items-center justify-center rounded-xl bg-sky-50 text-sky-600">

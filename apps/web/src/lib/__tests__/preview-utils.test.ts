@@ -55,11 +55,9 @@ describe('previewUtils', () => {
   });
 
   it('parses RFC-4180 CSV and TSV tables including quoted commas and escaped quotes', () => {
-    const csv = [
-      'Name,Role,Score',
-      '"Alice, Jr.",Engineer,98',
-      '"Bob ""B""",Designer,92'
-    ].join('\n');
+    const csv = ['Name,Role,Score', '"Alice, Jr.",Engineer,98', '"Bob ""B""",Designer,92'].join(
+      '\n'
+    );
     expect(parseCsvTable(csv)).toEqual({
       headers: ['Name', 'Role', 'Score'],
       rows: [
@@ -161,7 +159,8 @@ describe('previewUtils', () => {
   });
 
   it('prevents auto-stretch loops in inline HTML widgets and omits height reporter in fullscreen mode', () => {
-    const fullDoc = '<!doctype html><html><head><style>body{min-height:100vh}</style></head><body><div>Card</div></body></html>';
+    const fullDoc =
+      '<!doctype html><html><head><style>body{min-height:100vh}</style></head><body><div>Card</div></body></html>';
     const inlineHtml = buildSandboxedWidgetSrcDoc(fullDoc, 'w-inline', { mode: 'inline' });
     expect(inlineHtml).toContain('data-phasor-inline-reset');
     expect(inlineHtml).toContain('min-height: 0 !important');
@@ -236,7 +235,12 @@ describe('previewUtils', () => {
       index: 1,
       title: 'Q4 & Roadmap',
       paragraphs: ['Launch Excel & PPTX preview', 'Split bundle chunks'],
-      tables: [[['Feature', 'Status'], ['PPTX', 'Done']]],
+      tables: [
+        [
+          ['Feature', 'Status'],
+          ['PPTX', 'Done']
+        ]
+      ],
       notes: 'Highlight bundle drop',
       imageRIds: ['rId2']
     });

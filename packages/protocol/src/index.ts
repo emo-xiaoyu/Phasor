@@ -1,8 +1,8 @@
 import { z } from 'zod';
 import {
   BotGroupSchema,
-  BotInboxItemSchema,
   BotInboundEventSchema,
+  BotInboxItemSchema,
   BotJobSchema,
   BotMessageSchema,
   BotMessageTraceStepSchema,
@@ -18,12 +18,10 @@ import { MiniHudSettingsSchema } from './mini-hud.js';
 import { PluginRegistrySourceSchema, StoredPluginStateSchema } from './plugins.js';
 import {
   AcpProtocolModeSchema,
-  AcpToolKindSchema,
   ActiveTurnBehaviorSchema,
   AgentCapabilitiesSchema,
   type AgentId,
   AgentIdSchema,
-  BuiltinAgentIdSchema,
   ExecutionModeSchema,
   ReasoningEffortSchema,
   TaskStatusSchema,
@@ -31,14 +29,14 @@ import {
   TransportPreferenceSchema
 } from './primitives.js';
 
-export * from './primitives.js';
-export * from './canvas.js';
-export * from './slash-commands.js';
-export * from './bot.js';
 export * from './analytics.js';
+export * from './bot.js';
+export * from './canvas.js';
 export * from './defaults.js';
 export * from './mini-hud.js';
 export * from './plugins.js';
+export * from './primitives.js';
+export * from './slash-commands.js';
 
 export const QuotaWindowUnitSchema = z.enum([
   'percent',
@@ -98,65 +96,407 @@ export type TokenPlanTierSpec = z.infer<typeof TokenPlanTierSpecSchema>;
 
 export const PROVIDER_TOKEN_PLAN_TIERS: Record<string, TokenPlanTierSpec[]> = {
   'zai-glm': [
-    { id: 'lite', labelZh: 'Lite 档位', labelEn: 'Lite', unit: 'prompts', limit5h: 120, limitWeekly: 600, limitMonthly: null, descZh: '轻度编程套餐（支持官方实时查询）', descEn: 'Light coding tier (live API supported)' },
-    { id: 'pro', labelZh: 'Pro 档位', labelEn: 'Pro', unit: 'prompts', limit5h: 600, limitWeekly: 3000, limitMonthly: null, descZh: '主力编程套餐（支持官方实时查询）', descEn: 'Standard coding tier (live API supported)' },
-    { id: 'max', labelZh: 'Max 档位', labelEn: 'Max', unit: 'prompts', limit5h: 2400, limitWeekly: 12000, limitMonthly: null, descZh: '高强度编程套餐（支持官方实时查询）', descEn: 'Heavy coding tier (live API supported)' },
-    { id: 'custom', labelZh: '自定义档位', labelEn: 'Custom', unit: 'prompts', limit5h: null, limitWeekly: null, limitMonthly: null }
+    {
+      id: 'lite',
+      labelZh: 'Lite 档位',
+      labelEn: 'Lite',
+      unit: 'prompts',
+      limit5h: 120,
+      limitWeekly: 600,
+      limitMonthly: null,
+      descZh: '轻度编程套餐（支持官方实时查询）',
+      descEn: 'Light coding tier (live API supported)'
+    },
+    {
+      id: 'pro',
+      labelZh: 'Pro 档位',
+      labelEn: 'Pro',
+      unit: 'prompts',
+      limit5h: 600,
+      limitWeekly: 3000,
+      limitMonthly: null,
+      descZh: '主力编程套餐（支持官方实时查询）',
+      descEn: 'Standard coding tier (live API supported)'
+    },
+    {
+      id: 'max',
+      labelZh: 'Max 档位',
+      labelEn: 'Max',
+      unit: 'prompts',
+      limit5h: 2400,
+      limitWeekly: 12000,
+      limitMonthly: null,
+      descZh: '高强度编程套餐（支持官方实时查询）',
+      descEn: 'Heavy coding tier (live API supported)'
+    },
+    {
+      id: 'custom',
+      labelZh: '自定义档位',
+      labelEn: 'Custom',
+      unit: 'prompts',
+      limit5h: null,
+      limitWeekly: null,
+      limitMonthly: null
+    }
   ],
   'zhipu-glm': [
-    { id: 'lite', labelZh: 'Lite 档位', labelEn: 'Lite', unit: 'prompts', limit5h: 120, limitWeekly: 600, limitMonthly: null, descZh: '智谱 Coding Lite（支持官方实时查询）', descEn: 'Zhipu Coding Lite (live API supported)' },
-    { id: 'pro', labelZh: 'Pro 档位', labelEn: 'Pro', unit: 'prompts', limit5h: 600, limitWeekly: 3000, limitMonthly: null, descZh: '智谱 Coding Pro（支持官方实时查询）', descEn: 'Zhipu Coding Pro (live API supported)' },
-    { id: 'max', labelZh: 'Max 档位', labelEn: 'Max', unit: 'prompts', limit5h: 2400, limitWeekly: 12000, limitMonthly: null, descZh: '智谱 Coding Max（支持官方实时查询）', descEn: 'Zhipu Coding Max (live API supported)' },
-    { id: 'custom', labelZh: '自定义档位', labelEn: 'Custom', unit: 'prompts', limit5h: null, limitWeekly: null, limitMonthly: null }
+    {
+      id: 'lite',
+      labelZh: 'Lite 档位',
+      labelEn: 'Lite',
+      unit: 'prompts',
+      limit5h: 120,
+      limitWeekly: 600,
+      limitMonthly: null,
+      descZh: '智谱 Coding Lite（支持官方实时查询）',
+      descEn: 'Zhipu Coding Lite (live API supported)'
+    },
+    {
+      id: 'pro',
+      labelZh: 'Pro 档位',
+      labelEn: 'Pro',
+      unit: 'prompts',
+      limit5h: 600,
+      limitWeekly: 3000,
+      limitMonthly: null,
+      descZh: '智谱 Coding Pro（支持官方实时查询）',
+      descEn: 'Zhipu Coding Pro (live API supported)'
+    },
+    {
+      id: 'max',
+      labelZh: 'Max 档位',
+      labelEn: 'Max',
+      unit: 'prompts',
+      limit5h: 2400,
+      limitWeekly: 12000,
+      limitMonthly: null,
+      descZh: '智谱 Coding Max（支持官方实时查询）',
+      descEn: 'Zhipu Coding Max (live API supported)'
+    },
+    {
+      id: 'custom',
+      labelZh: '自定义档位',
+      labelEn: 'Custom',
+      unit: 'prompts',
+      limit5h: null,
+      limitWeekly: null,
+      limitMonthly: null
+    }
   ],
   'minimax-cn': [
-    { id: 'starter', labelZh: 'Starter 档位', labelEn: 'Starter', unit: 'prompts', limit5h: 40, limitWeekly: null, limitMonthly: null, descZh: 'MiniMax 5h 窗口实时查询', descEn: 'MiniMax 5h window live query' },
-    { id: 'plus', labelZh: 'Plus 档位', labelEn: 'Plus', unit: 'prompts', limit5h: 100, limitWeekly: null, limitMonthly: null, descZh: 'MiniMax 5h 窗口实时查询', descEn: 'MiniMax 5h window live query' },
-    { id: 'max', labelZh: 'Max 档位', labelEn: 'Max', unit: 'prompts', limit5h: 300, limitWeekly: null, limitMonthly: null, descZh: 'MiniMax 5h 窗口实时查询', descEn: 'MiniMax 5h window live query' },
-    { id: 'ultra', labelZh: 'Ultra 档位', labelEn: 'Ultra', unit: 'prompts', limit5h: 2000, limitWeekly: null, limitMonthly: null, descZh: 'MiniMax 5h 窗口实时查询', descEn: 'MiniMax 5h window live query' },
-    { id: 'custom', labelZh: '自定义档位', labelEn: 'Custom', unit: 'prompts', limit5h: null, limitWeekly: null, limitMonthly: null }
+    {
+      id: 'starter',
+      labelZh: 'Starter 档位',
+      labelEn: 'Starter',
+      unit: 'prompts',
+      limit5h: 40,
+      limitWeekly: null,
+      limitMonthly: null,
+      descZh: 'MiniMax 5h 窗口实时查询',
+      descEn: 'MiniMax 5h window live query'
+    },
+    {
+      id: 'plus',
+      labelZh: 'Plus 档位',
+      labelEn: 'Plus',
+      unit: 'prompts',
+      limit5h: 100,
+      limitWeekly: null,
+      limitMonthly: null,
+      descZh: 'MiniMax 5h 窗口实时查询',
+      descEn: 'MiniMax 5h window live query'
+    },
+    {
+      id: 'max',
+      labelZh: 'Max 档位',
+      labelEn: 'Max',
+      unit: 'prompts',
+      limit5h: 300,
+      limitWeekly: null,
+      limitMonthly: null,
+      descZh: 'MiniMax 5h 窗口实时查询',
+      descEn: 'MiniMax 5h window live query'
+    },
+    {
+      id: 'ultra',
+      labelZh: 'Ultra 档位',
+      labelEn: 'Ultra',
+      unit: 'prompts',
+      limit5h: 2000,
+      limitWeekly: null,
+      limitMonthly: null,
+      descZh: 'MiniMax 5h 窗口实时查询',
+      descEn: 'MiniMax 5h window live query'
+    },
+    {
+      id: 'custom',
+      labelZh: '自定义档位',
+      labelEn: 'Custom',
+      unit: 'prompts',
+      limit5h: null,
+      limitWeekly: null,
+      limitMonthly: null
+    }
   ],
   'minimax-global': [
-    { id: 'starter', labelZh: 'Starter 档位', labelEn: 'Starter', unit: 'prompts', limit5h: 40, limitWeekly: null, limitMonthly: null },
-    { id: 'plus', labelZh: 'Plus 档位', labelEn: 'Plus', unit: 'prompts', limit5h: 100, limitWeekly: null, limitMonthly: null },
-    { id: 'max', labelZh: 'Max 档位', labelEn: 'Max', unit: 'prompts', limit5h: 300, limitWeekly: null, limitMonthly: null },
-    { id: 'ultra', labelZh: 'Ultra 档位', labelEn: 'Ultra', unit: 'prompts', limit5h: 2000, limitWeekly: null, limitMonthly: null },
-    { id: 'custom', labelZh: '自定义档位', labelEn: 'Custom', unit: 'prompts', limit5h: null, limitWeekly: null, limitMonthly: null }
+    {
+      id: 'starter',
+      labelZh: 'Starter 档位',
+      labelEn: 'Starter',
+      unit: 'prompts',
+      limit5h: 40,
+      limitWeekly: null,
+      limitMonthly: null
+    },
+    {
+      id: 'plus',
+      labelZh: 'Plus 档位',
+      labelEn: 'Plus',
+      unit: 'prompts',
+      limit5h: 100,
+      limitWeekly: null,
+      limitMonthly: null
+    },
+    {
+      id: 'max',
+      labelZh: 'Max 档位',
+      labelEn: 'Max',
+      unit: 'prompts',
+      limit5h: 300,
+      limitWeekly: null,
+      limitMonthly: null
+    },
+    {
+      id: 'ultra',
+      labelZh: 'Ultra 档位',
+      labelEn: 'Ultra',
+      unit: 'prompts',
+      limit5h: 2000,
+      limitWeekly: null,
+      limitMonthly: null
+    },
+    {
+      id: 'custom',
+      labelZh: '自定义档位',
+      labelEn: 'Custom',
+      unit: 'prompts',
+      limit5h: null,
+      limitWeekly: null,
+      limitMonthly: null
+    }
   ],
   'volcengine-coding': [
-    { id: 'lite', labelZh: 'Lite 档位', labelEn: 'Lite', unit: 'requests', limit5h: 1200, limitWeekly: 9000, limitMonthly: 18000, descZh: '5h / 周 / 月调用额度', descEn: '5h / weekly / monthly request quota' },
-    { id: 'pro', labelZh: 'Pro 档位', labelEn: 'Pro', unit: 'requests', limit5h: 6000, limitWeekly: 45000, limitMonthly: 90000, descZh: '5h / 周 / 月高配额度', descEn: '5h / weekly / monthly Pro quota' },
-    { id: 'max', labelZh: 'Max 档位', labelEn: 'Max', unit: 'requests', limit5h: 12000, limitWeekly: 90000, limitMonthly: 180000, descZh: '5h / 周 / 月旗舰额度', descEn: '5h / weekly / monthly Max quota' },
-    { id: 'custom', labelZh: '自定义档位', labelEn: 'Custom', unit: 'requests', limit5h: null, limitWeekly: null, limitMonthly: null }
+    {
+      id: 'lite',
+      labelZh: 'Lite 档位',
+      labelEn: 'Lite',
+      unit: 'requests',
+      limit5h: 1200,
+      limitWeekly: 9000,
+      limitMonthly: 18000,
+      descZh: '5h / 周 / 月调用额度',
+      descEn: '5h / weekly / monthly request quota'
+    },
+    {
+      id: 'pro',
+      labelZh: 'Pro 档位',
+      labelEn: 'Pro',
+      unit: 'requests',
+      limit5h: 6000,
+      limitWeekly: 45000,
+      limitMonthly: 90000,
+      descZh: '5h / 周 / 月高配额度',
+      descEn: '5h / weekly / monthly Pro quota'
+    },
+    {
+      id: 'max',
+      labelZh: 'Max 档位',
+      labelEn: 'Max',
+      unit: 'requests',
+      limit5h: 12000,
+      limitWeekly: 90000,
+      limitMonthly: 180000,
+      descZh: '5h / 周 / 月旗舰额度',
+      descEn: '5h / weekly / monthly Max quota'
+    },
+    {
+      id: 'custom',
+      labelZh: '自定义档位',
+      labelEn: 'Custom',
+      unit: 'requests',
+      limit5h: null,
+      limitWeekly: null,
+      limitMonthly: null
+    }
   ],
   'volcengine-agent': [
-    { id: 'lite', labelZh: 'Lite 档位', labelEn: 'Lite', unit: 'requests', limit5h: 1200, limitWeekly: 9000, limitMonthly: 18000 },
-    { id: 'pro', labelZh: 'Pro 档位', labelEn: 'Pro', unit: 'requests', limit5h: 6000, limitWeekly: 45000, limitMonthly: 90000 },
-    { id: 'max', labelZh: 'Max 档位', labelEn: 'Max', unit: 'requests', limit5h: 12000, limitWeekly: 90000, limitMonthly: 180000 },
-    { id: 'custom', labelZh: '自定义档位', labelEn: 'Custom', unit: 'requests', limit5h: null, limitWeekly: null, limitMonthly: null }
+    {
+      id: 'lite',
+      labelZh: 'Lite 档位',
+      labelEn: 'Lite',
+      unit: 'requests',
+      limit5h: 1200,
+      limitWeekly: 9000,
+      limitMonthly: 18000
+    },
+    {
+      id: 'pro',
+      labelZh: 'Pro 档位',
+      labelEn: 'Pro',
+      unit: 'requests',
+      limit5h: 6000,
+      limitWeekly: 45000,
+      limitMonthly: 90000
+    },
+    {
+      id: 'max',
+      labelZh: 'Max 档位',
+      labelEn: 'Max',
+      unit: 'requests',
+      limit5h: 12000,
+      limitWeekly: 90000,
+      limitMonthly: 180000
+    },
+    {
+      id: 'custom',
+      labelZh: '自定义档位',
+      labelEn: 'Custom',
+      unit: 'requests',
+      limit5h: null,
+      limitWeekly: null,
+      limitMonthly: null
+    }
   ],
   bailian: [
-    { id: 'lite', labelZh: 'Lite 档位', labelEn: 'Lite', unit: 'requests', limit5h: 1200, limitWeekly: 9000, limitMonthly: 18000, descZh: '百炼 Coding Plan Lite', descEn: 'Bailian Coding Plan Lite' },
-    { id: 'pro', labelZh: 'Pro 档位', labelEn: 'Pro', unit: 'requests', limit5h: 6000, limitWeekly: 45000, limitMonthly: 90000, descZh: '百炼 Coding Plan Pro', descEn: 'Bailian Coding Plan Pro' },
-    { id: 'custom', labelZh: '自定义档位', labelEn: 'Custom', unit: 'requests', limit5h: null, limitWeekly: null, limitMonthly: null }
+    {
+      id: 'lite',
+      labelZh: 'Lite 档位',
+      labelEn: 'Lite',
+      unit: 'requests',
+      limit5h: 1200,
+      limitWeekly: 9000,
+      limitMonthly: 18000,
+      descZh: '百炼 Coding Plan Lite',
+      descEn: 'Bailian Coding Plan Lite'
+    },
+    {
+      id: 'pro',
+      labelZh: 'Pro 档位',
+      labelEn: 'Pro',
+      unit: 'requests',
+      limit5h: 6000,
+      limitWeekly: 45000,
+      limitMonthly: 90000,
+      descZh: '百炼 Coding Plan Pro',
+      descEn: 'Bailian Coding Plan Pro'
+    },
+    {
+      id: 'custom',
+      labelZh: '自定义档位',
+      labelEn: 'Custom',
+      unit: 'requests',
+      limit5h: null,
+      limitWeekly: null,
+      limitMonthly: null
+    }
   ],
   'kimi-code': [
-    { id: 'andante', labelZh: 'Andante 档位', labelEn: 'Andante', unit: 'requests', limit5h: 300, limitWeekly: 2000, limitMonthly: null },
-    { id: 'moderato', labelZh: 'Moderato 档位', labelEn: 'Moderato', unit: 'requests', limit5h: 800, limitWeekly: 5000, limitMonthly: null },
-    { id: 'allegretto', labelZh: 'Allegretto 档位', labelEn: 'Allegretto', unit: 'requests', limit5h: 2000, limitWeekly: 12000, limitMonthly: null },
-    { id: 'vivace', labelZh: 'Vivace 档位', labelEn: 'Vivace', unit: 'requests', limit5h: 5000, limitWeekly: 30000, limitMonthly: null },
-    { id: 'custom', labelZh: '自定义档位', labelEn: 'Custom', unit: 'requests', limit5h: null, limitWeekly: null, limitMonthly: null }
+    {
+      id: 'andante',
+      labelZh: 'Andante 档位',
+      labelEn: 'Andante',
+      unit: 'requests',
+      limit5h: 300,
+      limitWeekly: 2000,
+      limitMonthly: null
+    },
+    {
+      id: 'moderato',
+      labelZh: 'Moderato 档位',
+      labelEn: 'Moderato',
+      unit: 'requests',
+      limit5h: 800,
+      limitWeekly: 5000,
+      limitMonthly: null
+    },
+    {
+      id: 'allegretto',
+      labelZh: 'Allegretto 档位',
+      labelEn: 'Allegretto',
+      unit: 'requests',
+      limit5h: 2000,
+      limitWeekly: 12000,
+      limitMonthly: null
+    },
+    {
+      id: 'vivace',
+      labelZh: 'Vivace 档位',
+      labelEn: 'Vivace',
+      unit: 'requests',
+      limit5h: 5000,
+      limitWeekly: 30000,
+      limitMonthly: null
+    },
+    {
+      id: 'custom',
+      labelZh: '自定义档位',
+      labelEn: 'Custom',
+      unit: 'requests',
+      limit5h: null,
+      limitWeekly: null,
+      limitMonthly: null
+    }
   ],
   deepseek: [
-    { id: 'payg', labelZh: '按量计费（官方实时余额）', labelEn: 'Pay-as-you-go (Live Balance)', unit: 'tokens', limit5h: null, limitWeekly: null, limitMonthly: null }
+    {
+      id: 'payg',
+      labelZh: '按量计费（官方实时余额）',
+      labelEn: 'Pay-as-you-go (Live Balance)',
+      unit: 'tokens',
+      limit5h: null,
+      limitWeekly: null,
+      limitMonthly: null
+    }
   ],
   cliproxy: [
-    { id: 'payg', labelZh: '按量 / 中转余额', labelEn: 'Relay Balance', unit: 'requests', limit5h: null, limitWeekly: null, limitMonthly: null },
-    { id: 'custom', labelZh: '自定义 Token Plan 档位', labelEn: 'Custom Token Plan', unit: 'requests', limit5h: null, limitWeekly: null, limitMonthly: null }
+    {
+      id: 'payg',
+      labelZh: '按量 / 中转余额',
+      labelEn: 'Relay Balance',
+      unit: 'requests',
+      limit5h: null,
+      limitWeekly: null,
+      limitMonthly: null
+    },
+    {
+      id: 'custom',
+      labelZh: '自定义 Token Plan 档位',
+      labelEn: 'Custom Token Plan',
+      unit: 'requests',
+      limit5h: null,
+      limitWeekly: null,
+      limitMonthly: null
+    }
   ],
   custom: [
-    { id: 'payg', labelZh: '按量计费 / 余额查询', labelEn: 'Pay-as-you-go', unit: 'requests', limit5h: null, limitWeekly: null, limitMonthly: null },
-    { id: 'custom', labelZh: '自定义 Token Plan 档位', labelEn: 'Custom Token Plan', unit: 'requests', limit5h: null, limitWeekly: null, limitMonthly: null }
+    {
+      id: 'payg',
+      labelZh: '按量计费 / 余额查询',
+      labelEn: 'Pay-as-you-go',
+      unit: 'requests',
+      limit5h: null,
+      limitWeekly: null,
+      limitMonthly: null
+    },
+    {
+      id: 'custom',
+      labelZh: '自定义 Token Plan 档位',
+      labelEn: 'Custom Token Plan',
+      unit: 'requests',
+      limit5h: null,
+      limitWeekly: null,
+      limitMonthly: null
+    }
   ]
 };
 
@@ -195,7 +535,12 @@ export const PI_OFFICIAL_API_PROVIDERS: PiOfficialProviderSpec[] = [
     envKey: 'MINIMAX_API_KEY',
     consoleUrl: 'https://platform.minimaxi.com/user-center/basic-information/interface-key',
     baseUrlHint: 'https://api.minimaxi.com',
-    defaultModels: ['minimax-cn/MiniMax-M3', 'minimax-cn/MiniMax-M3.1-Flash', 'minimax-cn/MiniMax-M2.7', 'minimax-cn/MiniMax-M2.7-highspeed']
+    defaultModels: [
+      'minimax-cn/MiniMax-M3',
+      'minimax-cn/MiniMax-M3.1-Flash',
+      'minimax-cn/MiniMax-M2.7',
+      'minimax-cn/MiniMax-M2.7-highspeed'
+    ]
   },
   {
     id: 'minimax',
@@ -203,7 +548,12 @@ export const PI_OFFICIAL_API_PROVIDERS: PiOfficialProviderSpec[] = [
     envKey: 'MINIMAX_API_KEY',
     consoleUrl: 'https://platform.minimax.io/user-center/basic-information/interface-key',
     baseUrlHint: 'https://api.minimax.io',
-    defaultModels: ['minimax/MiniMax-M3', 'minimax/MiniMax-M3.1-Flash', 'minimax/MiniMax-M2.7', 'minimax/MiniMax-M2.7-highspeed']
+    defaultModels: [
+      'minimax/MiniMax-M3',
+      'minimax/MiniMax-M3.1-Flash',
+      'minimax/MiniMax-M2.7',
+      'minimax/MiniMax-M2.7-highspeed'
+    ]
   },
   {
     id: 'deepseek',
@@ -211,7 +561,12 @@ export const PI_OFFICIAL_API_PROVIDERS: PiOfficialProviderSpec[] = [
     envKey: 'DEEPSEEK_API_KEY',
     consoleUrl: 'https://platform.deepseek.com/api_keys',
     baseUrlHint: 'https://api.deepseek.com',
-    defaultModels: ['deepseek/deepseek-v4-pro', 'deepseek/deepseek-flash', 'deepseek/deepseek-chat', 'deepseek/deepseek-reasoner']
+    defaultModels: [
+      'deepseek/deepseek-v4-pro',
+      'deepseek/deepseek-flash',
+      'deepseek/deepseek-chat',
+      'deepseek/deepseek-reasoner'
+    ]
   },
   {
     id: 'zai',
@@ -437,11 +792,7 @@ export const ResolveUserQuestionInputSchema = z.object({
 });
 export type ResolveUserQuestionInput = z.infer<typeof ResolveUserQuestionInputSchema>;
 
-export const QuotaStatusSchema = z.enum([
-  'healthy',
-  'warning',
-  'exhausted'
-]);
+export const QuotaStatusSchema = z.enum(['healthy', 'warning', 'exhausted']);
 export type QuotaStatus = z.infer<typeof QuotaStatusSchema>;
 
 export const QuotaProfileSchema = z.object({
@@ -766,7 +1117,6 @@ export const ArtifactSchema = z.object({
 });
 export type Artifact = z.infer<typeof ArtifactSchema>;
 
-
 export const StartRunInputSchema = z.object({
   prompt: z.string().min(1),
   agentId: AgentIdSchema.optional(),
@@ -833,7 +1183,9 @@ export const AgentDetectionSchema = z.object({
   tier: z.enum(['primary', 'extended', 'builtin']),
   capabilities: AgentCapabilitiesSchema.default({}),
   version: z.string().nullable().default(null),
-  authStatus: z.enum(['ready', 'unauthenticated', 'proxy_offline', 'not_installed']).default('ready'),
+  authStatus: z
+    .enum(['ready', 'unauthenticated', 'proxy_offline', 'not_installed'])
+    .default('ready'),
   statusDetail: z.string().nullable().default(null),
   configFilePath: z.string().nullable().default(null),
   accounts: z.array(DetectedAccountSchema).default([]),
@@ -1016,13 +1368,15 @@ export const PermissionsSettingsSchema = z.object({
   defaultExecutionMode: ExecutionModeSchema.default('full-auto'),
   defaultExecutionModeVersion: z.number().int().default(2),
   requireApprovalOnDestructive: z.boolean().default(true),
-  blockedCommandPatterns: z.array(z.string()).default([
-    'rm\\s+-rf\\s+/',
-    'git\\s+reset\\s+--hard',
-    'git\\s+push\\s+--force',
-    'format\\s+[a-z]:',
-    'del\\s+/[fqs]'
-  ])
+  blockedCommandPatterns: z
+    .array(z.string())
+    .default([
+      'rm\\s+-rf\\s+/',
+      'git\\s+reset\\s+--hard',
+      'git\\s+push\\s+--force',
+      'format\\s+[a-z]:',
+      'del\\s+/[fqs]'
+    ])
 });
 export type PermissionsSettings = z.infer<typeof PermissionsSettingsSchema>;
 
@@ -1165,12 +1519,9 @@ export const ChannelWebhookSchema = z.object({
   url: z.string().min(1),
   secret: z.string().default(''),
   enabled: z.boolean().default(true),
-  events: z.array(WebhookEventTypeSchema).default([
-    'run.completed',
-    'run.failed',
-    'approval.requested',
-    'quota.exhausted'
-  ])
+  events: z
+    .array(WebhookEventTypeSchema)
+    .default(['run.completed', 'run.failed', 'approval.requested', 'quota.exhausted'])
 });
 export type ChannelWebhook = z.infer<typeof ChannelWebhookSchema>;
 
@@ -1209,12 +1560,7 @@ export const LanAccessInfoSchema = z.object({
 });
 export type LanAccessInfo = z.infer<typeof LanAccessInfoSchema>;
 
-export const PairEndpointChannelSchema = z.enum([
-  'cloudflare',
-  'tailscale',
-  'lan',
-  'loopback'
-]);
+export const PairEndpointChannelSchema = z.enum(['cloudflare', 'tailscale', 'lan', 'loopback']);
 export type PairEndpointChannel = z.infer<typeof PairEndpointChannelSchema>;
 
 export const PairEndpointSchema = z.object({
@@ -1457,11 +1803,7 @@ export const ChatBubbleStyleSchema = z.enum([
 ]);
 export type ChatBubbleStyle = z.infer<typeof ChatBubbleStyleSchema>;
 
-export const ChatTurnNavStyleSchema = z.enum([
-  'tick-minimap',
-  'numbered-badges',
-  'off'
-]);
+export const ChatTurnNavStyleSchema = z.enum(['tick-minimap', 'numbered-badges', 'off']);
 export type ChatTurnNavStyle = z.infer<typeof ChatTurnNavStyleSchema>;
 
 export const MultiCursorModeSchema = z.enum(['swarm', 'real']);
@@ -1505,10 +1847,7 @@ export const GeneralSettingsSchema = z.object({
   laserIntensity: z.enum(['standard', 'subtle', 'off']).default('standard'),
   traceIconPreset: TraceIconPresetSchema.default('porcelain-mono'),
   delegationHubPreset: z
-    .preprocess(
-      (v) => (v === 'portal-gate' ? 'mobius-ribbon' : v),
-      DelegationHubPresetSchema
-    )
+    .preprocess((v) => (v === 'portal-gate' ? 'mobius-ribbon' : v), DelegationHubPresetSchema)
     .default('mobius-ribbon'),
   chatBubbleStyle: ChatBubbleStyleSchema.default('porcelain-card'),
   chatTurnNavStyle: z
@@ -1594,11 +1933,7 @@ export const ProviderModelSpecSchema = z.object({
 });
 export type ProviderModelSpec = z.infer<typeof ProviderModelSpecSchema>;
 
-export const ProviderProtocolSchema = z.enum([
-  'anthropic',
-  'openai',
-  'openai-responses'
-]);
+export const ProviderProtocolSchema = z.enum(['anthropic', 'openai', 'openai-responses']);
 export type ProviderProtocol = z.infer<typeof ProviderProtocolSchema>;
 
 export const ProtocolBaseUrlsSchema = z
@@ -1995,11 +2330,7 @@ export const BrowserActivityStateSchema = z.object({
 });
 export type BrowserActivityState = z.infer<typeof BrowserActivityStateSchema>;
 
-export const BrowserOriginApprovalDecisionSchema = z.enum([
-  'allow_once',
-  'allow_always',
-  'deny'
-]);
+export const BrowserOriginApprovalDecisionSchema = z.enum(['allow_once', 'allow_always', 'deny']);
 export type BrowserOriginApprovalDecision = z.infer<typeof BrowserOriginApprovalDecisionSchema>;
 
 export const BrowserOriginApprovalRequestSchema = z.object({
@@ -2433,7 +2764,12 @@ export const PhasorSettingsSchema = z.object({
   providers: z.array(UnifiedProviderSchema).default([]),
   notifications: NotificationSettingsSchema.default({}),
   taskPlugins: z.array(InstalledTaskPluginSchema).default([]),
-  pluginStates: z.record(z.string(), z.lazy(() => StoredPluginStateSchema)).default({}),
+  pluginStates: z
+    .record(
+      z.string(),
+      z.lazy(() => StoredPluginStateSchema)
+    )
+    .default({}),
   pluginRegistries: z.array(z.lazy(() => PluginRegistrySourceSchema)).default([]),
   permissions: PermissionsSettingsSchema.default({}),
   git: GitWorktreeSettingsSchema.default({}),
@@ -2536,7 +2872,6 @@ export const PickFolderResponseSchema = z.object({
   supported: z.boolean()
 });
 export type PickFolderResponse = z.infer<typeof PickFolderResponseSchema>;
-
 
 export const WsEventSchema = z.discriminatedUnion('event', [
   z.object({

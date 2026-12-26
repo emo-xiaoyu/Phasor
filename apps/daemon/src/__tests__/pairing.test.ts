@@ -123,7 +123,10 @@ describe('daemon pairing & auth status routes', () => {
 
     const statusRes = await app.request('/api/auth/status');
     expect(statusRes.status).toBe(200);
-    const status = (await statusRes.json()) as { authenticated: boolean; requireAccessToken: boolean };
+    const status = (await statusRes.json()) as {
+      authenticated: boolean;
+      requireAccessToken: boolean;
+    };
     expect(status.authenticated).toBe(true);
     expect(status.requireAccessToken).toBe(true);
   });

@@ -90,13 +90,16 @@ export class PhasorHttpTransport {
     const base = normalizeBaseUrl(init?.baseUrlOverride ?? this.getBaseUrl());
     const token = this.getAccessToken().trim();
     const timeoutMs = init?.timeoutMs ?? this.defaultTimeoutMs;
-    const controller = typeof AbortController !== 'undefined' && !init?.signal ? new AbortController() : null;
+    const controller =
+      typeof AbortController !== 'undefined' && !init?.signal ? new AbortController() : null;
     let timedOut = false;
     const timer =
       controller && timeoutMs > 0
         ? setTimeout(() => {
             timedOut = true;
-            controller.abort(new Error(`Request timed out after ${Math.round(timeoutMs / 1000)}s (${path})`));
+            controller.abort(
+              new Error(`Request timed out after ${Math.round(timeoutMs / 1000)}s (${path})`)
+            );
           }, timeoutMs)
         : null;
 

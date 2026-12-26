@@ -33,11 +33,7 @@ export function FeedbackModal({ appVersion, onClose }: FeedbackModalProps) {
 
   const buildReportBody = () => {
     const categoryLabel =
-      category === 'bug'
-        ? 'Bug Report'
-        : category === 'feature'
-          ? 'Feature Request'
-          : 'Feedback';
+      category === 'bug' ? 'Bug Report' : category === 'feature' ? 'Feature Request' : 'Feedback';
     const readyEngines = agents.filter(
       (a) => a.id !== 'simulator' && a.available && a.authStatus === 'ready'
     ).length;
@@ -63,9 +59,7 @@ export function FeedbackModal({ appVersion, onClose }: FeedbackModalProps) {
   };
 
   const handleCopy = async () => {
-    const fullText = title.trim()
-      ? `# ${title.trim()}\n\n${buildReportBody()}`
-      : buildReportBody();
+    const fullText = title.trim() ? `# ${title.trim()}\n\n${buildReportBody()}` : buildReportBody();
     try {
       await navigator.clipboard.writeText(fullText);
       setCopied(true);

@@ -3,8 +3,8 @@ import { describe, expect, it } from 'vitest';
 import {
   buildMobileDiffChunks,
   MobileDaemonSession,
-  parsePhasorDeepLink,
-  type PhasorMobileNativeBridge
+  type PhasorMobileNativeBridge,
+  parsePhasorDeepLink
 } from '../index.js';
 
 function createMockBridge(platform: 'ios' | 'android' = 'ios'): PhasorMobileNativeBridge {
@@ -216,7 +216,9 @@ describe('@phasor/mobile native shell bridge & session', () => {
     await session.decideBrowserOriginApproval('orig-9', 'allow_once');
     const stopped = await session.stopBrowserActivity('task-7');
     expect(stopped.status).toBe('stopped');
-    expect(calls.some((c) => c.url.includes('/api/browser/origin-approvals/orig-9/decide'))).toBe(true);
+    expect(calls.some((c) => c.url.includes('/api/browser/origin-approvals/orig-9/decide'))).toBe(
+      true
+    );
     expect(calls.some((c) => c.url.includes('/api/browser/activity/stop'))).toBe(true);
   });
 });

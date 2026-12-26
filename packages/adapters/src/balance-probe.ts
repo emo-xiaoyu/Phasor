@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import {
-  getTokenPlanTiersForPreset,
   type AccountBalanceInfo,
+  getTokenPlanTiersForPreset,
   type QuotaWindow,
   type QuotaWindowUnit
 } from '@phasor/protocol';
@@ -61,23 +61,13 @@ export function detectBalanceProviderKind(
   if (url.includes('api.moonshot.ai') || hint === 'moonshotai') {
     return 'moonshot-ai';
   }
-  if (
-    hint.includes('moonshot') ||
-    url.includes('api.moonshot.cn')
-  ) {
+  if (hint.includes('moonshot') || url.includes('api.moonshot.cn')) {
     return 'moonshot-cn';
   }
-  if (
-    hint === 'minimax-cn' ||
-    url.includes('minimaxi.com')
-  ) {
+  if (hint === 'minimax-cn' || url.includes('minimaxi.com')) {
     return 'minimax-cn';
   }
-  if (
-    hint === 'minimax' ||
-    hint === 'minimax-global' ||
-    url.includes('minimax.io')
-  ) {
+  if (hint === 'minimax' || hint === 'minimax-global' || url.includes('minimax.io')) {
     return 'minimax-io';
   }
   if (hint.includes('openrouter') || url.includes('openrouter.ai')) {
@@ -244,9 +234,11 @@ function parseZaiQuotaPayload(
   checkedAt: string,
   detectedTierHint?: string | null
 ): AccountBalanceInfo | null {
-  const root = (payload.data && typeof payload.data === 'object'
-    ? (payload.data as Record<string, unknown>)
-    : payload) as Record<string, unknown>;
+  const root = (
+    payload.data && typeof payload.data === 'object'
+      ? (payload.data as Record<string, unknown>)
+      : payload
+  ) as Record<string, unknown>;
   const limitsRaw = Array.isArray(root.limits)
     ? (root.limits as Array<Record<string, unknown>>)
     : Array.isArray(payload.limits)
@@ -282,8 +274,13 @@ function parseZaiQuotaPayload(
     }
     if (usedPercent === null) continue;
 
-    const resetMs = toNumber(item.nextResetTime ?? item.next_reset_time ?? item.resetTime ?? item.resetsAt);
-    const resetsAt = resetMs !== null && resetMs > 0 ? Math.floor(resetMs > 1e12 ? resetMs / 1000 : resetMs) : null;
+    const resetMs = toNumber(
+      item.nextResetTime ?? item.next_reset_time ?? item.resetTime ?? item.resetsAt
+    );
+    const resetsAt =
+      resetMs !== null && resetMs > 0
+        ? Math.floor(resetMs > 1e12 ? resetMs / 1000 : resetMs)
+        : null;
 
     let windowMins = 300;
     let label = '5h 窗口';
@@ -341,23 +338,30 @@ function parseZaiQuotaPayload(
 
   const rawTierRaw =
     (typeof root.level === 'string' && root.level.trim() ? root.level.trim() : null) ??
-    (typeof detectedTierHint === 'string' && detectedTierHint.trim() ? detectedTierHint.trim() : null);
-  const rawTier = rawTierRaw
-    ? rawTierRaw.charAt(0).toUpperCase() + rawTierRaw.slice(1)
+    (typeof detectedTierHint === 'string' && detectedTierHint.trim()
+      ? detectedTierHint.trim()
+      : null);
+  const rawTier = rawTierRaw ? rawTierRaw.charAt(0).toUpperCase() + rawTierRaw.slice(1) : null;
+  const tierLabel = rawTier
+    ? /(档|tier|plan)/i.test(rawTier)
+      ? rawTier
+      : `${rawTier} 档位`
     : null;
-  const tierLabel = rawTier ? (/(档|tier|plan)/i.test(rawTier) ? rawTier : `${rawTier} 档位`) : null;
-  const planRaw =
-    rawTier
-      ? `${defaultPlanName} (${rawTier})`
-      : typeof root.planName === 'string' && root.planName.trim()
-        ? root.planName.trim()
-        : defaultPlanName;
+  const planRaw = rawTier
+    ? `${defaultPlanName} (${rawTier})`
+    : typeof root.planName === 'string' && root.planName.trim()
+      ? root.planName.trim()
+      : defaultPlanName;
 
   const pRemain = Math.max(0, 100 - primary.usedPercent);
   const pUsed = primary.usedPercent;
   const sRemain = secondary ? Math.max(0, 100 - secondary.usedPercent) : null;
   const summaryText =
-    primary.limitValue && primary.usedValue !== null && primary.usedValue !== undefined && primary.remainingValue !== null && primary.remainingValue !== undefined
+    primary.limitValue &&
+    primary.usedValue !== null &&
+    primary.usedValue !== undefined &&
+    primary.remainingValue !== null &&
+    primary.remainingValue !== undefined
       ? `5h 已用 ${formatCompactCount(primary.usedValue)}/${formatCompactCount(primary.limitValue)} 积分 · 剩 ${formatCompactCount(primary.remainingValue)}`
       : sRemain !== null
         ? `5h 已用 ${pUsed}% · 剩 ${pRemain}% · 周期剩 ${sRemain}%`
@@ -403,7 +407,9 @@ async function fetchZaiTierName(
       : [];
   const active = list.find((s) => /active|valid|normal/i.test(String(s.status ?? ''))) ?? list[0];
   if (!active) return null;
-  const raw = String(active.productName ?? active.planName ?? active.level ?? active.name ?? '').trim();
+  const raw = String(
+    active.productName ?? active.planName ?? active.level ?? active.name ?? ''
+  ).trim();
   if (!raw) return null;
   const match = raw.match(/\b(Lite|Pro|Max|Ultra|Enterprise|Team)\b/i);
   return match ? match[1].charAt(0).toUpperCase() + match[1].slice(1).toLowerCase() : raw;
@@ -436,9 +442,11 @@ async function probeZaiCodingPlan(
     );
     lastStatus = res.status;
     if (res.ok && res.data) {
-      const root = (res.data.data && typeof res.data.data === 'object'
-        ? (res.data.data as Record<string, unknown>)
-        : res.data) as Record<string, unknown>;
+      const root = (
+        res.data.data && typeof res.data.data === 'object'
+          ? (res.data.data as Record<string, unknown>)
+          : res.data
+      ) as Record<string, unknown>;
       const tierHint =
         typeof root.level === 'string' && root.level.trim()
           ? root.level.trim()
@@ -501,12 +509,7 @@ async function probeMiniMaxCodingPlan(
       ];
 
   for (const url of endpoints) {
-    const res = await fetchJson(
-      fetchImpl,
-      url,
-      { Authorization: `Bearer ${apiKey}` },
-      timeoutMs
-    );
+    const res = await fetchJson(fetchImpl, url, { Authorization: `Bearer ${apiKey}` }, timeoutMs);
     if (!res.ok || !res.data) continue;
     const models = Array.isArray(res.data.model_remains)
       ? (res.data.model_remains as Array<Record<string, unknown>>)
@@ -525,7 +528,13 @@ async function probeMiniMaxCodingPlan(
         ? Math.floor((Date.now() + remainsTimeMs) / 1000)
         : null;
     const inferredTier =
-      total <= 50 ? 'Starter 档位' : total <= 150 ? 'Plus 档位' : total <= 500 ? 'Max 档位' : 'Ultra 档位';
+      total <= 50
+        ? 'Starter 档位'
+        : total <= 150
+          ? 'Plus 档位'
+          : total <= 500
+            ? 'Max 档位'
+            : 'Ultra 档位';
     return {
       kind: 'token_plan',
       source: 'live_api',
@@ -572,9 +581,11 @@ async function probeMoonshotBalance(
     timeoutMs
   );
   if (!res.ok || !res.data) return null;
-  const data = (res.data.data && typeof res.data.data === 'object'
-    ? (res.data.data as Record<string, unknown>)
-    : res.data) as Record<string, unknown>;
+  const data = (
+    res.data.data && typeof res.data.data === 'object'
+      ? (res.data.data as Record<string, unknown>)
+      : res.data
+  ) as Record<string, unknown>;
   const available = toNumber(data.available_balance);
   const cash = toNumber(data.cash_balance);
   const voucher = toNumber(data.voucher_balance);
@@ -613,9 +624,11 @@ async function probeOpenRouterCredits(
     timeoutMs
   );
   if (!res.ok || !res.data) return null;
-  const data = (res.data.data && typeof res.data.data === 'object'
-    ? (res.data.data as Record<string, unknown>)
-    : res.data) as Record<string, unknown>;
+  const data = (
+    res.data.data && typeof res.data.data === 'object'
+      ? (res.data.data as Record<string, unknown>)
+      : res.data
+  ) as Record<string, unknown>;
   const totalCredits = toNumber(data.total_credits);
   const totalUsage = toNumber(data.total_usage) ?? 0;
   if (totalCredits === null) return null;
@@ -653,9 +666,11 @@ async function probeSiliconFlowBalance(
     timeoutMs
   );
   if (!res.ok || !res.data) return null;
-  const data = (res.data.data && typeof res.data.data === 'object'
-    ? (res.data.data as Record<string, unknown>)
-    : res.data) as Record<string, unknown>;
+  const data = (
+    res.data.data && typeof res.data.data === 'object'
+      ? (res.data.data as Record<string, unknown>)
+      : res.data
+  ) as Record<string, unknown>;
   const totalBalance = toNumber(data.totalBalance ?? data.balance);
   const chargeBalance = toNumber(data.chargeBalance);
   const giftBalance = toNumber(data.balance);
@@ -880,7 +895,9 @@ export function enrichBalanceWithConfiguredTier(
   };
 }
 
-export async function probeApiBalance(input: BalanceProbeInput): Promise<AccountBalanceInfo | null> {
+export async function probeApiBalance(
+  input: BalanceProbeInput
+): Promise<AccountBalanceInfo | null> {
   const apiKey = input.apiKey?.trim();
   if (!apiKey) return null;
 

@@ -48,7 +48,17 @@ describe('@phasor/client-sdk', () => {
             ok: true,
             status: 200,
             text: async () => '{}',
-            json: async () => ({ ok: true, service: 'phasor-daemon', pid: 100, port: 4318, host: '127.0.0.1', platform: 'win32', arch: 'x64', hostname: 'dev', activeRunsCount: 0 })
+            json: async () => ({
+              ok: true,
+              service: 'phasor-daemon',
+              pid: 100,
+              port: 4318,
+              host: '127.0.0.1',
+              platform: 'win32',
+              arch: 'x64',
+              hostname: 'dev',
+              activeRunsCount: 0
+            })
           };
         }
         return {

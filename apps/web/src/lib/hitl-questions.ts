@@ -24,14 +24,17 @@ function normalizeOption(raw: unknown): UserQuestionOption | null {
     const rawLabel = String(obj.label ?? obj.title ?? obj.text ?? obj.value ?? '').trim();
     if (!rawLabel) return null;
     const recommended =
-      Boolean(obj.recommended) || /\(recommended\)|\[recommended\]|（推荐）|\(推荐\)/i.test(rawLabel);
+      Boolean(obj.recommended) ||
+      /\(recommended\)|\[recommended\]|（推荐）|\(推荐\)/i.test(rawLabel);
     const cleaned = rawLabel
       .replace(/^\(recommended\)\s*/i, '')
       .replace(/^\[recommended\]\s*/i, '')
       .replace(/（推荐）|\(推荐\)/g, '')
       .trim();
     const description =
-      typeof obj.description === 'string' && obj.description.trim() ? obj.description.trim() : undefined;
+      typeof obj.description === 'string' && obj.description.trim()
+        ? obj.description.trim()
+        : undefined;
     return {
       label: cleaned || rawLabel,
       description,
@@ -47,14 +50,15 @@ function extractFromToolCallNode(node: EventNode): UserQuestionItem[] {
 
   try {
     const parsed = JSON.parse(node.content) as Record<string, unknown>;
-    const params =
-      (parsed.parameters && typeof parsed.parameters === 'object'
+    const params = (
+      parsed.parameters && typeof parsed.parameters === 'object'
         ? (parsed.parameters as Record<string, unknown>)
         : parsed.input && typeof parsed.input === 'object'
           ? (parsed.input as Record<string, unknown>)
           : parsed.rawInput && typeof parsed.rawInput === 'object'
             ? (parsed.rawInput as Record<string, unknown>)
-            : parsed) as Record<string, unknown>;
+            : parsed
+    ) as Record<string, unknown>;
 
     const rawList = Array.isArray(params.questions)
       ? (params.questions as Array<Record<string, unknown>>)
@@ -72,7 +76,8 @@ function extractFromToolCallNode(node: EventNode): UserQuestionItem[] {
       if (!qText || options.length < 2) return;
       out.push({
         id: typeof item.id === 'string' && item.id.trim() ? item.id.trim() : `q${idx + 1}`,
-        header: typeof item.header === 'string' && item.header.trim() ? item.header.trim() : undefined,
+        header:
+          typeof item.header === 'string' && item.header.trim() ? item.header.trim() : undefined,
         question: qText,
         multiSelect: Boolean(item.multiSelect ?? item.is_multi_select ?? item.multi_select),
         options
@@ -130,7 +135,10 @@ export function extractMarkdownQuestions(markdown: string): UserQuestionItem[] {
     }
 
     // Detect question header line (ends with ? / ？ / : / ： and is reasonably concise)
-    const cleanHeader = trimmed.replace(/^#+\s*/, '').replace(/^\*\*|\*\*$/g, '').trim();
+    const cleanHeader = trimmed
+      .replace(/^#+\s*/, '')
+      .replace(/^\*\*|\*\*$/g, '')
+      .trim();
     const looksLikeQuestion =
       cleanHeader.length >= 4 &&
       cleanHeader.length <= 200 &&
@@ -175,7 +183,9 @@ export function formatUserQuestionReply(
   answers: Record<string, string[]>,
   isZh: boolean
 ): string {
-  const header = isZh ? '针对你的问题，我的选择如下：' : 'Here are my selections for your questions:';
+  const header = isZh
+    ? '针对你的问题，我的选择如下：'
+    : 'Here are my selections for your questions:';
   const lines = [header];
   questions.forEach((q, idx) => {
     const key = q.id || `q${idx + 1}`;

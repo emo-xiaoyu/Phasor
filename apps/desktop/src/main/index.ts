@@ -6,13 +6,13 @@ import {
   app,
   BrowserWindow,
   dialog,
+  session as electronSession,
   globalShortcut,
   ipcMain,
   Menu,
-  nativeImage,
   Notification,
+  nativeImage,
   safeStorage,
-  session as electronSession,
   shell,
   Tray,
   webContents
@@ -50,10 +50,7 @@ function hasAttachedGuestWebviews(win: BrowserWindow): boolean {
   return webContents
     .getAllWebContents()
     .some(
-      (wc) =>
-        !wc.isDestroyed() &&
-        wc.getType() === 'webview' &&
-        wc.hostWebContents?.id === hostId
+      (wc) => !wc.isDestroyed() && wc.getType() === 'webview' && wc.hostWebContents?.id === hostId
     );
 }
 
@@ -159,27 +156,27 @@ function registerIpcHandlers(): void {
     }
   });
 
-  ipcMain.handle(
-    'phasor:webview-input',
-    (_event, payload: unknown) => {
-      if (!payload || typeof payload !== 'object') return false;
-      const { webContentsId, inputEvent } = payload as {
-        webContentsId?: number;
-        inputEvent?: Electron.MouseInputEvent | Electron.MouseWheelInputEvent | Electron.KeyboardInputEvent;
-      };
-      if (typeof webContentsId !== 'number' || !Number.isInteger(webContentsId) || !inputEvent) {
-        return false;
-      }
-      const wc = webContents.fromId(webContentsId);
-      if (!wc || wc.isDestroyed()) return false;
-      try {
-        wc.sendInputEvent(inputEvent);
-        return true;
-      } catch {
-        return false;
-      }
+  ipcMain.handle('phasor:webview-input', (_event, payload: unknown) => {
+    if (!payload || typeof payload !== 'object') return false;
+    const { webContentsId, inputEvent } = payload as {
+      webContentsId?: number;
+      inputEvent?:
+        | Electron.MouseInputEvent
+        | Electron.MouseWheelInputEvent
+        | Electron.KeyboardInputEvent;
+    };
+    if (typeof webContentsId !== 'number' || !Number.isInteger(webContentsId) || !inputEvent) {
+      return false;
     }
-  );
+    const wc = webContents.fromId(webContentsId);
+    if (!wc || wc.isDestroyed()) return false;
+    try {
+      wc.sendInputEvent(inputEvent);
+      return true;
+    } catch {
+      return false;
+    }
+  });
 
   ipcMain.handle('phasor:webview-cdp-snapshot', async (_event, payload: unknown) => {
     if (!payload || typeof payload !== 'object') {
@@ -387,7 +384,10 @@ function registerIpcHandlers(): void {
       parsed.hostname === 'github.com' &&
       /^\/emo-xiaoyu\/Phasor\/releases\/download\/[^/]+\/[^/]+$/i.test(parsed.pathname);
     if (!isOfficialReleaseUrl) {
-      return { ok: false, error: 'Blocked untrusted update URL (only official Phasor releases are allowed)' };
+      return {
+        ok: false,
+        error: 'Blocked untrusted update URL (only official Phasor releases are allowed)'
+      };
     }
     try {
       const res = await fetch(parsed.toString(), { redirect: 'follow' });
@@ -466,7 +466,10 @@ function loadOrCreateOsProtectedMasterKey(): string | undefined {
     const encrypted = safeStorage.encryptString(keyHex);
     fs.writeFileSync(encPath, encrypted, { mode: 0o600 });
     // Verify round-trip decryption before removing legacy plaintext key file
-    if (safeStorage.decryptString(fs.readFileSync(encPath)).trim() === keyHex && fs.existsSync(legacyPath)) {
+    if (
+      safeStorage.decryptString(fs.readFileSync(encPath)).trim() === keyHex &&
+      fs.existsSync(legacyPath)
+    ) {
       try {
         fs.unlinkSync(legacyPath);
       } catch {
@@ -654,15 +657,18 @@ async function showMainWindow(smoothFade = false): Promise<void> {
     if (smoothFade && wasHiddenOrMin) {
       const steps = [0.55, 0.78, 0.92, 1];
       steps.forEach((op, idx) => {
-        setTimeout(() => {
-          if (mainWindow && !mainWindow.isDestroyed()) {
-            try {
-              mainWindow.setOpacity(op);
-            } catch {
-              // Ignore
+        setTimeout(
+          () => {
+            if (mainWindow && !mainWindow.isDestroyed()) {
+              try {
+                mainWindow.setOpacity(op);
+              } catch {
+                // Ignore
+              }
             }
-          }
-        }, (idx + 1) * 28);
+          },
+          (idx + 1) * 28
+        );
       });
     }
     return;
@@ -679,12 +685,7 @@ async function showMainWindow(smoothFade = false): Promise<void> {
 
 function isChineseDesktopLocale(): boolean {
   try {
-    const envLocale = (
-      process.env.LC_ALL ||
-      process.env.LC_MESSAGES ||
-      process.env.LANG ||
-      ''
-    )
+    const envLocale = (process.env.LC_ALL || process.env.LC_MESSAGES || process.env.LANG || '')
       .trim()
       .toLowerCase();
     if (envLocale && envLocale !== 'c' && envLocale !== 'posix') {
@@ -897,7 +898,8 @@ if (!gotSingleInstanceLock) {
     globalShortcut.unregisterAll();
   });
 
-  app.whenReady()
+  app
+    .whenReady()
     .then(async () => {
       try {
         if (process.defaultApp && process.argv.length >= 2) {
@@ -955,7 +957,7 @@ if (!gotSingleInstanceLock) {
       miniHudController.setBaseUrl(devUrl || daemonUrl);
       mainWindow = await createMainWindow(daemonUrl);
 
-  app.on('activate', () => {
+      app.on('activate', () => {
         void showMainWindow();
       });
     })

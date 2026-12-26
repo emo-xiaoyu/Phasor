@@ -60,7 +60,9 @@ export function registerArenaRoutes(app: Hono, arenaManager: ArenaManager): void
       return c.json({ error: 'No matching contestant found.' }, 404);
     }
 
-    await Promise.all(targets.map((item) => arenaManager.executeContestantTest(arenaId, item.taskId)));
+    await Promise.all(
+      targets.map((item) => arenaManager.executeContestantTest(arenaId, item.taskId))
+    );
     const updated = await arenaManager.getArena(arenaId, true);
     return c.json(updated);
   });

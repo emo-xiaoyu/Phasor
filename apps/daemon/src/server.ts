@@ -497,7 +497,11 @@ export function startDaemon(options: DaemonOptions = {}) {
       return;
     }
     const prevHost = boundHost;
-    runtime.log('info', 'network', `Hot-rebinding daemon listener from ${prevHost}:${port} to ${nextHost}:${port}`);
+    runtime.log(
+      'info',
+      'network',
+      `Hot-rebinding daemon listener from ${prevHost}:${port} to ${nextHost}:${port}`
+    );
     await closeServerGracefully(activeServer);
     try {
       activeServer = await bindServerAndWait(nextHost);

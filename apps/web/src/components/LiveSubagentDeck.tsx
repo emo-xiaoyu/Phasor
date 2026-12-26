@@ -1,10 +1,4 @@
-import type {
-  EventNode,
-  Run,
-  SubagentTraceEntry,
-  SubagentTraceStep,
-  Task
-} from '@phasor/protocol';
+import type { EventNode, Run, SubagentTraceEntry, SubagentTraceStep, Task } from '@phasor/protocol';
 import {
   ArrowUpRight,
   Bot,
@@ -25,10 +19,7 @@ import {
 import { useEffect, useMemo, useState } from 'react';
 import { api } from '../api';
 import { useI18n } from '../i18n';
-import {
-  type SubagentWorkerState,
-  summarizeLatestAgentActivity
-} from '../lib/subagent-tracker';
+import { type SubagentWorkerState, summarizeLatestAgentActivity } from '../lib/subagent-tracker';
 import { usePhasorStore } from '../store';
 import { AgentBrandIcon } from './AgentBrandIcon';
 
@@ -306,18 +297,10 @@ export function LiveSubagentDeck({
                   )}
                   <span
                     className={`rounded-full px-1.5 py-0.5 text-[9.5px] font-medium ${
-                      isRunning
-                        ? 'bg-sky-50 text-sky-700'
-                        : 'bg-emerald-50 text-emerald-700'
+                      isRunning ? 'bg-sky-50 text-sky-700' : 'bg-emerald-50 text-emerald-700'
                     }`}
                   >
-                    {isRunning
-                      ? isZh
-                        ? '工作中'
-                        : 'Working'
-                      : isZh
-                        ? '已完成'
-                        : 'Done'}
+                    {isRunning ? (isZh ? '工作中' : 'Working') : isZh ? '已完成' : 'Done'}
                   </span>
                   {isOpen ? (
                     <ChevronDown className="h-3 w-3 text-slate-400" />
@@ -539,7 +522,8 @@ export function DispatchedAgentsBanner({
             !isRunning &&
             !isRateLimited &&
             (latestRun?.status === 'failed' || (!latestRun && ct.status === 'failed'));
-          const isCancelled = !isRunning && !isRateLimited && !isFailed && latestRun?.status === 'cancelled';
+          const isCancelled =
+            !isRunning && !isRateLimited && !isFailed && latestRun?.status === 'cancelled';
           const isPending =
             !isRunning &&
             !isRateLimited &&
@@ -630,11 +614,7 @@ export function DispatchedAgentsBanner({
               </div>
 
               <div className="mt-1 flex items-center justify-between gap-2 text-[10px] text-slate-500">
-                <span
-                  className={`truncate ${
-                    isFailed || isRateLimited ? 'text-rose-600/90' : ''
-                  }`}
-                >
+                <span className={`truncate ${isFailed || isRateLimited ? 'text-rose-600/90' : ''}`}>
                   {activity}
                 </span>
                 <span className="shrink-0 font-mono text-[9.5px] text-slate-400">

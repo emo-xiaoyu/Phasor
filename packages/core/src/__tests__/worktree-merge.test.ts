@@ -3,11 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import {
-  listRepoGitBranches,
-  mergeWorktreeIntoBranch,
-  provisionWorktree
-} from '../worktree.js';
+import { listRepoGitBranches, mergeWorktreeIntoBranch, provisionWorktree } from '../worktree.js';
 
 const tempDirs: string[] = [];
 
@@ -73,7 +69,9 @@ describe('mergeWorktreeIntoBranch', () => {
     expect(res.targetBranch).toBe('main');
     expect(res.mergedCommit).toBeTruthy();
     expect(res.cleanedWorktree).toBe(true);
-    expect(fs.readFileSync(path.join(repoDir, 'feature.txt'), 'utf8').trim()).toBe('hello from worktree');
+    expect(fs.readFileSync(path.join(repoDir, 'feature.txt'), 'utf8').trim()).toBe(
+      'hello from worktree'
+    );
     expect(fs.existsSync(wt.worktreePath)).toBe(false);
 
     // Branch must still be preserved after merge

@@ -73,10 +73,26 @@ const PI_OAUTH_PROVIDERS: OAuthProviderOption[] = [
     label: 'Google AI Ultra plan (OAuth)',
     description: 'Google AI Ultra subscription OAuth (Gemini 4 Neon / Carbon / Hydrogen)'
   },
-  { id: 'openai-codex', label: 'ChatGPT Plus/Pro (Codex OAuth)', description: 'OpenAI ChatGPT Plus/Pro subscription' },
-  { id: 'anthropic', label: 'Claude Pro/Max (OAuth)', description: 'Anthropic Claude Pro/Max subscription' },
-  { id: 'github-copilot', label: 'GitHub Copilot (OAuth)', description: 'GitHub Copilot subscription' },
-  { id: 'kimi-coding', label: 'Kimi For Coding (OAuth)', description: 'Moonshot Kimi For Coding OAuth' },
+  {
+    id: 'openai-codex',
+    label: 'ChatGPT Plus/Pro (Codex OAuth)',
+    description: 'OpenAI ChatGPT Plus/Pro subscription'
+  },
+  {
+    id: 'anthropic',
+    label: 'Claude Pro/Max (OAuth)',
+    description: 'Anthropic Claude Pro/Max subscription'
+  },
+  {
+    id: 'github-copilot',
+    label: 'GitHub Copilot (OAuth)',
+    description: 'GitHub Copilot subscription'
+  },
+  {
+    id: 'kimi-coding',
+    label: 'Kimi For Coding (OAuth)',
+    description: 'Moonshot Kimi For Coding OAuth'
+  },
   { id: 'openrouter', label: 'OpenRouter (OAuth)', description: 'OpenRouter OAuth key exchange' },
   { id: 'xai', label: 'xAI / Grok (OAuth)', description: 'xAI Grok account OAuth' }
 ];
@@ -87,12 +103,36 @@ const OMP_OAUTH_PROVIDERS: OAuthProviderOption[] = [
     label: 'Google AI Ultra plan (OAuth)',
     description: 'Google AI Ultra subscription OAuth (Gemini 4 Neon / Carbon / Hydrogen)'
   },
-  { id: 'openai-codex', label: 'ChatGPT Plus/Pro (Codex OAuth)', description: 'OpenAI ChatGPT Plus/Pro subscription' },
-  { id: 'anthropic', label: 'Claude Pro/Max (OAuth)', description: 'Anthropic Claude Pro/Max subscription' },
-  { id: 'github-copilot', label: 'GitHub Copilot (OAuth)', description: 'GitHub Copilot subscription' },
-  { id: 'google-gemini-cli', label: 'Google Gemini CLI (OAuth)', description: 'Google Cloud Code Assist OAuth' },
-  { id: 'google-antigravity', label: 'Antigravity (OAuth)', description: 'Antigravity Google OAuth' },
-  { id: 'kimi-coding', label: 'Kimi For Coding (OAuth)', description: 'Moonshot Kimi For Coding OAuth' }
+  {
+    id: 'openai-codex',
+    label: 'ChatGPT Plus/Pro (Codex OAuth)',
+    description: 'OpenAI ChatGPT Plus/Pro subscription'
+  },
+  {
+    id: 'anthropic',
+    label: 'Claude Pro/Max (OAuth)',
+    description: 'Anthropic Claude Pro/Max subscription'
+  },
+  {
+    id: 'github-copilot',
+    label: 'GitHub Copilot (OAuth)',
+    description: 'GitHub Copilot subscription'
+  },
+  {
+    id: 'google-gemini-cli',
+    label: 'Google Gemini CLI (OAuth)',
+    description: 'Google Cloud Code Assist OAuth'
+  },
+  {
+    id: 'google-antigravity',
+    label: 'Antigravity (OAuth)',
+    description: 'Antigravity Google OAuth'
+  },
+  {
+    id: 'kimi-coding',
+    label: 'Kimi For Coding (OAuth)',
+    description: 'Moonshot Kimi For Coding OAuth'
+  }
 ];
 
 const WORKBUDDY_OAUTH_PROVIDERS: OAuthProviderOption[] = [
@@ -300,7 +340,6 @@ export function getAgentLifecycleMeta(agentId: AgentId): AgentLifecycleMeta {
         consoleKeyUrl: null,
         npmPackage: 'cline'
       };
-    case 'simulator':
     default:
       return {
         canInstall: false,
@@ -1873,7 +1912,9 @@ export async function runAgentInstall(params: {
         ? path.join(process.env.LOCALAPPDATA, 'agy', 'bin', 'agy.exe')
         : '';
       if (existingAgy && fs.existsSync(existingAgy)) {
-        onLog(`[antigravity] Found existing agy.exe at ${existingAgy}; refreshing latest release...`);
+        onLog(
+          `[antigravity] Found existing agy.exe at ${existingAgy}; refreshing latest release...`
+        );
         try {
           fs.unlinkSync(existingAgy);
         } catch {
@@ -2128,7 +2169,10 @@ export function captureAntigravityCredentialsToSlot(slotDir: string): void {
   }
 }
 
-export function activateAntigravityCredentialsFromSlot(dataDir: string, slotDir?: string | null): void {
+export function activateAntigravityCredentialsFromSlot(
+  dataDir: string,
+  slotDir?: string | null
+): void {
   const gemDir = path.join(os.homedir(), '.gemini');
   fs.mkdirSync(gemDir, { recursive: true });
   const defaultBackupDir = path.join(dataDir, 'accounts', 'antigravity', '_default_local');
@@ -2141,7 +2185,7 @@ export function activateAntigravityCredentialsFromSlot(dataDir: string, slotDir?
     captureAntigravityCredentialsToSlot(currentActive);
   }
 
-  const targetDir = slotDir && slotDir.trim() ? slotDir : defaultBackupDir;
+  const targetDir = slotDir?.trim() ? slotDir : defaultBackupDir;
   if (fs.existsSync(targetDir)) {
     for (const name of AGY_CRED_FILES) {
       const src = path.join(targetDir, name);
@@ -2204,12 +2248,17 @@ export function inspectQuotaProfileAuth(
   if (isolatedSlot && slotDir) {
     switch (profile.agentId) {
       case 'codex': {
-        const auth = readJsonSafe<{ tokens?: { id_token?: string } }>(path.join(slotDir, 'auth.json'));
+        const auth = readJsonSafe<{ tokens?: { id_token?: string } }>(
+          path.join(slotDir, 'auth.json')
+        );
         const jwt = decodeJwtPayload(auth?.tokens?.id_token);
-        const email = typeof jwt?.email === 'string' ? jwt.email : profile.accountEmail ?? null;
-        const planRaw = (jwt?.['https://api.openai.com/auth'] as { chatgpt_plan_type?: string } | undefined)
-          ?.chatgpt_plan_type;
-        const plan = planRaw ? planRaw.charAt(0).toUpperCase() + planRaw.slice(1) : profile.planLabel ?? null;
+        const email = typeof jwt?.email === 'string' ? jwt.email : (profile.accountEmail ?? null);
+        const planRaw = (
+          jwt?.['https://api.openai.com/auth'] as { chatgpt_plan_type?: string } | undefined
+        )?.chatgpt_plan_type;
+        const plan = planRaw
+          ? planRaw.charAt(0).toUpperCase() + planRaw.slice(1)
+          : (profile.planLabel ?? null);
         return {
           authKind: 'oauth_isolated',
           authenticated: Boolean(auth?.tokens?.id_token || email),
@@ -2220,7 +2269,9 @@ export function inspectQuotaProfileAuth(
         };
       }
       case 'claude': {
-        const creds = readJsonSafe<Record<string, unknown>>(path.join(slotDir, '.credentials.json'));
+        const creds = readJsonSafe<Record<string, unknown>>(
+          path.join(slotDir, '.credentials.json')
+        );
         const claudeJson = readJsonSafe<{
           oauthAccount?: { emailAddress?: string; billingType?: string };
         }>(path.join(slotDir, '.claude.json'));
@@ -2237,8 +2288,12 @@ export function inspectQuotaProfileAuth(
       }
       case 'gemini': {
         const gemDir = path.join(slotDir, '.gemini');
-        const oauthCreds = readJsonSafe<Record<string, unknown>>(path.join(gemDir, 'oauth_creds.json'));
-        const googleAccts = readJsonSafe<{ active?: string }>(path.join(gemDir, 'google_accounts.json'));
+        const oauthCreds = readJsonSafe<Record<string, unknown>>(
+          path.join(gemDir, 'oauth_creds.json')
+        );
+        const googleAccts = readJsonSafe<{ active?: string }>(
+          path.join(gemDir, 'google_accounts.json')
+        );
         const email = googleAccts?.active ?? profile.accountEmail ?? null;
         return {
           authKind: 'oauth_isolated',
@@ -2292,7 +2347,9 @@ export function inspectQuotaProfileAuth(
       }
       case 'opencode': {
         const dataHome = env.XDG_DATA_HOME ?? path.join(slotDir, 'data');
-        const auth = readJsonSafe<Record<string, unknown>>(path.join(dataHome, 'opencode', 'auth.json'));
+        const auth = readJsonSafe<Record<string, unknown>>(
+          path.join(dataHome, 'opencode', 'auth.json')
+        );
         const authenticated = Boolean(auth && Object.keys(auth).length > 0);
         return {
           authKind: 'oauth_isolated',
@@ -2315,10 +2372,12 @@ export function inspectQuotaProfileAuth(
           hasLocalState = false;
         }
         const shortUid = cbAuth?.uid ? cbAuth.uid.replace(/-/g, '').slice(0, 8) : null;
-        const identity = cbAuth?.nickname || cbAuth?.email || (shortUid ? `账号 ${shortUid}` : null);
+        const identity =
+          cbAuth?.nickname || cbAuth?.email || (shortUid ? `账号 ${shortUid}` : null);
         return {
           authKind: 'oauth_isolated',
-          authenticated: Boolean(cbAuth?.accessToken) || hasLocalState || Boolean(profile.accountEmail),
+          authenticated:
+            Boolean(cbAuth?.accessToken) || hasLocalState || Boolean(profile.accountEmail),
           hasEnvSecret: false,
           isolatedSlot: true,
           accountEmail: identity || profile.accountEmail || null,
@@ -2399,8 +2458,10 @@ export function inspectQuotaProfileAuth(
     authenticated: ready,
     hasEnvSecret: false,
     isolatedSlot: false,
-    accountEmail: profile.accountEmail ?? (profile.isDefault ? detected?.accounts[0]?.email ?? null : null),
-    planLabel: profile.planLabel ?? (profile.isDefault ? detected?.accounts[0]?.plan ?? null : null)
+    accountEmail:
+      profile.accountEmail ?? (profile.isDefault ? (detected?.accounts[0]?.email ?? null) : null),
+    planLabel:
+      profile.planLabel ?? (profile.isDefault ? (detected?.accounts[0]?.plan ?? null) : null)
   };
 }
 
@@ -2504,8 +2565,9 @@ export function pickAuthLoginUrl(urls: string[]): string | null {
       const parsed = new URL(raw);
       const hostPath = `${parsed.hostname}${parsed.pathname}${parsed.hash}`.toLowerCase();
       const looksInformational =
-        /\/terms\b|\/privacy\b|\/legal\b|#unpaid-services|^docs\.|^support\.|^help\./i.test(hostPath) &&
-        !/oauth|authorize|signin|login|device/i.test(hostPath);
+        /\/terms\b|\/privacy\b|\/legal\b|#unpaid-services|^docs\.|^support\.|^help\./i.test(
+          hostPath
+        ) && !/oauth|authorize|signin|login|device/i.test(hostPath);
       if (looksInformational) continue;
     } catch {
       // Keep raw URL if URL parser rejects uncommon format
@@ -2600,21 +2662,35 @@ export function startAgentLoginFlow(params: {
     errorMessage?: string | null;
   }) => void;
 }): AgentLoginController {
-  const { agentId, dataDir, envOverrides, loginMode, oauthProvider, oauthMethod, forceReauth, onUpdate } = params;
+  const {
+    agentId,
+    dataDir,
+    envOverrides,
+    loginMode,
+    oauthProvider,
+    oauthMethod,
+    forceReauth,
+    onUpdate
+  } = params;
   const shimPath = ensureBrowserCaptureShim(dataDir);
   const cbEnv: Record<string, string> =
     agentId === 'codebuddy'
       ? (() => {
           const prov = (oauthProvider?.trim() || 'internal').toLowerCase();
-          const internetEnv = prov === 'ioa' ? 'ioa' : prov === 'external' ? 'external' : 'internal';
+          const internetEnv =
+            prov === 'ioa' ? 'ioa' : prov === 'external' ? 'external' : 'internal';
           const isIntl = internetEnv === 'external';
           return {
             CODEBUDDY_INTERNET_ENVIRONMENT: internetEnv,
-            CODEBUDDY_BASE_URL: isIntl ? 'https://www.codebuddy.ai/v2' : 'https://www.codebuddy.cn/v2',
+            CODEBUDDY_BASE_URL: isIntl
+              ? 'https://www.codebuddy.ai/v2'
+              : 'https://www.codebuddy.cn/v2',
             ...(!isIntl
               ? {
-                  NO_PROXY: 'localhost,127.0.0.1,::1,.codebuddy.cn,www.codebuddy.cn,.tencent.com,copilot.tencent.com,.workbuddy.cn',
-                  no_proxy: 'localhost,127.0.0.1,::1,.codebuddy.cn,www.codebuddy.cn,.tencent.com,copilot.tencent.com,.workbuddy.cn',
+                  NO_PROXY:
+                    'localhost,127.0.0.1,::1,.codebuddy.cn,www.codebuddy.cn,.tencent.com,copilot.tencent.com,.workbuddy.cn',
+                  no_proxy:
+                    'localhost,127.0.0.1,::1,.codebuddy.cn,www.codebuddy.cn,.tencent.com,copilot.tencent.com,.workbuddy.cn',
                   PHASOR_DISABLE_SYSTEM_PROXY: '1'
                 }
               : {})
@@ -2630,14 +2706,14 @@ export function startAgentLoginFlow(params: {
   });
   const agyMetaPath = path.join(os.homedir(), '.gemini', 'antigravity-acp-meta.json');
   const agyMetaMtimeBefore =
-    agentId === 'antigravity' && fs.existsSync(agyMetaPath)
-      ? fs.statSync(agyMetaPath).mtimeMs
-      : 0;
+    agentId === 'antigravity' && fs.existsSync(agyMetaPath) ? fs.statSync(agyMetaPath).mtimeMs : 0;
 
   if (agentId === 'antigravity' && envOverrides.PHASOR_AGY_SLOT_DIR) {
     const gemDir = path.join(os.homedir(), '.gemini');
     const markerFile = path.join(gemDir, '.phasor-active-agy-slot');
-    const currentActive = fs.existsSync(markerFile) ? fs.readFileSync(markerFile, 'utf8').trim() : '';
+    const currentActive = fs.existsSync(markerFile)
+      ? fs.readFileSync(markerFile, 'utf8').trim()
+      : '';
     const backupDir =
       currentActive && fs.existsSync(currentActive)
         ? currentActive
@@ -2707,11 +2783,15 @@ export function startAgentLoginFlow(params: {
       const slotDir =
         envOverrides.CODEBUDDY_CONFIG_DIR || path.join(dataDir, 'accounts', 'codebuddy', 'default');
       fs.mkdirSync(slotDir, { recursive: true });
-      const baseDomain = prov === 'external' ? 'https://www.codebuddy.ai' : 'https://www.codebuddy.cn';
+      const baseDomain =
+        prov === 'external' ? 'https://www.codebuddy.ai' : 'https://www.codebuddy.cn';
       const abortCtrl = new AbortController();
       let cancelled = false;
 
-      onUpdate({ status: 'starting', logLine: `正在向 ${baseDomain} 请求 CodeBuddy 登录授权链接...` });
+      onUpdate({
+        status: 'starting',
+        logLine: `正在向 ${baseDomain} 请求 CodeBuddy 登录授权链接...`
+      });
       void (async () => {
         try {
           const stateRes = await fetch(`${baseDomain}/v2/plugin/auth/state?platform=ide`, {
@@ -2781,7 +2861,8 @@ export function startAgentLoginFlow(params: {
               if (!accessToken) continue;
 
               const uid = (d?.uid || d?.userId || d?.account?.uid || '').trim() || undefined;
-              const nickname = (d?.nickname || d?.userName || d?.account?.nickname || '').trim() || undefined;
+              const nickname =
+                (d?.nickname || d?.userName || d?.account?.nickname || '').trim() || undefined;
               const email = (d?.email || d?.account?.email || '').trim() || undefined;
               const record = {
                 accessToken,
@@ -2791,17 +2872,24 @@ export function startAgentLoginFlow(params: {
                 email,
                 domain: baseDomain,
                 savedAt: Date.now(),
-                expiresAt: typeof d?.expiresIn === 'number' ? Date.now() + d.expiresIn * 1000 : undefined
+                expiresAt:
+                  typeof d?.expiresIn === 'number' ? Date.now() + d.expiresIn * 1000 : undefined
               };
-              fs.writeFileSync(path.join(slotDir, 'codebuddy-auth.json'), JSON.stringify(record, null, 2), 'utf8');
+              fs.writeFileSync(
+                path.join(slotDir, 'codebuddy-auth.json'),
+                JSON.stringify(record, null, 2),
+                'utf8'
+              );
 
               const summary = await fetchWorkBuddyResourceSummary(record).catch(() => null);
               const shortUid = uid ? uid.replace(/-/g, '').slice(0, 8) : null;
-              const displayIdentity = nickname || email || (shortUid ? `账号 ${shortUid}` : 'CodeBuddy');
+              const displayIdentity =
+                nickname || email || (shortUid ? `账号 ${shortUid}` : 'CodeBuddy');
               onUpdate({
                 status: 'completed',
                 detectedEmail: displayIdentity,
-                detectedPlan: summary?.tierLabel || (prov === 'external' ? 'CodeBuddy Global' : 'CodeBuddy CN'),
+                detectedPlan:
+                  summary?.tierLabel || (prov === 'external' ? 'CodeBuddy Global' : 'CodeBuddy CN'),
                 logLine: summary
                   ? `CodeBuddy 登录成功（${summary.tierLabel} · ${summary.summaryText}）`
                   : `CodeBuddy 登录成功（${displayIdentity}）`
@@ -2835,7 +2923,8 @@ export function startAgentLoginFlow(params: {
     case 'workbuddy': {
       // Native WorkBuddy web OAuth flow (POST /v2/plugin/auth/state -> poll /v2/plugin/auth/token)
       const slotDir =
-        envOverrides.PHASOR_WORKBUDDY_AUTH_DIR || path.join(dataDir, 'accounts', 'workbuddy', 'default');
+        envOverrides.PHASOR_WORKBUDDY_AUTH_DIR ||
+        path.join(dataDir, 'accounts', 'workbuddy', 'default');
       fs.mkdirSync(slotDir, { recursive: true });
       const baseDomain = 'https://www.workbuddy.cn';
       const abortCtrl = new AbortController();
@@ -2911,7 +3000,8 @@ export function startAgentLoginFlow(params: {
               if (!accessToken) continue;
 
               const uid = (d?.uid || d?.userId || d?.account?.uid || '').trim() || undefined;
-              const nickname = (d?.nickname || d?.userName || d?.account?.nickname || '').trim() || undefined;
+              const nickname =
+                (d?.nickname || d?.userName || d?.account?.nickname || '').trim() || undefined;
               const email = (d?.email || d?.account?.email || '').trim() || undefined;
               const record = {
                 accessToken,
@@ -2921,13 +3011,19 @@ export function startAgentLoginFlow(params: {
                 email,
                 domain: baseDomain,
                 savedAt: Date.now(),
-                expiresAt: typeof d?.expiresIn === 'number' ? Date.now() + d.expiresIn * 1000 : undefined
+                expiresAt:
+                  typeof d?.expiresIn === 'number' ? Date.now() + d.expiresIn * 1000 : undefined
               };
-              fs.writeFileSync(path.join(slotDir, 'workbuddy-auth.json'), JSON.stringify(record, null, 2), 'utf8');
+              fs.writeFileSync(
+                path.join(slotDir, 'workbuddy-auth.json'),
+                JSON.stringify(record, null, 2),
+                'utf8'
+              );
 
               const summary = await fetchWorkBuddyResourceSummary(record).catch(() => null);
               const shortUid = uid ? uid.replace(/-/g, '').slice(0, 8) : null;
-              const displayIdentity = nickname || email || (shortUid ? `账号 ${shortUid}` : 'WorkBuddy');
+              const displayIdentity =
+                nickname || email || (shortUid ? `账号 ${shortUid}` : 'WorkBuddy');
               onUpdate({
                 status: 'completed',
                 detectedEmail: displayIdentity,
@@ -3029,14 +3125,17 @@ export function startAgentLoginFlow(params: {
       const auth = readJsonSafe<{ tokens?: { id_token?: string } }>(path.join(dir, 'auth.json'));
       const jwt = decodeJwtPayload(auth?.tokens?.id_token);
       const email = typeof jwt?.email === 'string' ? jwt.email : null;
-      const planRaw = (jwt?.['https://api.openai.com/auth'] as { chatgpt_plan_type?: string } | undefined)
-        ?.chatgpt_plan_type;
+      const planRaw = (
+        jwt?.['https://api.openai.com/auth'] as { chatgpt_plan_type?: string } | undefined
+      )?.chatgpt_plan_type;
       const plan = planRaw ? planRaw.charAt(0).toUpperCase() + planRaw.slice(1) : 'ChatGPT';
       return { email, plan };
     }
     if (agentId === 'gemini') {
       const gemRoot = envOverrides.GEMINI_CLI_HOME || home;
-      const accts = readJsonSafe<{ active?: string }>(path.join(gemRoot, '.gemini', 'google_accounts.json'));
+      const accts = readJsonSafe<{ active?: string }>(
+        path.join(gemRoot, '.gemini', 'google_accounts.json')
+      );
       return { email: accts?.active ?? null, plan: 'Google Account' };
     }
     if (agentId === 'claude') {
@@ -3105,7 +3204,9 @@ export function startAgentLoginFlow(params: {
     }
     if (agentId === 'opencode') {
       const dataHome = envOverrides.XDG_DATA_HOME || path.join(home, '.local', 'share');
-      const auth = readJsonSafe<Record<string, unknown>>(path.join(dataHome, 'opencode', 'auth.json'));
+      const auth = readJsonSafe<Record<string, unknown>>(
+        path.join(dataHome, 'opencode', 'auth.json')
+      );
       const provKey = oauthProvider?.trim() || Object.keys(auth ?? {})[0] || null;
       const isUltra =
         provKey !== null &&
@@ -3190,7 +3291,9 @@ export function startAgentLoginFlow(params: {
         resolve({ code, text });
       });
     });
-    const signedOut = /please sign in|not logged into antigravity|interactive oauth/i.test(verify.text);
+    const signedOut = /please sign in|not logged into antigravity|interactive oauth/i.test(
+      verify.text
+    );
     const hasModels = /^[a-z0-9][a-z0-9._-]+\t/im.test(verify.text);
     if (!signedOut && (hasModels || verify.code === 0)) {
       finishSuccess();
@@ -3227,14 +3330,17 @@ export function startAgentLoginFlow(params: {
           if (msg.id === 1) {
             const availMethods = msg.result?.authMethods ?? [];
             const requestedMethod = oauthProvider?.trim()
-              ? availMethods.find((m) => m.id?.toLowerCase() === oauthProvider.trim().toLowerCase())?.id ??
-                oauthProvider.trim()
+              ? (availMethods.find(
+                  (m) => m.id?.toLowerCase() === oauthProvider.trim().toLowerCase()
+                )?.id ?? oauthProvider.trim())
               : null;
             pendingAcpAuthMethodId =
               requestedMethod ??
               (agentId === 'codebuddy'
-                ? availMethods.find((m) => m.id === 'internal')?.id ?? availMethods[0]?.id ?? 'internal'
-                : availMethods[0]?.id ?? 'oauth-personal');
+                ? (availMethods.find((m) => m.id === 'internal')?.id ??
+                  availMethods[0]?.id ??
+                  'internal')
+                : (availMethods[0]?.id ?? 'oauth-personal'));
             const supportsAcpLogout = Boolean(msg.result?.agentCapabilities?.auth?.logout);
             if (agentId === 'antigravity' && forceReauth && supportsAcpLogout) {
               acpAuthRpcId = 3;
@@ -3351,7 +3457,11 @@ export function startAgentLoginFlow(params: {
         }
       }
 
-      if (/paste code|enter the authorization code|enter authorization code|verification code|code here/i.test(trimmed)) {
+      if (
+        /paste code|enter the authorization code|enter authorization code|verification code|code here/i.test(
+          trimmed
+        )
+      ) {
         sawCodePrompt = true;
         onUpdate({
           status: 'waiting_code',
@@ -3427,7 +3537,10 @@ export function startAgentLoginFlow(params: {
         method: 'initialize',
         params: {
           protocolVersion: 1,
-          clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
+          clientCapabilities: {
+            fs: { readTextFile: false, writeTextFile: false },
+            terminal: false
+          },
           clientInfo: { name: 'phasor', version: '0.1.0' }
         }
       })}\n`
@@ -3438,7 +3551,11 @@ export function startAgentLoginFlow(params: {
     submitCode(code: string) {
       if (settled || child.stdin.destroyed) return false;
       child.stdin.write(`${code.trim()}\n`);
-      onUpdate({ status: 'waiting_browser', needsCodeInput: false, logLine: '> Submitted authorization code' });
+      onUpdate({
+        status: 'waiting_browser',
+        needsCodeInput: false,
+        logLine: '> Submitted authorization code'
+      });
       return true;
     },
     cancel() {
@@ -3456,7 +3573,10 @@ export interface AgentVersionCheckResult {
   checkedAt: string;
 }
 
-const versionCheckCache = new Map<AgentId, { result: AgentVersionCheckResult; expiresAt: number }>();
+const versionCheckCache = new Map<
+  AgentId,
+  { result: AgentVersionCheckResult; expiresAt: number }
+>();
 const VERSION_CHECK_TTL_MS = 30 * 60 * 1000;
 
 export function extractSemverTuple(raw?: string | null): [number, number, number] | null {
@@ -3466,7 +3586,10 @@ export function extractSemverTuple(raw?: string | null): [number, number, number
   return [Number(match[1]), Number(match[2]), Number(match[3])];
 }
 
-export function isNewerSemver(currentRaw: string | null | undefined, latestRaw: string | null | undefined): boolean {
+export function isNewerSemver(
+  currentRaw: string | null | undefined,
+  latestRaw: string | null | undefined
+): boolean {
   const cur = extractSemverTuple(currentRaw);
   const lat = extractSemverTuple(latestRaw);
   if (!cur || !lat) return false;
@@ -3480,7 +3603,10 @@ export function getCachedVersionCheck(agentId: AgentId): AgentVersionCheckResult
   return versionCheckCache.get(agentId)?.result ?? null;
 }
 
-async function fetchJsonWithTimeout(url: string, timeoutMs = 5000): Promise<Record<string, unknown> | null> {
+async function fetchJsonWithTimeout(
+  url: string,
+  timeoutMs = 5000
+): Promise<Record<string, unknown> | null> {
   try {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -3561,7 +3687,10 @@ export async function checkAgentLatestVersion(
     if (typeof mirrorData?.version === 'string' && mirrorData.version.trim()) {
       latestVersion = mirrorData.version.trim();
     } else {
-      const officialData = await fetchJsonWithTimeout(`https://registry.npmjs.org/${encoded}/latest`, 5000);
+      const officialData = await fetchJsonWithTimeout(
+        `https://registry.npmjs.org/${encoded}/latest`,
+        5000
+      );
       if (typeof officialData?.version === 'string' && officialData.version.trim()) {
         latestVersion = officialData.version.trim();
       }

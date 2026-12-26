@@ -26,10 +26,7 @@ export function WorkflowStudioModal({ onClose }: { onClose: () => void }) {
 
   const loadAll = async () => {
     try {
-      const [tpls, rns] = await Promise.all([
-        api.listWorkflowTemplates(),
-        api.listWorkflowRuns()
-      ]);
+      const [tpls, rns] = await Promise.all([api.listWorkflowTemplates(), api.listWorkflowRuns()]);
       setTemplates(tpls);
       setRuns(rns);
       if (!selectedId && tpls[0]) {
@@ -71,7 +68,7 @@ export function WorkflowStudioModal({ onClose }: { onClose: () => void }) {
       return runs.find((r) => r.id === activeRunId) ?? null;
     }
     return selectedTemplate
-      ? runs.find((r) => r.templateId === selectedTemplate.id) ?? null
+      ? (runs.find((r) => r.templateId === selectedTemplate.id) ?? null)
       : null;
   }, [runs, activeRunId, selectedTemplate]);
 
@@ -178,7 +175,9 @@ export function WorkflowStudioModal({ onClose }: { onClose: () => void }) {
             <GitBranch className="h-4 w-4 text-sky-600" />
             <div>
               <h2 className="text-sm font-bold text-slate-900">
-                {isZh ? '可视化 DAG 工作流模板与预算熔断' : 'Visual DAG Workflow Templates & Budget Guard'}
+                {isZh
+                  ? '可视化 DAG 工作流模板与预算熔断'
+                  : 'Visual DAG Workflow Templates & Budget Guard'}
               </h2>
               <p className="text-[11px] text-slate-500">
                 {isZh
@@ -238,7 +237,9 @@ export function WorkflowStudioModal({ onClose }: { onClose: () => void }) {
               <input
                 value={topic}
                 onChange={(e) => setTopic(e.target.value)}
-                placeholder={isZh ? '输入本次需求主题（替换 {{topic}}）' : 'Workflow topic ({{topic}})'}
+                placeholder={
+                  isZh ? '输入本次需求主题（替换 {{topic}}）' : 'Workflow topic ({{topic}})'
+                }
                 className="min-w-44 flex-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-[11px] outline-none focus:border-sky-400 focus:bg-white"
               />
               <input

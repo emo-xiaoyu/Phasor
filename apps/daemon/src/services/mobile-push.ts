@@ -2,10 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http2 from 'node:http2';
 import path from 'node:path';
-import type {
-  MobileDeviceRegistration,
-  RegisterMobileDeviceInput
-} from '@phasor/protocol';
+import type { MobileDeviceRegistration, RegisterMobileDeviceInput } from '@phasor/protocol';
 
 export interface MobilePushMessage {
   title: string;
@@ -121,8 +118,7 @@ export function loadApnsConfigFromEnv(): ApnsConfig | null {
     }
     if (!keyId || !teamId || !privateKeyPem) return null;
     const sandbox =
-      process.env.PHASOR_APNS_SANDBOX === '1' ||
-      process.env.PHASOR_APNS_SANDBOX === 'true';
+      process.env.PHASOR_APNS_SANDBOX === '1' || process.env.PHASOR_APNS_SANDBOX === 'true';
     return {
       keyId,
       teamId,
@@ -163,11 +159,7 @@ export class MobileDeviceRegistry {
   private save(): void {
     try {
       fs.mkdirSync(path.dirname(this.filePath), { recursive: true });
-      fs.writeFileSync(
-        this.filePath,
-        JSON.stringify([...this.devices.values()], null, 2),
-        'utf8'
-      );
+      fs.writeFileSync(this.filePath, JSON.stringify([...this.devices.values()], null, 2), 'utf8');
     } catch {
       // Ignore write error
     }

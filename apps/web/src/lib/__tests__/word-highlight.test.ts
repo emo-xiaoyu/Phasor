@@ -23,7 +23,11 @@ describe('wordHighlight', () => {
     const line = '  const nextModel = selection.model;';
     expect(extractWordAtOffset(line, 4)).toEqual({ word: 'const', startOffset: 2, endOffset: 7 });
     expect(extractWordAtOffset(line, 7)).toEqual({ word: 'const', startOffset: 2, endOffset: 7 });
-    expect(extractWordAtOffset(line, 12)).toEqual({ word: 'nextModel', startOffset: 8, endOffset: 17 });
+    expect(extractWordAtOffset(line, 12)).toEqual({
+      word: 'nextModel',
+      startOffset: 8,
+      endOffset: 17
+    });
     expect(extractWordAtOffset(line, 0)).toBeNull();
     expect(extractWordAtOffset(line, 18)).toBeNull();
   });

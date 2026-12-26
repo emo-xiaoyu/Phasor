@@ -84,9 +84,7 @@ export function BrowserHeatmapReplayLayer({
 
   const visiblePoints = replaying && replayIndex >= 0 ? points.slice(0, replayIndex + 1) : points;
   const activePoint = replaying && replayIndex >= 0 ? points[replayIndex] : null;
-  const polyPath = visiblePoints
-    .map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x} ${p.y}`)
-    .join(' ');
+  const polyPath = visiblePoints.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x} ${p.y}`).join(' ');
 
   return (
     <div
@@ -372,7 +370,9 @@ export function BrowserMarkupSummonLayer({
                       onCloseDrawing();
                     }
                   }}
-                  placeholder={isZh ? '如：按钮放大、换浅蓝渐变' : 'e.g. Bigger CTA, light blue gradient'}
+                  placeholder={
+                    isZh ? '如：按钮放大、换浅蓝渐变' : 'e.g. Bigger CTA, light blue gradient'
+                  }
                   className="min-w-0 flex-1 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] text-slate-800 outline-none focus:border-rose-400 focus:bg-white"
                 />
                 <button
@@ -516,7 +516,9 @@ export function BrowserLabToolbarPills({
           }`}
         >
           <Sparkles className="h-2.5 w-2.5" />
-          <span>{isZh ? (markupDrawing ? '退出圈画' : '圈画批注') : markupDrawing ? 'Cancel' : 'Markup'}</span>
+          <span>
+            {isZh ? (markupDrawing ? '退出圈画' : '圈画批注') : markupDrawing ? 'Cancel' : 'Markup'}
+          </span>
         </button>
       )}
       {heatmapEnabled && (

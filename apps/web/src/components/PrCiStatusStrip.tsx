@@ -246,9 +246,7 @@ export function PrCiStatusStrip({
               ) : (
                 <ChevronRight className="h-3 w-3 text-slate-400" />
               )}
-              <span className="font-medium text-slate-700">
-                CI Checks ({summary.total})
-              </span>
+              <span className="font-medium text-slate-700">CI Checks ({summary.total})</span>
               {summary.passed > 0 && (
                 <span className="inline-flex items-center gap-0.5 text-emerald-700">
                   <CheckCircle2 className="h-3 w-3" />

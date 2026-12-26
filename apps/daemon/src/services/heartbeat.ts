@@ -59,7 +59,10 @@ function parseCronField(field: string, range: FieldRange): Set<number> | null {
 export function validateCronExpression(expr: string): { ok: boolean; error?: string } {
   const fields = expr.trim().split(/\s+/);
   if (fields.length !== 5) {
-    return { ok: false, error: 'Cron expression must have exactly 5 fields (min hour dom mon dow)' };
+    return {
+      ok: false,
+      error: 'Cron expression must have exactly 5 fields (min hour dom mon dow)'
+    };
   }
   for (let i = 0; i < 5; i += 1) {
     if (!parseCronField(fields[i], CRON_RANGES[i])) {
@@ -129,8 +132,7 @@ export class HeartbeatScheduler {
       id: input.id?.trim() || `hb-${Date.now()}`
     };
     const idx = existing.findIndex((j) => j.id === job.id);
-    const nextJobs =
-      idx >= 0 ? existing.map((j, i) => (i === idx ? job : j)) : [...existing, job];
+    const nextJobs = idx >= 0 ? existing.map((j, i) => (i === idx ? job : j)) : [...existing, job];
     this.runtime.updateSettings({
       board: { ...settings.board, heartbeatJobs: nextJobs }
     });

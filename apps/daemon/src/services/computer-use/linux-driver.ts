@@ -71,7 +71,12 @@ export class LinuxAtSpiComputerDriver implements ComputerDriver {
     rl.on('line', (line) => {
       if (!line.trim()) return;
       try {
-        const msg = JSON.parse(line) as { id?: string; ok?: boolean; result?: unknown; error?: string };
+        const msg = JSON.parse(line) as {
+          id?: string;
+          ok?: boolean;
+          result?: unknown;
+          error?: string;
+        };
         if (!msg.id) return;
         const call = this.pending.get(msg.id);
         if (!call) return;
@@ -105,7 +110,11 @@ export class LinuxAtSpiComputerDriver implements ComputerDriver {
     return child;
   }
 
-  private call<T>(op: string, params: Record<string, unknown> = {}, timeoutMs = 15_000): Promise<T> {
+  private call<T>(
+    op: string,
+    params: Record<string, unknown> = {},
+    timeoutMs = 15_000
+  ): Promise<T> {
     if (!this.supported) {
       return Promise.reject(new Error('Linux AT-SPI2 Computer Use driver is unavailable.'));
     }
@@ -136,7 +145,12 @@ export class LinuxAtSpiComputerDriver implements ComputerDriver {
       ...(opts?.region ? { region: opts.region } : {})
     });
   }
-  click(opts: { x: number; y: number; button?: 'left' | 'right' | 'middle'; clickCount?: number }): Promise<boolean> {
+  click(opts: {
+    x: number;
+    y: number;
+    button?: 'left' | 'right' | 'middle';
+    clickCount?: number;
+  }): Promise<boolean> {
     return this.call<boolean>('click', opts);
   }
   type(text: string): Promise<boolean> {

@@ -54,10 +54,7 @@ describe('store live WebSocket snapshot merge', () => {
 
   it('preserves terminal WS run status and newly started runs over stale HTTP snapshots', () => {
     const fetched = [makeRun('r1', 'running')];
-    const live = [
-      makeRun('r1', 'completed', { outputTokens: 512 }),
-      makeRun('r2', 'running')
-    ];
+    const live = [makeRun('r1', 'completed', { outputTokens: 512 }), makeRun('r2', 'running')];
 
     const merged = mergeFetchedRunsWithLive(fetched, live);
     expect(merged.map((r) => r.id)).toEqual(['r1', 'r2']);

@@ -43,13 +43,14 @@ import {
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { api, buildRawMediaUrl } from '../api';
 import { useI18n } from '../i18n';
 import {
   buildMergedInlineFileDiff,
+  type FileDiffSummary,
   lookupParsedFileDiff,
-  parseUnifiedDiffFiles,
-  type FileDiffSummary
+  parseUnifiedDiffFiles
 } from '../lib/diff-utils';
 import { FOLDER_COLLAPSE_MAX_ITEMS, popoverDownVariants } from '../lib/motion';
 import {
@@ -64,7 +65,6 @@ import {
   splitSegmentByWordMatches,
   type WordOccurrenceAnchor
 } from '../lib/wordHighlight';
-import { useShallow } from 'zustand/react/shallow';
 import { usePhasorStore } from '../store';
 import { ContextMenu, type ContextMenuEntry, type ContextMenuState } from './ContextMenu';
 import { GitFileHistoryModal } from './GitFileHistoryModal';
@@ -179,7 +179,12 @@ function renderFileBadge(fileName: string) {
   if (lower.endsWith('.ts') || lower.endsWith('.tsx')) {
     return <FileCode2 className="h-4 w-4 shrink-0 text-sky-600" />;
   }
-  if (lower.endsWith('.js') || lower.endsWith('.cjs') || lower.endsWith('.mjs') || lower.endsWith('.jsx')) {
+  if (
+    lower.endsWith('.js') ||
+    lower.endsWith('.cjs') ||
+    lower.endsWith('.mjs') ||
+    lower.endsWith('.jsx')
+  ) {
     return <FileCode2 className="h-4 w-4 shrink-0 text-amber-500" />;
   }
   if (lower.endsWith('.json')) {
@@ -191,13 +196,26 @@ function renderFileBadge(fileName: string) {
   if (lower.endsWith('.css') || lower.endsWith('.scss')) {
     return <FileCode2 className="h-4 w-4 shrink-0 text-fuchsia-500" />;
   }
-  if (lower.endsWith('.svg') || lower.endsWith('.png') || lower.endsWith('.ico') || lower.endsWith('.jpg') || lower.endsWith('.jpeg') || lower.endsWith('.webp') || lower.endsWith('.gif')) {
+  if (
+    lower.endsWith('.svg') ||
+    lower.endsWith('.png') ||
+    lower.endsWith('.ico') ||
+    lower.endsWith('.jpg') ||
+    lower.endsWith('.jpeg') ||
+    lower.endsWith('.webp') ||
+    lower.endsWith('.gif')
+  ) {
     return <Image className="h-4 w-4 shrink-0 text-violet-500" />;
   }
   if (lower.endsWith('.mp4') || lower.endsWith('.webm') || lower.endsWith('.mov')) {
     return <Film className="h-4 w-4 shrink-0 text-indigo-500" />;
   }
-  if (lower.endsWith('.mp3') || lower.endsWith('.wav') || lower.endsWith('.m4a') || lower.endsWith('.ogg')) {
+  if (
+    lower.endsWith('.mp3') ||
+    lower.endsWith('.wav') ||
+    lower.endsWith('.m4a') ||
+    lower.endsWith('.ogg')
+  ) {
     return <Music className="h-4 w-4 shrink-0 text-pink-500" />;
   }
   if (lower.endsWith('.csv') || lower.endsWith('.tsv')) {
@@ -247,7 +265,10 @@ interface SearchHighlightSpec {
   activeLineNumber: number | null;
 }
 
-function findCaseInsensitiveRanges(lineText: string, query: string): Array<{ start: number; end: number }> {
+function findCaseInsensitiveRanges(
+  lineText: string,
+  query: string
+): Array<{ start: number; end: number }> {
   if (!query || !lineText) return [];
   const lowerLine = lineText.toLowerCase();
   const lowerQuery = query.toLowerCase();
@@ -289,7 +310,9 @@ function renderTextWithWordHighlight(
     let cursor = 0;
     overlaps.forEach((ov, idx) => {
       if (ov.start > cursor) {
-        nodes.push(<span key={`${keyPrefix}-st-${idx}`}>{segmentText.slice(cursor, ov.start)}</span>);
+        nodes.push(
+          <span key={`${keyPrefix}-st-${idx}`}>{segmentText.slice(cursor, ov.start)}</span>
+        );
       }
       nodes.push(
         <mark
@@ -314,7 +337,12 @@ function renderTextWithWordHighlight(
   if (!wordAnchor?.word || !segmentText.includes(wordAnchor.word)) {
     return segmentText;
   }
-  const parts = splitSegmentByWordMatches(segmentText, wordAnchor.word, fullLineText, segmentStartOffset);
+  const parts = splitSegmentByWordMatches(
+    segmentText,
+    wordAnchor.word,
+    fullLineText,
+    segmentStartOffset
+  );
   if (parts.length === 1 && !parts[0].isMatch) {
     return segmentText;
   }
@@ -364,10 +392,10 @@ function renderHighlightedLine(
   const parts: React.ReactNode[] = [];
   let lastIndex = 0;
   TOKEN_REGEX.lastIndex = 0;
-  let match: RegExpExecArray | null;
+  let match: RegExpExecArray | null = TOKEN_REGEX.exec(line);
   let key = 0;
 
-  while ((match = TOKEN_REGEX.exec(line)) !== null) {
+  while (match !== null) {
     if (match.index > lastIndex) {
       const plain = line.slice(lastIndex, match.index);
       parts.push(
@@ -429,6 +457,7 @@ function renderHighlightedLine(
       parts.push(<span key={key++}>{renderedTok}</span>);
     }
     lastIndex = match.index + full.length;
+    match = TOKEN_REGEX.exec(line);
   }
 
   if (lastIndex < line.length) {
@@ -551,15 +580,13 @@ export function WorkspaceFilesPane({
   const [wordLineCursor, setWordLineCursor] = useState(0);
   const pinFileToCanvas = usePhasorStore((s) => s.pinFileToCanvas);
   const [historyFilePath, setHistoryFilePath] = useState<string | null>(null);
-  const [fileCtxMenu, setFileCtxMenu] = useState<
-    ContextMenuState<
-      | { kind: 'file'; path: string; name: string }
-      | { kind: 'folder'; path: string; name: string }
-      | { kind: 'tab'; path: string }
-      | { kind: 'code'; path: string; selection: string; lineNum?: number }
-      | { kind: 'tree-root' }
-    > | null
-  >(null);
+  const [fileCtxMenu, setFileCtxMenu] = useState<ContextMenuState<
+    | { kind: 'file'; path: string; name: string }
+    | { kind: 'folder'; path: string; name: string }
+    | { kind: 'tab'; path: string }
+    | { kind: 'code'; path: string; selection: string; lineNum?: number }
+    | { kind: 'tree-root' }
+  > | null>(null);
 
   const codeLineRefs = useRef<Record<number, HTMLTableRowElement | null>>({});
   const diffRowRefs = useRef<Record<number, HTMLTableRowElement | null>>({});
@@ -568,7 +595,10 @@ export function WorkspaceFilesPane({
   const markdownPreviewRef = useRef<HTMLDivElement | null>(null);
   const mdMarksRef = useRef<HTMLElement[]>([]);
 
-  const changedSet = useMemo(() => new Set(changedFiles.map((f) => f.replace(/\\/g, '/'))), [changedFiles]);
+  const changedSet = useMemo(
+    () => new Set(changedFiles.map((f) => f.replace(/\\/g, '/'))),
+    [changedFiles]
+  );
   const fileTreeHeatRadar = usePhasorStore((s) =>
     Boolean(s.settings.general?.experimentalLab?.fileTreeHeatRadar)
   );
@@ -590,7 +620,9 @@ export function WorkspaceFilesPane({
         const base = norm.split('/').pop() || norm;
         if (rawTitle.includes(norm) || (base.length > 4 && rawTitle.includes(base))) {
           const isEdit =
-            acpKind === 'edit' || acpKind === 'delete' || /edit|write|patch|replace/i.test(node.title ?? '');
+            acpKind === 'edit' ||
+            acpKind === 'delete' ||
+            /edit|write|patch|replace/i.test(node.title ?? '');
           const prev = map[norm];
           map[norm] = {
             kind: isEdit || prev?.kind === 'edit' ? 'edit' : 'read',
@@ -612,7 +644,12 @@ export function WorkspaceFilesPane({
 
   const repoName = useMemo(() => {
     const raw = task?.repoPath || task?.worktreePath || 'Workspace';
-    return raw.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || 'Workspace';
+    return (
+      raw
+        .replace(/[\\/]+$/, '')
+        .split(/[\\/]/)
+        .pop() || 'Workspace'
+    );
   }, [task?.repoPath, task?.worktreePath]);
 
   const filteredFiles = useMemo(() => {
@@ -700,7 +737,8 @@ export function WorkspaceFilesPane({
         setPreviewFile({ path: normalized, content: res.content });
       } catch (err) {
         if (openFileReqSeqRef.current !== reqSeq) return;
-        const errDetail = err instanceof Error && err.message.trim() ? err.message.trim() : t.inspector.readFailed;
+        const errDetail =
+          err instanceof Error && err.message.trim() ? err.message.trim() : t.inspector.readFailed;
         setReadErrorByPath((prev) => ({ ...prev, [normalized]: errDetail }));
         setDraft('');
       } finally {
@@ -768,10 +806,7 @@ export function WorkspaceFilesPane({
   }, []);
 
   const handleOpenExternalTarget = useCallback(
-    async (
-      targetPath: string,
-      app: 'explorer' | 'default' | 'vscode' | 'cursor' | 'notepad'
-    ) => {
+    async (targetPath: string, app: 'explorer' | 'default' | 'vscode' | 'cursor' | 'notepad') => {
       setOpenHeaderMenu(null);
       if (!targetPath) return;
       try {
@@ -901,7 +936,8 @@ export function WorkspaceFilesPane({
     setHighlightRange(previewFile.highlightRange ?? null);
     setActiveHunkCursor(0);
     const hasDiff =
-      Boolean(lookupParsedFileDiff(parsedGitFilesRef.current, normalized)) || Boolean(previewFile.stepDiff);
+      Boolean(lookupParsedFileDiff(parsedGitFilesRef.current, normalized)) ||
+      Boolean(previewFile.stepDiff);
     const kind = classifyPreviewFileKind(normalized);
     if (isBinaryPreviewKind(kind)) {
       setFileViewMode('preview');
@@ -955,7 +991,8 @@ export function WorkspaceFilesPane({
     loadingPath !== activePath &&
     contentCache[activePath!] !== undefined;
   const activeLines = useMemo(() => activeContent.split(/\r?\n/), [activeContent]);
-  const isMarkdownPreviewActive = !editing && fileViewMode === 'preview' && activeFileKind === 'markdown';
+  const isMarkdownPreviewActive =
+    !editing && fileViewMode === 'preview' && activeFileKind === 'markdown';
   const trimmedInFileQuery = showInFileSearch ? inFileQuery.trim() : '';
 
   const inFileMatchLines = useMemo(() => {
@@ -999,7 +1036,7 @@ export function WorkspaceFilesPane({
         parent.replaceChild(textNode, mark);
         touchedParents.add(parent);
       });
-      touchedParents.forEach((p) => p.normalize());
+      for (const p of touchedParents) p.normalize();
       mdMarksRef.current = [];
     };
 
@@ -1021,8 +1058,7 @@ export function WorkspaceFilesPane({
         parentTag !== 'SCRIPT' &&
         parentTag !== 'STYLE' &&
         parentTag !== 'MARK' &&
-        currentNode.nodeValue &&
-        currentNode.nodeValue.toLowerCase().includes(qLower)
+        currentNode.nodeValue?.toLowerCase().includes(qLower)
       ) {
         matchingNodes.push(currentNode as Text);
       }
@@ -1060,7 +1096,8 @@ export function WorkspaceFilesPane({
     setMdMatchCount(createdMarks.length);
 
     if (createdMarks.length > 0) {
-      const activeIdx = ((inFileCursor % createdMarks.length) + createdMarks.length) % createdMarks.length;
+      const activeIdx =
+        ((inFileCursor % createdMarks.length) + createdMarks.length) % createdMarks.length;
       const activeEl = createdMarks[activeIdx];
       activeEl.className =
         'rounded-[2px] bg-emerald-300 px-0.5 font-semibold text-emerald-950 ring-1 ring-inset ring-emerald-500';
@@ -1080,7 +1117,8 @@ export function WorkspaceFilesPane({
         return;
       }
       if (inFileMatchLines.length === 0) return;
-      const wrapped = ((nextIdx % inFileMatchLines.length) + inFileMatchLines.length) % inFileMatchLines.length;
+      const wrapped =
+        ((nextIdx % inFileMatchLines.length) + inFileMatchLines.length) % inFileMatchLines.length;
       setInFileCursor(wrapped);
     },
     [inFileMatchLines, isMarkdownPreviewActive]
@@ -1094,7 +1132,10 @@ export function WorkspaceFilesPane({
   }, [trimmedInFileQuery, wordAnchor]);
 
   const wordOccurrences = useMemo(
-    () => (wordAnchor ? findWordOccurrencesInLines(activeLines, wordAnchor.word) : { total: 0, lineNumbers: [] }),
+    () =>
+      wordAnchor
+        ? findWordOccurrencesInLines(activeLines, wordAnchor.word)
+        : { total: 0, lineNumbers: [] },
     [activeLines, wordAnchor]
   );
 
@@ -1103,8 +1144,10 @@ export function WorkspaceFilesPane({
       const picked = extractWordFromCellSelection(cell, lineText, lineIndex);
       if (picked) {
         setWordAnchor(picked);
-        const hitIdx = findWordOccurrencesInLines(activeLines, picked.word).lineNumbers.indexOf(lineIndex + 1);
-        setWordLineCursor(hitIdx >= 0 ? hitIdx : 0);
+        const hitIdx = findWordOccurrencesInLines(activeLines, picked.word).lineNumbers.indexOf(
+          lineIndex + 1
+        );
+        setWordLineCursor(Math.max(hitIdx , 0));
       } else {
         setWordAnchor(null);
       }
@@ -1146,7 +1189,8 @@ export function WorkspaceFilesPane({
 
   // Auto-scroll to matched line as the user types or navigates in Code / Diff mode
   useEffect(() => {
-    if (isMarkdownPreviewActive || editing || !trimmedInFileQuery || inFileMatchLines.length === 0) return;
+    if (isMarkdownPreviewActive || editing || !trimmedInFileQuery || inFileMatchLines.length === 0)
+      return;
     const lineNum = inFileMatchLines[Math.min(inFileCursor, inFileMatchLines.length - 1)];
     const raf = requestAnimationFrame(() => {
       if (fileViewMode === 'diff' && mergedDiffRows) {
@@ -1159,7 +1203,15 @@ export function WorkspaceFilesPane({
       codeLineRefs.current[lineNum]?.scrollIntoView({ block: 'center', behavior: 'smooth' });
     });
     return () => cancelAnimationFrame(raf);
-  }, [isMarkdownPreviewActive, editing, fileViewMode, mergedDiffRows, trimmedInFileQuery, inFileMatchLines, inFileCursor]);
+  }, [
+    isMarkdownPreviewActive,
+    editing,
+    fileViewMode,
+    mergedDiffRows,
+    trimmedInFileQuery,
+    inFileMatchLines,
+    inFileCursor
+  ]);
 
   const addedLineNumbers = useMemo(() => {
     const set = new Set<number>();
@@ -1227,7 +1279,16 @@ export function WorkspaceFilesPane({
       }
     });
     return () => cancelAnimationFrame(raf);
-  }, [activePath, fileViewMode, highlightRange, jumpSeq, editing, loadingPath, mergedDiffRows, hunkStartRowIndices]);
+  }, [
+    activePath,
+    fileViewMode,
+    highlightRange,
+    jumpSeq,
+    editing,
+    loadingPath,
+    mergedDiffRows,
+    hunkStartRowIndices
+  ]);
 
   const handleSave = async () => {
     if (!task || !activePath || saving) return;
@@ -1363,7 +1424,9 @@ export function WorkspaceFilesPane({
       if (!ok) return;
       try {
         await api.deleteTaskPath(task.id, targetPath);
-        setOpenTabs((prev) => prev.filter((p) => p !== targetPath && !p.startsWith(`${targetPath}/`)));
+        setOpenTabs((prev) =>
+          prev.filter((p) => p !== targetPath && !p.startsWith(`${targetPath}/`))
+        );
         if (activePath === targetPath || activePath?.startsWith(`${targetPath}/`)) {
           setActivePath(null);
         }
@@ -1450,9 +1513,21 @@ export function WorkspaceFilesPane({
           label: isZh ? '外部打开' : 'Open With',
           icon: <ExternalLink className="h-3.5 w-3.5 text-slate-500" />,
           children: [
-            { id: 't-vs', label: 'VS Code', onSelect: () => void api.openLocalPath(absPath, 'vscode') },
-            { id: 't-cur', label: 'Cursor', onSelect: () => void api.openLocalPath(absPath, 'cursor') },
-            { id: 't-exp', label: isZh ? '在资源管理器中显示' : 'Reveal in Explorer', onSelect: () => void api.openLocalPath(absPath, 'explorer') }
+            {
+              id: 't-vs',
+              label: 'VS Code',
+              onSelect: () => void api.openLocalPath(absPath, 'vscode')
+            },
+            {
+              id: 't-cur',
+              label: 'Cursor',
+              onSelect: () => void api.openLocalPath(absPath, 'cursor')
+            },
+            {
+              id: 't-exp',
+              label: isZh ? '在资源管理器中显示' : 'Reveal in Explorer',
+              onSelect: () => void api.openLocalPath(absPath, 'explorer')
+            }
           ]
         }
       ];
@@ -1476,7 +1551,10 @@ export function WorkspaceFilesPane({
           accent: 'violet',
           onSelect: () => {
             if (data.selection) {
-              insertTextIntoComposer(task.id, `@${locRef}\n\`\`\`\n${data.selection.slice(0, 2000)}\n\`\`\`\n`);
+              insertTextIntoComposer(
+                task.id,
+                `@${locRef}\n\`\`\`\n${data.selection.slice(0, 2000)}\n\`\`\`\n`
+              );
             } else {
               insertTextIntoComposer(task.id, `@${locRef} `);
             }
@@ -1584,9 +1662,21 @@ export function WorkspaceFilesPane({
           label: isZh ? '外部打开' : 'Open With',
           icon: <ExternalLink className="h-3.5 w-3.5 text-slate-500" />,
           children: [
-            { id: 'd-exp', label: isZh ? '在资源管理器中打开' : 'Open in Explorer', onSelect: () => void api.openLocalPath(absPath, 'explorer') },
-            { id: 'd-vs', label: 'VS Code', onSelect: () => void api.openLocalPath(absPath, 'vscode') },
-            { id: 'd-cur', label: 'Cursor', onSelect: () => void api.openLocalPath(absPath, 'cursor') }
+            {
+              id: 'd-exp',
+              label: isZh ? '在资源管理器中打开' : 'Open in Explorer',
+              onSelect: () => void api.openLocalPath(absPath, 'explorer')
+            },
+            {
+              id: 'd-vs',
+              label: 'VS Code',
+              onSelect: () => void api.openLocalPath(absPath, 'vscode')
+            },
+            {
+              id: 'd-cur',
+              label: 'Cursor',
+              onSelect: () => void api.openLocalPath(absPath, 'cursor')
+            }
           ]
         },
         {
@@ -1669,7 +1759,9 @@ export function WorkspaceFilesPane({
             onSelect: () =>
               insertTextIntoComposer(
                 task.id,
-                isZh ? `请简要解释 @${data.path} 的核心职责与关键逻辑。` : `Explain the core responsibilities and logic of @${data.path}.`
+                isZh
+                  ? `请简要解释 @${data.path} 的核心职责与关键逻辑。`
+                  : `Explain the core responsibilities and logic of @${data.path}.`
               )
           },
           {
@@ -1678,7 +1770,9 @@ export function WorkspaceFilesPane({
             onSelect: () =>
               insertTextIntoComposer(
                 task.id,
-                isZh ? `请只读审查 @${data.path} 中的潜在 bug、边界条件和性能问题。` : `Review @${data.path} for bugs, edge cases, and performance risks.`
+                isZh
+                  ? `请只读审查 @${data.path} 中的潜在 bug、边界条件和性能问题。`
+                  : `Review @${data.path} for bugs, edge cases, and performance risks.`
               )
           },
           {
@@ -1687,7 +1781,9 @@ export function WorkspaceFilesPane({
             onSelect: () =>
               insertTextIntoComposer(
                 task.id,
-                isZh ? `请为 @${data.path} 的关键逻辑补充确定性单元测试。` : `Add deterministic unit tests covering key logic in @${data.path}.`
+                isZh
+                  ? `请为 @${data.path} 的关键逻辑补充确定性单元测试。`
+                  : `Add deterministic unit tests covering key logic in @${data.path}.`
               )
           }
         ]
@@ -1719,11 +1815,31 @@ export function WorkspaceFilesPane({
         label: isZh ? '外部工具打开' : 'Open With',
         icon: <ExternalLink className="h-3.5 w-3.5 text-slate-500" />,
         children: [
-          { id: 'f-exp', label: isZh ? '在资源管理器中显示' : 'Reveal in Explorer', onSelect: () => void api.openLocalPath(absPath, 'explorer') },
-          { id: 'f-vs', label: 'VS Code', onSelect: () => void api.openLocalPath(absPath, 'vscode') },
-          { id: 'f-cur', label: 'Cursor', onSelect: () => void api.openLocalPath(absPath, 'cursor') },
-          { id: 'f-np', label: isZh ? '记事本' : 'Notepad', onSelect: () => void api.openLocalPath(absPath, 'notepad') },
-          { id: 'f-def', label: isZh ? '系统默认应用' : 'System Default', onSelect: () => void api.openLocalPath(absPath, 'default') }
+          {
+            id: 'f-exp',
+            label: isZh ? '在资源管理器中显示' : 'Reveal in Explorer',
+            onSelect: () => void api.openLocalPath(absPath, 'explorer')
+          },
+          {
+            id: 'f-vs',
+            label: 'VS Code',
+            onSelect: () => void api.openLocalPath(absPath, 'vscode')
+          },
+          {
+            id: 'f-cur',
+            label: 'Cursor',
+            onSelect: () => void api.openLocalPath(absPath, 'cursor')
+          },
+          {
+            id: 'f-np',
+            label: isZh ? '记事本' : 'Notepad',
+            onSelect: () => void api.openLocalPath(absPath, 'notepad')
+          },
+          {
+            id: 'f-def',
+            label: isZh ? '系统默认应用' : 'System Default',
+            onSelect: () => void api.openLocalPath(absPath, 'default')
+          }
         ]
       },
       {
@@ -1798,7 +1914,11 @@ export function WorkspaceFilesPane({
           onContextMenu={(e) => {
             e.preventDefault();
             e.stopPropagation();
-            setFileCtxMenu({ x: e.clientX, y: e.clientY, data: { kind: 'folder', path: folder.path, name: folder.name } });
+            setFileCtxMenu({
+              x: e.clientX,
+              y: e.clientY,
+              data: { kind: 'folder', path: folder.path, name: folder.name }
+            });
           }}
           style={{ paddingLeft: `${depth * 14 + 6}px` }}
           className="flex w-full items-center gap-2 rounded-md py-1.5 pr-2 text-left text-[13px] text-slate-700 transition hover:bg-slate-100/90"
@@ -1854,7 +1974,11 @@ export function WorkspaceFilesPane({
         onContextMenu={(e) => {
           e.preventDefault();
           e.stopPropagation();
-          setFileCtxMenu({ x: e.clientX, y: e.clientY, data: { kind: 'file', path: file.path, name: file.name } });
+          setFileCtxMenu({
+            x: e.clientX,
+            y: e.clientY,
+            data: { kind: 'file', path: file.path, name: file.name }
+          });
         }}
         style={{ paddingLeft: `${depth * 14 + 22}px` }}
         className={`relative flex w-full items-center justify-between gap-2 rounded-md py-1.5 pr-2 text-left text-[13px] transition ${
@@ -1895,7 +2019,10 @@ export function WorkspaceFilesPane({
   const breadcrumbs = activePath ? activePath.split('/') : [];
 
   return (
-    <div ref={menuContainerRef} className="relative flex h-full min-h-0 flex-col overflow-hidden bg-white text-xs">
+    <div
+      ref={menuContainerRef}
+      className="relative flex h-full min-h-0 flex-col overflow-hidden bg-white text-xs"
+    >
       <AnimatePresence>
         {saveToast && (
           <motion.div
@@ -1946,7 +2073,11 @@ export function WorkspaceFilesPane({
                   onContextMenu={(e) => {
                     e.preventDefault();
                     e.stopPropagation();
-                    setFileCtxMenu({ x: e.clientX, y: e.clientY, data: { kind: 'tab', path: tabPath } });
+                    setFileCtxMenu({
+                      x: e.clientX,
+                      y: e.clientY,
+                      data: { kind: 'tab', path: tabPath }
+                    });
                   }}
                   onClick={() => {
                     setActivePath(tabPath);
@@ -2238,7 +2369,11 @@ export function WorkspaceFilesPane({
                 e.stopPropagation();
                 const norm = art.filePath.replace(/\\/g, '/').replace(/^\.\//, '');
                 const name = norm.split('/').pop() || norm;
-                setFileCtxMenu({ x: e.clientX, y: e.clientY, data: { kind: 'file', path: norm, name } });
+                setFileCtxMenu({
+                  x: e.clientX,
+                  y: e.clientY,
+                  data: { kind: 'file', path: norm, name }
+                });
               }}
               className="phasor-card phasor-card-hover rounded-xl p-3"
             >
@@ -2314,15 +2449,18 @@ export function WorkspaceFilesPane({
                         </button>
                       </span>
                     )}
-                    {activeDiffStats && (activeDiffStats.added > 0 || activeDiffStats.removed > 0) && (
-                      <span className="ml-1 inline-flex shrink-0 items-center gap-1 rounded-md border border-slate-200/80 bg-slate-50 px-1.5 py-0 font-mono text-[10px] font-semibold">
-                        <span className="text-emerald-600">+{activeDiffStats.added}</span>
-                        <span className="text-rose-600">-{activeDiffStats.removed}</span>
-                      </span>
-                    )}
+                    {activeDiffStats &&
+                      (activeDiffStats.added > 0 || activeDiffStats.removed > 0) && (
+                        <span className="ml-1 inline-flex shrink-0 items-center gap-1 rounded-md border border-slate-200/80 bg-slate-50 px-1.5 py-0 font-mono text-[10px] font-semibold">
+                          <span className="text-emerald-600">+{activeDiffStats.added}</span>
+                          <span className="text-rose-600">-{activeDiffStats.removed}</span>
+                        </span>
+                      )}
                     {!editing && wordAnchor && wordOccurrences.total > 0 && (
                       <span className="ml-1 inline-flex shrink-0 items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50/90 px-1.5 py-0 font-mono text-[10px] text-emerald-800">
-                        <span className="max-w-[110px] truncate font-semibold">{wordAnchor.word}</span>
+                        <span className="max-w-[110px] truncate font-semibold">
+                          {wordAnchor.word}
+                        </span>
                         <span className="text-emerald-600/90">{wordOccurrences.total}</span>
                         {fileViewMode === 'code' && wordOccurrences.lineNumbers.length > 1 && (
                           <>
@@ -2356,52 +2494,54 @@ export function WorkspaceFilesPane({
                     )}
                   </div>
                   <div className="flex shrink-0 items-center gap-1">
-                    {!editing && !activeIsBinary && (activeSupportsPreview || hasAnyDiffForActiveFile) && (
-                      <div className="inline-flex items-center rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-[10px]">
-                        {activeSupportsPreview && (
+                    {!editing &&
+                      !activeIsBinary &&
+                      (activeSupportsPreview || hasAnyDiffForActiveFile) && (
+                        <div className="inline-flex items-center rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-[10px]">
+                          {activeSupportsPreview && (
+                            <button
+                              type="button"
+                              onClick={() => setFileViewMode('preview')}
+                              className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-medium transition ${
+                                fileViewMode === 'preview'
+                                  ? 'bg-white text-indigo-700 shadow-2xs'
+                                  : 'text-slate-500 hover:text-slate-800'
+                              }`}
+                            >
+                              <Eye className="h-3 w-3" />
+                              <span>{isZh ? '预览' : 'Preview'}</span>
+                            </button>
+                          )}
                           <button
                             type="button"
-                            onClick={() => setFileViewMode('preview')}
-                            className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-medium transition ${
-                              fileViewMode === 'preview'
-                                ? 'bg-white text-indigo-700 shadow-2xs'
+                            onClick={() => setFileViewMode('code')}
+                            className={`rounded-md px-2 py-0.5 font-medium transition ${
+                              fileViewMode === 'code'
+                                ? 'bg-white text-slate-900 shadow-2xs'
                                 : 'text-slate-500 hover:text-slate-800'
                             }`}
                           >
-                            <Eye className="h-3 w-3" />
-                            <span>{isZh ? '预览' : 'Preview'}</span>
+                            {isZh ? '源码' : 'Code'}
                           </button>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => setFileViewMode('code')}
-                          className={`rounded-md px-2 py-0.5 font-medium transition ${
-                            fileViewMode === 'code'
-                              ? 'bg-white text-slate-900 shadow-2xs'
-                              : 'text-slate-500 hover:text-slate-800'
-                          }`}
-                        >
-                          {isZh ? '源码' : 'Code'}
-                        </button>
-                        {hasAnyDiffForActiveFile && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setFileViewMode('diff');
-                              setJumpSeq((s) => s + 1);
-                            }}
-                            className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-medium transition ${
-                              fileViewMode === 'diff'
-                                ? 'bg-white text-emerald-700 shadow-2xs'
-                                : 'text-slate-500 hover:text-slate-800'
-                            }`}
-                          >
-                            <FileDiff className="h-3 w-3" />
-                            <span>{isZh ? '变动对照' : 'Diff'}</span>
-                          </button>
-                        )}
-                      </div>
-                    )}
+                          {hasAnyDiffForActiveFile && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setFileViewMode('diff');
+                                setJumpSeq((s) => s + 1);
+                              }}
+                              className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-medium transition ${
+                                fileViewMode === 'diff'
+                                  ? 'bg-white text-emerald-700 shadow-2xs'
+                                  : 'text-slate-500 hover:text-slate-800'
+                              }`}
+                            >
+                              <FileDiff className="h-3 w-3" />
+                              <span>{isZh ? '变动对照' : 'Diff'}</span>
+                            </button>
+                          )}
+                        </div>
+                      )}
                     {!editing && fileViewMode === 'diff' && hunkStartRowIndices.length > 1 && (
                       <div className="inline-flex items-center gap-0.5 rounded-md border border-slate-200 bg-white px-1 py-0.5 text-[10px] text-slate-500">
                         <button
@@ -2503,7 +2643,9 @@ export function WorkspaceFilesPane({
                     {inFileQuery.trim() && (
                       <span
                         className={`shrink-0 font-mono text-[10.5px] ${
-                          activeSearchMatchCount > 0 ? 'font-medium text-emerald-700' : 'text-slate-400'
+                          activeSearchMatchCount > 0
+                            ? 'font-medium text-emerald-700'
+                            : 'text-slate-400'
                         }`}
                       >
                         {activeSearchMatchCount > 0
@@ -2573,7 +2715,9 @@ export function WorkspaceFilesPane({
                   <PdfEmbedPreview
                     src={activeMediaUrl}
                     fileName={activePath.split('/').pop() ?? activePath}
-                    onOpenExternal={() => void handleOpenExternalTarget(activeAbsolutePath, 'default')}
+                    onOpenExternal={() =>
+                      void handleOpenExternalTarget(activeAbsolutePath, 'default')
+                    }
                     isZh={isZh}
                   />
                 ) : activeFileKind === 'excel' ? (
@@ -2697,7 +2841,9 @@ export function WorkspaceFilesPane({
                       <tbody>
                         {mergedDiffRows.map((row, idx) => {
                           const shikiTokens =
-                            row.fileLineIndex !== null ? highlightedLines?.[row.fileLineIndex] : undefined;
+                            row.fileLineIndex !== null
+                              ? highlightedLines?.[row.fileLineIndex]
+                              : undefined;
                           const isHighlighted =
                             highlightRange !== null &&
                             row.newLine !== null &&
@@ -2736,7 +2882,9 @@ export function WorkspaceFilesPane({
                               </td>
                               <td
                                 className={`w-10 select-none pr-2 text-right align-top text-[10.5px] ${
-                                  row.kind === 'add' ? 'text-emerald-600 font-semibold' : 'text-slate-400'
+                                  row.kind === 'add'
+                                    ? 'text-emerald-600 font-semibold'
+                                    : 'text-slate-400'
                                 }`}
                               >
                                 {row.newLine ?? ''}
@@ -2781,7 +2929,9 @@ export function WorkspaceFilesPane({
                                             style={{
                                               color: tok.color,
                                               fontStyle:
-                                                tok.fontStyle && tok.fontStyle & 1 ? 'italic' : undefined,
+                                                tok.fontStyle && tok.fontStyle & 1
+                                                  ? 'italic'
+                                                  : undefined,
                                               fontWeight:
                                                 tok.fontStyle && tok.fontStyle & 2 ? 600 : undefined
                                             }}
@@ -2929,7 +3079,9 @@ export function WorkspaceFilesPane({
                                             style={{
                                               color: tok.color,
                                               fontStyle:
-                                                tok.fontStyle && tok.fontStyle & 1 ? 'italic' : undefined,
+                                                tok.fontStyle && tok.fontStyle & 1
+                                                  ? 'italic'
+                                                  : undefined,
                                               fontWeight:
                                                 tok.fontStyle && tok.fontStyle & 2 ? 600 : undefined
                                             }}

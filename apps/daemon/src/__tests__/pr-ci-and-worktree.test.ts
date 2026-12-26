@@ -152,7 +152,11 @@ describe('Worktree Fallback Guard & PR/CI Auto-Fix Service', () => {
     });
     expect(task.useWorktree).toBe(true);
 
-    fs.writeFileSync(path.join(task.worktreePath, 'rate-limit.ts'), 'export const limit = 60;\n', 'utf8');
+    fs.writeFileSync(
+      path.join(task.worktreePath, 'rate-limit.ts'),
+      'export const limit = 60;\n',
+      'utf8'
+    );
     execFileSync('git', ['add', '-A'], { cwd: task.worktreePath, stdio: 'ignore' });
     execFileSync('git', ['commit', '-m', 'feat: add sliding-window rate limiter'], {
       cwd: task.worktreePath,
@@ -200,6 +204,8 @@ describe('Worktree Fallback Guard & PR/CI Auto-Fix Service', () => {
     });
     expect(fallbackTask.useWorktree).toBe(false);
     const nodes = runtime.listTreeNodes(fallbackTask.id);
-    expect(nodes.some((n) => n.type === 'status' && n.meta?.kind === 'worktree_fallback')).toBe(true);
+    expect(nodes.some((n) => n.type === 'status' && n.meta?.kind === 'worktree_fallback')).toBe(
+      true
+    );
   });
 });

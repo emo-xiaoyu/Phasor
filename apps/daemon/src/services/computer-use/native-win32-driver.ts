@@ -131,7 +131,11 @@ export class NativeWin32ComputerDriver implements ComputerDriver {
     return child;
   }
 
-  private call<T>(op: string, params: Record<string, unknown> = {}, timeoutMs = 15_000): Promise<T> {
+  private call<T>(
+    op: string,
+    params: Record<string, unknown> = {},
+    timeoutMs = 15_000
+  ): Promise<T> {
     if (!this.supported) {
       return Promise.reject(new Error('Native Windows Computer Use driver is unavailable.'));
     }
@@ -180,7 +184,13 @@ export class NativeWin32ComputerDriver implements ComputerDriver {
     return this.call<boolean>('setValueAtPoint', { x, y, value });
   }
 
-  drag(opts: { fromX: number; fromY: number; toX: number; toY: number; steps?: number }): Promise<boolean> {
+  drag(opts: {
+    fromX: number;
+    fromY: number;
+    toX: number;
+    toY: number;
+    steps?: number;
+  }): Promise<boolean> {
     return this.call<boolean>('drag', opts);
   }
 

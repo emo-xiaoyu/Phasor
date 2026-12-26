@@ -97,11 +97,13 @@ export function isGitRepository(dirPath: string): boolean {
 }
 
 export function slugify(input: string): string {
-  return input
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 28) || 'task';
+  return (
+    input
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 28) || 'task'
+  );
 }
 
 export function listRepoGitBranches(repoPath: string): {
@@ -198,13 +200,14 @@ export function provisionWorktree(params: {
   const normalizedPrefix =
     rawPrefix.endsWith('/') || rawPrefix.endsWith('-') ? rawPrefix : `${rawPrefix}/`;
   const leafName =
-    slug === 'task' && normalizedPrefix.toLowerCase() === 'task/'
-      ? shortId
-      : `${slug}-${shortId}`;
+    slug === 'task' && normalizedPrefix.toLowerCase() === 'task/' ? shortId : `${slug}-${shortId}`;
   const branchName = `${normalizedPrefix}${leafName}`;
   const worktreePath = path.join(params.worktreesRoot, `${slug}-${shortId}`);
 
-  const attemptWorktreeAdd = (targetBranchName: string, targetPath: string): WorktreeProvisionResult => {
+  const attemptWorktreeAdd = (
+    targetBranchName: string,
+    targetPath: string
+  ): WorktreeProvisionResult => {
     const addArgs = ['worktree', 'add', '-b', targetBranchName, targetPath];
     if (cleanBaseBranch) {
       addArgs.push(cleanBaseBranch);
@@ -267,7 +270,10 @@ export function removeWorktree(repoPath: string, worktreePath: string): void {
 export function listGitChangedFiles(worktreePath: string): string[] {
   if (!worktreePath || !fs.existsSync(worktreePath)) return [];
   try {
-    const statusOut = runGitRaw(['-c', 'core.quotepath=false', 'status', '--porcelain'], worktreePath);
+    const statusOut = runGitRaw(
+      ['-c', 'core.quotepath=false', 'status', '--porcelain'],
+      worktreePath
+    );
     return parsePorcelainStatusFiles(statusOut);
   } catch {
     return [];
@@ -300,14 +306,19 @@ export function captureGitDiff(worktreePath: string): GitDiffSnapshot {
 
   let changedFiles: string[] = [];
   try {
-    const statusOut = runGitRaw(['-c', 'core.quotepath=false', 'status', '--porcelain'], worktreePath);
+    const statusOut = runGitRaw(
+      ['-c', 'core.quotepath=false', 'status', '--porcelain'],
+      worktreePath
+    );
     changedFiles = parsePorcelainStatusFiles(statusOut);
   } catch {
     // Ignore status errors
   }
 
   return {
-    stat: stat || (changedFiles.length > 0 ? `${changedFiles.length} file(s) changed` : 'Working tree clean'),
+    stat:
+      stat ||
+      (changedFiles.length > 0 ? `${changedFiles.length} file(s) changed` : 'Working tree clean'),
     diff,
     changedFiles
   };
@@ -368,7 +379,9 @@ export async function captureGitDiffAsync(worktreePath: string): Promise<GitDiff
     statusRes.status === 'fulfilled' ? parsePorcelainStatusFiles(statusRes.value) : [];
 
   return {
-    stat: stat || (changedFiles.length > 0 ? `${changedFiles.length} file(s) changed` : 'Working tree clean'),
+    stat:
+      stat ||
+      (changedFiles.length > 0 ? `${changedFiles.length} file(s) changed` : 'Working tree clean'),
     diff,
     changedFiles
   };

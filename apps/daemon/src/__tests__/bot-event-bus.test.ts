@@ -2,9 +2,9 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PhasorStore } from '@phasor/core';
 import type { WsEvent } from '@phasor/protocol';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   BotEventBus,
   buildBotJobDeepLink,
@@ -35,10 +35,10 @@ describe('Phase 3 Bot Event Bus & Webhook Connectors', () => {
     const secret = 'phasor-test-secret-123';
     const rawBody = JSON.stringify({ action: 'completed', conclusion: 'failure' });
     const validSig =
-      'sha256=' + crypto.createHmac('sha256', secret).update(rawBody, 'utf8').digest('hex');
+      `sha256=${crypto.createHmac('sha256', secret).update(rawBody, 'utf8').digest('hex')}`;
 
     expect(verifyHmacSha256Signature(rawBody, validSig, secret)).toBe(true);
-    expect(verifyHmacSha256Signature(rawBody + ' ', validSig, secret)).toBe(false);
+    expect(verifyHmacSha256Signature(`${rawBody} `, validSig, secret)).toBe(false);
     expect(verifyHmacSha256Signature(rawBody, 'sha256=deadbeef', secret)).toBe(false);
     expect(verifyHmacSha256Signature(rawBody, undefined, secret)).toBe(false);
     expect(verifyHmacSha256Signature(rawBody, validSig, '')).toBe(false);
