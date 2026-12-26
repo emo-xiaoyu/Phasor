@@ -29,7 +29,7 @@ export interface AppUpdateDownloadState {
   updatedAt: string;
 }
 
-const FALLBACK_APP_VERSION = '4.4.0';
+const FALLBACK_APP_VERSION = '4.5.0';
 
 function collectDefaultVersionManifestPaths(): string[] {
   const paths: string[] = [];

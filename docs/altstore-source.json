@@ -17,6 +17,15 @@
       "category": "developer",
       "versions": [
         {
+          "version": "4.5.0",
+          "buildVersion": "10",
+          "date": "2026-12-26",
+          "localizedDescription": "Phasor v4.5.0: Warm Alabaster Porcelain UI & 4-Layer Silk Motion System, Agent Hub 2.0 (13 Official Brand Glyphs incl. Qwen, Silk-Filament Collaboration Theater & Quick Dispatch), 3 New Official Built-in Plugins (DB Lens, Env Guard & Git Storyteller), 61% Entry Bundle Slimming, and Zero-Warning Lint Hardening.",
+          "downloadURL": "https://github.com/emo-xiaoyu/Phasor/releases/download/v4.5.0/Phasor-4.5.0-ios-unsigned.ipa",
+          "size": 5280000,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "4.4.0",
           "buildVersion": "9",
           "date": "2026-12-25",
