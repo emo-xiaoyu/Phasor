@@ -1,9 +1,11 @@
 import type { WorkflowRun, WorkflowTemplate } from '@phasor/protocol';
 import { Background, Controls, type Edge, type Node, ReactFlow } from '@xyflow/react';
 import { GitBranch, Play, ShieldAlert, Square, X } from 'lucide-react';
+import { motion } from 'motion/react';
 import { useEffect, useMemo, useState } from 'react';
 import { api } from '../api';
 import { useI18n } from '../i18n';
+import { modalBackdropVariants, modalPanelVariants } from '../lib/motion';
 import { usePhasorStore } from '../store';
 
 export function WorkflowStudioModal({ onClose }: { onClose: () => void }) {
@@ -155,8 +157,22 @@ export function WorkflowStudioModal({ onClose }: { onClose: () => void }) {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4 backdrop-blur-[2px]">
-      <div className="flex h-[85vh] w-full max-w-5xl flex-col overflow-hidden rounded-3xl border border-slate-200/90 bg-white shadow-2xl">
+    <motion.div
+      variants={modalBackdropVariants}
+      initial="initial"
+      animate="animate"
+      exit="exit"
+      onClick={onClose}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4 backdrop-blur-[2px]"
+    >
+      <motion.div
+        variants={modalPanelVariants}
+        initial="initial"
+        animate="animate"
+        exit="exit"
+        onClick={(e) => e.stopPropagation()}
+        className="flex h-[85vh] w-full max-w-5xl flex-col overflow-hidden rounded-3xl border border-slate-200/90 bg-white shadow-2xl"
+      >
         <div className="flex items-center justify-between border-b border-slate-100 px-5 py-3.5">
           <div className="flex items-center gap-2">
             <GitBranch className="h-4 w-4 text-sky-600" />
@@ -297,7 +313,7 @@ export function WorkflowStudioModal({ onClose }: { onClose: () => void }) {
             </div>
           </div>
         </div>
-      </div>
-    </div>
+      </motion.div>
+    </motion.div>
   );
 }

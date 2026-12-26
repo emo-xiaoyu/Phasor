@@ -19,15 +19,18 @@ import {
   Terminal as TerminalIcon,
   X
 } from 'lucide-react';
+import { motion } from 'motion/react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { api, getPluginUiUrl, type PluginUiPanelInfo } from '../api';
 import { useI18n } from '../i18n';
+import { silkSnappySpring } from '../lib/motion';
 import { INSPECTOR_PANEL_ORDER, type InspectorTab, usePhasorStore } from '../store';
 import { BrowserWorkbenchPane } from './BrowserWorkbenchPane';
 import { GitWorkbenchPane } from './GitWorkbenchPane';
 import { ProcessTreeView } from './ProcessTreeView';
 import { TerminalWorkbenchPane } from './TerminalWorkbenchPane';
+import { SmoothCollapse } from './ui/SmoothCollapse';
 import { WorkspaceFilesPane } from './WorkspaceFilesPane';
 
 export function InspectorPanel() {
@@ -212,8 +215,11 @@ export function InspectorPanel() {
     terminal: 0.85
   });
 
-  // Left horizontal resize drag state
+  // Left horizontal resize drag state (120fps rAF DOM tracking; commits to store on mouseup)
+  const asideRef = useRef<HTMLElement>(null);
   const draggingWidthRef = useRef(false);
+  const pendingWidthRef = useRef<number | null>(null);
+  const resizeRafRef = useRef<number | null>(null);
   // Vertical splitter drag state between stacked panels
   const verticalDragRef = useRef<{
     upper: InspectorTab;
@@ -226,27 +232,79 @@ export function InspectorPanel() {
   const stackContainerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
+    const setResizingAttr = (active: boolean) => {
+      const asideEl = asideRef.current;
+      const shellEl = asideEl?.closest<HTMLElement>('[data-inspector-shell="true"]');
+      if (active) {
+        asideEl?.setAttribute('data-resizing', 'true');
+        shellEl?.setAttribute('data-resizing', 'true');
+      } else {
+        asideEl?.removeAttribute('data-resizing');
+        shellEl?.removeAttribute('data-resizing');
+      }
+    };
+
     const onMouseMove = (e: MouseEvent) => {
       if (draggingWidthRef.current) {
-        setInspectorWidth(window.innerWidth - e.clientX);
+        const maxAllowed = Math.max(320, window.innerWidth - 640);
+        const clamped = Math.max(320, Math.min(maxAllowed, window.innerWidth - e.clientX));
+        pendingWidthRef.current = clamped;
+        if (resizeRafRef.current === null) {
+          resizeRafRef.current = window.requestAnimationFrame(() => {
+            resizeRafRef.current = null;
+            const targetW = pendingWidthRef.current;
+            if (targetW === null) return;
+            const asideEl = asideRef.current;
+            if (asideEl) {
+              asideEl.style.setProperty('--inspector-w', `${targetW}px`);
+              const shellEl = asideEl.closest<HTMLElement>('[data-inspector-shell="true"]');
+              if (shellEl) {
+                shellEl.style.width = `${targetW}px`;
+              }
+            }
+          });
+        }
         return;
       }
       const vDrag = verticalDragRef.current;
       if (vDrag) {
-        const deltaY = e.clientY - vDrag.startY;
-        const totalWeight = vDrag.upperStart + vDrag.lowerStart;
-        const deltaWeight = (deltaY / Math.max(200, vDrag.containerHeight)) * totalWeight * 1.4;
-        const nextUpper = Math.max(0.35, Math.min(totalWeight - 0.35, vDrag.upperStart + deltaWeight));
-        const nextLower = Math.max(0.35, totalWeight - nextUpper);
-        setPanelWeights((prev) => ({
-          ...prev,
-          [vDrag.upper]: nextUpper,
-          [vDrag.lower]: nextLower
-        }));
+        const clientY = e.clientY;
+        if (resizeRafRef.current === null) {
+          resizeRafRef.current = window.requestAnimationFrame(() => {
+            resizeRafRef.current = null;
+            const curDrag = verticalDragRef.current;
+            if (!curDrag) return;
+            const deltaY = clientY - curDrag.startY;
+            const totalWeight = curDrag.upperStart + curDrag.lowerStart;
+            const deltaWeight =
+              (deltaY / Math.max(200, curDrag.containerHeight)) * totalWeight * 1.4;
+            const nextUpper = Math.max(
+              0.35,
+              Math.min(totalWeight - 0.35, curDrag.upperStart + deltaWeight)
+            );
+            const nextLower = Math.max(0.35, totalWeight - nextUpper);
+            setPanelWeights((prev) => ({
+              ...prev,
+              [curDrag.upper]: nextUpper,
+              [curDrag.lower]: nextLower
+            }));
+          });
+        }
       }
     };
     const onMouseUp = () => {
-      draggingWidthRef.current = false;
+      if (resizeRafRef.current !== null) {
+        window.cancelAnimationFrame(resizeRafRef.current);
+        resizeRafRef.current = null;
+      }
+      if (draggingWidthRef.current) {
+        draggingWidthRef.current = false;
+        setResizingAttr(false);
+        if (pendingWidthRef.current !== null) {
+          setInspectorWidth(pendingWidthRef.current);
+          pendingWidthRef.current = null;
+        }
+      }
       verticalDragRef.current = null;
       document.body.style.cursor = '';
       document.body.style.userSelect = '';
@@ -254,6 +312,9 @@ export function InspectorPanel() {
     window.addEventListener('mousemove', onMouseMove);
     window.addEventListener('mouseup', onMouseUp);
     return () => {
+      if (resizeRafRef.current !== null) {
+        window.cancelAnimationFrame(resizeRafRef.current);
+      }
       window.removeEventListener('mousemove', onMouseMove);
       window.removeEventListener('mouseup', onMouseUp);
     };
@@ -517,11 +578,11 @@ export function InspectorPanel() {
           </form>
         )}
 
-        {showCommitBox && selectedTaskId && (
+        <SmoothCollapse open={Boolean(showCommitBox && selectedTaskId)}>
           <form
             onSubmit={async (e) => {
               e.preventDefault();
-              if (!commitMsg.trim() || committing) return;
+              if (!selectedTaskId || !commitMsg.trim() || committing) return;
               setCommitting(true);
               setGitNotice(null);
               try {
@@ -552,16 +613,16 @@ export function InspectorPanel() {
               {committing ? t.inspector.committing : t.inspector.commitBtn}
             </button>
           </form>
-        )}
+        </SmoothCollapse>
 
-        {gitNotice && (
-          <div className="flex items-center justify-between gap-2 rounded-lg border border-sky-200 bg-sky-50/80 px-2.5 py-1 text-[10px] text-sky-800">
+        <SmoothCollapse open={Boolean(gitNotice)}>
+          <div className="mt-1 flex items-center justify-between gap-2 rounded-lg border border-sky-200 bg-sky-50/80 px-2.5 py-1 text-[10px] text-sky-800">
             <span className="truncate">{gitNotice}</span>
             <button type="button" onClick={() => setGitNotice(null)}>
               <X className="h-3 w-3" />
             </button>
           </div>
-        )}
+        </SmoothCollapse>
       </div>
 
       {/* Scrollable Git Content */}
@@ -574,11 +635,15 @@ export function InspectorPanel() {
             className="flex w-full items-center justify-between text-[11px] font-semibold text-slate-700"
           >
             <span className="inline-flex items-center gap-1">
-              {showBranches ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
+              <ChevronRight
+                className={`h-3.5 w-3.5 transition-transform duration-200 ${
+                  showBranches ? 'rotate-90' : ''
+                }`}
+              />
               {isZh ? `分支 (${gitOverview?.branches.length ?? 0})` : `Branches (${gitOverview?.branches.length ?? 0})`}
             </span>
           </button>
-          {showBranches && (
+          <SmoothCollapse open={showBranches}>
             <div className="mt-1.5 space-y-1.5">
               <input
                 value={branchSearch}
@@ -609,7 +674,7 @@ export function InspectorPanel() {
                 ))}
               </div>
             </div>
-          )}
+          </SmoothCollapse>
         </div>
 
         {/* Commits History List */}
@@ -775,12 +840,13 @@ export function InspectorPanel() {
 
   return (
     <aside
+      ref={asideRef}
       style={
         {
           '--inspector-w': inspectorMaximized ? '70vw' : `${inspectorWidth}px`
         } as React.CSSProperties
       }
-      className={`relative flex h-full w-full min-w-0 flex-col bg-[var(--surface-inspector)] transition-[width] duration-75 md:w-[var(--inspector-w)] md:min-w-[320px] md:shrink-0 md:border-l md:border-[var(--border-subtle)] ${
+      className={`relative flex h-full w-full min-w-0 flex-col bg-[var(--surface-inspector)] md:w-[var(--inspector-w)] md:min-w-[320px] md:shrink-0 md:border-l md:border-[var(--border-subtle)] ${
         inspectorMaximized ? 'md:max-w-none' : 'md:max-w-[calc(100vw-640px)]'
       }`}
     >
@@ -803,12 +869,19 @@ export function InspectorPanel() {
                 key={tab.id}
                 type="button"
                 onClick={() => soloInspectorPanel(tab.id)}
-                className={`inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-1.5 text-[11px] font-medium transition ${
-                  active ? 'bg-[var(--control-primary)] text-[var(--control-primary-fg)]' : 'bg-slate-100/80 text-slate-600'
+                className={`relative inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-1.5 text-[11px] font-medium transition ${
+                  active ? 'text-[var(--control-primary-fg)]' : 'bg-slate-100/80 text-slate-600'
                 }`}
               >
-                <Icon className="h-3.5 w-3.5" />
-                <span>{tab.label}</span>
+                {active && (
+                  <motion.span
+                    layoutId="inspector-mobile-tab-pill"
+                    transition={silkSnappySpring}
+                    className="absolute inset-0 rounded-lg bg-[var(--control-primary)]"
+                  />
+                )}
+                <Icon className="relative z-10 h-3.5 w-3.5" />
+                <span className="relative z-10">{tab.label}</span>
               </button>
             );
           })}
@@ -820,6 +893,11 @@ export function InspectorPanel() {
         <div
           onMouseDown={() => {
             draggingWidthRef.current = true;
+            pendingWidthRef.current = inspectorWidth;
+            const asideEl = asideRef.current;
+            const shellEl = asideEl?.closest<HTMLElement>('[data-inspector-shell="true"]');
+            asideEl?.setAttribute('data-resizing', 'true');
+            shellEl?.setAttribute('data-resizing', 'true');
             document.body.style.cursor = 'col-resize';
             document.body.style.userSelect = 'none';
           }}

@@ -1809,3 +1809,51 @@ body,
     font-size: 16px !important;
   }
 }
+
+/* ==========================================================================
+   Porcelain Silk Interaction Micro-Physics & Accessibility Guardrails
+   ========================================================================== */
+
+/* Tactile press feedback across workbench buttons and explicitly tagged pills/cards */
+#root button:not(:disabled):not([aria-disabled="true"]):not([data-no-press]):not(.react-flow__controls-button),
+.phasor-press:not(:disabled):not([aria-disabled="true"]) {
+  transition-property: color, background-color, border-color, box-shadow, opacity, transform;
+  transition-duration: 150ms;
+  transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+#root button:not(:disabled):not([aria-disabled="true"]):not([data-no-press]):not(.react-flow__controls-button):active,
+.phasor-press:not(:disabled):not([aria-disabled="true"]):active {
+  transform: scale(0.976);
+  transition-duration: 75ms;
+}
+
+/* Bypass width/height layout transitions during active pointer splitter drag for 120fps tracking */
+[data-resizing="true"],
+[data-resizing="true"] * {
+  transition-duration: 0ms !important;
+}
+
+/* Smooth multi-line composer height growth */
+.phasor-smooth-textarea {
+  transition: height 110ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Respect OS reduced-motion preference across CSS animations & tactile transforms */
+@media (prefers-reduced-motion: reduce) {
+  .phasor-animate-in,
+  .phasor-danmaku-float,
+  .phasor-danmaku-popup {
+    animation-duration: 1ms !important;
+  }
+
+  #root button:not(:disabled):active,
+  .phasor-press:not(:disabled):active {
+    transform: none !important;
+  }
+
+  .phasor-smooth-textarea {
+    transition: none !important;
+  }
+}
+

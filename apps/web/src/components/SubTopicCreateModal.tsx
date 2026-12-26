@@ -6,10 +6,12 @@ import {
   type WorktreeMode
 } from '@phasor/protocol';
 import { GitBranch, GitFork, Layers, Loader2, X } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
+import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useI18n } from '../i18n';
 import { resolveAgentSelectionDefaults } from '../lib/agent-defaults';
+import { modalBackdropVariants, modalPanelVariants } from '../lib/motion';
 import { usePhasorStore } from '../store';
 import { AgentBrandIcon } from './AgentBrandIcon';
 
@@ -23,7 +25,7 @@ interface SubTopicCreateModalProps {
 
 export function SubTopicCreateModal({
   open,
-  parentTask,
+  parentTask: liveParentTask,
   defaultKind = 'branch',
   forkFromNodeId = null,
   onClose
@@ -39,18 +41,25 @@ export function SubTopicCreateModal({
   const [initialPrompt, setInitialPrompt] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
+  const lastParentRef = useRef(liveParentTask);
+  if (liveParentTask) {
+    lastParentRef.current = liveParentTask;
+  }
+  const parentTask = liveParentTask ?? lastParentRef.current;
+  const isOpen = Boolean(open && liveParentTask && parentTask);
+
   useEffect(() => {
-    if (!open || !parentTask) return;
+    if (!open || !liveParentTask) return;
     setTitle('');
-    setAgentId(parentTask.activeAgentId);
-    const resolved = resolveAgentSelectionDefaults(parentTask.activeAgentId, settings, agents, quotas);
-    setProfileId(parentTask.activeProfileId ?? resolved.profileId);
-    setModelId(parentTask.activeModel ?? resolved.model ?? '');
+    setAgentId(liveParentTask.activeAgentId);
+    const resolved = resolveAgentSelectionDefaults(liveParentTask.activeAgentId, settings, agents, quotas);
+    setProfileId(liveParentTask.activeProfileId ?? resolved.profileId);
+    setModelId(liveParentTask.activeModel ?? resolved.model ?? '');
     setWorktreeMode('shared_parent');
     setInitialPrompt('');
-  }, [open, parentTask, settings, agents, quotas]);
+  }, [open, liveParentTask, settings, agents, quotas]);
 
-  if (!open || !parentTask) return null;
+  if (!parentTask || typeof document === 'undefined') return null;
 
   const availableAgents = agents.filter((a) => a.available);
   const selectedAgentObj = availableAgents.find((a) => a.id === agentId) ?? availableAgents[0];
@@ -113,14 +122,26 @@ export function SubTopicCreateModal({
   };
 
   return createPortal(
-    <div
-      onClick={onClose}
-      className="fixed inset-0 z-[100] flex items-end justify-center bg-slate-900/35 p-0 backdrop-blur-[2px] sm:items-center sm:p-4"
-    >
-      <div
-        onClick={(e) => e.stopPropagation()}
-        className="flex max-h-[90dvh] w-full max-w-[440px] flex-col overflow-hidden rounded-t-3xl border border-slate-200/90 bg-white shadow-[0_24px_60px_-16px_rgba(15,23,42,0.28)] sm:rounded-2xl"
-      >
+    <AnimatePresence>
+      {isOpen && (
+        <motion.div
+          key="subtopic-create-backdrop"
+          variants={modalBackdropVariants}
+          initial="hidden"
+          animate="visible"
+          exit="exit"
+          onClick={onClose}
+          className="fixed inset-0 z-[100] flex items-end justify-center bg-slate-900/35 p-0 backdrop-blur-[2px] sm:items-center sm:p-4"
+        >
+          <motion.div
+            key="subtopic-create-panel"
+            variants={modalPanelVariants}
+            initial="hidden"
+            animate="visible"
+            exit="exit"
+            onClick={(e) => e.stopPropagation()}
+            className="flex max-h-[90dvh] w-full max-w-[440px] flex-col overflow-hidden rounded-t-3xl border border-slate-200/90 bg-white shadow-[0_24px_60px_-16px_rgba(15,23,42,0.28)] sm:rounded-2xl"
+          >
         {/* Header */}
         <div className="flex shrink-0 items-start justify-between gap-3 border-b border-slate-100 px-4 py-3.5 sm:px-5 sm:py-4">
           <div className="flex min-w-0 items-center gap-2.5">
@@ -270,8 +291,10 @@ export function SubTopicCreateModal({
             </button>
           </div>
         </form>
-      </div>
-    </div>,
+          </motion.div>
+        </motion.div>
+      )}
+    </AnimatePresence>,
     document.body
   );
 }

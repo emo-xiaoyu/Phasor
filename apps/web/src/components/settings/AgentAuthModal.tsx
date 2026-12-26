@@ -16,9 +16,11 @@ import {
   Terminal,
   X
 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
+import { useEffect, useRef, useState } from 'react';
 import { api, openExternalBrowserUrl } from '../../api';
 import { useI18n } from '../../i18n';
+import { modalBackdropVariants, modalPanelVariants } from '../../lib/motion';
 import { usePhasorStore } from '../../store';
 import { AgentBrandIcon } from '../AgentBrandIcon';
 
@@ -56,8 +58,13 @@ export function AgentAuthModal() {
   const { t, locale } = useI18n();
   const isZh = locale === 'zh';
 
-  const agent = agents.find((a) => a.id === authModalState?.agentId);
-  const existingProfiles = quotas.filter((q) => q.agentId === authModalState?.agentId);
+  const rawAgent = agents.find((a) => a.id === authModalState?.agentId);
+  const lastAgentRef = useRef(rawAgent);
+  if (rawAgent) {
+    lastAgentRef.current = rawAgent;
+  }
+  const agent = rawAgent ?? lastAgentRef.current;
+  const existingProfiles = quotas.filter((q) => q.agentId === agent?.id);
   const hasSignedIn = existingProfiles.some((p) => p.authenticated);
 
   const supportsOAuth = Boolean(agent?.supportsOAuthLogin);
@@ -183,7 +190,8 @@ export function AgentAuthModal() {
     };
   }, [completedSessionId, refreshAgents, closeAuthModal]);
 
-  if (!authModalState?.open || !agent) return null;
+  if (!agent) return null;
+  const isOpen = Boolean(authModalState?.open);
 
   const sessionForAgent =
     activeLoginSession && activeLoginSession.agentId === agent.id ? activeLoginSession : null;
@@ -220,7 +228,7 @@ export function AgentAuthModal() {
     try {
       await startAgentLogin({
         agentId: agent.id,
-        profileId: isAntigravity ? null : createNewSlot ? null : (authModalState.profileId ?? null),
+        profileId: isAntigravity ? null : createNewSlot ? null : (authModalState?.profileId ?? null),
         createNewSlot: isAntigravity ? false : createNewSlot,
         setAsDefault,
         loginMode,
@@ -286,19 +294,31 @@ export function AgentAuthModal() {
     existingProfiles.find((p) => p.accountEmail)?.accountEmail ?? agent.accounts?.[0]?.email ?? null;
 
   return (
-    <div
-      data-settings-submodal="true"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) {
-          closeAuthModal();
-        }
-      }}
-      className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-900/35 p-4 backdrop-blur-xs"
-    >
-      <div
-        onMouseDown={(e) => e.stopPropagation()}
-        className="phasor-animate-in flex max-h-[88vh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-[0_28px_70px_-15px_rgba(15,23,42,0.28)]"
-      >
+    <AnimatePresence>
+      {isOpen && (
+        <motion.div
+          key="agent-auth-backdrop"
+          data-settings-submodal="true"
+          variants={modalBackdropVariants}
+          initial="hidden"
+          animate="visible"
+          exit="exit"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) {
+              closeAuthModal();
+            }
+          }}
+          className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-900/35 p-4 backdrop-blur-xs"
+        >
+          <motion.div
+            key="agent-auth-panel"
+            variants={modalPanelVariants}
+            initial="hidden"
+            animate="visible"
+            exit="exit"
+            onMouseDown={(e) => e.stopPropagation()}
+            className="flex max-h-[88vh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-[0_28px_70px_-15px_rgba(15,23,42,0.28)]"
+          >
         <div className="flex items-center justify-between border-b border-slate-100 bg-slate-50/80 px-5 py-4">
           <div className="flex items-center gap-3">
             <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-white shadow-2xs">
@@ -801,7 +821,9 @@ export function AgentAuthModal() {
             </form>
           )}
         </div>
-      </div>
-    </div>
+          </motion.div>
+        </motion.div>
+      )}
+    </AnimatePresence>
   );
 }

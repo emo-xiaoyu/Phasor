@@ -38,9 +38,11 @@ import {
   VolumeX,
   X
 } from 'lucide-react';
+import { AnimatePresence, motion } from 'motion/react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api';
 import { useI18n } from '../i18n';
+import { SILK_EXIT_EASE, silkModalSpring, silkPanelSpring } from '../lib/motion';
 import { isBrowserTtsSupported, stopReadAloud, toggleReadAloud } from '../lib/voice';
 import {
   extractEditStepDiff,
@@ -72,6 +74,7 @@ import { DispatchedAgentsBanner, LiveSubagentDeck } from './LiveSubagentDeck';
 import { MarkdownView } from './MarkdownView';
 import { extractTurnQuestions, formatUserQuestionReply } from '../lib/hitl-questions';
 import { extractSubagentWorkers } from '../lib/subagent-tracker';
+import { SmoothCollapse } from './ui/SmoothCollapse';
 
 type ChatDisplayItem =
   | { kind: 'single'; node: EventNode }
@@ -3227,10 +3230,10 @@ export function SessionConversationPane({
     <div className="flex min-h-0 flex-1 overflow-hidden">
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       {/* Collapsible Handover Panel */}
-      {showHandover && (
+      <SmoothCollapse open={showHandover}>
         <form
           onSubmit={handleHandover}
-          className={`nodrag nowheel phasor-animate-in grid grid-cols-1 gap-2.5 border-b border-amber-200/80 bg-amber-50/60 text-xs ${
+          className={`nodrag nowheel grid grid-cols-1 gap-2.5 border-b border-amber-200/80 bg-amber-50/60 text-xs ${
             isCanvas ? 'px-3.5 py-2.5' : 'px-3 py-3 sm:px-5 sm:py-3.5 md:grid-cols-3'
           }`}
         >
@@ -3290,7 +3293,7 @@ export function SessionConversationPane({
             </div>
           </div>
         </form>
-      )}
+      </SmoothCollapse>
 
       {/* Dispatched / Sub-Topic Agents Live Panel */}
       {(() => {
@@ -3569,167 +3572,182 @@ export function SessionConversationPane({
           )}
         </div>
 
-        {showScrollDown && (
-          <button
-            type="button"
-            onClick={scrollToBottom}
-            title={t.canvas.scrollBottomTip}
-            className="nodrag absolute bottom-2.5 left-1/2 z-10 flex h-7 w-7 -translate-x-1/2 items-center justify-center rounded-full border border-slate-200 bg-white/95 text-slate-600 shadow-md backdrop-blur-sm transition hover:border-sky-300 hover:text-sky-600"
-          >
-            <ChevronDown className="h-4 w-4" />
-          </button>
-        )}
+        <AnimatePresence>
+          {showScrollDown && (
+            <motion.button
+              key="scroll-to-bottom-pill"
+              type="button"
+              initial={{ opacity: 0, y: 8, scale: 0.9 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 6, scale: 0.92, transition: { duration: 0.11 } }}
+              transition={silkModalSpring}
+              onClick={scrollToBottom}
+              title={t.canvas.scrollBottomTip}
+              className="nodrag absolute bottom-2.5 left-1/2 z-10 flex h-7 w-7 -translate-x-1/2 items-center justify-center rounded-full border border-slate-200 bg-white/95 text-slate-600 shadow-md backdrop-blur-sm transition-colors hover:border-sky-300 hover:text-sky-600"
+            >
+              <ChevronDown className="h-4 w-4" />
+            </motion.button>
+          )}
+        </AnimatePresence>
       </div>
 
       {/* Live Blocking Human-in-the-Loop Question Card (from MCP phasor_ask_user) */}
-      {pendingQuestion && (
-        <div className={isCanvas ? 'nodrag nowheel mx-3 mb-2' : 'mx-auto mb-2 w-full max-w-3xl px-3 sm:px-6'}>
-          <AskUserQuestionCard
-            key={pendingQuestion.id}
-            title={pendingQuestion.title}
-            questions={pendingQuestion.questions}
-            isLiveBlocking={true}
-            isZh={isZh}
-            onSubmit={async (answers) => {
-              await api.answerQuestion(pendingQuestion.id, { answers, cancelled: false });
-            }}
-            onCancel={async () => {
-              await api.answerQuestion(pendingQuestion.id, { answers: {}, cancelled: true });
-            }}
-          />
-        </div>
-      )}
+      <SmoothCollapse open={Boolean(pendingQuestion)}>
+        {pendingQuestion && (
+          <div className={isCanvas ? 'nodrag nowheel mx-3 mb-2' : 'mx-auto mb-2 w-full max-w-3xl px-3 sm:px-6'}>
+            <AskUserQuestionCard
+              key={pendingQuestion.id}
+              title={pendingQuestion.title}
+              questions={pendingQuestion.questions}
+              isLiveBlocking={true}
+              isZh={isZh}
+              onSubmit={async (answers) => {
+                await api.answerQuestion(pendingQuestion.id, { answers, cancelled: false });
+              }}
+              onCancel={async () => {
+                await api.answerQuestion(pendingQuestion.id, { answers: {}, cancelled: true });
+              }}
+            />
+          </div>
+        )}
+      </SmoothCollapse>
 
       {/* Inline Window Banners above Composer */}
-      {isCanvas && pendingApproval && (
-        <div className="nodrag nowheel mx-3 mb-2 rounded-xl border border-amber-300/90 bg-amber-50/90 px-3 py-2 text-[11px] text-amber-950 shadow-2xs">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex min-w-0 items-center gap-1.5 font-semibold">
-              <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-amber-600" />
-              <span className="truncate">{pendingApproval.title}</span>
-              {pendingApproval.toolName && (
-                <span className="rounded bg-white/80 px-1.5 py-0.5 font-mono text-[10px] text-amber-800">
-                  {pendingApproval.toolName}
-                </span>
-              )}
-            </div>
-            <div className="flex shrink-0 items-center gap-1">
-              <button
-                type="button"
-                disabled={approvalBusy}
-                onClick={() => void handleResolveApproval('reject')}
-                className="rounded-md border border-rose-200 bg-white px-2 py-0.5 text-[10px] font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50"
-              >
-                {t.approval.reject}
-              </button>
-              <button
-                type="button"
-                disabled={approvalBusy}
-                onClick={() => void handleResolveApproval('allow_always')}
-                className="rounded-md border border-sky-200 bg-white px-2 py-0.5 text-[10px] font-semibold text-sky-700 hover:bg-sky-50 disabled:opacity-50"
-              >
-                {t.approval.allowAlways}
-              </button>
-              <button
-                type="button"
-                disabled={approvalBusy}
-                onClick={() => void handleResolveApproval('allow_once')}
-                className="rounded-md bg-slate-900 px-2 py-0.5 text-[10px] font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
-              >
-                {t.approval.allowOnce}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {!activeRun && lastRun?.status === 'failed' && dismissedRunId !== lastRun.id && (
-        <div
-          className={`nodrag nowheel ${
-            isCanvas ? 'mx-3 mb-2 rounded-xl border border-rose-200/90 bg-rose-50/90 px-3 py-2' : 'border-t border-rose-200 bg-rose-50 px-5 py-2.5'
-          } text-[11px] text-rose-950`}
-        >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex min-w-0 items-center gap-1.5">
-              <AgentBrandIcon agentId={lastRun.agentId} size={13} />
-              <span className="font-semibold text-rose-900">{t.canvas.errorBannerTitle}</span>
-              <span className="shrink-0 whitespace-nowrap rounded bg-rose-100 px-1.5 py-0.5 text-[10px] font-semibold text-rose-700">
-                {t.canvas.failedBadge}
-              </span>
-            </div>
-            <div className="ml-auto flex shrink-0 items-center gap-1.5">
-              {lastRun.errorMessage && (
+      <SmoothCollapse open={Boolean(isCanvas && pendingApproval)}>
+        {isCanvas && pendingApproval && (
+          <div className="nodrag nowheel mx-3 mb-2 rounded-xl border border-amber-300/90 bg-amber-50/90 px-3 py-2 text-[11px] text-amber-950 shadow-2xs">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex min-w-0 items-center gap-1.5 font-semibold">
+                <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-amber-600" />
+                <span className="truncate">{pendingApproval.title}</span>
+                {pendingApproval.toolName && (
+                  <span className="rounded bg-white/80 px-1.5 py-0.5 font-mono text-[10px] text-amber-800">
+                    {pendingApproval.toolName}
+                  </span>
+                )}
+              </div>
+              <div className="flex shrink-0 items-center gap-1">
                 <button
                   type="button"
-                  onClick={() => setShowErrorDetail((v) => !v)}
-                  className="whitespace-nowrap text-[10px] font-medium text-rose-700 hover:underline"
+                  disabled={approvalBusy}
+                  onClick={() => void handleResolveApproval('reject')}
+                  className="rounded-md border border-rose-200 bg-white px-2 py-0.5 text-[10px] font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50"
                 >
-                  {showErrorDetail ? t.canvas.hideErrorDetail : t.canvas.viewErrorDetail}
+                  {t.approval.reject}
                 </button>
-              )}
-              <button
-                type="button"
-                disabled={retrying}
-                onClick={() => void handleRetryFailed()}
-                className="inline-flex items-center gap-1 whitespace-nowrap rounded-md border border-rose-200 bg-white px-2 py-0.5 text-[10px] font-semibold text-rose-700 hover:bg-rose-100/60 disabled:opacity-50"
-              >
-                <RotateCcw className="h-2.5 w-2.5" />
-                {t.canvas.retryBtn}
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setHandoverAgent(task.activeAgentId);
-                  setShowHandover(!showHandover);
-                }}
-                className="inline-flex items-center gap-1 whitespace-nowrap rounded-md border border-amber-200 bg-white px-2 py-0.5 text-[10px] font-semibold text-amber-800 hover:bg-amber-50"
-              >
-                <ArrowRightLeft className="h-2.5 w-2.5" />
-                {t.chat.handoverBtn}
-              </button>
-              <button
-                type="button"
-                onClick={() => setDismissedRunId(lastRun.id)}
-                title={t.canvas.dismissBtn}
-                className="rounded p-0.5 text-rose-400 hover:bg-rose-100 hover:text-rose-700"
-              >
-                <X className="h-3 w-3" />
-              </button>
+                <button
+                  type="button"
+                  disabled={approvalBusy}
+                  onClick={() => void handleResolveApproval('allow_always')}
+                  className="rounded-md border border-sky-200 bg-white px-2 py-0.5 text-[10px] font-semibold text-sky-700 hover:bg-sky-50 disabled:opacity-50"
+                >
+                  {t.approval.allowAlways}
+                </button>
+                <button
+                  type="button"
+                  disabled={approvalBusy}
+                  onClick={() => void handleResolveApproval('allow_once')}
+                  className="rounded-md bg-slate-900 px-2 py-0.5 text-[10px] font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+                >
+                  {t.approval.allowOnce}
+                </button>
+              </div>
             </div>
           </div>
-          {lastRun.errorMessage && (
-            <p
-              className={`mt-1 font-mono text-[10px] text-rose-800/90 ${
-                showErrorDetail ? 'whitespace-pre-wrap break-words' : 'truncate'
-              }`}
-            >
-              {lastRun.errorMessage}
-            </p>
-          )}
-        </div>
-      )}
+        )}
+      </SmoothCollapse>
 
-      {lastRun?.status === 'rate_limited' && (
-        <div
-          className={`nodrag nowheel flex items-center justify-between gap-2 text-xs text-amber-900 ${
-            isCanvas
-              ? 'mx-3 mb-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[11px]'
-              : 'border-t border-amber-200 bg-amber-50 px-5 py-2.5'
-          }`}
-        >
-          <div className="flex min-w-0 items-center gap-2">
-            <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-600" />
-            <span className="truncate">{t.chat.rateLimitBanner}</span>
-          </div>
-          <button
-            type="button"
-            onClick={() => setShowHandover(true)}
-            className="shrink-0 rounded-lg bg-amber-500 px-2.5 py-1 text-[11px] font-semibold text-white shadow-xs hover:bg-amber-600"
+      <SmoothCollapse open={Boolean(!activeRun && lastRun?.status === 'failed' && dismissedRunId !== lastRun.id)}>
+        {!activeRun && lastRun?.status === 'failed' && dismissedRunId !== lastRun.id && (
+          <div
+            className={`nodrag nowheel ${
+              isCanvas ? 'mx-3 mb-2 rounded-xl border border-rose-200/90 bg-rose-50/90 px-3 py-2' : 'border-t border-rose-200 bg-rose-50 px-5 py-2.5'
+            } text-[11px] text-rose-950`}
           >
-            {t.chat.handoverNow}
-          </button>
-        </div>
-      )}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex min-w-0 items-center gap-1.5">
+                <AgentBrandIcon agentId={lastRun.agentId} size={13} />
+                <span className="font-semibold text-rose-900">{t.canvas.errorBannerTitle}</span>
+                <span className="shrink-0 whitespace-nowrap rounded bg-rose-100 px-1.5 py-0.5 text-[10px] font-semibold text-rose-700">
+                  {t.canvas.failedBadge}
+                </span>
+              </div>
+              <div className="ml-auto flex shrink-0 items-center gap-1.5">
+                {lastRun.errorMessage && (
+                  <button
+                    type="button"
+                    onClick={() => setShowErrorDetail((v) => !v)}
+                    className="whitespace-nowrap text-[10px] font-medium text-rose-700 hover:underline"
+                  >
+                    {showErrorDetail ? t.canvas.hideErrorDetail : t.canvas.viewErrorDetail}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  disabled={retrying}
+                  onClick={() => void handleRetryFailed()}
+                  className="inline-flex items-center gap-1 whitespace-nowrap rounded-md border border-rose-200 bg-white px-2 py-0.5 text-[10px] font-semibold text-rose-700 hover:bg-rose-100/60 disabled:opacity-50"
+                >
+                  <RotateCcw className="h-2.5 w-2.5" />
+                  {t.canvas.retryBtn}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setHandoverAgent(task.activeAgentId);
+                    setShowHandover(!showHandover);
+                  }}
+                  className="inline-flex items-center gap-1 whitespace-nowrap rounded-md border border-amber-200 bg-white px-2 py-0.5 text-[10px] font-semibold text-amber-800 hover:bg-amber-50"
+                >
+                  <ArrowRightLeft className="h-2.5 w-2.5" />
+                  {t.chat.handoverBtn}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDismissedRunId(lastRun.id)}
+                  title={t.canvas.dismissBtn}
+                  className="rounded p-0.5 text-rose-400 hover:bg-rose-100 hover:text-rose-700"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </div>
+            </div>
+            {lastRun.errorMessage && (
+              <p
+                className={`mt-1 font-mono text-[10px] text-rose-800/90 ${
+                  showErrorDetail ? 'whitespace-pre-wrap break-words' : 'truncate'
+                }`}
+              >
+                {lastRun.errorMessage}
+              </p>
+            )}
+          </div>
+        )}
+      </SmoothCollapse>
+
+      <SmoothCollapse open={Boolean(lastRun?.status === 'rate_limited')}>
+        {lastRun?.status === 'rate_limited' && (
+          <div
+            className={`nodrag nowheel flex items-center justify-between gap-2 text-xs text-amber-900 ${
+              isCanvas
+                ? 'mx-3 mb-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[11px]'
+                : 'border-t border-amber-200 bg-amber-50 px-5 py-2.5'
+            }`}
+          >
+            <div className="flex min-w-0 items-center gap-2">
+              <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-600" />
+              <span className="truncate">{t.chat.rateLimitBanner}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowHandover(true)}
+              className="shrink-0 rounded-lg bg-amber-500 px-2.5 py-1 text-[11px] font-semibold text-white shadow-xs hover:bg-amber-600"
+            >
+              {t.chat.handoverNow}
+            </button>
+          </div>
+        )}
+      </SmoothCollapse>
 
       <ComposerBox
         task={task}
@@ -3739,20 +3757,35 @@ export function SessionConversationPane({
       />
     </div>
 
-    {!isCanvas && selectedDelegationItem && (
-      <DelegationDetailDrawer
-        delegationNode={selectedDelegationItem.delegationNode}
-        executionNodes={selectedDelegationItem.executionNodes}
-        run={selectedDelegationItem.run}
-        followUpTurns={selectedDelegationItem.followUpTurns}
-        delegationMode={selectedDelegationMatch?.delegationMode ?? null}
-        worktreePath={task.worktreePath}
-        streamingNodeIds={streamingNodeIds}
-        onClose={() => setSelectedDelegationRunId(null)}
-        onTrace={handleTrace}
-        onOpenFile={(filePath, opts) => void openFileInInspector(task.id, filePath, opts)}
-      />
-    )}
+    <AnimatePresence initial={false}>
+      {!isCanvas && selectedDelegationItem && (
+        <motion.div
+          key="delegation-detail-drawer-rail"
+          initial={{ width: 0, opacity: 0 }}
+          animate={{ width: 'auto', opacity: 1 }}
+          exit={{
+            width: 0,
+            opacity: 0,
+            transition: { duration: 0.17, ease: SILK_EXIT_EASE }
+          }}
+          transition={silkPanelSpring}
+          className="flex shrink-0 overflow-hidden"
+        >
+          <DelegationDetailDrawer
+            delegationNode={selectedDelegationItem.delegationNode}
+            executionNodes={selectedDelegationItem.executionNodes}
+            run={selectedDelegationItem.run}
+            followUpTurns={selectedDelegationItem.followUpTurns}
+            delegationMode={selectedDelegationMatch?.delegationMode ?? null}
+            worktreePath={task.worktreePath}
+            streamingNodeIds={streamingNodeIds}
+            onClose={() => setSelectedDelegationRunId(null)}
+            onTrace={handleTrace}
+            onOpenFile={(filePath, opts) => void openFileInInspector(task.id, filePath, opts)}
+          />
+        </motion.div>
+      )}
+    </AnimatePresence>
     <ContextMenu
       open={Boolean(chatCtx)}
       x={chatCtx?.x ?? 0}

@@ -9,9 +9,11 @@ import {
   Skull,
   X
 } from 'lucide-react';
+import { motion } from 'motion/react';
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../api';
 import { useI18n } from '../i18n';
+import { popoverUpVariants } from '../lib/motion';
 
 function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
@@ -112,8 +114,13 @@ export function ResourceMonitorPopover({
     trackedProcesses.length > 0 ? trackedProcesses : snapshot.topProcesses.slice(0, 6);
 
   return (
-    <div
+    <motion.div
       ref={panelRef}
+      variants={popoverUpVariants}
+      initial="hidden"
+      animate="visible"
+      exit="exit"
+      style={{ transformOrigin: 'bottom left' }}
       className="fixed bottom-10 left-3 z-50 w-[420px] max-w-[calc(100vw-1.5rem)] rounded-2xl border border-slate-200/90 bg-white/98 p-4 text-xs text-slate-700 shadow-2xl backdrop-blur-xl"
     >
       <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
@@ -323,6 +330,6 @@ export function ResourceMonitorPopover({
           {feedback}
         </div>
       )}
-    </div>
+    </motion.div>
   );
 }

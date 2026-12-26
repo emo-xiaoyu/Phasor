@@ -9,10 +9,12 @@ import {
   Trash2,
   X
 } from 'lucide-react';
+import { AnimatePresence, motion } from 'motion/react';
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { api } from '../api';
 import { useI18n } from '../i18n';
+import { modalBackdropVariants, modalPanelVariants } from '../lib/motion';
 
 export function MergeWorktreeModal({
   open,
@@ -70,7 +72,7 @@ export function MergeWorktreeModal({
     };
   }, [open, task.repoPath, task.branchName, task.title]);
 
-  if (!open) return null;
+  if (typeof document === 'undefined') return null;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -95,14 +97,26 @@ export function MergeWorktreeModal({
   };
 
   return createPortal(
-    <div
-      onClick={onClose}
-      className="fixed inset-0 z-[110] flex items-end justify-center bg-slate-900/35 p-0 backdrop-blur-[2px] sm:items-center sm:p-4"
-    >
-      <div
-        onClick={(e) => e.stopPropagation()}
-        className="max-h-[90dvh] w-full max-w-[440px] overflow-y-auto overscroll-contain rounded-t-3xl border border-slate-200/90 bg-white p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-[0_24px_60px_-16px_rgba(15,23,42,0.28)] sm:rounded-2xl sm:pb-5"
-      >
+    <AnimatePresence>
+      {open && (
+        <motion.div
+          key="merge-worktree-backdrop"
+          variants={modalBackdropVariants}
+          initial="hidden"
+          animate="visible"
+          exit="exit"
+          onClick={onClose}
+          className="fixed inset-0 z-[110] flex items-end justify-center bg-slate-900/35 p-0 backdrop-blur-[2px] sm:items-center sm:p-4"
+        >
+          <motion.div
+            key="merge-worktree-panel"
+            variants={modalPanelVariants}
+            initial="hidden"
+            animate="visible"
+            exit="exit"
+            onClick={(e) => e.stopPropagation()}
+            className="max-h-[90dvh] w-full max-w-[440px] overflow-y-auto overscroll-contain rounded-t-3xl border border-slate-200/90 bg-white p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-[0_24px_60px_-16px_rgba(15,23,42,0.28)] sm:rounded-2xl sm:pb-5"
+          >
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-2.5">
             <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600 ring-1 ring-emerald-200/70">
@@ -238,8 +252,10 @@ export function MergeWorktreeModal({
             )}
           </div>
         </form>
-      </div>
-    </div>,
+          </motion.div>
+        </motion.div>
+      )}
+    </AnimatePresence>,
     document.body
   );
 }

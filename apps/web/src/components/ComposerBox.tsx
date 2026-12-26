@@ -40,6 +40,7 @@ import {
   UserCheck,
   X
 } from 'lucide-react';
+import { AnimatePresence, motion } from 'motion/react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api';
 import { useI18n } from '../i18n';
@@ -50,11 +51,13 @@ import {
   formatSourceLocation
 } from '../lib/browserElementPicker';
 import { isImeComposing } from '../lib/ime';
+import { modalBackdropVariants, popoverUpVariants, sheetBottomVariants } from '../lib/motion';
 import { matchesHotkeyCombo, useVoiceInput } from '../lib/voice';
 import { useShallow } from 'zustand/react/shallow';
 import { usePhasorStore } from '../store';
 import { AgentBrandIcon, ModelBrandIcon, ProviderBrandIcon } from './AgentBrandIcon';
 import { computeTaskContextUsage, ContextUsageRing } from './ContextUsageRing';
+import { SmoothCollapse } from './ui/SmoothCollapse';
 import {
   AttachmentStrip,
   formatAttachmentsForPrompt,
@@ -1006,287 +1009,278 @@ export function ComposerBox({
       .split(/[\\/]/)
       .pop() || task.repoPath;
 
-  const renderAgentMenu = (align: 'left' | 'right' = 'left') =>
-    openMenu === 'agent' && (
-      <div
-        className={`nodrag nowheel phasor-animate-in absolute right-0 bottom-full left-0 z-50 mb-1.5 rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl sm:w-76 sm:max-w-[calc(100vw-2rem)] ${
-          align === 'right' ? 'sm:right-0 sm:left-auto' : 'sm:right-auto sm:left-0'
-        }`}
-      >
-        <div className="mb-1 flex items-center gap-1.5 rounded-lg bg-sky-50/70 px-2.5 py-1.5 text-[10.5px] text-sky-700">
-          <ArrowRightLeft className="h-3 w-3 shrink-0 text-sky-500" />
-          <span className="leading-snug">{t.composer.agentSwitchAutoContextHint}</span>
-        </div>
-        <div className="max-h-72 overflow-y-auto">
-          {agents
-            .filter(
-              (a) =>
-                a.id === task.activeAgentId || settings.engines[a.id]?.enabled !== false
-            )
-            .map((a) => {
-              const prof =
-                quotas.find((q) => q.agentId === a.id && q.isDefault) ??
-                quotas.find((q) => q.agentId === a.id);
-              const selected = a.id === task.activeAgentId;
-              const statusColor =
-                a.authStatus === 'ready'
-                  ? 'bg-emerald-500'
-                  : a.authStatus === 'not_installed'
-                    ? 'bg-slate-300'
-                    : 'bg-amber-400';
-              return (
-                <button
-                  key={a.id}
-                  type="button"
-                  onClick={() => void handleSelectAgent(a.id)}
-                  className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left transition ${
-                    selected ? 'bg-sky-50 text-sky-900' : 'text-slate-700 hover:bg-slate-50'
-                  }`}
-                >
-                  <div className="flex min-w-0 items-center gap-2">
-                    <AgentBrandIcon agentId={a.id} size={16} />
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1.5 font-medium">
-                        <span className="truncate">{a.label}</span>
-                        <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${statusColor}`} />
-                      </div>
-                      {a.statusDetail && (
-                        <div className="truncate text-[10px] text-slate-400">{a.statusDetail}</div>
-                      )}
-                    </div>
-                  </div>
-                  <div className="flex shrink-0 items-center gap-1.5 text-[10px] text-slate-400">
-                    {a.hasQuotaData && prof && prof.quotaUsedPercent > 0 && (
-                      <span>{prof.quotaUsedPercent}%</span>
-                    )}
-                    {selected && <Check className="h-3.5 w-3.5 text-sky-600" />}
-                  </div>
-                </button>
-              );
-            })}
-        </div>
-        <div className="mt-1 border-t border-slate-100 pt-1">
-          <button
-            type="button"
-            disabled={refreshing}
-            onClick={async () => {
-              setRefreshing(true);
-              try {
-                await refreshAgents();
-              } finally {
-                setRefreshing(false);
-              }
-            }}
-            className="flex w-full items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-left text-[11px] font-medium text-sky-600 hover:bg-sky-50 disabled:opacity-50"
-          >
-            <RefreshCw className={`h-3 w-3 ${refreshing ? 'animate-spin' : ''}`} />
-            <span>{refreshing ? t.composer.refreshingAgents : t.composer.refreshAgents}</span>
-          </button>
-        </div>
-      </div>
-    );
-
-  const renderModeMenu = (align: 'left' | 'right' = 'left') =>
-    openMenu === 'mode' && (
-      <div
-        className={`nodrag nowheel phasor-animate-in absolute right-0 bottom-full left-0 z-50 mb-1.5 rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl sm:w-48 sm:max-w-[calc(100vw-2rem)] ${
-          align === 'right' ? 'sm:right-0 sm:left-auto' : 'sm:right-auto sm:left-0'
-        }`}
-      >
-        {EXECUTION_MODES.map((m) => {
-          const selected = (task.executionMode ?? 'full-auto') === m;
-          return (
-            <button
-              key={m}
-              type="button"
-              onClick={() => void handleSelectMode(m)}
-              className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left transition ${
-                selected ? 'bg-sky-50 font-medium text-sky-900' : 'text-slate-700 hover:bg-slate-50'
-              }`}
-            >
-              <span>{t.composer.modes[m]}</span>
-              {selected && <Check className="h-3.5 w-3.5 text-sky-600" />}
-            </button>
-          );
-        })}
-      </div>
-    );
-
-  const renderProfileMenu = (align: 'left' | 'right' | 'auto' = 'left') =>
-    openMenu === 'profile' && (
-      <div
-        className={`nodrag nowheel phasor-animate-in absolute right-0 bottom-full left-0 z-50 mb-1.5 rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl sm:w-68 sm:max-w-[calc(100vw-2rem)] ${
-          align === 'right'
-            ? 'sm:right-0 sm:left-auto'
-            : align === 'auto'
-              ? 'sm:right-0 sm:left-auto @[620px]:right-auto @[620px]:left-0'
-              : 'sm:right-auto sm:left-0'
-        }`}
-      >
-        {agentProfiles.length > 0 && (
-          <div className={distributedProviders.length > 0 ? 'mb-1.5' : ''}>
-            {distributedProviders.length > 0 && (
-              <div className="px-2 py-1 text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
-                {t.composer.nativeAccountsGroup}
-              </div>
-            )}
-            {agentProfiles.map((p) => {
-              const selected = !selectedProvider && p.id === activeProfile?.id;
-              return (
-                <button
-                  key={p.id}
-                  type="button"
-                  onClick={() => void handleSelectProfile(p.id)}
-                  className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left transition ${
-                    selected ? 'bg-sky-50 font-medium text-sky-900' : 'text-slate-700 hover:bg-slate-50'
-                  }`}
-                >
-                  <span className="truncate">{p.name}</span>
-                  <span className="ml-2 shrink-0 font-mono text-[10px] text-slate-400">
-                    {p.quotaUsedPercent}%
-                  </span>
-                </button>
-              );
-            })}
+  const renderAgentMenu = (align: 'left' | 'right' = 'left') => (
+    <AnimatePresence>
+      {openMenu === 'agent' && (
+        <motion.div
+          key="composer-agent-menu"
+          variants={popoverUpVariants}
+          initial="hidden"
+          animate="visible"
+          exit="exit"
+          style={{ transformOrigin: align === 'right' ? 'bottom right' : 'bottom left' }}
+          className={`nodrag nowheel absolute right-0 bottom-full left-0 z-50 mb-1.5 rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl sm:w-76 sm:max-w-[calc(100vw-2rem)] ${
+            align === 'right' ? 'sm:right-0 sm:left-auto' : 'sm:right-auto sm:left-0'
+          }`}
+        >
+          <div className="mb-1 flex items-center gap-1.5 rounded-lg bg-sky-50/70 px-2.5 py-1.5 text-[10.5px] text-sky-700">
+            <ArrowRightLeft className="h-3 w-3 shrink-0 text-sky-500" />
+            <span className="leading-snug">{t.composer.agentSwitchAutoContextHint}</span>
           </div>
-        )}
-
-        {distributedProviders.length > 0 && (
-          <div className={agentProfiles.length > 0 ? 'border-t border-slate-100 pt-1' : ''}>
-            <div className="px-2 py-1 text-[10px] font-semibold tracking-wider text-sky-700 uppercase">
-              {t.composer.distributedProvidersGroup}
-            </div>
-            {distributedProviders.map((prov) => {
-              const selected = selectedProvider?.id === prov.id;
-              return (
-                <button
-                  key={prov.id}
-                  type="button"
-                  onClick={() => void handleSelectUnifiedProvider(prov)}
-                  className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left transition ${
-                    selected ? 'bg-sky-50 font-medium text-sky-900' : 'text-slate-700 hover:bg-slate-50'
-                  }`}
-                >
-                  <span className="flex min-w-0 items-center gap-1.5">
-                    <ProviderBrandIcon
-                      presetId={prov.presetId}
-                      name={prov.name}
-                      baseUrl={prov.baseUrl}
-                      size={14}
-                    />
-                    <span className="truncate">{prov.name}</span>
-                  </span>
-                  <span className="ml-2 flex shrink-0 items-center gap-1 font-mono text-[10px] text-slate-400">
-                    <span>{prov.models.length} {t.composer.modelsCountSuffix}</span>
-                    {selected && <Check className="h-3.5 w-3.5 text-sky-600" />}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        )}
-
-        <div className="mt-1 space-y-0.5 border-t border-slate-100 pt-1">
-          <button
-            type="button"
-            onClick={() => {
-              setOpenMenu(null);
-              openSettings('providers');
-            }}
-            className="flex w-full items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-left text-[11px] font-medium text-sky-600 hover:bg-sky-50"
-          >
-            <Cloud className="h-3 w-3" />
-            {t.composer.manageProviders}
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setOpenMenu(null);
-              openSettings('accounts');
-            }}
-            className="flex w-full items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-left text-[11px] font-medium text-slate-600 hover:bg-slate-50"
-          >
-            <SlidersHorizontal className="h-3 w-3" />
-            {t.composer.manageProfiles}
-          </button>
-        </div>
-      </div>
-    );
-
-  const renderModelMenu = () =>
-    openMenu === 'model' && (
-      <div className="nodrag nowheel phasor-animate-in absolute right-0 bottom-full left-0 z-50 mb-1.5 rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl sm:right-0 sm:left-auto sm:w-72 sm:max-w-[calc(100vw-2rem)]">
-        <div className="max-h-80 overflow-y-auto pr-0.5">
-          <button
-            type="button"
-            onClick={() => void handleSelectModel(null)}
-            className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left transition ${
-              !currentModelId ? 'bg-sky-50 font-medium text-sky-900' : 'text-slate-700 hover:bg-slate-50'
-            }`}
-          >
-            <span>{t.composer.cliDefaultModel}</span>
-            {!currentModelId && <Check className="h-3.5 w-3.5 text-sky-600" />}
-          </button>
-
-          {activeModels.length > 0 && (
-            <div className="mt-1.5 border-t border-slate-100 pt-1">
-              {orderedProviders.length > 0 && (
-                <div className="px-2.5 py-1 text-[10px] font-semibold text-slate-400">
-                  {t.composer.nativeModelsGroup}
-                </div>
-              )}
-              {activeModels.map((m) => {
-                const selected = !selectedProvider && currentModelId === m.id;
+          <div className="max-h-72 overflow-y-auto">
+            {agents
+              .filter(
+                (a) =>
+                  a.id === task.activeAgentId || settings.engines[a.id]?.enabled !== false
+              )
+              .map((a) => {
+                const prof =
+                  quotas.find((q) => q.agentId === a.id && q.isDefault) ??
+                  quotas.find((q) => q.agentId === a.id);
+                const selected = a.id === task.activeAgentId;
+                const statusColor =
+                  a.authStatus === 'ready'
+                    ? 'bg-emerald-500'
+                    : a.authStatus === 'not_installed'
+                      ? 'bg-slate-300'
+                      : 'bg-amber-400';
                 return (
                   <button
-                    key={m.id}
+                    key={a.id}
                     type="button"
-                    onClick={() => void handleSelectModel(m.id)}
-                    className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left transition ${
-                      selected ? 'bg-sky-50 font-medium text-sky-900' : 'text-slate-700 hover:bg-slate-50'
+                    onClick={() => void handleSelectAgent(a.id)}
+                    className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left transition ${
+                      selected ? 'bg-sky-50 text-sky-900' : 'text-slate-700 hover:bg-slate-50'
                     }`}
                   >
                     <div className="flex min-w-0 items-center gap-2">
-                      <ModelBrandIcon
-                        modelId={m.id}
-                        fallbackAgentId={task.activeAgentId}
-                        size={14}
-                      />
+                      <AgentBrandIcon agentId={a.id} size={16} />
                       <div className="min-w-0">
-                        <div className="truncate">{m.label}</div>
-                        <div className="truncate font-mono text-[10px] text-slate-400">{m.id}</div>
+                        <div className="flex items-center gap-1.5 font-medium">
+                          <span className="truncate">{a.label}</span>
+                          <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${statusColor}`} />
+                        </div>
+                        {a.statusDetail && (
+                          <div className="truncate text-[10px] text-slate-400">{a.statusDetail}</div>
+                        )}
                       </div>
                     </div>
-                    {selected && <Check className="h-3.5 w-3.5 shrink-0 text-sky-600" />}
+                    <div className="flex shrink-0 items-center gap-1.5 text-[10px] text-slate-400">
+                      {a.hasQuotaData && prof && prof.quotaUsedPercent > 0 && (
+                        <span>{prof.quotaUsedPercent}%</span>
+                      )}
+                      {selected && <Check className="h-3.5 w-3.5 text-sky-600" />}
+                    </div>
+                  </button>
+                );
+              })}
+          </div>
+          <div className="mt-1 border-t border-slate-100 pt-1">
+            <button
+              type="button"
+              disabled={refreshing}
+              onClick={async () => {
+                setRefreshing(true);
+                try {
+                  await refreshAgents();
+                } finally {
+                  setRefreshing(false);
+                }
+              }}
+              className="flex w-full items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-left text-[11px] font-medium text-sky-600 hover:bg-sky-50 disabled:opacity-50"
+            >
+              <RefreshCw className={`h-3 w-3 ${refreshing ? 'animate-spin' : ''}`} />
+              <span>{refreshing ? t.composer.refreshingAgents : t.composer.refreshAgents}</span>
+            </button>
+          </div>
+        </motion.div>
+      )}
+    </AnimatePresence>
+  );
+
+  const renderModeMenu = (align: 'left' | 'right' = 'left') => (
+    <AnimatePresence>
+      {openMenu === 'mode' && (
+        <motion.div
+          key="composer-mode-menu"
+          variants={popoverUpVariants}
+          initial="hidden"
+          animate="visible"
+          exit="exit"
+          style={{ transformOrigin: align === 'right' ? 'bottom right' : 'bottom left' }}
+          className={`nodrag nowheel absolute right-0 bottom-full left-0 z-50 mb-1.5 rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl sm:w-48 sm:max-w-[calc(100vw-2rem)] ${
+            align === 'right' ? 'sm:right-0 sm:left-auto' : 'sm:right-auto sm:left-0'
+          }`}
+        >
+          {EXECUTION_MODES.map((m) => {
+            const selected = (task.executionMode ?? 'full-auto') === m;
+            return (
+              <button
+                key={m}
+                type="button"
+                onClick={() => void handleSelectMode(m)}
+                className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left transition ${
+                  selected ? 'bg-sky-50 font-medium text-sky-900' : 'text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                <span>{t.composer.modes[m]}</span>
+                {selected && <Check className="h-3.5 w-3.5 text-sky-600" />}
+              </button>
+            );
+          })}
+        </motion.div>
+      )}
+    </AnimatePresence>
+  );
+
+  const renderProfileMenu = (align: 'left' | 'right' | 'auto' = 'left') => (
+    <AnimatePresence>
+      {openMenu === 'profile' && (
+        <motion.div
+          key="composer-profile-menu"
+          variants={popoverUpVariants}
+          initial="hidden"
+          animate="visible"
+          exit="exit"
+          style={{ transformOrigin: align === 'right' ? 'bottom right' : 'bottom left' }}
+          className={`nodrag nowheel absolute right-0 bottom-full left-0 z-50 mb-1.5 rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl sm:w-68 sm:max-w-[calc(100vw-2rem)] ${
+            align === 'right'
+              ? 'sm:right-0 sm:left-auto'
+              : align === 'auto'
+                ? 'sm:right-0 sm:left-auto @[620px]:right-auto @[620px]:left-0'
+                : 'sm:right-auto sm:left-0'
+          }`}
+        >
+          {agentProfiles.length > 0 && (
+            <div className={distributedProviders.length > 0 ? 'mb-1.5' : ''}>
+              {distributedProviders.length > 0 && (
+                <div className="px-2 py-1 text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
+                  {t.composer.nativeAccountsGroup}
+                </div>
+              )}
+              {agentProfiles.map((p) => {
+                const selected = !selectedProvider && p.id === activeProfile?.id;
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => void handleSelectProfile(p.id)}
+                    className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left transition ${
+                      selected ? 'bg-sky-50 font-medium text-sky-900' : 'text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    <span className="truncate">{p.name}</span>
+                    <span className="ml-2 shrink-0 font-mono text-[10px] text-slate-400">
+                      {p.quotaUsedPercent}%
+                    </span>
                   </button>
                 );
               })}
             </div>
           )}
 
-          {orderedProviders.map((prov) => {
-            const opts = toProviderModelOptions(prov);
-            if (opts.length === 0) return null;
-            return (
-              <div key={prov.id} className="mt-1.5 border-t border-slate-100 pt-1">
-                <div className="flex items-center gap-1.5 px-2.5 py-1 text-[10px] font-semibold text-sky-700">
-                  <ProviderBrandIcon
-                    presetId={prov.presetId}
-                    name={prov.name}
-                    baseUrl={prov.baseUrl}
-                    size={12}
-                  />
-                  <span className="truncate">{prov.name}</span>
-                </div>
-                {opts.map((m) => {
-                  const selected =
-                    currentModelId === m.id &&
-                    (!selectedProvider || selectedProvider.id === prov.id);
+          {distributedProviders.length > 0 && (
+            <div className={agentProfiles.length > 0 ? 'border-t border-slate-100 pt-1' : ''}>
+              <div className="px-2 py-1 text-[10px] font-semibold tracking-wider text-sky-700 uppercase">
+                {t.composer.distributedProvidersGroup}
+              </div>
+              {distributedProviders.map((prov) => {
+                const selected = selectedProvider?.id === prov.id;
+                return (
+                  <button
+                    key={prov.id}
+                    type="button"
+                    onClick={() => void handleSelectUnifiedProvider(prov)}
+                    className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left transition ${
+                      selected ? 'bg-sky-50 font-medium text-sky-900' : 'text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    <span className="flex min-w-0 items-center gap-1.5">
+                      <ProviderBrandIcon
+                        presetId={prov.presetId}
+                        name={prov.name}
+                        baseUrl={prov.baseUrl}
+                        size={14}
+                      />
+                      <span className="truncate">{prov.name}</span>
+                    </span>
+                    <span className="ml-2 flex shrink-0 items-center gap-1 font-mono text-[10px] text-slate-400">
+                      <span>{prov.models.length} {t.composer.modelsCountSuffix}</span>
+                      {selected && <Check className="h-3.5 w-3.5 text-sky-600" />}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          <div className="mt-1 space-y-0.5 border-t border-slate-100 pt-1">
+            <button
+              type="button"
+              onClick={() => {
+                setOpenMenu(null);
+                openSettings('providers');
+              }}
+              className="flex w-full items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-left text-[11px] font-medium text-sky-600 hover:bg-sky-50"
+            >
+              <Cloud className="h-3 w-3" />
+              {t.composer.manageProviders}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setOpenMenu(null);
+                openSettings('accounts');
+              }}
+              className="flex w-full items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-left text-[11px] font-medium text-slate-600 hover:bg-slate-50"
+            >
+              <SlidersHorizontal className="h-3 w-3" />
+              {t.composer.manageProfiles}
+            </button>
+          </div>
+        </motion.div>
+      )}
+    </AnimatePresence>
+  );
+
+  const renderModelMenu = () => (
+    <AnimatePresence>
+      {openMenu === 'model' && (
+        <motion.div
+          key="composer-model-menu"
+          variants={popoverUpVariants}
+          initial="hidden"
+          animate="visible"
+          exit="exit"
+          style={{ transformOrigin: 'bottom right' }}
+          className="nodrag nowheel absolute right-0 bottom-full left-0 z-50 mb-1.5 rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl sm:right-0 sm:left-auto sm:w-72 sm:max-w-[calc(100vw-2rem)]"
+        >
+          <div className="max-h-80 overflow-y-auto pr-0.5">
+            <button
+              type="button"
+              onClick={() => void handleSelectModel(null)}
+              className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left transition ${
+                !currentModelId ? 'bg-sky-50 font-medium text-sky-900' : 'text-slate-700 hover:bg-slate-50'
+              }`}
+            >
+              <span>{t.composer.cliDefaultModel}</span>
+              {!currentModelId && <Check className="h-3.5 w-3.5 text-sky-600" />}
+            </button>
+
+            {activeModels.length > 0 && (
+              <div className="mt-1.5 border-t border-slate-100 pt-1">
+                {orderedProviders.length > 0 && (
+                  <div className="px-2.5 py-1 text-[10px] font-semibold text-slate-400">
+                    {t.composer.nativeModelsGroup}
+                  </div>
+                )}
+                {activeModels.map((m) => {
+                  const selected = !selectedProvider && currentModelId === m.id;
                   return (
                     <button
-                      key={`${prov.id}:${m.id}`}
+                      key={m.id}
                       type="button"
-                      onClick={() => void handleSelectProviderModel(prov, m.id)}
+                      onClick={() => void handleSelectModel(m.id)}
                       className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left transition ${
                         selected ? 'bg-sky-50 font-medium text-sky-900' : 'text-slate-700 hover:bg-slate-50'
                       }`}
@@ -1307,58 +1301,116 @@ export function ComposerBox({
                   );
                 })}
               </div>
+            )}
+
+            {orderedProviders.map((prov) => {
+              const opts = toProviderModelOptions(prov);
+              if (opts.length === 0) return null;
+              return (
+                <div key={prov.id} className="mt-1.5 border-t border-slate-100 pt-1">
+                  <div className="flex items-center gap-1.5 px-2.5 py-1 text-[10px] font-semibold text-sky-700">
+                    <ProviderBrandIcon
+                      presetId={prov.presetId}
+                      name={prov.name}
+                      baseUrl={prov.baseUrl}
+                      size={12}
+                    />
+                    <span className="truncate">{prov.name}</span>
+                  </div>
+                  {opts.map((m) => {
+                    const selected =
+                      currentModelId === m.id &&
+                      (!selectedProvider || selectedProvider.id === prov.id);
+                    return (
+                      <button
+                        key={`${prov.id}:${m.id}`}
+                        type="button"
+                        onClick={() => void handleSelectProviderModel(prov, m.id)}
+                        className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left transition ${
+                          selected ? 'bg-sky-50 font-medium text-sky-900' : 'text-slate-700 hover:bg-slate-50'
+                        }`}
+                      >
+                        <div className="flex min-w-0 items-center gap-2">
+                          <ModelBrandIcon
+                            modelId={m.id}
+                            fallbackAgentId={task.activeAgentId}
+                            size={14}
+                          />
+                          <div className="min-w-0">
+                            <div className="truncate">{m.label}</div>
+                            <div className="truncate font-mono text-[10px] text-slate-400">{m.id}</div>
+                          </div>
+                        </div>
+                        {selected && <Check className="h-3.5 w-3.5 shrink-0 text-sky-600" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="mt-1.5 flex items-center gap-1 border-t border-slate-100 pt-1.5">
+            <input
+              value={customModel}
+              onChange={(e) => setCustomModel(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && customModel.trim()) {
+                  e.preventDefault();
+                  void handleSelectModel(customModel.trim());
+                }
+              }}
+              placeholder={t.composer.customModelPlaceholder}
+              className="min-w-0 flex-1 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 font-mono text-[11px] text-slate-800 outline-none focus:border-sky-400 focus:bg-white"
+            />
+            <button
+              type="button"
+              disabled={!customModel.trim()}
+              onClick={() => void handleSelectModel(customModel.trim())}
+              className="rounded-lg bg-slate-900 px-2 py-1 text-[10px] font-semibold text-white hover:bg-slate-800 disabled:opacity-40"
+            >
+              {t.composer.applyCustomModel}
+            </button>
+          </div>
+        </motion.div>
+      )}
+    </AnimatePresence>
+  );
+
+  const renderEffortMenu = () => (
+    <AnimatePresence>
+      {openMenu === 'effort' && (
+        <motion.div
+          key="composer-effort-menu"
+          variants={popoverUpVariants}
+          initial="hidden"
+          animate="visible"
+          exit="exit"
+          style={{ transformOrigin: 'bottom right' }}
+          className="nodrag nowheel absolute right-0 bottom-full left-0 z-50 mb-1.5 rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl sm:right-0 sm:left-auto sm:w-36 sm:max-w-[calc(100vw-2rem)]"
+        >
+          {supportedEfforts.map((ef) => {
+            const selected = currentEffort === ef;
+            return (
+              <button
+                key={ef}
+                type="button"
+                onClick={() => void handleSelectEffort(ef)}
+                className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left transition ${
+                  selected
+                    ? 'bg-violet-50 font-semibold text-violet-900'
+                    : 'text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                <span>{t.composer.efforts[ef]}</span>
+                {selected && <Check className="h-3.5 w-3.5 text-violet-600" />}
+              </button>
             );
           })}
-        </div>
-
-        <div className="mt-1.5 flex items-center gap-1 border-t border-slate-100 pt-1.5">
-          <input
-            value={customModel}
-            onChange={(e) => setCustomModel(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && customModel.trim()) {
-                e.preventDefault();
-                void handleSelectModel(customModel.trim());
-              }
-            }}
-            placeholder={t.composer.customModelPlaceholder}
-            className="min-w-0 flex-1 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 font-mono text-[11px] text-slate-800 outline-none focus:border-sky-400 focus:bg-white"
-          />
-          <button
-            type="button"
-            disabled={!customModel.trim()}
-            onClick={() => void handleSelectModel(customModel.trim())}
-            className="rounded-lg bg-slate-900 px-2 py-1 text-[10px] font-semibold text-white hover:bg-slate-800 disabled:opacity-40"
-          >
-            {t.composer.applyCustomModel}
-          </button>
-        </div>
-      </div>
-    );
-
-  const renderEffortMenu = () =>
-    openMenu === 'effort' && (
-      <div className="nodrag nowheel phasor-animate-in absolute right-0 bottom-full left-0 z-50 mb-1.5 rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl sm:right-0 sm:left-auto sm:w-36 sm:max-w-[calc(100vw-2rem)]">
-        {supportedEfforts.map((ef) => {
-          const selected = currentEffort === ef;
-          return (
-            <button
-              key={ef}
-              type="button"
-              onClick={() => void handleSelectEffort(ef)}
-              className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left transition ${
-                selected
-                  ? 'bg-violet-50 font-semibold text-violet-900'
-                  : 'text-slate-700 hover:bg-slate-50'
-              }`}
-            >
-              <span>{t.composer.efforts[ef]}</span>
-              {selected && <Check className="h-3.5 w-3.5 text-violet-600" />}
-            </button>
-          );
-        })}
-      </div>
-    );
+        </motion.div>
+      )}
+    </AnimatePresence>
+  );
 
   if (variant === 'canvas') {
     return (
@@ -1905,14 +1957,25 @@ export function ComposerBox({
         )}
 
         {/* MOBILE CONTROL BOTTOM SHEET (Workbench Shortcuts + Real Brand Agent/Model/Mode Pickers) */}
+        <AnimatePresence>
         {mobileSheetOpen && (
-          <div
+          <motion.div
+            key="composer-mobile-sheet-backdrop"
+            variants={modalBackdropVariants}
+            initial="hidden"
+            animate="visible"
+            exit="exit"
             className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/35 backdrop-blur-[2px] md:hidden"
             onClick={() => setMobileSheetOpen(false)}
           >
-            <div
+            <motion.div
+              key="composer-mobile-sheet-panel"
+              variants={sheetBottomVariants}
+              initial="hidden"
+              animate="visible"
+              exit="exit"
               onClick={(e) => e.stopPropagation()}
-              className="phasor-animate-in flex max-h-[82dvh] w-full flex-col overflow-hidden rounded-t-[28px] bg-white pb-[max(1rem,env(safe-area-inset-bottom))] shadow-2xl"
+              className="flex max-h-[82dvh] w-full flex-col overflow-hidden rounded-t-[28px] bg-white pb-[max(1rem,env(safe-area-inset-bottom))] shadow-2xl"
             >
               <div className="shrink-0 space-y-2.5 border-b border-slate-100 px-4 pt-2.5 pb-3">
                 <div className="mx-auto h-1 w-9 rounded-full bg-slate-200" />
@@ -2397,9 +2460,10 @@ export function ComposerBox({
                   </div>
                 )}
               </div>
-            </div>
-          </div>
+            </motion.div>
+          </motion.div>
         )}
+        </AnimatePresence>
 
         {/* DESKTOP COMPOSER (Unchanged for >= md) */}
         {!isMobileComposer && (
@@ -2420,7 +2484,7 @@ export function ComposerBox({
               attachments={attachments}
               onRemove={(id) => setAttachments((prev) => prev.filter((a) => a.id !== id))}
             />
-            {pickedElements.length > 0 && (
+            <SmoothCollapse open={pickedElements.length > 0}>
               <div className="mb-1.5 flex flex-wrap items-center gap-1.5">
                 {pickedElements.map((el) => {
                   const sourceLoc = formatSourceLocation(el.frameworkSource);
@@ -2453,8 +2517,8 @@ export function ComposerBox({
                   );
                 })}
               </div>
-            )}
-            {mentionedTargets.length > 0 && (
+            </SmoothCollapse>
+            <SmoothCollapse open={mentionedTargets.length > 0}>
               <div className="mb-1.5 flex flex-wrap items-center gap-1.5">
                 <span className="text-[10.5px] font-medium text-slate-400">
                   {mentionedTargets.length > 1
@@ -2488,7 +2552,7 @@ export function ComposerBox({
                   </span>
                 ))}
               </div>
-            )}
+            </SmoothCollapse>
             {mentionedTargets.length === 0 && contextSyncMode !== 'none' && !activeRun && (
               <div className="mb-1.5 inline-flex max-w-full items-center gap-1.5 rounded-full border border-slate-200/80 bg-slate-50 px-2.5 py-0.5 text-[10.5px] font-medium text-slate-600">
                 <ArrowRightLeft className="h-2.5 w-2.5 shrink-0 text-slate-400" />
@@ -2538,7 +2602,7 @@ export function ComposerBox({
               onKeyDown={handleKeyDown}
               rows={2}
               placeholder={t.chat.inputPlaceholder}
-              className="w-full resize-none bg-transparent py-0.5 text-base leading-relaxed text-slate-800 outline-none placeholder:text-slate-400 sm:text-[13.5px]"
+              className="phasor-smooth-textarea w-full resize-none bg-transparent py-0.5 text-base leading-relaxed text-slate-800 outline-none placeholder:text-slate-400 sm:text-[13.5px]"
             />
           </div>
 
@@ -2647,36 +2711,46 @@ export function ComposerBox({
                       {currentGitBranch ?? task.branchName}
                     </span>
                   </button>
-                  {openMenu === 'branch' && (
-                    <div className="nodrag nowheel phasor-animate-in absolute right-0 bottom-full left-0 z-50 mb-1.5 rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl sm:right-auto sm:left-0 sm:w-56 sm:max-w-[calc(100vw-2rem)]">
-                      <div className="px-2 py-1 text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
-                        {locale === 'zh' ? '切换 Git 分支' : 'Switch Git Branch'}
-                      </div>
-                      <div className="max-h-56 overflow-y-auto">
-                        {localBranches.map((br) => {
-                          const selected = br === (currentGitBranch ?? task.branchName);
-                          return (
-                            <button
-                              key={br}
-                              type="button"
-                              onClick={() => void handleCheckoutBranch(br)}
-                              className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left font-mono text-[11px] transition ${
-                                selected
-                                  ? 'bg-slate-100 font-semibold text-slate-900'
-                                  : 'text-slate-700 hover:bg-slate-50'
-                              }`}
-                            >
-                              <span className="flex min-w-0 items-center gap-1.5">
-                                <GitBranch className="h-3 w-3 shrink-0 text-slate-400" />
-                                <span className="truncate">{br}</span>
-                              </span>
-                              {selected && <Check className="h-3.5 w-3.5 shrink-0 text-slate-900" />}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  )}
+                  <AnimatePresence>
+                    {openMenu === 'branch' && (
+                      <motion.div
+                        key="composer-branch-menu"
+                        variants={popoverUpVariants}
+                        initial="hidden"
+                        animate="visible"
+                        exit="exit"
+                        style={{ transformOrigin: 'bottom left' }}
+                        className="nodrag nowheel absolute right-0 bottom-full left-0 z-50 mb-1.5 rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl sm:right-auto sm:left-0 sm:w-56 sm:max-w-[calc(100vw-2rem)]"
+                      >
+                        <div className="px-2 py-1 text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
+                          {locale === 'zh' ? '切换 Git 分支' : 'Switch Git Branch'}
+                        </div>
+                        <div className="max-h-56 overflow-y-auto">
+                          {localBranches.map((br) => {
+                            const selected = br === (currentGitBranch ?? task.branchName);
+                            return (
+                              <button
+                                key={br}
+                                type="button"
+                                onClick={() => void handleCheckoutBranch(br)}
+                                className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left font-mono text-[11px] transition ${
+                                  selected
+                                    ? 'bg-slate-100 font-semibold text-slate-900'
+                                    : 'text-slate-700 hover:bg-slate-50'
+                                }`}
+                              >
+                                <span className="flex min-w-0 items-center gap-1.5">
+                                  <GitBranch className="h-3 w-3 shrink-0 text-slate-400" />
+                                  <span className="truncate">{br}</span>
+                                </span>
+                                {selected && <Check className="h-3.5 w-3.5 shrink-0 text-slate-900" />}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
                 </div>
               )}
             </div>

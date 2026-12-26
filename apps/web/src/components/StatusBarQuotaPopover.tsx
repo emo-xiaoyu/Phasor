@@ -6,9 +6,11 @@ import {
   type UnifiedProvider
 } from '@phasor/protocol';
 import { Check, Clock, Cloud, ExternalLink, Loader2, RefreshCw, RotateCcw, SlidersHorizontal, UserCheck, Wallet, X } from 'lucide-react';
+import { motion } from 'motion/react';
 import { useEffect, useRef, useState } from 'react';
 import { api, openExternalBrowserUrl } from '../api';
 import { useI18n } from '../i18n';
+import { popoverUpVariants } from '../lib/motion';
 import { useShallow } from 'zustand/react/shallow';
 import { usePhasorStore } from '../store';
 import { AgentBrandIcon } from './AgentBrandIcon';
@@ -244,9 +246,14 @@ export function StatusBarQuotaPopover({
   };
 
   return (
-    <div
+    <motion.div
       ref={popoverRef}
-      className="phasor-animate-in fixed bottom-10 left-3 z-50 w-[340px] max-w-[calc(100vw-1.5rem)] overflow-hidden rounded-2xl border border-slate-200/95 bg-white/98 text-xs shadow-[0_18px_48px_-12px_rgba(15,23,42,0.22)] backdrop-blur-xl"
+      variants={popoverUpVariants}
+      initial="hidden"
+      animate="visible"
+      exit="exit"
+      style={{ transformOrigin: 'bottom left' }}
+      className="fixed bottom-10 left-3 z-50 w-[340px] max-w-[calc(100vw-1.5rem)] overflow-hidden rounded-2xl border border-slate-200/95 bg-white/98 text-xs shadow-[0_18px_48px_-12px_rgba(15,23,42,0.22)] backdrop-blur-xl"
     >
       {/* Header */}
       <div className="flex items-start justify-between gap-2 border-b border-slate-100 bg-slate-50/75 px-3.5 py-2.5">
@@ -662,6 +669,6 @@ export function StatusBarQuotaPopover({
           <span>{qText.manageAccounts}</span>
         </button>
       </div>
-    </div>
+    </motion.div>
   );
 }

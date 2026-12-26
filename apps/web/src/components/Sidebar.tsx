@@ -42,7 +42,7 @@ import { useEffect, useState } from 'react';
 import { api, type AppUpdateCheckInfo } from '../api';
 import { useI18n } from '../i18n';
 import type { MilestoneSummary } from '../lib/milestones';
-import { applePanelSpring } from '../lib/motion';
+import { applePanelSpring, silkSnappySpring } from '../lib/motion';
 import { useShallow } from 'zustand/react/shallow';
 import { type BotSectionTab, type SidebarTab, usePhasorStore } from '../store';
 import { AgentBrandIcon } from './AgentBrandIcon';
@@ -53,6 +53,7 @@ import { BotTemplateGalleryModal, CreateBotGroupModal, CreateBotModal } from './
 import type { BotTemplateSpec } from './bot-catalog';
 import { FluidPillBar } from './FluidPillBar';
 import { FolderPickerModal } from './FolderPickerModal';
+import { SmoothCollapse } from './ui/SmoothCollapse';
 import { PhasorMenuPopover } from './PhasorMenuPopover';
 import { SubTopicCreateModal } from './SubTopicCreateModal';
 
@@ -803,28 +804,41 @@ export function Sidebar({
             </div>
 
             <div className="flex items-center gap-1 text-[11px]">
-              <button
-                type="button"
-                onClick={() => setSessionScope('sessions')}
-                className={`rounded-md px-2 py-0.5 transition ${
-                  effectiveSessionScope === 'sessions'
-                    ? 'bg-slate-900/6 font-semibold text-slate-900'
-                    : 'font-normal text-slate-400 hover:text-slate-700'
-                }`}
-              >
-                {t.sidebar.sessionScopeOnly} ({standaloneSessions.length})
-              </button>
-              <button
-                type="button"
-                onClick={() => setSessionScope('all')}
-                className={`rounded-md px-2 py-0.5 transition ${
-                  effectiveSessionScope === 'all'
-                    ? 'bg-slate-900/6 font-semibold text-slate-900'
-                    : 'font-normal text-slate-400 hover:text-slate-700'
-                }`}
-              >
-                {t.sidebar.sessionScopeAll} ({tasks.filter((x) => !x.archived).length})
-              </button>
+              {(
+                [
+                  {
+                    id: 'sessions' as const,
+                    label: `${t.sidebar.sessionScopeOnly} (${standaloneSessions.length})`
+                  },
+                  {
+                    id: 'all' as const,
+                    label: `${t.sidebar.sessionScopeAll} (${tasks.filter((x) => !x.archived).length})`
+                  }
+                ]
+              ).map((scope) => {
+                const isScopeActive = effectiveSessionScope === scope.id;
+                return (
+                  <button
+                    key={scope.id}
+                    type="button"
+                    onClick={() => setSessionScope(scope.id)}
+                    className={`relative rounded-md px-2 py-0.5 transition ${
+                      isScopeActive
+                        ? 'font-semibold text-slate-900'
+                        : 'font-normal text-slate-400 hover:text-slate-700'
+                    }`}
+                  >
+                    {isScopeActive && (
+                      <motion.span
+                        layoutId={`${mobileDrawer ? 'mob-' : 'desk-'}sidebar-scope-pill`}
+                        transition={silkSnappySpring}
+                        className="absolute inset-0 rounded-md bg-slate-900/[0.065]"
+                      />
+                    )}
+                    <span className="relative z-10">{scope.label}</span>
+                  </button>
+                );
+              })}
             </div>
           </div>
 
@@ -959,15 +973,22 @@ export function Sidebar({
                       e.preventDefault();
                       setContextMenu({ x: e.clientX, y: e.clientY, data: { kind: 'task', task: item } });
                     }}
-                    className={`group relative cursor-pointer rounded-xl px-2.5 py-2 transition-colors ${
+                    className={`phasor-press group relative cursor-pointer rounded-xl px-2.5 py-2 transition-colors ${
                       isRunning
                         ? 'phasor-sidebar-running text-slate-950'
                         : selected
-                          ? 'bg-white text-slate-950 shadow-[0_1px_3px_rgba(15,23,42,0.06),0_6px_16px_-8px_rgba(15,23,42,0.08)] ring-[0.5px] ring-slate-900/[0.08]'
+                          ? 'text-slate-950'
                           : 'text-slate-700 hover:bg-black/[0.035]'
                     }`}
                   >
-                    <div className="flex items-center justify-between gap-2">
+                    {!isRunning && selected && (
+                      <motion.span
+                        layoutId={`${mobileDrawer ? 'mob-' : 'desk-'}sidebar-active-session`}
+                        transition={silkSnappySpring}
+                        className="pointer-events-none absolute inset-0 rounded-xl bg-white shadow-[0_1px_3px_rgba(15,23,42,0.06),0_6px_16px_-8px_rgba(15,23,42,0.08)] ring-[0.5px] ring-slate-900/[0.08]"
+                      />
+                    )}
+                    <div className="relative z-10 flex items-center justify-between gap-2">
                       <div className="flex min-w-0 items-center gap-2">
                         <span
                           className={`relative flex h-5 w-5 shrink-0 items-center justify-center rounded-md ${
@@ -1046,7 +1067,7 @@ export function Sidebar({
                         </div>
                       </div>
                     </div>
-                    <p className="mt-0.5 truncate pl-7 text-[11.5px] text-slate-400">{previewText}</p>
+                    <p className="relative z-10 mt-0.5 truncate pl-7 text-[11.5px] text-slate-400">{previewText}</p>
                   </motion.div>
                 );
               })
@@ -1142,13 +1163,20 @@ export function Sidebar({
                     key={st}
                     type="button"
                     onClick={() => setTaskStatusFilter(st)}
-                    className={`shrink-0 rounded-md px-2 py-0.5 transition ${
+                    className={`relative shrink-0 rounded-md px-2 py-0.5 transition ${
                       active
-                        ? 'bg-slate-900/6 font-semibold text-slate-900'
+                        ? 'font-semibold text-slate-900'
                         : 'font-normal text-slate-400 hover:text-slate-700'
                     }`}
                   >
-                    {t.sidebar.statusFilters[st]}
+                    {active && (
+                      <motion.span
+                        layoutId={`${mobileDrawer ? 'mob-' : 'desk-'}sidebar-task-filter-pill`}
+                        transition={silkSnappySpring}
+                        className="absolute inset-0 rounded-md bg-slate-900/[0.065]"
+                      />
+                    )}
+                    <span className="relative z-10">{t.sidebar.statusFilters[st]}</span>
                   </button>
                 );
               })}
@@ -1538,10 +1566,12 @@ export function Sidebar({
                       </div>
                     </div>
 
-                    {!isChild && children.length > 0 && !topicCollapsed && (
-                      <div className="ml-4 space-y-0.5 border-l border-black/[0.08] pl-2">
-                        {children.map((child) => renderTaskRow(child, true))}
-                      </div>
+                    {!isChild && children.length > 0 && (
+                      <SmoothCollapse open={!topicCollapsed} duration={0.17}>
+                        <div className="ml-4 space-y-0.5 border-l border-black/[0.08] pt-0.5 pl-2">
+                          {children.map((child) => renderTaskRow(child, true))}
+                        </div>
+                      </SmoothCollapse>
                     )}
                   </div>
                 );
@@ -1627,11 +1657,11 @@ export function Sidebar({
                         <Plus strokeWidth={1.75} className="h-3 w-3" />
                       </button>
                     </div>
-                    {!isProjCollapsed && (
-                      <div className="ml-2.5 space-y-0.5 border-l border-black/[0.07] pl-2">
+                    <SmoothCollapse open={!isProjCollapsed} duration={0.18}>
+                      <div className="ml-2.5 space-y-0.5 border-l border-black/[0.07] pt-0.5 pl-2">
                         {group.items.map((task) => renderTaskRow(task, false))}
                       </div>
-                    )}
+                    </SmoothCollapse>
                   </div>
                 );
               });

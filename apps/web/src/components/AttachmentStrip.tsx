@@ -1,7 +1,9 @@
 import { FileText, X } from 'lucide-react';
+import { AnimatePresence, motion } from 'motion/react';
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { api, getAttachmentUrl } from '../api';
+import { modalBackdropVariants, modalPanelVariants, silkModalSpring } from '../lib/motion';
 
 export interface UploadedAttachment {
   id: string;
@@ -69,7 +71,11 @@ export function ImageLightbox({
   }, [onClose]);
 
   return createPortal(
-    <div
+    <motion.div
+      variants={modalBackdropVariants}
+      initial="hidden"
+      animate="visible"
+      exit="exit"
       className="fixed inset-0 z-[120] flex items-center justify-center bg-slate-950/75 p-6 backdrop-blur-xs"
       onClick={onClose}
     >
@@ -80,13 +86,17 @@ export function ImageLightbox({
       >
         <X className="h-5 w-5" />
       </button>
-      <img
+      <motion.img
+        variants={modalPanelVariants}
+        initial="hidden"
+        animate="visible"
+        exit="exit"
         src={src}
         alt={alt || 'preview'}
         onClick={(e) => e.stopPropagation()}
         className="max-h-[88vh] max-w-[90vw] rounded-2xl object-contain shadow-2xl ring-1 ring-white/20"
       />
-    </div>,
+    </motion.div>,
     document.body
   );
 }
@@ -100,63 +110,91 @@ export function AttachmentStrip({
 }) {
   const [preview, setPreview] = useState<{ src: string; alt: string } | null>(null);
 
-  if (attachments.length === 0) return null;
-
   return (
     <>
-      <div className="mb-2 flex flex-wrap items-center gap-2">
-        {attachments.map((att) =>
-          att.isImage && att.previewUrl ? (
-            <div key={att.id} className="group relative h-14 w-14 shrink-0">
-              <button
-                type="button"
-                onClick={() => setPreview({ src: att.previewUrl!, alt: att.name })}
-                className="h-full w-full overflow-hidden rounded-xl border border-slate-200/90 bg-slate-100 shadow-2xs transition hover:ring-2 hover:ring-sky-400"
-                title={att.name}
-              >
-                <img
-                  src={att.previewUrl}
-                  alt={att.name}
-                  className="h-full w-full object-cover"
-                />
-              </button>
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onRemove(att.id);
-                }}
-                className="absolute -right-1.5 -top-1.5 flex h-5 w-5 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-500 shadow-xs transition hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600"
-              >
-                <X className="h-3 w-3" />
-              </button>
+      <AnimatePresence initial={false}>
+        {attachments.length > 0 && (
+          <motion.div
+            key="attachment-strip-row"
+            initial={{ height: 0, opacity: 0 }}
+            animate={{ height: 'auto', opacity: 1, transition: { duration: 0.16 } }}
+            exit={{ height: 0, opacity: 0, transition: { duration: 0.12 } }}
+            className="overflow-hidden"
+          >
+            <div className="mb-2 flex flex-wrap items-center gap-2 pt-0.5">
+              <AnimatePresence initial={false} mode="popLayout">
+                {attachments.map((att) =>
+                  att.isImage && att.previewUrl ? (
+                    <motion.div
+                      layout="position"
+                      key={att.id}
+                      initial={{ opacity: 0, scale: 0.88 }}
+                      animate={{ opacity: 1, scale: 1 }}
+                      exit={{ opacity: 0, scale: 0.88, transition: { duration: 0.11 } }}
+                      transition={silkModalSpring}
+                      className="group relative h-14 w-14 shrink-0"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setPreview({ src: att.previewUrl!, alt: att.name })}
+                        className="h-full w-full overflow-hidden rounded-xl border border-slate-200/90 bg-slate-100 shadow-2xs transition hover:ring-2 hover:ring-sky-400"
+                        title={att.name}
+                      >
+                        <img
+                          src={att.previewUrl}
+                          alt={att.name}
+                          className="h-full w-full object-cover"
+                        />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onRemove(att.id);
+                        }}
+                        className="absolute -right-1.5 -top-1.5 flex h-5 w-5 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-500 shadow-xs transition hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    </motion.div>
+                  ) : (
+                    <motion.div
+                      layout="position"
+                      key={att.id}
+                      initial={{ opacity: 0, scale: 0.9 }}
+                      animate={{ opacity: 1, scale: 1 }}
+                      exit={{ opacity: 0, scale: 0.9, transition: { duration: 0.11 } }}
+                      transition={silkModalSpring}
+                      className="flex items-center gap-1.5 rounded-xl border border-slate-200/90 bg-white px-2.5 py-1.5 text-[11px] text-slate-700 shadow-2xs"
+                    >
+                      <FileText className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                      <span className="max-w-[140px] truncate font-medium">{att.name}</span>
+                      <button
+                        type="button"
+                        onClick={() => onRemove(att.id)}
+                        className="rounded-full p-0.5 text-slate-400 hover:bg-slate-100 hover:text-rose-600"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    </motion.div>
+                  )
+                )}
+              </AnimatePresence>
             </div>
-          ) : (
-            <div
-              key={att.id}
-              className="flex items-center gap-1.5 rounded-xl border border-slate-200/90 bg-white px-2.5 py-1.5 text-[11px] text-slate-700 shadow-2xs"
-            >
-              <FileText className="h-3.5 w-3.5 shrink-0 text-slate-400" />
-              <span className="max-w-[140px] truncate font-medium">{att.name}</span>
-              <button
-                type="button"
-                onClick={() => onRemove(att.id)}
-                className="rounded-full p-0.5 text-slate-400 hover:bg-slate-100 hover:text-rose-600"
-              >
-                <X className="h-3 w-3" />
-              </button>
-            </div>
-          )
+          </motion.div>
         )}
-      </div>
+      </AnimatePresence>
 
-      {preview && (
-        <ImageLightbox
-          src={preview.src}
-          alt={preview.alt}
-          onClose={() => setPreview(null)}
-        />
-      )}
+      <AnimatePresence>
+        {preview && (
+          <ImageLightbox
+            key={preview.src}
+            src={preview.src}
+            alt={preview.alt}
+            onClose={() => setPreview(null)}
+          />
+        )}
+      </AnimatePresence>
     </>
   );
 }

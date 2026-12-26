@@ -8,7 +8,7 @@ import {
   X
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api } from '../api';
 import { useI18n } from '../i18n';
 import { modalBackdropVariants, modalPanelVariants } from '../lib/motion';
@@ -29,22 +29,28 @@ export function TaskDeleteModal() {
   const { t } = useI18n();
   const m = t.sidebar.taskDeleteModal;
 
-  const task = pendingDeleteTaskId
+  const liveTask = pendingDeleteTaskId
     ? tasks.find((item) => item.id === pendingDeleteTaskId) ?? null
     : null;
+  const lastTaskRef = useRef(liveTask);
+  if (liveTask) {
+    lastTaskRef.current = liveTask;
+  }
+  const task = liveTask ?? lastTaskRef.current;
+  const isOpen = Boolean(liveTask && task);
 
   const [selectedAction, setSelectedAction] = useState<RemoveAction>('archive');
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    if (task) {
-      setSelectedAction(task.archived ? 'delete' : 'archive');
+    if (liveTask) {
+      setSelectedAction(liveTask.archived ? 'delete' : 'archive');
       setBusy(false);
     }
-  }, [task?.id, task?.archived]);
+  }, [liveTask?.id, liveTask?.archived]);
 
   useEffect(() => {
-    if (!task) return;
+    if (!isOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !busy) {
         closeDeleteTaskDialog();
@@ -52,10 +58,10 @@ export function TaskDeleteModal() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [task, busy, closeDeleteTaskDialog]);
+  }, [isOpen, busy, closeDeleteTaskDialog]);
 
   if (!task) {
-    return <AnimatePresence />;
+    return null;
   }
 
   const isSession = task.kind === 'session';
@@ -125,6 +131,7 @@ export function TaskDeleteModal() {
 
   return (
     <AnimatePresence>
+      {isOpen && (
       <motion.div
         key="task-delete-backdrop"
         variants={modalBackdropVariants}
@@ -347,6 +354,7 @@ export function TaskDeleteModal() {
           </div>
         </motion.div>
       </motion.div>
+      )}
     </AnimatePresence>
   );
 }

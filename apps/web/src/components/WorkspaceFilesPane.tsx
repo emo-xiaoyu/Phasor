@@ -41,6 +41,7 @@ import {
   WrapText,
   X
 } from 'lucide-react';
+import { AnimatePresence, motion } from 'motion/react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { api, buildRawMediaUrl } from '../api';
 import { useI18n } from '../i18n';
@@ -50,6 +51,7 @@ import {
   parseUnifiedDiffFiles,
   type FileDiffSummary
 } from '../lib/diff-utils';
+import { FOLDER_COLLAPSE_MAX_ITEMS, popoverDownVariants } from '../lib/motion';
 import {
   classifyPreviewFileKind,
   isBinaryPreviewKind,
@@ -87,6 +89,7 @@ import {
   PdfEmbedPreview,
   SvgPreviewBlock
 } from './RichMediaBlocks';
+import { SmoothCollapse } from './ui/SmoothCollapse';
 
 interface WorkspaceFilesPaneProps {
   task: Task | undefined;
@@ -1784,6 +1787,7 @@ export function WorkspaceFilesPane({
   const renderFolder = (folder: TreeFolder, depth: number) => {
     const forceExpand = Boolean(treeFilter.trim());
     const isExpanded = forceExpand || Boolean(expandedDirs[folder.path]);
+    const directChildCount = folder.folders.length + folder.files.length;
     return (
       <div key={folder.path}>
         <button
@@ -1799,11 +1803,11 @@ export function WorkspaceFilesPane({
           style={{ paddingLeft: `${depth * 14 + 6}px` }}
           className="flex w-full items-center gap-2 rounded-md py-1.5 pr-2 text-left text-[13px] text-slate-700 transition hover:bg-slate-100/90"
         >
-          {isExpanded ? (
-            <ChevronDown className="h-3.5 w-3.5 shrink-0 text-slate-400" />
-          ) : (
-            <ChevronRight className="h-3.5 w-3.5 shrink-0 text-slate-400" />
-          )}
+          <ChevronRight
+            className={`h-3.5 w-3.5 shrink-0 text-slate-400 transition-transform duration-200 ${
+              isExpanded ? 'rotate-90' : ''
+            }`}
+          />
           {isExpanded ? (
             <FolderOpen className={`h-4 w-4 shrink-0 ${getFolderTint(folder.name)}`} />
           ) : (
@@ -1811,12 +1815,16 @@ export function WorkspaceFilesPane({
           )}
           <span className="truncate font-medium">{folder.name}</span>
         </button>
-        {isExpanded && (
+        <SmoothCollapse
+          open={isExpanded}
+          instant={forceExpand || directChildCount > FOLDER_COLLAPSE_MAX_ITEMS}
+          duration={0.16}
+        >
           <div>
             {folder.folders.map((sub) => renderFolder(sub, depth + 1))}
             {folder.files.map((file) => renderFileRow(file, depth + 1))}
           </div>
-        )}
+        </SmoothCollapse>
       </div>
     );
   };
@@ -1888,22 +1896,30 @@ export function WorkspaceFilesPane({
 
   return (
     <div ref={menuContainerRef} className="relative flex h-full min-h-0 flex-col overflow-hidden bg-white text-xs">
-      {saveToast && (
-        <div
-          className={`phasor-animate-in pointer-events-none absolute top-11 right-3 z-[60] flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-medium shadow-md ${
-            saveToast.tone === 'error'
-              ? 'border-rose-200 bg-rose-50/95 text-rose-700'
-              : 'border-emerald-200 bg-emerald-50/95 text-emerald-800'
-          }`}
-        >
-          <span
-            className={`h-1.5 w-1.5 rounded-full ${
-              saveToast.tone === 'error' ? 'bg-rose-500' : 'bg-emerald-500'
+      <AnimatePresence>
+        {saveToast && (
+          <motion.div
+            key="workspace-save-toast"
+            variants={popoverDownVariants}
+            initial="hidden"
+            animate="visible"
+            exit="exit"
+            style={{ transformOrigin: 'top right' }}
+            className={`pointer-events-none absolute top-11 right-3 z-[60] flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-medium shadow-md ${
+              saveToast.tone === 'error'
+                ? 'border-rose-200 bg-rose-50/95 text-rose-700'
+                : 'border-emerald-200 bg-emerald-50/95 text-emerald-800'
             }`}
-          />
-          <span>{saveToast.text}</span>
-        </div>
-      )}
+          >
+            <span
+              className={`h-1.5 w-1.5 rounded-full ${
+                saveToast.tone === 'error' ? 'bg-rose-500' : 'bg-emerald-500'
+              }`}
+            />
+            <span>{saveToast.text}</span>
+          </motion.div>
+        )}
+      </AnimatePresence>
       {/* Top Tab & Action Bar */}
       <div className="flex items-center justify-between gap-2 border-b border-slate-200/80 bg-slate-50/70 px-2.5 py-1.5">
         <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">

@@ -19,10 +19,12 @@ import {
   X,
   XCircle
 } from 'lucide-react';
+import { AnimatePresence, motion } from 'motion/react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { api, pickLocalFolder } from '../api';
 import { useI18n } from '../i18n';
+import { modalBackdropVariants, modalPanelVariants } from '../lib/motion';
 import { usePhasorStore } from '../store';
 import { AgentBrandIcon } from './AgentBrandIcon';
 import { CodeDiffViewer } from './CodeDiffViewer';
@@ -316,8 +318,6 @@ export function ArenaModal({
     }
   };
 
-  if (!open) return null;
-
   const primaryContestant =
     activeArena?.contestants.find((c) => c.taskId === diffPrimaryTaskId) ??
     activeArena?.contestants[0] ??
@@ -421,14 +421,26 @@ export function ArenaModal({
   };
 
   return (
-    <div
-      className="fixed inset-0 z-[92] flex items-center justify-center bg-slate-900/30 p-3 backdrop-blur-[3px] sm:p-5"
-      onMouseDown={onClose}
-    >
-      <div
-        onMouseDown={(e) => e.stopPropagation()}
-        className="flex h-[88vh] w-full max-w-[1360px] flex-col overflow-hidden rounded-2xl border border-slate-200/90 bg-[var(--surface-bg)] shadow-[0_24px_80px_-20px_rgba(15,23,42,0.28)]"
-      >
+    <AnimatePresence>
+      {open && (
+        <motion.div
+          key="arena-modal-backdrop"
+          variants={modalBackdropVariants}
+          initial="hidden"
+          animate="visible"
+          exit="exit"
+          className="fixed inset-0 z-[92] flex items-center justify-center bg-slate-900/30 p-3 backdrop-blur-[3px] sm:p-5"
+          onMouseDown={onClose}
+        >
+          <motion.div
+            key="arena-modal-panel"
+            variants={modalPanelVariants}
+            initial="hidden"
+            animate="visible"
+            exit="exit"
+            onMouseDown={(e) => e.stopPropagation()}
+            className="flex h-[88vh] w-full max-w-[1360px] flex-col overflow-hidden rounded-2xl border border-slate-200/90 bg-[var(--surface-bg)] shadow-[0_24px_80px_-20px_rgba(15,23,42,0.28)]"
+          >
         {/* Top Bar */}
         <header className="flex shrink-0 items-center justify-between border-b border-slate-200/80 bg-white px-5 py-3.5">
           <div className="flex items-center gap-2.5">
@@ -1092,7 +1104,9 @@ export function ArenaModal({
             )}
           </main>
         </div>
-      </div>
-    </div>
+          </motion.div>
+        </motion.div>
+      )}
+    </AnimatePresence>
   );
 }
