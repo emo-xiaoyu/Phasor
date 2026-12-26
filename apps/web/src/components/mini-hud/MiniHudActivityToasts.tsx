@@ -12,7 +12,7 @@ import {
 import { useState } from 'react';
 import { useI18n } from '../../i18n';
 import { LivingAgentBot } from './LivingAgentBot';
-import { getLivingBotSpec } from './living-bot-meta';
+import { getLivingBotSpec, resolveMiniHudSkinTokens } from './living-bot-meta';
 
 export interface HudActivityBubble {
   id: string;
@@ -58,6 +58,8 @@ export function MiniHudActivityToasts({
   const { t } = useI18n();
   const [mergingId, setMergingId] = useState<string | null>(null);
   const [mergedIds, setMergedIds] = useState<Record<string, boolean>>({});
+  const skinTokens = resolveMiniHudSkinTokens(settings.skin, dark);
+  const alabaster = skinTokens.alabaster;
 
   if (bubbles.length === 0) return null;
 
@@ -66,7 +68,7 @@ export function MiniHudActivityToasts({
       data-hud-interactive="true"
       onMouseEnter={() => onHoverChange?.(true)}
       onMouseLeave={() => onHoverChange?.(false)}
-      className="flex w-[264px] flex-col gap-2"
+      className="flex w-[268px] flex-col gap-2"
     >
       {bubbles.slice(0, 2).map((bubble) => {
         const spec = getLivingBotSpec(bubble.agentId);
@@ -86,6 +88,10 @@ export function MiniHudActivityToasts({
                 ? 'thinking'
                 : 'working';
 
+        const lightSurface = alabaster
+          ? 'bg-[#FFFDF9]/97 text-[#1F1D1A]'
+          : 'bg-white/97 text-slate-900';
+
         const cardCls = dark
           ? isDone
             ? 'border-emerald-400/35 bg-[#121824]/96 text-slate-100 shadow-[0_14px_34px_rgba(0,0,0,0.5)]'
@@ -97,16 +103,18 @@ export function MiniHudActivityToasts({
                   ? 'border-indigo-400/35 bg-[#131626]/96 text-slate-100 shadow-[0_14px_34px_rgba(0,0,0,0.5)]'
                   : 'border-sky-400/30 bg-[#121622]/95 text-slate-100 shadow-[0_14px_34px_rgba(0,0,0,0.48)]'
           : isDone
-            ? 'border-emerald-200/95 bg-white/97 text-slate-900 shadow-[0_12px_32px_rgba(16,185,129,0.14)]'
+            ? `border-emerald-200/95 ${lightSurface} shadow-[0_12px_32px_rgba(16,185,129,0.13)]`
             : isFail
-              ? 'border-rose-200/95 bg-white/97 text-slate-900 shadow-[0_12px_32px_rgba(244,63,94,0.13)]'
+              ? `border-rose-200/95 ${lightSurface} shadow-[0_12px_32px_rgba(244,63,94,0.12)]`
               : isApproval
-                ? 'border-amber-200/95 bg-white/97 text-slate-900 shadow-[0_12px_32px_rgba(245,158,11,0.14)]'
+                ? `border-amber-200/95 ${lightSurface} shadow-[0_12px_32px_rgba(245,158,11,0.13)]`
                 : isChatroom
-                  ? 'border-indigo-200/95 bg-white/97 text-slate-900 shadow-[0_12px_32px_rgba(99,102,241,0.13)]'
-                  : 'border-sky-200/90 bg-white/96 text-slate-900 shadow-[0_12px_30px_rgba(15,23,42,0.12)]';
+                  ? `border-indigo-200/95 ${lightSurface} shadow-[0_12px_32px_rgba(99,102,241,0.12)]`
+                  : alabaster
+                    ? `border-[#E5DEC9] ${lightSurface} shadow-[0_12px_30px_rgba(44,34,24,0.11)]`
+                    : `border-sky-200/90 ${lightSurface} shadow-[0_12px_30px_rgba(15,23,42,0.12)]`;
 
-        const muted = dark ? 'text-slate-400' : 'text-slate-500';
+        const muted = skinTokens.mutedCls;
         const statusText = isDone
           ? t.miniHud.toastCompleted
           : isFail
@@ -137,9 +145,7 @@ export function MiniHudActivityToasts({
                 ? dark
                   ? 'bg-indigo-500/18 text-indigo-200 border-indigo-400/30'
                   : 'bg-indigo-50 text-indigo-700 border-indigo-200/90'
-                : dark
-                  ? 'bg-sky-500/16 text-sky-200 border-sky-400/30'
-                  : 'bg-sky-50 text-sky-700 border-sky-200/90';
+                : skinTokens.accentBtnCls;
 
         const handleBubbleClick = () => {
           if (isChatroom && bubble.roomId && onOpenRoom) {
@@ -170,6 +176,7 @@ export function MiniHudActivityToasts({
                   mood={botMood}
                   artStyle={settings.artStyle}
                   dark={dark}
+                  alabaster={alabaster}
                   size={28}
                   animOverride={isChatroom ? 'phb-collab-speak' : undefined}
                   deepseekPersona={settings.deepseekPersona}

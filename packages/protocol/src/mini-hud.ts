@@ -26,11 +26,29 @@ export const MiniHudFormFactorSchema = z.preprocess(
 );
 export type MiniHudFormFactor = z.infer<typeof RawMiniHudFormFactorEnum>;
 
-export const MiniHudArtStyleSchema = z.enum(['vector', 'pixel', 'logo-only']);
-export type MiniHudArtStyle = z.infer<typeof MiniHudArtStyleSchema>;
+export const MINI_HUD_ART_STYLES = ['glyph', 'vector', 'pixel', 'logo-only'] as const;
+const RawMiniHudArtStyleEnum = z.enum(MINI_HUD_ART_STYLES);
 
-export const MiniHudSkinSchema = z.enum(['porcelain', 'obsidian', 'system']);
-export type MiniHudSkin = z.infer<typeof MiniHudSkinSchema>;
+export const MiniHudArtStyleSchema = z.preprocess(
+  (val) =>
+    typeof val === 'string' && (MINI_HUD_ART_STYLES as readonly string[]).includes(val)
+      ? val
+      : 'glyph',
+  RawMiniHudArtStyleEnum
+);
+export type MiniHudArtStyle = z.infer<typeof RawMiniHudArtStyleEnum>;
+
+export const MINI_HUD_SKINS = ['alabaster', 'porcelain', 'obsidian', 'system'] as const;
+const RawMiniHudSkinEnum = z.enum(MINI_HUD_SKINS);
+
+export const MiniHudSkinSchema = z.preprocess(
+  (val) =>
+    typeof val === 'string' && (MINI_HUD_SKINS as readonly string[]).includes(val)
+      ? val
+      : 'alabaster',
+  RawMiniHudSkinEnum
+);
+export type MiniHudSkin = z.infer<typeof RawMiniHudSkinEnum>;
 
 export const MiniHudEdgeSchema = z.enum(['left', 'right', 'top', 'bottom']);
 export type MiniHudEdge = z.infer<typeof MiniHudEdgeSchema>;
@@ -74,8 +92,8 @@ export const DEFAULT_MINI_HUD_AGENTS: string[] = [
 export const MiniHudSettingsSchema = z.object({
   visibility: MiniHudVisibilityModeSchema.default('on-minimize'),
   formFactor: MiniHudFormFactorSchema.default('edge-capsule'),
-  artStyle: MiniHudArtStyleSchema.default('vector'),
-  skin: MiniHudSkinSchema.default('porcelain'),
+  artStyle: MiniHudArtStyleSchema.default('glyph'),
+  skin: MiniHudSkinSchema.default('alabaster'),
   edge: MiniHudEdgeSchema.default('right'),
   edgeOffsetPercent: z.number().min(0).max(100).default(50),
   visibleAgents: z.array(AgentIdSchema).default(DEFAULT_MINI_HUD_AGENTS),

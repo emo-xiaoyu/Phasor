@@ -728,6 +728,14 @@ export function App() {
     const desktop = window.phasorDesktop;
     if (!desktop?.onMiniHudNavigate) return;
     return desktop.onMiniHudNavigate((payload) => {
+      if (payload.openArena) {
+        closeSettings();
+        closeAuthModal();
+        setShowCreateModal(false);
+        setShowCommandPalette(false);
+        setShowArenaModal(true);
+        return;
+      }
       if (payload.openSettingsTab === 'miniHud') {
         closeAuthModal();
         setShowCreateModal(false);

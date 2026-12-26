@@ -598,6 +598,107 @@
   overflow: hidden;
 }
 
+/* Precision Brand Glyph, Porcelain Silk Filament, Soundwave Equalizer & Zen Edge */
+@keyframes phbGlyphBreathe {
+  0%, 100% { transform: scale(0.95); }
+  50% { transform: scale(1.06); }
+}
+
+@keyframes phbGlyphOrbit {
+  from { transform: rotate(0deg) translateX(7.6px) rotate(0deg); }
+  to { transform: rotate(360deg) translateX(7.6px) rotate(-360deg); }
+}
+
+@keyframes phbGlyphFlip {
+  0%, 12% { transform: translateY(0) rotate(0deg); }
+  48% { transform: translateY(-3.8px) rotate(180deg); }
+  86%, 100% { transform: translateY(0) rotate(360deg); }
+}
+
+@keyframes phbSilkDash {
+  from { stroke-dashoffset: 270; }
+  to { stroke-dashoffset: 0; }
+}
+
+@keyframes phbSilkSender {
+  0%, 100% { transform: translateX(0) scale(1); }
+  22% { transform: translateX(2.6px) scale(1.04); }
+  45% { transform: translateX(0) scale(1); }
+}
+
+@keyframes phbSilkReceiver {
+  0%, 54%, 100% { transform: scale(1); }
+  68% { transform: scale(1.07); }
+  82% { transform: scale(0.98); }
+}
+
+@keyframes phbSilkArrival {
+  0%, 52% { transform: scale(0.7); opacity: 0; }
+  60% { opacity: 0.68; }
+  92%, 100% { transform: scale(1.68); opacity: 0; }
+}
+
+@keyframes phbEqBar1 {
+  0%, 100% { transform: scaleY(0.32); }
+  45% { transform: scaleY(1); }
+}
+
+@keyframes phbEqBar2 {
+  0%, 100% { transform: scaleY(0.96); }
+  50% { transform: scaleY(0.28); }
+}
+
+@keyframes phbEqBar3 {
+  0%, 100% { transform: scaleY(0.46); }
+  35% { transform: scaleY(0.92); }
+  75% { transform: scaleY(0.26); }
+}
+
+@keyframes phbZenBreathe {
+  0%, 100% { opacity: 0.56; transform: scaleY(0.96); }
+  50% { opacity: 0.94; transform: scaleY(1.04); }
+}
+
+@keyframes phbZenBreatheH {
+  0%, 100% { opacity: 0.56; transform: scaleX(0.96); }
+  50% { opacity: 0.94; transform: scaleX(1.04); }
+}
+
+@keyframes phbDropTargetPulse {
+  0%, 100% { transform: scale(1.06); }
+  50% { transform: scale(1.13); }
+}
+
+@keyframes phbApprovalNudge {
+  0% { transform: translateX(0); }
+  20% { transform: translateX(-2px); }
+  40% { transform: translateX(2px); }
+  60% { transform: translateX(-1px); }
+  80% { transform: translateX(1px); }
+  100% { transform: translateX(0); }
+}
+
+.phb-svg-origin { transform-box: fill-box; transform-origin: center; }
+.phb-glyph-spin-med { transform-box: fill-box; transform-origin: center; animation: phbSpin360 3.6s linear infinite; }
+.phb-glyph-spin-slow { transform-box: fill-box; transform-origin: center; animation: phbSpin360 9s linear infinite; }
+.phb-glyph-breathe { transform-box: fill-box; transform-origin: center; animation: phbGlyphBreathe 2.6s ease-in-out infinite; }
+.phb-glyph-orbit { animation: phbGlyphOrbit 2.1s linear infinite; }
+.phb-glyph-flip { transform-box: fill-box; transform-origin: center; animation: phbGlyphFlip 1.8s cubic-bezier(0.22, 1, 0.36, 1) infinite; }
+
+.phb-silk-dash { animation: phbSilkDash 2.2s linear infinite; }
+.phb-silk-sender { animation: phbSilkSender 2.6s cubic-bezier(0.22, 1, 0.36, 1) infinite; }
+.phb-silk-receiver { animation: phbSilkReceiver 2.6s cubic-bezier(0.22, 1, 0.36, 1) infinite; }
+.phb-silk-arrival { transform-box: fill-box; transform-origin: center; animation: phbSilkArrival 2.6s cubic-bezier(0.16, 1, 0.3, 1) infinite; }
+
+.phb-eq-1 { transform-box: fill-box; transform-origin: bottom; animation: phbEqBar1 0.84s ease-in-out infinite; }
+.phb-eq-2 { transform-box: fill-box; transform-origin: bottom; animation: phbEqBar2 0.72s ease-in-out infinite; }
+.phb-eq-3 { transform-box: fill-box; transform-origin: bottom; animation: phbEqBar3 0.94s ease-in-out infinite; }
+
+.phb-zen-breathe-v { animation: phbZenBreathe 3.4s ease-in-out infinite; }
+.phb-zen-breathe-h { animation: phbZenBreatheH 3.4s ease-in-out infinite; }
+.phb-drop-pulse { animation: phbDropTargetPulse 0.95s ease-in-out infinite; }
+.phb-approval-nudge { animation: phbApprovalNudge 380ms cubic-bezier(0.22, 1, 0.36, 1); }
+
 @media (prefers-reduced-motion: reduce) {
   [class*="phb-"] {
     animation-duration: 0.01ms !important;

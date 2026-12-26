@@ -236,12 +236,14 @@ declare global {
         taskId?: string | null;
         botGroupId?: string | null;
         openSettingsTab?: string | null;
+        openArena?: boolean;
       }) => Promise<boolean>;
       onMiniHudNavigate?: (
         callback: (payload: {
           taskId?: string | null;
           botGroupId?: string | null;
           openSettingsTab?: string | null;
+          openArena?: boolean;
         }) => void
       ) => () => void;
     };

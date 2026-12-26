@@ -12,12 +12,20 @@ describe('MiniHudSettingsSchema', () => {
     const parsed = MiniHudSettingsSchema.parse({});
     expect(parsed.visibility).toBe('on-minimize');
     expect(parsed.formFactor).toBe('edge-capsule');
-    expect(parsed.artStyle).toBe('vector');
-    expect(parsed.skin).toBe('porcelain');
+    expect(parsed.artStyle).toBe('glyph');
+    expect(parsed.skin).toBe('alabaster');
     expect(parsed.edge).toBe('right');
     expect(parsed.idleDisplay).toBe('logo');
     expect(parsed.deepseekPersona).toBe('whale-girl');
     expect(parsed.visibleAgents).toEqual(DEFAULT_MINI_HUD_AGENTS);
+  });
+
+  it('preserves explicit vector, pixel, logo-only artStyles and porcelain/obsidian skins', () => {
+    expect(MiniHudSettingsSchema.parse({ artStyle: 'vector' }).artStyle).toBe('vector');
+    expect(MiniHudSettingsSchema.parse({ artStyle: 'pixel' }).artStyle).toBe('pixel');
+    expect(MiniHudSettingsSchema.parse({ artStyle: 'logo-only' }).artStyle).toBe('logo-only');
+    expect(MiniHudSettingsSchema.parse({ skin: 'porcelain' }).skin).toBe('porcelain');
+    expect(MiniHudSettingsSchema.parse({ skin: 'obsidian' }).skin).toBe('obsidian');
   });
 
   it('accepts sleeping-bot idleDisplay mode', () => {
