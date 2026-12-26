@@ -20,12 +20,13 @@
   <img src="https://img.shields.io/badge/React-19-0EA5E9?style=flat-square&logo=react&logoColor=white" alt="React 19" />
   <img src="https://img.shields.io/badge/Electron-34-47848F?style=flat-square&logo=electron&logoColor=white" alt="Electron 34" />
   <img src="https://img.shields.io/badge/Unified_ACP-v1.0-10B981?style=flat-square" alt="Unified ACP v1.0" />
-  <img src="https://img.shields.io/badge/Built--in_MCP-55_Tools-6366F1?style=flat-square" alt="Built-in MCP 55 Tools" />
+  <img src="https://img.shields.io/badge/Built--in_MCP-66_Tools-6366F1?style=flat-square" alt="Built-in MCP 66 Tools" />
 </p>
 
 <p>
   <a href="#-multi-platform-downloads">Downloads &amp; Mobile Apps</a> ·
   <a href="#-live-walkthroughs">Walkthroughs</a> ·
+  <a href="#1-desktop-floating-agent-hub-mini-hud--silk-filament-collaboration-theater">Desktop Agent Hub</a> ·
   <a href="#-key-features--screenshots">Features &amp; Remote Control</a> ·
   <a href="#-supported-agent-engines">Agent Matrix</a> ·
   <a href="#-built-in-mcp--skills-foundation">MCP &amp; Skills</a> ·
@@ -96,11 +97,24 @@ Download ready-to-run desktop installers (bundled with the standalone local back
 
 ## ✨ Key Features & Screenshots
 
-### 1. Multi-Agent Orchestration 2.0: Parallel · Pipeline · Staged DAG · Critic Loop
+### 1. Desktop Floating Agent Hub (Mini HUD) & Silk-Filament Collaboration Theater
+
+- **13 Brand Glyphs & Living Bots across 4 Art Styles**: Keep your agent team alive on your desktop edge whenever Phasor is minimized or pinned always-on-top. Includes bespoke vector glyphs and living characters for **Claude, Codex, DeepSeek, Antigravity, Gemini, Qwen, CodeBuddy, WorkBuddy, Grok, OpenCode, Pi, OMP, and Kimi** across **Brand Glyph, Porcelain Mascot, Crisp Pixel, and Official Logo** modes — complete with 8 real-time states (`idle / working / thinking / approval / done / error / sleeping / playful`) and global cursor eye-tracking.
+- **8 Curated Edge-Docked Form Factors**: Switch instantaneously between **Edge Capsule**, **Dynamic Island**, **Desk Pet Strip**, **Magnetic Dial**, **Orbit Cluster**, **Mercury Drop** (liquid SVG metaball fusion), **Fanned Deck**, and **Flip Placard**, docked to any screen edge with automatic 4px magnetic breathing fold when idle.
+- **Silk-Filament Multi-Agent Collaboration Theater**: Watch live optical silk-filament animations whenever agents trigger **Inline Delegation**, **Bead Handoff**, **Multi-Way Fan-Out**, or **Voiceprint Roundtable** discussions.
+- **Zero-Context-Switch Floating Controls**: Drag & drop text or files directly onto any floating agent to dispatch background runs, `Shift+Click` multiple agents to launch parallel delegation or **Agent Arena**, approve tool permissions & answer HITL questions in place, merge collaborative sub-topics back to `main`, chime directly into Agent Chatrooms, and monitor live 5h/weekly quota rings & activity toasts.
+
+<div align="center">
+  <img src="./docs/assets/screenshot-agent-hub.png" alt="Phasor Desktop Floating Agent Hub, Silk-Filament Collaboration Stage and 8 Curated Forms" width="100%" />
+</div>
+
+---
+
+### 2. Multi-Agent Orchestration 2.0, AI Agent Arena & Automated PR/CI Loop
 
 - **Four Orchestration Topologies**: Run agents in **Parallel (`parallel`)**, **Sequential Pipeline (`pipeline`)**, **Staged Fan-Out/Fan-In DAG (`dag`)**, or **Bounded Critic Revision Loops (`loop`)** via manual `@claude @codex @omp` mentions or autonomous `phasor_delegate_agents` calls.
-- **Explicit Topology Priority & Explainability**: Explicit user routing instructions always take precedence, with `Directed` / `Autonomous` rationale badges and optical connection curves linking the coordinator to each delegated stage.
-- **Isolated Collaborative Sub-Topics (`+ New Sub-Topic`)**: Spawn parallel code-editing workers in shared-parent directories or isolated Git Worktrees (`phasor/sub-*` branches) with conflict-free merge back to `main`.
+- **AI Agent Arena (`ArenaModal`)**: Dispatch the same requirement to 2–3 engines concurrently in isolated Git Worktrees with automated test verification, compare unified diffs, test pass badges, wall-clock duration, and token cost side by side, and adopt the winning implementation into `main` while cleaning up remaining worktrees in one click.
+- **Isolated Collaborative Sub-Topics & One-Click PR + Live CI Auto-Fix**: Spawn parallel code-editing workers in isolated Git Worktrees (`phasor/sub-*` branches), draft & open GitHub/GitLab Pull Requests directly from the workbench, monitor live CI checks, and automatically feed failing CI logs back to your active agent for fix-and-push recovery.
 
 <div align="center">
   <img src="./docs/assets/screenshot-delegation-drawer.png" alt="Phasor Staged DAG Inline Delegation View" width="100%" />
@@ -108,9 +122,9 @@ Download ready-to-run desktop installers (bundled with the standalone local back
 
 ---
 
-### 2. Remote Control, Zero-Config HTTPS Tunnels & Native Android / iOS Apps
+### 3. Remote Control, Zero-Config HTTPS Tunnels & Native Android / iOS Apps
 
-- **Phone-to-Desktop Live Control**: Monitor live desktop Agent streams, approve tool permissions, answer HITL clarification questions, follow up on inline delegations, manage collaborative sub-topics, review colored Git diffs, and dispatch new desktop tasks from your phone — while all Agents, Git worktrees, and local tools execute securely on your desktop workstation.
+- **Phone-to-Desktop Live Control**: Monitor live desktop Agent streams, approve tool permissions & Browser Origin Guard prompts, trigger remote emergency stop, answer HITL clarification questions, follow up on inline delegations, manage collaborative sub-topics, review colored Git diffs, and dispatch new desktop tasks from your phone — while all Agents, Git worktrees, and local tools execute securely on your desktop workstation.
 - **One-Click Remote Access & 6-Digit QR Pairing**: Hot-switch between **LAN Direct Access**, **Cloudflare Quick / Fixed-Domain HTTPS Tunnel** (zero-config `cloudflared` setup), and **Tailscale Serve HTTPS** with zero daemon restart, protected by 5-minute single-use QR pairing codes, per-device revocation, HttpOnly cookie sessions, and one-time WebSocket tickets (`/api/auth/ws-ticket`).
 - **Native Companion Apps + Zero-Install PWA**: Native **Android** (Kotlin + Jetpack Compose · Material 3 Expressive) and **iOS** (SwiftUI · Liquid Glass) apps ([`apps/mobile/`](./apps/mobile/README.md)) featuring hardware Keystore/Keychain token encryption, Face ID / Fingerprint lock, QR scanner, and Home Screen Widgets — alongside a responsive conversation-first Mobile Web / PWA.
 
@@ -120,10 +134,11 @@ Download ready-to-run desktop installers (bundled with the standalone local back
 
 ---
 
-### 3. Universal Inline Interactive Previews, Office Docs & Lossless Undo
+### 4. Universal Inline Previews, Browser Subagent HUD & Lossless Undo
 
-- **Rich Interactive Rendering Across All Engines**: Regardless of the active agent (**Antigravity, Claude Code, Codex CLI, Grok, WorkBuddy, CodeBuddy, OMP, OpenCode, Pi, DeepSeek Harness**, or custom ACP agents), chat streams natively render interactive `html-preview` / `html` / `jsx` / `mermaid` / `svg` / Three.js 3D cards, **Excel / Word / PowerPoint / PDF** previews, and local audio/video.
-- **Effortless Long-Session Navigation**: Floating **Turn Navigator**, one-click **Lossless Undo back to Composer** (restoring text + attachments while truncating downstream history/event tree), and on-demand right Inspector (`Files / Git / Process Tree / Browser / Terminal`).
+- **Rich Interactive Rendering Across All Engines**: Regardless of the active agent (**Antigravity, Claude Code, Codex CLI, Qwen Code, Grok, WorkBuddy, CodeBuddy, OMP, OpenCode, Pi, DeepSeek Harness**, or custom ACP agents), chat streams natively render interactive `html-preview` / `html` / `jsx` / `mermaid` / `svg` / Three.js 3D cards, **Excel / Word / PowerPoint / PDF** previews, and local audio/video.
+- **Live Browser Activity HUD & Reusable Recipes**: Built-in CDP browser workbench with live action HUD, Set-of-Mark (SoM) visual grounding, Origin Guard approvals, timeline drawer, and one-click recording of browser timelines into replayable `phasor_browser_recipes`.
+- **Effortless Long-Session Navigation**: Global **`Ctrl+K` Command Palette & Cross-Session Full-Text Search**, floating **Turn Navigator**, one-click **Lossless Undo back to Composer**, and zero-reflow 5-in-1 right Inspector (`Files / Git / Process Tree / Browser / Terminal`) with 120fps `rAF` splitter dragging.
 
 <div align="center">
   <img src="./docs/assets/screenshot-workbench-preview.png" alt="Universal Inline Interactive Preview and Turn Navigator" width="100%" />
@@ -131,9 +146,9 @@ Download ready-to-run desktop installers (bundled with the standalone local back
 
 ---
 
-### 4. Spatial Canvas: Multi-Engine Parallel Workspace
+### 5. Spatial Canvas: Multi-Engine Parallel Workspace
 
-An infinite 2D canvas powered by `@xyflow/react` where you can arrange live sessions across **Antigravity, Claude Code, Codex CLI, Grok, OMP, OpenCode, Pi CLI** side by side with real-time streaming outputs, inline previews, minimap navigation, layout presets, grouping, and broadcast controls.
+An infinite 2D canvas powered by `@xyflow/react` where you can arrange live sessions across **Antigravity, Claude Code, Codex CLI, Qwen Code, Grok, OMP, OpenCode, Pi CLI** side by side with real-time streaming outputs, inline previews, minimap navigation, layout presets, grouping, and daemon-backed canvas pipelines.
 
 <div align="center">
   <img src="./docs/assets/screenshot-canvas-view.png" alt="Spatial Canvas Multi-Engine Parallel Workspace" width="100%" />
@@ -141,9 +156,9 @@ An infinite 2D canvas powered by `@xyflow/react` where you can arrange live sess
 
 ---
 
-### 5. Kanban Board 2.0 & Safe Archive/Restore
+### 6. Kanban Board 2.0 & Safe Archive/Restore
 
-- **Kanban Board 2.0**: Four-column board (`Todo / Running / Review / Done`) with drag-to-run & auto-review column triggers, surfaced approval/error cards, project/agent swimlanes, Heartbeat patrols, and DAG workflows.
+- **Kanban Board 2.0**: Four-column board (`Todo / Running / Review / Done`) with crisp FLIP card reordering, drag-to-run & auto-review column triggers, surfaced approval/error cards, project/agent swimlanes, Heartbeat patrols, and visual DAG workflows with hard budget circuit breakers.
 - **Safe Archiving & Event Tree Forking**: Delete tasks with a clear **Archive (recoverable)** vs **Delete Permanently** choice, backed by full per-task JSONL event trees (`id → parentId`) for auditability and forking from any turn.
 
 <div align="center">
@@ -152,9 +167,10 @@ An infinite 2D canvas powered by `@xyflow/react` where you can arrange live sess
 
 ---
 
-### 6. Customizable Dispatch Icons & Minimal Porcelain Theme
+### 7. Warm Alabaster UI, Porcelain Silk Motion, Theme Packs & Local Plugin Studio
 
-Includes **8 signature Phasor dispatch orb icons** with live 4-state optical animations (`running / completed / failed / rate-limited`), 4 message bubble presets, and a clean minimal porcelain interface designed for long coding sessions.
+- **Warm Alabaster & Porcelain Silk Motion System**: Unified `#F6F4EF` Warm Alabaster porcelain surface system paired with high-damping, zero-wobble spring physics (`150ms–260ms`), zero-reflow spatial panel rails, shared-layout sliding pills, and full exit lifecycles across every modal, drawer, popover, and context menu.
+- **Zero-Code Theme Packs & Local Plugin Marketplace**: Switch between official porcelain theme packs (`Warm Alabaster`, `Studio Porcelain`, `Minimal Obsidian Porcelain`, `Liquid Glass`), or scaffold zero-PR local plugins & themes running inside an isolated worker host (bundled with Golden Batch engineering plugins: `arch-radar`, `dep-audit`, `pr-guard`, `api-studio`).
 
 <div align="center">
   <img src="./docs/assets/screenshot-settings-hub-icons.png" alt="Custom Dispatch Icons and Theme Settings" width="100%" />
@@ -162,7 +178,7 @@ Includes **8 signature Phasor dispatch orb icons** with live 4-state optical ani
 
 ---
 
-### 7. 12+ Engine Management, Isolated Account Pools & Usage Analytics
+### 8. 13+ Engine Management, Isolated Account Pools & Usage Analytics
 
 - **Unified Engines & Providers Hub**: Detect, install, and upgrade CLIs in one click; configure official OAuth, API keys, or in-memory third-party provider routing (`OpenAI` / `Anthropic` / `OpenAI Responses`) without mutating native CLI config files; monitor 5h/weekly quota windows with optional auto-fallback.
 - **Usage & Cost Analytics**: Local analytics for run counts, success rates, token consumption, 12-week activity heatmaps, and estimated **USD / CNY** cost with CSV/JSON export.
@@ -182,6 +198,7 @@ Includes **8 signature Phasor dispatch orb icons** with live 4-state optical ani
 | **Antigravity (`agy`)** | Tier A · Native ACP | ACP (recommended) / Native | Bidirectional approvals, thinking stream, 5h/weekly quota probes, native slash commands, multimodal |
 | **Claude Code** | Tier B · Hybrid Bridge | Native (recommended) / ACP Bridge | Thinking stream, subagent trace tracking, custom commands, provider routing, multi-account slots |
 | **Codex CLI** | Tier B · Hybrid Bridge | Native JSON-RPC / ACP Bridge | `app-server` bidirectional sessions, 5h/weekly quota probes, provider routing, approval interception |
+| **Qwen Code (`qwen`)** | Tier A · Native ACP | ACP | Standard ACP streaming, Agent Hub brand glyph/mascot, automatic Skills & MCP sync |
 | **Grok (`grok`)** | Tier A · Native ACP | ACP | Native ACP streaming, dynamic models & reasoning effort, official quota reset cards, provider routing |
 | **OMP (`omp`)** | Tier A · Native ACP | ACP | Native ACP streaming, built-in MCP & multimodal, low-latency orchestration |
 | **CodeBuddy** | Tier A · Native ACP | ACP | Native ACP streaming, quota/credit tracking, built-in MCP & inline preview |
@@ -189,23 +206,23 @@ Includes **8 signature Phasor dispatch orb icons** with live 4-state optical ani
 | **Kimi CLI** | Tier A · Native ACP | ACP | Native ACP integration, automatic Skills & MCP sync |
 | **Gemini CLI** | Tier A · Native ACP | ACP | Standard ACP, dynamic models & slash command discovery |
 | **OpenCode** | Tier A · Native ACP | ACP | Standard ACP, child-session step tracing, multi-vendor provider routing |
-| **Pi CLI** | Tier B · Hybrid Bridge | Native Stream | Live thinking stream, managed workbench extension (delegation, browser & computer control) |
+| **Pi CLI** | Tier B · Hybrid Bridge | Native Stream | Interactive OAuth login, live thinking stream, managed workbench extension (delegation, browser & computer control) |
 | **DeepSeek Harness (`dsh`)** | Tier A · Managed ACP | ACP / Native | Phasor-managed runtime, 20-round tool loop, vision, web search, browser & computer control |
-| **Custom ACP Agents** | Tier A · Custom ACP | Standard ACP | Add any third-party or in-house ACP agent from Settings with live handshake probing |
-| **Phasor Simulator** | Tier C · Built-in | Built-in | Zero-cost offline simulator for workflow testing, approvals, and regression checks |
+| **Custom ACP Agents** | Tier A · Custom ACP | Standard ACP | One-click presets (Goose, Augment, Cline, etc.) or custom ACP binaries with live handshake probing |
+| **Phasor Simulator** | Tier C · Built-in | Built-in | Zero-cost offline simulator for workflow testing, approvals, Arena, and regression checks |
 
 ---
 
 ## 🧩 Built-in MCP & Skills Foundation
 
-### Unified Built-in MCP Server: `phasor-workbench` (55 Tools)
+### Unified Built-in MCP Server: `phasor-workbench` (66 Tools)
 Mounted automatically on every agent launch (zero mutation to native configs), with optional one-click sync to native CLI configs in **Settings → MCP Hub**:
 
 - **Task & Board CRUD (10)**: `phasor_get_task_context`, `phasor_update_checklist`, `phasor_spawn_subtopic`, `phasor_advance_status`, `phasor_list_tasks`, `phasor_get_task`, `phasor_create_task`, `phasor_update_task_status`, `phasor_start_run`, `phasor_handover_task`
 - **Multi-Agent Delegation & Workers (4)**: `phasor_get_orchestration_guide`, `phasor_delegate_agents`, `phasor_spawn_worker`, `phasor_list_workers`
 - **Human-in-the-Loop Interactive Questions (1)**: `phasor_ask_user` (single/multi-select cards with recommended badges & custom input)
 - **Unified Web Search & Fetch (2)**: `phasor_web_search`, `phasor_web_fetch` (Tavily / Brave / Exa / Serper / Bocha / SearXNG / DuckDuckGo)
-- **Built-in Browser Automation (22)**: Native CDP compact AX snapshots (viewport / full-page / subtree, piercing iframes & OOPIFs), task-scoped isolated background tabs (`phasor_browser_tabs`), single-frame batch execution (`phasor_browser_batch`), isolated VM programmable script runner (`phasor_browser_run`), human-in-the-loop control handoff (`phasor_browser_handoff`), file upload/dialog/in-page fetch, reusable QA recipes (`phasor_browser_recipes`), click, type, select, drag, hover, press key, wait, inspect, scroll, eval, console logs, screenshot
+- **Built-in Browser Automation & Subagent (33)**: Autonomous `phasor_browser_subagent`, native CDP compact AX snapshots (viewport / full-page / subtree, piercing iframes & OOPIFs), Set-of-Mark screenshots & PDF export (`phasor_browser_pdf`), task-scoped background tabs (`phasor_browser_tabs`), single-frame batch execution (`phasor_browser_batch`), isolated VM script runner (`phasor_browser_run`), human-in-the-loop handoff (`phasor_browser_handoff`), network/console logs, device emulation, storage/downloads/clipboard/history/find/zoom, file upload/dialogs/in-page fetch, and timeline-recorded QA recipes (`phasor_browser_recipes`)
 - **Desktop Computer Control (12)**: Native Windows UI Automation / macOS Accessibility / Linux AT-SPI window listing, focus, UI tree, ref-based actions, screenshots, mouse/keyboard & clipboard with allowlist/denylist guardrails and global `Ctrl+Shift+X` emergency stop
 - **Skill Guides, Artifacts & Discovery (4)**: `phasor_get_skill_guide`, `phasor_list_artifacts`, `phasor_read_artifact`, `phasor_list_agents`
 
@@ -224,19 +241,19 @@ Mounted automatically on every agent launch (zero mutation to native configs), w
 
 ```text
 ┌──────────────────────────────────────────────────────────────────────────────┐
-│       Client Layer: Electron Desktop / Browser WebUI / Mobile / IM Bot       │
-│  (React 19 · Bot / Session / Task · Chat / Board / Canvas · 5-in-1 Inspector)│
+│    Client Layer: Electron Desktop (+ Agent Hub HUD) / WebUI / Mobile / Bot   │
+│  (React 19 · Porcelain Silk UI · Chat / Board / Canvas / Arena · Inspector)  │
 └────────────────────────────────────▲─────────────────────────────────────────┘
                                      │ HTTP + WebSocket (/ws & /ws/terminal)
 ┌────────────────────────────────────▼─────────────────────────────────────────┐
 │               Control Plane: @phasor/daemon (Hono + EventBus)                │
-│   Orchestration · Delegation · Sub-Topics · 55-Tool MCP · Worktree · PTY     │
+│  Orchestration · Arena · PR/CI Loop · 66-Tool MCP · Plugin Host · Worktree   │
 └────────────────────────────────────▲─────────────────────────────────────────┘
                                      │ Unified AdapterStreamEvent / AdapterDelta
 ┌────────────────────────────────────▼─────────────────────────────────────────┐
 │             Unified ACP-First Adapter Layer: @phasor/adapters                │
-│  [Tier A · Native/Custom ACP]  Antigravity / Grok / OMP / CodeBuddy / Kimi / │
-│                                Gemini / OpenCode / DSH / Custom ACP Agents   │
+│  [Tier A · Native/Custom ACP]  Antigravity / Qwen / Grok / OMP / CodeBuddy / │
+│                                Kimi / Gemini / OpenCode / DSH / Custom ACP   │
 │  [Tier B · Hybrid ACP Bridge]  Claude Code / Codex CLI / Pi CLI / WorkBuddy  │
 │  [Tier C · Built-in]           Phasor Simulator                              │
 └──────────────────────────────────────────────────────────────────────────────┘
@@ -244,13 +261,14 @@ Mounted automatically on every agent launch (zero mutation to native configs), w
 
 | Directory | Responsibility |
 | :--- | :--- |
-| [`packages/protocol/`](./packages/protocol/) | Single source of truth for Zod domain schemas and REST/WS contracts |
+| [`packages/protocol/`](./packages/protocol/) | Single source of truth for Zod domain schemas (`Task`, `Run`, `MiniHudSettings`, `ArenaSession`, `PluginManifest`) and REST/WS contracts |
 | [`packages/core/`](./packages/core/) | Atomic local persistence (`storage.ts`), JSONL event trees (`event-tree.ts`), Git Worktree isolation & merge (`worktree.ts`), handover builder |
-| [`packages/adapters/`](./packages/adapters/) | Unified ACP transport, CLI lifecycle & multi-account slots, quota probes, in-memory provider routing, and 12+ engine adapters |
+| [`packages/adapters/`](./packages/adapters/) | Unified ACP transport, CLI lifecycle & multi-account slots, quota probes, in-memory provider routing, and 13+ engine adapters |
+| [`packages/plugin-sdk/`](./packages/plugin-sdk/) | Typed SDK for zero-PR local plugins, MCP tool extensions, Inspector views, and declarative porcelain theme packs |
 | [`packages/client-sdk/`](./packages/client-sdk/) | Shared HTTP / WebSocket client SDK |
-| [`apps/daemon/`](./apps/daemon/) | Standalone Node.js control plane (Hono REST + `ws`, built-in MCP server, orchestration/browser/computer/search services, Bot controller) |
-| [`apps/web/`](./apps/web/) | React 19 + Vite + Tailwind CSS v4 + Zustand unified workbench UI (English / Simplified Chinese) |
-| [`apps/desktop/`](./apps/desktop/) | Thin Electron 34 shell managing the detached background daemon, native CDP browser engine, and tray lifecycle |
+| [`apps/daemon/`](./apps/daemon/) | Standalone Node.js control plane (Hono REST + `ws`, 66-tool MCP server, Arena, PR/CI auto-fix, isolated plugin worker host, Bot controller) |
+| [`apps/web/`](./apps/web/) | React 19 + Vite + Tailwind CSS v4 + Zustand unified workbench & Agent Hub UI (English / Simplified Chinese) |
+| [`apps/desktop/`](./apps/desktop/) | Thin Electron 34 shell managing the detached background daemon, floating Agent Hub Mini HUD window, native CDP browser engine, and tray lifecycle |
 | [`apps/mobile/`](./apps/mobile/README.md) | Native Android (Kotlin + Jetpack Compose M3) and iOS (SwiftUI Liquid Glass) companion apps |
 | [`docs/ACP_STANDARD.md`](./docs/ACP_STANDARD.md) | Phasor Unified ACP Standard (v1.0) |
 | [`docs/PROJECT_PLAN.md`](./docs/PROJECT_PLAN.md) | Product roadmap and milestone definitions |
@@ -262,7 +280,7 @@ Mounted automatically on every agent launch (zero mutation to native configs), w
 ### Prerequisites
 - **Node.js** `>= 22.0.0`
 - **pnpm** `>= 9.0.0`
-- **Git** (for Worktree isolation, branch merging, and diff review)
+- **Git** (for Worktree isolation, Agent Arena, branch merging, and diff review)
 
 ### 1. Clone & Build
 
@@ -274,7 +292,7 @@ pnpm build
 pnpm typecheck
 ```
 
-### 2. Launch the Electron Desktop App (Auto-Spawns Detached Daemon)
+### 2. Launch the Electron Desktop App (Auto-Spawns Detached Daemon & Agent Hub)
 
 ```bash
 pnpm dev:desktop
@@ -304,7 +322,7 @@ pnpm dist:desktop
 
 - **Local-First & Zero Telemetry**: All tasks, event trees, memories, and encrypted credentials stay strictly in `~/.phasor`. Phasor never uploads code, API keys, or account data to third-party servers.
 - **In-Memory Credential Injection**: Account `envOverrides`, third-party provider API keys, and Bot IM tokens are injected only into targeted subprocess memory and never written to logs, JSONL trees, or native CLI configs.
-- **Workspace & Desktop Guardrails**: File reads/writes enforce strict worktree path validation; desktop computer control is opt-in, protected by process denylists/allowlists, approval prompts, and a global `Ctrl+Shift+X` emergency stop hotkey.
+- **Workspace, Browser & Desktop Guardrails**: File reads/writes and local plugins enforce strict workspace sandbox boundaries; Browser automation includes Origin Guard domain approvals synced across desktop and mobile; desktop computer control is opt-in, protected by process denylists/allowlists, approval prompts, and a global `Ctrl+Shift+X` emergency stop hotkey.
 
 ---
 
