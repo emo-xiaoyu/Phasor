@@ -503,7 +503,7 @@ function migratePersistedState(parsed: Partial<PersistedState>): {
         ...(parsed.settings?.voice ?? {})
       },
       miniHud: (() => {
-        const merged = {
+        let merged = {
           ...DEFAULT_SETTINGS.miniHud,
           ...(parsed.settings?.miniHud ?? {}),
           visibleAgents: Array.isArray(parsed.settings?.miniHud?.visibleAgents)
@@ -515,10 +515,21 @@ function migratePersistedState(parsed: Partial<PersistedState>): {
         )?.artStyleDefaultVersion;
         if (rawArtVer !== 2) {
           migrated = true;
-          return {
+          merged = {
             ...merged,
             artStyle: merged.artStyle === 'glyph' ? 'vector' : merged.artStyle,
             artStyleDefaultVersion: 2
+          };
+        }
+        const rawIdleVer = (
+          parsed.settings?.miniHud as { idleDisplayDefaultVersion?: number } | undefined
+        )?.idleDisplayDefaultVersion;
+        if (rawIdleVer !== 2) {
+          migrated = true;
+          merged = {
+            ...merged,
+            idleDisplay: merged.idleDisplay === 'logo' ? 'sleeping-bot' : merged.idleDisplay,
+            idleDisplayDefaultVersion: 2
           };
         }
         return merged;

@@ -766,8 +766,8 @@ export function MiniHudTab() {
             <div className="grid grid-cols-2 gap-1.5">
               {(
                 [
-                  { id: 'logo', label: t.miniHud.idleDisplayLogo },
-                  { id: 'sleeping-bot', label: t.miniHud.idleDisplayBot }
+                  { id: 'sleeping-bot', label: t.miniHud.idleDisplayBot },
+                  { id: 'logo', label: t.miniHud.idleDisplayLogo }
                 ] as Array<{ id: MiniHudIdleDisplay; label: string }>
               ).map((opt) => (
                 <button

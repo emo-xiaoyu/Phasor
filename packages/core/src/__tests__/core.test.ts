@@ -287,6 +287,43 @@ describe('PhasorStore', () => {
     const pixelStore = new PhasorStore(dirPixel);
     expect(pixelStore.getSettings().miniHud.artStyle).toBe('pixel');
     expect(pixelStore.getSettings().miniHud.artStyleDefaultVersion).toBe(2);
+    expect(pixelStore.getSettings().miniHud.idleDisplay).toBe('sleeping-bot');
+    expect(pixelStore.getSettings().miniHud.idleDisplayDefaultVersion).toBe(2);
+  });
+
+  it('migrates legacy miniHud logo idleDisplay to sleeping-bot once while preserving explicit logo choice', () => {
+    const dir = makeTempDir();
+    fs.writeFileSync(
+      path.join(dir, 'state.json'),
+      JSON.stringify({
+        schemaVersion: 2,
+        tasks: [],
+        runs: [],
+        artifacts: [],
+        quotaProfiles: [],
+        settings: {
+          miniHud: {
+            artStyle: 'pixel',
+            artStyleDefaultVersion: 2,
+            idleDisplay: 'logo'
+          }
+        }
+      }),
+      'utf8'
+    );
+
+    const store = new PhasorStore(dir);
+    expect(store.getSettings().miniHud.artStyle).toBe('pixel');
+    expect(store.getSettings().miniHud.idleDisplay).toBe('sleeping-bot');
+    expect(store.getSettings().miniHud.idleDisplayDefaultVersion).toBe(2);
+
+    // Subsequent explicit user selection of logo must persist across restarts
+    const next = store.getSettings();
+    next.miniHud.idleDisplay = 'logo';
+    store.saveSettings(next);
+    const reloaded = new PhasorStore(dir);
+    expect(reloaded.getSettings().miniHud.idleDisplay).toBe('logo');
+    expect(reloaded.getSettings().miniHud.idleDisplayDefaultVersion).toBe(2);
   });
 
   it('preserves workbuddy tasks, sessionIds, profiles, and provider targets across restarts', () => {
