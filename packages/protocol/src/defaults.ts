@@ -236,7 +236,8 @@ export const DEFAULT_SETTINGS: PhasorSettings = {
     opacity: 96,
     scale: 100,
     deepseekPersona: 'whale-girl',
-    idleDisplay: 'logo'
+    idleDisplay: 'sleeping-bot',
+    idleDisplayDefaultVersion: 2
   },
   general: {
     surfaceTheme: 'porcelain',

@@ -106,6 +106,7 @@ export const MiniHudSettingsSchema = z.object({
   opacity: z.number().min(40).max(100).default(96),
   scale: z.number().min(80).max(140).default(100),
   deepseekPersona: MiniHudDeepSeekPersonaSchema.default('whale-girl'),
-  idleDisplay: MiniHudIdleDisplaySchema.default('logo')
+  idleDisplay: MiniHudIdleDisplaySchema.default('sleeping-bot'),
+  idleDisplayDefaultVersion: z.number().int().default(2)
 });
 export type MiniHudSettings = z.infer<typeof MiniHudSettingsSchema>;

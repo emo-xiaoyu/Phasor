@@ -219,7 +219,8 @@ describe('Mini HUD Living Bot catalog & state resolver', () => {
       settings: {
         ...DEFAULT_SETTINGS.miniHud,
         visibleAgents: ['claude', 'codex', 'dsh', 'gemini', 'qwen', 'kimi'],
-        displayFilter: 'pinned'
+        displayFilter: 'pinned',
+        idleDisplay: 'logo'
       },
       agents: [],
       tasks,
@@ -349,8 +350,7 @@ describe('Mini HUD Living Bot catalog & state resolver', () => {
     const snapshots = resolveMiniHudAgentSnapshots({
       settings: {
         ...DEFAULT_SETTINGS.miniHud,
-        visibleAgents: ['claude', 'kimi'],
-        idleDisplay: 'sleeping-bot'
+        visibleAgents: ['claude', 'kimi']
       },
       agents: [],
       tasks: [older, active, archived],

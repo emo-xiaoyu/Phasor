@@ -16,7 +16,8 @@ describe('MiniHudSettingsSchema', () => {
     expect(parsed.artStyleDefaultVersion).toBe(2);
     expect(parsed.skin).toBe('alabaster');
     expect(parsed.edge).toBe('right');
-    expect(parsed.idleDisplay).toBe('logo');
+    expect(parsed.idleDisplay).toBe('sleeping-bot');
+    expect(parsed.idleDisplayDefaultVersion).toBe(2);
     expect(parsed.deepseekPersona).toBe('whale-girl');
     expect(parsed.visibleAgents).toEqual(DEFAULT_MINI_HUD_AGENTS);
   });
@@ -29,9 +30,11 @@ describe('MiniHudSettingsSchema', () => {
     expect(MiniHudSettingsSchema.parse({ skin: 'obsidian' }).skin).toBe('obsidian');
   });
 
-  it('accepts sleeping-bot idleDisplay mode', () => {
-    const parsed = MiniHudSettingsSchema.parse({ idleDisplay: 'sleeping-bot' });
-    expect(parsed.idleDisplay).toBe('sleeping-bot');
+  it('accepts explicit logo and sleeping-bot idleDisplay modes', () => {
+    expect(MiniHudSettingsSchema.parse({ idleDisplay: 'logo' }).idleDisplay).toBe('logo');
+    expect(MiniHudSettingsSchema.parse({ idleDisplay: 'sleeping-bot' }).idleDisplay).toBe(
+      'sleeping-bot'
+    );
   });
 
   it('supports all 8 curated switchable form factors and falls back cleanly from legacy forms', () => {
