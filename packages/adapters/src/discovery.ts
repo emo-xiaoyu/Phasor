@@ -3395,7 +3395,7 @@ export async function redeemOfficialQuotaResetCard(
           jsonrpc: '2.0',
           id: 1,
           method: 'initialize',
-          params: { clientInfo: { name: 'phasor', version: '4.5.0' } }
+          params: { clientInfo: { name: 'phasor', version: '4.6.0' } }
         })}\n`
       );
     });

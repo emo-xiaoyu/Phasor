@@ -17,6 +17,15 @@
       "category": "developer",
       "versions": [
         {
+          "version": "4.6.0",
+          "buildVersion": "11",
+          "date": "2026-12-27",
+          "localizedDescription": "Phasor v4.6.0: Restored Porcelain Critter vector mascots and Breathing Standby idle mode as Agent Hub defaults (with automatic one-time migration), Electron 34 SQLite CLI fallback for DB Lens, SVG mXSS & CDP/plugin/MCP security hardening, adapter & storage reliability fixes across 36 audited issues, and refreshed Agent Hub README showcase.",
+          "downloadURL": "https://github.com/emo-xiaoyu/Phasor/releases/download/v4.6.0/Phasor-4.6.0-ios-unsigned.ipa",
+          "size": 5280000,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "4.5.0",
           "buildVersion": "10",
           "date": "2026-12-26",
