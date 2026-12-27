@@ -54,7 +54,7 @@
   <img src="./docs/assets/screenshot-agent-hub-showcase-en.png" alt="Phasor Desktop Floating Agent Hub — Clean Showcase of Desk Pet Strip and Edge Capsule" width="100%" />
 </div>
 
-- **🐾 Desk Pet Strip (Taskbar-Docked)**: Borderless living porcelain bots (**Claude, Codex, Antigravity, DeepSeek, Gemini, Qwen**, and 7 more engines) perched cleanly above your taskbar with real-time moods (`idle / working / thinking / approval / done / error / sleeping / playful`), cursor eye-tracking, floating `+N -M` live diff pills, activity toasts, and direct drag-and-drop file/text dispatch.
+- **🐾 Desk Pet Strip (Taskbar-Docked)**: Borderless **Brand Glyph** agents (**Claude, Codex, Antigravity, DeepSeek, Gemini, CodeBuddy**, and 7 more engines) perched cleanly above your taskbar with real-time moods (`idle / working / thinking / approval / done / error / sleeping / playful`), cursor eye-tracking, floating `+N -M` live diff pills, activity toasts, and direct drag-and-drop file/text dispatch.
 - **💊 Edge Capsule (Side-Edge Docked)**: A whisper-slim vertical/horizontal pill docked to any screen edge featuring bespoke **Brand Glyphs**, live **5h / weekly quota rings**, Silk-Filament delegation arcs, and an instant pop-out card for **one-click tool approvals, HITL answers, session switching, and quick replies** — zero window switching while you code.
 - **✨ 13 Agents · 4 Art Styles · 8 Curated Forms**: Switch anytime across **Brand Glyph, Porcelain Mascot, Crisp Pixel, and Official Logo** styles, `Shift+Click` multiple agents to launch parallel delegation or **Agent Arena**, or switch to 6 additional forms (**Dynamic Island, Magnetic Dial, Orbit Cluster, Mercury Drop, Fanned Deck, Flip Placard**) with automatic 4px magnetic breathing fold when idle.
 
