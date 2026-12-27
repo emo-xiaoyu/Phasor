@@ -112,6 +112,56 @@ export class WorkspaceFilesCache {
   }
 }
 
+function isOutsideRelativePath(rel: string): boolean {
+  return rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel);
+}
+
+function resolveRealPathWithNonExistentTail(targetPath: string): string | null {
+  let cur = path.resolve(targetPath);
+  const tailSegments: string[] = [];
+  for (;;) {
+    let lstat: fs.Stats | null = null;
+    try {
+      lstat = fs.lstatSync(cur);
+    } catch {
+      lstat = null;
+    }
+    if (lstat) {
+      break;
+    }
+    const parent = path.dirname(cur);
+    if (parent === cur) return null;
+    tailSegments.unshift(path.basename(cur));
+    cur = parent;
+  }
+  try {
+    const realExisting = fs.realpathSync(cur);
+    return tailSegments.length > 0 ? path.join(realExisting, ...tailSegments) : realExisting;
+  } catch {
+    return null;
+  }
+}
+
+const BLOCKED_DEFAULT_OPEN_EXTENSIONS = new Set([
+  '.exe',
+  '.bat',
+  '.cmd',
+  '.ps1',
+  '.vbs',
+  '.vbe',
+  '.js',
+  '.jse',
+  '.wsf',
+  '.wsh',
+  '.hta',
+  '.msi',
+  '.scr',
+  '.com',
+  '.lnk',
+  '.command',
+  '.app'
+]);
+
 export function resolveSafeWorktreeTarget(
   task: Task | undefined,
   relPath: string
@@ -122,7 +172,7 @@ export function resolveSafeWorktreeTarget(
   if (!cleaned) return null;
   const resolved = path.resolve(root, cleaned);
   const rel = path.relative(root, resolved);
-  if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) {
+  if (!rel || isOutsideRelativePath(rel)) {
     return null;
   }
   const segments = rel.split(/[\\/]/).filter(Boolean);
@@ -133,15 +183,12 @@ export function resolveSafeWorktreeTarget(
   if (fs.existsSync(root)) {
     try {
       const realRoot = fs.realpathSync(root);
-      let cur = resolved;
-      while (!fs.existsSync(cur)) {
-        const parent = path.dirname(cur);
-        if (parent === cur) return null;
-        cur = parent;
-      }
-      const realCur = fs.realpathSync(cur);
-      const realRel = path.relative(realRoot, realCur);
-      if (realRel.startsWith('..') || path.isAbsolute(realRel)) {
+      const realTarget = resolveRealPathWithNonExistentTail(resolved);
+      if (!realTarget) return null;
+      const normRoot = process.platform === 'win32' ? realRoot.toLowerCase() : realRoot;
+      const normTarget = process.platform === 'win32' ? realTarget.toLowerCase() : realTarget;
+      const realRel = path.relative(normRoot, normTarget);
+      if (isOutsideRelativePath(realRel)) {
         return null;
       }
     } catch {
@@ -172,13 +219,15 @@ export function readTaskArtifactFile(task: Task | undefined, relFilePath: string
   for (const root of allowedRoots) {
     const resolved = path.isAbsolute(cleaned) ? path.resolve(cleaned) : path.resolve(root, cleaned);
     const rel = path.relative(root, resolved);
-    if (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) {
+    if (rel && !isOutsideRelativePath(rel)) {
       if (fs.existsSync(resolved) && fs.statSync(resolved).isFile()) {
         try {
           const realRoot = fs.realpathSync(root);
           const realTarget = fs.realpathSync(resolved);
-          const realRel = path.relative(realRoot, realTarget);
-          if (!realRel || realRel.startsWith('..') || path.isAbsolute(realRel)) {
+          const normRoot = process.platform === 'win32' ? realRoot.toLowerCase() : realRoot;
+          const normTarget = process.platform === 'win32' ? realTarget.toLowerCase() : realTarget;
+          const realRel = path.relative(normRoot, normTarget);
+          if (!realRel || isOutsideRelativePath(realRel)) {
             continue;
           }
           return fs.readFileSync(realTarget, 'utf8').slice(0, 262_144);
@@ -214,13 +263,15 @@ export function resolveTaskRawMediaFile(
     const normCand = process.platform === 'win32' ? candidate.toLowerCase() : candidate;
     const normRoot = process.platform === 'win32' ? root.toLowerCase() : root;
     const rel = path.relative(normRoot, normCand);
-    if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return false;
+    if (!rel || isOutsideRelativePath(rel)) return false;
     try {
       if (!fs.existsSync(normRoot) || !fs.existsSync(normCand)) return false;
       const realRoot = fs.realpathSync(normRoot);
       const realCand = fs.realpathSync(normCand);
-      const realRel = path.relative(realRoot, realCand);
-      return Boolean(realRel) && !realRel.startsWith('..') && !path.isAbsolute(realRel);
+      const normRealRoot = process.platform === 'win32' ? realRoot.toLowerCase() : realRoot;
+      const normRealCand = process.platform === 'win32' ? realCand.toLowerCase() : realCand;
+      const realRel = path.relative(normRealRoot, normRealCand);
+      return Boolean(realRel) && !isOutsideRelativePath(realRel);
     } catch {
       return false;
     }
@@ -472,24 +523,56 @@ export function openAllowedLocalPath(params: {
   }
 
   let resolved = path.resolve(params.targetPath);
-  const isInsideRoot = (candidate: string, root: string): boolean => {
-    const normCand = process.platform === 'win32' ? candidate.toLowerCase() : candidate;
-    const normRoot = process.platform === 'win32' ? root.toLowerCase() : root;
-    const rel = path.relative(normRoot, normCand);
-    return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+  const normalizeCmp = (p: string): string => (process.platform === 'win32' ? p.toLowerCase() : p);
+  const isLexicalInsideRoot = (candidate: string, root: string): boolean => {
+    const rel = path.relative(normalizeCmp(root), normalizeCmp(candidate));
+    return rel === '' || !isOutsideRelativePath(rel);
   };
-  const allowed =
-    knownPaths.has(resolved) || allowedRoots.some((root) => isInsideRoot(resolved, root));
+  const isRealInsideRoot = (candidate: string, root: string): boolean => {
+    if (!isLexicalInsideRoot(candidate, root)) return false;
+    if (!fs.existsSync(root)) return true;
+    const realCand = resolveRealPathWithNonExistentTail(candidate);
+    if (!realCand) return false;
+    try {
+      const realRoot = fs.realpathSync(root);
+      const realRel = path.relative(normalizeCmp(realRoot), normalizeCmp(realCand));
+      return realRel === '' || !isOutsideRelativePath(realRel);
+    } catch {
+      return false;
+    }
+  };
+
+  const normalizedKnown = new Set<string>();
+  for (const kp of knownPaths) {
+    const resolvedKp = path.resolve(kp);
+    normalizedKnown.add(normalizeCmp(resolvedKp));
+    if (fs.existsSync(resolvedKp)) {
+      try {
+        normalizedKnown.add(normalizeCmp(fs.realpathSync(resolvedKp)));
+      } catch {
+        // Ignore broken symlink in known paths
+      }
+    }
+  }
+
+  const realCandidate = resolveRealPathWithNonExistentTail(resolved);
+  const matchesKnown =
+    normalizedKnown.has(normalizeCmp(resolved)) &&
+    (realCandidate === null
+      ? !fs.existsSync(resolved)
+      : normalizedKnown.has(normalizeCmp(realCandidate)) ||
+        allowedRoots.some((root) => isRealInsideRoot(resolved, root)));
+  const allowed = matchesKnown || allowedRoots.some((root) => isRealInsideRoot(resolved, root));
   if (!allowed) return { ok: false, error: 'Path not allowed' };
 
   if (!fs.existsSync(resolved)) {
     for (const task of params.tasks) {
       const wt = path.resolve(task.worktreePath);
       const repo = path.resolve(task.repoPath);
-      if (isInsideRoot(resolved, wt) && fs.existsSync(repo)) {
+      if (isLexicalInsideRoot(resolved, wt) && fs.existsSync(repo)) {
         const rel = path.relative(wt, resolved);
         const fallback = rel ? path.join(repo, rel) : repo;
-        if (fs.existsSync(fallback)) {
+        if (fs.existsSync(fallback) && isRealInsideRoot(fallback, repo)) {
           resolved = fallback;
           break;
         }
@@ -498,6 +581,19 @@ export function openAllowedLocalPath(params: {
   }
 
   const exists = fs.existsSync(resolved);
+  if (exists) {
+    try {
+      resolved = fs.realpathSync(resolved);
+    } catch {
+      return { ok: false, error: 'Path not allowed' };
+    }
+    const stillAllowed =
+      normalizedKnown.has(normalizeCmp(resolved)) ||
+      allowedRoots.some((root) => isRealInsideRoot(resolved, root));
+    if (!stillAllowed) {
+      return { ok: false, error: 'Path not allowed' };
+    }
+  }
   const isFile = exists && fs.statSync(resolved).isFile();
   const target = exists ? resolved : path.dirname(resolved);
   if (!fs.existsSync(target)) {
@@ -607,6 +703,14 @@ export function openAllowedLocalPath(params: {
   }
 
   if (params.app === 'default') {
+    const cleanTargetForExt = target.replace(/[.\s]+$/, '');
+    const ext = path.extname(cleanTargetForExt).toLowerCase();
+    if (BLOCKED_DEFAULT_OPEN_EXTENSIONS.has(ext)) {
+      return {
+        ok: false,
+        error: `Refusing to launch executable or script extension "${ext}" via default OS handler`
+      };
+    }
     if (process.platform === 'win32') {
       return {
         ok: spawnDetached('cmd.exe', ['/d', '/c', 'start', '""', `"${target}"`], {

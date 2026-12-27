@@ -166,6 +166,41 @@ export function validateDag(
   return { ok: true, topoOrder };
 }
 
+export function evaluateIncomingWorkflowEdges(
+  incoming: WorkflowEdge[],
+  nodeStates: Record<string, WorkflowNodeExecution>
+): boolean {
+  if (incoming.length === 0) return true;
+
+  const isEdgeSatisfied = (edge: WorkflowEdge): boolean => {
+    const srcState = nodeStates[edge.source];
+    if (!srcState) return false;
+    if (edge.condition === 'always') {
+      return srcState.status === 'completed' || srcState.status === 'failed';
+    }
+    if (edge.condition === 'on_failure') {
+      return srcState.status === 'failed';
+    }
+    return srcState.status === 'completed';
+  };
+
+  const satisfied = incoming.filter(isEdgeSatisfied);
+  if (satisfied.length === 0) return false;
+
+  const hasOnFailure = incoming.some((e) => e.condition === 'on_failure');
+  const hasOnSuccessOrAlways = incoming.some(
+    (e) => e.condition === 'on_success' || e.condition === 'always'
+  );
+  if (hasOnFailure && hasOnSuccessOrAlways) {
+    return true;
+  }
+
+  // Homogeneous join (fan-in of on_success edges or diamond reconvergence where untaken branches
+  // were skipped): every non-skipped incoming branch must satisfy its edge condition.
+  const activeEdges = incoming.filter((e) => nodeStates[e.source]?.status !== 'skipped');
+  return activeEdges.length > 0 && activeEdges.every(isEdgeSatisfied);
+}
+
 export class WorkflowEngine {
   private readonly runs = new Map<string, WorkflowRun>();
   private readonly canceledRuns = new Set<string>();
@@ -312,6 +347,39 @@ export class WorkflowEngine {
     }
   }
 
+  private extractRunOutputSummary(
+    taskId: string,
+    runId: string,
+    agentId: string,
+    outcome: 'completed' | 'failed'
+  ): string {
+    try {
+      const nodes = this.runtime.listTreeNodes?.(taskId) ?? [];
+      const lastMsg = [...nodes]
+        .reverse()
+        .find((n) => n.type === 'message' && typeof n.content === 'string' && n.content.trim());
+      if (lastMsg?.content.trim()) {
+        return lastMsg.content.trim().slice(0, 600);
+      }
+    } catch {
+      // Fall back to basic summary
+    }
+    return `Run ${runId} ${outcome} on ${agentId}`;
+  }
+
+  private markBudgetExceeded(wfRun: WorkflowRun, tpl: WorkflowTemplate, budgetErr: string): void {
+    wfRun.status = 'budget_exceeded';
+    wfRun.budgetReason = budgetErr;
+    wfRun.finishedAt = new Date().toISOString();
+    for (const rem of Object.values(wfRun.nodeStates)) {
+      if (rem.status === 'pending') {
+        rem.status = 'budget_exceeded';
+        rem.finishedAt = wfRun.finishedAt;
+      }
+    }
+    this.runtime.log('warn', 'workflow', `Workflow "${tpl.name}" halted: ${budgetErr}`);
+  }
+
   private async executeWorkflowLoop(
     wfRun: WorkflowRun,
     tpl: WorkflowTemplate,
@@ -326,93 +394,142 @@ export class WorkflowEngine {
       incomingByNode.get(edge.target)?.push(edge);
     }
 
+    const remaining = new Set<string>(topoOrder);
     let anyFailed = false;
 
-    for (const nodeId of topoOrder) {
+    while (remaining.size > 0) {
       if (this.canceledRuns.has(wfRun.id)) {
         wfRun.status = 'canceled';
         wfRun.finishedAt = new Date().toISOString();
         return;
       }
 
-      const node = nodeMap.get(nodeId);
-      const ns = wfRun.nodeStates[nodeId];
-      if (!node || !ns) continue;
+      const readyIds = topoOrder.filter(
+        (id) =>
+          remaining.has(id) &&
+          (incomingByNode.get(id) ?? []).every((edge) => !remaining.has(edge.source))
+      );
+      if (readyIds.length === 0) break;
 
-      // Evaluate incoming edges
-      const incoming = incomingByNode.get(nodeId) ?? [];
-      if (incoming.length > 0) {
-        const shouldRun = incoming.every((edge) => {
-          const srcState = wfRun.nodeStates[edge.source];
-          if (!srcState) return false;
-          if (edge.condition === 'always') {
-            return srcState.status === 'completed' || srcState.status === 'failed';
-          }
-          if (edge.condition === 'on_failure') {
-            return srcState.status === 'failed';
-          }
-          return srcState.status === 'completed';
-        });
-        if (!shouldRun) {
-          ns.status = 'skipped';
-          ns.finishedAt = new Date().toISOString();
+      const runnableIds: string[] = [];
+      for (const nodeId of readyIds) {
+        const node = nodeMap.get(nodeId);
+        const ns = wfRun.nodeStates[nodeId];
+        if (!node || !ns) {
+          remaining.delete(nodeId);
           continue;
         }
-      }
-
-      // Hard Budget Circuit Breaker check BEFORE launching node
-      const budgetErr = this.checkBudgetExceeded(wfRun, tpl);
-      if (budgetErr) {
-        wfRun.status = 'budget_exceeded';
-        wfRun.budgetReason = budgetErr;
-        wfRun.finishedAt = new Date().toISOString();
-        for (const rem of Object.values(wfRun.nodeStates)) {
-          if (rem.status === 'pending') {
-            rem.status = 'budget_exceeded';
-            rem.finishedAt = wfRun.finishedAt;
-          }
+        const incoming = incomingByNode.get(nodeId) ?? [];
+        if (!evaluateIncomingWorkflowEdges(incoming, wfRun.nodeStates)) {
+          ns.status = 'skipped';
+          ns.finishedAt = new Date().toISOString();
+          remaining.delete(nodeId);
+          continue;
         }
-        this.runtime.log('warn', 'workflow', `Workflow "${tpl.name}" halted: ${budgetErr}`);
-        return;
+        runnableIds.push(nodeId);
       }
 
-      ns.status = 'running';
-      ns.startedAt = new Date().toISOString();
+      if (runnableIds.length === 0) {
+        continue;
+      }
 
-      const resolvedPrompt = (node.prompt || node.label).replace(/\{\{topic\}\}/g, wfRun.topic);
-      const task = this.runtime.createTask(
-        CreateTaskInputSchema.parse({
-          title: `[${tpl.name}] ${node.label}`,
-          description: resolvedPrompt,
-          repoPath: wfRun.repoPath,
-          activeAgentId: node.agentId,
-          useWorktree: false
-        })
-      );
-      ns.taskId = task.id;
+      let budgetTripped: string | null = null;
+      const waveTasks: Array<Promise<void>> = [];
 
-      const run = this.runtime.startRun(task.id, {
-        agentId: node.agentId,
-        prompt: resolvedPrompt
-      });
-      ns.runId = run.id;
-      wfRun.runsUsed += 1;
-      wfRun.estimatedCostUsd = Number((wfRun.runsUsed * ESTIMATED_COST_PER_RUN_USD).toFixed(2));
+      for (const nodeId of runnableIds) {
+        if (this.canceledRuns.has(wfRun.id)) {
+          break;
+        }
+        const node = nodeMap.get(nodeId)!;
+        const ns = wfRun.nodeStates[nodeId]!;
 
-      const outcome = await this.waitForRunCompletion(task.id, run.id, wfRun.id);
-      ns.finishedAt = new Date().toISOString();
-      if (outcome === 'completed') {
-        ns.status = 'completed';
-        ns.outputSummary = `Run ${run.id} completed on ${node.agentId}`;
-      } else if (outcome === 'canceled') {
-        ns.status = 'skipped';
+        // Hard Budget Circuit Breaker check BEFORE launching each node in the wave
+        const budgetErr = this.checkBudgetExceeded(wfRun, tpl);
+        if (budgetErr) {
+          budgetTripped = budgetErr;
+          break;
+        }
+
+        ns.status = 'running';
+        ns.startedAt = new Date().toISOString();
+
+        const incoming = incomingByNode.get(nodeId) ?? [];
+        const upstreamLines = incoming
+          .map((edge) => {
+            const srcNode = nodeMap.get(edge.source);
+            const srcState = wfRun.nodeStates[edge.source];
+            if (!srcNode || !srcState?.outputSummary) return null;
+            if (srcState.status !== 'completed' && srcState.status !== 'failed') return null;
+            return `- [${srcNode.label} (${srcState.status})]: ${srcState.outputSummary}`;
+          })
+          .filter((line): line is string => Boolean(line));
+
+        const basePrompt = (node.prompt || node.label).replace(/\{\{topic\}\}/g, wfRun.topic);
+        const resolvedPrompt =
+          upstreamLines.length > 0
+            ? `${basePrompt}\n\n[Upstream Workflow Context]\n${upstreamLines.join('\n')}`
+            : basePrompt;
+
+        const task = this.runtime.createTask(
+          CreateTaskInputSchema.parse({
+            title: `[${tpl.name}] ${node.label}`,
+            description: resolvedPrompt,
+            repoPath: wfRun.repoPath,
+            activeAgentId: node.agentId,
+            useWorktree: false
+          })
+        );
+        ns.taskId = task.id;
+
+        const run = this.runtime.startRun(task.id, {
+          agentId: node.agentId,
+          prompt: resolvedPrompt
+        });
+        ns.runId = run.id;
+        wfRun.runsUsed += 1;
+        wfRun.estimatedCostUsd = Number((wfRun.runsUsed * ESTIMATED_COST_PER_RUN_USD).toFixed(2));
+
+        waveTasks.push(
+          this.waitForRunCompletion(task.id, run.id, wfRun.id).then((outcome) => {
+            ns.finishedAt = new Date().toISOString();
+            remaining.delete(nodeId);
+            if (outcome === 'completed') {
+              ns.status = 'completed';
+              ns.outputSummary = this.extractRunOutputSummary(
+                task.id,
+                run.id,
+                node.agentId,
+                'completed'
+              );
+            } else if (outcome === 'canceled') {
+              ns.status = 'skipped';
+            } else {
+              ns.status = 'failed';
+              ns.outputSummary = this.extractRunOutputSummary(
+                task.id,
+                run.id,
+                node.agentId,
+                'failed'
+              );
+              anyFailed = true;
+            }
+          })
+        );
+      }
+
+      if (waveTasks.length > 0) {
+        await Promise.all(waveTasks);
+      }
+
+      if (this.canceledRuns.has(wfRun.id)) {
         wfRun.status = 'canceled';
         wfRun.finishedAt = new Date().toISOString();
         return;
-      } else {
-        ns.status = 'failed';
-        ns.outputSummary = `Run ${run.id} failed on ${node.agentId}`;
-        anyFailed = true;
+      }
+
+      if (budgetTripped) {
+        this.markBudgetExceeded(wfRun, tpl, budgetTripped);
+        return;
       }
     }
 

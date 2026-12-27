@@ -32,6 +32,108 @@ interface ManagedConnection {
   target: RuntimeTarget;
   state: RuntimeTargetConnectionState;
   tunnelProcess?: ChildProcess;
+  cleanup?: () => void;
+}
+
+export interface LoopbackTcpForwarderHandle {
+  port: number;
+  close: () => void;
+}
+
+export interface TcpBridgeStream {
+  stdin: NodeJS.WritableStream | null;
+  stdout: NodeJS.ReadableStream | null;
+  kill: () => void;
+  onExit: (cb: () => void) => void;
+}
+
+export function buildWslTcpBridgeArgs(distro: string, remotePort: number): string[] {
+  const port = Math.floor(remotePort);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new Error(`Invalid WSL remote port: ${remotePort}`);
+  }
+  const script = `const net=require('net');const s=net.connect(${port},'127.0.0.1');process.stdin.pipe(s);s.pipe(process.stdout);s.on('error',()=>process.exit(1));s.on('close',()=>process.exit(0));process.stdin.on('end',()=>s.end());`;
+  return ['-d', distro, '--', 'node', '-e', script];
+}
+
+export async function startLoopbackTcpForwarder(opts: {
+  localPort: number;
+  createUpstream: () => TcpBridgeStream;
+}): Promise<LoopbackTcpForwarderHandle> {
+  const activeSockets = new Set<net.Socket>();
+  const activeBridges = new Set<TcpBridgeStream>();
+
+  const server = net.createServer((socket) => {
+    activeSockets.add(socket);
+    const bridge = opts.createUpstream();
+    activeBridges.add(bridge);
+
+    let cleaned = false;
+    const teardown = () => {
+      if (cleaned) return;
+      cleaned = true;
+      activeSockets.delete(socket);
+      activeBridges.delete(bridge);
+      try {
+        bridge.kill();
+      } catch {
+        // Ignore cleanup error
+      }
+      if (!socket.destroyed) {
+        socket.destroy();
+      }
+    };
+
+    if (!bridge.stdin || !bridge.stdout) {
+      teardown();
+      return;
+    }
+
+    socket.pipe(bridge.stdin);
+    bridge.stdout.pipe(socket);
+    socket.on('close', teardown);
+    socket.on('error', teardown);
+    bridge.stdin.on('error', teardown);
+    bridge.stdout.on('error', teardown);
+    bridge.onExit(teardown);
+  });
+
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(opts.localPort, '127.0.0.1', () => {
+      server.off('error', reject);
+      resolve();
+    });
+  });
+
+  const addr = server.address();
+  const boundPort = typeof addr === 'object' && addr ? addr.port : opts.localPort;
+
+  const close = () => {
+    for (const bridge of [...activeBridges]) {
+      try {
+        bridge.kill();
+      } catch {
+        // Ignore
+      }
+    }
+    activeBridges.clear();
+    for (const sock of [...activeSockets]) {
+      try {
+        sock.destroy();
+      } catch {
+        // Ignore
+      }
+    }
+    activeSockets.clear();
+    try {
+      server.close();
+    } catch {
+      // Ignore
+    }
+  };
+
+  return { port: boundPort, close };
 }
 
 export function buildWslTargetId(distro: string): string {
@@ -524,7 +626,10 @@ export class RemoteBridgeManager {
       }
 
       const logFile = `/tmp/phasor-daemon-${targetPort}.log`;
-      const bootstrapScript = `nohup env PHASOR_HOST=0.0.0.0 PHASOR_PORT=${targetPort} PHASOR_DATA_DIR="$HOME/.phasor" ${launchCmd} >${logFile} 2>&1 </dev/null &`;
+      const allowedOriginsEnv = shellQuotePosix(
+        `http://127.0.0.1:${this.localInfo.port},http://localhost:${this.localInfo.port}`
+      );
+      const bootstrapScript = `nohup env PHASOR_HOST=127.0.0.1 PHASOR_PORT=${targetPort} PHASOR_ALLOWED_ORIGINS=${allowedOriginsEnv} PHASOR_DATA_DIR="$HOME/.phasor" ${launchCmd} >${logFile} 2>&1 </dev/null &`;
       const bootRes = await runCommand(
         'wsl.exe',
         ['-d', distro, '--', 'sh', '-lc', bootstrapScript],
@@ -538,69 +643,115 @@ export class RemoteBridgeManager {
       this.log('info', `Bootstrapped Phasor daemon inside WSL "${distro}" on port ${targetPort}`);
     }
 
-    // 3. Probe localhost forwarding first, then fallback to WSL eth0 IP
-    let wslIp: string | null = null;
+    // 3. Probe WSL2 localhost forwarding first; if unavailable, bridge via local 127.0.0.1 TCP forwarder
+    // into WSL loopback so traffic always stays direct loopback (never hitting LAN 403).
+    let wslForwarder: LoopbackTcpForwarderHandle | null = null;
+    let forwarderUrl: string | null = null;
+    let probeAttempts = 0;
     const deadline = Date.now() + 12_000;
-    while (Date.now() < deadline) {
-      const health = await probeDaemonHealth(localhostUrl, 1200);
-      if (health && health.platform === 'linux') {
-        const state: RuntimeTargetConnectionState = {
-          targetId: target.id,
-          kind: 'wsl',
-          label: target.label,
-          status: 'connected',
-          localUrl: localhostUrl,
-          remoteUrl: localhostUrl,
-          localPort: targetPort,
-          remotePort: targetPort,
-          platform: health.platform,
-          hostname: health.hostname ?? distro,
-          pid: health.pid,
-          latencyMs: health.latencyMs,
-          error: null,
-          connectedAt: new Date().toISOString()
-        };
-        this.connections.set(target.id, { target, state });
-        return state;
-      }
-
-      if (!wslIp) {
-        const ipRes = await runCommand(
-          'wsl.exe',
-          ['-d', distro, '--', 'sh', '-lc', "hostname -I | awk '{print $1}'"],
-          3000
-        );
-        if (ipRes.code === 0 && /^\d+\.\d+\.\d+\.\d+$/.test(ipRes.stdout)) {
-          wslIp = ipRes.stdout;
-        }
-      }
-
-      if (wslIp) {
-        const directUrl = `http://${wslIp}:${targetPort}`;
-        const directHealth = await probeDaemonHealth(directUrl, 1200);
-        if (directHealth) {
+    try {
+      while (Date.now() < deadline) {
+        probeAttempts += 1;
+        const health = await probeDaemonHealth(localhostUrl, 1200);
+        if (health && health.platform === 'linux') {
+          wslForwarder?.close();
+          wslForwarder = null;
           const state: RuntimeTargetConnectionState = {
             targetId: target.id,
             kind: 'wsl',
             label: target.label,
             status: 'connected',
-            localUrl: directUrl,
-            remoteUrl: directUrl,
+            localUrl: localhostUrl,
+            remoteUrl: localhostUrl,
             localPort: targetPort,
             remotePort: targetPort,
-            platform: directHealth.platform ?? 'linux',
-            hostname: directHealth.hostname ?? distro,
-            pid: directHealth.pid,
-            latencyMs: directHealth.latencyMs,
+            platform: health.platform,
+            hostname: health.hostname ?? distro,
+            pid: health.pid,
+            latencyMs: health.latencyMs,
             error: null,
             connectedAt: new Date().toISOString()
           };
           this.connections.set(target.id, { target, state });
           return state;
         }
-      }
 
-      await new Promise((r) => setTimeout(r, 400));
+        if (!wslForwarder && probeAttempts >= 2) {
+          try {
+            const forwardReserved = new Set<number>([...reserved, targetPort]);
+            const forwardPort = await allocateLocalLoopbackPort(4340, forwardReserved);
+            const bridgeArgs = buildWslTcpBridgeArgs(distro, targetPort);
+            wslForwarder = await startLoopbackTcpForwarder({
+              localPort: forwardPort,
+              createUpstream: () => {
+                const child = spawn('wsl.exe', bridgeArgs, {
+                  stdio: ['pipe', 'pipe', 'ignore'],
+                  windowsHide: true
+                });
+                return {
+                  stdin: child.stdin,
+                  stdout: child.stdout,
+                  kill: () => {
+                    try {
+                      child.kill('SIGTERM');
+                    } catch {
+                      // Ignore
+                    }
+                  },
+                  onExit: (cb) => {
+                    child.once('exit', cb);
+                    child.once('error', cb);
+                  }
+                };
+              }
+            });
+            forwarderUrl = `http://127.0.0.1:${wslForwarder.port}`;
+          } catch (err) {
+            this.log(
+              'warn',
+              `Failed to start WSL loopback forwarder for "${distro}": ${err instanceof Error ? err.message : String(err)}`
+            );
+          }
+        }
+
+        if (wslForwarder && forwarderUrl) {
+          const bridgedHealth = await probeDaemonHealth(forwarderUrl, 1500);
+          if (bridgedHealth) {
+            const activeForwarder = wslForwarder;
+            wslForwarder = null;
+            const state: RuntimeTargetConnectionState = {
+              targetId: target.id,
+              kind: 'wsl',
+              label: target.label,
+              status: 'connected',
+              localUrl: forwarderUrl,
+              remoteUrl: localhostUrl,
+              localPort: activeForwarder.port,
+              remotePort: targetPort,
+              platform: bridgedHealth.platform ?? 'linux',
+              hostname: bridgedHealth.hostname ?? distro,
+              pid: bridgedHealth.pid,
+              latencyMs: bridgedHealth.latencyMs,
+              error: null,
+              connectedAt: new Date().toISOString()
+            };
+            this.connections.set(target.id, {
+              target,
+              state,
+              cleanup: activeForwarder.close
+            });
+            this.log(
+              'info',
+              `Connected WSL daemon in "${distro}" via loopback forwarder ${forwarderUrl} -> 127.0.0.1:${targetPort}`
+            );
+            return state;
+          }
+        }
+
+        await new Promise((r) => setTimeout(r, 400));
+      }
+    } finally {
+      wslForwarder?.close();
     }
 
     const tailRes = await runCommand(
@@ -817,6 +968,15 @@ export class RemoteBridgeManager {
   async disconnectTarget(targetId: string): Promise<RuntimeTargetConnectionState | null> {
     const existing = this.connections.get(targetId);
     if (!existing) return null;
+    if (existing.cleanup) {
+      const cleanup = existing.cleanup;
+      existing.cleanup = undefined;
+      try {
+        cleanup();
+      } catch {
+        // Ignore cleanup error
+      }
+    }
     if (existing.tunnelProcess) {
       const proc = existing.tunnelProcess;
       existing.tunnelProcess = undefined;
@@ -840,6 +1000,14 @@ export class RemoteBridgeManager {
 
   disposeAll(): void {
     for (const [id, conn] of this.connections) {
+      if (conn.cleanup) {
+        try {
+          conn.cleanup();
+        } catch {
+          // Ignore cleanup error
+        }
+        conn.cleanup = undefined;
+      }
       if (conn.tunnelProcess) {
         try {
           conn.tunnelProcess.kill('SIGTERM');

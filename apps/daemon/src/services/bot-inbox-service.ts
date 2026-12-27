@@ -37,6 +37,27 @@ export type BotInboxDecisionHandler = (
   decision: string
 ) => Promise<{ relatedTaskId?: string | null; note?: string } | undefined>;
 
+export function normalizeInboxApprovalDecision(raw: string): ResolveApprovalInput['decision'] {
+  if (raw === 'allow_once' || raw === 'allow_always') {
+    return raw;
+  }
+  if (raw === 'reject_always') {
+    return 'reject_always';
+  }
+  if (
+    raw === 'reject_once' ||
+    raw === 'reject' ||
+    raw === 'deny' ||
+    raw === 'cancel' ||
+    raw === 'dismiss'
+  ) {
+    return 'reject_once';
+  }
+  throw new Error(
+    `Invalid approval decision "${raw}". Expected allow_once, allow_always, reject_once, or reject_always.`
+  );
+}
+
 export class BotInboxService {
   private onRetryJobCallback: ((jobId: string) => Promise<void>) | null = null;
   private onCancelJobCallback: ((jobId: string) => boolean) | null = null;
@@ -60,26 +81,54 @@ export class BotInboxService {
     this.onDecisionCallback = handler;
   }
 
+  private inferApprovalOwnerBotId(
+    approval: ApprovalRequest,
+    allInboxItems: BotInboxItem[]
+  ): string {
+    for (const job of this.store.listBotJobs()) {
+      if (job.linkedApprovalId === approval.id) return job.botId;
+      if (approval.taskId && job.linkedTaskId === approval.taskId) return job.botId;
+    }
+    if (approval.taskId) {
+      const relatedItem = allInboxItems.find((item) => item.relatedTaskId === approval.taskId);
+      if (relatedItem) return relatedItem.botId;
+      for (const msg of this.store.listBotMessages()) {
+        if (msg.relatedTaskIds?.includes(approval.taskId)) {
+          if (msg.senderBotId) return msg.senderBotId;
+          if (msg.channelKind === 'direct' && msg.channelId) return msg.channelId;
+        }
+      }
+    }
+    const profiles = this.store.listBotProfiles();
+    return profiles.find((p) => p.id === 'default-bot')?.id ?? profiles[0]?.id ?? 'default-bot';
+  }
+
   /**
    * Returns all persisted BotInboxItems merged with any live pending Task Approvals
    * that are not yet tracked in persisted inbox state, providing one unified Needs You list.
    */
   list(options?: { botId?: string; status?: BotInboxItem['status'] }): BotInboxItem[] {
-    const persisted = this.store.listBotInboxItems(options?.botId);
+    const allPersisted = this.store.listBotInboxItems();
+    const persisted = options?.botId
+      ? allPersisted.filter((item) => item.botId === options.botId)
+      : allPersisted;
     const trackedApprovalIds = new Set(
-      persisted.map((item) => item.linkedApprovalId).filter((id): id is string => Boolean(id))
+      allPersisted.map((item) => item.linkedApprovalId).filter((id): id is string => Boolean(id))
     );
 
     const liveApprovals = this.approvalBridge.listApprovals();
     const merged: BotInboxItem[] = [...persisted];
-    const defaultBotId = options?.botId ?? this.store.listBotProfiles()[0]?.id ?? 'default-bot';
 
     for (const approval of liveApprovals) {
       if (approval.status !== 'pending') continue;
       if (trackedApprovalIds.has(approval.id)) continue;
+      const ownerBotId = this.inferApprovalOwnerBotId(approval, allPersisted);
+      if (options?.botId && ownerBotId !== options.botId) {
+        continue;
+      }
       merged.unshift({
         id: `inbox-approval-${approval.id}`,
-        botId: defaultBotId,
+        botId: ownerBotId,
         kind: 'approval',
         title: `审批请求：${approval.toolName}`,
         detail: approval.description || '等待用户批准工具调用',
@@ -164,28 +213,29 @@ export class BotInboxService {
   }
 
   async resolve(id: string, input: ResolveBotInboxItemInput): Promise<BotInboxItem | undefined> {
+    const existing = this.store.getBotInboxItem(id);
+    if (existing && existing.status !== 'pending') {
+      return existing;
+    }
+
     const now = new Date().toISOString();
-    const decision = input.decision ?? input.optionId ?? 'resolved';
+    const decision = input.decision ?? input.optionId ?? '';
 
     // Handle live aggregated approval item that has not been persisted yet
-    if (id.startsWith('inbox-approval-')) {
+    if (!existing && id.startsWith('inbox-approval-')) {
       const approvalId = id.slice('inbox-approval-'.length);
-      const approvalDecision: ResolveApprovalInput['decision'] =
-        decision === 'allow_always' ||
-        decision === 'reject_once' ||
-        decision === 'reject_always' ||
-        decision === 'reject'
-          ? decision
-          : decision === 'deny'
-            ? 'reject_once'
-            : 'allow_once';
+      const approvalDecision = normalizeInboxApprovalDecision(decision);
       const resolvedApproval = this.approvalBridge.resolveApproval(approvalId, {
         decision: approvalDecision
       });
       if (!resolvedApproval) return undefined;
+      const ownerBotId = this.inferApprovalOwnerBotId(
+        resolvedApproval,
+        this.store.listBotInboxItems()
+      );
       const item: BotInboxItem = {
         id,
-        botId: this.store.listBotProfiles()[0]?.id ?? 'default-bot',
+        botId: ownerBotId,
         kind: 'approval',
         title: `审批请求：${resolvedApproval.toolName}`,
         detail: resolvedApproval.description || '',
@@ -206,33 +256,25 @@ export class BotInboxService {
       return item;
     }
 
-    const existing = this.store.getBotInboxItem(id);
     if (!existing) return undefined;
 
     let resolvedTaskId = existing.relatedTaskId;
     let actionNote: string | undefined;
+    const effectiveDecision = decision || 'resolved';
 
     if (existing.kind === 'approval' && existing.linkedApprovalId) {
-      const approvalDecision: ResolveApprovalInput['decision'] =
-        decision === 'allow_always' ||
-        decision === 'reject_once' ||
-        decision === 'reject_always' ||
-        decision === 'reject'
-          ? decision
-          : decision === 'deny'
-            ? 'reject_once'
-            : 'allow_once';
+      const approvalDecision = normalizeInboxApprovalDecision(decision);
       this.approvalBridge.resolveApproval(existing.linkedApprovalId, {
         decision: approvalDecision
       });
-    } else if (existing.kind === 'retry' && existing.relatedJobId) {
-      if (decision === 'retry' && this.onRetryJobCallback) {
+    } else if ((existing.kind === 'retry' || existing.kind === 'auth') && existing.relatedJobId) {
+      if (effectiveDecision === 'retry' && this.onRetryJobCallback) {
         await this.onRetryJobCallback(existing.relatedJobId);
-      } else if (decision === 'cancel' && this.onCancelJobCallback) {
+      } else if (effectiveDecision === 'cancel' && this.onCancelJobCallback) {
         this.onCancelJobCallback(existing.relatedJobId);
       }
     } else if (this.onDecisionCallback) {
-      const outcome = await this.onDecisionCallback(existing, decision);
+      const outcome = await this.onDecisionCallback(existing, effectiveDecision);
       if (outcome?.relatedTaskId) {
         resolvedTaskId = outcome.relatedTaskId;
       }
@@ -246,7 +288,7 @@ export class BotInboxService {
       ...existing,
       relatedTaskId: resolvedTaskId,
       status: 'resolved',
-      resolution: finalNote ? `${decision}: ${finalNote}` : decision,
+      resolution: finalNote ? `${effectiveDecision}: ${finalNote}` : effectiveDecision,
       updatedAt: now
     };
     this.store.upsertBotInboxItem(updated);

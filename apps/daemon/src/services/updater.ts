@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -11,6 +12,7 @@ export interface UpdateCheckResult {
   downloadUrl: string | null;
   assetName: string | null;
   assetSize: number | null;
+  assetSha256?: string | null;
   releaseNotes: string | null;
   checkedAt: string;
   error: string | null;
@@ -30,6 +32,8 @@ export interface AppUpdateDownloadState {
 }
 
 const FALLBACK_APP_VERSION = '4.5.0';
+const OFFICIAL_REPO_DOWNLOAD_PREFIX = '/emo-xiaoyu/Phasor/releases/download/';
+const knownAssetSha256ByUrl = new Map<string, string>();
 
 function collectDefaultVersionManifestPaths(): string[] {
   const paths: string[] = [];
@@ -133,11 +137,140 @@ export function compareSemver(a: string, b: string): -1 | 0 | 1 {
   return 0;
 }
 
+export function assertValidAppUpdateDownloadUrl(rawUrl: string): string {
+  const trimmed = String(rawUrl ?? '').trim();
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new Error('Invalid update download URL');
+  }
+  if (
+    parsed.protocol !== 'https:' ||
+    parsed.hostname.toLowerCase() !== 'github.com' ||
+    parsed.username ||
+    parsed.password ||
+    parsed.port
+  ) {
+    throw new Error(
+      'Untrusted update download URL: only official https://github.com/emo-xiaoyu/Phasor/releases/download/... assets are allowed'
+    );
+  }
+  const normalizedPath = parsed.pathname;
+  const lowerPath = normalizedPath.toLowerCase();
+  if (!lowerPath.startsWith(OFFICIAL_REPO_DOWNLOAD_PREFIX.toLowerCase())) {
+    throw new Error(
+      'Untrusted update download URL: path must be under /emo-xiaoyu/Phasor/releases/download/'
+    );
+  }
+  const rest = normalizedPath.slice(OFFICIAL_REPO_DOWNLOAD_PREFIX.length);
+  const segments = rest.split('/').filter(Boolean);
+  if (
+    segments.length !== 2 ||
+    segments.some((seg) => seg === '.' || seg === '..' || seg.includes('\\'))
+  ) {
+    throw new Error('Invalid release asset download path');
+  }
+  return parsed.toString();
+}
+
+export function isAllowedOfficialUpdateRedirectHost(hostname: string): boolean {
+  const host = hostname.trim().toLowerCase();
+  return host === 'github.com' || host.endsWith('.githubusercontent.com');
+}
+
+function isDisallowedRedirectIpOrLocalHost(hostname: string): boolean {
+  const host = hostname.trim().toLowerCase().replace(/^\[|\]$/g, '');
+  if (!host || host === 'localhost' || host.endsWith('.localhost') || host === '::1') return true;
+  if (/^127\./.test(host) || /^0\./.test(host) || /^169\.254\./.test(host)) return true;
+  if (/^10\./.test(host) || /^192\.168\./.test(host)) return true;
+  const m172 = host.match(/^172\.(\d{1,3})\./);
+  if (m172) {
+    const second = Number(m172[1]);
+    if (second >= 16 && second <= 31) return true;
+  }
+  return false;
+}
+
+async function fetchUpdateStreamWithValidatedRedirects(
+  initialUrl: string,
+  useMirror: boolean,
+  signal: AbortSignal
+): Promise<Response> {
+  let currentUrl = initialUrl;
+  const maxRedirects = 6;
+  for (let hop = 0; hop <= maxRedirects; hop += 1) {
+    const parsed = new URL(currentUrl);
+    if (parsed.protocol !== 'https:') {
+      throw new Error(`Blocked non-HTTPS update URL protocol: ${parsed.protocol}`);
+    }
+    if (!useMirror && !isAllowedOfficialUpdateRedirectHost(parsed.hostname)) {
+      throw new Error(`Blocked untrusted update redirect host: ${parsed.hostname}`);
+    }
+    if (isDisallowedRedirectIpOrLocalHost(parsed.hostname)) {
+      throw new Error(`Blocked private or loopback update redirect host: ${parsed.hostname}`);
+    }
+
+    const res = await fetch(currentUrl, {
+      headers: { 'User-Agent': `Phasor/${PHASOR_CURRENT_VERSION}` },
+      redirect: 'manual',
+      signal
+    });
+
+    if ([301, 302, 303, 307, 308].includes(res.status)) {
+      if (hop === maxRedirects) {
+        throw new Error('Too many HTTP redirects while downloading update');
+      }
+      const location = res.headers.get('location');
+      if (!location) {
+        throw new Error(`Redirect HTTP ${res.status} missing Location header`);
+      }
+      const nextParsed = new URL(location, currentUrl);
+      if (nextParsed.protocol !== 'https:') {
+        throw new Error(`Blocked non-HTTPS update redirect: ${nextParsed.protocol}`);
+      }
+      if (!useMirror && !isAllowedOfficialUpdateRedirectHost(nextParsed.hostname)) {
+        throw new Error(`Blocked untrusted update redirect host: ${nextParsed.hostname}`);
+      }
+      if (isDisallowedRedirectIpOrLocalHost(nextParsed.hostname)) {
+        throw new Error(`Blocked private or loopback update redirect host: ${nextParsed.hostname}`);
+      }
+      currentUrl = nextParsed.toString();
+      continue;
+    }
+
+    return res;
+  }
+  throw new Error('Too many HTTP redirects while downloading update');
+}
+
+function extractExpectedSha256(
+  asset: { name: string; digest?: string },
+  releaseBody?: string
+): string | null {
+  if (typeof asset.digest === 'string') {
+    const m = asset.digest.trim().match(/^sha256:([a-f0-9]{64})$/i);
+    if (m?.[1]) return m[1].toLowerCase();
+  }
+  if (typeof releaseBody === 'string' && releaseBody.trim()) {
+    const escapedName = asset.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const hashBeforeName = new RegExp(`\\b([a-f0-9]{64})\\s+\\*?${escapedName}\\b`, 'i').exec(
+      releaseBody
+    );
+    if (hashBeforeName?.[1]) return hashBeforeName[1].toLowerCase();
+    const hashAfterName = new RegExp(`${escapedName}[^\\r\\n]*?\\b([a-f0-9]{64})\\b`, 'i').exec(
+      releaseBody
+    );
+    if (hashAfterName?.[1]) return hashAfterName[1].toLowerCase();
+  }
+  return null;
+}
+
 function pickPlatformAsset(
-  assets: Array<{ name?: string; browser_download_url?: string; size?: number }>
-): { name: string; browser_download_url: string; size: number | null } | null {
+  assets: Array<{ name?: string; browser_download_url?: string; size?: number; digest?: string }>
+): { name: string; browser_download_url: string; size: number | null; digest?: string } | null {
   const valid = assets.filter(
-    (a): a is { name: string; browser_download_url: string; size?: number } =>
+    (a): a is { name: string; browser_download_url: string; size?: number; digest?: string } =>
       typeof a.name === 'string' && typeof a.browser_download_url === 'string'
   );
   if (valid.length === 0) return null;
@@ -149,7 +282,12 @@ function pickPlatformAsset(
         (a) => a.name.toLowerCase().endsWith('.exe') && a.name.toLowerCase().includes('setup')
       ) ?? valid.find((a) => a.name.toLowerCase().endsWith('.exe'));
     return exe
-      ? { name: exe.name, browser_download_url: exe.browser_download_url, size: exe.size ?? null }
+      ? {
+          name: exe.name,
+          browser_download_url: exe.browser_download_url,
+          size: exe.size ?? null,
+          digest: exe.digest
+        }
       : null;
   }
   if (process.platform === 'darwin') {
@@ -160,7 +298,8 @@ function pickPlatformAsset(
       ? {
           name: chosen.name,
           browser_download_url: chosen.browser_download_url,
-          size: chosen.size ?? null
+          size: chosen.size ?? null,
+          digest: chosen.digest
         }
       : null;
   }
@@ -171,7 +310,8 @@ function pickPlatformAsset(
     ? {
         name: chosen.name,
         browser_download_url: chosen.browser_download_url,
-        size: chosen.size ?? null
+        size: chosen.size ?? null,
+        digest: chosen.digest
       }
     : null;
 }
@@ -199,6 +339,7 @@ export async function checkForUpdates(currentVersionOverride?: string): Promise<
         downloadUrl: null,
         assetName: null,
         assetSize: null,
+        assetSha256: null,
         releaseNotes: null,
         checkedAt,
         error: `GitHub Releases API returned HTTP ${res.status}`
@@ -208,11 +349,20 @@ export async function checkForUpdates(currentVersionOverride?: string): Promise<
       tag_name?: string;
       html_url?: string;
       body?: string;
-      assets?: Array<{ name?: string; browser_download_url?: string; size?: number }>;
+      assets?: Array<{
+        name?: string;
+        browser_download_url?: string;
+        size?: number;
+        digest?: string;
+      }>;
     };
     const latest = (data.tag_name ?? '').replace(/^v/i, '').trim() || null;
     const updateAvailable = Boolean(latest && compareSemver(latest, currentVersion) > 0);
     const matchedAsset = pickPlatformAsset(Array.isArray(data.assets) ? data.assets : []);
+    const assetSha256 = matchedAsset ? extractExpectedSha256(matchedAsset, data.body) : null;
+    if (matchedAsset?.browser_download_url && assetSha256) {
+      knownAssetSha256ByUrl.set(matchedAsset.browser_download_url, assetSha256);
+    }
     return {
       currentVersion,
       latestVersion: latest,
@@ -221,6 +371,7 @@ export async function checkForUpdates(currentVersionOverride?: string): Promise<
       downloadUrl: matchedAsset?.browser_download_url ?? null,
       assetName: matchedAsset?.name ?? null,
       assetSize: matchedAsset?.size ?? null,
+      assetSha256,
       releaseNotes: typeof data.body === 'string' ? data.body.slice(0, 4000) : null,
       checkedAt,
       error: null
@@ -234,6 +385,7 @@ export async function checkForUpdates(currentVersionOverride?: string): Promise<
       downloadUrl: null,
       assetName: null,
       assetSize: null,
+      assetSha256: null,
       releaseNotes: null,
       checkedAt,
       error: err instanceof Error ? err.message : String(err)
@@ -269,8 +421,19 @@ function updateDownloadState(patch: Partial<AppUpdateDownloadState>): AppUpdateD
   return { ...downloadState };
 }
 
-function sanitizeFileName(raw: string): string {
-  return path.basename(raw).replace(/[^a-zA-Z0-9._-]/g, '_') || 'Phasor-update.bin';
+export function sanitizeUpdateFileName(raw: string): string {
+  const cleaned = path
+    .basename(raw)
+    .replace(/[^a-zA-Z0-9._-]/g, '_')
+    .replace(/^\.+/, '');
+  return cleaned || 'Phasor-update.bin';
+}
+
+function computeFileSha256Sync(filePath: string): string {
+  const hash = crypto.createHash('sha256');
+  const buf = fs.readFileSync(filePath);
+  hash.update(buf);
+  return hash.digest('hex').toLowerCase();
 }
 
 export function startAppUpdateDownload(opts: {
@@ -279,7 +442,22 @@ export function startAppUpdateDownload(opts: {
   fileName?: string | null;
   dataDir?: string;
   useMirror?: boolean;
+  expectedSha256?: string | null;
 }): AppUpdateDownloadState {
+  const validatedUrl = assertValidAppUpdateDownloadUrl(opts.downloadUrl);
+  const rawExpectedSha = (
+    opts.expectedSha256?.trim() ||
+    knownAssetSha256ByUrl.get(validatedUrl) ||
+    ''
+  )
+    .replace(/^sha256:/i, '')
+    .trim()
+    .toLowerCase();
+  if (rawExpectedSha && !/^[a-f0-9]{64}$/.test(rawExpectedSha)) {
+    throw new Error('Invalid expectedSha256 digest format');
+  }
+  const expectedSha256 = rawExpectedSha || null;
+
   const safeVersion =
     opts.version
       .trim()
@@ -289,12 +467,12 @@ export function startAppUpdateDownload(opts: {
     opts.fileName?.trim() ||
     (() => {
       try {
-        return path.basename(new URL(opts.downloadUrl).pathname);
+        return path.basename(new URL(validatedUrl).pathname);
       } catch {
         return `Phasor-${safeVersion}-setup.exe`;
       }
     })();
-  const fileName = sanitizeFileName(rawName);
+  const fileName = sanitizeUpdateFileName(rawName);
   const baseDir = opts.dataDir || path.join(os.homedir(), '.phasor');
   const updatesDir = path.join(baseDir, 'updates', safeVersion);
   fs.mkdirSync(updatesDir, { recursive: true });
@@ -305,6 +483,7 @@ export function startAppUpdateDownload(opts: {
     return getAppUpdateDownloadState();
   }
 
+  const useMirror = Boolean(opts.useMirror);
   activeDownloadAbort = new AbortController();
   const signal = activeDownloadAbort.signal;
 
@@ -320,20 +499,18 @@ export function startAppUpdateDownload(opts: {
     error: null
   });
 
-  const candidateUrls = opts.useMirror
-    ? [`https://gh-proxy.com/${opts.downloadUrl}`, opts.downloadUrl]
-    : [opts.downloadUrl, `https://gh-proxy.com/${opts.downloadUrl}`];
+  // Never fall back to third-party gh-proxy.com unless the user explicitly requested mirror acceleration
+  const candidateUrls = useMirror
+    ? [`https://gh-proxy.com/${validatedUrl}`, validatedUrl]
+    : [validatedUrl];
 
   void (async () => {
     let lastError = 'Download failed';
     for (const url of candidateUrls) {
       if (signal.aborted) return;
       try {
-        const res = await fetch(url, {
-          headers: { 'User-Agent': `Phasor/${PHASOR_CURRENT_VERSION}` },
-          redirect: 'follow',
-          signal
-        });
+        const isMirrorCandidate = url.startsWith('https://gh-proxy.com/');
+        const res = await fetchUpdateStreamWithValidatedRedirects(url, isMirrorCandidate, signal);
         if (!res.ok || !res.body) {
           lastError = `HTTP ${res.status} (${url})`;
           continue;
@@ -341,20 +518,25 @@ export function startAppUpdateDownload(opts: {
         const totalHeader = Number(res.headers.get('content-length') ?? 0);
         const totalBytes = Number.isFinite(totalHeader) && totalHeader > 0 ? totalHeader : null;
 
-        // Reuse already downloaded complete file if size matches
+        // Reuse already downloaded complete file if size and optional SHA-256 match
         if (totalBytes && fs.existsSync(targetPath)) {
           try {
             if (fs.statSync(targetPath).size === totalBytes) {
-              updateDownloadState({
-                status: 'downloaded',
-                downloadedBytes: totalBytes,
-                totalBytes,
-                percent: 100,
-                speedBytesPerSec: 0,
-                error: null
-              });
-              activeDownloadAbort = null;
-              return;
+              const shaMatches =
+                !expectedSha256 || computeFileSha256Sync(targetPath) === expectedSha256;
+              if (shaMatches) {
+                updateDownloadState({
+                  status: 'downloaded',
+                  downloadedBytes: totalBytes,
+                  totalBytes,
+                  percent: 100,
+                  speedBytesPerSec: 0,
+                  error: null
+                });
+                activeDownloadAbort = null;
+                return;
+              }
+              fs.rmSync(targetPath, { force: true });
             }
           } catch {
             // Ignore stat error and re-download
@@ -362,6 +544,7 @@ export function startAppUpdateDownload(opts: {
         }
 
         const ws = fs.createWriteStream(partPath);
+        const hasher = crypto.createHash('sha256');
         const reader = res.body.getReader();
         let downloaded = 0;
         let lastTickTime = Date.now();
@@ -381,6 +564,7 @@ export function startAppUpdateDownload(opts: {
               return;
             }
             const buf = Buffer.from(value);
+            hasher.update(buf);
             if (!ws.write(buf)) {
               await new Promise<void>((resolve) => ws.once('drain', resolve));
             }
@@ -414,6 +598,20 @@ export function startAppUpdateDownload(opts: {
             // Ignore
           }
           throw streamErr;
+        }
+
+        if (expectedSha256) {
+          const actualSha = hasher.digest('hex').toLowerCase();
+          if (actualSha !== expectedSha256) {
+            try {
+              fs.rmSync(partPath, { force: true });
+            } catch {
+              // Ignore
+            }
+            throw new Error(
+              `Update package SHA-256 verification failed (expected ${expectedSha256}, got ${actualSha})`
+            );
+          }
         }
 
         if (fs.existsSync(targetPath)) {

@@ -12,6 +12,7 @@ export interface AccessControlConfig {
   allowLanAccess: boolean;
   requireAccessToken: boolean;
   accessToken: string;
+  bridgeAccessToken?: string;
   daemonPort?: number;
   remoteTunnelActive?: boolean;
   allowedOrigins?: string[];
@@ -226,6 +227,9 @@ export function verifyAccessCredential(
   if (cfg.accessToken && timingSafeTokenEqual(clean, cfg.accessToken)) {
     return { ok: true, session: null };
   }
+  if (cfg.bridgeAccessToken && timingSafeTokenEqual(clean, cfg.bridgeAccessToken)) {
+    return { ok: true, session: null };
+  }
   return { ok: false };
 }
 
@@ -252,7 +256,9 @@ const PUBLIC_API_PATHS = new Set([
   '/api/health',
   '/api/auth/status',
   '/api/auth/pair/exchange',
-  '/api/bot/im/feishu/webhook'
+  '/api/bot/im/feishu/webhook',
+  '/api/bot/webhooks/github',
+  '/api/bot/webhooks/generic'
 ]);
 
 export function createAuthMiddleware(

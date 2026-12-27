@@ -381,6 +381,7 @@ export class PhasorBotController {
     deliveryId?: string | null;
     botId?: string;
     secretOverride?: string;
+    requireSignature?: boolean;
   }): Promise<
     | {
         ok: true;
@@ -391,8 +392,18 @@ export class PhasorBotController {
       }
     | { ok: false; status: 400 | 401; error: string }
   > {
-    const secret = input.secretOverride ?? this.resolveWebhookSecret('github');
-    if (secret && !verifyHmacSha256Signature(input.rawBody, input.signatureHeader, secret)) {
+    const secret = (input.secretOverride ?? this.resolveWebhookSecret('github')).trim();
+    if (input.requireSignature && !secret) {
+      return {
+        ok: false,
+        status: 401,
+        error: 'GitHub webhook secret must be configured for external or proxied requests'
+      };
+    }
+    if (
+      (input.requireSignature || secret) &&
+      !verifyHmacSha256Signature(input.rawBody, input.signatureHeader, secret)
+    ) {
       return { ok: false, status: 401, error: 'Invalid GitHub webhook signature' };
     }
     let payload: Record<string, unknown>;
@@ -418,6 +429,7 @@ export class PhasorBotController {
     deliveryId?: string | null;
     botId?: string;
     secretOverride?: string;
+    requireSignature?: boolean;
   }): Promise<
     | {
         ok: true;
@@ -428,8 +440,18 @@ export class PhasorBotController {
       }
     | { ok: false; status: 400 | 401; error: string }
   > {
-    const secret = input.secretOverride ?? this.resolveWebhookSecret('generic');
-    if (secret && !verifyHmacSha256Signature(input.rawBody, input.signatureHeader, secret)) {
+    const secret = (input.secretOverride ?? this.resolveWebhookSecret('generic')).trim();
+    if (input.requireSignature && !secret) {
+      return {
+        ok: false,
+        status: 401,
+        error: 'Webhook secret must be configured for external or proxied requests'
+      };
+    }
+    if (
+      (input.requireSignature || secret) &&
+      !verifyHmacSha256Signature(input.rawBody, input.signatureHeader, secret)
+    ) {
       return { ok: false, status: 401, error: 'Invalid webhook signature' };
     }
     let body: Record<string, unknown>;
