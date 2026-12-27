@@ -205,6 +205,18 @@ export function detectShimRuntimeFromCmd(shimContent: string): 'bun' | 'node' {
   return 'node';
 }
 
+export function unwrapPosixCandidate(candidatePath: string): ResolvedBinaryTarget {
+  if (/\.(mjs|cjs|js)$/i.test(candidatePath) && fs.existsSync(candidatePath)) {
+    return {
+      command: resolveNodeExecutable(),
+      prefixArgs: [candidatePath],
+      shell: false,
+      displayPath: candidatePath
+    };
+  }
+  return { command: candidatePath, prefixArgs: [], shell: false, displayPath: candidatePath };
+}
+
 export function unwrapWindowsCandidate(candidatePath: string): ResolvedBinaryTarget {
   if (/\.(exe|com)$/i.test(candidatePath)) {
     return { command: candidatePath, prefixArgs: [], shell: false, displayPath: candidatePath };
@@ -406,7 +418,7 @@ function resolveBestBinary(command: string): ResolvedBinaryTarget | null {
       const target =
         process.platform === 'win32'
           ? unwrapWindowsCandidate(customPath)
-          : { command: customPath, prefixArgs: [], shell: false, displayPath: customPath };
+          : unwrapPosixCandidate(customPath);
       resolvedBinaryCache.set(command, target);
       return target;
     }
@@ -457,7 +469,7 @@ function resolveBestBinary(command: string): ResolvedBinaryTarget | null {
     for (const c of candidates) {
       const dir = path.dirname(c);
       if (!uniqueDirs.has(dir)) {
-        uniqueDirs.set(dir, { command: c, prefixArgs: [], shell: false, displayPath: c });
+        uniqueDirs.set(dir, unwrapPosixCandidate(c));
       }
     }
     const list = [...uniqueDirs.values()];
@@ -556,6 +568,33 @@ export function resolveNodeExecutable(): string {
         .split(/\r?\n/)
         .map((s) => s.trim())
         .find((c) => /\.(exe|com)$/i.test(c));
+      if (found) {
+        cachedNodeExe = found;
+        return found;
+      }
+    } catch {
+      // Fall back to process.execPath
+    }
+  } else if (process.versions.electron) {
+    const extraDirs = getExtraCliBinDirs();
+    for (const dir of extraDirs) {
+      const candidate = path.join(dir, 'node');
+      if (fs.existsSync(candidate)) {
+        cachedNodeExe = candidate;
+        return candidate;
+      }
+    }
+    try {
+      const mergedPath = [...extraDirs, process.env.PATH || ''].filter(Boolean).join(path.delimiter);
+      const out = execFileSync('which', ['node'], {
+        encoding: 'utf8',
+        env: { ...process.env, PATH: mergedPath },
+        stdio: ['ignore', 'pipe', 'ignore']
+      });
+      const found = out
+        .split(/\r?\n/)
+        .map((s) => s.trim())
+        .find(Boolean);
       if (found) {
         cachedNodeExe = found;
         return found;

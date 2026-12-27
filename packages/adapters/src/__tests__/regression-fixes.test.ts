@@ -32,7 +32,8 @@ import {
 import {
   clearResolvedBinaryCache,
   resolveSpawnTarget,
-  setCustomCommandPaths
+  setCustomCommandPaths,
+  unwrapPosixCandidate
 } from '../process-helper.js';
 import {
   normalizeAiSdkAnthropicBaseUrl,
@@ -921,6 +922,25 @@ rl.on('line', (line) => {
     expect(target.command.toLowerCase()).toMatch(/node(\.exe)?$/);
     expect(target.args[0]).toBe(targetJs);
     expect(target.args.slice(1)).toEqual(['update', '--check', '--json']);
+  });
+
+  it('wraps .cjs/.mjs/.js scripts with Node via unwrapPosixCandidate so POSIX custom paths never fail with EACCES', () => {
+    const tmpDir = makeTempDir('phasor-posix-script-');
+    const cjsScript = path.join(tmpDir, 'mock-cli.cjs');
+    const nativeBin = path.join(tmpDir, 'mock-bin');
+    fs.writeFileSync(cjsScript, 'console.log("ok");\n', 'utf8');
+    fs.writeFileSync(nativeBin, '#!/bin/sh\necho ok\n', 'utf8');
+
+    const wrapped = unwrapPosixCandidate(cjsScript);
+    expect(wrapped.shell).toBe(false);
+    expect(wrapped.command.toLowerCase()).toMatch(/node(\.exe)?$/);
+    expect(wrapped.prefixArgs).toEqual([cjsScript]);
+    expect(wrapped.displayPath).toBe(cjsScript);
+
+    const direct = unwrapPosixCandidate(nativeBin);
+    expect(direct.shell).toBe(false);
+    expect(direct.command).toBe(nativeBin);
+    expect(direct.prefixArgs).toEqual([]);
   });
 });
 
