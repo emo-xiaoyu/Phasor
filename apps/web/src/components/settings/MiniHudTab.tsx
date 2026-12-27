@@ -678,8 +678,8 @@ export function MiniHudTab() {
             <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
               {(
                 [
-                  { id: 'glyph', label: t.miniHud.artGlyph },
                   { id: 'vector', label: t.miniHud.artVector },
+                  { id: 'glyph', label: t.miniHud.artGlyph },
                   { id: 'pixel', label: t.miniHud.artPixel },
                   { id: 'logo-only', label: t.miniHud.artLogoOnly }
                 ] as Array<{ id: MiniHudArtStyle; label: string }>

@@ -222,7 +222,8 @@ export const DEFAULT_SETTINGS: PhasorSettings = {
   miniHud: {
     visibility: 'on-minimize',
     formFactor: 'edge-capsule',
-    artStyle: 'glyph',
+    artStyle: 'vector',
+    artStyleDefaultVersion: 2,
     skin: 'alabaster',
     edge: 'right',
     edgeOffsetPercent: 50,

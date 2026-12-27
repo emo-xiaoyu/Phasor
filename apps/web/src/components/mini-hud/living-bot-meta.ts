@@ -949,7 +949,7 @@ export const MINI_HUD_FORM_CATALOG: readonly MiniHudFormMeta[] = [
     category: 'classic',
     nameZh: '边缘胶囊',
     nameEn: 'Edge Capsule',
-    descZh: '经典极窄侧边/横排胶囊条，灵动徽章队列 + 环形额度一目了然',
+    descZh: '经典极窄侧边/横排胶囊条，灵动伙伴队列 + 环形额度一目了然',
     descEn: 'Slim floating pill bar with living agent queue and quota rings',
     defaultEdge: 'right'
   },

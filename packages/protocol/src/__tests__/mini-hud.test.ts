@@ -12,7 +12,8 @@ describe('MiniHudSettingsSchema', () => {
     const parsed = MiniHudSettingsSchema.parse({});
     expect(parsed.visibility).toBe('on-minimize');
     expect(parsed.formFactor).toBe('edge-capsule');
-    expect(parsed.artStyle).toBe('glyph');
+    expect(parsed.artStyle).toBe('vector');
+    expect(parsed.artStyleDefaultVersion).toBe(2);
     expect(parsed.skin).toBe('alabaster');
     expect(parsed.edge).toBe('right');
     expect(parsed.idleDisplay).toBe('logo');
@@ -20,8 +21,8 @@ describe('MiniHudSettingsSchema', () => {
     expect(parsed.visibleAgents).toEqual(DEFAULT_MINI_HUD_AGENTS);
   });
 
-  it('preserves explicit vector, pixel, logo-only artStyles and porcelain/obsidian skins', () => {
-    expect(MiniHudSettingsSchema.parse({ artStyle: 'vector' }).artStyle).toBe('vector');
+  it('preserves explicit glyph, pixel, logo-only artStyles and porcelain/obsidian skins', () => {
+    expect(MiniHudSettingsSchema.parse({ artStyle: 'glyph' }).artStyle).toBe('glyph');
     expect(MiniHudSettingsSchema.parse({ artStyle: 'pixel' }).artStyle).toBe('pixel');
     expect(MiniHudSettingsSchema.parse({ artStyle: 'logo-only' }).artStyle).toBe('logo-only');
     expect(MiniHudSettingsSchema.parse({ skin: 'porcelain' }).skin).toBe('porcelain');
