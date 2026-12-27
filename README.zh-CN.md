@@ -4,8 +4,8 @@
 
 # Phasor
 
-**本地优先的跨平台多 Agent 编排与交付工作台**  
-*Local-First Multi-Agent Orchestration & Delivery Workbench*
+**本地优先的跨平台多 Agent 编排工作台 & 桌面浮窗 Agent Hub**  
+*Local-First Multi-Agent Orchestration Workbench & Desktop Floating Agent Hub*
 
 <p>
   <a href="./README.md"><strong>English</strong></a> · <strong>简体中文</strong>
@@ -13,6 +13,7 @@
 
 <p>
   <a href="https://github.com/emo-xiaoyu/Phasor/releases"><img src="https://img.shields.io/github/v/release/emo-xiaoyu/Phasor?include_prereleases&style=flat-square&color=10B981&label=Release" alt="GitHub Release" /></a>
+  <a href="#-桌面浮窗-agent-hub灵动-mini-hud"><img src="https://img.shields.io/badge/%E6%A1%8C%E9%9D%A2%E6%B5%AE%E7%AA%97_Agent_Hub-8_%E5%BD%A2%E6%80%81_%C2%B7_13_%E5%BD%A2%E8%B1%A1-F59E0B?style=flat-square" alt="桌面浮窗 Agent Hub" /></a>
   <a href="https://appimage.github.io/Phasor/"><img src="https://img.shields.io/badge/AppImageHub-已收录-2C974B?style=flat-square&logo=linux&logoColor=white" alt="AppImageHub 已收录" /></a>
   <a href="https://raw.githubusercontent.com/emo-xiaoyu/Phasor/main/docs/altstore-source.json"><img src="https://img.shields.io/badge/iOS-AltStore_源-007AFF?style=flat-square&logo=apple&logoColor=white" alt="iOS AltStore Source" /></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0-blue?style=flat-square" alt="License: GPL-3.0" /></a>
@@ -25,9 +26,9 @@
 </p>
 
 <p>
-  <a href="#-多平台安装包下载">全端下载与手机 App</a> ·
+  <a href="#-桌面浮窗-agent-hub灵动-mini-hud"><strong>🫧 桌面浮窗 Agent Hub</strong></a> ·
   <a href="#-实机操作演示">实机演示</a> ·
-  <a href="#1-桌面浮窗-agent-hub灵动-mini-hud与宣瓷光丝流协作剧场">桌面浮窗 Agent Hub</a> ·
+  <a href="#-多平台安装包下载">全端下载与手机 App</a> ·
   <a href="#-核心特色与实机截图">核心截图与远程控制</a> ·
   <a href="#-已接入的-agent-引擎矩阵">支持引擎</a> ·
   <a href="#-内置-mcp-与-skills-能力底座">MCP &amp; Skills</a> ·
@@ -41,25 +42,30 @@
 
 </div>
 
+> [!TIP]
+> **✨ 重磅亮点 · 桌面浮窗 Agent Hub（灵动 Mini HUD）** — 主打 **任务栏桌宠**（无外框灵动伙伴停驻任务栏上方）与 **边缘胶囊**（极窄侧边胶囊 + 环形额度 + 原地审批），让 **13 位 AI 编程智能体**常驻你的桌面边缘。无需切回主窗口，直接拖拽文本/文件投喂派单、原地审批与追问，并支持 8 种贴边形态自由切换！**[立即查看桌面浮窗 Agent Hub ↓](#-桌面浮窗-agent-hub灵动-mini-hud)**
+
 ---
 
-## 📦 多平台安装包下载
+## 🫧 桌面浮窗 Agent Hub（灵动 Mini HUD）
 
-前往 [**GitHub Releases**](https://github.com/emo-xiaoyu/Phasor/releases) 一键下载各平台桌面客户端（内置独立后台 Daemon 与桌面浮窗 Agent Hub，开箱即用）以及原生 **Android / iOS** 伴侣 App：
+> 主窗口最小化或常驻桌面置顶时，以 **任务栏桌宠** 与 **边缘胶囊** 形态陪伴你专注编码，零切窗掌控全部多 Agent 任务（在桌面端 **设置 → 桌面浮窗与灵动 Bot** 一键开启与切换）。
 
-| 平台 | 架构 / 客户端形态 | 安装包格式 | 下载与商店入口 |
-| :--- | :--- | :--- | :--- |
-| **Windows** | `x64` | `.exe`（NSIS 安装程序） | [下载 Windows 版](https://github.com/emo-xiaoyu/Phasor/releases/latest) |
-| **macOS** | `Apple Silicon (arm64)` / `Intel (x64)` | `.dmg` / `.zip` | [下载 macOS 版](https://github.com/emo-xiaoyu/Phasor/releases/latest) |
-| **Linux** | `x64` | `.AppImage` / `.deb` | [下载 Linux 版](https://github.com/emo-xiaoyu/Phasor/releases/latest) · [**AppImageHub 官方目录**](https://appimage.github.io/Phasor/) |
-| **Android** | 原生 Kotlin + Jetpack Compose（M3） | 通用 `.apk` | [下载 Android APK](https://github.com/emo-xiaoyu/Phasor/releases/latest) |
-| **iOS** | 原生 SwiftUI（iOS 17+ · 液态玻璃） | 未签名 `.ipa` | [下载 iOS IPA](https://github.com/emo-xiaoyu/Phasor/releases/latest) · [**AltStore / SideStore 订阅源**](https://raw.githubusercontent.com/emo-xiaoyu/Phasor/main/docs/altstore-source.json) |
-| **手机网页 / PWA** | 任意手机 / 平板浏览器 | 局域网 · Cloudflare · Tailscale HTTPS | 打开桌面端 **设置 → 手机与远程访问**，扫码 6 位配对码直连 |
+<div align="center">
+  <img src="./docs/assets/screenshot-agent-hub-showcase-zh.png" alt="Phasor 桌面浮窗 Agent Hub — 任务栏桌宠与边缘胶囊专属展示" width="100%" />
+</div>
 
-> **安装提示**：
-> - **macOS**：首次启动若提示「无法验证开发者」，可在终端执行 `xattr -cr /Applications/Phasor.app` 后正常打开。
-> - **Linux**：已正式收录于 [**AppImageHub 官方目录**](https://appimage.github.io/Phasor/)（[PR #13770](https://github.com/AppImage/appimage.github.io/pull/13770)）；下载 `.AppImage` 后执行 `chmod +x Phasor-*.AppImage` 即可运行。
-> - **Android / iOS**：安卓可直接安装 `Phasor-*-android.apk`；iOS 可在 **AltStore / SideStore** 添加订阅源 `https://raw.githubusercontent.com/emo-xiaoyu/Phasor/main/docs/altstore-source.json`（或通过 Sideloadly / Xcode 安装 `.ipa`），也支持直接用 Safari / Chrome 打开桌面端远程链接并「添加到主屏幕」作为免安装 PWA 使用。
+- **🐾 任务栏桌宠（底部停靠）**：无外框透明底座，**Claude、Codex、Antigravity、DeepSeek 蓝发鲸鱼娘、Gemini、Qwen** 等 13 位灵动智能体直接停驻在桌面任务栏上方；配备 8 态实时微表情（待命 / 执行 / 深思 / 求审 / 完成 / 异常 / 休眠 / 彩蛋）、全局光标眼球跟随、悬浮 `+N -M` 实时代码 Diff 胶囊与桌面轻提示，并支持直接拖拽文本/文件投喂派单。
+- **💊 边缘胶囊（侧边贴靠）**：极窄侧边/横排胶囊条紧贴屏幕边缘，集成了定制 **品牌灵动徽章**、**5h / 周周期环形额度** 与 **宣瓷光丝流** 委派弧线；单击即可在侧边原地展开控制卡，直接审阅 Diff、点击允许/拒绝权限审批、回复 HITL 提问或快捷追问，全程不打断当前 IDE 焦点。
+- **✨ 13 位智能体 · 4 种画风 · 8 种形态**：随时在 **灵动徽章 / 瓷感灵宠 / 精致像素 / 官方 Logo** 间切换，按住 `Shift` 多选 Agent 一键开启并行委派或 **AI 方案擂台**，还内置 **顶部灵动岛、磁吸半圆星盘、协作引力星群、液态水银珠、探头折扇扑克、微缩翻页桌牌** 6 种进阶形态及闲置 4px 磁吸呼吸边线。
+
+<details>
+<summary><strong>展开查看全部 8 种贴边形态与宣瓷光丝流协作剧场</strong></summary>
+<br />
+<div align="center">
+  <img src="./docs/assets/screenshot-agent-hub.png" alt="Phasor 桌面浮窗 Agent Hub 宣瓷光丝流协作舞台与全部 8 种精选桌面形态" width="100%" />
+</div>
+</details>
 
 ---
 
@@ -95,22 +101,29 @@
 
 ---
 
-## ✨ 核心特色与实机截图
+## 📦 多平台安装包下载
 
-### 1. 桌面浮窗 Agent Hub（灵动 Mini HUD）与宣瓷光丝流协作剧场
+前往 [**GitHub Releases**](https://github.com/emo-xiaoyu/Phasor/releases) 一键下载各平台桌面客户端（内置独立后台 Daemon 与桌面浮窗 Agent Hub，开箱即用）以及原生 **Android / iOS** 伴侣 App：
 
-- **13 款品牌灵动徽章 / 灵宠 & 4 种画风自由切换**：主窗口最小化或常驻桌面置顶时，在屏幕边缘实时驻留可交互的智能体小队——原生定制 **Claude、Codex、DeepSeek、Antigravity、Gemini、Qwen、CodeBuddy、WorkBuddy、Grok、OpenCode、Pi、OMP、Kimi** 共 13 款矢量形象，支持 **灵动徽章（Brand Glyph）/ 瓷感灵宠 / 精致像素 / 官方 Logo** 4 种画风，配备 8 态实时微表情（待命 / 执行 / 深思 / 求审 / 完成 / 异常 / 休眠 / 彩蛋）与全局光标眼球跟随。
-- **8 种精选桌面贴边形态**：支持上下左右四条屏幕边缘磁吸停靠，一键切换 **边缘胶囊、顶部灵动岛、任务栏桌宠、磁吸半圆星盘、协作引力星群、液态水银珠（SVG 融球动效）、探头折扇扑克、微缩翻页桌牌**，全员闲置时可自动收拢为 4px 磁吸呼吸边线。
-- **宣瓷光丝流多 Agent 协作剧场**：当智能体之间发生 **光丝内联委派、光珠接力交棒、多路扇出协同、声纹圆桌合议** 时，浮窗自动点亮渐变光学丝线与矢量声纹联动演出。
-- **零切窗悬浮操控闭环**：支持直接**拖拽文本/文件投喂给任意浮窗 Agent** 发起后台执行、按住 `Shift` 多选 Agent 一键开启并行委派或 **AI 方案擂台**、在展开卡片中原地处理权限审批与 HITL 提问、一键合并协作子主题回 `main`、向 Agent 聊天室实时插话，以及查看全员 5h/周周期额度光环与桌面轻提示气泡。
+| 平台 | 架构 / 客户端形态 | 安装包格式 | 下载与商店入口 |
+| :--- | :--- | :--- | :--- |
+| **Windows** | `x64` | `.exe`（NSIS 安装程序） | [下载 Windows 版](https://github.com/emo-xiaoyu/Phasor/releases/latest) |
+| **macOS** | `Apple Silicon (arm64)` / `Intel (x64)` | `.dmg` / `.zip` | [下载 macOS 版](https://github.com/emo-xiaoyu/Phasor/releases/latest) |
+| **Linux** | `x64` | `.AppImage` / `.deb` | [下载 Linux 版](https://github.com/emo-xiaoyu/Phasor/releases/latest) · [**AppImageHub 官方目录**](https://appimage.github.io/Phasor/) |
+| **Android** | 原生 Kotlin + Jetpack Compose（M3） | 通用 `.apk` | [下载 Android APK](https://github.com/emo-xiaoyu/Phasor/releases/latest) |
+| **iOS** | 原生 SwiftUI（iOS 17+ · 液态玻璃） | 未签名 `.ipa` | [下载 iOS IPA](https://github.com/emo-xiaoyu/Phasor/releases/latest) · [**AltStore / SideStore 订阅源**](https://raw.githubusercontent.com/emo-xiaoyu/Phasor/main/docs/altstore-source.json) |
+| **手机网页 / PWA** | 任意手机 / 平板浏览器 | 局域网 · Cloudflare · Tailscale HTTPS | 打开桌面端 **设置 → 手机与远程访问**，扫码 6 位配对码直连 |
 
-<div align="center">
-  <img src="./docs/assets/screenshot-agent-hub.png" alt="Phasor 桌面浮窗 Agent Hub 宣瓷光丝流协作舞台与 8 种精选桌面形态" width="100%" />
-</div>
+> **安装提示**：
+> - **macOS**：首次启动若提示「无法验证开发者」，可在终端执行 `xattr -cr /Applications/Phasor.app` 后正常打开。
+> - **Linux**：已正式收录于 [**AppImageHub 官方目录**](https://appimage.github.io/Phasor/)（[PR #13770](https://github.com/AppImage/appimage.github.io/pull/13770)）；下载 `.AppImage` 后执行 `chmod +x Phasor-*.AppImage` 即可运行。
+> - **Android / iOS**：安卓可直接安装 `Phasor-*-android.apk`；iOS 可在 **AltStore / SideStore** 添加订阅源 `https://raw.githubusercontent.com/emo-xiaoyu/Phasor/main/docs/altstore-source.json`（或通过 Sideloadly / Xcode 安装 `.ipa`），也支持直接用 Safari / Chrome 打开桌面端远程链接并「添加到主屏幕」作为免安装 PWA 使用。
 
 ---
 
-### 2. 多 Agent 编排 2.0、AI 方案擂台（Agent Arena）& 一键 PR / CI 自动修复闭环
+## ✨ 核心特色与实机截图
+
+### 1. 多 Agent 编排 2.0、AI 方案擂台（Agent Arena）& 一键 PR / CI 自动修复闭环
 
 - **四种编排原语全面贯通**：支持 **并行（`parallel`）**、**串行流水线（`pipeline`）**、**先并后串阶段汇聚菱形 DAG（`dag`）** 以及 **有限轮次迭代审查 / 交叉辩论闭环（`loop`）**；支持手动 `@claude @codex @omp` 与主控智能体调用 `phasor_delegate_agents` 自主调度。
 - **AI 方案擂台（Agent Arena）**：将同一需求一键并行派发给 2～3 个不同引擎在各自隔离 Git Worktree 中独立实现并自动跑单测，在专属对比面板中并排审阅 Diff、单测通过徽标、耗时与 Token 成本，一键「采纳胜出方案」合并进主分支并自动清理其余 Worktree。
@@ -122,7 +135,7 @@
 
 ---
 
-### 3. 远程控制、免配置外网 HTTPS 隧道 & 原生 Android / iOS 移动端 App
+### 2. 远程控制、免配置外网 HTTPS 隧道 & 原生 Android / iOS 移动端 App
 
 - **手机与桌面端实时协同**：外出或离开工位时，随时在手机上查看桌面端全部任务的流式进展、一键审批工具权限与浏览器站点放行（Browser Origin Guard）或远程急停、回复交互式澄清提问（HITL）、追问内联委派专家、合并协作子主题、审阅彩色 Git Diff 并下发新任务——所有 Agent、Git Worktree 与本地代码工具均在你的桌面主机安全执行。
 - **一键远程穿透与 6 位一次性扫码配对**：支持免重启热切换 **局域网直连**、**Cloudflare 临时 / 固定域名 HTTPS 隧道**（零配置自动安装 `cloudflared`）以及 **Tailscale Serve HTTPS**；全程采用 5 分钟一次性 6 位扫码配对码、多设备独立吊销、HttpOnly Cookie 鉴权与一次性 WebSocket 票据（`/api/auth/ws-ticket`）。
@@ -134,7 +147,7 @@
 
 ---
 
-### 4. 全引擎聊天内联预览、浏览器实时操控 HUD & 无损回退
+### 3. 全引擎聊天内联预览、浏览器实时操控 HUD & 无损回退
 
 - **对话流原生渲染富交互内容**：无论底层使用 **Antigravity、Claude Code、Codex CLI、Qwen Code、Grok、WorkBuddy、CodeBuddy、OMP、OpenCode、Pi、DeepSeek Harness** 还是自定义 ACP Agent，均可在聊天流中**直接运行可交互的 `html-preview` / `html` / `jsx` / `mermaid` / `svg` / Three.js 3D 卡片**，以及 **Excel / Word / PowerPoint / PDF** 文档卡片与本地音视频。
 - **内置浏览器子代理、实时 HUD 与时间轴录制回放**：配备原生 CDP 浏览器操控 HUD、Set-of-Mark（SoM）编号截图、Origin Guard 跨站护栏与步骤时间轴抽屉，并支持把跑通的操作时间轴一键保存为可复用回归 Recipe（`phasor_browser_recipes`）。
@@ -146,7 +159,7 @@
 
 ---
 
-### 5. 空间画布：多引擎并行窗口全景同屏协作
+### 4. 空间画布：多引擎并行窗口全景同屏协作
 
 基于 `@xyflow/react` 的二维无限画布，可将 **Antigravity、Claude Code、Codex CLI、Qwen Code、Grok、OMP、OpenCode、Pi CLI** 等多个并发任务窗口自由并排展开、同屏观察实时流式输出与内联预览卡片，并配备小地图导航、预设排版、框选编组与 Daemon 级画布流水线编排。
 
@@ -156,7 +169,7 @@
 
 ---
 
-### 6. 任务看板 2.0 & 安全归档恢复闭环
+### 5. 任务看板 2.0 & 安全归档恢复闭环
 
 - **任务看板 2.0**：`待开始 / 执行中 / 待验收 / 已完成` 四列全息视图，搭载丝滑 FLIP 跨列归位动画，支持拖入列自动开跑或自动代码预审、异常与待审批显性置顶、按项目/Agent 泳道切换、心跳巡检与带硬预算熔断的 DAG 可视化工作流。
 - **安全删除归档与恢复**：删除任务时弹出清晰二选一确认框，支持「归档（保留记录随时恢复）」与「永久删除」，左侧边栏底部提供独立**已归档**视图与一键恢复入口；底层同步保留完整 JSONL 过程树（`id → parentId`）用于溯源与任意节点 Fork。
@@ -167,7 +180,7 @@
 
 ---
 
-### 7. 宣瓷暖雾视觉、宣瓷丝滑交互体系、官方主题包 & 本地插件工坊
+### 6. 宣瓷暖雾视觉、宣瓷丝滑交互体系、官方主题包 & 本地插件工坊
 
 - **宣瓷暖雾（Warm Alabaster）与宣瓷丝滑交互体系（Porcelain Silk Motion）**：全站统一 `#F6F4EF` 宣瓷暖雾质感底色，搭配 `150ms～260ms` 高阻尼零晃动物理弹簧、零重排空间滑轨、共享 `layoutId` 跟手滑动胶囊、丝滑折叠手风琴以及全站弹窗/抽屉/右键菜单完整进退场生命线。
 - **零代码精品主题包 & 本地插件市场**：内置 `宣瓷暖雾`、`精密工坊（Studio Porcelain）`、`极简曜瓷`、`液态玻璃` 等零代码主题包与 8 款活态巡航派发图标；支持在隔离 Worker 插件宿主中零 PR 本地创建或安装插件（内置 `arch-radar`、`dep-audit`、`pr-guard`、`api-studio` 四大工程插件）。
@@ -178,7 +191,7 @@
 
 ---
 
-### 8. 13+ 引擎统一管控、多账号隔离池 & 用量费用统计仪表盘
+### 7. 13+ 引擎统一管控、多账号隔离池 & 用量费用统计仪表盘
 
 - **外部智能体与引擎中心**：一键检测/安装/升级全部主流 CLI，支持官方 OAuth / API Key / 第三方服务商（OpenAI / Anthropic / Responses 三协议内存分发，不改原生配置），实时监测 5h / 周双周期额度并在限流时自动交棒。
 - **统计与使用情况仪表盘**：本地统计各智能体与模型的调用次数、成功率、Token 消耗、近 12 周活跃热力图以及 **CNY / USD 估算费用**，支持 CSV / JSON 导出。
