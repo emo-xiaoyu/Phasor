@@ -10,6 +10,7 @@ import {
   buildSubprocessEnv,
   isRateLimitText,
   killChildProcessTree,
+  normalizeWindowsShellSpawn,
   resolveCommand,
   resolveSpawnTarget
 } from './process-helper.js';
@@ -84,56 +85,17 @@ export const claudeAdapter: AgentAdapter = {
     }
   ],
   async run(ctx) {
-    if (ctx.preferredTransport === 'acp') {
-      const acpBridge =
-        process.env.PHASOR_CLAUDE_ACP_CMD ||
-        resolveCommand('claude-code-acp') ||
-        resolveCommand('claude-agent-acp');
-      if (acpBridge) {
-        try {
-          const effectiveMode = ctx.executionMode ?? 'full-auto';
-          await runAcpSession({
-            command: acpBridge,
-            args: [],
-            agentLabel: 'Claude Code',
-            resolvedModel: ctx.model ?? null,
-            modeIdMap: {
-              plan: 'plan',
-              'accept-edits': 'acceptEdits',
-              'full-auto': 'bypassPermissions',
-              ask: 'default'
-            },
-            ctx: { ...ctx, executionMode: effectiveMode }
-          });
-          return;
-        } catch (err) {
-          if (ctx.signal.aborted || ctx.autoAcpFallback === false) {
-            throw err;
-          }
-          ctx.emit({
-            type: 'thought',
-            title: 'Claude ACP Fallback',
-            content: `External ACP bridge unavailable (${err instanceof Error ? err.message : String(err)}), switching to built-in ACP event translator.`
-          });
-        }
-      }
+    if (ctx.providerConfig && ctx.providerConfig.protocol !== 'anthropic') {
+      throw new Error(
+        `Claude Code 仅支持 Anthropic Messages 协议接口，不支持 ${ctx.providerConfig.protocol} 协议服务商（${ctx.providerConfig.name}）。请为该服务商配置 Anthropic 兼容接口地址，或切换为支持 OpenAI 协议的智能体。`
+      );
     }
 
-    ctx.onTransportUsed?.('stream-json');
-
     const effectiveMode = ctx.executionMode ?? 'full-auto';
-    const permMode =
-      effectiveMode === 'full-auto'
-        ? 'bypassPermissions'
-        : effectiveMode === 'plan'
-          ? 'plan'
-          : effectiveMode === 'ask'
-            ? 'default'
-            : 'acceptEdits';
-
     let effectiveModel = ctx.model ?? null;
     const claudeEnvOverrides: Record<string, string> = { ...ctx.envOverrides };
     let settingsOverridePayload: Record<string, unknown> | null = null;
+    const unsetEnvKeys: string[] = [];
 
     if (ctx.providerConfig) {
       effectiveModel =
@@ -162,37 +124,95 @@ export const claudeAdapter: AgentAdapter = {
         ...(effectiveModel ? { model: effectiveModel } : {}),
         env: providerEnv
       };
-    } else if (
-      ctx.envOverrides.ANTHROPIC_BASE_URL !== undefined ||
-      ctx.envOverrides.ANTHROPIC_API_KEY !== undefined ||
-      ctx.envOverrides.ANTHROPIC_AUTH_TOKEN !== undefined
-    ) {
-      const settingsEnv: Record<string, string> = {};
-      for (const key of [
-        'ANTHROPIC_BASE_URL',
-        'ANTHROPIC_API_KEY',
-        'ANTHROPIC_AUTH_TOKEN',
-        'ANTHROPIC_MODEL',
-        'ANTHROPIC_DEFAULT_SONNET_MODEL',
-        'ANTHROPIC_DEFAULT_OPUS_MODEL',
-        'ANTHROPIC_DEFAULT_HAIKU_MODEL',
-        'ANTHROPIC_SMALL_FAST_MODEL',
-        'CLAUDE_CODE_SUBAGENT_MODEL'
-      ]) {
-        if (ctx.envOverrides[key] !== undefined) {
-          settingsEnv[key] = ctx.envOverrides[key];
+    } else {
+      for (const key of ['ANTHROPIC_BASE_URL', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_API_KEY']) {
+        if (ctx.envOverrides[key] === undefined) {
+          unsetEnvKeys.push(key);
         }
       }
       if (
-        ctx.envOverrides.ANTHROPIC_BASE_URL === '' &&
-        ctx.envOverrides.ANTHROPIC_AUTH_TOKEN === undefined &&
-        ctx.envOverrides.ANTHROPIC_API_KEY === undefined
+        ctx.envOverrides.ANTHROPIC_BASE_URL !== undefined ||
+        ctx.envOverrides.ANTHROPIC_API_KEY !== undefined ||
+        ctx.envOverrides.ANTHROPIC_AUTH_TOKEN !== undefined
       ) {
-        settingsEnv.ANTHROPIC_AUTH_TOKEN = '';
-        settingsEnv.ANTHROPIC_API_KEY = '';
+        const settingsEnv: Record<string, string> = {};
+        for (const key of [
+          'ANTHROPIC_BASE_URL',
+          'ANTHROPIC_API_KEY',
+          'ANTHROPIC_AUTH_TOKEN',
+          'ANTHROPIC_MODEL',
+          'ANTHROPIC_DEFAULT_SONNET_MODEL',
+          'ANTHROPIC_DEFAULT_OPUS_MODEL',
+          'ANTHROPIC_DEFAULT_HAIKU_MODEL',
+          'ANTHROPIC_SMALL_FAST_MODEL',
+          'CLAUDE_CODE_SUBAGENT_MODEL'
+        ]) {
+          if (ctx.envOverrides[key] !== undefined) {
+            settingsEnv[key] = ctx.envOverrides[key];
+          }
+        }
+        if (
+          ctx.envOverrides.ANTHROPIC_BASE_URL === '' &&
+          ctx.envOverrides.ANTHROPIC_AUTH_TOKEN === undefined &&
+          ctx.envOverrides.ANTHROPIC_API_KEY === undefined
+        ) {
+          settingsEnv.ANTHROPIC_AUTH_TOKEN = '';
+          settingsEnv.ANTHROPIC_API_KEY = '';
+        }
+        settingsOverridePayload = { env: settingsEnv };
       }
-      settingsOverridePayload = { env: settingsEnv };
     }
+
+    if (ctx.preferredTransport === 'acp') {
+      const acpBridge =
+        process.env.PHASOR_CLAUDE_ACP_CMD ||
+        resolveCommand('claude-code-acp') ||
+        resolveCommand('claude-agent-acp');
+      if (acpBridge) {
+        try {
+          await runAcpSession({
+            command: acpBridge,
+            args: [],
+            agentLabel: 'Claude Code',
+            resolvedModel: effectiveModel,
+            modeIdMap: {
+              plan: 'plan',
+              'accept-edits': 'acceptEdits',
+              'full-auto': 'bypassPermissions',
+              ask: 'default'
+            },
+            unsetEnvKeys,
+            ctx: {
+              ...ctx,
+              model: effectiveModel,
+              executionMode: effectiveMode,
+              envOverrides: claudeEnvOverrides
+            }
+          });
+          return;
+        } catch (err) {
+          if (ctx.signal.aborted || ctx.autoAcpFallback === false) {
+            throw err;
+          }
+          ctx.emit({
+            type: 'thought',
+            title: 'Claude ACP Fallback',
+            content: `External ACP bridge unavailable (${err instanceof Error ? err.message : String(err)}), switching to built-in ACP event translator.`
+          });
+        }
+      }
+    }
+
+    ctx.onTransportUsed?.('stream-json');
+
+    const permMode =
+      effectiveMode === 'full-auto'
+        ? 'bypassPermissions'
+        : effectiveMode === 'plan'
+          ? 'plan'
+          : effectiveMode === 'ask'
+            ? 'default'
+            : 'acceptEdits';
 
     const args = [
       '-p',
@@ -325,26 +345,31 @@ export const claudeAdapter: AgentAdapter = {
 
     let exitCode = 0;
     try {
-      const target = resolveSpawnTarget('claude', args);
+      const rawTarget = resolveSpawnTarget('claude', args);
+      const target = normalizeWindowsShellSpawn(rawTarget.command, rawTarget.args, rawTarget.shell);
       const child = spawn(target.command, target.args, {
         cwd: ctx.cwd,
-        env: buildSubprocessEnv({
-          ...claudeEnvOverrides,
-          ...(target.command === process.execPath && process.versions.electron
-            ? { ELECTRON_RUN_AS_NODE: '1' }
-            : {}),
-          ...(ctx.reasoningEffort
-            ? {
-                CLAUDE_CODE_EFFORT_LEVEL:
-                  ctx.reasoningEffort === 'ultra'
-                    ? 'max'
-                    : ctx.reasoningEffort === 'xhigh'
-                      ? 'high'
-                      : ctx.reasoningEffort
-              }
-            : {})
-        }),
+        env: buildSubprocessEnv(
+          {
+            ...claudeEnvOverrides,
+            ...(target.command === process.execPath && process.versions.electron
+              ? { ELECTRON_RUN_AS_NODE: '1' }
+              : {}),
+            ...(ctx.reasoningEffort
+              ? {
+                  CLAUDE_CODE_EFFORT_LEVEL:
+                    ctx.reasoningEffort === 'ultra'
+                      ? 'max'
+                      : ctx.reasoningEffort === 'xhigh'
+                        ? 'high'
+                        : ctx.reasoningEffort
+                }
+              : {})
+          },
+          unsetEnvKeys
+        ),
         shell: target.shell,
+        ...(target.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
         detached: process.platform !== 'win32',
         windowsHide: true,
         stdio: ['pipe', 'pipe', 'pipe']
@@ -375,6 +400,7 @@ export const claudeAdapter: AgentAdapter = {
         { id?: string; name: string; partialJson: string; parentToolUseId?: string }
       >();
       const resolvedToolInputsById = new Map<string, unknown>();
+      const toolNamesById = new Map<string, string>();
       const emittedEmptyToolCalls = new Set<string>();
 
       const hasNonEmptyToolInput = (val: unknown): boolean => {
@@ -433,6 +459,9 @@ export const claudeAdapter: AgentAdapter = {
           const input = req.input ?? req;
           const reqToolUseId =
             typeof req.tool_use_id === 'string' && req.tool_use_id ? req.tool_use_id : undefined;
+          if (reqToolUseId) {
+            toolNamesById.set(reqToolUseId, toolName);
+          }
           if (reqToolUseId && hasNonEmptyToolInput(input)) {
             resolvedToolInputsById.set(reqToolUseId, input);
             if (emittedEmptyToolCalls.has(reqToolUseId)) {
@@ -443,7 +472,8 @@ export const claudeAdapter: AgentAdapter = {
                 content: serializeToolPayloadSafely(toolName, input, 1200),
                 meta: {
                   toolCallId: reqToolUseId,
-                  toolName
+                  toolName,
+                  acpKind: normalizeAcpToolKind(null, toolName)
                 }
               });
             }
@@ -514,10 +544,14 @@ export const claudeAdapter: AgentAdapter = {
             | undefined;
           if (ev?.type === 'content_block_start' && ev.content_block?.type === 'tool_use') {
             const idx = typeof ev.index === 'number' ? ev.index : -1;
+            const blockName = ev.content_block.name ?? 'unknown';
+            if (ev.content_block.id) {
+              toolNamesById.set(ev.content_block.id, blockName);
+            }
             if (idx >= 0) {
               streamingToolBlocks.set(idx, {
                 id: ev.content_block.id,
-                name: ev.content_block.name ?? 'unknown',
+                name: blockName,
                 partialJson: '',
                 parentToolUseId
               });
@@ -555,7 +589,8 @@ export const claudeAdapter: AgentAdapter = {
                           ...(tracked.parentToolUseId
                             ? { parentToolUseId: tracked.parentToolUseId }
                             : {}),
-                          toolName: tracked.name
+                          toolName: tracked.name,
+                          acpKind: normalizeAcpToolKind(null, tracked.name)
                         }
                       });
                     }
@@ -566,15 +601,19 @@ export const claudeAdapter: AgentAdapter = {
               }
             }
           } else if (ev?.delta?.type === 'text_delta' && ev.delta.text && ctx.emitDelta) {
-            streamedMessage = true;
-            ctx.emitDelta({ channel: 'message', title: 'Claude Response', delta: ev.delta.text });
+            if (!parentToolUseId) {
+              streamedMessage = true;
+              ctx.emitDelta({ channel: 'message', title: 'Claude Response', delta: ev.delta.text });
+            }
           } else if (ev?.delta?.type === 'thinking_delta' && ev.delta.thinking && ctx.emitDelta) {
-            streamedThought = true;
-            ctx.emitDelta({
-              channel: 'thought',
-              title: 'Claude Thinking',
-              delta: ev.delta.thinking
-            });
+            if (!parentToolUseId) {
+              streamedThought = true;
+              ctx.emitDelta({
+                channel: 'thought',
+                title: 'Claude Thinking',
+                delta: ev.delta.thinking
+              });
+            }
           }
           return;
         }
@@ -653,7 +692,11 @@ export const claudeAdapter: AgentAdapter = {
                 });
               }
             } else if (block.type === 'tool_use') {
-              flushStreams();
+              if (!parentToolUseId) flushStreams();
+              const toolName = block.name ?? 'unknown';
+              if (block.id) {
+                toolNamesById.set(block.id, toolName);
+              }
               const resolvedInput = hasNonEmptyToolInput(block.input)
                 ? block.input
                 : block.id && resolvedToolInputsById.has(block.id)
@@ -669,16 +712,13 @@ export const claudeAdapter: AgentAdapter = {
               }
               ctx.emit({
                 type: 'tool_call',
-                title: `Claude Tool: ${block.name ?? 'unknown'}`,
-                content: serializeToolPayloadSafely(
-                  block.name ?? 'unknown',
-                  resolvedInput ?? {},
-                  1200
-                ),
+                title: `Claude Tool: ${toolName}`,
+                content: serializeToolPayloadSafely(toolName, resolvedInput ?? {}, 1200),
                 meta: {
                   ...(block.id ? { toolCallId: block.id } : {}),
                   ...(parentToolUseId ? { parentToolUseId } : {}),
-                  toolName: block.name ?? 'unknown'
+                  toolName,
+                  acpKind: normalizeAcpToolKind(null, toolName)
                 }
               });
             }
@@ -703,6 +743,7 @@ export const claudeAdapter: AgentAdapter = {
             | undefined;
           for (const block of msg?.content ?? []) {
             if (block.type === 'tool_result') {
+              const toolName = block.tool_use_id ? toolNamesById.get(block.tool_use_id) : undefined;
               const out =
                 typeof block.content === 'string'
                   ? block.content
@@ -713,6 +754,8 @@ export const claudeAdapter: AgentAdapter = {
                 content: out.slice(0, 900),
                 meta: {
                   ...(block.tool_use_id ? { toolCallId: block.tool_use_id } : {}),
+                  ...(toolName ? { toolName } : {}),
+                  acpKind: normalizeAcpToolKind(null, toolName),
                   ...(parentToolUseId ? { parentToolUseId } : {}),
                   hasError: Boolean(block.is_error)
                 }

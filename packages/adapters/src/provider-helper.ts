@@ -8,39 +8,67 @@ export function toProviderSlug(id: string): string {
   return `phasor_${cleaned || 'custom'}`;
 }
 
+const TRAILING_ENDPOINT_RE = /\/(?:chat\/completions|responses|messages)$/i;
+
+function formatNormalizedUrl(parsed: URL, cleanPathname: string): string {
+  const pathPart = cleanPathname === '/' ? '' : cleanPathname;
+  return `${parsed.origin}${pathPart}${parsed.search}${parsed.hash}`;
+}
+
 export function normalizeAnthropicSdkBaseUrl(rawUrl: string): string {
-  const trimmed = rawUrl.trim().replace(/\/+$/, '');
-  return trimmed.replace(/\/v1$/i, '');
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return '';
+  try {
+    const parsed = new URL(trimmed);
+    const cleanPath = parsed.pathname
+      .replace(/\/+$/, '')
+      .replace(TRAILING_ENDPOINT_RE, '')
+      .replace(/\/+$/, '')
+      .replace(/\/v1$/i, '');
+    return formatNormalizedUrl(parsed, cleanPath);
+  } catch {
+    const [beforeQuery, ...queryRest] = trimmed.split('?');
+    const cleanPath = beforeQuery
+      .replace(/\/+$/, '')
+      .replace(TRAILING_ENDPOINT_RE, '')
+      .replace(/\/+$/, '')
+      .replace(/\/v1$/i, '');
+    return queryRest.length > 0 ? `${cleanPath}?${queryRest.join('?')}` : cleanPath;
+  }
+}
+
+function normalizeVersionedApiBaseUrl(rawUrl: string): string {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return '';
+  try {
+    const parsed = new URL(trimmed);
+    let cleanPath = parsed.pathname
+      .replace(/\/+$/, '')
+      .replace(TRAILING_ENDPOINT_RE, '')
+      .replace(/\/+$/, '');
+    if (!/\/v\d+$/i.test(cleanPath)) {
+      cleanPath = `${cleanPath}/v1`;
+    }
+    return formatNormalizedUrl(parsed, cleanPath);
+  } catch {
+    const [beforeQuery, ...queryRest] = trimmed.split('?');
+    let cleanPath = beforeQuery
+      .replace(/\/+$/, '')
+      .replace(TRAILING_ENDPOINT_RE, '')
+      .replace(/\/+$/, '');
+    if (!/\/v\d+$/i.test(cleanPath)) {
+      cleanPath = `${cleanPath}/v1`;
+    }
+    return queryRest.length > 0 ? `${cleanPath}?${queryRest.join('?')}` : cleanPath;
+  }
 }
 
 export function normalizeAiSdkAnthropicBaseUrl(rawUrl: string): string {
-  const trimmed = rawUrl.trim().replace(/\/+$/, '');
-  if (!trimmed) return '';
-  try {
-    const parsed = new URL(trimmed);
-    const cleanPath = parsed.pathname.replace(/\/+$/, '');
-    if (/\/v\d+$/i.test(cleanPath)) {
-      return trimmed;
-    }
-    return `${trimmed}/v1`;
-  } catch {
-    return /\/v\d+$/i.test(trimmed) ? trimmed : `${trimmed}/v1`;
-  }
+  return normalizeVersionedApiBaseUrl(rawUrl);
 }
 
 export function normalizeOpenAiBaseUrl(rawUrl: string): string {
-  const trimmed = rawUrl.trim().replace(/\/+$/, '');
-  if (!trimmed) return '';
-  try {
-    const parsed = new URL(trimmed);
-    const cleanPath = parsed.pathname.replace(/\/+$/, '');
-    if (/\/v\d+$/i.test(cleanPath)) {
-      return trimmed;
-    }
-    return `${trimmed}/v1`;
-  } catch {
-    return /\/v\d+$/i.test(trimmed) ? trimmed : `${trimmed}/v1`;
-  }
+  return normalizeVersionedApiBaseUrl(rawUrl);
 }
 
 export function parseTokenSpecCount(spec: string | undefined, fallback: number): number {

@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { ReasoningEffort } from '@phasor/protocol';
@@ -168,13 +169,16 @@ export const antigravityAdapter: AgentAdapter = {
         `Antigravity CLI uses Google OAuth and does not support third-party provider "${ctx.providerConfig.name}".`
       );
     }
+    const dataDir = process.env.PHASOR_DATA_DIR || path.join(os.homedir(), '.phasor');
+    const activeSlotMarker = path.join(os.homedir(), '.gemini', '.phasor-active-agy-slot');
+    if (ctx.envOverrides.PHASOR_AGY_SLOT_DIR) {
+      activateAntigravityCredentialsFromSlot(dataDir, ctx.envOverrides.PHASOR_AGY_SLOT_DIR);
+    } else if (fs.existsSync(activeSlotMarker)) {
+      activateAntigravityCredentialsFromSlot(dataDir, null);
+    }
     const cachedAgy = getCachedAgents()?.find((a) => a.id === 'antigravity');
     if (cachedAgy?.authStatus === 'unauthenticated' && !ctx.envOverrides.PHASOR_AGY_SLOT_DIR) {
       throw new AntigravityAuthRequiredError();
-    }
-    if (ctx.envOverrides.PHASOR_AGY_SLOT_DIR) {
-      const dataDir = process.env.PHASOR_DATA_DIR || path.join(os.homedir(), '.phasor');
-      activateAntigravityCredentialsFromSlot(dataDir, ctx.envOverrides.PHASOR_AGY_SLOT_DIR);
     }
     const effectiveModel = resolveAntigravityCliModel(ctx.model, ctx.reasoningEffort);
     const baseModel = ctx.model ? (LEGACY_MODEL_MAP[ctx.model] ?? ctx.model) : 'gemini-4-neon';

@@ -2,6 +2,17 @@ import type { ExecutionMode } from '@phasor/protocol';
 import { runAcpSession } from './transports/acp.js';
 import type { AgentAdapter } from './types.js';
 
+const GEMINI_CONFLICTING_HOST_ENV_KEYS = [
+  'GEMINI_API_KEY',
+  'GOOGLE_API_KEY',
+  'GOOGLE_GENAI_USE_VERTEXAI',
+  'OPENAI_BASE_URL',
+  'OPENAI_API_KEY',
+  'ANTHROPIC_BASE_URL',
+  'ANTHROPIC_API_KEY',
+  'ANTHROPIC_AUTH_TOKEN'
+];
+
 export const GEMINI_APPROVAL_MODE_MAP: Record<ExecutionMode, string> = {
   plan: 'plan',
   'accept-edits': 'auto_edit',
@@ -50,6 +61,9 @@ export const geminiAdapter: AgentAdapter = {
         `Gemini CLI 仅支持 Google Gemini 原生接口，不支持第三方 ${ctx.providerConfig.protocol} 协议服务商（${ctx.providerConfig.name}）。请切换为 Gemini CLI 原生账号，或在设置 → 服务商中取消勾选 Gemini CLI。`
       );
     }
+    const unsetEnvKeys = GEMINI_CONFLICTING_HOST_ENV_KEYS.filter(
+      (key) => ctx.envOverrides[key] === undefined
+    );
     const effectiveModel = ctx.model || null;
     const effectiveMode = ctx.executionMode ?? 'full-auto';
     const args = buildGeminiAcpArgs(effectiveModel, effectiveMode);
@@ -58,6 +72,7 @@ export const geminiAdapter: AgentAdapter = {
       args,
       agentLabel: 'Gemini CLI',
       modeIdMap: GEMINI_APPROVAL_MODE_MAP,
+      unsetEnvKeys,
       ctx: { ...ctx, executionMode: effectiveMode }
     });
   }

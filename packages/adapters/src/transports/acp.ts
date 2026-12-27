@@ -10,6 +10,7 @@ import {
   buildSubprocessEnv,
   isRateLimitText,
   killChildProcessTree,
+  normalizeWindowsShellSpawn,
   resolveSpawnTarget
 } from '../process-helper.js';
 import { serializeToolPayloadSafely } from '../provider-helper.js';
@@ -17,6 +18,7 @@ import type { AdapterRunContext } from '../types.js';
 
 const MAX_POOLED_ACP_SESSIONS = 6;
 const ACP_POOL_IDLE_TTL_MS = 10 * 60 * 1000;
+const ACP_CONTROL_RPC_TIMEOUT_MS = 30_000;
 
 interface ActiveTurnState {
   ctx: AdapterRunContext;
@@ -56,19 +58,69 @@ interface PooledAcpSession {
   sendMessage: (payload: Record<string, unknown>) => void;
   sendRequest: (
     method: string,
-    params: Record<string, unknown>
+    params: Record<string, unknown>,
+    timeoutMs?: number
   ) => Promise<Record<string, unknown>>;
 }
 
 const acpSessionPool = new Map<string, PooledAcpSession>();
 
-function hashEnvOverrides(env: Record<string, string>): string {
-  // Exclude ephemeral per-turn PHASOR_RUN_ID so warm ACP sessions are reused across turns
-  const entries = Object.entries(env)
+function hashSessionConfig(
+  env: Record<string, string>,
+  unsetEnvKeys?: string[],
+  mcpServers?: AdapterRunContext['mcpServers']
+): string {
+  // Exclude ephemeral per-turn PHASOR_RUN_ID so warm ACP sessions are reused across turns of the same task
+  const envEntries = Object.entries(env)
     .filter(([k]) => k !== 'PHASOR_RUN_ID')
     .sort(([a], [b]) => a.localeCompare(b));
-  if (entries.length === 0) return 'default';
-  return crypto.createHash('sha1').update(JSON.stringify(entries)).digest('hex').slice(0, 10);
+  const unsetSorted = [...(unsetEnvKeys ?? [])].sort();
+  const mcpNormalized = (mcpServers ?? []).map((s) => ({
+    name: s.name,
+    command: s.command,
+    args: s.args ?? [],
+    env: [...(s.env ?? [])]
+      .filter((e) => e.name !== 'PHASOR_RUN_ID')
+      .sort((a, b) => a.name.localeCompare(b.name))
+  }));
+  if (envEntries.length === 0 && unsetSorted.length === 0 && mcpNormalized.length === 0) {
+    return 'default';
+  }
+  return crypto
+    .createHash('sha1')
+    .update(JSON.stringify({ envEntries, unsetSorted, mcpNormalized }))
+    .digest('hex')
+    .slice(0, 12);
+}
+
+export function normalizeAcpApprovalOptionKind(opt: {
+  optionId?: string;
+  name?: string;
+  kind?: string;
+}): ApprovalOption['kind'] {
+  const rawKind = (opt.kind ?? '').trim().toLowerCase();
+  if (
+    rawKind === 'allow_once' ||
+    rawKind === 'allow_always' ||
+    rawKind === 'reject_once' ||
+    rawKind === 'reject_always'
+  ) {
+    return rawKind;
+  }
+  const combined = `${rawKind} ${(opt.optionId ?? '').trim().toLowerCase()} ${(opt.name ?? '').trim().toLowerCase()}`;
+  const isReject =
+    /\b(reject|deny|denied|decline|cancel|cancelled|canceled|abort|block|forbid|never)\b|[._-](reject|deny|decline|cancel|abort)\b|^(reject|deny|decline|cancel|abort)/i.test(
+      combined
+    );
+  const isAlways =
+    /\b(always|permanent|session|forever|all)\b|[._-](always|permanent|session)\b/i.test(combined);
+  if (isReject) {
+    return isAlways ? 'reject_always' : 'reject_once';
+  }
+  if (isAlways) {
+    return 'allow_always';
+  }
+  return 'allow_once';
 }
 
 function extractPermissionArgsKey(args: string[]): string {
@@ -213,6 +265,7 @@ export interface AcpRunOptions {
   effortValueMap?: Partial<Record<'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultra', string>>;
   effortConfigId?: string;
   unsetEnvKeys?: string[];
+  controlRpcTimeoutMs?: number;
   ctx: AdapterRunContext;
 }
 
@@ -279,7 +332,8 @@ function flushTurnBuffers(turn: ActiveTurnState): void {
 
 function spawnPooledAcpProcess(key: string, options: AcpRunOptions): PooledAcpSession {
   const { command, args, agentLabel, ctx } = options;
-  const target = resolveSpawnTarget(command, args);
+  const rawTarget = resolveSpawnTarget(command, args);
+  const target = normalizeWindowsShellSpawn(rawTarget.command, rawTarget.args, rawTarget.shell);
   const spawnEnvOverrides =
     target.command === process.execPath && process.versions.electron
       ? { ...ctx.envOverrides, ELECTRON_RUN_AS_NODE: '1' }
@@ -288,6 +342,7 @@ function spawnPooledAcpProcess(key: string, options: AcpRunOptions): PooledAcpSe
     cwd: ctx.cwd,
     env: buildSubprocessEnv(spawnEnvOverrides, options.unsetEnvKeys),
     shell: target.shell,
+    ...(target.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
     detached: process.platform !== 'win32',
     windowsHide: true,
     stdio: ['pipe', 'pipe', 'pipe']
@@ -321,14 +376,32 @@ function spawnPooledAcpProcess(key: string, options: AcpRunOptions): PooledAcpSe
       if (child.stdin.destroyed) return;
       child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', ...payload })}\n`);
     },
-    sendRequest(method, params) {
+    sendRequest(method, params, timeoutMs) {
       const id = entry.nextId++;
       return new Promise((resolve, reject) => {
         if (entry.closed) {
           reject(new Error(`${agentLabel} ACP session is closed`));
           return;
         }
-        pending.set(id, { resolve, reject });
+        let timer: ReturnType<typeof setTimeout> | null = null;
+        if (typeof timeoutMs === 'number' && timeoutMs > 0) {
+          timer = setTimeout(() => {
+            if (pending.delete(id)) {
+              reject(new Error(`${agentLabel} ACP ${method} timed out after ${timeoutMs}ms`));
+            }
+          }, timeoutMs);
+          timer.unref?.();
+        }
+        pending.set(id, {
+          resolve: (value) => {
+            if (timer) clearTimeout(timer);
+            resolve(value);
+          },
+          reject: (err) => {
+            if (timer) clearTimeout(timer);
+            reject(err);
+          }
+        });
         entry.sendMessage({ id, method, params });
       });
     }
@@ -375,13 +448,12 @@ function spawnPooledAcpProcess(key: string, options: AcpRunOptions): PooledAcpSe
             | Array<{ optionId?: string; name?: string; kind?: string }>
             | undefined) ?? [];
         const mappedOptions: ApprovalOption[] = rawOpts.map((o, idx) => {
-          const kind =
-            o.kind === 'allow_always' || o.kind === 'reject_once' || o.kind === 'reject_always'
-              ? o.kind
-              : 'allow_once';
+          const kind = normalizeAcpApprovalOptionKind(o);
+          const defaultLabel =
+            kind === 'reject_once' || kind === 'reject_always' ? 'Reject' : 'Allow';
           return {
             optionId: o.optionId ?? `opt-${idx}`,
-            label: o.name ?? o.kind ?? 'Allow',
+            label: o.name ?? o.kind ?? defaultLabel,
             kind
           };
         });
@@ -442,13 +514,15 @@ function spawnPooledAcpProcess(key: string, options: AcpRunOptions): PooledAcpSe
               });
             });
         } else {
-          const allowOpt =
-            mappedOptions.find((o) => o.kind === 'allow_once' || o.kind === 'allow_always') ??
-            mappedOptions[0];
+          const allowOpt = mappedOptions.find(
+            (o) => o.kind === 'allow_once' || o.kind === 'allow_always'
+          );
           turn?.ctx.emit({
             type: 'thought',
             title: `${turn.agentLabel} Permission`,
-            content: `Auto-approved tool permission (${allowOpt?.optionId ?? 'default'})`
+            content: allowOpt
+              ? `Auto-approved tool permission (${allowOpt.optionId})`
+              : 'Cancelled permission request because no allow option was offered'
           });
           entry.sendMessage({
             id: msg.id,
@@ -773,12 +847,19 @@ function spawnPooledAcpProcess(key: string, options: AcpRunOptions): PooledAcpSe
         const used = typeof update.used === 'number' ? update.used : null;
         const size = typeof update.size === 'number' ? update.size : null;
         if (used !== null && used > 0) {
-          turn.peakUsedTokens = Math.max(turn.peakUsedTokens, used);
-          turn.ctx.onUsage?.({
-            contextUsedTokens: used,
-            contextWindowSize: size,
-            inputTokens: turn.peakUsedTokens
-          });
+          if (!turn.acceptingUpdates) {
+            turn.ctx.onUsage?.({
+              contextUsedTokens: used,
+              contextWindowSize: size
+            });
+          } else {
+            turn.peakUsedTokens = Math.max(turn.peakUsedTokens, used);
+            turn.ctx.onUsage?.({
+              contextUsedTokens: used,
+              contextWindowSize: size,
+              inputTokens: turn.peakUsedTokens
+            });
+          }
         }
       } else if (kind === 'session_info_update') {
         if (typeof update.title === 'string' && update.title.trim()) {
@@ -867,10 +948,11 @@ function spawnPooledAcpProcess(key: string, options: AcpRunOptions): PooledAcpSe
  */
 export async function runAcpSession(options: AcpRunOptions): Promise<void> {
   const { command, args, agentLabel, ctx } = options;
-  const envHash = hashEnvOverrides(ctx.envOverrides);
+  const rpcTimeoutMs = options.controlRpcTimeoutMs ?? ACP_CONTROL_RPC_TIMEOUT_MS;
+  const configHash = hashSessionConfig(ctx.envOverrides, options.unsetEnvKeys, ctx.mcpServers);
   const poolKey = ctx.sessionPoolKey
-    ? `${ctx.sessionPoolKey}:${command}:${envHash}`
-    : `${command}:${args.join(' ')}:${ctx.cwd}:${envHash}`;
+    ? `${ctx.sessionPoolKey}:${command}:${ctx.cwd}:${configHash}`
+    : `${command}:${args.join(' ')}:${ctx.cwd}:${configHash}`;
 
   const permissionArgsKey = extractPermissionArgsKey(args);
   let entry = acpSessionPool.get(poolKey);
@@ -884,7 +966,8 @@ export async function runAcpSession(options: AcpRunOptions): Promise<void> {
     entry.child.exitCode === null &&
     entry.permissionArgsKey === permissionArgsKey &&
     entry.sessionId &&
-    (!ctx.resumeSessionId || entry.sessionId === ctx.resumeSessionId)
+    ctx.resumeSessionId &&
+    entry.sessionId === ctx.resumeSessionId
   ) {
     reused = true;
     if (entry.idleTimer) {
@@ -941,20 +1024,24 @@ export async function runAcpSession(options: AcpRunOptions): Promise<void> {
     ctx.onTransportUsed?.('acp');
 
     if (!reused) {
-      const initRes = await entry.sendRequest('initialize', {
-        protocolVersion: 1,
-        clientCapabilities: {
-          fs: { readTextFile: false, writeTextFile: false },
-          terminal: false,
+      const initRes = await entry.sendRequest(
+        'initialize',
+        {
+          protocolVersion: 1,
+          clientCapabilities: {
+            fs: { readTextFile: false, writeTextFile: false },
+            terminal: false,
+            _meta: {
+              'opencode/child-session-updates': true
+            }
+          },
+          clientInfo: { name: 'phasor', version: '0.1.0' },
           _meta: {
             'opencode/child-session-updates': true
           }
         },
-        clientInfo: { name: 'phasor', version: '0.1.0' },
-        _meta: {
-          'opencode/child-session-updates': true
-        }
-      });
+        rpcTimeoutMs
+      );
 
       const agentCaps =
         (initRes.agentCapabilities as
@@ -969,11 +1056,15 @@ export async function runAcpSession(options: AcpRunOptions): Promise<void> {
 
       if (ctx.resumeSessionId && agentCaps.loadSession !== false) {
         const loaded = await entry
-          .sendRequest('session/load', {
-            sessionId: ctx.resumeSessionId,
-            cwd: ctx.cwd,
-            mcpServers: ctx.mcpServers ?? []
-          })
+          .sendRequest(
+            'session/load',
+            {
+              sessionId: ctx.resumeSessionId,
+              cwd: ctx.cwd,
+              mcpServers: ctx.mcpServers ?? []
+            },
+            rpcTimeoutMs
+          )
           .catch(() => null);
         if (loaded) {
           sessionId = String(loaded.sessionId ?? ctx.resumeSessionId);
@@ -982,10 +1073,14 @@ export async function runAcpSession(options: AcpRunOptions): Promise<void> {
       }
 
       if (!sessionId) {
-        const sessionRes = await entry.sendRequest('session/new', {
-          cwd: ctx.cwd,
-          mcpServers: ctx.mcpServers ?? []
-        });
+        const sessionRes = await entry.sendRequest(
+          'session/new',
+          {
+            cwd: ctx.cwd,
+            mcpServers: ctx.mcpServers ?? []
+          },
+          rpcTimeoutMs
+        );
         sessionId = String(sessionRes.sessionId ?? '');
         sessionMetaRes = sessionRes;
       }
@@ -1010,17 +1105,25 @@ export async function runAcpSession(options: AcpRunOptions): Promise<void> {
     const modelToSet = options.resolvedModel ?? ctx.model ?? null;
     if (modelToSet && modelToSet !== entry.lastModel) {
       await entry
-        .sendRequest('session/set_model', {
-          sessionId,
-          modelId: modelToSet
-        })
+        .sendRequest(
+          'session/set_model',
+          {
+            sessionId,
+            modelId: modelToSet
+          },
+          rpcTimeoutMs
+        )
         .catch(() =>
           entry!
-            .sendRequest('session/set_config_option', {
-              sessionId,
-              configId: 'model',
-              value: options.baseModel ?? modelToSet
-            })
+            .sendRequest(
+              'session/set_config_option',
+              {
+                sessionId,
+                configId: 'model',
+                value: options.baseModel ?? modelToSet
+              },
+              rpcTimeoutMs
+            )
             .catch(() => {})
         );
       entry.lastModel = modelToSet;
@@ -1034,11 +1137,15 @@ export async function runAcpSession(options: AcpRunOptions): Promise<void> {
       : null;
     if (mappedEffort && mappedEffort !== entry.lastEffort) {
       await entry
-        .sendRequest('session/set_config_option', {
-          sessionId,
-          configId: entry.effortConfigId,
-          value: mappedEffort
-        })
+        .sendRequest(
+          'session/set_config_option',
+          {
+            sessionId,
+            configId: entry.effortConfigId,
+            value: mappedEffort
+          },
+          rpcTimeoutMs
+        )
         .catch(() => {});
       entry.lastEffort = mappedEffort;
     }
@@ -1054,30 +1161,29 @@ export async function runAcpSession(options: AcpRunOptions): Promise<void> {
               : 'accept-edits'))
       : null;
     if (mappedMode && mappedMode !== entry.lastMode) {
-      const withModeTimeout = <T>(p: Promise<T>): Promise<T | null> =>
-        Promise.race([
-          p,
-          new Promise<null>((resolve) => {
-            const timer = setTimeout(() => resolve(null), 3000);
-            timer.unref?.();
-          })
-        ]);
-      await withModeTimeout(
-        entry
-          .sendRequest('session/set_mode', {
+      const modeTimeoutMs = Math.min(rpcTimeoutMs, 3000);
+      await entry
+        .sendRequest(
+          'session/set_mode',
+          {
             sessionId,
             modeId: mappedMode
-          })
-          .catch(() =>
-            entry!
-              .sendRequest('session/set_config_option', {
+          },
+          modeTimeoutMs
+        )
+        .catch(() =>
+          entry!
+            .sendRequest(
+              'session/set_config_option',
+              {
                 sessionId,
                 configId: 'mode',
                 value: mappedMode
-              })
-              .catch(() => {})
-          )
-      );
+              },
+              modeTimeoutMs
+            )
+            .catch(() => {})
+        );
       entry.lastMode = mappedMode;
     }
 
@@ -1109,11 +1215,12 @@ export async function runAcpSession(options: AcpRunOptions): Promise<void> {
         const rawPath = (m[1] ?? '').trim().replace(/^["']|["']$/g, '');
         if (!rawPath) continue;
         try {
-          const ext = path.extname(rawPath).toLowerCase();
+          const resolvedPath = path.isAbsolute(rawPath) ? rawPath : path.resolve(ctx.cwd, rawPath);
+          const ext = path.extname(resolvedPath).toLowerCase();
           const mimeType = allowedImageExts.get(ext);
           if (!mimeType) continue;
-          if (!fs.existsSync(rawPath)) continue;
-          const realPath = fs.realpathSync(rawPath);
+          if (!fs.existsSync(resolvedPath)) continue;
+          const realPath = fs.realpathSync(resolvedPath);
           const insideAllowedRoot = allowedRoots.some((root) => {
             const rel = path.relative(root, realPath);
             return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
@@ -1199,7 +1306,8 @@ export interface AcpProbeOptions {
 export async function probeAcpAgent(options: AcpProbeOptions): Promise<AcpProbeResult> {
   const startedAt = Date.now();
   const timeoutMs = options.timeoutMs ?? 8000;
-  const target = resolveSpawnTarget(options.command, options.args);
+  const rawTarget = resolveSpawnTarget(options.command, options.args);
+  const target = normalizeWindowsShellSpawn(rawTarget.command, rawTarget.args, rawTarget.shell);
 
   return new Promise<AcpProbeResult>((resolve) => {
     let settled = false;
@@ -1223,6 +1331,7 @@ export async function probeAcpAgent(options: AcpProbeOptions): Promise<AcpProbeR
       cwd: options.cwd ?? process.cwd(),
       env: buildSubprocessEnv(probeEnvOverrides),
       shell: target.shell,
+      ...(target.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
       detached: process.platform !== 'win32',
       windowsHide: true,
       stdio: ['pipe', 'pipe', 'pipe']

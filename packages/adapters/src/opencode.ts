@@ -9,6 +9,17 @@ import {
 import { runAcpSession } from './transports/acp.js';
 import type { AdapterRunContext, AgentAdapter } from './types.js';
 
+const OPENCODE_CONFLICTING_HOST_ENV_KEYS = [
+  'OPENCODE_CONFIG_CONTENT',
+  'OPENAI_BASE_URL',
+  'OPENAI_API_KEY',
+  'ANTHROPIC_BASE_URL',
+  'ANTHROPIC_API_KEY',
+  'ANTHROPIC_AUTH_TOKEN',
+  'GEMINI_API_KEY',
+  'GOOGLE_GENERATIVE_AI_API_KEY'
+];
+
 export const opencodeAdapter: AgentAdapter = {
   id: 'opencode',
   label: 'OpenCode',
@@ -47,6 +58,7 @@ export const opencodeAdapter: AgentAdapter = {
   async run(ctx) {
     let effectiveCtx: AdapterRunContext = ctx;
     let resolvedModel: string | null | undefined = ctx.model;
+    const unsetEnvKeys: string[] = [];
 
     if (ctx.providerConfig) {
       const providerSlug = toProviderSlug(ctx.providerConfig.id);
@@ -120,7 +132,9 @@ export const opencodeAdapter: AgentAdapter = {
             npm:
               ctx.providerConfig.protocol === 'anthropic'
                 ? '@ai-sdk/anthropic'
-                : '@ai-sdk/openai-compatible',
+                : ctx.providerConfig.protocol === 'openai-responses'
+                  ? '@ai-sdk/openai'
+                  : '@ai-sdk/openai-compatible',
             name: ctx.providerConfig.name,
             options: {
               baseURL,
@@ -140,6 +154,12 @@ export const opencodeAdapter: AgentAdapter = {
           OPENCODE_CONFIG_CONTENT: JSON.stringify(openCodeConfig)
         }
       };
+    } else {
+      for (const key of OPENCODE_CONFLICTING_HOST_ENV_KEYS) {
+        if (ctx.envOverrides[key] === undefined) {
+          unsetEnvKeys.push(key);
+        }
+      }
     }
 
     const effectiveMode = effectiveCtx.executionMode ?? 'full-auto';
@@ -155,6 +175,7 @@ export const opencodeAdapter: AgentAdapter = {
         'full-auto': 'build',
         ask: 'build'
       },
+      unsetEnvKeys,
       ctx: { ...effectiveCtx, executionMode: effectiveMode }
     });
   }

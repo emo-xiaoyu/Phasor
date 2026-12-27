@@ -13,6 +13,7 @@ import {
   buildSubprocessEnv,
   clearResolvedBinaryCache,
   killChildProcessTree,
+  normalizeWindowsShellSpawn,
   resolveCommand,
   resolveNodeExecutable,
   resolveSpawnTarget
@@ -378,7 +379,7 @@ function decodeJwtPayload(jwt?: string): Record<string, unknown> | null {
   }
 }
 
-const DSH_RUNNER_VERSION = '0.9.3';
+const DSH_RUNNER_VERSION = '0.9.4';
 
 export function ensureManagedDshRunner(): void {
   const runnerPath = path.join(os.homedir(), '.phasor', 'bin', 'dsh-runner.cjs');
@@ -1202,6 +1203,9 @@ async function callPhasorWorkbenchMcp(toolName, argsObj) {
   }
   const hdrs = { 'Content-Type': 'application/json' };
   if (process.env.PHASOR_ACCESS_TOKEN) hdrs.Authorization = 'Bearer ' + process.env.PHASOR_ACCESS_TOKEN;
+  if (taskId) hdrs['X-Phasor-Task-Id'] = taskId;
+  const runId = String(process.env.PHASOR_RUN_ID || '').trim();
+  if (runId) hdrs['X-Phasor-Run-Id'] = runId;
   const res = await fetch(daemonBase + '/api/mcp/rpc', {
     method: 'POST',
     headers: hdrs,
@@ -1425,7 +1429,8 @@ async function streamOpenAiRound(endpoint, apiKey, resolvedModel, messages, tool
 }
 
 async function streamDeepSeek(prompt, model, onThought, onMessage, onToolEvent, depth = 0, onUsage = null) {
-  const apiKey = process.env.DEEPSEEK_API_KEY || process.env.OPENAI_API_KEY || '';
+  const hasCustomBase = Boolean(process.env.DEEPSEEK_BASE_URL || process.env.OPENAI_BASE_URL);
+  const apiKey = process.env.DEEPSEEK_API_KEY || (hasCustomBase ? process.env.OPENAI_API_KEY : '') || '';
   if (!apiKey) {
     throw new Error('DEEPSEEK_API_KEY is not configured. Configure an API Key in Phasor Settings -> Accounts.');
   }
@@ -1806,9 +1811,11 @@ function runStreamingShellCommand(params: {
       return;
     }
 
-    const child = spawn(params.command, params.args, {
+    const safe = normalizeWindowsShellSpawn(params.command, params.args, params.shell);
+    const child = spawn(safe.command, safe.args, {
       env: buildSubprocessEnv(params.envOverrides),
-      shell: params.shell,
+      shell: safe.shell,
+      ...(safe.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
       windowsHide: true,
       stdio: ['ignore', 'pipe', 'pipe']
     });
@@ -1962,10 +1969,11 @@ export async function runAgentInstall(params: {
     const existingGrok = resolveCommand('grok');
     if (existingGrok) {
       onLog('> grok update');
+      const grokTarget = resolveSpawnTarget('grok', ['update']);
       const code = await runStreamingShellCommand({
-        command: existingGrok,
-        args: ['update'],
-        shell: false,
+        command: grokTarget.command,
+        args: grokTarget.args,
+        shell: grokTarget.shell,
         signal,
         onLog
       });
@@ -2015,11 +2023,12 @@ export async function runAgentInstall(params: {
 
   const npmConfig = buildNpmInstallConfig(meta.npmPackage, useMirror, meta.supportsMirrorInstall);
   onLog(`> ${npmConfig.command} ${npmConfig.args.join(' ')}`);
+  const npmTarget = resolveSpawnTarget(npmConfig.command, npmConfig.args);
 
   const code = await runStreamingShellCommand({
-    command: npmConfig.command,
-    args: npmConfig.args,
-    shell: process.platform === 'win32',
+    command: npmTarget.command,
+    args: npmTarget.args,
+    shell: npmTarget.shell,
     envOverrides: npmConfig.envOverrides,
     signal,
     onLog
@@ -2064,6 +2073,7 @@ function getSlotDirFromEnv(envOverrides: Record<string, string>): string | null 
     envOverrides.GEMINI_CLI_HOME ||
     envOverrides.PI_CODING_AGENT_DIR ||
     envOverrides.CODEBUDDY_CONFIG_DIR ||
+    envOverrides.PHASOR_WORKBUDDY_AUTH_DIR ||
     envOverrides.GROK_HOME ||
     envOverrides.PHASOR_AGY_SLOT_DIR ||
     (envOverrides.XDG_DATA_HOME ? path.dirname(envOverrides.XDG_DATA_HOME) : null) ||
@@ -2362,6 +2372,7 @@ export function inspectQuotaProfileAuth(
       }
       case 'codebuddy': {
         const cbAuth = readCodeBuddySlotAuth(slotDir);
+        const cbAuthFileExists = fs.existsSync(path.join(slotDir, 'codebuddy-auth.json'));
         const localStorageDir = path.join(slotDir, 'local_storage');
         let hasLocalState = false;
         try {
@@ -2376,8 +2387,9 @@ export function inspectQuotaProfileAuth(
           cbAuth?.nickname || cbAuth?.email || (shortUid ? `账号 ${shortUid}` : null);
         return {
           authKind: 'oauth_isolated',
-          authenticated:
-            Boolean(cbAuth?.accessToken) || hasLocalState || Boolean(profile.accountEmail),
+          authenticated: cbAuthFileExists
+            ? Boolean(cbAuth?.accessToken) || hasLocalState
+            : Boolean(cbAuth?.accessToken) || hasLocalState || Boolean(profile.accountEmail),
           hasEnvSecret: false,
           isolatedSlot: true,
           accountEmail: identity || profile.accountEmail || null,
@@ -2419,7 +2431,15 @@ export function inspectQuotaProfileAuth(
 
   // Local default / non-isolated profiles
   if (profile.agentId === 'dsh') {
-    const envHasKey = Boolean(process.env.DEEPSEEK_API_KEY || process.env.OPENAI_API_KEY);
+    const hasCustomBase = Boolean(
+      env.DEEPSEEK_BASE_URL?.trim() ||
+        env.OPENAI_BASE_URL?.trim() ||
+        process.env.DEEPSEEK_BASE_URL?.trim() ||
+        process.env.OPENAI_BASE_URL?.trim()
+    );
+    const envHasKey = Boolean(
+      process.env.DEEPSEEK_API_KEY?.trim() || (hasCustomBase && process.env.OPENAI_API_KEY?.trim())
+    );
     return {
       authKind: 'local_default',
       authenticated: envHasKey,
@@ -2499,12 +2519,14 @@ let cachedOpenCodeUsesV2AuthCli: boolean | null = null;
 function detectOpenCodeUsesV2AuthCli(subEnv: NodeJS.ProcessEnv): boolean {
   if (cachedOpenCodeUsesV2AuthCli !== null) return cachedOpenCodeUsesV2AuthCli;
   try {
-    const target = resolveSpawnTarget('opencode', ['auth', 'login', '--help']);
+    const rawTarget = resolveSpawnTarget('opencode', ['auth', 'login', '--help']);
+    const target = normalizeWindowsShellSpawn(rawTarget.command, rawTarget.args, rawTarget.shell);
     const helpOut = execFileSync(target.command, target.args, {
       encoding: 'utf8',
       timeout: 3500,
       windowsHide: true,
       shell: target.shell,
+      ...(target.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
       env: subEnv
     });
     // OpenCode v2.x uses positional `<target>` + `--method <id>`, whereas v1.x used `-p`/`-m`.
@@ -2697,28 +2719,31 @@ export function startAgentLoginFlow(params: {
           };
         })()
       : {};
-  const subEnv = buildSubprocessEnv({
+  const baseSubEnv = buildSubprocessEnv({
     ...envOverrides,
     ...cbEnv,
     BROWSER: shimPath,
-    NO_COLOR: '1',
-    ...(agentId === 'gemini' ? { NO_BROWSER: 'true' } : {})
+    NO_COLOR: '1'
   });
   const agyMetaPath = path.join(os.homedir(), '.gemini', 'antigravity-acp-meta.json');
   const agyMetaMtimeBefore =
     agentId === 'antigravity' && fs.existsSync(agyMetaPath) ? fs.statSync(agyMetaPath).mtimeMs : 0;
 
-  if (agentId === 'antigravity' && envOverrides.PHASOR_AGY_SLOT_DIR) {
-    const gemDir = path.join(os.homedir(), '.gemini');
-    const markerFile = path.join(gemDir, '.phasor-active-agy-slot');
-    const currentActive = fs.existsSync(markerFile)
-      ? fs.readFileSync(markerFile, 'utf8').trim()
-      : '';
-    const backupDir =
-      currentActive && fs.existsSync(currentActive)
-        ? currentActive
-        : path.join(dataDir, 'accounts', 'antigravity', '_default_local');
-    captureAntigravityCredentialsToSlot(backupDir);
+  if (agentId === 'antigravity') {
+    if (envOverrides.PHASOR_AGY_SLOT_DIR) {
+      const gemDir = path.join(os.homedir(), '.gemini');
+      const markerFile = path.join(gemDir, '.phasor-active-agy-slot');
+      const currentActive = fs.existsSync(markerFile)
+        ? fs.readFileSync(markerFile, 'utf8').trim()
+        : '';
+      const backupDir =
+        currentActive && fs.existsSync(currentActive)
+          ? currentActive
+          : path.join(dataDir, 'accounts', 'antigravity', '_default_local');
+      captureAntigravityCredentialsToSlot(backupDir);
+    } else {
+      activateAntigravityCredentialsFromSlot(dataDir, null);
+    }
   }
 
   let command = '';
@@ -2739,11 +2764,12 @@ export function startAgentLoginFlow(params: {
     case 'gemini':
       command = 'gemini';
       args = ['--acp'];
+      isAcpAuth = true;
       isGeminiOAuthCode = true;
       break;
     case 'opencode': {
       command = 'opencode';
-      const useV2Cli = detectOpenCodeUsesV2AuthCli(subEnv);
+      const useV2Cli = detectOpenCodeUsesV2AuthCli(baseSubEnv);
       args = buildOpenCodeLoginArgs({
         oauthProvider,
         oauthMethod,
@@ -3091,16 +3117,43 @@ export function startAgentLoginFlow(params: {
       return { submitCode: () => false, cancel: () => {} };
   }
 
+  const subEnv =
+    agentId === 'gemini' && isAcpAuth
+      ? buildSubprocessEnv(
+          {
+            ...envOverrides,
+            ...cbEnv,
+            BROWSER: shimPath,
+            NO_COLOR: '1'
+          },
+          ['NO_BROWSER']
+        )
+      : agentId === 'gemini'
+        ? buildSubprocessEnv({
+            ...envOverrides,
+            ...cbEnv,
+            BROWSER: shimPath,
+            NO_COLOR: '1',
+            NO_BROWSER: 'true'
+          })
+        : baseSubEnv;
+
   const rawTarget = resolveSpawnTarget(command, args);
-  const target =
+  const unwrappedTarget =
     agentId === 'pi'
       ? wrapNodeTargetWithTtyShim(rawTarget, ensureInteractiveTtyShim(dataDir))
       : rawTarget;
+  const target = normalizeWindowsShellSpawn(
+    unwrappedTarget.command,
+    unwrappedTarget.args,
+    unwrappedTarget.shell
+  );
   onUpdate({ status: 'starting', logLine: `> ${command} ${args.join(' ')}` });
 
   const child = spawn(target.command, target.args, {
     env: subEnv,
     shell: target.shell,
+    ...(target.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
     windowsHide: true,
     stdio: ['pipe', 'pipe', 'pipe']
   });
@@ -3667,9 +3720,17 @@ export async function checkAgentLatestVersion(
     const grokBin = resolveCommand('grok');
     if (grokBin) {
       try {
-        const out = execFileSync(grokBin, ['update', '--check', '--json'], {
+        const rawGrokTarget = resolveSpawnTarget('grok', ['update', '--check', '--json']);
+        const grokTarget = normalizeWindowsShellSpawn(
+          rawGrokTarget.command,
+          rawGrokTarget.args,
+          rawGrokTarget.shell
+        );
+        const out = execFileSync(grokTarget.command, grokTarget.args, {
           encoding: 'utf8',
           timeout: 6000,
+          shell: grokTarget.shell,
+          ...(grokTarget.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
           windowsHide: true,
           env: buildSubprocessEnv({})
         });

@@ -191,7 +191,22 @@ export default function (pi) {
 
         const onAbort = () => {
           try {
-            child.kill('SIGTERM');
+            if (process.platform === 'win32' && child.pid) {
+              const killer = spawn('taskkill.exe', ['/PID', String(child.pid), '/T', '/F'], {
+                windowsHide: true,
+                stdio: 'ignore'
+              });
+              killer.once('error', () => {
+                try {
+                  child.kill();
+                } catch {
+                  // ignore
+                }
+              });
+              killer.unref?.();
+            } else {
+              child.kill('SIGTERM');
+            }
           } catch {
             // ignore
           }
@@ -347,14 +362,24 @@ async function callPhasorMcpTool(name, rawArgs, signal) {
   const mergedArgs = { ...(rawArgs && typeof rawArgs === 'object' ? rawArgs : {}) };
   const taskId = String(process.env.PHASOR_TASK_ID || '').trim();
   if (taskId) {
-    if ((name === 'phasor_spawn_worker' || name === 'phasor_list_workers') && !mergedArgs.parentTaskId) {
-      mergedArgs.parentTaskId = taskId;
+    if (
+      name === 'phasor_spawn_worker' ||
+      name === 'phasor_list_workers' ||
+      name === 'phasor_spawn_subtopic'
+    ) {
+      if (!mergedArgs.parentTaskId) {
+        mergedArgs.parentTaskId = taskId;
+      }
     } else if (!mergedArgs.taskId) {
       mergedArgs.taskId = taskId;
     }
   }
 
-  const headers = { 'Content-Type': 'application/json' };
+  const headers = {
+    'Content-Type': 'application/json',
+    'X-Phasor-Task-Id': process.env.PHASOR_TASK_ID || '',
+    'X-Phasor-Run-Id': process.env.PHASOR_RUN_ID || ''
+  };
   const token = String(process.env.PHASOR_ACCESS_TOKEN || '').trim();
   if (token) headers.Authorization = 'Bearer ' + token;
 
@@ -374,6 +399,7 @@ async function callPhasorMcpTool(name, rawArgs, signal) {
     if (!res.ok) {
       return {
         content: [{ type: 'text', text: 'Phasor workbench error (HTTP ' + res.status + '): ' + text.slice(0, 600) }],
+        isError: true,
         details: { toolName: name, status: res.status }
       };
     }
@@ -381,16 +407,22 @@ async function callPhasorMcpTool(name, rawArgs, signal) {
     if (parsed.error) {
       return {
         content: [{ type: 'text', text: 'Phasor MCP error: ' + String(parsed.error.message || JSON.stringify(parsed.error)) }],
+        isError: true,
         details: { toolName: name, error: parsed.error }
       };
     }
     const content = Array.isArray(parsed.result?.content) && parsed.result.content.length > 0
       ? parsed.result.content
       : [{ type: 'text', text: JSON.stringify(parsed.result ?? {}, null, 2) }];
-    return { content, details: { toolName: name } };
+    return {
+      content,
+      isError: Boolean(parsed.result?.isError),
+      details: { toolName: name }
+    };
   } catch (err) {
     return {
       content: [{ type: 'text', text: 'Phasor workbench call failed: ' + (err && err.message ? err.message : String(err)) }],
+      isError: true,
       details: { toolName: name, error: String(err) }
     };
   }

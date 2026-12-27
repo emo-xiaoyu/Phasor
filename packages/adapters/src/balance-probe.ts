@@ -247,12 +247,14 @@ function parseZaiQuotaPayload(
 
   if (limitsRaw.length === 0) return null;
 
-  let primary: QuotaWindow | null = null;
-  let secondary: QuotaWindow | null = null;
-  let monthly: QuotaWindow | null = null;
+  let primary: { win: QuotaWindow; isTokens: boolean } | null = null;
+  let secondary: { win: QuotaWindow; isTokens: boolean } | null = null;
+  let monthly: { win: QuotaWindow; isTokens: boolean } | null = null;
+  const unslotted: Array<{ win: QuotaWindow; isTokens: boolean }> = [];
 
   for (const item of limitsRaw) {
     const type = String(item.type ?? '').toUpperCase();
+    const isTokens = type === 'TOKENS_LIMIT';
     const unit = toNumber(item.unit);
     const num = toNumber(item.number) ?? 1;
     const rawPct = toNumber(item.percentage);
@@ -319,22 +321,56 @@ function parseZaiQuotaPayload(
       limitValue: usage,
       unit: winUnit
     };
-    if (type === 'TOKENS_LIMIT' && !primary) {
-      primary = win;
-    } else if (!secondary) {
-      secondary = win;
-    } else if (!monthly) {
-      monthly = win;
-    } else if (!primary) {
-      primary = win;
+    const candidate = { win, isTokens };
+
+    if (windowMins <= 1440) {
+      if (!primary) {
+        primary = candidate;
+      } else if (isTokens && !primary.isTokens) {
+        unslotted.push(primary);
+        primary = candidate;
+      } else {
+        unslotted.push(candidate);
+      }
+    } else if (windowMins < 28 * 1440) {
+      if (!secondary) {
+        secondary = candidate;
+      } else if (isTokens && !secondary.isTokens) {
+        unslotted.push(secondary);
+        secondary = candidate;
+      } else {
+        unslotted.push(candidate);
+      }
+    } else {
+      if (!monthly) {
+        monthly = candidate;
+      } else if (isTokens && !monthly.isTokens) {
+        unslotted.push(monthly);
+        monthly = candidate;
+      } else {
+        unslotted.push(candidate);
+      }
     }
   }
 
-  if (!primary && secondary) {
-    primary = secondary;
-    secondary = null;
+  for (const extra of unslotted) {
+    if (!secondary) secondary = extra;
+    else if (!monthly) monthly = extra;
+    else if (!primary) primary = extra;
   }
-  if (!primary) return null;
+
+  let primaryWin = primary?.win ?? null;
+  let secondaryWin = secondary?.win ?? null;
+  let monthlyWin = monthly?.win ?? null;
+
+  if (!primaryWin && secondaryWin) {
+    primaryWin = secondaryWin;
+    secondaryWin = null;
+  } else if (!primaryWin && monthlyWin) {
+    primaryWin = monthlyWin;
+    monthlyWin = null;
+  }
+  if (!primaryWin) return null;
 
   const rawTierRaw =
     (typeof root.level === 'string' && root.level.trim() ? root.level.trim() : null) ??
@@ -353,19 +389,20 @@ function parseZaiQuotaPayload(
       ? root.planName.trim()
       : defaultPlanName;
 
-  const pRemain = Math.max(0, 100 - primary.usedPercent);
-  const pUsed = primary.usedPercent;
-  const sRemain = secondary ? Math.max(0, 100 - secondary.usedPercent) : null;
+  const pRemain = Math.max(0, 100 - primaryWin.usedPercent);
+  const pUsed = primaryWin.usedPercent;
+  const sRemain = secondaryWin ? Math.max(0, 100 - secondaryWin.usedPercent) : null;
+  const pShortLabel = primaryWin.windowMins <= 1440 ? '5h' : (primaryWin.label ?? '周期');
   const summaryText =
-    primary.limitValue &&
-    primary.usedValue !== null &&
-    primary.usedValue !== undefined &&
-    primary.remainingValue !== null &&
-    primary.remainingValue !== undefined
-      ? `5h 已用 ${formatCompactCount(primary.usedValue)}/${formatCompactCount(primary.limitValue)} 积分 · 剩 ${formatCompactCount(primary.remainingValue)}`
+    primaryWin.limitValue &&
+    primaryWin.usedValue !== null &&
+    primaryWin.usedValue !== undefined &&
+    primaryWin.remainingValue !== null &&
+    primaryWin.remainingValue !== undefined
+      ? `${pShortLabel} 已用 ${formatCompactCount(primaryWin.usedValue)}/${formatCompactCount(primaryWin.limitValue)} 积分 · 剩 ${formatCompactCount(primaryWin.remainingValue)}`
       : sRemain !== null
-        ? `5h 已用 ${pUsed}% · 剩 ${pRemain}% · 周期剩 ${sRemain}%`
-        : `5h 已用 ${pUsed}% · 剩 ${pRemain}%`;
+        ? `${pShortLabel} 已用 ${pUsed}% · 剩 ${pRemain}% · 周期剩 ${sRemain}%`
+        : `${pShortLabel} 已用 ${pUsed}% · 剩 ${pRemain}%`;
 
   return {
     kind: 'token_plan',
@@ -379,9 +416,9 @@ function parseZaiQuotaPayload(
     isAvailable: pRemain > 0,
     planName: planRaw,
     summaryText,
-    quotaWindowPrimary: primary,
-    quotaWindowSecondary: secondary,
-    quotaWindowMonthly: monthly,
+    quotaWindowPrimary: primaryWin,
+    quotaWindowSecondary: secondaryWin,
+    quotaWindowMonthly: monthlyWin,
     checkedAt,
     error: null
   };
@@ -707,7 +744,11 @@ async function probeNewApiQuota(
   } catch {
     return null;
   }
-  const checkedAt = new Date().toISOString();
+  const nowMs = Date.now();
+  const formatYmd = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+  const startDate = formatYmd(nowMs - 90 * 24 * 60 * 60 * 1000);
+  const endDate = formatYmd(nowMs + 24 * 60 * 60 * 1000);
+  const checkedAt = new Date(nowMs).toISOString();
   const [sub, usage] = await Promise.all([
     fetchJson(
       fetchImpl,
@@ -717,15 +758,16 @@ async function probeNewApiQuota(
     ),
     fetchJson(
       fetchImpl,
-      `${origin}/v1/dashboard/billing/usage`,
+      `${origin}/v1/dashboard/billing/usage?start_date=${startDate}&end_date=${endDate}`,
       { Authorization: `Bearer ${apiKey}` },
       timeoutMs
     )
   ]);
-  if (!sub.ok || !sub.data) return null;
+  if (!sub.ok || !sub.data || !usage.ok || !usage.data) return null;
   const hardLimit = toNumber(sub.data.hard_limit_usd ?? sub.data.system_hard_limit_usd);
   if (hardLimit === null) return null;
-  const totalUsageCents = toNumber(usage.data?.total_usage) ?? 0;
+  const totalUsageCents = toNumber(usage.data.total_usage);
+  if (totalUsageCents === null) return null;
   const usedUsd = totalUsageCents / 100;
   const remaining = Math.max(0, hardLimit - usedUsd);
   return {

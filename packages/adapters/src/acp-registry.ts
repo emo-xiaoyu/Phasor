@@ -1,4 +1,8 @@
-import type { AcpToolKind, CustomAcpAgentConfig } from '@phasor/protocol';
+import {
+  type AcpToolKind,
+  BuiltinAgentIdSchema,
+  type CustomAcpAgentConfig
+} from '@phasor/protocol';
 import { runAcpSession } from './transports/acp.js';
 import type { AgentAdapter } from './types.js';
 
@@ -134,7 +138,7 @@ export const CUSTOM_ACP_AGENT_PRESETS: CustomAcpAgentPreset[] = [
 ];
 
 export function createCustomAcpAdapter(config: CustomAcpAgentConfig): AgentAdapter {
-  const args = config.args && config.args.length > 0 ? config.args : ['acp'];
+  const args = Array.isArray(config.args) ? config.args : ['acp'];
   return {
     id: config.id,
     label: config.label,
@@ -182,6 +186,8 @@ export function syncCustomAcpAgents(configs: CustomAcpAgentConfig[]): void {
   customAcpAdapters.clear();
   for (const cfg of configs) {
     if (!cfg?.id || !cfg?.command) continue;
+    if (cfg.enabled === false) continue;
+    if (BuiltinAgentIdSchema.safeParse(cfg.id).success) continue;
     customAcpAdapters.set(cfg.id, createCustomAcpAdapter(cfg));
   }
 }

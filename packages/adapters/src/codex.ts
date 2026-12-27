@@ -2,11 +2,105 @@ import type { ApprovalOption } from '@phasor/protocol';
 import { normalizeAcpToolKind } from './acp-registry.js';
 import { getCachedDefaultModel } from './discovery.js';
 import { isRateLimitText, resolveCommand, spawnLineStream } from './process-helper.js';
-import { serializeToolPayloadSafely } from './provider-helper.js';
+import { normalizeOpenAiBaseUrl, serializeToolPayloadSafely } from './provider-helper.js';
 import { runAcpSession } from './transports/acp.js';
 import { startOpenAiResponsesBridge } from './transports/openai-responses-bridge.js';
 import { JsonRpcStdioClient } from './transports/transport-jsonrpc.js';
-import type { AdapterMcpServerSpec, AdapterRunContext, AgentAdapter } from './types.js';
+import type {
+  AdapterMcpServerSpec,
+  AdapterRunContext,
+  AdapterUsageReport,
+  AgentAdapter
+} from './types.js';
+
+const CODEX_CONFLICTING_HOST_ENV_KEYS = [
+  'OPENAI_BASE_URL',
+  'OPENAI_API_KEY',
+  'CODEX_API_KEY',
+  'ANTHROPIC_BASE_URL',
+  'ANTHROPIC_API_KEY',
+  'ANTHROPIC_AUTH_TOKEN',
+  'GEMINI_API_KEY'
+];
+
+export function extractCodexUsageReport(rawUsage: unknown): AdapterUsageReport | null {
+  if (!rawUsage || typeof rawUsage !== 'object') return null;
+  const usage = rawUsage as Record<string, unknown>;
+  const total =
+    (usage.total as Record<string, unknown> | undefined) ??
+    (usage.total_token_usage as Record<string, unknown> | undefined);
+  const last =
+    (usage.last as Record<string, unknown> | undefined) ??
+    (usage.last_token_usage as Record<string, unknown> | undefined);
+
+  const numOrNull = (v: unknown): number | null =>
+    typeof v === 'number' && Number.isFinite(v) ? v : null;
+
+  const inputTokens =
+    numOrNull(total?.inputTokens) ??
+    numOrNull(total?.input_tokens) ??
+    numOrNull(usage.inputTokens) ??
+    numOrNull(usage.input_tokens);
+  const outputTokens =
+    numOrNull(total?.outputTokens) ??
+    numOrNull(total?.output_tokens) ??
+    numOrNull(usage.outputTokens) ??
+    numOrNull(usage.output_tokens);
+  const contextUsedTokens =
+    numOrNull(last?.totalTokens) ??
+    numOrNull(last?.total_tokens) ??
+    numOrNull(usage.contextUsedTokens) ??
+    numOrNull(usage.totalTokens) ??
+    numOrNull(usage.total_tokens);
+  const contextWindowSize =
+    numOrNull(usage.modelContextWindow) ??
+    numOrNull(usage.model_context_window) ??
+    numOrNull(usage.contextWindowSize);
+
+  if (
+    inputTokens === null &&
+    outputTokens === null &&
+    contextUsedTokens === null &&
+    contextWindowSize === null
+  ) {
+    return null;
+  }
+
+  return {
+    ...(inputTokens !== null ? { inputTokens } : {}),
+    ...(outputTokens !== null ? { outputTokens } : {}),
+    ...(contextUsedTokens !== null ? { contextUsedTokens } : {}),
+    ...(contextWindowSize !== null ? { contextWindowSize } : {})
+  };
+}
+
+export function extractCodexFileChangeLocations(
+  item: Record<string, unknown> | undefined
+): Array<{ path: string; line?: number }> {
+  const rawChanges = Array.isArray(item?.changes) ? item.changes : [];
+  const locations: Array<{ path: string; line?: number }> = [];
+  const seen = new Set<string>();
+  for (const entry of rawChanges) {
+    if (!entry || typeof entry !== 'object') continue;
+    const rec = entry as Record<string, unknown>;
+    const filePath =
+      (typeof rec.path === 'string' && rec.path.trim()) ||
+      (typeof rec.filePath === 'string' && rec.filePath.trim()) ||
+      (typeof rec.file_path === 'string' && rec.file_path.trim()) ||
+      (typeof rec.file === 'string' && rec.file.trim()) ||
+      '';
+    if (!filePath || seen.has(filePath)) continue;
+    seen.add(filePath);
+    const line =
+      typeof rec.line === 'number'
+        ? rec.line
+        : typeof rec.startLine === 'number'
+          ? rec.startLine
+          : undefined;
+    locations.push({ path: filePath, ...(line !== undefined ? { line } : {}) });
+  }
+  return locations;
+}
 
 export function buildCodexMcpConfigArgs(mcpServers?: AdapterMcpServerSpec[]): string[] {
   const args: string[] = ['-c', 'mcp_servers={}'];
@@ -110,7 +204,8 @@ function mapSandboxPolicy(mode: AdapterRunContext['executionMode']): string {
 
 async function runCodexAppServer(
   ctx: AdapterRunContext,
-  effectiveModel: string | null
+  effectiveModel: string | null,
+  unsetEnvKeys: string[]
 ): Promise<void> {
   if (ctx.signal.aborted) {
     throw new Error('Run cancelled by user');
@@ -162,6 +257,7 @@ async function runCodexAppServer(
       args: [...mcpConfigArgs, ...providerSetup.configArgs, 'app-server'],
       cwd: ctx.cwd,
       envOverrides: providerSetup.envOverrides,
+      unsetEnvKeys,
       label: 'Codex app-server',
       onNotification(method, params) {
         if (method === 'item/agentMessage/delta') {
@@ -276,6 +372,8 @@ async function runCodexAppServer(
                 : itemType === 'fileChange'
                   ? 'edit_file'
                   : String(item?.tool ?? item?.name ?? 'mcp');
+            const locations =
+              itemType === 'fileChange' ? extractCodexFileChangeLocations(item) : [];
             ctx.emit({
               type: 'tool_call',
               title:
@@ -285,9 +383,11 @@ async function runCodexAppServer(
                     ? 'Codex File Edit'
                     : `Codex Tool: ${String(item?.tool ?? item?.name ?? 'mcp')}`,
               content: serializeToolPayloadSafely(toolName, item, 1200),
+              ...(locations[0]?.path ? { filePath: locations[0].path } : {}),
               meta: {
                 ...(toolCallId ? { toolCallId } : {}),
                 toolName,
+                ...(locations.length > 0 ? { locations } : {}),
                 acpKind: normalizeAcpToolKind(
                   itemType === 'commandExecution'
                     ? 'execute'
@@ -416,13 +516,16 @@ async function runCodexAppServer(
           } else if (itemType === 'fileChange') {
             const toolCallId = item?.id ? String(item.id) : undefined;
             const changes = Array.isArray(item?.changes) ? item.changes : [];
+            const locations = extractCodexFileChangeLocations(item);
             ctx.emit({
               type: 'tool_result',
               title: `File Changes (${changes.length})`,
               content: JSON.stringify(changes, null, 2).slice(0, 900),
+              ...(locations[0]?.path ? { filePath: locations[0].path } : {}),
               meta: {
                 ...(toolCallId ? { toolCallId } : {}),
                 toolName: 'edit_file',
+                ...(locations.length > 0 ? { locations } : {}),
                 acpKind: 'edit'
               }
             });
@@ -451,20 +554,9 @@ async function runCodexAppServer(
 
         if (method === 'thread/tokenUsage/updated') {
           const usage = (params.tokenUsage as Record<string, unknown> | undefined) ?? params;
-          const inTok =
-            typeof usage.inputTokens === 'number'
-              ? usage.inputTokens
-              : typeof usage.input_tokens === 'number'
-                ? usage.input_tokens
-                : null;
-          const outTok =
-            typeof usage.outputTokens === 'number'
-              ? usage.outputTokens
-              : typeof usage.output_tokens === 'number'
-                ? usage.output_tokens
-                : null;
-          if (inTok !== null || outTok !== null) {
-            ctx.onUsage?.({ inputTokens: inTok, outputTokens: outTok });
+          const report = extractCodexUsageReport(usage);
+          if (report) {
+            ctx.onUsage?.(report);
           }
           return;
         }
@@ -472,28 +564,28 @@ async function runCodexAppServer(
         if (method === 'turn/completed') {
           flushStreams();
           const turn = params.turn as
-            | { status?: string; error?: { message?: string }; usage?: Record<string, unknown> }
+            | { status?: string; error?: unknown; usage?: Record<string, unknown> }
             | undefined;
           const turnUsage = (turn?.usage ?? params.usage) as Record<string, unknown> | undefined;
           if (turnUsage) {
-            const inTok =
-              typeof turnUsage.inputTokens === 'number'
-                ? turnUsage.inputTokens
-                : typeof turnUsage.input_tokens === 'number'
-                  ? turnUsage.input_tokens
-                  : null;
-            const outTok =
-              typeof turnUsage.outputTokens === 'number'
-                ? turnUsage.outputTokens
-                : typeof turnUsage.output_tokens === 'number'
-                  ? turnUsage.output_tokens
-                  : null;
-            if (inTok !== null || outTok !== null) {
-              ctx.onUsage?.({ inputTokens: inTok, outputTokens: outTok });
+            const report = extractCodexUsageReport(turnUsage);
+            if (report) {
+              ctx.onUsage?.(report);
             }
           }
-          if (turn?.status === 'failed' && turn.error?.message) {
-            const msg = turn.error.message;
+          if (turn?.status === 'failed') {
+            const rawErr = turn.error;
+            const msg =
+              typeof rawErr === 'string' && rawErr.trim()
+                ? rawErr.trim()
+                : rawErr &&
+                    typeof rawErr === 'object' &&
+                    typeof (rawErr as { message?: unknown }).message === 'string' &&
+                    (rawErr as { message: string }).message.trim()
+                  ? (rawErr as { message: string }).message.trim()
+                  : rawErr !== undefined && rawErr !== null
+                    ? JSON.stringify(rawErr)
+                    : 'Codex turn failed';
             if (isRateLimitText(msg)) {
               sawRateLimit = true;
               ctx.emit({ type: 'rate_limited', title: 'Codex Quota Limit', content: msg });
@@ -668,19 +760,24 @@ async function runCodexAppServer(
   }
 }
 
-async function runCodexExecFallback(
-  ctx: AdapterRunContext,
-  effectiveModel: string | null
-): Promise<void> {
-  const modelArgs = effectiveModel ? ['-m', effectiveModel] : [];
+export function buildCodexExecFallbackArgs(params: {
+  prompt: string;
+  resumeSessionId?: string | null;
+  effectiveModel?: string | null;
+  reasoningEffort?: AdapterRunContext['reasoningEffort'];
+  executionMode?: AdapterRunContext['executionMode'];
+  mcpConfigArgs: string[];
+  providerConfigArgs: string[];
+}): string[] {
+  const modelArgs = params.effectiveModel ? ['-m', params.effectiveModel] : [];
   const codexEffort =
-    ctx.reasoningEffort === 'max' || ctx.reasoningEffort === 'ultra'
+    params.reasoningEffort === 'max' || params.reasoningEffort === 'ultra'
       ? 'xhigh'
-      : ctx.reasoningEffort;
+      : params.reasoningEffort;
   const effortArgs = codexEffort
     ? ['-c', `model_reasoning_effort="${codexEffort}"`, '-c', 'model_reasoning_summary="detailed"']
     : ['-c', 'model_reasoning_summary="detailed"'];
-  const effectiveMode = ctx.executionMode ?? 'full-auto';
+  const effectiveMode = params.executionMode ?? 'full-auto';
   const sandboxArgs =
     effectiveMode === 'full-auto'
       ? ['--dangerously-bypass-approvals-and-sandbox']
@@ -692,19 +789,43 @@ async function runCodexExecFallback(
   const resumePermArgs =
     effectiveMode === 'full-auto' ? ['--dangerously-bypass-approvals-and-sandbox'] : [];
 
-  const providerSetup = await prepareCodexProvider(ctx);
-  const mcpConfigArgs = buildCodexMcpConfigArgs(ctx.mcpServers);
   const sharedFlags = [
     '--json',
     '--skip-git-repo-check',
-    ...mcpConfigArgs,
-    ...providerSetup.configArgs,
+    ...params.mcpConfigArgs,
+    ...params.providerConfigArgs,
     ...modelArgs,
     ...effortArgs
   ];
-  const args = ctx.resumeSessionId
-    ? ['exec', 'resume', ctx.resumeSessionId, ...resumePermArgs, ...sharedFlags, ctx.prompt]
-    : ['exec', ...sandboxArgs, ...sharedFlags, ctx.prompt];
+  return params.resumeSessionId
+    ? [
+        'exec',
+        'resume',
+        params.resumeSessionId,
+        ...resumePermArgs,
+        ...sharedFlags,
+        '--',
+        params.prompt
+      ]
+    : ['exec', ...sandboxArgs, ...sharedFlags, '--', params.prompt];
+}
+
+async function runCodexExecFallback(
+  ctx: AdapterRunContext,
+  effectiveModel: string | null,
+  unsetEnvKeys: string[]
+): Promise<void> {
+  const providerSetup = await prepareCodexProvider(ctx);
+  const mcpConfigArgs = buildCodexMcpConfigArgs(ctx.mcpServers);
+  const args = buildCodexExecFallbackArgs({
+    prompt: ctx.prompt,
+    resumeSessionId: ctx.resumeSessionId,
+    effectiveModel,
+    reasoningEffort: ctx.reasoningEffort,
+    executionMode: ctx.executionMode,
+    mcpConfigArgs,
+    providerConfigArgs: providerSetup.configArgs
+  });
 
   let turnFailedMsg: string | null = null;
 
@@ -715,6 +836,7 @@ async function runCodexExecFallback(
       args,
       cwd: ctx.cwd,
       envOverrides: providerSetup.envOverrides,
+      unsetEnvKeys,
       signal: ctx.signal,
       onStdoutLine(line) {
         const trimmed = line.trim();
@@ -881,16 +1003,28 @@ export const codexAdapter: AgentAdapter = {
         `Codex CLI 仅支持 OpenAI Responses 协议接口，不支持 Anthropic Messages 协议服务商（${ctx.providerConfig.name}）。请切换为 Claude Code / Pi CLI / OpenCode 使用该服务商，或将该服务商改为 OpenAI 兼容协议地址。`
       );
     }
+    const unsetEnvKeys = ctx.providerConfig
+      ? []
+      : CODEX_CONFLICTING_HOST_ENV_KEYS.filter((key) => ctx.envOverrides[key] === undefined);
     if (ctx.preferredTransport === 'acp') {
       const acpBridge = process.env.PHASOR_CODEX_ACP_CMD || resolveCommand('codex-acp');
       if (acpBridge) {
         try {
+          const acpEnvOverrides = ctx.providerConfig
+            ? {
+                ...ctx.envOverrides,
+                OPENAI_BASE_URL: normalizeOpenAiBaseUrl(ctx.providerConfig.baseUrl),
+                OPENAI_API_KEY: ctx.providerConfig.apiKey,
+                CODEX_API_KEY: ctx.providerConfig.apiKey
+              }
+            : ctx.envOverrides;
           await runAcpSession({
             command: acpBridge,
             args: [],
             agentLabel: 'Codex CLI',
             resolvedModel: effectiveModel ?? null,
-            ctx
+            unsetEnvKeys,
+            ctx: { ...ctx, envOverrides: acpEnvOverrides }
           });
           return;
         } catch (err) {
@@ -907,7 +1041,7 @@ export const codexAdapter: AgentAdapter = {
     }
     ctx.onTransportUsed?.('jsonrpc');
     try {
-      await runCodexAppServer(ctx, effectiveModel);
+      await runCodexAppServer(ctx, effectiveModel, unsetEnvKeys);
     } catch (err) {
       if (ctx.signal.aborted) throw err;
       const errMsg = err instanceof Error ? err.message : String(err);
@@ -928,7 +1062,7 @@ export const codexAdapter: AgentAdapter = {
         content: `codex app-server unavailable (${errMsg}). Falling back to codex exec --json.`
       });
       ctx.onTransportUsed?.('stream-json');
-      await runCodexExecFallback(ctx, effectiveModel);
+      await runCodexExecFallback(ctx, effectiveModel, unsetEnvKeys);
     }
   }
 };

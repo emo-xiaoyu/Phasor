@@ -41,13 +41,8 @@ export function ensureCodeBuddyProviderConfigDir(
   requestedModel?: string | null
 ): { configDir: string; resolvedModel: string | null } {
   const providerSlug = toProviderSlug(providerConfig.id);
-  const configDir = path.join(
-    os.homedir(),
-    '.phasor',
-    'runtime-configs',
-    'codebuddy',
-    providerSlug
-  );
+  const dataDir = process.env.PHASOR_DATA_DIR || path.join(os.homedir(), '.phasor');
+  const configDir = path.join(dataDir, 'runtime-configs', 'codebuddy', providerSlug);
   fs.mkdirSync(configDir, { recursive: true });
 
   const baseUrl = normalizeOpenAiBaseUrl(providerConfig.baseUrl);

@@ -279,6 +279,16 @@ export function buildAgentApiKeyEnv(
   return env;
 }
 
+const OPENAI_DEFAULT_PROTOCOL_AGENTS = new Set([
+  'codex',
+  'grok',
+  'codebuddy',
+  'workbuddy',
+  'dsh',
+  'opencode',
+  'omp'
+]);
+
 export function getAgentDefaultProviderProtocol(agentId: string): 'openai' | 'anthropic' {
-  return agentId === 'codex' || agentId === 'grok' ? 'openai' : 'anthropic';
+  return OPENAI_DEFAULT_PROTOCOL_AGENTS.has(agentId) ? 'openai' : 'anthropic';
 }

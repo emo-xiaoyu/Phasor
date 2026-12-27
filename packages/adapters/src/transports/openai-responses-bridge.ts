@@ -19,12 +19,27 @@ export interface OpenAiResponsesBridgeHandle {
 interface ChatMessage {
   role: 'system' | 'user' | 'assistant' | 'tool';
   content?: string | Array<Record<string, unknown>> | null;
+  reasoning_content?: string;
   tool_calls?: Array<{
     id: string;
     type: 'function';
     function: { name: string; arguments: string };
   }>;
   tool_call_id?: string;
+}
+
+function appendEndpointToBaseUrl(baseUrl: string, endpoint: string): string {
+  try {
+    const parsed = new URL(baseUrl);
+    const cleanPath = parsed.pathname.replace(/\/+$/, '');
+    parsed.pathname = cleanPath.endsWith(endpoint) ? cleanPath : `${cleanPath}${endpoint}`;
+    return parsed.toString();
+  } catch {
+    const [beforeQuery, ...rest] = baseUrl.split('?');
+    const cleanPath = beforeQuery.replace(/\/+$/, '');
+    const withEndpoint = cleanPath.endsWith(endpoint) ? cleanPath : `${cleanPath}${endpoint}`;
+    return rest.length > 0 ? `${withEndpoint}?${rest.join('?')}` : withEndpoint;
+  }
 }
 
 function convertContentParts(content: unknown): string | Array<Record<string, unknown>> {
@@ -204,10 +219,41 @@ export function translateResponsesRequestToChatWithMap(
   if (typeof input === 'string') {
     messages.push({ role: 'user', content: input });
   } else if (Array.isArray(input)) {
+    let pendingReasoning = '';
+    let sawPendingReasoningItem = false;
+
     for (const rawItem of input) {
       if (!rawItem || typeof rawItem !== 'object') continue;
       const item = rawItem as Record<string, unknown>;
       const itemType = String(item.type ?? '');
+
+      if (itemType === 'reasoning') {
+        sawPendingReasoningItem = true;
+        const parts: string[] = [];
+        for (const src of [item.summary, item.content]) {
+          if (typeof src === 'string' && src) {
+            parts.push(src);
+          } else if (Array.isArray(src)) {
+            for (const part of src) {
+              if (typeof part === 'string' && part) {
+                parts.push(part);
+              } else if (
+                part &&
+                typeof part === 'object' &&
+                typeof (part as { text?: unknown }).text === 'string'
+              ) {
+                const t = (part as { text: string }).text;
+                if (t) parts.push(t);
+              }
+            }
+          }
+        }
+        const extracted = parts.join('\n');
+        if (extracted) {
+          pendingReasoning = pendingReasoning ? `${pendingReasoning}\n${extracted}` : extracted;
+        }
+        continue;
+      }
 
       if (itemType === 'message' || (!itemType && typeof item.role === 'string')) {
         const rawRole = String(item.role ?? 'user');
@@ -221,7 +267,17 @@ export function translateResponsesRequestToChatWithMap(
         if (typeof content === 'string' && !content && role !== 'assistant') {
           continue;
         }
-        messages.push({ role, content });
+        if (role === 'assistant' && sawPendingReasoningItem) {
+          messages.push({ role, content, reasoning_content: pendingReasoning });
+          pendingReasoning = '';
+          sawPendingReasoningItem = false;
+        } else {
+          if (role !== 'assistant') {
+            pendingReasoning = '';
+            sawPendingReasoningItem = false;
+          }
+          messages.push({ role, content });
+        }
         continue;
       }
 
@@ -246,13 +302,30 @@ export function translateResponsesRequestToChatWithMap(
         if (prev && prev.role === 'assistant') {
           prev.tool_calls = [...(prev.tool_calls ?? []), toolCall];
           if (prev.content === undefined) prev.content = null;
+          if (sawPendingReasoningItem) {
+            prev.reasoning_content = prev.reasoning_content
+              ? `${prev.reasoning_content}\n${pendingReasoning}`
+              : pendingReasoning;
+            pendingReasoning = '';
+            sawPendingReasoningItem = false;
+          }
         } else {
-          messages.push({ role: 'assistant', content: null, tool_calls: [toolCall] });
+          const assistantMsg: ChatMessage = {
+            role: 'assistant',
+            content: null,
+            ...(sawPendingReasoningItem ? { reasoning_content: pendingReasoning } : {}),
+            tool_calls: [toolCall]
+          };
+          pendingReasoning = '';
+          sawPendingReasoningItem = false;
+          messages.push(assistantMsg);
         }
         continue;
       }
 
       if (itemType === 'function_call_output') {
+        pendingReasoning = '';
+        sawPendingReasoningItem = false;
         const callId = String(item.call_id ?? '');
         const output =
           typeof item.output === 'string'
@@ -352,6 +425,7 @@ async function streamChatToResponsesSse(
       callId: string;
       name: string;
       arguments: string;
+      addedEmitted: boolean;
       closed: boolean;
     }
   >();
@@ -359,6 +433,32 @@ async function streamChatToResponsesSse(
 
   const emit = (type: string, data: Record<string, unknown>) => {
     writeSseEvent(res, type, { type, sequence_number: seq++, ...data });
+  };
+
+  const ensureToolCallAdded = (tc: {
+    id: string;
+    outputIndex: number;
+    callId: string;
+    name: string;
+    addedEmitted: boolean;
+  }) => {
+    if (tc.addedEmitted) return;
+    if (tc.outputIndex < 0) {
+      tc.outputIndex = nextOutputIndex++;
+    }
+    tc.addedEmitted = true;
+    const nsTarget = namespaceMap?.get(tc.name);
+    emit('response.output_item.added', {
+      output_index: tc.outputIndex,
+      item: {
+        id: tc.id,
+        type: 'function_call',
+        status: 'in_progress',
+        call_id: tc.callId,
+        ...(nsTarget ? { namespace: nsTarget.namespace, name: nsTarget.name } : { name: tc.name }),
+        arguments: ''
+      }
+    });
   };
 
   const closeReasoning = () => {
@@ -422,6 +522,7 @@ async function streamChatToResponsesSse(
     for (const tc of toolCalls.values()) {
       if (tc.closed) continue;
       tc.closed = true;
+      ensureToolCallAdded(tc);
       emit('response.function_call_arguments.done', {
         item_id: tc.id,
         output_index: tc.outputIndex,
@@ -446,7 +547,9 @@ async function streamChatToResponsesSse(
 
   const handleReasoningDelta = (chunk: string) => {
     if (!chunk) return;
-    if (!reasoningItem) {
+    closeMessage();
+    closeToolCalls();
+    if (!reasoningItem || reasoningItem.closed) {
       const id = `rs_${crypto.randomBytes(10).toString('hex')}`;
       const outputIndex = nextOutputIndex++;
       reasoningItem = { id, outputIndex, text: '', closed: false };
@@ -473,7 +576,8 @@ async function streamChatToResponsesSse(
   const handleTextDelta = (chunk: string) => {
     if (!chunk) return;
     closeReasoning();
-    if (!messageItem) {
+    closeToolCalls();
+    if (!messageItem || messageItem.closed) {
       const id = `msg_${crypto.randomBytes(10).toString('hex')}`;
       const outputIndex = nextOutputIndex++;
       messageItem = { id, outputIndex, text: '', closed: false };
@@ -513,27 +617,23 @@ async function streamChatToResponsesSse(
           ? rawTc.id
           : `call_${crypto.randomBytes(8).toString('hex')}`;
       const name = typeof fn.name === 'string' ? fn.name : '';
-      const outputIndex = nextOutputIndex++;
-      entry = { id, outputIndex, callId, name, arguments: '', closed: false };
+      entry = {
+        id,
+        outputIndex: -1,
+        callId,
+        name,
+        arguments: '',
+        addedEmitted: false,
+        closed: false
+      };
       toolCalls.set(index, entry);
-      const nsTarget = namespaceMap?.get(name);
-      emit('response.output_item.added', {
-        output_index: outputIndex,
-        item: {
-          id,
-          type: 'function_call',
-          status: 'in_progress',
-          call_id: callId,
-          ...(nsTarget ? { namespace: nsTarget.namespace, name: nsTarget.name } : { name }),
-          arguments: ''
-        }
-      });
     } else {
       if (typeof rawTc.id === 'string' && rawTc.id) entry.callId = rawTc.id;
-      if (typeof fn.name === 'string' && fn.name) entry.name = fn.name;
+      if (typeof fn.name === 'string' && fn.name) entry.name += fn.name;
     }
     const argDelta = typeof fn.arguments === 'string' ? fn.arguments : '';
     if (argDelta) {
+      ensureToolCallAdded(entry);
       entry.arguments += argDelta;
       emit('response.function_call_arguments.delta', {
         item_id: entry.id,
@@ -590,6 +690,55 @@ async function streamChatToResponsesSse(
     const decoder = new TextDecoder();
     let buffer = '';
 
+    const processSseLine = (line: string) => {
+      const trimmed = line.trim();
+      if (!trimmed.startsWith('data:')) return;
+      const payload = trimmed.slice(5).trim();
+      if (!payload || payload === '[DONE]') return;
+      let parsed: Record<string, unknown>;
+      try {
+        parsed = JSON.parse(payload) as Record<string, unknown>;
+      } catch {
+        return;
+      }
+
+      const u = parsed.usage as Record<string, unknown> | undefined;
+      if (u) {
+        const inputTokens = Number(u.prompt_tokens ?? u.input_tokens ?? 0);
+        const outputTokens = Number(u.completion_tokens ?? u.output_tokens ?? 0);
+        usage = {
+          input_tokens: inputTokens,
+          output_tokens: outputTokens,
+          total_tokens: Number(u.total_tokens ?? inputTokens + outputTokens)
+        };
+      }
+
+      const choices = Array.isArray(parsed.choices) ? parsed.choices : [];
+      const first = choices[0] as Record<string, unknown> | undefined;
+      const delta = first?.delta as Record<string, unknown> | undefined;
+      if (!delta) return;
+
+      const reasoning =
+        typeof delta.reasoning_content === 'string'
+          ? delta.reasoning_content
+          : typeof delta.reasoning === 'string'
+            ? delta.reasoning
+            : '';
+      if (reasoning) handleReasoningDelta(reasoning);
+
+      if (typeof delta.content === 'string' && delta.content) {
+        handleTextDelta(delta.content);
+      }
+
+      if (Array.isArray(delta.tool_calls)) {
+        for (const rawTc of delta.tool_calls) {
+          if (rawTc && typeof rawTc === 'object') {
+            handleToolCallDelta(rawTc as Record<string, unknown>);
+          }
+        }
+      }
+    };
+
     while (true) {
       const { done, value } = await reader.read();
       if (done) break;
@@ -598,52 +747,13 @@ async function streamChatToResponsesSse(
       buffer = lines.pop() ?? '';
 
       for (const line of lines) {
-        const trimmed = line.trim();
-        if (!trimmed.startsWith('data:')) continue;
-        const payload = trimmed.slice(5).trim();
-        if (!payload || payload === '[DONE]') continue;
-        let parsed: Record<string, unknown>;
-        try {
-          parsed = JSON.parse(payload) as Record<string, unknown>;
-        } catch {
-          continue;
-        }
-
-        const u = parsed.usage as Record<string, unknown> | undefined;
-        if (u) {
-          const inputTokens = Number(u.prompt_tokens ?? u.input_tokens ?? 0);
-          const outputTokens = Number(u.completion_tokens ?? u.output_tokens ?? 0);
-          usage = {
-            input_tokens: inputTokens,
-            output_tokens: outputTokens,
-            total_tokens: Number(u.total_tokens ?? inputTokens + outputTokens)
-          };
-        }
-
-        const choices = Array.isArray(parsed.choices) ? parsed.choices : [];
-        const first = choices[0] as Record<string, unknown> | undefined;
-        const delta = first?.delta as Record<string, unknown> | undefined;
-        if (!delta) continue;
-
-        const reasoning =
-          typeof delta.reasoning_content === 'string'
-            ? delta.reasoning_content
-            : typeof delta.reasoning === 'string'
-              ? delta.reasoning
-              : '';
-        if (reasoning) handleReasoningDelta(reasoning);
-
-        if (typeof delta.content === 'string' && delta.content) {
-          handleTextDelta(delta.content);
-        }
-
-        if (Array.isArray(delta.tool_calls)) {
-          for (const rawTc of delta.tool_calls) {
-            if (rawTc && typeof rawTc === 'object') {
-              handleToolCallDelta(rawTc as Record<string, unknown>);
-            }
-          }
-        }
+        processSseLine(line);
+      }
+    }
+    buffer += decoder.decode();
+    if (buffer.trim()) {
+      for (const line of buffer.split(/\r?\n/)) {
+        processSseLine(line);
       }
     }
   }
@@ -703,7 +813,7 @@ export async function startOpenAiResponsesBridge(
 
       // Try native /responses passthrough first when provider claims Responses support
       if (!fallbackToChat) {
-        const directRes = await fetch(`${normalizedBase}/responses`, {
+        const directRes = await fetch(appendEndpointToBaseUrl(normalizedBase, '/responses'), {
           method: 'POST',
           headers,
           body: rawBody,
@@ -715,6 +825,23 @@ export async function startOpenAiResponsesBridge(
           try {
             await directRes.body?.cancel();
           } catch {}
+        } else if (directRes.status === 400) {
+          const errBody = await directRes.text().catch(() => '');
+          const shouldFallbackForUnsupportedTools =
+            /"type"\s*:\s*"namespace"/i.test(rawBody) ||
+            /namespace|unsupported.*tool|invalid.*tool|tools\[\d+\]|unknown.*type|unrecognized/i.test(
+              errBody
+            );
+          if (shouldFallbackForUnsupportedTools) {
+            fallbackToChat = true;
+          } else {
+            const respHeaders: Record<string, string> = {};
+            const ct = directRes.headers.get('content-type');
+            if (ct) respHeaders['Content-Type'] = ct;
+            res.writeHead(400, respHeaders);
+            res.end(errBody);
+            return;
+          }
         } else {
           const respHeaders: Record<string, string> = {};
           const ct = directRes.headers.get('content-type');
@@ -744,9 +871,7 @@ export async function startOpenAiResponsesBridge(
       }
 
       const { chatBody, namespaceMap } = translateResponsesRequestToChatWithMap(parsedReq);
-      const chatUrl = normalizedBase.endsWith('/chat/completions')
-        ? normalizedBase
-        : `${normalizedBase}/chat/completions`;
+      const chatUrl = appendEndpointToBaseUrl(normalizedBase, '/chat/completions');
 
       const chatRes = await fetch(chatUrl, {
         method: 'POST',
