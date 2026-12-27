@@ -4,7 +4,7 @@
 
 # Phasor
 
-**Local-First Cross-Platform Multi-Agent Orchestration & Delivery Workbench**
+**Local-First Cross-Platform Multi-Agent Orchestration Workbench & Desktop Floating Agent Hub**
 
 <p>
   <strong>English</strong> · <a href="./README.zh-CN.md"><strong>简体中文</strong></a>
@@ -12,6 +12,7 @@
 
 <p>
   <a href="https://github.com/emo-xiaoyu/Phasor/releases"><img src="https://img.shields.io/github/v/release/emo-xiaoyu/Phasor?include_prereleases&style=flat-square&color=10B981&label=Release" alt="GitHub Release" /></a>
+  <a href="#-desktop-floating-agent-hub-mini-hud"><img src="https://img.shields.io/badge/Desktop_Agent_Hub-8_Forms_%C2%B7_13_Bots-F59E0B?style=flat-square" alt="Desktop Floating Agent Hub" /></a>
   <a href="https://appimage.github.io/Phasor/"><img src="https://img.shields.io/badge/AppImageHub-Listed-2C974B?style=flat-square&logo=linux&logoColor=white" alt="Listed on AppImageHub" /></a>
   <a href="https://raw.githubusercontent.com/emo-xiaoyu/Phasor/main/docs/altstore-source.json"><img src="https://img.shields.io/badge/iOS-AltStore_Source-007AFF?style=flat-square&logo=apple&logoColor=white" alt="iOS AltStore Source" /></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0-blue?style=flat-square" alt="License: GPL-3.0" /></a>
@@ -24,9 +25,9 @@
 </p>
 
 <p>
-  <a href="#-multi-platform-downloads">Downloads &amp; Mobile Apps</a> ·
+  <a href="#-desktop-floating-agent-hub-mini-hud"><strong>🫧 Desktop Agent Hub</strong></a> ·
   <a href="#-live-walkthroughs">Walkthroughs</a> ·
-  <a href="#1-desktop-floating-agent-hub-mini-hud--silk-filament-collaboration-theater">Desktop Agent Hub</a> ·
+  <a href="#-multi-platform-downloads">Downloads &amp; Mobile Apps</a> ·
   <a href="#-key-features--screenshots">Features &amp; Remote Control</a> ·
   <a href="#-supported-agent-engines">Agent Matrix</a> ·
   <a href="#-built-in-mcp--skills-foundation">MCP &amp; Skills</a> ·
@@ -40,26 +41,30 @@
 
 </div>
 
+> [!TIP]
+> **✨ New Spotlight · Desktop Floating Agent Hub (Mini HUD)** — Keep **13 AI coding agents** right on your desktop with **Desk Pet Strip** (borderless living bots perched above your taskbar) and **Edge Capsule** (whisper-slim side pill with quota rings & in-place approvals). Drag &amp; drop text or files onto any floating agent to dispatch runs, approve permissions without switching windows, and switch across 8 curated edge forms! **[Explore Desktop Agent Hub ↓](#-desktop-floating-agent-hub-mini-hud)**
+
 ---
 
-## 📦 Multi-Platform Downloads
+## 🫧 Desktop Floating Agent Hub (Mini HUD)
 
-Download ready-to-run desktop installers (bundled with the standalone local background Daemon) and native **Android / iOS** companion apps from [**GitHub Releases**](https://github.com/emo-xiaoyu/Phasor/releases):
+> Always-on desktop companion for your multi-agent team — highlighting **Desk Pet Strip** & **Edge Capsule**, docked cleanly to your taskbar or screen edge whenever Phasor is minimized or pinned always-on-top (**Settings → Desktop Floating Agent Hub & Living Bot**).
 
-| Platform | Architecture / Client | Format | Download &amp; Store |
-| :--- | :--- | :--- | :--- |
-| **Windows** | `x64` | `.exe` (NSIS Installer) | [Download for Windows](https://github.com/emo-xiaoyu/Phasor/releases/latest) |
-| **macOS** | `Apple Silicon (arm64)` / `Intel (x64)` | `.dmg` / `.zip` | [Download for macOS](https://github.com/emo-xiaoyu/Phasor/releases/latest) |
-| **Linux** | `x64` | `.AppImage` / `.deb` | [Download for Linux](https://github.com/emo-xiaoyu/Phasor/releases/latest) · [**AppImageHub Catalog**](https://appimage.github.io/Phasor/) |
-| **Android** | Native Kotlin + Jetpack Compose (M3) | Universal `.apk` | [Download Android APK](https://github.com/emo-xiaoyu/Phasor/releases/latest) |
-| **iOS** | Native SwiftUI (iOS 17+ · Liquid Glass) | Unsigned `.ipa` | [Download iOS IPA](https://github.com/emo-xiaoyu/Phasor/releases/latest) · [**AltStore / SideStore Source**](https://raw.githubusercontent.com/emo-xiaoyu/Phasor/main/docs/altstore-source.json) |
-| **Mobile Web / PWA** | Any Phone / Tablet Browser | LAN · Cloudflare · Tailscale HTTPS | Open **Desktop Settings → Mobile &amp; Remote Access** to scan the 6-digit QR pairing link |
+<div align="center">
+  <img src="./docs/assets/screenshot-agent-hub-showcase-en.png" alt="Phasor Desktop Floating Agent Hub — Clean Showcase of Desk Pet Strip and Edge Capsule" width="100%" />
+</div>
 
-> **Installation Tips**:
-> - **macOS**: If Gatekeeper warns about an unverified developer, run `xattr -cr /Applications/Phasor.app` in Terminal and reopen Phasor.
-> - **Linux**: Listed in the official [**AppImageHub Catalog**](https://appimage.github.io/Phasor/) ([PR #13770](https://github.com/AppImage/appimage.github.io/pull/13770)); for `.AppImage`, run `chmod +x Phasor-*.AppImage` and launch directly.
-> - **Android / iOS**: Install `Phasor-*-android.apk` directly on Android, or add `https://raw.githubusercontent.com/emo-xiaoyu/Phasor/main/docs/altstore-source.json` in **AltStore / SideStore** (or sideload `.ipa` via Sideloadly / Xcode) on iOS. Zero-install **Mobile Web / PWA** also works out of the box in Safari / Chrome.
-> - **Language**: Phasor automatically follows your system/browser locale (English by default on non-Chinese systems, Simplified Chinese on `zh*` locales), with one-click switching in the top bar.
+- **🐾 Desk Pet Strip (Taskbar-Docked)**: Borderless living porcelain bots (**Claude, Codex, Antigravity, DeepSeek, Gemini, Qwen**, and 7 more engines) perched cleanly above your taskbar with real-time moods (`idle / working / thinking / approval / done / error / sleeping / playful`), cursor eye-tracking, floating `+N -M` live diff pills, activity toasts, and direct drag-and-drop file/text dispatch.
+- **💊 Edge Capsule (Side-Edge Docked)**: A whisper-slim vertical/horizontal pill docked to any screen edge featuring bespoke **Brand Glyphs**, live **5h / weekly quota rings**, Silk-Filament delegation arcs, and an instant pop-out card for **one-click tool approvals, HITL answers, session switching, and quick replies** — zero window switching while you code.
+- **✨ 13 Agents · 4 Art Styles · 8 Curated Forms**: Switch anytime across **Brand Glyph, Porcelain Mascot, Crisp Pixel, and Official Logo** styles, `Shift+Click` multiple agents to launch parallel delegation or **Agent Arena**, or switch to 6 additional forms (**Dynamic Island, Magnetic Dial, Orbit Cluster, Mercury Drop, Fanned Deck, Flip Placard**) with automatic 4px magnetic breathing fold when idle.
+
+<details>
+<summary><strong>Preview all 8 edge-docked forms &amp; Silk-Filament Collaboration Theater</strong></summary>
+<br />
+<div align="center">
+  <img src="./docs/assets/screenshot-agent-hub.png" alt="Phasor Desktop Floating Agent Hub — All 8 Curated Edge Forms and Silk-Filament Collaboration Stage" width="100%" />
+</div>
+</details>
 
 ---
 
@@ -95,22 +100,30 @@ Download ready-to-run desktop installers (bundled with the standalone local back
 
 ---
 
-## ✨ Key Features & Screenshots
+## 📦 Multi-Platform Downloads
 
-### 1. Desktop Floating Agent Hub (Mini HUD) & Silk-Filament Collaboration Theater
+Download ready-to-run desktop installers (bundled with the standalone local background Daemon and **Desktop Floating Agent Hub**) and native **Android / iOS** companion apps from [**GitHub Releases**](https://github.com/emo-xiaoyu/Phasor/releases):
 
-- **13 Brand Glyphs & Living Bots across 4 Art Styles**: Keep your agent team alive on your desktop edge whenever Phasor is minimized or pinned always-on-top. Includes bespoke vector glyphs and living characters for **Claude, Codex, DeepSeek, Antigravity, Gemini, Qwen, CodeBuddy, WorkBuddy, Grok, OpenCode, Pi, OMP, and Kimi** across **Brand Glyph, Porcelain Mascot, Crisp Pixel, and Official Logo** modes — complete with 8 real-time states (`idle / working / thinking / approval / done / error / sleeping / playful`) and global cursor eye-tracking.
-- **8 Curated Edge-Docked Form Factors**: Switch instantaneously between **Edge Capsule**, **Dynamic Island**, **Desk Pet Strip**, **Magnetic Dial**, **Orbit Cluster**, **Mercury Drop** (liquid SVG metaball fusion), **Fanned Deck**, and **Flip Placard**, docked to any screen edge with automatic 4px magnetic breathing fold when idle.
-- **Silk-Filament Multi-Agent Collaboration Theater**: Watch live optical silk-filament animations whenever agents trigger **Inline Delegation**, **Bead Handoff**, **Multi-Way Fan-Out**, or **Voiceprint Roundtable** discussions.
-- **Zero-Context-Switch Floating Controls**: Drag & drop text or files directly onto any floating agent to dispatch background runs, `Shift+Click` multiple agents to launch parallel delegation or **Agent Arena**, approve tool permissions & answer HITL questions in place, merge collaborative sub-topics back to `main`, chime directly into Agent Chatrooms, and monitor live 5h/weekly quota rings & activity toasts.
+| Platform | Architecture / Client | Format | Download &amp; Store |
+| :--- | :--- | :--- | :--- |
+| **Windows** | `x64` | `.exe` (NSIS Installer) | [Download for Windows](https://github.com/emo-xiaoyu/Phasor/releases/latest) |
+| **macOS** | `Apple Silicon (arm64)` / `Intel (x64)` | `.dmg` / `.zip` | [Download for macOS](https://github.com/emo-xiaoyu/Phasor/releases/latest) |
+| **Linux** | `x64` | `.AppImage` / `.deb` | [Download for Linux](https://github.com/emo-xiaoyu/Phasor/releases/latest) · [**AppImageHub Catalog**](https://appimage.github.io/Phasor/) |
+| **Android** | Native Kotlin + Jetpack Compose (M3) | Universal `.apk` | [Download Android APK](https://github.com/emo-xiaoyu/Phasor/releases/latest) |
+| **iOS** | Native SwiftUI (iOS 17+ · Liquid Glass) | Unsigned `.ipa` | [Download iOS IPA](https://github.com/emo-xiaoyu/Phasor/releases/latest) · [**AltStore / SideStore Source**](https://raw.githubusercontent.com/emo-xiaoyu/Phasor/main/docs/altstore-source.json) |
+| **Mobile Web / PWA** | Any Phone / Tablet Browser | LAN · Cloudflare · Tailscale HTTPS | Open **Desktop Settings → Mobile &amp; Remote Access** to scan the 6-digit QR pairing link |
 
-<div align="center">
-  <img src="./docs/assets/screenshot-agent-hub.png" alt="Phasor Desktop Floating Agent Hub, Silk-Filament Collaboration Stage and 8 Curated Forms" width="100%" />
-</div>
+> **Installation Tips**:
+> - **macOS**: If Gatekeeper warns about an unverified developer, run `xattr -cr /Applications/Phasor.app` in Terminal and reopen Phasor.
+> - **Linux**: Listed in the official [**AppImageHub Catalog**](https://appimage.github.io/Phasor/) ([PR #13770](https://github.com/AppImage/appimage.github.io/pull/13770)); for `.AppImage`, run `chmod +x Phasor-*.AppImage` and launch directly.
+> - **Android / iOS**: Install `Phasor-*-android.apk` directly on Android, or add `https://raw.githubusercontent.com/emo-xiaoyu/Phasor/main/docs/altstore-source.json` in **AltStore / SideStore** (or sideload `.ipa` via Sideloadly / Xcode) on iOS. Zero-install **Mobile Web / PWA** also works out of the box in Safari / Chrome.
+> - **Language**: Phasor automatically follows your system/browser locale (English by default on non-Chinese systems, Simplified Chinese on `zh*` locales), with one-click switching in the top bar.
 
 ---
 
-### 2. Multi-Agent Orchestration 2.0, AI Agent Arena & Automated PR/CI Loop
+## ✨ Key Features & Screenshots
+
+### 1. Multi-Agent Orchestration 2.0, AI Agent Arena & Automated PR/CI Loop
 
 - **Four Orchestration Topologies**: Run agents in **Parallel (`parallel`)**, **Sequential Pipeline (`pipeline`)**, **Staged Fan-Out/Fan-In DAG (`dag`)**, or **Bounded Critic Revision Loops (`loop`)** via manual `@claude @codex @omp` mentions or autonomous `phasor_delegate_agents` calls.
 - **AI Agent Arena (`ArenaModal`)**: Dispatch the same requirement to 2–3 engines concurrently in isolated Git Worktrees with automated test verification, compare unified diffs, test pass badges, wall-clock duration, and token cost side by side, and adopt the winning implementation into `main` while cleaning up remaining worktrees in one click.
@@ -122,7 +135,7 @@ Download ready-to-run desktop installers (bundled with the standalone local back
 
 ---
 
-### 3. Remote Control, Zero-Config HTTPS Tunnels & Native Android / iOS Apps
+### 2. Remote Control, Zero-Config HTTPS Tunnels & Native Android / iOS Apps
 
 - **Phone-to-Desktop Live Control**: Monitor live desktop Agent streams, approve tool permissions & Browser Origin Guard prompts, trigger remote emergency stop, answer HITL clarification questions, follow up on inline delegations, manage collaborative sub-topics, review colored Git diffs, and dispatch new desktop tasks from your phone — while all Agents, Git worktrees, and local tools execute securely on your desktop workstation.
 - **One-Click Remote Access & 6-Digit QR Pairing**: Hot-switch between **LAN Direct Access**, **Cloudflare Quick / Fixed-Domain HTTPS Tunnel** (zero-config `cloudflared` setup), and **Tailscale Serve HTTPS** with zero daemon restart, protected by 5-minute single-use QR pairing codes, per-device revocation, HttpOnly cookie sessions, and one-time WebSocket tickets (`/api/auth/ws-ticket`).
@@ -134,7 +147,7 @@ Download ready-to-run desktop installers (bundled with the standalone local back
 
 ---
 
-### 4. Universal Inline Previews, Browser Subagent HUD & Lossless Undo
+### 3. Universal Inline Previews, Browser Subagent HUD & Lossless Undo
 
 - **Rich Interactive Rendering Across All Engines**: Regardless of the active agent (**Antigravity, Claude Code, Codex CLI, Qwen Code, Grok, WorkBuddy, CodeBuddy, OMP, OpenCode, Pi, DeepSeek Harness**, or custom ACP agents), chat streams natively render interactive `html-preview` / `html` / `jsx` / `mermaid` / `svg` / Three.js 3D cards, **Excel / Word / PowerPoint / PDF** previews, and local audio/video.
 - **Live Browser Activity HUD & Reusable Recipes**: Built-in CDP browser workbench with live action HUD, Set-of-Mark (SoM) visual grounding, Origin Guard approvals, timeline drawer, and one-click recording of browser timelines into replayable `phasor_browser_recipes`.
@@ -146,7 +159,7 @@ Download ready-to-run desktop installers (bundled with the standalone local back
 
 ---
 
-### 5. Spatial Canvas: Multi-Engine Parallel Workspace
+### 4. Spatial Canvas: Multi-Engine Parallel Workspace
 
 An infinite 2D canvas powered by `@xyflow/react` where you can arrange live sessions across **Antigravity, Claude Code, Codex CLI, Qwen Code, Grok, OMP, OpenCode, Pi CLI** side by side with real-time streaming outputs, inline previews, minimap navigation, layout presets, grouping, and daemon-backed canvas pipelines.
 
@@ -156,7 +169,7 @@ An infinite 2D canvas powered by `@xyflow/react` where you can arrange live sess
 
 ---
 
-### 6. Kanban Board 2.0 & Safe Archive/Restore
+### 5. Kanban Board 2.0 & Safe Archive/Restore
 
 - **Kanban Board 2.0**: Four-column board (`Todo / Running / Review / Done`) with crisp FLIP card reordering, drag-to-run & auto-review column triggers, surfaced approval/error cards, project/agent swimlanes, Heartbeat patrols, and visual DAG workflows with hard budget circuit breakers.
 - **Safe Archiving & Event Tree Forking**: Delete tasks with a clear **Archive (recoverable)** vs **Delete Permanently** choice, backed by full per-task JSONL event trees (`id → parentId`) for auditability and forking from any turn.
@@ -167,7 +180,7 @@ An infinite 2D canvas powered by `@xyflow/react` where you can arrange live sess
 
 ---
 
-### 7. Warm Alabaster UI, Porcelain Silk Motion, Theme Packs & Local Plugin Studio
+### 6. Warm Alabaster UI, Porcelain Silk Motion, Theme Packs & Local Plugin Studio
 
 - **Warm Alabaster & Porcelain Silk Motion System**: Unified `#F6F4EF` Warm Alabaster porcelain surface system paired with high-damping, zero-wobble spring physics (`150ms–260ms`), zero-reflow spatial panel rails, shared-layout sliding pills, and full exit lifecycles across every modal, drawer, popover, and context menu.
 - **Zero-Code Theme Packs & Local Plugin Marketplace**: Switch between official porcelain theme packs (`Warm Alabaster`, `Studio Porcelain`, `Minimal Obsidian Porcelain`, `Liquid Glass`), or scaffold zero-PR local plugins & themes running inside an isolated worker host (bundled with Golden Batch engineering plugins: `arch-radar`, `dep-audit`, `pr-guard`, `api-studio`).
@@ -178,7 +191,7 @@ An infinite 2D canvas powered by `@xyflow/react` where you can arrange live sess
 
 ---
 
-### 8. 13+ Engine Management, Isolated Account Pools & Usage Analytics
+### 7. 13+ Engine Management, Isolated Account Pools & Usage Analytics
 
 - **Unified Engines & Providers Hub**: Detect, install, and upgrade CLIs in one click; configure official OAuth, API keys, or in-memory third-party provider routing (`OpenAI` / `Anthropic` / `OpenAI Responses`) without mutating native CLI config files; monitor 5h/weekly quota windows with optional auto-fallback.
 - **Usage & Cost Analytics**: Local analytics for run counts, success rates, token consumption, 12-week activity heatmaps, and estimated **USD / CNY** cost with CSV/JSON export.
