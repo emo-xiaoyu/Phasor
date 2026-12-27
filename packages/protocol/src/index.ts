@@ -1141,7 +1141,7 @@ export const ForkNodeInputSchema = z.object({
 });
 export type ForkNodeInput = z.infer<typeof ForkNodeInputSchema>;
 
-export const HandoverInputSchema = z.object({
+const BaseHandoverInputSchema = z.object({
   targetAgentId: AgentIdSchema,
   targetProfileId: z.string().nullable().optional(),
   model: z.string().nullable().optional(),
@@ -1150,7 +1150,27 @@ export const HandoverInputSchema = z.object({
   preferredTransport: TransportPreferenceSchema.optional(),
   note: z.string().default('Continue task seamlessly from current progress.')
 });
-export type HandoverInput = z.infer<typeof HandoverInputSchema>;
+
+export const HandoverInputSchema = z.preprocess((raw) => {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return raw;
+  const obj = raw as Record<string, unknown>;
+  const explicitNote = typeof obj.note === 'string' ? obj.note.trim() : '';
+  const reason = typeof obj.reason === 'string' ? obj.reason.trim() : '';
+  const extra =
+    typeof obj.additionalInstruction === 'string' ? obj.additionalInstruction.trim() : '';
+  if (!explicitNote && (reason || extra)) {
+    const merged = [reason ? `Reason: ${reason}` : '', extra].filter(Boolean).join('\n\n');
+    return { ...obj, note: merged };
+  }
+  if (explicitNote && (reason || extra)) {
+    const merged = [explicitNote, reason ? `Reason: ${reason}` : '', extra]
+      .filter(Boolean)
+      .join('\n\n');
+    return { ...obj, note: merged };
+  }
+  return raw;
+}, BaseHandoverInputSchema);
+export type HandoverInput = z.infer<typeof BaseHandoverInputSchema>;
 
 export const QuotaResetCardInfoSchema = z.object({
   supported: z.boolean().default(false),
@@ -1457,6 +1477,7 @@ export const CustomMcpServerSchema = z.object({
   command: z.string().default(''),
   args: z.array(z.string()).default([]),
   url: z.string().default(''),
+  env: z.record(z.string(), z.string()).optional(),
   enabled: z.boolean().default(true)
 });
 export type CustomMcpServer = z.infer<typeof CustomMcpServerSchema>;
@@ -2381,7 +2402,9 @@ export const BrowserSkillSettingsSchema = z.object({
   autoOpenInspector: z.boolean().default(true),
   backgroundTaskTabs: z.boolean().default(true),
   defaultProfileId: z.string().default('default'),
-  profiles: z.array(BrowserProfileSchema).default(DEFAULT_BROWSER_PROFILES),
+  profiles: z
+    .array(BrowserProfileSchema)
+    .default(() => DEFAULT_BROWSER_PROFILES.map((p) => ({ ...p }))),
   screenshotRetentionHours: z.number().int().min(1).max(168).default(24),
   captureTimelineFrames: z.boolean().default(false),
   subagentEnabled: z.boolean().default(true),

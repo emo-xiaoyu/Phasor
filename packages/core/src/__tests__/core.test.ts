@@ -2,7 +2,13 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { type EventNode, type Task, TaskSchema, UnifiedProviderSchema } from '@phasor/protocol';
+import {
+  type EventNode,
+  HandoverInputSchema,
+  type Task,
+  TaskSchema,
+  UnifiedProviderSchema
+} from '@phasor/protocol';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   buildAgentSwitchContextPrompt,
@@ -459,6 +465,22 @@ describe('cross-agent switch context sync', () => {
     const diff = captureGitDiff(dir);
     expect(diff.changedFiles).toContain('src/index.ts');
     expect(diff.changedFiles).not.toContain('rc/index.ts');
+    expect(diff.diff).toContain('export const v = 2;');
+
+    // Staged changes (git add) must also be captured in diff & stat
+    execFileSync('git', ['add', 'src/index.ts'], { cwd: dir, stdio: 'ignore' });
+    const stagedDiff = captureGitDiff(dir);
+    expect(stagedDiff.changedFiles).toContain('src/index.ts');
+    expect(stagedDiff.diff).toContain('export const v = 2;');
+    expect(stagedDiff.stat).toContain('src/index.ts');
+
+    const handoverParsed = HandoverInputSchema.parse({
+      targetAgentId: 'codex',
+      reason: 'Need backend verification',
+      additionalInstruction: 'Run integration tests'
+    });
+    expect(handoverParsed.note).toContain('Need backend verification');
+    expect(handoverParsed.note).toContain('Run integration tests');
 
     // Verify all extended secret fields are encrypted in state.json and decrypt() preserves ciphertext on key mismatch
     const dataDir = makeTempDir();

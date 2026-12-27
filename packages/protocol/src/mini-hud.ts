@@ -96,7 +96,7 @@ export const MiniHudSettingsSchema = z.object({
   skin: MiniHudSkinSchema.default('alabaster'),
   edge: MiniHudEdgeSchema.default('right'),
   edgeOffsetPercent: z.number().min(0).max(100).default(50),
-  visibleAgents: z.array(AgentIdSchema).default(DEFAULT_MINI_HUD_AGENTS),
+  visibleAgents: z.array(AgentIdSchema).default(() => [...DEFAULT_MINI_HUD_AGENTS]),
   displayFilter: MiniHudDisplayFilterSchema.default('pinned'),
   quotaStyle: MiniHudQuotaStyleSchema.default('ring'),
   eyeTracking: z.boolean().default(true),

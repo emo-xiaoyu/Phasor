@@ -86,10 +86,10 @@ export const PluginMcpToolContributionSchema = z.object({
   inputSchema: z
     .object({
       type: z.literal('object').default('object'),
-      properties: z.record(z.string(), z.unknown()).default({}),
+      properties: z.record(z.string(), z.unknown()).default(() => ({})),
       required: z.array(z.string()).optional()
     })
-    .default({ type: 'object', properties: {} })
+    .default(() => ({ type: 'object' as const, properties: {} }))
 });
 export type PluginMcpToolContribution = z.infer<typeof PluginMcpToolContributionSchema>;
 
