@@ -29,7 +29,16 @@ import {
   X
 } from 'lucide-react';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
-import { lazy, type ReactNode, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  lazy,
+  type ReactNode,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState
+} from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { type AppUpdateCheckInfo, api, connectWs, setStoredAccessToken } from './api';
 import { AgentBrandIcon } from './components/AgentBrandIcon';
@@ -57,7 +66,7 @@ import {
   silkPanelSpring,
   viewTransitionVariants
 } from './lib/motion';
-import { type MainViewMode, usePhasorStore } from './store';
+import { isSettingsTab, type MainViewMode, parsePhasorDeepLink, usePhasorStore } from './store';
 
 const ChatView = lazy(() => import('./components/ChatView').then((m) => ({ default: m.ChatView })));
 const MobileAppHome = lazy(() =>
@@ -478,11 +487,7 @@ export function App() {
     };
   }, [authRetryTick]);
 
-  useEffect(() => {
-    if (authState !== 'authenticated') return;
-    void bootstrap();
-    void refreshResources();
-  }, [authState, bootstrap, refreshResources]);
+  // Initial bootstrap + pending desktop wake intent drain runs below after navigation helpers are defined
 
   useEffect(() => {
     if (authState !== 'authenticated') return;
@@ -772,10 +777,29 @@ export function App() {
     settingsMiniHud?.formFactor
   ]);
 
-  useEffect(() => {
-    const desktop = window.phasorDesktop;
-    if (!desktop?.onMiniHudNavigate) return;
-    return desktop.onMiniHudNavigate((payload) => {
+  const initialBootstrapDoneRef = useRef(false);
+  const queuedDeepLinksBeforeBootRef = useRef<string[]>([]);
+
+  const dismissBlockingModals = useCallback(() => {
+    closeSettings();
+    closeAuthModal();
+    setShowCreateModal(false);
+    setShowBotDock(false);
+    setShowCommandPalette(false);
+    setShowArenaModal(false);
+    setShowOnboardingModal(false);
+    setShowMilestonesModal(false);
+    setShowFeedbackModal(false);
+    setShowUpdateModal(false);
+  }, [closeSettings, closeAuthModal, setShowCreateModal, setShowBotDock]);
+
+  const applyMiniHudNavigate = useCallback(
+    (payload: {
+      taskId?: string | null;
+      botGroupId?: string | null;
+      openSettingsTab?: string | null;
+      openArena?: boolean;
+    }) => {
       if (payload.openArena) {
         closeSettings();
         closeAuthModal();
@@ -784,12 +808,12 @@ export function App() {
         setShowArenaModal(true);
         return;
       }
-      if (payload.openSettingsTab === 'miniHud') {
+      if (payload.openSettingsTab && isSettingsTab(payload.openSettingsTab)) {
         closeAuthModal();
         setShowCreateModal(false);
         setShowCommandPalette(false);
         setShowArenaModal(false);
-        openSettings('miniHud');
+        openSettings(payload.openSettingsTab);
         return;
       }
       if (payload.botGroupId) {
@@ -802,31 +826,147 @@ export function App() {
         return;
       }
       if (payload.taskId) {
-        // Dismiss Settings and any blocking overlay so the target session is immediately visible
-        closeSettings();
-        closeAuthModal();
-        setShowCreateModal(false);
-        setShowBotDock(false);
-        setShowCommandPalette(false);
-        setShowArenaModal(false);
-        setShowOnboardingModal(false);
-        setShowMilestonesModal(false);
-        setShowFeedbackModal(false);
-        setShowUpdateModal(false);
+        dismissBlockingModals();
         void selectTask(payload.taskId);
         setViewMode('chat');
       }
-    });
+    },
+    [
+      openSettings,
+      closeSettings,
+      closeAuthModal,
+      setShowCreateModal,
+      selectTask,
+      selectBotTarget,
+      setViewMode,
+      dismissBlockingModals
+    ]
+  );
+
+  const executeDeepLinkNavigation = useCallback(
+    (rawUrl: string) => {
+      const parsed = parsePhasorDeepLink(rawUrl);
+      if (!parsed) return;
+      if (parsed.openSettings) {
+        closeAuthModal();
+        setShowCreateModal(false);
+        setShowCommandPalette(false);
+        setShowArenaModal(false);
+        openSettings(parsed.settingsTab);
+        return;
+      }
+      if (parsed.taskId) {
+        dismissBlockingModals();
+        void selectTask(parsed.taskId);
+        setViewMode('chat');
+      }
+    },
+    [
+      openSettings,
+      closeAuthModal,
+      setShowCreateModal,
+      selectTask,
+      setViewMode,
+      dismissBlockingModals
+    ]
+  );
+
+  const handleIncomingDeepLink = useCallback(
+    async (rawUrl: string) => {
+      const parsed = parsePhasorDeepLink(rawUrl);
+      if (!parsed) return;
+      if (parsed.pairCode) {
+        try {
+          const res = await api.exchangePairingCode(
+            parsed.pairCode,
+            navigator.userAgent.slice(0, 220)
+          );
+          setStoredAccessToken(res.accessToken);
+          setAuthError(null);
+          setAuthState('authenticated');
+        } catch (err) {
+          setAuthError(
+            err instanceof Error ? err.message : 'Pairing code expired or already used.'
+          );
+          setAuthRemoteAvailable(true);
+          setAuthState('required');
+          return;
+        }
+      }
+      if (parsed.taskId || parsed.openSettings) {
+        if (initialBootstrapDoneRef.current) {
+          executeDeepLinkNavigation(rawUrl);
+        } else {
+          queuedDeepLinksBeforeBootRef.current.push(rawUrl);
+        }
+      }
+    },
+    [executeDeepLinkNavigation]
+  );
+
+  useEffect(() => {
+    if (authState !== 'authenticated') {
+      initialBootstrapDoneRef.current = false;
+      return;
+    }
+    let cancelled = false;
+    const runInitialBoot = async () => {
+      await bootstrap();
+      if (cancelled) return;
+      initialBootstrapDoneRef.current = true;
+
+      const earlyLinks = queuedDeepLinksBeforeBootRef.current.splice(0);
+      for (const link of earlyLinks) {
+        executeDeepLinkNavigation(link);
+      }
+
+      const pending = await window.phasorDesktop?.consumePendingDesktopIntents?.();
+      if (cancelled || !pending) return;
+      if (Array.isArray(pending.deepLinks)) {
+        for (const link of pending.deepLinks) {
+          await handleIncomingDeepLink(link);
+        }
+      }
+      if (pending.miniHudNavigate) {
+        applyMiniHudNavigate(pending.miniHudNavigate);
+      }
+      if (pending.voiceHotkey) {
+        dismissBlockingModals();
+        setViewMode('chat');
+        usePhasorStore.setState({ pendingVoiceHotkey: true });
+      }
+    };
+    void runInitialBoot();
+    void refreshResources();
+    return () => {
+      cancelled = true;
+    };
   }, [
-    openSettings,
-    closeSettings,
-    closeAuthModal,
-    setShowCreateModal,
-    setShowBotDock,
-    selectTask,
-    selectBotTarget,
+    authState,
+    bootstrap,
+    refreshResources,
+    applyMiniHudNavigate,
+    executeDeepLinkNavigation,
+    handleIncomingDeepLink,
+    dismissBlockingModals,
     setViewMode
   ]);
+
+  useEffect(() => {
+    const desktop = window.phasorDesktop;
+    if (!desktop?.onMiniHudNavigate) return;
+    return desktop.onMiniHudNavigate((payload) => {
+      applyMiniHudNavigate(payload);
+    });
+  }, [applyMiniHudNavigate]);
+
+  useEffect(() => {
+    const desktop = window.phasorDesktop;
+    if (!desktop?.onDeepLink) return;
+    return desktop.onDeepLink((url) => {
+      void handleIncomingDeepLink(url);
+    });
+  }, [handleIncomingDeepLink]);
 
   useEffect(() => {
     const desktop = window.phasorDesktop;

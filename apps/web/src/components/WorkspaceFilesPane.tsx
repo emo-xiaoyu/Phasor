@@ -1147,7 +1147,7 @@ export function WorkspaceFilesPane({
         const hitIdx = findWordOccurrencesInLines(activeLines, picked.word).lineNumbers.indexOf(
           lineIndex + 1
         );
-        setWordLineCursor(Math.max(hitIdx , 0));
+        setWordLineCursor(Math.max(hitIdx, 0));
       } else {
         setWordAnchor(null);
       }

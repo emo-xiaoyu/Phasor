@@ -650,7 +650,13 @@ ${heightReporter}
 </html>`;
 }
 
+const SVG_NS = 'http://www.w3.org/2000/svg';
+const XLINK_NS = 'http://www.w3.org/1999/xlink';
+const XML_NS = 'http://www.w3.org/XML/1998/namespace';
+const XMLNS_NS = 'http://www.w3.org/2000/xmlns/';
+
 const BLOCKED_SVG_TAGS = new Set([
+  'style',
   'script',
   'foreignobject',
   'iframe',
@@ -660,11 +666,18 @@ const BLOCKED_SVG_TAGS = new Set([
   'animate',
   'animatetransform',
   'animatemotion',
-  'handler'
+  'animatecolor',
+  'handler',
+  'listener',
+  'audio',
+  'video',
+  'canvas'
 ]);
 
-function isUnsafeSvgUri(val: string): boolean {
-  const decoded = val
+const BLOCKED_SVG_ACTION_ATTRS = new Set(['src', 'formaction', 'action', 'ping']);
+
+function decodeNumericEntities(val: string): string {
+  return val
     .replace(/&#x([0-9a-f]+);?/gi, (_, hex) => {
       const n = Number.parseInt(hex, 16);
       return Number.isFinite(n) && n >= 0 && n <= 0x10ffff ? String.fromCodePoint(n) : '';
@@ -672,78 +685,585 @@ function isUnsafeSvgUri(val: string): boolean {
     .replace(/&#(\d+);?/g, (_, dec) => {
       const n = Number.parseInt(dec, 10);
       return Number.isFinite(n) && n >= 0 && n <= 0x10ffff ? String.fromCodePoint(n) : '';
-    })
+    });
+}
+
+function isUnsafeSvgUri(val: string): boolean {
+  const decoded = decodeNumericEntities(val)
+    .replace(/&(tab|newline);?/gi, '')
     .replace(/[\u0000-\u0020]+/g, '')
     .toLowerCase();
   return (
     decoded.startsWith('javascript:') ||
     decoded.startsWith('vbscript:') ||
     decoded.startsWith('data:') ||
-    decoded.startsWith('file:')
+    decoded.startsWith('file:') ||
+    decoded.startsWith('blob:')
   );
 }
 
+function isUnsafeSvgStyleAttr(val: string): boolean {
+  const normalized = decodeNumericEntities(val)
+    .replace(/\\([0-9a-f]{1,6})\s?/gi, (_, hex) => {
+      const n = Number.parseInt(hex, 16);
+      return Number.isFinite(n) && n >= 0 && n <= 0x10ffff ? String.fromCodePoint(n) : '';
+    })
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/[\u0000-\u0020]+/g, '')
+    .toLowerCase();
+  if (
+    normalized.includes('@import') ||
+    normalized.includes('expression(') ||
+    normalized.includes('javascript:') ||
+    normalized.includes('vbscript:') ||
+    normalized.includes('data:') ||
+    normalized.includes('-moz-binding') ||
+    normalized.includes('behavior:')
+  ) {
+    return true;
+  }
+  for (const match of normalized.matchAll(/url\(([^)]*)\)/g)) {
+    const target = (match[1] ?? '').replace(/^['"]|['"]$/g, '');
+    if (!target.startsWith('#')) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
- * Sanitizes inline SVG markup before embedding in the host DOM by stripping executable
- * tags (<script>, <foreignObject>, SMIL <set>/<animate>), all inline on* event handlers
- * (including slash/no-whitespace variants), and unsafe href/xlink:href URIs.
+ * Strips a benign XML declaration / external-only SVG DOCTYPE preamble (rejecting any
+ * internal DTD / ENTITY declarations) and injects default SVG xmlns on a root `<svg>`
+ * tag only when no default `xmlns` attribute is already specified.
  */
-export function sanitizeSvgMarkup(rawSvg: string): string {
-  if (typeof DOMParser !== 'undefined' && typeof XMLSerializer !== 'undefined') {
-    try {
-      const doc = new DOMParser().parseFromString(rawSvg, 'image/svg+xml');
-      if (
-        !doc.querySelector('parsererror') &&
-        doc.documentElement?.tagName.toLowerCase() === 'svg'
-      ) {
-        const cleanElement = (el: Element) => {
-          for (const child of Array.from(el.children)) {
-            if (BLOCKED_SVG_TAGS.has(child.tagName.toLowerCase())) {
-              child.remove();
-            } else {
-              cleanElement(child);
-            }
-          }
-          for (const attr of Array.from(el.attributes)) {
-            const name = attr.name.toLowerCase();
-            if (name.startsWith('on')) {
-              el.removeAttribute(attr.name);
-            } else if ((name === 'href' || name === 'xlink:href') && isUnsafeSvgUri(attr.value)) {
-              el.removeAttribute(attr.name);
-            }
-          }
-        };
-        cleanElement(doc.documentElement);
-        return new XMLSerializer().serializeToString(doc.documentElement);
-      }
-    } catch {
-      // Fall through to fixpoint sanitizer
+function prepareSvgXmlInput(rawSvg: string): string | null {
+  const trimmed = rawSvg.trim();
+  if (!trimmed) return null;
+  if (/<!ENTITY\b|<!DOCTYPE[^>]*\[/i.test(trimmed)) {
+    return null;
+  }
+  const body = trimmed
+    .replace(/^\s*<\?xml\b[^?]*\?>\s*/i, '')
+    .replace(/^\s*<!DOCTYPE\s+svg\b[^[>]*>\s*/i, '')
+    .trim();
+  if (!/^<svg(?=\s|>|\/>)/i.test(body)) {
+    return null;
+  }
+
+  // Scan root opening tag respecting quotes to check whether default `xmlns` is present
+  let i = 4;
+  let quote: '"' | "'" | null = null;
+  let tagEnd = -1;
+  while (i < body.length) {
+    const ch = body[i];
+    if (quote) {
+      if (ch === quote) quote = null;
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (ch === '>') {
+      tagEnd = i;
+      break;
+    }
+    i += 1;
+  }
+  if (tagEnd === -1) return null;
+  const openTagAttrs = body.slice(4, tagEnd);
+  // Check for unprefixed `xmlns=` outside quotes
+  let hasDefaultXmlns = false;
+  let j = 0;
+  while (j < openTagAttrs.length) {
+    while (j < openTagAttrs.length && /\s/.test(openTagAttrs[j]!)) j += 1;
+    if (j >= openTagAttrs.length || openTagAttrs[j] === '/') break;
+    const nameStart = j;
+    while (j < openTagAttrs.length && !/[\s=/>"']/.test(openTagAttrs[j]!)) j += 1;
+    const attrName = openTagAttrs.slice(nameStart, j);
+    while (j < openTagAttrs.length && /\s/.test(openTagAttrs[j]!)) j += 1;
+    if (openTagAttrs[j] !== '=') break;
+    j += 1;
+    while (j < openTagAttrs.length && /\s/.test(openTagAttrs[j]!)) j += 1;
+    const q = openTagAttrs[j];
+    if (q !== '"' && q !== "'") break;
+    j += 1;
+    const closeIdx = openTagAttrs.indexOf(q, j);
+    if (closeIdx === -1) break;
+    j = closeIdx + 1;
+    if (attrName === 'xmlns') {
+      hasDefaultXmlns = true;
     }
   }
 
-  let svg = rawSvg.replace(/<!--[\s\S]*?-->/g, '');
-  let prev = '';
-  for (let i = 0; i < 6 && svg !== prev; i += 1) {
-    prev = svg;
-    svg = svg
-      .replace(
-        /<(script|foreignObject|iframe|object|embed|set|animate|animateTransform|animateMotion|handler)\b[^>]*>[\s\S]*?<\/\1>/gi,
-        ''
-      )
-      .replace(
-        /<\/?(?:script|foreignObject|iframe|object|embed|set|animate|animateTransform|animateMotion|handler)\b[^>]*\/?>/gi,
-        ''
-      );
+  if (hasDefaultXmlns) {
+    return body;
   }
-  // Strip any on* attribute even when preceded by '/' or a closing quote without whitespace
-  svg = svg.replace(/(?:[\s/]|(?<=["']))on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s/>]+)/gi, '');
-  // Strip unsafe href / xlink:href URIs (including entity-obfuscated javascript: / data:)
-  svg = svg.replace(
-    /\b((?:xlink:)?href)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s/>]+))/gi,
-    (_full, name: string, dq?: string, sq?: string, bare?: string) => {
-      const val = dq ?? sq ?? bare ?? '';
-      return isUnsafeSvgUri(val) ? '' : `${name}="${val.replace(/"/g, '&quot;')}"`;
+  return `${body.slice(0, 4)} xmlns="${SVG_NS}"${body.slice(4)}`;
+}
+
+interface StrictXmlElement {
+  kind: 'element';
+  rawName: string;
+  prefix: string;
+  localName: string;
+  namespaceURI: string;
+  attrs: Array<{ name: string; prefix: string; localName: string; value: string }>;
+  children: Array<StrictXmlElement | StrictXmlText>;
+}
+
+interface StrictXmlText {
+  kind: 'text';
+  value: string;
+}
+
+const XML_NAME_RE = /^[A-Za-z_:][A-Za-z0-9._:-]*$/;
+const VALID_XML_ENTITY_RE = /^&(lt|gt|amp|quot|apos|#\d+|#x[0-9a-fA-F]+);/;
+
+function validateAndDecodeXmlText(raw: string, allowRawGt: boolean): string | null {
+  if (raw.includes('<')) return null;
+  if (!allowRawGt && raw.includes(']]>')) return null;
+  let out = '';
+  let i = 0;
+  while (i < raw.length) {
+    if (raw[i] === '&') {
+      const m = raw.slice(i).match(VALID_XML_ENTITY_RE);
+      if (!m) return null;
+      const token = m[1]!;
+      if (token === 'lt') out += '<';
+      else if (token === 'gt') out += '>';
+      else if (token === 'amp') out += '&';
+      else if (token === 'quot') out += '"';
+      else if (token === 'apos') out += "'";
+      else if (token.startsWith('#x') || token.startsWith('#X')) {
+        const cp = Number.parseInt(token.slice(2), 16);
+        if (!Number.isFinite(cp) || cp < 0 || cp > 0x10ffff) return null;
+        out += String.fromCodePoint(cp);
+      } else {
+        const cp = Number.parseInt(token.slice(1), 10);
+        if (!Number.isFinite(cp) || cp < 0 || cp > 0x10ffff) return null;
+        out += String.fromCodePoint(cp);
+      }
+      i += m[0].length;
+    } else {
+      out += raw[i];
+      i += 1;
     }
-  );
-  return svg;
+  }
+  return out;
+}
+
+function escapeXmlText(text: string): string {
+  return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+function escapeXmlAttr(text: string): string {
+  return escapeXmlText(text).replace(/"/g, '&quot;');
+}
+
+/**
+ * Strict XML 1.0 well-formedness & SVG namespace parser used in non-DOM runtimes (e.g. Node tests).
+ * Never performs regex tag-stripping fallback: returns `''` immediately on any malformed XML,
+ * non-`<svg>` root, or non-SVG root namespace.
+ */
+function sanitizeSvgXmlStrictAst(xml: string): string {
+  let pos = 0;
+  const len = xml.length;
+
+  const skipTopTrivia = (): boolean => {
+    while (pos < len) {
+      if (/\s/.test(xml[pos]!)) {
+        pos += 1;
+      } else if (xml.startsWith('<!--', pos)) {
+        const end = xml.indexOf('-->', pos + 4);
+        if (end === -1 || xml.slice(pos + 4, end).includes('--')) return false;
+        pos = end + 3;
+      } else if (xml.startsWith('<?', pos)) {
+        const end = xml.indexOf('?>', pos + 2);
+        if (end === -1) return false;
+        pos = end + 2;
+      } else {
+        break;
+      }
+    }
+    return true;
+  };
+
+  const parseElement = (inheritedNs: Record<string, string>): StrictXmlElement | null => {
+    if (xml[pos] !== '<' || xml[pos + 1] === '/' || xml[pos + 1] === '!' || xml[pos + 1] === '?') {
+      return null;
+    }
+    pos += 1;
+    const nameStart = pos;
+    while (pos < len && !/[\s/>=]/.test(xml[pos]!)) pos += 1;
+    const rawName = xml.slice(nameStart, pos);
+    if (!XML_NAME_RE.test(rawName)) return null;
+
+    const rawAttrs: Array<{ name: string; value: string }> = [];
+    const seenAttrNames = new Set<string>();
+
+    while (pos < len) {
+      const hadWsStart = pos;
+      while (pos < len && /\s/.test(xml[pos]!)) pos += 1;
+      const hadWs = pos > hadWsStart;
+      if (pos >= len) return null;
+      if (xml[pos] === '>' || (xml[pos] === '/' && xml[pos + 1] === '>')) {
+        break;
+      }
+      if (!hadWs) return null;
+
+      const attrStart = pos;
+      while (pos < len && !/[\s=/>"']/.test(xml[pos]!)) pos += 1;
+      const attrName = xml.slice(attrStart, pos);
+      if (!XML_NAME_RE.test(attrName) || seenAttrNames.has(attrName)) return null;
+      seenAttrNames.add(attrName);
+
+      while (pos < len && /\s/.test(xml[pos]!)) pos += 1;
+      if (xml[pos] !== '=') return null;
+      pos += 1;
+      while (pos < len && /\s/.test(xml[pos]!)) pos += 1;
+      const quote = xml[pos];
+      if (quote !== '"' && quote !== "'") return null;
+      pos += 1;
+      const valStart = pos;
+      const valEnd = xml.indexOf(quote, valStart);
+      if (valEnd === -1) return null;
+      const decodedVal = validateAndDecodeXmlText(xml.slice(valStart, valEnd), true);
+      if (decodedVal === null) return null;
+      rawAttrs.push({ name: attrName, value: decodedVal });
+      pos = valEnd + 1;
+    }
+
+    const nsScope: Record<string, string> = { ...inheritedNs };
+    for (const attr of rawAttrs) {
+      if (attr.name === 'xmlns') {
+        nsScope[''] = attr.value;
+      } else if (attr.name.startsWith('xmlns:')) {
+        const prefix = attr.name.slice(6);
+        if (!prefix || !attr.value) return null;
+        nsScope[prefix] = attr.value;
+      }
+    }
+
+    const colonIdx = rawName.indexOf(':');
+    const prefix = colonIdx >= 0 ? rawName.slice(0, colonIdx) : '';
+    const localName = colonIdx >= 0 ? rawName.slice(colonIdx + 1) : rawName;
+    if (!localName) return null;
+    const namespaceURI = nsScope[prefix] ?? '';
+    if (prefix && !namespaceURI) return null;
+
+    const parsedAttrs: StrictXmlElement['attrs'] = [];
+    for (const attr of rawAttrs) {
+      const aColon = attr.name.indexOf(':');
+      const aPrefix = aColon >= 0 ? attr.name.slice(0, aColon) : '';
+      const aLocal = aColon >= 0 ? attr.name.slice(aColon + 1) : attr.name;
+      if (!aLocal) return null;
+      if (aPrefix && aPrefix !== 'xmlns' && aPrefix !== 'xml' && !nsScope[aPrefix]) {
+        return null;
+      }
+      parsedAttrs.push({
+        name: attr.name,
+        prefix: aPrefix,
+        localName: aLocal,
+        value: attr.value
+      });
+    }
+
+    let selfClosing = false;
+    if (xml[pos] === '/' && xml[pos + 1] === '>') {
+      selfClosing = true;
+      pos += 2;
+    } else if (xml[pos] === '>') {
+      pos += 1;
+    } else {
+      return null;
+    }
+
+    const children: Array<StrictXmlElement | StrictXmlText> = [];
+    if (!selfClosing) {
+      while (pos < len) {
+        if (xml.startsWith('</', pos)) {
+          pos += 2;
+          const closeStart = pos;
+          while (pos < len && !/[\s>]/.test(xml[pos]!)) pos += 1;
+          const closeName = xml.slice(closeStart, pos);
+          while (pos < len && /\s/.test(xml[pos]!)) pos += 1;
+          if (closeName !== rawName || xml[pos] !== '>') return null;
+          pos += 1;
+          return {
+            kind: 'element',
+            rawName,
+            prefix,
+            localName,
+            namespaceURI,
+            attrs: parsedAttrs,
+            children
+          };
+        }
+        if (xml.startsWith('<!--', pos)) {
+          const end = xml.indexOf('-->', pos + 4);
+          if (end === -1 || xml.slice(pos + 4, end).includes('--')) return null;
+          pos = end + 3;
+        } else if (xml.startsWith('<![CDATA[', pos)) {
+          const end = xml.indexOf(']]>', pos + 9);
+          if (end === -1) return null;
+          const cdataText = xml.slice(pos + 9, end);
+          if (cdataText) {
+            children.push({ kind: 'text', value: cdataText });
+          }
+          pos = end + 3;
+        } else if (xml.startsWith('<?', pos)) {
+          const end = xml.indexOf('?>', pos + 2);
+          if (end === -1) return null;
+          pos = end + 2;
+        } else if (xml[pos] === '<') {
+          const childEl = parseElement(nsScope);
+          if (!childEl) return null;
+          children.push(childEl);
+        } else {
+          const nextLt = xml.indexOf('<', pos);
+          if (nextLt === -1) return null;
+          const decoded = validateAndDecodeXmlText(xml.slice(pos, nextLt), false);
+          if (decoded === null) return null;
+          if (decoded) {
+            children.push({ kind: 'text', value: decoded });
+          }
+          pos = nextLt;
+        }
+      }
+      return null;
+    }
+
+    return {
+      kind: 'element',
+      rawName,
+      prefix,
+      localName,
+      namespaceURI,
+      attrs: parsedAttrs,
+      children
+    };
+  };
+
+  if (!skipTopTrivia()) return '';
+  const root = parseElement({ xml: XML_NS, xmlns: XMLNS_NS });
+  if (!root) return '';
+  if (!skipTopTrivia() || pos !== len) return '';
+  if (root.localName.toLowerCase() !== 'svg' || root.namespaceURI !== SVG_NS) {
+    return '';
+  }
+
+  const sanitizeNode = (
+    el: StrictXmlElement,
+    inheritedNs: Record<string, string>
+  ): Array<StrictXmlElement | StrictXmlText> => {
+    if (el.namespaceURI !== SVG_NS) return [];
+    const lowerTag = el.localName.toLowerCase();
+    if (BLOCKED_SVG_TAGS.has(lowerTag)) return [];
+
+    let hasUnsafeAnchorHref = false;
+    const cleanAttrs: StrictXmlElement['attrs'] = [];
+    const nextNs = { ...inheritedNs };
+
+    for (const attr of el.attrs) {
+      const lowerName = attr.name.toLowerCase();
+      const lowerLocal = attr.localName.toLowerCase();
+
+      if (lowerName === 'xmlns') {
+        if (attr.value !== SVG_NS) return [];
+        nextNs[''] = SVG_NS;
+        cleanAttrs.push(attr);
+        continue;
+      }
+      if (lowerName.startsWith('xmlns:')) {
+        if (attr.value !== SVG_NS && attr.value !== XLINK_NS) continue;
+        nextNs[attr.localName] = attr.value;
+        cleanAttrs.push(attr);
+        continue;
+      }
+      if (attr.prefix && attr.prefix !== 'xml') {
+        const attrNs = nextNs[attr.prefix] ?? inheritedNs[attr.prefix];
+        if (attrNs !== SVG_NS && attrNs !== XLINK_NS) continue;
+      }
+      if (lowerName.startsWith('on') || lowerLocal.startsWith('on')) continue;
+      if (BLOCKED_SVG_ACTION_ATTRS.has(lowerName) || BLOCKED_SVG_ACTION_ATTRS.has(lowerLocal)) {
+        continue;
+      }
+      if (lowerLocal === 'href' || lowerName === 'xlink:href') {
+        if (isUnsafeSvgUri(attr.value)) {
+          if (lowerTag === 'a') {
+            hasUnsafeAnchorHref = true;
+          }
+          continue;
+        }
+      }
+      if (lowerLocal === 'style' && isUnsafeSvgStyleAttr(attr.value)) {
+        continue;
+      }
+      cleanAttrs.push(attr);
+    }
+
+    const cleanChildren: Array<StrictXmlElement | StrictXmlText> = [];
+    for (const child of el.children) {
+      if (child.kind === 'text') {
+        cleanChildren.push(child);
+      } else {
+        cleanChildren.push(...sanitizeNode(child, nextNs));
+      }
+    }
+
+    if (lowerTag === 'a' && hasUnsafeAnchorHref) {
+      return cleanChildren;
+    }
+
+    return [
+      {
+        ...el,
+        attrs: cleanAttrs,
+        children: cleanChildren
+      }
+    ];
+  };
+
+  const cleanedRoots = sanitizeNode(root, { xml: XML_NS, xmlns: XMLNS_NS });
+  const cleanRoot = cleanedRoots[0];
+  if (cleanRoot?.kind !== 'element') return '';
+
+  const serialize = (node: StrictXmlElement | StrictXmlText): string => {
+    if (node.kind === 'text') {
+      return escapeXmlText(node.value);
+    }
+    const attrStr = node.attrs.map((a) => ` ${a.name}="${escapeXmlAttr(a.value)}"`).join('');
+    if (node.children.length === 0) {
+      return `<${node.rawName}${attrStr}/>`;
+    }
+    return `<${node.rawName}${attrStr}>${node.children.map(serialize).join('')}</${node.rawName}>`;
+  };
+
+  return serialize(cleanRoot);
+}
+
+/**
+ * Sanitizes SVG markup using strict XML parsing without any regex fallback:
+ * - Returns `''` immediately on `parsererror`, malformed XML, or non-`<svg>` root.
+ * - Enforces `http://www.w3.org/2000/svg` namespace on root and every descendant element.
+ * - Blocks `<style>`, `<script>`, `<foreignObject>`, SMIL `<set>`/`<animate*>`, `<iframe>`, `<object>`, `<embed>`, `<handler>`, and unsafe `<a>`.
+ * - Converts `CDATASection` nodes to escaped text and removes `Comment` / `ProcessingInstruction` nodes to eliminate XML-to-HTML mXSS.
+ * - Strips all `on*` event handlers and unsafe `href` / `xlink:href` / `src` / `formaction` / `action` attributes.
+ */
+export function sanitizeSvgMarkup(rawSvg: string): string {
+  const prepared = prepareSvgXmlInput(rawSvg);
+  if (!prepared) return '';
+
+  if (typeof DOMParser !== 'undefined' && typeof XMLSerializer !== 'undefined') {
+    try {
+      const doc = new DOMParser().parseFromString(prepared, 'image/svg+xml');
+      const hasParserError =
+        Boolean(doc.querySelector?.('parsererror')) ||
+        (doc.getElementsByTagName?.('parsererror')?.length ?? 0) > 0;
+      if (hasParserError) {
+        return '';
+      }
+      const root = doc.documentElement;
+      if (
+        !root ||
+        (root.localName || root.tagName).toLowerCase() !== 'svg' ||
+        root.namespaceURI !== SVG_NS
+      ) {
+        return '';
+      }
+
+      const cleanElement = (el: Element): void => {
+        if (el.namespaceURI !== SVG_NS) {
+          el.remove();
+          return;
+        }
+        const localTag = (el.localName || el.tagName).toLowerCase();
+        if (BLOCKED_SVG_TAGS.has(localTag)) {
+          el.remove();
+          return;
+        }
+
+        let hasUnsafeAnchorHref = false;
+        for (const attr of Array.from(el.attributes)) {
+          const rawName = attr.name;
+          const lowerName = rawName.toLowerCase();
+          const lowerLocal = (attr.localName || rawName).toLowerCase();
+
+          if (lowerName === 'xmlns') {
+            if (attr.value !== SVG_NS) {
+              el.remove();
+              return;
+            }
+            continue;
+          }
+          if (lowerName.startsWith('xmlns:')) {
+            if (attr.value !== SVG_NS && attr.value !== XLINK_NS) {
+              el.removeAttribute(rawName);
+            }
+            continue;
+          }
+          if (
+            attr.namespaceURI &&
+            attr.namespaceURI !== SVG_NS &&
+            attr.namespaceURI !== XLINK_NS &&
+            attr.namespaceURI !== XML_NS &&
+            attr.namespaceURI !== XMLNS_NS
+          ) {
+            el.removeAttribute(rawName);
+            continue;
+          }
+          if (lowerName.startsWith('on') || lowerLocal.startsWith('on')) {
+            el.removeAttribute(rawName);
+            continue;
+          }
+          if (BLOCKED_SVG_ACTION_ATTRS.has(lowerName) || BLOCKED_SVG_ACTION_ATTRS.has(lowerLocal)) {
+            el.removeAttribute(rawName);
+            continue;
+          }
+          if (lowerLocal === 'href' || lowerName === 'xlink:href') {
+            if (isUnsafeSvgUri(attr.value)) {
+              el.removeAttribute(rawName);
+              if (localTag === 'a') {
+                hasUnsafeAnchorHref = true;
+              }
+            }
+            continue;
+          }
+          if (lowerLocal === 'style' && isUnsafeSvgStyleAttr(attr.value)) {
+            el.removeAttribute(rawName);
+          }
+        }
+
+        for (const child of Array.from(el.childNodes)) {
+          if (child.nodeType === 1) {
+            cleanElement(child as Element);
+          } else if (child.nodeType === 4) {
+            // Convert CDATASection into plain Text node so XMLSerializer escapes `<`, `>`, `&`
+            const textNode = doc.createTextNode(child.nodeValue ?? '');
+            el.replaceChild(textNode, child);
+          } else if (child.nodeType === 8 || child.nodeType === 7) {
+            // Strip XML comments and processing instructions
+            el.removeChild(child);
+          } else if (child.nodeType !== 3) {
+            el.removeChild(child);
+          }
+        }
+
+        if (localTag === 'a' && hasUnsafeAnchorHref && el.parentNode) {
+          const parent = el.parentNode;
+          while (el.firstChild) {
+            parent.insertBefore(el.firstChild, el);
+          }
+          parent.removeChild(el);
+        }
+      };
+
+      cleanElement(root);
+      if (!doc.documentElement || doc.documentElement !== root) {
+        return '';
+      }
+      return new XMLSerializer().serializeToString(root);
+    } catch {
+      return '';
+    }
+  }
+
+  return sanitizeSvgXmlStrictAst(prepared);
 }

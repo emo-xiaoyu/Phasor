@@ -96,6 +96,8 @@ export const INSPECTOR_PANEL_ORDER: InspectorTab[] = [
   'preview',
   'terminal'
 ];
+export const INSPECTOR_MIN_WIDTH = 380;
+export const INSPECTOR_MAX_WIDTH = 1120;
 export type SettingsTab =
   | 'bot'
   | 'agents'
@@ -121,6 +123,92 @@ export type SettingsTab =
   | 'remote'
   | 'general'
   | 'experimental';
+
+const VALID_SETTINGS_TABS = new Set<SettingsTab>([
+  'bot',
+  'agents',
+  'accounts',
+  'providers',
+  'quotas',
+  'usage',
+  'notifications',
+  'miniHud',
+  'voice',
+  'plugins',
+  'specialists',
+  'proxy',
+  'permissions',
+  'git',
+  'projects',
+  'skills',
+  'orchestration',
+  'deviceControl',
+  'webSearch',
+  'mcp',
+  'channels',
+  'remote',
+  'general',
+  'experimental'
+]);
+
+export function isSettingsTab(value: unknown): value is SettingsTab {
+  return typeof value === 'string' && VALID_SETTINGS_TABS.has(value as SettingsTab);
+}
+
+export interface ParsedPhasorDeepLink {
+  pairCode?: string;
+  taskId?: string;
+  openSettings?: boolean;
+  settingsTab?: SettingsTab;
+}
+
+export function parsePhasorDeepLink(rawUrl: string): ParsedPhasorDeepLink | null {
+  const trimmed = rawUrl.trim();
+  if (!trimmed.toLowerCase().startsWith('phasor://')) return null;
+  try {
+    const parsed = new URL(trimmed);
+    const segments = [parsed.hostname, ...parsed.pathname.split('/')]
+      .map((seg) => {
+        try {
+          return decodeURIComponent(seg.trim());
+        } catch {
+          return seg.trim();
+        }
+      })
+      .filter(Boolean);
+    const firstLower = segments[0]?.toLowerCase() ?? '';
+    const pairCode =
+      parsed.searchParams.get('pair')?.trim() ||
+      (firstLower === 'pair'
+        ? segments[1]?.trim() || parsed.searchParams.get('code')?.trim()
+        : undefined) ||
+      undefined;
+
+    if (firstLower === 'task' || firstLower === 'tasks') {
+      const taskId = segments[1]?.trim() || parsed.searchParams.get('id')?.trim() || undefined;
+      return {
+        ...(pairCode ? { pairCode } : {}),
+        ...(taskId ? { taskId } : {})
+      };
+    }
+
+    if (firstLower === 'settings') {
+      const rawTab = segments[1]?.trim() || parsed.searchParams.get('tab')?.trim();
+      return {
+        openSettings: true,
+        ...(isSettingsTab(rawTab) ? { settingsTab: rawTab } : {}),
+        ...(pairCode ? { pairCode } : {})
+      };
+    }
+
+    if (pairCode) {
+      return { pairCode };
+    }
+    return {};
+  } catch {
+    return null;
+  }
+}
 
 export type OpticalSkin = 'prism' | 'cyber' | 'aurora' | 'solar';
 export type OpticalMode = 'island' | 'stream' | 'stack';
@@ -504,7 +592,7 @@ interface PersistedCanvasBoardsState {
   boards: CanvasBoardWorkspace[];
 }
 
-function loadPersistedCanvasState(): PersistedCanvasState {
+export function loadPersistedCanvasState(): PersistedCanvasState {
   try {
     const raw = window.localStorage.getItem(CANVAS_STORAGE_KEY);
     if (!raw) {
@@ -523,7 +611,7 @@ function loadPersistedCanvasState(): PersistedCanvasState {
   }
 }
 
-function loadPersistedCanvasBoards(
+export function loadPersistedCanvasBoards(
   fallbackItems: CanvasWindowLayout[]
 ): PersistedCanvasBoardsState {
   try {
@@ -625,6 +713,34 @@ function savePersistedCanvasState(state: PersistedCanvasState): void {
   } catch {
     // Ignore storage write errors
   }
+}
+
+function syncActiveBoardItems(
+  boards: CanvasBoardWorkspace[],
+  activeBoardId: string,
+  items: CanvasWindowLayout[]
+): CanvasBoardWorkspace[] {
+  return boards.map((b) => (b.id === activeBoardId ? { ...b, items } : b));
+}
+
+function persistCanvasItemsAndBoards(params: {
+  items: CanvasWindowLayout[];
+  initialized: boolean;
+  showMinimap: boolean;
+  showRelations: boolean;
+  activeBoardId: string;
+  boards: CanvasBoardWorkspace[];
+}): void {
+  savePersistedCanvasState({
+    items: params.items,
+    initialized: params.initialized,
+    showMinimap: params.showMinimap,
+    showRelations: params.showRelations
+  });
+  savePersistedCanvasBoards({
+    activeBoardId: params.activeBoardId,
+    boards: params.boards
+  });
 }
 
 const initialCanvasBoards = loadPersistedCanvasBoards(loadPersistedCanvasState().items);
@@ -772,6 +888,7 @@ interface PhasorUiState {
   pluginsRevision: number;
   pendingComposerInsert: { taskId: string; text: string; nonce: number } | null;
   composerFocusNonce: number;
+  pendingVoiceHotkey: boolean;
   danmakuItems: DanmakuItem[];
   resourceSnapshot: ResourceSnapshot | null;
   inspectorWidth: number;
@@ -871,6 +988,7 @@ interface PhasorUiState {
   clearPickedBrowserElements: (taskId: string) => void;
   insertTextIntoComposer: (taskId: string, text: string) => void;
   consumeComposerInsert: (nonce: number) => void;
+  consumePendingVoiceHotkey: () => void;
 
   bootstrap: () => Promise<void>;
   refreshResources: () => Promise<void>;
@@ -1127,6 +1245,7 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
   pluginsRevision: 0,
   pendingComposerInsert: null,
   composerFocusNonce: 0,
+  pendingVoiceHotkey: false,
   danmakuItems: [],
   resourceSnapshot: null,
   inspectorWidth: 640,
@@ -1289,7 +1408,12 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
       return { showInspector };
     }),
   setInspectorWidth: (inspectorWidth) =>
-    set({ inspectorWidth: Math.max(380, Math.min(1120, inspectorWidth)) }),
+    set({
+      inspectorWidth: Math.max(
+        INSPECTOR_MIN_WIDTH,
+        Math.min(INSPECTOR_MAX_WIDTH, Math.round(inspectorWidth))
+      )
+    }),
   setInspectorMaximized: (inspectorMaximized) => set({ inspectorMaximized }),
   toggleInspectorDockTab: (tab) =>
     set((state) => {
@@ -1575,6 +1699,7 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
     })),
   consumeComposerInsert: (nonce) =>
     set((s) => (s.pendingComposerInsert?.nonce === nonce ? { pendingComposerInsert: null } : s)),
+  consumePendingVoiceHotkey: () => set({ pendingVoiceHotkey: false }),
   async openFileInInspector(taskId, filePath, options) {
     const stateNow = get();
     const task = stateNow.tasks.find((t) => t.id === taskId);
@@ -1687,14 +1812,33 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
       await get().selectTask(nextSelected);
     }
     const existingIds = new Set(tasks.map((t) => t.id));
-    const validCanvasItems = get().canvasItems.filter((item) => existingIds.has(item.taskId));
-    if (validCanvasItems.length !== get().canvasItems.length) {
-      set({ canvasItems: validCanvasItems, canvasLayoutVersion: get().canvasLayoutVersion + 1 });
-      savePersistedCanvasState({
+    const afterSetState = get();
+    const validCanvasItems = afterSetState.canvasItems.filter((item) =>
+      existingIds.has(item.taskId)
+    );
+    const cleanedBoards = afterSetState.canvasBoards.map((b) => ({
+      ...b,
+      items:
+        b.id === afterSetState.activeCanvasBoardId
+          ? validCanvasItems
+          : b.items.filter((item) => existingIds.has(item.taskId))
+    }));
+    const boardsChanged = cleanedBoards.some(
+      (b, idx) => b.items.length !== afterSetState.canvasBoards[idx]?.items.length
+    );
+    if (validCanvasItems.length !== afterSetState.canvasItems.length || boardsChanged) {
+      set({
+        canvasItems: validCanvasItems,
+        canvasBoards: cleanedBoards,
+        canvasLayoutVersion: afterSetState.canvasLayoutVersion + 1
+      });
+      persistCanvasItemsAndBoards({
         items: validCanvasItems,
-        initialized: get().canvasInitialized,
-        showMinimap: get().canvasShowMinimap,
-        showRelations: get().canvasShowRelations
+        initialized: afterSetState.canvasInitialized,
+        showMinimap: afterSetState.canvasShowMinimap,
+        showRelations: afterSetState.canvasShowRelations,
+        activeBoardId: afterSetState.activeCanvasBoardId,
+        boards: cleanedBoards
       });
     }
     if (validCanvasItems.length > 0 && get().viewMode === 'canvas') {
@@ -2112,6 +2256,13 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
           state.selectedTaskId === id ? (tasks[0]?.id ?? null) : state.selectedTaskId;
         nextSelectedId = selectedTaskId;
         const canvasItems = state.canvasItems.filter((item) => item.taskId !== id);
+        const canvasBoards = state.canvasBoards.map((b) => ({
+          ...b,
+          items:
+            b.id === state.activeCanvasBoardId
+              ? canvasItems
+              : b.items.filter((item) => item.taskId !== id)
+        }));
         const canvasBroadcastTaskIds = state.canvasBroadcastTaskIds.filter((tid) => tid !== id);
         const nextHydrated = { ...state.hydratedTaskIds };
         delete nextHydrated[id];
@@ -2125,11 +2276,13 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
         delete nextDiff[id];
         const nextFiles = { ...state.filesByTask };
         delete nextFiles[id];
-        savePersistedCanvasState({
+        persistCanvasItemsAndBoards({
           items: canvasItems,
           initialized: state.canvasInitialized,
           showMinimap: state.canvasShowMinimap,
-          showRelations: state.canvasShowRelations
+          showRelations: state.canvasShowRelations,
+          activeBoardId: state.activeCanvasBoardId,
+          boards: canvasBoards
         });
         return {
           tasks,
@@ -2141,6 +2294,7 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
           diffByTask: nextDiff,
           filesByTask: nextFiles,
           canvasItems,
+          canvasBoards,
           canvasBroadcastTaskIds,
           hydratedTaskIds: nextHydrated,
           canvasLayoutVersion:
@@ -2748,12 +2902,23 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
 
     if (state.canvasInitialized && (filtered.length > 0 || state.tasks.length === 0)) {
       if (filtered.length !== state.canvasItems.length) {
-        set({ canvasItems: filtered, canvasLayoutVersion: state.canvasLayoutVersion + 1 });
-        savePersistedCanvasState({
+        const nextBoards = syncActiveBoardItems(
+          state.canvasBoards,
+          state.activeCanvasBoardId,
+          filtered
+        );
+        set({
+          canvasItems: filtered,
+          canvasBoards: nextBoards,
+          canvasLayoutVersion: state.canvasLayoutVersion + 1
+        });
+        persistCanvasItemsAndBoards({
           items: filtered,
           initialized: true,
           showMinimap: state.canvasShowMinimap,
-          showRelations: state.canvasShowRelations
+          showRelations: state.canvasShowRelations,
+          activeBoardId: state.activeCanvasBoardId,
+          boards: nextBoards
         });
       }
       if (filtered.length > 0) {
@@ -2763,12 +2928,15 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
     }
 
     if (state.tasks.length === 0) {
-      set({ canvasInitialized: true });
-      savePersistedCanvasState({
+      const nextBoards = syncActiveBoardItems(state.canvasBoards, state.activeCanvasBoardId, []);
+      set({ canvasInitialized: true, canvasItems: [], canvasBoards: nextBoards });
+      persistCanvasItemsAndBoards({
         items: [],
         initialized: true,
         showMinimap: state.canvasShowMinimap,
-        showRelations: state.canvasShowRelations
+        showRelations: state.canvasShowRelations,
+        activeBoardId: state.activeCanvasBoardId,
+        boards: nextBoards
       });
       return;
     }
@@ -2791,16 +2959,24 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
       zIndex: idx + 1
     }));
     const arranged = computePresetLayout(seed, 'grid-2x2');
+    const nextBoards = syncActiveBoardItems(
+      state.canvasBoards,
+      state.activeCanvasBoardId,
+      arranged
+    );
     set({
       canvasItems: arranged,
+      canvasBoards: nextBoards,
       canvasInitialized: true,
       canvasLayoutVersion: state.canvasLayoutVersion + 1
     });
-    savePersistedCanvasState({
+    persistCanvasItemsAndBoards({
       items: arranged,
       initialized: true,
       showMinimap: state.canvasShowMinimap,
-      showRelations: state.canvasShowRelations
+      showRelations: state.canvasShowRelations,
+      activeBoardId: state.activeCanvasBoardId,
+      boards: nextBoards
     });
     void get().hydrateTasks(arranged.map((i) => i.taskId));
   },
@@ -2814,18 +2990,26 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
       const nextItems = state.canvasItems.map((item) =>
         item.taskId === taskId ? { ...item, minimized: false, zIndex: maxZ + 1 } : item
       );
+      const nextBoards = syncActiveBoardItems(
+        state.canvasBoards,
+        state.activeCanvasBoardId,
+        nextItems
+      );
       set({
         canvasItems: nextItems,
+        canvasBoards: nextBoards,
         canvasInitialized: true,
         selectedTaskId: taskId,
         canvasLayoutVersion: state.canvasLayoutVersion + 1,
         ...(focus ? { canvasFocusSeq: { taskId, seq: (state.canvasFocusSeq?.seq ?? 0) + 1 } } : {})
       });
-      savePersistedCanvasState({
+      persistCanvasItemsAndBoards({
         items: nextItems,
         initialized: true,
         showMinimap: state.canvasShowMinimap,
-        showRelations: state.canvasShowRelations
+        showRelations: state.canvasShowRelations,
+        activeBoardId: state.activeCanvasBoardId,
+        boards: nextBoards
       });
       void get().hydrateTasks([taskId]);
       return;
@@ -2845,10 +3029,16 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
       zIndex: maxZ + 1
     };
     const nextItems = [...state.canvasItems, newItem];
+    const nextBoards = syncActiveBoardItems(
+      state.canvasBoards,
+      state.activeCanvasBoardId,
+      nextItems
+    );
     const nextPast = [...state.canvasPast.slice(-(CANVAS_MAX_UNDO - 1)), state.canvasItems];
 
     set({
       canvasItems: nextItems,
+      canvasBoards: nextBoards,
       canvasInitialized: true,
       canvasPast: nextPast,
       canvasFuture: [],
@@ -2856,11 +3046,13 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
       canvasLayoutVersion: state.canvasLayoutVersion + 1,
       ...(focus ? { canvasFocusSeq: { taskId, seq: (state.canvasFocusSeq?.seq ?? 0) + 1 } } : {})
     });
-    savePersistedCanvasState({
+    persistCanvasItemsAndBoards({
       items: nextItems,
       initialized: true,
       showMinimap: state.canvasShowMinimap,
-      showRelations: state.canvasShowRelations
+      showRelations: state.canvasShowRelations,
+      activeBoardId: state.activeCanvasBoardId,
+      boards: nextBoards
     });
     void get().hydrateTasks([taskId]);
   },
@@ -2869,19 +3061,27 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
     const state = get();
     if (!state.canvasItems.some((item) => item.taskId === taskId)) return;
     const nextItems = state.canvasItems.filter((item) => item.taskId !== taskId);
+    const nextBoards = syncActiveBoardItems(
+      state.canvasBoards,
+      state.activeCanvasBoardId,
+      nextItems
+    );
     const nextPast = [...state.canvasPast.slice(-(CANVAS_MAX_UNDO - 1)), state.canvasItems];
     set({
       canvasItems: nextItems,
+      canvasBoards: nextBoards,
       canvasPast: nextPast,
       canvasFuture: [],
       canvasBroadcastTaskIds: state.canvasBroadcastTaskIds.filter((id) => id !== taskId),
       canvasLayoutVersion: state.canvasLayoutVersion + 1
     });
-    savePersistedCanvasState({
+    persistCanvasItemsAndBoards({
       items: nextItems,
       initialized: state.canvasInitialized,
       showMinimap: state.canvasShowMinimap,
-      showRelations: state.canvasShowRelations
+      showRelations: state.canvasShowRelations,
+      activeBoardId: state.activeCanvasBoardId,
+      boards: nextBoards
     });
   },
 
@@ -2891,6 +3091,11 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
     const nextItems = state.canvasItems.map((item) =>
       item.taskId === taskId ? { ...item, ...patch } : item
     );
+    const nextBoards = syncActiveBoardItems(
+      state.canvasBoards,
+      state.activeCanvasBoardId,
+      nextItems
+    );
     const nextPast = recordUndo
       ? [...state.canvasPast.slice(-(CANVAS_MAX_UNDO - 1)), state.canvasItems]
       : state.canvasPast;
@@ -2899,15 +3104,18 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
 
     set({
       canvasItems: nextItems,
+      canvasBoards: nextBoards,
       canvasPast: nextPast,
       ...(recordUndo ? { canvasFuture: [] } : {}),
       ...(needsSync ? { canvasLayoutVersion: state.canvasLayoutVersion + 1 } : {})
     });
-    savePersistedCanvasState({
+    persistCanvasItemsAndBoards({
       items: nextItems,
       initialized: state.canvasInitialized,
       showMinimap: state.canvasShowMinimap,
-      showRelations: state.canvasShowRelations
+      showRelations: state.canvasShowRelations,
+      activeBoardId: state.activeCanvasBoardId,
+      boards: nextBoards
     });
   },
 
@@ -2926,20 +3134,28 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
         ...(u.height !== undefined ? { height: Math.round(u.height) } : {})
       };
     });
+    const nextBoards = syncActiveBoardItems(
+      state.canvasBoards,
+      state.activeCanvasBoardId,
+      nextItems
+    );
     const nextPast = recordUndo
       ? [...state.canvasPast.slice(-(CANVAS_MAX_UNDO - 1)), state.canvasItems]
       : state.canvasPast;
 
     set({
       canvasItems: nextItems,
+      canvasBoards: nextBoards,
       canvasPast: nextPast,
       ...(recordUndo ? { canvasFuture: [] } : {})
     });
-    savePersistedCanvasState({
+    persistCanvasItemsAndBoards({
       items: nextItems,
       initialized: state.canvasInitialized,
       showMinimap: state.canvasShowMinimap,
-      showRelations: state.canvasShowRelations
+      showRelations: state.canvasShowRelations,
+      activeBoardId: state.activeCanvasBoardId,
+      boards: nextBoards
     });
   },
 
@@ -2947,18 +3163,26 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
     const state = get();
     if (state.canvasItems.length === 0) return;
     const nextItems = computePresetLayout(state.canvasItems, preset);
+    const nextBoards = syncActiveBoardItems(
+      state.canvasBoards,
+      state.activeCanvasBoardId,
+      nextItems
+    );
     const nextPast = [...state.canvasPast.slice(-(CANVAS_MAX_UNDO - 1)), state.canvasItems];
     set({
       canvasItems: nextItems,
+      canvasBoards: nextBoards,
       canvasPast: nextPast,
       canvasFuture: [],
       canvasLayoutVersion: state.canvasLayoutVersion + 1
     });
-    savePersistedCanvasState({
+    persistCanvasItemsAndBoards({
       items: nextItems,
       initialized: state.canvasInitialized,
       showMinimap: state.canvasShowMinimap,
-      showRelations: state.canvasShowRelations
+      showRelations: state.canvasShowRelations,
+      activeBoardId: state.activeCanvasBoardId,
+      boards: nextBoards
     });
   },
 
@@ -2987,20 +3211,28 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
     });
     const preset: CanvasLayoutPreset = seed.length > 4 ? 'grid-3col' : 'grid-2x2';
     const nextItems = computePresetLayout(seed, preset);
+    const nextBoards = syncActiveBoardItems(
+      state.canvasBoards,
+      state.activeCanvasBoardId,
+      nextItems
+    );
     const nextPast = [...state.canvasPast.slice(-(CANVAS_MAX_UNDO - 1)), state.canvasItems];
 
     set({
       canvasItems: nextItems,
+      canvasBoards: nextBoards,
       canvasInitialized: true,
       canvasPast: nextPast,
       canvasFuture: [],
       canvasLayoutVersion: state.canvasLayoutVersion + 1
     });
-    savePersistedCanvasState({
+    persistCanvasItemsAndBoards({
       items: nextItems,
       initialized: true,
       showMinimap: state.canvasShowMinimap,
-      showRelations: state.canvasShowRelations
+      showRelations: state.canvasShowRelations,
+      activeBoardId: state.activeCanvasBoardId,
+      boards: nextBoards
     });
     void get().hydrateTasks(nextItems.map((i) => i.taskId));
   },
@@ -3008,20 +3240,24 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
   clearCanvas() {
     const state = get();
     if (state.canvasItems.length === 0) return;
+    const nextBoards = syncActiveBoardItems(state.canvasBoards, state.activeCanvasBoardId, []);
     const nextPast = [...state.canvasPast.slice(-(CANVAS_MAX_UNDO - 1)), state.canvasItems];
     set({
       canvasItems: [],
+      canvasBoards: nextBoards,
       canvasInitialized: true,
       canvasPast: nextPast,
       canvasFuture: [],
       canvasBroadcastTaskIds: [],
       canvasLayoutVersion: state.canvasLayoutVersion + 1
     });
-    savePersistedCanvasState({
+    persistCanvasItemsAndBoards({
       items: [],
       initialized: true,
       showMinimap: state.canvasShowMinimap,
-      showRelations: state.canvasShowRelations
+      showRelations: state.canvasShowRelations,
+      activeBoardId: state.activeCanvasBoardId,
+      boards: nextBoards
     });
   },
 
@@ -3033,18 +3269,26 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
     const nextFuture = [state.canvasItems, ...state.canvasFuture].slice(0, CANVAS_MAX_UNDO);
     const existingIds = new Set(state.tasks.map((t) => t.id));
     const validPrev = previous.filter((i) => existingIds.has(i.taskId));
+    const nextBoards = syncActiveBoardItems(
+      state.canvasBoards,
+      state.activeCanvasBoardId,
+      validPrev
+    );
 
     set({
       canvasItems: validPrev,
+      canvasBoards: nextBoards,
       canvasPast: nextPast,
       canvasFuture: nextFuture,
       canvasLayoutVersion: state.canvasLayoutVersion + 1
     });
-    savePersistedCanvasState({
+    persistCanvasItemsAndBoards({
       items: validPrev,
       initialized: state.canvasInitialized,
       showMinimap: state.canvasShowMinimap,
-      showRelations: state.canvasShowRelations
+      showRelations: state.canvasShowRelations,
+      activeBoardId: state.activeCanvasBoardId,
+      boards: nextBoards
     });
     void get().hydrateTasks(validPrev.map((i) => i.taskId));
   },
@@ -3057,18 +3301,26 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
     const nextPast = [...state.canvasPast.slice(-(CANVAS_MAX_UNDO - 1)), state.canvasItems];
     const existingIds = new Set(state.tasks.map((t) => t.id));
     const validNext = next.filter((i) => existingIds.has(i.taskId));
+    const nextBoards = syncActiveBoardItems(
+      state.canvasBoards,
+      state.activeCanvasBoardId,
+      validNext
+    );
 
     set({
       canvasItems: validNext,
+      canvasBoards: nextBoards,
       canvasPast: nextPast,
       canvasFuture: nextFuture,
       canvasLayoutVersion: state.canvasLayoutVersion + 1
     });
-    savePersistedCanvasState({
+    persistCanvasItemsAndBoards({
       items: validNext,
       initialized: state.canvasInitialized,
       showMinimap: state.canvasShowMinimap,
-      showRelations: state.canvasShowRelations
+      showRelations: state.canvasShowRelations,
+      activeBoardId: state.activeCanvasBoardId,
+      boards: nextBoards
     });
     void get().hydrateTasks(validNext.map((i) => i.taskId));
   },
@@ -3377,7 +3629,14 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
       canvasBroadcastTaskIds: [],
       canvasLayoutVersion: state.canvasLayoutVersion + 1
     });
-    savePersistedCanvasBoards({ activeBoardId: nextBoard.id, boards: nextBoards });
+    persistCanvasItemsAndBoards({
+      items: [],
+      initialized: state.canvasInitialized,
+      showMinimap: state.canvasShowMinimap,
+      showRelations: state.canvasShowRelations,
+      activeBoardId: nextBoard.id,
+      boards: nextBoards
+    });
   },
 
   switchCanvasBoard(boardId) {
@@ -3449,7 +3708,14 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
       canvasFuture: [],
       canvasLayoutVersion: state.canvasLayoutVersion + 1
     });
-    savePersistedCanvasBoards({ activeBoardId: nextActive.id, boards: nextBoards });
+    persistCanvasItemsAndBoards({
+      items: nextActive.items,
+      initialized: state.canvasInitialized,
+      showMinimap: state.canvasShowMinimap,
+      showRelations: state.canvasShowRelations,
+      activeBoardId: nextActive.id,
+      boards: nextBoards
+    });
     syncBoardPipelinesToDaemon(nextBoards);
   },
 
@@ -3484,18 +3750,26 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
       });
       offsetY += Math.ceil(group.length / cols) * (h + 32) + gapY;
     }
+    const nextBoards = syncActiveBoardItems(
+      state.canvasBoards,
+      state.activeCanvasBoardId,
+      arranged
+    );
     const nextPast = [...state.canvasPast.slice(-(CANVAS_MAX_UNDO - 1)), state.canvasItems];
     set({
       canvasItems: arranged,
+      canvasBoards: nextBoards,
       canvasPast: nextPast,
       canvasFuture: [],
       canvasLayoutVersion: state.canvasLayoutVersion + 1
     });
-    savePersistedCanvasState({
+    persistCanvasItemsAndBoards({
       items: arranged,
       initialized: state.canvasInitialized,
       showMinimap: state.canvasShowMinimap,
-      showRelations: state.canvasShowRelations
+      showRelations: state.canvasShowRelations,
+      activeBoardId: state.activeCanvasBoardId,
+      boards: nextBoards
     });
   },
 
@@ -3506,18 +3780,26 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
     const nextItems = state.canvasItems.map((item) =>
       idSet.has(item.taskId) ? { ...item, ...patch } : item
     );
+    const nextBoards = syncActiveBoardItems(
+      state.canvasBoards,
+      state.activeCanvasBoardId,
+      nextItems
+    );
     const nextPast = [...state.canvasPast.slice(-(CANVAS_MAX_UNDO - 1)), state.canvasItems];
     set({
       canvasItems: nextItems,
+      canvasBoards: nextBoards,
       canvasPast: nextPast,
       canvasFuture: [],
       canvasLayoutVersion: state.canvasLayoutVersion + 1
     });
-    savePersistedCanvasState({
+    persistCanvasItemsAndBoards({
       items: nextItems,
       initialized: state.canvasInitialized,
       showMinimap: state.canvasShowMinimap,
-      showRelations: state.canvasShowRelations
+      showRelations: state.canvasShowRelations,
+      activeBoardId: state.activeCanvasBoardId,
+      boards: nextBoards
     });
   }
 }));

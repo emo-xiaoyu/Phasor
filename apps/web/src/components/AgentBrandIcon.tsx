@@ -55,10 +55,9 @@ export function AgentBrandIcon({
   className = '',
   customSvg
 }: AgentBrandIconProps) {
-  const customDataUri =
-    customSvg?.trim().startsWith('<svg')
-      ? `data:image/svg+xml;utf8,${encodeURIComponent(customSvg.trim())}`
-      : null;
+  const customDataUri = customSvg?.trim().startsWith('<svg')
+    ? `data:image/svg+xml;utf8,${encodeURIComponent(customSvg.trim())}`
+    : null;
   const src = customDataUri ?? AGENT_SVG_MAP[agentId];
   if (src) {
     return (

@@ -51,10 +51,12 @@ const TRACE_ACCORDION_TRANSITION = {
 function ScrollableThoughtBox({
   content,
   isStreaming,
+  taskId,
   onOpenFile
 }: {
   content: string;
   isStreaming: boolean;
+  taskId?: string | null;
   onOpenFile?: (filePath: string, options?: OpenFileOptions) => void;
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -80,7 +82,12 @@ function ScrollableThoughtBox({
       onScroll={handleScroll}
       className="mt-1 ml-2 max-h-56 overflow-y-auto rounded-r-lg border-l-2 border-violet-200/80 bg-slate-50/50 py-1.5 pr-2 pl-3 text-[12px] leading-relaxed text-slate-600"
     >
-      <MarkdownView content={content} isStreaming={isStreaming} onOpenFile={onOpenFile} />
+      <MarkdownView
+        content={content}
+        isStreaming={isStreaming}
+        onOpenFile={onOpenFile}
+        taskId={taskId}
+      />
     </div>
   );
 }
@@ -181,6 +188,7 @@ type SpineEntry =
     };
 
 interface ExecutionTraceViewProps {
+  taskId?: string | null;
   run?: Run;
   traceNodes: EventNode[];
   isActive: boolean;
@@ -1435,6 +1443,7 @@ function extractSubagentTaskId(step: ParsedToolStep): string | null {
 }
 
 export function ExecutionTraceView({
+  taskId,
   run,
   traceNodes,
   isActive,
@@ -1450,6 +1459,7 @@ export function ExecutionTraceView({
 }: ExecutionTraceViewProps) {
   const { locale, t } = useI18n();
   const isZh = locale === 'zh';
+  const resolvedTaskId = taskId ?? run?.taskId ?? traceNodes[0]?.taskId ?? null;
   const effectiveTurnRunning = isTurnRunning ?? isActive;
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [expanded, setExpanded] = useState(() => Boolean(effectiveTurnRunning || isActive));
@@ -3043,6 +3053,7 @@ export function ExecutionTraceView({
                               <ScrollableThoughtBox
                                 content={entry.content}
                                 isStreaming={isActiveThinking}
+                                taskId={entry.node?.taskId ?? resolvedTaskId}
                                 onOpenFile={onOpenFile}
                               />
                             ) : hasActiveSubagents && activeSubagents ? (

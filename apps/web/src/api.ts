@@ -219,6 +219,16 @@ declare global {
       ) => Promise<{ ok: boolean; registered: boolean; error?: string }>;
       onVoiceHotkey?: (callback: () => void) => () => void;
       onDeepLink?: (callback: (url: string) => void) => () => void;
+      consumePendingDesktopIntents?: () => Promise<{
+        miniHudNavigate: {
+          taskId?: string | null;
+          botGroupId?: string | null;
+          openSettingsTab?: string | null;
+          openArena?: boolean;
+        } | null;
+        voiceHotkey: boolean;
+        deepLinks: string[];
+      }>;
       downloadAndLaunchUpdate?: (
         downloadUrl: string
       ) => Promise<{ ok: boolean; filePath?: string; error?: string }>;

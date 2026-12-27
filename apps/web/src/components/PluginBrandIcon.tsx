@@ -367,7 +367,15 @@ const BUILTIN_PLUGIN_VISUALS: Record<string, BuiltinVisual> = {
     tileClass: 'border-sky-200/85 bg-gradient-to-br from-sky-50/95 to-cyan-50/80',
     renderSvg: (iconPx) => (
       <svg width={iconPx} height={iconPx} viewBox="0 0 24 24" fill="none" aria-hidden="true">
-        <ellipse cx="12" cy="6.2" rx="7.4" ry="3" fill="#BAE6FD" stroke="#0284C7" strokeWidth="1.7" />
+        <ellipse
+          cx="12"
+          cy="6.2"
+          rx="7.4"
+          ry="3"
+          fill="#BAE6FD"
+          stroke="#0284C7"
+          strokeWidth="1.7"
+        />
         <path
           d="M4.6 6.2v5.6c0 1.66 3.31 3 7.4 3s7.4-1.34 7.4-3V6.2"
           stroke="#0284C7"

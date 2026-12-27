@@ -88,11 +88,181 @@ describe('previewUtils', () => {
     expect(cleaned).not.toContain('onclick=');
     expect(cleaned).toContain('<circle r="10"');
 
-    // Regression: slash/no-whitespace event handlers, nested scripts, SMIL <set>, and entity-obfuscated hrefs
-    const bypassed = sanitizeSvgMarkup(
-      '<svg/onload="alert(1)" viewBox="0 0 10 10"onmouseover="x()"><scr<script></script>ipt>evil()</script><set attributeName="onload" to="alert(1)"/><a href="&#106;avascript:alert(1)"><rect width="5" height="5"/></a></svg>'
+    // Regression: malformed XML (<parsererror>) MUST return '' rather than falling back to regex stripping
+    const malformed = sanitizeSvgMarkup(
+      '<svg/onload="alert(1)" viewBox="0 0 10 10"onmouseover="x()"><scr<script></script>ipt>evil()</script></svg>'
     );
-    expect(bypassed).not.toMatch(/onload|onmouseover|<script|<set|javascript:/i);
+    expect(malformed).toBe('');
+
+    // Regression: well-formed SMIL <set>/<animate*>, <style>, <foreignObject>, and entity-obfuscated unsafe <a>/<image> URIs
+    const smilAndAttrs = sanitizeSvgMarkup(
+      '<svg viewBox="0 0 10 10"><style>circle { fill: url(javascript:alert(1)); }</style><foreignObject><div>html</div></foreignObject><set attributeName="onload" to="alert(1)"/><animate attributeName="href" to="javascript:alert(1)"/><a href="&#106;avascript:alert(1)"><rect width="5" height="5" src="javascript:alert(1)" formaction="javascript:alert(2)" action="https://evil.test"/></a></svg>'
+    );
+    expect(smilAndAttrs).not.toMatch(
+      /onload|<style|<foreignobject|<set|<animate|<a\b|javascript:|formaction=|action=|\bsrc=/i
+    );
+    expect(smilAndAttrs).toContain('<rect width="5" height="5"/>');
+  });
+
+  it('eliminates SVG CDATA/comment mXSS, foreign-namespace HTML/MathML tags, and DOMParser <parsererror> fallbacks', () => {
+    // 1. CDATA mXSS inside <desc>/<title> must be converted to escaped text, never raw <![CDATA[...]]>
+    const cdataMxss = sanitizeSvgMarkup(
+      '<svg xmlns="http://www.w3.org/2000/svg"><desc><![CDATA[</desc><img src=x onerror=alert(1)>]]></desc><title><!--</title><script>alert(1)</script>--></title><circle r="4"/></svg>'
+    );
+    expect(cdataMxss).not.toContain('<![CDATA[');
+    expect(cdataMxss).not.toContain('<!--');
+    expect(cdataMxss).not.toContain('<img');
+    expect(cdataMxss).not.toContain('<script');
+    expect(cdataMxss).toContain('&lt;/desc&gt;&lt;img src=x onerror=alert(1)&gt;');
+    expect(cdataMxss).toContain('<circle r="4"/>');
+
+    // 2. Foreign namespace elements (XHTML / MathML) inside valid XML must be stripped completely
+    const foreignNs = sanitizeSvgMarkup(
+      '<svg xmlns="http://www.w3.org/2000/svg" xmlns:h="http://www.w3.org/1999/xhtml"><p xmlns="http://www.w3.org/1999/xhtml"><img src="x" onerror="alert(1)"/></p><h:script>alert(2)</h:script><math xmlns="http://www.w3.org/1998/Math/MathML"><mtext>x</mtext></math><path d="M0 0L5 5"/></svg>'
+    );
+    expect(foreignNs).not.toMatch(/<p\b|<img\b|<h:script|<math\b|xhtml|MathML|onerror/i);
+    expect(foreignNs).toContain('<path d="M0 0L5 5"/>');
+
+    // 3. Non-<svg> root, non-SVG root xmlns, and unclosed HTML-in-SVG (<parsererror>) must return ''
+    expect(sanitizeSvgMarkup('<div xmlns="http://www.w3.org/1999/xhtml">not svg</div>')).toBe('');
+    expect(sanitizeSvgMarkup('<svg xmlns="http://www.w3.org/1999/xhtml"><script/></svg>')).toBe('');
+    expect(
+      sanitizeSvgMarkup('<svg><p><style><!--</style><img src=x onerror=alert(1)>--></p></svg>')
+    ).toBe('');
+
+    // 4. Verify browser DOMParser + XMLSerializer path also returns '' on <parsererror> and sanitizes CDATA + foreign namespaces
+    const g = globalThis as unknown as {
+      DOMParser?: unknown;
+      XMLSerializer?: unknown;
+    };
+    const origDOMParser = g.DOMParser;
+    const origXMLSerializer = g.XMLSerializer;
+    try {
+      // Simulate DOMParser returning a <parsererror> document on malformed XML
+      g.DOMParser = class {
+        parseFromString(input: string) {
+          if (input.includes('TRIGGER_PARSERERROR')) {
+            return {
+              querySelector: (sel: string) => (sel === 'parsererror' ? {} : null),
+              getElementsByTagName: (tag: string) => (tag === 'parsererror' ? [{}] : []),
+              documentElement: {
+                tagName: 'svg',
+                localName: 'svg',
+                namespaceURI: 'http://www.w3.org/2000/svg'
+              }
+            };
+          }
+          // Minimal DOM mock with foreign element + CDATA + comment + safe circle
+          const foreignChild = {
+            nodeType: 1,
+            tagName: 'p',
+            localName: 'p',
+            namespaceURI: 'http://www.w3.org/1999/xhtml',
+            attributes: [],
+            childNodes: [],
+            parentNode: null as unknown,
+            remove() {
+              const p = this.parentNode as { childNodes: unknown[] } | null;
+              if (p) p.childNodes = p.childNodes.filter((n) => n !== this);
+            }
+          };
+          const cdataChild = {
+            nodeType: 4,
+            nodeValue: '</desc><img src=x onerror=alert(1)>'
+          };
+          const commentChild = {
+            nodeType: 8,
+            nodeValue: '<img onerror=alert(1)>'
+          };
+          const descEl = {
+            nodeType: 1,
+            tagName: 'desc',
+            localName: 'desc',
+            namespaceURI: 'http://www.w3.org/2000/svg',
+            attributes: [
+              { name: 'onclick', localName: 'onclick', value: 'evil()', namespaceURI: null }
+            ],
+            childNodes: [cdataChild, commentChild] as unknown[],
+            parentNode: null as unknown,
+            removeAttribute(name: string) {
+              this.attributes = this.attributes.filter((a) => a.name !== name);
+            },
+            replaceChild(newNode: unknown, oldNode: unknown) {
+              const idx = this.childNodes.indexOf(oldNode);
+              if (idx >= 0) this.childNodes[idx] = newNode;
+            },
+            removeChild(oldNode: unknown) {
+              this.childNodes = this.childNodes.filter((n) => n !== oldNode);
+            },
+            remove() {}
+          };
+          const rootEl = {
+            nodeType: 1,
+            tagName: 'svg',
+            localName: 'svg',
+            namespaceURI: 'http://www.w3.org/2000/svg',
+            attributes: [
+              {
+                name: 'xmlns',
+                localName: 'xmlns',
+                value: 'http://www.w3.org/2000/svg',
+                namespaceURI: 'http://www.w3.org/2000/xmlns/'
+              },
+              { name: 'onload', localName: 'onload', value: 'alert(1)', namespaceURI: null }
+            ],
+            childNodes: [foreignChild, descEl] as unknown[],
+            removeAttribute(name: string) {
+              this.attributes = this.attributes.filter((a) => a.name !== name);
+            },
+            replaceChild() {},
+            removeChild(oldNode: unknown) {
+              this.childNodes = this.childNodes.filter((n) => n !== oldNode);
+            },
+            remove() {}
+          };
+          foreignChild.parentNode = rootEl;
+          descEl.parentNode = rootEl;
+          return {
+            querySelector: () => null,
+            getElementsByTagName: () => [],
+            createTextNode: (val: string) => ({ nodeType: 3, nodeValue: val }),
+            documentElement: rootEl
+          };
+        }
+      };
+      g.XMLSerializer = class {
+        serializeToString(node: {
+          nodeType: number;
+          tagName?: string;
+          nodeValue?: string;
+          attributes?: Array<{ name: string; value: string }>;
+          childNodes?: unknown[];
+        }): string {
+          if (node.nodeType === 3) {
+            return (node.nodeValue ?? '')
+              .replace(/&/g, '&amp;')
+              .replace(/</g, '&lt;')
+              .replace(/>/g, '&gt;');
+          }
+          const attrs = (node.attributes ?? []).map((a) => ` ${a.name}="${a.value}"`).join('');
+          const inner = (node.childNodes ?? [])
+            .map((c) => this.serializeToString(c as never))
+            .join('');
+          return `<${node.tagName}${attrs}>${inner}</${node.tagName}>`;
+        }
+      };
+
+      expect(sanitizeSvgMarkup('<svg>TRIGGER_PARSERERROR<img src=x onerror=alert(1)></svg>')).toBe(
+        ''
+      );
+      const domCleaned = sanitizeSvgMarkup('<svg><desc>test</desc></svg>');
+      expect(domCleaned).toBe(
+        '<svg xmlns="http://www.w3.org/2000/svg"><desc>&lt;/desc&gt;&lt;img src=x onerror=alert(1)&gt;</desc></svg>'
+      );
+    } finally {
+      g.DOMParser = origDOMParser;
+      g.XMLSerializer = origXMLSerializer;
+    }
   });
 
   it('auto-previews self-contained HTML widgets while keeping short snippets in code mode', () => {

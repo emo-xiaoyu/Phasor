@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { BrowserWindow, screen } from 'electron';
+import { BrowserWindow, screen, shell } from 'electron';
 
 export interface MiniHudDesktopConfig {
   visibility: 'on-minimize' | 'always' | 'off';
@@ -52,6 +52,7 @@ export function computeMiniHudBounds(
 
 export class MiniHudWindowController {
   private hudWindow: BrowserWindow | null = null;
+  private ensureWindowPromise: Promise<BrowserWindow | null> | null = null;
   private config: MiniHudDesktopConfig = { ...DEFAULT_CONFIG };
   private baseUrl: string | null = null;
   private mainHiddenOrMinimized = false;
@@ -138,8 +139,11 @@ export class MiniHudWindowController {
   setFocusable(focusable: boolean): void {
     if (!this.hudWindow || this.hudWindow.isDestroyed()) return;
     try {
-      if (focusable && !this.hudWindow.isFocused()) {
+      this.hudWindow.setFocusable(focusable);
+      if (focusable) {
         this.hudWindow.focus();
+      } else {
+        this.hudWindow.blur();
       }
     } catch {
       // Ignore focus transition errors
@@ -185,6 +189,21 @@ export class MiniHudWindowController {
     if (this.hudWindow && !this.hudWindow.isDestroyed()) {
       return this.hudWindow;
     }
+    if (this.ensureWindowPromise) {
+      return this.ensureWindowPromise;
+    }
+
+    const pending = this.createAndLoadWindow().finally(() => {
+      if (this.ensureWindowPromise === pending) {
+        this.ensureWindowPromise = null;
+      }
+    });
+    this.ensureWindowPromise = pending;
+    return pending;
+  }
+
+  private async createAndLoadWindow(): Promise<BrowserWindow | null> {
+    if (this.disposed || !this.baseUrl) return null;
     const display = screen.getPrimaryDisplay();
     const bounds = computeMiniHudBounds(
       display.workArea,
@@ -205,7 +224,7 @@ export class MiniHudWindowController {
       maximizable: false,
       fullscreenable: false,
       skipTaskbar: true,
-      focusable: true,
+      focusable: false,
       alwaysOnTop: true,
       ...(isMac ? { type: 'panel' as const } : {}),
       webPreferences: {
@@ -214,6 +233,35 @@ export class MiniHudWindowController {
         nodeIntegration: false,
         sandbox: false
       }
+    });
+
+    win.webContents.setWindowOpenHandler(({ url }) => {
+      if (/^https?:\/\//i.test(url)) {
+        void shell.openExternal(url);
+      }
+      return { action: 'deny' };
+    });
+
+    win.webContents.on('will-navigate', (event, targetUrl) => {
+      try {
+        if (!this.baseUrl) {
+          event.preventDefault();
+          return;
+        }
+        const allowedOrigin = new URL(this.baseUrl).origin;
+        const parsed = new URL(targetUrl);
+        if (parsed.origin === allowedOrigin) return;
+        event.preventDefault();
+        if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+          void shell.openExternal(targetUrl);
+        }
+      } catch {
+        event.preventDefault();
+      }
+    });
+
+    win.webContents.on('will-attach-webview', (event) => {
+      event.preventDefault();
     });
 
     win.setAlwaysOnTop(true, 'floating');
@@ -230,7 +278,26 @@ export class MiniHudWindowController {
 
     this.hudWindow = win;
     const target = this.buildHudUrl(this.baseUrl);
-    await win.loadURL(target);
+    try {
+      await win.loadURL(target);
+    } catch {
+      if (!win.isDestroyed()) {
+        win.destroy();
+      }
+      if (this.hudWindow === win) {
+        this.hudWindow = null;
+      }
+      return null;
+    }
+    if (this.disposed || win.isDestroyed()) {
+      if (!win.isDestroyed()) {
+        win.destroy();
+      }
+      if (this.hudWindow === win) {
+        this.hudWindow = null;
+      }
+      return null;
+    }
     return win;
   }
 
@@ -247,7 +314,10 @@ export class MiniHudWindowController {
 
   private async show(): Promise<void> {
     const win = await this.ensureWindow();
-    if (!win || win.isDestroyed()) return;
+    if (!win || win.isDestroyed() || !this.shouldBeVisible()) {
+      this.hide();
+      return;
+    }
     this.reposition();
     if (!win.isVisible()) {
       win.showInactive();

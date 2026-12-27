@@ -90,7 +90,8 @@ describe('Porcelain Silk Motion System primitives', () => {
       createElement(SmoothCollapse, { open: true, className: 'inner-pad' }, 'Folder Items')
     );
     expect(openAnimated).toContain('Folder Items');
-    expect(openAnimated).toContain('overflow-hidden');
+    expect(openAnimated).toContain('overflow:visible');
+    expect(openAnimated).not.toContain('overflow-hidden');
     expect(openAnimated).toContain('inner-pad');
 
     const closedAnimated = renderToStaticMarkup(

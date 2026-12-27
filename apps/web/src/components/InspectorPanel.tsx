@@ -24,7 +24,13 @@ import { useShallow } from 'zustand/react/shallow';
 import { api, getPluginUiUrl, type PluginUiPanelInfo } from '../api';
 import { useI18n } from '../i18n';
 import { silkSnappySpring } from '../lib/motion';
-import { INSPECTOR_PANEL_ORDER, type InspectorTab, usePhasorStore } from '../store';
+import {
+  INSPECTOR_MAX_WIDTH,
+  INSPECTOR_MIN_WIDTH,
+  INSPECTOR_PANEL_ORDER,
+  type InspectorTab,
+  usePhasorStore
+} from '../store';
 import { SmoothCollapse } from './ui/SmoothCollapse';
 
 const BrowserWorkbenchPane = lazy(() =>
@@ -151,6 +157,7 @@ export function InspectorPanel() {
         | {
             type?: string;
             prompt?: string;
+            text?: unknown;
             requestId?: string;
             toolName?: string;
             args?: Record<string, unknown>;
@@ -158,6 +165,8 @@ export function InspectorPanel() {
         | undefined;
       if (data?.type === 'phasor-plugin:ready') {
         postPluginContext();
+      } else if (data?.type === 'phasor-plugin:copy-text') {
+        void navigator.clipboard?.writeText(String(data.text ?? '')).catch(() => {});
       } else if (
         data?.type === 'phasor-plugin:insert-prompt' &&
         typeof data.prompt === 'string' &&
@@ -255,8 +264,13 @@ export function InspectorPanel() {
 
     const onMouseMove = (e: MouseEvent) => {
       if (draggingWidthRef.current) {
-        const maxAllowed = Math.max(320, window.innerWidth - 640);
-        const clamped = Math.max(320, Math.min(maxAllowed, window.innerWidth - e.clientX));
+        const maxAllowed = Math.min(
+          INSPECTOR_MAX_WIDTH,
+          Math.max(INSPECTOR_MIN_WIDTH, window.innerWidth - 640)
+        );
+        const clamped = Math.round(
+          Math.max(INSPECTOR_MIN_WIDTH, Math.min(maxAllowed, window.innerWidth - e.clientX))
+        );
         pendingWidthRef.current = clamped;
         if (resizeRafRef.current === null) {
           resizeRafRef.current = window.requestAnimationFrame(() => {
@@ -312,6 +326,15 @@ export function InspectorPanel() {
         if (pendingWidthRef.current !== null) {
           setInspectorWidth(pendingWidthRef.current);
           pendingWidthRef.current = null;
+        }
+        const committedWidth = usePhasorStore.getState().inspectorWidth;
+        const asideEl = asideRef.current;
+        if (asideEl) {
+          asideEl.style.setProperty('--inspector-w', `${committedWidth}px`);
+          const shellEl = asideEl.closest<HTMLElement>('[data-inspector-shell="true"]');
+          if (shellEl) {
+            shellEl.style.width = `${committedWidth}px`;
+          }
         }
       }
       verticalDragRef.current = null;
@@ -859,7 +882,7 @@ export function InspectorPanel() {
           '--inspector-w': inspectorMaximized ? '70vw' : `${inspectorWidth}px`
         } as React.CSSProperties
       }
-      className={`relative flex h-full w-full min-w-0 flex-col bg-[var(--surface-inspector)] md:w-[var(--inspector-w)] md:min-w-[320px] md:shrink-0 md:border-l md:border-[var(--border-subtle)] ${
+      className={`relative flex h-full w-full min-w-0 flex-col bg-[var(--surface-inspector)] md:w-[var(--inspector-w)] md:min-w-[380px] md:shrink-0 md:border-l md:border-[var(--border-subtle)] ${
         inspectorMaximized ? 'md:max-w-none' : 'md:max-w-[calc(100vw-640px)]'
       }`}
     >
@@ -930,10 +953,9 @@ export function InspectorPanel() {
             {pluginPanels.map((pl) => {
               const key = `${pl.pluginId}:${pl.panelId}`;
               const active = activePluginPanelKey === key;
-              const iconUri =
-                pl.icon?.trim().startsWith('<svg')
-                  ? `data:image/svg+xml;utf8,${encodeURIComponent(pl.icon.trim())}`
-                  : null;
+              const iconUri = pl.icon?.trim().startsWith('<svg')
+                ? `data:image/svg+xml;utf8,${encodeURIComponent(pl.icon.trim())}`
+                : null;
               return (
                 <button
                   key={key}

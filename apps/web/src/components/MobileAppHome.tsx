@@ -581,7 +581,7 @@ export function MobileAppHome({
             id: 'tasks' as const,
             icon: MessageSquareText,
             label: isZh ? '任务' : 'Tasks',
-            badge: Math.max(approvals.length , 0)
+            badge: Math.max(approvals.length, 0)
           },
           {
             id: 'bot' as const,
