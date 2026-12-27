@@ -1215,9 +1215,13 @@ export class PhasorStore {
       this.state.botJobs = this.state.botJobs.filter((j) => j.botId !== id);
       this.state.botInboxItems = this.state.botInboxItems.filter((item) => item.botId !== id);
       this.state.botTriggers = this.state.botTriggers.filter((t) => t.botId !== id);
+      const removedGroupIds = new Set<string>();
       this.state.botGroups = this.state.botGroups
         .map((g) => {
           const members = g.memberBotIds.filter((mid) => mid !== id);
+          if (members.length === 0) {
+            removedGroupIds.add(g.id);
+          }
           return {
             ...g,
             memberBotIds: members,
@@ -1226,6 +1230,14 @@ export class PhasorStore {
           };
         })
         .filter((g) => g.memberBotIds.length > 0);
+      if (removedGroupIds.size > 0) {
+        this.state.botMessages = this.state.botMessages.filter(
+          (m) => !(m.channelKind === 'group' && removedGroupIds.has(m.channelId))
+        );
+        this.state.botWorkItems = this.state.botWorkItems.filter(
+          (w) => !(w.scopeKind === 'group' && removedGroupIds.has(w.scopeId))
+        );
+      }
       this.save();
     }
     return changed;

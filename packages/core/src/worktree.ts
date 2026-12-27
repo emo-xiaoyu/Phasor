@@ -60,8 +60,10 @@ async function runGitRawAsync(args: string[], cwd: string): Promise<string> {
   return stdout.replace(/[\r\n]+$/, '');
 }
 
-function parsePorcelainStatusFiles(statusOut: string): string[] {
-  const changedFiles = new Set<string>();
+export function parsePorcelainStatusEntries(
+  statusOut: string
+): Array<{ status: string; path: string }> {
+  const entries: Array<{ status: string; path: string }> = [];
   for (const line of statusOut.split(/\r?\n/)) {
     if (line.length < 4) continue;
     const statusCode = line.slice(0, 2);
@@ -71,7 +73,20 @@ function parsePorcelainStatusFiles(statusOut: string): string[] {
     if ((statusCode.includes('R') || statusCode.includes('C')) && filePart.includes(' -> ')) {
       filePart = filePart.split(' -> ').pop()?.trim() ?? filePart;
     }
-    if (filePart) changedFiles.add(filePart);
+    if (filePart) {
+      entries.push({
+        status: statusCode.trim() || 'M',
+        path: filePart
+      });
+    }
+  }
+  return entries;
+}
+
+function parsePorcelainStatusFiles(statusOut: string): string[] {
+  const changedFiles = new Set<string>();
+  for (const entry of parsePorcelainStatusEntries(statusOut)) {
+    changedFiles.add(entry.path);
   }
   return Array.from(changedFiles);
 }
@@ -289,17 +304,32 @@ export function captureGitDiff(worktreePath: string): GitDiffSnapshot {
     };
   }
 
+  let hasHead = false;
+  try {
+    hasHead = Boolean(runGit(['rev-parse', '--verify', 'HEAD'], worktreePath));
+  } catch {
+    hasHead = false;
+  }
+
   let stat = '';
   let diff = '';
 
   try {
-    stat = runGit(['diff', '--stat'], worktreePath);
+    stat = hasHead
+      ? runGit(['diff', '--stat', 'HEAD'], worktreePath)
+      : [runGit(['diff', '--stat', '--cached'], worktreePath), runGit(['diff', '--stat'], worktreePath)]
+          .filter(Boolean)
+          .join('\n');
   } catch {
     stat = '';
   }
 
   try {
-    diff = runGit(['diff'], worktreePath);
+    diff = hasHead
+      ? runGit(['diff', 'HEAD'], worktreePath)
+      : [runGit(['diff', '--cached'], worktreePath), runGit(['diff'], worktreePath)]
+          .filter(Boolean)
+          .join('\n');
   } catch {
     diff = '';
   }
@@ -367,14 +397,41 @@ export async function captureGitDiffAsync(worktreePath: string): Promise<GitDiff
     };
   }
 
-  const [statRes, diffRes, statusRes] = await Promise.allSettled([
-    runGitAsync(['diff', '--stat'], worktreePath),
-    runGitAsync(['diff'], worktreePath),
+  let hasHead = false;
+  try {
+    hasHead = Boolean(await runGitAsync(['rev-parse', '--verify', 'HEAD'], worktreePath));
+  } catch {
+    hasHead = false;
+  }
+
+  const [statRes, diffRes, cachedStatRes, cachedDiffRes, statusRes] = await Promise.allSettled([
+    runGitAsync(hasHead ? ['diff', '--stat', 'HEAD'] : ['diff', '--stat'], worktreePath),
+    runGitAsync(hasHead ? ['diff', 'HEAD'] : ['diff'], worktreePath),
+    hasHead ? Promise.resolve('') : runGitAsync(['diff', '--stat', '--cached'], worktreePath),
+    hasHead ? Promise.resolve('') : runGitAsync(['diff', '--cached'], worktreePath),
     runGitRawAsync(['-c', 'core.quotepath=false', 'status', '--porcelain'], worktreePath)
   ]);
 
-  const stat = statRes.status === 'fulfilled' ? statRes.value : '';
-  const diff = diffRes.status === 'fulfilled' ? diffRes.value : '';
+  const stat = hasHead
+    ? statRes.status === 'fulfilled'
+      ? statRes.value
+      : ''
+    : [
+        cachedStatRes.status === 'fulfilled' ? cachedStatRes.value : '',
+        statRes.status === 'fulfilled' ? statRes.value : ''
+      ]
+        .filter(Boolean)
+        .join('\n');
+  const diff = hasHead
+    ? diffRes.status === 'fulfilled'
+      ? diffRes.value
+      : ''
+    : [
+        cachedDiffRes.status === 'fulfilled' ? cachedDiffRes.value : '',
+        diffRes.status === 'fulfilled' ? diffRes.value : ''
+      ]
+        .filter(Boolean)
+        .join('\n');
   const changedFiles =
     statusRes.status === 'fulfilled' ? parsePorcelainStatusFiles(statusRes.value) : [];
 
@@ -559,6 +616,17 @@ export function mergeWorktreeIntoBranch(
       runGit(['merge', '--abort'], resolvedTargetRepo);
     } catch {
       // Ignore if not in merge state
+    }
+    if (
+      currentTargetBranch &&
+      currentTargetBranch !== 'HEAD' &&
+      currentTargetBranch !== targetBranch
+    ) {
+      try {
+        runGit(['checkout', currentTargetBranch], resolvedTargetRepo);
+      } catch {
+        // Ignore branch restore errors
+      }
     }
     const conflictSummary =
       conflictFiles.length > 0
