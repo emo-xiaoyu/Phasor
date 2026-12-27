@@ -1449,13 +1449,14 @@ export class PhasorRuntime {
   }
 
   private syncAllCustomAcpAgents(): void {
-    const manual = this.store.getSettings().customAcpAgents ?? [];
-    const manualIds = new Set(manual.map((a) => a.id));
+    const allManual = this.store.getSettings().customAcpAgents ?? [];
+    const manualIds = new Set(allManual.map((a) => a.id));
+    const enabledManual = allManual.filter((a) => a.enabled !== false);
     const fromPlugins = this.plugins
       .getActivePluginAcpAgents()
       .map((item) => item.config)
-      .filter((cfg) => !manualIds.has(cfg.id));
-    syncCustomAcpAgents([...manual, ...fromPlugins]);
+      .filter((cfg) => cfg.enabled !== false && !manualIds.has(cfg.id));
+    syncCustomAcpAgents([...enabledManual, ...fromPlugins]);
   }
 
   listSpecialists(): SpecialistPreset[] {
@@ -1493,11 +1494,16 @@ export class PhasorRuntime {
     allowedOrigins: string[];
   } {
     const channels = this.store.getSettings().channels;
+    const envOrigins = (process.env.PHASOR_ALLOWED_ORIGINS ?? '')
+      .split(',')
+      .map((o) => o.trim())
+      .filter(Boolean);
+    const mergedOrigins = [...new Set([...(channels.allowedOrigins ?? []), ...envOrigins])];
     return {
       allowLanAccess: Boolean(channels.allowLanAccess),
       requireAccessToken: Boolean(channels.requireAccessToken),
       accessToken: channels.accessToken ?? '',
-      allowedOrigins: channels.allowedOrigins ?? []
+      allowedOrigins: mergedOrigins
     };
   }
 
@@ -1897,6 +1903,7 @@ export class PhasorRuntime {
     deliveryId?: string | null;
     botId?: string;
     secretOverride?: string;
+    requireSignature?: boolean;
   }) {
     return this.bot.handleGitHubWebhook(input);
   }
@@ -1908,6 +1915,7 @@ export class PhasorRuntime {
     deliveryId?: string | null;
     botId?: string;
     secretOverride?: string;
+    requireSignature?: boolean;
   }) {
     return this.bot.handleGenericWebhook(input);
   }
@@ -2864,12 +2872,19 @@ export class PhasorRuntime {
         'BROWSER_FILES_REQUIRED: files must be a non-empty array of absolute file paths.'
       );
     }
-    const allowedRoots = [path.resolve(this.dataDir), path.resolve(os.tmpdir())];
+    const rawAllowedRoots = [path.resolve(this.dataDir), path.resolve(os.tmpdir())];
     if (taskId) {
       const task = this.store.getTask(taskId);
-      if (task?.worktreePath) allowedRoots.push(path.resolve(task.worktreePath));
-      if (task?.repoPath) allowedRoots.push(path.resolve(task.repoPath));
+      if (task?.worktreePath) rawAllowedRoots.push(path.resolve(task.worktreePath));
+      if (task?.repoPath) rawAllowedRoots.push(path.resolve(task.repoPath));
     }
+    const allowedRoots = rawAllowedRoots.map((root) => {
+      try {
+        return fs.realpathSync(root);
+      } catch {
+        return root;
+      }
+    });
     const validated: string[] = [];
     for (const raw of filesRaw) {
       if (typeof raw !== 'string' || !raw.trim()) {
@@ -2879,17 +2894,21 @@ export class PhasorRuntime {
       if (!fs.existsSync(resolved) || !fs.statSync(resolved).isFile()) {
         throw new Error(`BROWSER_FILE_NOT_FOUND: File does not exist: "${resolved}"`);
       }
-      const normalized = process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+      const realTarget = fs.realpathSync(resolved);
+      const normalized = process.platform === 'win32' ? realTarget.toLowerCase() : realTarget;
       const inAllowedRoot = allowedRoots.some((root) => {
         const normRoot = process.platform === 'win32' ? root.toLowerCase() : root;
-        return normalized === normRoot || normalized.startsWith(normRoot + path.sep);
+        const rel = path.relative(normRoot, normalized);
+        return (
+          rel === '' || (rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel))
+        );
       });
       if (!inAllowedRoot) {
         throw new Error(
           `BROWSER_FILE_ACCESS_DENIED: Upload file "${resolved}" is outside allowed task workspace and Phasor data directories.`
         );
       }
-      validated.push(resolved);
+      validated.push(realTarget);
     }
     return validated;
   }
@@ -3018,10 +3037,15 @@ export class PhasorRuntime {
     }
   }
 
+  private isSameOriginRelativeBrowserUrl(rawUrl: string): boolean {
+    return rawUrl.startsWith('/') && !rawUrl.startsWith('//') && !rawUrl.startsWith('/\\');
+  }
+
   private async maybeAutoHandoffSensitivePage(
     action: BrowserCommandAction,
     taskId?: string,
-    tabId?: string
+    tabId?: string,
+    currentUrlOverride?: string
   ): Promise<void> {
     const settings = this.store.getSettings().browserSkill;
     if (settings.autoHandoffSensitivePages === false) return;
@@ -3030,10 +3054,13 @@ export class PhasorRuntime {
       'type',
       'select',
       'press_key',
-      'clipboard'
+      'clipboard',
+      'drag',
+      'set_files'
     ]);
     if (!mutatingInputActions.has(action)) return;
-    const currentUrl = taskId ? this.store.getTask(taskId)?.previewUrl : undefined;
+    const currentUrl =
+      currentUrlOverride ?? (taskId ? this.store.getTask(taskId)?.previewUrl : undefined);
     if (!currentUrl) return;
     const reason = detectSensitiveBrowserPage(currentUrl);
     if (!reason) return;
@@ -3103,7 +3130,7 @@ export class PhasorRuntime {
     } else if (action === 'fetch') {
       const rawFetchUrl = String(params.url ?? '').trim();
       if (!rawFetchUrl) throw new Error('url is required for browser fetch.');
-      if (!rawFetchUrl.startsWith('/')) {
+      if (!this.isSameOriginRelativeBrowserUrl(rawFetchUrl)) {
         const normalizedUrl = validateBrowserUrl(rawFetchUrl);
         await this.enforceBrowserOriginPolicy(normalizedUrl, taskId);
         payload.url = normalizedUrl;
@@ -3392,7 +3419,12 @@ export class PhasorRuntime {
 
     // Pre-validate every step in Daemon before dispatching the entire batch in ONE bridge frame
     const sanitizedActions: Array<Record<string, unknown>> = [];
+    const batchTabId =
+      typeof params.tabId === 'string' && params.tabId.trim() ? params.tabId.trim() : undefined;
     let lastNavigateUrl: string | null = null;
+    let effectiveUrl: string | undefined = taskId
+      ? (this.store.getTask(taskId)?.previewUrl ?? undefined)
+      : undefined;
     for (let i = 0; i < capped.length; i += 1) {
       const item = capped[i];
       if (!item || typeof item !== 'object') continue;
@@ -3407,11 +3439,16 @@ export class PhasorRuntime {
         );
       }
       const nextStep: Record<string, unknown> = { ...stepObj, action };
+      const stepTabId =
+        typeof stepObj.tabId === 'string' && stepObj.tabId.trim()
+          ? stepObj.tabId.trim()
+          : batchTabId;
       if (action === 'navigate') {
         const normalizedUrl = validateBrowserUrl(String(stepObj.url ?? ''));
         await this.enforceBrowserOriginPolicy(normalizedUrl, taskId);
         nextStep.url = normalizedUrl;
         lastNavigateUrl = normalizedUrl;
+        effectiveUrl = normalizedUrl;
       } else if (action === 'new_tab' && typeof stepObj.url === 'string' && stepObj.url.trim()) {
         const normalizedUrl = validateBrowserUrl(stepObj.url);
         await this.enforceBrowserOriginPolicy(normalizedUrl, taskId);
@@ -3419,7 +3456,7 @@ export class PhasorRuntime {
       } else if (action === 'fetch') {
         const rawUrl = String(stepObj.url ?? '').trim();
         if (!rawUrl) throw new Error(`Batch step ${i} fetch requires url.`);
-        if (!rawUrl.startsWith('/')) {
+        if (!this.isSameOriginRelativeBrowserUrl(rawUrl)) {
           const normalizedUrl = validateBrowserUrl(rawUrl);
           await this.enforceBrowserOriginPolicy(normalizedUrl, taskId);
           nextStep.url = normalizedUrl;
@@ -3427,6 +3464,7 @@ export class PhasorRuntime {
       } else if (action === 'set_files') {
         nextStep.files = this.validateBrowserUploadFiles(stepObj.files, taskId);
       }
+      await this.maybeAutoHandoffSensitivePage(action, taskId, stepTabId, effectiveUrl);
       sanitizedActions.push(nextStep);
     }
 
@@ -5296,6 +5334,13 @@ export class PhasorRuntime {
       let createdCount = 0;
       for (const item of drafts) {
         if (existingTitles.has(item.title)) continue;
+        const priority: CreateTaskInput['priority'] =
+          item.priority === 'urgent' ||
+          item.priority === 'high' ||
+          item.priority === 'normal' ||
+          item.priority === 'low'
+            ? item.priority
+            : 'normal';
         this.createTask({
           title: item.title,
           description: item.description,
@@ -5306,6 +5351,7 @@ export class PhasorRuntime {
           activeModel: null,
           executionMode: settings.permissions.defaultExecutionMode,
           reasoningEffort: 'medium',
+          priority,
           previewUrl: null
         });
         existingTitles.add(item.title);
@@ -5955,9 +6001,9 @@ export class PhasorRuntime {
                 ...(!preservePreviousEmail
                   ? {
                       window5hRemainingPercent: null,
-                      window5hResetAt: null,
+                      window5hResetsAt: null,
                       windowWeeklyRemainingPercent: null,
-                      windowWeeklyResetAt: null
+                      windowWeeklyResetsAt: null
                     }
                   : {}),
                 updatedAt: new Date().toISOString()
@@ -7672,7 +7718,7 @@ export class PhasorRuntime {
           name: s.name,
           command: s.command.trim(),
           args: s.args ?? [],
-          env: [] as Array<{ name: string; value: string }>
+          env: Object.entries(s.env ?? {}).map(([name, value]) => ({ name, value }))
         }));
       const combinedMcpServers = [...workbenchMcpServers, ...extraStdioMcpServers];
 

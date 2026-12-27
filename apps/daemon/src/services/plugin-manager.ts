@@ -35,7 +35,7 @@ export interface SyncedPluginTaskDraft {
   externalId?: string;
   title: string;
   description: string;
-  priority?: 'low' | 'medium' | 'high' | 'urgent';
+  priority?: 'low' | 'normal' | 'medium' | 'high' | 'urgent';
   preferredAgentId?: string;
 }
 
@@ -102,24 +102,228 @@ function compareSemVer(candidate: string, current: string): number {
   return 0;
 }
 
+function resolveRealPathOrNearest(targetPath: string): string {
+  const resolved = path.resolve(targetPath);
+  try {
+    return fs.realpathSync(resolved);
+  } catch {
+    const missingParts: string[] = [];
+    let current = resolved;
+    while (true) {
+      const parent = path.dirname(current);
+      if (parent === current) return resolved;
+      missingParts.unshift(path.basename(current));
+      current = parent;
+      try {
+        const realParent = fs.realpathSync(current);
+        return path.join(realParent, ...missingParts);
+      } catch {
+        // Walk up until an existing ancestor is found
+      }
+    }
+  }
+}
+
+function isRelativePathOutside(rel: string): boolean {
+  return rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel);
+}
+
+const WORKER_EXTERNAL_NODE_SQLITE_SCRIPT = `
+const { DatabaseSync } = require('node:sqlite');
+const cfg = JSON.parse(process.argv[1]);
+const quote = (s) => '"' + String(s).replace(/"/g, '""') + '"';
+const norm = (v) => {
+  if (v === null || v === undefined) return null;
+  if (typeof v === 'bigint') return v.toString();
+  if (v instanceof Uint8Array || Buffer.isBuffer(v)) {
+    return '<BLOB ' + v.byteLength + 'B>';
+  }
+  return v;
+};
+const readCapped = (stmt, limit) => {
+  const out = [];
+  if (typeof stmt.iterate === 'function') {
+    for (const row of stmt.iterate()) {
+      out.push(row);
+      if (out.length > limit) break;
+    }
+  } else {
+    out.push(...stmt.all().slice(0, limit + 1));
+  }
+  return out;
+};
+const db = new DatabaseSync(cfg.filePath, { readOnly: true });
+try {
+  const rawTables = db
+    .prepare("SELECT name, type FROM sqlite_master WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%' ORDER BY type ASC, name ASC")
+    .all();
+  const tables = rawTables.map((t) => {
+    let rowCount = null;
+    let columns = [];
+    try {
+      const cnt = db.prepare('SELECT COUNT(*) AS cnt FROM ' + quote(t.name)).get();
+      if (cnt && cnt.cnt !== undefined) rowCount = Number(cnt.cnt);
+    } catch {}
+    try {
+      columns = db.prepare('PRAGMA table_info(' + quote(t.name) + ')').all().map((c) => ({
+        name: String(c.name || ''),
+        type: String(c.type || 'ANY'),
+        notNull: Boolean(c.notnull),
+        primaryKey: Boolean(c.pk)
+      }));
+    } catch {}
+    return { name: String(t.name), type: t.type === 'view' ? 'view' : 'table', rowCount, columns };
+  });
+  if (cfg.customSql) {
+    const rawRows = readCapped(db.prepare(cfg.customSql), cfg.safeLimit);
+    const truncated = rawRows.length > cfg.safeLimit;
+    const rows = (truncated ? rawRows.slice(0, cfg.safeLimit) : rawRows).map((r) => {
+      const out = {};
+      for (const [k, v] of Object.entries(r || {})) out[k] = norm(v);
+      return out;
+    });
+    const columns = rows[0] ? Object.keys(rows[0]) : [];
+    process.stdout.write(JSON.stringify({
+      tables,
+      activeTable: cfg.requestedTable || null,
+      executedQuery: cfg.customSql,
+      columns,
+      rows,
+      truncated
+    }));
+    process.exit(0);
+  }
+  const active = (cfg.requestedTable ? tables.find((t) => t.name === cfg.requestedTable) : null) || tables[0] || null;
+  if (!active) {
+    process.stdout.write(JSON.stringify({ tables: [], activeTable: null, columns: [], rows: [], truncated: false }));
+    process.exit(0);
+  }
+  const rawRows = readCapped(db.prepare('SELECT * FROM ' + quote(active.name) + ' LIMIT ' + (cfg.safeLimit + 1)), cfg.safeLimit);
+  const truncated = rawRows.length > cfg.safeLimit;
+  const rows = (truncated ? rawRows.slice(0, cfg.safeLimit) : rawRows).map((r) => {
+    const out = {};
+    for (const [k, v] of Object.entries(r || {})) out[k] = norm(v);
+    return out;
+  });
+  const columns = active.columns.length > 0
+    ? active.columns.map((c) => c.name)
+    : (rows[0] ? Object.keys(rows[0]) : []);
+  process.stdout.write(JSON.stringify({ tables, activeTable: active.name, columns, rows, truncated }));
+} finally {
+  db.close();
+}
+`;
+
+const WORKER_PYTHON_SQLITE_SCRIPT = `
+import json, pathlib, sqlite3, sys
+
+cfg = json.loads(sys.argv[1])
+uri = pathlib.Path(cfg["filePath"]).resolve().as_uri() + "?mode=ro"
+
+def quote(s):
+    return '"' + str(s).replace('"', '""') + '"'
+
+def norm(v):
+    if v is None:
+        return None
+    if isinstance(v, (bytes, bytearray, memoryview)):
+        return f"<BLOB {len(bytes(v))}B>"
+    return v
+
+conn = sqlite3.connect(uri, uri=True)
+conn.row_factory = sqlite3.Row
+try:
+    cur = conn.cursor()
+    cur.execute("SELECT name, type FROM sqlite_master WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%' ORDER BY type ASC, name ASC")
+    raw_tables = cur.fetchall()
+    tables = []
+    for t in raw_tables:
+        t_name = str(t["name"])
+        t_type = "view" if t["type"] == "view" else "table"
+        row_count = None
+        cols = []
+        try:
+            c2 = conn.execute("SELECT COUNT(*) AS cnt FROM " + quote(t_name)).fetchone()
+            if c2 is not None:
+                row_count = int(c2["cnt"])
+        except Exception:
+            row_count = None
+        try:
+            for c in conn.execute("PRAGMA table_info(" + quote(t_name) + ")").fetchall():
+                cols.append({
+                    "name": str(c["name"] or ""),
+                    "type": str(c["type"] or "ANY"),
+                    "notNull": bool(c["notnull"]),
+                    "primaryKey": bool(c["pk"])
+                })
+        except Exception:
+            cols = []
+        tables.append({"name": t_name, "type": t_type, "rowCount": row_count, "columns": cols})
+
+    limit = int(cfg["safeLimit"])
+    custom_sql = cfg.get("customSql") or ""
+    if custom_sql:
+        rcur = conn.execute(custom_sql)
+        fetched = rcur.fetchmany(limit + 1)
+        truncated = len(fetched) > limit
+        sliced = fetched[:limit] if truncated else fetched
+        rows = [{k: norm(r[k]) for k in r.keys()} for r in sliced]
+        columns = [d[0] for d in (rcur.description or [])] if rcur.description else (list(rows[0].keys()) if rows else [])
+        out = {
+            "tables": tables,
+            "activeTable": cfg.get("requestedTable"),
+            "executedQuery": custom_sql,
+            "columns": columns,
+            "rows": rows,
+            "truncated": truncated
+        }
+    else:
+        req = cfg.get("requestedTable")
+        active = next((t for t in tables if req and t["name"] == req), None) or (tables[0] if tables else None)
+        if active is None:
+            out = {"tables": [], "activeTable": None, "columns": [], "rows": [], "truncated": False}
+        else:
+            rcur = conn.execute(f"SELECT * FROM {quote(active['name'])} LIMIT {limit + 1}")
+            fetched = rcur.fetchmany(limit + 1)
+            truncated = len(fetched) > limit
+            sliced = fetched[:limit] if truncated else fetched
+            rows = [{k: norm(r[k]) for k in r.keys()} for r in sliced]
+            columns = [c["name"] for c in active["columns"]] if active["columns"] else ([d[0] for d in (rcur.description or [])])
+            out = {"tables": tables, "activeTable": active["name"], "columns": columns, "rows": rows, "truncated": truncated}
+    sys.stdout.buffer.write(json.dumps(out).encode("utf-8"))
+finally:
+    conn.close()
+`;
+
 const ISOLATED_WORKER_SCRIPT = `
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
+import dns from 'node:dns';
 import fs from 'node:fs';
+import net from 'node:net';
 import path from 'node:path';
+import { promisify } from 'node:util';
 import { parentPort, workerData } from 'node:worker_threads';
+
+const execFileAsync = promisify(execFile);
+const EXTERNAL_NODE_SQLITE_SCRIPT = ${JSON.stringify(WORKER_EXTERNAL_NODE_SQLITE_SCRIPT)};
+const PYTHON_SQLITE_SCRIPT = ${JSON.stringify(WORKER_PYTHON_SQLITE_SCRIPT)};
 
 const IGNORED_DIRS = new Set([
   '.git', 'node_modules', 'dist', 'build', '.next', '.nuxt', '.turbo',
   'coverage', 'target', 'vendor', '.venv', '__pycache__', '.gradle', 'out', 'Pods', '.cache'
 ]);
 
+function normalizeHostToken(hostname) {
+  return String(hostname || '').trim().toLowerCase().replace(/^\\[|\\]$/g, '').replace(/\\.+$/, '');
+}
+
 function isAllowedNetworkHost(hostname, permissions) {
-  const host = String(hostname || '').toLowerCase();
+  const host = normalizeHostToken(hostname);
   if (!host) return false;
   for (const perm of permissions) {
     if (perm === 'network:*') return true;
     if (perm.startsWith('network:')) {
-      const allowed = perm.slice('network:'.length).toLowerCase();
+      const allowed = normalizeHostToken(perm.slice('network:'.length));
       if (host === allowed || host.endsWith('.' + allowed)) {
         return true;
       }
@@ -128,43 +332,373 @@ function isAllowedNetworkHost(hostname, permissions) {
   return false;
 }
 
-function isLoopbackHost(hostname) {
-  const h = String(hostname || '').toLowerCase();
-  return h === 'localhost' || h === '127.0.0.1' || h === '::1' || h === '[::1]';
+function hasExplicitHostPermission(hostname, permissions) {
+  const host = normalizeHostToken(hostname);
+  if (!host) return false;
+  for (const perm of permissions) {
+    if (!perm.startsWith('network:') || perm === 'network:*') continue;
+    if (normalizeHostToken(perm.slice('network:'.length)) === host) {
+      return true;
+    }
+  }
+  return false;
 }
 
-async function checkedRequest(url, options = {}, permissions = []) {
-  const parsed = new URL(url);
+function isLoopbackHost(hostname) {
+  const raw = String(hostname || '').trim().toLowerCase();
+  if (!raw) return true;
+  const stripped = raw.startsWith('[') && raw.endsWith(']') ? raw.slice(1, -1) : raw;
+  const noDot = stripped.replace(/\\.+$/, '');
+  if (noDot === 'localhost' || noDot.endsWith('.localhost')) return true;
+  if (noDot === '::1' || noDot === '::' || noDot === '0:0:0:0:0:0:0:1' || noDot === '0:0:0:0:0:0:0:0') return true;
+  if (/^127\\./.test(noDot)) return true;
+  if (/^0\\./.test(noDot) || noDot === '0.0.0.0') return true;
+  if (/^169\\.254\\./.test(noDot)) return true;
+  if (/^fe[89ab][0-9a-f]:/i.test(noDot)) return true;
+  if (/^::ffff:(?:127\\.|0\\.|169\\.254\\.|7f[0-9a-f]{2}:|0{1,4}:|a9fe:)/i.test(noDot)) return true;
+  return false;
+}
+
+async function validateRequestUrl(rawUrl, permissions) {
+  const parsed = new URL(rawUrl);
   if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
     throw new Error('Only HTTP/HTTPS URLs are supported in plugin http client');
   }
   if (!isAllowedNetworkHost(parsed.hostname, permissions)) {
     throw new Error(\`Network access to "\${parsed.hostname}" is not declared in phasor-plugin.json permissions\`);
   }
-  if (isLoopbackHost(parsed.hostname) && !permissions.includes('network:' + parsed.hostname.toLowerCase())) {
-    throw new Error('Loopback requests require explicit hostname permission in phasor-plugin.json');
-  }
-  const timeoutMs = Math.min(Math.max(Number(options.timeoutMs || 12000), 500), 14000);
-  const headers = { ...(options.headers || {}) };
-  let body = undefined;
-  if (options.body !== undefined) {
-    if (typeof options.body === 'string') {
-      body = options.body;
-    } else {
-      body = JSON.stringify(options.body);
-      if (!headers['Content-Type'] && !headers['content-type']) {
-        headers['Content-Type'] = 'application/json';
+  if (!hasExplicitHostPermission(parsed.hostname, permissions)) {
+    if (isLoopbackHost(parsed.hostname)) {
+      throw new Error('Loopback and link-local requests require explicit hostname permission in phasor-plugin.json');
+    }
+    const hostToken = normalizeHostToken(parsed.hostname);
+    if (hostToken && !net.isIP(hostToken)) {
+      const records = await dns.promises.lookup(hostToken, { all: true }).catch(() => []);
+      for (const rec of records) {
+        if (rec && isLoopbackHost(rec.address)) {
+          throw new Error(\`DNS resolution for "\${parsed.hostname}" points to restricted address "\${rec.address}"\`);
+        }
       }
     }
   }
-  const res = await fetch(url, {
-    method: options.method || 'GET',
-    headers,
-    body,
-    signal: AbortSignal.timeout(timeoutMs)
+  return parsed;
+}
+
+async function checkedRequest(url, options = {}, permissions = []) {
+  const timeoutMs = Math.min(Math.max(Number(options.timeoutMs || 12000), 500), 14000);
+  const MAX_REDIRECTS = 5;
+  let currentUrl = String(url);
+  let currentMethod = String(options.method || 'GET').toUpperCase();
+  let currentHeaders = { ...(options.headers || {}) };
+  let currentBody = undefined;
+  if (options.body !== undefined) {
+    if (typeof options.body === 'string') {
+      currentBody = options.body;
+    } else {
+      currentBody = JSON.stringify(options.body);
+      if (!currentHeaders['Content-Type'] && !currentHeaders['content-type']) {
+        currentHeaders['Content-Type'] = 'application/json';
+      }
+    }
+  }
+
+  for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
+    const parsed = await validateRequestUrl(currentUrl, permissions);
+    const res = await fetch(parsed.href, {
+      method: currentMethod,
+      headers: currentHeaders,
+      body: currentBody,
+      redirect: 'manual',
+      signal: AbortSignal.timeout(timeoutMs)
+    });
+    if (res.status >= 300 && res.status < 400) {
+      const loc = res.headers.get('location');
+      if (!loc) {
+        const text = await res.text();
+        return { ok: res.ok, status: res.status, text };
+      }
+      if (hop >= MAX_REDIRECTS) {
+        throw new Error('Too many HTTP redirects in plugin http client (max 5)');
+      }
+      try { await res.arrayBuffer(); } catch {}
+      const nextParsed = new URL(loc, parsed.href);
+      if (nextParsed.origin !== parsed.origin) {
+        const cleaned = {};
+        for (const [k, v] of Object.entries(currentHeaders)) {
+          const lk = k.toLowerCase();
+          if (lk !== 'authorization' && lk !== 'cookie') cleaned[k] = v;
+        }
+        currentHeaders = cleaned;
+      }
+      if (res.status === 303 || ((res.status === 301 || res.status === 302) && currentMethod === 'POST')) {
+        currentMethod = 'GET';
+        currentBody = undefined;
+      }
+      currentUrl = nextParsed.href;
+      continue;
+    }
+    const text = await res.text();
+    return { ok: res.ok, status: res.status, text };
+  }
+  throw new Error('Too many HTTP redirects in plugin http client (max 5)');
+}
+
+function resolveRealOrNearest(targetPath) {
+  const resolved = path.resolve(targetPath);
+  try {
+    return fs.realpathSync(resolved);
+  } catch {
+    const missing = [];
+    let current = resolved;
+    while (true) {
+      const parent = path.dirname(current);
+      if (parent === current) return resolved;
+      missing.unshift(path.basename(current));
+      current = parent;
+      try {
+        const realParent = fs.realpathSync(current);
+        return path.join(realParent, ...missing);
+      } catch {}
+    }
+  }
+}
+
+function isRelOutside(rel) {
+  return rel === '..' || rel.startsWith('..' + path.sep) || path.isAbsolute(rel);
+}
+
+function stripSqlLiteralsAndComments(sql) {
+  let out = '';
+  const s = String(sql || '');
+  let i = 0;
+  while (i < s.length) {
+    const ch = s[i];
+    const next = s[i + 1];
+    if (ch === '-' && next === '-') {
+      i += 2;
+      while (i < s.length && s[i] !== '\\n') i += 1;
+      out += ' ';
+      continue;
+    }
+    if (ch === '/' && next === '*') {
+      i += 2;
+      while (i < s.length && !(s[i] === '*' && s[i + 1] === '/')) i += 1;
+      i += 2;
+      out += ' ';
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === '\`') {
+      const q = ch;
+      i += 1;
+      while (i < s.length) {
+        if (s[i] === q) {
+          if (s[i + 1] === q) {
+            i += 2;
+            continue;
+          }
+          i += 1;
+          break;
+        }
+        i += 1;
+      }
+      out += ' ';
+      continue;
+    }
+    if (ch === '[') {
+      i += 1;
+      while (i < s.length && s[i] !== ']') i += 1;
+      if (i < s.length && s[i] === ']') i += 1;
+      out += ' ';
+      continue;
+    }
+    out += ch;
+    i += 1;
+  }
+  return out;
+}
+
+function isNodeVersionWithSqlite(versionStr) {
+  const clean = String(versionStr || '').trim().replace(/^v/i, '');
+  const parts = clean.split('.');
+  const major = Number.parseInt(parts[0] || '0', 10);
+  const minor = Number.parseInt(parts[1] || '0', 10);
+  if (!Number.isFinite(major) || !Number.isFinite(minor)) return false;
+  return major > 22 || (major === 22 && minor >= 5);
+}
+
+let cachedWorkerNodeBin = undefined;
+async function findExternalNodeWithSqlite() {
+  if (cachedWorkerNodeBin !== undefined) return cachedWorkerNodeBin;
+  const isWin = process.platform === 'win32';
+  const binName = isWin ? 'node.exe' : 'node';
+  const skipExecPath = Boolean(process.versions.electron) ? path.resolve(process.execPath) : null;
+  const candidates = [];
+  const seen = new Set();
+  const addCandidate = (rawPath) => {
+    if (!rawPath || !String(rawPath).trim()) return;
+    const resolved = path.resolve(String(rawPath).trim());
+    const key = isWin ? resolved.toLowerCase() : resolved;
+    if (skipExecPath && (isWin ? skipExecPath.toLowerCase() : skipExecPath) === key) return;
+    if (seen.has(key)) return;
+    seen.add(key);
+    candidates.push(resolved);
+  };
+  if (!process.versions.electron && isNodeVersionWithSqlite(process.versions.node)) {
+    addCandidate(process.execPath);
+  }
+  const pathEnv = process.env.PATH || process.env.Path || '';
+  for (const entry of pathEnv.split(path.delimiter)) {
+    if (entry.trim()) addCandidate(path.join(entry.trim(), binName));
+  }
+  if (isWin) {
+    addCandidate('C:\\\\Program Files\\\\nodejs\\\\node.exe');
+    if (process.env.ProgramFiles) addCandidate(path.join(process.env.ProgramFiles, 'nodejs', 'node.exe'));
+    if (process.env.NVM_SYMLINK) addCandidate(path.join(process.env.NVM_SYMLINK, 'node.exe'));
+  } else {
+    addCandidate('/opt/homebrew/bin/node');
+    addCandidate('/usr/local/bin/node');
+    addCandidate('/usr/bin/node');
+  }
+  for (const candidate of candidates) {
+    try {
+      if (!fs.existsSync(candidate)) continue;
+      const { stdout } = await execFileAsync(candidate, ['-p', 'process.versions.node'], {
+        encoding: 'utf8',
+        windowsHide: true,
+        timeout: 3000
+      });
+      if (isNodeVersionWithSqlite(stdout)) {
+        cachedWorkerNodeBin = candidate;
+        return candidate;
+      }
+    } catch {}
+  }
+  cachedWorkerNodeBin = null;
+  return null;
+}
+
+function isMissingBuiltinSqliteError(err) {
+  const code = err && typeof err === 'object' ? err.code : undefined;
+  if (code === 'ERR_UNKNOWN_BUILTIN_MODULE' || code === 'MODULE_NOT_FOUND') return true;
+  const msg = err instanceof Error ? err.message : String(err);
+  return /node:sqlite/i.test(msg);
+}
+
+async function inspectSqliteViaExternalFallback(filePath, safeRel, sizeBytes, requestedTable, customSql, safeLimit) {
+  const payload = JSON.stringify({
+    filePath,
+    requestedTable: requestedTable || null,
+    customSql: customSql || '',
+    safeLimit
   });
-  const text = await res.text();
-  return { ok: res.ok, status: res.status, text };
+
+  const nodeBin = await findExternalNodeWithSqlite();
+  if (nodeBin) {
+    try {
+      const { stdout } = await execFileAsync(
+        nodeBin,
+        ['--no-warnings', '-e', EXTERNAL_NODE_SQLITE_SCRIPT, payload],
+        { encoding: 'utf8', windowsHide: true, timeout: 8000, maxBuffer: 8 * 1024 * 1024 }
+      );
+      if (stdout.trim()) {
+        return { path: safeRel, sizeBytes, ...JSON.parse(stdout) };
+      }
+    } catch (err) {
+      if (customSql && err && typeof err === 'object' && String(err.stderr || '').includes('SQLITE')) {
+        throw new Error(String(err.stderr || err.message).trim());
+      }
+    }
+  }
+
+  const pyBins = process.platform === 'win32' ? ['python', 'python3', 'py'] : ['python3', 'python'];
+  for (const pyBin of pyBins) {
+    try {
+      const pyArgs = pyBin === 'py'
+        ? ['-3', '-c', PYTHON_SQLITE_SCRIPT, payload]
+        : ['-c', PYTHON_SQLITE_SCRIPT, payload];
+      const { stdout } = await execFileAsync(pyBin, pyArgs, {
+        encoding: 'utf8',
+        windowsHide: true,
+        timeout: 8000,
+        maxBuffer: 8 * 1024 * 1024
+      });
+      if (stdout.trim()) {
+        return { path: safeRel, sizeBytes, ...JSON.parse(stdout) };
+      }
+    } catch (err) {
+      if (customSql && err && typeof err === 'object' && /OperationalError|DatabaseError/i.test(String(err.stderr || ''))) {
+        throw new Error(String(err.stderr || err.message).trim());
+      }
+    }
+  }
+
+  const quoteIdent = (ident) => '"' + String(ident).replace(/"/g, '""') + '"';
+  const runSqliteCliJson = async (sql) => {
+    const { stdout } = await execFileAsync('sqlite3', ['-readonly', '-json', filePath, sql], {
+      encoding: 'utf8',
+      windowsHide: true,
+      timeout: 8000,
+      maxBuffer: 8 * 1024 * 1024
+    });
+    const trimmed = stdout.trim();
+    if (!trimmed) return [];
+    const parsed = JSON.parse(trimmed);
+    return Array.isArray(parsed) ? parsed : [];
+  };
+
+  const rawTables = await runSqliteCliJson(
+    "SELECT name, type FROM sqlite_master WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%' ORDER BY type ASC, name ASC"
+  );
+  const tables = [];
+  for (const t of rawTables) {
+    const name = String(t.name || '');
+    const type = t.type === 'view' ? 'view' : 'table';
+    let rowCount = null;
+    let columns = [];
+    try {
+      const cntRows = await runSqliteCliJson('SELECT COUNT(*) AS cnt FROM ' + quoteIdent(name));
+      if (cntRows[0] && cntRows[0].cnt !== undefined) rowCount = Number(cntRows[0].cnt);
+    } catch {}
+    try {
+      const pragmaRows = await runSqliteCliJson('PRAGMA table_info(' + quoteIdent(name) + ')');
+      columns = pragmaRows.map((c) => ({
+        name: String(c.name || ''),
+        type: String(c.type || 'ANY'),
+        notNull: Boolean(c.notnull),
+        primaryKey: Boolean(c.pk)
+      }));
+    } catch {}
+    tables.push({ name, type, rowCount, columns });
+  }
+
+  if (customSql) {
+    const rawRows = await runSqliteCliJson(customSql);
+    const truncated = rawRows.length > safeLimit;
+    const rows = truncated ? rawRows.slice(0, safeLimit) : rawRows;
+    const columns = rows[0] ? Object.keys(rows[0]) : [];
+    return {
+      path: safeRel,
+      sizeBytes,
+      tables,
+      activeTable: requestedTable || null,
+      executedQuery: customSql,
+      columns,
+      rows,
+      truncated
+    };
+  }
+
+  const active = (requestedTable ? tables.find((t) => t.name === requestedTable) : null) || tables[0] || null;
+  if (!active) {
+    return { path: safeRel, sizeBytes, tables: [], activeTable: null, columns: [], rows: [], truncated: false };
+  }
+  const rawRows = await runSqliteCliJson('SELECT * FROM ' + quoteIdent(active.name) + ' LIMIT ' + (safeLimit + 1));
+  const truncated = rawRows.length > safeLimit;
+  const rows = truncated ? rawRows.slice(0, safeLimit) : rawRows;
+  const columns = active.columns.length > 0
+    ? active.columns.map((c) => c.name)
+    : (rows[0] ? Object.keys(rows[0]) : []);
+  return { path: safeRel, sizeBytes, tables, activeTable: active.name, columns, rows, truncated };
 }
 
 function createWorkspaceApi(rootDir, permissions) {
@@ -175,22 +709,24 @@ function createWorkspaceApi(rootDir, permissions) {
     if (!rootDir || !fs.existsSync(rootDir)) {
       throw new Error('No active workspace directory is available for this task');
     }
-    return path.resolve(rootDir);
+    return resolveRealOrNearest(rootDir);
   };
 
   const resolveInside = (base, relPath) => {
+    const realBase = resolveRealOrNearest(base);
     const clean = String(relPath || '').replace(/^[/\\\\]+/, '');
-    const target = path.resolve(base, clean);
-    const rel = path.relative(base, target);
-    if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) {
+    const candidate = path.resolve(realBase, clean);
+    const realTarget = resolveRealOrNearest(candidate);
+    const rel = path.relative(realBase, realTarget);
+    if (!rel || isRelOutside(rel)) {
       throw new Error('Access outside workspace root is denied');
     }
-    return target;
+    return realTarget;
   };
 
   const runGit = (base, args) => {
     try {
-      return execFileSync('git', args, {
+      return execFileSync('git', ['-c', 'core.quotepath=false', ...args], {
         cwd: base,
         encoding: 'utf8',
         windowsHide: true,
@@ -221,6 +757,7 @@ function createWorkspaceApi(rootDir, permissions) {
         try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
         for (const ent of entries) {
           if (truncated) return;
+          if (ent.isSymbolicLink()) continue;
           if (ent.isDirectory()) {
             if (IGNORED_DIRS.has(ent.name)) continue;
             walk(path.join(dir, ent.name), depth + 1);
@@ -265,6 +802,25 @@ function createWorkspaceApi(rootDir, permissions) {
         fs.closeSync(fd);
       }
     },
+    isGitIgnored(relPaths) {
+      const base = requirePerm();
+      const list = Array.isArray(relPaths) ? relPaths : [relPaths];
+      const safeRels = [];
+      for (const item of list.slice(0, 64)) {
+        try {
+          const target = resolveInside(base, String(item || ''));
+          safeRels.push(path.relative(base, target).replace(/\\\\/g, '/'));
+        } catch {
+          // Skip invalid or out-of-workspace paths
+        }
+      }
+      if (safeRels.length === 0) return [];
+      const raw = runGit(base, ['check-ignore', '--', ...safeRels]);
+      return raw
+        .split(/\\r?\\n/)
+        .map((line) => line.trim().replace(/\\\\/g, '/'))
+        .filter(Boolean);
+    },
     gitStatus() {
       const base = requirePerm();
       const branch = runGit(base, ['rev-parse', '--abbrev-ref', 'HEAD']).trim() || 'HEAD';
@@ -293,6 +849,13 @@ function createWorkspaceApi(rootDir, permissions) {
           const [sha, subject, author, date] = line.split('\\x1f');
           return { sha: sha || '', subject: subject || '', author: author || '', date: date || '' };
         });
+    },
+    gitCommitCount(limitCommits = 120) {
+      const base = requirePerm();
+      const n = Math.min(Math.max(Number(limitCommits || 120), 10), 300);
+      const raw = runGit(base, ['rev-list', '--count', '-n', String(n), 'HEAD']).trim();
+      const parsed = Number.parseInt(raw, 10);
+      return Number.isFinite(parsed) ? parsed : 0;
     },
     gitHotspots(limitCommits = 120) {
       const base = requirePerm();
@@ -387,14 +950,43 @@ function createWorkspaceApi(rootDir, permissions) {
         .sort((a, b) => b.lines - a.lines)
         .slice(0, 6);
 
+      let createdBy = null;
+      let createdDate = null;
+      const addedRaw = runGit(base, [
+        'log', '--follow', '--diff-filter=A', '--find-renames', '-1',
+        '--pretty=format:%an%x1f%ad', '--date=short', '--', safeRel
+      ]).trim();
+      if (addedRaw) {
+        const firstLine = addedRaw.split(/\\r?\\n/).find(Boolean) || '';
+        const [a, d] = firstLine.split('\\x1f');
+        if (a || d) {
+          createdBy = a || null;
+          createdDate = d || null;
+        }
+      }
+      if (!createdBy && !createdDate) {
+        const reverseRaw = runGit(base, [
+          'log', '--follow', '--reverse',
+          '--pretty=format:%an%x1f%ad', '--date=short', '--', safeRel
+        ]).trim();
+        const firstLine = reverseRaw.split(/\\r?\\n/).find(Boolean) || '';
+        if (firstLine) {
+          const [a, d] = firstLine.split('\\x1f');
+          createdBy = a || null;
+          createdDate = d || null;
+        }
+      }
       const oldest = timeline.length > 0 ? timeline[timeline.length - 1] : null;
+      if (!createdBy && oldest) createdBy = oldest.author;
+      if (!createdDate && oldest) createdDate = oldest.date;
+
       return {
         path: safeRel,
         totalCommitsShown: timeline.length,
         totalAdditions,
         totalDeletions,
-        createdBy: oldest ? oldest.author : null,
-        createdDate: oldest ? oldest.date : null,
+        createdBy,
+        createdDate,
         ownership,
         timeline
       };
@@ -407,7 +999,44 @@ function createWorkspaceApi(rootDir, permissions) {
       }
       const safeRel = path.relative(base, target).replace(/\\\\/g, '/');
       const stat = fs.statSync(target);
-      const sqliteMod = await import('node:sqlite');
+      const safeLimit = Math.min(Math.max(Number(opts.limit || 50), 1), 150);
+      const rawCustomSql = typeof opts.query === 'string' ? opts.query.trim() : '';
+      let validatedCustomSql = '';
+      if (rawCustomSql) {
+        const sanitizedForCheck = stripSqlLiteralsAndComments(rawCustomSql).replace(/;\\s*$/, '');
+        if (sanitizedForCheck.includes(';')) {
+          throw new Error('Only single read-only SELECT/WITH/EXPLAIN statements are permitted');
+        }
+        if (
+          !/^\\s*(SELECT|WITH|EXPLAIN)\\b/i.test(sanitizedForCheck) ||
+          /\\b(INSERT|UPDATE|DELETE|DROP|ALTER|CREATE|REPLACE|ATTACH|DETACH|VACUUM|REINDEX|PRAGMA)\\b/i.test(sanitizedForCheck)
+        ) {
+          throw new Error('Only read-only SELECT / WITH / EXPLAIN queries are permitted in DB Lens');
+        }
+        validatedCustomSql = rawCustomSql.replace(/;\\s*$/, '');
+      }
+
+      let sqliteMod = null;
+      if (process.env.PHASOR_DISABLE_BUILTIN_SQLITE !== '1') {
+        try {
+          sqliteMod = await import('node:sqlite');
+        } catch (err) {
+          if (!isMissingBuiltinSqliteError(err)) throw err;
+          sqliteMod = null;
+        }
+      }
+
+      if (!sqliteMod || !sqliteMod.DatabaseSync) {
+        return await inspectSqliteViaExternalFallback(
+          target,
+          safeRel,
+          stat.size,
+          opts.table || null,
+          validatedCustomSql,
+          safeLimit
+        );
+      }
+
       const quoteIdent = (ident) => '"' + String(ident).replace(/"/g, '""') + '"';
       const normVal = (v) => {
         if (v === null || v === undefined) return null;
@@ -417,6 +1046,19 @@ function createWorkspaceApi(rootDir, permissions) {
         }
         return v;
       };
+      const readCappedRows = (stmt) => {
+        const collected = [];
+        if (typeof stmt.iterate === 'function') {
+          for (const row of stmt.iterate()) {
+            collected.push(row);
+            if (collected.length > safeLimit) break;
+          }
+        } else {
+          collected.push(...stmt.all().slice(0, safeLimit + 1));
+        }
+        return collected;
+      };
+
       const db = new sqliteMod.DatabaseSync(target, { readOnly: true });
       try {
         const rawTables = db
@@ -440,18 +1082,8 @@ function createWorkspaceApi(rootDir, permissions) {
           return { name: String(t.name), type: t.type === 'view' ? 'view' : 'table', rowCount, columns };
         });
 
-        const safeLimit = Math.min(Math.max(Number(opts.limit || 50), 1), 150);
-        const customSql = typeof opts.query === 'string' ? opts.query.trim() : '';
-        if (customSql) {
-          const stripped = customSql.replace(/;\\s*$/, '');
-          if (stripped.includes(';')) {
-            throw new Error('Only single read-only SELECT/WITH/EXPLAIN statements are permitted');
-          }
-          if (!/^\\s*(SELECT|WITH|EXPLAIN)\\b/i.test(stripped) ||
-              /\\b(INSERT|UPDATE|DELETE|DROP|ALTER|CREATE|REPLACE|ATTACH|DETACH|VACUUM|REINDEX|PRAGMA)\\b/i.test(stripped)) {
-            throw new Error('Only read-only SELECT / WITH / EXPLAIN queries are permitted in DB Lens');
-          }
-          const rawRows = db.prepare(stripped).all();
+        if (validatedCustomSql) {
+          const rawRows = readCappedRows(db.prepare(validatedCustomSql));
           const truncated = rawRows.length > safeLimit;
           const rows = (truncated ? rawRows.slice(0, safeLimit) : rawRows).map((r) => {
             const out = {};
@@ -464,7 +1096,7 @@ function createWorkspaceApi(rootDir, permissions) {
             sizeBytes: stat.size,
             tables,
             activeTable: opts.table || null,
-            executedQuery: stripped,
+            executedQuery: validatedCustomSql,
             columns,
             rows,
             truncated
@@ -475,7 +1107,9 @@ function createWorkspaceApi(rootDir, permissions) {
         if (!active) {
           return { path: safeRel, sizeBytes: stat.size, tables: [], activeTable: null, columns: [], rows: [], truncated: false };
         }
-        const rawRows = db.prepare('SELECT * FROM ' + quoteIdent(active.name) + ' LIMIT ' + (safeLimit + 1)).all();
+        const rawRows = readCappedRows(
+          db.prepare('SELECT * FROM ' + quoteIdent(active.name) + ' LIMIT ' + (safeLimit + 1))
+        );
         const truncated = rawRows.length > safeLimit;
         const rows = (truncated ? rawRows.slice(0, safeLimit) : rawRows).map((r) => {
           const out = {};
@@ -1129,8 +1763,9 @@ export class PluginManager {
     const disk = this.discovered.get(id);
     if (!disk) return false;
     // Only delete files inside ~/.phasor/plugins; for workspace plugins just disable & remove state
-    const rel = path.relative(this.globalPluginsDir, disk.installDir);
-    if (rel && !rel.startsWith('..') && !path.isAbsolute(rel) && fs.existsSync(disk.installDir)) {
+    const realGlobal = resolveRealPathOrNearest(this.globalPluginsDir);
+    const rel = path.relative(realGlobal, path.resolve(disk.installDir));
+    if (rel && !isRelativePathOutside(rel) && fs.existsSync(disk.installDir)) {
       fs.rmSync(disk.installDir, { recursive: true, force: true });
     }
     const all = { ...this.getPluginStates() };
@@ -1623,6 +2258,36 @@ export default {
         execFileSync('unzip', ['-oq', tmpZip, '-d', tmpExtract], { timeout: 15_000 });
       }
 
+      const verifyNoEscapingSymlinks = (extractRoot: string) => {
+        const realRoot = fs.realpathSync(extractRoot);
+        const scan = (dir: string) => {
+          for (const name of fs.readdirSync(dir)) {
+            const full = path.join(dir, name);
+            const lst = fs.lstatSync(full);
+            if (lst.isSymbolicLink()) {
+              let realLinkTarget: string;
+              try {
+                realLinkTarget = fs.realpathSync(full);
+              } catch {
+                fs.rmSync(full, { force: true });
+                throw new Error(`Plugin archive contains broken symlink: ${name}`);
+              }
+              const rel = path.relative(realRoot, realLinkTarget);
+              if (!rel || isRelativePathOutside(rel)) {
+                fs.rmSync(full, { force: true });
+                throw new Error(
+                  `Plugin archive contains symlink escaping extraction directory: ${name}`
+                );
+              }
+            } else if (lst.isDirectory()) {
+              scan(full);
+            }
+          }
+        };
+        scan(realRoot);
+      };
+      verifyNoEscapingSymlinks(tmpExtract);
+
       let rootDir = tmpExtract;
       if (!fs.existsSync(path.join(rootDir, 'phasor-plugin.json'))) {
         const sub = fs
@@ -1633,6 +2298,7 @@ export default {
           fs.existsSync(path.join(tmpExtract, sub[0]!.name, 'phasor-plugin.json'))
         ) {
           rootDir = path.join(tmpExtract, sub[0]!.name);
+          verifyNoEscapingSymlinks(rootDir);
         }
       }
 
@@ -1656,12 +2322,13 @@ export default {
   }
 
   private resolveSafeInside(baseDir: string, relPath: string): string | null {
-    const cleanRel = relPath.replace(/^\/+/, '');
-    const resolvedBase = path.resolve(baseDir);
-    const resolvedTarget = path.resolve(resolvedBase, cleanRel);
-    const rel = path.relative(resolvedBase, resolvedTarget);
-    if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return null;
-    return resolvedTarget;
+    const cleanRel = relPath.replace(/^[/\\]+/, '');
+    const realBase = resolveRealPathOrNearest(baseDir);
+    const candidate = path.resolve(realBase, cleanRel);
+    const realTarget = resolveRealPathOrNearest(candidate);
+    const rel = path.relative(realBase, realTarget);
+    if (!rel || isRelativePathOutside(rel)) return null;
+    return realTarget;
   }
 
   private async runIsolatedWorker<T = unknown>(params: {
@@ -1873,7 +2540,12 @@ export default {
     const servers: CustomMcpServer[] = [];
     for (const [pluginId, disk] of this.discovered.entries()) {
       if (!this.isPluginActive(pluginId)) continue;
+      const rawCfg = this.getResolvedConfig(pluginId);
       for (const srv of disk.manifest.contributes.mcpServers) {
+        const env: Record<string, string> = {};
+        for (const [envName, cfgKey] of Object.entries(srv.envFromConfig ?? {})) {
+          if (rawCfg[cfgKey]) env[envName] = rawCfg[cfgKey]!;
+        }
         servers.push({
           id: `plugin:${pluginId}:${srv.name}`,
           name: srv.name,
@@ -1881,6 +2553,7 @@ export default {
           command: srv.command,
           args: srv.args,
           url: srv.url,
+          ...(Object.keys(env).length > 0 ? { env } : {}),
           enabled: true
         });
       }
@@ -2072,7 +2745,7 @@ export default {
     if (!disk.manifest.permissions.includes('ui:panel')) return null;
 
     const uiRoot = path.join(disk.installDir, 'ui');
-    const cleanRel = relAssetPath.replace(/^\/+/, '').replace(/^ui\//, '');
+    const cleanRel = relAssetPath.replace(/^[/\\]+/, '').replace(/^ui[/\\]/, '');
     const target = this.resolveSafeInside(uiRoot, cleanRel);
     if (!target || !fs.existsSync(target) || !fs.statSync(target).isFile()) return null;
 

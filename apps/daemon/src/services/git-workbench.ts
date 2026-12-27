@@ -6,7 +6,8 @@ import {
   captureGitDiff,
   captureGitDiffAsync,
   type GitHunkAction,
-  listGitChangedFiles
+  listGitChangedFiles,
+  parsePorcelainStatusEntries
 } from '@phasor/core';
 import type {
   DiffResponse,
@@ -47,17 +48,22 @@ function resolveTaskGitCwd(task: Task): string {
 export function getTaskGitOverview(task: Task | undefined, branch?: string): GitOverview | null {
   if (!task) return null;
   const cwd = resolveTaskGitCwd(task);
-  const runGit = (args: string[]): string | null => {
+  const runGitRaw = (args: string[]): string | null => {
     try {
       return execFileSync('git', args, {
         cwd,
         encoding: 'utf8',
+        windowsHide: true,
         stdio: ['ignore', 'pipe', 'pipe'],
         timeout: 8000
-      }).trim();
+      }).replace(/[\r\n]+$/, '');
     } catch {
       return null;
     }
+  };
+  const runGit = (args: string[]): string | null => {
+    const out = runGitRaw(args);
+    return out !== null ? out.trim() : null;
   };
 
   const isRepo = runGit(['rev-parse', '--is-inside-work-tree']) === 'true';
@@ -89,15 +95,8 @@ export function getTaskGitOverview(task: Task | undefined, branch?: string): Git
     }
   }
 
-  const porcelain = runGit(['status', '--porcelain']) ?? '';
-  const changedEntries = porcelain
-    .split(/\r?\n/)
-    .filter((l) => l.trim().length > 0)
-    .map((l) => ({
-      status: l.slice(0, 2).trim() || 'M',
-      path: l.slice(3).trim()
-    }))
-    .filter((entry) => Boolean(entry.path));
+  const porcelain = runGitRaw(['-c', 'core.quotepath=false', 'status', '--porcelain']) ?? '';
+  const changedEntries = parsePorcelainStatusEntries(porcelain);
   const changedFiles = changedEntries.map((e) => e.path);
 
   const branchRaw =

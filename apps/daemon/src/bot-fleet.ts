@@ -655,7 +655,7 @@ export class BotFleetService {
     const skill = upsertBotSkill(bot.workspaceDir, input);
     this.broadcast({
       event: 'bot.profile.updated',
-      payload: { ...bot, updatedAt: new Date().toISOString() }
+      payload: this.sanitizeProfile({ ...bot, updatedAt: new Date().toISOString() })
     });
     return skill;
   }
@@ -667,7 +667,7 @@ export class BotFleetService {
     if (updated) {
       this.broadcast({
         event: 'bot.profile.updated',
-        payload: { ...bot, updatedAt: new Date().toISOString() }
+        payload: this.sanitizeProfile({ ...bot, updatedAt: new Date().toISOString() })
       });
     }
     return updated;
@@ -680,7 +680,7 @@ export class BotFleetService {
     if (ok) {
       this.broadcast({
         event: 'bot.profile.updated',
-        payload: { ...bot, updatedAt: new Date().toISOString() }
+        payload: this.sanitizeProfile({ ...bot, updatedAt: new Date().toISOString() })
       });
     }
     return ok;

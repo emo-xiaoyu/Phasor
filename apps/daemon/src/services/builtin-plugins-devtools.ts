@@ -85,15 +85,23 @@ export function buildDevtoolBundledPluginSource(
 function maskConnectionUrl(raw) {
   const val = String(raw || '').trim().replace(/^['"]|['"]$/g, '');
   if (!val) return '<empty>';
+  if (/^file:/i.test(val)) {
+    return val.replace(/\\?.*$/, '');
+  }
   try {
     const parsed = new URL(val);
     const proto = parsed.protocol.replace(':', '');
     const host = parsed.hostname || 'local';
     const port = parsed.port ? ':' + parsed.port : '';
     const dbName = parsed.pathname ? parsed.pathname.replace(/^\\/+/, '') : '';
-    return proto + '://' + (parsed.username ? parsed.username + ':***@' : '') + host + port + (dbName ? '/' + dbName : '');
+    let authPart = '';
+    if (parsed.username && parsed.password) {
+      authPart = parsed.username + ':***@';
+    } else if (parsed.username || parsed.password) {
+      authPart = '***@';
+    }
+    return proto + '://' + authPart + host + port + (dbName ? '/' + dbName : '');
   } catch {
-    if (val.startsWith('file:')) return val;
     return '<configured:' + val.length + ' chars>';
   }
 }
@@ -212,6 +220,7 @@ description: Read-only workspace database discovery, SQLite schema inspection, a
     async function loadDiscovery() {
       refreshBtn.disabled = true;
       errEl.style.display = 'none';
+      customQuery = '';
       try {
         discovered = await callPluginTool('db_lens_discover', {});
         const dbs = discovered.sqliteFiles || [];
@@ -219,7 +228,6 @@ description: Read-only workspace database discovery, SQLite schema inspection, a
         if (dbs.length > 0 && (!activeDbPath || !dbs.some((d) => d.path === activeDbPath))) {
           activeDbPath = dbs[0].path;
           activeTable = '';
-          customQuery = '';
         }
         await renderAll();
       } catch (err) {
@@ -247,6 +255,16 @@ description: Read-only workspace database discovery, SQLite schema inspection, a
         } catch (err) {
           errEl.textContent = err instanceof Error ? err.message : String(err);
           errEl.style.display = 'block';
+          if (customQuery) {
+            try {
+              inspectData = await callPluginTool('db_lens_inspect', {
+                path: activeDbPath,
+                table: activeTable || undefined,
+                limit: 30
+              });
+              if (!activeTable && inspectData.activeTable) activeTable = inspectData.activeTable;
+            } catch {}
+          }
         }
       }
 
@@ -279,6 +297,7 @@ description: Read-only workspace database discovery, SQLite schema inspection, a
           activeDbPath = b.getAttribute('data-db') || '';
           activeTable = '';
           customQuery = '';
+          errEl.style.display = 'none';
           renderAll();
         });
       });
@@ -286,6 +305,7 @@ description: Read-only workspace database discovery, SQLite schema inspection, a
         b.addEventListener('click', () => {
           activeTable = b.getAttribute('data-tbl') || '';
           customQuery = '';
+          errEl.style.display = 'none';
           renderAll();
         });
       });
@@ -320,7 +340,7 @@ description: Read-only workspace database discovery, SQLite schema inspection, a
         curMeta.columns.map((c) => '<span class="pill ' + (c.primaryKey ? 'pill-amber' : 'pill-slate') + ' mono">' + esc(c.name) + ':' + esc(c.type) + (c.primaryKey ? ' PK' : '') + '</span>').join('') +
       '</div>' : '';
 
-      const sqlBar = '<div class="sql-box"><input id="sql-input" class="sql-input" placeholder="只读查询，例如 SELECT * FROM ' + esc(curMeta.name) + ' LIMIT 20" value="' + esc(data.executedQuery || '') + '" /><button id="run-sql-btn" class="btn btn-xs btn-primary">执行 SELECT</button></div>';
+      const sqlBar = '<div class="sql-box"><input id="sql-input" class="sql-input" placeholder="只读查询，例如 SELECT * FROM ' + esc(curMeta.name) + ' LIMIT 20" value="' + esc(customQuery || data.executedQuery || '') + '" /><button id="run-sql-btn" class="btn btn-xs btn-primary">执行 SELECT</button></div>';
 
       const cols = data.columns || [];
       const rows = data.rows || [];
@@ -426,6 +446,53 @@ function buildPlaceholder(key) {
   return '';
 }
 
+function globToRegExp(pattern) {
+  let re = '';
+  for (let i = 0; i < pattern.length; i += 1) {
+    const ch = pattern[i];
+    if (ch === '*') {
+      if (pattern[i + 1] === '*') {
+        if (pattern[i + 2] === '/') {
+          re += '(?:.*/)?';
+          i += 2;
+        } else {
+          re += '.*';
+          i += 1;
+        }
+      } else {
+        re += '[^/]*';
+      }
+    } else if (ch === '?') {
+      re += '[^/]';
+    } else if (/[.+^\${}()|[\\]\\\\]/.test(ch)) {
+      re += '\\\\' + ch;
+    } else {
+      re += ch;
+    }
+  }
+  return new RegExp('^' + re + '$');
+}
+
+function isPathCoveredByGitignore(gitignoreText, relPath) {
+  const normPath = String(relPath || '').replace(/^\\/+/, '').replace(/\\\\/g, '/');
+  const baseName = normPath.split('/').pop() || normPath;
+  let ignored = false;
+  for (const rawLine of String(gitignoreText || '').split(/\\r?\\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('#')) continue;
+    const negated = line.startsWith('!');
+    let rule = negated ? line.slice(1).trim() : line;
+    if (!rule || rule.endsWith('/')) continue;
+    const anchored = rule.startsWith('/');
+    if (anchored) rule = rule.slice(1);
+    const hasSlash = rule.includes('/');
+    const matcher = globToRegExp(rule);
+    const matched = anchored || hasSlash ? matcher.test(normPath) : matcher.test(baseName);
+    if (matched) ignored = !negated;
+  }
+  return ignored;
+}
+
 function collectAudit(ctx) {
   const listed = ctx.workspace.listFiles({ maxFiles: 1200 });
   const envFiles = [];
@@ -436,9 +503,9 @@ function collectAudit(ctx) {
     const base = f.path.split('/').pop() || '';
     if (base === '.gitignore') {
       try { gitignoreText += '\\n' + ctx.workspace.readText(f.path, 32 * 1024); } catch {}
-    } else if (/^\\.env\\.(example|sample|template)$/i.test(base)) {
+    } else if (/^\\.env(?:\\.[a-z0-9_-]+)*\\.(?:example|sample|template)$/i.test(base)) {
       templateFiles.push(f.path);
-    } else if (/^\\.env(\\.[a-z0-9_-]+)?$/i.test(base)) {
+    } else if (base === '.env' || /^\\.env(?:\\.[a-z0-9_-]+)+$/i.test(base)) {
       envFiles.push(f.path);
     }
   }
@@ -502,7 +569,25 @@ function collectAudit(ctx) {
     };
   });
 
-  const gitignoreProtectsEnv = /(^|\\n)\\s*\\.env(\\*|\\.local|\\s|$)/m.test(gitignoreText);
+  let gitignoreProtectsEnv = false;
+  if (envFiles.length > 0) {
+    const ignoredByGit =
+      typeof ctx.workspace.isGitIgnored === 'function' ? ctx.workspace.isGitIgnored(envFiles) : [];
+    const ignoredSet = new Set(Array.isArray(ignoredByGit) ? ignoredByGit : []);
+    if (ignoredSet.size > 0) {
+      gitignoreProtectsEnv = envFiles.every((f) => ignoredSet.has(f));
+    } else {
+      const hasGitHistory =
+        typeof ctx.workspace.gitLog === 'function' && ctx.workspace.gitLog(1).length > 0;
+      gitignoreProtectsEnv = hasGitHistory
+        ? false
+        : envFiles.every((f) => isPathCoveredByGitignore(gitignoreText, f));
+    }
+  } else {
+    gitignoreProtectsEnv =
+      isPathCoveredByGitignore(gitignoreText, '.env') ||
+      /(?:^|\\n)\\s*(?:\\/|\\*\\*\\/)?\\.env\\.\\*\\s*(?:$|\\n)/m.test(gitignoreText);
+  }
 
   return {
     root: listed.root,
@@ -623,11 +708,9 @@ description: Zero-leakage .env vs .env.example parity audit, codebase reference 
         const copyBtn = document.getElementById('copy-tpl');
         if (copyBtn) {
           copyBtn.addEventListener('click', async () => {
-            try {
-              await navigator.clipboard.writeText(tpl.template || '');
-              copyBtn.textContent = '已复制 ✓';
-              setTimeout(() => { copyBtn.textContent = '复制模板'; }, 1500);
-            } catch {}
+            await copyPluginText(tpl.template || '');
+            copyBtn.textContent = '已复制 ✓';
+            setTimeout(() => { copyBtn.textContent = '复制模板'; }, 1500);
           });
         }
         const fixBtn = document.getElementById('fix-env');
@@ -727,10 +810,14 @@ description: Zero-leakage .env vs .env.example parity audit, codebase reference 
         mainJs: `export default {
   mcpTools: {
     async git_storyteller_hotspots(args, ctx) {
-      const limitCommits = Number(args?.limitCommits || 120);
+      const limitCommits = Math.min(Math.max(Number(args?.limitCommits || 120), 10), 300);
       const hotspots = ctx.workspace.gitHotspots(limitCommits);
+      const analyzedCommits =
+        typeof ctx.workspace.gitCommitCount === 'function'
+          ? ctx.workspace.gitCommitCount(limitCommits)
+          : limitCommits;
       return {
-        analyzedCommits: limitCommits,
+        analyzedCommits,
         hotspots
       };
     },

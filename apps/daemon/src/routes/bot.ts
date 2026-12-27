@@ -15,6 +15,11 @@ import {
 } from '@phasor/protocol';
 import type { Hono } from 'hono';
 import type { PhasorRuntime } from '../runtime.js';
+import {
+  getRequestRemoteAddress,
+  isLoopbackRemoteAddress,
+  isProxiedRequestHeaders
+} from './middleware.js';
 
 const ATTACHMENT_MIME_TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -375,9 +380,13 @@ export function registerBotRoutes(app: Hono, runtime: PhasorRuntime): void {
     if (!parsed.success) {
       return c.json({ error: parsed.error.flatten() }, 400);
     }
-    const updated = await runtime.resolveBotInboxItem(c.req.param('id'), parsed.data);
-    if (!updated) return c.json({ error: 'Inbox item not found' }, 404);
-    return c.json(updated);
+    try {
+      const updated = await runtime.resolveBotInboxItem(c.req.param('id'), parsed.data);
+      if (!updated) return c.json({ error: 'Inbox item not found' }, 404);
+      return c.json(updated);
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+    }
   });
 
   app.post('/api/bot/inbox/:id/dismiss', (c) => {
@@ -420,13 +429,18 @@ export function registerBotRoutes(app: Hono, runtime: PhasorRuntime): void {
   });
 
   app.post('/api/bot/webhooks/github', async (c) => {
+    const remoteAddress = getRequestRemoteAddress(c);
+    const isProxied = isProxiedRequestHeaders((name) => c.req.header(name));
+    const isDirectLoopback =
+      (!remoteAddress || isLoopbackRemoteAddress(remoteAddress)) && !isProxied;
     const rawBody = await c.req.text();
     const result = await runtime.handleBotGitHubWebhook({
       rawBody,
       signatureHeader: c.req.header('x-hub-signature-256'),
       eventType: c.req.header('x-github-event') ?? 'unknown',
       deliveryId: c.req.header('x-github-delivery') ?? null,
-      botId: c.req.query('botId') || undefined
+      botId: c.req.query('botId') || undefined,
+      requireSignature: !isDirectLoopback
     });
     if (!result.ok) {
       return c.json({ error: result.error }, result.status);
@@ -435,13 +449,18 @@ export function registerBotRoutes(app: Hono, runtime: PhasorRuntime): void {
   });
 
   app.post('/api/bot/webhooks/generic', async (c) => {
+    const remoteAddress = getRequestRemoteAddress(c);
+    const isProxied = isProxiedRequestHeaders((name) => c.req.header(name));
+    const isDirectLoopback =
+      (!remoteAddress || isLoopbackRemoteAddress(remoteAddress)) && !isProxied;
     const rawBody = await c.req.text();
     const result = await runtime.handleBotGenericWebhook({
       rawBody,
       signatureHeader: c.req.header('x-phasor-signature') ?? c.req.header('x-hub-signature-256'),
       eventType: c.req.header('x-phasor-event') ?? undefined,
       deliveryId: c.req.header('x-phasor-delivery') ?? null,
-      botId: c.req.query('botId') || undefined
+      botId: c.req.query('botId') || undefined,
+      requireSignature: !isDirectLoopback
     });
     if (!result.ok) {
       return c.json({ error: result.error }, result.status);

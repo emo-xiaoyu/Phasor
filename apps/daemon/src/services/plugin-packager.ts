@@ -25,24 +25,41 @@ function crc32(buf: Buffer): number {
   return (c ^ 0xffffffff) >>> 0;
 }
 
-const SKIP_PACKAGE_NAMES = new Set([
-  '.git',
-  'node_modules',
-  '.DS_Store',
-  'Thumbs.db',
-  '.env',
-  '.env.local'
-]);
+const SKIP_PACKAGE_NAMES = new Set(['.git', 'node_modules', '.DS_Store', 'Thumbs.db']);
+
+const SAFE_ENV_TEMPLATE_RE = /^\.env(?:\.[a-z0-9_-]+)*\.(?:example|sample|template)$/i;
+
+export function shouldSkipPackagedEntry(name: string): boolean {
+  if (SKIP_PACKAGE_NAMES.has(name)) return true;
+  if (/^\.env(\..+)?$/i.test(name) && !SAFE_ENV_TEMPLATE_RE.test(name)) {
+    return true;
+  }
+  return false;
+}
 
 function collectFilesRecursively(
   rootDir: string,
   currentDir = rootDir,
   out: Array<{ rel: string; abs: string }> = []
 ) {
+  const realRoot = fs.existsSync(rootDir) ? fs.realpathSync(rootDir) : path.resolve(rootDir);
+  const normRealRoot = process.platform === 'win32' ? realRoot.toLowerCase() : realRoot;
   const entries = fs.readdirSync(currentDir, { withFileTypes: true });
   for (const ent of entries) {
-    if (SKIP_PACKAGE_NAMES.has(ent.name)) continue;
+    if (shouldSkipPackagedEntry(ent.name)) continue;
+    if (ent.isSymbolicLink()) continue;
     const abs = path.join(currentDir, ent.name);
+    let realAbs: string;
+    try {
+      realAbs = fs.realpathSync(abs);
+    } catch {
+      continue;
+    }
+    const normRealAbs = process.platform === 'win32' ? realAbs.toLowerCase() : realAbs;
+    const realRel = path.relative(normRealRoot, normRealAbs);
+    if (!realRel || realRel === '..' || realRel.startsWith(`..${path.sep}`) || path.isAbsolute(realRel)) {
+      continue;
+    }
     const rel = path.relative(rootDir, abs).replace(/\\/g, '/');
     if (ent.isDirectory()) {
       collectFilesRecursively(rootDir, abs, out);
@@ -199,13 +216,41 @@ export function packageLocalPluginForMarketplace(opts: {
   });
 
   if (manifest.main) {
-    const mainAbs = path.resolve(installDir, manifest.main);
-    const exists = fs.existsSync(mainAbs);
+    const resolvedRoot = path.resolve(installDir);
+    const mainAbs = path.resolve(resolvedRoot, manifest.main);
+    const relMain = path.relative(resolvedRoot, mainAbs);
+    const traversesOutside =
+      !relMain ||
+      relMain === '..' ||
+      relMain.startsWith(`..${path.sep}`) ||
+      path.isAbsolute(relMain);
+    let validEntry = !traversesOutside && fs.existsSync(mainAbs);
+    if (validEntry) {
+      try {
+        const realRoot = fs.realpathSync(resolvedRoot);
+        const realMain = fs.realpathSync(mainAbs);
+        const normRoot = process.platform === 'win32' ? realRoot.toLowerCase() : realRoot;
+        const normMain = process.platform === 'win32' ? realMain.toLowerCase() : realMain;
+        const realRel = path.relative(normRoot, normMain);
+        validEntry =
+          Boolean(realRel) &&
+          realRel !== '..' &&
+          !realRel.startsWith(`..${path.sep}`) &&
+          !path.isAbsolute(realRel) &&
+          fs.statSync(realMain).isFile();
+      } catch {
+        validEntry = false;
+      }
+    }
     checks.push({
       id: 'main-entry',
-      status: exists ? 'pass' : 'fail',
+      status: validEntry ? 'pass' : 'fail',
       label: { zh: 'Worker 入口文件检查', en: 'Worker Main Entry' },
-      detail: exists ? manifest.main : `找不到入口文件 ${manifest.main}`
+      detail: traversesOutside
+        ? `入口文件路径禁止越界: ${manifest.main}`
+        : validEntry
+          ? manifest.main
+          : `找不到入口文件 ${manifest.main}`
     });
   } else {
     checks.push({

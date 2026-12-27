@@ -77,6 +77,7 @@ export class BotJobQueue {
   private readonly activeControllers = new Map<string, AbortController>();
   private readonly executorsByJobId = new Map<string, BotJobExecutor>();
   private defaultExecutor: BotJobExecutor | null = null;
+  private disposing = false;
 
   constructor(
     private readonly store: PhasorStore,
@@ -393,6 +394,7 @@ export class BotJobQueue {
       const idx = queue.findIndex((entry) => entry.jobId === jobId);
       if (idx >= 0) {
         const [removed] = queue.splice(idx, 1);
+        this.executorsByJobId.delete(jobId);
         removed.reject(new Error('Job cancelled'));
       }
     }
@@ -431,12 +433,20 @@ export class BotJobQueue {
   }
 
   dispose(): void {
+    this.disposing = true;
     for (const controller of this.activeControllers.values()) {
       controller.abort();
     }
     this.activeControllers.clear();
+    const shutdownErr = new Error('BotJobQueue disposed during daemon shutdown');
+    for (const queue of this.botQueues.values()) {
+      for (const entry of queue) {
+        entry.reject(shutdownErr);
+      }
+    }
     this.botQueues.clear();
     this.runningBots.clear();
+    this.executorsByJobId.clear();
   }
 
   private dispatchExistingJob(
@@ -459,7 +469,7 @@ export class BotJobQueue {
 
     this.runningBots.add(botId);
     try {
-      while (queue.length > 0) {
+      while (queue.length > 0 && !this.disposing) {
         const entry = queue.shift()!;
         const freshJob = this.store.getBotJob(entry.jobId);
         if (!freshJob || freshJob.status === 'cancelled' || freshJob.status === 'paused') {
@@ -542,6 +552,10 @@ export class BotJobQueue {
 
       const finishedAt = new Date().toISOString();
       if (controller.signal.aborted) {
+        if (this.disposing) {
+          // Leave running status intact on graceful daemon shutdown so recoverOnStartup() can recover it
+          return { job: runningJob, run, data: outcome.data };
+        }
         const cancelledRun: BotRun = {
           ...run,
           status: 'cancelled',
@@ -592,6 +606,10 @@ export class BotJobQueue {
 
       return { job: finalJob, run: finalRun, data: outcome.data };
     } catch (err) {
+      if (this.disposing) {
+        // Leave BotRun / BotJob non-terminal so recoverOnStartup() can recover them cleanly on next boot
+        throw err;
+      }
       const finishedAt = new Date().toISOString();
       const wasAborted = controller.signal.aborted;
       const classified = classifyBotError(err);
@@ -656,6 +674,7 @@ export class BotJobQueue {
       throw err;
     } finally {
       this.activeControllers.delete(job.id);
+      this.executorsByJobId.delete(job.id);
     }
   }
 }

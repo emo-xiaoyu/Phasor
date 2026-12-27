@@ -428,6 +428,11 @@ export function registerSystemRoutes(
   });
 
   app.post('/api/settings/open-path', async (c) => {
+    const remoteAddress = getRequestRemoteAddress(c);
+    const isProxied = isProxiedRequestHeaders((name) => c.req.header(name));
+    if (isProxied || (remoteAddress && !isLoopbackRemoteAddress(remoteAddress))) {
+      return c.json({ error: 'Forbidden' }, 403);
+    }
     const body = (await c.req.json()) as {
       path?: string;
       app?: 'explorer' | 'default' | 'vscode' | 'cursor' | 'notepad';
@@ -445,7 +450,8 @@ export function registerSystemRoutes(
 
   app.post('/api/settings/open-url', async (c) => {
     const remoteAddress = getRequestRemoteAddress(c);
-    if (remoteAddress && !isLoopbackRemoteAddress(remoteAddress)) {
+    const isProxied = isProxiedRequestHeaders((name) => c.req.header(name));
+    if (isProxied || (remoteAddress && !isLoopbackRemoteAddress(remoteAddress))) {
       return c.json({ error: 'Forbidden' }, 403);
     }
     const body = (await c.req.json()) as { url?: string };
@@ -461,8 +467,9 @@ export function registerSystemRoutes(
 
   app.post('/api/fs/pick-folder', async (c) => {
     const remoteAddress = getRequestRemoteAddress(c);
-    if (remoteAddress && !isLoopbackRemoteAddress(remoteAddress)) {
-      return c.json({ path: null, canceled: false, supported: false });
+    const isProxied = isProxiedRequestHeaders((name) => c.req.header(name));
+    if (isProxied || (remoteAddress && !isLoopbackRemoteAddress(remoteAddress))) {
+      return c.json({ error: 'Forbidden', path: null, canceled: false, supported: false }, 403);
     }
     let initialPath: string | undefined;
     try {
@@ -618,7 +625,13 @@ export function registerSystemRoutes(
     if (!relPath) {
       return c.json({ error: 'Missing plugin UI asset path' }, 400);
     }
-    const asset = runtime.plugins.readPluginUiAsset(pluginId, decodeURIComponent(relPath));
+    let decodedRelPath: string;
+    try {
+      decodedRelPath = decodeURIComponent(relPath);
+    } catch {
+      return c.json({ error: 'Invalid plugin UI asset path encoding' }, 400);
+    }
+    const asset = runtime.plugins.readPluginUiAsset(pluginId, decodedRelPath);
     if (!asset) {
       return c.json({ error: 'Plugin UI asset not found or not permitted' }, 404);
     }
@@ -765,24 +778,16 @@ export function registerSystemRoutes(
     const clientHost = ctx.host === '0.0.0.0' ? '127.0.0.1' : ctx.host;
     const httpUrl = `http://${clientHost}:${ctx.port}/api/mcp/rpc`;
     const bridge = runtime.getBuiltinMcpBridgeInfo();
-    const workbenchLocalTools = [
-      {
-        name: 'phasor_get_task_context',
-        description: 'Read current task metadata, checklist, parent topic, and child sub-topics.'
-      },
-      {
-        name: 'phasor_update_checklist',
-        description: 'Update or check off checklist items on the current Phasor task.'
-      },
-      {
-        name: 'phasor_spawn_subtopic',
-        description: 'Spawn a sub-topic under the current Phasor task for parallel collaboration.'
-      },
-      {
-        name: 'phasor_advance_status',
-        description: 'Advance the current Phasor task status on the Kanban board.'
-      }
-    ];
+    const seenToolNames = new Set<string>();
+    const dedupedTools: Array<{ name: string; description: string }> = [];
+    for (const tool of PHASOR_MCP_TOOLS) {
+      if (seenToolNames.has(tool.name)) continue;
+      seenToolNames.add(tool.name);
+      dedupedTools.push({
+        name: tool.name,
+        description: tool.description
+      });
+    }
     return c.json({
       name: 'phasor-workbench',
       version: '1.1.0',
@@ -791,13 +796,7 @@ export function registerSystemRoutes(
       stdioCommand: 'node',
       stdioArgs: [bridge.scriptPath],
       targets: bridge.targets,
-      tools: [
-        ...workbenchLocalTools,
-        ...PHASOR_MCP_TOOLS.map((tool) => ({
-          name: tool.name,
-          description: tool.description
-        }))
-      ]
+      tools: dedupedTools
     });
   });
 
@@ -1648,31 +1647,52 @@ export function registerSystemRoutes(
   });
 
   app.post('/api/system/update-download', async (c) => {
+    const remoteAddress = getRequestRemoteAddress(c);
+    const isProxied = isProxiedRequestHeaders((name) => c.req.header(name));
+    if (isProxied || (remoteAddress && !isLoopbackRemoteAddress(remoteAddress))) {
+      return c.json({ error: 'Forbidden' }, 403);
+    }
     const body = (await c.req.json().catch(() => ({}))) as {
       downloadUrl?: string;
       version?: string;
       fileName?: string;
       useMirror?: boolean;
+      expectedSha256?: string;
     };
     if (!body.downloadUrl || !body.version) {
       return c.json({ error: 'downloadUrl and version are required' }, 400);
     }
-    return c.json(
-      startAppUpdateDownload({
-        downloadUrl: body.downloadUrl,
-        version: body.version,
-        fileName: body.fileName,
-        useMirror: Boolean(body.useMirror)
-      }),
-      201
-    );
+    try {
+      return c.json(
+        startAppUpdateDownload({
+          downloadUrl: body.downloadUrl,
+          version: body.version,
+          fileName: body.fileName,
+          useMirror: Boolean(body.useMirror),
+          expectedSha256: body.expectedSha256
+        }),
+        201
+      );
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+    }
   });
 
   app.post('/api/system/update-cancel', (c) => {
+    const remoteAddress = getRequestRemoteAddress(c);
+    const isProxied = isProxiedRequestHeaders((name) => c.req.header(name));
+    if (isProxied || (remoteAddress && !isLoopbackRemoteAddress(remoteAddress))) {
+      return c.json({ error: 'Forbidden' }, 403);
+    }
     return c.json(cancelAppUpdateDownload());
   });
 
   app.post('/api/system/update-install', (c) => {
+    const remoteAddress = getRequestRemoteAddress(c);
+    const isProxied = isProxiedRequestHeaders((name) => c.req.header(name));
+    if (isProxied || (remoteAddress && !isLoopbackRemoteAddress(remoteAddress))) {
+      return c.json({ error: 'Forbidden' }, 403);
+    }
     const res = installDownloadedAppUpdate(() => {
       runtime.dispose();
     });

@@ -1,4 +1,5 @@
 import {
+  CreateSubTopicInputSchema,
   CreateTaskInputSchema,
   HandoverInputSchema,
   StartRunInputSchema,
@@ -44,6 +45,81 @@ export const PHASOR_MCP_PROTOCOL_VERSION = '2024-11-05';
 
 export const PHASOR_MCP_TOOLS: McpToolDefinition[] = [
   {
+    name: 'phasor_get_task_context',
+    description:
+      'Read the current Phasor task metadata, checklist, parent topic, and child sub-topics.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        taskId: { type: 'string' }
+      }
+    }
+  },
+  {
+    name: 'phasor_update_checklist',
+    description: 'Update or check off checklist items on the current Phasor task.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        taskId: { type: 'string' },
+        completeText: {
+          type: 'string',
+          description: 'Substring of a checklist item to mark as done'
+        },
+        addItems: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'New checklist item titles to append'
+        },
+        items: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              id: { type: 'string' },
+              text: { type: 'string' },
+              done: { type: 'boolean' }
+            },
+            required: ['text', 'done']
+          }
+        }
+      }
+    }
+  },
+  {
+    name: 'phasor_spawn_subtopic',
+    description:
+      '[EXPLICIT SUB-TOPIC ONLY] Spawn a collaborating sub-topic under the current Phasor task. After spawning all requested sub-topics, briefly tell the user what was created and END YOUR TURN immediately without polling or sleeping — Phasor will collect all results and wake you automatically.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        taskId: { type: 'string' },
+        title: { type: 'string' },
+        initialPrompt: { type: 'string' },
+        prompt: { type: 'string' },
+        agentId: { type: 'string' },
+        worktreeMode: { type: 'string', enum: ['shared_parent', 'isolated'] }
+      },
+      required: ['title']
+    }
+  },
+  {
+    name: 'phasor_advance_status',
+    description:
+      'Advance the current Phasor task status on the Kanban board (e.g. to "review" or "done").',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        taskId: { type: 'string' },
+        status: {
+          type: 'string',
+          enum: ['todo', 'planning', 'running', 'review', 'done', 'failed']
+        }
+      },
+      required: ['status']
+    }
+  },
+  {
     name: 'phasor_list_tasks',
     description:
       'List tasks on the Phasor workbench board, optionally filtered by status (todo, planning, running, review, done, failed).',
@@ -85,7 +161,7 @@ export const PHASOR_MCP_TOOLS: McpToolDefinition[] = [
             'Target agent ID (built-in engine such as antigravity, claude, codex, pi, dsh, gemini, opencode, codebuddy, workbuddy, omp, grok, simulator, or any registered Custom ACP / Plugin agent slug).'
         },
         model: { type: 'string' },
-        priority: { type: 'string', enum: ['low', 'medium', 'high', 'urgent'] },
+        priority: { type: 'string', enum: ['low', 'normal', 'medium', 'high', 'urgent'] },
         useWorktree: { type: 'boolean' },
         startImmediately: { type: 'boolean' }
       },
@@ -103,7 +179,7 @@ export const PHASOR_MCP_TOOLS: McpToolDefinition[] = [
           type: 'string',
           enum: ['todo', 'planning', 'running', 'review', 'done', 'failed']
         },
-        priority: { type: 'string', enum: ['low', 'medium', 'high', 'urgent'] }
+        priority: { type: 'string', enum: ['low', 'normal', 'medium', 'high', 'urgent'] }
       },
       required: ['taskId']
     }
@@ -139,6 +215,7 @@ export const PHASOR_MCP_TOOLS: McpToolDefinition[] = [
           description:
             'Target agent ID (built-in engine or any registered Custom ACP / Plugin agent slug).'
         },
+        note: { type: 'string' },
         reason: { type: 'string' },
         additionalInstruction: { type: 'string' }
       },
@@ -1494,6 +1571,10 @@ function toolError(message: string) {
   };
 }
 
+function normalizeMcpPriority(raw: unknown): unknown {
+  return raw === 'medium' ? 'normal' : raw;
+}
+
 async function executeToolCall(
   runtime: PhasorRuntime,
   name: string,
@@ -1501,6 +1582,157 @@ async function executeToolCall(
   ctx?: McpCallContext
 ): Promise<ReturnType<typeof toolSuccess> | ReturnType<typeof toolError>> {
   switch (name) {
+    case 'phasor_get_task_context': {
+      const targetId =
+        (typeof args.taskId === 'string' && args.taskId.trim()) || ctx?.taskId || '';
+      if (!targetId) {
+        return toolError('PHASOR_TASK_ID is not set and no taskId was provided.');
+      }
+      const task = runtime.getTask(targetId);
+      if (!task) return toolError(`Task not found: ${targetId}`);
+      const allTasks = runtime.listTasks();
+      const parent = task.parentTaskId ? runtime.getTask(task.parentTaskId) : null;
+      const subTopics = allTasks
+        .filter((t) => t.parentTaskId === targetId)
+        .map((t) => ({
+          id: t.id,
+          title: t.title,
+          status: t.status,
+          agentId: t.activeAgentId
+        }));
+      return toolSuccess({
+        id: task.id,
+        title: task.title,
+        description: task.description,
+        status: task.status,
+        priority: task.priority,
+        branchName: task.branchName,
+        checklist: task.checklist ?? [],
+        parent: parent ? { id: parent.id, title: parent.title } : null,
+        subTopics
+      });
+    }
+
+    case 'phasor_update_checklist': {
+      const targetId =
+        (typeof args.taskId === 'string' && args.taskId.trim()) || ctx?.taskId || '';
+      if (!targetId) {
+        return toolError('PHASOR_TASK_ID is not set and no taskId was provided.');
+      }
+      const task = runtime.getTask(targetId);
+      if (!task) return toolError(`Task not found: ${targetId}`);
+      let next = Array.isArray(task.checklist) ? task.checklist.map((c) => ({ ...c })) : [];
+      if (Array.isArray(args.items)) {
+        next = args.items
+          .filter((item): item is Record<string, unknown> =>
+            Boolean(item && typeof item === 'object')
+          )
+          .map((item, idx) => ({
+            id:
+              typeof item.id === 'string' && item.id.trim()
+                ? item.id.trim()
+                : `chk-${Date.now()}-${idx}`,
+            text: String(item.text ?? ''),
+            done: Boolean(item.done)
+          }));
+      }
+      if (Array.isArray(args.addItems)) {
+        for (const text of args.addItems) {
+          if (typeof text === 'string' && text.trim()) {
+            next.push({
+              id: `chk-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+              text: text.trim(),
+              done: false
+            });
+          }
+        }
+      }
+      if (typeof args.completeText === 'string' && args.completeText.trim()) {
+        const needle = args.completeText.trim().toLowerCase();
+        next = next.map((c) => (c.text.toLowerCase().includes(needle) ? { ...c, done: true } : c));
+      }
+      const parsed = UpdateTaskInputSchema.safeParse({ checklist: next });
+      if (!parsed.success) {
+        return toolError(`Invalid checklist items: ${JSON.stringify(parsed.error.flatten())}`);
+      }
+      const updated = runtime.updateTask(targetId, parsed.data);
+      return toolSuccess({ ok: true, checklist: updated?.checklist ?? next });
+    }
+
+    case 'phasor_spawn_subtopic': {
+      const targetId =
+        (typeof args.taskId === 'string' && args.taskId.trim()) ||
+        (typeof args.parentTaskId === 'string' && args.parentTaskId.trim()) ||
+        ctx?.taskId ||
+        '';
+      if (!targetId) {
+        return toolError('PHASOR_TASK_ID is not set and no taskId was provided.');
+      }
+      const title = typeof args.title === 'string' ? args.title.trim() : '';
+      if (!title) return toolError('Missing required argument: title');
+      const parentTask = runtime.getTask(targetId);
+      if (!parentTask) return toolError(`Task not found: ${targetId}`);
+      const promptText = String(args.initialPrompt ?? args.prompt ?? '').trim();
+      const worktreeMode = args.worktreeMode === 'isolated' ? 'isolated' : 'shared_parent';
+      const agentId =
+        typeof args.agentId === 'string' && args.agentId.trim()
+          ? args.agentId.trim()
+          : parentTask.activeAgentId;
+
+      try {
+        if (promptText) {
+          const { worker, run } = runtime.spawnWorkerSubTopic(targetId, {
+            title,
+            agentId,
+            prompt: promptText,
+            worktreeMode,
+            autoReportToParent: true,
+            autoWakeParent: true
+          });
+          return toolSuccess({
+            ok: true,
+            subTopicId: worker.id,
+            workerTaskId: worker.id,
+            runId: run?.id ?? null,
+            title: worker.title,
+            agentId: worker.activeAgentId,
+            status: worker.status,
+            note: 'Sub-topic worker started asynchronously. Do NOT poll or sleep — briefly tell the user what sub-topics were opened and end your turn immediately. Phasor will automatically deliver all reports and wake you up for final synthesis once all finish.'
+          });
+        }
+        const subParsed = CreateSubTopicInputSchema.safeParse({
+          title,
+          subTopicKind: 'delegate',
+          worktreeMode,
+          activeAgentId: agentId
+        });
+        if (!subParsed.success) {
+          return toolError(
+            `Invalid spawn_subtopic arguments: ${JSON.stringify(subParsed.error.flatten())}`
+          );
+        }
+        const sub = runtime.createSubTopic(targetId, subParsed.data);
+        return toolSuccess({ ok: true, subTopicId: sub.id, title: sub.title, status: sub.status });
+      } catch (err) {
+        return toolError(err instanceof Error ? err.message : String(err));
+      }
+    }
+
+    case 'phasor_advance_status': {
+      const targetId =
+        (typeof args.taskId === 'string' && args.taskId.trim()) || ctx?.taskId || '';
+      if (!targetId) {
+        return toolError('PHASOR_TASK_ID is not set and no taskId was provided.');
+      }
+      const parsed = UpdateTaskInputSchema.safeParse({ status: args.status });
+      if (!parsed.success) {
+        return toolError(`Invalid status argument: ${JSON.stringify(parsed.error.flatten())}`);
+      }
+      const updated = runtime.updateTask(targetId, parsed.data);
+      if (!updated) return toolError(`Task not found: ${targetId}`);
+      return toolSuccess({ ok: true, id: updated.id, status: updated.status });
+    }
+
     case 'phasor_list_tasks': {
       const status = typeof args.status === 'string' ? args.status : undefined;
       const limit = typeof args.limit === 'number' ? Math.min(Math.max(args.limit, 1), 200) : 50;
@@ -1523,12 +1755,13 @@ async function executeToolCall(
 
     case 'phasor_create_task': {
       const promptText = typeof args.prompt === 'string' ? args.prompt : '';
+      const normalizedPriority = normalizeMcpPriority(args.priority);
       const parsed = CreateTaskInputSchema.safeParse({
         title: args.title,
         description: promptText,
         repoPath: args.repoPath,
         ...(args.agentId ? { activeAgentId: args.agentId } : {}),
-        ...(args.priority ? { priority: args.priority } : {}),
+        ...(normalizedPriority ? { priority: normalizedPriority } : {}),
         ...(typeof args.useWorktree === 'boolean' ? { useWorktree: args.useWorktree } : {})
       });
       if (!parsed.success) {
@@ -1551,11 +1784,13 @@ async function executeToolCall(
     }
 
     case 'phasor_update_task_status': {
-      const taskId = typeof args.taskId === 'string' ? args.taskId.trim() : '';
+      const taskId =
+        (typeof args.taskId === 'string' && args.taskId.trim()) || ctx?.taskId || '';
       if (!taskId) return toolError('Missing required argument: taskId');
+      const normalizedPriority = normalizeMcpPriority(args.priority);
       const parsed = UpdateTaskInputSchema.safeParse({
         ...(args.status ? { status: args.status } : {}),
-        ...(args.priority ? { priority: args.priority } : {})
+        ...(normalizedPriority ? { priority: normalizedPriority } : {})
       });
       if (!parsed.success) {
         return toolError(`Invalid update arguments: ${JSON.stringify(parsed.error.flatten())}`);
@@ -1583,12 +1818,16 @@ async function executeToolCall(
     }
 
     case 'phasor_handover_task': {
-      const taskId = typeof args.taskId === 'string' ? args.taskId.trim() : '';
+      const taskId =
+        (typeof args.taskId === 'string' && args.taskId.trim()) || ctx?.taskId || '';
       if (!taskId) return toolError('Missing required argument: taskId');
       const parsed = HandoverInputSchema.safeParse({
         targetAgentId: args.targetAgentId,
-        ...(args.reason ? { reason: args.reason } : {}),
-        ...(args.additionalInstruction ? { additionalInstruction: args.additionalInstruction } : {})
+        ...(typeof args.note === 'string' ? { note: args.note } : {}),
+        ...(typeof args.reason === 'string' ? { reason: args.reason } : {}),
+        ...(typeof args.additionalInstruction === 'string'
+          ? { additionalInstruction: args.additionalInstruction }
+          : {})
       });
       if (!parsed.success) {
         return toolError(`Invalid handover arguments: ${JSON.stringify(parsed.error.flatten())}`);

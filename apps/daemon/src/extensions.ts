@@ -150,7 +150,7 @@ export function readSkillMarkdown(
       if (!fs.existsSync(root.dir)) return false;
       const realRoot = fs.realpathSync(root.dir);
       const rel = path.relative(realRoot, resolved);
-      return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
+      return rel !== '' && rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
     });
     if (!allowed) return null;
 
@@ -197,7 +197,7 @@ export function deletePhasorSkill(dataDir: string, slugOrId: string): boolean {
   const skillsRoot = path.resolve(dataDir, 'skills');
   const targetDir = path.resolve(skillsRoot, slug);
   const rel = path.relative(skillsRoot, targetDir);
-  if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return false;
+  if (!rel || rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) return false;
   if (!fs.existsSync(targetDir)) return false;
   fs.rmSync(targetDir, { recursive: true, force: true });
   return true;
@@ -234,7 +234,7 @@ export function discoverLocalMcpServers(customServers: CustomMcpServer[]): Disco
       command: s.transport === 'stdio' ? s.command : null,
       args: s.args ?? [],
       url: s.transport === 'http' ? s.url : null,
-      envKeys: [],
+      envKeys: Object.keys(s.env ?? {}),
       enabled: s.enabled,
       configPath: null
     });
@@ -628,10 +628,10 @@ export function syncBuiltinMcpToTargets(params: {
         const block = `${sectionHeader}\ncommand = "${escapeTomlString(params.command)}"\nargs = [${argsLiteral}]\n`;
         const cleaned = existing
           .replace(
-            /^\[mcp_servers\.(?:"phasor-workbench"|phasor-workbench)\][\s\S]*?(?=^\[|\s*$)/gm,
+            /^\[mcp_servers\.(?:"phasor-workbench"|phasor-workbench)(?:\.env)?\][\s\S]*?(?=\r?\n\[|(?![\s\S]))/gm,
             ''
           )
-          .trimEnd();
+          .trim();
         const nextToml = cleaned ? `${cleaned}\n\n${block}` : block;
         fs.writeFileSync(configPath, nextToml, 'utf8');
       } else if (spec.format === 'json-opencode') {
@@ -692,16 +692,27 @@ export function syncCustomMcpToLocal(customServers: CustomMcpServer[]): { synced
         if (!fs.existsSync(filePath)) continue;
         let toml = fs.readFileSync(filePath, 'utf8');
         for (const s of enabled) {
+          const escapedName = s.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
           const sectionRe = new RegExp(
-            `^\\[mcp_servers\\.(?:"${s.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"|${s.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})\\][\\s\\S]*?(?=^\\[|\\s*$)`,
+            `^\\[mcp_servers\\.(?:"${escapedName}"|${escapedName})(?:\\.env)?\\][\\s\\S]*?(?=\\r?\\n\\[|(?![\\s\\S]))`,
             'gm'
           );
-          toml = toml.replace(sectionRe, '').trimEnd();
+          toml = toml.replace(sectionRe, '').trim();
           const header = `[mcp_servers."${escapeTomlString(s.name)}"]`;
+          const envEntries = Object.entries(s.env ?? {});
+          const envLine =
+            s.transport === 'stdio' && envEntries.length > 0
+              ? `env = { ${envEntries
+                  .map(
+                    ([k, v]) =>
+                      `${/^[A-Za-z0-9_-]+$/.test(k) ? k : `"${escapeTomlString(k)}"`} = "${escapeTomlString(v)}"`
+                  )
+                  .join(', ')} }\n`
+              : '';
           const block =
             s.transport === 'http'
               ? `${header}\nurl = "${escapeTomlString(s.url)}"\n`
-              : `${header}\ncommand = "${escapeTomlString(s.command)}"\nargs = [${(s.args ?? []).map((a) => `"${escapeTomlString(a)}"`).join(', ')}]\n`;
+              : `${header}\ncommand = "${escapeTomlString(s.command)}"\nargs = [${(s.args ?? []).map((a) => `"${escapeTomlString(a)}"`).join(', ')}]\n${envLine}`;
           toml = toml ? `${toml}\n\n${block}` : block;
         }
         fs.writeFileSync(filePath, toml, 'utf8');
@@ -714,10 +725,16 @@ export function syncCustomMcpToLocal(customServers: CustomMcpServer[]): { synced
             ? { ...(current.mcp as Record<string, unknown>) }
             : {};
         for (const s of enabled) {
+          const hasEnv = s.env && Object.keys(s.env).length > 0;
           existingMap[s.name] =
             s.transport === 'http'
               ? { type: 'remote', url: s.url, enabled: true }
-              : { type: 'local', command: [s.command, ...(s.args ?? [])], enabled: true };
+              : {
+                  type: 'local',
+                  command: [s.command, ...(s.args ?? [])],
+                  ...(hasEnv ? { environment: s.env } : {}),
+                  enabled: true
+                };
         }
         fs.writeFileSync(
           filePath,
@@ -732,10 +749,16 @@ export function syncCustomMcpToLocal(customServers: CustomMcpServer[]): { synced
             ? { ...(current.mcpServers as Record<string, unknown>) }
             : {};
         for (const s of enabled) {
+          const hasEnv = s.env && Object.keys(s.env).length > 0;
           existingMap[s.name] =
             s.transport === 'http'
               ? { type: 'http', url: s.url }
-              : { type: 'stdio', command: s.command, args: s.args ?? [] };
+              : {
+                  type: 'stdio',
+                  command: s.command,
+                  args: s.args ?? [],
+                  ...(hasEnv ? { env: s.env } : {})
+                };
         }
         fs.writeFileSync(
           filePath,

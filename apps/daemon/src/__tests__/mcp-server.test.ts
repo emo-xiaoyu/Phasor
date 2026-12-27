@@ -80,10 +80,92 @@ describe('Phasor built-in MCP Server', () => {
       tools: unknown[];
     };
     expect(info.httpUrl).toBe('http://127.0.0.1:4318/api/mcp/rpc');
-    expect(info.tools.length).toBe(PHASOR_MCP_TOOLS.length + 4);
+    expect(info.tools.length).toBe(PHASOR_MCP_TOOLS.length);
     expect(Array.isArray(info.targets)).toBe(true);
     expect(info.targets.length).toBeGreaterThanOrEqual(5);
     expect(info.targets.every((t) => t.runtimeAutoMount)).toBe(true);
+  });
+
+  it('normalizes medium priority, forwards handover notes, and returns phasor_get_task_context', async () => {
+    const { app, repoDir } = createTestEnv();
+
+    const created = await rpc(app, {
+      jsonrpc: '2.0',
+      id: 30,
+      method: 'tools/call',
+      params: {
+        name: 'phasor_create_task',
+        arguments: {
+          title: 'Medium Priority Task',
+          prompt: 'Verify priority normalization and task context',
+          repoPath: repoDir,
+          agentId: 'simulator',
+          priority: 'medium',
+          useWorktree: false
+        }
+      }
+    });
+    expect(created.result?.isError).toBeUndefined();
+    const createdObj = JSON.parse(getToolText(created)) as {
+      task: { id: string; priority: string };
+    };
+    expect(createdObj.task.priority).toBe('normal');
+
+    const updated = await rpc(app, {
+      jsonrpc: '2.0',
+      id: 31,
+      method: 'tools/call',
+      params: {
+        name: 'phasor_update_task_status',
+        arguments: { taskId: createdObj.task.id, priority: 'medium', status: 'planning' }
+      }
+    });
+    expect(updated.result?.isError).toBeUndefined();
+    const updatedObj = JSON.parse(getToolText(updated)) as { priority: string; status: string };
+    expect(updatedObj.priority).toBe('normal');
+    expect(updatedObj.status).toBe('planning');
+
+    const ctxRes = await rpc(app, {
+      jsonrpc: '2.0',
+      id: 32,
+      method: 'tools/call',
+      params: {
+        name: 'phasor_get_task_context',
+        arguments: { taskId: createdObj.task.id }
+      }
+    });
+    expect(ctxRes.result?.isError).toBeUndefined();
+    const ctxObj = JSON.parse(getToolText(ctxRes)) as {
+      id: string;
+      title: string;
+      priority: string;
+      subTopics: unknown[];
+    };
+    expect(ctxObj.id).toBe(createdObj.task.id);
+    expect(ctxObj.title).toBe('Medium Priority Task');
+    expect(ctxObj.priority).toBe('normal');
+    expect(Array.isArray(ctxObj.subTopics)).toBe(true);
+
+    const handover = await rpc(app, {
+      jsonrpc: '2.0',
+      id: 33,
+      method: 'tools/call',
+      params: {
+        name: 'phasor_handover_task',
+        arguments: {
+          taskId: createdObj.task.id,
+          targetAgentId: 'simulator',
+          note: 'Focus on edge-case validation'
+        }
+      }
+    });
+    expect(handover.result?.isError).toBeUndefined();
+    const handoverObj = JSON.parse(getToolText(handover)) as {
+      id: string;
+      prompt: string;
+    };
+    expect(handoverObj.id).toBeTruthy();
+    expect(handoverObj.prompt).toContain('Focus on edge-case validation');
   });
 
   it('executes board task CRUD and enforces artifact worktree sandbox', async () => {

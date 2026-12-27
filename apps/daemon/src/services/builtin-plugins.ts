@@ -69,6 +69,33 @@ const SHARED_RPC_HELPER = `
     window.parent.postMessage({ type: 'phasor-plugin:insert-prompt', prompt }, '*');
   }
 
+  async function copyPluginText(text) {
+    const value = String(text ?? '');
+    try {
+      window.parent.postMessage({ type: 'phasor-plugin:copy-text', text: value }, '*');
+    } catch {}
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        await navigator.clipboard.writeText(value);
+        return true;
+      }
+    } catch {}
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = value;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      ta.style.pointerEvents = 'none';
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      document.body.removeChild(ta);
+      return true;
+    } catch {}
+    return true;
+  }
+
   function esc(str) {
     return String(str ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   }
@@ -1746,7 +1773,12 @@ description: Daily and weekly engineering standup digest generator from Git hist
             '<pre class="mono" style="white-space:pre-wrap;margin:0;color:#334155;max-height:240px;overflow:auto">' + esc(lastMd) + '</pre>' +
           '</div>';
         document.getElementById('copy-md').addEventListener('click', async () => {
-          try { await navigator.clipboard.writeText(lastMd); document.getElementById('copy-md').textContent = '已复制 ✓'; } catch {}
+          await copyPluginText(lastMd);
+          const btn = document.getElementById('copy-md');
+          if (btn) {
+            btn.textContent = '已复制 ✓';
+            setTimeout(() => { btn.textContent = '复制全文'; }, 1500);
+          }
         });
         document.getElementById('polish-btn').addEventListener('click', () => {
           insertPrompt('@digest-writer 请把下面这份草稿润色成适合直接发飞书/钉钉团队群的精炼' + (days === 1 ? '日报' : '周报') + '：\\n\\n' + lastMd);
