@@ -20,12 +20,19 @@ import {
 import { CdpSessionManager } from './browser-cdp';
 import { DesktopBrowserHost, sanitizeBrowserPartition } from './browser-host';
 import { ensureDaemonRunning } from './daemon-manager';
+import {
+  DesktopIntentBuffer,
+  hasMiniHudNavigateTarget,
+  resolveAllowedMainOrigins,
+  resolveOwnedGuestWebviewFromDeps
+} from './desktop-security';
 import { MiniHudWindowController } from './mini-hud-window';
 
 const TRAY_IDLE_RECLAIM_MS = 60_000;
 const cdpManager = new CdpSessionManager();
 const desktopBrowserHost = new DesktopBrowserHost(cdpManager);
 const miniHudController = new MiniHudWindowController();
+const desktopIntents = new DesktopIntentBuffer();
 
 let mainWindow: BrowserWindow | null = null;
 let pendingWindowPromise: Promise<BrowserWindow> | null = null;
@@ -65,6 +72,9 @@ function scheduleTrayWindowReclaim(): void {
     if (hasAttachedGuestWebviews(mainWindow)) return;
     const target = mainWindow;
     mainWindow = null;
+    desktopIntents.markRendererUnready(
+      target.webContents.isDestroyed() ? undefined : target.webContents.id
+    );
     target.destroy();
   }, TRAY_IDLE_RECLAIM_MS);
   trayReclaimTimer.unref?.();
@@ -86,6 +96,18 @@ function resolveAppIconPath(): string | undefined {
     }
   }
   return undefined;
+}
+
+function resolveOwnedGuestWebview(
+  sender: Electron.WebContents,
+  webContentsId: unknown
+): Electron.WebContents | null {
+  return resolveOwnedGuestWebviewFromDeps({
+    mainWindow,
+    sender,
+    webContentsId,
+    lookupWebContents: (id) => webContents.fromId(id)
+  });
 }
 
 function registerIpcHandlers(): void {
@@ -139,10 +161,9 @@ function registerIpcHandlers(): void {
     electronVersion: process.versions.electron
   }));
 
-  ipcMain.handle('phasor:webview-capture', async (_event, webContentsId: unknown) => {
-    if (typeof webContentsId !== 'number' || !Number.isInteger(webContentsId)) return null;
-    const wc = webContents.fromId(webContentsId);
-    if (!wc || wc.isDestroyed()) return null;
+  ipcMain.handle('phasor:webview-capture', async (event, webContentsId: unknown) => {
+    const wc = resolveOwnedGuestWebview(event.sender, webContentsId);
+    if (!wc) return null;
     try {
       const img = await wc.capturePage();
       const size = img.getSize();
@@ -156,7 +177,7 @@ function registerIpcHandlers(): void {
     }
   });
 
-  ipcMain.handle('phasor:webview-input', (_event, payload: unknown) => {
+  ipcMain.handle('phasor:webview-input', (event, payload: unknown) => {
     if (!payload || typeof payload !== 'object') return false;
     const { webContentsId, inputEvent } = payload as {
       webContentsId?: number;
@@ -165,11 +186,11 @@ function registerIpcHandlers(): void {
         | Electron.MouseWheelInputEvent
         | Electron.KeyboardInputEvent;
     };
-    if (typeof webContentsId !== 'number' || !Number.isInteger(webContentsId) || !inputEvent) {
+    if (!inputEvent) {
       return false;
     }
-    const wc = webContents.fromId(webContentsId);
-    if (!wc || wc.isDestroyed()) return false;
+    const wc = resolveOwnedGuestWebview(event.sender, webContentsId);
+    if (!wc) return false;
     try {
       wc.sendInputEvent(inputEvent);
       return true;
@@ -178,7 +199,7 @@ function registerIpcHandlers(): void {
     }
   });
 
-  ipcMain.handle('phasor:webview-cdp-snapshot', async (_event, payload: unknown) => {
+  ipcMain.handle('phasor:webview-cdp-snapshot', async (event, payload: unknown) => {
     if (!payload || typeof payload !== 'object') {
       return { fallbackRequired: true, reason: 'Invalid payload' };
     }
@@ -189,11 +210,12 @@ function registerIpcHandlers(): void {
       maxElements?: number;
       tabId?: string;
     };
-    if (typeof webContentsId !== 'number' || !Number.isInteger(webContentsId)) {
-      return { fallbackRequired: true, reason: 'Invalid webContentsId' };
+    const wc = resolveOwnedGuestWebview(event.sender, webContentsId);
+    if (!wc) {
+      return { fallbackRequired: true, reason: 'Unauthorized or invalid guest webview' };
     }
     try {
-      return await cdpManager.captureSnapshot(webContentsId, {
+      return await cdpManager.captureSnapshot(wc.id, {
         scope,
         rootRef,
         maxElements,
@@ -207,7 +229,7 @@ function registerIpcHandlers(): void {
     }
   });
 
-  ipcMain.handle('phasor:webview-cdp-action', async (_event, payload: unknown) => {
+  ipcMain.handle('phasor:webview-cdp-action', async (event, payload: unknown) => {
     if (!payload || typeof payload !== 'object') {
       return { fallbackRequired: true, reason: 'Invalid payload' };
     }
@@ -216,11 +238,15 @@ function registerIpcHandlers(): void {
       action?: string;
       params?: Record<string, unknown>;
     };
-    if (typeof webContentsId !== 'number' || !Number.isInteger(webContentsId) || !action) {
+    if (!action) {
       return { fallbackRequired: true, reason: 'Invalid webContentsId or action' };
     }
+    const wc = resolveOwnedGuestWebview(event.sender, webContentsId);
+    if (!wc) {
+      return { ok: false, error: 'Unauthorized or invalid guest webview' };
+    }
     try {
-      return await cdpManager.executeAction(webContentsId, action, params ?? {});
+      return await cdpManager.executeAction(wc.id, action, params ?? {});
     } catch (err) {
       return {
         ok: false,
@@ -293,10 +319,29 @@ function registerIpcHandlers(): void {
     miniHudController.setFocusable(Boolean(focusable));
   });
 
+  ipcMain.handle('phasor:consume-pending-intents', (event) => {
+    return desktopIntents.consumeForSender(mainWindow, event.sender.id);
+  });
+
   ipcMain.handle('phasor:mini-hud-open-main', async (_event, payload: unknown) => {
-    await showMainWindow(true);
-    if (mainWindow && !mainWindow.isDestroyed() && payload && typeof payload === 'object') {
-      mainWindow.webContents.send('phasor:mini-hud-navigate', payload);
+    const hasTarget = hasMiniHudNavigateTarget(payload);
+    if (desktopIntents.isRendererReady(mainWindow)) {
+      await showMainWindow(true);
+      if (
+        hasTarget &&
+        mainWindow &&
+        !mainWindow.isDestroyed() &&
+        desktopIntents.isRendererReady(mainWindow)
+      ) {
+        mainWindow.webContents.send('phasor:mini-hud-navigate', payload);
+      } else if (hasTarget) {
+        desktopIntents.queueMiniHudNavigate(payload);
+      }
+    } else {
+      if (hasTarget) {
+        desktopIntents.queueMiniHudNavigate(payload);
+      }
+      await showMainWindow(true);
     }
     return true;
   });
@@ -349,11 +394,22 @@ function registerIpcHandlers(): void {
     const accel = (accelerator || 'Alt+Space').trim();
     try {
       const ok = globalShortcut.register(accel, () => {
-        void showMainWindow().then(() => {
-          if (mainWindow && !mainWindow.isDestroyed()) {
-            mainWindow.webContents.send('phasor:voice-hotkey-triggered');
-          }
-        });
+        if (desktopIntents.isRendererReady(mainWindow)) {
+          void showMainWindow().then(() => {
+            if (
+              mainWindow &&
+              !mainWindow.isDestroyed() &&
+              desktopIntents.isRendererReady(mainWindow)
+            ) {
+              mainWindow.webContents.send('phasor:voice-hotkey-triggered');
+            } else {
+              desktopIntents.queueVoiceHotkey();
+            }
+          });
+        } else {
+          desktopIntents.queueVoiceHotkey();
+          void showMainWindow();
+        }
       });
       if (ok) activeVoiceHotkey = accel;
       return { ok, registered: ok, accelerator: accel };
@@ -486,11 +542,18 @@ function loadOrCreateOsProtectedMasterKey(): string | undefined {
 
 function forwardDeepLink(rawUrl: string): void {
   if (!rawUrl.toLowerCase().startsWith('phasor://')) return;
-  void showMainWindow().then(() => {
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.webContents.send('phasor:deep-link', rawUrl);
-    }
-  });
+  if (desktopIntents.isRendererReady(mainWindow)) {
+    void showMainWindow().then(() => {
+      if (mainWindow && !mainWindow.isDestroyed() && desktopIntents.isRendererReady(mainWindow)) {
+        mainWindow.webContents.send('phasor:deep-link', rawUrl);
+      } else {
+        desktopIntents.queueDeepLink(rawUrl);
+      }
+    });
+  } else {
+    desktopIntents.queueDeepLink(rawUrl);
+    void showMainWindow();
+  }
 }
 
 async function createMainWindow(daemonUrl: string): Promise<BrowserWindow> {
@@ -537,20 +600,13 @@ async function createMainWindow(daemonUrl: string): Promise<BrowserWindow> {
     return { action: 'deny' };
   });
 
-  const allowedMainOrigins = new Set<string>();
-  try {
-    allowedMainOrigins.add(new URL(daemonUrl).origin);
-  } catch {
-    // Ignore malformed daemonUrl
-  }
-  const devWebUrl = process.env.PHASOR_WEB_DEV_URL;
-  if (devWebUrl) {
-    try {
-      allowedMainOrigins.add(new URL(devWebUrl).origin);
-    } catch {
-      // Ignore malformed devWebUrl
+  const allowedMainOrigins = resolveAllowedMainOrigins(daemonUrl, process.env);
+
+  win.webContents.on('did-start-navigation', (_event, _url, isInPlace, isMainFrame) => {
+    if (isMainFrame && !isInPlace) {
+      desktopIntents.markRendererUnready(win.webContents.id);
     }
-  }
+  });
 
   win.webContents.on('will-navigate', (event, targetUrl) => {
     try {
@@ -617,6 +673,7 @@ async function createMainWindow(daemonUrl: string): Promise<BrowserWindow> {
 
   win.on('closed', () => {
     cancelTrayReclaimTimer();
+    desktopIntents.markRendererUnready();
     if (mainWindow === win) {
       mainWindow = null;
     }
@@ -952,6 +1009,11 @@ if (!gotSingleInstanceLock) {
           return { action: 'deny' };
         });
       });
+
+      const startupDeepLink = process.argv.find((arg) => arg.toLowerCase().startsWith('phasor://'));
+      if (startupDeepLink) {
+        desktopIntents.queueDeepLink(startupDeepLink);
+      }
 
       const devUrl = process.env.PHASOR_DEV_URL;
       miniHudController.setBaseUrl(devUrl || daemonUrl);

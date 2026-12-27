@@ -471,6 +471,7 @@ function formatCompactTokens(n: number): string {
 
 function AssistantTurnCard({
   turn,
+  taskId,
   worktreePath,
   streamingNodeIds,
   onTrace,
@@ -478,6 +479,7 @@ function AssistantTurnCard({
   onForkToSubTopic
 }: {
   turn: Extract<ChatDisplayItem, { kind: 'assistant_turn' }>;
+  taskId?: string | null;
   worktreePath?: string;
   streamingNodeIds: Record<string, boolean>;
   onTrace: (id: string) => void;
@@ -491,7 +493,8 @@ function AssistantTurnCard({
   const [recoveryDoneByNode, setRecoveryDoneByNode] = useState<Record<string, string>>({});
   const openAuthModal = usePhasorStore((s) => s.openAuthModal);
   const openSettings = usePhasorStore((s) => s.openSettings);
-  const taskIdForTurn = turn.nodes[0]?.taskId ?? '';
+  const resolvedTurnTaskId = turn.run?.taskId ?? turn.nodes[0]?.taskId ?? taskId ?? null;
+  const taskIdForTurn = resolvedTurnTaskId ?? '';
   const taskDiff = usePhasorStore((s) => (taskIdForTurn ? s.diffByTask[taskIdForTurn] : undefined));
   const turnModifiedFiles = useMemo(() => {
     const gitDiffMap = parseUnifiedGitDiffByFile(taskDiff?.diff ?? '');
@@ -753,6 +756,7 @@ function AssistantTurnCard({
           return (
             <ExecutionTraceView
               key={seg.id}
+              taskId={resolvedTurnTaskId}
               run={turn.run}
               traceNodes={seg.nodes}
               isActive={isSegActive}
@@ -776,6 +780,7 @@ function AssistantTurnCard({
                 content={seg.node.content}
                 isStreaming={Boolean(streamingNodeIds[seg.node.id])}
                 onOpenFile={onOpenFile}
+                taskId={seg.node.taskId || resolvedTurnTaskId}
               />
             </div>
           );
@@ -1502,9 +1507,7 @@ function WorkerSpawnGroupCard({
           );
         if (lastActiveNode) {
           const candidate =
-            (lastActiveNode.title?.trim()) ||
-            lastActiveNode.content.trim().split('\n')[0] ||
-            '';
+            lastActiveNode.title?.trim() || lastActiveNode.content.trim().split('\n')[0] || '';
           liveActivityText = candidate.length > 96 ? `${candidate.slice(0, 96)}…` : candidate;
         }
         if (!liveActivityText) {
@@ -1784,7 +1787,11 @@ function WorkerSpawnGroupCard({
                           : 'max-h-[520px] overflow-y-auto'
                       }`}
                     >
-                      <MarkdownView content={reportText} onOpenFile={onOpenFile} />
+                      <MarkdownView
+                        content={reportText}
+                        onOpenFile={onOpenFile}
+                        taskId={item.reportNode?.taskId ?? item.node.taskId}
+                      />
                     </div>
                     {isLongReport && !isExpanded && (
                       <div
@@ -2328,7 +2335,7 @@ function EventCard({
                       : 'max-h-[520px] overflow-y-auto'
                   }`}
                 >
-                  <MarkdownView content={noteText} onOpenFile={onOpenFile} />
+                  <MarkdownView content={noteText} onOpenFile={onOpenFile} taskId={node.taskId} />
                 </div>
                 {isLongReport && !reportExpanded && (
                   <div
@@ -2561,7 +2568,7 @@ function EventCard({
           </span>
         </div>
         <div className="text-[12.5px] text-slate-700">
-          <MarkdownView content={node.content} onOpenFile={onOpenFile} />
+          <MarkdownView content={node.content} onOpenFile={onOpenFile} taskId={node.taskId} />
         </div>
       </div>
     );
@@ -2685,7 +2692,12 @@ function EventCard({
           </div>
         </div>
         <div className="pl-8">
-          <MarkdownView content={node.content} isStreaming={isStreaming} onOpenFile={onOpenFile} />
+          <MarkdownView
+            content={node.content}
+            isStreaming={isStreaming}
+            onOpenFile={onOpenFile}
+            taskId={node.taskId}
+          />
         </div>
       </div>
     );
@@ -3516,6 +3528,7 @@ export function SessionConversationPane({
                       }`}
                     >
                       <DelegationResultGroupCard
+                        taskId={task.id}
                         resultNodes={item.nodes}
                         onOpenDetail={(runId) => setSelectedDelegationRunId(runId)}
                         onOpenFile={(filePath, opts) =>
@@ -3604,6 +3617,7 @@ export function SessionConversationPane({
                           )}
                           <AssistantTurnCard
                             turn={item}
+                            taskId={task.id}
                             worktreePath={task.worktreePath}
                             streamingNodeIds={streamingNodeIds}
                             onTrace={handleTrace}

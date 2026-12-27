@@ -515,6 +515,7 @@ export function MiniHudWindowApp() {
       if (isTypingInInput()) {
         (document.activeElement as HTMLElement | null)?.blur();
       }
+      desktop.miniHudSetFocusable?.(false);
       if (!dragActiveRef.current) {
         setIgnore(true);
       }
@@ -922,6 +923,10 @@ export function MiniHudWindowApp() {
     smoothOpenPanel('sessions');
   };
 
+  const handleInputFocusChange = useCallback((focused: boolean) => {
+    window.phasorDesktop?.miniHudSetFocusable?.(focused);
+  }, []);
+
   const visibleBubbles = useMemo(() => {
     if (panelTab === 'closed') return activityBubbles;
     return activityBubbles.filter(
@@ -935,6 +940,7 @@ export function MiniHudWindowApp() {
         const target = e.target as HTMLElement | null;
         if (!target?.closest('[data-hud-interactive="true"]')) {
           (document.activeElement as HTMLElement | null)?.blur();
+          window.phasorDesktop?.miniHudSetFocusable?.(false);
           if (panelTab !== 'closed') {
             smoothClosePanel();
           }
@@ -1033,7 +1039,7 @@ export function MiniHudWindowApp() {
               onMergeSubTopic={handleMergeSubTopic}
               onCancelRun={handleCancelRun}
               onPatchSettings={handlePatchMiniHud}
-              onInputFocusChange={(focused) => window.phasorDesktop?.miniHudSetFocusable?.(focused)}
+              onInputFocusChange={handleInputFocusChange}
               onDragHandlePointerDown={handleDragStart}
             />
           )}

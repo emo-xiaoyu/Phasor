@@ -38,24 +38,26 @@ export function SmoothCollapse({
     <AnimatePresence initial={false}>
       {open && (
         <motion.div
-          initial={{ height: 0, opacity: 0 }}
+          initial={{ height: 0, opacity: 0, overflow: 'hidden' }}
           animate={{
             height: 'auto',
             opacity: 1,
             transition: {
               height: { duration, ease: SILK_EASE },
               opacity: { duration: Math.max(0.12, duration - 0.03), ease: SILK_EASE }
-            }
+            },
+            transitionEnd: { overflow: 'visible' }
           }}
           exit={{
             height: 0,
             opacity: 0,
+            overflow: 'hidden',
             transition: {
               height: { duration: Math.max(0.12, duration - 0.05), ease: SILK_EXIT_EASE },
               opacity: { duration: 0.1, ease: SILK_EXIT_EASE }
             }
           }}
-          className={`overflow-hidden ${outerClassName ?? ''}`}
+          className={outerClassName}
         >
           <div className={className}>{children}</div>
         </motion.div>

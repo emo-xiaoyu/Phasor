@@ -320,8 +320,7 @@ export function parseUnifiedDiffFiles(rawDiff: string): ParsedFileDiff[] {
       if (!currentHunk) return;
       const fromLine = oldHeaderLine || `--- ${isNew ? '/dev/null' : `a/${oldPath || newPath}`}`;
       const toLine = newHeaderLine || `+++ ${isDeleted ? '/dev/null' : `b/${newPath || oldPath}`}`;
-      const rawPatch =
-        `${[fromLine, toLine, currentHunk.header, ...currentHunk.rawBody].join('\n')}\n`;
+      const rawPatch = `${[fromLine, toLine, currentHunk.header, ...currentHunk.rawBody].join('\n')}\n`;
       hunks.push({
         id: `f${chunkIdx}-h${hunks.length}`,
         header: currentHunk.header,
@@ -487,7 +486,7 @@ export function computeInlineDiff(
       if (a[i] === b[j]) {
         dp[i][j] = dp[i + 1][j + 1] + 1;
       } else {
-        dp[i][j] = Math.max(dp[i + 1][j] , dp[i][j + 1]);
+        dp[i][j] = Math.max(dp[i + 1][j], dp[i][j + 1]);
       }
     }
   }

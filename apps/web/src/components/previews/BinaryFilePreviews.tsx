@@ -609,6 +609,34 @@ export function DatabasePreview({
   );
 }
 
+function disposeThreeObject3D(root: import('three').Object3D | null | undefined): void {
+  if (!root) return;
+  const disposeMaterial = (mat: import('three').Material | null | undefined) => {
+    if (!mat) return;
+    for (const val of Object.values(mat as unknown as Record<string, unknown>)) {
+      if (val && typeof val === 'object') {
+        const tex = val as { isTexture?: unknown; dispose?: unknown };
+        if (tex.isTexture === true && typeof tex.dispose === 'function') {
+          tex.dispose();
+        }
+      }
+    }
+    mat.dispose();
+  };
+
+  root.traverse((obj) => {
+    const mesh = obj as import('three').Mesh;
+    if (mesh.isMesh) {
+      mesh.geometry?.dispose();
+      if (Array.isArray(mesh.material)) {
+        for (const mat of mesh.material) disposeMaterial(mat);
+      } else {
+        disposeMaterial(mesh.material);
+      }
+    }
+  });
+}
+
 /* ============================================================================
  * 4. 3D Model (.glb / .gltf / .stl / .obj) Interactive WebGL Preview
  * ========================================================================== */
@@ -634,7 +662,41 @@ export function Model3DPreview({
 
     let cancelled = false;
     let rafId = 0;
-    let cleanupFn: (() => void) | null = null;
+    let disposed = false;
+    let loadedObj: import('three').Object3D | null = null;
+    let sceneRef: import('three').Scene | null = null;
+    let rendererRef: import('three').WebGLRenderer | null = null;
+    let controlsRef: { dispose: () => void; update: () => boolean } | null = null;
+    let resizeObserverRef: ResizeObserver | null = null;
+
+    const disposeSceneResources = () => {
+      if (disposed) return;
+      disposed = true;
+      if (rafId) {
+        cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+      resizeObserverRef?.disconnect();
+      resizeObserverRef = null;
+      controlsRef?.dispose();
+      controlsRef = null;
+      if (sceneRef) {
+        disposeThreeObject3D(sceneRef);
+        sceneRef = null;
+        loadedObj = null;
+      } else if (loadedObj) {
+        disposeThreeObject3D(loadedObj);
+        loadedObj = null;
+      }
+      if (rendererRef) {
+        rendererRef.dispose();
+        if (rendererRef.domElement.parentNode === container) {
+          container.removeChild(rendererRef.domElement);
+        }
+        rendererRef = null;
+      }
+    };
+
     setLoading(true);
     setError(null);
 
@@ -644,19 +706,57 @@ export function Model3DPreview({
         const { OrbitControls } = await import('three/examples/jsm/controls/OrbitControls.js');
         if (cancelled) return;
 
+        // Load 3D geometry/scene BEFORE allocating WebGLRenderer so failed/cancelled loads never leak WebGL contexts
+        const ext = getFileExtension(fileName);
+        let rootObj: import('three').Object3D;
+
+        if (ext === '.glb' || ext === '.gltf') {
+          const { GLTFLoader } = await import('three/examples/jsm/loaders/GLTFLoader.js');
+          if (cancelled) return;
+          const loader = new GLTFLoader();
+          const gltf = await loader.loadAsync(src);
+          rootObj = gltf.scene;
+        } else if (ext === '.stl') {
+          const { STLLoader } = await import('three/examples/jsm/loaders/STLLoader.js');
+          if (cancelled) return;
+          const loader = new STLLoader();
+          const geometry = await loader.loadAsync(src);
+          geometry.computeVertexNormals();
+          const material = new THREE.MeshStandardMaterial({
+            color: 0x38bdf8,
+            roughness: 0.35,
+            metalness: 0.15
+          });
+          rootObj = new THREE.Mesh(geometry, material);
+        } else {
+          const { OBJLoader } = await import('three/examples/jsm/loaders/OBJLoader.js');
+          if (cancelled) return;
+          const loader = new OBJLoader();
+          rootObj = await loader.loadAsync(src);
+        }
+
+        loadedObj = rootObj;
+        if (cancelled) {
+          disposeSceneResources();
+          return;
+        }
+
         const width = container.clientWidth || 640;
         const height = container.clientHeight || 420;
         const scene = new THREE.Scene();
+        sceneRef = scene;
         scene.background = new THREE.Color(0xf8fafc);
 
         const camera = new THREE.PerspectiveCamera(45, width / height, 0.01, 2000);
         const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
+        rendererRef = renderer;
         renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
         renderer.setSize(width, height);
         container.innerHTML = '';
         container.appendChild(renderer.domElement);
 
         const controls = new OrbitControls(camera, renderer.domElement);
+        controlsRef = controls;
         controls.enableDamping = true;
         controls.dampingFactor = 0.08;
 
@@ -671,36 +771,6 @@ export function Model3DPreview({
 
         const grid = new THREE.GridHelper(10, 20, 0xcbd5e1, 0xe2e8f0);
         scene.add(grid);
-
-        const ext = getFileExtension(fileName);
-        let rootObj: import('three').Object3D;
-
-        if (ext === '.glb' || ext === '.gltf') {
-          const { GLTFLoader } = await import('three/examples/jsm/loaders/GLTFLoader.js');
-          const loader = new GLTFLoader();
-          const gltf = await loader.loadAsync(src);
-          rootObj = gltf.scene;
-        } else if (ext === '.stl') {
-          const { STLLoader } = await import('three/examples/jsm/loaders/STLLoader.js');
-          const loader = new STLLoader();
-          const geometry = await loader.loadAsync(src);
-          geometry.computeVertexNormals();
-          const material = new THREE.MeshStandardMaterial({
-            color: 0x38bdf8,
-            roughness: 0.35,
-            metalness: 0.15
-          });
-          rootObj = new THREE.Mesh(geometry, material);
-        } else {
-          const { OBJLoader } = await import('three/examples/jsm/loaders/OBJLoader.js');
-          const loader = new OBJLoader();
-          rootObj = await loader.loadAsync(src);
-        }
-
-        if (cancelled) {
-          renderer.dispose();
-          return;
-        }
 
         let meshes = 0;
         let triangles = 0;
@@ -748,6 +818,7 @@ export function Model3DPreview({
           camera.updateProjectionMatrix();
           renderer.setSize(w, h);
         });
+        resizeObserverRef = resizeObserver;
         resizeObserver.observe(container);
 
         const animate = () => {
@@ -756,28 +827,8 @@ export function Model3DPreview({
           renderer.render(scene, camera);
         };
         animate();
-
-        cleanupFn = () => {
-          cancelAnimationFrame(rafId);
-          resizeObserver.disconnect();
-          controls.dispose();
-          scene.traverse((obj) => {
-            const m = obj as import('three').Mesh;
-            if (m.isMesh) {
-              m.geometry?.dispose();
-              if (Array.isArray(m.material)) {
-                for (const mat of m.material) mat.dispose();
-              } else {
-                m.material?.dispose();
-              }
-            }
-          });
-          renderer.dispose();
-          if (renderer.domElement.parentNode === container) {
-            container.removeChild(renderer.domElement);
-          }
-        };
       } catch (err) {
+        disposeSceneResources();
         if (!cancelled) {
           setError(err instanceof Error ? err.message : String(err));
           setLoading(false);
@@ -788,7 +839,7 @@ export function Model3DPreview({
     void init();
     return () => {
       cancelled = true;
-      cleanupFn?.();
+      disposeSceneResources();
     };
   }, [src, fileName, wireframe, resetNonce]);
 
@@ -1213,16 +1264,28 @@ export function PptxPreview({
 
   useEffect(() => {
     let cancelled = false;
+    const abortController = new AbortController();
     const createdUrls: string[] = [];
+    const revokeCreatedUrls = () => {
+      while (createdUrls.length > 0) {
+        const url = createdUrls.pop();
+        if (url) URL.revokeObjectURL(url);
+      }
+    };
+
     setLoading(true);
     setError(null);
     setActiveIdx(0);
     const load = async () => {
       try {
-        const res = await fetch(src);
+        const res = await fetch(src, { signal: abortController.signal });
+        if (cancelled) return;
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const buf = new Uint8Array(await res.arrayBuffer());
+        const rawBuffer = await res.arrayBuffer();
+        if (cancelled) return;
+        const buf = new Uint8Array(rawBuffer);
         const { unzipSync } = await import('fflate');
+        if (cancelled) return;
         const entries = unzipSync(buf);
         const decoder = new TextDecoder('utf-8', { fatal: false });
 
@@ -1234,7 +1297,12 @@ export function PptxPreview({
           .filter((item): item is { path: string; num: number } => item !== null)
           .sort((a, b) => a.num - b.num);
 
-        const parsedSlides: HydratedPptxSlide[] = slideEntries.map(({ path: slidePath, num }) => {
+        const parsedSlides: HydratedPptxSlide[] = [];
+        for (const { path: slidePath, num } of slideEntries) {
+          if (cancelled) {
+            revokeCreatedUrls();
+            return;
+          }
           const slideXml = decoder.decode(entries[slidePath]);
           const notesKey = `ppt/notesSlides/notesSlide${num}.xml`;
           const notesXml = entries[notesKey] ? decoder.decode(entries[notesKey]) : undefined;
@@ -1252,6 +1320,10 @@ export function PptxPreview({
 
           const imageUrls: string[] = [];
           for (const rid of base.imageRIds) {
+            if (cancelled) {
+              revokeCreatedUrls();
+              return;
+            }
             const target = targetById.get(rid);
             if (!target) continue;
             const normalized = target.replace(/^(\.\.\/)+/, 'ppt/').replace(/^\/+/, '');
@@ -1266,14 +1338,17 @@ export function PptxPreview({
             imageUrls.push(url);
           }
 
-          return { ...base, imageUrls };
-        });
-
-        if (!cancelled) {
-          setSlides(parsedSlides);
-          setActiveIdx(0);
+          parsedSlides.push({ ...base, imageUrls });
         }
+
+        if (cancelled) {
+          revokeCreatedUrls();
+          return;
+        }
+        setSlides(parsedSlides);
+        setActiveIdx(0);
       } catch (err) {
+        revokeCreatedUrls();
         if (!cancelled) {
           setError(err instanceof Error ? err.message : String(err));
         }
@@ -1284,7 +1359,8 @@ export function PptxPreview({
     void load();
     return () => {
       cancelled = true;
-      for (const u of createdUrls) URL.revokeObjectURL(u);
+      abortController.abort();
+      revokeCreatedUrls();
     };
   }, [src]);
 

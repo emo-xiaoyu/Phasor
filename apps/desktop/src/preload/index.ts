@@ -92,6 +92,16 @@ contextBridge.exposeInMainWorld('phasorDesktop', {
       ipcRenderer.removeListener('phasor:deep-link', listener);
     };
   },
+  consumePendingDesktopIntents: (): Promise<{
+    miniHudNavigate: {
+      taskId?: string | null;
+      botGroupId?: string | null;
+      openSettingsTab?: string | null;
+      openArena?: boolean;
+    } | null;
+    voiceHotkey: boolean;
+    deepLinks: string[];
+  }> => ipcRenderer.invoke('phasor:consume-pending-intents'),
   downloadAndLaunchUpdate: (
     downloadUrl: string
   ): Promise<{ ok: boolean; filePath?: string; error?: string }> =>

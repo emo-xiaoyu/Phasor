@@ -597,8 +597,19 @@ export function SvgPreviewBlock({
   const [copied, setCopied] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
   const [zoom, setZoom] = useState(1);
+  const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const panDragRef = useRef<{
+    startX: number;
+    startY: number;
+    originX: number;
+    originY: number;
+  } | null>(null);
   const [bgMode, setBgMode] = useState<'dot' | 'light' | 'dark'>('dot');
   const safeSvg = useMemo(() => sanitizeSvgMarkup(code), [code]);
+  const svgDataUri = useMemo(
+    () => (safeSvg ? `data:image/svg+xml;utf8,${encodeURIComponent(safeSvg)}` : ''),
+    [safeSvg]
+  );
   const selectedTaskId = usePhasorStore((s) => s.selectedTaskId);
   const pinPreviewToCanvas = usePhasorStore((s) => s.pinPreviewToCanvas);
   const [ctxMenu, setCtxMenu] = useState<ContextMenuState<null> | null>(null);
@@ -671,6 +682,7 @@ export function SvgPreviewBlock({
                   type="button"
                   onClick={() => {
                     setZoom(1);
+                    setPan({ x: 0, y: 0 });
                     setFullscreen(true);
                   }}
                   title={isZh ? '放大查看' : 'Expand fullscreen'}
@@ -682,10 +694,13 @@ export function SvgPreviewBlock({
               )}
               <button
                 type="button"
-                onClick={() =>
-                  downloadBlobText(safeSvg, `graphic-${Date.now()}.svg`, 'image/svg+xml')
-                }
-                className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium text-slate-500 transition hover:bg-slate-100 hover:text-slate-800"
+                disabled={!safeSvg}
+                onClick={() => {
+                  if (safeSvg) {
+                    downloadBlobText(safeSvg, `graphic-${Date.now()}.svg`, 'image/svg+xml');
+                  }
+                }}
+                className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium text-slate-500 transition hover:bg-slate-100 hover:text-slate-800 disabled:opacity-40"
               >
                 <Download className="h-3 w-3" />
                 <span>SVG</span>
@@ -736,6 +751,7 @@ export function SvgPreviewBlock({
                 type="button"
                 onClick={() => {
                   setZoom(1);
+                  setPan({ x: 0, y: 0 });
                   setFullscreen(true);
                 }}
                 title={isZh ? '放大查看' : 'Expand fullscreen'}
@@ -746,11 +762,14 @@ export function SvgPreviewBlock({
             )}
             <button
               type="button"
-              onClick={() =>
-                downloadBlobText(safeSvg, `graphic-${Date.now()}.svg`, 'image/svg+xml')
-              }
+              disabled={!safeSvg}
+              onClick={() => {
+                if (safeSvg) {
+                  downloadBlobText(safeSvg, `graphic-${Date.now()}.svg`, 'image/svg+xml');
+                }
+              }}
               title={isZh ? '导出 SVG' : 'Export SVG'}
-              className="inline-flex items-center rounded-full p-1 text-slate-500 transition hover:bg-slate-100 hover:text-slate-900"
+              className="inline-flex items-center rounded-full p-1 text-slate-500 transition hover:bg-slate-100 hover:text-slate-900 disabled:opacity-40"
             >
               <Download className="h-3 w-3" />
             </button>
@@ -772,21 +791,30 @@ export function SvgPreviewBlock({
         {tab === 'preview' ? (
           <div
             onClick={() => {
-              if (!fillHeight) {
+              if (!fillHeight && svgDataUri) {
                 setZoom(1);
+                setPan({ x: 0, y: 0 });
                 setFullscreen(true);
               }
             }}
             className={`flex items-center justify-center overflow-auto bg-[radial-gradient(#e2e8f0_1px,transparent_1px)] [background-size:14px_14px] p-5 ${
-              fillHeight ? 'min-h-0 flex-1' : 'cursor-zoom-in'
+              fillHeight ? 'min-h-0 flex-1' : svgDataUri ? 'cursor-zoom-in' : ''
             }`}
           >
-            <div
-              className={`flex max-w-full justify-center [&_svg]:h-auto [&_svg]:max-w-full ${
-                fillHeight ? '[&_svg]:max-h-full' : '[&_svg]:max-h-[340px]'
-              }`}
-              dangerouslySetInnerHTML={{ __html: safeSvg }}
-            />
+            {svgDataUri ? (
+              <img
+                src={svgDataUri}
+                alt="SVG preview"
+                draggable={false}
+                className={`h-auto max-w-full object-contain select-none ${
+                  fillHeight ? 'max-h-full' : 'max-h-[340px]'
+                }`}
+              />
+            ) : (
+              <div className="px-3 py-6 text-center text-xs text-slate-400">
+                {isZh ? '无效或不受支持的 SVG 标记' : 'Invalid or unsupported SVG markup'}
+              </div>
+            )}
           </div>
         ) : (
           <pre
@@ -841,7 +869,10 @@ export function SvgPreviewBlock({
             </button>
             <button
               type="button"
-              onClick={() => setZoom(1)}
+              onClick={() => {
+                setZoom(1);
+                setPan({ x: 0, y: 0 });
+              }}
               className="w-12 rounded-lg border border-slate-200 bg-white py-1 text-center font-mono text-[11px] text-slate-700 transition hover:bg-slate-100"
             >
               {Math.round(zoom * 100)}%
@@ -855,10 +886,13 @@ export function SvgPreviewBlock({
             </button>
             <button
               type="button"
-              onClick={() =>
-                downloadBlobText(safeSvg, `graphic-${Date.now()}.svg`, 'image/svg+xml')
-              }
-              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 transition hover:bg-slate-100"
+              disabled={!safeSvg}
+              onClick={() => {
+                if (safeSvg) {
+                  downloadBlobText(safeSvg, `graphic-${Date.now()}.svg`, 'image/svg+xml');
+                }
+              }}
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 transition hover:bg-slate-100 disabled:opacity-40"
             >
               <Download className="h-3.5 w-3.5" />
               <span>{isZh ? '导出 SVG' : 'Export SVG'}</span>
@@ -875,13 +909,57 @@ export function SvgPreviewBlock({
               );
             }
           }}
-          className={`flex flex-1 items-center justify-center overflow-auto p-8 ${stageBgClass}`}
+          onPointerDown={(e) => {
+            if (e.button !== 0) return;
+            e.currentTarget.setPointerCapture(e.pointerId);
+            panDragRef.current = {
+              startX: e.clientX,
+              startY: e.clientY,
+              originX: pan.x,
+              originY: pan.y
+            };
+          }}
+          onPointerMove={(e) => {
+            const drag = panDragRef.current;
+            if (!drag) return;
+            setPan({
+              x: drag.originX + (e.clientX - drag.startX),
+              y: drag.originY + (e.clientY - drag.startY)
+            });
+          }}
+          onPointerUp={(e) => {
+            if (panDragRef.current) {
+              panDragRef.current = null;
+              if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                e.currentTarget.releasePointerCapture(e.pointerId);
+              }
+            }
+          }}
+          onPointerCancel={() => {
+            panDragRef.current = null;
+          }}
+          className={`flex flex-1 cursor-grab items-center justify-center overflow-hidden p-8 active:cursor-grabbing ${stageBgClass}`}
         >
-          <div
-            style={{ transform: `scale(${zoom})`, transformOrigin: 'center center' }}
-            className="flex max-h-full max-w-full items-center justify-center transition-transform duration-150 [&_svg]:h-auto [&_svg]:max-h-[76vh] [&_svg]:max-w-[82vw]"
-            dangerouslySetInnerHTML={{ __html: safeSvg }}
-          />
+          {svgDataUri ? (
+            <div
+              style={{
+                transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
+                transformOrigin: 'center center'
+              }}
+              className="flex max-h-full max-w-full items-center justify-center"
+            >
+              <img
+                src={svgDataUri}
+                alt="SVG fullscreen preview"
+                draggable={false}
+                className="h-auto max-h-[76vh] max-w-[82vw] object-contain select-none"
+              />
+            </div>
+          ) : (
+            <div className="text-xs text-slate-400">
+              {isZh ? '无效或不受支持的 SVG 标记' : 'Invalid or unsupported SVG markup'}
+            </div>
+          )}
         </div>
       </PreviewModalPortal>
 
@@ -909,8 +987,10 @@ export function SvgPreviewBlock({
             id: 'svg-fullscreen',
             label: isZh ? '全屏放大查看' : 'View Fullscreen',
             icon: <Maximize2 className="h-3.5 w-3.5 text-sky-600" />,
+            disabled: !svgDataUri,
             onSelect: () => {
               setZoom(1);
+              setPan({ x: 0, y: 0 });
               setFullscreen(true);
             }
           },
@@ -943,7 +1023,12 @@ export function SvgPreviewBlock({
             id: 'svg-download',
             label: isZh ? '下载 SVG 文件' : 'Download SVG',
             icon: <Download className="h-3.5 w-3.5 text-slate-500" />,
-            onSelect: () => downloadBlobText(safeSvg, `graphic-${Date.now()}.svg`, 'image/svg+xml')
+            disabled: !safeSvg,
+            onSelect: () => {
+              if (safeSvg) {
+                downloadBlobText(safeSvg, `graphic-${Date.now()}.svg`, 'image/svg+xml');
+              }
+            }
           },
           ...(selectedTaskId
             ? [

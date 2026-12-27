@@ -1222,10 +1222,7 @@ export function resolveMiniHudAgentSnapshots(input: ResolveMiniHudInput): MiniHu
     } else if (runningRuns.length > 0 || activeTask?.status === 'running') {
       const isThoughtNode = lastNode?.type === 'thought' || lastNode?.meta?.stepType === 'thought';
       mood = isThoughtNode ? 'thinking' : 'working';
-      activityText =
-        (lastNode?.title?.trim()) ||
-        (activeTask?.title?.trim()) ||
-        null;
+      activityText = lastNode?.title?.trim() || activeTask?.title?.trim() || null;
     } else if (latestEntry?.run.status === 'failed' || latestEntry?.run.status === 'rate_limited') {
       const endedMs = parseTimeMs(latestEntry.run.endedAt ?? latestEntry.run.startedAt);
       if (now - endedMs <= ERROR_RECENT_WINDOW_MS) {

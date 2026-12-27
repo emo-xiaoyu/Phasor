@@ -126,11 +126,13 @@ export function ComposerBox({
     rawPickedElements,
     pendingComposerInsert,
     composerFocusNonce,
+    pendingVoiceHotkey,
     openSettings,
     openFileInInspector,
     removePickedBrowserElement,
     clearPickedBrowserElements,
     consumeComposerInsert,
+    consumePendingVoiceHotkey,
     setInspectorTab,
     soloInspectorPanel,
     setShowTerminal,
@@ -155,11 +157,13 @@ export function ComposerBox({
         rawPickedElements: s.pickedBrowserElementsByTask[task.id],
         pendingComposerInsert: s.pendingComposerInsert,
         composerFocusNonce: s.composerFocusNonce,
+        pendingVoiceHotkey: s.pendingVoiceHotkey,
         openSettings: s.openSettings,
         openFileInInspector: s.openFileInInspector,
         removePickedBrowserElement: s.removePickedBrowserElement,
         clearPickedBrowserElements: s.clearPickedBrowserElements,
         consumeComposerInsert: s.consumeComposerInsert,
+        consumePendingVoiceHotkey: s.consumePendingVoiceHotkey,
         setInspectorTab: s.setInspectorTab,
         soloInspectorPanel: s.soloInspectorPanel,
         setShowTerminal: s.setShowTerminal,
@@ -262,6 +266,14 @@ export function ComposerBox({
       // Ignore update errors
     }
   };
+
+  useEffect(() => {
+    if (!pendingVoiceHotkey || variant !== 'full') return;
+    consumePendingVoiceHotkey();
+    if (settings.voice?.enabled) {
+      voice.toggle();
+    }
+  }, [pendingVoiceHotkey, variant, settings.voice?.enabled, consumePendingVoiceHotkey, voice]);
 
   useEffect(() => {
     if (!settings.voice?.enabled || variant !== 'full') return;

@@ -159,10 +159,64 @@ export function MiniHudDetailCard({
   const promptInputRef = useRef<HTMLInputElement>(null);
   const replyInputRef = useRef<HTMLInputElement>(null);
   const composingRef = useRef(false);
+  const blurReleaseTimerRef = useRef<number | null>(null);
+  const onInputFocusChangeRef = useRef(onInputFocusChange);
+  onInputFocusChangeRef.current = onInputFocusChange;
 
-  const ensureWindowActiveOnce = () => {
-    onInputFocusChange?.(true);
+  const handleInputMouseDown = (e: React.MouseEvent<HTMLInputElement>) => {
+    if (blurReleaseTimerRef.current !== null) {
+      window.clearTimeout(blurReleaseTimerRef.current);
+      blurReleaseTimerRef.current = null;
+    }
+    onInputFocusChangeRef.current?.(true);
+    const target = e.currentTarget;
+    if (document.activeElement !== target) {
+      window.requestAnimationFrame(() => {
+        target.focus();
+      });
+    }
   };
+
+  const handleInputFocus = () => {
+    if (blurReleaseTimerRef.current !== null) {
+      window.clearTimeout(blurReleaseTimerRef.current);
+      blurReleaseTimerRef.current = null;
+    }
+    onInputFocusChangeRef.current?.(true);
+  };
+
+  const handleInputBlur = () => {
+    if (blurReleaseTimerRef.current !== null) {
+      window.clearTimeout(blurReleaseTimerRef.current);
+    }
+    blurReleaseTimerRef.current = window.setTimeout(() => {
+      blurReleaseTimerRef.current = null;
+      const activeTag = document.activeElement?.tagName;
+      if (activeTag !== 'INPUT' && activeTag !== 'TEXTAREA') {
+        onInputFocusChangeRef.current?.(false);
+      }
+    }, 0);
+  };
+
+  useEffect(() => {
+    if (closing) {
+      if (blurReleaseTimerRef.current !== null) {
+        window.clearTimeout(blurReleaseTimerRef.current);
+        blurReleaseTimerRef.current = null;
+      }
+      onInputFocusChangeRef.current?.(false);
+    }
+  }, [closing]);
+
+  useEffect(() => {
+    return () => {
+      if (blurReleaseTimerRef.current !== null) {
+        window.clearTimeout(blurReleaseTimerRef.current);
+        blurReleaseTimerRef.current = null;
+      }
+      onInputFocusChangeRef.current?.(false);
+    };
+  }, []);
 
   const childrenByParent = useMemo(() => {
     const map = new Map<string, MiniHudSessionItem[]>();
@@ -608,7 +662,9 @@ export function MiniHudDetailCard({
           <input
             ref={replyInputRef}
             value={customReply}
-            onMouseDown={ensureWindowActiveOnce}
+            onMouseDown={handleInputMouseDown}
+            onFocus={handleInputFocus}
+            onBlur={handleInputBlur}
             onCompositionStart={() => {
               composingRef.current = true;
             }}
@@ -894,7 +950,9 @@ export function MiniHudDetailCard({
             </div>
             <input
               value={multiPromptDraft}
-              onMouseDown={ensureWindowActiveOnce}
+              onMouseDown={handleInputMouseDown}
+              onFocus={handleInputFocus}
+              onBlur={handleInputBlur}
               onChange={(e) => setMultiPromptDraft(e.target.value)}
               placeholder={t.miniHud.multiPromptPlaceholder}
               className={`mt-1.5 w-full rounded-lg border px-2 py-1 text-[11px] outline-none ${
@@ -1268,7 +1326,9 @@ export function MiniHudDetailCard({
                 <input
                   ref={promptInputRef}
                   value={promptDraft}
-                  onMouseDown={ensureWindowActiveOnce}
+                  onMouseDown={handleInputMouseDown}
+                  onFocus={handleInputFocus}
+                  onBlur={handleInputBlur}
                   onCompositionStart={() => {
                     composingRef.current = true;
                   }}

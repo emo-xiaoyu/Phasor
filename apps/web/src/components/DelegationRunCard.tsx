@@ -2312,10 +2312,12 @@ export function DelegationRunCard({
  * when delegated worker(s) complete, right before the coordinator synthesis turn.
  */
 export function DelegationResultGroupCard({
+  taskId,
   resultNodes,
   onOpenDetail,
   onOpenFile
 }: {
+  taskId?: string | null;
   resultNodes: EventNode[];
   onOpenDetail: (runId: string) => void;
   onOpenFile: (filePath: string, options?: OpenFileOptions) => void;
@@ -2446,6 +2448,7 @@ export function DelegationResultGroupCard({
                       <MarkdownView
                         content={node.content || t.delegationCard.noEventsYet}
                         onOpenFile={onOpenFile}
+                        taskId={node.taskId || taskId}
                       />
                     </div>
                   </div>
@@ -2535,6 +2538,7 @@ function DelegatedTurnSegments({
           return (
             <div key={seg.id} className="-ml-6">
               <ExecutionTraceView
+                taskId={taskId}
                 run={run}
                 traceNodes={seg.nodes}
                 isActive={isSegActive}
@@ -2604,6 +2608,7 @@ function DelegatedTurnSegments({
                 content={seg.node.content}
                 isStreaming={Boolean(streamingNodeIds[seg.node.id])}
                 onOpenFile={onOpenFile}
+                taskId={seg.node.taskId || taskId}
               />
             </div>
           );
