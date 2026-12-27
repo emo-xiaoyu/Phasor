@@ -5,7 +5,13 @@ import path from 'node:path';
 import readline from 'node:readline';
 import { normalizeAcpToolKind } from './acp-registry.js';
 import { ensureCodeBuddyProviderConfigDir } from './codebuddy.js';
-import { buildSubprocessEnv, killChildProcessTree, resolveCommand } from './process-helper.js';
+import {
+  buildSubprocessEnv,
+  getCustomCommandPath,
+  killChildProcessTree,
+  resolveNodeExecutable
+} from './process-helper.js';
+import { serializeToolPayloadSafely } from './provider-helper.js';
 import type { AdapterRunContext, AgentAdapter } from './types.js';
 
 const WORKBUDDY_MODE_MAP = {
@@ -13,6 +19,15 @@ const WORKBUDDY_MODE_MAP = {
   'accept-edits': 'acceptEdits',
   'full-auto': 'bypassPermissions',
   ask: 'default'
+} as const;
+
+const WORKBUDDY_EFFORT_MAP = {
+  low: 'low',
+  medium: 'medium',
+  high: 'high',
+  xhigh: 'xhigh',
+  max: 'max',
+  ultra: 'max'
 } as const;
 
 const CONFLICTING_THIRD_PARTY_ENV_KEYS = [
@@ -78,8 +93,27 @@ export function resolveWorkBuddyInstallDir(): string | null {
 }
 
 export function resolveWorkBuddyCliPath(customPath?: string | null): string | null {
-  if (customPath?.trim() && fs.existsSync(customPath.trim())) {
-    return customPath.trim();
+  const candidateCustom = customPath?.trim() || getCustomCommandPath('workbuddy');
+  if (candidateCustom && fs.existsSync(candidateCustom)) {
+    try {
+      if (fs.statSync(candidateCustom).isDirectory()) {
+        for (const resFolder of ['resources', 'Resources']) {
+          const entry = path.join(
+            candidateCustom,
+            resFolder,
+            'app.asar.unpacked',
+            'cli',
+            'dist',
+            'codebuddy-lite-wb.mjs'
+          );
+          if (fs.existsSync(entry)) return entry;
+        }
+      } else {
+        return candidateCustom;
+      }
+    } catch {
+      return candidateCustom;
+    }
   }
   const installDir = resolveWorkBuddyInstallDir();
   if (!installDir) return null;
@@ -124,7 +158,11 @@ export function resolveWorkBuddyNodePath(): string {
   } catch {
     // Ignore scan failure
   }
-  return resolveCommand('node') ?? 'node';
+  return resolveNodeExecutable();
+}
+
+function getPhasorDataDir(): string {
+  return process.env.PHASOR_DATA_DIR || path.join(os.homedir(), '.phasor');
 }
 
 export interface WorkBuddyAuthRecord {
@@ -146,6 +184,9 @@ export function readWorkBuddySlotAuth(
   if (!fs.existsSync(authPath)) return null;
   try {
     const raw = JSON.parse(fs.readFileSync(authPath, 'utf8')) as Partial<WorkBuddyAuthRecord>;
+    if (typeof raw?.expiresAt === 'number' && raw.expiresAt <= Date.now()) {
+      return null;
+    }
     if (typeof raw?.accessToken === 'string' && raw.accessToken.trim()) {
       return {
         accessToken: raw.accessToken.trim(),
@@ -167,11 +208,12 @@ export function readWorkBuddySlotAuth(
 export function findAnyWorkBuddySlotAuth(
   preferredSlotDir?: string | null
 ): { auth: WorkBuddyAuthRecord; slotDir: string } | null {
-  if (preferredSlotDir) {
-    const direct = readWorkBuddySlotAuth(preferredSlotDir);
-    if (direct) return { auth: direct, slotDir: preferredSlotDir };
+  if (preferredSlotDir?.trim()) {
+    const trimmed = preferredSlotDir.trim();
+    const direct = readWorkBuddySlotAuth(trimmed);
+    return direct ? { auth: direct, slotDir: trimmed } : null;
   }
-  const accountsRoot = path.join(os.homedir(), '.phasor', 'accounts', 'workbuddy');
+  const accountsRoot = path.join(getPhasorDataDir(), 'accounts', 'workbuddy');
   const defaultDir = path.join(accountsRoot, 'default');
   const defaultAuth = readWorkBuddySlotAuth(defaultDir);
   if (defaultAuth) return { auth: defaultAuth, slotDir: defaultDir };
@@ -206,6 +248,9 @@ export function readCodeBuddySlotAuth(
   if (!fs.existsSync(authPath)) return null;
   try {
     const raw = JSON.parse(fs.readFileSync(authPath, 'utf8')) as Partial<WorkBuddyAuthRecord>;
+    if (typeof raw?.expiresAt === 'number' && raw.expiresAt <= Date.now()) {
+      return null;
+    }
     if (typeof raw?.accessToken === 'string' && raw.accessToken.trim()) {
       return {
         accessToken: raw.accessToken.trim(),
@@ -227,11 +272,12 @@ export function readCodeBuddySlotAuth(
 export function findAnyCodeBuddySlotAuth(
   preferredSlotDir?: string | null
 ): { auth: WorkBuddyAuthRecord; slotDir: string } | null {
-  if (preferredSlotDir) {
-    const direct = readCodeBuddySlotAuth(preferredSlotDir);
-    if (direct) return { auth: direct, slotDir: preferredSlotDir };
+  if (preferredSlotDir?.trim()) {
+    const trimmed = preferredSlotDir.trim();
+    const direct = readCodeBuddySlotAuth(trimmed);
+    return direct ? { auth: direct, slotDir: trimmed } : null;
   }
-  const accountsRoot = path.join(os.homedir(), '.phasor', 'accounts', 'codebuddy');
+  const accountsRoot = path.join(getPhasorDataDir(), 'accounts', 'codebuddy');
   const defaultDir = path.join(accountsRoot, 'default');
   const defaultAuth = readCodeBuddySlotAuth(defaultDir);
   if (defaultAuth) return { auth: defaultAuth, slotDir: defaultDir };
@@ -680,6 +726,8 @@ export interface WorkBuddyStreamState {
   accumulatedText: string;
   sawStreamDelta: boolean;
   sawStreamThinking: boolean;
+  stepStreamedText: boolean;
+  stepStreamedThinking: boolean;
   emittedFinalMessage: boolean;
   sessionId: string | null;
   toolNamesById: Map<string, string>;
@@ -692,12 +740,28 @@ export function createWorkBuddyStreamState(): WorkBuddyStreamState {
     accumulatedText: '',
     sawStreamDelta: false,
     sawStreamThinking: false,
+    stepStreamedText: false,
+    stepStreamedThinking: false,
     emittedFinalMessage: false,
     sessionId: null,
     toolNamesById: new Map(),
     hadError: false,
     lastErrorText: null
   };
+}
+
+export function flushWorkBuddyStepStreams(
+  state: WorkBuddyStreamState,
+  ctx: AdapterRunContext
+): void {
+  if (state.stepStreamedThinking) {
+    ctx.emitDelta?.({ channel: 'thought', title: 'Thinking', delta: '', done: true });
+    state.stepStreamedThinking = false;
+  }
+  if (state.stepStreamedText) {
+    ctx.emitDelta?.({ channel: 'message', title: 'WorkBuddy', delta: '', done: true });
+    state.stepStreamedText = false;
+  }
 }
 
 export function processWorkBuddyStreamLine(
@@ -737,6 +801,11 @@ export function processWorkBuddyStreamLine(
   }
 
   if (type === 'stream_event') {
+    const parentToolUseId =
+      typeof obj.parent_tool_use_id === 'string' && obj.parent_tool_use_id
+        ? obj.parent_tool_use_id
+        : undefined;
+    if (parentToolUseId) return;
     const ev = (obj.event ?? {}) as Record<string, unknown>;
     const evType = String(ev.type ?? '');
     if (evType === 'content_block_delta') {
@@ -744,9 +813,15 @@ export function processWorkBuddyStreamLine(
       const deltaType = String(delta.type ?? '');
       if (deltaType === 'thinking_delta' && typeof delta.thinking === 'string') {
         state.sawStreamThinking = true;
+        state.stepStreamedThinking = true;
         ctx.emitDelta?.({ channel: 'thought', title: 'Thinking', delta: delta.thinking });
       } else if (deltaType === 'text_delta' && typeof delta.text === 'string') {
+        if (state.stepStreamedThinking) {
+          ctx.emitDelta?.({ channel: 'thought', title: 'Thinking', delta: '', done: true });
+          state.stepStreamedThinking = false;
+        }
         state.sawStreamDelta = true;
+        state.stepStreamedText = true;
         state.accumulatedText += delta.text;
         ctx.emitDelta?.({ channel: 'message', title: 'WorkBuddy', delta: delta.text });
       }
@@ -760,25 +835,59 @@ export function processWorkBuddyStreamLine(
       ? (msg.content as Array<Record<string, unknown>>)
       : [];
     const parentToolUseId =
-      typeof obj.parent_tool_use_id === 'string' ? obj.parent_tool_use_id : undefined;
+      typeof obj.parent_tool_use_id === 'string' && obj.parent_tool_use_id
+        ? obj.parent_tool_use_id
+        : undefined;
 
     for (const block of content) {
       const bType = String(block.type ?? '');
       if (bType === 'thinking' && typeof block.thinking === 'string' && block.thinking.trim()) {
-        if (!state.sawStreamThinking) {
+        if (parentToolUseId) {
           ctx.emit({
             type: 'thought',
             title: 'Thinking',
             content: block.thinking,
-            meta: parentToolUseId ? { parentToolUseId } : undefined
+            meta: { parentToolUseId }
+          });
+        } else if (state.stepStreamedThinking) {
+          ctx.emitDelta?.({ channel: 'thought', title: 'Thinking', delta: '', done: true });
+          state.stepStreamedThinking = false;
+        } else {
+          ctx.emit({
+            type: 'thought',
+            title: 'Thinking',
+            content: block.thinking
           });
         }
       } else if (bType === 'text' && typeof block.text === 'string' && block.text) {
-        if (!state.sawStreamDelta) {
+        if (parentToolUseId) {
+          ctx.emit({
+            type: 'message',
+            title: 'WorkBuddy',
+            content: block.text,
+            meta: { parentToolUseId }
+          });
+        } else if (state.stepStreamedText) {
+          ctx.emitDelta?.({ channel: 'message', title: 'WorkBuddy', delta: '', done: true });
+          state.stepStreamedText = false;
+          state.emittedFinalMessage = true;
+        } else {
+          if (state.stepStreamedThinking) {
+            ctx.emitDelta?.({ channel: 'thought', title: 'Thinking', delta: '', done: true });
+            state.stepStreamedThinking = false;
+          }
           state.accumulatedText += block.text;
-          ctx.emitDelta?.({ channel: 'message', title: 'WorkBuddy', delta: block.text });
+          state.emittedFinalMessage = true;
+          ctx.emit({
+            type: 'message',
+            title: 'WorkBuddy',
+            content: block.text
+          });
         }
       } else if (bType === 'tool_use') {
+        if (!parentToolUseId) {
+          flushWorkBuddyStepStreams(state, ctx);
+        }
         const rawToolName = String(block.name ?? 'tool');
         const toolCallId = String(block.id ?? `wb-tool-${Date.now()}`);
         const rawInput = (block.input ?? {}) as Record<string, unknown>;
@@ -793,25 +902,32 @@ export function processWorkBuddyStreamLine(
             ? (rawInput.params as Record<string, unknown>)
             : rawInput;
         state.toolNamesById.set(toolCallId, toolName);
-        const acpKind = normalizeAcpToolKind(toolName);
+        const acpKind = normalizeAcpToolKind(null, toolName);
         const locations = extractToolLocations(input);
         const isSubagent =
           toolName === 'Agent' ||
           toolName === 'Task' ||
           toolName.toLowerCase().includes('phasor_delegate_agents') ||
           toolName.toLowerCase().includes('phasor_spawn_worker');
+        const serializedContent = serializeToolPayloadSafely(toolName, input, 1800);
+        let safeRawInput: unknown = serializedContent;
+        try {
+          safeRawInput = JSON.parse(serializedContent);
+        } catch {
+          safeRawInput = serializedContent;
+        }
 
         ctx.emit({
           type: 'tool_call',
           title: toolName,
-          content: JSON.stringify(input, null, 2),
+          content: serializedContent,
           filePath: locations[0]?.path,
           meta: {
             toolName,
             toolCallId,
             acpKind,
             locations,
-            rawInput: input,
+            rawInput: safeRawInput,
             ...(parentToolUseId ? { parentToolUseId } : {}),
             ...(isSubagent
               ? {
@@ -834,14 +950,18 @@ export function processWorkBuddyStreamLine(
       ? (msg.content as Array<Record<string, unknown>>)
       : [];
     const parentToolUseId =
-      typeof obj.parent_tool_use_id === 'string' ? obj.parent_tool_use_id : undefined;
+      typeof obj.parent_tool_use_id === 'string' && obj.parent_tool_use_id
+        ? obj.parent_tool_use_id
+        : undefined;
 
     for (const block of content) {
       if (block.type === 'tool_result') {
         const toolCallId = String(block.tool_use_id ?? '');
         const toolName = state.toolNamesById.get(toolCallId) ?? 'tool';
         const rawContent =
-          typeof block.content === 'string' ? block.content : JSON.stringify(block.content ?? '');
+          typeof block.content === 'string'
+            ? block.content
+            : serializeToolPayloadSafely(toolName, block.content ?? '', 4000);
         ctx.emit({
           type: 'tool_result',
           title: toolName,
@@ -849,8 +969,8 @@ export function processWorkBuddyStreamLine(
           meta: {
             toolName,
             toolCallId,
-            acpKind: normalizeAcpToolKind(toolName),
-            isError: Boolean(block.is_error),
+            acpKind: normalizeAcpToolKind(null, toolName),
+            hasError: Boolean(block.is_error),
             ...(parentToolUseId ? { parentToolUseId } : {})
           }
         });
@@ -860,6 +980,7 @@ export function processWorkBuddyStreamLine(
   }
 
   if (type === 'result') {
+    flushWorkBuddyStepStreams(state, ctx);
     const usage = (obj.usage ?? {}) as Record<string, unknown>;
     const modelUsage = (obj.modelUsage ?? {}) as Record<string, Record<string, unknown>>;
     const firstModelStats = Object.values(modelUsage)[0];
@@ -893,12 +1014,32 @@ export function processWorkBuddyStreamLine(
       } else {
         ctx.emit({ type: 'error', title: 'WorkBuddy Error', content: errText });
       }
-    } else if (resultText && !state.accumulatedText.trim() && !state.sawStreamDelta) {
+    } else if (resultText && !state.accumulatedText.trim() && !state.emittedFinalMessage) {
       state.accumulatedText = resultText;
       state.emittedFinalMessage = true;
       ctx.emit({ type: 'message', title: 'WorkBuddy', content: resultText });
     }
   }
+}
+
+export function mergeWorkBuddyNoProxy(
+  envOverrides: Record<string, string>,
+  hostEnv: NodeJS.ProcessEnv = process.env
+): string {
+  const defaultNoProxy =
+    'localhost,127.0.0.1,::1,.workbuddy.cn,www.workbuddy.cn,.codebuddy.cn,www.codebuddy.cn,.tencent.com';
+  const rawParts = [
+    envOverrides.NO_PROXY,
+    envOverrides.no_proxy,
+    hostEnv.NO_PROXY,
+    hostEnv.no_proxy,
+    defaultNoProxy
+  ]
+    .filter(Boolean)
+    .flatMap((v) => String(v).split(','))
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return [...new Set(rawParts)].join(',');
 }
 
 export const workbuddyAdapter: AgentAdapter = {
@@ -960,21 +1101,23 @@ export const workbuddyAdapter: AgentAdapter = {
       ) {
         unsetEnvKeys.push('CODEBUDDY_API_KEY', 'CODEBUDDY_AUTH_TOKEN');
       }
-      const defaultNoProxy =
-        'localhost,127.0.0.1,::1,.workbuddy.cn,www.workbuddy.cn,.codebuddy.cn,www.codebuddy.cn,.tencent.com';
-      const mergedNoProxy = [process.env.NO_PROXY, process.env.no_proxy, defaultNoProxy]
-        .filter(Boolean)
-        .join(',');
+      const mergedNoProxy = mergeWorkBuddyNoProxy(ctx.envOverrides);
       effectiveCtx = {
         ...ctx,
         envOverrides: {
           CODEBUDDY_CONFIG_DIR: path.join(os.homedir(), '.workbuddy'),
+          ...ctx.envOverrides,
+          ...(slotAuth?.accessToken && !ctx.envOverrides.CODEBUDDY_AUTH_TOKEN
+            ? { CODEBUDDY_AUTH_TOKEN: slotAuth.accessToken }
+            : {}),
           NO_PROXY: mergedNoProxy,
-          no_proxy: mergedNoProxy,
-          ...(slotAuth?.accessToken ? { CODEBUDDY_AUTH_TOKEN: slotAuth.accessToken } : {}),
-          ...ctx.envOverrides
+          no_proxy: mergedNoProxy
         }
       };
+    }
+
+    if (effectiveCtx.signal.aborted) {
+      throw new Error('Run cancelled by user');
     }
 
     ctx.onTransportUsed?.('stream-json');
@@ -998,6 +1141,10 @@ export const workbuddyAdapter: AgentAdapter = {
     }
     if (effectiveCtx.model && effectiveCtx.model !== 'auto') {
       args.push('--model', effectiveCtx.model);
+    }
+    if (effectiveCtx.reasoningEffort) {
+      const mappedEffort = WORKBUDDY_EFFORT_MAP[effectiveCtx.reasoningEffort] ?? 'high';
+      args.push('--effort', mappedEffort);
     }
     if (effectiveCtx.resumeSessionId) {
       args.push('--resume', effectiveCtx.resumeSessionId);
@@ -1024,7 +1171,7 @@ export const workbuddyAdapter: AgentAdapter = {
     };
     if (effectiveCtx.signal.aborted) {
       onAbort();
-      return;
+      throw new Error('Run cancelled by user');
     }
     effectiveCtx.signal.addEventListener('abort', onAbort, { once: true });
 
@@ -1050,19 +1197,10 @@ export const workbuddyAdapter: AgentAdapter = {
     effectiveCtx.signal.removeEventListener('abort', onAbort);
     rlOut.close();
     rlErr.close();
+    flushWorkBuddyStepStreams(state, effectiveCtx);
 
     if (effectiveCtx.signal.aborted) {
-      return;
-    }
-
-    if (state.sawStreamDelta) {
-      effectiveCtx.emitDelta?.({ channel: 'message', title: 'WorkBuddy', delta: '', done: true });
-    } else if (state.accumulatedText.trim() && !state.hadError && !state.emittedFinalMessage) {
-      effectiveCtx.emit({
-        type: 'message',
-        title: 'WorkBuddy',
-        content: state.accumulatedText.trim()
-      });
+      throw new Error('Run cancelled by user');
     }
 
     if (state.hadError || (exitCode !== null && exitCode !== 0)) {

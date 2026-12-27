@@ -1,6 +1,11 @@
 import { type ChildProcessWithoutNullStreams, spawn } from 'node:child_process';
 import readline from 'node:readline';
-import { buildSubprocessEnv, killChildProcessTree, resolveSpawnTarget } from '../process-helper.js';
+import {
+  buildSubprocessEnv,
+  killChildProcessTree,
+  normalizeWindowsShellSpawn,
+  resolveSpawnTarget
+} from '../process-helper.js';
 
 export interface JsonRpcMessage {
   jsonrpc?: string;
@@ -16,6 +21,7 @@ export interface JsonRpcClientOptions {
   args: string[];
   cwd: string;
   envOverrides?: Record<string, string>;
+  unsetEnvKeys?: string[];
   label: string;
   onNotification?: (method: string, params: Record<string, unknown>) => void;
   onServerRequest?: (
@@ -44,15 +50,17 @@ export class JsonRpcStdioClient {
   private closed = false;
 
   constructor(options: JsonRpcClientOptions) {
-    const target = resolveSpawnTarget(options.command, options.args);
+    const rawTarget = resolveSpawnTarget(options.command, options.args);
+    const target = normalizeWindowsShellSpawn(rawTarget.command, rawTarget.args, rawTarget.shell);
     const spawnEnvOverrides =
       target.command === process.execPath && process.versions.electron
         ? { ...(options.envOverrides ?? {}), ELECTRON_RUN_AS_NODE: '1' }
         : options.envOverrides;
     this.child = spawn(target.command, target.args, {
       cwd: options.cwd,
-      env: buildSubprocessEnv(spawnEnvOverrides),
+      env: buildSubprocessEnv(spawnEnvOverrides, options.unsetEnvKeys),
       shell: target.shell,
+      ...(target.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
       detached: process.platform !== 'win32',
       windowsHide: true,
       stdio: ['pipe', 'pipe', 'pipe']

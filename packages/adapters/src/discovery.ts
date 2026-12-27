@@ -22,6 +22,7 @@ import {
   buildSubprocessEnv,
   clearResolvedBinaryCache,
   killChildProcessTree,
+  normalizeWindowsShellSpawn,
   resolveCommand,
   resolveSpawnTarget
 } from './process-helper.js';
@@ -30,6 +31,7 @@ import {
   fetchWorkBuddyResourceSummary,
   findAnyCodeBuddySlotAuth,
   findAnyWorkBuddySlotAuth,
+  readCodeBuddySlotAuth,
   readWorkBuddyLocalCatalog,
   resolveWorkBuddyCliPath,
   resolveWorkBuddyVersion
@@ -41,27 +43,95 @@ interface DiscoveryCacheEntry {
 }
 
 const EFFORT_ORDER: ReasoningEffort[] = ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
-let discoveryCache: DiscoveryCacheEntry | null = null;
+const discoveryCache = new Map<string, DiscoveryCacheEntry>();
+const discoveryInFlight = new Map<string, Promise<AgentDetection[]>>();
+let latestDiscoveryAgents: AgentDetection[] | null = null;
 let cacheFilePath: string | null = null;
 const CACHE_TTL_MS = 60_000;
+const MAX_DISCOVERY_CACHE_ENTRIES = 24;
+
+function stableHashEnvOptions(
+  activeEnvByAgent?: Partial<Record<AgentId, Record<string, string>>>,
+  allProfileEnvsByAgent?: Partial<Record<AgentId, Array<Record<string, string>>>>
+): string {
+  const normalizeRecord = (rec?: Record<string, string>): Record<string, string> => {
+    if (!rec) return {};
+    const out: Record<string, string> = {};
+    for (const key of Object.keys(rec).sort()) {
+      const val = rec[key];
+      if (val !== undefined) out[key] = val;
+    }
+    return out;
+  };
+  const active: Record<string, Record<string, string>> = {};
+  if (activeEnvByAgent) {
+    for (const agentId of Object.keys(activeEnvByAgent).sort()) {
+      active[agentId] = normalizeRecord(activeEnvByAgent[agentId as AgentId]);
+    }
+  }
+  const all: Record<string, Array<Record<string, string>>> = {};
+  if (allProfileEnvsByAgent) {
+    for (const agentId of Object.keys(allProfileEnvsByAgent).sort()) {
+      const entries = allProfileEnvsByAgent[agentId as AgentId];
+      if (Array.isArray(entries)) {
+        all[agentId] = entries.map((e) => normalizeRecord(e));
+      }
+    }
+  }
+  return crypto
+    .createHash('sha256')
+    .update(JSON.stringify({ active, all }))
+    .digest('hex')
+    .slice(0, 16);
+}
+
+function buildDiscoveryCacheKey(
+  adapters: AgentAdapter[],
+  opts?: {
+    allowAntigravityCliProbe?: boolean;
+    activeEnvByAgent?: Partial<Record<AgentId, Record<string, string>>>;
+    allProfileEnvsByAgent?: Partial<Record<AgentId, Array<Record<string, string>>>>;
+    dismissedAccountIds?: string[];
+  }
+): string {
+  const adapterIds = adapters.map((a) => a.id).join(',');
+  const allowAgy = opts?.allowAntigravityCliProbe ? '1' : '0';
+  const activeEnvHash = stableHashEnvOptions(opts?.activeEnvByAgent, opts?.allProfileEnvsByAgent);
+  const dismissedIds = [...(opts?.dismissedAccountIds ?? [])].sort().join(',');
+  return `${adapterIds}|${allowAgy}|${activeEnvHash}|${dismissedIds}`;
+}
+
+function isExpiredSlotAuthFile(filePath: string): boolean {
+  const raw = readJsonSafe<{ expiresAt?: unknown }>(filePath);
+  return typeof raw?.expiresAt === 'number' && raw.expiresAt <= Date.now();
+}
+
+export function clearDiscoveryCache(): void {
+  discoveryCache.clear();
+  discoveryInFlight.clear();
+  latestDiscoveryAgents = null;
+}
 
 export function setDiscoveryCacheFile(filePath: string): void {
+  const changed = cacheFilePath !== filePath;
   cacheFilePath = filePath;
-  if (!discoveryCache && fs.existsSync(filePath)) {
+  if ((changed || !latestDiscoveryAgents) && fs.existsSync(filePath)) {
     const cached = readJsonSafe<{ agents?: AgentDetection[] } | AgentDetection[]>(filePath);
     const list = Array.isArray(cached) ? cached : cached?.agents;
     if (Array.isArray(list) && list.length > 0) {
-      discoveryCache = { agents: list, expiresAt: Date.now() + CACHE_TTL_MS };
+      latestDiscoveryAgents = list;
+      const defaultKey = `${list.map((a) => a.id).join(',')}|0|${stableHashEnvOptions()}|`;
+      discoveryCache.set(defaultKey, { agents: list, expiresAt: Date.now() + CACHE_TTL_MS });
     }
   }
 }
 
 export function getCachedAgents(): AgentDetection[] | null {
-  return discoveryCache?.agents ?? null;
+  return latestDiscoveryAgents;
 }
 
 export function getCachedDefaultModel(agentId: AgentId): string | null {
-  return discoveryCache?.agents.find((a) => a.id === agentId)?.defaultModel ?? null;
+  return latestDiscoveryAgents?.find((a) => a.id === agentId)?.defaultModel ?? null;
 }
 
 function readJsonSafe<T>(filePath: string): T | null {
@@ -117,10 +187,12 @@ function runQuickCommand(
   unsetKeys: string[] = []
 ): Promise<{ code: number | null; stdout: string; stderr: string }> {
   return new Promise((resolve) => {
-    const target = resolveSpawnTarget(command, args);
+    const rawTarget = resolveSpawnTarget(command, args);
+    const target = normalizeWindowsShellSpawn(rawTarget.command, rawTarget.args, rawTarget.shell);
     const child = spawn(target.command, target.args, {
       env: buildSubprocessEnv(envOverrides, unsetKeys),
       shell: target.shell,
+      ...(target.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
       windowsHide: true,
       stdio: ['ignore', 'pipe', 'pipe']
     });
@@ -273,12 +345,15 @@ async function probeCodex(
   let quotaWindowSecondary: QuotaWindow | null = null;
   let quotaResetCards: QuotaResetCardInfo | null = null;
   let planType: string | null = null;
+  let rpcLimitsOk = false;
 
   await new Promise<void>((resolve) => {
-    const target = resolveSpawnTarget('codex', ['-c', 'mcp_servers={}', 'app-server']);
+    const rawTarget = resolveSpawnTarget('codex', ['-c', 'mcp_servers={}', 'app-server']);
+    const target = normalizeWindowsShellSpawn(rawTarget.command, rawTarget.args, rawTarget.shell);
     const child = spawn(target.command, target.args, {
       env: buildSubprocessEnv(envOverrides),
       shell: target.shell,
+      ...(target.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
       windowsHide: true,
       stdio: ['pipe', 'pipe', 'pipe']
     });
@@ -301,6 +376,7 @@ async function probeCodex(
     const timer = setTimeout(finish, 7000);
 
     child.on('error', finish);
+    child.on('close', finish);
     child.stdout.on('data', (chunk: Buffer) => {
       buf += chunk.toString('utf8');
       const lines = buf.split(/\r?\n/);
@@ -311,6 +387,7 @@ async function probeCodex(
           const msg = JSON.parse(line) as {
             id?: number;
             result?: Record<string, unknown>;
+            error?: { message?: string };
           };
           if (msg.id === 1) {
             child.stdin.write(
@@ -355,43 +432,48 @@ async function probeCodex(
             gotModels = true;
             if (gotLimits) finish();
           } else if (msg.id === 3) {
-            const rateLimits = msg.result?.rateLimits as
-              | {
-                  primary?: {
-                    usedPercent?: number;
-                    windowDurationMins?: number;
-                    resetsAt?: number;
-                  };
-                  secondary?: {
-                    usedPercent?: number;
-                    windowDurationMins?: number;
-                    resetsAt?: number;
-                  };
-                  planType?: string;
-                }
-              | undefined;
-            if (typeof rateLimits?.primary?.usedPercent === 'number') {
-              liveQuotaPercent = rateLimits.primary.usedPercent;
-              quotaWindowPrimary = {
-                usedPercent: rateLimits.primary.usedPercent,
-                windowMins: rateLimits.primary.windowDurationMins ?? 300,
-                resetsAt: rateLimits.primary.resetsAt ?? null
-              };
-            }
-            if (typeof rateLimits?.secondary?.usedPercent === 'number') {
-              quotaWindowSecondary = {
-                usedPercent: rateLimits.secondary.usedPercent,
-                windowMins: rateLimits.secondary.windowDurationMins ?? 10080,
-                resetsAt: rateLimits.secondary.resetsAt ?? null
-              };
-            }
-            if (typeof rateLimits?.planType === 'string') {
-              planType = rateLimits.planType;
-            }
-            if ('rateLimitResetCredits' in (msg.result ?? {})) {
-              quotaResetCards = parseCodexResetCredits(msg.result?.rateLimitResetCredits);
-            } else {
-              quotaResetCards = parseCodexResetCredits(null);
+            if (!msg.error) {
+              const rateLimits = msg.result?.rateLimits as
+                | {
+                    primary?: {
+                      usedPercent?: number;
+                      windowDurationMins?: number;
+                      resetsAt?: number;
+                    };
+                    secondary?: {
+                      usedPercent?: number;
+                      windowDurationMins?: number;
+                      resetsAt?: number;
+                    };
+                    planType?: string;
+                  }
+                | undefined;
+              if (rateLimits) {
+                rpcLimitsOk = true;
+              }
+              if (typeof rateLimits?.primary?.usedPercent === 'number') {
+                liveQuotaPercent = rateLimits.primary.usedPercent;
+                quotaWindowPrimary = {
+                  usedPercent: rateLimits.primary.usedPercent,
+                  windowMins: rateLimits.primary.windowDurationMins ?? 300,
+                  resetsAt: rateLimits.primary.resetsAt ?? null
+                };
+              }
+              if (typeof rateLimits?.secondary?.usedPercent === 'number') {
+                quotaWindowSecondary = {
+                  usedPercent: rateLimits.secondary.usedPercent,
+                  windowMins: rateLimits.secondary.windowDurationMins ?? 10080,
+                  resetsAt: rateLimits.secondary.resetsAt ?? null
+                };
+              }
+              if (typeof rateLimits?.planType === 'string') {
+                planType = rateLimits.planType;
+              }
+              if ('rateLimitResetCredits' in (msg.result ?? {})) {
+                quotaResetCards = parseCodexResetCredits(msg.result?.rateLimitResetCredits);
+              } else {
+                quotaResetCards = parseCodexResetCredits(null);
+              }
             }
             gotLimits = true;
             if (gotModels) finish();
@@ -440,8 +522,18 @@ async function probeCodex(
 
   // Discover local Codex account from active auth.json JWT
   const accounts: DetectedAccount[] = [];
-  const auth = readJsonSafe<{ auth_mode?: string; tokens?: { id_token?: string } }>(
-    path.join(codexHome, 'auth.json')
+  const auth = readJsonSafe<{
+    auth_mode?: string;
+    OPENAI_API_KEY?: string;
+    tokens?: { id_token?: string; access_token?: string };
+  }>(path.join(codexHome, 'auth.json'));
+  const hasAuthJsonCreds = Boolean(
+    auth?.tokens?.id_token || auth?.tokens?.access_token || auth?.OPENAI_API_KEY?.trim()
+  );
+  const explicitCodexHome = Boolean(envOverrides.CODEX_HOME?.trim());
+  const hasApiKey = Boolean(
+    envOverrides.OPENAI_API_KEY?.trim() ||
+      (!explicitCodexHome && process.env.OPENAI_API_KEY?.trim())
   );
   const jwt = decodeJwtPayload(auth?.tokens?.id_token);
   const activeEmail = typeof jwt?.email === 'string' ? jwt.email : null;
@@ -465,6 +557,12 @@ async function probeCodex(
     });
   }
 
+  const rpcAuthConfirmed =
+    rpcLimitsOk && (liveQuotaPercent !== null || Boolean(planType) || quotaWindowPrimary !== null);
+  const authenticated = Boolean(
+    accounts.length > 0 || hasAuthJsonCreds || hasApiKey || rpcAuthConfirmed
+  );
+
   const finalModels = liveModels.length > 0 ? liveModels : base.models;
   const finalDefault = defaultModel ?? finalModels[0]?.id ?? base.defaultModel;
   const activeLabel = accounts.find((a) => a.isActive)?.label ?? accounts[0]?.label ?? null;
@@ -475,7 +573,7 @@ async function probeCodex(
 
   return {
     ...base,
-    authStatus: 'ready',
+    authStatus: authenticated ? 'ready' : 'unauthenticated',
     accounts,
     activeAccountLabel: activeLabel,
     hasQuotaData:
@@ -484,7 +582,9 @@ async function probeCodex(
     quotaWindowPrimary,
     quotaWindowSecondary,
     quotaResetCards: quotaResetCards ?? parseCodexResetCredits(null),
-    statusDetail: detailParts.join(' · ') || 'Codex CLI Ready',
+    statusDetail: authenticated
+      ? detailParts.join(' · ') || 'Codex CLI Ready'
+      : '需通过 codex login 登录 ChatGPT 账号或配置 OPENAI_API_KEY',
     models: finalModels,
     defaultModel: finalDefault
   };
@@ -724,9 +824,7 @@ export function parsePiListModelsOutput(
   return rows;
 }
 
-export function extractPiEnvProviders(
-  env: Record<string, string | undefined>
-): Array<{
+export function extractPiEnvProviders(env: Record<string, string | undefined>): Array<{
   providerId: string;
   label: string;
   envKey: string;
@@ -1274,13 +1372,36 @@ function groupAntigravityModels(
   return grouped;
 }
 
-let agyProbeCache: { result: AgentDetection; expiresAt: number } | null = null;
-let agyProbeInFlight: Promise<AgentDetection> | null = null;
+let agyProbeCache: { slotKey: string; result: AgentDetection; expiresAt: number } | null = null;
+let agyProbeInFlight: { slotKey: string; promise: Promise<AgentDetection> } | null = null;
 const AGY_PROBE_TTL_MS = 2 * 60_000;
 
-function buildPassiveAntigravityDetection(base: AgentDetection): AgentDetection {
+function readAntigravityMeta(envOverrides: Record<string, string> = {}): {
+  verified?: { email?: string };
+  emailHint?: string;
+} | null {
+  const slotDir = envOverrides.PHASOR_AGY_SLOT_DIR?.trim();
+  if (slotDir) {
+    const slotMeta = readJsonSafe<{
+      verified?: { email?: string };
+      emailHint?: string;
+    }>(path.join(slotDir, 'antigravity-acp-meta.json'));
+    if (slotMeta) return slotMeta;
+  }
+  return readJsonSafe<{
+    verified?: { email?: string };
+    emailHint?: string;
+  }>(path.join(os.homedir(), '.gemini', 'antigravity-acp-meta.json'));
+}
+
+function buildPassiveAntigravityDetection(
+  base: AgentDetection,
+  envOverrides: Record<string, string> = {}
+): AgentDetection {
+  const slotKey = envOverrides.PHASOR_AGY_SLOT_DIR?.trim() ?? '';
   const cached =
-    agyProbeCache?.result ?? discoveryCache?.agents.find((a) => a.id === 'antigravity') ?? null;
+    (agyProbeCache && agyProbeCache.slotKey === slotKey ? agyProbeCache.result : null) ??
+    (!slotKey ? (latestDiscoveryAgents?.find((a) => a.id === 'antigravity') ?? null) : null);
   if (cached) {
     return {
       ...cached,
@@ -1288,11 +1409,7 @@ function buildPassiveAntigravityDetection(base: AgentDetection): AgentDetection 
       version: base.version ?? cached.version
     };
   }
-  const home = os.homedir();
-  const meta = readJsonSafe<{
-    verified?: { email?: string };
-    emailHint?: string;
-  }>(path.join(home, '.gemini', 'antigravity-acp-meta.json'));
+  const meta = readAntigravityMeta(envOverrides);
   const email = meta?.verified?.email || meta?.emailHint || null;
   const accounts: DetectedAccount[] = email
     ? [
@@ -1324,24 +1441,33 @@ async function probeAntigravity(
   bypassCache = false
 ): Promise<AgentDetection> {
   if (!allowCliProbe) {
-    return buildPassiveAntigravityDetection(base);
+    return buildPassiveAntigravityDetection(base, envOverrides);
   }
-  if (!bypassCache && agyProbeCache && Date.now() < agyProbeCache.expiresAt) {
+  const slotKey = envOverrides.PHASOR_AGY_SLOT_DIR?.trim() ?? '';
+  if (
+    !bypassCache &&
+    agyProbeCache &&
+    agyProbeCache.slotKey === slotKey &&
+    Date.now() < agyProbeCache.expiresAt
+  ) {
     return { ...agyProbeCache.result, ...pickLifecycleFields(base) };
   }
-  if (agyProbeInFlight) {
-    const shared = await agyProbeInFlight;
+  if (agyProbeInFlight && agyProbeInFlight.slotKey === slotKey) {
+    const shared = await agyProbeInFlight.promise;
     return { ...shared, ...pickLifecycleFields(base) };
   }
-  agyProbeInFlight = probeAntigravityUncached(base, envOverrides)
+  const promise = probeAntigravityUncached(base, envOverrides)
     .then((probed) => {
-      agyProbeCache = { result: probed, expiresAt: Date.now() + AGY_PROBE_TTL_MS };
+      agyProbeCache = { slotKey, result: probed, expiresAt: Date.now() + AGY_PROBE_TTL_MS };
       return probed;
     })
     .finally(() => {
-      agyProbeInFlight = null;
+      if (agyProbeInFlight?.promise === promise) {
+        agyProbeInFlight = null;
+      }
     });
-  return agyProbeInFlight;
+  agyProbeInFlight = { slotKey, promise };
+  return promise;
 }
 
 function pickLifecycleFields(base: AgentDetection): Partial<AgentDetection> {
@@ -1365,7 +1491,6 @@ async function probeAntigravityUncached(
   base: AgentDetection,
   envOverrides: Record<string, string> = {}
 ): Promise<AgentDetection> {
-  const home = os.homedir();
   // Run sequentially rather than concurrently so two agy language servers never contend
   // over ~/.gemini/antigravity-cli state files or shared OS keyring tokens.
   const modelsRes = await runQuickCommand('agy', ['models'], 9000, envOverrides);
@@ -1422,10 +1547,7 @@ async function probeAntigravityUncached(
     }
   }
 
-  const meta = readJsonSafe<{
-    verified?: { email?: string };
-    emailHint?: string;
-  }>(path.join(home, '.gemini', 'antigravity-acp-meta.json'));
+  const meta = readAntigravityMeta(envOverrides);
   const email = meta?.verified?.email || meta?.emailHint || null;
   const accounts: DetectedAccount[] = [];
   if (!needsLogin) {
@@ -1507,12 +1629,28 @@ async function probeGemini(
     });
   }
 
+  const explicitGemHome = Boolean(envOverrides.GEMINI_CLI_HOME?.trim());
+  const oauthCreds = readJsonSafe<Record<string, unknown>>(
+    path.join(gemRoot, '.gemini', 'oauth_creds.json')
+  );
+  const hasLocalOauthCreds = Boolean(oauthCreds && Object.keys(oauthCreds).length > 0);
+  const hasApiKey = Boolean(
+    envOverrides.GEMINI_API_KEY?.trim() ||
+      envOverrides.GOOGLE_API_KEY?.trim() ||
+      (!explicitGemHome &&
+        (process.env.GEMINI_API_KEY?.trim() || process.env.GOOGLE_API_KEY?.trim()))
+  );
+
   let authError: string | null = null;
+  let sessionOk = false;
+  let stderrText = '';
   await new Promise<void>((resolve) => {
-    const target = resolveSpawnTarget('gemini', ['--acp']);
+    const rawTarget = resolveSpawnTarget('gemini', ['--acp']);
+    const target = normalizeWindowsShellSpawn(rawTarget.command, rawTarget.args, rawTarget.shell);
     const child = spawn(target.command, target.args, {
       env: buildSubprocessEnv(envOverrides),
       shell: target.shell,
+      ...(target.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
       windowsHide: true,
       stdio: ['pipe', 'pipe', 'pipe']
     });
@@ -1532,6 +1670,10 @@ async function probeGemini(
     };
     const timer = setTimeout(finish, 4000);
     child.on('error', finish);
+    child.on('close', finish);
+    child.stderr.on('data', (chunk: Buffer) => {
+      stderrText += chunk.toString('utf8');
+    });
     child.stdout.on('data', (chunk: Buffer) => {
       buf += chunk.toString('utf8');
       const lines = buf.split(/\r?\n/);
@@ -1552,6 +1694,8 @@ async function probeGemini(
           } else if (msg.id === 2) {
             if (msg.error?.message) {
               authError = msg.error.message;
+            } else {
+              sessionOk = true;
             }
             finish();
           }
@@ -1592,7 +1736,14 @@ async function probeGemini(
     }
   }
 
-  const unauth = Boolean(authError && /api key|auth|sign in/i.test(authError));
+  const combinedErr = `${authError ?? ''}\n${stderrText}`;
+  const hasAuthError = Boolean(
+    combinedErr.trim() &&
+      /api[\s_-]?key|auth|sign[\s_-]?in|login|credential|unauthenticated|unauthorized/i.test(
+        combinedErr
+      )
+  );
+  const unauth = hasAuthError || (!sessionOk && !hasLocalOauthCreds && !hasApiKey);
   const activeLabel = accounts[0]?.label ?? null;
 
   return {
@@ -1846,17 +1997,24 @@ async function probeWorkBuddy(
   const wbDir = path.join(os.homedir(), '.workbuddy');
   const version = resolveWorkBuddyVersion();
   const catalog = readWorkBuddyLocalCatalog(wbDir);
-  const slotFound = findAnyWorkBuddySlotAuth(activeEnv?.PHASOR_WORKBUDDY_AUTH_DIR);
+  const explicitSlotDir = activeEnv?.PHASOR_WORKBUDDY_AUTH_DIR?.trim() || null;
+  const slotFound = findAnyWorkBuddySlotAuth(explicitSlotDir);
   const slotAuth =
     slotFound?.auth ??
     (activeEnv?.CODEBUDDY_AUTH_TOKEN?.trim()
       ? { accessToken: activeEnv.CODEBUDDY_AUTH_TOKEN.trim(), domain: 'https://www.workbuddy.cn' }
       : null);
-  const slotAuthDir = slotFound?.slotDir ?? activeEnv?.PHASOR_WORKBUDDY_AUTH_DIR;
+  const slotAuthDir = slotFound?.slotDir ?? explicitSlotDir ?? undefined;
   const hasApiKey = Boolean(
-    activeEnv?.CODEBUDDY_API_KEY?.trim() || process.env.CODEBUDDY_API_KEY?.trim()
+    activeEnv?.CODEBUDDY_API_KEY?.trim() ||
+      (!explicitSlotDir && process.env.CODEBUDDY_API_KEY?.trim())
   );
-  const hasKeyblob = fs.existsSync(path.join(wbDir, 'keyblob'));
+  const hasKeyblob = !explicitSlotDir && fs.existsSync(path.join(wbDir, 'keyblob'));
+  const hasExpiredSlotToken = Boolean(
+    explicitSlotDir &&
+      !slotAuth?.accessToken &&
+      isExpiredSlotAuthFile(path.join(explicitSlotDir, 'workbuddy-auth.json'))
+  );
   const authenticated = Boolean(slotAuth?.accessToken || hasApiKey || hasKeyblob);
 
   let resourceSummary = null as Awaited<ReturnType<typeof fetchWorkBuddyResourceSummary>>;
@@ -1986,7 +2144,9 @@ async function probeWorkBuddy(
       ? 'Authenticated via CODEBUDDY_API_KEY'
       : hasKeyblob
         ? `本机账号${catalog.shortUserId ? ` (${catalog.shortUserId})` : ''} · 在「账号」中浏览器登录可实时查看积分余额`
-        : '需在 WorkBuddy 桌面端登录或通过浏览器 OAuth 登录';
+        : hasExpiredSlotToken
+          ? 'WorkBuddy 登录凭证已过期，请重新登录'
+          : '需在 WorkBuddy 桌面端登录或通过浏览器 OAuth 登录';
 
   return {
     ...base,
@@ -2032,15 +2192,18 @@ async function probeCodeBuddy(
       : {})
   };
   let authError: string | null = null;
+  let sessionOk = false;
   const liveModels: AgentModelOption[] = [];
   let liveDefaultModel: string | null = null;
   let userDisplayName: string | null = null;
 
   await new Promise<void>((resolve) => {
-    const target = resolveSpawnTarget('codebuddy', ['--acp']);
+    const rawTarget = resolveSpawnTarget('codebuddy', ['--acp']);
+    const target = normalizeWindowsShellSpawn(rawTarget.command, rawTarget.args, rawTarget.shell);
     const child = spawn(target.command, target.args, {
       env: buildSubprocessEnv(effectiveProbeEnv),
       shell: target.shell,
+      ...(target.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
       windowsHide: true,
       stdio: ['pipe', 'pipe', 'pipe']
     });
@@ -2065,6 +2228,7 @@ async function probeCodeBuddy(
     };
     const timer = setTimeout(finish, 5500);
     child.on('error', finish);
+    child.on('close', finish);
     child.stdout.on('data', (chunk: Buffer) => {
       buf += chunk.toString('utf8');
       const lines = buf.split(/\r?\n/);
@@ -2116,30 +2280,35 @@ async function probeCodeBuddy(
           } else if (msg.id === 2) {
             if (msg.error?.message) {
               authError = msg.error.message;
-            } else if (msg.result?.models?.availableModels) {
-              liveDefaultModel = msg.result.models.currentModelId ?? null;
-              for (const item of msg.result.models.availableModels) {
-                const id = item.modelId?.trim();
-                if (!id) continue;
-                const efforts = (item._meta?.effortOptions ?? [])
-                  .map((o) => o.value ?? '')
-                  .filter((e): e is ReasoningEffort => EFFORT_ORDER.includes(e as ReasoningEffort));
-                const rawCredit = item._meta?.credits?.trim() ?? '';
-                const localizedCredit = rawCredit
-                  ? rawCredit
-                      .replace(/\bcredits?\b/gi, '积分')
-                      .replace(/\s+/g, ' ')
-                      .trim()
-                  : '';
-                const creditHint = localizedCredit ? ` · ${localizedCredit}` : '';
-                liveModels.push({
-                  id,
-                  label: `${item.name?.trim() || id}${creditHint}`,
-                  description: item.description ?? undefined,
-                  isDefault: id === liveDefaultModel,
-                  supportedEfforts:
-                    efforts.length > 0 ? efforts : item._meta?.supportsReasoning ? ['high'] : []
-                });
+            } else {
+              sessionOk = true;
+              if (msg.result?.models?.availableModels) {
+                liveDefaultModel = msg.result.models.currentModelId ?? null;
+                for (const item of msg.result.models.availableModels) {
+                  const id = item.modelId?.trim();
+                  if (!id) continue;
+                  const efforts = (item._meta?.effortOptions ?? [])
+                    .map((o) => o.value ?? '')
+                    .filter((e): e is ReasoningEffort =>
+                      EFFORT_ORDER.includes(e as ReasoningEffort)
+                    );
+                  const rawCredit = item._meta?.credits?.trim() ?? '';
+                  const localizedCredit = rawCredit
+                    ? rawCredit
+                        .replace(/\bcredits?\b/gi, '积分')
+                        .replace(/\s+/g, ' ')
+                        .trim()
+                    : '';
+                  const creditHint = localizedCredit ? ` · ${localizedCredit}` : '';
+                  liveModels.push({
+                    id,
+                    label: `${item.name?.trim() || id}${creditHint}`,
+                    description: item.description ?? undefined,
+                    isDefault: id === liveDefaultModel,
+                    supportedEfforts:
+                      efforts.length > 0 ? efforts : item._meta?.supportsReasoning ? ['high'] : []
+                  });
+                }
               }
             }
             sessionDone = true;
@@ -2175,10 +2344,12 @@ async function probeCodeBuddy(
     );
   });
 
+  const explicitConfigDir = envOverrides.CODEBUDDY_CONFIG_DIR?.trim() || null;
   const unauth = Boolean(authError && /auth|login|sign in|credential/i.test(authError));
   const accounts: DetectedAccount[] = [];
   const hasApiKey = Boolean(
-    envOverrides.CODEBUDDY_API_KEY?.trim() || process.env.CODEBUDDY_API_KEY?.trim()
+    envOverrides.CODEBUDDY_API_KEY?.trim() ||
+      (!explicitConfigDir && process.env.CODEBUDDY_API_KEY?.trim())
   );
   const regionTag =
     envOverrides.CODEBUDDY_INTERNET_ENVIRONMENT?.toLowerCase() === 'external'
@@ -2187,7 +2358,12 @@ async function probeCodeBuddy(
         ? 'iOA'
         : 'CN';
 
-  const cbSlotFound = findAnyCodeBuddySlotAuth(configDir);
+  const cbSlotFound = explicitConfigDir
+    ? findAnyCodeBuddySlotAuth(explicitConfigDir)
+    : (() => {
+        const direct = readCodeBuddySlotAuth(configDir);
+        return direct ? { auth: direct, slotDir: configDir } : findAnyCodeBuddySlotAuth();
+      })();
   const cbSlotAuth =
     cbSlotFound?.auth ??
     (envOverrides.CODEBUDDY_AUTH_TOKEN?.trim()
@@ -2196,6 +2372,21 @@ async function probeCodeBuddy(
           domain: isInternational ? 'https://www.codebuddy.ai' : 'https://www.codebuddy.cn'
         }
       : null);
+  const defaultCbSlotFile = path.join(
+    process.env.PHASOR_DATA_DIR || path.join(os.homedir(), '.phasor'),
+    'accounts',
+    'codebuddy',
+    'default',
+    'codebuddy-auth.json'
+  );
+  const hasExpiredSlotToken = Boolean(
+    !cbSlotAuth?.accessToken &&
+      (isExpiredSlotAuthFile(path.join(explicitConfigDir ?? configDir, 'codebuddy-auth.json')) ||
+        (!explicitConfigDir && isExpiredSlotAuthFile(defaultCbSlotFile)))
+  );
+  const authenticated = Boolean(
+    cbSlotAuth?.accessToken || hasApiKey || (!unauth && !hasExpiredSlotToken && sessionOk)
+  );
 
   let cbResourceSummary = null as Awaited<ReturnType<typeof fetchWorkBuddyResourceSummary>>;
   if (cbSlotAuth?.accessToken) {
@@ -2282,7 +2473,7 @@ async function probeCodeBuddy(
       isActive: true,
       envOverrides: {}
     });
-  } else if (!unauth) {
+  } else if (authenticated) {
     accounts.push({
       id: 'acct-codebuddy-local',
       agentId: 'codebuddy',
@@ -2322,15 +2513,16 @@ async function probeCodeBuddy(
 
   return {
     ...base,
-    authStatus: unauth && !cbSlotAuth?.accessToken ? 'unauthenticated' : 'ready',
+    authStatus: authenticated ? 'ready' : 'unauthenticated',
     accounts,
     activeAccountLabel: activeLabel,
-    statusDetail:
-      unauth && !cbSlotAuth?.accessToken
-        ? '需通过 CodeBuddy 官方浏览器登录或配置 CODEBUDDY_API_KEY'
-        : cbResourceSummary
-          ? `${activeLabel ?? 'CodeBuddy'} · ${cbResourceSummary.tierLabel} · ${cbResourceSummary.summaryText}`
-          : `${activeLabel ?? 'CodeBuddy'} · 在「账号」中浏览器登录可实时查看剩余积分`,
+    statusDetail: !authenticated
+      ? hasExpiredSlotToken
+        ? 'CodeBuddy 登录凭证已过期，请重新登录'
+        : '需通过 CodeBuddy 官方浏览器登录或配置 CODEBUDDY_API_KEY'
+      : cbResourceSummary
+        ? `${activeLabel ?? 'CodeBuddy'} · ${cbResourceSummary.tierLabel} · ${cbResourceSummary.summaryText}`
+        : `${activeLabel ?? 'CodeBuddy'} · 在「账号」中浏览器登录可实时查看剩余积分`,
     hasQuotaData,
     liveQuotaPercent,
     quotaWindowPrimary,
@@ -2820,67 +3012,133 @@ export async function discoverAgentsAsync(
 ): Promise<AgentDetection[]> {
   const now = Date.now();
   const dismissedAccountSet = new Set(opts?.dismissedAccountIds ?? []);
-  if (!opts?.forceRefresh && discoveryCache && now < discoveryCache.expiresAt) {
-    return discoveryCache.agents;
-  }
-  if (opts?.forceRefresh) {
-    clearResolvedBinaryCache();
+  const cacheKey = buildDiscoveryCacheKey(adapters, opts);
+  const cachedEntry = discoveryCache.get(cacheKey);
+  if (!opts?.forceRefresh && cachedEntry && now < cachedEntry.expiresAt) {
+    return cachedEntry.agents;
   }
 
-  const defaultCapabilities = {
-    supportsEffort: false,
-    supportsMode: false,
-    supportsResume: false,
-    supportsFork: false,
-    supportsApproval: false,
-    supportsAcpFallback: false,
-    supportedTransports: ['native' as const]
-  };
+  const forceInFlightKey = `${cacheKey}|force`;
+  const inFlightKey = opts?.forceRefresh ? forceInFlightKey : cacheKey;
+  const existingInFlight = opts?.forceRefresh
+    ? discoveryInFlight.get(forceInFlightKey)
+    : (discoveryInFlight.get(cacheKey) ?? discoveryInFlight.get(forceInFlightKey));
+  if (existingInFlight) {
+    return existingInFlight;
+  }
 
-  const results = await Promise.all(
-    adapters.map(async (adapter): Promise<AgentDetection> => {
-      const capabilities = adapter.capabilities ?? defaultCapabilities;
-      const lifecycle = getAgentLifecycleMeta(adapter.id);
-      const cachedVer = getCachedVersionCheck(adapter.id);
-      const lifecycleFields = {
-        canInstall: lifecycle.canInstall,
-        installCommand: lifecycle.installCommand ?? adapter.installCommandHint ?? null,
-        supportsMirrorInstall: lifecycle.supportsMirrorInstall,
-        supportsOAuthLogin: lifecycle.supportsOAuthLogin,
-        supportsDeviceAuth: lifecycle.supportsDeviceAuth,
-        supportsApiKeyInAccounts: lifecycle.supportsApiKeyInAccounts,
-        oauthProviders: lifecycle.oauthProviders,
-        consoleKeyUrl: lifecycle.consoleKeyUrl,
-        latestVersion: cachedVer?.latestVersion ?? null,
-        updateAvailable: false,
-        updateCheckedAt: cachedVer?.checkedAt ?? null,
-        isCustomAcp: Boolean(adapter.isCustomAcp),
-        acpProtocolMode:
-          adapter.acpProtocolMode ??
-          (adapter.mode === 'builtin'
-            ? ('builtin' as const)
-            : adapter.isCustomAcp
-              ? ('custom_acp' as const)
-              : adapter.transport === 'acp'
-                ? ('native_acp' as const)
-                : ('hybrid_bridge' as const)),
-        acpCommandArgs: adapter.acpCommandArgs ?? [],
-        description: adapter.description ?? null
-      };
-      if (adapter.mode === 'builtin') {
-        return {
+  const runPromise = (async (): Promise<AgentDetection[]> => {
+    if (opts?.forceRefresh) {
+      clearResolvedBinaryCache();
+    }
+
+    const defaultCapabilities = {
+      supportsEffort: false,
+      supportsMode: false,
+      supportsResume: false,
+      supportsFork: false,
+      supportsApproval: false,
+      supportsAcpFallback: false,
+      supportedTransports: ['native' as const]
+    };
+
+    const results = await Promise.all(
+      adapters.map(async (adapter): Promise<AgentDetection> => {
+        const capabilities = adapter.capabilities ?? defaultCapabilities;
+        const lifecycle = getAgentLifecycleMeta(adapter.id);
+        const cachedVer = getCachedVersionCheck(adapter.id);
+        const lifecycleFields = {
+          canInstall: lifecycle.canInstall,
+          installCommand: lifecycle.installCommand ?? adapter.installCommandHint ?? null,
+          supportsMirrorInstall: lifecycle.supportsMirrorInstall,
+          supportsOAuthLogin: lifecycle.supportsOAuthLogin,
+          supportsDeviceAuth: lifecycle.supportsDeviceAuth,
+          supportsApiKeyInAccounts: lifecycle.supportsApiKeyInAccounts,
+          oauthProviders: lifecycle.oauthProviders,
+          consoleKeyUrl: lifecycle.consoleKeyUrl,
+          latestVersion: cachedVer?.latestVersion ?? null,
+          updateAvailable: false,
+          updateCheckedAt: cachedVer?.checkedAt ?? null,
+          isCustomAcp: Boolean(adapter.isCustomAcp),
+          acpProtocolMode:
+            adapter.acpProtocolMode ??
+            (adapter.mode === 'builtin'
+              ? ('builtin' as const)
+              : adapter.isCustomAcp
+                ? ('custom_acp' as const)
+                : adapter.transport === 'acp'
+                  ? ('native_acp' as const)
+                  : ('hybrid_bridge' as const)),
+          acpCommandArgs: adapter.acpCommandArgs ?? [],
+          description: adapter.description ?? null
+        };
+        if (adapter.mode === 'builtin') {
+          return {
+            id: adapter.id,
+            label: adapter.label,
+            available: true,
+            commandPath: 'builtin',
+            mode: 'builtin',
+            transport: adapter.transport,
+            tier: adapter.tier,
+            capabilities,
+            version: 'builtin',
+            authStatus: 'ready',
+            statusDetail: '离线演练沙盒',
+            configFilePath: null,
+            accounts: [],
+            activeAccountLabel: null,
+            hasQuotaData: false,
+            liveQuotaPercent: null,
+            quotaWindowPrimary: null,
+            quotaWindowSecondary: null,
+            quotaResetCards: null,
+            balanceInfo: null,
+            models: adapter.models ?? [],
+            defaultModel: adapter.defaultModel ?? null,
+            ...lifecycleFields
+          };
+        }
+
+        const found =
+          adapter.id === 'workbuddy'
+            ? resolveWorkBuddyCliPath()
+            : adapter.commandName
+              ? resolveCommand(adapter.commandName)
+              : null;
+        const allowAgyProbe = Boolean(opts?.allowAntigravityCliProbe);
+        const activeEnv = opts?.activeEnvByAgent?.[adapter.id] ?? {};
+        const agySlotKey = activeEnv.PHASOR_AGY_SLOT_DIR?.trim() ?? '';
+        const cachedAgyVersion =
+          adapter.id === 'antigravity'
+            ? ((agyProbeCache && agyProbeCache.slotKey === agySlotKey
+                ? agyProbeCache.result.version
+                : null) ??
+              (!agySlotKey
+                ? (latestDiscoveryAgents?.find((a) => a.id === 'antigravity')?.version ?? null)
+                : null))
+            : null;
+        const version =
+          found && adapter.id === 'workbuddy'
+            ? resolveWorkBuddyVersion()
+            : found && adapter.commandName
+              ? adapter.id === 'antigravity' && !allowAgyProbe && cachedAgyVersion
+                ? cachedAgyVersion
+                : await probeCliVersion(adapter.commandName)
+              : null;
+        const base: AgentDetection = {
           id: adapter.id,
           label: adapter.label,
-          available: true,
-          commandPath: 'builtin',
-          mode: 'builtin',
+          available: Boolean(found),
+          commandPath: found,
+          mode: 'cli',
           transport: adapter.transport,
           tier: adapter.tier,
           capabilities,
-          version: 'builtin',
-          authStatus: 'ready',
-          statusDetail: '离线演练沙盒',
-          configFilePath: null,
+          version,
+          authStatus: found ? 'ready' : 'not_installed',
+          statusDetail: found ? null : '未检测到 CLI',
+          configFilePath: getConfigFilePath(adapter.id),
           accounts: [],
           activeAccountLabel: null,
           hasQuotaData: false,
@@ -2891,122 +3149,108 @@ export async function discoverAgentsAsync(
           balanceInfo: null,
           models: adapter.models ?? [],
           defaultModel: adapter.defaultModel ?? null,
-          ...lifecycleFields
+          ...lifecycleFields,
+          updateAvailable: Boolean(
+            found && isNewerSemver(version, cachedVer?.latestVersion ?? null)
+          )
         };
+
+        if (!found) return base;
+
+        switch (adapter.id) {
+          case 'codex':
+            return probeCodex(base, activeEnv);
+          case 'opencode':
+            return probeOpenCode(base, activeEnv, dismissedAccountSet);
+          case 'pi':
+            return probePi(
+              base,
+              activeEnv,
+              opts?.allProfileEnvsByAgent?.pi ?? [],
+              Boolean(opts?.forceRefresh),
+              dismissedAccountSet
+            );
+          case 'dsh':
+            return probeDsh(base, activeEnv, Boolean(opts?.forceRefresh));
+          case 'claude':
+            return probeClaude(base, activeEnv);
+          case 'antigravity':
+            return probeAntigravity(
+              base,
+              activeEnv,
+              allowAgyProbe,
+              Boolean(opts?.forceRefresh && allowAgyProbe)
+            );
+          case 'gemini':
+            return probeGemini(base, activeEnv);
+          case 'codebuddy':
+            return probeCodeBuddy(base, activeEnv);
+          case 'workbuddy':
+            return probeWorkBuddy(base, activeEnv);
+          case 'omp':
+            return probeOmp(
+              base,
+              activeEnv,
+              opts?.allProfileEnvsByAgent?.omp ?? [],
+              Boolean(opts?.forceRefresh)
+            );
+          case 'grok':
+            return probeGrok(base, activeEnv);
+          default:
+            return base;
+        }
+      })
+    );
+
+    if (discoveryCache.size >= MAX_DISCOVERY_CACHE_ENTRIES && !discoveryCache.has(cacheKey)) {
+      const oldestKey = discoveryCache.keys().next().value;
+      if (oldestKey !== undefined) {
+        discoveryCache.delete(oldestKey);
       }
-
-      const found =
-        adapter.id === 'workbuddy'
-          ? resolveWorkBuddyCliPath()
-          : adapter.commandName
-            ? resolveCommand(adapter.commandName)
-            : null;
-      const allowAgyProbe = Boolean(opts?.allowAntigravityCliProbe);
-      const cachedAgyVersion =
-        adapter.id === 'antigravity'
-          ? (agyProbeCache?.result.version ??
-            discoveryCache?.agents.find((a) => a.id === 'antigravity')?.version ??
-            null)
-          : null;
-      const version =
-        found && adapter.id === 'workbuddy'
-          ? resolveWorkBuddyVersion()
-          : found && adapter.commandName
-            ? adapter.id === 'antigravity' && !allowAgyProbe && cachedAgyVersion
-              ? cachedAgyVersion
-              : await probeCliVersion(adapter.commandName)
-            : null;
-      const base: AgentDetection = {
-        id: adapter.id,
-        label: adapter.label,
-        available: Boolean(found),
-        commandPath: found,
-        mode: 'cli',
-        transport: adapter.transport,
-        tier: adapter.tier,
-        capabilities,
-        version,
-        authStatus: found ? 'ready' : 'not_installed',
-        statusDetail: found ? null : '未检测到 CLI',
-        configFilePath: getConfigFilePath(adapter.id),
-        accounts: [],
-        activeAccountLabel: null,
-        hasQuotaData: false,
-        liveQuotaPercent: null,
-        quotaWindowPrimary: null,
-        quotaWindowSecondary: null,
-        quotaResetCards: null,
-        balanceInfo: null,
-        models: adapter.models ?? [],
-        defaultModel: adapter.defaultModel ?? null,
-        ...lifecycleFields,
-        updateAvailable: Boolean(found && isNewerSemver(version, cachedVer?.latestVersion ?? null))
-      };
-
-      if (!found) return base;
-      const activeEnv = opts?.activeEnvByAgent?.[adapter.id] ?? {};
-
-      switch (adapter.id) {
-        case 'codex':
-          return probeCodex(base, activeEnv);
-        case 'opencode':
-          return probeOpenCode(base, activeEnv, dismissedAccountSet);
-        case 'pi':
-          return probePi(
-            base,
-            activeEnv,
-            opts?.allProfileEnvsByAgent?.pi ?? [],
-            Boolean(opts?.forceRefresh),
-            dismissedAccountSet
-          );
-        case 'dsh':
-          return probeDsh(base, activeEnv, Boolean(opts?.forceRefresh));
-        case 'claude':
-          return probeClaude(base, activeEnv);
-        case 'antigravity':
-          return probeAntigravity(
-            base,
-            activeEnv,
-            allowAgyProbe,
-            Boolean(opts?.forceRefresh && allowAgyProbe)
-          );
-        case 'gemini':
-          return probeGemini(base, activeEnv);
-        case 'codebuddy':
-          return probeCodeBuddy(base, activeEnv);
-        case 'workbuddy':
-          return probeWorkBuddy(base, activeEnv);
-        case 'omp':
-          return probeOmp(
-            base,
-            activeEnv,
-            opts?.allProfileEnvsByAgent?.omp ?? [],
-            Boolean(opts?.forceRefresh)
-          );
-        case 'grok':
-          return probeGrok(base, activeEnv);
-        default:
-          return base;
-      }
-    })
-  );
-
-  discoveryCache = { agents: results, expiresAt: Date.now() + CACHE_TTL_MS };
-  if (cacheFilePath) {
-    try {
-      fs.mkdirSync(path.dirname(cacheFilePath), { recursive: true });
-      const tmp = `${cacheFilePath}.tmp`;
-      fs.writeFileSync(
-        tmp,
-        JSON.stringify({ updatedAt: new Date().toISOString(), agents: results }, null, 2),
-        'utf8'
-      );
-      fs.renameSync(tmp, cacheFilePath);
-    } catch {
-      // Ignore cache write errors
     }
-  }
-  return results;
+    discoveryCache.set(cacheKey, { agents: results, expiresAt: Date.now() + CACHE_TTL_MS });
+    latestDiscoveryAgents = results;
+
+    if (cacheFilePath) {
+      const tmp = `${cacheFilePath}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 6)}.tmp`;
+      try {
+        fs.mkdirSync(path.dirname(cacheFilePath), { recursive: true });
+        fs.writeFileSync(
+          tmp,
+          JSON.stringify({ updatedAt: new Date().toISOString(), agents: results }, null, 2),
+          'utf8'
+        );
+        try {
+          fs.renameSync(tmp, cacheFilePath);
+        } catch (err) {
+          const code = (err as NodeJS.ErrnoException | null)?.code;
+          if (code === 'EPERM' || code === 'ENOENT' || code === 'EACCES') {
+            try {
+              if (fs.existsSync(tmp)) fs.unlinkSync(tmp);
+            } catch {
+              // Ignore temp file cleanup error
+            }
+          } else {
+            throw err;
+          }
+        }
+      } catch {
+        try {
+          if (fs.existsSync(tmp)) fs.unlinkSync(tmp);
+        } catch {
+          // Ignore cache write errors
+        }
+      }
+    }
+    return results;
+  })().finally(() => {
+    if (discoveryInFlight.get(inFlightKey) === runPromise) {
+      discoveryInFlight.delete(inFlightKey);
+    }
+  });
+
+  discoveryInFlight.set(inFlightKey, runPromise);
+  return runPromise;
 }
 
 export async function redeemOfficialQuotaResetCard(
@@ -3040,7 +3284,8 @@ export async function redeemOfficialQuotaResetCard(
           // Ignore kill error
         }
         if (result.ok) {
-          discoveryCache = null;
+          discoveryCache.clear();
+          latestDiscoveryAgents = null;
         }
         resolve(result);
       };
@@ -3165,7 +3410,8 @@ export async function redeemOfficialQuotaResetCard(
         out
       );
     if (!looksFailed) {
-      discoveryCache = null;
+      discoveryCache.clear();
+      latestDiscoveryAgents = null;
     }
     return {
       ok: !looksFailed,

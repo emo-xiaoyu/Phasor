@@ -19,8 +19,27 @@ export function setRuntimeProxySettings(settings: ProxySettings): void {
   runtimeProxySettings = { ...settings };
 }
 
+const COMMAND_PATH_ALIASES: Readonly<Record<string, readonly string[]>> = {
+  antigravity: ['agy'],
+  agy: ['antigravity'],
+  augment: ['auggie'],
+  auggie: ['augment'],
+  workbuddy: ['workbuddy']
+};
+
 export function setCustomCommandPaths(paths: Partial<Record<string, string | null>>): void {
   customCommandPaths = { ...paths };
+  clearResolvedBinaryCache();
+}
+
+export function getCustomCommandPath(key: string): string | null {
+  const direct = customCommandPaths[key]?.trim();
+  if (direct) return direct;
+  for (const alias of COMMAND_PATH_ALIASES[key] ?? []) {
+    const viaAlias = customCommandPaths[alias]?.trim();
+    if (viaAlias) return viaAlias;
+  }
+  return null;
 }
 
 let cachedPosixShellPathDirs: string[] | null = null;
@@ -88,6 +107,8 @@ export function getExtraCliBinDirs(): string[] {
     process.platform === 'win32'
       ? [
           process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'agy', 'bin') : '',
+          path.join(process.env.ProgramFiles || 'C:\\Program Files', 'nodejs'),
+          process.env.NVM_SYMLINK || '',
           process.env.APPDATA ? path.join(process.env.APPDATA, 'npm') : '',
           process.env.NPM_CONFIG_PREFIX || '',
           process.env.PNPM_HOME || '',
@@ -188,6 +209,14 @@ export function unwrapWindowsCandidate(candidatePath: string): ResolvedBinaryTar
   if (/\.(exe|com)$/i.test(candidatePath)) {
     return { command: candidatePath, prefixArgs: [], shell: false, displayPath: candidatePath };
   }
+  if (/\.(mjs|cjs|js)$/i.test(candidatePath) && fs.existsSync(candidatePath)) {
+    return {
+      command: resolveNodeExecutable(),
+      prefixArgs: [candidatePath],
+      shell: false,
+      displayPath: candidatePath
+    };
+  }
   if (/\.ps1$/i.test(candidatePath) && fs.existsSync(candidatePath)) {
     return {
       command: 'powershell.exe',
@@ -198,11 +227,27 @@ export function unwrapWindowsCandidate(candidatePath: string): ResolvedBinaryTar
   }
   if (/\.(cmd|bat)$/i.test(candidatePath) && fs.existsSync(candidatePath)) {
     const dir = path.dirname(candidatePath);
+    const baseLower = path.basename(candidatePath).toLowerCase();
+    if (baseLower === 'npm.cmd' || baseLower === 'npx.cmd') {
+      const cliName = baseLower === 'npx.cmd' ? 'npx-cli.js' : 'npm-cli.js';
+      const bundledCli = path.resolve(dir, 'node_modules', 'npm', 'bin', cliName);
+      if (fs.existsSync(bundledCli)) {
+        return {
+          command: resolveNodeExecutable(),
+          prefixArgs: [bundledCli],
+          shell: false,
+          displayPath: candidatePath
+        };
+      }
+    }
+
     const shim = fs.readFileSync(candidatePath, 'utf8');
     const shimRuntime = detectShimRuntimeFromCmd(shim);
 
     if (shimRuntime !== 'bun') {
-      const exeMatch = shim.match(/"(?:%dp0%\\|%~dp0\\?)([^"]+\.exe)"/i);
+      const exeMatch =
+        shim.match(/"(?:%dp0%|%~dp0)\\?([^"\r\n]+?\.exe)"/i) ??
+        shim.match(/(?:^|\s)@?"?(?:%dp0%|%~dp0)\\?([^"\s\r\n]+?\.exe)"?(?=\s|$)/im);
       if (exeMatch?.[1]) {
         const resolvedExe = path.resolve(dir, exeMatch[1]);
         if (fs.existsSync(resolvedExe)) {
@@ -212,48 +257,135 @@ export function unwrapWindowsCandidate(candidatePath: string): ResolvedBinaryTar
     }
 
     const jsMatch =
-      shim.match(/"(?:%dp0%\\|%~dp0\\?)([^"]+\.(?:mjs|cjs|js))"/i) ??
-      shim.match(/"%_prog%"\s+"(?:%dp0%\\|%~dp0\\?)([^"]+)"/i);
+      shim.match(/"(?:%dp0%|%~dp0)\\?([^"\r\n]+?\.(?:mjs|cjs|js))"/i) ??
+      shim.match(
+        /(?:\bnode(?:\.exe)?|\bbun(?:\.exe)?|"%_prog%"|"%NODE_EXE%")\s+"(?:%dp0%|%~dp0)\\?([^"\r\n]+)"/i
+      );
     if (jsMatch?.[1]) {
-      const resolvedJs = path.resolve(dir, jsMatch[1]);
-      if (fs.existsSync(resolvedJs)) {
-        if (shimRuntime === 'bun') {
-          const localBun = path.resolve(dir, 'bun.exe');
-          const bunExe = fs.existsSync(localBun) ? localBun : resolveBunExecutable();
-          if (bunExe) {
+      const resolvedTarget = path.resolve(dir, jsMatch[1]);
+      if (fs.existsSync(resolvedTarget)) {
+        if (/\.(exe|com)$/i.test(resolvedTarget)) {
+          return {
+            command: resolvedTarget,
+            prefixArgs: [],
+            shell: false,
+            displayPath: candidatePath
+          };
+        }
+        let isFile = false;
+        try {
+          isFile = fs.statSync(resolvedTarget).isFile();
+        } catch {
+          isFile = false;
+        }
+        if (isFile) {
+          if (shimRuntime === 'bun') {
+            const localBun = path.resolve(dir, 'bun.exe');
+            const bunExe = fs.existsSync(localBun) ? localBun : resolveBunExecutable();
+            if (bunExe) {
+              return {
+                command: bunExe,
+                prefixArgs: [resolvedTarget],
+                shell: false,
+                displayPath: candidatePath
+              };
+            }
             return {
-              command: bunExe,
-              prefixArgs: [resolvedJs],
-              shell: false,
+              command: candidatePath,
+              prefixArgs: [],
+              shell: true,
               displayPath: candidatePath
             };
           }
           return {
-            command: candidatePath,
-            prefixArgs: [],
-            shell: true,
+            command: resolveNodeExecutable(),
+            prefixArgs: [resolvedTarget],
+            shell: false,
             displayPath: candidatePath
           };
         }
-        return {
-          command: resolveNodeExecutable(),
-          prefixArgs: [resolvedJs],
-          shell: false,
-          displayPath: candidatePath
-        };
       }
     }
   }
   return { command: candidatePath, prefixArgs: [], shell: true, displayPath: candidatePath };
 }
 
+/**
+ * Quotes a single argument for `cmd.exe /d /s /c "..."` with `windowsVerbatimArguments: true`,
+ * preserving C-runtime `CommandLineToArgvW` quoting while escaping `cmd.exe` metacharacters
+ * so shell injection and Node `[DEP0190]` warnings never occur.
+ */
+export function quoteWindowsCmdArg(arg: string): string {
+  const clean = arg.replace(/\r?\n/g, ' ');
+  if (clean.length === 0) return '""';
+  let escaped = '';
+  let backslashes = 0;
+  let cmdInQuotes = true;
+  for (const ch of clean) {
+    if (ch === '\\') {
+      backslashes += 1;
+      continue;
+    }
+    if (ch === '"') {
+      escaped += `${'\\'.repeat(backslashes * 2 + 1)}"`;
+      backslashes = 0;
+      cmdInQuotes = !cmdInQuotes;
+      continue;
+    }
+    if (backslashes > 0) {
+      escaped += '\\'.repeat(backslashes);
+      backslashes = 0;
+    }
+    if (ch === '%') {
+      escaped += '%%';
+    } else if (!cmdInQuotes && /[&|<>()^!]/.test(ch)) {
+      escaped += `^${ch}`;
+    } else {
+      escaped += ch;
+    }
+  }
+  if (backslashes > 0) {
+    escaped += '\\'.repeat(backslashes * 2);
+  }
+  return `"${escaped}"`;
+}
+
+export function normalizeWindowsShellSpawn(
+  command: string,
+  args: string[],
+  useShell: boolean
+): {
+  command: string;
+  args: string[];
+  shell: boolean;
+  windowsVerbatimArguments?: boolean;
+} {
+  if (!useShell || process.platform !== 'win32') {
+    return { command, args, shell: useShell };
+  }
+  const cmdExe = process.env.ComSpec || 'cmd.exe';
+  const fullLine = [quoteWindowsCmdArg(command), ...args.map(quoteWindowsCmdArg)].join(' ');
+  return {
+    command: cmdExe,
+    args: ['/d', '/s', '/c', `"${fullLine}"`],
+    shell: false,
+    windowsVerbatimArguments: true
+  };
+}
+
 function probeCandidateVersion(target: ResolvedBinaryTarget): [number, number, number] {
   try {
-    const out = execFileSync(target.command, [...target.prefixArgs, '--version'], {
+    const safe = normalizeWindowsShellSpawn(
+      target.command,
+      [...target.prefixArgs, '--version'],
+      target.shell
+    );
+    const out = execFileSync(safe.command, safe.args, {
       encoding: 'utf8',
       timeout: 2000,
       env: buildSubprocessEnv(),
-      shell: target.shell,
+      shell: safe.shell,
+      ...(safe.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
       windowsHide: true,
       stdio: ['ignore', 'pipe', 'pipe']
     });
@@ -268,11 +400,13 @@ function resolveBestBinary(command: string): ResolvedBinaryTarget | null {
     return resolvedBinaryCache.get(command) ?? null;
   }
 
-  const customPath = customCommandPaths[command];
-  if (customPath?.trim()) {
-    const trimmedCustom = customPath.trim();
-    if (fs.existsSync(trimmedCustom)) {
-      const target = unwrapWindowsCandidate(trimmedCustom);
+  const customPath = getCustomCommandPath(command);
+  if (customPath) {
+    if (fs.existsSync(customPath)) {
+      const target =
+        process.platform === 'win32'
+          ? unwrapWindowsCandidate(customPath)
+          : { command: customPath, prefixArgs: [], shell: false, displayPath: customPath };
       resolvedBinaryCache.set(command, target);
       return target;
     }
@@ -489,7 +623,12 @@ function getWindowsSystemProxy(): string | null {
         '/v',
         'ProxyEnable'
       ],
-      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }
+      {
+        encoding: 'utf8',
+        windowsHide: true,
+        timeout: 1500,
+        stdio: ['ignore', 'pipe', 'ignore']
+      }
     );
     if (/ProxyEnable\s+REG_DWORD\s+0x1\b/i.test(out)) {
       const serverOut = execFileSync(
@@ -500,7 +639,12 @@ function getWindowsSystemProxy(): string | null {
           '/v',
           'ProxyServer'
         ],
-        { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }
+        {
+          encoding: 'utf8',
+          windowsHide: true,
+          timeout: 1500,
+          stdio: ['ignore', 'pipe', 'ignore']
+        }
       );
       const match = serverOut.match(/ProxyServer\s+REG_SZ\s+(\S+)/i);
       if (match?.[1]) {
@@ -538,7 +682,7 @@ export function buildSubprocessEnv(
 ): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env };
   for (const key of unsetKeys) {
-    if (key && !(key in envOverrides)) {
+    if (key && (!(key in envOverrides) || envOverrides[key] === undefined)) {
       delete env[key];
     }
   }
@@ -570,13 +714,22 @@ export function buildSubprocessEnv(
       const normalized = /^https?:\/\//i.test(clean) ? clean : `http://${clean}`;
       env.HTTP_PROXY = normalized;
       env.HTTPS_PROXY = normalized;
+      env.http_proxy = env.HTTP_PROXY;
+      env.https_proxy = env.HTTPS_PROXY;
     } else if (process.platform === 'win32') {
       const sysProxy = getWindowsSystemProxy();
       if (sysProxy) {
         env.HTTP_PROXY = sysProxy;
         env.HTTPS_PROXY = sysProxy;
+        env.http_proxy = env.HTTP_PROXY;
+        env.https_proxy = env.HTTPS_PROXY;
       }
     }
+  } else {
+    if (env.HTTP_PROXY && !env.http_proxy) env.http_proxy = env.HTTP_PROXY;
+    if (env.HTTPS_PROXY && !env.https_proxy) env.https_proxy = env.HTTPS_PROXY;
+    if (env.http_proxy && !env.HTTP_PROXY) env.HTTP_PROXY = env.http_proxy;
+    if (env.https_proxy && !env.HTTPS_PROXY) env.HTTPS_PROXY = env.https_proxy;
   }
 
   const extraDirs = getExtraCliBinDirs();
@@ -741,6 +894,7 @@ export function spawnLineStream(params: {
   args: string[];
   cwd: string;
   envOverrides: Record<string, string>;
+  unsetEnvKeys?: string[];
   signal: AbortSignal;
   onStdoutLine: (line: string) => void;
   onStderrLine: (line: string) => void;
@@ -751,15 +905,17 @@ export function spawnLineStream(params: {
       return;
     }
 
-    const target = resolveSpawnTarget(params.command, params.args);
+    const rawTarget = resolveSpawnTarget(params.command, params.args);
+    const target = normalizeWindowsShellSpawn(rawTarget.command, rawTarget.args, rawTarget.shell);
     const spawnEnvOverrides =
       target.command === process.execPath && process.versions.electron
         ? { ...params.envOverrides, ELECTRON_RUN_AS_NODE: '1' }
         : params.envOverrides;
     const child = spawn(target.command, target.args, {
       cwd: params.cwd,
-      env: buildSubprocessEnv(spawnEnvOverrides),
+      env: buildSubprocessEnv(spawnEnvOverrides, params.unsetEnvKeys),
       shell: target.shell,
+      ...(target.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
       detached: process.platform !== 'win32',
       windowsHide: true,
       stdio: ['ignore', 'pipe', 'pipe']

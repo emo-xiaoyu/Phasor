@@ -94,6 +94,11 @@ export const grokAdapter: AgentAdapter = {
     const unsetEnvKeys: string[] = [];
 
     if (ctx.providerConfig) {
+      if (ctx.providerConfig.protocol === 'anthropic') {
+        throw new Error(
+          `Grok CLI 仅支持 OpenAI 兼容协议接口，不支持 Anthropic Messages 协议服务商（${ctx.providerConfig.name}）。请为该服务商配置 OpenAI 兼容接口地址，或切换为支持 Anthropic 协议的智能体。`
+        );
+      }
       const providerSlug = toProviderSlug(ctx.providerConfig.id);
       const rawModel = stripProviderPrefix(
         ctx.model || ctx.providerConfig.defaultModelId || ctx.providerConfig.models[0]?.id || '',

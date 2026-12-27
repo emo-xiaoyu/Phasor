@@ -32,6 +32,7 @@ export * from './acp-registry.js';
 export * from './antigravity.js';
 export * from './balance-probe.js';
 export * from './codebuddy.js';
+export * from './codex.js';
 export * from './discovery.js';
 export * from './ecosystem-registry.js';
 export * from './gemini.js';
@@ -185,7 +186,14 @@ export async function detectAgentsLive(opts?: {
   return discoverAgentsAsync(listAdapters(), opts);
 }
 
-export { buildSubprocessEnv, killChildProcessTree, resolveSpawnTarget } from './process-helper.js';
+export {
+  buildSubprocessEnv,
+  getCustomCommandPath,
+  killChildProcessTree,
+  normalizeWindowsShellSpawn,
+  quoteWindowsCmdArg,
+  resolveSpawnTarget
+} from './process-helper.js';
 export {
   clearResolvedBinaryCache,
   getCachedAgents,

@@ -119,9 +119,10 @@ describe('WorkBuddy Adapter & Protocol Registration', () => {
       state,
       ctx
     );
-    expect(deltas).toHaveLength(2);
+    expect(deltas).toHaveLength(3);
     expect(deltas[0].channel).toBe('thought');
-    expect(deltas[1].channel).toBe('message');
+    expect(deltas[1]).toMatchObject({ channel: 'thought', delta: '', done: true });
+    expect(deltas[2].channel).toBe('message');
 
     processWorkBuddyStreamLine(
       JSON.stringify({
@@ -279,5 +280,85 @@ describe('WorkBuddy Adapter & Protocol Registration', () => {
     expect(events[0].meta?.toolName).toBe('mcp__phasor-workbench__phasor_delegate_agents');
     expect(events[0].meta?.stepType).toBe('subagent');
     expect(() => JSON.parse(events[0].content)).not.toThrow();
+  });
+
+  it('sets meta.hasError on tool_result, ignores subagent stream_event deltas, and avoids duplicate message emit', () => {
+    const { ctx, events, deltas } = makeMockCtx();
+    const state = createWorkBuddyStreamState();
+
+    // Subagent stream_event deltas must not leak into top-level stream
+    processWorkBuddyStreamLine(
+      JSON.stringify({
+        type: 'stream_event',
+        parent_tool_use_id: 'sub-parent-1',
+        event: {
+          type: 'content_block_delta',
+          delta: { type: 'text_delta', text: 'SUBAGENT_SECRET_DELTA' }
+        }
+      }),
+      state,
+      ctx
+    );
+    expect(deltas).toHaveLength(0);
+
+    // Top-level stream delta followed by assistant + result must not duplicate message emission
+    processWorkBuddyStreamLine(
+      JSON.stringify({
+        type: 'stream_event',
+        event: {
+          type: 'content_block_delta',
+          delta: { type: 'text_delta', text: 'Final answer' }
+        }
+      }),
+      state,
+      ctx
+    );
+    processWorkBuddyStreamLine(
+      JSON.stringify({
+        type: 'assistant',
+        message: { content: [{ type: 'text', text: 'Final answer' }] }
+      }),
+      state,
+      ctx
+    );
+    processWorkBuddyStreamLine(
+      JSON.stringify({
+        type: 'result',
+        is_error: false,
+        result: 'Final answer'
+      }),
+      state,
+      ctx
+    );
+    expect(events.filter((e) => e.type === 'message')).toHaveLength(0);
+    expect(deltas.filter((d) => d.channel === 'message' && d.delta)).toHaveLength(1);
+    expect(deltas.some((d) => d.channel === 'message' && d.done === true)).toBe(true);
+
+    // tool_result must preserve is_error into meta.hasError
+    processWorkBuddyStreamLine(
+      JSON.stringify({
+        type: 'assistant',
+        message: {
+          content: [{ type: 'tool_use', id: 'tc-err-1', name: 'Bash', input: { command: 'false' } }]
+        }
+      }),
+      state,
+      ctx
+    );
+    processWorkBuddyStreamLine(
+      JSON.stringify({
+        type: 'user',
+        message: {
+          content: [
+            { type: 'tool_result', tool_use_id: 'tc-err-1', is_error: true, content: 'exit 1' }
+          ]
+        }
+      }),
+      state,
+      ctx
+    );
+    const errResult = events.find((e) => e.type === 'tool_result');
+    expect(errResult?.meta?.hasError).toBe(true);
+    expect(errResult?.meta?.toolCallId).toBe('tc-err-1');
   });
 });
