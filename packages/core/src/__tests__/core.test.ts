@@ -232,6 +232,63 @@ describe('PhasorStore', () => {
     expect(reloaded.getSettings().permissions.defaultExecutionMode).toBe('accept-edits');
   });
 
+  it('migrates legacy miniHud glyph default back to vector once while preserving explicit choices', () => {
+    const dir = makeTempDir();
+    fs.writeFileSync(
+      path.join(dir, 'state.json'),
+      JSON.stringify({
+        schemaVersion: 2,
+        tasks: [],
+        runs: [],
+        artifacts: [],
+        quotaProfiles: [],
+        settings: {
+          miniHud: {
+            formFactor: 'desk-pet-strip',
+            artStyle: 'glyph',
+            edge: 'bottom'
+          }
+        }
+      }),
+      'utf8'
+    );
+
+    const store = new PhasorStore(dir);
+    expect(store.getSettings().miniHud.artStyle).toBe('vector');
+    expect(store.getSettings().miniHud.artStyleDefaultVersion).toBe(2);
+    expect(store.getSettings().miniHud.formFactor).toBe('desk-pet-strip');
+
+    // Subsequent explicit user selection of glyph must persist across restarts
+    const next = store.getSettings();
+    next.miniHud.artStyle = 'glyph';
+    store.saveSettings(next);
+    const reloaded = new PhasorStore(dir);
+    expect(reloaded.getSettings().miniHud.artStyle).toBe('glyph');
+    expect(reloaded.getSettings().miniHud.artStyleDefaultVersion).toBe(2);
+
+    // Explicit non-glyph legacy artStyle (e.g. pixel) is untouched during migration
+    const dirPixel = makeTempDir();
+    fs.writeFileSync(
+      path.join(dirPixel, 'state.json'),
+      JSON.stringify({
+        schemaVersion: 2,
+        tasks: [],
+        runs: [],
+        artifacts: [],
+        quotaProfiles: [],
+        settings: {
+          miniHud: {
+            artStyle: 'pixel'
+          }
+        }
+      }),
+      'utf8'
+    );
+    const pixelStore = new PhasorStore(dirPixel);
+    expect(pixelStore.getSettings().miniHud.artStyle).toBe('pixel');
+    expect(pixelStore.getSettings().miniHud.artStyleDefaultVersion).toBe(2);
+  });
+
   it('preserves workbuddy tasks, sessionIds, profiles, and provider targets across restarts', () => {
     const dir = makeTempDir();
     const now = new Date().toISOString();

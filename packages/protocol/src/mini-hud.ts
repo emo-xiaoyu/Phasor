@@ -26,14 +26,14 @@ export const MiniHudFormFactorSchema = z.preprocess(
 );
 export type MiniHudFormFactor = z.infer<typeof RawMiniHudFormFactorEnum>;
 
-export const MINI_HUD_ART_STYLES = ['glyph', 'vector', 'pixel', 'logo-only'] as const;
+export const MINI_HUD_ART_STYLES = ['vector', 'glyph', 'pixel', 'logo-only'] as const;
 const RawMiniHudArtStyleEnum = z.enum(MINI_HUD_ART_STYLES);
 
 export const MiniHudArtStyleSchema = z.preprocess(
   (val) =>
     typeof val === 'string' && (MINI_HUD_ART_STYLES as readonly string[]).includes(val)
       ? val
-      : 'glyph',
+      : 'vector',
   RawMiniHudArtStyleEnum
 );
 export type MiniHudArtStyle = z.infer<typeof RawMiniHudArtStyleEnum>;
@@ -92,7 +92,8 @@ export const DEFAULT_MINI_HUD_AGENTS: string[] = [
 export const MiniHudSettingsSchema = z.object({
   visibility: MiniHudVisibilityModeSchema.default('on-minimize'),
   formFactor: MiniHudFormFactorSchema.default('edge-capsule'),
-  artStyle: MiniHudArtStyleSchema.default('glyph'),
+  artStyle: MiniHudArtStyleSchema.default('vector'),
+  artStyleDefaultVersion: z.number().int().default(2),
   skin: MiniHudSkinSchema.default('alabaster'),
   edge: MiniHudEdgeSchema.default('right'),
   edgeOffsetPercent: z.number().min(0).max(100).default(50),

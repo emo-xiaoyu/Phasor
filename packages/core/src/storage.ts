@@ -502,13 +502,27 @@ function migratePersistedState(parsed: Partial<PersistedState>): {
         ...DEFAULT_SETTINGS.voice,
         ...(parsed.settings?.voice ?? {})
       },
-      miniHud: {
-        ...DEFAULT_SETTINGS.miniHud,
-        ...(parsed.settings?.miniHud ?? {}),
-        visibleAgents: Array.isArray(parsed.settings?.miniHud?.visibleAgents)
-          ? parsed.settings.miniHud.visibleAgents
-          : DEFAULT_SETTINGS.miniHud.visibleAgents
-      },
+      miniHud: (() => {
+        const merged = {
+          ...DEFAULT_SETTINGS.miniHud,
+          ...(parsed.settings?.miniHud ?? {}),
+          visibleAgents: Array.isArray(parsed.settings?.miniHud?.visibleAgents)
+            ? parsed.settings.miniHud.visibleAgents
+            : DEFAULT_SETTINGS.miniHud.visibleAgents
+        };
+        const rawArtVer = (
+          parsed.settings?.miniHud as { artStyleDefaultVersion?: number } | undefined
+        )?.artStyleDefaultVersion;
+        if (rawArtVer !== 2) {
+          migrated = true;
+          return {
+            ...merged,
+            artStyle: merged.artStyle === 'glyph' ? 'vector' : merged.artStyle,
+            artStyleDefaultVersion: 2
+          };
+        }
+        return merged;
+      })(),
       general: { ...DEFAULT_SETTINGS.general, ...(parsed.settings?.general ?? {}) },
       bot: {
         ...DEFAULT_SETTINGS.bot,
