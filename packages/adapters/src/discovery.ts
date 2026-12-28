@@ -1640,86 +1640,100 @@ async function probeGemini(
       (!explicitGemHome &&
         (process.env.GEMINI_API_KEY?.trim() || process.env.GOOGLE_API_KEY?.trim()))
   );
+  const hasVertexOrAdc = Boolean(
+    envOverrides.GOOGLE_APPLICATION_CREDENTIALS?.trim() ||
+      envOverrides.GOOGLE_GENAI_USE_VERTEXAI?.trim() ||
+      (!explicitGemHome &&
+        (process.env.GOOGLE_APPLICATION_CREDENTIALS?.trim() ||
+          process.env.GOOGLE_GENAI_USE_VERTEXAI?.trim()))
+  );
 
   let authError: string | null = null;
   let sessionOk = false;
   let stderrText = '';
-  await new Promise<void>((resolve) => {
-    const rawTarget = resolveSpawnTarget('gemini', ['--acp']);
-    const target = normalizeWindowsShellSpawn(rawTarget.command, rawTarget.args, rawTarget.shell);
-    const child = spawn(target.command, target.args, {
-      env: buildSubprocessEnv(envOverrides),
-      shell: target.shell,
-      ...(target.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
-      windowsHide: true,
-      stdio: ['pipe', 'pipe', 'pipe']
-    });
-    child.stdin.on('error', () => {});
-    let buf = '';
-    let settled = false;
-    const finish = () => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      try {
-        killChildProcessTree(child);
-      } catch {
-        // Ignore kill error
-      }
-      resolve();
-    };
-    const timer = setTimeout(finish, 4000);
-    child.on('error', finish);
-    child.on('close', finish);
-    child.stderr.on('data', (chunk: Buffer) => {
-      stderrText += chunk.toString('utf8');
-    });
-    child.stdout.on('data', (chunk: Buffer) => {
-      buf += chunk.toString('utf8');
-      const lines = buf.split(/\r?\n/);
-      buf = lines.pop() ?? '';
-      for (const line of lines) {
-        if (!line.trim()) continue;
+  // Skip spawning `gemini --acp` when no local credentials exist; otherwise Gemini CLI
+  // launches the system browser for interactive OAuth on every background discovery cycle.
+  if (hasLocalOauthCreds || hasApiKey || hasVertexOrAdc) {
+    await new Promise<void>((resolve) => {
+      const rawTarget = resolveSpawnTarget('gemini', ['--acp']);
+      const target = normalizeWindowsShellSpawn(rawTarget.command, rawTarget.args, rawTarget.shell);
+      const child = spawn(target.command, target.args, {
+        env: {
+          ...buildSubprocessEnv(envOverrides),
+          NO_BROWSER: 'true'
+        },
+        shell: target.shell,
+        ...(target.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
+        windowsHide: true,
+        stdio: ['pipe', 'pipe', 'pipe']
+      });
+      child.stdin.on('error', () => {});
+      let buf = '';
+      let settled = false;
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
         try {
-          const msg = JSON.parse(line) as { id?: number; error?: { message?: string } };
-          if (msg.id === 1) {
-            child.stdin.write(
-              `${JSON.stringify({
-                jsonrpc: '2.0',
-                id: 2,
-                method: 'session/new',
-                params: { cwd: process.cwd(), mcpServers: [] }
-              })}\n`
-            );
-          } else if (msg.id === 2) {
-            if (msg.error?.message) {
-              authError = msg.error.message;
-            } else {
-              sessionOk = true;
-            }
-            finish();
-          }
+          killChildProcessTree(child);
         } catch {
-          // Ignore malformed JSON line
+          // Ignore kill error
         }
-      }
+        resolve();
+      };
+      const timer = setTimeout(finish, 4000);
+      child.on('error', finish);
+      child.on('close', finish);
+      child.stderr.on('data', (chunk: Buffer) => {
+        stderrText += chunk.toString('utf8');
+      });
+      child.stdout.on('data', (chunk: Buffer) => {
+        buf += chunk.toString('utf8');
+        const lines = buf.split(/\r?\n/);
+        buf = lines.pop() ?? '';
+        for (const line of lines) {
+          if (!line.trim()) continue;
+          try {
+            const msg = JSON.parse(line) as { id?: number; error?: { message?: string } };
+            if (msg.id === 1) {
+              child.stdin.write(
+                `${JSON.stringify({
+                  jsonrpc: '2.0',
+                  id: 2,
+                  method: 'session/new',
+                  params: { cwd: process.cwd(), mcpServers: [] }
+                })}\n`
+              );
+            } else if (msg.id === 2) {
+              if (msg.error?.message) {
+                authError = msg.error.message;
+              } else {
+                sessionOk = true;
+              }
+              finish();
+            }
+          } catch {
+            // Ignore malformed JSON line
+          }
+        }
+      });
+      child.stdin.write(
+        `${JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'initialize',
+          params: {
+            protocolVersion: 1,
+            clientCapabilities: {
+              fs: { readTextFile: false, writeTextFile: false },
+              terminal: false
+            },
+            clientInfo: { name: 'phasor', version: '0.1.0' }
+          }
+        })}\n`
+      );
     });
-    child.stdin.write(
-      `${JSON.stringify({
-        jsonrpc: '2.0',
-        id: 1,
-        method: 'initialize',
-        params: {
-          protocolVersion: 1,
-          clientCapabilities: {
-            fs: { readTextFile: false, writeTextFile: false },
-            terminal: false
-          },
-          clientInfo: { name: 'phasor', version: '0.1.0' }
-        }
-      })}\n`
-    );
-  });
+  }
 
   const models: AgentModelOption[] = [];
   if (configuredModel) {
