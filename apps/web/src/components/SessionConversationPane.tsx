@@ -626,15 +626,9 @@ function AssistantTurnCard({
 
   const runStartMs = turn.run?.startedAt ? Date.parse(turn.run.startedAt) : Date.now();
   const runEndMs = turn.run?.endedAt ? Date.parse(turn.run.endedAt) : undefined;
-  const lastNodeMs =
-    turn.nodes.length > 0 ? Date.parse(turn.nodes[turn.nodes.length - 1].createdAt) : runStartMs;
   const lastSeg = segments[segments.length - 1];
   const isStreamingLastMsg =
     lastSeg?.kind === 'message' && Boolean(streamingNodeIds[lastSeg.node.id]);
-  const showSubagentTail =
-    isTurnRunning &&
-    activeSubagents.length > 0 &&
-    (!lastSeg || (lastSeg.kind !== 'trace' && !isStreamingLastMsg));
 
   const [liveNowMs, setLiveNowMs] = useState(() => Date.now());
   useEffect(() => {
@@ -1005,30 +999,15 @@ function AssistantTurnCard({
       })}
 
       {subagentWorkers.length > 0 && (
-        <div className="pl-8">
+        <div className="pl-0 sm:pl-8">
           <LiveSubagentDeck
             taskId={turn.nodes[0]?.taskId ?? ''}
             workers={subagentWorkers}
             isTurnActive={isTurnRunning}
+            worktreePath={worktreePath}
+            onOpenFile={onOpenFile}
           />
         </div>
-      )}
-
-      {showSubagentTail && (
-        <ExecutionTraceView
-          key={`live-tail-${turn.runId}-${turn.nodes.length}`}
-          run={turn.run}
-          traceNodes={[]}
-          isActive={true}
-          isTurnRunning={true}
-          segmentStartMs={lastNodeMs}
-          activePlanTitle={activePlanTitle}
-          activeSubagents={activeSubagents}
-          streamingNodeIds={streamingNodeIds}
-          worktreePath={worktreePath}
-          onTraceNode={onTrace}
-          onOpenFile={onOpenFile}
-        />
       )}
 
       {/* Modified Files Summary List (+added -removed, click to view inline diff in Files tab) */}

@@ -2671,7 +2671,13 @@ function DelegatedTurnSegments({
       })}
 
       {subagentWorkers.length > 0 && (
-        <LiveSubagentDeck taskId={taskId} workers={subagentWorkers} isTurnActive={isRunning} />
+        <LiveSubagentDeck
+          taskId={taskId}
+          workers={subagentWorkers}
+          isTurnActive={isRunning}
+          worktreePath={worktreePath}
+          onOpenFile={onOpenFile}
+        />
       )}
     </div>
   );

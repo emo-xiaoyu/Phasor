@@ -1,4 +1,10 @@
-import { classifyAgentError, type EventNode, type Run, type Task } from '@phasor/protocol';
+import {
+  classifyAgentError,
+  type EventNode,
+  type Run,
+  type SubagentTraceStep,
+  type Task
+} from '@phasor/protocol';
 
 export interface SubagentWorkerState {
   id: string;
@@ -342,4 +348,60 @@ export function summarizeLatestAgentActivity(
     return isZh ? '待开始' : 'Pending';
   }
   return isZh ? '等待输出...' : 'Waiting for output...';
+}
+
+export interface SubagentStepSummary {
+  thought: number;
+  read: number;
+  edit: number;
+  command: number;
+}
+
+/**
+ * Aggregates step counts across the four primary telemetry buckets for the
+ * Segmented Mission Console footer.
+ */
+export function summarizeSubagentSteps(steps: SubagentTraceStep[]): SubagentStepSummary {
+  let thought = 0;
+  let read = 0;
+  let edit = 0;
+  let command = 0;
+  for (const s of steps) {
+    if (s.kind === 'thought') thought += 1;
+    else if (s.kind === 'read' || s.kind === 'search') read += 1;
+    else if (s.kind === 'edit') edit += 1;
+    else if (s.kind === 'command' || s.kind === 'tool') command += 1;
+  }
+  return { thought, read, edit, command };
+}
+
+/**
+ * Resolves which subagent pill should be focused in the mission console:
+ * preserves the user's manually pinned worker when valid, otherwise follows
+ * the active running worker during live turns and falls back cleanly.
+ */
+export function resolveSubagentConsoleSelection(
+  workers: SubagentWorkerState[],
+  currentSelectedId: string | null,
+  isTurnActive: boolean,
+  userPinned: boolean
+): string | null {
+  if (workers.length === 0) return null;
+  const currentExists = Boolean(
+    currentSelectedId && workers.some((w) => w.id === currentSelectedId)
+  );
+  if (userPinned && currentExists) {
+    return currentSelectedId;
+  }
+  if (isTurnActive) {
+    const runningWorkers = workers.filter((w) => w.status === 'running');
+    if (runningWorkers.length > 0) {
+      if (currentSelectedId && runningWorkers.some((w) => w.id === currentSelectedId)) {
+        return currentSelectedId;
+      }
+      return runningWorkers[runningWorkers.length - 1].id;
+    }
+  }
+  if (currentExists) return currentSelectedId;
+  return workers[0].id;
 }

@@ -3,25 +3,30 @@ import {
   ArrowUpRight,
   Bot,
   Brain,
-  CheckCircle2,
+  Check,
   ChevronDown,
-  ChevronRight,
   FilePenLine,
   FileText,
   GitFork,
   Loader2,
   MessageSquare,
   Search,
+  SquareTerminal,
   Terminal,
-  Users,
   Wrench
 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api';
 import { useI18n } from '../i18n';
-import { type SubagentWorkerState, summarizeLatestAgentActivity } from '../lib/subagent-tracker';
-import { usePhasorStore } from '../store';
+import {
+  resolveSubagentConsoleSelection,
+  type SubagentWorkerState,
+  summarizeLatestAgentActivity,
+  summarizeSubagentSteps
+} from '../lib/subagent-tracker';
+import { type OpenFileOptions, usePhasorStore } from '../store';
 import { AgentBrandIcon } from './AgentBrandIcon';
+import { SmoothCollapse } from './ui/SmoothCollapse';
 
 function formatElapsed(ms: number): string {
   const totalSec = Math.max(0, Math.floor(ms / 1000));
@@ -30,48 +35,46 @@ function formatElapsed(ms: number): string {
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
 }
 
-function shortFileLabel(filePath: string): string {
-  const normalized = filePath.replace(/\\/g, '/');
+function formatStepFileLabel(filePath: string, worktreePath?: string): string {
+  let clean = filePath.trim().replace(/^file:\/\//i, '');
+  if (/^\/[a-zA-Z]:\//.test(clean)) {
+    clean = clean.slice(1);
+  }
+  const normalized = clean.replace(/\\/g, '/');
+  if (worktreePath) {
+    const normWt = worktreePath.replace(/\\/g, '/').replace(/\/+$/, '');
+    if (normalized.toLowerCase().startsWith(`${normWt.toLowerCase()}/`)) {
+      return normalized.slice(normWt.length + 1);
+    }
+  }
   const parts = normalized.split('/').filter(Boolean);
   if (parts.length <= 2) return normalized;
   return parts.slice(-2).join('/');
 }
 
 function StepIcon({ kind }: { kind: SubagentTraceStep['kind'] }) {
+  const traceIconPreset = usePhasorStore(
+    (s) => s.settings.general?.traceIconPreset ?? 'porcelain-mono'
+  );
   switch (kind) {
     case 'thought':
-      return <Brain className="mt-0.5 h-3 w-3 shrink-0 text-violet-500" />;
+      return <Brain className="h-2.5 w-2.5 shrink-0 text-violet-500" />;
     case 'read':
-      return <FileText className="mt-0.5 h-3 w-3 shrink-0 text-sky-600" />;
+      return <FileText className="h-2.5 w-2.5 shrink-0 text-sky-600" />;
     case 'edit':
-      return <FilePenLine className="mt-0.5 h-3 w-3 shrink-0 text-amber-600" />;
+      return <FilePenLine className="h-2.5 w-2.5 shrink-0 text-amber-600" />;
     case 'search':
-      return <Search className="mt-0.5 h-3 w-3 shrink-0 text-indigo-500" />;
+      return <Search className="h-2.5 w-2.5 shrink-0 text-indigo-500" />;
     case 'command':
-      return <Terminal className="mt-0.5 h-3 w-3 shrink-0 text-slate-600" />;
+      return traceIconPreset === 'classic-minimal' ? (
+        <Terminal className="h-2.5 w-2.5 shrink-0 text-slate-600" />
+      ) : (
+        <SquareTerminal className="h-2.5 w-2.5 shrink-0 text-slate-600" />
+      );
     case 'message':
-      return <MessageSquare className="mt-0.5 h-3 w-3 shrink-0 text-emerald-600" />;
+      return <MessageSquare className="h-2.5 w-2.5 shrink-0 text-emerald-600" />;
     default:
-      return <Wrench className="mt-0.5 h-3 w-3 shrink-0 text-slate-500" />;
-  }
-}
-
-function stepKindLabel(kind: SubagentTraceStep['kind'], isZh: boolean): string {
-  switch (kind) {
-    case 'thought':
-      return isZh ? '思考' : 'Thought';
-    case 'read':
-      return isZh ? '读取' : 'Read';
-    case 'edit':
-      return isZh ? '修改' : 'Edit';
-    case 'search':
-      return isZh ? '搜索' : 'Search';
-    case 'command':
-      return isZh ? '命令' : 'Run';
-    case 'message':
-      return isZh ? '汇报' : 'Report';
-    default:
-      return isZh ? '工具' : 'Tool';
+      return <Wrench className="h-2.5 w-2.5 shrink-0 text-slate-500" />;
   }
 }
 
@@ -122,30 +125,65 @@ function matchTraceForWorker(
   return undefined;
 }
 
+type ConsoleSubTab = 'trace' | 'prompt' | 'report';
+
 export function LiveSubagentDeck({
   taskId,
   workers,
-  isTurnActive
+  isTurnActive,
+  worktreePath,
+  onOpenFile
 }: {
   taskId: string;
   workers: SubagentWorkerState[];
   isTurnActive: boolean;
+  worktreePath?: string;
+  onOpenFile?: (filePath: string, options?: OpenFileOptions) => void;
 }) {
-  const { locale } = useI18n();
-  const isZh = locale === 'zh';
+  const { t } = useI18n();
+  const sc = t.subagentConsole;
   const openFileInInspector = usePhasorStore((s) => s.openFileInInspector);
-  const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
-  const [showPromptIds, setShowPromptIds] = useState<Record<string, boolean>>({});
+
+  const runningCount = workers.filter((w) => w.status === 'running' && isTurnActive).length;
+  const hasRunning = runningCount > 0;
+
+  const [selectedId, setSelectedId] = useState<string | null>(() =>
+    resolveSubagentConsoleSelection(workers, null, isTurnActive, false)
+  );
+  const [collapsed, setCollapsed] = useState<boolean>(() => !hasRunning);
+  const [subTab, setSubTab] = useState<ConsoleSubTab>('trace');
   const [traces, setTraces] = useState<SubagentTraceEntry[]>([]);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
-  const runningCount = workers.filter((w) => w.status === 'running').length;
+  const userInteractedRef = useRef(false);
+  const prevHasRunningRef = useRef(hasRunning);
+  const timelineScrollRef = useRef<HTMLDivElement>(null);
+  const pinnedBottomRef = useRef(true);
+
+  // Sync selected worker & smooth lifecycle collapse when turn transitions
+  useEffect(() => {
+    setSelectedId((prev) =>
+      resolveSubagentConsoleSelection(workers, prev, isTurnActive, userInteractedRef.current)
+    );
+  }, [workers, isTurnActive]);
 
   useEffect(() => {
-    if (!isTurnActive || runningCount === 0) return;
+    const wasRunning = prevHasRunningRef.current;
+    prevHasRunningRef.current = hasRunning;
+    if (!userInteractedRef.current) {
+      if (!wasRunning && hasRunning) {
+        setCollapsed(false);
+      } else if (wasRunning && !hasRunning) {
+        setCollapsed(true);
+      }
+    }
+  }, [hasRunning]);
+
+  useEffect(() => {
+    if (!hasRunning) return;
     const timer = setInterval(() => setNowMs(Date.now()), 1000);
     return () => clearInterval(timer);
-  }, [isTurnActive, runningCount]);
+  }, [hasRunning]);
 
   // Fetch live and historical subagent execution steps from daemon
   useEffect(() => {
@@ -181,271 +219,410 @@ export function LiveSubagentDeck({
     return workers.map((w, idx) => matchTraceForWorker(w, idx, traces, used));
   }, [workers, traces]);
 
-  if (workers.length === 0) return null;
+  const activeIdx = useMemo(() => {
+    if (workers.length === 0) return -1;
+    const idx = selectedId ? workers.findIndex((w) => w.id === selectedId) : -1;
+    return Math.max(idx, 0);
+  }, [workers, selectedId]);
 
-  const toggleExpand = (id: string) => {
-    setExpandedIds((prev) => ({ ...prev, [id]: !prev[id] }));
+  const activeWorker = activeIdx >= 0 ? workers[activeIdx] : null;
+  const activeTrace = activeIdx >= 0 ? workerTraces[activeIdx] : undefined;
+  const activeSteps = activeTrace?.steps ?? [];
+
+  // Auto-follow bottom of live timeline when active worker emits new steps
+  useEffect(() => {
+    if (collapsed || subTab !== 'trace' || !activeWorker || activeWorker.status !== 'running') {
+      return;
+    }
+    const el = timelineScrollRef.current;
+    if (el && pinnedBottomRef.current) {
+      el.scrollTop = el.scrollHeight;
+    }
+  }, [activeSteps.length, collapsed, subTab, activeWorker?.id, activeWorker?.status]);
+
+  if (workers.length === 0 || !activeWorker) return null;
+
+  const totalSteps = workerTraces.reduce((acc, tr) => acc + (tr?.steps?.length ?? 0), 0);
+
+  const stepKindLabel = (kind: SubagentTraceStep['kind']): string => {
+    switch (kind) {
+      case 'thought':
+        return sc.stepThought;
+      case 'read':
+        return sc.stepRead;
+      case 'edit':
+        return sc.stepEdit;
+      case 'search':
+        return sc.stepSearch;
+      case 'command':
+        return sc.stepCommand;
+      case 'message':
+        return sc.stepMessage;
+      default:
+        return sc.stepTool;
+    }
   };
 
-  const togglePrompt = (id: string) => {
-    setShowPromptIds((prev) => ({ ...prev, [id]: !prev[id] }));
+  const handleOpenStepFile = (filePath: string) => {
+    if (onOpenFile) {
+      onOpenFile(filePath);
+    } else {
+      void openFileInInspector(taskId, filePath);
+    }
   };
+
+  const handleSelectPill = (workerId: string) => {
+    userInteractedRef.current = true;
+    if (!collapsed && activeWorker.id === workerId) {
+      setCollapsed(true);
+    } else {
+      setSelectedId(workerId);
+      setCollapsed(false);
+    }
+  };
+
+  const handleToggleCollapse = () => {
+    userInteractedRef.current = true;
+    setCollapsed((prev) => !prev);
+  };
+
+  const isActiveRunning = activeWorker.status === 'running' && isTurnActive;
+  const activeElapsed = isActiveRunning
+    ? Math.max(0, nowMs - activeWorker.startedAtMs)
+    : activeWorker.finishedAtMs
+      ? Math.max(0, activeWorker.finishedAtMs - activeWorker.startedAtMs)
+      : 0;
+
+  const hasPrompt = Boolean(activeWorker.prompt.trim());
+  const hasReport = Boolean(activeWorker.resultPreview?.trim());
+  const effectiveSubTab: ConsoleSubTab =
+    subTab === 'prompt' && !hasPrompt
+      ? 'trace'
+      : subTab === 'report' && !hasReport
+        ? 'trace'
+        : subTab;
+
+  const stepCounts = summarizeSubagentSteps(activeSteps);
+  const statTokens: string[] = [];
+  if (stepCounts.thought > 0) {
+    statTokens.push(sc.statThought.replace('{n}', String(stepCounts.thought)));
+  }
+  if (stepCounts.read > 0) {
+    statTokens.push(sc.statRead.replace('{n}', String(stepCounts.read)));
+  }
+  if (stepCounts.edit > 0) {
+    statTokens.push(sc.statEdit.replace('{n}', String(stepCounts.edit)));
+  }
+  if (stepCounts.command > 0) {
+    statTokens.push(sc.statCommand.replace('{n}', String(stepCounts.command)));
+  }
+
+  const hasMessageStep = activeSteps.some((s) => s.kind === 'message');
 
   return (
-    <div className="my-2 rounded-2xl border border-sky-200/80 bg-gradient-to-br from-sky-50/60 via-white to-indigo-50/40 p-3 shadow-2xs">
-      <div className="mb-2 flex items-center justify-between gap-2 text-[11px]">
-        <div className="flex items-center gap-1.5 font-semibold text-slate-800">
-          <Users className="h-3.5 w-3.5 text-sky-600" />
-          <span>
-            {isZh
-              ? runningCount > 0
-                ? `并行子智能体工作中（${runningCount} 运行中 / 共 ${workers.length} 个）`
-                : `子智能体协作已完成（共 ${workers.length} 个）`
-              : runningCount > 0
-                ? `Parallel Subagents Working (${runningCount} running / ${workers.length} total)`
-                : `Subagents Completed (${workers.length})`}
-          </span>
+    <div
+      className={`my-2 overflow-hidden rounded-2xl border bg-white shadow-2xs transition-colors ${
+        hasRunning ? 'border-sky-200/90' : 'border-slate-200/85'
+      }`}
+    >
+      {/* Signature recessed optical laser hairline while any subagent is running */}
+      {hasRunning && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none relative h-[2px] w-full shrink-0 overflow-hidden bg-sky-100/80"
+        >
+          <span className="phasor-delegation-top-laser absolute inset-y-0 left-0 w-[40%] rounded-full" />
         </div>
-        {runningCount > 0 && (
-          <span className="inline-flex items-center gap-1 rounded-full bg-sky-100/90 px-2 py-0.5 text-[10px] font-semibold text-sky-700">
-            <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-sky-500" />
-            {isZh ? '实时追踪' : 'Live Trace'}
+      )}
+
+      {/* Top Horizontal Worker Pill Strip */}
+      <div
+        className={`flex items-center justify-between gap-2 bg-slate-50/75 px-3 py-2 ${
+          collapsed ? '' : 'border-b border-slate-200/70'
+        }`}
+      >
+        <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          <span className="inline-flex shrink-0 items-center gap-1 pr-1 text-[11.5px] font-semibold text-slate-500">
+            <GitFork
+              className={`h-3.5 w-3.5 shrink-0 ${hasRunning ? 'text-sky-600' : 'text-slate-400'}`}
+            />
+            <span>{sc.pillPrefix}</span>
           </span>
-        )}
+
+          {workers.map((w, idx) => {
+            const tr = workerTraces[idx];
+            const count = tr?.steps?.length ?? 0;
+            const isRun = w.status === 'running' && isTurnActive;
+            const isSelected = !collapsed && w.id === activeWorker.id;
+            return (
+              <button
+                key={w.id}
+                type="button"
+                onClick={() => handleSelectPill(w.id)}
+                title={w.role}
+                className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11.5px] font-medium transition cursor-pointer ${
+                  isSelected
+                    ? 'border-sky-300/90 bg-white text-slate-900 shadow-2xs'
+                    : 'border-slate-200/80 bg-transparent text-slate-600 hover:border-slate-300 hover:bg-white/75 hover:text-slate-900'
+                }`}
+              >
+                {isRun ? (
+                  <Loader2 className="h-3 w-3 shrink-0 animate-spin text-sky-600" />
+                ) : (
+                  <Check className="h-3 w-3 shrink-0 text-emerald-600" />
+                )}
+                <span className="max-w-[160px] truncate">{w.role}</span>
+                {count > 0 && (
+                  <span className="font-mono text-[10.5px] text-slate-400">{count}</span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="flex shrink-0 items-center gap-2">
+          {collapsed && (
+            <span className="hidden items-center gap-1.5 font-mono text-[11px] text-slate-400 sm:inline-flex">
+              <span>
+                {hasRunning
+                  ? sc.summaryRunning
+                      .replace('{running}', String(runningCount))
+                      .replace('{total}', String(workers.length))
+                  : sc.summaryCompleted.replace('{total}', String(workers.length))}
+              </span>
+              {totalSteps > 0 && (
+                <>
+                  <span className="text-slate-300">·</span>
+                  <span>{sc.stepsCount.replace('{n}', String(totalSteps))}</span>
+                </>
+              )}
+            </span>
+          )}
+          <button
+            type="button"
+            onClick={handleToggleCollapse}
+            aria-expanded={!collapsed}
+            className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11.5px] font-medium text-slate-500 transition hover:bg-slate-200/50 hover:text-slate-800 cursor-pointer"
+          >
+            <span>{collapsed ? sc.expand : sc.collapse}</span>
+            <ChevronDown
+              className={`h-3.5 w-3.5 transition-transform duration-200 ${
+                collapsed ? '' : 'rotate-180'
+              }`}
+            />
+          </button>
+        </div>
       </div>
 
-      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-        {workers.map((w, idx) => {
-          const trace = workerTraces[idx];
-          const steps = trace?.steps ?? [];
-          const isRunning = w.status === 'running' && isTurnActive;
-          const elapsed = isRunning
-            ? Math.max(0, nowMs - w.startedAtMs)
-            : w.finishedAtMs
-              ? Math.max(0, w.finishedAtMs - w.startedAtMs)
-              : 0;
-          const isOpen = Boolean(expandedIds[w.id]);
-          const isPromptOpen = Boolean(showPromptIds[w.id]);
-
-          const readCount = steps.filter((s) => s.kind === 'read').length;
-          const editCount = steps.filter((s) => s.kind === 'edit').length;
-          const thoughtCount = steps.filter((s) => s.kind === 'thought').length;
-          const cmdToolCount = steps.filter(
-            (s) => s.kind === 'command' || s.kind === 'search' || s.kind === 'tool'
-          ).length;
-          const latestStep = steps.length > 0 ? steps[steps.length - 1] : null;
-
-          return (
-            <div
-              key={w.id}
-              className={`rounded-xl border px-2.5 py-2 transition ${
-                isRunning
-                  ? 'border-sky-300/80 bg-white shadow-2xs'
-                  : 'border-slate-200/80 bg-white/85'
-              }`}
-            >
-              <button
-                type="button"
-                onClick={() => toggleExpand(w.id)}
-                className="flex w-full items-start justify-between gap-2 text-left"
+      {/* Shared Full-Width Focused Stage */}
+      <SmoothCollapse open={!collapsed}>
+        <div className="space-y-3 bg-white p-3.5">
+          {/* Focused Worker Meta Header */}
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
+              <span className="truncate text-[13px] font-semibold text-slate-900">
+                {activeWorker.role}
+              </span>
+              {activeWorker.typeName &&
+                activeWorker.typeName.toLowerCase() !== activeWorker.role.toLowerCase() && (
+                  <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10.5px] text-slate-500">
+                    {activeWorker.typeName}
+                  </span>
+                )}
+              <span
+                className={`inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                  isActiveRunning
+                    ? 'bg-sky-50 text-sky-700'
+                    : 'bg-emerald-50 text-emerald-700'
+                }`}
               >
-                <div className="flex min-w-0 items-start gap-2">
-                  {isRunning ? (
-                    <Loader2 className="mt-0.5 h-3.5 w-3.5 shrink-0 animate-spin text-sky-600" />
-                  ) : (
-                    <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-500" />
-                  )}
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="truncate text-[11.5px] font-semibold text-slate-900">
-                        {w.role}
-                      </span>
-                      {w.typeName && w.typeName.toLowerCase() !== w.role.toLowerCase() && (
-                        <span className="rounded bg-slate-100 px-1.5 py-0 font-mono text-[9.5px] text-slate-500">
-                          {w.typeName}
-                        </span>
-                      )}
-                      {steps.length > 0 && (
-                        <span className="rounded-full bg-sky-50 px-1.5 py-0 font-mono text-[9.5px] text-sky-700">
-                          {isZh ? `${steps.length} 步` : `${steps.length} steps`}
-                        </span>
-                      )}
-                    </div>
-                    {!isOpen && latestStep ? (
-                      <div className="mt-0.5 flex items-center gap-1 text-[10.5px] text-slate-600">
-                        <StepIcon kind={latestStep.kind} />
-                        <span className="truncate">
-                          {stepKindLabel(latestStep.kind, isZh)}：
-                          {latestStep.filePath
-                            ? shortFileLabel(latestStep.filePath)
-                            : latestStep.title}
-                        </span>
-                      </div>
-                    ) : !isOpen && w.prompt ? (
-                      <div className="mt-0.5 line-clamp-1 text-[10.5px] text-slate-500">
-                        {w.prompt}
-                      </div>
-                    ) : null}
-                  </div>
-                </div>
+                {isActiveRunning && (
+                  <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-sky-500" />
+                )}
+                <span>{isActiveRunning ? sc.runningLive : sc.completed}</span>
+              </span>
+            </div>
 
-                <div className="flex shrink-0 items-center gap-1.5">
-                  {elapsed > 0 && (
-                    <span className="font-mono text-[10px] text-slate-400">
-                      {formatElapsed(elapsed)}
-                    </span>
-                  )}
-                  <span
-                    className={`rounded-full px-1.5 py-0.5 text-[9.5px] font-medium ${
-                      isRunning ? 'bg-sky-50 text-sky-700' : 'bg-emerald-50 text-emerald-700'
+            <div className="flex flex-wrap items-center gap-2.5 text-[11px]">
+              {(activeElapsed > 0 || activeTrace?.outputTokens != null) && (
+                <span className="font-mono tabular-nums text-slate-400">
+                  {activeElapsed > 0 ? formatElapsed(activeElapsed) : ''}
+                  {activeElapsed > 0 && activeTrace?.outputTokens != null ? ' · ' : ''}
+                  {activeTrace?.outputTokens != null
+                    ? `${activeTrace.outputTokens.toLocaleString()} tok`
+                    : ''}
+                </span>
+              )}
+
+              {(hasPrompt || hasReport) && (
+                <div className="inline-flex items-center rounded-lg border border-slate-200/80 bg-slate-50/80 p-0.5">
+                  <button
+                    type="button"
+                    onClick={() => setSubTab('trace')}
+                    className={`rounded-md px-2 py-0.5 text-[11px] font-medium transition cursor-pointer ${
+                      effectiveSubTab === 'trace'
+                        ? 'bg-white text-slate-900 shadow-2xs'
+                        : 'text-slate-500 hover:text-slate-800'
                     }`}
                   >
-                    {isRunning ? (isZh ? '工作中' : 'Working') : isZh ? '已完成' : 'Done'}
-                  </span>
-                  {isOpen ? (
-                    <ChevronDown className="h-3 w-3 text-slate-400" />
-                  ) : (
-                    <ChevronRight className="h-3 w-3 text-slate-400" />
+                    {sc.tabSteps}
+                    {activeSteps.length > 0 ? ` (${activeSteps.length})` : ''}
+                  </button>
+                  {hasPrompt && (
+                    <button
+                      type="button"
+                      onClick={() => setSubTab('prompt')}
+                      className={`rounded-md px-2 py-0.5 text-[11px] font-medium transition cursor-pointer ${
+                        effectiveSubTab === 'prompt'
+                          ? 'bg-white text-slate-900 shadow-2xs'
+                          : 'text-slate-500 hover:text-slate-800'
+                      }`}
+                    >
+                      {sc.tabPrompt}
+                    </button>
                   )}
-                </div>
-              </button>
-
-              {isOpen && (
-                <div className="mt-2 space-y-2 border-t border-slate-100 pt-2 text-[10.5px] text-slate-600">
-                  {/* Execution summary chips */}
-                  {steps.length > 0 && (
-                    <div className="flex flex-wrap items-center gap-1.5 text-[9.5px]">
-                      {thoughtCount > 0 && (
-                        <span className="inline-flex items-center gap-1 rounded-md bg-violet-50 px-1.5 py-0.5 font-medium text-violet-700">
-                          <Brain className="h-2.5 w-2.5" />
-                          {isZh ? `思考 ${thoughtCount}` : `Thoughts ${thoughtCount}`}
-                        </span>
-                      )}
-                      {readCount > 0 && (
-                        <span className="inline-flex items-center gap-1 rounded-md bg-sky-50 px-1.5 py-0.5 font-medium text-sky-700">
-                          <FileText className="h-2.5 w-2.5" />
-                          {isZh ? `读文件 ${readCount}` : `Read ${readCount}`}
-                        </span>
-                      )}
-                      {editCount > 0 && (
-                        <span className="inline-flex items-center gap-1 rounded-md bg-amber-50 px-1.5 py-0.5 font-medium text-amber-700">
-                          <FilePenLine className="h-2.5 w-2.5" />
-                          {isZh ? `改文件 ${editCount}` : `Edited ${editCount}`}
-                        </span>
-                      )}
-                      {cmdToolCount > 0 && (
-                        <span className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-1.5 py-0.5 font-medium text-slate-700">
-                          <Terminal className="h-2.5 w-2.5" />
-                          {isZh ? `工具/命令 ${cmdToolCount}` : `Tools ${cmdToolCount}`}
-                        </span>
-                      )}
-                      {trace?.outputTokens != null && (
-                        <span className="ml-auto font-mono text-[9.5px] text-slate-400">
-                          {trace.outputTokens.toLocaleString()} tok
-                        </span>
-                      )}
-                    </div>
-                  )}
-
-                  {/* Live & historical execution trace timeline */}
-                  {steps.length > 0 ? (
-                    <div className="max-h-64 space-y-1 overflow-y-auto rounded-lg border border-slate-100 bg-slate-50/70 p-2">
-                      {steps.map((step) => (
-                        <div
-                          key={step.id}
-                          className="flex items-start gap-1.5 rounded-md px-1.5 py-1 hover:bg-white/90"
-                        >
-                          <StepIcon kind={step.kind} />
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-1.5">
-                              <span className="shrink-0 text-[9.5px] font-semibold text-slate-500">
-                                {stepKindLabel(step.kind, isZh)}
-                              </span>
-                              {step.filePath ? (
-                                <button
-                                  type="button"
-                                  onClick={() => void openFileInInspector(taskId, step.filePath!)}
-                                  title={step.filePath}
-                                  className="truncate font-mono text-[10px] font-medium text-sky-700 underline-offset-2 hover:underline"
-                                >
-                                  {shortFileLabel(step.filePath)}
-                                </button>
-                              ) : (
-                                <span className="truncate text-[10px] text-slate-700">
-                                  {step.title}
-                                </span>
-                              )}
-                            </div>
-                            {step.kind === 'thought' && step.detail && (
-                              <div className="mt-0.5 line-clamp-3 whitespace-pre-wrap text-[10px] leading-relaxed text-slate-500">
-                                {step.detail}
-                              </div>
-                            )}
-                            {step.kind === 'command' && step.detail && (
-                              <div className="mt-0.5 truncate rounded bg-slate-100/90 px-1.5 py-0.5 font-mono text-[9.5px] text-slate-700">
-                                {step.detail}
-                              </div>
-                            )}
-                            {step.kind === 'message' && step.detail && (
-                              <div className="mt-0.5 line-clamp-4 whitespace-pre-wrap rounded bg-emerald-50/70 px-1.5 py-1 text-[10px] text-emerald-900">
-                                {step.detail}
-                              </div>
-                            )}
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  ) : (
-                    <div className="rounded-lg bg-slate-50 px-2.5 py-2 text-[10px] text-slate-400">
-                      {isRunning
-                        ? isZh
-                          ? '正在等待子智能体输出执行步骤...'
-                          : 'Waiting for subagent execution steps...'
-                        : isZh
-                          ? '该子智能体未记录可读取的本地轨迹步骤。'
-                          : 'No local trace steps recorded for this subagent.'}
-                    </div>
-                  )}
-
-                  {/* Collapsible assigned prompt */}
-                  {w.prompt && (
-                    <div>
-                      <button
-                        type="button"
-                        onClick={() => togglePrompt(w.id)}
-                        className="inline-flex items-center gap-1 text-[10px] font-medium text-slate-500 hover:text-slate-700"
-                      >
-                        {isPromptOpen ? (
-                          <ChevronDown className="h-3 w-3" />
-                        ) : (
-                          <ChevronRight className="h-3 w-3" />
-                        )}
-                        <span>{isZh ? '查看分配任务' : 'Show Assigned Prompt'}</span>
-                      </button>
-                      {isPromptOpen && (
-                        <div className="mt-1 max-h-40 overflow-y-auto whitespace-pre-wrap break-words rounded-lg bg-slate-50 p-2 font-mono text-[10px] text-slate-700">
-                          {w.prompt.slice(0, 800)}
-                        </div>
-                      )}
-                    </div>
-                  )}
-
-                  {w.resultPreview && (
-                    <div>
-                      <div className="font-semibold text-emerald-700">
-                        {isZh ? '回报摘要：' : 'Report Summary:'}
-                      </div>
-                      <div className="mt-0.5 whitespace-pre-wrap break-words rounded-lg bg-emerald-50/60 p-2 text-[10px] text-emerald-900">
-                        {w.resultPreview}
-                      </div>
-                    </div>
+                  {hasReport && (
+                    <button
+                      type="button"
+                      onClick={() => setSubTab('report')}
+                      className={`rounded-md px-2 py-0.5 text-[11px] font-medium transition cursor-pointer ${
+                        effectiveSubTab === 'report'
+                          ? 'bg-white text-slate-900 shadow-2xs'
+                          : 'text-slate-500 hover:text-slate-800'
+                      }`}
+                    >
+                      {sc.tabReport}
+                    </button>
                   )}
                 </div>
               )}
             </div>
-          );
-        })}
-      </div>
+          </div>
+
+          {/* Focused Worker Tab Body */}
+          {effectiveSubTab === 'trace' && (
+            <div className="space-y-3">
+              {activeSteps.length > 0 ? (
+                <div
+                  ref={timelineScrollRef}
+                  onScroll={() => {
+                    const el = timelineScrollRef.current;
+                    if (!el) return;
+                    pinnedBottomRef.current =
+                      el.scrollHeight - el.scrollTop - el.clientHeight < 28;
+                  }}
+                  className="max-h-64 overflow-y-auto pr-1"
+                >
+                  <div className="relative space-y-2 pl-5">
+                    <div className="absolute top-2 bottom-2 left-[7px] w-px bg-slate-200/90" />
+                    {activeSteps.map((step) => (
+                      <div
+                        key={step.id}
+                        className="relative flex items-start gap-2 text-[11.5px] leading-relaxed"
+                      >
+                        <span className="absolute top-[3px] -left-[20px] flex h-4 w-4 items-center justify-center rounded-full border border-slate-200/90 bg-white">
+                          <StepIcon kind={step.kind} />
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5">
+                            <span className="shrink-0 font-medium text-slate-400">
+                              {stepKindLabel(step.kind)}
+                            </span>
+                            {step.filePath ? (
+                              <button
+                                type="button"
+                                onClick={() => handleOpenStepFile(step.filePath!)}
+                                title={step.filePath}
+                                className="truncate font-mono text-[11.5px] font-medium text-sky-700 underline-offset-2 hover:underline cursor-pointer text-left"
+                              >
+                                {formatStepFileLabel(step.filePath, worktreePath)}
+                              </button>
+                            ) : (
+                              <span className="truncate text-slate-800">{step.title}</span>
+                            )}
+                          </div>
+                          {step.kind === 'thought' && step.detail && (
+                            <div className="mt-0.5 line-clamp-3 whitespace-pre-wrap text-[11px] leading-relaxed text-slate-500">
+                              {step.detail}
+                            </div>
+                          )}
+                          {step.kind === 'command' && step.detail && (
+                            <div className="mt-1 truncate rounded-md bg-slate-100/85 px-2 py-1 font-mono text-[11px] text-slate-700">
+                              $ {step.detail}
+                            </div>
+                          )}
+                          {step.kind === 'message' && step.detail && (
+                            <div className="mt-1 line-clamp-4 whitespace-pre-wrap rounded-lg border border-emerald-200/70 bg-emerald-50/55 px-2.5 py-1.5 text-[11px] leading-relaxed text-emerald-900">
+                              {step.detail}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ) : isActiveRunning ? (
+                <div className="space-y-2 rounded-xl border border-slate-100 bg-slate-50/60 px-3 py-2.5 text-[11.5px]">
+                  <div className="flex items-center gap-2">
+                    <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-sky-600" />
+                    <span className="font-medium phasor-shimmer-text">{sc.waitingSteps}</span>
+                  </div>
+                  {hasPrompt && (
+                    <p className="line-clamp-2 whitespace-pre-wrap pl-5.5 text-[11px] leading-relaxed text-slate-500">
+                      {activeWorker.prompt}
+                    </p>
+                  )}
+                </div>
+              ) : hasReport ? (
+                <div className="rounded-xl border border-emerald-200/70 bg-emerald-50/50 px-3 py-2.5 text-[11.5px] leading-relaxed text-emerald-900 whitespace-pre-wrap break-words">
+                  {activeWorker.resultPreview}
+                </div>
+              ) : (
+                <div className="rounded-xl border border-slate-100 bg-slate-50/60 px-3 py-2.5 text-[11.5px] text-slate-400">
+                  {sc.noTraceRecorded}
+                </div>
+              )}
+
+              {/* Compact inline report callout when finished with steps and no message step yet */}
+              {!isActiveRunning && activeSteps.length > 0 && hasReport && !hasMessageStep && (
+                <div className="rounded-xl border border-emerald-200/70 bg-emerald-50/45 px-3 py-2 text-[11px] leading-relaxed text-emerald-900">
+                  <span className="mr-1.5 font-semibold text-emerald-700">
+                    {sc.reportSummaryLabel}:
+                  </span>
+                  <span className="whitespace-pre-wrap break-words">
+                    {activeWorker.resultPreview}
+                  </span>
+                </div>
+              )}
+
+              {/* Bottom Micro-Telemetry Footer */}
+              {statTokens.length > 0 && (
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-slate-100 pt-2 font-mono text-[11px] text-slate-400">
+                  <span>{sc.statsPrefix}</span>
+                  {statTokens.map((tok, i) => (
+                    <span key={tok} className="inline-flex items-center gap-2">
+                      {i > 0 && <span className="text-slate-300">·</span>}
+                      <span>{tok}</span>
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {effectiveSubTab === 'prompt' && hasPrompt && (
+            <div className="max-h-56 overflow-y-auto whitespace-pre-wrap break-words rounded-xl border border-slate-200/75 bg-slate-50/75 p-3 font-mono text-[11px] leading-relaxed text-slate-700">
+              {activeWorker.prompt}
+            </div>
+          )}
+
+          {effectiveSubTab === 'report' && hasReport && (
+            <div className="max-h-56 overflow-y-auto whitespace-pre-wrap break-words rounded-xl border border-emerald-200/75 bg-emerald-50/50 p-3 text-[11.5px] leading-relaxed text-emerald-900">
+              {activeWorker.resultPreview}
+            </div>
+          )}
+        </div>
+      </SmoothCollapse>
     </div>
   );
 }
